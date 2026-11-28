@@ -26,3 +26,16 @@ updated: 2026-11-26
 ## Done when
 
 Every known defect is found as a mutant, the search runs in the PR lane within a stated budget, and the count of programs enumerated and checked at each size is logged, with every finding either fixed by the soundness session or recorded as a decision.
+
+## Log
+
+- 2026-11-28: Built executable `SafeAt`, `Owes::Due`, and step-by-step refined §26 `LocalInv` deciders in `lib/lang/ownership/oracle.hthr`, plus a fast Rust fuzzer/calibrator over `(Nat, u8, Point, List<Point>, List<Nat>)` with 5 callees (`ByWrite`, `ByTake`, primitive, `OView`, dual-`ByWrite`).
+  - **Calibration:** 10/10 historical defect mutants caught (`NoFreshOnce`, `NoSigOnce`, `NoOParamMoves`, `NoRetPending`, `NoInRegionsDeath`, `NoApartArgs`, `NoGivesBackUnsynced`, `NoTakeHasViews`, `NoDeathHasViews`, `NoWritesBackGate`).
+  - **Findings on `checker.hthr` (5 real `Join` bugs in `CSt::meet` / `CSt::out_role`):**
+    1. `KPlain` vs `KHold(_, AcRead)` hardcoded `AcOwn`, escalating `ByRead` params to writable/owned (`FailStuck`, `FailHeapFrame`).
+    2. `CSt::meet` allowed yielding the same object twice in an arm (`Yield([a, a])`), aliasing one block under two holders (`FailReadAll`, `InvFootprintOverlap`).
+    3. `CSt::out_role` minted `nobj >= na` when merging a parameter object, letting `Ret` return a parameter block as `OFresh` (`FailViews(ofresh)`).
+    4. `CSt::out_role` on `KView` omitted `!has_children`, breaking `anc_of` for child views (`InvFootprintOverlap`).
+    5. `CSt::out_role` on `KView` allowed arm-local atoms (`>= lo`) in `e.reg`/`e.at`, shifting the view's static region onto join outputs.
+  - **Refined §26 `LocalInv` insight (`o1 = o2` with surviving views):** Yielding the same holder `o1 = o2` from both arms while a view of `o1` is alive (the `branch`/`swapped`/`poke` idiom in `checker_tests.hthr`) IS sound because `CSt::meets` checks `KHold(o, _)` against every live view of `o`, not only `anc_of`. Matching that in `LocalInv` (skipping `(KHold(o, _), KView(obj=o))` in footprint disjointness and patching `KHold(o, _)` over unsynced `Writing` views of `o`) reconciles both the existing tests and the invariant.
+  - **Fixed & re-tested:** All 5 bugs fixed in `lib/lang/ownership/checker.hthr`, locked in as `refl` regressions + positive `o1 = o2` control in `lib/_tests/lang/ownership/oracle_tests.hthr`. Post-fix 1,000,000-trial sweep: **559,119 checked programs / 1,267,120 due-passing runs / 0 `SafeAt` failures / 0 refined §26 `LocalInv` failures**.

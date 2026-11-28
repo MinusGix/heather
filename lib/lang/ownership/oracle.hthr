@@ -1,0 +1,574 @@
+// Executable soundness oracle and refined §26 local-invariant deciders
+// (docs/language/ownership-design.md §3–§4, issues/ownership-soundness-oracle.md).
+//
+// Deciders over the real `body`, `run`, `checker` and `verdict` definitions:
+// - `Owes::due_ok`: evaluates every residual along the pure meaning.
+// - `SafeAt::check`: evaluates every clause of `SafeAt` (`NotStuck`,
+//   `MeasuredDone`, `ReadAll`, `Written`, `HeapFrame`, `HeapKept`, `Views`,
+//   `OwnedApart`, `Coded`), naming the first failing clause if any.
+// - `LocalInv::check` / `Body::trace_local`: checks the refined §26 local
+//   invariant (`Plain` exact equality, read-view exact equality with `∃ e ∈ ents`,
+//   referring holder/write-view `puts` holey agreement, write-view `Sync`,
+//   pairwise footprint apartness, and shape stability) at every step of a run.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// Value equality and shape equality on closed `Dyn`
+
+fn Word::same(w: Width, a, b: Word(w)) → Bool {
+    (match w as λ v => Word(v) → Word(v) → Bool {
+        WNat => λ x y => x.same(y),
+        WBits(_) => λ x y => x.toNat().same(y.toNat()),
+    })(a, b)
+}
+
+fn EqTy(tys: Nat → Type) → Type { (k1, k2: Nat) → tys(k1) → tys(k2) → Bool }
+
+fn Dyn::same(tys: Nat → Type, eq: EqTy(tys), a, b: Dyn(tys)) → Bool {
+    (match a.code as λ ca => El(tys, ca) → (cb: Shape) → El(tys, cb) → Bool {
+        SWord(wa) => λ va cb => match cb as λ c => El(tys, c) → Bool {
+            SWord(wb) => λ vb => (match wa as λ w1 => Word(w1) → (w2: Width) → Word(w2) → Bool {
+                WNat => λ x w2 => match w2 as λ w => Word(w) → Bool { WNat => λ y => x.same(y), WBits(_) => λ _ => False },
+                WBits(n1) => λ x w2 => match w2 as λ w => Word(w) → Bool { WNat => λ _ => False, WBits(n2) => λ y => n1.same(n2) && x.toNat().same(y.toNat()) },
+            })(va, wb, vb),
+            SNamed(_) => λ _ => False,
+        },
+        SNamed(ka) => λ va cb => match cb as λ c => El(tys, c) → Bool {
+            SWord(_) => λ _ => False,
+            SNamed(kb) => λ vb => eq(ka, kb, va, vb),
+        },
+    })(a.val, b.code, b.val)
+}
+
+fn Dyn::same_list(tys: Nat → Type, eq: EqTy(tys), xs, ys: List<Dyn(tys)>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match ys { Nil => False, Cons(y, yr) => Dyn::same(tys, eq, x, y) && Dyn::same_list(tys, eq, xr, yr) },
+    }
+}
+
+fn Sel::same_list(xs, ys: List<Sel>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match ys { Nil => False, Cons(y, yr) => x.same(y) && Sel::same_list(xr, yr) },
+    }
+}
+
+fn Ref::same(a, b: Ref) → Bool { a.b.same(b.b) && Sel::same_list(a.sels, b.sels) }
+
+fn Dyn::fits_b(tys: Nat → Type, strs: Strs(tys), old, nw: Dyn(tys)) → Bool {
+    nw.code.same(old.code) && (Dyn::len(tys, strs, nw)).same(Dyn::len(tys, strs, old))
+}
+
+// ---------------------------------------------------------------------------
+// Selection apartness and reference apartness (decided at closed selections)
+
+fn Sel::apart_list(xs, ys: List<Sel>) → Bool {
+    match xs {
+        Nil => False,
+        Cons(a, xr) => match ys {
+            Nil => False,
+            Cons(b, yr) => match a.same(b) { True => Sel::apart_list(xr, yr), False => a.apart(b) },
+        },
+    }
+}
+
+fn Ref::apart_b(a, b: Ref) → Bool { !a.b.same(b.b) || Sel::apart_list(a.sels, b.sels) }
+
+// ---------------------------------------------------------------------------
+// Executable `Owes::Due`
+
+fn Dyn::pre_b(tys: Nat → Type, strs: Strs(tys), sel: Sel, d: Dyn(tys)) → Bool {
+    (match d.code as λ c => El(tys, c) → Bool {
+        SWord(_) => λ _ => True,
+        SNamed(k) => λ v => match strs(k).kind {
+            Sequence(q) => match sel {
+                OnSeq(a) => match a {
+                    SeqOne(i) => q.inside(v, i),
+                    SeqRun(lo, n) => match q.win { Some(w) => w.inside(v, lo, n), None => True },
+                },
+                OnField(_) => True, OnKey(_) => True, OnVariant(_) => True,
+            },
+            Opaque => True,
+            Record(_) => True,
+        },
+    })(d.val)
+}
+
+fn Width::holds_b(w: Width, n: Nat) → Bool {
+    match w { WNat => True, WBits(k) => (n + 1).leb(Nat::pow(2, k)) }
+}
+
+record OracleCtx(tys: Nat → Type) {
+    strs: Strs(tys),
+    eq: EqTy(tys),
+    w: Callees(tys),
+    me: Nat,
+    pre_ok: Nat → List<Dyn(tys)> → Bool,
+    need: Nat → Option<Need(tys)>,
+    args: List<Dyn(tys)>,
+}
+
+fn OracleCtx::need_at(tys: Nat → Type, self cx: OracleCtx(tys), g: Nat, ds: List<Dyn(tys)>) → Nat {
+    match cx.need(g) { Some(n) => n(g, ds), None => 0 }
+}
+
+fn Residual::holds_b(self r: Residual, tys: Nat → Type, cx: OracleCtx(tys), env: Env(tys)) → Bool {
+    match r {
+        RApart(lo1, n1, lo2, n2) => {
+            let ns = Ix::nats(Env::ixs(tys, env));
+            (lo1.val(ns) + n1.val(ns)).leb(lo2.val(ns)) || (lo2.val(ns) + n2.val(ns)).leb(lo1.val(ns))
+        },
+        RPre(g, args) => cx.pre_ok(g, args.map(λ x => Env::get(tys, env, x))),
+        RAccess(p) => match Steps::last(p.steps) {
+            Some(a) => Dyn::pre_b(tys, cx.strs, a.sel(Env::ixs(tys, env)), Place(p.root, Steps::init(p.steps)).val(tys, cx.strs, env)),
+            None => True,
+        },
+        RFits(p, v) => Dyn::fits_b(tys, cx.strs, p.val(tys, cx.strs, env), Env::get(tys, env, v)),
+        RLen(p, wd) => Width::holds_b(wd, Dyn::len(tys, cx.strs, p.val(tys, cx.strs, env))),
+        RMeasure(g, args) => (cx.need_at(tys, g, args.map(λ x => Env::get(tys, env, x))) + 1).leb(cx.need_at(tys, cx.me, cx.args)),
+    }
+}
+
+fn Residual::all_b(rs: List<Residual>, tys: Nat → Type, cx: OracleCtx(tys), env: Env(tys)) → Bool {
+    rs.all_bit(λ r => r.holds_b(tys, cx, env))
+}
+
+fn Owes::holds_b(self d: Owes, tys: Nat → Type, cx: OracleCtx(tys), b: Body, env: Env(tys), after: List<Dyn(tys)> → Bool) → Bool {
+    match b {
+        Ret(_) => True,
+        Yield(os) => after(os.map(λ x => Env::get(tys, env, x))),
+        Jump(_) => match d { OJump(here) => Residual::all_b(here, tys, cx, env), _ => False },
+        Do(s, rest) => match d {
+            ODo(here, dr) => Residual::all_b(here, tys, cx, env) && dr.holds_b(tys, cx, rest, s.eval(Env(tys), tys, cx.strs, cx.w, env, λ e => e), after),
+            _ => False,
+        },
+        Join(t, yes, no, rest) => match d {
+            OJoin(dy, dn, dr) => match yes.exits() || no.exits() {
+                False => (match t.bit(tys, env) { True => dy.holds_b(tys, cx, yes, env, λ _ => True), False => dn.holds_b(tys, cx, no, env, λ _ => True) }) &&
+                    dr.holds_b(tys, cx, rest, Env::push_all(tys, env, Body::joined(tys, t.bit(tys, env),
+                        yes.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, env, λ _ => Nil, λ ds => ds),
+                        no.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, env, λ _ => Nil, λ ds => ds))), after),
+                True => {
+                    let next = λ (ds: List<Dyn(tys)>) => dr.holds_b(tys, cx, rest, Env::push_all(tys, env, ds), after);
+                    match t.bit(tys, env) { True => dy.holds_b(tys, cx, yes, env, next), False => dn.holds_b(tys, cx, no, env, next) }
+                },
+            },
+            _ => False,
+        },
+    }
+}
+
+fn Owes::due_ok(self d: Owes, tys: Nat → Type, cx: OracleCtx(tys), f: Func) → Bool {
+    d.holds_b(tys, cx, f.body, Env::start(tys, cx.args), λ _ => True)
+}
+
+// ---------------------------------------------------------------------------
+// Executable `SafeAt` clauses
+
+inductive SafeFail {
+    FailStuck,
+    FailMeasuredNotDone,
+    FailReadAll,
+    FailWritten,
+    FailHeapFrame,
+    FailHeapKept,
+    FailViews,
+    FailOwnedApart,
+    FailCoded,
+}
+
+fn read_all_b(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), h: Heap(tys), vs: List<Value(tys)>, ds: List<Dyn(tys)>) → Bool {
+    match Value::get_all(tys, strs, h, vs) {
+        Some(rs) => Dyn::same_list(tys, eq, rs, ds),
+        None => False,
+    }
+}
+
+fn written_b(tys: Nat → Type, strs: Strs(tys), vs: List<Value(tys)>, ds: List<Dyn(tys)>, is: List<Nat>, slots: List<Value(tys)>, outs: List<Dyn(tys)>) → Bool {
+    match is {
+        Nil => True,
+        Cons(i, rest) => match slots {
+            Nil => False,
+            Cons(a, arest) => match outs {
+                Nil => False,
+                Cons(o, orest) =>
+                    (match vs.nth(i).unwrap_or(Plain(Dyn::none(tys))) { Refer(r) => match a { Refer(r2) => Ref::same(r, r2), Plain(_) => False }, Plain(_) => !Value::refers(tys, a) }) &&
+                    Dyn::fits_b(tys, strs, ds.nth(i).unwrap_or(Dyn::none(tys)), o) &&
+                    written_b(tys, strs, vs, ds, rest, arest, orest),
+            },
+        },
+    }
+}
+
+fn bare_b(tys: Nat → Type, h: Heap(tys), b: Nat) → Bool {
+    match Heap::obj(tys, h, b) { Some(ob) => match ob.holes { Nil => True, Cons(_, _) => False }, None => False }
+}
+
+fn view_is_b(tys: Nat → Type, strs: Strs(tys), n: Nat, h: Heap(tys), vs: List<Value(tys)>, ws: List<Ix>, code: Shape, org: Origin, o: Value(tys)) → Bool {
+    match org {
+        OView(i, xs) => match vs.nth(i) {
+            Some(v) => match v { Refer(r) => match o { Refer(r2) => Ref::same(r2, r.narrow(ws, xs)), Plain(_) => False }, Plain(_) => !Value::refers(tys, o) },
+            None => False,
+        },
+        OFresh => match o {
+            Plain(_) => True,
+            Refer(r) => !Shape::plain(tys, strs, code) && n.leb(r.b) && (match r.sels { Nil => True, Cons(_, _) => False }) && bare_b(tys, h, r.b),
+        },
+        OParam(i) => match vs.nth(i) {
+            Some(v) => match v { Refer(r) => match o { Refer(r2) => Ref::same(r2, r), Plain(_) => False }, Plain(_) => !Value::refers(tys, o) },
+            None => False,
+        },
+    }
+}
+
+fn views_b(tys: Nat → Type, strs: Strs(tys), n: Nat, h: Heap(tys), vs: List<Value(tys)>, ws: List<Ix>, rs: List<Result>, outs: List<Value(tys)>) → Bool {
+    match rs {
+        Nil => True,
+        Cons(r, rest) => match outs {
+            Nil => False,
+            Cons(o, orest) => view_is_b(tys, strs, n, h, vs, ws, r.code, r.origin, o) && views_b(tys, strs, n, h, vs, ws, rest, orest),
+        },
+    }
+}
+
+fn not_owned_b(tys: Nat → Type, b: Nat, rs: List<Result>, outs: List<Value(tys)>) → Bool {
+    match rs {
+        Nil => True,
+        Cons(r, rest) => match outs {
+            Nil => True,
+            Cons(o, orest) => (match Value::owned_b(tys, r.origin, o) { Some(b2) => !b2.same(b), None => True }) && not_owned_b(tys, b, rest, orest),
+        },
+    }
+}
+
+fn owned_apart_b(tys: Nat → Type, rs: List<Result>, outs: List<Value(tys)>) → Bool {
+    match rs {
+        Nil => True,
+        Cons(r, rest) => match outs {
+            Nil => True,
+            Cons(o, orest) => (match Value::owned_b(tys, r.origin, o) { Some(b) => not_owned_b(tys, b, rest, orest), None => True }) && owned_apart_b(tys, rest, orest),
+        },
+    }
+}
+
+fn lent_whole_b(rs: List<Ref>, b: Nat) → Bool {
+    rs.any_bit(λ (r: Ref) => r.b.same(b) && (match r.sels { Nil => True, Cons(_, _) => False }))
+}
+
+fn heap_frame_from(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), before, after: Heap(tys), rs: List<Ref>, b: Nat, rem: Nat) → Bool {
+    match rem {
+        Zero => True,
+        Succ(k) => {
+            let here = match lent_whole_b(rs, b) {
+                True => True,
+                False => match Heap::obj(tys, before, b) {
+                    None => True,
+                    Some(ob) => match Heap::obj(tys, after, b) {
+                        None => False,
+                        Some(ob2) => Dyn::same(tys, eq, ob2.val, Sel::put_lent(tys, strs, rs, b, ob2.val, ob.val)),
+                    },
+                },
+            };
+            here && heap_frame_from(tys, strs, eq, before, after, rs, b + 1, k)
+        },
+    }
+}
+
+fn heap_stays_from(tys: Nat → Type, before, after: Heap(tys), b: Nat, rem: Nat) → Bool {
+    match rem {
+        Zero => True,
+        Succ(k) => {
+            let here = match Heap::obj(tys, after, b) {
+                None => True,
+                Some(ob2) => match Heap::obj(tys, before, b) {
+                    None => False,
+                    Some(ob) => (match ob.holes { Nil => match ob2.holes { Nil => True, Cons(_, _) => False }, Cons(_, _) => True }),
+                },
+            };
+            here && heap_stays_from(tys, before, after, b + 1, k)
+        },
+    }
+}
+
+fn heap_kept_b(tys: Nat → Type, before, after: Heap(tys)) → Bool {
+    before.len().leb(after.len()) && heap_stays_from(tys, before, after, 0, before.len())
+}
+
+// Check all `SafeAt` clauses for a single call; `None` means all passed.
+fn SafeAt::check(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), fns: Nat → Func, w: Callees(tys), prim: Nat → Bool, need: Nat → Option<Need(tys)>,
+    fuel, g: Nat, vs: List<Value(tys)>, h: Heap(tys), io: Io, ds: List<Dyn(tys)>) → Option<SafeFail>
+{
+    let f = fns(g);
+    let ran = Run::of(tys, strs, fns, w, prim, fuel, g, vs, h, io);
+    match ran {
+        Stuck => Some(FailStuck),
+        Exited(_, _) => None,
+        Going(_) => match need(g) {
+            Some(n) => match n(g, ds).leb(fuel) { True => Some(FailMeasuredNotDone), False => None },
+            None => None,
+        },
+        Done(a) => {
+            let mean = w(g, ds);
+            let nres = f.sig.results.len();
+            match read_all_b(tys, strs, eq, a.heap, a.results, mean) {
+                False => Some(FailReadAll),
+                True => match written_b(tys, strs, vs, ds, f.sig.written(), a.results.drop(nres), mean.drop(nres)) {
+                    False => Some(FailWritten),
+                    True => match heap_frame_from(tys, strs, eq, h, a.heap, Value::lent(tys, f.sig.params, vs), 0, h.len()) {
+                        False => Some(FailHeapFrame),
+                        True => match heap_kept_b(tys, h, a.heap) {
+                            False => Some(FailHeapKept),
+                            True => match views_b(tys, strs, h.len(), a.heap, vs, Dyn::ixs(tys, ds ++ mean), f.sig.results, a.results) {
+                                False => Some(FailViews),
+                                True => match owned_apart_b(tys, f.sig.results, a.results) {
+                                    False => Some(FailOwnedApart),
+                                    True => match Dyn::coded(tys, mean.take(nres), f.sig.res_params()) {
+                                        False => Some(FailCoded),
+                                        True => None,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Refined §26 Local Invariant decider (step-by-step)
+
+inductive InvFail {
+    InvPlainDiverged(l: Nat),
+    InvReadViewDiverged(l: Nat),
+    InvReadViewNoEntry(l: Nat),
+    InvWritePutsDiverged(l: Nat),
+    InvWriteSyncBroken(l: Nat),
+    InvFootprintOverlap(l1: Nat, l2: Nat),
+    InvShapeDiverged(l: Nat),
+    InvCellUnreadable(l: Nat),
+}
+
+// Variable at level `l` in `CSt` mapped to `Var`.
+fn CSt::var_of(self s: CSt, l: Nat) → Var {
+    match (l + 1).leb(s.na) { True => Arg(l), False => Loc(s.na + s.nd - 1 - l) }
+}
+
+// Direct live write children of level `l`: entries `e` with `e.mode = Writing` and `e.par = l`.
+fn CSt::write_children(self s: CSt, l: Nat) → List<VEnt> {
+    s.views.filter(λ e => e.mode.writes() && e.par.same(l) && !e.lvl.same(l))
+}
+
+// Overwrite each direct write child's place in `d` with what `val` holds there.
+fn puts_children(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, cs: List<VEnt>, val, d: Dyn(tys)) → Dyn(tys) {
+    match cs {
+        Nil => d,
+        Cons(e, rest) => {
+            let ss = Steps::sels(e.at, ws);
+            let next = Sel::write_at(tys, strs, ss, λ _ => Sel::read_at(tys, strs, ss, val), d);
+            puts_children(tys, strs, ws, rest, val, next)
+        },
+    }
+}
+
+// Overwrite each unsynced write view's region in `d` (for a `KHold(o, _)` holder,
+// including views whose original parent became `KGone` across a `o1 = o2` join).
+fn puts_obj_views(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, cs: List<VEnt>, val, d: Dyn(tys)) → Dyn(tys) {
+    match cs {
+        Nil => d,
+        Cons(e, rest) => {
+            let ss = Steps::sels(e.reg, ws);
+            let next = Sel::write_at(tys, strs, ss, λ _ => Sel::read_at(tys, strs, ss, val), d);
+            puts_obj_views(tys, strs, ws, rest, val, next)
+        },
+    }
+}
+
+fn CSt::unsynced_views(self s: CSt, o: Nat) → List<VEnt> {
+    s.views.filter(λ e => e.obj.same(o) && e.mode.writes() && !e.back)
+}
+
+fn CSt::same_obj_holder_view(self s: CSt, a, b: Nat) → Bool {
+    match s.role(a) {
+        KHold(o, _) => match s.role(b) { KView => (s.ents(b)).any_bit(λ e => e.obj.same(o)), _ => False },
+        KView => match s.role(b) { KHold(o, _) => (s.ents(a)).any_bit(λ e => e.obj.same(o)), _ => False },
+        _ => False,
+    }
+}
+
+// Runtime cell of level `l` and its read value.
+fn Mach::cell_at(tys: Nat → Type, s: CSt, m: Mach(tys), l: Nat) → Cell(tys) { REnv::get(tys, m.env, s.var_of(l)) }
+
+fn Mach::val_at(tys: Nat → Type, strs: Strs(tys), s: CSt, m: Mach(tys), l: Nat) → Option<Dyn(tys)> {
+    Value::get(tys, strs, m.heap, (Mach::cell_at(tys, s, m, l)).v, Nil)
+}
+
+// Does `l` have write permission (holder with `AcWrite`/`AcOwn`, or write view)?
+fn CSt::may_write(self s: CSt, l: Nat) → Bool {
+    match s.role(l) {
+        KGone => False,
+        KPlain => False,
+        KHold(_, a) => a.writes(),
+        KView => (s.ents(l)).any_bit(λ e => e.mode.writes()),
+    }
+}
+
+fn rev_acc<A>(xs, acc: List<A>) → List<A> { match xs { Nil => acc, Cons(x, rest) => rev_acc(rest, Cons(x, acc)) } }
+
+// Words indexed by level (`0..na` arguments, then locals oldest first),
+// matching `VEnt.at` and `VEnt.reg` in `checker.hthr`.
+fn Mach::ixs_by_lvl(tys: Nat → Type, strs: Strs(tys), m: Mach(tys)) → List<Ix> {
+    (m.env.args ++ rev_acc(m.env.locs, Nil)).map(λ (c: Cell(tys)) => Dyn::ix(tys, Value::get(tys, strs, m.heap, c.v, Nil).unwrap_or(Dyn::none(tys))))
+}
+
+// Check one live level `l` against the refined §26 clauses:
+// 1. Plain cell: exact equality `v == d(l)` (no holes).
+// 2. Refer read-view: exact equality `val(l) == d(l)` and `∃ e ∈ ents(l)` matching cell.
+// 3. Refer holder/write-view: `val(l) == puts(write_children(l), val(l), d(l))` + Sync if backed.
+// 4. Shape stability: `Dyn::fits_b(val(l), d(l))`.
+fn check_level(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), s: CSt, e: Env(tys), m: Mach(tys), l: Nat) → Option<InvFail> {
+    match s.role(l) {
+        KGone => None,
+        _ => {
+            let cell = Mach::cell_at(tys, s, m, l);
+            let d = Env::get(tys, e, s.var_of(l));
+            let ws = Mach::ixs_by_lvl(tys, strs, m);
+            match cell.v {
+                Plain(v) => match Dyn::same(tys, eq, v, d) {
+                    True => None,
+                    False => Some(InvPlainDiverged(l)),
+                },
+                Refer(r) => match Mach::val_at(tys, strs, s, m, l) {
+                    None => Some(InvCellUnreadable(l)),
+                    Some(vl) => match Dyn::fits_b(tys, strs, vl, d) {
+                        False => Some(InvShapeDiverged(l)),
+                        True => match s.role(l) {
+                            KView => match (s.ents(l)).any_bit(λ ev => ev.mode.writes()) {
+                                False => match Dyn::same(tys, eq, vl, d) {
+                                    False => Some(InvReadViewDiverged(l)),
+                                    True => match (s.ents(l)).any_bit(λ ev => ev.par.same(l) || match (Mach::cell_at(tys, s, m, ev.par)).v {
+                                        Refer(pr) => Ref::same(r, pr.narrow(ws, ev.at)),
+                                        Plain(_) => False,
+                                    }) {
+                                        True => None,
+                                        False => Some(InvReadViewNoEntry(l)),
+                                    },
+                                },
+                                True => {
+                                    let patched = puts_children(tys, strs, ws, s.write_children(l), vl, d);
+                                    match Dyn::same(tys, eq, vl, patched) {
+                                        False => Some(InvWritePutsDiverged(l)),
+                                        True => match s.ents(l) {
+                                            Cons(ev, Nil) => match ev.back {
+                                                False => None,
+                                                True => {
+                                                    let dp = Env::get(tys, e, s.var_of(ev.par));
+                                                    let ss = Steps::sels(ev.at, ws);
+                                                    match Dyn::same(tys, eq, Sel::read_at(tys, strs, ss, dp), d) {
+                                                        True => None,
+                                                        False => Some(InvWriteSyncBroken(l)),
+                                                    }
+                                                },
+                                            },
+                                            _ => Some(InvWriteSyncBroken(l)),
+                                        },
+                                    }
+                                },
+                            },
+                            KHold(o, _) => {
+                                let patched = puts_obj_views(tys, strs, ws, s.unsynced_views(o), vl, d);
+                                match Dyn::same(tys, eq, vl, patched) {
+                                    True => None,
+                                    False => Some(InvWritePutsDiverged(l)),
+                                }
+                            },
+                            _ => {
+                                let patched = puts_children(tys, strs, ws, s.write_children(l), vl, d);
+                                match Dyn::same(tys, eq, vl, patched) {
+                                    True => None,
+                                    False => Some(InvWritePutsDiverged(l)),
+                                }
+                            },
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+fn check_pair(tys: Nat → Type, s: CSt, m: Mach(tys), l1, l2: Nat) → Option<InvFail> {
+    match s.role(l1) {
+        KGone => None,
+        _ => match s.role(l2) {
+            KGone => None,
+            _ => match (s.may_write(l1) || s.may_write(l2)) && !s.related(l1, l2) && !s.same_obj_holder_view(l1, l2) {
+                False => None,
+                True => match (Mach::cell_at(tys, s, m, l1)).v {
+                    Plain(_) => None,
+                    Refer(r1) => match (Mach::cell_at(tys, s, m, l2)).v {
+                        Plain(_) => None,
+                        Refer(r2) => match Ref::apart_b(r1, r2) { True => None, False => Some(InvFootprintOverlap(l1, l2)) },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn check_pairs_inner(tys: Nat → Type, s: CSt, m: Mach(tys), l1, l2, rem: Nat) → Option<InvFail> {
+    match rem {
+        Zero => None,
+        Succ(k) => match check_pair(tys, s, m, l1, l2) {
+            Some(err) => Some(err),
+            None => check_pairs_inner(tys, s, m, l1, l2 + 1, k),
+        },
+    }
+}
+
+fn check_pairs_outer(tys: Nat → Type, s: CSt, m: Mach(tys), l1, rem: Nat) → Option<InvFail> {
+    match rem {
+        Zero => None,
+        Succ(k) => match check_pairs_inner(tys, s, m, l1, l1 + 1, k) {
+            Some(err) => Some(err),
+            None => check_pairs_outer(tys, s, m, l1 + 1, k),
+        },
+    }
+}
+
+fn check_levels(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), s: CSt, e: Env(tys), m: Mach(tys), l, rem: Nat) → Option<InvFail> {
+    match rem {
+        Zero => None,
+        Succ(k) => match check_level(tys, strs, eq, s, e, m, l) {
+            Some(err) => Some(err),
+            None => check_levels(tys, strs, eq, s, e, m, l + 1, k),
+        },
+    }
+}
+
+// Check the full refined §26 local invariant at state `(s, e, m)`.
+fn local_inv_check(tys: Nat → Type, strs: Strs(tys), eq: EqTy(tys), s: CSt, e: Env(tys), m: Mach(tys)) → Option<InvFail> {
+    let n = s.na + s.nd;
+    match check_levels(tys, strs, eq, s, e, m, 0, n) {
+        Some(err) => Some(err),
+        None => check_pairs_outer(tys, s, m, 0, n),
+    }
+}
