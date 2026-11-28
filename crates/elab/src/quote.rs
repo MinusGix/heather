@@ -1522,6 +1522,12 @@ fn scan_splices(e: &Expr, menv: &MetaEnv, out: &mut Vec<(String, Span)>) -> R<()
             scan_splices(recv, menv, out)?;
             scan_splices(idx, menv, out)
         }
+        ExprKind::Slice { recv, lo, hi } => {
+            scan_splices(recv, menv, out)?;
+            if let Some(a) = lo { scan_splices(a, menv, out)?; }
+            if let Some(b) = hi { scan_splices(b, menv, out)?; }
+            Ok(())
+        }
         ExprKind::RecordUpdate { base, fields } => {
             scan_splices(base, menv, out)?;
             for f in fields {

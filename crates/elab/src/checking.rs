@@ -303,6 +303,12 @@ impl Checking<'_> {
             };
         }
         Inference(self).refuse_value_call(cx, e)?;
+        if let ExprKind::App { head, args, .. } = &e.kind
+            && args.len() == 1
+            && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::COPY)
+        {
+            return self.elab_check_skel_slots_written(cx, &args[0], expected, lvl, hint, skel, capture_slots);
+        }
         // `name_of(p)` and `registered(T)` (docs/metaprogramming/registered-values-design.md).
         if let Some(rewritten) = Registered(self).registry_rewrite(cx, e)? {
             return self.elab_check_skel_slots_written(cx, &rewritten, expected, lvl, hint, skel, capture_slots);

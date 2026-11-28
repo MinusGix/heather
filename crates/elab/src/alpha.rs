@@ -130,6 +130,11 @@ pub(crate) fn rename_expr(e: &mut Expr, from: &str, to: &str) {
             for n in named { rename_expr(&mut n.expr, from, to); }
         }
         ExprKind::Index { recv, idx } => { rename_expr(recv, from, to); rename_expr(idx, from, to); }
+        ExprKind::Slice { recv, lo, hi } => {
+            rename_expr(recv, from, to);
+            if let Some(a) = lo { rename_expr(a, from, to); }
+            if let Some(b) = hi { rename_expr(b, from, to); }
+        }
         ExprKind::RecordLit { tyargs, fields, .. } => {
             for t in tyargs { rename_ty(t, from, to); }
             for f in fields { rename_expr(&mut f.expr, from, to); }
@@ -429,6 +434,11 @@ impl Deshadow {
                 for n in named { self.expr(&mut n.expr); }
             }
             ExprKind::Index { recv, idx } => { self.expr(recv); self.expr(idx); }
+            ExprKind::Slice { recv, lo, hi } => {
+                self.expr(recv);
+                if let Some(a) = lo { self.expr(a); }
+                if let Some(b) = hi { self.expr(b); }
+            }
             ExprKind::RecordLit { tyargs, fields, .. } => {
                 for t in tyargs { self.ty(t); }
                 for f in fields { self.expr(&mut f.expr); }
@@ -496,6 +506,11 @@ pub(crate) fn walk_expr_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr) -> bool) 
             for n in named { walk_expr_mut(&mut n.expr, f); }
         }
         ExprKind::Index { recv, idx } => { walk_expr_mut(recv, f); walk_expr_mut(idx, f); }
+        ExprKind::Slice { recv, lo, hi } => {
+            walk_expr_mut(recv, f);
+            if let Some(a) = lo { walk_expr_mut(a, f); }
+            if let Some(b) = hi { walk_expr_mut(b, f); }
+        }
         ExprKind::RecordLit { fields, .. } => for x in fields { walk_expr_mut(&mut x.expr, f); },
         ExprKind::RecordUpdate { base, fields } => {
             walk_expr_mut(base, f);

@@ -6123,6 +6123,11 @@ pub(crate) fn expr_mentions(e: &Expr, name: &str) -> bool {
         ExprKind::Ascribe { expr, ty } => expr_mentions(expr, name) || occurs(ty, name).is_some(),
         ExprKind::CollectionLit(es) => es.iter().any(|x| expr_mentions(x, name)),
         ExprKind::Index { recv, idx } => expr_mentions(recv, name) || expr_mentions(idx, name),
+        ExprKind::Slice { recv, lo, hi } => {
+            expr_mentions(recv, name)
+                || lo.as_ref().is_some_and(|a| expr_mentions(a, name))
+                || hi.as_ref().is_some_and(|b| expr_mentions(b, name))
+        }
         ExprKind::RecordUpdate { base, fields } => expr_mentions(base, name) || fields.iter().any(|f| expr_mentions(&f.expr, name)),
         ExprKind::Dot {
             recv, tyargs, args, named, ..

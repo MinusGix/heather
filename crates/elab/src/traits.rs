@@ -1223,6 +1223,11 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
             recv: Box::new(rename_expr(m, recv)),
             idx: Box::new(rename_expr(m, idx)),
         },
+        Slice { recv, lo, hi } => Slice {
+            recv: Box::new(rename_expr(m, recv)),
+            lo: lo.as_ref().map(|a| Box::new(rename_expr(m, a))),
+            hi: hi.as_ref().map(|b| Box::new(rename_expr(m, b))),
+        },
         RecordUpdate { base, fields } => RecordUpdate {
             base: Box::new(rename_expr(m, base)),
             fields: fields
@@ -3448,6 +3453,7 @@ impl ClassesMut<'_> {
                         .chain(m.params.iter().cloned())
                         .collect(),
                     result: m.result.clone(),
+                    return_view: m.return_view.clone(),
                     decreases: m.decreases.clone(),
                     depth: m.depth.clone(),
                     unfolding: m.unfolding.clone(),
@@ -4345,6 +4351,7 @@ impl ClassesMut<'_> {
             tyvars: d.tyvars.clone(),
             params: instance_params(d),
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),

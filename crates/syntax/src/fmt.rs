@@ -73,7 +73,7 @@ pub fn format_source(src: &str) -> String {
             // `&` after an operand is the infix operator as before.
             let mode = matches!(tok.kind, TokKind::Amp)
                 && i > 0
-                && matches!(toks[i - 1].kind, TokKind::Colon | TokKind::LParen | TokKind::Comma)
+                && matches!(toks[i - 1].kind, TokKind::Colon | TokKind::LParen | TokKind::Comma | TokKind::Arrow)
                 && !matches!(next.kind, TokKind::Comma | TokKind::RParen);
             out.push_str(match if mode { Gap::Tight } else { gap_between(tok, next, roles.as_ref()) } {
                 Gap::Tight => "",

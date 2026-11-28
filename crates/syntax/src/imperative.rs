@@ -89,6 +89,12 @@ pub const MUTATED_WHOLE: &str = "\0mutated_whole";
 /// the call and the places' rebinding. One left anywhere else is refused by
 /// the elaborator, naming where it may stand.
 pub const MUTARG: &str = "\0mutarg";
+/// `move place` as a call's argument (§27.2): `\0movearg(place)`, checked
+/// against a `move` parameter of the callee and stripped during elaboration.
+pub const MOVEARG: &str = "\0movearg";
+/// `copy expr` (§27.1–27.2): `\0copy(expr)`, identity in pure meaning and
+/// accepted as an explicit copy for a `move` parameter.
+pub const COPY: &str = "\0copy";
 /// A call with `&mut` arguments, once its statement is expanded:
 /// `\0pathcall(f(\0mutarg(a), x))`, whose value is the callee's
 /// `Mutated` nest. The elaborator checks each marked argument against a
@@ -185,6 +191,7 @@ pub fn place_root(place: &Expr) -> Option<&str> {
         ExprKind::Var(x) => Some(x),
         ExprKind::Dot { recv, args: None, tyargs, named, .. } if tyargs.is_empty() && named.is_empty() => place_root(recv),
         ExprKind::Index { recv, .. } => place_root(recv),
+        ExprKind::Slice { recv, .. } => place_root(recv),
         _ => None,
     }
 }
@@ -206,6 +213,17 @@ pub fn place_update(place: &Expr, value: Expr) -> Option<(String, Expr)> {
             let span = place.span;
             let put = Expr {
                 kind: ExprKind::Dot { recv: recv.clone(), name: "put".into(), tyargs: vec![], args: Some(vec![(**idx).clone(), value]), named: vec![] },
+                span,
+            };
+            place_update(recv, put)
+        }
+        // `p[lo .. hi] := e` is `p := p.put_window(lo, e)` (with `0` when `lo`
+        // is omitted: `p[..hi] := e` and `p[..] := e`).
+        ExprKind::Slice { recv, lo, .. } => {
+            let span = place.span;
+            let start = lo.as_deref().cloned().unwrap_or_else(|| Expr { kind: ExprKind::Num(Numeral::ZERO), span });
+            let put = Expr {
+                kind: ExprKind::Dot { recv: recv.clone(), name: "put_window".into(), tyargs: vec![], args: Some(vec![start, value]), named: vec![] },
                 span,
             };
             place_update(recv, put)
@@ -1136,7 +1154,7 @@ fn place_steps(place: &Expr) -> Option<(&str, Vec<PlaceStep<'_>>)> {
             steps.push(PlaceStep::Field(name));
             Some((root, steps))
         }
-        ExprKind::Index { recv, .. } => {
+        ExprKind::Index { recv, .. } | ExprKind::Slice { recv, .. } => {
             let (root, mut steps) = place_steps(recv)?;
             steps.push(PlaceStep::Index);
             Some((root, steps))
@@ -1155,6 +1173,7 @@ pub(crate) fn place_shown(place: &Expr) -> String {
             ExprKind::Var(i) => format!("{}[{i}]", place_shown(recv)),
             _ => format!("{}[…]", place_shown(recv)),
         },
+        ExprKind::Slice { recv, .. } => format!("{}[…]", place_shown(recv)),
         _ => "_".to_string(),
     }
 }

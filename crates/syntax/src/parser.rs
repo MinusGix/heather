@@ -1355,6 +1355,7 @@ impl Parser {
             tyvars: d.tyvars.clone(),
             params,
             result: positive(call),
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -2829,6 +2830,7 @@ impl Parser {
                 tyvars: params.iter().map(|p| TyParam { name: p.clone(), level: 0, span: fspan }).collect(),
                 params: rparams,
                 result: Ty { kind: TyKind::OfExpr(Box::new(stmt)), span: fspan },
+                return_view: None,
                 decreases: None,
                 depth: None,
                 unfolding: Vec::new(),
@@ -3143,7 +3145,23 @@ impl Parser {
             // annotation is the only thing the run shares.
             let mut names: Vec<(String, Span, bool, Option<String>)> = Vec::new();
             let mut written_mut: Vec<String> = Vec::new();
+            let mut written_move: Vec<String> = Vec::new();
             loop {
+                // `move x: T`, `move mut x: T`, `move self x: T` (§27.2):
+                // ownership moves in from the caller. Contextual: a parameter
+                // named `move` is still `move: T`.
+                let is_move = self.at_kw("move") && matches!(self.nth(1), TokKind::Ident(_));
+                let move_sp = self.peek_span();
+                if is_move {
+                    if implicit {
+                        return Err(ParseError {
+                            msg: "an implicit parameter cannot be `move`: it has no argument slot \
+                                  for a caller to move into".into(),
+                            span: move_sp,
+                        });
+                    }
+                    self.bump();
+                }
                 // `self p: T` marks the parameter a method receiver fills
                 // (issues/method-receiver-position.md). `self: T` marks *and*
                 // names it, so a record method reads the Rust way; there is no
@@ -3215,8 +3233,11 @@ impl Parser {
                 let symbol = self.binder_symbol(&pname)?;
                 if is_mut {
                     self.mut_params.push((pname.clone(), is_self));
+                    written_mut.push(pname.clone());
                 }
-                if is_mut { written_mut.push(pname.clone()); }
+                if is_move {
+                    written_move.push(pname.clone());
+                }
                 names.push((pname, psp, is_self, symbol));
                 if !(matches!(self.peek(), TokKind::Comma)
                     && matches!(self.nth(1), TokKind::Ident(_)))
@@ -3226,50 +3247,51 @@ impl Parser {
                 self.bump();
             }
             self.expect(&TokKind::Colon, "`:`")?;
-            // `x: &T`, `x: &mut T` — the parameter's access mode
-            // (docs/language/ownership-design.md §10.3,
-            // docs/language/sequencing-surface-design.md §24). Only here, at
-            // the head of a parameter's annotation: no type starts with `&`,
-            // so the prefix is free, and the type is `T` in every mode. A
-            // live path is passed in and comes back out beside the result,
-            // as a `mut self` receiver does; a frozen view means the value.
+            // `x: &mut T` — exclusive write loan (§27.2,
+            // docs/language/sequencing-surface-design.md §24). Bare `x: T` is a
+            // read parameter by default; `move x: T` transfers ownership in;
+            // `x: &T` is refused with a pointer to `x: T` and `→ &{x} R`.
             let mode_sp = self.peek_span();
             let mode = if matches!(self.peek(), TokKind::Amp) {
                 self.bump();
                 if self.at_kw("mut") && !matches!(self.nth(1), TokKind::Comma | TokKind::RParen | TokKind::ColonEq) {
                     self.bump();
-                    ParamMode::Path
+                    ParamMode::Write
                 } else {
-                    ParamMode::View
+                    return Err(ParseError {
+                        msg: "parameters are read by default in Heather: write `x: T` instead of \
+                              `x: &T` (and write `→ &{x} R` on the result if it borrows from `x`)"
+                            .into(),
+                        span: mode_sp,
+                    });
                 }
             } else {
-                ParamMode::Owned
+                ParamMode::Read
             };
-            if mode != ParamMode::Owned {
-                let spelled = if mode == ParamMode::Path { "&mut" } else { "&" };
+            if mode == ParamMode::Write {
                 if implicit {
                     return Err(ParseError {
-                        msg: format!("an implicit parameter cannot be `{spelled}`: it has no argument \
-                                      slot for a caller to lend"),
+                        msg: "an implicit parameter cannot be `&mut`: it has no argument \
+                              slot for a caller to lend".into(),
                         span: mode_sp,
                     });
                 }
                 if let Some(x) = written_mut.first() {
                     return Err(ParseError {
-                        msg: if mode == ParamMode::Path {
-                            format!("`{x}` is written both `mut` and `&mut`: a `&mut` parameter is already \
-                                     updated by the body and returned to its caller, so drop the `mut`")
-                        } else {
-                            format!("`mut {x}: &T` asks a frozen view to be reassigned: a view means the \
-                                     value as lent, so take `{x}: T` to rebind it")
-                        },
+                        msg: format!("`{x}` is written both `mut` and `&mut`: a `&mut` parameter is already \
+                                      updated by the body and returned to its caller, so drop the `mut`"),
                         span: mode_sp,
                     });
                 }
-                if mode == ParamMode::Path {
-                    for (n, ..) in &names {
-                        self.mut_params.push((n.clone(), true));
-                    }
+                if let Some(x) = written_move.first() {
+                    return Err(ParseError {
+                        msg: format!("`{x}` is written both `move` and `&mut`: a parameter either moves \
+                                      ownership in (`move {x}: T`) or lends a mutable place (`{x}: &mut T`)"),
+                        span: mode_sp,
+                    });
+                }
+                for (n, ..) in &names {
+                    self.mut_params.push((n.clone(), true));
                 }
             }
             let ty = self.ty()?;
@@ -3313,7 +3335,7 @@ impl Parser {
                         span: eq.join(filled),
                     });
                 }
-                if mode == ParamMode::Path {
+                if mode == ParamMode::Write {
                     return Err(ParseError {
                         msg: "a `&mut` parameter takes no default: its argument is the caller's \
                               place, which the call updates"
@@ -3357,7 +3379,13 @@ impl Parser {
             for (name, nsp, is_self, symbol) in names {
                 // `mut self x: T` is the live-path receiver it has always
                 // been, recorded as `self x: &mut T` would be.
-                let mode = if is_self && written_mut.contains(&name) { ParamMode::Path } else { mode };
+                let mode = if is_self && written_mut.contains(&name) {
+                    ParamMode::Write
+                } else if written_move.contains(&name) {
+                    ParamMode::Move
+                } else {
+                    mode
+                };
                 let fact = positive.as_ref().map(|_| positivity_param(&name, ty.span));
                 params.push(Param {
                     name,
@@ -3506,18 +3534,55 @@ impl Parser {
         } else {
             None
         };
-        match kind {
+        let paths: Vec<String> = mut_params.iter().filter(|(_, p)| *p).map(|(n, _)| n.clone()).collect();
+        let mut return_view = None;
+        let mut result = match kind {
             DeclKind::Fn => {
-                self.expect(&TokKind::Arrow, "`->`")?;
+                if matches!(self.peek(), TokKind::Arrow) {
+                    self.bump();
+                    // `→ &{p1, p2} T` or `→ &T`: returned-view region (§27.3).
+                    if matches!(self.peek(), TokKind::Amp) {
+                        self.bump();
+                        if matches!(self.peek(), TokKind::LBrace) {
+                            self.bump();
+                            let mut places = Vec::new();
+                            if !matches!(self.peek(), TokKind::RBrace) {
+                                loop {
+                                    places.push(self.with_record_lit(true, |p| p.expr())?);
+                                    if !matches!(self.peek(), TokKind::Comma) {
+                                        break;
+                                    }
+                                    self.bump();
+                                }
+                            }
+                            self.expect(&TokKind::RBrace, "`}` to close returned-view region")?;
+                            return_view = Some(ReturnView::Places(places));
+                        } else {
+                            return_view = Some(ReturnView::Elided);
+                        }
+                    }
+                    // The declaration's body block follows immediately, so a `{` here
+                    // opens it, not a record literal in the last endpoint of a
+                    // `theorem t: a = D { … }` (docs/language/surface-records.md §6.1).
+                    self.with_record_lit(true, |p| p.ty())?
+                } else if !paths.is_empty()
+                    && (matches!(self.peek(), TokKind::LBrace)
+                        || self.at_kw("decreases")
+                        || self.at_kw("depth")
+                        || self.at_kw("unfolding"))
+                {
+                    let sp = self.peek_span();
+                    Ty { kind: TyKind::Named { name: "True".into(), args: Vec::new() }, span: sp }
+                } else {
+                    self.expect(&TokKind::Arrow, "`->`")?;
+                    unreachable!()
+                }
             }
             DeclKind::Theorem | DeclKind::Axiom => {
                 self.expect(&TokKind::Colon, "`:`")?;
+                self.with_record_lit(true, |p| p.ty())?
             }
-        }
-        // The declaration's body block follows immediately, so a `{` here
-        // opens it, not a record literal in the last endpoint of a
-        // `theorem t: a = D { … }` (docs/language/surface-records.md §6.1).
-        let mut result = self.with_record_lit(true, |p| p.ty())?;
+        };
         // A `mut self` method returns its receiver beside its result
         // (docs/language/sequencing-surface-design.md §8.2): `fn Io::read(mut self io:
         // Io, …) → R` has kernel type `Io → … → Mutated<Io, R>`.
@@ -3526,8 +3591,7 @@ impl Parser {
         // after nest in parameter order, the answer innermost, `Mutated<A,
         // Mutated<B, R>>`, which is the state a statement form's join
         // threads. One path is `Mutated<T, R>` whichever way it is written.
-        let paths: Vec<String> = mut_params.iter().filter(|(_, p)| *p).map(|(n, _)| n.clone()).collect();
-        let mut_self = params.iter().find(|p| p.is_self && p.mode == ParamMode::Path).map(|p| p.name.clone());
+        let mut_self = params.iter().find(|p| p.is_self && p.mode == ParamMode::Write).map(|p| p.name.clone());
         if !mut_params.is_empty() && kind != DeclKind::Fn {
             return Err(ParseError {
                 msg: "only a `fn` takes `mut` parameters: a theorem's parameters are not updated".into(),
@@ -3655,7 +3719,7 @@ impl Parser {
         crate::imperative::reject_residue(&body)?;
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         let span = start.join(body.span);
-        Ok(Decl { kind, is_meta, is_evidence, is_interface, partial: None, value: false, elaborates, name, tyvars, params, result, decreases, depth, unfolding, body, span })
+        Ok(Decl { kind, is_meta, is_evidence, is_interface, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
     }
 
     /// `def name<A>: T = e;`, `def name = e;` (docs/metaprogramming/value-definitions-design.md
@@ -3734,6 +3798,7 @@ impl Parser {
             tyvars,
             params,
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -3910,6 +3975,11 @@ impl Parser {
             ExprKind::Index { recv, idx } => {
                 self.hoist_in(recv, out, lifted, true)?;
                 self.hoist_in(idx, out, lifted, true)?;
+            }
+            ExprKind::Slice { recv, lo, hi } => {
+                self.hoist_in(recv, out, lifted, true)?;
+                if let Some(a) = lo { self.hoist_in(a, out, lifted, true)?; }
+                if let Some(b) = hi { self.hoist_in(b, out, lifted, true)?; }
             }
             ExprKind::RecordLit { fields, .. } => {
                 for f in fields.iter_mut() {
@@ -6341,6 +6411,26 @@ impl Parser {
     /// (`-x ^ 2` is `-(x ^ 2)`, as in mathematics and Lean): a prefix
     /// operator's operand is a [`Self::power`], not a bare postfix.
     fn prefix(&mut self) -> R<Expr> {
+        // `copy e`: explicit copy (§27.1–27.2). Contextual: `copy(x)` stays a
+        // function call and `copy` followed by punctuation stays a variable.
+        if self.at_kw("copy")
+            && matches!(
+                self.nth(1),
+                TokKind::Ident(_)
+                    | TokKind::Num(_)
+                    | TokKind::SuffixedNum(..)
+                    | TokKind::LBracket
+                    | TokKind::Str(_)
+                    | TokKind::ByteStr(_)
+                    | TokKind::Char(_)
+                    | TokKind::ByteChar(_)
+            )
+        {
+            let start = self.bump().span;
+            let inner = self.prefix()?;
+            let span = start.join(inner.span);
+            return Ok(crate::imperative::marked(crate::imperative::COPY, inner, span));
+        }
         let symbol = match self.peek() {
             TokKind::Minus => "-",
             TokKind::Bang => "!",
@@ -6583,21 +6673,47 @@ impl Parser {
                         span,
                     };
                 }
-                // `xs[i]` — indexing (docs/language/surface-fin-indexing-design.md §5.1).
-                // A pure extension: `[` opens a type (`[T; n]`) or a vector
-                // literal only in *prefix* position, and it is in the follow
-                // set of no expression production (statements end with `;`,
-                // blocks with `}`, elements and arms with `,`), so an
-                // expression followed by `[` was a parse error everywhere
-                // before this arm. No lookahead, no backtracking.
+                // `xs[i]` (indexing) and `xs[lo..hi]` / `xs[lo..]` / `xs[..hi]` / `xs[..]`
+                // (slicing, §27.2). Compositional: `xs[lo..][..len]` takes `len` elements
+                // starting at `lo`.
                 TokKind::LBracket => {
                     self.bump();
-                    let idx = self.with_record_lit(false, |p| p.expr())?;
-                    let end = self.expect(&TokKind::RBracket, "`]` (an index)")?;
+                    let saved_range = self.range_header;
+                    self.range_header = true;
+                    let parsed = (|| -> R<(Option<Box<Expr>>, Option<Box<Expr>>, bool)> {
+                        if matches!(self.peek(), TokKind::Dot) && matches!(self.nth(1), TokKind::Dot) {
+                            self.bump();
+                            self.bump();
+                            let hi = if matches!(self.peek(), TokKind::RBracket) {
+                                None
+                            } else {
+                                Some(Box::new(self.with_record_lit(false, |p| p.expr())?))
+                            };
+                            Ok((None, hi, true))
+                        } else {
+                            let first = self.with_record_lit(false, |p| p.expr())?;
+                            if matches!(self.peek(), TokKind::Dot) && matches!(self.nth(1), TokKind::Dot) {
+                                self.bump();
+                                self.bump();
+                                let hi = if matches!(self.peek(), TokKind::RBracket) {
+                                    None
+                                } else {
+                                    Some(Box::new(self.with_record_lit(false, |p| p.expr())?))
+                                };
+                                Ok((Some(Box::new(first)), hi, true))
+                            } else {
+                                Ok((Some(Box::new(first)), None, false))
+                            }
+                        }
+                    })();
+                    self.range_header = saved_range;
+                    let (lo, hi, is_slice) = parsed?;
+                    let end = self.expect(&TokKind::RBracket, "`]` (an index or slice)")?;
                     let span = e.span.join(end);
-                    e = Expr {
-                        kind: ExprKind::Index { recv: Box::new(e), idx: Box::new(idx) },
-                        span,
+                    e = if is_slice {
+                        Expr { kind: ExprKind::Slice { recv: Box::new(e), lo, hi }, span }
+                    } else {
+                        Expr { kind: ExprKind::Index { recv: Box::new(e), idx: lo.unwrap() }, span }
                     };
                 }
                 _ => break,
@@ -7272,6 +7388,11 @@ impl Parser {
                         }
                         let span = start.join(place.span);
                         args.push(crate::imperative::marked(crate::imperative::MUTARG, place, span));
+                    } else if p.at_move_arg() {
+                        let start = p.bump().span;
+                        let place = p.expr()?;
+                        let span = start.join(place.span);
+                        args.push(crate::imperative::marked(crate::imperative::MOVEARG, place, span));
                     } else {
                         match p.op_symbol_arg() {
                             Some(e) => args.push(e),
@@ -7295,6 +7416,22 @@ impl Parser {
         matches!(self.peek(), TokKind::Amp)
             && matches!(self.nth(1), TokKind::Ident(m) if m == "mut")
             && !matches!(self.nth(2), TokKind::Comma | TokKind::RParen)
+    }
+
+    /// `move` at the head of an argument, followed by an expression to move:
+    /// `f(move)`, `f(move(x))`, `f(move := 1)`, `f(move.x)` and tight
+    /// `f(move[i])` stay ordinary uses of the identifier `move`.
+    fn at_move_arg(&self) -> bool {
+        self.at_kw("move")
+            && !matches!(
+                self.nth(1),
+                TokKind::Comma
+                    | TokKind::RParen
+                    | TokKind::LParen
+                    | TokKind::ColonEq
+                    | TokKind::Dot
+            )
+            && !(matches!(self.nth(1), TokKind::LBracket) && self.tight(self.pos + 1))
     }
 
     /// `x :=` at the head of an argument. Two tokens, no lookahead beyond

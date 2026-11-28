@@ -292,6 +292,7 @@ pub(crate) fn meaning_decl(decl: &Decl, proof: Expr) -> Decl {
             kind: TyKind::Eq(Box::new(call(decl, span)), Box::new(qualified_source(decl))),
             span,
         },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),

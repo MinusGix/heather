@@ -433,6 +433,11 @@ impl<'a> Walk<'a> {
                 self.expr(recv);
                 self.expr(idx);
             }
+            ExprKind::Slice { recv, lo, hi } => {
+                self.expr(recv);
+                if let Some(a) = lo { self.expr(a); }
+                if let Some(b) = hi { self.expr(b); }
+            }
             ExprKind::RecordUpdate { base, fields } => {
                 self.expr(base);
                 for f in fields {

@@ -1487,6 +1487,9 @@ fn put_expr(w: &mut Writer, expr: &Expr) {
             w.option(args.as_ref(), |w, args| w.vec(args, put_expr)); w.vec(named, put_named_arg);
         }
         ExprKind::Index { recv, idx } => { w.byte(17); put_expr(w, recv); put_expr(w, idx); }
+        ExprKind::Slice { recv, lo, hi } => {
+            w.byte(31); put_expr(w, recv); w.option(lo.as_deref(), put_expr); w.option(hi.as_deref(), put_expr);
+        }
         ExprKind::RecordLit { name, tyargs, fields } => {
             w.byte(18); w.string(name); w.vec(tyargs, put_ty);
             w.vec(fields, |w, field| {
@@ -1552,6 +1555,11 @@ fn get_expr(r: &mut Reader<'_>) -> Result<Expr, ModuleImageDecodeError> {
                 args: r.option(|r| r.vec(get_expr))?, named: r.vec(get_named_arg)?,
             },
             17 => ExprKind::Index { recv: Box::new(get_expr(r)?), idx: Box::new(get_expr(r)?) },
+            31 => ExprKind::Slice {
+                recv: Box::new(get_expr(r)?),
+                lo: r.option(|r| Ok(Box::new(get_expr(r)?)))?,
+                hi: r.option(|r| Ok(Box::new(get_expr(r)?)))?,
+            },
             18 => ExprKind::RecordLit {
                 name: r.string()?, tyargs: r.vec(get_ty)?, fields: r.vec(|r| Ok(RecordLitField {
                     name: r.string()?, expr: get_expr(r)?, span: get_span(r)?,
@@ -1667,12 +1675,12 @@ fn put_param(w: &mut Writer, param: &Param) {
 }
 
 fn put_mode(w: &mut Writer, mode: ParamMode) {
-    w.byte(match mode { ParamMode::Owned => 0, ParamMode::View => 1, ParamMode::Path => 2 });
+    w.byte(match mode { ParamMode::Read => 0, ParamMode::Move => 1, ParamMode::Write => 2 });
 }
 
 fn get_mode(r: &mut Reader<'_>) -> Result<ParamMode, ModuleImageDecodeError> {
     match r.byte()? {
-        0 => Ok(ParamMode::Owned), 1 => Ok(ParamMode::View), 2 => Ok(ParamMode::Path),
+        0 => Ok(ParamMode::Read), 1 => Ok(ParamMode::Move), 2 => Ok(ParamMode::Write),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "parameter mode", tag }),
     }
 }
@@ -1715,6 +1723,10 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     w.string(&decl.name);
     w.vec(&decl.tyvars, |w, var| { w.string(&var.name); w.u64(var.level); put_span(w, var.span); });
     w.vec(&decl.params, put_param); put_ty(w, &decl.result);
+    w.option(decl.return_view.as_ref(), |w, rv| match rv {
+        heather_syntax::ReturnView::Elided => w.byte(0),
+        heather_syntax::ReturnView::Places(ps) => { w.byte(1); w.vec(ps, put_expr); }
+    });
     w.option(decl.decreases.as_ref(), put_expr);
     w.option(decl.depth.as_ref(), put_expr);
     w.vec(&decl.unfolding, |w, name| w.string(name));
@@ -1739,7 +1751,11 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
             family: r.string()?, name: r.string()?, span: get_span(r)?,
         }))?, name: r.string()?, tyvars: r.vec(|r| Ok(TyParam {
             name: r.string()?, level: r.u64()?, span: get_span(r)?,
-        }))?, params: r.vec(get_param)?, result: get_ty(r)?, decreases: r.option(get_expr)?, depth: r.option(get_expr)?, unfolding: r.vec(Reader::string)?,
+        }))?, params: r.vec(get_param)?, result: get_ty(r)?, return_view: r.option(|r| match r.byte()? {
+            0 => Ok(heather_syntax::ReturnView::Elided),
+            1 => Ok(heather_syntax::ReturnView::Places(r.vec(get_expr)?)),
+            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "return view", tag }),
+        })?, decreases: r.option(get_expr)?, depth: r.option(get_expr)?, unfolding: r.vec(Reader::string)?,
         body: get_block(r)?, span: get_span(r)?,
     })
 }
@@ -3167,14 +3183,14 @@ fn twice_zero(f: Z -> Z) -> Z { twice(Z0, f) }
     /// written, found by name and by the global's place (`tactic::modes`).
     #[test]
     fn parameter_modes_roundtrip_and_replay() {
-        use heather_syntax::ParamMode::{Owned, Path, View};
+        use heather_syntax::ParamMode::{Move, Read, Write};
         let mut source = Elaborator::with_prelude().expect("build prelude");
         let prefix = source.psi().clone();
         let identity = ModuleDependencyIdentity::new(vec![[0x5a; 32]]);
         let delta = source
             .elab_module_delta(
                 "modes",
-                "fn f<A>(a: &mut Nat, b: &A, c: Nat) -> Nat { a := c; c }",
+                "fn f<A>(a: &mut Nat, move b: A, c: Nat) -> Nat { a := c; c }",
                 identity.clone(),
             )
             .expect("build modes delta");
@@ -3187,7 +3203,7 @@ fn twice_zero(f: Z -> Z) -> Z { twice(Z0, f) }
         let key = crate::names::qkey("modes", "f");
         let info = target.names.global(&key).expect("f is registered");
         let modes: Vec<_> = info.params.iter().map(|p| p.mode).collect();
-        assert_eq!(modes, [Owned, Path, View, Owned]);
+        assert_eq!(modes, [Read, Write, Move, Read]);
         // What the host's `Modes` request reads, by the global's place.
         let by_abs: Vec<_> = target.names.params_at(info.abs).expect("a table").iter().map(|p| p.mode).collect();
         assert_eq!(by_abs, modes);

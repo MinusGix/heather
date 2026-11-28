@@ -368,7 +368,7 @@ impl Members<'_> {
         if self.scope.mut_call_site.get() == Some(span) {
             return Ok(());
         }
-        if self.receiver_mode_of(callee) != Some(heather_syntax::ParamMode::Path) {
+        if self.receiver_mode_of(callee) != Some(heather_syntax::ParamMode::Write) {
             return Ok(());
         }
         let method = callee.rsplit("::").next().unwrap_or(callee);
@@ -410,13 +410,13 @@ impl Members<'_> {
         let ExprKind::Dot { recv, name, args: Some(_), .. } = &call.kind else { return None };
         let own = |n: &str| cx.selfref.as_ref().filter(|s| s.matches(n)).map(|s| s.receiver_mode);
         if let Some(mode) = own(name) {
-            return Some(mode == heather_syntax::ParamMode::Path);
+            return Some(mode == heather_syntax::ParamMode::Write);
         }
         let head = self.member_head(cx, recv, name, false, call.span).ok()?;
         if let Some(mode) = own(&head) {
-            return Some(mode == heather_syntax::ParamMode::Path);
+            return Some(mode == heather_syntax::ParamMode::Write);
         }
-        self.receiver_mode_of(&head).map(|m| m == heather_syntax::ParamMode::Path)
+        self.receiver_mode_of(&head).map(|m| m == heather_syntax::ParamMode::Write)
     }
 
     /// The callee of a method call, given the receiver: `name` itself, or

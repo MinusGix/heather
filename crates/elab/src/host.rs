@@ -1081,9 +1081,9 @@ impl<B: Values> Interpreted<B> {
                 let mut out = self.call("host_modes", vec![])?;
                 for m in modes {
                     let code = match m {
-                        heather_syntax::ParamMode::Owned => 0,
-                        heather_syntax::ParamMode::View => 1,
-                        heather_syntax::ParamMode::Path => 2,
+                        heather_syntax::ParamMode::Read => 0,
+                        heather_syntax::ParamMode::Move => 1,
+                        heather_syntax::ParamMode::Write => 2,
                     };
                     out = self.call("host_modes_next", vec![out, self.lit(code)])?;
                 }
@@ -5414,6 +5414,7 @@ impl HostMut<'_> {
             tyvars: Vec::new(),
             params,
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),

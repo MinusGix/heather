@@ -994,6 +994,7 @@ pub(crate) fn branch_equations(decl: &Decl, self_name: &str, reading: Reading, f
                 tyvars: decl.tyvars.clone(),
                 params,
                 result: eq_ty(lhs.clone(), rhs, span),
+                return_view: None,
                 decreases: None,
                 depth: None,
                 unfolding: Vec::new(),

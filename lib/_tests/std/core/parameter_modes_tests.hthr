@@ -16,16 +16,31 @@ record Counter { n: Nat, log: List<Nat> }
 record Two { left: Nat, right: Nat }
 
 // ---------------------------------------------------------------------------
-// A frozen view means the value: the function is the one with `c: Counter`.
+// Read (`x: T`) and move (`move x: T`) mean the value (§27.2).
 
-fn peek(c: &Counter) → Nat { c.n }
+fn peek(c: Counter) → Nat { c.n }
 theorem peek_lit(): peek(Counter(4, [])) = 4 { refl }
 theorem peek_open(c: Counter): peek(c) = c.n { refl }
 
-fn first_or<A>(xs: &List<A>, d: A) → A {
+fn first_or<A>(move xs: List<A>, d: A) → A {
     match xs { Nil => d, Cons(x, _) => x }
 }
 theorem first_or_open<A>(x, d: A, xs: List<A>): first_or(Cons(x, xs), d) = x { refl }
+theorem first_or_move<A>(x, d: A, xs: List<A>): first_or(move Cons(x, xs), d) = x { refl }
+theorem first_or_copy<A>(x, d: A, xs: List<A>): first_or(copy Cons(x, xs), d) = x { refl }
+
+// Returned views (`→ &{...} T` and `→ &T`) keep the pure type `T` (§27.3).
+fn id_counter(c: Counter) → &{c} Counter { c }
+theorem id_counter_open(c: Counter): id_counter(c) = c { refl }
+
+fn elided_counter(c: Counter) → &Counter { c }
+theorem elided_counter_open(c: Counter): elided_counter(c) = c { refl }
+
+// Omitted `→` on a `&mut` function defaults to `True`.
+fn bump_void(a: &mut Nat, by: Nat) {
+    a := a + by;
+}
+theorem bump_void_open(x, by: Nat): bump_void(x, by) = Mutated(x + by, trivial) { refl }
 
 // ---------------------------------------------------------------------------
 // One live path: its value after the call beside the answer, `Mutated<T, R>`,
@@ -273,7 +288,7 @@ fn lend_by_fixed_receiver(x: Nat) → Nat {
 // A generator reads the modes a declaration wrote (`tactic::modes`): one per
 // parameter of its table, type parameters included, in order.
 
-fn mode_code(m: ParamMode) → Nat { match m { ByValue => 0, FrozenView => 1, LivePath => 2 } }
+fn mode_code(m: ParamMode) → Nat { match m { ByRead => 0, ByMove => 1, ByWrite => 2 } }
 
 fn same_modes(ms: List<ParamMode>, want: List<Nat>) → Bool {
     match ms {
@@ -295,7 +310,7 @@ fn modes_are(name: String, want: List<Nat>) → Tac<Expr> {
     }
 }
 
-theorem peek_modes(): True { by modes_are("peek", [1]) }
+theorem peek_modes(): True { by modes_are("peek", [0]) }
 theorem first_or_modes(): True { by modes_are("first_or", [0, 1, 0]) }
 theorem swap_sum_modes(): True { by modes_are("swap_sum", [2, 2]) }
 theorem bump_both_modes(): True { by modes_are("bump_both", [2, 2, 0]) }

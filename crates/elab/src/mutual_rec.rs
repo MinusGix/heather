@@ -835,6 +835,7 @@ impl MutualRec<'_> {
                 param("#z", g.family_ty(var("#j", span), span), span),
             ],
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -1066,6 +1067,7 @@ fn mot_decl(g: &Group, level: u64) -> Decl {
         tyvars: first.tyvars.clone(),
         params: vec![param("#j", g.members_ty(span), span)],
         result,
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1384,6 +1386,11 @@ impl<'a, 'g> Calls<'a, 'g> {
             ExprKind::Index { recv, idx } => {
                 ExprKind::Index { recv: Box::new(self.expr(recv)), idx: Box::new(self.expr(idx)) }
             }
+            ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+                recv: Box::new(self.expr(recv)),
+                lo: lo.as_ref().map(|a| Box::new(self.expr(a))),
+                hi: hi.as_ref().map(|b| Box::new(self.expr(b))),
+            },
             ExprKind::RecordLit { name, tyargs, fields } => ExprKind::RecordLit {
                 name: name.clone(),
                 tyargs: tyargs.clone(),

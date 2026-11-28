@@ -32,7 +32,7 @@ const PREC = {
 
 // Words that introduce a special form only before their fixed follower
 // (`contextual_identifier` below); elsewhere they are names.
-const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'suffices', 'require'];
+const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'suffices', 'require', 'move', 'copy'];
 
 module.exports = grammar({
   name: 'heather',
@@ -270,7 +270,7 @@ module.exports = grammar({
     // the lexer reads the word and the name has to accept it.
     // `mut x: T`, `mut self x: T` (docs/language/sequencing-surface-design.md
     // §8.2): the body may reassign `x`.
-    parameter_name: $ => seq(optional('mut'), optional('self'), field('name', choice($.identifier, ...contextualWords($))), optional(seq('as', $.operator))),
+    parameter_name: $ => seq(optional('move'), optional('mut'), optional('self'), field('name', choice($.identifier, ...contextualWords($))), optional(seq('as', $.operator))),
     binder_group: $ => seq('(', commaSep1($.parameter_run), ')'),
     implicit_binder_group: $ => seq('{', commaSep1($.parameter_run), '}'),
 

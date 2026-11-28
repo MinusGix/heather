@@ -72,8 +72,58 @@ impl PathCalls<'_> {
                 e.span,
             ));
         }
+        if unmark(e, heather_syntax::MOVEARG).is_some() {
+            return Some(err(
+                "`move` marks a call argument (`f(move x)`), not a standalone expression",
+                e.span,
+            ));
+        }
         let call = unmark(e, heather_syntax::PATHCALL)?;
         Some(self.path_call(cx, call, false, e.span))
+    }
+
+    /// Does `call` mark any argument with `move` at its top?
+    pub(crate) fn has_move_arg(call: &Expr) -> bool {
+        let args = match &call.kind {
+            ExprKind::App { args, .. } => args,
+            ExprKind::Dot { args: Some(args), .. } => args,
+            _ => return false,
+        };
+        args.iter().any(|a| unmark(a, heather_syntax::MOVEARG).is_some())
+    }
+
+    /// A call without `&mut` arguments that marks one or more arguments with
+    /// `move`: validate `move`/`copy` against `ParamMode::Move`, strip the
+    /// markers, and elaborate the call normally.
+    pub(crate) fn move_call(&self, cx: &Cx, call: &Expr, span: Span) -> R<(Term, Type, Level)> {
+        let (args, named, explicit) = match &call.kind {
+            ExprKind::App { args, named, explicit, .. } => (args, named, *explicit),
+            ExprKind::Dot { args: Some(args), named, .. } => (args, named, false),
+            _ => return err("`move` marks a call argument", span),
+        };
+        let lent = vec![false; args.len()];
+        let moved: Vec<bool> = args.iter().map(|a| unmark(a, heather_syntax::MOVEARG).is_some()).collect();
+        let copied: Vec<bool> = args.iter().map(|a| unmark(a, heather_syntax::COPY).is_some()).collect();
+        let stripped_args: Vec<Expr> = args
+            .iter()
+            .map(|a| {
+                unmark(a, heather_syntax::MOVEARG)
+                    .or_else(|| unmark(a, heather_syntax::COPY))
+                    .cloned()
+                    .unwrap_or_else(|| a.clone())
+            })
+            .collect();
+        let mut stripped = call.clone();
+        match &mut stripped.kind {
+            ExprKind::App { args, .. } => *args = stripped_args,
+            ExprKind::Dot { args: Some(args), .. } => *args = stripped_args,
+            _ => unreachable!(),
+        }
+        if !explicit {
+            let named: Vec<&str> = named.iter().map(|n| n.name.as_str()).collect();
+            self.check_modes(cx, call, &lent, &moved, &copied, &named, false, span)?;
+        }
+        self.0.elab_infer(cx, &stripped)
     }
 
     /// Does `call` lend a place at its top, `f(…, \0mutarg(a), …)`?
@@ -100,8 +150,18 @@ impl PathCalls<'_> {
             _ => return err("a `&mut` argument is lent to a call", span),
         };
         let lent: Vec<bool> = args.iter().map(|a| unmark(a, heather_syntax::MUTARG).is_some()).collect();
-        let stripped_args: Vec<Expr> =
-            args.iter().map(|a| unmark(a, heather_syntax::MUTARG).cloned().unwrap_or_else(|| a.clone())).collect();
+        let moved: Vec<bool> = args.iter().map(|a| unmark(a, heather_syntax::MOVEARG).is_some()).collect();
+        let copied: Vec<bool> = args.iter().map(|a| unmark(a, heather_syntax::COPY).is_some()).collect();
+        let stripped_args: Vec<Expr> = args
+            .iter()
+            .map(|a| {
+                unmark(a, heather_syntax::MUTARG)
+                    .or_else(|| unmark(a, heather_syntax::MOVEARG))
+                    .or_else(|| unmark(a, heather_syntax::COPY))
+                    .cloned()
+                    .unwrap_or_else(|| a.clone())
+            })
+            .collect();
         let mut stripped = call.clone();
         match &mut stripped.kind {
             ExprKind::App { args, .. } => *args = stripped_args,
@@ -110,7 +170,7 @@ impl PathCalls<'_> {
         }
         if !explicit {
             let named: Vec<&str> = named.iter().map(|n| n.name.as_str()).collect();
-            self.check_modes(cx, call, &lent, &named, candidate, span)?;
+            self.check_modes(cx, call, &lent, &moved, &copied, &named, candidate, span)?;
         }
         let (term, ty, level) = self.0.infer_mut_call(cx, &stripped)?;
         // One `Mutated` per lent place, the answer innermost, and the
@@ -144,7 +204,17 @@ impl PathCalls<'_> {
     /// parameter where, and only where, an argument is lent. Its own
     /// recursion reads the modes its declaration wrote (`SelfRef::modes`); a
     /// callee with neither (a local function) is left to the type check.
-    fn check_modes(&self, cx: &Cx, call: &Expr, lent: &[bool], named: &[&str], candidate: bool, span: Span) -> R<()> {
+    fn check_modes(
+        &self,
+        cx: &Cx,
+        call: &Expr,
+        lent: &[bool],
+        moved: &[bool],
+        copied: &[bool],
+        named: &[&str],
+        candidate: bool,
+        span: Span,
+    ) -> R<()> {
         let (callee, method) = match &call.kind {
             ExprKind::App { head, .. } => match &head.kind {
                 ExprKind::Var(f) if !cx.names.iter_inner().any(|n| n == f) => (f.clone(), false),
@@ -189,7 +259,7 @@ impl PathCalls<'_> {
         let explicit: Vec<&Slot> = table.iter().filter(|p| !p.implicit && !named.contains(&p.name.as_str())).collect();
         let explicit: Vec<&Slot> = if method {
             let subject = table.iter().filter(|p| !p.implicit && !p.is_type).position(|p| p.is_self).unwrap_or(0);
-            if !candidate && explicit.get(subject).is_some_and(|p| p.mode == ParamMode::Path) {
+            if !candidate && explicit.get(subject).is_some_and(|p| p.mode == ParamMode::Write) {
                 return err(
                     format!(
                         "`{shown}`'s receiver is a `&mut` parameter, so it comes back to its place, and this \
@@ -206,7 +276,9 @@ impl PathCalls<'_> {
         };
         for (i, p) in explicit.iter().enumerate() {
             let is_lent = lent.get(i).copied();
-            match (p.mode == ParamMode::Path, is_lent) {
+            let is_moved = moved.get(i).copied();
+            let is_copied = copied.get(i).copied().unwrap_or(false);
+            match (p.mode == ParamMode::Write, is_lent) {
                 (true, Some(false)) => {
                     return err(
                         format!(
@@ -223,6 +295,28 @@ impl PathCalls<'_> {
                         format!(
                             "`{shown}`'s parameter `{}` is not `&mut`, so nothing comes back to the place \
                              lent it: pass the value, without `&mut`",
+                            p.name
+                        ),
+                        span,
+                    );
+                }
+                _ => {}
+            }
+            match (p.mode == ParamMode::Move, is_moved) {
+                (true, Some(false)) if !is_copied => {
+                    return err(
+                        format!(
+                            "`{shown}` takes `{}` as `move`: write `move …` to transfer ownership, or \
+                             `copy …` to copy it",
+                            p.name
+                        ),
+                        span,
+                    );
+                }
+                (false, Some(true)) => {
+                    return err(
+                        format!(
+                            "`{shown}`'s parameter `{}` is not `move`: pass the value without `move`",
                             p.name
                         ),
                         span,

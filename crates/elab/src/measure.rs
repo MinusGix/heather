@@ -691,6 +691,7 @@ fn companion(decl: &Decl, name: String, params: Vec<Param>, result: Ty, body: Bl
         tyvars: decl.tyvars.clone(),
         params,
         result,
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1310,6 +1311,7 @@ pub(crate) fn lower_group(
             kind: TyKind::Univ { level: 0 },
             span,
         },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1431,6 +1433,7 @@ pub(crate) fn lower_group(
         tyvars: first.tyvars.clone(),
         params: vec![param(Z, nat_ty, span)],
         result: grp_at(var(Z, span)),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1558,7 +1561,7 @@ pub(crate) fn method_calls_as_calls(decl: &Decl, name: &str, tys: &dyn BinderTys
     // Whether the receiver comes back: its written mode (a `mut self`
     // method, or a `&mut` parameter in its place), as a dot call reads it
     // (`Members::threads_receiver`).
-    let mutated = explicit[slot].mode == heather_syntax::ParamMode::Path;
+    let mutated = explicit[slot].mode == heather_syntax::ParamMode::Write;
     // The binders a receiver may be typed over: the parameters and every
     // annotated `let`. The body is deshadowed, so one name is one binder.
     let mut scope = scope_of(decl);
@@ -1956,7 +1959,7 @@ impl<'a> Rewrite<'a> {
         }
         if passed.iter().any(|a| lent_at(a).is_some()) {
             for (a, &j) in passed.iter().zip(&positions) {
-                let path = tparams[j].mode == heather_syntax::ParamMode::Path;
+                let path = tparams[j].mode == heather_syntax::ParamMode::Write;
                 let name = &tparams[j].name;
                 match (path, lent_at(a).is_some()) {
                     (true, false) => self.fail(
@@ -2422,6 +2425,7 @@ impl<'a> Rewrite<'a> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: lt_ty(at_args.clone(), refined.clone(), span),
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -2542,6 +2546,7 @@ impl<'a> Rewrite<'a> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: unalias_ty(&g.goal, &aliases),
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -3016,6 +3021,11 @@ impl<'a> Rewrite<'a> {
                 recv: Box::new(self.expr(recv)),
                 idx: Box::new(self.expr(idx)),
             },
+            ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+                recv: Box::new(self.expr(recv)),
+                lo: lo.as_ref().map(|a| Box::new(self.expr(a))),
+                hi: hi.as_ref().map(|b| Box::new(self.expr(b))),
+            },
             ExprKind::RecordUpdate { base, fields } => ExprKind::RecordUpdate {
                 base: Box::new(self.expr(base)),
                 fields: fields
@@ -3415,6 +3425,11 @@ pub(crate) fn subst(e: &Expr, map: &[(&str, &Expr)], bound: &mut Vec<String>) ->
         ExprKind::Index { recv, idx } => ExprKind::Index {
             recv: Box::new(go(recv, bound)),
             idx: Box::new(go(idx, bound)),
+        },
+        ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+            recv: Box::new(go(recv, bound)),
+            lo: lo.as_ref().map(|a| Box::new(go(a, bound))),
+            hi: hi.as_ref().map(|b| Box::new(go(b, bound))),
         },
         ExprKind::Eq(a, b) => ExprKind::Eq(Box::new(go(a, bound)), Box::new(go(b, bound))),
         ExprKind::CollectionLit(xs) => {
@@ -5208,6 +5223,7 @@ pub(crate) fn companions(
         tyvars: decl.tyvars.clone(),
         params: ext_params,
         result: eq_ty(body_at(A, G1, H1), body_at(B, G2, H2), span),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5393,6 +5409,7 @@ pub(crate) fn companions(
             rec_at(var(W, span), var(H2, span)),
             span,
         ),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5438,6 +5455,7 @@ pub(crate) fn companions(
             rhs_source.clone(),
             span,
         ),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5655,6 +5673,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
                 tyvars: decl.tyvars.clone(),
                 params,
                 result: eq_ty(lhs.clone(), rhs, span),
+                return_view: None,
                 decreases: None,
                 depth: None,
                 unfolding: Vec::new(),

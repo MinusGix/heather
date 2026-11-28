@@ -4,7 +4,7 @@
 //! live path gives, and the refusals a whole file's parse owns, which a
 //! Heather probe cannot state (a parse error refuses the file). What the
 //! forms mean is probed in Heather, `lib/_tests/std/core/parameter_modes_tests.hthr`.
-use heather_syntax::{parse_file, Decl, Item, ParamMode, Ty, TyKind};
+use heather_syntax::{parse_file, Decl, ExprKind, Item, ParamMode, ReturnView, Ty, TyKind};
 
 fn decl(src: &str) -> Decl {
     let file = parse_file(src).unwrap_or_else(|e| panic!("{src}: {}", e.msg));
@@ -35,22 +35,24 @@ fn nest(ty: &Ty) -> Vec<String> {
 
 #[test]
 fn each_parameter_keeps_its_mode() {
-    let d = decl("fn f(a: A, b: &B, c: &mut C, mut d: D) -> R { a }");
+    let d = decl("fn f(a: A, move b: B, c: &mut C, mut d: D, move mut e: E) -> R { a }");
     let modes: Vec<ParamMode> = d.params.iter().map(|p| p.mode).collect();
-    assert_eq!(modes, [ParamMode::Owned, ParamMode::View, ParamMode::Path, ParamMode::Owned]);
+    assert_eq!(modes, [ParamMode::Read, ParamMode::Move, ParamMode::Write, ParamMode::Read, ParamMode::Move]);
     // The type is the one after the mode.
     assert!(matches!(&d.params[1].ty.kind, TyKind::Named { name, .. } if name == "B"));
     assert!(matches!(&d.params[2].ty.kind, TyKind::Named { name, .. } if name == "C"));
-    // A run of names shares the mode with the type.
+    // A run of names shares `&mut` with the type, while `move` is per entry.
     let d = decl("fn f(a, b: &mut N) -> R { a }");
-    assert!(d.params.iter().all(|p| p.mode == ParamMode::Path));
+    assert!(d.params.iter().all(|p| p.mode == ParamMode::Write));
+    let d = decl("fn f(move a, b: N) -> R { a }");
+    assert_eq!(d.params.iter().map(|p| p.mode).collect::<Vec<_>>(), [ParamMode::Move, ParamMode::Read]);
 }
 
 #[test]
 fn mut_self_is_a_live_path_and_its_result_is_unchanged() {
     for src in ["fn T::m(mut self t: T, n: N) -> R { n }", "fn T::m(self t: &mut T, n: N) -> R { n }"] {
         let d = decl(src);
-        assert_eq!(d.params[0].mode, ParamMode::Path, "{src}");
+        assert_eq!(d.params[0].mode, ParamMode::Write, "{src}");
         assert!(d.params[0].is_self, "{src}");
         assert_eq!(nest(&d.result).len(), 2, "{src}: {:?}", d.result);
     }
@@ -80,9 +82,33 @@ fn live_paths_nest_in_parameter_order() {
     let shown = nest(&d.result);
     assert_eq!(shown.len(), 3, "{shown:?}");
     assert!(shown[0].contains("\"A\"") && shown[1].contains("\"B\"") && shown[2].contains("\"R\""), "{shown:?}");
-    // A frozen view leaves the result alone.
-    let d = decl("fn f(a: &A) -> R { a }");
+    // A read parameter leaves the result alone.
+    let d = decl("fn f(a: A) -> R { a }");
     assert_eq!(nest(&d.result).len(), 1);
+    // Omitted `->` on a `&mut` function defaults to `True`.
+    let d = decl("fn copy_span(src: B, dst: &mut B) { dst := src; }");
+    let shown = nest(&d.result);
+    assert!(shown.len() == 2 && shown[0].contains("\"B\"") && shown[1].contains("\"True\""), "{shown:?}");
+}
+
+#[test]
+fn returned_views_and_slices_and_move_copy_parse() {
+    let d = decl("fn idref(x: B) -> &{x} B { x }");
+    assert!(matches!(&d.return_view, Some(ReturnView::Places(ps)) if ps.len() == 1));
+    let d = decl("fn slice_of(xs: B, lo, hi: N) -> &{xs[lo..hi]} B { xs[lo..hi] }");
+    assert!(matches!(&d.return_view, Some(ReturnView::Places(ps)) if ps.len() == 1 && matches!(ps[0].kind, ExprKind::Slice { .. })));
+    let d = decl("fn either(a, b: B) -> &{a, b} B { a }");
+    assert!(matches!(&d.return_view, Some(ReturnView::Places(ps)) if ps.len() == 2));
+    let d = decl("fn elided(x: B) -> &B { x }");
+    assert!(matches!(&d.return_view, Some(ReturnView::Elided)));
+    // Double slicing `xs[lo..][..len]` and `&mut xs[lo..][..len]` parse cleanly.
+    let d = decl("fn win(xs: B, lo, len: N) -> B { xs[lo..][..len] }");
+    assert!(matches!(d.body.result.kind, ExprKind::Slice { lo: None, hi: Some(_), .. }));
+    let parsed = format!("{:?}", parse_file("fn f(out: &mut B, src: B, lo, n: N) { g(src, &mut out[lo..][..n]); }").unwrap());
+    assert!(parsed.contains("\\0mutarg") && parsed.contains("\\0pathcall"), "{parsed}");
+    // `move x` and `copy x` at call sites.
+    let parsed = format!("{:?}", parse_file("fn f(v: &mut V, move x: A) { push(&mut v, move x); push(&mut v, copy x); }").unwrap());
+    assert!(parsed.contains("\\0movearg") && parsed.contains("\\0copy"), "{parsed}");
 }
 
 #[test]
@@ -161,9 +187,10 @@ fn the_places_of_one_call_are_apart() {
 #[test]
 fn a_mode_is_written_where_an_argument_is_lent() {
     refused("fn f({x: &mut N}) -> N { 0 }", "an implicit parameter cannot be `&mut`");
-    refused("fn f({x: &N}) -> N { 0 }", "an implicit parameter cannot be `&`");
+    refused("fn f({move x: N}) -> N { 0 }", "an implicit parameter cannot be `move`");
+    refused("fn f(x: &N) -> N { 0 }", "parameters are read by default");
     refused("fn f(mut x: &mut N) -> N { 0 }", "written both `mut` and `&mut`");
-    refused("fn f(mut x: &N) -> N { 0 }", "asks a frozen view to be reassigned");
+    refused("fn f(move x: &mut N) -> N { 0 }", "written both `move` and `&mut`");
     refused("fn f(x: &mut N := 1) -> N { 0 }", "a `&mut` parameter takes no default");
     refused("theorem t(x: &mut N): P { p }", "only a `fn` takes `mut` parameters");
     // A `mut self` receiver beside other live paths stands first among them,
@@ -172,8 +199,6 @@ fn a_mode_is_written_where_an_argument_is_lent() {
     let d = decl("fn T::m(mut self t: T, n: N, b: &mut B) -> R { n }");
     let shown = nest(&d.result);
     assert!(shown.len() == 3 && shown[0].contains("\"T\"") && shown[1].contains("\"B\""), "{shown:?}");
-    // A frozen view is a theorem's parameter as well as a function's.
-    decl("theorem t(x: &N): P { p }");
 }
 
 #[test]

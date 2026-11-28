@@ -1649,6 +1649,11 @@ pub(crate) fn mentions_free(e: &Expr, names: &[String], bound: &mut Vec<String>)
         ExprKind::Index { recv, idx } => {
             mentions_free(recv, names, bound) || mentions_free(idx, names, bound)
         }
+        ExprKind::Slice { recv, lo, hi } => {
+            mentions_free(recv, names, bound)
+                || lo.as_ref().is_some_and(|a| mentions_free(a, names, bound))
+                || hi.as_ref().is_some_and(|b| mentions_free(b, names, bound))
+        }
         ExprKind::RecordUpdate { base, fields } => {
             mentions_free(base, names, bound) || fields.iter().any(|f| mentions_free(&f.expr, names, bound))
         }

@@ -215,7 +215,7 @@ fn found_at_entry(fact: &Param, at: Span) -> Expr {
 /// docs/language/sequencing-surface-design.md §24), whose value the result
 /// carries instead.
 fn mut_receiver(decl: &Decl) -> Option<&Param> {
-    if decl.params.iter().any(|p| p.mode == heather_syntax::ParamMode::Path && !p.is_self) {
+    if decl.params.iter().any(|p| p.mode == heather_syntax::ParamMode::Write && !p.is_self) {
         return None;
     }
     decl.params.iter().find(|p| p.is_self)
@@ -867,6 +867,7 @@ impl<'a> Lift<'a> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: step_ty,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -1065,6 +1066,7 @@ impl Lift<'_> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: state_ty,
+            return_view: None,
             decreases: Some(measure.clone()),
             depth: None,
             body: again,
@@ -1261,6 +1263,7 @@ impl Lift<'_> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: pass_ty,
+            return_view: None,
             decreases: None,
             depth: None,
             body: Block { stmts, result: Box::new(tested), ons: vec![], span },
@@ -1460,6 +1463,7 @@ impl Lift<'_> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             body: Block { stmts: vec![], result: Box::new(body), ons: vec![], span },
@@ -1779,7 +1783,7 @@ impl Lift<'_> {
         // after only the captures its type names (`n` of `Bytes(n)`).
         let named = named_first(&mut captures, &r.ty);
         params.extend(captures[..named].iter().map(|(n, t)| param(n, t.clone(), span)));
-        params.push(Param { is_self: true, mode: heather_syntax::ParamMode::Path, ..param(&r.name, r.ty.clone(), span) });
+        params.push(Param { is_self: true, mode: heather_syntax::ParamMode::Write, ..param(&r.name, r.ty.clone(), span) });
         params.extend(captures[named..].iter().map(|(n, t)| param(n, t.clone(), span)));
         params.push(param(o, o_ty.clone(), span));
         params.extend(facts.iter().cloned());
@@ -1870,6 +1874,7 @@ impl Lift<'_> {
             tyvars: self.decl.tyvars.clone(),
             params: params.clone(),
             result,
+            return_view: None,
             decreases: Some(measure.clone()),
             depth: None,
             body: Block { stmts: vec![], result: Box::new(branch), ons: vec![], span },
@@ -1958,6 +1963,7 @@ impl Lift<'_> {
                     tyvars: self.decl.tyvars.clone(),
                     params: theorem_params.clone(),
                     result: stated,
+                    return_view: None,
                     decreases: None,
                     depth: None,
                     body: Block { stmts: vec![], result: Box::new(proof), ons: vec![], span },
@@ -2411,7 +2417,7 @@ impl Lift<'_> {
             Some((r, other)) => {
                 // The receiver first, after only the captures its type names.
                 params.extend(captures[..named].iter().map(|(n, t)| param(n, t.clone(), span)));
-                params.push(Param { is_self: true, mode: heather_syntax::ParamMode::Path, ..param(&r.name, r.ty.clone(), span) });
+                params.push(Param { is_self: true, mode: heather_syntax::ParamMode::Write, ..param(&r.name, r.ty.clone(), span) });
                 params.extend(captures[named..].iter().map(|(n, t)| param(n, t.clone(), span)));
                 let other = other.map(|k| (vars[k], state_tys[k].clone()));
                 if let Some((o, t)) = &other {
@@ -2551,6 +2557,7 @@ impl Lift<'_> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result,
+            return_view: None,
             decreases: Some(measure),
             depth: None,
             body: Block { stmts: vec![], result: Box::new(branch), ons: vec![], span },
@@ -2819,6 +2826,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
         tyvars: decl.tyvars.clone(),
         params: decl.params.clone(),
         result: Ty { kind: TyKind::Eq(Box::new(lhs), Box::new(rhs)), span },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),

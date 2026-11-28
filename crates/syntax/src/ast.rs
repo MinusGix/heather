@@ -526,6 +526,10 @@ pub struct Decl {
     pub params: Vec<Param>,
     /// Return type of a `fn`, statement of a `theorem`.
     pub result: Ty,
+    /// `→ &{x} T`, `→ &{line[lo .. hi]} List<u8>`, or `→ &T`: returned-view
+    /// region annotation on a `fn` (§27.3). Pure meaning is still `result`;
+    /// the ownership checker and reflector read this metadata.
+    pub return_view: Option<ReturnView>,
     /// `decreases e` — a `Nat` measure justifying recursion the structural
     /// checker declines (docs/language/recursion/termination-measures-design.md). The body is
     /// then elaborated as strong induction on a bound for `e`, and every
@@ -707,22 +711,31 @@ pub struct Param {
     pub span: Span,
 }
 
-/// A parameter's access mode (docs/language/ownership-design.md §10.3,
-/// docs/language/sequencing-surface-design.md §24). The meaning of the first
-/// two is the value; a live path's is the value going in and its value after
-/// the call coming back out beside the answer (`Mutated`), which is what
-/// `mut self` has always meant.
+/// Returned-view region annotation on a `fn` (§27.3): `→ &T` (elided, unique
+/// candidate parameter) or `→ &{p1, p2, …} T` (lives inside the named places).
+#[derive(Debug, Clone)]
+pub enum ReturnView {
+    /// `→ &T`
+    Elided,
+    /// `→ &{p1, p2, …} T`
+    Places(Vec<Expr>),
+}
+
+/// A parameter's access mode (docs/language/ownership-design.md §2, archive §27.2,
+/// docs/language/sequencing-surface-design.md §24). Bare `x: T` is a shared read
+/// (loan or register copy), `move x: T` transfers ownership in, and `x: &mut T`
+/// (or `mut self x: T`) is an exclusive write loan whose updated value comes back
+/// beside the answer (`Mutated`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ParamMode {
-    /// `x: T`, and `mut x: T` (whose `mut` lets the body rebind `x`; the
-    /// caller hands over the value either way).
+    /// `x: T`, and `mut x: T` (read parameter; `mut` allows local rebinding).
     #[default]
-    Owned,
-    /// `x: &T`: a frozen view, meaning the value.
-    View,
-    /// `x: &mut T` or `mut self x: T`: a live path, whose value after the
-    /// call is returned to the caller's place.
-    Path,
+    Read,
+    /// `move x: T`, and `move mut x: T`: ownership transfers from the caller.
+    Move,
+    /// `x: &mut T` or `mut self x: T`: exclusive write loan, updated value
+    /// returned to the caller's place.
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1394,6 +1407,11 @@ pub enum ExprKind {
     /// `[T; n]` in type position, a collection literal in expression position —
     /// are unaffected: `[` is disambiguated by position, never by lookahead.
     Index { recv: Box<Expr>, idx: Box<Expr> },
+    /// `xs[lo .. hi]`, `xs[lo ..]`, `xs[.. hi]`, `xs[..]` — slicing/windowing
+    /// (§27.2). Compositional: `xs[lo..][..len]` takes `len` elements from `lo`.
+    /// Lowers to `.window(lo, hi)` when read and `.put_window(lo, v)` when
+    /// assigned or lent `&mut`.
+    Slice { recv: Box<Expr>, lo: Option<Box<Expr>>, hi: Option<Box<Expr>> },
     /// `D { f: e, … }` or `D<T, …> { f: e, … }` — a record literal
     /// (docs/language/surface-records.md §6). Fields may be written in any order; they
     /// are permuted into declaration order in front of the ordinary tier-0

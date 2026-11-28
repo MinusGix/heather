@@ -220,12 +220,12 @@ inductive DeclForm {
 record Param { x: LocalRef, implicit: Bool }
 
 // How a declared parameter's argument is accessed, as the declaration wrote
-// it (docs/language/ownership-design.md §10.3,
-// docs/language/sequencing-surface-design.md §24): owned (`x: T`), a frozen
-// view (`x: &T`), or a live path (`x: &mut T`, `mut self x: T`), whose value
-// after the call comes back beside the answer. The type is `T` in every
-// mode, so this is read off the declaration (`Modes`), never its type.
-inductive ParamMode { ByValue, FrozenView, LivePath }
+// it (docs/language/ownership-design.md §2, archive §27.2,
+// docs/language/sequencing-surface-design.md §24): shared read (`x: T`),
+// move (`move x: T`), or exclusive write loan (`x: &mut T`, `mut self x: T`),
+// whose value after the call comes back beside the answer. The type is `T` in
+// every mode, so this is read off the declaration (`Modes`), never its type.
+inductive ParamMode { ByRead, ByMove, ByWrite }
 
 record Decl { form: DeclForm, name: String, params: List<Param>, result: Expr, body: Expr }
 
@@ -1535,12 +1535,11 @@ fn host_sat_model_next(a: Answer, b: Nat) → Answer {
 
 fn host_sat_refused(why: String) → Answer { ASat(Refused(why)) }
 
-// `Modes`' answer, a parameter at a time: 0 owned, 1 a frozen view, 2 a
-// live path.
+// `Modes`' answer, a parameter at a time: 0 read, 1 move, 2 write (`&mut`).
 fn host_modes() → Answer { AModes(Accepted([])) }
 
 fn host_modes_next(a: Answer, m: Nat) → Answer {
-    let mode = match m { Zero => ByValue, Succ(k) => match k { Zero => FrozenView, Succ(_) => LivePath } };
+    let mode = match m { Zero => ByRead, Succ(k) => match k { Zero => ByMove, Succ(_) => ByWrite } };
     match a {
         AModes(c) => match c { Accepted(ms) => AModes(Accepted(ms ++ [mode])), Refused(_) => a },
         _ => a,
