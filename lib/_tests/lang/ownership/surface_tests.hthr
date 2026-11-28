@@ -1,0 +1,107 @@
+// End-to-end probes of the §27 ownership surface + `owned fn` reflector
+// (docs/language/ownership-design.md §2, lib/lang/ownership/owned.hthr):
+// real Heather source functions using `x: T` (read), `move x: T` (move),
+// `x: &mut T` (write, with omitted `→`), `copy x`, `xs[lo..hi]` /
+// `xs[lo..][..len]` slicing, and `→ &{...} T` returned views — reflected
+// into `body::Func`, checked by `checker.hthr`, and lowered by `placement.hthr`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import tactic;
+import owned;
+
+// ---------------------------------------------------------------------------
+// 1. Word arithmetic (`u64`): reflected, checked, AND placed into `bytes_level`!
+
+owned fn add_u64(a, b: u64) → u64 {
+    a + b
+}
+
+theorem add_u64_val(): add_u64(BitVec::ofNat(3), BitVec::ofNat(4)) = BitVec::ofNat(7) { refl }
+theorem add_u64_checked(): owned::check_ok(add_u64::ir) = True { add_u64::checked }
+theorem add_u64_placed(): owned::place_ok(add_u64::ir) = True { add_u64::placed }
+
+// ---------------------------------------------------------------------------
+// 2. Branching (`if`/`Join`) on `u64`: reflected, checked, AND placed!
+
+owned fn max_u64(a, b: u64) → u64 {
+    if a.unsigned_lt_bit(b) { b } else { a }
+}
+
+theorem max_u64_val(): max_u64(BitVec::ofNat(2), BitVec::ofNat(9)) = BitVec::ofNat(9) { refl }
+theorem max_u64_checked(): owned::check_ok(max_u64::ir) = True { max_u64::checked }
+theorem max_u64_placed(): owned::place_ok(max_u64::ir) = True { max_u64::placed }
+
+// ---------------------------------------------------------------------------
+// 3. Byte buffer read + slice (`xs[lo..hi]` and compositional `xs[lo..][..len]`):
+
+owned fn first_in_slice(xs: List<u8>, lo, hi: Nat) → u8 {
+    let w = xs[lo..hi];
+    w.nth(0).unwrap_or(BitVec::ofNat(0))
+}
+
+theorem first_in_slice_val():
+    first_in_slice([BitVec::ofNat(10), BitVec::ofNat(20), BitVec::ofNat(30)], 1, 3) = BitVec::ofNat(20)
+{ refl }
+
+theorem first_in_slice_checked(): owned::check_ok(first_in_slice::ir) = True { first_in_slice::checked }
+
+// Compositional double slicing `xs[lo..][..len]` (no off-by-one!):
+fn slice_by_len(xs: List<Nat>, lo, len: Nat) → &{xs[lo..][..len]} List<Nat> {
+    xs[lo..][..len]
+}
+
+theorem slice_by_len_val(): slice_by_len([10, 20, 30, 40, 50], 1, 3) = [20, 30, 40] { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Mutable window write (`&mut`, omitted `→`, `xs[lo..hi] := v`):
+
+owned fn patch_window(dst: &mut List<Nat>, src: List<Nat>, lo: Nat) {
+    let w = src[0..2];
+    dst[lo..lo + 2] := w;
+}
+
+theorem patch_window_val(): patch_window([1, 2, 3, 4], [9, 8, 7], 1).after = [1, 9, 8, 4] { refl }
+theorem patch_window_checked(): owned::check_ok(patch_window::ir) = True { patch_window::checked }
+
+// ---------------------------------------------------------------------------
+// 5. `move` parameter + `copy` call-site transfer:
+
+owned fn take_buf(move xs: List<u8>) → List<u8> { xs }
+
+theorem take_buf_checked(): owned::check_ok(take_buf::ir) = True { take_buf::checked }
+theorem take_buf_move(): take_buf(move [BitVec::ofNat(1), BitVec::ofNat(2)]) = [BitVec::ofNat(1), BitVec::ofNat(2)] { refl }
+theorem take_buf_copy(): take_buf(copy [BitVec::ofNat(3)]) = [BitVec::ofNat(3)] { refl }
+
+// ---------------------------------------------------------------------------
+// 6. Surface refusals (`return_view` validation + `move` mode enforcement):
+
+// expect-error: returned-view region `&{…}` names `ghost`, which is not a parameter of `bad_view`
+fn bad_view(xs: List<Nat>) → &{ghost} List<Nat> { xs }
+
+// expect-error: elided returned view `→ &T` on `bad_elided` needs an explicit parameter
+fn bad_elided() → &Nat { 0 }
+
+// expect-error: `first_in_slice`'s parameter `xs` is not `move`
+fn bad_move_on_read(xs: List<u8>) → u8 { first_in_slice(move xs, 0, 1) }
+
+fn add_into_buf(dst: &mut List<Nat>, move src: List<Nat>) {
+    dst[0..1] := src[0..1];
+}
+
+// expect-error: `add_into_buf` takes `src` as `move`: write `move …` to transfer ownership, or `copy …` to copy it
+fn bad_missing_move(dst: &mut List<Nat>, src: List<Nat>) {
+    add_into_buf(&mut dst, src);
+}
+
+// ---------------------------------------------------------------------------
+// 7. Checker-level ownership refusal through `owned fn`:
+//    returning a read-only (`x: List<u8>`) buffer as an owned value fails
+//    `checker.hthr` (`WOwn`), whereas `move xs: List<u8>` (`take_buf`) passes.
+
+// expect-error: `owned fn bad_return_read` refused: ownership / aliasing check failed
+owned fn bad_return_read(xs: List<u8>) → List<u8> { xs }
