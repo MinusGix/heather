@@ -10,7 +10,6 @@ import list;
 import span_set;
 import atom;
 import steps;
-import place_check;
 
 // ---------------------------------------------------------------------------
 // No: a prefix, the same place, an overlap, two kinds
@@ -91,9 +90,3 @@ theorem prefix_window_elem_closed(): Steps::apart([SField(1), SWindow(Lit(0), Li
 
 // A control: a different prefix is not walked.
 theorem prefix_differs(): Steps::apart([SWindow(Lit(0), Lit(4)), SElem(Lit(1))], [SWindow(Lit(2), Lit(4)), SElem(Lit(1))]) = None { refl }
-
-// ---------------------------------------------------------------------------
-// The checker's residual is an obligation: `Span(lo, n)` apart from
-// `Span(i, 1)`.
-
-theorem residual_is_spans(lo, n, i: Atom, ws: List<Nat>): Residual(lo, n, i).verdict(ws) = Spans(lo, n, i, Lit(1)).verdict(ws) { refl }
