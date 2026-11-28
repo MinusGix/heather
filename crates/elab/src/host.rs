@@ -532,6 +532,38 @@ pub enum Request {
     Sat(RExpr, u64),
     /// A declared global's parameter modes, by its reference.
     Modes(u64),
+    /// A declared global's returned-view annotation (`→ &{…} T` or `→ &T`).
+    ReturnView(u64),
+}
+
+/// One atom in a returned-view place (`tactic::ViewAtom`).
+#[derive(Clone, Debug)]
+pub enum ViewAtomData {
+    Lit(u64),
+    Param(u64),
+}
+
+/// One step in a returned-view place (`tactic::ViewStep`).
+#[derive(Clone, Debug)]
+pub enum ViewStepData {
+    Field(String),
+    Elem(ViewAtomData),
+    Slice(Option<ViewAtomData>, Option<ViewAtomData>),
+}
+
+/// One place in a returned-view annotation (`tactic::ViewPlace`).
+#[derive(Clone, Debug)]
+pub struct ViewPlaceData {
+    pub root: u64,
+    pub steps: Vec<ViewStepData>,
+}
+
+/// A declared global's returned-view annotation (`tactic::ReturnViewInfo`).
+#[derive(Clone, Debug)]
+pub enum ReturnViewData {
+    None,
+    Elided,
+    Places(Vec<ViewPlaceData>),
 }
 
 /// The solver's verdict, as `Sat` answers it (`tactic::SatVerdict`): a
@@ -619,6 +651,8 @@ pub enum Answer {
     Sat(Result<SatView, String>),
     /// A declared global's parameter modes (`Modes`), in its table's order.
     Modes(Result<Vec<heather_syntax::ParamMode>, String>),
+    /// A declared global's returned-view annotation (`ReturnView`).
+    ReturnView(Result<ReturnViewData, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -1090,6 +1124,38 @@ impl<B: Values> Interpreted<B> {
                 Ok(out)
             }
             Answer::Modes(Err(why)) => self.call("host_no_modes", vec![self.string_value(why)?]),
+            Answer::ReturnView(Ok(ReturnViewData::None)) => self.call("host_rv_none", vec![]),
+            Answer::ReturnView(Ok(ReturnViewData::Elided)) => self.call("host_rv_elided", vec![]),
+            Answer::ReturnView(Ok(ReturnViewData::Places(places))) => {
+                let mut out = self.call("host_rv_places", vec![])?;
+                let opt_atom = |a: &Option<ViewAtomData>| match a {
+                    None => (0u64, 0u64),
+                    Some(ViewAtomData::Lit(n)) => (1u64, *n),
+                    Some(ViewAtomData::Param(i)) => (2u64, *i),
+                };
+                for p in places {
+                    out = self.call("host_rv_place", vec![out, self.lit(p.root)])?;
+                    for step in &p.steps {
+                        out = match step {
+                            ViewStepData::Field(name) => self.call("host_rv_field", vec![out, self.string_value(name)?])?,
+                            ViewStepData::Elem(atom) => {
+                                let (k, v) = match atom {
+                                    ViewAtomData::Lit(n) => (0u64, *n),
+                                    ViewAtomData::Param(i) => (1u64, *i),
+                                };
+                                self.call("host_rv_elem", vec![out, self.lit(k), self.lit(v)])?
+                            }
+                            ViewStepData::Slice(lo, hi) => {
+                                let (lk, lv) = opt_atom(lo);
+                                let (hk, hv) = opt_atom(hi);
+                                self.call("host_rv_slice", vec![out, self.lit(lk), self.lit(lv), self.lit(hk), self.lit(hv)])?
+                            }
+                        };
+                    }
+                }
+                Ok(out)
+            }
+            Answer::ReturnView(Err(why)) => self.call("host_no_rv", vec![self.string_value(why)?]),
         }
     }
 
@@ -1235,6 +1301,7 @@ impl<B: Values> Interpreted<B> {
                 Ok(Step::Ask(Request::Branches(e, self.nat_of("host_handle", vec![tree])?)))
             }
             40 => Ok(Step::Ask(Request::Modes(self.nat_of("host_handle", vec![tree])?))),
+            41 => Ok(Step::Ask(Request::ReturnView(self.nat_of("host_handle", vec![tree])?))),
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -2480,6 +2547,7 @@ impl Host<'_> {
                 Request::Holes(e, n) => Answer::Holes(refusable(self.holes_request(run, &e, n))?),
                 Request::Body(g) => Answer::Handle(refusable(self.body_request(run, g))?),
                 Request::Modes(g) => Answer::Modes(refusable(self.modes_request(run, g))?),
+                Request::ReturnView(g) => Answer::ReturnView(refusable(self.return_view_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
@@ -2943,6 +3011,83 @@ impl Host<'_> {
             return Err(Fault::Ill(format!("`{name}` has no declared parameter table")));
         };
         Ok(params.iter().map(|p| p.mode).collect())
+    }
+
+    fn return_view_request(&self, run: &mut Run, g: u64) -> Result<ReturnViewData, Fault> {
+        let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
+        let GlobalKey::At(abs) = key else {
+            return Err(Fault::Ill("a type or a kernel former has no return view".into()));
+        };
+        let Some(qname) = self.names.global_name_at(abs as u32) else {
+            return Err(Fault::Ill("this global has no declared name".into()));
+        };
+        let decl = match crate::names::split_qual(qname) {
+            Some((m, base)) => self.names.surface_decl_in(m, base),
+            None => self.names.surface_decl(qname),
+        };
+        let Some(decl) = decl else {
+            return Ok(ReturnViewData::None);
+        };
+        let Some(rv) = &decl.return_view else {
+            return Ok(ReturnViewData::None);
+        };
+        let Some(params) = self.names.params_at(abs as u32) else {
+            return Err(Fault::Ill(format!("`{qname}` has no declared parameter table")));
+        };
+        let param_idx = |name: &str| -> Result<u64, Fault> {
+            params
+                .iter()
+                .position(|p| p.name == name)
+                .map(|i| i as u64)
+                .ok_or_else(|| Fault::Ill(format!("returned view names `{name}`, which is not a parameter of `{qname}`")))
+        };
+        let atom_of = |e: &heather_syntax::Expr| -> Result<ViewAtomData, Fault> {
+            match &e.kind {
+                heather_syntax::ExprKind::Num(n) => n
+                    .as_u64()
+                    .map(ViewAtomData::Lit)
+                    .ok_or_else(|| Fault::Ill("returned-view index literal out of range".into())),
+                heather_syntax::ExprKind::Var(name) => param_idx(name).map(ViewAtomData::Param),
+                _ => Err(Fault::Ill("unsupported index expression in returned-view place".into())),
+            }
+        };
+        fn walk_place(
+            e: &heather_syntax::Expr,
+            param_idx: &dyn Fn(&str) -> Result<u64, Fault>,
+            atom_of: &dyn Fn(&heather_syntax::Expr) -> Result<ViewAtomData, Fault>,
+        ) -> Result<ViewPlaceData, Fault> {
+            match &e.kind {
+                heather_syntax::ExprKind::Var(name) => Ok(ViewPlaceData { root: param_idx(name)?, steps: Vec::new() }),
+                heather_syntax::ExprKind::Dot { recv, name, args: None, .. } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    p.steps.push(ViewStepData::Field(name.clone()));
+                    Ok(p)
+                }
+                heather_syntax::ExprKind::Index { recv, idx, .. } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    p.steps.push(ViewStepData::Elem(atom_of(idx)?));
+                    Ok(p)
+                }
+                heather_syntax::ExprKind::Slice { recv, lo, hi } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    let lo = lo.as_deref().map(atom_of).transpose()?;
+                    let hi = hi.as_deref().map(atom_of).transpose()?;
+                    p.steps.push(ViewStepData::Slice(lo, hi));
+                    Ok(p)
+                }
+                _ => Err(Fault::Ill("unsupported place expression in returned-view annotation".into())),
+            }
+        }
+        match rv {
+            heather_syntax::ReturnView::Elided => Ok(ReturnViewData::Elided),
+            heather_syntax::ReturnView::Places(places) => {
+                let mut out = Vec::with_capacity(places.len());
+                for p in places {
+                    out.push(walk_place(p, &param_idx, &atom_of)?);
+                }
+                Ok(ReturnViewData::Places(out))
+            }
+        }
     }
 
     fn body_request(&self, run: &mut Run, g: u64) -> Result<u64, Fault> {
