@@ -395,8 +395,9 @@ fn SafeAt(tys: Nat → Type, p: Prog(tys), g: Nat, fuel: Nat) → Type {
             Heap::Kept(tys, h, a.heap) ∧
             Value::Views(tys, p.strs, h.len(), a.heap, vs, Dyn::ixs(tys, ds ++ p.w(g, ds)), (p.fns(g)).sig.results, a.results) ∧
             Value::OwnedApart(tys, (p.fns(g)).sig.results, a.results) ∧
-            Dyn::Coded(tys, (p.w(g, ds)).take((p.fns(g)).sig.results.len()), (p.fns(g)).sig.res_params())) ∧
-        (match p.need(g) as λ _ => Type { Some(_) => True, None => (io2: Io) → p.run(tys, fuel, g, vs, h, io) = Going(io2) → p.reaches(g, ds, io2.past) })))
+            Dyn::Coded(tys, (p.w(g, ds)).take((p.fns(g)).sig.results.len()), (p.fns(g)).sig.res_params()) ∧
+            (a.io = io)) ∧
+        (match p.need(g) as λ _ => Type { Some(_) => True, None => (io2: Io) → p.run(tys, fuel, g, vs, h, io) = Going(io2) → io2 = io })))
 }
 
 // Safety relative to the callees' at less fuel.
@@ -439,6 +440,6 @@ fn Prog::Coded(tys: Nat → Type, p: Prog(tys)) → Type {
 // argument list meeting the function's precondition, give the function's
 // safety.
 fn CheckSound(tys: Nat → Type, check: Checker(tys)) → Type<1> {
-    (p: Prog(tys)) → Prog::Pinned(tys, p) → Prog::Coded(tys, p) → (g: Nat) → (d: Owes) → check(p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g, p.fns(g)) = Some(d) →
+    (p: Prog(tys)) → StrsLaws(tys, p.strs) → Prog::Pinned(tys, p) → Prog::Coded(tys, p) → (g: Nat) → (d: Owes) → check(p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g, p.fns(g)) = Some(d) →
         ((args: List<Dyn(tys)>) → Dyn::Coded(tys, args, (p.fns(g)).sig.params) → p.pres(g, args) → d.Due(tys, Prog::ctx(tys, p, g, args), p.fns(g))) → Safety(tys, p, g)
 }

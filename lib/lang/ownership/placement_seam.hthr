@@ -339,7 +339,7 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
     let p = prog_of_list(tys, strs, fs, w, pres, need, prim, reaches);
     let all: ((g: Nat) → Safety(tys, p, g)) = λ g => {
         let c = pc.right.right(g);
-        cs(p, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
+        cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
     };
     let tracks = lower_program_tracks<M>(placed, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks, depth_rooms(placed.routines),
         depth_rooms_lawful(placed.routines));

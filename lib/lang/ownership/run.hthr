@@ -423,20 +423,23 @@ fn Run::prim(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), g: Nat, vs: Li
 }
 
 // The calls of a run at a fuel: each runs its callee with its own calls at
-// one less, or a primitive natively; out of fuel, a call is going with the
-// world so far.
+// one less, or a primitive natively; out of fuel, a non-primitive call is going
+// with the world so far.
 fn Run::calls(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: Callees(tys), prim: Nat → Bool, fuel: Nat) → Caller(tys) {
-    match fuel {
-        Zero => λ _ _ _ io => Going(io),
-        Succ(f) => λ g vs h io => match prim(g) {
-            True => Run::prim(tys, strs, w, g, vs, h, io),
-            False => (fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim, f), g, vs, h, io),
+    λ g vs h io => match prim(g) {
+        True => Run::prim(tys, strs, w, g, vs, h, io),
+        False => match fuel {
+            Zero => Going(io),
+            Succ(f) => (fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim, f), g, vs, h, io),
         },
     }
 }
 
-// The run of a program's functions: at a fuel, the function's body with its
-// calls at one less.
+// The run of a program's functions: a primitive runs natively, any other runs
+// its body with its calls at one less.
 fn Run::of(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: Callees(tys), prim: Nat → Bool) → Run(tys) {
-    λ fuel g vs h io => (fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim, fuel), g, vs, h, io)
+    λ fuel g vs h io => match prim(g) {
+        True => Run::prim(tys, strs, w, g, vs, h, io),
+        False => (fns(g)).run(tys, strs, fns, Run::calls(tys, strs, fns, w, prim, fuel), g, vs, h, io),
+    }
 }
