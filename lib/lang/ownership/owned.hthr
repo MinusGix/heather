@@ -19,6 +19,7 @@ import steps;
 import shape;
 import body::{Var, Place, Mode, Prim, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
 import checker;
+import bytes_level;
 import placement;
 import tactic;
 
@@ -80,8 +81,12 @@ fn check_ok_with(ds: List<TypeDesc>, callees: List<Sig>, f: Func) → Bool {
 
 fn check_ok(ds: List<TypeDesc>, f: Func) → Bool { check_ok_with(ds, Nil, f) }
 
+fn place_prog(ds: List<TypeDesc>, f: Func) → Option<bytes_level::Program> {
+    place(schema_tys(), schema_strs(ds), λ _ => False, [f])
+}
+
 fn place_ok(ds: List<TypeDesc>, f: Func) → Bool {
-    (place(schema_tys(), schema_strs(ds), λ _ => False, [f])).is_some()
+    (place_prog(ds, f)).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -408,6 +413,9 @@ record REnv {
     stmts: List<Stmt>,
     callees: List<Sig>,
     tbl: List<TypeEntry>,
+    ih: Option<Nat>,
+    me_ret: Option<Shape>,
+    me_nret: Nat,
 }
 
 fn find_id_from(xs: List<BLocal>, id, idx: Nat) → Option<Nat> {
@@ -428,21 +436,21 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), Cons(st, e.stmts), e.callees, e.tbl)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), Cons(st, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret)
 }
 
 fn REnv::emit_void(self e: REnv, st: Stmt) → REnv {
-    REnv(e.args, e.locs, Cons(st, e.stmts), e.callees, e.tbl)
+    REnv(e.args, e.locs, Cons(st, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
     match shs {
         Nil => e,
-        Cons(sh, rest) => REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl).push_shapes(rest),
+        Cons(sh, rest) => REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret).push_shapes(rest),
     }
 }
 
@@ -807,7 +815,7 @@ fn reflect_user_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_
     let ret_codes = body::Sig::ret_codes(csig);
     let n_ret = ret_codes.len();
     let st = Stmt::Call(cid, ra.vars, n_ret);
-    let e_call = REnv(ra.env.args, ra.env.locs, Cons(st, ra.env.stmts), ra.env.callees ++ [csig], ra.env.tbl).push_shapes(ret_codes);
+    let e_call = REnv(ra.env.args, ra.env.locs, Cons(st, ra.env.stmts), ra.env.callees ++ [csig], ra.env.tbl, ra.env.ih, ra.env.me_ret, ra.env.me_nret).push_shapes(ret_codes);
     let wargs = written_arg_vars(csig.params, ra.vars).map(λ v => v.shift(n_ret));
     let nw = wargs.len();
     let e_done = match nw {
@@ -1043,6 +1051,36 @@ fn reflect_record_update(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: 
     }
 }
 
+// Unwrap `BitVec::toNat(w)` so machine-word indices (`u64`/`u32`) stay words in
+// `SElem`/`SWindow` atoms for `placement.hthr`.
+fn unwrap_to_nat(h: Handle) → Tac<Handle> {
+    let v <- view(h);
+    match v {
+        HGlobal(_, gn, args) => match str_same(base_name(gn), "toNat") {
+            True => match args { Cons(inner, Nil) => pure(inner), _ => pure(h) },
+            False => pure(h),
+        },
+        _ => pure(h),
+    }
+}
+
+record ReflectedIx { env: REnv, atom: Atom }
+
+// Reflect an index expression into an `Atom`, avoiding `WNat` literals when
+// closed and unwrapping `BitVec::toNat` so word indices place into `bytes_level`.
+fn reflect_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: Handle) → Tac<ReflectedIx> {
+    let ih1 <- unwrap_to_nat(ih);
+    let on <- nat_of_handle(80, ih1);
+    match on {
+        Some(n) => pure(ReflectedIx(e, Atom::Lit(n))),
+        None => {
+            let ri <- go(e, ih1);
+            let na = ri.env.args.len();
+            pure(ReflectedIx(ri.env, var_atom(na, ri.var)))
+        },
+    }
+}
+
 // Reflect an expression handle into a `REnv` plus the `Var` holding its value.
 fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
     match fuel {
@@ -1061,7 +1099,19 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                         }),
                         None => fail("`owned`: local variable out of scope during reflection", []),
                     },
-                    Cons(_, _) => fail("`owned`: higher-order local application not supported yet", []),
+                    Cons(_, _) => match e.ih {
+                        Some(ih_id) => match x.id.same(ih_id) {
+                            True => {
+                                let ra <- reflect_expr_args(go, e, args.take(e.args.len()));
+                                match ra.env.me_ret {
+                                    Some(rsh) => pure(rv_plain(ra.env.emit(Stmt::Call(0, ra.vars, ra.env.me_nret), rsh), Loc(0), rsh)),
+                                    None => fail("`owned`: non-tail recursive call of void function", []),
+                                }
+                            },
+                            False => fail("`owned`: higher-order local application not supported yet", []),
+                        },
+                        None => fail("`owned`: higher-order local application not supported yet", []),
+                    },
                 },
                 HField(recv_h, fname, fargs) => match fargs {
                     Nil => match str_same(fname, "after") || str_same(fname, "value") {
@@ -1147,83 +1197,106 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                             },
                                             False => match str_same(bn, "at") {
                                                 True => match args {
-                                                    Cons(xh, Cons(ih, _)) =>
-                                                        reflect_expr(f, e, xh).bind(λ rx =>
-                                                        reflect_expr(f, rx.env, ih).bind(λ ri =>
-                                                        infer(Hd(h)).bind(λ ct => match ct {
+                                                    Cons(xh, Cons(ih, _)) => {
+                                                        let rx <- reflect_expr(f, e, xh);
+                                                        let rix <- reflect_index(go, rx.env, ih);
+                                                        let ct <- infer(Hd(h));
+                                                        match ct {
                                                             Refused(why) => fail(why, []),
-                                                            Accepted(th) => intern_ty(8, ri.env.tbl, th).bind(λ oi => match oi {
-                                                                Some(it) => {
-                                                                    let dx = ri.env.locs.len() - rx.env.locs.len();
-                                                                    let vx = rx.var.shift(dx);
-                                                                    let na = ri.env.args.len();
-                                                                    let st = Stmt::Read(Place(vx, [SElem(var_atom(na, ri.var))]));
-                                                                    pure(rv_plain(ri.env.with_tbl(it.tbl).emit(st, it.shape), Loc(0), it.shape))
-                                                                },
-                                                                None => fail("`owned`: unsupported element type in `at`", []),
-                                                            }),
-                                                        }))),
+                                                            Accepted(th) => {
+                                                                let oi <- intern_ty(8, rix.env.tbl, th);
+                                                                match oi {
+                                                                    Some(it) => {
+                                                                        let dx = rix.env.locs.len() - rx.env.locs.len();
+                                                                        let vx = rx.var.shift(dx);
+                                                                        let st = Stmt::Read(Place(vx, [SElem(rix.atom)]));
+                                                                        pure(rv_plain(rix.env.with_tbl(it.tbl).emit(st, it.shape), Loc(0), it.shape))
+                                                                    },
+                                                                    None => fail("`owned`: unsupported element type in `at`", []),
+                                                                }
+                                                            },
+                                                        }
+                                                    },
                                                     _ => fail("`owned`: `at` expects at least 2 arguments", []),
                                                 },
                                                 False => match str_same(bn, "put") {
                                                     True => match args {
-                                                        Cons(xh, Cons(ih, Cons(vh, _))) =>
-                                                            reflect_expr(f, e, xh).bind(λ rx =>
-                                                            reflect_expr(f, rx.env, ih).bind(λ ri =>
-                                                            reflect_expr(f, ri.env, vh).bind(λ rv => {
-                                                                let dx = rv.env.locs.len() - rx.env.locs.len();
-                                                                let di = rv.env.locs.len() - ri.env.locs.len();
-                                                                let vx = rx.var.shift(dx);
-                                                                let vi = ri.var.shift(di);
-                                                                let na = rv.env.args.len();
-                                                                let st = Stmt::Write(Place(vx, [SElem(var_atom(na, vi))]), rv.var);
-                                                                pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
-                                                            }))),
+                                                        Cons(xh, Cons(ih, Cons(vh, _))) => {
+                                                            let rx <- reflect_expr(f, e, xh);
+                                                            let rix <- reflect_index(go, rx.env, ih);
+                                                            let rv <- reflect_expr(f, rix.env, vh);
+                                                            let dx = rv.env.locs.len() - rx.env.locs.len();
+                                                            let vx = rx.var.shift(dx);
+                                                            let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
+                                                            pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
+                                                        },
                                                         _ => fail("`owned`: `put` expects at least 3 arguments", []),
                                                     },
-                                                    False => match str_same(bn, "unwrap_or") {
-                                                        // `xs.nth(i).unwrap_or(d)` — total element read
+                                                    False => match str_same(bn, "update") {
+                                                        // `xs.update(i, λ _ => v)` — element write
                                                         True => match args {
-                                                            Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
-                                                                HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
-                                                                    True => match oargs {
-                                                                        Cons(xh, Cons(ih, Nil)) =>
-                                                                            reflect_expr(f, e, xh).bind(λ rx =>
-                                                                            reflect_expr(f, rx.env, ih).bind(λ ri =>
-                                                                            infer(Hd(h)).bind(λ ct => match ct {
-                                                                                Refused(why) => fail(why, []),
-                                                                                Accepted(th) => {
-                                                                                    let oi <- intern_ty(8, ri.env.tbl, th);
-                                                                                    match oi {
-                                                                                        Some(it) => {
-                                                                                            let dx = ri.env.locs.len() - rx.env.locs.len();
-                                                                                            let vx = rx.var.shift(dx);
-                                                                                            let na = ri.env.args.len();
-                                                                                            let st = Stmt::Read(Place(vx, [SElem(var_atom(na, ri.var))]));
-                                                                                            pure(rv_plain(ri.env.with_tbl(it.tbl).emit(st, it.shape), Loc(0), it.shape))
-                                                                                        },
-                                                                                        None => fail("`owned`: unsupported element type in `nth`", []),
-                                                                                    }
-                                                                                },
-                                                                            }))),
-                                                                        _ => fail("`owned`: `nth` expects 2 arguments", []),
+                                                            Cons(xh, Cons(ih, Cons(fnh, Nil))) => {
+                                                                let co <- open(fnh, "_");
+                                                                match co {
+                                                                    Refused(why) => fail("`owned`: `update` lambda: " ++ why, []),
+                                                                    Accepted(op) => {
+                                                                        let rx <- reflect_expr(f, e, xh);
+                                                                        let rix <- reflect_index(go, rx.env, ih);
+                                                                        let rv <- reflect_expr(f, rix.env, op.body);
+                                                                        let dx = rv.env.locs.len() - rx.env.locs.len();
+                                                                        let vx = rx.var.shift(dx);
+                                                                        let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
+                                                                        pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
                                                                     },
-                                                                    False => fail("`owned`: unsupported `unwrap_or` head `" ++ oname ++ "`", []),
-                                                                },
-                                                                _ => fail("`owned`: unsupported `unwrap_or`", []),
-                                                            }),
-                                                            _ => fail("`owned`: `unwrap_or` expects 2 arguments", []),
-                                                        },
-                                                        False => match args {
-                                                            // Check for a record field projection (`Point::x(p)` / `PairBuf::left(p)`).
-                                                            Cons(recv_h, Nil) => {
-                                                                let ofr <- reflect_field_read(go, e, recv_h, bn);
-                                                                match ofr {
-                                                                    Some(rv) => pure(rv),
-                                                                    None => reflect_user_call(go, e, callee_g, gn, args, 0, False),
                                                                 }
                                                             },
-                                                            _ => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                            _ => fail("`owned`: `update` expects 3 arguments", []),
+                                                        },
+                                                        False => match str_same(bn, "unwrap_or") {
+                                                            // `xs.nth(i).unwrap_or(d)` — total element read
+                                                            True => match args {
+                                                                Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
+                                                                    HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
+                                                                        True => match oargs {
+                                                                            Cons(xh, Cons(ih, Nil)) => {
+                                                                                let rx <- reflect_expr(f, e, xh);
+                                                                                let rix <- reflect_index(go, rx.env, ih);
+                                                                                let ct <- infer(Hd(h));
+                                                                                match ct {
+                                                                                    Refused(why) => fail(why, []),
+                                                                                    Accepted(th) => {
+                                                                                        let oi <- intern_ty(8, rix.env.tbl, th);
+                                                                                        match oi {
+                                                                                            Some(it) => {
+                                                                                                let dx = rix.env.locs.len() - rx.env.locs.len();
+                                                                                                let vx = rx.var.shift(dx);
+                                                                                                let st = Stmt::Read(Place(vx, [SElem(rix.atom)]));
+                                                                                                pure(rv_plain(rix.env.with_tbl(it.tbl).emit(st, it.shape), Loc(0), it.shape))
+                                                                                            },
+                                                                                            None => fail("`owned`: unsupported element type in `nth`", []),
+                                                                                        }
+                                                                                    },
+                                                                                }
+                                                                            },
+                                                                            _ => fail("`owned`: `nth` expects 2 arguments", []),
+                                                                        },
+                                                                        False => fail("`owned`: unsupported `unwrap_or` head `" ++ oname ++ "`", []),
+                                                                    },
+                                                                    _ => fail("`owned`: unsupported `unwrap_or`", []),
+                                                                }),
+                                                                _ => fail("`owned`: `unwrap_or` expects 2 arguments", []),
+                                                            },
+                                                            False => match args {
+                                                                // Check for a record field projection (`Point::x(p)` / `PairBuf::left(p)`).
+                                                                Cons(recv_h, Nil) => {
+                                                                    let ofr <- reflect_field_read(go, e, recv_h, bn);
+                                                                    match ofr {
+                                                                        Some(rv) => pure(rv),
+                                                                        None => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                                    }
+                                                                },
+                                                                _ => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                            },
                                                         },
                                                     },
                                                 },
@@ -1285,12 +1358,20 @@ fn reflect_list(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<ReflectedMany> {
     }
 }
 
-// Reflect a `Bool` test scrutinee into `Test` + updated `REnv`.
-record ReflectedTest { env: REnv, test: Test }
+// Reflect a `Bool`/`Decidable` branch scrutinee into `Cond` (`<`, `<=`, or `==`) + updated `REnv`.
+inductive Cond { CLt(a: Var, b: Var), CLe(a: Var, b: Var), CEq(a: Var, b: Var) }
 
-fn reflect_test_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedTest> {
+record ReflectedCond { env: REnv, cond: Cond }
+
+fn reflect_cond_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedCond> {
     let v <- view(prop);
     match v {
+        HEq(ah, bh) => {
+            let ra <- reflect_expr(fuel, e, ah);
+            let rb <- reflect_expr(fuel, ra.env, bh);
+            let d = rb.env.locs.len() - ra.env.locs.len();
+            pure(ReflectedCond(rb.env, CEq(ra.var.shift(d), rb.var)))
+        },
         HGlobal(_, gn, args) => {
             let bn = base_name(gn);
             let is_lt = str_same(bn, "Lt") || str_same(bn, "unsigned_lt");
@@ -1302,7 +1383,7 @@ fn reflect_test_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedTest> {
                         let rb <- reflect_expr(fuel, ra.env, bh);
                         let d = rb.env.locs.len() - ra.env.locs.len();
                         let va = ra.var.shift(d);
-                        pure(ReflectedTest(rb.env, match is_lt { True => TLt(va, rb.var), False => TLe(va, rb.var) }))
+                        pure(ReflectedCond(rb.env, match is_lt { True => CLt(va, rb.var), False => CLe(va, rb.var) }))
                     },
                     _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                 },
@@ -1313,27 +1394,29 @@ fn reflect_test_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedTest> {
     }
 }
 
-fn reflect_test(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedTest> {
+fn reflect_cond(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedCond> {
     let v <- view(scrut);
     match v {
         HGlobal(_, gn, args) => {
             let bn = base_name(gn);
-            match str_same(bn, "decide_bit") {
+            match str_same(bn, "decide_bit") || str_same(bn, "decide") {
                 True => match args {
-                    Cons(prop, _) => reflect_test_prop(fuel, e, prop),
-                    Nil => fail("`owned`: `decide_bit` missing proposition", []),
+                    Cons(prop, _) => reflect_cond_prop(fuel, e, prop),
+                    Nil => fail("`owned`: `" ++ bn ++ "` missing proposition", []),
                 },
                 False => {
                     let is_lt = str_same(bn, "unsigned_lt_bit") || str_same(bn, "lt_bit");
                     let is_le = str_same(bn, "unsigned_le_bit") || str_same(bn, "leb");
-                    match is_lt || is_le {
+                    let is_eq = str_same(bn, "eq_bit") || str_same(bn, "same");
+                    match is_lt || is_le || is_eq {
                         True => match args {
                             Cons(ah, Cons(bh, Nil)) => {
                                 let ra <- reflect_expr(fuel, e, ah);
                                 let rb <- reflect_expr(fuel, ra.env, bh);
                                 let d = rb.env.locs.len() - ra.env.locs.len();
                                 let va = ra.var.shift(d);
-                                pure(ReflectedTest(rb.env, match is_lt { True => TLt(va, rb.var), False => TLe(va, rb.var) }))
+                                pure(ReflectedCond(rb.env,
+                                    match is_lt { True => CLt(va, rb.var), False => match is_le { True => CLe(va, rb.var), False => CEq(va, rb.var) } }))
                             },
                             _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                         },
@@ -1346,7 +1429,41 @@ fn reflect_test(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedTest> {
     }
 }
 
-// Reflect a function body (supporting `if`/`match` branches as `Join`, and `Mutated` returns).
+// Open `k` extra binders on a match arm (e.g. `if h: ...` convoy equation).
+fn open_extra(k: Nat, h: Handle) → Tac<Handle> {
+    match k {
+        Zero => pure(h),
+        Succ(k1) => {
+            let co <- open(h, "_");
+            match co {
+                Refused(why) => fail(why, []),
+                Accepted(o) => open_extra(k1, o.body),
+            }
+        },
+    }
+}
+
+// Recognize a tail-recursive call `ih(y_0, ..., y_{n-1}, proof)` (directly or
+// wrapped in `Mutated(ih(...).after, ih(...).value)` for `&mut` loops).
+fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<List<Handle>>> {
+    match oih {
+        None => pure(None),
+        Some(ih_id) => {
+            let mp <- peel_mut_proj(16, h, 0, False);
+            let v <- view(mp.target);
+            match v {
+                HLocal(x, args) => match x.id.same(ih_id) {
+                    True => pure(Some(args.take(n_args))),
+                    False => pure(None),
+                },
+                _ => pure(None),
+            }
+        },
+    }
+}
+
+// Reflect a function body (supporting `if`/`match` branches as `Join`, tail
+// `decreases` recursion as `Jump`, and `Mutated` returns).
 record ReflectedBody { body: Body, callees: List<Sig>, tbl: List<TypeEntry> }
 
 fn reflect_body(fuel: Nat, e: REnv, n_writes: Nat, has_res: Bool, h: Handle) → Tac<ReflectedBody> {
@@ -1356,39 +1473,56 @@ fn reflect_body(fuel: Nat, e: REnv, n_writes: Nat, has_res: Bool, h: Handle) →
             let v <- view(h);
             match v {
                 HMatch(scrut) => {
-                    let rt <- reflect_test(f, e, scrut);
+                    let rt <- reflect_cond(f, e, scrut);
                     let ca <- arms(h);
                     match ca {
                         Refused(why) => fail("`owned`: " ++ why, []),
                         Accepted(mi) => match mi.arms {
                             Cons(a1, Cons(a2, Nil)) => {
-                                let co1 <- open(a1.body, "_");
-                                match co1 {
-                                    Refused(why) => fail(why, []),
-                                    Accepted(o1) => {
-                                        let co2 <- open(a2.body, "_");
-                                        match co2 {
-                                            Refused(why) => fail(why, []),
-                                            Accepted(o2) => {
-                                                let base1 = REnv(rt.env.args, rt.env.locs, Nil, rt.env.callees, rt.env.tbl);
-                                                let yes <- reflect_body(f, base1, n_writes, has_res, o1.body);
-                                                let base2 = REnv(rt.env.args, rt.env.locs, Nil, yes.callees, yes.tbl);
-                                                let no <- reflect_body(f, base2, n_writes, has_res, o2.body);
-                                                pure(ReflectedBody(seq(rev_acc(rt.env.stmts, Nil), Join(rt.test, yes.body, no.body, no.body)), no.callees, no.tbl))
-                                            },
-                                        }
-                                    },
-                                }
+                                let h1 <- open_extra(1 + mi.args.len(), a1.body);
+                                let h2 <- open_extra(1 + mi.args.len(), a2.body);
+                                let yes_first = str_same(base_name(a1.ctor), "True") || str_same(base_name(a1.ctor), "Inl");
+                                let yes_h = match yes_first { True => h1, False => h2 };
+                                let no_h = match yes_first { True => h2, False => h1 };
+                                let base1 = REnv(rt.env.args, rt.env.locs, Nil, rt.env.callees, rt.env.tbl, rt.env.ih, rt.env.me_ret, rt.env.me_nret);
+                                let yes <- reflect_body(f, base1, n_writes, has_res, yes_h);
+                                let base2 = REnv(rt.env.args, rt.env.locs, Nil, yes.callees, yes.tbl, rt.env.ih, rt.env.me_ret, rt.env.me_nret);
+                                let no <- reflect_body(f, base2, n_writes, has_res, no_h);
+                                let joined = match rt.cond {
+                                    CLt(a, b) => Join(TLt(a, b), yes.body, no.body, no.body),
+                                    CLe(a, b) => Join(TLe(a, b), yes.body, no.body, no.body),
+                                    CEq(a, b) => Join(TLt(a, b), no.body, Join(TLt(b, a), no.body, yes.body, no.body), no.body),
+                                };
+                                pure(ReflectedBody(seq(rev_acc(rt.env.stmts, Nil), joined), no.callees, no.tbl))
                             },
-                            _ => fail("`owned`: only `Bool` `if`/`match` branches are reflected yet", []),
+                            _ => fail("`owned`: only `Bool`/`Decidable` `if`/`match` branches are reflected yet", []),
                         },
                     }
                 },
                 _ => {
-                    let peeled <- peel_mutated(n_writes, h);
-                    let ret_hs = match has_res { True => Cons(peeled.inner, peeled.written), False => peeled.written };
-                    let rm <- reflect_list(f, e, ret_hs);
-                    pure(ReflectedBody(seq(rev_acc(rm.env.stmts, Nil), Ret(rm.vars)), rm.env.callees, rm.env.tbl))
+                    let oj_direct <- as_self_call_args(e.ih, e.args.len(), h);
+                    match oj_direct {
+                        Some(jargs) => {
+                            let rm <- reflect_list(f, e, jargs);
+                            pure(ReflectedBody(seq(rev_acc(rm.env.stmts, Nil), Jump(rm.vars)), rm.env.callees, rm.env.tbl))
+                        },
+                        None => {
+                            let peeled <- peel_mutated(n_writes, h);
+                            let probe = match has_res { True => peeled.inner, False => match peeled.written { Cons(w0, _) => w0, Nil => peeled.inner } };
+                            let oj_mut <- as_self_call_args(e.ih, e.args.len(), probe);
+                            match oj_mut {
+                                Some(jargs) => {
+                                    let rm <- reflect_list(f, e, jargs);
+                                    pure(ReflectedBody(seq(rev_acc(rm.env.stmts, Nil), Jump(rm.vars)), rm.env.callees, rm.env.tbl))
+                                },
+                                None => {
+                                    let ret_hs = match has_res { True => Cons(peeled.inner, peeled.written), False => peeled.written };
+                                    let rm <- reflect_list(f, e, ret_hs);
+                                    pure(ReflectedBody(seq(rev_acc(rm.env.stmts, Nil), Ret(rm.vars)), rm.env.callees, rm.env.tbl))
+                                },
+                            }
+                        },
+                    }
                 },
             }
         },
@@ -1783,6 +1917,56 @@ fn q_func(q: QRefs, f: Func) → Expr {
 
 record OptRes { tbl: List<TypeEntry>, shape: Option<Shape> }
 
+// Open either a `decreases` step (`<name>::body` = `λ k g x… h => …`) or a plain
+// function body (`λ x… => …`).
+record OpenedTarget {
+    ofn: OpenedFn,
+    body: Handle,
+    ih: Option<Nat>,
+}
+
+fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>) → Tac<OpenedTarget> {
+    let cstep <- lookup(name ++ "::body");
+    match cstep {
+        Accepted(step_g) => {
+            let cb <- tactic::body(step_g);
+            match cb {
+                Refused(why) => fail("`owned`: step body `" ++ name ++ "::body` failed: " ++ why, []),
+                Accepted(bh) => {
+                    let ok <- open(bh, "k");
+                    match ok {
+                        Refused(why) => fail("`owned`: step bound: " ++ why, []),
+                        Accepted(o1) => {
+                            let og <- open(o1.body, "g");
+                            match og {
+                                Refused(why) => fail("`owned`: step recursion: " ++ why, []),
+                                Accepted(o2) => {
+                                    let ofn <- open_params(ms, o2.body, Nil, Nil, Nil);
+                                    let oh <- open(ofn.body, "h");
+                                    match oh {
+                                        Refused(why) => fail("`owned`: step measure proof: " ++ why, []),
+                                        Accepted(o3) => pure(OpenedTarget(ofn, o3.body, Some(o2.local.ref.id))),
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        },
+        Refused(_) => {
+            let cb <- tactic::body(g);
+            match cb {
+                Refused(why) => fail("`owned`: body `" ++ name ++ "` failed: " ++ why, []),
+                Accepted(bh) => {
+                    let ofn <- open_params(ms, bh, Nil, Nil, Nil);
+                    pure(OpenedTarget(ofn, ofn.body, None))
+                },
+            }
+        },
+    }
+}
+
 fn owned(name: String) → Tac<List<Decl>> {
     let cg <- lookup(name);
     match cg {
@@ -1796,65 +1980,61 @@ fn owned(name: String) → Tac<List<Decl>> {
                     match crv {
                         Refused(why) => fail("`owned`: return_view `" ++ name ++ "` failed: " ++ why, []),
                         Accepted(rv) => {
-                            let cb <- tactic::body(g);
-                            match cb {
-                                Refused(why) => fail("`owned`: body `" ++ name ++ "` failed: " ++ why, []),
-                                Accepted(bh) => {
-                                    let ofn <- open_params(ms, bh, Nil, Nil, Nil);
-                                    let cr <- infer(Hd(ofn.body));
-                                    match cr {
-                                        Refused(why) => fail("`owned`: infer body type failed: " ++ why, []),
-                                        Accepted(rty) => {
-                                            let nw = count_writes(ofn.params);
-                                            let inner_ty <- peel_mutated_ty(nw, rty);
-                                            let is_void <- is_true_ty(inner_ty);
-                                            let ores <- match is_void as λ _ => Tac<OptRes> {
-                                                True => pure(OptRes(ofn.tbl, None)),
-                                                False => {
-                                                    let oi <- intern_ty(8, ofn.tbl, inner_ty);
-                                                    match oi {
-                                                        Some(it) => pure(OptRes(it.tbl, Some(it.shape))),
-                                                        None => fail("`owned`: unsupported return type on `" ++ name ++ "`", []),
-                                                    }
-                                                },
-                                            };
-                                            let rb <- reflect_body(128, REnv(ofn.args, Nil, Nil, Nil, ores.tbl), nw, ores.shape.is_some(), ofn.body);
-                                            let ds = table_descs(rb.tbl);
-                                            match resolve_func(rb.tbl, ofn.params, ores.shape, rv, rb.body, rb.callees) {
-                                                None => fail("`owned fn " ++ name ++ "`: unsupported returned-view region", []),
-                                                Some(f) => match f.refusal(schema_tys(), schema_strs(ds), sigs_table(rb.callees, f.sig), λ _ => False, λ _ => False, 0) {
-                                                    Some(why) => fail("`owned fn " ++ name ++ "` refused: " ++ why_msg(why), []),
-                                                    None => {
-                                                        let q <- load_qrefs();
-                                                        let dq = q_list(q, λ (d: TypeDesc) => q_desc(q, d), ds);
-                                                        let fq = q_func(q, f);
-                                                        let rfl_e = ap2(Global(q.rfl), Blank, Blank);
-                                                        let schema_decl = Decl(AsValue, name ++ "::schema", Nil, Global(q.schema_t), dq);
-                                                        let ir_decl = Decl(AsValue, name ++ "::ir", Nil, Global(q.func_t), fq);
-                                                        match rb.callees {
-                                                            Nil => {
-                                                                let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
-                                                                    Equation(ap2(Global(q.check_ok_r), dq, fq), Global(q.btrue)), rfl_e);
-                                                                match place_ok(ds, f) {
-                                                                    True => {
-                                                                        let placed_decl = Decl(AsTheorem, name ++ "::placed", Nil,
-                                                                            Equation(ap2(Global(q.place_ok_r), dq, fq), Global(q.btrue)), rfl_e);
-                                                                        pure([schema_decl, ir_decl, checked_decl, placed_decl])
-                                                                    },
-                                                                    False => pure([schema_decl, ir_decl, checked_decl]),
-                                                                }
+                            let ot <- open_target(name, g, ms);
+                            let ofn = ot.ofn;
+                            let cr <- infer(Hd(ot.body));
+                            match cr {
+                                Refused(why) => fail("`owned`: infer body type failed: " ++ why, []),
+                                Accepted(rty) => {
+                                    let nw = count_writes(ofn.params);
+                                    let inner_ty <- peel_mutated_ty(nw, rty);
+                                    let is_void <- is_true_ty(inner_ty);
+                                    let ores <- match is_void as λ _ => Tac<OptRes> {
+                                        True => pure(OptRes(ofn.tbl, None)),
+                                        False => {
+                                            let oi <- intern_ty(8, ofn.tbl, inner_ty);
+                                            match oi {
+                                                Some(it) => pure(OptRes(it.tbl, Some(it.shape))),
+                                                None => fail("`owned`: unsupported return type on `" ++ name ++ "`", []),
+                                            }
+                                        },
+                                    };
+                                    let me_nret = (match ores.shape { Some(_) => 1, None => 0 }) + nw;
+                                    let rb <- reflect_body(128, REnv(ofn.args, Nil, Nil, Nil, ores.tbl, ot.ih, ores.shape, me_nret), nw, ores.shape.is_some(), ot.body);
+                                    let ds = table_descs(rb.tbl);
+                                    match resolve_func(rb.tbl, ofn.params, ores.shape, rv, rb.body, rb.callees) {
+                                        None => fail("`owned fn " ++ name ++ "`: unsupported returned-view region", []),
+                                        Some(f) => match f.refusal(schema_tys(), schema_strs(ds), sigs_table(rb.callees, f.sig), λ _ => False, λ _ => False, 0) {
+                                            Some(why) => fail("`owned fn " ++ name ++ "` refused: " ++ why_msg(why), []),
+                                            None => {
+                                                let q <- load_qrefs();
+                                                let dq = q_list(q, λ (d: TypeDesc) => q_desc(q, d), ds);
+                                                let fq = q_func(q, f);
+                                                let rfl_e = ap2(Global(q.rfl), Blank, Blank);
+                                                let schema_decl = Decl(AsValue, name ++ "::schema", Nil, Global(q.schema_t), dq);
+                                                let ir_decl = Decl(AsValue, name ++ "::ir", Nil, Global(q.func_t), fq);
+                                                match rb.callees {
+                                                    Nil => {
+                                                        let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
+                                                            Equation(ap2(Global(q.check_ok_r), dq, fq), Global(q.btrue)), rfl_e);
+                                                        match place_ok(ds, f) {
+                                                            True => {
+                                                                let placed_decl = Decl(AsTheorem, name ++ "::placed", Nil,
+                                                                    Equation(ap2(Global(q.place_ok_r), dq, fq), Global(q.btrue)), rfl_e);
+                                                                pure([schema_decl, ir_decl, checked_decl, placed_decl])
                                                             },
-                                                            Cons(_, _) => {
-                                                                let cq = q_list(q, λ (s: Sig) => q_sig(q, s), rb.callees);
-                                                                let callees_decl = Decl(AsValue, name ++ "::callees", Nil, Global(q.sig_list_t), cq);
-                                                                let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
-                                                                    Equation(ap3(Global(q.check_ok_with_r), dq, cq, fq), Global(q.btrue)), rfl_e);
-                                                                pure([schema_decl, ir_decl, callees_decl, checked_decl])
-                                                            },
+                                                            False => pure([schema_decl, ir_decl, checked_decl]),
                                                         }
                                                     },
-                                                },
-                                            }
+                                                    Cons(_, _) => {
+                                                        let cq = q_list(q, λ (s: Sig) => q_sig(q, s), rb.callees);
+                                                        let callees_decl = Decl(AsValue, name ++ "::callees", Nil, Global(q.sig_list_t), cq);
+                                                        let checked_decl = Decl(AsTheorem, name ++ "::checked", Nil,
+                                                            Equation(ap3(Global(q.check_ok_with_r), dq, cq, fq), Global(q.btrue)), rfl_e);
+                                                        pure([schema_decl, ir_decl, callees_decl, checked_decl])
+                                                    },
+                                                }
+                                            },
                                         },
                                     }
                                 },

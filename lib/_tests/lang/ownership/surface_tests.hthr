@@ -24,6 +24,14 @@ import list_window;
 import bitvec;
 import tactic;
 import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
 
 // ---------------------------------------------------------------------------
 // 1. Word arithmetic (`u64`): reflected, checked, AND placed into `bytes_level`
@@ -264,4 +272,147 @@ fn add_into_buf(dst: &mut List<Nat>, move src: List<Nat>) {
 // expect-error: `add_into_buf` takes `src` as `move`: write `move …` to transfer ownership, or `copy …` to copy it
 fn bad_missing_move(dst: &mut List<Nat>, src: List<Nat>) {
     add_into_buf(&mut dst, src);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Real loops & recursion (`decreases`): reflected → checked → placed →
+//     executed on `bytes_level::run` → lowered to `x86_64_asm::Prog`!
+
+// Tail-recursive byte-buffer scan: `decreases` reflects into `Body::Jump` and
+// `placement.hthr` lowers it into a `bytes_level::Loop` over a raw byte block.
+owned fn count_newlines_loop(text: List<u8>, n, i, acc: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if b.eq_bit(10) {
+            count_newlines_loop(text, n, i + 1, acc + 1)
+        } else {
+            count_newlines_loop(text, n, i + 1, acc)
+        }
+    } else {
+        acc
+    }
+}
+
+fn nl_sample() → List<u8> { [97, 10, 98, 10, 10, 99] }
+
+theorem count_newlines_val(): count_newlines_loop(nl_sample(), 6, 0, 0) = 3 { refl }
+theorem count_newlines_checked(): owned::check_ok(count_newlines_loop::schema, count_newlines_loop::ir) = True { count_newlines_loop::checked }
+theorem count_newlines_placed(): owned::place_ok(count_newlines_loop::schema, count_newlines_loop::ir) = True { count_newlines_loop::placed }
+
+// Mutating `&mut List<u8>` loop: reads `src[i]` and writes `dst[i]` in place.
+owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst := dst.update(i.toNat(), λ _ => b);
+        copy_span(&mut dst, src, n, i + 1)
+    } else {
+        i
+    }
+}
+
+theorem copy_span_val(): copy_span([0, 0, 0, 0], [10, 20, 30, 40], 4, 0).after = [10, 20, 30, 40] { refl }
+theorem copy_span_ret(): copy_span([0, 0, 0, 0], [10, 20, 30, 40], 4, 0).value = 4 { refl }
+theorem copy_span_checked(): owned::check_ok(copy_span::schema, copy_span::ir) = True { copy_span::checked }
+theorem copy_span_placed(): owned::place_ok(copy_span::schema, copy_span::ir) = True { copy_span::placed }
+
+// Non-tail recursion (`Stmt::Call(0, ...)`): checked and placed into a recursive
+// `bytes_level` routine.
+owned fn sum_down(n: u64) → u64 decreases n.toNat() {
+    if (0: u64).unsigned_lt_bit(n) {
+        n + sum_down(n - 1)
+    } else {
+        0
+    }
+}
+
+theorem sum_down_val(): sum_down(4) = 10 { refl }
+theorem sum_down_checked(): owned::check_ok(sum_down::schema, sum_down::ir) = True { sum_down::checked }
+theorem sum_down_placed(): owned::place_ok(sum_down::schema, sum_down::ir) = True { sum_down::placed }
+
+// Live `bytes_level::run` execution of the compiler-generated `bytes_level::Program`s!
+fn b_io0() → Io { Io::of(World::piped([])) }
+
+fn b_run(ds: List<owned::TypeDesc>, f: body::Func, wr: Nat → Bool, fuel: Nat,
+         args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_prog(ds, f).unwrap_or(Program(Nil)), Blocks(wr), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), b_io0());
+    match r {
+        Done(a) => Some(a),
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck(_) => None,
+    }
+}
+
+theorem count_newlines_bytes_run():
+    b_run(count_newlines_loop::schema, count_newlines_loop::ir, λ _ => False, 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(6),
+         x86_64_call_contract::Word(6), x86_64_call_contract::Word(0), x86_64_call_contract::Word(0)],
+        [nl_sample()])
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(3)],
+        x86_64_memory_contract::Heap([nl_sample()], Nil, Nil), b_io0())) { refl }
+
+theorem copy_span_bytes_run():
+    b_run(copy_span::schema, copy_span::ir, λ b => b.same(0), 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(4),
+         x86_64_call_contract::Ref(Loc(1, 0)), x86_64_call_contract::Word(4),
+         x86_64_call_contract::Word(4), x86_64_call_contract::Word(0)],
+        [[0, 0, 0, 0], [10, 20, 30, 40]])
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(4)],
+        x86_64_memory_contract::Heap([[10, 20, 30, 40], [10, 20, 30, 40]], Nil, Nil), b_io0())) { refl }
+
+theorem sum_down_bytes_run():
+    b_run(sum_down::schema, sum_down::ir, λ _ => False, 8, [x86_64_call_contract::Word(4)], Nil)
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(10)],
+        x86_64_memory_contract::Heap(Nil, Nil, Nil), b_io0())) { refl }
+
+// Lowering all three compiler-generated `bytes_level::Program`s all the way to
+// concrete `x86_64_asm::Prog` machine code (`Program::lower`, verified by `refl`)!
+fn lower_ok(ds: List<owned::TypeDesc>, f: body::Func, ps: List<function_ir_lower::Place>) → Bool {
+    (owned::place_prog(ds, f).and_then(λ (q: bytes_level::Program) => q.lower(ps))).is_some()
+}
+
+fn sum_down_places() → List<function_ir_lower::Place> {
+    [CallSlots(1), Into(Rcx), Into(Rdx), Into(Rsi), Into(R8), Spilling(8), Into(Rdi), Into(Rax), Into(Rcx), Into(Rax)]
+}
+
+theorem sum_down_lowers_x86(): lower_ok(sum_down::schema, sum_down::ir, sum_down_places()) = True { refl }
+
+fn copy_span_places() → List<function_ir_lower::Place> {
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9),
+     Into(R10),
+     Into(R10), Into(R10), Into(R11), Into(R11), Into(Rax), Into(R10), Into(R11),
+     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
+     Into(R10),
+     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
+     Into(R10), Into(R11)]
+}
+
+theorem copy_span_lowers_x86(): lower_ok(copy_span::schema, copy_span::ir, copy_span_places()) = True { refl }
+
+fn count_newlines_places() → List<function_ir_lower::Place> {
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8),
+     Into(R9),
+     Into(R9), Into(R9), Into(R10), Into(R11),
+     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(R11),
+     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(R9), Into(R10)]
+}
+
+theorem count_newlines_lowers_x86(): lower_ok(count_newlines_loop::schema, count_newlines_loop::ir, count_newlines_places()) = True { refl }
+
+// Negative loop ownership check: writing through a read-only (`xs: List<u8>`)
+// parameter inside a `decreases` loop is refused by `checker.hthr`!
+// expect-error: `owned fn bad_write_in_loop` refused: ownership / aliasing check failed
+owned fn bad_write_in_loop(xs: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let ys = xs.update(i.toNat(), λ _ => 0);
+        bad_write_in_loop(ys, n, i + 1)
+    } else {
+        i
+    }
 }
