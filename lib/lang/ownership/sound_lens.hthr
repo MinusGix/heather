@@ -1,0 +1,1196 @@
+// Standalone lens, `puts`, shape-fit, and heap-frame kit for the local
+// ownership soundness proof (`docs/language/ownership-design.md` §3).
+//
+// Depends only on `steps`, `shape`, `body`, `level2`, `run`, and `verdict` —
+// nothing of `checker.hthr`'s `CSt` or `Inv`, so every lemma here is reusable
+// across statement, join, call, and return proofs.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_nat;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+
+// ---------------------------------------------------------------------------
+// Small Boolean / Option / List helpers
+
+theorem bool_and_l(a, b: Bool, h: (a && b) = True): a = True {
+    (match a as λ x => (x && b) = True → x = True { True => λ _ => refl, False => λ e => absurd(e) })(h)
+}
+
+theorem bool_and_r(a, b: Bool, h: (a && b) = True): b = True {
+    (match a as λ x => (x && b) = True → b = True { True => λ e => e, False => λ e => absurd(e) })(h)
+}
+
+theorem bool_and_i(a, b: Bool, ha: a = True, hb: b = True): (a && b) = True {
+    j(sym(ha), λ x _ => (x && b) = True, hb)
+}
+
+theorem bool_or_e(a, b: Bool, h: (a || b) = True): (a = True) ∨ (b = True) {
+    (match a as λ x => (x || b) = True → (x = True) ∨ (b = True) { True => λ _ => Inl(refl), False => λ e => Inr(e) })(h)
+}
+
+theorem bool_or_l(a, b: Bool, ha: a = True): (a || b) = True { j(sym(ha), λ x _ => (x || b) = True, refl) }
+
+theorem bool_or_r(a, b: Bool, hb: b = True): (a || b) = True {
+    match a { True => refl, False => hb }
+}
+
+theorem bool_not_true(b: Bool, h: (!b) = True): b = False {
+    (match b as λ x => (!x) = True → x = False { True => λ e => absurd(e), False => λ _ => refl })(h)
+}
+
+theorem bool_not_false(b: Bool, h: b = False): (!b) = True { j(sym(h), λ x _ => (!x) = True, refl) }
+
+theorem bool_then_some<A>(b: Bool, o: Option<A>, a: A, h: b.then(o) = Some(a)): (b = True) ∧ (o = Some(a)) {
+    (match b as λ x => x.then(o) = Some(a) → (x = True) ∧ (o = Some(a)) { True => λ e => ⟨refl, e⟩, False => λ e => absurd(e) })(h)
+}
+
+theorem opt_and_then_some<A, B>(o: Option<A>, f: A → Option<B>, b: B, h: o.and_then(f) = Some(b)):
+    Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = Some(b)))
+{
+    (match o as λ x => x.and_then(f) = Some(b) → Exists<A>(λ a => (x = Some(a)) ∧ (f(a) = Some(b))) {
+        None => λ e => absurd(e),
+        Some(a) => λ e => Exists(a, ⟨refl, e⟩),
+    })(h)
+}
+
+theorem opt_map_some<A, B>(o: Option<A>, f: A → B, b: B, h: o.map(f) = Some(b)):
+    Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b))
+{
+    (match o as λ x => x.map(f) = Some(b) → Exists<A>(λ a => (x = Some(a)) ∧ (f(a) = b)) {
+        None => λ e => absurd(e),
+        Some(a) => λ e => Exists(a, ⟨refl, Option::some_inj(f(a), b, e)⟩),
+    })(h)
+}
+
+theorem nat_same_ne(a, b: Nat, ne: ¬(a = b)): a.same(b) = False {
+    (match eq: a.same(b) as λ x => a.same(b) = x → x = False {
+        False => λ _ => refl,
+        True => λ e => false_elim(ne(Nat::same_sound(a, b, e))),
+    })(refl)
+}
+
+theorem shape_same_self(c: Shape): c.same(c) = True { c.same_self() }
+
+theorem shape_same_sound(a, b: Shape, h: a.same(b) = True): a = b {
+    (match Shape::dec(a, b) as λ o => (match o { Inl(_) => True, Inr(_) => False }) = True → a = b {
+        Inl(e) => λ _ => e,
+        Inr(_) => λ no => absurd(no),
+    })(h)
+}
+
+theorem list_mem_app_l<A>(a: A, xs, ys: List<A>): Mem(a, xs) → Mem(a, xs ++ ys) {
+    match xs {
+        Nil => λ m => false_elim(m),
+        Cons(_, rest) => λ m => match m { Inl(e) => Inl(e), Inr(r) => Inr(list_mem_app_l(a, rest, ys, r)) },
+    }
+}
+
+theorem list_mem_app_r<A>(a: A, xs, ys: List<A>): Mem(a, ys) → Mem(a, xs ++ ys) {
+    match xs { Nil => λ m => m, Cons(_, rest) => λ m => Inr(list_mem_app_r(a, rest, ys, m)) }
+}
+
+theorem list_mem_app_elim<A>(a: A, xs, ys: List<A>): Mem(a, xs ++ ys) → Mem(a, xs) ∨ Mem(a, ys) {
+    match xs {
+        Nil => λ m => Inr(m),
+        Cons(_, rest) => λ m => match m {
+            Inl(e) => Inl(Inl(e)),
+            Inr(r) => match list_mem_app_elim(a, rest, ys, r) { Inl(ml) => Inl(Inr(ml)), Inr(mr) => Inr(mr) },
+        },
+    }
+}
+
+theorem list_mem_map<A, B>(f: A → B, a: A, xs: List<A>): Mem(a, xs) → Mem(f(a), xs.map(f)) {
+    match xs {
+        Nil => λ m => false_elim(m),
+        Cons(_, rest) => λ m => match m { Inl(e) => Inl(cong_fn(f, e)), Inr(r) => Inr(list_mem_map(f, a, rest, r)) },
+    }
+}
+
+theorem list_mem_map_inv<A, B>(f: A → B, b: B, xs: List<A>): Mem(b, xs.map(f)) → Exists<A>(λ a => Mem(a, xs) ∧ (f(a) = b)) {
+    match xs {
+        Nil => λ m => false_elim(m),
+        Cons(h, rest) => λ m => match m {
+            Inl(e) => Exists(h, ⟨Inl(refl), sym(e)⟩),
+            Inr(r) => {
+                let ex = list_mem_map_inv(f, b, rest, r);
+                Exists(ex.witness, ⟨Inr(ex.proof.left), ex.proof.right⟩)
+            },
+        },
+    }
+}
+
+theorem list_all_bit_of<A>(xs: List<A>, p: A → Bool): ((a: A) → Mem(a, xs) → p(a) = True) → xs.all_bit(p) = True {
+    match xs {
+        Nil => λ _ => refl,
+        Cons(h, rest) => λ f => bool_and_i(p(h), rest.all_bit(p), f(h, Inl(refl)), list_all_bit_of(rest, p, λ a m => f(a, Inr(m)))),
+    }
+}
+
+theorem list_any_bit_of<A>(xs: List<A>, p: A → Bool, a: A): Mem(a, xs) → p(a) = True → xs.any_bit(p) = True {
+    match xs {
+        Nil => λ m _ => false_elim(m),
+        Cons(h, rest) => λ m pa => match m {
+            Inl(e) => bool_or_l(p(h), rest.any_bit(p), j(e, λ x _ => p(x) = True, pa)),
+            Inr(r) => bool_or_r(p(h), rest.any_bit(p), list_any_bit_of(rest, p, a, r, pa)),
+        },
+    }
+}
+
+theorem list_nth_mem<A>(xs: List<A>): (i: Nat) → (a: A) → xs.nth(i) = Some(a) → Mem(a, xs) {
+    match xs {
+        Nil => λ i a e => absurd(e),
+        Cons(h, rest) => λ i => match i {
+            Zero => λ a e => Inl(sym(Option::some_inj(h, a, e))),
+            Succ(k) => λ a e => Inr(list_nth_mem(rest, k, a, e)),
+        },
+    }
+}
+
+theorem list_nth_some_lt<A>(xs: List<A>): (i: Nat) → (a: A) → xs.nth(i) = Some(a) → i < xs.len() {
+    match xs {
+        Nil => λ i a e => absurd(e),
+        Cons(h, rest) => λ i => match i {
+            Zero => λ _ _ => { let n = rest.len(); let m = Cons(h, rest).len(); let eq: (m = Succ(n)) = refl; omega },
+            Succ(k) => λ a e => { let hk = list_nth_some_lt(rest, k, a, e); let n = rest.len(); let m = Cons(h, rest).len(); let eq: (m = Succ(n)) = refl; omega },
+        },
+    }
+}
+
+theorem list_lt_nth_some<A>(xs: List<A>): (i: Nat) → i < xs.len() → Exists<A>(λ a => xs.nth(i) = Some(a)) {
+    match xs {
+        Nil => λ i lt => false_elim({ omega }),
+        Cons(h, rest) => λ i => match i {
+            Zero => λ _ => Exists(h, refl),
+            Succ(k) => λ lt => list_lt_nth_some(rest, k, { omega }),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Selection composition & Step-to-Sel bridge
+
+theorem sel_read_app(tys: Nat → Type, strs: Strs(tys), xs, ys: List<Sel>): (d: Dyn(tys)) →
+    Sel::read_at(tys, strs, xs ++ ys, d) = Sel::read_at(tys, strs, ys, Sel::read_at(tys, strs, xs, d))
+{
+    match xs { Nil => λ _ => refl, Cons(a, rest) => λ d => sel_read_app(tys, strs, rest, ys, (Dyn::model(tys, strs)).at(a, d)) }
+}
+
+theorem sel_write_read(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, g, h: Dyn(tys) → Dyn(tys)): (d: Dyn(tys)) →
+    g(Sel::read_at(tys, strs, xs, d)) = h(Sel::read_at(tys, strs, xs, d)) →
+    Sel::write_at(tys, strs, xs, g, d) = Sel::write_at(tys, strs, xs, h, d)
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ e => e,
+        Cons(a, rest) => λ d e => ml.over_read(a, λ x => Sel::write_at(tys, strs, rest, g, x), λ x => Sel::write_at(tys, strs, rest, h, x), d,
+            sel_write_read(tys, strs, sl, rest, g, h, (Dyn::model(tys, strs)).at(a, d), e)),
+    }
+}
+
+theorem sel_write_app(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs, ys: List<Sel>, g: Dyn(tys) → Dyn(tys)): (d: Dyn(tys)) →
+    Sel::write_at(tys, strs, xs ++ ys, g, d) = Sel::write_at(tys, strs, xs, λ x => Sel::write_at(tys, strs, ys, g, x), d)
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ => refl,
+        Cons(a, rest) => λ d => ml.over_read(a, λ x => Sel::write_at(tys, strs, rest ++ ys, g, x),
+            λ x => Sel::write_at(tys, strs, rest, λ y => Sel::write_at(tys, strs, ys, g, y), x), d,
+            sel_write_app(tys, strs, sl, rest, ys, g, (Dyn::model(tys, strs)).at(a, d))),
+    }
+}
+
+theorem sel_fit_app(tys: Nat → Type, strs: Strs(tys), xs, ys: List<Sel>): (d: Dyn(tys)) →
+    Sel::fit(tys, strs, xs ++ ys, d) = (Sel::fit(tys, strs, xs, d) && Sel::fit(tys, strs, ys, Sel::read_at(tys, strs, xs, d)))
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(a, rest) => λ d => match Dyn::fits(tys, strs, a, d) {
+            False => refl,
+            True => sel_fit_app(tys, strs, rest, ys, Dyn::at(tys, strs, a, d)),
+        },
+    }
+}
+
+theorem steps_read_sels(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, xs: List<Step>): (d: Dyn(tys)) →
+    Steps::at(Dyn::model(tys, strs), ws, xs, d) = Sel::read_at(tys, strs, Steps::sels(xs, ws), d)
+{
+    match xs { Nil => λ _ => refl, Cons(a, rest) => λ d => steps_read_sels(tys, strs, ws, rest, Dyn::at(tys, strs, a.sel(ws), d)) }
+}
+
+theorem steps_write_sels(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), ws: List<Ix>, xs: List<Step>, g: Dyn(tys) → Dyn(tys)): (d: Dyn(tys)) →
+    Steps::over(Dyn::model(tys, strs), ws, xs, g, d) = Sel::write_at(tys, strs, Steps::sels(xs, ws), g, d)
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ => refl,
+        Cons(a, rest) => λ d => ml.over_read(a.sel(ws), λ x => Steps::over(Dyn::model(tys, strs), ws, rest, g, x),
+            λ x => Sel::write_at(tys, strs, Steps::sels(rest, ws), g, x), d,
+            steps_write_sels(tys, strs, sl, ws, rest, g, Dyn::at(tys, strs, a.sel(ws), d))),
+    }
+}
+
+theorem steps_fit_sels(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, xs: List<Step>): (d: Dyn(tys)) →
+    Steps::fit(Dyn::model(tys, strs), ws, xs, d) = Sel::fit(tys, strs, Steps::sels(xs, ws), d)
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(a, rest) => λ d => match Dyn::fits(tys, strs, a.sel(ws), d) {
+            False => refl,
+            True => steps_fit_sels(tys, strs, ws, rest, Dyn::at(tys, strs, a.sel(ws), d)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lens & shape-fit laws on `Sel::read_at` / `Sel::write_at`
+
+theorem dyn_fits_refl(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys)): Dyn::Fits(tys, strs, d, d) {
+    ⟨shape_same_self(d.code), refl⟩
+}
+
+theorem dyn_fits_symm(tys: Nat → Type, strs: Strs(tys), a, b: Dyn(tys), h: Dyn::Fits(tys, strs, a, b)): Dyn::Fits(tys, strs, b, a) {
+    ⟨j(shape_same_sound(b.code, a.code, h.left), λ c _ => c.same(b.code) = True, shape_same_self(b.code)), sym(h.right)⟩
+}
+
+theorem dyn_fits_trans(tys: Nat → Type, strs: Strs(tys), a, b, c: Dyn(tys), h1: Dyn::Fits(tys, strs, a, b), h2: Dyn::Fits(tys, strs, b, c)):
+    Dyn::Fits(tys, strs, a, c)
+{
+    let ec: (c.code = a.code) = trans(shape_same_sound(c.code, b.code, h2.left), shape_same_sound(b.code, a.code, h1.left));
+    ⟨j(sym(ec), λ sh _ => sh.same(a.code) = True, shape_same_self(a.code)), trans(h2.right, h1.right)⟩
+}
+
+theorem dyn_like_of_fits(tys: Nat → Type, strs: Strs(tys), a: Sel, old, nw: Dyn(tys), h: Dyn::Fits(tys, strs, old, nw)):
+    Dyn::like(tys, strs, a, old, nw) = True
+{
+    let ls = j(sym(h.right), λ m _ => m.same(Dyn::len(tys, strs, old)) = True, (Dyn::len(tys, strs, old)).same_self());
+    match a.run() as λ r => (match r { False => nw.code.same(old.code), True => nw.code.same(old.code) && (Dyn::len(tys, strs, nw)).same(Dyn::len(tys, strs, old)) }) = True {
+        False => h.left,
+        True => bool_and_i(nw.code.same(old.code), (Dyn::len(tys, strs, nw)).same(Dyn::len(tys, strs, old)), h.left, ls),
+    }
+}
+
+theorem dyn_over_fits(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), a: Sel, g: Dyn(tys) → Dyn(tys), d: Dyn(tys)):
+    Dyn::Fits(tys, strs, d, Dyn::over(tys, strs, a, g, d))
+{
+    let kept: (Dyn::len(tys, strs, Dyn::over(tys, strs, a, g, d)) = Dyn::len(tys, strs, d)) =
+        Dyn::in_len(tys, strs, a, Dyn::len_at(tys, strs, d.code), Dyn::part(tys, strs, a, d.code), Dyn::part_ok(tys, strs, sl, a, d.code), g, d.val);
+    ⟨shape_same_self(d.code), kept⟩
+}
+
+theorem sel_write_fits(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, g: Dyn(tys) → Dyn(tys), d: Dyn(tys)):
+    ((x: Dyn(tys)) → Dyn::Fits(tys, strs, x, g(x))) → Dyn::Fits(tys, strs, d, Sel::write_at(tys, strs, xs, g, d))
+{
+    match xs {
+        Nil => λ hg => hg(d),
+        Cons(a, rest) => λ _ => dyn_over_fits(tys, strs, sl, a, λ x => Sel::write_at(tys, strs, rest, g, x), d),
+    }
+}
+
+theorem sel_put_back(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>): (d: Dyn(tys)) →
+    Sel::write_at(tys, strs, xs, λ _ => Sel::read_at(tys, strs, xs, d), d) = d
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ => refl,
+        Cons(a, rest) => λ d => trans(
+            ml.over_read(a, λ x => Sel::write_at(tys, strs, rest, λ _ => Sel::read_at(tys, strs, rest, Dyn::at(tys, strs, a, d)), x),
+                λ _ => Dyn::at(tys, strs, a, d), d, sel_put_back(tys, strs, sl, rest, Dyn::at(tys, strs, a, d))),
+            ml.put_back(a, d)),
+    }
+}
+
+theorem sel_write_fits_at(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, g: Dyn(tys) → Dyn(tys), d: Dyn(tys)):
+    Dyn::Fits(tys, strs, Sel::read_at(tys, strs, xs, d), g(Sel::read_at(tys, strs, xs, d))) →
+    Dyn::Fits(tys, strs, d, Sel::write_at(tys, strs, xs, g, d))
+{
+    match xs {
+        Nil => λ hg => hg,
+        Cons(a, rest) => λ _ => dyn_over_fits(tys, strs, sl, a, λ x => Sel::write_at(tys, strs, rest, g, x), d),
+    }
+}
+
+theorem sel_read_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, g: Dyn(tys) → Dyn(tys)):
+    (d: Dyn(tys)) → Sel::fit(tys, strs, xs, d) = True →
+    Dyn::Fits(tys, strs, Sel::read_at(tys, strs, xs, d), g(Sel::read_at(tys, strs, xs, d))) →
+    Sel::read_at(tys, strs, xs, Sel::write_at(tys, strs, xs, g, d)) = g(Sel::read_at(tys, strs, xs, d))
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ _ _ => refl,
+        Cons(a, rest) => λ d ft gf => {
+            let fa = bool_and_l(Dyn::fits(tys, strs, a, d), Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), ft);
+            let fr = bool_and_r(Dyn::fits(tys, strs, a, d), Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), ft);
+            let inner = λ (x: Dyn(tys)) => Sel::write_at(tys, strs, rest, g, x);
+            let at_d = Dyn::at(tys, strs, a, d);
+            let inner_fits: Dyn::Fits(tys, strs, at_d, inner(at_d)) = sel_write_fits_at(tys, strs, sl, rest, g, at_d, gf);
+            let step1: (Dyn::at(tys, strs, a, Dyn::over(tys, strs, a, inner, d)) = inner(at_d)) =
+                ml.over_at(a, inner, d, fa, dyn_like_of_fits(tys, strs, a, at_d, inner(at_d), inner_fits));
+            trans(cong_fn(λ y => Sel::read_at(tys, strs, rest, y), step1), sel_read_write(tys, strs, sl, rest, g, at_d, fr, gf))
+        },
+    }
+}
+
+theorem sel_write_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, g, h: Dyn(tys) → Dyn(tys)):
+    (d: Dyn(tys)) → Sel::fit(tys, strs, xs, d) = True →
+    Dyn::Fits(tys, strs, Sel::read_at(tys, strs, xs, d), g(Sel::read_at(tys, strs, xs, d))) →
+    Dyn::Fits(tys, strs, Sel::read_at(tys, strs, xs, d), h(g(Sel::read_at(tys, strs, xs, d)))) →
+    Sel::write_at(tys, strs, xs, h, Sel::write_at(tys, strs, xs, g, d)) = Sel::write_at(tys, strs, xs, λ y => h(g(y)), d)
+{
+    let ml = Dyn::model_laws(tys, strs, sl);
+    match xs {
+        Nil => λ _ _ _ _ => refl,
+        Cons(a, rest) => λ d ft gf hgf => {
+            let fa = bool_and_l(Dyn::fits(tys, strs, a, d), Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), ft);
+            let fr = bool_and_r(Dyn::fits(tys, strs, a, d), Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), ft);
+            let at_d = Dyn::at(tys, strs, a, d);
+            let ig = λ (x: Dyn(tys)) => Sel::write_at(tys, strs, rest, g, x);
+            let ih = λ (x: Dyn(tys)) => Sel::write_at(tys, strs, rest, h, x);
+            let fg: Dyn::Fits(tys, strs, at_d, ig(at_d)) = sel_write_fits_at(tys, strs, sl, rest, g, at_d, gf);
+            let rd_g: (Sel::read_at(tys, strs, rest, ig(at_d)) = g(Sel::read_at(tys, strs, rest, at_d))) =
+                sel_read_write(tys, strs, sl, rest, g, at_d, fr, gf);
+            let h_on_g: Dyn::Fits(tys, strs, g(Sel::read_at(tys, strs, rest, at_d)), h(g(Sel::read_at(tys, strs, rest, at_d)))) =
+                dyn_fits_trans(tys, strs, g(Sel::read_at(tys, strs, rest, at_d)), Sel::read_at(tys, strs, rest, at_d), h(g(Sel::read_at(tys, strs, rest, at_d))),
+                    dyn_fits_symm(tys, strs, Sel::read_at(tys, strs, rest, at_d), g(Sel::read_at(tys, strs, rest, at_d)), gf), hgf);
+            let fhg_step: Dyn::Fits(tys, strs, ig(at_d), ih(ig(at_d))) = sel_write_fits_at(tys, strs, sl, rest, h, ig(at_d),
+                j(sym(rd_g), λ x _ => Dyn::Fits(tys, strs, x, h(x)), h_on_g));
+            let fhg: Dyn::Fits(tys, strs, at_d, ih(ig(at_d))) = dyn_fits_trans(tys, strs, at_d, ig(at_d), ih(ig(at_d)), fg, fhg_step);
+            let s1 = ml.over_over(a, ig, ih, d, fa, dyn_like_of_fits(tys, strs, a, at_d, ig(at_d), fg), dyn_like_of_fits(tys, strs, a, at_d, ih(ig(at_d)), fhg));
+            trans(s1, ml.over_read(a, λ x => ih(ig(x)), λ x => Sel::write_at(tys, strs, rest, λ y => h(g(y)), x), d,
+                sel_write_write(tys, strs, sl, rest, g, h, at_d, fr, gf, hgf)))
+        },
+    }
+}
+
+// `Dyn::fits` depends only on `Dyn::Fits` (code and sequence length).
+theorem dyn_fits_of_shape(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), a: Sel, d1, d2: Dyn(tys), f: Dyn::Fits(tys, strs, d1, d2)):
+    Dyn::fits(tys, strs, a, d2) = Dyn::fits(tys, strs, a, d1)
+{
+    let ec: (d2.code = d1.code) = shape_same_sound(d2.code, d1.code, f.left);
+    match d2 as λ x => (ec2: x.code = d1.code) → Dyn::len(tys, strs, x) = Dyn::len(tys, strs, d1) → Dyn::fits(tys, strs, a, x) = Dyn::fits(tys, strs, a, d1) {
+        Dyn(c2, v2) => match d1 as λ y => (ec3: c2 = y.code) → Dyn::len_at(tys, strs, c2, v2) = Dyn::len(tys, strs, y) →
+            Dyn::fits_in(tys, Dyn::part(tys, strs, a, c2), v2) = Dyn::fits(tys, strs, a, y) {
+            Dyn(c1, v1) => λ ec3 elen2 => j(sym(ec3), λ c _ => (v: El(tys, c)) → Dyn::len_at(tys, strs, c, v) = Dyn::len_at(tys, strs, c1, v1) →
+                Dyn::fits_in(tys, Dyn::part(tys, strs, a, c), v) = Dyn::fits_in(tys, Dyn::part(tys, strs, a, c1), v1),
+                λ v el => Dyn::in_fits_len(tys, strs, a, Dyn::len_at(tys, strs, c1), Dyn::part(tys, strs, a, c1), Dyn::part_ok(tys, strs, sl, a, c1), v, v1, el))(v2, elen2),
+        },
+    }(ec, f.right)
+}
+
+// ---------------------------------------------------------------------------
+// Apartness (`Sel::Apart`, `Ref::Apart`)
+
+theorem sel_apart_symm(tys: Nat → Type, strs: Strs(tys), xs, ys: List<Sel>, ap: Sel::Apart(tys, strs, xs, ys)):
+    Sel::Apart(tys, strs, ys, xs)
+{
+    SelApart(ApartAt(ap.reads.right_after_left, ap.reads.left_after_right, λ f g s => sym(ap.reads.commute(g, f, s))), ap.fit2, ap.fit1)
+}
+
+theorem sel_apart_app_r(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs, ys, zs: List<Sel>, ap: Sel::Apart(tys, strs, xs, ys)):
+    Sel::Apart(tys, strs, xs, ys ++ zs)
+{
+    SelApart(
+        ApartAt(
+            λ g d => trans(cong_fn(λ x => Sel::read_at(tys, strs, xs, x), sel_write_app(tys, strs, sl, ys, zs, g, d)),
+                ap.reads.left_after_right(λ x => Sel::write_at(tys, strs, zs, g, x), d)),
+            λ g d => trans(sel_read_app(tys, strs, ys, zs, Sel::write_at(tys, strs, xs, g, d)),
+                trans(cong_fn(λ x => Sel::read_at(tys, strs, zs, x), ap.reads.right_after_left(g, d)), sym(sel_read_app(tys, strs, ys, zs, d)))),
+            λ f g d => trans(cong_fn(λ x => Sel::write_at(tys, strs, xs, f, x), sel_write_app(tys, strs, sl, ys, zs, g, d)),
+                trans(ap.reads.commute(f, λ x => Sel::write_at(tys, strs, zs, g, x), d),
+                    sym(sel_write_app(tys, strs, sl, ys, zs, g, Sel::write_at(tys, strs, xs, f, d))))),
+        ),
+        λ g d => trans(cong_fn(λ x => Sel::fit(tys, strs, xs, x), sel_write_app(tys, strs, sl, ys, zs, g, d)),
+            ap.fit1(λ x => Sel::write_at(tys, strs, zs, g, x), d)),
+        λ g d => trans(sel_fit_app(tys, strs, ys, zs, Sel::write_at(tys, strs, xs, g, d)),
+            trans(j(sym(ap.fit2(g, d)), λ b _ => (b && Sel::fit(tys, strs, zs, Sel::read_at(tys, strs, ys, Sel::write_at(tys, strs, xs, g, d)))) =
+                (Sel::fit(tys, strs, ys, d) && Sel::fit(tys, strs, zs, Sel::read_at(tys, strs, ys, d))),
+                cong_fn(λ x => Sel::fit(tys, strs, ys, d) && Sel::fit(tys, strs, zs, x), ap.reads.right_after_left(g, d))),
+                sym(sel_fit_app(tys, strs, ys, zs, d)))),
+    )
+}
+
+theorem sel_apart_app_l(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs, zs, ys: List<Sel>, ap: Sel::Apart(tys, strs, xs, ys)):
+    Sel::Apart(tys, strs, xs ++ zs, ys)
+{
+    sel_apart_symm(tys, strs, ys, xs ++ zs, sel_apart_app_r(tys, strs, sl, ys, xs, zs, sel_apart_symm(tys, strs, xs, ys, ap)))
+}
+
+theorem sel_apart_of_steps(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), ws: List<Ix>, xs, ys: List<Step>, rs: List<Obligation>,
+    ok: Steps::apart(xs, ys) = Some(rs), hold: Obligation::All(rs, Ix::nats(ws))):
+    Sel::Apart(tys, strs, Steps::sels(xs, ws), Steps::sels(ys, ws))
+{
+    let ap = Dyn::apart(tys, strs, sl, ws, xs, ys, rs, ok, hold);
+    let kf = Steps::apart_fit(Dyn::model(tys, strs), Dyn::model_laws(tys, strs, sl), ws, xs, ys, rs, ok, hold);
+    SelApart(
+        ApartAt(
+            λ g d => trans(sym(steps_read_sels(tys, strs, ws, xs, Sel::write_at(tys, strs, Steps::sels(ys, ws), g, d))),
+                trans(cong_fn(λ x => Steps::at(Dyn::model(tys, strs), ws, xs, x), sym(steps_write_sels(tys, strs, sl, ws, ys, g, d))),
+                    trans(ap.left_after_right(g, d), steps_read_sels(tys, strs, ws, xs, d)))),
+            λ g d => trans(sym(steps_read_sels(tys, strs, ws, ys, Sel::write_at(tys, strs, Steps::sels(xs, ws), g, d))),
+                trans(cong_fn(λ x => Steps::at(Dyn::model(tys, strs), ws, ys, x), sym(steps_write_sels(tys, strs, sl, ws, xs, g, d))),
+                    trans(ap.right_after_left(g, d), steps_read_sels(tys, strs, ws, ys, d)))),
+            λ f g d => trans(sym(steps_write_sels(tys, strs, sl, ws, xs, f, Sel::write_at(tys, strs, Steps::sels(ys, ws), g, d))),
+                trans(cong_fn(λ x => Steps::over(Dyn::model(tys, strs), ws, xs, f, x), sym(steps_write_sels(tys, strs, sl, ws, ys, g, d))),
+                    trans(ap.commute(f, g, d),
+                        trans(cong_fn(λ x => Steps::over(Dyn::model(tys, strs), ws, ys, g, x), steps_write_sels(tys, strs, sl, ws, xs, f, d)),
+                            steps_write_sels(tys, strs, sl, ws, ys, g, Sel::write_at(tys, strs, Steps::sels(xs, ws), f, d)))))),
+        ),
+        λ g d => trans(sym(steps_fit_sels(tys, strs, ws, xs, Sel::write_at(tys, strs, Steps::sels(ys, ws), g, d))),
+            trans(cong_fn(λ x => Steps::fit(Dyn::model(tys, strs), ws, xs, x), sym(steps_write_sels(tys, strs, sl, ws, ys, g, d))),
+                trans(kf.right(g, d), steps_fit_sels(tys, strs, ws, xs, d)))),
+        λ g d => trans(sym(steps_fit_sels(tys, strs, ws, ys, Sel::write_at(tys, strs, Steps::sels(xs, ws), g, d))),
+            trans(cong_fn(λ x => Steps::fit(Dyn::model(tys, strs), ws, ys, x), sym(steps_write_sels(tys, strs, sl, ws, xs, g, d))),
+                trans(kf.left(g, d), steps_fit_sels(tys, strs, ws, ys, d)))),
+    )
+}
+
+theorem ref_apart_symm(tys: Nat → Type, strs: Strs(tys), r, q: Ref, ap: Ref::Apart(tys, strs, r, q)):
+    Ref::Apart(tys, strs, q, r)
+{
+    λ e => sel_apart_symm(tys, strs, r.sels, q.sels, ap(sym(e)))
+}
+
+theorem ref_apart_narrow_r(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), r, q: Ref, zs: List<Sel>, ap: Ref::Apart(tys, strs, r, q)):
+    Ref::Apart(tys, strs, r, Ref(q.b, q.sels ++ zs))
+{
+    λ e => sel_apart_app_r(tys, strs, sl, r.sels, q.sels, zs, ap(e))
+}
+
+theorem ref_apart_narrow_l(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), r, q: Ref, zs: List<Sel>, ap: Ref::Apart(tys, strs, r, q)):
+    Ref::Apart(tys, strs, Ref(r.b, r.sels ++ zs), q)
+{
+    λ e => sel_apart_app_l(tys, strs, sl, r.sels, zs, q.sels, ap(e))
+}
+
+// ---------------------------------------------------------------------------
+// The `puts` kit: holey agreement between a runtime value `val` and a meaning
+// value `d` across a list of pairwise-apart selection paths.
+
+fn puts(tys: Nat → Type, strs: Strs(tys), ss: List<List<Sel>>, val, d: Dyn(tys)) → Dyn(tys) {
+    match ss {
+        Nil => d,
+        Cons(q, rest) => puts(tys, strs, rest, val, Sel::write_at(tys, strs, q, λ _ => Sel::read_at(tys, strs, q, val), d)),
+    }
+}
+
+theorem puts_app(tys: Nat → Type, strs: Strs(tys), xs, ys: List<List<Sel>>, val: Dyn(tys)): (d: Dyn(tys)) →
+    puts(tys, strs, xs ++ ys, val, d) = puts(tys, strs, ys, val, puts(tys, strs, xs, val, d))
+{
+    match xs {
+        Nil => λ _ => refl,
+        Cons(q, rest) => λ d => puts_app(tys, strs, rest, ys, val, Sel::write_at(tys, strs, q, λ _ => Sel::read_at(tys, strs, q, val), d)),
+    }
+}
+
+theorem puts_read_apart(tys: Nat → Type, strs: Strs(tys), q: List<Sel>, ss: List<List<Sel>>, val: Dyn(tys)):
+    (d: Dyn(tys)) → ((s: List<Sel>) → Mem(s, ss) → Sel::Apart(tys, strs, q, s)) →
+    Sel::read_at(tys, strs, q, puts(tys, strs, ss, val, d)) = Sel::read_at(tys, strs, q, d)
+{
+    match ss {
+        Nil => λ _ _ => refl,
+        Cons(s, rest) => λ d ap => trans(
+            puts_read_apart(tys, strs, q, rest, val, Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), d), λ t m => ap(t, Inr(m))),
+            (ap(s, Inl(refl))).reads.left_after_right(λ _ => Sel::read_at(tys, strs, s, val), d)),
+    }
+}
+
+theorem puts_fit_apart(tys: Nat → Type, strs: Strs(tys), q: List<Sel>, ss: List<List<Sel>>, val: Dyn(tys)):
+    (d: Dyn(tys)) → ((s: List<Sel>) → Mem(s, ss) → Sel::Apart(tys, strs, q, s)) →
+    Sel::fit(tys, strs, q, puts(tys, strs, ss, val, d)) = Sel::fit(tys, strs, q, d)
+{
+    match ss {
+        Nil => λ _ _ => refl,
+        Cons(s, rest) => λ d ap => trans(
+            puts_fit_apart(tys, strs, q, rest, val, Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), d), λ t m => ap(t, Inr(m))),
+            (ap(s, Inl(refl))).fit1(λ _ => Sel::read_at(tys, strs, s, val), d)),
+    }
+}
+
+// Writing at `q` (apart from every `s ∈ ss`) commutes with `puts(ss, _, _)`.
+theorem puts_write_apart(tys: Nat → Type, strs: Strs(tys), q: List<Sel>, ss: List<List<Sel>>, g: Dyn(tys) → Dyn(tys), val: Dyn(tys)):
+    (d: Dyn(tys)) → ((s: List<Sel>) → Mem(s, ss) → Sel::Apart(tys, strs, q, s)) →
+    puts(tys, strs, ss, Sel::write_at(tys, strs, q, g, val), Sel::write_at(tys, strs, q, g, d)) =
+        Sel::write_at(tys, strs, q, g, puts(tys, strs, ss, val, d))
+{
+    match ss {
+        Nil => λ _ _ => refl,
+        Cons(s, rest) => λ d ap => {
+            let ap_s = ap(s, Inl(refl));
+            let val_same: (Sel::read_at(tys, strs, s, Sel::write_at(tys, strs, q, g, val)) = Sel::read_at(tys, strs, s, val)) =
+                ap_s.reads.right_after_left(g, val);
+            let comm: (Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, Sel::write_at(tys, strs, q, g, val)), Sel::write_at(tys, strs, q, g, d)) =
+                Sel::write_at(tys, strs, q, g, Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), d))) =
+                trans(cong_fn(λ x => Sel::write_at(tys, strs, s, λ _ => x, Sel::write_at(tys, strs, q, g, d)), val_same),
+                    sym(ap_s.reads.commute(g, λ _ => Sel::read_at(tys, strs, s, val), d)));
+            trans(cong_fn(λ x => puts(tys, strs, rest, Sel::write_at(tys, strs, q, g, val), x), comm),
+                puts_write_apart(tys, strs, q, rest, g, val, Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), d), λ t m => ap(t, Inr(m))))
+        },
+    }
+}
+
+// Pull a selection `p` to the front past any prefix `pre` whose elements are apart from `p`.
+theorem puts_pull(tys: Nat → Type, strs: Strs(tys), p: List<Sel>, pre, post: List<List<Sel>>, val: Dyn(tys)):
+    (d: Dyn(tys)) → ((s: List<Sel>) → Mem(s, pre) → Sel::Apart(tys, strs, p, s)) →
+    puts(tys, strs, pre ++ Cons(p, post), val, d) = puts(tys, strs, Cons(p, pre ++ post), val, d)
+{
+    match pre {
+        Nil => λ _ _ => refl,
+        Cons(s, rest) => λ d ap => {
+            let ap_s = ap(s, Inl(refl));
+            let d1 = Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), d);
+            let step1: (puts(tys, strs, rest ++ Cons(p, post), val, d1) = puts(tys, strs, Cons(p, rest ++ post), val, d1)) =
+                puts_pull(tys, strs, p, rest, post, val, d1, λ t m => ap(t, Inr(m)));
+            let comm: (Sel::write_at(tys, strs, p, λ _ => Sel::read_at(tys, strs, p, val), d1) =
+                Sel::write_at(tys, strs, s, λ _ => Sel::read_at(tys, strs, s, val), Sel::write_at(tys, strs, p, λ _ => Sel::read_at(tys, strs, p, val), d))) =
+                ap_s.reads.commute(λ _ => Sel::read_at(tys, strs, p, val), λ _ => Sel::read_at(tys, strs, s, val), d);
+            trans(step1, cong_fn(λ x => puts(tys, strs, rest ++ post, val, x), comm))
+        },
+    }
+}
+
+// Adding or dropping a synced entry (`read_at(p, val) = read_at(p, d)`) leaves `puts` unchanged.
+theorem puts_cons_sync(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), p: List<Sel>, ss: List<List<Sel>>, val, d: Dyn(tys),
+    eq: Sel::read_at(tys, strs, p, val) = Sel::read_at(tys, strs, p, d)):
+    puts(tys, strs, Cons(p, ss), val, d) = puts(tys, strs, ss, val, d)
+{
+    cong_fn(λ x => puts(tys, strs, ss, val, x),
+        trans(cong_fn(λ y => Sel::write_at(tys, strs, p, λ _ => y, d), eq), sel_put_back(tys, strs, sl, p, d)))
+}
+
+// Modifying `val` at the head path `p` (apart from `rest`) commutes with `puts(Cons(p, rest), _, d)`.
+theorem puts_head_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), p: List<Sel>, rest: List<List<Sel>>, g: Dyn(tys) → Dyn(tys), val, d: Dyn(tys),
+    ap: (s: List<Sel>) → Mem(s, rest) → Sel::Apart(tys, strs, p, s),
+    fd: Sel::fit(tys, strs, p, d) = True,
+    fv: Sel::fit(tys, strs, p, val) = True,
+    fit_vd: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, d), Sel::read_at(tys, strs, p, val)),
+    fit_g: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, val), g(Sel::read_at(tys, strs, p, val)))):
+    puts(tys, strs, Cons(p, rest), Sel::write_at(tys, strs, p, g, val), d) =
+        Sel::write_at(tys, strs, p, g, puts(tys, strs, Cons(p, rest), val, d))
+{
+    let val2 = Sel::write_at(tys, strs, p, g, val);
+    let rd: (Sel::read_at(tys, strs, p, val2) = g(Sel::read_at(tys, strs, p, val))) =
+        sel_read_write(tys, strs, sl, p, g, val, fv, fit_g);
+    let d1 = Sel::write_at(tys, strs, p, λ _ => Sel::read_at(tys, strs, p, val), d);
+    let absorb: (Sel::write_at(tys, strs, p, λ _ => Sel::read_at(tys, strs, p, val2), d) = Sel::write_at(tys, strs, p, g, d1)) =
+        trans(cong_fn(λ x => Sel::write_at(tys, strs, p, λ _ => x, d), rd),
+            sym(sel_write_write(tys, strs, sl, p, λ _ => Sel::read_at(tys, strs, p, val), g, d, fd, fit_vd,
+                dyn_fits_trans(tys, strs, Sel::read_at(tys, strs, p, d), Sel::read_at(tys, strs, p, val), g(Sel::read_at(tys, strs, p, val)), fit_vd, fit_g))));
+    trans(cong_fn(λ x => puts(tys, strs, rest, val2, x), absorb),
+        puts_write_apart(tys, strs, p, rest, g, val, d1, ap))
+}
+
+// Modifying `val` at `p` anywhere in `pre ++ Cons(p, post)` (apart from `pre` and `post`).
+theorem puts_write_in(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), p: List<Sel>, pre, post: List<List<Sel>>, g: Dyn(tys) → Dyn(tys), val, d: Dyn(tys),
+    ap_pre: (s: List<Sel>) → Mem(s, pre) → Sel::Apart(tys, strs, p, s),
+    ap_post: (s: List<Sel>) → Mem(s, post) → Sel::Apart(tys, strs, p, s),
+    fd: Sel::fit(tys, strs, p, d) = True,
+    fv: Sel::fit(tys, strs, p, val) = True,
+    fit_vd: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, d), Sel::read_at(tys, strs, p, val)),
+    fit_g: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, val), g(Sel::read_at(tys, strs, p, val)))):
+    puts(tys, strs, pre ++ Cons(p, post), Sel::write_at(tys, strs, p, g, val), d) =
+        Sel::write_at(tys, strs, p, g, puts(tys, strs, pre ++ Cons(p, post), val, d))
+{
+    let val2 = Sel::write_at(tys, strs, p, g, val);
+    let ap_both: ((s: List<Sel>) → Mem(s, pre ++ post) → Sel::Apart(tys, strs, p, s)) =
+        λ s m => match list_mem_app_elim(s, pre, post, m) { Inl(ml) => ap_pre(s, ml), Inr(mr) => ap_post(s, mr) };
+    trans(puts_pull(tys, strs, p, pre, post, val2, d, ap_pre),
+        trans(puts_head_write(tys, strs, sl, p, pre ++ post, g, val, d, ap_both, fd, fv, fit_vd, fit_g),
+            cong_fn(λ x => Sel::write_at(tys, strs, p, g, x), sym(puts_pull(tys, strs, p, pre, post, val, d, ap_pre)))))
+}
+
+// `puts` preserves `Dyn::Fits(d, puts(ss, val, d))` when `val` fits `d` at empty paths.
+theorem puts_fits(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), ss: List<List<Sel>>, val: Dyn(tys)):
+    (d: Dyn(tys)) → ((s: List<Sel>) → Mem(s, ss) → s = Nil → Dyn::Fits(tys, strs, d, val)) →
+    Dyn::Fits(tys, strs, d, puts(tys, strs, ss, val, d))
+{
+    match ss {
+        Nil => λ d _ => dyn_fits_refl(tys, strs, d),
+        Cons(q, rest) => λ d hnil => {
+            let f1: Dyn::Fits(tys, strs, d, Sel::write_at(tys, strs, q, λ _ => Sel::read_at(tys, strs, q, val), d)) = match q as λ q2 => (q2 = Nil → Dyn::Fits(tys, strs, d, val)) →
+                Dyn::Fits(tys, strs, d, Sel::write_at(tys, strs, q2, λ _ => Sel::read_at(tys, strs, q2, val), d)) {
+                Nil => λ hn => hn(refl),
+                Cons(a, ar) => λ _ => dyn_over_fits(tys, strs, sl, a, λ x => Sel::write_at(tys, strs, ar, λ _ => Sel::read_at(tys, strs, ar, Dyn::at(tys, strs, a, val)), x), d),
+            }(hnil(q, Inl(refl)));
+            let d1 = Sel::write_at(tys, strs, q, λ _ => Sel::read_at(tys, strs, q, val), d);
+            dyn_fits_trans(tys, strs, d, d1, puts(tys, strs, rest, val, d1), f1,
+                puts_fits(tys, strs, sl, rest, val, d1, λ s m en => dyn_fits_trans(tys, strs, d1, d, val, dyn_fits_symm(tys, strs, d, d1, f1), hnil(s, Inr(m), en))))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Heap, `Obj::read`, `Heap::Frame`, and `Heap::Kept`
+
+theorem obj_read_bare(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), fuel: Nat, d: Dyn(tys)):
+    Obj::read(tys, strs, h, fuel, Obj(d, Nil)) = Some(d)
+{
+    match fuel { Zero => refl, Succ(_) => refl }
+}
+
+theorem heap_val_bare(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), b: Nat, d: Dyn(tys), at: Heap::obj(tys, h, b) = Some(Obj(d, Nil))):
+    Heap::val(tys, strs, h, b) = Some(d)
+{
+    j(sym(at), λ o _ => (match o { Some(ob) => Obj::read(tys, strs, h, h.len(), ob), None => None }) = Some(d),
+        obj_read_bare(tys, strs, h, h.len(), d))
+}
+
+theorem heap_len_store(tys: Nat → Type, h: Heap(tys), b: Nat, d: Dyn(tys)): (Heap::store(tys, h, b, d)).len() = h.len() {
+    h.len_update(b, λ bl => match bl { Live(o) => Live(Obj(d, o.holes)), Dead => Dead })
+}
+
+theorem heap_len_kill(tys: Nat → Type, h: Heap(tys), b: Nat): (Heap::kill(tys, h, b)).len() = h.len() {
+    h.len_update(b, λ _ => Dead)
+}
+
+theorem heap_obj_store_same(tys: Nat → Type, h: Heap(tys), b: Nat, d: Dyn(tys), ob: Obj(tys), at: Heap::obj(tys, h, b) = Some(ob)):
+    Heap::obj(tys, Heap::store(tys, h, b, d), b) = Some(Obj(d, ob.holes))
+{
+    (match e: h.nth(b) as λ x => (match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None }) = Some(ob) →
+        Heap::obj(tys, Heap::store(tys, h, b, d), b) = Some(Obj(d, ob.holes)) {
+        None => λ no => absurd(no),
+        Some(bl) => match bl as λ b2 => h.nth(b) = Some(b2) → (match b2 { Live(o) => Some(o), Dead => None }) = Some(ob) →
+            Heap::obj(tys, Heap::store(tys, h, b, d), b) = Some(Obj(d, ob.holes)) {
+            Dead => λ _ no => absurd(no),
+            Live(o) => λ nth eqo => {
+                let eo: (o = ob) = Option::some_inj(o, ob, eqo);
+                let up = h.nth_update_here(b, λ b3 => match b3 { Live(o3) => Live(Obj(d, o3.holes)), Dead => Dead }, Live(o), nth);
+                trans(cong_fn(λ x => match x { Some(b4) => match b4 { Live(o4) => Some(o4), Dead => None }, None => None }, up),
+                    cong_fn(λ (o5: Obj(tys)) => Some(Obj(d, o5.holes)), eo))
+            },
+        }(e),
+    })(at)
+}
+
+theorem heap_obj_store_other(tys: Nat → Type, h: Heap(tys), b, k: Nat, d: Dyn(tys), ne: ¬(k = b)):
+    Heap::obj(tys, Heap::store(tys, h, b, d), k) = Heap::obj(tys, h, k)
+{
+    cong_fn(λ x => match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None },
+        h.nth_update_other(b, λ bl => match bl { Live(o) => Live(Obj(d, o.holes)), Dead => Dead }, k, ne))
+}
+
+theorem heap_obj_kill_same(tys: Nat → Type, h: Heap(tys), b: Nat):
+    Heap::obj(tys, Heap::kill(tys, h, b), b) = None
+{
+    (match e: h.nth(b) as λ x => h.nth(b) = x → Heap::obj(tys, Heap::kill(tys, h, b), b) = None {
+        None => λ nth => cong_fn(λ x => match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None },
+            h.nth_update_none(b, λ _ => Dead, nth)),
+        Some(bl) => λ nth => cong_fn(λ x => match x { Some(b2) => match b2 { Live(o) => Some(o), Dead => None }, None => None },
+            h.nth_update_here(b, λ _ => Dead, bl, nth)),
+    })(refl)
+}
+
+theorem heap_obj_kill_other(tys: Nat → Type, h: Heap(tys), b, k: Nat, ne: ¬(k = b)):
+    Heap::obj(tys, Heap::kill(tys, h, b), k) = Heap::obj(tys, h, k)
+{
+    cong_fn(λ x => match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None },
+        h.nth_update_other(b, λ _ => Dead, k, ne))
+}
+
+fn block_obj(tys: Nat → Type, x: Option<Block(tys)>) → Option<Obj(tys)> {
+    match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None }
+}
+
+theorem heap_obj_alloc_old(tys: Nat → Type, h: Heap(tys), bl: Block(tys), b: Nat, lt: b < h.len()):
+    Heap::obj(tys, h ++ [bl], b) = Heap::obj(tys, h, b)
+{
+    let ex = list_lt_nth_some(h, b, lt);
+    trans(cong_fn(λ (x: Option<Block(tys)>) => block_obj(tys, x), h.nth_append_l([bl], b, ex.witness, ex.proof)),
+        cong_fn(λ (x: Option<Block(tys)>) => block_obj(tys, x), sym(ex.proof)))
+}
+
+theorem heap_obj_alloc_new(tys: Nat → Type, h: Heap(tys), ob: Obj(tys)):
+    Heap::obj(tys, h ++ [Live(ob)], h.len()) = Some(ob)
+{
+    let e0: (0 + h.len() = h.len()) = { let n = h.len(); omega };
+    let nth: ((h ++ [Live(ob)]).nth(h.len()) = Some(Live(ob))) =
+        j(e0, λ k _ => (h ++ [Live(ob)]).nth(k) = Some(Live(ob)), h.nth_append_r([Live(ob)], 0));
+    cong_fn(λ (x: Option<Block(tys)>) => block_obj(tys, x), nth)
+}
+
+theorem heap_obj_lt(tys: Nat → Type, h: Heap(tys), b: Nat, ob: Obj(tys), at: Heap::obj(tys, h, b) = Some(ob)): b < h.len() {
+    (match e: h.nth(b) as λ x => h.nth(b) = x → (match x { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None }) = Some(ob) → b < h.len() {
+        None => λ _ no => absurd(no),
+        Some(bl) => λ nth _ => list_nth_some_lt(h, b, bl, nth),
+    })(refl, at)
+}
+
+// `Heap::Kept` reflexivity, transitivity, and step constructors.
+theorem heap_kept_refl(tys: Nat → Type, h: Heap(tys)): Heap::Kept(tys, h, h) {
+    ⟨h.len().le_refl(), λ b _ ob at => Exists(ob, ⟨at, λ e => e⟩)⟩
+}
+
+theorem heap_kept_trans(tys: Nat → Type, h1, h2, h3: Heap(tys), k12: Heap::Kept(tys, h1, h2), k23: Heap::Kept(tys, h2, h3)):
+    Heap::Kept(tys, h1, h3)
+{
+    ⟨Nat::le_trans(h1.len(), h2.len(), h3.len(), k12.left, k23.left),
+     λ b lt ob3 at3 => {
+         let e2 = k23.right(b, { let l = k12.left; omega }, ob3, at3);
+         let e1 = k12.right(b, lt, e2.witness, e2.proof.left);
+         Exists(e1.witness, ⟨e1.proof.left, λ nh => e2.proof.right(e1.proof.right(nh))⟩)
+     }⟩
+}
+
+theorem heap_kept_store(tys: Nat → Type, h: Heap(tys), b: Nat, d: Dyn(tys)): Heap::Kept(tys, h, Heap::store(tys, h, b, d)) {
+    ⟨j(sym(heap_len_store(tys, h, b, d)), λ n _ => h.len() <= n, h.len().le_refl()),
+     λ k _ ob2 at2 => match Nat::dec(k, b) {
+         Inl(eq) => {
+             let atb: (Heap::obj(tys, Heap::store(tys, h, b, d), b) = Some(ob2)) =
+                 j(eq, λ x _ => Heap::obj(tys, Heap::store(tys, h, b, d), x) = Some(ob2), at2);
+             (match eb: Heap::obj(tys, h, b) as λ x => Heap::obj(tys, h, b) = x → Exists<Obj(tys)>(λ ob => (Heap::obj(tys, h, k) = Some(ob)) ∧ (ob.holes = Nil → ob2.holes = Nil)) {
+                 None => λ nb => {
+                     let no: (Heap::obj(tys, Heap::store(tys, h, b, d), b) = None) =
+                         (match h.nth(b) as λ x => h.nth(b) = x → block_obj(tys, x) = None → Heap::obj(tys, Heap::store(tys, h, b, d), b) = None {
+                             None => λ nth _ => cong_fn(λ (x: Option<Block(tys)>) => block_obj(tys, x),
+                                 h.nth_update_none(b, λ bl => match bl { Live(o) => Live(Obj(d, o.holes)), Dead => Dead }, nth)),
+                             Some(bl) => match bl as λ b2 => h.nth(b) = Some(b2) → block_obj(tys, Some(b2)) = None →
+                                 Heap::obj(tys, Heap::store(tys, h, b, d), b) = None {
+                                 Dead => λ nth _ => cong_fn(λ (x: Option<Block(tys)>) => block_obj(tys, x),
+                                     h.nth_update_here(b, λ b3 => match b3 { Live(o) => Live(Obj(d, o.holes)), Dead => Dead }, Dead, nth)),
+                                 Live(_) => λ _ no2 => absurd(no2),
+                             },
+                         })(refl, nb);
+                     false_elim(absurd(trans(sym(atb), no)))
+                 },
+                 Some(ob) => λ sb => {
+                     let eq2: (Obj(d, ob.holes) = ob2) = Option::some_inj(Obj(d, ob.holes), ob2, trans(sym(heap_obj_store_same(tys, h, b, d, ob, sb)), atb));
+                     Exists(ob, ⟨j(sym(eq), λ x _ => Heap::obj(tys, h, x) = Some(ob), sb), λ nh => trans(cong_fn(λ (o: Obj(tys)) => o.holes, sym(eq2)), nh)⟩)
+                 },
+             })(refl)
+         },
+         Inr(ne) => Exists(ob2, ⟨trans(sym(heap_obj_store_other(tys, h, b, k, d, ne)), at2), λ nh => nh⟩),
+     }⟩
+}
+
+theorem heap_kept_kill(tys: Nat → Type, h: Heap(tys), b: Nat): Heap::Kept(tys, h, Heap::kill(tys, h, b)) {
+    ⟨j(sym(heap_len_kill(tys, h, b)), λ n _ => h.len() <= n, h.len().le_refl()),
+     λ k _ ob2 at2 => match Nat::dec(k, b) {
+         Inl(eq) => false_elim(absurd(trans(sym(j(eq, λ x _ => Heap::obj(tys, Heap::kill(tys, h, b), x) = Some(ob2), at2)), heap_obj_kill_same(tys, h, b)))),
+         Inr(ne) => Exists(ob2, ⟨trans(sym(heap_obj_kill_other(tys, h, b, k, ne)), at2), λ nh => nh⟩),
+     }⟩
+}
+
+theorem heap_kept_alloc(tys: Nat → Type, h: Heap(tys), bl: Block(tys)): Heap::Kept(tys, h, h ++ [bl]) {
+    ⟨{ let l = h.len_append([bl]); omega },
+     λ k lt ob2 at2 => Exists(ob2, ⟨trans(sym(heap_obj_alloc_old(tys, h, bl, k, lt)), at2), λ nh => nh⟩)⟩
+}
+
+// `Sel::put_lent` and `Heap::Frame` lemmas.
+theorem sel_put_lent_same(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), rs: List<Ref>, b: Nat, a: Dyn(tys)):
+    (d: Dyn(tys)) → a = d → a = Sel::put_lent(tys, strs, rs, b, a, d)
+{
+    match rs {
+        Nil => λ _ e => e,
+        Cons(r, rest) => λ d e => {
+            let step: (Sel::put_ref(tys, strs, r, b, a, d) = d) = match r.b.same(b) {
+                False => refl,
+                True => trans(cong_fn(λ x => Sel::write_at(tys, strs, r.sels, λ _ => Sel::read_at(tys, strs, r.sels, x), d), e),
+                    sel_put_back(tys, strs, sl, r.sels, d)),
+            };
+            j(sym(step), λ x _ => a = Sel::put_lent(tys, strs, rest, b, a, x), sel_put_lent_same(tys, strs, sl, rest, b, a, d, e))
+        },
+    }
+}
+
+theorem heap_frame_refl(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), h: Heap(tys), rs: List<Ref>):
+    Heap::Frame(tys, strs, h, h, rs)
+{
+    λ b _ ob at => Exists(ob, ⟨at, sel_put_lent_same(tys, strs, sl, rs, b, ob.val, ob.val, refl)⟩)
+}
+
+theorem ix_same_sound(a, b: Ix, h: a.same(b) = True): a = b {
+    match a {
+        INat(n) => match b { INat(m) => cong_fn(λ x => INat(x), Nat::same_sound(n, m, h)), IWord(_, _) => absurd(h) },
+        IWord(w1, v1) => match b {
+            INat(_) => absurd(h),
+            IWord(w2, v2) => {
+                let ew: (w1 = w2) = Nat::same_sound(w1, w2, bool_and_l(w1.same(w2), v1.toNat().same(v2.toNat()), h));
+                let ev: (v1.toNat() = v2.toNat()) = Nat::same_sound(v1.toNat(), v2.toNat(), bool_and_r(w1.same(w2), v1.toNat().same(v2.toNat()), h));
+                j(ew, λ w _ => (v: BitVec(w)) → v1.toNat() = v.toNat() → IWord(w1, v1) = IWord(w, v),
+                    λ v ev2 => cong_fn(λ u => IWord(w1, u), BitVec::toNat_inj(w1, ev2)))(v2, ev)
+            },
+        },
+    }
+}
+
+theorem seqsel_same_sound(x, y: SeqSel, h: x.same(y) = True): x = y {
+    match x {
+        SeqOne(i) => match y { SeqOne(k) => cong_fn(λ z => SeqOne(z), ix_same_sound(i, k, h)), SeqRun(_, _) => absurd(h) },
+        SeqRun(lo, n) => match y {
+            SeqOne(_) => absurd(h),
+            SeqRun(lo2, n2) => {
+                let e1 = ix_same_sound(lo, lo2, bool_and_l(lo.same(lo2), n.same(n2), h));
+                let e2 = ix_same_sound(n, n2, bool_and_r(lo.same(lo2), n.same(n2), h));
+                j(e1, λ l _ => SeqRun(lo, n) = SeqRun(l, n2), cong_fn(λ m => SeqRun(lo, m), e2))
+            },
+        },
+    }
+}
+
+// `Sel::starts` means `xs` is a prefix of `ys` (`ys = xs ++ drop`).
+theorem sel_same_sound(a, b: Sel, h: a.same(b) = True): a = b {
+    match a {
+        OnField(i) => match b { OnField(k) => cong_fn(λ n => OnField(n), Nat::same_sound(i, k, h)), _ => absurd(h) },
+        OnSeq(x) => match b { OnSeq(y) => cong_fn(λ s => OnSeq(s), seqsel_same_sound(x, y, h)), _ => absurd(h) },
+        OnKey(k) => match b {
+            OnKey(l) => {
+                let e1 = Nat::same_sound(k.index, l.index, bool_and_l(k.index.same(l.index), k.gen.same(l.gen), h));
+                let e2 = Nat::same_sound(k.gen, l.gen, bool_and_r(k.index.same(l.index), k.gen.same(l.gen), h));
+                (match k as λ k2 => k2.index = l.index → k2.gen = l.gen → OnKey(k2) = OnKey(l) {
+                    Key(ki, kg) => match l as λ l2 => ki = l2.index → kg = l2.gen → OnKey(Key(ki, kg)) = OnKey(l2) {
+                        Key(_, lg) => λ ei eg => j(ei, λ i _ => OnKey(Key(ki, kg)) = OnKey(Key(i, lg)), cong_fn(λ g => OnKey(Key(ki, g)), eg)),
+                    },
+                })(e1, e2)
+            },
+            _ => absurd(h),
+        },
+        OnVariant(c) => match b { OnVariant(d) => cong_fn(λ n => OnVariant(n), Nat::same_sound(c, d, h)), _ => absurd(h) },
+    }
+}
+
+theorem sel_starts_split(xs: List<Sel>): (ys: List<Sel>) → Sel::starts(xs, ys) = True → Exists<List<Sel>>(λ tail => ys = xs ++ tail) {
+    match xs {
+        Nil => λ ys _ => Exists(ys, refl),
+        Cons(a, xr) => λ ys => match ys {
+            Nil => λ no => absurd(no),
+            Cons(b, yr) => λ h => {
+                let eab = sel_same_sound(a, b, bool_and_l(a.same(b), Sel::starts(xr, yr), h));
+                let ex = sel_starts_split(xr, yr, bool_and_r(a.same(b), Sel::starts(xr, yr), h));
+                Exists(ex.witness, j(sym(eab), λ x _ => Cons(b, yr) = Cons(x, xr ++ ex.witness), cong_fn(λ t => Cons(b, t), ex.proof)))
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `Sel::put_lent` as `puts`, plus `Heap::Frame` operations
+
+fn refs_at(rs: List<Ref>, b: Nat) → List<List<Sel>> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => match r.b.same(b) { True => Cons(r.sels, refs_at(rest, b)), False => refs_at(rest, b) },
+    }
+}
+
+theorem refs_at_mem(rs: List<Ref>, b: Nat, q: List<Sel>): Mem(q, refs_at(rs, b)) → Exists<Ref>(λ r => Mem(r, rs) ∧ ((r.b = b) ∧ (r.sels = q))) {
+    match rs {
+        Nil => λ m => false_elim(m),
+        Cons(r, rest) => (match eb: r.b.same(b) as λ x => r.b.same(b) = x → Mem(q, match x { True => Cons(r.sels, refs_at(rest, b)), False => refs_at(rest, b) }) →
+            Exists<Ref>(λ r2 => Mem(r2, Cons(r, rest)) ∧ ((r2.b = b) ∧ (r2.sels = q))) {
+            True => λ er m => match m {
+                Inl(eq) => Exists(r, ⟨Inl(refl), ⟨Nat::same_sound(r.b, b, er), sym(eq)⟩⟩),
+                Inr(mr) => { let ex = refs_at_mem(rest, b, q, mr); Exists(ex.witness, ⟨Inr(ex.proof.left), ex.proof.right⟩) },
+            },
+            False => λ _ mr => { let ex = refs_at_mem(rest, b, q, mr); Exists(ex.witness, ⟨Inr(ex.proof.left), ex.proof.right⟩) },
+        })(refl),
+    }
+}
+
+theorem sel_put_lent_eq_puts(tys: Nat → Type, strs: Strs(tys), rs: List<Ref>, b: Nat, a: Dyn(tys)): (d: Dyn(tys)) →
+    Sel::put_lent(tys, strs, rs, b, a, d) = puts(tys, strs, refs_at(rs, b), a, d)
+{
+    match rs {
+        Nil => λ _ => refl,
+        Cons(r, rest) => λ d => match r.b.same(b) as λ x =>
+            Sel::put_lent(tys, strs, rest, b, a, match x { True => Sel::write_at(tys, strs, r.sels, λ _ => Sel::read_at(tys, strs, r.sels, a), d), False => d }) =
+                puts(tys, strs, match x { True => Cons(r.sels, refs_at(rest, b)), False => refs_at(rest, b) }, a, d) {
+            True => sel_put_lent_eq_puts(tys, strs, rest, b, a, Sel::write_at(tys, strs, r.sels, λ _ => Sel::read_at(tys, strs, r.sels, a), d)),
+            False => sel_put_lent_eq_puts(tys, strs, rest, b, a, d),
+        },
+    }
+}
+
+theorem heap_frame_apart(tys: Nat → Type, strs: Strs(tys), before, after: Heap(tys), rs: List<Ref>, fr: Heap::Frame(tys, strs, before, after, rs),
+    b: Nat, q: List<Sel>, ob: Obj(tys), at: Heap::obj(tys, before, b) = Some(ob),
+    ap: (r: Ref) → Mem(r, rs) → r.b = b → Sel::Apart(tys, strs, q, r.sels) ∧ ¬(r.sels = Nil)):
+    Exists<Obj(tys)>(λ ob2 => (Heap::obj(tys, after, b) = Some(ob2)) ∧
+        ((Sel::read_at(tys, strs, q, ob2.val) = Sel::read_at(tys, strs, q, ob.val)) ∧
+         (Sel::fit(tys, strs, q, ob2.val) = Sel::fit(tys, strs, q, ob.val))))
+{
+    let ex = fr(b, λ r m eb => (ap(r, m, eb)).right, ob, at);
+    let ob2 = ex.witness;
+    let eq_puts: (ob2.val = puts(tys, strs, refs_at(rs, b), ob2.val, ob.val)) =
+        trans(ex.proof.right, sel_put_lent_eq_puts(tys, strs, rs, b, ob2.val, ob.val));
+    let ap_s: ((s: List<Sel>) → Mem(s, refs_at(rs, b)) → Sel::Apart(tys, strs, q, s)) = λ s ms => {
+        let er = refs_at_mem(rs, b, s, ms);
+        j(er.proof.right.right, λ x _ => Sel::Apart(tys, strs, q, x), (ap(er.witness, er.proof.left, er.proof.right.left)).left)
+    };
+    Exists(ob2, ⟨ex.proof.left,
+        ⟨trans(cong_fn(λ x => Sel::read_at(tys, strs, q, x), eq_puts), puts_read_apart(tys, strs, q, refs_at(rs, b), ob2.val, ob.val, ap_s)),
+         trans(cong_fn(λ x => Sel::fit(tys, strs, q, x), eq_puts), puts_fit_apart(tys, strs, q, refs_at(rs, b), ob2.val, ob.val, ap_s))⟩⟩)
+}
+
+theorem refs_at_none(rs: List<Ref>, b: Nat, none: (r: Ref) → Mem(r, rs) → ¬(r.b = b)): refs_at(rs, b) = Nil {
+    match rs {
+        Nil => refl,
+        Cons(r, rest) => j(sym(nat_same_ne(r.b, b, none(r, Inl(refl)))),
+            λ x _ => (match x { True => Cons(r.sels, refs_at(rest, b)), False => refs_at(rest, b) }) = Nil,
+            refs_at_none(rest, b, λ r2 m => none(r2, Inr(m)))),
+    }
+}
+
+theorem heap_frame_whole(tys: Nat → Type, strs: Strs(tys), before, after: Heap(tys), rs: List<Ref>, fr: Heap::Frame(tys, strs, before, after, rs),
+    b: Nat, ob: Obj(tys), at: Heap::obj(tys, before, b) = Some(ob),
+    none_lent: (r: Ref) → Mem(r, rs) → ¬(r.b = b)):
+    Exists<Obj(tys)>(λ ob2 => (Heap::obj(tys, after, b) = Some(ob2)) ∧ (ob2.val = ob.val))
+{
+    let ex = fr(b, λ r m eb => false_elim(none_lent(r, m, eb)), ob, at);
+    let ob2 = ex.witness;
+    let empty: (refs_at(rs, b) = Nil) = refs_at_none(rs, b, none_lent);
+    let eq_val: (ob2.val = ob.val) = trans(ex.proof.right, trans(sel_put_lent_eq_puts(tys, strs, rs, b, ob2.val, ob.val),
+        cong_fn(λ ss => puts(tys, strs, ss, ob2.val, ob.val), empty)));
+    Exists(ob2, ⟨ex.proof.left, eq_val⟩)
+}
+
+theorem heap_frame_alloc(tys: Nat → Type, strs: Strs(tys), h0, h: Heap(tys), rs: List<Ref>,
+    fr: Heap::Frame(tys, strs, h0, h, rs), le: h0.len() <= h.len(), bl: Block(tys)):
+    Heap::Frame(tys, strs, h0, h ++ [bl], rs)
+{
+    λ b nw ob at => {
+        let ex = fr(b, nw, ob, at);
+        let lt: (b < h.len()) = { let l0 = heap_obj_lt(tys, h0, b, ob, at); omega };
+        Exists(ex.witness, ⟨trans(heap_obj_alloc_old(tys, h, bl, b, lt), ex.proof.left), ex.proof.right⟩)
+    }
+}
+
+theorem heap_frame_kill(tys: Nat → Type, strs: Strs(tys), h0, h: Heap(tys), rs: List<Ref>,
+    fr: Heap::Frame(tys, strs, h0, h, rs), b: Nat,
+    ok: (h0.len() <= b) ∨ Exists<Ref>(λ r => Mem(r, rs) ∧ ((r.b = b) ∧ (r.sels = Nil)))):
+    Heap::Frame(tys, strs, h0, Heap::kill(tys, h, b), rs)
+{
+    λ k nw ob at => match Nat::dec(k, b) {
+        Inl(eq) => match ok {
+            Inl(ge) => false_elim({ let lt = heap_obj_lt(tys, h0, k, ob, at); omega(ge, eq, lt) }),
+            Inr(ex) => false_elim(nw(ex.witness, ex.proof.left, trans(ex.proof.right.left, sym(eq)), ex.proof.right.right)),
+        },
+        Inr(ne) => {
+            let ex = fr(k, nw, ob, at);
+            Exists(ex.witness, ⟨trans(heap_obj_kill_other(tys, h, b, k, ne), ex.proof.left), ex.proof.right⟩)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `Shape::step_ok` + `Dyn::pre` → `Dyn::fits` & target code
+
+theorem dyn_part_t_indep(tys: Nat → Type, strs: Strs(tys), a: Step, w1, w2: List<Ix>, c: Shape):
+    Dyn::part(tys, strs, a.sel(w1), c).map(λ pt => pt.t) = Dyn::part(tys, strs, a.sel(w2), c).map(λ pt => pt.t)
+{
+    match c {
+        SWord(_) => refl,
+        SNamed(k) => match strs(k).kind {
+            Opaque => refl,
+            Record(_) => match a { SField(_) => refl, SElem(_) => refl, SWindow(_, _) => refl, SKey(_, _) => refl, SVariant(_) => refl },
+            Sequence(q) => match a {
+                SField(_) => refl,
+                SElem(_) => refl,
+                SWindow(_, _) => match q.win { None => refl, Some(_) => refl },
+                SKey(_, _) => refl,
+                SVariant(_) => refl,
+            },
+        },
+    }
+}
+
+theorem dyn_code_at_step(tys: Nat → Type, strs: Strs(tys), a: Step, ws: List<Ix>, d: Dyn(tys), c: Shape,
+    ok: Dyn::part(tys, strs, a.sel(Nil), d.code).map(λ pt => pt.t) = Some(c)):
+    (Dyn::at(tys, strs, a.sel(ws), d)).code = c
+{
+    // `Dyn::part` depends on `a`'s shape/kind, independent of word indices.
+    let same_t: (Dyn::part(tys, strs, a.sel(ws), d.code).map(λ pt => pt.t) = Some(c)) =
+        trans(dyn_part_t_indep(tys, strs, a, ws, Nil, d.code), ok);
+    let ex = opt_map_some(Dyn::part(tys, strs, a.sel(ws), d.code), λ pt => pt.t, c, same_t);
+    trans(cong_fn(λ o => (Dyn::at_in(tys, o, d.val)).code, ex.proof.left), ex.proof.right)
+}
+
+fn Kind::pre(tys: Nat → Type, {T: Type}, kd: Kind(tys, T), sel: Sel, v: T) → Type {
+    match kd {
+        Sequence(q) => match sel {
+            OnSeq(s) => match s { SeqOne(i) => q.Pre(v, i), SeqRun(lo, n) => match q.win { Some(w) => w.Pre(v, lo, n), None => True } },
+            OnField(_) => True, OnKey(_) => True, OnVariant(_) => True,
+        },
+        Opaque => True, Record(_) => True,
+    }
+}
+
+theorem dyn_fits_of_pre(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), a: Step, ws: List<Ix>, d: Dyn(tys), c: Shape,
+    ok: Dyn::part(tys, strs, a.sel(Nil), d.code).map(λ pt => pt.t) = Some(c),
+    pre: Dyn::pre(tys, strs, a.sel(ws), d)):
+    Dyn::fits(tys, strs, a.sel(ws), d) = True
+{
+    match d as λ x => Dyn::part(tys, strs, a.sel(Nil), x.code).map(λ pt => pt.t) = Some(c) → Dyn::pre(tys, strs, a.sel(ws), x) → Dyn::fits(tys, strs, a.sel(ws), x) = True {
+        Dyn(dc, dv) => match dc as λ c2 => (v: El(tys, c2)) → Dyn::part(tys, strs, a.sel(Nil), c2).map(λ pt => pt.t) = Some(c) →
+            Dyn::pre(tys, strs, a.sel(ws), Dyn(c2, v)) → Dyn::fits(tys, strs, a.sel(ws), Dyn(c2, v)) = True {
+            SWord(_) => λ _ no _ => absurd(no),
+            SNamed(k) => λ v okk prek => (match strs(k).kind as λ kd2 => KindLaws(tys, strs, kd2) →
+                (Kind::part(tys, k, kd2, a.sel(Nil))).map(λ pt => pt.t) = Some(c) →
+                Kind::pre(tys, kd2, a.sel(ws), v) → Dyn::fits_in(tys, Kind::part(tys, k, kd2, a.sel(ws)), v) = True {
+                Opaque => λ _ no _ => absurd(no),
+                Record(fs) => λ _ okr _ => match a as λ a2 => (Kind::part(tys, k, Record(fs), a2.sel(Nil))).map(λ pt => pt.t) = Some(c) →
+                    Dyn::fits_in(tys, Kind::part(tys, k, Record(fs), a2.sel(ws)), v) = True {
+                    SField(i) => match fs.nth(i) as λ o => (match o as λ _ => Option<Part(tys, SNamed(k))> { Some(f) => Some(Field::part(tys, f)), None => None }).map(λ pt => pt.t) = Some(c) →
+                        Dyn::fits_in(tys, match o as λ _ => Option<Part(tys, SNamed(k))> { Some(f) => Some(Field::part(tys, f)), None => None }, v) = True {
+                        None => λ no => absurd(no),
+                        Some(_) => λ _ => refl,
+                    },
+                    SElem(_) => λ no => absurd(no),
+                    SWindow(_, _) => λ no => absurd(no),
+                    SKey(_, _) => λ no => absurd(no),
+                    SVariant(_) => λ no => absurd(no),
+                }(okr),
+                Sequence(q) => λ kl => match a as λ a2 => (Kind::part(tys, k, Sequence(q), a2.sel(Nil))).map(λ pt => pt.t) = Some(c) →
+                    Kind::pre(tys, Sequence(q), a2.sel(ws), v) → Dyn::fits_in(tys, Kind::part(tys, k, Sequence(q), a2.sel(ws)), v) = True {
+                    SField(_) => λ no _ => absurd(no),
+                    SElem(i) => λ _ pr => kl.left.pre_inside(v, i.ix(ws), pr),
+                    SWindow(lo, n) => λ okw pr => (match q.win as λ ow => Seq::Windows(tys, Seq(q.elem, q.len, q.get, q.set, q.inside, q.Pre, q.make, ow)) →
+                        (match ow as λ _ => Option<Part(tys, SNamed(k))> { Some(w) => Some(Seq::win_part(tys, w, lo.ix(Nil), n.ix(Nil))), None => None }).map(λ pt => pt.t) = Some(c) →
+                        (match ow as λ _ => Type { Some(w) => w.Pre(v, lo.ix(ws), n.ix(ws)), None => True }) →
+                        Dyn::fits_in(tys, match ow as λ _ => Option<Part(tys, SNamed(k))> { Some(w) => Some(Seq::win_part(tys, w, lo.ix(ws), n.ix(ws))), None => None }, v) = True {
+                        None => λ _ no _ => absurd(no),
+                        Some(_) => λ wl _ pr2 => wl.pre_inside(v, lo.ix(ws), n.ix(ws), pr2),
+                    })(kl.right.left, okw, pr),
+                    SKey(_, _) => λ no _ => absurd(no),
+                    SVariant(_) => λ no _ => absurd(no),
+                },
+            })(sl(k), okk, prek),
+        }(dv, ok, pre),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pairwise apartness, sub-path writes inside `puts`, and `Heap::Frame` store/trans
+
+fn PairwiseApart(tys: Nat → Type, strs: Strs(tys), ss: List<List<Sel>>) → Type {
+    match ss {
+        Nil => True,
+        Cons(a, rest) => ((b: List<Sel>) → Mem(b, rest) → Sel::Apart(tys, strs, a, b)) ∧ PairwiseApart(tys, strs, rest),
+    }
+}
+
+theorem pairwise_split(tys: Nat → Type, strs: Strs(tys), p: List<Sel>, ss: List<List<Sel>>):
+    PairwiseApart(tys, strs, ss) → Mem(p, ss) →
+    Exists<List<List<Sel>>>(λ pre => Exists<List<List<Sel>>>(λ post =>
+        (ss = pre ++ Cons(p, post)) ∧
+        (((s: List<Sel>) → Mem(s, pre) → Sel::Apart(tys, strs, p, s)) ∧
+         ((s: List<Sel>) → Mem(s, post) → Sel::Apart(tys, strs, p, s)))))
+{
+    match ss {
+        Nil => λ _ m => false_elim(m),
+        Cons(a, rest) => λ pw m => match m {
+            Inl(eq) => Exists(Nil, Exists(rest, ⟨cong_fn(λ x => Cons(x, rest), sym(eq)),
+                ⟨λ _ no => false_elim(no), λ s ms => j(sym(eq), λ x _ => Sel::Apart(tys, strs, x, s), pw.left(s, ms))⟩⟩)),
+            Inr(mr) => {
+                let ih = pairwise_split(tys, strs, p, rest, pw.right, mr);
+                let pre = ih.witness;
+                let post = ih.proof.witness;
+                Exists(Cons(a, pre), Exists(post, ⟨cong_fn(λ t => Cons(a, t), ih.proof.proof.left),
+                    ⟨λ s ms => match ms {
+                        Inl(ea) => j(sym(ea), λ x _ => Sel::Apart(tys, strs, p, x), sel_apart_symm(tys, strs, a, p, pw.left(p, mr))),
+                        Inr(mpre) => ih.proof.proof.right.left(s, mpre),
+                    }, ih.proof.proof.right.right⟩⟩))
+            },
+        },
+    }
+}
+
+// Modifying `val` at `p ++ tail` where `p ∈ ss` and `ss` is pairwise apart.
+theorem puts_write_sub(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), p, tail: List<Sel>, ss: List<List<Sel>>,
+    g: Dyn(tys) → Dyn(tys), val, d: Dyn(tys),
+    pw: PairwiseApart(tys, strs, ss), mem: Mem(p, ss),
+    fd: Sel::fit(tys, strs, p, d) = True, fv: Sel::fit(tys, strs, p, val) = True,
+    fit_vd: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, d), Sel::read_at(tys, strs, p, val)),
+    fit_g: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p ++ tail, val), g(Sel::read_at(tys, strs, p ++ tail, val)))):
+    puts(tys, strs, ss, Sel::write_at(tys, strs, p ++ tail, g, val), d) =
+        Sel::write_at(tys, strs, p ++ tail, g, puts(tys, strs, ss, val, d))
+{
+    let sp = pairwise_split(tys, strs, p, ss, pw, mem);
+    let pre = sp.witness;
+    let post = sp.proof.witness;
+    let eq_ss = sp.proof.proof.left;
+    let g2 = λ (x: Dyn(tys)) => Sel::write_at(tys, strs, tail, g, x);
+    let fit_g2: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, p, val), g2(Sel::read_at(tys, strs, p, val))) =
+        sel_write_fits_at(tys, strs, sl, tail, g, Sel::read_at(tys, strs, p, val),
+            j(sel_read_app(tys, strs, p, tail, val), λ y _ => Dyn::Fits(tys, strs, y, g(y)), fit_g));
+    let step = puts_write_in(tys, strs, sl, p, pre, post, g2, val, d, sp.proof.proof.right.left, sp.proof.proof.right.right, fd, fv, fit_vd, fit_g2);
+    let app_l = sel_write_app(tys, strs, sl, p, tail, g, val);
+    let app_r = sel_write_app(tys, strs, sl, p, tail, g, puts(tys, strs, ss, val, d));
+    trans(cong_fn(λ v => puts(tys, strs, ss, v, d), app_l),
+        trans(j(sym(eq_ss), λ s2 _ => puts(tys, strs, s2, Sel::write_at(tys, strs, p, g2, val), d) = Sel::write_at(tys, strs, p, g2, puts(tys, strs, s2, val, d)), step),
+            sym(app_r)))
+}
+
+theorem mem_refs_at(rs: List<Ref>, b: Nat, r: Ref, m: Mem(r, rs), eb: r.b = b): Mem(r.sels, refs_at(rs, b)) {
+    match rs {
+        Nil => false_elim(m),
+        Cons(h, rest) => match m {
+            Inl(eq) => j(eq, λ x _ => Mem(r.sels, match x.b.same(b) { True => Cons(x.sels, refs_at(rest, b)), False => refs_at(rest, b) }),
+                j(sym(j(sym(eb), λ y _ => y.same(b) = True, b.same_self())), λ c _ => Mem(r.sels, match c { True => Cons(r.sels, refs_at(rest, b)), False => refs_at(rest, b) }), Inl(refl))),
+            Inr(mr) => match h.b.same(b) as λ c => Mem(r.sels, match c { True => Cons(h.sels, refs_at(rest, b)), False => refs_at(rest, b) }) {
+                True => Inr(mem_refs_at(rest, b, r, mr, eb)),
+                False => mem_refs_at(rest, b, r, mr, eb),
+            },
+        },
+    }
+}
+
+theorem heap_frame_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), h0, h: Heap(tys), rs: List<Ref>,
+    fr: Heap::Frame(tys, strs, h0, h, rs), b: Nat, ob: Obj(tys), at_b: Heap::obj(tys, h, b) = Some(ob),
+    ss: List<Sel>, d_new: Dyn(tys),
+    fit_new: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, ss, ob.val), d_new),
+    pw: PairwiseApart(tys, strs, refs_at(rs, b)),
+    ok: (h0.len() <= b) ∨ Exists<Ref>(λ r => Mem(r, rs) ∧ ((r.b = b) ∧ Exists<List<Sel>>(λ tail => (ss = r.sels ++ tail) ∧
+        ((Sel::fit(tys, strs, r.sels, ob.val) = True) ∧
+         ((ob0: Obj(tys)) → Heap::obj(tys, h0, b) = Some(ob0) → (Sel::fit(tys, strs, r.sels, ob0.val) = True) ∧
+             Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r.sels, ob0.val), Sel::read_at(tys, strs, r.sels, ob.val)))))))):
+    Heap::Frame(tys, strs, h0, Heap::store(tys, h, b, Sel::write_at(tys, strs, ss, λ _ => d_new, ob.val)), rs)
+{
+    let nw = Sel::write_at(tys, strs, ss, λ _ => d_new, ob.val);
+    λ k no_whole ob0 at0 => match Nat::dec(k, b) {
+        Inr(ne) => {
+            let ex = fr(k, no_whole, ob0, at0);
+            Exists(ex.witness, ⟨trans(heap_obj_store_other(tys, h, b, k, nw, ne), ex.proof.left), ex.proof.right⟩)
+        },
+        Inl(eq_kb) => match ok {
+            Inl(ge) => false_elim({ let lt = heap_obj_lt(tys, h0, k, ob0, at0); omega(ge, eq_kb, lt) }),
+            Inr(er) => {
+                let r = er.witness;
+                let tail = er.proof.right.right.witness;
+                let eq_ss: (ss = r.sels ++ tail) = er.proof.right.right.proof.left;
+                let fv: (Sel::fit(tys, strs, r.sels, ob.val) = True) = er.proof.right.right.proof.right.left;
+                let at0_b: (Heap::obj(tys, h0, b) = Some(ob0)) = j(eq_kb, λ x _ => Heap::obj(tys, h0, x) = Some(ob0), at0);
+                let h0_facts = er.proof.right.right.proof.right.right(ob0, at0_b);
+                let ex_cur = fr(k, no_whole, ob0, at0);
+                let eq_ob: (ex_cur.witness = ob) = Option::some_inj(ex_cur.witness, ob,
+                    trans(sym(j(eq_kb, λ x _ => Heap::obj(tys, h, x) = Some(ex_cur.witness), ex_cur.proof.left)), at_b));
+                let cur_puts: (ob.val = puts(tys, strs, refs_at(rs, b), ob.val, ob0.val)) =
+                    trans(cong_fn(λ (o: Obj(tys)) => o.val, sym(eq_ob)),
+                        trans(j(eq_kb, λ x _ => ex_cur.witness.val = Sel::put_lent(tys, strs, rs, x, ex_cur.witness.val, ob0.val), ex_cur.proof.right),
+                            trans(sel_put_lent_eq_puts(tys, strs, rs, b, ex_cur.witness.val, ob0.val),
+                                cong_fn(λ (o: Obj(tys)) => puts(tys, strs, refs_at(rs, b), o.val, ob0.val), eq_ob))));
+                let mem_r: Mem(r.sels, refs_at(rs, b)) = mem_refs_at(rs, b, r, er.proof.left, er.proof.right.left);
+                let fit_g: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r.sels ++ tail, ob.val), d_new) =
+                    j(eq_ss, λ s2 _ => Dyn::Fits(tys, strs, Sel::read_at(tys, strs, s2, ob.val), d_new), fit_new);
+                let sub = puts_write_sub(tys, strs, sl, r.sels, tail, refs_at(rs, b), λ _ => d_new, ob.val, ob0.val,
+                    pw, mem_r, h0_facts.left, fv, h0_facts.right, fit_g);
+                let nw_puts: (nw = puts(tys, strs, refs_at(rs, b), nw, ob0.val)) =
+                    j(sym(eq_ss), λ s2 _ => Sel::write_at(tys, strs, s2, λ _ => d_new, ob.val) = puts(tys, strs, refs_at(rs, b), Sel::write_at(tys, strs, s2, λ _ => d_new, ob.val), ob0.val),
+                        trans(cong_fn(λ v => Sel::write_at(tys, strs, r.sels ++ tail, λ _ => d_new, v), cur_puts), sym(sub)));
+                let nw_lent: (nw = Sel::put_lent(tys, strs, rs, k, nw, ob0.val)) =
+                    j(sym(eq_kb), λ x _ => nw = Sel::put_lent(tys, strs, rs, x, nw, ob0.val),
+                        trans(nw_puts, sym(sel_put_lent_eq_puts(tys, strs, rs, b, nw, ob0.val))));
+                Exists(Obj(nw, ob.holes), ⟨j(sym(eq_kb), λ x _ => Heap::obj(tys, Heap::store(tys, h, b, nw), x) = Some(Obj(nw, ob.holes)),
+                    heap_obj_store_same(tys, h, b, nw, ob, at_b)), nw_lent⟩)
+            },
+        },
+    }
+}
