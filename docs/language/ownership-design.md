@@ -98,6 +98,7 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 - Core interfaces & semantics: `atom.hthr`, `steps.hthr`, `shape.hthr`, `sequences.hthr`, `body.hthr`, `level2.hthr`, `run.hthr`, `checker.hthr`, `verdict.hthr`
 - Placement to bytes level: `placement.hthr`, `placement_inject.hthr`, `placement_laid.hthr`, `placement_seam.hthr`, `placement_stages.hthr`
 - Verification oracle: `oracle.hthr` (deciders for `SafeAt`, `Owes::Due`, and step-by-step refined §3 local invariant)
+- Surface reflector: `owned.hthr` (`owned fn` prefix generator: reflects §27 Heather functions with dynamically synthesized `TypeDesc` schemas into `body::Func`, checks with `checker.hthr`, and publishes `<name>::schema`, `<name>::ir`, `<name>::checked`, and `<name>::placed`)
 
 ### Milestones
 - **M0 — Executable Oracle & Checker Hardening (done):** Built `oracle.hthr` + fast enumerator, calibrated 10/10 on historical §23 mutants, found and fixed 5 `Join` soundness bugs in `checker.hthr`, and verified 0 `SafeAt` / 0 local-invariant failures across 1.26M due-passing runs.
@@ -105,5 +106,7 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
   1. Re-prove `check_sound` over the §3 local invariant (with §3 fallback-stuckness).
   2. Complete `PlacementSound` stages and `PlaceComplete`.
   3. Merge out-of-room stop and bytes-level loop exits (`issues/bytes-level-loop-exits.md`).
-- **M2 — Usable Surface (§2):** Parser/elaborator modes & `&{…}` views, reflector + pin, solver-default obligations, readable refusal messages, bytes-level planner.
+- **M2 — Usable Surface (§2) (in progress):**
+  - **Done:** §27 parameter modes (`x: T` read, `move x: T`, `x: &mut T`, `mut x: T`), call-site `move` / `copy`, compositional slicing (`xs[lo..hi]`, `xs[lo..][..len]`), single returned views (`→ &{…} T`, `→ &T`) + `tactic::return_view`, and `owned fn` prefix generator ([owned.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/lang/ownership/owned.hthr)) with dynamic per-function `TypeDesc` schema synthesis (arbitrary `List<T>` and user `record`s), cross-function `Stmt::Call` + `&mut` write-backs, `Origin::OView`, and `bytes_level` placement ([surface_tests.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/_tests/lang/ownership/surface_tests.hthr)).
+  - **Next:** reflect `for`/`while` loops (`Jump`) and lower a real byte-buffer loop through `owned fn` → `placement`, named dependent return tuples (`issues/named-dependent-return-tuples.md`), solver-default obligations, readable refusal messages, and unifying `TypeDesc`/`Struct` with `Layout`/`Part`.
 - **M3 — Full Shift:** Objects with holes (stored borrows / nested containers), `Fresh` + allocator + reclamation bounds, optimizer on bytes level, port customers (`arena`, `word_map`, lexer, SHA-256) and retire old pipelines.
