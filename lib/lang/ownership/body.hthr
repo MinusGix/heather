@@ -94,7 +94,7 @@ inductive Stmt {
 }
 
 // A join's test, as the source's `if h: a < b` decides it.
-inductive Test { TLt(a: Var, b: Var), TLe(a: Var, b: Var) }
+inductive Test { TLt(a: Var, b: Var), TLe(a: Var, b: Var), TEq(a: Var, b: Var) }
 
 inductive Body {
     // The function's results.
@@ -223,6 +223,10 @@ fn Width::le(w: Width, a, b: Word(w)) → Bool {
     (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => decide_bit<x <= y>(), WBits(_) => λ x y => decide_bit<x.unsigned_le(y)>() })(a, b)
 }
 
+fn Width::eq(w: Width, a, b: Word(w)) → Bool {
+    (match w as λ v => Word(v) → Word(v) → Bool { WNat => λ x y => x.same(y), WBits(_) => λ x y => x.eq_bit(y) })(a, b)
+}
+
 // Two words at the first's width, through `f`: a second that is not of it
 // reads the word zero there, and a first that is not a word is the word
 // zero.
@@ -276,11 +280,16 @@ theorem List::foldl_same<A, B>(self xs: List<A>, f, g: B → A → B, same: (b: 
 // ---------------------------------------------------------------------------
 // Joins
 
+fn Test::lhs(self t: Test) → Var { match t { TLt(a, _) => a, TLe(a, _) => a, TEq(a, _) => a } }
+
+fn Test::rhs(self t: Test) → Var { match t { TLt(_, b) => b, TLe(_, b) => b, TEq(_, b) => b } }
+
+fn Test::pred(self t: Test) → (w: Width) → Word(w) → Word(w) → Bool {
+    match t { TLt(_, _) => Width::lt, TLe(_, _) => Width::le, TEq(_, _) => Width::eq }
+}
+
 fn Test::bit(self t: Test, tys: Nat → Type, e: Env(tys)) → Bool {
-    match t {
-        TLt(a, b) => Dyn::words(tys, Env::get(tys, e, a), Env::get(tys, e, b), Width::lt),
-        TLe(a, b) => Dyn::words(tys, Env::get(tys, e, a), Env::get(tys, e, b), Width::le),
-    }
+    Dyn::words(tys, Env::get(tys, e, t.lhs()), Env::get(tys, e, t.rhs()), t.pred())
 }
 
 // The packed outputs' type at the yes arm's values' codes: one output is

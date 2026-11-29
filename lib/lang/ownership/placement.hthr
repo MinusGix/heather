@@ -714,19 +714,19 @@ record BOut { code: bytes_level::Body, next: Nat, frames: List<JFrame> }
 
 // A comparison of two words at the first's width: its one-bit word at
 // `next`, and whether the arms swap (`a <= b` is `!(b < a)`).
-fn PEnv::less(self e: PEnv, a, b: Var, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+fn PEnv::cmp(self e: PEnv, a, b: Var, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
     match e.get(a) {
         None => None,
         Some(sa) => match e.get(b) {
             None => None,
             Some(sb) => match sa.code {
                 SNamed(_) => None,
-                SWord(w) => match sa.word() {
+                SWord(_) => match sa.word() {
                     None => None,
                     Some(ta) => match sb.word() {
                         None => None,
                         // Interim (§25.8, F4): goes when the run is stuck at a code mismatch.
-                        Some(tb) => match sb.code.same(sa.code) { False => None, True => Some(Pair([Compute(UnsignedLessThan(64, next, ta.id, tb.id))], swap)) },
+                        Some(tb) => match sb.code.same(sa.code) { False => None, True => Some(Pair([Compute(op(next, ta.id, tb.id))], swap)) },
                     },
                 },
             },
@@ -735,7 +735,11 @@ fn PEnv::less(self e: PEnv, a, b: Var, swap: Bool, next: Nat) → Option<Pair<Li
 }
 
 fn Test::place(self t: Test, e: PEnv, next: Nat) → Option<Pair<List<Instr>, Bool>> {
-    match t { TLt(a, b) => e.less(a, b, False, next), TLe(a, b) => e.less(b, a, True, next) }
+    match t {
+        TLt(a, b) => e.cmp(a, b, λ d x y => UnsignedLessThan(64, d, x, y), False, next),
+        TLe(a, b) => e.cmp(b, a, λ d x y => UnsignedLessThan(64, d, x, y), True, next),
+        TEq(a, b) => e.cmp(a, b, λ d x y => Equal(64, d, x, y), False, next),
+    }
 }
 
 // A body's code, at a fuel that bounds the copies of what follows a join.

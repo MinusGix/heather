@@ -1358,19 +1358,17 @@ fn reflect_list(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<ReflectedMany> {
     }
 }
 
-// Reflect a `Bool`/`Decidable` branch scrutinee into `Cond` (`<`, `<=`, or `==`) + updated `REnv`.
-inductive Cond { CLt(a: Var, b: Var), CLe(a: Var, b: Var), CEq(a: Var, b: Var) }
+// Reflect a `Bool`/`Decidable` branch scrutinee into `Test` (`<`, `<=`, or `==`) + updated `REnv`.
+record ReflectedTest { env: REnv, test: Test }
 
-record ReflectedCond { env: REnv, cond: Cond }
-
-fn reflect_cond_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedCond> {
+fn reflect_cond_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedTest> {
     let v <- view(prop);
     match v {
         HEq(ah, bh) => {
             let ra <- reflect_expr(fuel, e, ah);
             let rb <- reflect_expr(fuel, ra.env, bh);
             let d = rb.env.locs.len() - ra.env.locs.len();
-            pure(ReflectedCond(rb.env, CEq(ra.var.shift(d), rb.var)))
+            pure(ReflectedTest(rb.env, TEq(ra.var.shift(d), rb.var)))
         },
         HGlobal(_, gn, args) => {
             let bn = base_name(gn);
@@ -1383,7 +1381,7 @@ fn reflect_cond_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedCond> {
                         let rb <- reflect_expr(fuel, ra.env, bh);
                         let d = rb.env.locs.len() - ra.env.locs.len();
                         let va = ra.var.shift(d);
-                        pure(ReflectedCond(rb.env, match is_lt { True => CLt(va, rb.var), False => CLe(va, rb.var) }))
+                        pure(ReflectedTest(rb.env, match is_lt { True => TLt(va, rb.var), False => TLe(va, rb.var) }))
                     },
                     _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                 },
@@ -1394,7 +1392,7 @@ fn reflect_cond_prop(fuel: Nat, e: REnv, prop: Handle) → Tac<ReflectedCond> {
     }
 }
 
-fn reflect_cond(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedCond> {
+fn reflect_cond(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedTest> {
     let v <- view(scrut);
     match v {
         HGlobal(_, gn, args) => {
@@ -1415,8 +1413,8 @@ fn reflect_cond(fuel: Nat, e: REnv, scrut: Handle) → Tac<ReflectedCond> {
                                 let rb <- reflect_expr(fuel, ra.env, bh);
                                 let d = rb.env.locs.len() - ra.env.locs.len();
                                 let va = ra.var.shift(d);
-                                pure(ReflectedCond(rb.env,
-                                    match is_lt { True => CLt(va, rb.var), False => match is_le { True => CLe(va, rb.var), False => CEq(va, rb.var) } }))
+                                pure(ReflectedTest(rb.env,
+                                    match is_lt { True => TLt(va, rb.var), False => match is_le { True => TLe(va, rb.var), False => TEq(va, rb.var) } }))
                             },
                             _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                         },
@@ -1488,11 +1486,7 @@ fn reflect_body(fuel: Nat, e: REnv, n_writes: Nat, has_res: Bool, h: Handle) →
                                 let yes <- reflect_body(f, base1, n_writes, has_res, yes_h);
                                 let base2 = REnv(rt.env.args, rt.env.locs, Nil, yes.callees, yes.tbl, rt.env.ih, rt.env.me_ret, rt.env.me_nret);
                                 let no <- reflect_body(f, base2, n_writes, has_res, no_h);
-                                let joined = match rt.cond {
-                                    CLt(a, b) => Join(TLt(a, b), yes.body, no.body, no.body),
-                                    CLe(a, b) => Join(TLe(a, b), yes.body, no.body, no.body),
-                                    CEq(a, b) => Join(TLt(a, b), no.body, Join(TLt(b, a), no.body, yes.body, no.body), no.body),
-                                };
+                                let joined = Join(rt.test, yes.body, no.body, no.body);
                                 pure(ReflectedBody(seq(rev_acc(rt.env.stmts, Nil), joined), no.callees, no.tbl))
                             },
                             _ => fail("`owned`: only `Bool`/`Decidable` `if`/`match` branches are reflected yet", []),
@@ -1653,6 +1647,7 @@ fn qk_call(g: Nat, xs: List<Var>, n: Nat) → Stmt { Stmt::Call(g, xs, n) }
 fn qk_death(p: Place) → Stmt { Stmt::Death(p) }
 fn qk_tlt(a, b: Var) → Test { TLt(a, b) }
 fn qk_tle(a, b: Var) → Test { TLe(a, b) }
+fn qk_teq(a, b: Var) → Test { TEq(a, b) }
 fn qk_ret(xs: List<Var>) → Body { Ret(xs) }
 fn qk_yield(xs: List<Var>) → Body { Yield(xs) }
 fn qk_do(s: Stmt, rest: Body) → Body { Do(s, rest) }
@@ -1711,6 +1706,7 @@ record QRefs {
     sdeath: GlobalRef,
     tlt: GlobalRef,
     tle: GlobalRef,
+    teq: GlobalRef,
     bret: GlobalRef,
     byield: GlobalRef,
     bdo: GlobalRef,
@@ -1782,6 +1778,7 @@ fn load_qrefs() → Tac<QRefs> {
     let sdeath <- need_ref("owned::qk_death");
     let tlt <- need_ref("owned::qk_tlt");
     let tle <- need_ref("owned::qk_tle");
+    let teq <- need_ref("owned::qk_teq");
     let bret <- need_ref("owned::qk_ret");
     let byield <- need_ref("owned::qk_yield");
     let bdo <- need_ref("owned::qk_do");
@@ -1798,7 +1795,7 @@ fn load_qrefs() → Tac<QRefs> {
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, padd, psub, pmul, sop, slit, sread, swrite, sback, slen,
-        sview, stake, sfresh, scall, sdeath, tlt, tle, bret, byield, bdo, bjoin, bjump,
+        sview, stake, sfresh, scall, sdeath, tlt, tle, teq, bret, byield, bdo, bjoin, bjump,
         func_t, schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl))
 }
 
@@ -1889,7 +1886,11 @@ fn q_stmt(q: QRefs, s: Stmt) → Expr {
 }
 
 fn q_test(q: QRefs, t: Test) → Expr {
-    match t { TLt(a, b) => ap2(Global(q.tlt), q_var(q, a), q_var(q, b)), TLe(a, b) => ap2(Global(q.tle), q_var(q, a), q_var(q, b)) }
+    match t {
+        TLt(a, b) => ap2(Global(q.tlt), q_var(q, a), q_var(q, b)),
+        TLe(a, b) => ap2(Global(q.tle), q_var(q, a), q_var(q, b)),
+        TEq(a, b) => ap2(Global(q.teq), q_var(q, a), q_var(q, b)),
+    }
 }
 
 fn q_body(q: QRefs, b: Body) → Expr {

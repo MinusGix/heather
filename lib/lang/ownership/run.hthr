@@ -373,10 +373,7 @@ fn Stmt::run(self s: Stmt, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
 
 // A join's test, on the values the run reads.
 fn Test::run(self t: Test, tys: Nat → Type, strs: Strs(tys), m: Mach(tys)) → Option<Bool> {
-    match t {
-        TLt(a, b) => match Mach::val(tys, strs, m, a) { Some(x) => Mach::val(tys, strs, m, b).map(λ y => Dyn::words(tys, x, y, Width::lt)), None => None },
-        TLe(a, b) => match Mach::val(tys, strs, m, a) { Some(x) => Mach::val(tys, strs, m, b).map(λ y => Dyn::words(tys, x, y, Width::le)), None => None },
-    }
+    match Mach::val(tys, strs, m, t.lhs()) { Some(x) => Mach::val(tys, strs, m, t.rhs()).map(λ y => Dyn::words(tys, x, y, t.pred())), None => None }
 }
 
 // ---------------------------------------------------------------------------

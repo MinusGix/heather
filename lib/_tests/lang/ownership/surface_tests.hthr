@@ -395,10 +395,8 @@ fn count_newlines_places() → List<function_ir_lower::Place> {
     [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8),
      Into(R9),
      Into(R9), Into(R9), Into(R10), Into(R11),
-     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(R11),
-     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
      Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
      Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
      Into(R9), Into(R10)]
 }

@@ -335,7 +335,7 @@ fn Stmt::code_ok(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
 }
 
 fn Test::code_ok(self t: Test, s: CSt) → Bool {
-    match t { TLt(a, b) => s.code(a).is_word() && s.code(b).same(s.code(a)), TLe(a, b) => s.code(a).is_word() && s.code(b).same(s.code(a)) }
+    s.code(t.lhs()).is_word() && s.code(t.rhs()).same(s.code(t.lhs()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,7 +1099,7 @@ fn Body::verdict(self b: Body, tys: Nat → Type, strs: Strs(tys), sigs: Nat →
         Join(t, yes, no, rest) => match t.code_ok(s) {
             False => VNo(WCodes),
             True => {
-                let tv = match t as λ _ => List<Var> { TLt(a, c) => [a, c], TLe(a, c) => [a, c] };
+                let tv: List<Var> = [t.lhs(), t.rhs()];
                 match s.read_vars(tys, strs, tv) {
                     Some(trs) => match trs {
                         Nil => yes.verdict(tys, strs, sigs, prim, meas, me, s.arm()).then(λ cy => no.verdict(tys, strs, sigs, prim, meas, me, s.arm()).then(λ cn =>
