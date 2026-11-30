@@ -132,11 +132,14 @@ the lanes are cut this way is `docs/infrastructure/testing-architecture-design.m
   settled principles and the picture. A native, `runtime fn`, `Compile`,
   `datarepr` or pass round reads it before designing, and extends it rather
   than re-deriving it.
-- **Writing proofs: `docs/proof-patterns.md`** has the rules rounds kept
-  rediscovering (closed verdicts as `b = True` by `refl`, never `refl`
-  between two computations, neutral parameters, stage theorems, what `omega`
-  cannot read yet), each with its reason and the issue that would retire it.
-  Correct it when a rule goes stale.
+- **Writing proofs: `docs/proof-tools-primer.md` and `docs/proof-patterns.md`** —
+  the primer is the quick reference to Heather's surface proof tools
+  (`rewrite`, `calc`, `have`, `section`, named record calls, `with`,
+  `simp`/`grind`/`sets`/`omega`, etc.); `proof-patterns.md` has the rules
+  rounds kept rediscovering (closed verdicts as `b = True` by `refl`, never
+  `refl` between two computations, neutral parameters, stage theorems, what
+  `omega` cannot read yet), each with its reason and the issue that would
+  retire it. Correct them when a rule goes stale.
 - **Testing generated terms** (elaborator schemas, lowerings):
   `docs/testing-generated-terms.md` — vary all four axes (literal *and*
   neutral scrutinee, an **open** element type, a *checking* position and not
