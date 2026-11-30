@@ -475,7 +475,7 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
     arg_stable: (i: Nat) → i < s.na → s.role(i) = KPlain → i.member(s.wrote) = False →
         env_lvl(tys, e, i) = ds0.nth(i).unwrap_or(Dyn::none(tys)),
     plain_write_fits: (l, o: Nat) → (a: Acc) → l < s.na + s.nd → s.role(l) = KHold(o, a) →
-        o < s.na → obj_ref(o) = None → Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l)),
+        ¬(a = AcOwn) → o < s.na → obj_ref(o) = None → Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l)),
     write_view_fit: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing → ¬(s.role(ev.par) = KGone) →
         (Sel::fit(tys, strs, Steps::sels(ev.at, env_ws(tys, e)), env_lvl(tys, e, ev.par)) = True) ∧
         Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.at, env_ws(tys, e)), env_lvl(tys, e, ev.par)), env_lvl(tys, e, ev.lvl)),
@@ -1156,11 +1156,11 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ l o a lt1 rh lta hn => {
+        λ l o a lt1 rh na lta hn => {
             let hb = hold_back(l, o, a, lt1, rh);
             j(sym(env_lvl_push_old(tys, e, d, l, j(sym(e_sum), λ k _ => l < k, hb.left))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
-                inv.plain_write_fits(l, o, a, hb.left, hb.right, lta, hn))
+                inv.plain_write_fits(l, o, a, hb.left, hb.right, na, lta, hn))
         },
         // write_view_fit
         λ ev mv ewr plive => {
@@ -2860,7 +2860,7 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
         // arg_stable
         λ i lta _ _ => e_lvl_arg(i, lta),
         // plain_write_fits
-        λ l o a lt rh _ _ => {
+        λ l o a lt rh _ _ _ => {
             let info = hold_is_self(l, o, a, lt, rh);
             j(sym(trans(e_lvl_arg(l, info.left), cong_fn(λ k => ds0.nth(k).unwrap_or(Dyn::none(tys)), sym(info.right.left)))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),

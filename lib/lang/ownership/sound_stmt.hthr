@@ -876,7 +876,7 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv0.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ l o a lt1 rh lta hn => match Nat::dec(l, s.na + s.nd) {
+        λ l o a lt1 rh na lta hn => match Nat::dec(l, s.na + s.nd) {
             Inl(eq) => {
                 let eo: (s.nobj = o) = cong_fn(λ rl => match rl { KHold(x, _) => x, _ => 0 },
                     trans(sym(trans(cong_fn(λ k => s1.role(k), eq), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), rh));
@@ -889,7 +889,7 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
                 let hn0: (obj_ref(o) = None) = j(nat_same_ne(o, s.nobj, neo), λ b _ => (match b { True => Some(Ref(b_new, Nil)), False => obj_ref(o) }) = None, hn);
                 j(sym(env_lvl_push_old(tys, e, d, l, j(sym(e_sum), λ k _ => l < k, lt0))),
                     λ dv _ => Dyn::Fits(tys, p.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
-                    inv0.plain_write_fits(l, o, a, lt0, rh0, lta, hn0))
+                    inv0.plain_write_fits(l, o, a, lt0, rh0, na, lta, hn0))
             },
         },
         // write_view_fit
@@ -1199,9 +1199,9 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
             let nei = live_ne(i, λ g => absurd(trans(sym(g), rp)));
             inv.arg_stable(i, lta, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(i, lti, nei))), rp), nw)
         },
-        λ k o a ltk rh lta hn => {
+        λ k o a ltk rh na lta hn => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
-            inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), lta, hn)
+            inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), na, lta, hn)
         },
         λ ev mv ewr plive => {
             let par_lt: (ev.par < s.na + s.nd) = { let ok = inv.wf.view_ok(ev, mv); let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
@@ -1672,9 +1672,9 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             inv.arg_stable(i, lta, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(i, lti, nei))), rp), nw)
         },
         // plain_write_fits
-        λ k o a ltk rh lta hn => {
+        λ k o a ltk rh na lta hn => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
-            inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), lta, hn)
+            inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), na, lta, hn)
         },
         // write_view_fit
         λ ev m1 ewr plive => {

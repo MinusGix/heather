@@ -527,22 +527,23 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv_mid.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ k o2 a2 ltk rh lta hn => match Nat::dec(k, s.na + s.nd) {
+        λ k o2 a2 ltk rh na2 lta hn => match Nat::dec(k, s.na + s.nd) {
             Inl(eq) => {
                 let eq_h: (KHold(o, a) = KHold(o2, a2)) = trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh);
                 let eo2: (o = o2) = cong_fn(λ rl => match rl { KHold(x, _) => x, _ => 0 }, eq_h);
+                let ea2: (a = a2) = cong_fn(λ rl => match rl { KHold(_, x) => x, _ => AcRead }, eq_h);
                 let e_new: (env_lvl(tys, e1, k) = env_lvl(tys, e, l)) =
                     j(sym(eq), λ q _ => env_lvl(tys, e1, q) = env_lvl(tys, e, l),
                         trans(cong_fn(λ q => env_lvl(tys, e1, q), sym(e_sum)), trans(env_lvl_push_new(tys, e, d), d_eq)));
                 j(sym(e_new), λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), dv),
-                    inv0.plain_write_fits(l, o2, a, lt, j(eo2, λ x _ => s.role(l) = KHold(x, a), eh), lta, hn))
+                    inv0.plain_write_fits(l, o2, a, lt, j(eo2, λ x _ => s.role(l) = KHold(x, a), eh), λ h => na2(trans(sym(ea2), h)), lta, hn))
             },
             Inr(ne) => {
                 let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
                 let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old(k, lt0))), rh);
                 j(sym(env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
                     λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), dv),
-                    inv_mid.plain_write_fits(k, o2, a2, lt0, rh0, lta, hn))
+                    inv_mid.plain_write_fits(k, o2, a2, lt0, rh0, na2, lta, hn))
             },
         },
         // write_view_fit
@@ -1299,14 +1300,14 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv0.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ k o2 a2 ltk rh lta hn => {
+        λ k o2 a2 ltk rh na2 lta hn => {
             let ne_n: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
             let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne_n) };
             let ne_l: ¬(k = l) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), s1_l_gone)), rh));
             let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_other(k, lt0, ne_l))), rh);
             j(sym(env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), dv),
-                inv0.plain_write_fits(k, o2, a2, lt0, rh0, lta, hn))
+                inv0.plain_write_fits(k, o2, a2, lt0, rh0, na2, lta, hn))
         },
         // write_view_fit
         λ ev1 m1v ewr plive => {
