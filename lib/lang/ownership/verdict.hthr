@@ -286,10 +286,11 @@ fn Heap::Bare(tys: Nat → Type, h: Heap(tys), b: Nat) → Type { Exists<Obj(tys
 // argument itself where it refers (one passed by value comes back a plain
 // value, changed or not); a view is the argument's reference narrowed by the
 // steps the signature names (a copy, where the argument was passed by value),
-// read at the call's words: the arguments', then the results'.
+// read at the call's words: the arguments', then the results', and valid in
+// the heap after `h` (`Value::get` succeeds).
 fn Value::ViewIs(tys: Nat → Type, strs: Strs(tys), n: Nat, h: Heap(tys), vs: List<Value(tys)>, ws: List<Ix>, code: Shape, org: Origin, o: Value(tys)) → Type {
     match org {
-        OView(i, xs) => match vs.nth(i) { Some(v) => match v { Refer(r) => o = Refer(r.narrow(ws, xs)), Plain(_) => Value::refers(tys, o) = False }, None => False },
+        OView(i, xs) => match vs.nth(i) { Some(v) => match v { Refer(r) => (o = Refer(r.narrow(ws, xs))) ∧ Exists<Dyn(tys)>(λ d => Value::get(tys, strs, h, o, Nil) = Some(d)), Plain(_) => Value::refers(tys, o) = False }, None => False },
         OFresh => match o { Plain(_) => True, Refer(r) => (Shape::plain(tys, strs, code) = False) ∧ ((n <= r.b) ∧ ((r.sels = Nil) ∧ Heap::Bare(tys, h, r.b))) },
         OParam(i) => match vs.nth(i) { Some(v) => match v { Refer(r) => o = Refer(r), Plain(_) => Value::refers(tys, o) = False }, None => False },
     }
