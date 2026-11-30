@@ -79,6 +79,8 @@ inductive Acc { AcRead, AcWrite, AcOwn }
 
 fn Acc::writes(self a: Acc) → Bool { match a { AcRead => False, AcWrite => True, AcOwn => True } }
 
+fn Acc::is_own(self a: Acc) → Bool { match a { AcOwn => True, AcRead => False, AcWrite => False } }
+
 fn Acc::of(md: PMode) → Acc { match md { ByTake => AcOwn, ByRead => AcRead, ByWrite => AcWrite } }
 
 fn Acc::rank(self a: Acc) → Nat { match a { AcRead => 0, AcWrite => 1, AcOwn => 2 } }
@@ -804,6 +806,8 @@ fn CSt::sig_steps(self s: CSt, ls: List<Nat>, xs: List<Step>) → Option<List<St
 
 fn Result::param(self r: Result) → List<Nat> { match r.origin { OParam(i) => [i], OView(i, _) => [i], OFresh => Nil } }
 
+fn Result::atoms(self r: Result) → List<Nat> { match r.origin { OView(_, xs) => Steps::lvls(xs), OFresh => Nil, OParam(_) => Nil } }
+
 // A result as its origin promises: a plain value or an object made by
 // this call (not an argument's: `Value::ViewIs`); the parameter's object, held
 // to own (`Value::OwnedApart`); a read view of the parameter at the
@@ -863,13 +867,25 @@ fn CSt::ret(self s: CSt, tys: Nat → Type, strs: Strs(tys), sig: Sig, xs: List<
 }
 
 // A `Jump` is a call of the function itself, last, passing each written
-// parameter's object and each returned parameter back in its own place.
+// parameter's object, each returned parameter, and each parameter atom named
+// by an `OView` result back in its own place, unchanged.
 fn CSt::keeps_place(self s: CSt, xs: List<Var>, i: Nat) → Bool {
     match xs.nth(i).and_then(λ x => s.lvl(x)) { Some(l) => match s.role(l) { KHold(o, _) => o.same(i), _ => False }, None => False }
 }
 
+fn CSt::keeps_atom(self s: CSt, xs: List<Var>, a: Nat) → Bool {
+    match (a + 1).leb(s.na) {
+        False => True,
+        True => match xs.nth(a).and_then(λ x => s.lvl(x)) {
+            Some(l) => l.same(a) && !a.member(s.wrote),
+            None => False,
+        },
+    }
+}
+
 fn CSt::jump(self s: CSt, tys: Nat → Type, strs: Strs(tys), sig: Sig, mo: Bool, me: Nat, xs: List<Var>) → Option<List<Residual>> {
-    let kept = (sig.written() ++ sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil)).all_bit(λ i => s.keeps_place(xs, i));
+    let kept = (sig.written() ++ sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil)).all_bit(λ i => s.keeps_place(xs, i))
+        && (sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil)).all_bit(λ a => s.keeps_atom(xs, a));
     kept.then(s.lend_all(tys, strs, sig.params, xs).and_then(λ nl => s.apart_args(s.lent(sig.params, xs)).map(λ ra => nl.rs ++ ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs)))))
 }
 
@@ -929,16 +945,19 @@ fn CSt::met_roles(s: CSt, s0: CSt, y, n: Yd, ls: List<Nat>) → CSt {
 // records whether a minted object id may hold a parameter block (not `OFresh`).
 record OutR { cv: CVar, ents: List<VEnt>, fresh: Bool, non_fresh: Bool }
 
-// The nearest variable from before the join (below level `lo`) an arm's
-// entry is a view of, so a view to write it descends from still meets it;
-// the output itself where there is none.
-fn CSt::pre_par(self s: CSt, e: VEnt, lo: Nat) → Nat {
-    match (s.anc_of(e, s.na + s.nd)).filter(λ k => (k + 1).leb(lo)) { Cons(k, _) => k, Nil => lo }
+// Every surviving view from before the join (below level `base`, still `KView`
+// in `roles`) that an arm's entry is a view of, so a write to any live ancestor
+// still meets the joined view; the output itself where there is none.
+fn CSt::pre_pars(self s: CSt, roles: CSt, e: VEnt, base, lo: Nat) → List<Nat> {
+    let ps = (s.anc_of(e, s.na + s.nd)).filter(λ k => (k + 1).leb(base) && (roles.role(k)).same(KView));
+    match ps { Nil => [lo], Cons(_, _) => ps }
 }
 
-// Every atom of a yielded view's region and place lies before the join (`< lo`).
-fn VEnt::atoms_below(self e: VEnt, lo: Nat) → Bool {
-    Steps::lvls(e.reg).all_bit(λ a => (a + 1).leb(lo)) && Steps::lvls(e.at).all_bit(λ a => (a + 1).leb(lo))
+// Every atom of a yielded view's region and place lies before the join (`< lo`)
+// and was not overwritten in the arm (since the meaning reverts to before the join).
+fn VEnt::atoms_below(self e: VEnt, lo: Nat, wrote: List<Nat>) → Bool {
+    Steps::lvls(e.reg).all_bit(λ a => (a + 1).leb(lo) && !a.member(wrote))
+        && Steps::lvls(e.at).all_bit(λ a => (a + 1).leb(lo) && !a.member(wrote))
 }
 
 // No arm may yield two holders of the same object (would alias one block
@@ -953,7 +972,7 @@ fn CSt::yield_objs_apart(self s: CSt, ls: List<Nat>, seen: List<Nat>) → Bool {
     }
 }
 
-fn CSt::out_role(s0: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR> {
+fn CSt::out_role(s0, roles: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR> {
     let base = s0.na + s0.nd;
     let cy = y.st.var(ly);
     let rn = n.st.role(ln);
@@ -968,11 +987,11 @@ fn CSt::out_role(s0: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR>
         KHold(o1, a1) => match rn {
             KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
             KPlain => (!y.st.has_obj_views(o1)).then(Some(OutR(CVar(cy.code, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)))),
-            KHold(o2, a2) => match o1.same(o2) {
+            KHold(o2, a2) => (match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }).then(match o1.same(o2) {
                 True => Some(OutR(CVar(cy.code, KHold(o1, a1.min(a2))), Nil, False, False)),
                 False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
                     Some(OutR(CVar(cy.code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
-            },
+            }),
             KView => None,
         },
         KView => match rn {
@@ -980,9 +999,12 @@ fn CSt::out_role(s0: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR>
             KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
                 let ey = y.st.ents(ly);
                 let en = n.st.ents(ln);
-                (ey.all_bit(λ e => e.atoms_below(base)) && en.all_bit(λ e => e.atoms_below(base))).then(
+                (ey.all_bit(λ e => e.atoms_below(base, y.st.wrote)) && en.all_bit(λ e => e.atoms_below(base, n.st.wrote))).then(
                     match ey.all_bit(λ e => !e.mode.writes()) && en.all_bit(λ e => !e.mode.writes()) {
-                        True => Some(OutR(CVar(cy.code, KView), ey.map(λ e => VEnt(lo, e.obj, e.reg, Reading, y.st.pre_par(e, lo), e.at, True)) ++ en.map(λ e => VEnt(lo, e.obj, e.reg, Reading, n.st.pre_par(e, lo), e.at, True)), False, False)),
+                        True => Some(OutR(CVar(cy.code, KView),
+                            ey.foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+                                ++ en.foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+                            False, False)),
                         False => match ey {
                             Cons(e, Nil) => match en {
                                 Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
@@ -1001,13 +1023,13 @@ fn CSt::out_role(s0: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR>
 
 record Outs { cvs: List<CVar>, ents: List<VEnt>, nobj: Nat, non_fresh: List<Nat> }
 
-fn CSt::outs(s0: CSt, y, n: Yd, ly, ln: List<Nat>, lo: Nat, nobj: Nat) → Option<Outs> {
+fn CSt::outs(s0, roles: CSt, y, n: Yd, ly, ln: List<Nat>, lo: Nat, nobj: Nat) → Option<Outs> {
     match ly {
         Nil => match ln { Nil => Some(Outs(Nil, Nil, nobj, Nil)), Cons(_, _) => None },
         Cons(a, ry) => match ln {
             Nil => None,
-            Cons(b, rn) => CSt::out_role(s0, y, n, a, b, lo, nobj).and_then(λ o =>
-                CSt::outs(s0, y, n, ry, rn, lo + 1, match o.fresh { True => nobj + 1, False => nobj }).map(λ rest =>
+            Cons(b, rn) => CSt::out_role(s0, roles, y, n, a, b, lo, nobj).and_then(λ o =>
+                CSt::outs(s0, roles, y, n, ry, rn, lo + 1, match o.fresh { True => nobj + 1, False => nobj }).map(λ rest =>
                     Outs(Cons(o.cv, rest.cvs), o.ents ++ rest.ents, rest.nobj, match o.non_fresh { True => Cons(nobj, rest.non_fresh), False => rest.non_fresh }))),
         },
     }
@@ -1033,15 +1055,16 @@ fn Nat::max2(a, b: Nat) → Nat { match a.leb(b) { True => b, False => a } }
 fn CSt::meet(s0: CSt, y, n: Yd) → Option<CSt> {
     let lo = s0.na + s0.nd;
     y.st.lvls(y.outs).and_then(λ ly => n.st.lvls(n.outs).and_then(λ ln =>
-        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then(
-            CSt::outs(s0, y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os => {
-                let roles = CSt::met_roles(s0, s0, y, n, y.st.touched ++ n.st.touched ++ ly ++ ln);
+        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then({
+            let roles = CSt::met_roles(s0, s0, y, n, y.st.touched ++ n.st.touched ++ ly ++ ln);
+            CSt::outs(s0, roles, y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os => {
                 let kept = CSt::kept(roles, y, n);
                 let views = kept ++ os.ents;
                 let nf = s0.non_fresh ++ y.st.non_fresh ++ n.st.non_fresh ++ os.non_fresh;
                 (CSt::drops_ok(y.st.views, views) && CSt::drops_ok(n.st.views, views)).then(
                     Some(CSt(roles.args, roles.locs, roles.na, roles.nd, views, os.nobj, nf, roles.touched ++ y.st.touched ++ n.st.touched, s0.wrote ++ y.st.wrote ++ n.st.wrote).push_all(os.cvs)))
-            }))))
+            })
+        })))
 }
 
 // The state an arm starts from: what changes in it is recorded afresh.

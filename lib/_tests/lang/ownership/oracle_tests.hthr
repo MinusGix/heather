@@ -272,3 +272,81 @@ fn bug5_view_dangling_arm_atom() → Func {
 }
 
 theorem bug5_refused(): check_fn([bug5_view_dangling_arm_atom()], 0) = None { refl }
+
+
+// Bug 6: Joining `KHold(o1, AcOwn)` with `KHold(o2, AcRead)` via `a1.min(a2)`
+// yielded `KHold(nobj, AcRead)` while the runtime cell still had `own = True`
+// on the `yes` arm, causing `Cell::pass` to move and `Death` the block while
+// the caller thought it was non-owning (`AcRead`).
+fn bug6_own_read_mismatch() → Func {
+    Func(Sig([Param(nat_s(), ByTake), Param(nx(), ByTake), Param(nx(), ByRead)], Nil),
+        Join(TLt(Arg(0), Arg(0)),
+            Yield([Arg(1)]),
+            Yield([Arg(2)]),
+            Ret(Nil)))
+}
+
+theorem bug6_refused(): check_fn([bug6_own_read_mismatch()], 0) = None { refl }
+
+// Bug 7: `VEnt::atoms_below` checked `(a + 1).leb(base)` without checking
+// `!a.member(arm.st.wrote)`. Overwriting plain pre-join `Arg(1)` in an arm
+// and yielding a view indexed by `Arg(1)` let post-join writes discharge
+// apartness against the reverted pre-join value of `Arg(1)`.
+fn bug7_view_written_pre_join_atom() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        Join(TLt(Arg(1), Arg(1)),
+            seq([Lit(WNat, 1), Write(whole(Arg(1)), Loc(0)), View(el(Arg(0), Var(1)), Reading)], Yield([Loc(0)])),
+            seq([View(el(Arg(0), Var(1)), Reading)], Yield([Loc(0)])),
+            Ret([Arg(0)])))
+}
+
+theorem bug7_refused(): check_fn([bug7_view_written_pre_join_atom()], 0) = None { refl }
+
+// Bug 8: `CSt::jump` checked `keeps_place` for `sig.written()` and `r.param()`,
+// but did not check that parameter atoms named in `OView(i, steps)` are passed
+// unchanged in their own parameter positions.
+fn bug8_jump_mutated_oview_atom() → Func {
+    Func(Sig([Param(nx(), ByRead), Param(nat_s(), ByTake)], [Result(nat_s(), OView(0, [SElem(Var(1))]))]),
+        seq([Lit(WNat, 1)], Jump([Arg(0), Loc(0)])))
+}
+
+theorem bug8_refused(): check_fn([bug8_jump_mutated_oview_atom()], 0) = None { refl }
+
+// Bug 9: `CSt::pre_par` picked a killed pre-join intermediate `KView` (`Loc(1)`),
+// truncating `anc_of` after the join so a write to its live `Writing` ancestor
+// `Loc(0)` bypassed `CSt::meets` and overwrote the joined read view.
+fn bug9_killed_intermediate_ancestor() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        seq([
+            View(win(Arg(0), Lit(0), Lit(2)), Writing),
+            View(win(Loc(0), Lit(0), Lit(1)), Reading),
+        ], Join(TLt(Arg(1), Arg(1)),
+            seq([View(el(Loc(0), Lit(0)), Reading)], Yield([Loc(0)])),
+            seq([Death(whole(Loc(0))), View(el(Loc(1), Lit(1)), Reading)], Yield([Loc(0)])),
+            seq([Write(el(Loc(2), Lit(0)), Arg(1)), Back(win(Arg(0), Lit(0), Lit(2)), Loc(2))], Ret([Arg(0)])))))
+}
+
+theorem bug9_refused(): check_fn([bug9_killed_intermediate_ancestor()], 0) = None { refl }
+
+// Bug 10: `CSt::pre_par` collapsed multiple surviving `KView` ancestors of a
+// view derived from a joined reading view into only the first one (`w1`),
+// dropping `w2` so a post-join write to `w2` bypassed `CSt::meets`.
+fn bug10_dropped_second_ancestor() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        seq([
+            View(win(Arg(0), Lit(0), Lit(2)), Writing),
+            View(win(Arg(0), Lit(2), Lit(2)), Writing),
+        ], Join(TLt(Arg(1), Arg(1)),
+            seq([View(el(Loc(1), Lit(0)), Reading)], Yield([Loc(0)])),
+            seq([View(el(Loc(0), Lit(0)), Reading)], Yield([Loc(0)])),
+            Join(TLt(Arg(1), Arg(1)),
+                seq([View(whole(Loc(0)), Reading)], Yield([Loc(0)])),
+                seq([Death(whole(Loc(0))), View(el(Loc(1), Lit(1)), Reading)], Yield([Loc(0)])),
+                seq([
+                    Write(el(Loc(2), Lit(0)), Arg(1)),
+                    Back(win(Arg(0), Lit(2), Lit(2)), Loc(2)),
+                    Back(win(Arg(0), Lit(0), Lit(2)), Loc(3)),
+                ], Ret([Arg(0)]))))))
+}
+
+theorem bug10_refused(): check_fn([bug10_dropped_second_ancestor()], 0) = None { refl }
