@@ -337,6 +337,8 @@ record CStWf(s: CSt) {
     view_write_par: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing →
         ((o: Nat) → (a: Acc) → s.role(ev.par) = KHold(o, a) → (ev.obj = o) ∧ (ev.reg = ev.at)) ∧
         ((ev2: VEnt) → Mem(ev2, s.views) → ev2.lvl = ev.par → (ev.obj = ev2.obj) ∧ (ev.reg = ev2.reg ++ ev.at) ∧ (ev2.mode = Writing)),
+    // A write-view's parent is never `KPlain` (plain parents yield plain values, not views).
+    view_write_par_not_plain: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing → ¬(s.role(ev.par) = KPlain),
 }
 
 // ---------------------------------------------------------------------------
@@ -479,6 +481,11 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
         Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.at, env_ws(tys, e)), env_lvl(tys, e, ev.par)), env_lvl(tys, e, ev.lvl)),
     plain_view_no_ref: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing →
         Value::refers(tys, (renv_lvl(tys, m.env, ev.lvl)).v) = False → obj_ref(ev.obj) = None,
+    hold_view_fit: (k, o: Nat) → (a: Acc) → (ro: Ref) → (ev: VEnt) →
+        k < s.na + s.nd → s.role(k) = KHold(o, a) → obj_ref(o) = Some(ro) →
+        Mem(ev, s.views) → ev.obj = o → ev.mode = Writing →
+        (Sel::fit(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), env_lvl(tys, e, k)) = True) ∧
+        Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), env_lvl(tys, e, k)), env_lvl(tys, e, ev.lvl)),
 }
 
 fn Inv(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
@@ -891,6 +898,11 @@ theorem cst_wf_push_plain(s: CSt, wf: CStWf(s), c: Shape): CStWf(s.push(CVar(c, 
             let pr = wf.view_write_par(ev, mem, ewr);
             ⟨λ o a rh => pr.left(o, a, trans(sym(cong_fn(λ (x: CVar) => x.role, cst_var_push_old(s, wf, CVar(c, KPlain), ev.par, par_lt))), rh)), pr.right⟩
         },
+        λ ev mem ewr rp => {
+            let ok = wf.view_ok(ev, mem);
+            let par_lt: (ev.par < s.na + s.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+            wf.view_write_par_not_plain(ev, mem, ewr, trans(sym(cong_fn(λ (x: CVar) => x.role, cst_var_push_old(s, wf, CVar(c, KPlain), ev.par, par_lt))), rp))
+        },
     )
 }
 
@@ -1169,6 +1181,19 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
         λ ev mv ewr nr => inv.plain_view_no_ref(ev, mv, ewr,
             trans(sym(cong_fn(λ (cl: Cell(tys)) => Value::refers(tys, cl.v),
                 renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), ev.lvl, j(sym(m_sum), λ k _ => ev.lvl < k, (inv.wf.view_ok(ev, mv)).left)))), nr)),
+        // hold_view_fit
+        λ k o a ro ev lt1 rh eor mv eo ewr => {
+            let hb = hold_back(k, o, a, lt1, rh);
+            let hf0 = inv.hold_view_fit(k, o, a, ro, ev, hb.left, hb.right, eor, mv, eo, ewr);
+            let ek = env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, hb.left));
+            let el = env_lvl_push_old(tys, e, d, ev.lvl, j(sym(e_sum), λ q _ => ev.lvl < q, (inv.wf.view_ok(ev, mv)).left));
+            let wr = ws_view_reg(ev, mv);
+            ⟨trans(cong_fn(λ ss => Sel::fit(tys, strs, ss, env_lvl(tys, e1, k)), wr),
+                trans(cong_fn(λ dv => Sel::fit(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), dv), ek), hf0.left)),
+             j(sym(wr), λ ss _ => Dyn::Fits(tys, strs, Sel::read_at(tys, strs, ss, env_lvl(tys, e1, k)), env_lvl(tys, e1, ev.lvl)),
+                 j(sym(ek), λ dk _ => Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), dk), env_lvl(tys, e1, ev.lvl)),
+                     j(sym(el), λ dl _ => Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.reg, env_ws(tys, e)), env_lvl(tys, e, k)), dl), hf0.right)))⟩
+        },
     )
 }
 
@@ -2607,6 +2632,7 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
             j(sym(h.right.left), λ k _ => k < sig.params.len(), h.left)
         },
         λ _ no _ => false_elim(no),
+        λ _ no _ => false_elim(no),
     );
     let e_lvl_arg: ((l: Nat) → l < sig.params.len() → env_lvl(tys, e, l) = ds0.nth(l).unwrap_or(Dyn::none(tys))) = λ l lt => {
         let leb1 = Nat::leb_true(l + 1, ds0.len(), { omega(lt, ds_len) });
@@ -2840,8 +2866,9 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
                 dyn_fits_refl(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys))))
         },
-        // write_view_fit & plain_view_no_ref (s.views = Nil)
+        // write_view_fit, plain_view_no_ref & hold_view_fit (s.views = Nil)
         λ _ no _ _ => false_elim(no),
         λ _ no _ _ => false_elim(no),
+        λ _ _ _ _ _ _ _ _ no _ _ => false_elim(no),
     ))
 }
