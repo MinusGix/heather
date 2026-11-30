@@ -1150,7 +1150,7 @@ theorem heap_frame_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, s
     pw: PairwiseApart(tys, strs, refs_at(rs, b)),
     ok: (h0.len() <= b) ∨ Exists<Ref>(λ r => Mem(r, rs) ∧ ((r.b = b) ∧ Exists<List<Sel>>(λ tail => (ss = r.sels ++ tail) ∧
         ((Sel::fit(tys, strs, r.sels, ob.val) = True) ∧
-         ((ob0: Obj(tys)) → Heap::obj(tys, h0, b) = Some(ob0) → (Sel::fit(tys, strs, r.sels, ob0.val) = True) ∧
+         (((r1: Ref) → Mem(r1, rs) → r1.b = b → ¬(r1.sels = Nil)) → (ob0: Obj(tys)) → Heap::obj(tys, h0, b) = Some(ob0) → (Sel::fit(tys, strs, r.sels, ob0.val) = True) ∧
              Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r.sels, ob0.val), Sel::read_at(tys, strs, r.sels, ob.val)))))))):
     Heap::Frame(tys, strs, h0, Heap::store(tys, h, b, Sel::write_at(tys, strs, ss, λ _ => d_new, ob.val)), rs)
 {
@@ -1168,7 +1168,7 @@ theorem heap_frame_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, s
                 let eq_ss: (ss = r.sels ++ tail) = er.proof.right.right.proof.left;
                 let fv: (Sel::fit(tys, strs, r.sels, ob.val) = True) = er.proof.right.right.proof.right.left;
                 let at0_b: (Heap::obj(tys, h0, b) = Some(ob0)) = j(eq_kb, λ x _ => Heap::obj(tys, h0, x) = Some(ob0), at0);
-                let h0_facts = er.proof.right.right.proof.right.right(ob0, at0_b);
+                let h0_facts = er.proof.right.right.proof.right.right(j(eq_kb, λ x _ => (r1: Ref) → Mem(r1, rs) → r1.b = x → ¬(r1.sels = Nil), no_whole), ob0, at0_b);
                 let ex_cur = fr(k, no_whole, ob0, at0);
                 let eq_ob: (ex_cur.witness = ob) = Option::some_inj(ex_cur.witness, ob,
                     trans(sym(j(eq_kb, λ x _ => Heap::obj(tys, h, x) = Some(ex_cur.witness), ex_cur.proof.left)), at_b));

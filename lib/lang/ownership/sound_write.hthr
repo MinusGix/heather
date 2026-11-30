@@ -1033,9 +1033,9 @@ theorem inv_plain_write_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
                 inv0.arg_stable(i, lta, rp, ww_sup(i, nw_i)))
         },
         // plain_write_fits
-        λ k o a ltk rh na lta hn => match Nat::dec(k, l) {
+        λ k o a ltk rh na lta => match Nat::dec(k, l) {
             Inl(eq) => {
-                let pf0 = inv0.plain_write_fits(l, o, a, lt, j(eq, λ q _ => s.role(q) = KHold(o, a), rh), na, lta, hn);
+                let pf0 = inv0.plain_write_fits(l, o, a, lt, j(eq, λ q _ => s.role(q) = KHold(o, a), rh), na, lta);
                 let e_l: (env_lvl(tys, e1, k) = nw) = j(sym(eq), λ q _ => env_lvl(tys, e1, q) = nw,
                     trans(env_lvl_set_same(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, hl, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d)),
                         cong_fn(λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d), sym(old_eq))));
@@ -1044,7 +1044,7 @@ theorem inv_plain_write_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
                         j(sym(old_eq), λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv), pf0), nw_fits_old))
             },
             Inr(ne) => j(sym(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, k, hl, ltk, ne, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d))),
-                λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv), inv0.plain_write_fits(k, o, a, ltk, rh, na, lta, hn)),
+                λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv), inv0.plain_write_fits(k, o, a, ltk, rh, na, lta)),
         },
         // write_view_fit
         λ ev1 m1v ewr plive => {
@@ -1439,7 +1439,7 @@ theorem inv_write_refer_hlent(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(t
     fits_new: Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r.sels ++ ss, old_b), d_new)):
     (Heap::Frame(tys, strs, h0, Heap::store(tys, m.heap, r.b, Sel::write_at(tys, strs, r.sels ++ ss, λ _ => d_new, old_b)), act.lent)) ∧
     (Heap::Kept(tys, h0, Heap::store(tys, m.heap, r.b, Sel::write_at(tys, strs, r.sels ++ ss, λ _ => d_new, old_b)))) ∧
-    ((r2: Ref) → Mem(r2, act.lent) → (ob0, ob: Obj(tys)) →
+    ((r2: Ref) → Mem(r2, act.lent) → ((r1: Ref) → Mem(r1, act.lent) → r1.b = r2.b → ¬(r1.sels = Nil)) → (ob0, ob: Obj(tys)) →
         Heap::obj(tys, h0, r2.b) = Some(ob0) →
         Heap::obj(tys, Heap::store(tys, m.heap, r.b, Sel::write_at(tys, strs, r.sels ++ ss, λ _ => d_new, old_b)), r2.b) = Some(ob) →
         (Sel::fit(tys, strs, r2.sels, ob0.val) = True) ∧
@@ -1461,7 +1461,7 @@ theorem inv_write_refer_hlent(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(t
     let ok_frame: ((h0.len() <= r.b) ∨ Exists<Ref>(λ r_act => Mem(r_act, act.lent) ∧ ((r_act.b = r.b) ∧
         Exists<List<Sel>>(λ tail => (r.sels ++ ss = r_act.sels ++ tail) ∧
             ((Sel::fit(tys, strs, r_act.sels, old_b) = True) ∧
-             ((ob0: Obj(tys)) → Heap::obj(tys, h0, r.b) = Some(ob0) →
+             (((r1: Ref) → Mem(r1, act.lent) → r1.b = r.b → ¬(r1.sels = Nil)) → (ob0: Obj(tys)) → Heap::obj(tys, h0, r.b) = Some(ob0) →
                  (Sel::fit(tys, strs, r_act.sels, ob0.val) = True) ∧
                  Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r_act.sels, ob0.val), Sel::read_at(tys, strs, r_act.sels, old_b)))))))) =
         match am_ro {
@@ -1480,8 +1480,8 @@ theorem inv_write_refer_hlent(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(t
                     bool_and_l(Sel::fit(tys, strs, ra.sels, old_b), Sel::fit(tys, strs, sp.witness, Sel::read_at(tys, strs, ra.sels, old_b)),
                         trans(sym(sel_fit_app(tys, strs, ra.sels, sp.witness, old_b)), ft2))
                 };
-                Inr(Exists(ra, ⟨ex_ra.proof.left, ⟨eq_rab, Exists(sp.witness, ⟨sp.proof, ⟨ra_fit_h, λ ob0 at0 => {
-                    let hf = inv0.h_lent_fits(ra, ex_ra.proof.left, ob0, Obj(old_b, Nil),
+                Inr(Exists(ra, ⟨ex_ra.proof.left, ⟨eq_rab, Exists(sp.witness, ⟨sp.proof, ⟨ra_fit_h, λ nw ob0 at0 => {
+                    let hf = inv0.h_lent_fits(ra, ex_ra.proof.left, j(sym(eq_rab), λ b _ => (r1: Ref) → Mem(r1, act.lent) → r1.b = b → ¬(r1.sels = Nil), nw), ob0, Obj(old_b, Nil),
                         j(sym(eq_rab), λ b _ => Heap::obj(tys, h0, b) = Some(ob0), at0), ra_in_h);
                     ⟨hf.left, hf.right.right⟩
                 }⟩⟩)⟩⟩))
@@ -1489,16 +1489,16 @@ theorem inv_write_refer_hlent(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(t
         };
     let h_fr = heap_frame_store(tys, strs, sl, h0, m.heap, act.lent, inv0.h_frame, r.b, Obj(old_b, Nil), at_rb, r.sels ++ ss, d_new, fits_new, inv0.act_apart(r.b), ok_frame);
     let h_kp = heap_kept_trans(tys, h0, m.heap, h1, inv0.h_kept, heap_kept_store(tys, m.heap, r.b, nw_b));
-    let h_lf: ((r2: Ref) → Mem(r2, act.lent) → (ob0, ob: Obj(tys)) →
+    let h_lf: ((r2: Ref) → Mem(r2, act.lent) → ((r1: Ref) → Mem(r1, act.lent) → r1.b = r2.b → ¬(r1.sels = Nil)) → (ob0, ob: Obj(tys)) →
         Heap::obj(tys, h0, r2.b) = Some(ob0) → Heap::obj(tys, h1, r2.b) = Some(ob) →
         (Sel::fit(tys, strs, r2.sels, ob0.val) = True) ∧ (Sel::fit(tys, strs, r2.sels, ob.val) = True) ∧
         Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r2.sels, ob0.val), Sel::read_at(tys, strs, r2.sels, ob.val))) =
-        λ r2 mr2 ob0 ob at0 at1 => match Nat::dec(r2.b, r.b) {
-            Inr(ne) => inv0.h_lent_fits(r2, mr2, ob0, ob, at0, trans(sym(heap_obj_store_other(tys, m.heap, r.b, r2.b, nw_b, ne)), at1)),
+        λ r2 mr2 nw ob0 ob at0 at1 => match Nat::dec(r2.b, r.b) {
+            Inr(ne) => inv0.h_lent_fits(r2, mr2, nw, ob0, ob, at0, trans(sym(heap_obj_store_other(tys, m.heap, r.b, r2.b, nw_b, ne)), at1)),
             Inl(eq_b) => {
                 let eq_ob: (ob = Obj(nw_b, Nil)) = Option::some_inj(ob, Obj(nw_b, Nil),
                     trans(sym(j(eq_b, λ b _ => Heap::obj(tys, h1, b) = Some(ob), at1)), heap_obj_store_same(tys, m.heap, r.b, nw_b, Obj(old_b, Nil), at_rb)));
-                let hf0 = inv0.h_lent_fits(r2, mr2, ob0, Obj(old_b, Nil), at0, j(sym(eq_b), λ b _ => Heap::obj(tys, m.heap, b) = Some(Obj(old_b, Nil)), at_rb));
+                let hf0 = inv0.h_lent_fits(r2, mr2, nw, ob0, Obj(old_b, Nil), at0, j(sym(eq_b), λ b _ => Heap::obj(tys, m.heap, b) = Some(Obj(old_b, Nil)), at_rb));
                 let fits_nw: ((Sel::fit(tys, strs, r2.sels, nw_b) = True) ∧ Dyn::Fits(tys, strs, Sel::read_at(tys, strs, r2.sels, ob0.val), Sel::read_at(tys, strs, r2.sels, nw_b))) =
                     match am_ro {
                         Inl(le) => false_elim({ let lt0 = heap_obj_lt(tys, h0, r2.b, ob0, at0); omega(le, eq_rb, eq_b, lt0) }),
@@ -2476,15 +2476,14 @@ theorem inv_write_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
                 inv0.arg_stable(i, lti, rpi, bool_or_false_r(l.same(i), i.member(s.wrote), nw)))
         },
         // plain_write_fits
-        λ k o2 a2 ltk rh na2 o2lt nor => {
-            let ne_kl: ¬(k = l) = λ eq => {
-                let ch = inv0.cell_hold(k, o2, a2, ltk, rh);
-                let hc = j(nor, λ ox _ => match ox as λ _ => Type { Some(rx) => renv_lvl(tys, m.env, k) = Cell(Refer(rx), match a2 { AcOwn => True, AcRead => False, AcWrite => False }), None => Exists<Dyn(tys)>(λ vv => renv_lvl(tys, m.env, k) = Cell(Plain(vv), False)) }, ch);
-                absurd(trans(sym(cong_fn(λ (c0: Cell(tys)) => c0.v, hc.proof)), trans(cong_fn(λ q => (renv_lvl(tys, m.env, q)).v, eq), l_ref)))
-            };
-            j(sym(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, k, hl, ltk, ne_kl, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d))),
+        λ k o2 a2 ltk rh na2 o2lt => match Nat::dec(k, l) {
+            Inl(eq_kl) => j(sym(eq_kl), λ q _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), env_lvl(tys, e1, q)),
+                dyn_fits_trans(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l), env_lvl(tys, e1, l),
+                    j(eq_kl, λ q _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, q)),
+                        inv0.plain_write_fits(k, o2, a2, ltk, rh, na2, o2lt)), fits_nw_l)),
+            Inr(ne_kl) => j(sym(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, k, hl, ltk, ne_kl, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d))),
                 λ u _ => Dyn::Fits(tys, strs, ds0.nth(o2).unwrap_or(Dyn::none(tys)), u),
-                inv0.plain_write_fits(k, o2, a2, ltk, rh, na2, o2lt, nor))
+                inv0.plain_write_fits(k, o2, a2, ltk, rh, na2, o2lt)),
         },
         // write_view_fit
         λ ev1 m1v ewr plv => {

@@ -408,7 +408,7 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
     h_frame: Heap::Frame(tys, strs, h0, m.heap, act.lent),
     h_kept: Heap::Kept(tys, h0, m.heap),
     act_apart: (b: Nat) → PairwiseApart(tys, strs, refs_at(act.lent, b)),
-    h_lent_fits: (r: Ref) → Mem(r, act.lent) → (ob0, ob: Obj(tys)) →
+    h_lent_fits: (r: Ref) → Mem(r, act.lent) → ((r1: Ref) → Mem(r1, act.lent) → r1.b = r.b → ¬(r1.sels = Nil)) → (ob0, ob: Obj(tys)) →
         Heap::obj(tys, h0, r.b) = Some(ob0) → Heap::obj(tys, m.heap, r.b) = Some(ob) →
         (Sel::fit(tys, strs, r.sels, ob0.val) = True) ∧
         (Sel::fit(tys, strs, r.sels, ob.val) = True) ∧
@@ -475,7 +475,7 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
     arg_stable: (i: Nat) → i < s.na → s.role(i) = KPlain → i.member(s.wrote) = False →
         env_lvl(tys, e, i) = ds0.nth(i).unwrap_or(Dyn::none(tys)),
     plain_write_fits: (l, o: Nat) → (a: Acc) → l < s.na + s.nd → s.role(l) = KHold(o, a) →
-        ¬(a = AcOwn) → o < s.na → obj_ref(o) = None → Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l)),
+        ¬(a = AcOwn) → o < s.na → Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l)),
     write_view_fit: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing → ¬(s.role(ev.par) = KGone) →
         (Sel::fit(tys, strs, Steps::sels(ev.at, env_ws(tys, e)), env_lvl(tys, e, ev.par)) = True) ∧
         Dyn::Fits(tys, strs, Sel::read_at(tys, strs, Steps::sels(ev.at, env_ws(tys, e)), env_lvl(tys, e, ev.par)), env_lvl(tys, e, ev.lvl)),
@@ -1156,11 +1156,11 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ l o a lt1 rh na lta hn => {
+        λ l o a lt1 rh na lta => {
             let hb = hold_back(l, o, a, lt1, rh);
             j(sym(env_lvl_push_old(tys, e, d, l, j(sym(e_sum), λ k _ => l < k, hb.left))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
-                inv.plain_write_fits(l, o, a, hb.left, hb.right, na, lta, hn))
+                inv.plain_write_fits(l, o, a, hb.left, hb.right, na, lta))
         },
         // write_view_fit
         λ ev mv ewr plive => {
@@ -2677,7 +2677,7 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
         // act_apart
         λ b => value_lent_pairwise_apart(tys, strs, vs0, sig.params, b, ld.apart),
         // h_lent_fits
-        λ r mr ob0 ob at0 at1 => {
+        λ r mr _ ob0 ob at0 at1 => {
             let ei = value_lent_mem_inv(tys, vs0, sig.params, r, mr);
             let lv = ld.live(ei.witness, r, ei.proof.proof.right.left);
             let eq_ob0: (ob0 = Obj(lv.witness, Nil)) = Option::some_inj(ob0, Obj(lv.witness, Nil), trans(sym(at0), lv.proof.left));
@@ -2860,7 +2860,7 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
         // arg_stable
         λ i lta _ _ => e_lvl_arg(i, lta),
         // plain_write_fits
-        λ l o a lt rh _ _ _ => {
+        λ l o a lt rh _ _ => {
             let info = hold_is_self(l, o, a, lt, rh);
             j(sym(trans(e_lvl_arg(l, info.left), cong_fn(λ k => ds0.nth(k).unwrap_or(Dyn::none(tys)), sym(info.right.left)))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),

@@ -768,13 +768,13 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv0.arg_stable(i, lta, rp0, nw))
         },
         // plain_write_fits
-        λ k o a ltk rh na lta hn => {
+        λ k o a ltk rh na lta => {
             let ne: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
             let lt0: (k < s.na + s.nd) = { omega(ltk, eq_sum, ne) };
             let rh0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_ok(k, lt0))), rh);
             j(sym(env_lvl_push_old(tys, e, d, k, j(sym(e_sum), λ q _ => k < q, lt0))),
                 λ dv _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
-                inv0.plain_write_fits(k, o, a, lt0, rh0, na, lta, hn))
+                inv0.plain_write_fits(k, o, a, lt0, rh0, na, lta))
         },
         // write_view_fit
         λ ev mv ewr plive => match list_mem_app_elim(ev, new_ents, s.views, mv) {

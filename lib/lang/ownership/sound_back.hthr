@@ -1521,12 +1521,12 @@ theorem inv_back_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys
                 inv0.arg_stable(i, lti, rp, q_or))
         },
         // plain_write_fits
-        λ k o a ltk rh na lto no_ref => match Nat::dec(k, l) {
+        λ k o a ltk rh na lto => match Nat::dec(k, l) {
             Inl(eq_kl) => j(sym(eq_kl), λ q _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e1, q)),
                 dyn_fits_trans(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l), env_lvl(tys, e1, l),
-                    j(eq_kl, λ q _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, q)), inv0.plain_write_fits(k, o, a, ltk, rh, na, lto, no_ref)), fits_e_e1_l)),
+                    j(eq_kl, λ q _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, q)), inv0.plain_write_fits(k, o, a, ltk, rh, na, lto)), fits_e_e1_l)),
             Inr(ne_kl) => j(sym(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, k, hl, ltk, ne_kl, λ d1 => Sel::write_at(tys, strs, ss, λ _ => d_new, d1))),
-                λ u _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), u), inv0.plain_write_fits(k, o, a, ltk, rh, na, lto, no_ref)),
+                λ u _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), u), inv0.plain_write_fits(k, o, a, ltk, rh, na, lto)),
         },
         // write_view_fit
         λ ev1 mv1 ew1 pl1 => {
