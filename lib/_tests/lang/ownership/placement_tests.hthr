@@ -693,3 +693,15 @@ theorem kept_parameter_as_written(): Pair(why([kept_written_f()], 0),
         Pair(l2_seen([kept_written_f()], 0, run2([kept_written_f()], λ _ _ => Nil, 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words),
             b_seen(runb([kept_written_f()], none_written(), 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words)))
     = Pair(None, Pair(Some([x86_64_call_contract::Word(BitVec::ofNat(5))]), Some([x86_64_call_contract::Word(BitVec::ofNat(5))]))) { refl }
+
+// P7: an index into elements wider than a byte is scaled by the size's
+// exponent; `ShiftLeft`'s count is a literal, and it was given the id of
+// the word holding the exponent, so element 1 of a u64 sequence was read
+// 2^next bytes in. Index 1 at id 5, next id 7, eight-byte elements: 8 (before, 128).
+fn scaled_word() → Option<BitVec(64)> {
+    let s = scaled(Word1(Nil, 5, 7), 8);
+    run_instrs(Blocks(none_written()), s.instrs, Config(Locals(Valuation::set(Valuation::zero(), 5, λ (w: Nat) => BitVec::ofNat(1)), λ (_: Nat) => None), bheap(Nil), io0()))
+        .map(λ (c: Config) => c.locals.word(s.id))
+}
+
+theorem index_scaled(): scaled_word() = Some(BitVec::ofNat(8)) { refl }
