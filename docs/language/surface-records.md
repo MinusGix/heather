@@ -531,7 +531,7 @@ is additive: a field name followed by `,` or `}` was a parse error. The
 pattern side, `VEnt { obj, mode := Writing, .. }`, is
 `docs/language/matching/named-patterns-by-field-design.md` §5.
 
-### 6.4 Composition: `extends` flattens (decided 2026-12-01, not built)
+### 6.4 Composition: `extends` flattens (decided 2026-12-01, built 2026-12-01)
 
 Large invariants (`InvAt`, `MachineState`) want to be assembled from
 sub-invariants without `inv.heap.h_frame` chains. The decision is to
@@ -556,6 +556,51 @@ Forwarded-by-default was rejected: it needs `.f` to search a hidden field,
 patterns and literals to understand nesting, and gives every inherited field
 two spellings; and it would make records disagree with classes, which *are*
 records. The implementation is `issues/record-extends.md`.
+
+**As landed** (`crates/elab/src/record_extends.rs`; tests
+`lib/_tests/lang/record_extends_tests.hthr` and
+`record_extends_client_tests.hthr`):
+
+- **Grammar.** `record R<A>(v: T) extends P, Q<A>(v), S as s { … }`: after
+  the head (and `varies`), each parent is a record written as its type is —
+  brackets optional, unlike a class reference — then optional `as tag`. It
+  rides on `InductiveDecl::extends` as `ClassRef`s (value arguments in
+  `index`, the tag in `path`), the shape a class parent has.
+- **Flattening** is done once, before the tier-0 lowering, which receives an
+  ordinary flat record: parents in written order, each contributing its
+  ancestors' fields and then its own exactly as its (already flattened)
+  constructor lists them, then R's own fields. Inherited defaults come
+  along. A field reached twice from the *same* ancestor at the same
+  arguments is kept once (the diamond); the same name from two different
+  declarations is refused naming both, as is an own field redeclaring an
+  inherited one and one ancestor reached at two instantiations
+  (`extends Bounded(a), Bounded(b)`: hold one `as` a field).
+- **What a record remembers.** `Inductive::ancestors` (every untagged
+  ancestor in R's own parameter names, by declaration key) and
+  `Inductive::field_owner` (which ancestor declared each field) — what a
+  record extending R reads, and what decides "same ancestor" in a diamond.
+  Both are in the module image (format bumped: image `\x29`, interface
+  `\x23`).
+- **Projections.** `fn R::P<A>({v: T}, self r: R<A>(v)) -> P<…>(…) { P {
+  f: r.f, … } }` for *every* untagged ancestor, transitive ones included,
+  so `r.P().f ≡ r.f` and `r.Q().P() ≡ r.P()` by β, Σ-β and η, and a lemma
+  about `P` applies at `r.P()` with its statement reading back at R's fields.
+  A tagged parent gets none: its field is the projection.
+- **Instantiation is a rename**, as for classes (traits-layer1 §7.2): each
+  type argument must be one of R's type parameters and each value argument
+  one of R's value parameters; anything else is refused by name. An
+  inherited field whose name is also one of R's parameters is refused too —
+  inside the flattened Σ the field would capture the parameter.
+- **Scope.** A parent declared in another module wrote its field types in
+  that module's scope. Each free name in them that resolves differently in
+  R's module is replaced by the declaration key it resolved to there, so an
+  inherited field type means what it meant at the parent (the client test
+  redeclares `Frame` to check this). The walk covers type heads and
+  expression variables; names inside a binder's annotation nested in an
+  expression are not visited.
+- **Refused for now:** `extends` on a record declared in a type's namespace
+  (`record T::R extends …`: its projections would be members of a member),
+  inside a mutual group, and from a class or an `inductive`.
 
 ### 6.5 Closing the moved fields: `.. := t` (added 2026-12-01)
 
