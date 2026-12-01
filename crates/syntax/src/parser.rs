@@ -8107,6 +8107,19 @@ impl Parser {
             let (name, span, args) = self.anonymous_constructor_pat()?;
             return Ok(Pat::Ctor { name, args, span });
         }
+        // A qualified name (`m::C`, `T::C`) can never be a binder, so it is a
+        // constructor pattern even with no arguments; the elaborator resolves
+        // the qualifier against the column type
+        // (issues/qualified-constructor-pattern-never-matches.md).
+        if let TokKind::Ident(s) = self.peek()
+            && s.contains("::")
+        {
+            let (name, span) = self.qual_ident("constructor pattern")?;
+            if !matches!(self.peek(), TokKind::LParen) {
+                return Ok(Pat::Ctor { name, args: Vec::new(), span });
+            }
+            return self.pat_ctor_args(name, span);
+        }
         let (name, span) = self.binder_ident("pattern binder")?;
         if !matches!(self.peek(), TokKind::LParen) {
             return Ok(Pat::Var { name, span });
@@ -8117,6 +8130,11 @@ impl Parser {
                 span,
             });
         }
+        self.pat_ctor_args(name, span)
+    }
+
+    /// `C(p, …)` from the `(`: the argument patterns of a deep pattern.
+    fn pat_ctor_args(&mut self, name: String, span: Span) -> R<Pat> {
         self.bump();
         let mut args = Vec::new();
         while !matches!(self.peek(), TokKind::RParen) {

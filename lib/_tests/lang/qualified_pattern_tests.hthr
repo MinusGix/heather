@@ -1,0 +1,46 @@
+// A constructor pattern may be written with its qualifier — the module
+// (`option::Some`), the type (`Option::Some`), or both — and means the
+// constructor, exactly as the bare spelling does. A qualified spelling that
+// names no constructor of the scrutinee's type is refused rather than
+// matching nothing (issues/qualified-constructor-pattern-never-matches.md).
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat; import list; import option;
+
+inductive Body { Call(g: Nat, n: Nat), Ret }
+
+// The issue's probe: a module-qualified arm beside `_`.
+fn probe_o(b: Body) → Nat { match b as λ _ => Nat { qualified_pattern_tests::Call(_, _) => 1, _ => 0 } }
+theorem probe_hit(): probe_o(Call(0, 0)) = 1 { refl }
+theorem probe_miss(): probe_o(Ret) = 0 { refl }
+
+// Another module's type, module-qualified, beside `_`.
+fn is_some_m(o: Option<Nat>) → Nat { match o { option::Some(_) => 1, _ => 0 } }
+theorem some_m(): is_some_m(Some(4)) = 1 { refl }
+theorem none_m(): is_some_m(None) = 0 { refl }
+
+// Type-qualified, beside `_`.
+fn is_some_t(o: Option<Nat>) → Nat { match o { Option::Some(v) => v, _ => 0 } }
+theorem some_t(): is_some_t(Some(4)) = 4 { refl }
+
+// Qualified arms with no `_`, and a qualified nullary constructor.
+fn len_q(l: List<Nat>) → Nat { match l { list::Nil => 0, list::Cons(_, _) => 1 } }
+theorem len_q_cons(): len_q([1]) = 1 { refl }
+
+// Deep: a qualified pattern under a constructor.
+fn deep_q(o: Option<Body>) → Nat { match o { Some(qualified_pattern_tests::Call(g, _)) => g, _ => 7 } }
+theorem deep_q_hit(): deep_q(Some(Call(3, 0))) = 3 { refl }
+theorem deep_q_miss(): deep_q(Some(Ret)) = 7 { refl }
+
+// A constructor of a different type under a qualifier is refused, not ignored.
+// expect-error: `option::Some` is not a constructor of `Body`
+fn wrong_q(b: Body) → Nat { match b { option::Some(_) => 1, _ => 0 } }
+
+// A qualifier that does not lead to the constructor is refused with the bare spelling.
+// expect-error: Write the bare `Call`
+fn bad_qual(b: Body) → Nat { match b { option::Call(g, n) => 1, _ => 0 } }
+
+// A built-in head has no declaration to resolve a qualifier against; the
+// qualified arm is refused rather than dropped beside the `_`.
+// expect-error: Write the bare `Succ`
+fn nat_q(n: Nat) → Nat { match n { nat::Succ(_) => 1, _ => 0 } }

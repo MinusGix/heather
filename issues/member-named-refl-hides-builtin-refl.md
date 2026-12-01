@@ -1,6 +1,6 @@
 ---
 title: A member named `X::refl` shadows built-in `refl` with no escape spelling
-status: open
+status: closed
 labels: [elaborator,frontend,diagnostics,ergonomics]
 area: language
 created: 2026-12-01
@@ -29,3 +29,7 @@ Either:
   `Id::refl`) in `self_call_noted`.
 
 Pin with a test in `lib/_tests/lang/self_reference_tests.hthr`.
+
+## Log
+
+- 2026-12-01: Fixed: built-in `refl` is shadowed only by a local, an alias, a global named `refl`, or a non-member declaration named `refl` (`Elaborator::refl_shadowed`); a member `X::refl` recurses as `X::refl`. Pinned in `lib/_tests/lang/self_reference_tests.hthr`.

@@ -264,6 +264,17 @@ refusal names the constructor and its type and says to give the scrutinee
 its type or to match the field in the arm. A name that is no constructor
 stays a binder.
 
+A **qualified** name (`m::C`, `T::C`, `m::T::C`) is never a binder, so it is
+a constructor pattern in an arm head and in a sub-pattern alike, with or
+without arguments. It is read against the same column type: when it resolves
+to a constructor of that type it becomes the bare name before anything else
+runs, and otherwise it is refused, naming the bare spelling when the base
+name is one of the type's constructors. Before 2026-12-01 a qualified arm
+head was compared as a string, matched no constructor, and beside a `_` the
+`_` silently took its values; the `_` expansion now also refuses any arm it
+cannot place rather than dropping it
+(`issues/qualified-constructor-pattern-never-matches.md`).
+
 ## 4. Decision 2: the `_` arm
 
 ```

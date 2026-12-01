@@ -709,7 +709,7 @@ impl Checking<'_> {
             // `issues/special-forms-as-declarations.md`, not a stopgap: when
             // `refl` becomes a declaration this arm is deleted and no program
             // changes behaviour.
-            ExprKind::Refl if self.shadowed(cx, "refl") => self.elab_check_skel_slots(
+            ExprKind::Refl if self.refl_shadowed(cx) => self.elab_check_skel_slots(
                 cx,
                 &Expr {
                     kind: ExprKind::Var("refl".to_string()),

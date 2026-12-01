@@ -1,6 +1,6 @@
 ---
 title: "`scripts/fmt` rebuilds `heather-cli` on every call"
-status: open
+status: closed
 labels: [infrastructure,tooling,ergonomics]
 area: infrastructure
 created: 2026-12-01
@@ -23,3 +23,7 @@ newer than `crates/` + `Cargo.toml` / `Cargo.lock` (while keeping the full
 build path for CI / `--check` when stale or missing).
 
 Related: [[heather-formatter]].
+
+## Log
+
+- 2026-12-01: Fixed: `scripts/fmt` runs Cargo only when `target/release/heather` is missing or older than a non-`.hthr` file under `crates/`, `Cargo.toml`, `Cargo.lock` or `.cargo/`; `HEATHER_FMT_BUILD=1`/`0` forces or skips the build.
