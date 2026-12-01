@@ -5,7 +5,7 @@ labels: [design,proofs,elaboration,tactics]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-11-30
 ---
 
 Round P1 of `docs/native/compiler-milestones-proposal.md` (§6, §7): the design round for `lang-proof-modularity`.
@@ -24,3 +24,7 @@ reasoning and for cost.
 ## Done when
 
 Minus has decided the note, and [[interface-definitions]], [[automation-lemma-registries]] and [[loop-invariant-rules]] state their scope against it.
+
+## Log
+
+- 2026-11-30: Curated priority sheet added in docs/proof-ergonomics-priorities.md with follow-up issues [[invert-monadic-bool-pipelines]], [[bool-prop-reflection-kit]], [[record-invariant-frame-tactic]], [[list-index-array-theory]], [[tactic-auto-param-discharge]], and [[record-composition-and-partial-patterns]].

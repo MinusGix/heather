@@ -26,7 +26,12 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 
 - **Destructuring:** `let ⟨a, b, c⟩ = h;` works on `And`, `Exists`, `Pair`,
   `Iff`, and records, **flattening right-nested `∧`/`∃`** (e.g. `∃ n, P(n) ∧ Q(n)`).
-  Named form: `let { left := ⟨_, b⟩, right := c } = h;`.
+  Named/renamed form works in `let` and patterns: `let { witness := x, proof := hx } = h;`, `Cons(head := h, tail := t)`.
+- **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields;
+  record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
+- **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
+  leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
+  proposition params via locals, computation, and `evidence theorem` rules.
 - **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
   duplicated into every use. Use for reused proofs instead of `let`.
 - **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`
@@ -36,7 +41,6 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   ```heather
   calc { a + 0 = a := refl, = b := h, }
   ```
-- **Record η is definitional:** `R(r.a, r.b) = r` is `refl` for neutral `r` (never write `T::eta`).
 - **Derived congruences:** `generate congruences(T);` (`import derive;`) emits `T::cong_Ctor`.
 
 ---
@@ -53,7 +57,9 @@ Prefer these over hand-written `j` motives:
   `Cons(a, xs) = Cons(b, ys)`), substitutes locals, and refutes clashes; `known`
   closes `True` or any goal with a constructor clash in context.
 - **`cong(p)`:** anti-unifies context from expected equation (`cong_fn(λ x => …, p)` if needed).
-- **`by grind()`:** congruence closure + E-matching up to defeq.
+- **`by grind()`:** congruence closure + E-matching up to defeq (also reads
+  conjunctions/records of equations, constructor injectivity/disjointness,
+  disequalities, and `False` goals).
   Variants: `by grind_with([lem(x)])`, `by grind_using(["List::append_assoc"], [])`.
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
@@ -65,8 +71,9 @@ Prefer these over hand-written `j` motives:
 
 ## 4. Case splits, inversion, & induction
 
-- **Convoy `match h: expr { … }`:** automatically abstracts `expr` in goal and
-  hypotheses, binding `h : expr = pat`. Only write `as λ x => …` if motive synthesis fails.
+- **Convoy `match h: expr { … }` & `if let`:** automatically abstracts `expr`
+  in goal and hypotheses, binding `h : expr = pat`. Single-pattern form:
+  `if let hy : Some(x) = y { … } else { … }`. Only write `as λ x => …` if motive synthesis fails.
 - **`cases h;` / `cases h as e1(a), e2(b);`:** inverts a stuck call equation
   (`f(x) = Some(y)`, `p(x) = True`) along `f`'s tests, refuting impossible arms
   and naming surviving equations/values. Giving `k` names stops after `k` splits.
