@@ -1,0 +1,16 @@
+// Return tuples (issues/named-dependent-return-tuples.md).
+fn bounds(xs: List<Nat>, k: Nat) → (lo: Nat, hi: Nat, ok: lo = lo) {
+    (k, k, refl)
+}
+
+fn field(line: List<Nat>, k: Nat) → (lo: Nat, hi: Nat, f: &{line} List<Nat>) {
+    (0, k, line)
+}
+
+fn pair(n: Nat) → (Nat, Nat) { (n, n) }
+
+fn use_them(n: Nat) → Nat {
+    let (lo, hi, _) = bounds([], n);
+    let (x, y) = pair(lo);
+    x + y + hi
+}

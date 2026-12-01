@@ -181,6 +181,7 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
             go(len);
         }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_exprs(t, go),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_exprs(&f.ty, go) },
         TyKind::Fn { dom, cod, .. } => {
             ty_exprs(dom, go);
             ty_exprs(cod, go);
@@ -1440,6 +1441,10 @@ impl<'a, 'g> Calls<'a, 'g> {
                 TyKind::Vec { elem: Box::new(self.ty(elem)), len: Box::new(self.expr(len)) }
             }
             TyKind::Squash(x) => TyKind::Squash(Box::new(self.ty(x))),
+            TyKind::Tuple { fields, dependent } => TyKind::Tuple {
+                fields: fields.iter().map(|f| heather_syntax::TupleField { ty: self.ty(&f.ty), ..f.clone() }).collect(),
+                dependent: *dependent,
+            },
             TyKind::Code { ctx, ty } => TyKind::Code { ctx: ctx.clone(), ty: Box::new(self.ty(ty)) },
             TyKind::Fn { binder, implicit, dom, cod } => {
                 let dom = self.ty(dom);

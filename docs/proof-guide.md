@@ -27,6 +27,13 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Destructuring:** `let ⟨a, b, c⟩ = h;` works on `And`, `Exists`, `Pair`,
   `Iff`, and records, **flattening right-nested `∧`/`∃`** (e.g. `∃ n, P(n) ∧ Q(n)`).
   Named/renamed form works in `let` and patterns: `let { witness := x, proof := hx } = h;`, `Cons(head := h, tail := t)`.
+- **Return tuples:** `fn f(…) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>)`
+  (later components may mention earlier ones; `→ (A, B)` is the unnamed form)
+  returns a record generated beside `f`: read `f(x).lo`, build `(a, b, c)`,
+  destructure `let (lo, hi, v) = f(x);`. A `fn` with several `&mut`
+  parameters returns the same flat tuple, values after then `value`:
+  `swap(x, y) = (y, x, y + x)`, `swap(x, y).b` (one `&mut` stays `Mutated`,
+  `.after`/`.value`).
 - **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
   and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
   where `Inv(…, jn, ln)` is expected) frames every field you do not write;

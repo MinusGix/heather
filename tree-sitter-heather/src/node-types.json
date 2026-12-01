@@ -192,6 +192,10 @@
         "named": true
       },
       {
+        "type": "tuple_expression",
+        "named": true
+      },
+      {
         "type": "type_application_expression",
         "named": true
       },
@@ -3098,6 +3102,10 @@
           {
             "type": "declaration_type_application",
             "named": true
+          },
+          {
+            "type": "return_tuple",
+            "named": true
           }
         ]
       }
@@ -5115,6 +5123,10 @@
         {
           "type": "destructure_pattern",
           "named": true
+        },
+        {
+          "type": "tuple_pattern",
+          "named": true
         }
       ]
     }
@@ -6486,6 +6498,72 @@
     }
   },
   {
+    "type": "return_tuple",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "return_tuple_component",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "return_tuple_component",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "returned_view",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "returned_view",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "rewrite_statement",
     "named": true,
     "fields": {
@@ -6959,6 +7037,40 @@
         },
         {
           "type": "unfolding_clause",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "_pattern",
+          "named": true
+        },
+        {
+          "type": "named_pattern",
           "named": true
         }
       ]

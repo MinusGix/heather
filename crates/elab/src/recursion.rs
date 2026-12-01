@@ -336,6 +336,7 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
             go(len);
         }
         TyKind::Squash(inner) | TyKind::Code { ty: inner, .. } => ty_exprs(inner, go),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_exprs(&f.ty, go) },
     }
 }
 
@@ -600,6 +601,7 @@ fn ty_reads(t: &Ty, scope: &[Bound], out: &mut dyn FnMut(&Bound, Span)) {
             reads(len, scope, out);
         }
         TyKind::Squash(inner) | TyKind::Code { ty: inner, .. } => ty_reads(inner, scope, out),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_reads(&f.ty, scope, out) },
     }
 }
 

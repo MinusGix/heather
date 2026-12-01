@@ -77,6 +77,13 @@ module.exports = grammar({
     // value; `statement_form`'s dynamic precedence picks the value, as the
     // compiler does.
     [$.statement_form, $._expression],
+    // `→ (x: A, …)` opens a return tuple, a binder group `(x: A, …) → B`,
+    // or an ascription until the group closes; the forks resolve there, as
+    // the compiler's lookahead does (parser.rs `at_return_tuple`).
+    [$.return_tuple_component, $.parameter_name, $.contextual_identifier],
+    [$.return_tuple_component, $.parameter_name, $.refl_expression, $.contextual_identifier],
+    [$.returned_view],
+    [$.return_tuple_component, $.parameter_name, $._expression],
   ],
 
   rules: {
@@ -121,9 +128,22 @@ module.exports = grammar({
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
       optional(seq('for', $.slot_path)),
-      choice('->', '→'), field('return_type', $._declaration_type),
+      choice('->', '→'), field('return_type', choice($.return_tuple, $._declaration_type)),
       optional($.decreases_clause), optional($.unfolding_clause), field('body', $.block),
     ),
+    // `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)` and the unnamed
+    // shorthand `→ (u64, u64)` (issues/named-dependent-return-tuples.md).
+    // Two components at least here: a lone `(x: A)` reads as the ascription
+    // it also spells, which keeps the tree valid without a third reading.
+    return_tuple: $ => seq(
+      '(', $.return_tuple_component, repeat1(seq(',', $.return_tuple_component)), optional(','), ')',
+    ),
+    return_tuple_component: $ => seq(
+      optional(seq(field('name', choice($.identifier, ...contextualWords($))), ':')),
+      optional($.returned_view),
+      field('type', $._expression),
+    ),
+    returned_view: $ => prec(PREC.PREFIX, seq('&', optional(seq('{', commaSep($._expression), '}')))),
 
     theorem_declaration: $ => seq(
       optional('evidence'), 'theorem', field('name', $._qualified_name),
@@ -328,7 +348,7 @@ module.exports = grammar({
     // docs/language/sequencing-surface-design.md §3.1).
     let_statement: $ => seq(
       // `let code x = e;` is the surface letbox (surface-v0 §4).
-      'let', optional(choice('mut', 'code')), choice(field('name', choice($.identifier, ...contextualWords($))), $.destructure_pattern, $.anonymous_constructor_pattern),
+      'let', optional(choice('mut', 'code')), choice(field('name', choice($.identifier, ...contextualWords($))), $.destructure_pattern, $.anonymous_constructor_pattern, $.tuple_pattern),
       optional(seq(':', field('type', $._annotation_type))), choice('=', '<-', '←'), field('value', $._expression), ';',
     ),
     // `x := e;` reassigns a `let mut` local (§4).
@@ -598,6 +618,7 @@ module.exports = grammar({
       $.argument_slot,
       $.universe,
       $.parenthesized_expression,
+      $.tuple_expression,
       $.operator_section,
       $.ascription_expression,
       $.vector_type,
@@ -640,6 +661,9 @@ module.exports = grammar({
     ),
 
     parenthesized_expression: $ => seq('(', $._expression, ')'),
+    // `(e1, e2, …)`: the expected record's anonymous constructor, a return
+    // tuple's value above all (issues/named-dependent-return-tuples.md).
+    tuple_expression: $ => seq('(', $._expression, repeat1(seq(',', $._expression)), optional(','), ')'),
     // `(<=)`: the bare operator symbol as a value, wherever an expression
     // stands (issues/parenthesized-operator-symbols.md).
     operator_section: $ => seq('(', $.operator, ')'),
@@ -714,6 +738,8 @@ module.exports = grammar({
       seq('⟨', field('value', $._pattern), '|', '⟩'),
       seq('⟨', '|', field('value', $._pattern), '⟩'),
     ),
+    // `let (lo, hi, f) = e;`: positional destructuring, as `⟨lo, hi, f⟩`.
+    tuple_pattern: $ => seq('(', commaSep(choice($.named_pattern, $._pattern)), optional(','), ')'),
     named_pattern: $ => seq(field('field', $.identifier), ':=', field('pattern', $._pattern)),
 
     boolean_reflection_expression: $ => seq(

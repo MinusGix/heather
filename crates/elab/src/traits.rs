@@ -1050,6 +1050,10 @@ fn rename_ty(m: &Ren, t: &Ty) -> Ty {
         },
         TyKind::Fin(e) => TyKind::Fin(Box::new(rename_expr(m, e))),
         TyKind::Squash(inner) => TyKind::Squash(Box::new(rename_ty(m, inner))),
+        TyKind::Tuple { fields, dependent } => TyKind::Tuple {
+            fields: fields.iter().map(|f| heather_syntax::TupleField { ty: rename_ty(m, &f.ty), ..f.clone() }).collect(),
+            dependent: *dependent,
+        },
         TyKind::Fn {
             binder,
             implicit,

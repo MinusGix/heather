@@ -1350,7 +1350,32 @@ fn put_ty(w: &mut Writer, ty: &Ty) {
         TyKind::Code { ctx, ty } => { w.byte(11); w.string(ctx); put_ty(w, ty); }
         TyKind::Splice { name } => { w.byte(12); w.string(name); }
         TyKind::TypeOf(expr) => { w.byte(13); put_expr(w, expr); }
+        TyKind::Tuple { fields, dependent } => {
+            w.byte(14);
+            w.vec(fields, |w, f| {
+                w.option(f.name.as_ref(), |w, s| w.string(s));
+                put_ty(w, &f.ty);
+                put_return_view(w, f.view.as_ref());
+                put_span(w, f.span);
+            });
+            w.bool(*dependent);
+        }
     }
+}
+
+fn put_return_view(w: &mut Writer, view: Option<&heather_syntax::ReturnView>) {
+    w.option(view, |w, rv| match rv {
+        heather_syntax::ReturnView::Elided => w.byte(0),
+        heather_syntax::ReturnView::Places(ps) => { w.byte(1); w.vec(ps, put_expr); }
+    });
+}
+
+fn get_return_view(r: &mut Reader<'_>) -> Result<Option<heather_syntax::ReturnView>, ModuleImageDecodeError> {
+    r.option(|r| match r.byte()? {
+        0 => Ok(heather_syntax::ReturnView::Elided),
+        1 => Ok(heather_syntax::ReturnView::Places(r.vec(get_expr)?)),
+        tag => Err(ModuleImageDecodeError::InvalidTag { sort: "return view", tag }),
+    })
 }
 
 fn get_ty(r: &mut Reader<'_>) -> Result<Ty, ModuleImageDecodeError> {
@@ -1374,6 +1399,12 @@ fn get_ty(r: &mut Reader<'_>) -> Result<Ty, ModuleImageDecodeError> {
             11 => TyKind::Code { ctx: r.string()?, ty: Box::new(get_ty(r)?) },
             12 => TyKind::Splice { name: r.string()? },
             13 => TyKind::TypeOf(Box::new(get_expr(r)?)),
+            14 => TyKind::Tuple {
+                fields: r.vec(|r| Ok(heather_syntax::TupleField {
+                    name: r.option(Reader::string)?, ty: get_ty(r)?, view: get_return_view(r)?, span: get_span(r)?,
+                }))?,
+                dependent: r.bool()?,
+            },
             tag => return Err(ModuleImageDecodeError::InvalidTag { sort: "surface type", tag }),
         };
         Ok(Ty { kind, span })
@@ -1723,10 +1754,7 @@ fn put_decl(w: &mut Writer, decl: &Decl) {
     w.string(&decl.name);
     w.vec(&decl.tyvars, |w, var| { w.string(&var.name); w.u64(var.level); put_span(w, var.span); });
     w.vec(&decl.params, put_param); put_ty(w, &decl.result);
-    w.option(decl.return_view.as_ref(), |w, rv| match rv {
-        heather_syntax::ReturnView::Elided => w.byte(0),
-        heather_syntax::ReturnView::Places(ps) => { w.byte(1); w.vec(ps, put_expr); }
-    });
+    put_return_view(w, decl.return_view.as_ref());
     w.option(decl.decreases.as_ref(), put_expr);
     w.option(decl.depth.as_ref(), put_expr);
     w.vec(&decl.unfolding, |w, name| w.string(name));
@@ -1751,11 +1779,7 @@ fn get_decl(r: &mut Reader<'_>) -> Result<Decl, ModuleImageDecodeError> {
             family: r.string()?, name: r.string()?, span: get_span(r)?,
         }))?, name: r.string()?, tyvars: r.vec(|r| Ok(TyParam {
             name: r.string()?, level: r.u64()?, span: get_span(r)?,
-        }))?, params: r.vec(get_param)?, result: get_ty(r)?, return_view: r.option(|r| match r.byte()? {
-            0 => Ok(heather_syntax::ReturnView::Elided),
-            1 => Ok(heather_syntax::ReturnView::Places(r.vec(get_expr)?)),
-            tag => Err(ModuleImageDecodeError::InvalidTag { sort: "return view", tag }),
-        })?, decreases: r.option(get_expr)?, depth: r.option(get_expr)?, unfolding: r.vec(Reader::string)?,
+        }))?, params: r.vec(get_param)?, result: get_ty(r)?, return_view: get_return_view(r)?, decreases: r.option(get_expr)?, depth: r.option(get_expr)?, unfolding: r.vec(Reader::string)?,
         body: get_block(r)?, span: get_span(r)?,
     })
 }
