@@ -1033,6 +1033,10 @@
           "named": true
         },
         {
+          "type": "rewrite_statement",
+          "named": true
+        },
+        {
           "type": "split_statement",
           "named": true
         },
@@ -6452,6 +6456,22 @@
     }
   },
   {
+    "type": "rewrite_statement",
+    "named": true,
+    "fields": {
+      "equation": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "section_declaration",
     "named": true,
     "fields": {
@@ -8107,6 +8127,10 @@
   },
   {
     "type": "return",
+    "named": false
+  },
+  {
+    "type": "rewrite",
     "named": false
   },
   {

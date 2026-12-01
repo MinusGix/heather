@@ -53,6 +53,10 @@ Prefer these over hand-written `j` motives:
   (use `sym(h)` for RHS→LHS); `at := 2` or `at := [1, 3]` picks 1-indexed
   occurrences; `rewrite(h, in := hyp)` rewrites a hypothesis. Also rewrites
   along **setoid relations `≈`** (including under binders and constructors).
+- **`rewrite h₁, h₂;`** (block statement): the same rewrite, the rest of the
+  block proving what is left; as a block's last statement it closes by
+  `refl` (`{ rewrite p, q; }` is congruence). Prefer it to nested
+  `rewrite(h₁, rewrite(h₂, refl))` towers.
 - **`subst(eq, e)` / `known`:** `subst` injects constructors (`Some(x) = Some(y)`,
   `Cons(a, xs) = Cons(b, ys)`), substitutes locals, and refutes clashes; `known`
   closes `True` or any goal with a constructor clash in context.

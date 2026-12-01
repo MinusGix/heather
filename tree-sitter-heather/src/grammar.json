@@ -2190,6 +2190,15 @@
                 },
                 "named": true,
                 "value": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
+                  "value": "rewrite"
+                },
+                "named": true,
+                "value": "identifier"
               }
             ]
           }
@@ -2821,6 +2830,15 @@
                 },
                 "named": true,
                 "value": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
+                  "value": "rewrite"
+                },
+                "named": true,
+                "value": "identifier"
               }
             ]
           }
@@ -3100,6 +3118,10 @@
               {
                 "type": "SYMBOL",
                 "name": "cases_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "rewrite_statement"
               },
               {
                 "type": "SYMBOL",
@@ -3384,6 +3406,15 @@
                     "content": {
                       "type": "STRING",
                       "value": "require"
+                    },
+                    "named": true,
+                    "value": "identifier"
+                  },
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "STRING",
+                      "value": "rewrite"
                     },
                     "named": true,
                     "value": "identifier"
@@ -4047,6 +4078,52 @@
             },
             {
               "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ";"
+        }
+      ]
+    },
+    "rewrite_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "rewrite"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "equation",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_expression"
+              }
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "FIELD",
+                    "name": "equation",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_expression"
+                    }
+                  }
+                ]
+              }
             }
           ]
         },
@@ -11858,6 +11935,15 @@
           },
           "named": true,
           "value": "identifier"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "rewrite"
+          },
+          "named": true,
+          "value": "identifier"
         }
       ]
     },
@@ -12138,6 +12224,10 @@
     ],
     [
       "require_statement",
+      "contextual_identifier"
+    ],
+    [
+      "rewrite_statement",
       "contextual_identifier"
     ],
     [

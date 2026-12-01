@@ -887,3 +887,51 @@ obligations and refusal; `coitree_eutt_tests.hthr` the `=` fallback's false
 obligation for `map`.
 
 [`MParts::kids_lam`]: ../crates/elab/src/codata.rs
+
+## 12. The block statement `rewrite h₁, …, hₙ;`
+
+`issues/rewrite-conveniences.md`. §1 kept the form an expression and left a
+statement spelling for later "without changing meaning"; this is it.
+
+```heather
+theorem Tm::cong_rec(…, p: z = z2, q: s = s2, r: n = n2): NRec(z, s, n) = NRec(z2, s2, n2) {
+    rewrite p, q, r;
+}
+```
+
+**The form.** Inside a block, `rewrite e₁, …, eₙ;` followed by the rest of
+the block `R` is `rewrite(e₁, …, eₙ, { R })` — the parser writes that
+application (`Parser::block_tail`), and everything above (direction,
+unapplied lemmas, keyed occurrences, relations) is the expression form's,
+unchanged. Statements before it stay the outer block's; statements after it
+see the rewritten goal, so `rewrite h; rewrite g;` nests. The rest may end in
+anything a block's tail may: a result and its `on`s (hoisted to the outer
+block, as `suffices` does), `split`, `cases h;`, `induct`, another
+`rewrite`.
+
+**Closing by `refl`.** An empty rest — the statement is the block's last —
+is the speculative `refl` of an empty block (`ExprKind::AutoRefl`,
+`issues/auto-refl-empty-block.md`): it closes a goal whose sides convert
+and otherwise leaves the goal as an unsolved hole, reported with its
+context. This is item 1 of the issue (Lean's `rw` trying `rfl`) without the
+ambiguity a new expression spelling would have had: in `rewrite(p, q)` the
+last argument could be an equation or the body, but a statement with nothing
+after it has no body to mistake.
+
+**Contextual, not a keyword.** The statement is recognised only where
+`rewrite` is followed by a name other than `on` (`Parser::at_rewrite_stmt`).
+`rewrite` followed by a name was never an expression, so nothing that parsed
+before parses differently: `rewrite(…)` is the expression form, and a local
+named `rewrite` is an ordinary name (`rewrite + 1`, `{ rewrite on … }`). An
+equation that starts with `(` or a literal needs the expression form or a
+`let`. Named arguments (`at :=`, `in :=`) are not taken: `at :=` with several
+equations was already refused, and `in :=` is an inference form a `let`
+spells.
+
+**Calc steps.** A step's proof is a checking position at the step's
+relation, so `:= rewrite(h, refl)` works there as-is; pinned in
+`lib/_tests/std/tactic/rewrite_statement_tests.hthr` with the statement's
+probes.
+
+Editor side: `rewrite_statement` in `tree-sitter-heather/grammar.js`,
+`rewrite` among its contextual words.

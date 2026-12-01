@@ -1063,6 +1063,17 @@ impl Parser {
             }
     }
 
+    /// `rewrite h₁, …, hₙ;`: the block statement form of `rewrite(h₁, …,
+    /// hₙ, e)` (issues/rewrite-conveniences.md). Contextual: the word must be
+    /// followed by a name that does not start an `on` discharge, so
+    /// `rewrite(…)` (the expression form) and a local named `rewrite`
+    /// (`rewrite`, `rewrite + 1`, `{ rewrite on … }`) parse as before —
+    /// `rewrite` followed by a name was never an expression.
+    fn at_rewrite_stmt(&self) -> bool {
+        self.at_kw("rewrite")
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(TokKind::Ident(w)) if w != "on")
+    }
+
     /// `suffices [h:] P by justify;`: contextual statement head
     /// (issues/block-suffices-statement.md). Scans ahead at bracket depth 0
     /// for `by` before `;` / `}` / `:=`, so a local named `suffices`
@@ -4052,6 +4063,58 @@ impl Parser {
             };
             return Ok(Block { stmts, result: Box::new(result), ons, span: open.join(close) });
         }
+        // `rewrite h₁, …, hₙ;` — the rest of the block is the body the
+        // rewrites leave: `rewrite(h₁, …, hₙ, <rest>)`, which elaborates by
+        // the expression form's rules (docs/tactics/equation-rewrite-design.md
+        // §12). An empty rest, `{ …; rewrite h; }`, is the speculative
+        // `refl` an empty block is: the rewrite closes the goal by
+        // computation or reports what is left.
+        if self.at_rewrite_stmt() {
+            let start = self.bump().span; // `rewrite`
+            let mut args = Vec::new();
+            loop {
+                args.push(self.expr()?);
+                if !matches!(self.peek(), TokKind::Comma) {
+                    break;
+                }
+                self.bump();
+            }
+            let semi = self.expect(&TokKind::Semi, "`;` after `rewrite h₁, …, hₙ` (the rest of the block is what the rewrites leave)")?;
+            let (rest_expr, ons, close) = if matches!(self.peek(), TokKind::RBrace) {
+                let close = self.bump().span;
+                (Expr { kind: ExprKind::AutoRefl, span: semi.join(close) }, Vec::new(), close)
+            } else {
+                let mut body_stmts = Vec::new();
+                let parsed = self.block_statements(&mut body_stmts)?;
+                let mut rest_block = self.block_tail(semi, body_stmts, parsed)?;
+                let ons = std::mem::take(&mut rest_block.ons);
+                let close = rest_block.span;
+                let rest_expr = if rest_block.stmts.is_empty() {
+                    *rest_block.result
+                } else {
+                    let inner = if self.defer_binds {
+                        rest_block
+                    } else {
+                        crate::try_lower::binds_in_block(rest_block, &mut self.next_hygienic)?
+                    };
+                    Expr { kind: ExprKind::Block(Box::new(inner)), span: semi.join(close) }
+                };
+                (rest_expr, ons, close)
+            };
+            args.push(rest_expr);
+            let span = start.join(close);
+            let result = Expr {
+                kind: ExprKind::App {
+                    head: Box::new(Expr { kind: ExprKind::Var("rewrite".into()), span: start }),
+                    args,
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span,
+            };
+            return Ok(Block { stmts, result: Box::new(result), ons, span: open.join(close) });
+        }
         // `x ⊢ ...` at a block's result scopes over the REST of that block,
         // including its `let`s. This is the long-proof face of the sequent
         // expression: `{ x ⊢ let y = e; body }` lowers to
@@ -4530,6 +4593,7 @@ impl Parser {
                 || self.at_induct()
                 || self.at_cases()
                 || self.at_suffices()
+                || self.at_rewrite_stmt()
                 || self.at_kw("on")
                 || self.at_sequent_binders()
             {
@@ -10546,6 +10610,39 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.msg.contains("cannot depend on an earlier bound fact"), "{}", e.msg);
+    }
+
+    #[test]
+    fn rewrite_statement_takes_the_rest_of_the_block() {
+        let rewrite_args = |src: &str| {
+            let d = decl_of(src);
+            let ExprKind::App { head, args, .. } = &d.body.result.kind else {
+                panic!("{src}: expected a rewrite app, got {:?}", d.body.result.kind);
+            };
+            assert!(matches!(&head.kind, ExprKind::Var(n) if n == "rewrite"), "{src}");
+            args.clone()
+        };
+        // Equations in order, then the rest of the block as the body.
+        let args = rewrite_args("theorem t(h: Nat, k: Nat): Nat { rewrite h, k.add_comm(h); let x = 1; x }");
+        assert_eq!(args.len(), 3);
+        assert!(matches!(&args[0].kind, ExprKind::Var(n) if n == "h"));
+        assert!(matches!(&args[2].kind, ExprKind::Block(_)));
+        // An empty rest is the speculative `refl`.
+        let args = rewrite_args("theorem t(h: Nat): Nat { rewrite h; }");
+        assert!(matches!(args[1].kind, ExprKind::AutoRefl));
+        // Statements before it stay the block's own.
+        let d = decl_of("theorem t(h: Nat): Nat { let y = h; rewrite y; refl }");
+        assert_eq!(d.body.stmts.len(), 1);
+        // Two statements nest.
+        let args = rewrite_args("theorem t(h: Nat, k: Nat): Nat { rewrite h; rewrite k; refl }");
+        assert!(matches!(&args[1].kind, ExprKind::App { head, .. } if matches!(&head.kind, ExprKind::Var(n) if n == "rewrite")));
+        // Contextual: a local named `rewrite`, and the expression form.
+        decl_of("fn f(rewrite: Nat) -> Nat { rewrite + rewrite }");
+        decl_of("fn f(rewrite: Nat) -> Nat { let x = rewrite; rewrite }");
+        let args = rewrite_args("theorem t(h: Nat): Nat { rewrite(h, refl) }");
+        assert!(matches!(args[1].kind, ExprKind::Refl));
+        let e = parse_file("theorem t(h: Nat): Nat { rewrite h refl }").unwrap_err();
+        assert!(e.msg.contains("after `rewrite h₁, …, hₙ`"), "{}", e.msg);
     }
 }
 
