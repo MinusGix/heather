@@ -972,7 +972,7 @@ fn splittable_hypotheses(elab: &Elaborator, cx: &Cx, goal: &Type, leaf: &Expr, s
 /// still the leaf's.
 fn closed_by_split(elab: &Elaborator, cx: &Cx, goal: &Type, span: Span) -> Option<Expr> {
     match goal {
-        Type::Id { lhs, rhs, .. } if lhs == rhs && !elab.shadowed(cx, "refl") && !cx.names.iter_inner().any(|name| name == "refl") => {
+        Type::Id { lhs, rhs, .. } if lhs == rhs && !elab.refl_shadowed(cx) && !cx.names.iter_inner().any(|name| name == "refl") => {
             Some(Expr { kind: ExprKind::Refl, span })
         }
         _ => None,
@@ -1058,7 +1058,7 @@ pub(crate) fn check_refl_leaf(elab: &Elaborator, cx: &Cx, leaf: &Expr, goal: &Ty
     {
         leaf = &block.result;
     }
-    if !matches!(leaf.kind, ExprKind::Refl) || elab.shadowed(cx, "refl") {
+    if !matches!(leaf.kind, ExprKind::Refl) || elab.refl_shadowed(cx) {
         return Ok(());
     }
     let Ok(Type::Id { level, ty, lhs, rhs }) = elab.goal_oracle().whnf_type(&cx.gamma, goal) else {

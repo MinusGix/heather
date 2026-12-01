@@ -39,3 +39,9 @@ fn Chain::depth(self c: Chain) → Nat { match c { end => 0, link(next) => depth
 // A member whose base name nothing else declares keeps the plain refusal.
 // expect-error: `Lonely` is not structurally guarded: it must occur inside a `match` on one of `Lonely`'s own parameters
 fn Prog::Lonely(self p: Prog) → Nat { Lonely(p) }
+
+// A member named `refl` does not hide the built-in `refl`, which has no
+// qualified spelling to escape to; the member itself is `Prog::refl`
+// (issues/member-named-refl-hides-builtin-refl.md).
+theorem Prog::refl(p: Prog): p = p { refl }
+theorem prog_refl_used(p: Prog): p = p { Prog::refl(p) }

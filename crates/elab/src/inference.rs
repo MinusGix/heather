@@ -1742,7 +1742,7 @@ impl Inference<'_> {
             }
             // Rule 2 again, in inference position: a bound `refl` is the
             // binding, and only an unbound one is the form.
-            ExprKind::Refl if self.shadowed(cx, "refl") => self.elab_infer(
+            ExprKind::Refl if self.refl_shadowed(cx) => self.elab_infer(
                 cx,
                 &Expr {
                     kind: ExprKind::Var("refl".to_string()),
