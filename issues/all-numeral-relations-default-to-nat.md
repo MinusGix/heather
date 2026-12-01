@@ -1,10 +1,10 @@
 ---
 title: All-numeral relations elaborate at Nat silently
-status: open
+status: closed
 labels: [frontend,elaboration,notation,ergonomics]
 area: language
 created: 2026-10-20
-updated: 2026-11-06
+updated: 2026-12-01
 ---
 
 A relation whose operands are all numerals has no carrier, so it elaborates
@@ -53,3 +53,4 @@ followed by a non-numeral one already works (the sibling-operand probe in
   `Rat` (docs/library/division-design.md): `1 / 2` with no expected carrier is
   `Nat` division, `0`, silently; `let x: Rat = 1 / 2` is ½. A refusal or a
   warning at an all-numeral `/` whose `Nat` value truncates would catch it.
+- 2026-12-01: Landed on claude/operator-carrier-inference (docs/language/carrier-directed-numerals-design.md, 2026-12-01 section). Acceptance bullet 1: an all-numeral relation, or a truncating all-numeral `/`, read at `Nat` while the symbol is designated at another carrier raises the `numeral-default-carrier` warning naming `Nat`, the operation, and the other carriers; `(0: Nat) < 1` silences it. A warning, not a refusal: a whole-library check found 42 such sites, all intended `Nat` facts (now ascribed), none a bug. Bullet 3: a numeral-only operator tree argument (`0 + 0`) is deferred like a bare numeral, so `calc { 0 ≈ 0 + 0 := …, ≈ x := … }` takes `x`'s carrier (lib/_tests/std/num/rat_tests.hthr `numeral_led`). Bullet 2 (expected proposition's carrier passed down) is not done: a written statement is itself the expected type, so there is no source above it. Not covered: a numeral endpoint that gets `Nat` from another numeral endpoint (`1 / 2 = 0`). Tests: crates/elab/tests/carrier_numerals.rs.
