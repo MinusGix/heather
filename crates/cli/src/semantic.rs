@@ -636,6 +636,16 @@ impl SemanticSession {
             }
         }
 
+        // When no process world is requested (e.g. `heather check`), a module
+        // whose exact-build image is checksum-verified, opens no dependency
+        // proofs, and is vouched for whole by the gate needs neither
+        // `world_before` nor AST decoding unless a later cache miss demands it.
+        if !self.process_world && self.images_usable && !self.only.contains_key(&module.name) {
+            if let Some(outcome) = self.try_vouched_hit(elab, module, lint_profile, key, &imports, &canon) {
+                return outcome;
+            }
+        }
+
         let start = elab.psi().bindings.len();
         let (outcome, delta, state) = if in_place {
             let (outcome, delta) = self.check_in(elab, module, lint_profile, key, source, dependencies, &canon);
@@ -886,6 +896,36 @@ impl SemanticSession {
         h.finish()
     }
 
+    /// Like [`Self::replay_key`], also binding every dependency's full
+    /// semantic content hash (including sealed theorem proofs) for modules
+    /// that opened a dependency theorem proof (`opened_deps_count > 0`).
+    /// Returns `None` if any dependency has no recorded content hash.
+    fn replay_key_with_proofs(&self, world: &[String], content: &[u8; 32]) -> Option<[u8; 32]> {
+        let mut h = Sha256::new();
+        h.update(b"heather/module-replay-proofs/1\0");
+        h.update(&SemanticsIdentity::current().bytes());
+        h.update(&(self.base.as_ref().expect("base").len as u64).to_le_bytes());
+        h.update(&(world.len() as u64).to_le_bytes());
+        for m in world {
+            let f = &self.done[m];
+            let dep_content = f.content?;
+            h.update(&(m.len() as u64).to_le_bytes());
+            h.update(m.as_bytes());
+            h.update(&f.identity);
+            h.update(&dep_content);
+        }
+        h.update(content);
+        Some(h.finish())
+    }
+
+    fn replay_key_for(&self, world: &[String], content: &[u8; 32], opened_deps: usize) -> Option<[u8; 32]> {
+        if opened_deps == 0 {
+            Some(self.replay_key(world, content))
+        } else {
+            self.replay_key_with_proofs(world, content)
+        }
+    }
+
     /// A world's modules, in order, by name and interface hash.
     fn hash_world<'a>(&self, h: &mut Sha256, world: impl Iterator<Item = &'a str> + ExactSizeIterator) {
         h.update(&(world.len() as u64).to_le_bytes());
@@ -1011,6 +1051,65 @@ impl SemanticSession {
         })
     }
 
+    /// Fast whole-module cache hit when no process world is needed: verifies
+    /// the artifact header + SHA-256 checksum and asks the gate whether this
+    /// exact replay over `canon.order` is already vouched for whole. Skips
+    /// `world_before`, AST decoding, relocation, and merkle walking; if a
+    /// subsequent module misses the cache and needs this module, `state_of`
+    /// and `canonical_delta` load it lazily from the store.
+    fn try_vouched_hit(
+        &mut self,
+        elab: &Elaborator,
+        module: &Module,
+        lint_profile: LintProfile,
+        key: ModuleCacheKey,
+        imports: &[String],
+        canon: &Canon,
+    ) -> Option<ModuleOutcome> {
+        let images = self.images.as_ref()?;
+        let gate = elab.gate()?;
+        let vouched = stats::timed(stats::Timer::ImageDecode, || {
+            images.peek_vouched(key, module.src.len())
+        })
+        .ok()??;
+        if vouched.refusals > 0 && !self.expectations {
+            return None;
+        }
+        let replay = self.replay_key_for(&canon.order, &vouched.content, vouched.opened_deps_count)?;
+        if !gate.admits_replay(&replay) {
+            return None;
+        }
+        self.hits += 1;
+        self.done.insert(
+            module.name.clone(),
+            Finished {
+                imports: imports.to_vec(),
+                canon: canon.clone(),
+                failed: false,
+                len: vouched.binding_count,
+                identity: vouched.interface_hash,
+                key,
+                source_len: module.src.len(),
+                registry: None,
+                digest: OnceLock::new(),
+                hashes: None,
+                delta: None,
+                content: Some(vouched.content),
+                source: Some((Rc::new(module.clone()), lint_profile)),
+                state: None,
+            },
+        );
+        Some(ModuleOutcome {
+            errors: Vec::new(),
+            warnings: vouched.warnings,
+            replayed: true,
+            replayed_items: 0,
+            forced_items: 0,
+            expected_refusals: vouched.refusals,
+            notices: Vec::new(),
+        })
+    }
+
     fn note_stale(&mut self, module: &str, stale: Option<SemanticsIdentity>, notices: &mut Vec<CacheNotice>) {
         match stale {
             Some(writer) if writer == SemanticsIdentity::relocated() => {
@@ -1087,40 +1186,51 @@ impl SemanticSession {
             // An image of refusals this session may not stand on is no image.
             let decoded = decoded.map(|loaded| loaded.filter(|l| self.replayable(l)));
             match decoded {
-                Ok(Some(loaded)) => match stats::timed(stats::Timer::ImageRecheck, || {
-                    // `elab`'s world is `canon`'s exactly.
-                    let replay = self.replay_key(&canon.order, &loaded.content);
-                    elab.replay_module_delta_keyed(&loaded.delta, &dependencies, Some(&replay))
-                }) {
-                    Ok(()) => {
-                        self.hits += 1;
-                        self.hit = Some(Hit { content: loaded.content, identity: loaded.interface_hash });
-                        self.note_stale(&module.name, loaded.stale, &mut notices);
-                        return (
-                            ModuleOutcome {
-                                errors: Vec::new(),
-                                warnings: loaded.warnings,
-                                replayed: true,
-                                replayed_items: 0,
-                                forced_items: 0,
-                                expected_refusals: loaded.refusals,
-                                notices,
-                            },
-                            Some(loaded.delta),
-                        );
+                Ok(Some(loaded)) => {
+                    let replay = self.replay_key_for(
+                        &canon.order,
+                        &loaded.content,
+                        loaded.delta.opened_dependencies_count(),
+                    );
+                    match stats::timed(stats::Timer::ImageRecheck, || {
+                        // `elab`'s world is `canon`'s exactly.
+                        elab.replay_module_delta_keyed(&loaded.delta, &dependencies, replay.as_ref())
+                    }) {
+                        Ok(()) => {
+                            if let (Some(gate), Some(rkey)) = (elab.gate(), replay.as_ref())
+                                && loaded.stale.is_none()
+                            {
+                                gate.replay_accepted(rkey);
+                            }
+                            self.hits += 1;
+                            self.hit = Some(Hit { content: loaded.content, identity: loaded.interface_hash });
+                            self.note_stale(&module.name, loaded.stale, &mut notices);
+                            return (
+                                ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings: loaded.warnings,
+                                    replayed: true,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: loaded.refusals,
+                                    notices,
+                                },
+                                Some(loaded.delta),
+                            );
+                        }
+                        // A dependency theorem this module computed with has a
+                        // new proof under the same statement: an ordinary miss,
+                        // which the slice path below turns into re-checking just
+                        // the declarations that opened it
+                        // (`issues/theorem-witness-unfolding.md`).
+                        Err(heather_elab::ModuleReplayError::OpenedProofChanged) => {}
+                        Err(error) => notices.push(CacheNotice {
+                            module: module.name.clone(),
+                            kind: CacheNoticeKind::ReplayRejected,
+                            error: error.to_string(),
+                        }),
                     }
-                    // A dependency theorem this module computed with has a
-                    // new proof under the same statement: an ordinary miss,
-                    // which the slice path below turns into re-checking just
-                    // the declarations that opened it
-                    // (`issues/theorem-witness-unfolding.md`).
-                    Err(heather_elab::ModuleReplayError::OpenedProofChanged) => {}
-                    Err(error) => notices.push(CacheNotice {
-                        module: module.name.clone(),
-                        kind: CacheNoticeKind::ReplayRejected,
-                        error: error.to_string(),
-                    }),
-                },
+                }
                 Ok(None) if build_lock.is_none() => {
                     if let Some(lock) = images.build_lock(key) {
                         build_lock = Some(lock);
@@ -1301,8 +1411,8 @@ impl SemanticSession {
             stats::timed(stats::Timer::ImageRelocate, || world_record(&world, &merkle, start, &delta, &view, lookups))
         });
         let images = self.images.as_ref().expect("usable images have a cache");
-        if let Err(error) = stats::timed(stats::Timer::ImagePublish, || {
-            images.publish_world(
+        match stats::timed(stats::Timer::ImagePublish, || {
+            images.publish_world_with_content(
                 key,
                 &delta,
                 &warnings,
@@ -1310,11 +1420,26 @@ impl SemanticSession {
                 record.as_ref().map(|r| (source, r)),
             )
         }) {
-            notices.push(CacheNotice {
-                module: module.name.clone(),
-                kind: CacheNoticeKind::PublishFailed,
-                error: error.to_string(),
-            });
+            Ok((identity, content)) => {
+                // Record the whole-replay voucher for both clean modules and
+                // modules that opened dependency proofs (keyed by every
+                // dependency's content hash in the latter case), and reuse
+                // the already-projected identity & content hash on `Finished`.
+                if let Some(gate) = elab.gate()
+                    && let Some(replay) =
+                        self.replay_key_for(&canon.order, &content, delta.opened_dependencies_count())
+                {
+                    gate.replay_accepted(&replay);
+                }
+                self.hit = Some(Hit { content, identity });
+            }
+            Err(error) => {
+                notices.push(CacheNotice {
+                    module: module.name.clone(),
+                    kind: CacheNoticeKind::PublishFailed,
+                    error: error.to_string(),
+                });
+            }
         }
         (ModuleOutcome { errors: Vec::new(), warnings, replayed: false, replayed_items, forced_items: 0, expected_refusals: 0, notices }, Some(delta))
     }
@@ -1500,6 +1625,14 @@ impl SemanticSession {
         }
         for m in canon.order.iter() {
             let at = merkle.len();
+            if self.done[m].registry.is_none()
+                && let Ok((delta, _)) = self.canonical_delta(elab, m)
+            {
+                let reg = delta.registry_part();
+                if let Some(f) = self.done.get_mut(m) {
+                    f.registry = Some(reg);
+                }
+            }
             let f = self.done.get_mut(m).expect("finished");
             match &f.hashes {
                 Some(h) => merkle.extend(h.iter().copied()),

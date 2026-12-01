@@ -231,14 +231,13 @@ fn a_replay_that_passed_is_vouched_for_whole_next_time() {
     let second = check(&root, &["lib/c"]);
     assert_eq!(replayed(&second), 3);
     assert!(second.contains("0 declarations kernel-checked"), "{second}");
-    // `colour` and `base` replay over the prelude alone the first warm time
-    // and record it, and one of them again moved above the other, under
-    // `user`; `user`'s world is theirs.
+    // All 3 modules are already vouched for whole from publication (skipping
+    // `world_before` and the moved replay altogether), so the second and third
+    // runs ask about zero declarations.
     let third = check(&root, &["lib/c"]);
     assert!(third.contains("0 declarations kernel-checked"), "{third}");
-    assert!(third.contains("(4 vouched for whole)"), "{third}");
-    // Nothing is asked about one declaration at a time, the moved import's
-    // bindings included.
+    assert!(third.contains("(3 vouched for whole)"), "{third}");
+    // Nothing is asked about one declaration at a time.
     assert_eq!(accepted(&third), 0, "{second}{third}");
     // An edit to `base` changes its image and every world above it.
     std::fs::write(root.join("lib/b/base.hthr"), "inductive Base { One, Two, Three }\nfn base_one() → Base { One }\n").unwrap();

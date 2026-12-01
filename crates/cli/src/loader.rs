@@ -92,10 +92,11 @@ pub fn load(root: &Path, search: &[PathBuf]) -> Result<Vec<Module>, LoadError> {
 pub fn load_providing(root: &Path, search: &[PathBuf], provided: &[&str]) -> Result<Vec<Module>, LoadError> {
     let mut w = Walk {
         search,
-        below: None,
+        below_files: None,
         overlays: &HashMap::new(),
         provided,
         done: HashMap::new(),
+        scan_cache: HashMap::new(),
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
@@ -189,10 +190,11 @@ fn load_many_inner<'a>(
 ) -> Result<Walk<'a>, LoadError> {
     let mut w = Walk {
         search,
-        below: None,
+        below_files: None,
         overlays,
         provided: &[],
         done: HashMap::new(),
+        scan_cache: HashMap::new(),
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
@@ -207,10 +209,10 @@ fn load_many_inner<'a>(
 
 struct Walk<'a> {
     search: &'a [PathBuf],
-    /// The directories below the search directories, walked on the first
-    /// import the search directories themselves miss (a hit never pays for
-    /// the walk).
-    below: Option<Vec<PathBuf>>,
+    /// Module stem → `.hthr` paths under the directories below `search`, built
+    /// once on first miss so resolving non-module written paths is O(1)
+    /// without per-directory `stat()` syscalls.
+    below_files: Option<HashMap<String, Vec<PathBuf>>>,
     /// Canonical path → editor buffer. At present the public editor API
     /// overlays one root; keeping it a map makes recursive visits unambiguous.
     overlays: &'a HashMap<PathBuf, String>,
@@ -219,6 +221,9 @@ struct Walk<'a> {
     /// Canonical path → module name. Dedup is by **path**, so a diamond costs
     /// one elaboration and two spellings of one file are one module.
     done: HashMap<PathBuf, String>,
+    /// Canonical path → cached `(leading_imports, written_paths)` so `reaches`
+    /// never re-reads or re-scans a file already read.
+    scan_cache: HashMap<PathBuf, (Vec<String>, Vec<String>)>,
     /// The DFS path, for the cycle report.
     stack: Vec<(PathBuf, String)>,
     out: Vec<Module>,
@@ -277,14 +282,25 @@ impl Walk<'_> {
         // nothing of a module's bodies (`heather_syntax::leading_imports`). A
         // source that does not parse is fed on with the imports it opens with,
         // and the elaborator reports what is wrong with it, with a snippet.
+        let (leading, written_all) = if let Some(cached) = self.scan_cache.get(&canon) {
+            cached.clone()
+        } else {
+            let l: Vec<String> = heather_syntax::leading_imports(&src)
+                .into_iter()
+                .map(|i| i.module)
+                .collect();
+            let w = heather_syntax::written_paths(&src);
+            self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+            (l, w)
+        };
         let mut imports: Vec<(String, PathBuf)> = Vec::new();
-        for imp in heather_syntax::leading_imports(&src) {
-            if imp.module == heather_elab::PRELUDE_MODULE {
+        for module in leading {
+            if module == heather_elab::PRELUDE_MODULE {
                 continue;
             }
-            match self.resolve(&imp.module, &canon) {
-                Ok(path) => imports.push((imp.module, path)),
-                Err(Unresolved::Missing(_)) if self.provided.contains(&imp.module.as_str()) => {}
+            match self.resolve(&module, &canon) {
+                Ok(path) => imports.push((module, path)),
+                Err(Unresolved::Missing(_)) if self.provided.contains(&module.as_str()) => {}
                 Err(Unresolved::Missing(e) | Unresolved::Refused(e)) => return Err(e),
             }
         }
@@ -293,7 +309,7 @@ impl Walk<'_> {
         // loaded for it without an import, visible qualified only
         // (docs/language/modules-design.md §3.8). A path that names no file
         // is a type's or a function's, and the elaborator reads it so.
-        for written in heather_syntax::written_paths(&src) {
+        for written in written_all {
             if written == name || written == heather_elab::PRELUDE_MODULE || imports.iter().any(|(m, _)| *m == written) {
                 continue;
             }
@@ -342,16 +358,26 @@ impl Walk<'_> {
             if self.done.contains_key(&canon) || !seen.insert(canon.clone()) {
                 continue;
             }
-            let src = match self.overlays.get(&canon) {
-                Some(src) => src.clone(),
-                None => match std::fs::read_to_string(&canon) {
-                    Ok(src) => src,
-                    Err(_) => continue,
-                },
+            let (leading, written_all) = if let Some(cached) = self.scan_cache.get(&canon) {
+                cached.clone()
+            } else {
+                let src = match self.overlays.get(&canon) {
+                    Some(src) => src.clone(),
+                    None => match std::fs::read_to_string(&canon) {
+                        Ok(src) => src,
+                        Err(_) => continue,
+                    },
+                };
+                let l: Vec<String> = heather_syntax::leading_imports(&src)
+                    .into_iter()
+                    .map(|i| i.module)
+                    .collect();
+                let w = heather_syntax::written_paths(&src);
+                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                (l, w)
             };
             let name = module_name(&canon).unwrap_or_default();
-            let written = heather_syntax::written_paths(&src).into_iter().filter(|m| *m != name);
-            for dep in heather_syntax::leading_imports(&src).into_iter().map(|i| i.module).chain(written) {
+            for dep in leading.into_iter().chain(written_all.into_iter().filter(|m| *m != name)) {
                 if let Ok(dep) = self.resolve(&dep, &canon) {
                     todo.push(dep);
                 }
@@ -373,10 +399,11 @@ impl Walk<'_> {
                 Ok(path) => {
                     let mut inner = Walk {
                         search: self.search,
-                        below: self.below.clone(),
+                        below_files: self.below_files.take(),
                         overlays: self.overlays,
                         provided: self.provided,
                         done: HashMap::new(),
+                        scan_cache: std::mem::take(&mut self.scan_cache),
                         stack: Vec::new(),
                         out: Vec::new(),
                         imports: Vec::new(),
@@ -384,7 +411,10 @@ impl Walk<'_> {
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
                     };
-                    inner.visit(&path)?;
+                    let res = inner.visit(&path);
+                    self.below_files = inner.below_files;
+                    self.scan_cache = inner.scan_cache;
+                    res?;
                     Some((path, inner.out.into_iter().map(|m| m.name).collect()))
                 }
                 Err(Unresolved::Missing(_)) => None,
@@ -413,10 +443,12 @@ impl Walk<'_> {
         let mut hits: Vec<PathBuf> =
             self.search.iter().map(|d| d.join(&file)).filter(|p| p.is_file()).collect();
         if hits.is_empty() {
-            if self.below.is_none() {
-                self.below = Some(directories_below(self.search).map_err(Unresolved::Refused)?);
+            if self.below_files.is_none() {
+                self.below_files = Some(files_below(self.search).map_err(Unresolved::Refused)?);
             }
-            hits = self.below.iter().flatten().map(|d| d.join(&file)).filter(|p| p.is_file()).collect();
+            if let Some(found) = self.below_files.as_ref().and_then(|m| m.get(module)) {
+                hits = found.clone();
+            }
         }
         match hits.len() {
             0 => Err(Unresolved::Missing(LoadError::at(
@@ -459,52 +491,60 @@ enum Unresolved {
     Refused(LoadError),
 }
 
-/// Every directory below the search directories, depth-first in name order,
-/// leaving out those that are search directories themselves (which already
-/// answered in the upper tier) and hidden ones: a dot-directory is a tool's
-/// (`.git`, a cache, a worktree checkout holding a second copy of the whole
-/// library), never a module family.
-fn directories_below(search: &[PathBuf]) -> Result<Vec<PathBuf>, LoadError> {
+/// Index every `.hthr` file in every directory below `search`, depth-first in
+/// name order, leaving out those that are search directories themselves (which
+/// already answered in the upper tier) and hidden ones: a dot-directory is a
+/// tool's (`.git`, a cache, a worktree checkout holding a second copy of the
+/// whole library), never a module family.
+fn files_below(search: &[PathBuf]) -> Result<HashMap<String, Vec<PathBuf>>, LoadError> {
     let canonical = |d: &Path| d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
     let mut seen: std::collections::HashSet<PathBuf> = search.iter().map(|d| canonical(d)).collect();
-    let mut below: Vec<PathBuf> = Vec::new();
+    let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for root in search {
-        let mut pending = child_directories(root)?;
+        let (mut pending, _) = read_dir_entries(root)?;
         pending.reverse();
         while let Some(dir) = pending.pop() {
-            if seen.insert(canonical(&dir)) {
-                below.push(dir.clone());
+            let include = seen.insert(canonical(&dir));
+            let (children, files) = read_dir_entries(&dir)?;
+            if include {
+                for file in files {
+                    if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
+                        index.entry(stem.to_string()).or_default().push(file);
+                    }
+                }
             }
-            pending.extend(child_directories(&dir)?.into_iter().rev());
+            pending.extend(children.into_iter().rev());
         }
     }
-    Ok(below)
+    Ok(index)
 }
 
-fn child_directories(dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
+fn read_dir_entries(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), LoadError> {
     // A search directory that doesn't exist has nothing below it: the upper
     // tier already treats it as holding no modules.
     if !dir.is_dir() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
-    let mut children = std::fs::read_dir(dir)
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)
         .map_err(|e| LoadError::new(format!("cannot read directory `{}`: {e}", dir.display())))?
-        .filter_map(|entry| match entry {
-            Ok(entry) => match entry.file_type() {
-                Ok(kind) if kind.is_dir() && !entry.file_name().to_string_lossy().starts_with('.') => {
-                    Some(Ok(entry.path()))
-                }
-                Ok(_) => None,
-                Err(e) => Some(Err(LoadError::new(format!(
-                    "cannot inspect entry in directory `{}`: {e}",
-                    dir.display()
-                )))),
-            },
-            Err(e) => Some(Err(LoadError::new(format!("cannot read directory `{}`: {e}", dir.display())))),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    children.sort();
-    Ok(children)
+    {
+        let entry = entry.map_err(|e| LoadError::new(format!("cannot read directory `{}`: {e}", dir.display())))?;
+        let kind = entry.file_type().map_err(|e| {
+            LoadError::new(format!("cannot inspect entry in directory `{}`: {e}", dir.display()))
+        })?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if kind.is_dir() && !name_str.starts_with('.') {
+            dirs.push(entry.path());
+        } else if (kind.is_file() || (kind.is_symlink() && entry.path().is_file())) && name_str.ends_with(".hthr") {
+            files.push(entry.path());
+        }
+    }
+    dirs.sort();
+    files.sort();
+    Ok((dirs, files))
 }
 
 /// The module name of a file: its stem, which must be an identifier.

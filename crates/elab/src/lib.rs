@@ -2026,6 +2026,11 @@ impl Elaborator {
         self.policy.gate = Some(gate);
     }
 
+    /// The installed kernel gate oracle, if any.
+    pub fn gate(&self) -> Option<Arc<dyn gate::KernelGate>> {
+        self.policy.gate.clone()
+    }
+
     /// How many kernel worker threads a module's proof obligations are checked
     /// on (`docs/kernel/parallel-kernel-gate-design.md`).
     ///

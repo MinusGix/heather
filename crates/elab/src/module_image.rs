@@ -2671,6 +2671,64 @@ const DECODE_FRAME_BYTES: usize = 4 << 10;
 /// declaration) and the thread's own start.
 const DECODE_BASE_BYTES: usize = 1 << 20;
 
+const DEFAULT_DECODE_STACK: usize = 2048 * DECODE_FRAME_BYTES + DECODE_BASE_BYTES;
+
+struct DecodeWorker {
+    tx: std::sync::mpsc::SyncSender<Box<dyn FnOnce() + Send>>,
+}
+
+impl DecodeWorker {
+    fn new(stack: usize) -> Result<Self, ModuleImageDecodeError> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(0);
+        std::thread::Builder::new()
+            .name("module-image-worker".into())
+            .stack_size(stack)
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            })
+            .map_err(|_| ModuleImageDecodeError::NoStack)?;
+        Ok(Self { tx })
+    }
+
+    fn run<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ModuleImageDecodeError> {
+        let (res_tx, res_rx) = std::sync::mpsc::sync_channel(1);
+        let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = res_tx.send(out);
+        });
+        self.tx.send(job).map_err(|_| ModuleImageDecodeError::NoStack)?;
+        match res_rx.recv().map_err(|_| ModuleImageDecodeError::NoStack)? {
+            Ok(val) => Ok(val),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+}
+
+thread_local! {
+    static DECODE_WORKER: std::cell::RefCell<Option<DecodeWorker>> = const { std::cell::RefCell::new(None) };
+}
+
+fn run_on_decode_worker<T: Send + 'static>(
+    limits: &ModuleImageLimits,
+    f: impl FnOnce() -> Result<T, ModuleImageDecodeError> + Send + 'static,
+) -> Result<T, ModuleImageDecodeError> {
+    let stack = (limits.max_depth as usize)
+        .saturating_mul(DECODE_FRAME_BYTES)
+        .saturating_add(DECODE_BASE_BYTES);
+    if stack <= DEFAULT_DECODE_STACK {
+        return DECODE_WORKER.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(DecodeWorker::new(DEFAULT_DECODE_STACK)?);
+            }
+            slot.as_ref().expect("worker").run(f)?
+        });
+    }
+    decode_on_own_stack(limits, f)
+}
+
 /// Run a decode on a thread whose stack is sized from `limits.max_depth`, so
 /// the depth budget holds whatever stack the caller has: the main thread's
 /// 8 MiB, a spawned thread's 2 MiB default, or a test runner's
@@ -2699,6 +2757,21 @@ pub(crate) fn decode_delta(
     limits: ModuleImageLimits,
 ) -> Result<ModuleDelta, ModuleImageDecodeError> {
     decode_on_own_stack(&limits, || decode_delta_here(bytes, dependency_psi, limits))
+}
+
+pub(crate) fn decode_delta_slice(
+    bytes: Vec<u8>,
+    range: std::ops::Range<usize>,
+    dependency_psi: GlobalCtx,
+    limits: ModuleImageLimits,
+) -> (Vec<u8>, Result<ModuleDelta, ModuleImageDecodeError>) {
+    match run_on_decode_worker(&limits, move || {
+        let res = decode_delta_here(&bytes[range], dependency_psi, limits);
+        Ok((bytes, res))
+    }) {
+        Ok(pair) => pair,
+        Err(e) => (Vec::new(), Err(e)),
+    }
 }
 
 fn decode_delta_here(

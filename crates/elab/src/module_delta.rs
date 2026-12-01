@@ -180,6 +180,17 @@ impl ModuleDelta {
         &self.dependencies
     }
 
+    /// Number of dependency theorems whose sealed proofs this module opened.
+    pub fn opened_dependencies_count(&self) -> usize {
+        self.opened_dependencies.len()
+    }
+
+    /// Whether checking this module opened no sealed theorem proofs (so a
+    /// freshly published image can be vouched for whole immediately).
+    pub fn is_clean_for_replay(&self) -> bool {
+        self.opened_dependencies.is_empty() && self.items.iter().all(|s| s.unsealed.is_empty())
+    }
+
     /// Attach the warnings an image stored beside this delta, so its slices
     /// can re-raise them (`docs/infrastructure/declaration-slice-replay-design.md` §4).
     /// Rejected when a slice's warning range does not fit.
@@ -251,6 +262,18 @@ impl ModuleDelta {
         limits: crate::ModuleImageLimits,
     ) -> Result<Self, crate::ModuleImageDecodeError> {
         crate::module_image::decode_delta(bytes, dependency_psi, limits)
+    }
+
+    /// Like [`Self::from_image_bytes`], taking ownership of the backing buffer
+    /// and returning it alongside the result so the decoder can reuse a
+    /// persistent deep-stack worker thread without copying or spawning per call.
+    pub fn from_image_bytes_slice(
+        bytes: Vec<u8>,
+        range: std::ops::Range<usize>,
+        dependency_psi: GlobalCtx,
+        limits: crate::ModuleImageLimits,
+    ) -> (Vec<u8>, Result<Self, crate::ModuleImageDecodeError>) {
+        crate::module_image::decode_delta_slice(bytes, range, dependency_psi, limits)
     }
 }
 

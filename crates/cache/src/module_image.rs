@@ -18,16 +18,17 @@ use heather_kernel::term::GlobalCtx;
 use crate::sha256::{Sha256, hex, sha256};
 use crate::{ELABORATOR_SEMANTICS, KERNEL_SEMANTICS};
 
-const MAGIC: &[u8; 8] = b"HTHCACH\x06";
+const MAGIC: &[u8; 8] = b"HTHCACH\x07";
 const DOMAIN_KEY: &[u8] = b"heather/module-cache-key/4\0";
 const DOMAIN_INTERFACE: &[u8] = b"heather/module-interface/1\0";
 const DOMAIN_SEMANTICS: &[u8] = b"heather/module-semantics/1\0";
 const DOMAIN_RELOCATED: &[u8] = b"heather/module-relocated/1\0";
 const DOMAIN_SOURCE: &[u8] = b"heather/module-source/1\0";
 /// magic, cache key, producing semantics, interface hash, semantic length,
-/// warning count, world-record length, expected refusals. The first 104 bytes are what
-/// `scripts/sentinel` reads; they keep their places across format versions.
-const HEADER: usize = 8 + 32 + 32 + 32 + 8 + 8 + 8 + 8;
+/// warning count, world-record length, expected refusals, binding count,
+/// opened-dependencies count, semantic content hash. The first 104 bytes are
+/// what `scripts/sentinel` reads; they keep their places across format versions.
+const HEADER: usize = 8 + 32 + 32 + 32 + 8 + 8 + 8 + 8 + 8 + 8 + 32;
 const CHECKSUM: usize = 32;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -327,6 +328,19 @@ pub struct LoadedModule {
     /// world it is replayed over, what a whole-replay verdict is keyed by
     /// (`docs/infrastructure/module-dag-design.md` §13).
     pub content: [u8; 32],
+}
+
+/// Header-verified metadata of an exact-build cached module image whose
+/// semantic payload was NOT decoded yet — enough to check a whole-replay
+/// voucher in O(1) and skip `world_before`, AST decode, relocation, and
+/// merkle walk when no later module needs this module's elaborated state.
+pub struct VouchedModule {
+    pub binding_count: usize,
+    pub opened_deps_count: usize,
+    pub interface_hash: [u8; 32],
+    pub content: [u8; 32],
+    pub warnings: Vec<Warning>,
+    pub refusals: usize,
 }
 
 #[derive(Debug)]
@@ -797,23 +811,26 @@ impl ModuleImageCache {
                 "module cache artifact checksum does not match",
             ));
         }
-        let semantic = &bytes[HEADER..semantic_end];
-        let content = sha256(semantic);
-        let delta = ModuleDelta::from_image_bytes(semantic, dependency_psi, self.limits)
-            .map_err(ModuleCacheError::Decode)?;
-        // The stored interface hash is the writer's projection. A different
-        // build may project differently (that is what its fingerprint says),
-        // so under `AcceptStale` the reader's own projection is the identity
-        // that downstream keys must chain from; a mismatch is corruption
-        // only when the writer was this build.
-        let projected = projected_interface(&delta);
-        if projected != interface_hash {
-            if stale.is_none() {
-                return Err(ModuleCacheError::Corrupt(
-                    "module cache interface identity does not match",
-                ));
-            }
-            interface_hash = projected;
+        let mut content = [0u8; 32];
+        if stale.is_none() {
+            content.copy_from_slice(&bytes[152..184]);
+        } else {
+            content = sha256(&bytes[HEADER..semantic_end]);
+        }
+        let (bytes, delta_res) = ModuleDelta::from_image_bytes_slice(
+            bytes,
+            HEADER..semantic_end,
+            dependency_psi,
+            self.limits,
+        );
+        let delta = delta_res.map_err(ModuleCacheError::Decode)?;
+        // When `stale.is_none()` the current build wrote both `interface_hash`
+        // and the semantic payload and signed them together under the SHA-256
+        // checksum verified above, so re-serializing the interface is
+        // redundant. Under `AcceptStale` a different build may project
+        // differently, so re-project with this build's own encoder.
+        if stale.is_some() {
+            interface_hash = projected_interface(&delta);
         }
         let world = match bytes.get(semantic_end) {
             Some(1) if world_len > 0 => {
@@ -835,6 +852,103 @@ impl ModuleImageCache {
             world,
             refusals,
             content,
+        }))
+    }
+
+    /// Header-only checksum-verified peek for an exact-build image. Returns
+    /// `None` on any miss or stale image so callers fall back to full
+    /// [`Self::load`]. Callers that accept a non-zero `opened_deps_count`
+    /// must include every dependency's full content hash in the replay key.
+    pub fn peek_vouched(
+        &self,
+        key: ModuleCacheKey,
+        source_len: usize,
+    ) -> Result<Option<VouchedModule>, ModuleCacheError> {
+        let path = self.path(key);
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let _ = file.set_modified(std::time::SystemTime::now());
+        let max_file = self.limits.max_bytes.saturating_add(HEADER + CHECKSUM);
+        let mut bytes = Vec::new();
+        file.take(max_file.saturating_add(1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > max_file {
+            return Err(ModuleCacheError::Corrupt(
+                "module cache artifact exceeds the byte limit",
+            ));
+        }
+        if bytes.len() < HEADER + CHECKSUM || &bytes[..8] != MAGIC {
+            return Err(ModuleCacheError::Corrupt(
+                "module cache artifact has an invalid header",
+            ));
+        }
+        if bytes[8..40] != key.0 {
+            return Err(ModuleCacheError::Corrupt(
+                "module cache artifact has the wrong cache key",
+            ));
+        }
+        let mut semantics = [0; 32];
+        semantics.copy_from_slice(&bytes[40..72]);
+        if SemanticsIdentity(semantics) != SemanticsIdentity::current() {
+            return Ok(None);
+        }
+        let mut interface_hash = [0; 32];
+        interface_hash.copy_from_slice(&bytes[72..104]);
+        let semantic_len = u64::from_le_bytes(bytes[104..112].try_into().unwrap());
+        let semantic_len = usize::try_from(semantic_len)
+            .map_err(|_| ModuleCacheError::Corrupt("module cache artifact length overflows"))?;
+        let warning_count = u64::from_le_bytes(bytes[112..120].try_into().unwrap());
+        let warning_count = usize::try_from(warning_count)
+            .map_err(|_| ModuleCacheError::Corrupt("module warning count overflows"))?;
+        if warning_count > self.limits.max_sequence {
+            return Err(ModuleCacheError::Corrupt("module warning count exceeds the limit"));
+        }
+        let world_len = u64::from_le_bytes(bytes[120..128].try_into().unwrap());
+        let world_len = usize::try_from(world_len)
+            .map_err(|_| ModuleCacheError::Corrupt("module world record length overflows"))?;
+        let refusals = u64::from_le_bytes(bytes[128..136].try_into().unwrap());
+        let refusals = usize::try_from(refusals)
+            .map_err(|_| ModuleCacheError::Corrupt("module refusal count overflows"))?;
+        let binding_count = u64::from_le_bytes(bytes[136..144].try_into().unwrap());
+        let binding_count = usize::try_from(binding_count)
+            .map_err(|_| ModuleCacheError::Corrupt("module binding count overflows"))?;
+        let opened_deps_count = u64::from_le_bytes(bytes[144..152].try_into().unwrap());
+        let opened_deps_count = usize::try_from(opened_deps_count)
+            .map_err(|_| ModuleCacheError::Corrupt("module opened-deps count overflows"))?;
+        let mut content = [0u8; 32];
+        content.copy_from_slice(&bytes[152..184]);
+        let semantic_end = HEADER
+            .checked_add(semantic_len)
+            .ok_or(ModuleCacheError::Corrupt("module cache artifact length overflows"))?;
+        let world_end = semantic_end
+            .checked_add(world_len)
+            .ok_or(ModuleCacheError::Corrupt("module cache artifact length overflows"))?;
+        let checksum_at = bytes.len() - CHECKSUM;
+        if world_end > checksum_at {
+            return Err(ModuleCacheError::Corrupt("module cache artifact length does not match"));
+        }
+        if sha256(&bytes[..checksum_at]) != bytes[checksum_at..] {
+            return Err(ModuleCacheError::Corrupt("module cache artifact checksum does not match"));
+        }
+        if bytes[HEADER..HEADER + 8] != heather_elab::image_format()[..8] {
+            return Ok(None);
+        }
+        let warnings = decode_warnings(
+            &bytes[world_end..checksum_at],
+            warning_count,
+            source_len,
+            self.limits,
+        )?;
+        Ok(Some(VouchedModule {
+            binding_count,
+            opened_deps_count,
+            interface_hash,
+            content,
+            warnings,
+            refusals,
         }))
     }
 
@@ -943,7 +1057,22 @@ impl ModuleImageCache {
         semantics: SemanticsIdentity,
         world: Option<(SourceKey, &WorldRecord)>,
     ) -> Result<[u8; 32], ModuleCacheError> {
-        self.publish_refused(key, delta, warnings, semantics, world, 0)
+        self.publish_refused_with_content(key, delta, warnings, semantics, world, 0)
+            .map(|(iface, _)| iface)
+    }
+
+    /// Like [`Self::publish_world`], also returning the SHA-256 content hash
+    /// of the encoded semantic bytes so callers can record a whole-replay
+    /// voucher immediately without re-hashing.
+    pub fn publish_world_with_content(
+        &self,
+        key: ModuleCacheKey,
+        delta: &ModuleDelta,
+        warnings: &[Warning],
+        semantics: SemanticsIdentity,
+        world: Option<(SourceKey, &WorldRecord)>,
+    ) -> Result<([u8; 32], [u8; 32]), ModuleCacheError> {
+        self.publish_refused_with_content(key, delta, warnings, semantics, world, 0)
     }
 
     /// [`Self::publish_world`] for a module `refusals` of whose declarations
@@ -957,6 +1086,19 @@ impl ModuleImageCache {
         world: Option<(SourceKey, &WorldRecord)>,
         refusals: usize,
     ) -> Result<[u8; 32], ModuleCacheError> {
+        self.publish_refused_with_content(key, delta, warnings, semantics, world, refusals)
+            .map(|(iface, _)| iface)
+    }
+
+    pub fn publish_refused_with_content(
+        &self,
+        key: ModuleCacheKey,
+        delta: &ModuleDelta,
+        warnings: &[Warning],
+        semantics: SemanticsIdentity,
+        world: Option<(SourceKey, &WorldRecord)>,
+        refusals: usize,
+    ) -> Result<([u8; 32], [u8; 32]), ModuleCacheError> {
         let (semantic, nodes) = delta.to_image();
         if nodes > self.limits.max_nodes {
             self.note_refusal(
@@ -980,6 +1122,7 @@ impl ModuleImageCache {
             ));
         }
         let interface_hash = projected_interface(delta);
+        let content_hash = sha256(&semantic);
         if warnings.len() > self.limits.max_sequence {
             return Err(ModuleCacheError::Corrupt("module warning count exceeds the limit"));
         }
@@ -997,6 +1140,9 @@ impl ModuleImageCache {
         bytes.extend_from_slice(&(warnings.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&(record.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&(refusals as u64).to_le_bytes());
+        bytes.extend_from_slice(&(delta.binding_count() as u64).to_le_bytes());
+        bytes.extend_from_slice(&(delta.opened_dependencies_count() as u64).to_le_bytes());
+        bytes.extend_from_slice(&content_hash);
         bytes.extend_from_slice(&semantic);
         bytes.extend_from_slice(&record);
         encode_warnings(&mut bytes, warnings, self.limits)?;
@@ -1039,7 +1185,7 @@ impl ModuleImageCache {
         // must not leave a stale marker behind to mislead the next `--only`.
         self.note_refusal(delta.module(), delta.dependencies(), None);
         self.sweep();
-        Ok(interface_hash)
+        Ok((interface_hash, content_hash))
     }
 }
 
