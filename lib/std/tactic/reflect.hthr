@@ -30,6 +30,7 @@ import nat;
 import int;
 import list;
 import option;
+import result;
 import char;
 import string;
 import tactic;
@@ -213,4 +214,16 @@ fn reflect(h: Expr, extra: List<Expr> := [], entries: List<Reflection> := regist
         },
         Refused(why) => fail("reflect: the fact and the goal do not read as one statement: " ++ why, reflect_notes(laws)),
     }
+}
+
+// `invert h;`'s split lemma for a `Result` chain
+// (crates/elab/src/hypothesis_invert.rs), here rather than in `result`,
+// which is checked without `logic` in scope.
+theorem Result::and_then_split<A, B, E>({r: Result<A, E>}, {f: A → Result<B, E>}, {b: B}, h: r.and_then(f) = Ok(b)):
+    Exists<A>(λ a => (r = Ok(a)) ∧ (f(a) = Ok(b)))
+{
+    match r as λ q => q.and_then(f) = Ok(b) → Exists<A>(λ a => (q = Ok(a)) ∧ (f(a) = Ok(b))) {
+        Ok(a) => λ e => Exists(a, ⟨refl, e⟩),
+        Err(x) => λ e => absurd(e),
+    }(h)
 }

@@ -578,6 +578,19 @@ theorem Bool::not_true_split({a: Bool}, h: !a = True): a = False { a.not_true_if
 
 theorem Bool::not_false_split({a: Bool}, h: !a = False): a = True { a.not_false_iff().mp(h) }
 
+// A test's verdict read through a registered law `(x̄) → (f(x̄) = True ↔
+// Q(x̄))` (a `ReflectsLaws` entry, lib/std/tactic/reflect.hthr): the test
+// first-order, so the fact fixes the point.
+theorem iff_true_split_1({A: Type}, {f: A → Bool}, {Q: A → Type}, {x: A}, l: (a: A) → (f(a) = True ↔ Q(a)), h: f(x) = True): Q(x) {
+    l(x).mp(h)
+}
+
+theorem iff_true_split_2({A, B: Type}, {f: A → B → Bool}, {Q: A → B → Type}, {x: A}, {y: B},
+    l: (a: A) → (b: B) → (f(a, b) = True ↔ Q(a, b)), h: f(x, y) = True): Q(x, y)
+{
+    l(x, y).mp(h)
+}
+
 // A test's verdict read through its reflection lemma (`Nat::same_reflects`).
 theorem reflects_true_split_1({A: Type}, {P: A → Type}, {f: A → Bool}, {x: A}, r: (a: A) → Reflects(P(a), f(a)), h: f(x) = True): P(x) {
     r(x).left(h)

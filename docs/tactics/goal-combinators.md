@@ -311,17 +311,28 @@ Each step is the link of the hand chain it replaces
   everything else implicit (so applying it unifies its premise with `h`'s
   statement): `and_parts`/`exists_parts` (a conjunction, an existential),
   `Bool::and_true_split`, `Bool::or_false_split`, `Bool::then_split` (both
-  parts), `Option::and_then_split`, `Option::map_split`,
+  parts), `Option::and_then_split`, `Option::map_split`, `Result::and_then_split` (in `reflect`),
   `List::any_bit_true_split`, `List::all_bit_false_split` (a witness, bound
   by `exists_elim`'s continuation so a later `subst` can replace it, then
   its facts), `Bool::not_true_split`/`not_false_split`,
   `List::all_bit_true_split`/`any_bit_false_split` (one statement), and
   `Bool::or_true_split`/`and_false_split` (a case each, the rest of the
   block in both);
-- else a guard `f(x̄) = True`/`False` of one or two arguments is read
-  through `f`'s reflection lemma, found by name as `f_reflects`
-  (`Nat::same_reflects`, `Nat::leb_reflects`, every `generate
-  decidable_eq(T)`'s `T::same_reflects`), by `reflects_true_split_k`;
+- `xs.all_bit(p) = True` (and `any_bit` false) whose element test has a
+  reflection is read under the binder, `∀ a, Mem(a, xs) → P(a)`
+  (`List::all_bit_true_by`/`any_bit_false_by`, the reflection built as
+  `λ x => L(…)` from the λ's body, or the test's own lemma when `p` is a
+  test);
+- else a guard `f(x̄) = True`/`False` is read through the reflections
+  registered for `f` (`Reflection`, lib/std/tactic/reflect.hthr, the
+  table `by reflect(h)` reads): a `ReflectsBy`/`ReflectsEq` lemma by
+  `reflects_true_split_k`/`reflects_false_split_k`, a `ReflectsLaws` law
+  `(x̄) → (f(x̄) = True ↔ Q(x̄))` by `iff_true_split_k`. The step reads
+  the registry by unfolding each registered value and reading back the
+  constructor call it is. Failing an entry (or where `reflect` is not
+  imported, so `Reflection` is not in scope), a lemma named `f_reflects`
+  is tried, at the test's argument count and at 1 and 2, so a test with
+  type parameters is read;
 - else the part is left: under the next name of `as …` if one is left,
   else under a hidden name that `known`, `omega` and `grind` read.
 
@@ -336,9 +347,9 @@ apart. Probes: `lib/_tests/std/tactic/invert_tests.hthr`; uses:
 `function_ir_replay`'s `same3_sound`, `same4_sound`,
 `Range::inside_holds`, `Order::gives_holds`, `Facts::reads_one`/`two`/`apart`.
 
-Not yet: reading leaves through the `Reflection` registry (`by reflect(h)`,
-lib/std/tactic/reflect.hthr) rather than the `f_reflects` name, a test with
-type parameters, and `Result` chains (issues/invert-monadic-bool-pipelines.md).
+Not yet: a `ReflectsLaws` law read at `= False`, a test of more than two
+arguments, and a guard under a binder other than `all_bit`'s and
+`any_bit`'s (left on issues/invert-reads-reflection-registry.md's log).
 
 ## `decide`
 

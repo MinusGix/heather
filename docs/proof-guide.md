@@ -126,9 +126,11 @@ Prefer these over hand-written `j` motives:
   and naming surviving equations/values. Giving `k` names stops after `k` splits.
 - **`invert h;` / `invert h as x, hx, …;`:** takes apart a checker's verdict or
   pipeline result (`&&`/`||`/`!` verdicts, `and_then`/`map`/`Bool::then` results,
-  `all_bit`/`any_bit`, constructor equations) into propositions, reading guards
-  through `f_reflects` (`a.same(b) = True` → `a = b`); names go to witnesses and
-  leftover parts in order (docs/tactics/goal-combinators.md, `invert h`).
+  `all_bit`/`any_bit`, `Result::and_then`, constructor equations) into
+  propositions, reading guards through the `Reflection` registry `reflect` uses
+  (or `f_reflects` by name), under `all_bit`'s λ too (`a.same(b) = True` →
+  `a = b`); names go to witnesses and leftover parts in order
+  (docs/tactics/goal-combinators.md, `invert h`).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`
