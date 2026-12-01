@@ -447,6 +447,34 @@ theorem reflects_intro({P: Type}, {b: Bool}, r: Reflects(P, b), p: P): b.IsTrue(
 theorem decide_intro<P: Decide>(p: P): decide_bit<P>().IsTrue() { reflects_intro(P.reflects, p) }
 theorem decide_elim<P: Decide>(h: decide_bit<P>().IsTrue()): P { reflects_elim(P.reflects, h) }
 
+// Equality reflected by a `same` test (issues/bool-prop-reflection-kit.md):
+// a Boolean equality that holds of every value with itself and is sound
+// reflects `=`. Every `T::same_reflects` is this at `T::same`, its
+// `same_self` and its `same_sound`, which is what `generate
+// decidable_eq(T);` writes (lib/std/tactic/derive.hthr).
+theorem reflects_eq_of_same({A: Type}, same: A → A → Bool, same_self: (a: A) → same(a, a) = True,
+    sound: (a, b: A) → same(a, b) = True → a = b, a, b: A): Reflects(a = b, same(a, b))
+{
+    And(sound(a, b), λ h e => absurd(trans(sym(h), j(e, λ c _ => same(a, c) = True, same_self(a)))))
+}
+
+// Equality of two Bools, as a Bool: what a derived `same` reads a `Bool`
+// field with.
+fn Bool::same(self a, b: Bool) → Bool { match a { True => b, False => !b } }
+
+theorem Bool::same_self(self a: Bool): a.same(a) = True { match a { True => refl, False => refl } }
+
+theorem Bool::same_sound(self a: Bool): (b: Bool) → a.same(b) = True → a = b {
+    match a {
+        True => λ b => match b { True => λ _ => refl, False => λ h => absurd(h) },
+        False => λ b => match b { True => λ h => absurd(h), False => λ _ => refl },
+    }
+}
+
+theorem Bool::same_reflects(self a, b: Bool): Reflects(a = b, a.same(b)) {
+    reflects_eq_of_same(Bool::same, Bool::same_self, Bool::same_sound, a, b)
+}
+
 // A Bool reflects its own truth.
 theorem Bool::is_true_reflects(self b: Bool): Reflects(b.IsTrue(), b) { reflects_of_is_true(λ h => h, λ h => h) }
 

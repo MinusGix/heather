@@ -42,6 +42,15 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   calc { a + 0 = a := refl, = b := h, }
   ```
 - **Derived congruences:** `generate congruences(T);` (`import derive;`) emits `T::cong_Ctor`.
+- **Derived decidable equality:** `generate decidable_eq(T);` (`import derive;`)
+  emits `T::same`, `same_self`, `same_sound`, `same_reflects`, `ne_of_same`,
+  `eq_dec` and the `DecEq<T>`/`Decide<a = b>` instances (fields need their own
+  `same`: `Nat`, `Int`, `Bool`, or another derived type). Never hand-write that group.
+- **Bool ↔ Prop (`Reflects(P, b)`):** build a guard's reflection from its parts
+  with `reflects_and`/`reflects_or`/`reflects_not`/`reflects_imp`,
+  `T::same_reflects`, `xs.all_bit_reflects(p, r)` (`∀ Mem`),
+  `xs.any_bit_reflects(p, r)` (`∃ Mem`), `xs.member_reflects(a, T::same, T::same_reflects)`;
+  read it with `reflects_elim` (guard ⇒ prop) / `reflects_intro` (prop ⇒ guard), retarget with `reflects_iff`.
 
 ---
 

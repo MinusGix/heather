@@ -1368,6 +1368,36 @@ theorem List::any_bit_refute<A>(self xs: List<A>, p: A → Bool):
     }
 }
 
+// The same four directions as reflections (issues/bool-prop-reflection-kit.md):
+// where each element's test reflects a proposition about it, the list's
+// `all_bit` reflects "every member" and its `any_bit` "some member".
+theorem List::all_bit_reflects<A>(self xs: List<A>, {P: A → Type}, p: A → Bool, r: (a: A) → Reflects(P(a), p(a))):
+    Reflects((a: A) → Mem(a, xs) → P(a), xs.all_bit(p))
+{
+    And(λ e a m => r(a).left(xs.all_bit_sound(p, e, a, m)),
+        λ e every => match xs.all_bit_refute(p, e) { Exists(a, w) => r(a).right(w.right)(every(a, w.left)) })
+}
+
+theorem List::any_bit_reflects<A>(self xs: List<A>, {P: A → Type}, p: A → Bool, r: (a: A) → Reflects(P(a), p(a))):
+    Reflects(Exists(λ (a: A) => Mem(a, xs) ∧ P(a)), xs.any_bit(p))
+{
+    And(λ e => match xs.any_bit_sound(p, e) { Exists(a, w) => Exists(a, And(w.left, r(a).left(w.right))) },
+        λ e some => match some { Exists(a, w) => r(a).right(xs.any_bit_refute(p, e, a, w.left))(w.right) })
+}
+
+// Membership as a Bool, by an equality test on the elements: `Nat::same`,
+// or any `T::same` that `generate decidable_eq(T);` declared. Where the test
+// reflects `=` (`T::same_reflects`), it reflects `Mem`.
+fn List::member<A>(self xs: List<A>, a: A, same: A → A → Bool) → Bool { xs.any_bit(λ y => same(a, y)) }
+
+theorem List::member_reflects<A>(self xs: List<A>, a: A, same: A → A → Bool, r: (x, y: A) → Reflects(x = y, same(x, y))):
+    Reflects(Mem(a, xs), xs.member(a, same))
+{
+    reflects_iff(xs.any_bit_reflects(λ y => same(a, y), λ y => r(a, y)),
+        λ some => match some { Exists(_, w) => rewrite(w.right, w.left) },
+        λ m => Exists(a, And(m, refl)))
+}
+
 // The first element a predicate holds of. A function, so the witness of a
 // closed search evaluates.
 fn List::find<A>(self xs: List<A>, p: A → Bool) → Option<A> {

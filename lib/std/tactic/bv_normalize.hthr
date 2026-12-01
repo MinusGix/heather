@@ -24,135 +24,13 @@ import bitvec_ring;
 import bitvec_resize;
 import lrat;
 import bitblast;
+import derive;
 
 // ---------------------------------------------------------------------------
-// Structural equality.
+// Structural equality: `BVExpr::same`, `same_sound` and the rest of the
+// decidable-equality group, derived (issues/bool-prop-reflection-kit.md).
 
-fn BVExpr::same(self a, b: BVExpr) → Bool {
-    match a {
-        BVar(o, w) => match b { BVar(o2, w2) => o.same(o2) && w.same(w2), _ => False },
-        BConst(x) => match b { BConst(y) => x.same(y), _ => False },
-        BNot(x) => match b { BNot(y) => x.same(y), _ => False },
-        BAnd(x1, x2) => match b { BAnd(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BOr(x1, x2) => match b { BOr(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BXor(x1, x2) => match b { BXor(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BAdd(x1, x2) => match b { BAdd(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BShl(x, k) => match b { BShl(y, l) => x.same(y) && k.same(l), _ => False },
-        BShr(x, k) => match b { BShr(y, l) => x.same(y) && k.same(l), _ => False },
-        BSub(x1, x2) => match b { BSub(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BNeg(x) => match b { BNeg(y) => x.same(y), _ => False },
-        BMul(x1, x2) => match b { BMul(y1, y2) => x1.same(y1) && x2.same(y2), _ => False },
-        BFrom(x, m, s) => match b { BFrom(y, m2, s2) => x.same(y) && (m.same(m2) && s.same(s2)), _ => False },
-        BSext(x, m) => match b { BSext(y, m2) => x.same(y) && m.same(m2), _ => False },
-        BConcat(l, m1, h, m2) => match b { BConcat(l2, m3, h2, m4) => l.same(l2) && (m1.same(m3) && (h.same(h2) && m2.same(m4))), _ => False },
-    }
-}
-
-theorem BVExpr::same_sound(self a: BVExpr): (b: BVExpr) → a.same(b) = True → a = b {
-    match a {
-        BVar(o, w) => λ b => match b {
-            BVar(o2, w2) => λ e => {
-                let p = o.same(o2).and_true_parts(w.same(w2), e);
-                cong_args<Nat, Nat, BVExpr>(λ u v => BVar(u, v), o.same_sound(o2, p.left), w.same_sound(w2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BConst(x) => λ b => match b {
-            BConst(y) => λ e => cong_fn(λ (u: Nat) => BConst(u), x.same_sound(y, e)),
-            _ => λ e => absurd(e),
-        },
-        BNot(x) => λ b => match b {
-            BNot(y) => λ e => cong_fn(λ (u: BVExpr) => BNot(u), x.same_sound(y, e)),
-            _ => λ e => absurd(e),
-        },
-        BAnd(x1, x2) => λ b => match b {
-            BAnd(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BAnd(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BOr(x1, x2) => λ b => match b {
-            BOr(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BOr(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BXor(x1, x2) => λ b => match b {
-            BXor(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BXor(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BAdd(x1, x2) => λ b => match b {
-            BAdd(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BAdd(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BShl(x, k) => λ b => match b {
-            BShl(y, l) => λ e => {
-                let p = x.same(y).and_true_parts(k.same(l), e);
-                cong_args<BVExpr, Nat, BVExpr>(λ u v => BShl(u, v), x.same_sound(y, p.left), k.same_sound(l, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BShr(x, k) => λ b => match b {
-            BShr(y, l) => λ e => {
-                let p = x.same(y).and_true_parts(k.same(l), e);
-                cong_args<BVExpr, Nat, BVExpr>(λ u v => BShr(u, v), x.same_sound(y, p.left), k.same_sound(l, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BSub(x1, x2) => λ b => match b {
-            BSub(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BSub(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BNeg(x) => λ b => match b {
-            BNeg(y) => λ e => cong_fn(λ (u: BVExpr) => BNeg(u), x.same_sound(y, e)),
-            _ => λ e => absurd(e),
-        },
-        BMul(x1, x2) => λ b => match b {
-            BMul(y1, y2) => λ e => {
-                let p = x1.same(y1).and_true_parts(x2.same(y2), e);
-                cong_args<BVExpr, BVExpr, BVExpr>(λ u v => BMul(u, v), x1.same_sound(y1, p.left), x2.same_sound(y2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BFrom(x, m, s) => λ b => match b {
-            BFrom(y, m2, s2) => λ e => {
-                let p = x.same(y).and_true_parts(m.same(m2) && s.same(s2), e);
-                let q = m.same(m2).and_true_parts(s.same(s2), p.right);
-                trans(cong_fn(λ (u: BVExpr) => BFrom(u, m, s), x.same_sound(y, p.left)),
-                    cong_args<Nat, Nat, BVExpr>(λ u v => BFrom(y, u, v), m.same_sound(m2, q.left), s.same_sound(s2, q.right)))
-            },
-            _ => λ e => absurd(e),
-        },
-        BSext(x, m) => λ b => match b {
-            BSext(y, m2) => λ e => {
-                let p = x.same(y).and_true_parts(m.same(m2), e);
-                cong_args<BVExpr, Nat, BVExpr>(λ u v => BSext(u, v), x.same_sound(y, p.left), m.same_sound(m2, p.right))
-            },
-            _ => λ e => absurd(e),
-        },
-        BConcat(l, m1, h, m2) => λ b => match b {
-            BConcat(l2, m3, h2, m4) => λ e => {
-                let p = l.same(l2).and_true_parts(m1.same(m3) && (h.same(h2) && m2.same(m4)), e);
-                let q = m1.same(m3).and_true_parts(h.same(h2) && m2.same(m4), p.right);
-                let r = h.same(h2).and_true_parts(m2.same(m4), q.right);
-                trans(cong_args<BVExpr, Nat, BVExpr>(λ u v => BConcat(u, v, h, m2), l.same_sound(l2, p.left), m1.same_sound(m3, q.left)),
-                    cong_args<BVExpr, Nat, BVExpr>(λ u v => BConcat(l2, m3, u, v), h.same_sound(h2, r.left), m2.same_sound(m4, r.right)))
-            },
-            _ => λ e => absurd(e),
-        },
-    }
-}
+generate decidable_eq(BVExpr);
 
 // ---------------------------------------------------------------------------
 // The order operands are sorted in: an expression's preorder numbers,
