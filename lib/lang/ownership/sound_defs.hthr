@@ -1,0 +1,107 @@
+// Layer 4 of `check_sound`: what a body's proof carries beside `InvAt`
+// (docs/language/ownership-design.md §3).
+//
+// - `RanGood` is `SafeAt`'s promise about one run, with the run abstracted
+//   (`SafeAt` is `RanGood` at the program's run: `safe_at_of_good`).
+// - The activation's own facts that are not the checker state's: argument
+//   stability (`ArgStable`, carried with the writes recorded before the
+//   enclosing joins, since `CSt::arm` starts an arm's `wrote` afresh), the
+//   signature's atoms never in those writes (`AtomsFree`), and parameter
+//   objects held to own only where the signature moves them (`ParamOwn`).
+// - `DynRel`: what a join's arm leaves of the levels it started with.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+
+// ---------------------------------------------------------------------------
+// A run's outcome as a function's safety asks it
+
+// What `SafeAt` asks of a run that is done.
+fn DoneOk(tys: Nat → Type, p: Prog(tys), g: Nat, vs: List<Value(tys)>, h: Heap(tys), io: Io, ds: List<Dyn(tys)>, a: Answer(tys)) → Type {
+    Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, p.w(g, ds)) ∧
+    Value::Written(tys, p.strs, vs, ds, (p.fns(g)).sig.written(), a.results.drop((p.fns(g)).sig.results.len()), (p.w(g, ds)).drop((p.fns(g)).sig.results.len())) ∧
+    Heap::Frame(tys, p.strs, h, a.heap, Value::lent(tys, (p.fns(g)).sig.params, vs)) ∧
+    Heap::Kept(tys, h, a.heap) ∧
+    Value::Views(tys, p.strs, h.len(), a.heap, vs, Dyn::ixs(tys, ds ++ p.w(g, ds)), (p.fns(g)).sig.results, a.results) ∧
+    Value::OwnedApart(tys, (p.fns(g)).sig.results, a.results) ∧
+    Dyn::Coded(tys, (p.w(g, ds)).take((p.fns(g)).sig.results.len()), (p.fns(g)).sig.res_params()) ∧
+    (a.io = io)
+}
+
+// What `SafeAt` asks of one run `r` of `g` at `fuel` from `vs`, `h`, `io`
+// whose arguments read as `ds`.
+fn RanGood(tys: Nat → Type, p: Prog(tys), g, fuel: Nat, vs: List<Value(tys)>, h: Heap(tys), io: Io, ds: List<Dyn(tys)>, r: Ran(tys)) → Type {
+    ¬(r = Stuck) ∧
+    ((match p.need(g) as λ _ => Type { Some(n) => n(g, ds) <= fuel → Exists<Answer(tys)>(λ a => r = Done(a)), None => True }) ∧
+    (((a: Answer(tys)) → r = Done(a) → DoneOk(tys, p, g, vs, h, io, ds, a)) ∧
+    (match p.need(g) as λ _ => Type { Some(_) => True, None => (io2: Io) → r = Going(io2) → io2 = io })))
+}
+
+theorem safe_at_of_good(tys: Nat → Type, p: Prog(tys), g, fuel: Nat,
+    good: (vs: List<Value(tys)>) → (h: Heap(tys)) → (io: Io) → (ds: List<Dyn(tys)>) →
+        Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) →
+        Lendable(tys, p.strs, (p.fns(g)).sig.params, h, vs) →
+        RanGood(tys, p, g, fuel, vs, h, io, ds, p.run(tys, fuel, g, vs, h, io))):
+    SafeAt(tys, p, g, fuel)
+{
+    good
+}
+
+// ---------------------------------------------------------------------------
+// The activation
+
+// The licence of the activation of `me` at its arguments `vs0` and entry heap `h0`.
+fn act_of(tys: Nat → Type, p: Prog(tys), me: Nat, vs0: List<Value(tys)>, h0: Heap(tys)) → Act {
+    Act(Value::lent(tys, (p.fns(me)).sig.params, vs0), h0.len())
+}
+
+// The function's own continuation for its results.
+fn ret0(tys: Nat → Type) → List<Value(tys)> → Mach(tys) → Ran(tys) { λ rs m => Done(Answer(rs, m.heap, m.io)) }
+
+// The levels the signature's returned views name as atoms.
+fn Sig::atoms(self sg: Sig) → List<Nat> { sg.results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil) }
+
+// An argument level a returned view names as an atom.
+fn SigAtom(sg: Sig, k: Nat) → Type { (k < sg.params.len()) ∧ (k.member(sg.atoms()) = True) }
+
+// An argument level unwritten (in the state's own record and in `wo`, the
+// writes recorded before the enclosing joins) reads as the argument.
+fn ArgStable(tys: Nat → Type, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), wo: List<Nat>) → Type {
+    (i: Nat) → i < s.na → i.member(s.wrote) = False → i.member(wo) = False → env_lvl(tys, e, i) = ds0.nth(i).unwrap_or(Dyn::none(tys))
+}
+
+// No atom of a returned view was written before the enclosing joins.
+fn AtomsFree(sg: Sig, wo: List<Nat>) → Type { (k: Nat) → SigAtom(sg, k) → k.member(wo) = False }
+
+// No atom of a returned view is written in the state a body yields.
+fn YieldAtomsFree(sg: Sig, cr: CRes) → Type {
+    match cr.yld { Some(yd) => (k: Nat) → SigAtom(sg, k) → k.member(yd.st.wrote) = False, None => True }
+}
+
+// A parameter's object is held to own only where the signature moves it in.
+fn ParamOwn(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) → Type {
+    (l, o: Nat) → l < s.na + s.nd → s.role(l) = KHold(o, AcOwn) → o < s.na →
+        Exists<Param>(λ q => (sg.params.nth(o) = Some(q)) ∧ (q.mode = ByTake) ∧ (Shape::plain(tys, strs, q.code) = False))
+}
+
+// What an arm leaves of the first `nb` levels of the state it started from
+// (`eb`, `mb`): a level it does not record as written reads and is held as it was.
+fn DynRel(tys: Nat → Type, nb: Nat, eb: Env(tys), mb: Mach(tys), s: CSt, e: Env(tys), m: Mach(tys)) → Type {
+    (l: Nat) → l < nb → l.member(s.wrote) = False → (env_lvl(tys, e, l) = env_lvl(tys, eb, l)) ∧ (renv_lvl(tys, m.env, l) = renv_lvl(tys, mb.env, l))
+}
