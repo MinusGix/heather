@@ -20,12 +20,12 @@ fn mark(days, i: Nat, inside: i < days := omega) → Attendance { Present(i) }
 fn hours(i: Nat, h: i < 4) → Nat {
     match mark(4, i) { Present(k) => k, Absent(_) => 0 }
 }
-theorem hours_lit(h: 2 < 4): hours(2, h) = 2 { refl }
+theorem hours_lit(h: (2: Nat) < 4): hours(2, h) = 2 { refl }
 
 fn hours_if(i: Nat, h: i < 4) → Nat {
     if let Present(k) = mark(4, i) { k } else { 0 }
 }
-theorem hours_if_lit(h: 1 < 4): hours_if(1, h) = 1 { refl }
+theorem hours_if_lit(h: (1: Nat) < 4): hours_if(1, h) = 1 { refl }
 
 // Without the proof in scope the search fails as for any call, rather than
 // the call being tested: the arms are not `When`'s.

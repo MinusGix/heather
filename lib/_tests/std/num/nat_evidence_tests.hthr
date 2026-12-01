@@ -15,7 +15,7 @@ theorem uses(n: Nat, h: 0 < n := infer): 0 < n { h }
 
 // A goal that computes to `True` is discharged: a literal, and a neutral
 // operand under a `Succ`.
-theorem lit(): 0 < 5 { uses(5) }
+theorem lit(): (0: Nat) < 5 { uses(5) }
 theorem succ(k: Nat): 0 < k + 1 { uses(k + 1) }
 theorem plus_one(k: Nat): 0 < k + 1 { uses(k + 1) }
 

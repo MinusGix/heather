@@ -40,7 +40,7 @@ theorem BitVec::sign_bit_small(k: Nat): (x: BitVec(k + 1)) → x.toNat() < Nat::
     match k {
         Zero => λ x => match x.head_bit() as λ h => Nat::of_bit(h) + 0 < 1 → h = False {
             False => λ _ => refl,
-            True => λ over => false_elim({ let one: (1 + 0 < 1) = over; omega }),
+            True => λ over => false_elim({ let one: ((1 + 0: Nat) < 1) = over; omega }),
         },
         Succ(j, ih) => λ x small => {
             let t = x.tail_bits();
@@ -57,7 +57,7 @@ theorem BitVec::sign_bit_large(k: Nat): (x: BitVec(k + 1)) → Nat::pow(2, k) <=
     match k {
         Zero => λ x => match x.head_bit() as λ h => 1 <= Nat::of_bit(h) + 0 → h = True {
             True => λ _ => refl,
-            False => λ under => false_elim({ let zero: (1 <= 0 + 0) = under; omega }),
+            False => λ under => false_elim({ let zero: ((1: Nat) <= 0 + 0) = under; omega }),
         },
         Succ(j, ih) => λ x large => {
             let t = x.tail_bits();

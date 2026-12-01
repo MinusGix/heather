@@ -109,7 +109,7 @@ theorem cat_count_clear(x: Nat, small: x < Nat::pow(2, 63)): BitVec::ofNat(x, n 
 theorem cat_count_nonzero(x: Nat, pos: 0 < x, small: x < Nat::pow(2, 63)): BitVec::ofNat(x, n := 64).eq_bit(BitVec::ofNat(0)) = False {
     BitVec::eq_bit_of_ne(64, BitVec::ofNat(x), BitVec::ofNat(0), λ same => {
         let back: (x = 0) = trans(sym(cat_word_back(x, small)), @cong(λ (y: BitVec(64)) => y.toNat(), BitVec::ofNat(x), BitVec::ofNat(0), same));
-        let z: (0 < 0) = j(back, λ y _ => 0 < y, pos);
+        let z: ((0: Nat) < 0) = j(back, λ y _ => 0 < y, pos);
         z
     })
 }
@@ -460,7 +460,7 @@ theorem cat_write_head(args: List<List<BitVec(8)>>, call: Writers(), perform: Pe
         Nil => λ owed fuel enough spec => {
             let len: (0 = left) = trans(@cong(λ (xs: List<BitVec(8)>) => xs.len(), Nil, span(buf, sent, left), owed),
                 cat_span_len(buf, sent, left, { omega }));
-            let none: (0 < 0) = j(sym(len), λ x _ => 0 < x, some);
+            let none: ((0: Nat) < 0) = j(sym(len), λ x _ => 0 < x, some);
             false_elim(none)
         },
         Cons(p0, ps) => λ owed fuel => match fuel {

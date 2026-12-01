@@ -137,3 +137,95 @@ fn missing() -> Empty { -1 }
         assert!(!message.contains("parse error"), "{message}");
     }
 }
+
+// -- the numeral default, said (issues/all-numeral-relations-default-to-nat.md)
+
+/// A relation and a division designated at `Nat` **and** at `Sign`, so an
+/// all-numeral operand list has two readings and the default picks one.
+const RELATIONS: &str = r#"
+fn NLt(a: Nat, b: Nat) -> Type { a = a }
+fn SLt(a: Sign, b: Sign) -> Type { a = a }
+fn ndiv(a: Nat, b: Nat) -> Nat { a }
+fn sdiv(a: Sign, b: Sign) -> Sign { b }
+designation < at Nat := NLt
+designation < at Sign := SLt
+designation / at Nat := ndiv
+designation / at Sign := sdiv
+"#;
+
+/// The `numeral-default-carrier` warnings `src` raises, after `extra`.
+fn default_warnings(extra: &str, src: &str) -> Vec<String> {
+    let mut e = Elaborator::with_prelude().expect("prelude");
+    e.elab_source(KIT).expect("numeral carrier kit");
+    e.elab_source(extra).expect("relation kit");
+    let _ = e.take_warnings();
+    if let Err(error) = e.elab_source(src) {
+        panic!("{}", error.render(src));
+    }
+    e.take_warnings()
+        .into_iter()
+        .filter(|w| w.lint == heather_elab::Lint::NumeralDefaultCarrier)
+        .map(|w| w.msg)
+        .collect()
+}
+
+#[test]
+fn an_all_numeral_relation_says_it_chose_nat() {
+    let warned = default_warnings(RELATIONS, "theorem t(): 0 < 1 { refl }");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("`0 < 1` has only numeral operands"), "{}", warned[0]);
+    assert!(warned[0].contains("NLt`") && warned[0].contains("`Sign`"), "{}", warned[0]);
+    // A nested all-numeral operand is still all-numeral; the inner `+` is
+    // checked at the relation's domain and says nothing of its own.
+    assert_eq!(default_warnings(RELATIONS, "theorem t(): 0 < 1 + 1 { refl }").len(), 1);
+}
+
+#[test]
+fn an_anchored_or_annotated_relation_is_not_the_default() {
+    for src in [
+        // An anchor among the operands decides, as before.
+        "theorem anchored(a: Sign): 0 < a { refl }",
+        // An ascription is a carrier, not a numeral: the documented way to
+        // keep `Nat` without the warning.
+        "theorem kept(): (0: Nat) < 1 { refl }",
+        // A checking position's carrier: `/` checked at `Sign`.
+        "fn checked() -> Sign { 1 / 2 }",
+        // Arithmetic that is not a relation and does not truncate is the
+        // default working as intended (`2 + 3 = 5` means `Nat`).
+        "fn exact() -> Nat { let x = 4 / 2; x }",
+        "fn sum() -> Nat { let x = 1 + 2; x }",
+    ] {
+        assert!(default_warnings(RELATIONS, src).is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn a_relation_designated_only_at_nat_has_nothing_to_disambiguate() {
+    let nat_only = "fn NLt(a: Nat, b: Nat) -> Type { a = a }\ndesignation < at Nat := NLt\n";
+    assert!(default_warnings(nat_only, "theorem t(): 0 < 1 { refl }").is_empty());
+}
+
+#[test]
+fn a_truncating_all_numeral_division_says_it_chose_nat() {
+    let warned = default_warnings(RELATIONS, "fn half() -> Nat { let x = 1 / 2; x }");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("truncates"), "{}", warned[0]);
+}
+
+/// A numeral-only operator tree is as unanchored as a numeral, so as an
+/// argument it waits for a later one to fix the carrier: a `calc` chain's
+/// `relation_step(≈, 0, 0 + 0, x, …)` takes `x`'s. Asserted by value — the
+/// middle argument computes `Sign`'s `+` (`pick`), which `Nat`'s would not.
+/// Each call is inferred (`let r = …`), so no expected type reaches it.
+#[test]
+fn a_numeral_only_argument_takes_a_later_arguments_carrier() {
+    check(r#"
+fn mid<A>(a: A, b: A, c: A) -> A { b }
+fn at_sign() -> Sign { let r = mid(0 + 1, 2 + 3, Neg(0)); r }
+theorem at_sign_value(): at_sign() = Pos(2) { refl }
+fn at_sign_open(s: Sign) -> Sign { let r = mid(0, 2 + 3, s); r }
+theorem at_sign_open_value(s: Sign): at_sign_open(s) = Pos(2) { refl }
+fn still_nat() -> Nat { let r = mid(0 + 1, 2 + 3, 4); r }
+theorem still_nat_value(): still_nat() = 5 { refl }
+"#);
+}

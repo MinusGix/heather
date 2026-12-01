@@ -6371,13 +6371,13 @@ theorem call_slots_called(calls: Bool, called: calls.IsTrue()): call_slots(calls
 fn function_saves(saves: Nat) → List<Gpr> { kept_order().take(saves) }
 
 theorem saves_len(saves: Nat): function_saves(saves).len() <= 6 {
-    let zero: (0 <= 6) = { omega };
-    let one: (1 <= 6) = { omega };
-    let two: (2 <= 6) = { omega };
-    let three: (3 <= 6) = { omega };
-    let four: (4 <= 6) = { omega };
-    let five: (5 <= 6) = { omega };
-    let six: (6 <= 6) = { omega };
+    let zero: ((0: Nat) <= 6) = { omega };
+    let one: ((1: Nat) <= 6) = { omega };
+    let two: ((2: Nat) <= 6) = { omega };
+    let three: ((3: Nat) <= 6) = { omega };
+    let four: ((4: Nat) <= 6) = { omega };
+    let five: ((5: Nat) <= 6) = { omega };
+    let six: ((6: Nat) <= 6) = { omega };
     match saves { Zero => zero, Succ(a) => match a { Zero => one, Succ(b) => match b { Zero => two, Succ(c) => match c {
         Zero => three, Succ(e) => match e { Zero => four, Succ(f) => match f { Zero => five, Succ(_) => six } } } } } }
 }

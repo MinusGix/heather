@@ -12,8 +12,8 @@ theorem int_le_bit(a, b: Int): decide_bit<a <= b>() = a.leb(b) { refl }
 
 // Implication decides as written; its bit tests `Q` only where `P` holds.
 theorem imp_bit(b: Bool, n, m: Nat): decide_bit<b.IsTrue() → n <= m>() = !b || n.leb(m) { refl }
-theorem imp_vacuous(): decide_bit<(2 <= 1) → (5 <= 3)>() = True { refl }
-theorem imp_refuted(): decide_bit<(1 <= 2) → (5 <= 3)>() = False { refl }
+theorem imp_vacuous(): decide_bit<((2: Nat) <= 1) → ((5: Nat) <= 3)>() = True { refl }
+theorem imp_refuted(): decide_bit<((1: Nat) <= 2) → ((5: Nat) <= 3)>() = False { refl }
 theorem imp_nested(n: Nat): decide_bit<n = 0 → n <= 0 → 0 <= n>() = !n.same(0) || (!n.leb(0) || True) { refl }
 
 // A guard spelled as a program writes it is the decision of its statement.
@@ -90,7 +90,7 @@ fn count_to(n: Nat, k: Nat) → Nat decreases k {
     match h: decide_bit<1 <= k>() { True => count_to(n + 1, k - 1), False => n }
 }
 theorem count_to_ends(n: Nat): count_to(n, 0) = n {
-    trans(count_to_unfold(n, 0), Bool::taken_false(decide_bit<1 <= 0>(), refl))
+    trans(count_to_unfold(n, 0), Bool::taken_false(decide_bit<(1: Nat) <= 0>(), refl))
 }
 theorem count_to_steps(n, k: Nat): count_to(n, k + 1) = count_to(n + 1, k + 1 - 1) {
     trans(count_to_unfold(n, k + 1), Bool::taken_true(decide_bit<1 <= k + 1>(), refl))

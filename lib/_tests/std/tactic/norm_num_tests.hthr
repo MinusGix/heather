@@ -8,10 +8,10 @@ import logic; import bool; import nat; import int; import rat; import dyadic; im
 // what a unary conversion could walk.
 theorem nat_sum(): 2 + 3 * 4 = 14 { by norm_num() }
 theorem nat_big(): Nat::pow(2, 64) * Nat::pow(2, 64) = Nat::pow(2, 128) { by norm_num() }
-theorem nat_lt(): 999999999999 < 1000000000000 { by norm_num() }
+theorem nat_lt(): (999999999999: Nat) < 1000000000000 { by norm_num() }
 theorem nat_le(): Nat::pow(3, 40) <= Nat::pow(2, 64) { by norm_num() }
 theorem nat_ne(): 7 * 6 ≠ 41 { by norm_num() }
-theorem nat_not_lt(): ¬(10 < 10) { by norm_num() }
+theorem nat_not_lt(): ¬((10: Nat) < 10) { by norm_num() }
 theorem nat_not_le(): ¬(Nat::pow(2, 65) <= Nat::pow(3, 40)) { by norm_num() }
 theorem int_sum(): Int::sub(OfNat(3), OfNat(10)) = NegSucc(6) { by norm_num() }
 theorem int_lt(): Int::Lt(NegSucc(99), OfNat(0)) { by norm_num() }
