@@ -53,7 +53,7 @@ gates=false
 # step 4). `--start <budget>:<argument>`: after the comparison, the
 # translated program started (`Program::lower_started`) at that stack
 # budget with that word argument and run on the start probes' machine
-# (`start_report`, lib/_tests/native/bytes_level/bytes_level_gate_starts.hthr).
+# (`start_report`, lib/_tests/native/bytes_level/bytes_level_gate_start_tests.hthr).
 deep=false
 starts=()
 wanted=()
@@ -148,7 +148,7 @@ while IFS=$'\t' read -r module function symbol entries; do
   fi
   probe="$probe_dir/${symbol}_compare.hthr"
   printf 'import %s;\nimport function_ir;\nimport bytes_level;\nimport bytes_level_from_function_ir;\nimport bytes_level_compare;\n' "$defs" > "$probe"
-  (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_starts;\n' >> "$probe"
+  (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_start_tests;\n' >> "$probe"
   prefix="${symbol}_native"
   term="compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
   if ! line=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
