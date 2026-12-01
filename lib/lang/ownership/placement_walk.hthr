@@ -1,0 +1,1364 @@
+// What the leaf stages share about reading the environment
+// (docs/language/ownership-design.md §3.2, §25.8): under `StageRel`
+// (placement_seam.hthr), a variable's slot is the slot at its cell's level
+// (`var_slot`), a word slot reads its plain value's word (`word_slot`), a
+// reference slot its live block's located part (`ref_slot`), an atom's
+// word is level 2's index of it (`atom_runs`), and a place's walk runs to
+// the reference level 2's selections reach (`locate_runs`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import pair;
+import bitvec;
+import bitvec_nat;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_stages;
+import bytes_memory;
+import bytes_level;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+
+import x86_64;
+import x86_64_store;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+
+// ---------------------------------------------------------------------------
+// Variables: the slot at the cell's level
+
+// The slot at a level holds the cell at the same level.
+theorem slots_nth(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, ss: List<PSlot>):
+    (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → (k: Nat) → (s: PSlot) → ss.nth(k) = Some(s) →
+    Exists<Cell(tys)>(λ c => (cs.nth(k) = Some(c)) ∧ SlotHolds(tys, strs, inj, h, s, c, l))
+{
+    match ss {
+        Nil => λ cs _ k s never => absurd(never),
+        Cons(s0, sr) => λ cs => (match cs as λ c2 => SlotsHold(tys, strs, inj, h, Cons(s0, sr), c2, l) → (k: Nat) → (s: PSlot) → (Cons(s0, sr)).nth(k) = Some(s) →
+                Exists<Cell(tys)>(λ c => (c2.nth(k) = Some(c)) ∧ SlotHolds(tys, strs, inj, h, s, c, l)) {
+            Nil => λ f => false_elim(f),
+            Cons(c0, cr) => λ hs k => (match k as λ k2 => (s: PSlot) → (Cons(s0, sr)).nth(k2) = Some(s) →
+                    Exists<Cell(tys)>(λ c => ((Cons(c0, cr)).nth(k2) = Some(c)) ∧ SlotHolds(tys, strs, inj, h, s, c, l)) {
+                Zero => λ s e => Exists(c0, ⟨refl, j(Option::some_inj(s0, s, e), λ x _ => SlotHolds(tys, strs, inj, h, x, c0, l), hs.left)⟩),
+                Succ(k1) => λ s e => slots_nth(tys, strs, inj, h, l, sr, cr, hs.right, k1, s, e),
+            }),
+        }),
+    }
+}
+
+theorem cells_len(tys: Nat → Type, en: REnv(tys)): (en.args ++ en.locs.rev()).len() = en.args.len() + en.locs.len() {
+    trans(en.args.len_append(en.locs.rev()), cong_fn(λ (n: Nat) => en.args.len() + n, en.locs.rev_len()))
+}
+
+theorem leb_lt(a, b: Nat, e: (a + 1).leb(b) = True): a < b { omega(e) }
+
+theorem leb_lt3(a, j, b: Nat, e: (a + j + 1).leb(b) = True): a + j < b { omega(e) }
+
+// The cell a variable with a slot reads: at the slot's level, so its slot
+// holds it, and it is among the environment's cells.
+record VarAt(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), m: Mach(tys), l: Locals, v: Var, s: PSlot) {
+    holds: SlotHolds(tys, strs, inj, h, s, REnv::get(tys, m.env, v), l),
+    mem: Mem(REnv::get(tys, m.env, v), m.env.args ++ m.env.locs.rev()),
+}
+
+theorem var_at_nth(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, m: Mach(tys), l: Locals, v: Var, s: PSlot, k: Nat,
+    at: (m.env.args ++ m.env.locs.rev()).nth(k) = Some(REnv::get(tys, m.env, v)), sh: SlotHolds(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), l)):
+    VarAt(tys, strs, inj, m.heap, m, l, v, s)
+{
+    VarAt(holds := sh, mem := List::nth_mem(m.env.args ++ m.env.locs.rev(), k, REnv::get(tys, m.env, v), at))
+}
+
+theorem var_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, got: e.get(v) = Some(s)): VarAt(tys, strs, inj, m.heap, m, c.locals, v, s)
+{
+    let cs = m.env.args ++ m.env.locs.rev();
+    let lens: (e.vars.len() = cs.len()) = holds_len(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds);
+    let cl = cells_len(tys, m.env);
+    let na = rel.na;
+    (match v as λ x => e.get(x) = Some(s) → VarAt(tys, strs, inj, m.heap, m, c.locals, x, s) {
+        Arg(i) => λ g => (match hl: (i + 1).leb(e.na) as λ b => (match b { True => Some(i), False => None }).and_then(λ k => e.vars.nth(k)) = Some(s) →
+                VarAt(tys, strs, inj, m.heap, m, c.locals, Arg(i), s) {
+            False => λ never => absurd(never),
+            True => λ g2 => {
+                let found = slots_nth(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds, i, s, g2);
+                let lt: (i < m.env.args.len()) = { let q = leb_lt(i, e.na, hl); omega(q, na) };
+                let at_args: (m.env.args.nth(i) = Some(found.witness)) = trans(sym(m.env.args.nth_append_below(m.env.locs.rev(), i, lt)), found.proof.left);
+                let is_get: (REnv::get(tys, m.env, Arg(i)) = found.witness) = cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), at_args);
+                var_at_nth(tys, strs, inj, m, c.locals, Arg(i), s, i, j(sym(is_get), λ x _ => cs.nth(i) = Some(x), found.proof.left),
+                    j(sym(is_get), λ x _ => SlotHolds(tys, strs, inj, m.heap, s, x, c.locals), found.proof.right))
+            },
+        })(g),
+        Loc(jj) => λ g => (match hl: (e.na + jj + 1).leb(e.vars.len()) as λ b => (match b { True => Some(e.vars.len() - 1 - jj), False => None }).and_then(λ k => e.vars.nth(k)) = Some(s) →
+                VarAt(tys, strs, inj, m.heap, m, c.locals, Loc(jj), s) {
+            False => λ never => absurd(never),
+            True => λ g2 => {
+                let k = e.vars.len() - 1 - jj;
+                let found = slots_nth(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds, k, s, g2);
+                let q = leb_lt3(e.na, jj, e.vars.len(), hl);
+                let r = m.env.locs.len() - 1 - jj;
+                let kk: (k = r + m.env.args.len()) = omega(q, lens, cl, na);
+                let rr: (r + jj + 1 = m.env.locs.len()) = omega(q, lens, cl, na);
+                let at_locs: (cs.nth(k) = m.env.locs.nth(jj)) = trans(cong_fn(λ (n: Nat) => cs.nth(n), kk),
+                    trans(m.env.args.nth_append_r(m.env.locs.rev(), r), m.env.locs.nth_rev(r, jj, rr)));
+                let at2: (m.env.locs.nth(jj) = Some(found.witness)) = trans(sym(at_locs), found.proof.left);
+                let is_get: (REnv::get(tys, m.env, Loc(jj)) = found.witness) = cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), at2);
+                var_at_nth(tys, strs, inj, m, c.locals, Loc(jj), s, k, j(sym(is_get), λ x _ => cs.nth(k) = Some(x), found.proof.left),
+                    j(sym(is_get), λ x _ => SlotHolds(tys, strs, inj, m.heap, s, x, c.locals), found.proof.right))
+            },
+        })(g),
+    })(got)
+}
+
+// The cell is good, so live: its slot is.
+theorem var_is(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, got: e.get(v) = Some(s)):
+    SlotIs(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals)
+{
+    let va = var_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, v, s, got);
+    va.holds((rel.good(REnv::get(tys, m.env, v), va.mem)).left)
+}
+
+// A slot's ids are below `next`.
+theorem slot_below(e: PEnv, next: Nat, b: e.Below(next), v: Var, s: PSlot, got: e.get(v) = Some(s)): (t: Typed) → Mem(t, s.ids) → t.id < next {
+    (match v as λ x => e.get(x) = Some(s) → (t: Typed) → Mem(t, s.ids) → t.id < next {
+        Arg(i) => λ g => (match (i + 1).leb(e.na) as λ bb => (match bb { True => Some(i), False => None }).and_then(λ k => e.vars.nth(k)) = Some(s) →
+                (t: Typed) → Mem(t, s.ids) → t.id < next {
+            False => λ never => absurd(never),
+            True => λ g2 => b(i, s, g2),
+        })(g),
+        Loc(jj) => λ g => (match (e.na + jj + 1).leb(e.vars.len()) as λ bb => (match bb { True => Some(e.vars.len() - 1 - jj), False => None }).and_then(λ k => e.vars.nth(k)) = Some(s) →
+                (t: Typed) → Mem(t, s.ids) → t.id < next {
+            False => λ never => absurd(never),
+            True => λ g2 => b(e.vars.len() - 1 - jj, s, g2),
+        })(g),
+    })(got)
+}
+
+// ---------------------------------------------------------------------------
+// Slots' shapes, and what a slot's lowered value is
+
+theorem word_ids(s: PSlot, t: Typed, w: s.word() = Some(t)): (s.ids = [t]) ∧ (t.kind = WordKind) {
+    (match s.ids as λ ids => (match ids { Cons(t0, rest) => match rest { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }, Nil => None }) = Some(t) →
+            (ids = [t]) ∧ (t.kind = WordKind) {
+        Nil => λ never => absurd(never),
+        Cons(t0, rest) => (match rest as λ r => (match r { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }) = Some(t) →
+                (Cons(t0, r) = [t]) ∧ (t.kind = WordKind) {
+            Cons(_, _) => λ never => absurd(never),
+            Nil => (match hk: t0.kind as λ kd => (match kd { WordKind => Some(t0), RefKind => None }) = Some(t) → (Cons(t0, Nil<Typed>) = [t]) ∧ (t.kind = WordKind) {
+                RefKind => λ never => absurd(never),
+                WordKind => λ e => {
+                    let same = Option::some_inj(t0, t, e);
+                    ⟨cong_fn(λ (x: Typed) => [x], same), j(same, λ x _ => x.kind = WordKind, hk)⟩
+                },
+            }),
+        }),
+    })(w)
+}
+
+theorem ref_ids(s: PSlot, t: Typed, w: s.reference() = Some(t)): Exists<List<Typed>>(λ rest => (s.ids = Cons(t, rest)) ∧ (t.kind = RefKind)) {
+    (match s.ids as λ ids => (match ids { Cons(t0, _) => match t0.kind { RefKind => Some(t0), WordKind => None }, Nil => None }) = Some(t) →
+            Exists<List<Typed>>(λ rest => (ids = Cons(t, rest)) ∧ (t.kind = RefKind)) {
+        Nil => λ never => absurd(never),
+        Cons(t0, rest) => (match hk: t0.kind as λ kd => (match kd { RefKind => Some(t0), WordKind => None }) = Some(t) →
+                Exists<List<Typed>>(λ r2 => (Cons(t0, rest) = Cons(t, r2)) ∧ (t.kind = RefKind)) {
+            WordKind => λ never => absurd(never),
+            RefKind => λ e => {
+                let same = Option::some_inj(t0, t, e);
+                Exists(rest, ⟨cong_fn(λ (x: Typed) => Cons(x, rest), same), j(same, λ x _ => x.kind = RefKind, hk)⟩)
+            },
+        }),
+    })(w)
+}
+
+// A word id reads its word.
+theorem read_word(l: Locals, t: Typed, k: t.kind = WordKind): l.read(t) = Some(x86_64_call_contract::Word(l.word(t.id))) {
+    j(sym(k), λ kd _ => (match kd { WordKind => Some(x86_64_call_contract::Word(l.word(t.id))), RefKind => l.refs(t.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) })
+        = Some(x86_64_call_contract::Word(l.word(t.id))), refl)
+}
+
+theorem read_values_cons(t: Typed, rest: List<Typed>, l: Locals, vs: List<x86_64_call_contract::Value>, e: read_values(Cons(t, rest), l) = Some(vs)):
+    Exists<x86_64_call_contract::Value>(λ x => Exists<List<x86_64_call_contract::Value>>(λ xs => (l.read(t) = Some(x)) ∧ ((read_values(rest, l) = Some(xs)) ∧ (vs = Cons(x, xs)))))
+{
+    (match h1: l.read(t) as λ o => o.and_then(λ (x: x86_64_call_contract::Value) => read_values(rest, l).and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs)))) = Some(vs) →
+            Exists<x86_64_call_contract::Value>(λ x => Exists<List<x86_64_call_contract::Value>>(λ xs => (l.read(t) = Some(x)) ∧ ((read_values(rest, l) = Some(xs)) ∧ (vs = Cons(x, xs))))) {
+        None => λ never => absurd(never),
+        Some(x) => λ e2 => (match h2: read_values(rest, l) as λ o2 => o2.and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs))) = Some(vs) →
+                Exists<x86_64_call_contract::Value>(λ x1 => Exists<List<x86_64_call_contract::Value>>(λ xs => (l.read(t) = Some(x1)) ∧ ((read_values(rest, l) = Some(xs)) ∧ (vs = Cons(x1, xs))))) {
+            None => λ never => absurd(never),
+            Some(xs) => λ e3 => Exists(x, Exists(xs, ⟨h1, ⟨h2, sym(Option::some_inj(Cons(x, xs), vs, e3))⟩⟩)),
+        })(e2),
+    })(e)
+}
+
+fn val_word(v: x86_64_call_contract::Value) → BitVec(64) { match v { Word(w) => w, Ref(_) => BitVec::zero() } }
+
+fn val_is_ref(v: x86_64_call_contract::Value) → Bool { match v { Word(_) => False, Ref(_) => True } }
+
+fn val_loc(v: x86_64_call_contract::Value) → Loc { match v { Word(_) => Loc(0, 0), Ref(loc) => loc } }
+
+fn head_or(vs: List<x86_64_call_contract::Value>) → x86_64_call_contract::Value { match vs { Nil => x86_64_call_contract::Word(BitVec::zero()), Cons(v, _) => v } }
+
+fn tail_of(vs: List<x86_64_call_contract::Value>) → List<x86_64_call_contract::Value> { match vs { Nil => Nil, Cons(_, r) => r } }
+
+// A reference lowered: its block live, its selections located at a part
+// with a layout, a reference to the image there, and a sequence's length.
+record RefLowered(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, r: level2::Ref, o: Obj(tys), vs: List<x86_64_call_contract::Value>) {
+    pr: Pair<Nat, Dyn(tys)>,
+    at: Sel::locate(tys, strs, o.val, r.sels, 0) = Some(pr),
+    head: head_or(vs) = x86_64_call_contract::Ref(Loc(inj(r.b), pr.fst)),
+    laid: (Shape::layout(tys, strs, pr.snd.code) = LNone) → False,
+    seq: (el: Shape) → (sz: Nat) → (wc: Option<Shape>) → Shape::layout(tys, strs, pr.snd.code) = LSeq(el, sz, wc) →
+        tail_of(vs) = [x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, pr.snd)))],
+    rec: (fs: List<Shape>) → Shape::layout(tys, strs, pr.snd.code) = LRecord(fs) → tail_of(vs) = Nil,
+}
+
+theorem ref_lowered(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, r: level2::Ref, ob: Option<Obj(tys)>, vs: List<x86_64_call_contract::Value>,
+    e: Ref::lower(tys, strs, inj, r, ob) = Some(vs)): Exists<Obj(tys)>(λ o => (ob = Some(o)) ∧ RefLowered(tys, strs, inj, r, o, vs))
+{
+    (match ob as λ b => Ref::lower(tys, strs, inj, r, b) = Some(vs) → Exists<Obj(tys)>(λ o => (b = Some(o)) ∧ RefLowered(tys, strs, inj, r, o, vs)) {
+        None => λ never => absurd(never),
+        Some(o) => λ e1 => (match hat: Sel::locate(tys, strs, o.val, r.sels, 0) as λ q => (match q as λ _ => Option<List<x86_64_call_contract::Value>> {
+                    None => None,
+                    Some(at) => match Shape::layout(tys, strs, at.snd.code) as λ _ => Option<List<x86_64_call_contract::Value>> {
+                        LSeq(_, _, _) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                        LRecord(_) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst))]),
+                        LNone => None,
+                    },
+                }) = Some(vs) → Exists<Obj(tys)>(λ o2 => (Some(o) = Some(o2)) ∧ RefLowered(tys, strs, inj, r, o2, vs)) {
+            None => λ never => absurd(never),
+            Some(at) => (match hl: Shape::layout(tys, strs, at.snd.code) as λ lay => (match lay as λ _ => Option<List<x86_64_call_contract::Value>> {
+                        LSeq(_, _, _) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                        LRecord(_) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst))]),
+                        LNone => None,
+                    }) = Some(vs) → Exists<Obj(tys)>(λ o2 => (Some(o) = Some(o2)) ∧ RefLowered(tys, strs, inj, r, o2, vs)) {
+                LNone => λ never => absurd(never),
+                LSeq(_, _, _) => λ e2 => {
+                    let ve = sym(Option::some_inj([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))], vs, e2));
+                    Exists(o, ⟨refl, RefLowered(pr := at, at := hat,
+                        head := cong_fn(head_or, ve),
+                        laid := λ none => absurd(trans(sym(hl), none)),
+                        seq := λ el sz wc _ => cong_fn(tail_of, ve),
+                        rec := λ fs l2 => absurd(trans(sym(hl), l2)))⟩)
+                },
+                LRecord(_) => λ e2 => {
+                    let ve = sym(Option::some_inj([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst))], vs, e2));
+                    Exists(o, ⟨refl, RefLowered(pr := at, at := hat,
+                        head := cong_fn(head_or, ve),
+                        laid := λ none => absurd(trans(sym(hl), none)),
+                        seq := λ el sz wc l2 => absurd(trans(sym(hl), l2)),
+                        rec := λ fs _ => cong_fn(tail_of, ve))⟩)
+                },
+            }),
+        })(e1),
+    })(e)
+}
+
+// A word slot: its cell is plain, of the slot's code, and its id reads
+// the value's word.
+record WordSlot(tys: Nat → Type, s: PSlot, c: Cell(tys), l: Locals, t: Typed) {
+    d: Dyn(tys),
+    plain: c.v = Plain(d),
+    code: d.code = s.code,
+    sized: (d.code.word_size()).is_some() = True,
+    word: l.word(t.id) = BitVec::ofNat(Dyn::index(tys, d)),
+}
+
+theorem word_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals, is: SlotIs(tys, strs, inj, h, s, c, l),
+    t: Typed, w: s.word() = Some(t)): WordSlot(tys, s, c, l, t)
+{
+    let ids = word_ids(s, t, w);
+    let rv: (read_values(s.ids, l) = Some([x86_64_call_contract::Word(l.word(t.id))])) =
+        j(sym(ids.left), λ x _ => read_values(x, l) = Some([x86_64_call_contract::Word(l.word(t.id))]),
+            cong_fn(λ (o: Option<x86_64_call_contract::Value>) => o.and_then(λ (x: x86_64_call_contract::Value) => Some([x])), read_word(l, t, ids.right)));
+    let low: (value_lower(tys, strs, inj, h, c.v) = Some([x86_64_call_contract::Word(l.word(t.id))])) = trans(sym(is.reads), rv);
+    (match cv: c.v as λ v => value_lower(tys, strs, inj, h, v) = Some([x86_64_call_contract::Word(l.word(t.id))]) →
+            (Value::get(tys, strs, h, v, Nil)).map(λ (d: Dyn(tys)) => d.code) = Some(s.code) → WordSlot(tys, s, c, l, t) {
+        Plain(d) => λ lw cd => (match hz: d.code.word_size() as λ z => (match z as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))]), None => None })
+                = Some([x86_64_call_contract::Word(l.word(t.id))]) → WordSlot(tys, s, c, l, t) {
+            None => λ never => absurd(never),
+            Some(_) => λ e => WordSlot(d := d, plain := cv, code := Option::some_inj(d.code, s.code, cd),
+                sized := j(sym(hz), λ z _ => z.is_some() = True, refl),
+                word := sym(cong_fn(λ (vs: List<x86_64_call_contract::Value>) => val_word(head_or(vs)),
+                    Option::some_inj([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))], [x86_64_call_contract::Word(l.word(t.id))], e)))),
+        })(lw),
+        Refer(r) => λ lw _ => {
+            let rl = ref_lowered(tys, strs, inj, r, level2::Heap::obj(tys, h, r.b), [x86_64_call_contract::Word(l.word(t.id))], lw);
+            absurd(cong_fn(val_is_ref, rl.proof.right.head))
+        },
+    })(low, is.coded)
+}
+
+theorem read_is_word(l: Locals, t: Typed, w0: BitVec(64), e: l.read(t) = Some(x86_64_call_contract::Word(w0))): (t.kind = WordKind) ∧ (l.word(t.id) = w0) {
+    (match hk: t.kind as λ kd => (match kd { WordKind => Some(x86_64_call_contract::Word(l.word(t.id))), RefKind => l.refs(t.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) })
+            = Some(x86_64_call_contract::Word(w0)) → (t.kind = WordKind) ∧ (l.word(t.id) = w0) {
+        WordKind => λ e2 => ⟨hk, cong_fn(val_word, Option::some_inj(x86_64_call_contract::Word(l.word(t.id)), x86_64_call_contract::Word(w0), e2))⟩,
+        RefKind => λ e2 => false_elim((match l.refs(t.id) as λ o => o.map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) = Some(x86_64_call_contract::Word(w0)) → False {
+            None => λ never => absurd(never),
+            Some(loc) => λ e3 => absurd(cong_fn(val_is_ref, Option::some_inj(x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(w0), e3))),
+        })(e2)),
+    })(e)
+}
+
+theorem read_ref_map(l: Locals, t: Typed, kd: t.kind = RefKind): l.read(t) = l.refs(t.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) {
+    j(sym(kd), λ k _ => (match k { WordKind => Some(x86_64_call_contract::Word(l.word(t.id))), RefKind => l.refs(t.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) })
+        = l.refs(t.id).map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)), refl)
+}
+
+theorem read_is_ref(l: Locals, t: Typed, kd: t.kind = RefKind, x: x86_64_call_contract::Value, e: l.read(t) = Some(x)):
+    Exists<Loc>(λ loc => (l.refs(t.id) = Some(loc)) ∧ (x = x86_64_call_contract::Ref(loc)))
+{
+    (match hr: l.refs(t.id) as λ o => o.map(λ (loc: Loc) => x86_64_call_contract::Ref(loc)) = Some(x) → Exists<Loc>(λ loc => (l.refs(t.id) = Some(loc)) ∧ (x = x86_64_call_contract::Ref(loc))) {
+        None => λ never => absurd(never),
+        Some(loc) => λ e2 => Exists(loc, ⟨hr, sym(Option::some_inj(x86_64_call_contract::Ref(loc), x, e2))⟩),
+    })(trans(sym(read_ref_map(l, t, kd)), e))
+}
+
+// A live object with no holes reads as its value.
+theorem fill_nil(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), fuel: Nat, d: Dyn(tys)): Obj::fill(tys, strs, h, fuel, d, Nil) = Some(d) {
+    match fuel { Zero => refl, Succ(_) => refl }
+}
+
+theorem heap_val(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), b: Nat, o: Obj(tys), ob: level2::Heap::obj(tys, h, b) = Some(o), holes: o.holes = Nil):
+    Heap::val(tys, strs, h, b) = Some(o.val)
+{
+    let filled: (Obj::read(tys, strs, h, h.len(), o) = Some(o.val)) = j(sym(holes), λ hs _ => Obj::fill(tys, strs, h, h.len(), o.val, hs) = Some(o.val), fill_nil(tys, strs, h, h.len(), o.val));
+    j(sym(ob), λ x _ => (match x as λ _ => Option<Dyn(tys)> { Some(o2) => Obj::read(tys, strs, h, h.len(), o2), None => None }) = Some(o.val), filled)
+}
+
+// Read at selections: some exactly where they fit.
+theorem sel_get_some(tys: Nat → Type, strs: Strs(tys), ss: List<Sel>, d, x: Dyn(tys), e: Sel::get(tys, strs, ss, d) = Some(x)):
+    (Sel::fit(tys, strs, ss, d) = True) ∧ (x = Sel::read_at(tys, strs, ss, d))
+{
+    (match hf: Sel::fit(tys, strs, ss, d) as λ b => (match b as λ _ => Option<Dyn(tys)> { True => Some(Sel::read_at(tys, strs, ss, d)), False => None }) = Some(x) →
+            (Sel::fit(tys, strs, ss, d) = True) ∧ (x = Sel::read_at(tys, strs, ss, d)) {
+        False => λ never => absurd(never),
+        True => λ e2 => ⟨hf, sym(Option::some_inj(Sel::read_at(tys, strs, ss, d), x, e2))⟩,
+    })(e)
+}
+
+theorem sel_get_fit(tys: Nat → Type, strs: Strs(tys), ss: List<Sel>, d: Dyn(tys), f: Sel::fit(tys, strs, ss, d) = True): Sel::get(tys, strs, ss, d) = Some(Sel::read_at(tys, strs, ss, d)) {
+    j(sym(f), λ b _ => (match b as λ _ => Option<Dyn(tys)> { True => Some(Sel::read_at(tys, strs, ss, d)), False => None }) = Some(Sel::read_at(tys, strs, ss, d)), refl)
+}
+
+theorem map_code_some(tys: Nat → Type, o: Option<Dyn(tys)>, c: Shape, e: o.map(λ (d: Dyn(tys)) => d.code) = Some(c)): Exists<Dyn(tys)>(λ d => (o = Some(d)) ∧ (d.code = c)) {
+    (match o as λ q => q.map(λ (d: Dyn(tys)) => d.code) = Some(c) → Exists<Dyn(tys)>(λ d => (q = Some(d)) ∧ (d.code = c)) {
+        None => λ never => absurd(never),
+        Some(d) => λ e2 => Exists(d, ⟨refl, Option::some_inj(d.code, c, e2)⟩),
+    })(e)
+}
+
+// A reference slot: its cell refers to a live block, its selections fit
+// and are located there, its first id the reference to that image, its
+// second (a sequence's) the length.
+record RefSlot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals, t: Typed) {
+    rf: level2::Ref,
+    o: Obj(tys),
+    pr: Pair<Nat, Dyn(tys)>,
+    refer: c.v = Refer(rf),
+    obj: level2::Heap::obj(tys, h, rf.b) = Some(o),
+    at: Sel::locate(tys, strs, o.val, rf.sels, 0) = Some(pr),
+    fit: Sel::fit(tys, strs, rf.sels, o.val) = True,
+    code: pr.snd.code = s.code,
+    place: l.refs(t.id) = Some(Loc(inj(rf.b), pr.fst)),
+    laid: (Shape::layout(tys, strs, pr.snd.code) = LNone) → False,
+    len: (l1: Typed) → (rest: List<Typed>) → s.ids = Cons(t, Cons(l1, rest)) → l.word(l1.id) = BitVec::ofNat(Dyn::len(tys, strs, pr.snd)),
+    seq: (el: Shape) → (sz: Nat) → (wc: Option<Shape>) → Shape::layout(tys, strs, pr.snd.code) = LSeq(el, sz, wc) →
+        Exists<Typed>(λ l1 => Exists<List<Typed>>(λ rest => s.ids = Cons(t, Cons(l1, rest)))),
+}
+
+fn ids_second(ids: List<Typed>) → Option<Typed> { match ids { Cons(_, rest) => match rest { Cons(l1, _) => Some(l1), Nil => None }, Nil => None } }
+
+theorem ref_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, injects: HeapInjects(tys, strs, inj, h, hb),
+    s: PSlot, c: Cell(tys), l: Locals, is: SlotIs(tys, strs, inj, h, s, c, l), t: Typed, w: s.reference() = Some(t)): RefSlot(tys, strs, inj, h, s, c, l, t)
+{
+    let ids = ref_ids(s, t, w);
+    let rest = ids.witness;
+    let sid = ids.proof.left;
+    let kd = ids.proof.right;
+    (match hv: value_lower(tys, strs, inj, h, c.v) as λ q => q.is_some() = True → read_values(s.ids, l) = q → RefSlot(tys, strs, inj, h, s, c, l, t) {
+        None => λ never _ => absurd(never),
+        Some(vs) => λ _ rd => {
+            let rc = read_values_cons(t, rest, l, vs, j(sid, λ x _ => read_values(x, l) = Some(vs), rd));
+            let x = rc.witness;
+            let xs = rc.proof.witness;
+            let parts = rc.proof.proof;
+            let rr = read_is_ref(l, t, kd, x, parts.left);
+            let vs_is: (vs = Cons(x86_64_call_contract::Ref(rr.witness), xs)) = trans(parts.right.right, cong_fn(λ (y: x86_64_call_contract::Value) => Cons(y, xs), rr.proof.right));
+            (match cv: c.v as λ v => value_lower(tys, strs, inj, h, v) = Some(vs) → (Value::get(tys, strs, h, v, Nil)).map(λ (d: Dyn(tys)) => d.code) = Some(s.code) →
+                    RefSlot(tys, strs, inj, h, s, c, l, t) {
+                Plain(d) => λ lw _ => false_elim((match d.code.word_size() as λ z => (match z as λ _ => Option<List<x86_64_call_contract::Value>> {
+                            Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))]), None => None }) = Some(vs) → False {
+                    None => λ never => absurd(never),
+                    Some(_) => λ e => absurd(cong_fn(λ (q: List<x86_64_call_contract::Value>) => val_is_ref(head_or(q)),
+                        trans(Option::some_inj([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))], vs, e), vs_is))),
+                })(lw)),
+                Refer(rf) => λ lw cd => {
+                    let rl0 = ref_lowered(tys, strs, inj, rf, level2::Heap::obj(tys, h, rf.b), vs, lw);
+                    let o = rl0.witness;
+                    let ob = rl0.proof.left;
+                    let rl = rl0.proof.right;
+                    let holes = (injects.left(rf.b, o, ob)).left;
+                    let hval = heap_val(tys, strs, h, rf.b, o, ob, holes);
+                    let got0: ((Value::get(tys, strs, h, Refer(rf), Nil)) = Sel::get(tys, strs, rf.sels ++ Nil, o.val)) =
+                        cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => Option<Dyn(tys)> { Some(d) => Sel::get(tys, strs, rf.sels ++ Nil, d), None => None }, hval);
+                    let got: ((Value::get(tys, strs, h, Refer(rf), Nil)) = Sel::get(tys, strs, rf.sels, o.val)) =
+                        trans(got0, cong_fn(λ (ss: List<Sel>) => Sel::get(tys, strs, ss, o.val), rf.sels.append_nil()));
+                    let mc = map_code_some(tys, Sel::get(tys, strs, rf.sels, o.val), s.code, j(got, λ q _ => q.map(λ (d: Dyn(tys)) => d.code) = Some(s.code), cd));
+                    let sg = sel_get_some(tys, strs, rf.sels, o.val, mc.witness, mc.proof.left);
+                    let rd_at = locate_reads(tys, strs, rf.sels, o.val, 0, rl.pr, rl.at);
+                    let code: (rl.pr.snd.code = s.code) = trans(cong_fn(λ (d: Dyn(tys)) => d.code, trans(rd_at, sym(sg.right))), mc.proof.right);
+                    let headloc: (x86_64_call_contract::Ref(rr.witness) = x86_64_call_contract::Ref(Loc(inj(rf.b), rl.pr.fst))) =
+                        trans(cong_fn(head_or, sym(vs_is)), rl.head);
+                    let place: (l.refs(t.id) = Some(Loc(inj(rf.b), rl.pr.fst))) = trans(rr.proof.left, cong_fn(λ (q: x86_64_call_contract::Value) => Some(val_loc(q)), headloc));
+                    let tail_xs: (tail_of(vs) = xs) = cong_fn(tail_of, vs_is);
+                    RefSlot(rf := rf, o := o, pr := rl.pr, refer := cv, obj := ob, at := rl.at, fit := sg.left, code := code, place := place, laid := rl.laid,
+                        len := λ l1 rest2 e3 => {
+                            let rest_is: (rest = Cons(l1, rest2)) = cong_fn(λ (q: List<Typed>) => match q { Nil => Nil, Cons(_, r) => r }, trans(sym(sid), e3));
+                            let rc2 = read_values_cons(l1, rest2, l, xs, j(rest_is, λ q _ => read_values(q, l) = Some(xs), parts.right.left));
+                            (match hl: Shape::layout(tys, strs, rl.pr.snd.code) as λ lay => Shape::layout(tys, strs, rl.pr.snd.code) = lay → l.word(l1.id) = BitVec::ofNat(Dyn::len(tys, strs, rl.pr.snd)) {
+                                LNone => λ e4 => false_elim(rl.laid(e4)),
+                                LRecord(fs) => λ e4 => absurd(trans(sym(trans(sym(tail_xs), rl.rec(fs, e4))), rc2.proof.proof.right.right)),
+                                LSeq(el, sz, wc) => λ e4 => {
+                                    let xs_is: (xs = [x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, rl.pr.snd)))]) = trans(sym(tail_xs), rl.seq(el, sz, wc, e4));
+                                    let y_is: (rc2.witness = x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, rl.pr.snd)))) =
+                                        cong_fn(head_or, trans(sym(rc2.proof.proof.right.right), xs_is));
+                                    (read_is_word(l, l1, BitVec::ofNat(Dyn::len(tys, strs, rl.pr.snd)), trans(rc2.proof.proof.left, cong_fn(λ (q: x86_64_call_contract::Value) => Some(q), y_is)))).right
+                                },
+                            })(refl)
+                        },
+                        seq := λ el sz wc e4 => {
+                            let xs_is: (xs = [x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, rl.pr.snd)))]) = trans(sym(tail_xs), rl.seq(el, sz, wc, e4));
+                            (match rest as λ q => read_values(q, l) = Some(xs) → s.ids = Cons(t, q) → Exists<Typed>(λ l1 => Exists<List<Typed>>(λ r2 => s.ids = Cons(t, Cons(l1, r2)))) {
+                                Nil => λ e5 _ => absurd(trans(sym(xs_is), sym(Option::some_inj(Nil, xs, e5)))),
+                                Cons(l1, r2) => λ _ e6 => Exists(l1, Exists(r2, e6)),
+                            })(parts.right.left, sid)
+                        })
+                },
+            })(hv, is.coded)
+        },
+    })(is.lowers, is.reads)
+}
+
+// ---------------------------------------------------------------------------
+// Words: sizes, and a word's bytes read back
+
+// A word with a size: 8, 16, 32 or 64 bits, one, two, four or eight bytes.
+fn SizeIs(b, s: Nat) → Type { ((b = 8) ∧ (s = 1)) ∨ (((b = 16) ∧ (s = 2)) ∨ (((b = 32) ∧ (s = 4)) ∨ ((b = 64) ∧ (s = 8)))) }
+
+theorem Width::size_cases(w: Width, s: Nat, sized: w.size() = Some(s)): Exists<Nat>(λ b => (w = WBits(b)) ∧ SizeIs(b, s)) {
+    (match w as λ v => v.size() = Some(s) → Exists<Nat>(λ b => (v = WBits(b)) ∧ SizeIs(b, s)) {
+        WNat => λ never => absurd(never),
+        WBits(n) => λ e => (match h8: n.same(8) as λ b => (match b { True => Some(1), False => match n.same(16) { True => Some(2), False => match n.same(32) { True => Some(4),
+                False => match n.same(64) { True => Some(8), False => None } } } }) = Some(s) → Exists<Nat>(λ b2 => (WBits(n) = WBits(b2)) ∧ SizeIs(b2, s)) {
+            True => λ e1 => Exists(n, ⟨refl, Inl(⟨n.same_sound(8, h8), sym(Option::some_inj(1, s, e1))⟩)⟩),
+            False => λ e1 => (match h16: n.same(16) as λ b => (match b { True => Some(2), False => match n.same(32) { True => Some(4),
+                    False => match n.same(64) { True => Some(8), False => None } } }) = Some(s) → Exists<Nat>(λ b2 => (WBits(n) = WBits(b2)) ∧ SizeIs(b2, s)) {
+                True => λ e2 => Exists(n, ⟨refl, Inr(Inl(⟨n.same_sound(16, h16), sym(Option::some_inj(2, s, e2))⟩))⟩),
+                False => λ e2 => (match h32: n.same(32) as λ b => (match b { True => Some(4), False => match n.same(64) { True => Some(8), False => None } }) = Some(s) →
+                        Exists<Nat>(λ b2 => (WBits(n) = WBits(b2)) ∧ SizeIs(b2, s)) {
+                    True => λ e3 => Exists(n, ⟨refl, Inr(Inr(Inl(⟨n.same_sound(32, h32), sym(Option::some_inj(4, s, e3))⟩)))⟩),
+                    False => λ e3 => (match h64: n.same(64) as λ b => (match b { True => Some(8), False => None }) = Some(s) → Exists<Nat>(λ b2 => (WBits(n) = WBits(b2)) ∧ SizeIs(b2, s)) {
+                        True => λ e4 => Exists(n, ⟨refl, Inr(Inr(Inr(⟨n.same_sound(64, h64), sym(Option::some_inj(8, s, e4))⟩)))⟩),
+                        False => λ never => absurd(never),
+                    })(e3),
+                })(e2),
+            })(e1),
+        })(e),
+    })(sized)
+}
+
+theorem Shape::size_cases(c: Shape, s: Nat, sized: c.word_size() = Some(s)): Exists<Nat>(λ b => (c = SWord(WBits(b))) ∧ SizeIs(b, s)) {
+    (match c as λ v => v.word_size() = Some(s) → Exists<Nat>(λ b => (v = SWord(WBits(b))) ∧ SizeIs(b, s)) {
+        SWord(w) => λ e => { let q = Width::size_cases(w, s, e); Exists(q.witness, ⟨cong_fn(λ (x: Width) => SWord(x), q.proof.left), q.proof.right⟩) },
+        SNamed(_) => λ never => absurd(never),
+    })(sized)
+}
+
+// The shift that scales an index is the size's.
+theorem shift_pow(b, s: Nat, si: SizeIs(b, s)): Nat::pow(2, size_shift(s)) = s {
+    match si {
+        Inl(p) => j(sym(p.right), λ x _ => Nat::pow(2, size_shift(x)) = x, refl),
+        Inr(q) => match q {
+            Inl(p) => j(sym(p.right), λ x _ => Nat::pow(2, size_shift(x)) = x, refl),
+            Inr(r) => match r {
+                Inl(p) => j(sym(p.right), λ x _ => Nat::pow(2, size_shift(x)) = x, refl),
+                Inr(p) => j(sym(p.right), λ x _ => Nat::pow(2, size_shift(x)) = x, refl),
+            },
+        },
+    }
+}
+
+theorem low1(x: BitVec(64), small: x.toNat() < Nat::pow(2, 8)): word_of_bytes(low_bytes(1, x)) = x {
+    let e: (word_of_bytes(low_bytes(1, x)) = x.take_low(8, 56).zero_extend(56)) = refl;
+    trans(e, BitVec::zero_extend_take_low_of_lt(8, 56, x, small))
+}
+
+theorem low2(x: BitVec(64), small: x.toNat() < Nat::pow(2, 16)): word_of_bytes(low_bytes(2, x)) = x {
+    let e: (word_of_bytes(low_bytes(2, x)) = x.take_low(16, 48).zero_extend(48)) = refl;
+    trans(e, BitVec::zero_extend_take_low_of_lt(16, 48, x, small))
+}
+
+theorem low4(x: BitVec(64), small: x.toNat() < Nat::pow(2, 32)): word_of_bytes(low_bytes(4, x)) = x {
+    let e: (word_of_bytes(low_bytes(4, x)) = x.take_low(32, 32).zero_extend(32)) = refl;
+    trans(e, BitVec::zero_extend_take_low_of_lt(32, 32, x, small))
+}
+
+theorem low8(x: BitVec(64)): word_of_bytes(low_bytes(8, x)) = x {
+    let e: (word_of_bytes(low_bytes(8, x)) = immediate_from_bytes(imm_byte0(x), imm_byte1(x), imm_byte2(x), imm_byte3(x), imm_byte4(x), imm_byte5(x), imm_byte6(x), imm_byte7(x))) = refl;
+    trans(e, immediate_bytes_roundtrip(x))
+}
+
+theorem small_of(b, n: Nat, small: n < Nat::pow(2, b), k: Nat, e: b = k, kp: Nat::pow(2, k) <= Nat::pow(2, 64)): (BitVec::ofNat(n, n := 64)).toNat() < Nat::pow(2, k) {
+    let lt: (n < Nat::pow(2, 64)) = { let q = j(e, λ x _ => n < Nat::pow(2, x), small); omega(q, kp) };
+    let t = BitVec::toNat_ofNat(64, n, lt);
+    let q = j(e, λ x _ => n < Nat::pow(2, x), small);
+    omega(t, q)
+}
+
+// A word below its width, as its size's bytes, loads back.
+theorem word_round(b, s: Nat, si: SizeIs(b, s), n: Nat, small: n < Nat::pow(2, b)): word_of_bytes(word_bytes_at(s, n)) = BitVec::ofNat(n) {
+    let x: BitVec(64) = BitVec::ofNat(n);
+    match si {
+        Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low1(x, small_of(b, n, small, 8, p.left, { omega }))),
+        Inr(q) => match q {
+            Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low2(x, small_of(b, n, small, 16, p.left, { omega }))),
+            Inr(r) => match r {
+                Inl(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low4(x, small_of(b, n, small, 32, p.left, { omega }))),
+                Inr(p) => j(sym(p.right), λ z _ => word_of_bytes(word_bytes_at(z, n)) = x, low8(x)),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading an injected block: no reference cut, none held, nothing undefined
+
+theorem shadow_apart(b, k, n: Nat, sh: List<Pointer>): ((e: Pointer) → Mem(e, sh) → ¬(e.block = b)) →
+    (cut(sh, b, k, n) = False) ∧ (slots_within(sh, b, k, n) = Nil)
+{
+    match sh {
+        Nil => λ _ => ⟨refl, refl⟩,
+        Cons(e, rest) => λ ap => {
+            let ih = shadow_apart(b, k, n, rest, λ e2 m => ap(e2, Inr(m)));
+            let sf: (e.block.same(b) = False) = e.block.same_false_of(b, ap(e, Inl(refl)));
+            ⟨j(sym(sf), λ x _ => (((x && ((e.at + 1).leb(k + n) && (k + 1).leb(e.at + 8))) && !(x && (k.leb(e.at) && (e.at + 8).leb(k + n)))) || cut(rest, b, k, n)) = False, ih.left),
+             j(sym(sf), λ x _ => (match x && (k.leb(e.at) && (e.at + 8).leb(k + n)) as λ _ => List<x86_64_memory_contract::Slot> {
+                    True => Cons(x86_64_memory_contract::Slot(e.at - k, e.target), slots_within(rest, b, k, n)), False => slots_within(rest, b, k, n) }) = Nil, ih.right)⟩
+        },
+    }
+}
+
+theorem flags_clear(hb: x86_64_memory_contract::Heap, b: Nat, clear: (jj: Nat) → hb.undefined(b, jj) = False, n: Nat): (k: Nat) → none_set(hb.flags_at(b, k, n)) = True {
+    match n {
+        Zero => λ k => refl,
+        Succ(m) => λ k => j(sym(clear(k)), λ x _ => (!x && none_set(hb.flags_at(b, k + 1, m))) = True, flags_clear(hb, b, clear, m, k + 1)),
+    }
+}
+
+// The `n` bytes at `off` of a block holding no reference, nothing
+// undefined, read as plain bytes.
+theorem read_clean(hb: x86_64_memory_contract::Heap, b: Nat, np: Heap::NoPointerIn(hb, b), clear: (jj: Nat) → hb.undefined(b, jj) = False, off, n: Nat,
+    inside: off + n <= hb.bytes(b).len()): hb.read_bytes(x86_64_memory_contract::Loc(b, off), n) = Some(hb.bytes(b).window(off, off + n))
+{
+    let loc = x86_64_memory_contract::Loc(b, off);
+    let ap = shadow_apart(b, off, n, hb.shadow, np);
+    let fits: (hb.fits(loc, n) = True) = j(sym(ap.left), λ x _ => ((off + n).leb(hb.bytes(b).len()) && !x) = True,
+        j(sym((off + n).leb_true(hb.bytes(b).len(), inside)), λ y _ => (y && !False) = True, refl));
+    let tk: (hb.take(loc, n) = Some(hb.piece(loc, n))) = j(sym(fits), λ x _ => (match x as λ _ => Option<Piece> { False => None, True => Some(hb.piece(loc, n)) }) = Some(hb.piece(loc, n)), refl);
+    let win = hb.bytes(b).window(off, off + n);
+    let fl = flags_clear(hb, b, clear, n, off);
+    let pb: ((hb.piece(loc, n)).plain_bytes() = Some(win)) =
+        j(sym(ap.right), λ sl _ => (match sl as λ _ => Option<List<BitVec(8)>> { Nil => match none_set(hb.flags_at(b, off, n)) as λ _ => Option<List<BitVec(8)>> { True => Some(win), False => None },
+                Cons(_, _) => None }) = Some(win),
+            j(sym(fl), λ x _ => (match x as λ _ => Option<List<BitVec(8)>> { True => Some(win), False => None }) = Some(win), refl));
+    trans(cong_fn(λ (o: Option<Piece>) => match o as λ _ => Option<List<BitVec(8)>> { None => None, Some(p) => p.plain_bytes() }, tk), pb)
+}
+
+// ---------------------------------------------------------------------------
+// Leaves run in pieces; locals agreeing
+
+theorem run_instrs_app(blocks: Blocks, xs: List<Instr>): (ys: List<Instr>) → (c: Config) →
+    run_instrs(blocks, xs ++ ys, c) = run_instrs(blocks, xs, c).and_then(λ (m: Config) => run_instrs(blocks, ys, m)) {
+    match xs {
+        Nil => λ ys c => refl,
+        Cons(x, rest) => λ ys c => (match x.step(blocks, c) as λ o => o.and_then(λ (m: Config) => run_instrs(blocks, rest ++ ys, m)) =
+                o.and_then(λ (m: Config) => run_instrs(blocks, rest, m)).and_then(λ (m: Config) => run_instrs(blocks, ys, m)) {
+            None => refl,
+            Some(m) => run_instrs_app(blocks, rest, ys, m),
+        }),
+    }
+}
+
+theorem run_then(blocks: Blocks, xs, ys: List<Instr>, c, c1, c2: Config, a: run_instrs(blocks, xs, c) = Some(c1), b: run_instrs(blocks, ys, c1) = Some(c2)):
+    run_instrs(blocks, xs ++ ys, c) = Some(c2)
+{
+    trans(run_instrs_app(blocks, xs, ys, c), trans(cong_fn(λ (o: Option<Config>) => o.and_then(λ (m: Config) => run_instrs(blocks, ys, m)), a), b))
+}
+
+theorem agree_mono(l, l2: Locals, n, n2: Nat, a: Locals::Agree(l, l2, n2), le: n <= n2): Locals::Agree(l, l2, n) {
+    λ t lt => a(t, omega(lt, le))
+}
+
+theorem agree_word(l, l2: Locals, n: Nat, a: Locals::Agree(l, l2, n), id: Nat, lt: id < n): l2.word(id) = l.word(id) {
+    cong_fn(λ (o: Option<x86_64_call_contract::Value>) => val_word(o.unwrap_or(x86_64_call_contract::Word(BitVec::zero()))), a(word_id(id), lt))
+}
+
+theorem agree_ref(l, l2: Locals, n: Nat, a: Locals::Agree(l, l2, n), id: Nat, lt: id < n): l2.refs(id) = l.refs(id) {
+    let e: (l2.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = l.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc))) = a(ref_id(id), lt);
+    (match l2.refs(id) as λ o2 => o2.map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = l.refs(id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) → o2 = l.refs(id) {
+        None => λ e1 => sym((match l.refs(id) as λ o1 => o1.map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) = None → o1 = None {
+            None => λ _ => refl,
+            Some(_) => λ never => absurd(never),
+        })(sym(e1))),
+        Some(x) => λ e1 => (match l.refs(id) as λ o1 => Some(x86_64_call_contract::Ref(x)) = o1.map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) → Some(x) = o1 {
+            None => λ never => absurd(never),
+            Some(y) => λ e2 => cong_fn(λ (v: x86_64_call_contract::Value) => Some(val_loc(v)), Option::some_inj(x86_64_call_contract::Ref(x), x86_64_call_contract::Ref(y), e2)),
+        })(e1),
+    })(e)
+}
+
+// ---------------------------------------------------------------------------
+// Atoms: a word id holding level 2's index
+
+// A word computed into `w.id`, from `c1`, writing only ids at or past `nx`.
+record AtomRan(blocks: Blocks, c1: Config, w: Word1, x: Nat, nx: Nat) {
+    c2: Config,
+    run: run_instrs(blocks, w.instrs, c1) = Some(c2),
+    word: c2.locals.word(w.id) = BitVec::ofNat(x),
+    agree: Locals::Agree(c1.locals, c2.locals, nx),
+    memory: c2.memory = c1.memory,
+    io: c2.io = c1.io,
+    grows: nx <= w.next,
+    id_lt: w.id < w.next,
+}
+
+fn atom_var(na, wv: Nat) → Var { match (wv + 1).leb(na) { True => Arg(wv), False => Loc(wv - na) } }
+
+theorem atom_var_inv(e: PEnv, wv, nx: Nat, w: Word1, got: e.atom(Var(wv), nx) = Some(w)):
+    Exists<PSlot>(λ s => Exists<Typed>(λ t => (e.get(atom_var(e.na, wv)) = Some(s)) ∧ ((s.word() = Some(t)) ∧ (w = Word1(Nil, t.id, nx)))))
+{
+    let v = atom_var(e.na, wv);
+    (match hg: e.get(v) as λ o => (match o as λ _ => Option<Word1> {
+                None => None,
+                Some(s) => match s.code as λ _ => Option<Word1> { SWord(wd) => match wd.size() as λ _ => Option<Word1> { Some(_) => s.word().map(λ t => Word1(Nil, t.id, nx)), None => None }, SNamed(_) => None },
+            }) = Some(w) → Exists<PSlot>(λ s => Exists<Typed>(λ t => (e.get(v) = Some(s)) ∧ ((s.word() = Some(t)) ∧ (w = Word1(Nil, t.id, nx))))) {
+        None => λ never => absurd(never),
+        Some(s) => λ e1 => (match s.code as λ cd => (match cd as λ _ => Option<Word1> { SWord(wd) => match wd.size() as λ _ => Option<Word1> { Some(_) => s.word().map(λ t => Word1(Nil, t.id, nx)), None => None },
+                    SNamed(_) => None }) = Some(w) → Exists<PSlot>(λ s2 => Exists<Typed>(λ t => (e.get(v) = Some(s2)) ∧ ((s2.word() = Some(t)) ∧ (w = Word1(Nil, t.id, nx))))) {
+            SNamed(_) => λ never => absurd(never),
+            SWord(wd) => λ e2 => (match wd.size() as λ z => (match z as λ _ => Option<Word1> { Some(_) => s.word().map(λ t => Word1(Nil, t.id, nx)), None => None }) = Some(w) →
+                    Exists<PSlot>(λ s2 => Exists<Typed>(λ t => (e.get(v) = Some(s2)) ∧ ((s2.word() = Some(t)) ∧ (w = Word1(Nil, t.id, nx))))) {
+                None => λ never => absurd(never),
+                Some(_) => λ e3 => (match hw: s.word() as λ q => q.map(λ t => Word1(Nil, t.id, nx)) = Some(w) →
+                        Exists<PSlot>(λ s2 => Exists<Typed>(λ t => (e.get(v) = Some(s2)) ∧ ((s2.word() = Some(t)) ∧ (w = Word1(Nil, t.id, nx))))) {
+                    None => λ never => absurd(never),
+                    Some(t) => λ e4 => Exists(s, Exists(t, ⟨hg, ⟨hw, sym(Option::some_inj(Word1(Nil, t.id, nx), w, e4))⟩⟩)),
+                })(e3),
+            })(e2),
+        })(e1),
+    })(got)
+}
+
+theorem nth_map_unwrap<A, B>(xs: List<A>, f: A → B, y: A, z: B, fz: f(y) = z): (i: Nat) → (xs.map(f)).nth(i).unwrap_or(z) = f(xs.nth(i).unwrap_or(y)) {
+    match xs {
+        Nil => λ i => sym(fz),
+        Cons(a, rest) => λ i => match i { Zero => refl, Succ(k) => nth_map_unwrap(rest, f, y, z, fz, k) },
+    }
+}
+
+// The cell an atom's variable reads is the one at its index of the cells
+// in the atoms' order (arguments, then locals newest first).
+theorem atom_cell(tys: Nat → Type, en: REnv(tys), na: Nat, nae: na = en.args.len(), wv: Nat):
+    (en.args ++ en.locs).nth(wv).unwrap_or(Cell::none(tys)) = REnv::get(tys, en, atom_var(na, wv))
+{
+    (match hl: (wv + 1).leb(na) as λ bb => (en.args ++ en.locs).nth(wv).unwrap_or(Cell::none(tys)) = REnv::get(tys, en, match bb as λ _ => Var { True => Arg(wv), False => Loc(wv - na) }) {
+        True => cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), en.args.nth_append_below(en.locs, wv, { let q = leb_lt(wv, na, hl); omega(q, nae) })),
+        False => {
+            let ge: (wv = (wv - na) + en.args.len()) = { let q: (na <= wv) = omega(hl); omega(q, nae) };
+            cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), trans(cong_fn(λ (k: Nat) => (en.args ++ en.locs).nth(k), ge), en.args.nth_append_r(en.locs, wv - na)))
+        },
+    })
+}
+
+theorem ix_index_at(tys: Nat → Type, c: Shape): (v: El(tys, c)) → (Dyn::ix(tys, Dyn(c, v))).toNat() = Dyn::index(tys, Dyn(c, v)) {
+    match c {
+        SWord(w) => match w as λ w2 => (v: El(tys, SWord(w2))) → (Dyn::ix(tys, Dyn(SWord(w2), v))).toNat() = Dyn::index(tys, Dyn(SWord(w2), v)) {
+            WNat => λ v => refl,
+            WBits(_) => λ v => refl,
+        },
+        SNamed(_) => λ v => refl,
+    }
+}
+
+theorem ix_index(tys: Nat → Type, d: Dyn(tys)): (Dyn::ix(tys, d)).toNat() = Dyn::index(tys, d) { ix_index_at(tys, d.code, d.val) }
+
+theorem atom_runs(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a: Atom, nx: Nat, le: next <= nx, c1: Config, ag: Locals::Agree(c.locals, c1.locals, next),
+    w: Word1, got: e.atom(a, nx) = Some(w)): AtomRan(blocks, c1, w, (a.ix(Mach::ixs(tys, strs, m))).toNat(), nx)
+{
+    (match a as λ a2 => e.atom(a2, nx) = Some(w) → AtomRan(blocks, c1, w, (a2.ix(Mach::ixs(tys, strs, m))).toNat(), nx) {
+        Lit(n) => λ g => {
+            let wl = Word1([Compute(Const(64, nx, n))], nx, nx + 1);
+            let value = λ (wd: Nat) => BitVec::ofNat(n, n := wd);
+            let l2 = Locals(Valuation::set(c1.locals.words, nx, value), c1.locals.refs);
+            let ar: AtomRan(blocks, c1, wl, n, nx) = AtomRan(c2 := Config(l2, c1.memory, c1.io), run := refl,
+                word := Valuation::set_here(c1.locals.words, nx, value, 64),
+                agree := Locals::agree_set(c1.locals, nx, value, nx, Nat::le_refl(nx)), memory := refl, io := refl, grows := { omega }, id_lt := { omega });
+            j(Option::some_inj(wl, w, g), λ x _ => AtomRan(blocks, c1, x, n, nx), ar)
+        },
+        Var(wv) => λ g => {
+            let inv = atom_var_inv(e, wv, nx, w, g);
+            let s = inv.witness;
+            let t = inv.proof.witness;
+            let parts = inv.proof.proof;
+            let v = atom_var(e.na, wv);
+            let ws = word_slot(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals, var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, v, s, parts.left), t, parts.right.left);
+            let ids = word_ids(s, t, parts.right.left);
+            let tlt: (t.id < next) = slot_below(e, next, rel.below, v, s, parts.left, t, j(sym(ids.left), λ q _ => Mem(t, q), Inl(refl)));
+            let word1: (c1.locals.word(t.id) = BitVec::ofNat(Dyn::index(tys, ws.d))) = trans(agree_word(c.locals, c1.locals, next, ag, t.id, tlt), ws.word);
+            let cell_at = atom_cell(tys, m.env, e.na, rel.na, wv);
+            let ix_at: (Atom::ix(Atom::Var(wv), Mach::ixs(tys, strs, m)) = Dyn::ix(tys, ws.d)) =
+                trans(nth_map_unwrap(m.env.args ++ m.env.locs, λ (cl: Cell(tys)) => Dyn::ix(tys, Value::get(tys, strs, m.heap, cl.v, Nil).unwrap_or(Dyn::none(tys))), Cell::none(tys), INat(0), refl, wv),
+                    trans(cong_fn(λ (cl: Cell(tys)) => Dyn::ix(tys, Value::get(tys, strs, m.heap, cl.v, Nil).unwrap_or(Dyn::none(tys))), cell_at),
+                        cong_fn(λ (vv: level2::Value(tys)) => Dyn::ix(tys, Value::get(tys, strs, m.heap, vv, Nil).unwrap_or(Dyn::none(tys))), ws.plain)));
+            let xn: ((Atom::ix(Atom::Var(wv), Mach::ixs(tys, strs, m))).toNat() = Dyn::index(tys, ws.d)) = trans(cong_fn(λ (i: Ix) => i.toNat(), ix_at), ix_index(tys, ws.d));
+            let wl = Word1(Nil, t.id, nx);
+            let ar: AtomRan(blocks, c1, wl, Dyn::index(tys, ws.d), nx) = AtomRan(c2 := c1, run := refl, word := word1, agree := Locals::agree_refl(c1.locals, nx),
+                memory := refl, io := refl, grows := Nat::le_refl(nx), id_lt := omega(tlt, le));
+            j(sym(xn), λ xx _ => AtomRan(blocks, c1, w, xx, nx), j(sym(parts.right.right), λ x _ => AtomRan(blocks, c1, x, Dyn::index(tys, ws.d), nx), ar))
+        },
+    })(got)
+}
+
+theorem size_pos(b, s: Nat, si: SizeIs(b, s)): (1 <= s) ∧ (s <= 8) {
+    match si {
+        Inl(p) => { let q = p.right; ⟨omega(q), omega(q)⟩ },
+        Inr(q) => match q {
+            Inl(p) => { let r = p.right; ⟨omega(r), omega(r)⟩ },
+            Inr(r) => match r {
+                Inl(p) => { let t = p.right; ⟨omega(t), omega(t)⟩ },
+                Inr(p) => { let t = p.right; ⟨omega(t), omega(t)⟩ },
+            },
+        },
+    }
+}
+
+// An index scaled to bytes: what `scaled` leaves, the index's word times
+// the size, writing only past the atom's ids.
+record ScaledRan(blocks: Blocks, c1: Config, w, sw: Word1, x: Nat, nx: Nat, size: Nat, before: Locals) {
+    ran: AtomRan(blocks, c1, sw, x * size, nx),
+    after: Locals::Agree(before, ran.c2.locals, w.next),
+    beyond: w.next <= sw.next,
+}
+
+theorem mul_one_eq(x: Nat): x = x * 1 { omega() }
+
+theorem scaled_runs(blocks: Blocks, c1: Config, w: Word1, x, nx: Nat, ar: AtomRan(blocks, c1, w, x, nx), b, size: Nat, si: SizeIs(b, size),
+    small: x * size < Nat::pow(2, 64)): ScaledRan(blocks, c1, w, scaled(w, size), x, nx, size, ar.c2.locals)
+{
+    let rng = size_pos(b, size, si);
+    let xs: (x < Nat::pow(2, 64)) = { let q = Nat::mul_le_mono_l(x, 1, size, rng.left); let o = mul_one_eq(x); omega(q, o, small) };
+    (match hs: size.same(1) as λ bb => ScaledRan(blocks, c1, w, scaled(w, size), x, nx, size, ar.c2.locals) {
+        True => {
+            let one: (size = 1) = size.same_sound(1, hs);
+            let sw: (scaled(w, size) = w) = j(sym(hs), λ q _ => (match q as λ _ => Word1 { True => w,
+                False => Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, size_shift(size)))], w.next, w.next + 1) }) = w, refl);
+            let xe: (x = x * size) = trans(mul_one_eq(x), cong_fn(λ (z: Nat) => x * z, sym(one)));
+            let ar2: AtomRan(blocks, c1, w, x * size, nx) = AtomRan(c2 := ar.c2, run := ar.run, word := trans(ar.word, cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), xe)),
+                agree := ar.agree, memory := ar.memory, io := ar.io, grows := ar.grows, id_lt := ar.id_lt);
+            let sr: ScaledRan(blocks, c1, w, w, x, nx, size, ar.c2.locals) = ScaledRan(ran := ar2, after := Locals::agree_refl(ar.c2.locals, w.next), beyond := Nat::le_refl(w.next));
+            j(sym(sw), λ q _ => ScaledRan(blocks, c1, w, q, x, nx, size, ar.c2.locals), sr)
+        },
+        False => {
+            let k = size_shift(size);
+            let c2 = ar.c2;
+            let node = ShiftLeft(64, w.next, w.id, k);
+            let value = λ (wd: Nat) => c2.locals.words(wd, w.id).shift_left(k);
+            let l3 = Locals(Valuation::set(c2.locals.words, w.next, value), c2.locals.refs);
+            let c3 = Config(l3, c2.memory, c2.io);
+            let ws = Word1(w.instrs ++ [Compute(node)], w.next, w.next + 1);
+            let run: (run_instrs(blocks, ws.instrs, c1) = Some(c3)) = run_then(blocks, w.instrs, [Compute(node)], c1, c2, c3, ar.run, refl);
+            let tn: ((BitVec::ofNat(x, n := 64)).toNat() = x) = BitVec::toNat_ofNat(64, x, xs);
+            let word: (l3.word(w.next) = BitVec::ofNat(x * size)) =
+                trans(Valuation::set_here(c2.locals.words, w.next, value, 64),
+                    trans(cong_fn(λ (y: BitVec(64)) => y.shift_left(k), ar.word),
+                        trans(BitVec::shift_left_eq_ofNat(64, BitVec::ofNat(x), k),
+                            cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), trans(cong_fn(λ (q: Nat) => q * Nat::pow(2, k), tn), cong_fn(λ (q: Nat) => x * q, shift_pow(b, size, si)))))));
+            let after: Locals::Agree(c2.locals, l3, w.next) = Locals::agree_set(c2.locals, w.next, value, w.next, Nat::le_refl(w.next));
+            let ar2: AtomRan(blocks, c1, ws, x * size, nx) = AtomRan(c2 := c3, run := run, word := word,
+                agree := Locals::agree_trans(c1.locals, c2.locals, l3, nx, ar.agree, agree_mono(c2.locals, l3, nx, w.next, after, ar.grows)),
+                memory := ar.memory, io := ar.io, grows := { let g = ar.grows; omega(g) }, id_lt := { omega });
+            let sw: (scaled(w, size) = ws) = j(sym(hs), λ q _ => (match q as λ _ => Word1 { True => w,
+                False => Word1(w.instrs ++ [Compute(ShiftLeft(64, w.next, w.id, size_shift(size)))], w.next, w.next + 1) }) = ws, refl);
+            let sr: ScaledRan(blocks, c1, w, ws, x, nx, size, ar.c2.locals) = ScaledRan(ran := ar2, after := after, beyond := { omega });
+            j(sym(sw), λ q _ => ScaledRan(blocks, c1, w, q, x, nx, size, ar.c2.locals), sr)
+        },
+    })
+}
+
+// Two atoms one after the other, the first's word kept, the second's too.
+record PairRan(blocks: Blocks, c1: Config, l, k: Word1, xl, xk, nx: Nat) {
+    ran: AtomRan(blocks, c1, Word1(l.instrs ++ k.instrs, l.id, k.next), xl, nx),
+    second: ran.c2.locals.word(k.id) = BitVec::ofNat(xk),
+    second_lt: k.id < k.next,
+}
+
+theorem pair_runs(blocks: Blocks, c1: Config, l: Word1, xl, nx: Nat, arl: AtomRan(blocks, c1, l, xl, nx), k: Word1, xk: Nat, ark: AtomRan(blocks, arl.c2, k, xk, l.next)):
+    PairRan(blocks, c1, l, k, xl, xk, nx)
+{
+    let ran: AtomRan(blocks, c1, Word1(l.instrs ++ k.instrs, l.id, k.next), xl, nx) =
+        AtomRan(c2 := ark.c2, run := run_then(blocks, l.instrs, k.instrs, c1, arl.c2, ark.c2, arl.run, ark.run),
+            word := trans(agree_word(arl.c2.locals, ark.c2.locals, l.next, ark.agree, l.id, arl.id_lt), arl.word),
+            agree := Locals::agree_trans(c1.locals, arl.c2.locals, ark.c2.locals, nx, arl.agree, agree_mono(arl.c2.locals, ark.c2.locals, nx, l.next, ark.agree, arl.grows)),
+            memory := trans(ark.memory, arl.memory), io := trans(ark.io, arl.io),
+            grows := { let a = arl.grows; let b = ark.grows; omega(a, b) }, id_lt := { let a = arl.id_lt; let b = ark.grows; omega(a, b) });
+    PairRan(ran := ran, second := ark.word, second_lt := ark.id_lt)
+}
+
+// ---------------------------------------------------------------------------
+// Selections fitting, located one step further
+
+theorem fit_append(tys: Nat → Type, strs: Strs(tys), xs: List<Sel>): (ys: List<Sel>) → (d: Dyn(tys)) →
+    Sel::fit(tys, strs, xs ++ ys, d) = (Sel::fit(tys, strs, xs, d) && Sel::fit(tys, strs, ys, Sel::read_at(tys, strs, xs, d)))
+{
+    match xs {
+        Nil => λ ys d => refl,
+        Cons(a, rest) => λ ys d => trans(cong_fn(λ (b: Bool) => Dyn::fits(tys, strs, a, d) && b, fit_append(tys, strs, rest, ys, Dyn::at(tys, strs, a, d))),
+            sym(Bool::and_assoc(Dyn::fits(tys, strs, a, d), Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), Sel::fit(tys, strs, ys, Sel::read_at(tys, strs, rest, Dyn::at(tys, strs, a, d)))))),
+    }
+}
+
+theorem fit_prefix(tys: Nat → Type, strs: Strs(tys), xs, ys: List<Sel>, d: Dyn(tys), f: Sel::fit(tys, strs, xs ++ ys, d) = True):
+    (Sel::fit(tys, strs, xs, d) = True) ∧ (Sel::fit(tys, strs, ys, Sel::read_at(tys, strs, xs, d)) = True)
+{
+    Bool::and_true_parts(Sel::fit(tys, strs, xs, d), Sel::fit(tys, strs, ys, Sel::read_at(tys, strs, xs, d)), trans(sym(fit_append(tys, strs, xs, ys, d)), f))
+}
+
+// One selection further: located at its offset, inside the block's bytes,
+// and it fits.
+record StepAt(tys: Nat → Type, strs: Strs(tys), ov: Dyn(tys), ss: List<Sel>, s: Sel, d: Dyn(tys), off, k: Nat, bs: List<BitVec(8)>) {
+    located: Sel::locate(tys, strs, ov, ss ++ [s], 0) = Some(Pair(off + k, Dyn::at(tys, strs, s, d))),
+    inside: off + k <= bs.len(),
+    fits: Dyn::fits(tys, strs, s, d) = True,
+}
+
+theorem step_at(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), ov: Dyn(tys), bs: List<BitVec(8)>, enc: Dyn::encode(tys, strs, ov) = Some(bs),
+    short: bs.len() < Nat::pow(2, 64), ss: List<Sel>, d: Dyn(tys), off: Nat, at: Sel::locate(tys, strs, ov, ss, 0) = Some(Pair(off, d)), s: Sel, k: Nat,
+    so: Sel::step_off(tys, strs, d, s) = Some(k), f: Sel::fit(tys, strs, ss ++ [s], ov) = True): StepAt(tys, strs, ov, ss, s, d, off, k, bs)
+{
+    let one: (Sel::locate(tys, strs, d, [s], off) = Some(Pair(off + k, Dyn::at(tys, strs, s, d)))) =
+        trans(locate_cons(tys, strs, d, s, Nil, off), cong_fn(λ (o: Option<Nat>) => o.and_then(λ k2 => Sel::locate(tys, strs, Dyn::at(tys, strs, s, d), Nil, off + k2)), so));
+    let loc2: (Sel::locate(tys, strs, ov, ss ++ [s], 0) = Some(Pair(off + k, Dyn::at(tys, strs, s, d)))) =
+        trans(locate_append(tys, strs, ss, [s], ov, 0), trans(cong_fn(λ (o: Option<Pair<Nat, Dyn(tys)>>) => o.and_then(λ (p: Pair<Nat, Dyn(tys)>) => Sel::locate(tys, strs, p.snd, [s], p.fst)), at), one));
+    let li = locate_image(tys, strs, laid, ss ++ [s], ov, bs, enc, short, f, 0, Pair(off + k, Dyn::at(tys, strs, s, d)), loc2);
+    let r = li.witness;
+    let req = li.proof.left;
+    let rin = li.proof.right.proof.right.left;
+    let parts = fit_prefix(tys, strs, ss, [s], ov, f);
+    let rd: (d = Sel::read_at(tys, strs, ss, ov)) = locate_reads(tys, strs, ss, ov, 0, Pair(off, d), at);
+    let f1: (Sel::fit(tys, strs, [s], d) = True) = j(sym(rd), λ x _ => Sel::fit(tys, strs, [s], x) = True, parts.right);
+    let fs: (Dyn::fits(tys, strs, s, d) = True) = trans(sym(Bool::and_true_r(Dyn::fits(tys, strs, s, d))), f1);
+    StepAt(located := loc2, inside := omega(req, rin), fits := fs)
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+
+// What a walk is over: the stage's relation, the layout's law, and the
+// block it walks in (`ib` the injected block, `ov` its level-2 value, `bs`
+// its bytes, the value's encoding).
+record WalkCx(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat) {
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next),
+    laid: Strs::Laid(tys, strs),
+    ib: Nat,
+    ov: Dyn(tys),
+    bs: List<BitVec(8)>,
+    enc: Dyn::encode(tys, strs, ov) = Some(bs),
+    short: bs.len() < Nat::pow(2, 64),
+}
+
+// A walk so far, at selections `ss` of the block's value: its code run
+// from `c` to `c1`, its reference the bytes at the located offset, its
+// code the located part's, its length word (where it has one) the part's
+// length, every id it wrote at or past `next`, below its next id.
+record WalkAt(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, c: Config, next: Nat, ib: Nat, ov: Dyn(tys), at: Walk, ss: List<Sel>) {
+    c1: Config,
+    d: Dyn(tys),
+    off: Nat,
+    run: run_instrs(blocks, at.instrs, c) = Some(c1),
+    place: c1.locals.refs(at.place) = Some(x86_64_memory_contract::Loc(ib, off)),
+    located: Sel::locate(tys, strs, ov, ss, 0) = Some(Pair(off, d)),
+    fit: Sel::fit(tys, strs, ss, ov) = True,
+    code: at.code = d.code,
+    len: (k: Nat) → at.len = Some(k) → (c1.locals.word(k) = BitVec::ofNat(Dyn::len(tys, strs, d))) ∧ (k < at.next),
+    place_lt: at.place < at.next,
+    agree: Locals::Agree(c.locals, c1.locals, next),
+    grows: next <= at.next,
+    memory: c1.memory = c.memory,
+    io: c1.io = c.io,
+}
+
+theorem small_mul(off, k, n: Nat, inside: off + k <= n, short: n < Nat::pow(2, 64)): k < Nat::pow(2, 64) { omega(inside, short) }
+
+// The reference moved by a word: an `Offset`.
+theorem offset_runs(blocks: Blocks, c3: Config, out, place, amount: Nat, ib, off, k: Nat, here: c3.locals.refs(place) = Some(x86_64_memory_contract::Loc(ib, off)),
+    by: (c3.locals.word(amount)).toNat() = k):
+    run_instrs(blocks, [bytes_level::Offset(out, place, amount)], c3) = Some(Config(c3.locals.set_ref(out, x86_64_memory_contract::Loc(ib, off + k)), c3.memory, c3.io))
+{
+    let step: ((bytes_level::Offset(out, place, amount)).step(blocks, c3) = Some(Config(c3.locals.set_ref(out, x86_64_memory_contract::Loc(ib, off + k)), c3.memory, c3.io))) =
+        trans(cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.and_then(λ (loc: x86_64_memory_contract::Loc) =>
+                Some(Config(c3.locals.set_ref(out, x86_64_memory_contract::Loc(loc.block, loc.offset + c3.locals.word(amount).toNat())), c3.memory, c3.io))), here),
+            cong_fn(λ (n: Nat) => Some(Config(c3.locals.set_ref(out, x86_64_memory_contract::Loc(ib, off + n)), c3.memory, c3.io)), by));
+    cong_fn(λ (o: Option<Config>) => o.and_then(λ (after: Config) => run_instrs(blocks, Nil, after)), step)
+}
+
+theorem set_ref_here(l: Locals, id: Nat, loc: x86_64_memory_contract::Loc): (l.set_ref(id, loc)).refs(id) = Some(loc) {
+    j(sym(id.same_self()), λ b _ => (match b as λ _ => Option<x86_64_memory_contract::Loc> { True => Some(loc), False => l.refs(id) }) = Some(loc), refl)
+}
+
+fn elem_walk(at: Walk, sw: Word1, el: Shape) → Walk {
+    Walk(at.instrs ++ sw.instrs ++ [bytes_level::Offset(sw.next, at.place, sw.id)], sw.next, None, el, sw.next + 1)
+}
+
+// Through an element: the index scaled, the reference moved by it.
+theorem walk_elem(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), at: Walk, ss: List<Sel>, wa: WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at, ss),
+    a: Atom, el: Shape, size: Nat, wc: Option<Shape>, lay: Shape::layout(tys, strs, at.code) = LSeq(el, size, wc), i: Word1, gi: e.atom(a, at.next) = Some(i),
+    f: Sel::fit(tys, strs, ss ++ [OnSeq(SeqOne(a.ix(Mach::ixs(tys, strs, m))))], w.ov) = True):
+    WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, elem_walk(at, scaled(i, size), el), ss ++ [OnSeq(SeqOne(a.ix(Mach::ixs(tys, strs, m))))])
+{
+    let ix = a.ix(Mach::ixs(tys, strs, m));
+    let x = ix.toNat();
+    let sel = OnSeq(SeqOne(ix));
+    let lay_d: (Shape::layout(tys, strs, wa.d.code) = LSeq(el, size, wc)) = trans(cong_fn(λ (cd: Shape) => Shape::layout(tys, strs, cd), sym(wa.code)), lay);
+    let so: (Sel::step_off(tys, strs, wa.d, sel) = Some(x * size)) = j(sym(lay_d), λ l _ => Sel::step_at(l, sel) = Some(x * size), refl);
+    let st = step_at(tys, strs, w.laid, w.ov, w.bs, w.enc, w.short, ss, wa.d, wa.off, wa.located, sel, x * size, so, f);
+    let sl = (w.laid.left(wa.d.code, el, size, wc, lay_d)).left;
+    let sc = Shape::size_cases(el, size, sl.el_size);
+    let ar = atom_runs(tys, strs, inj, blocks, act, e, m, c, next, w.rel, a, at.next, wa.grows, wa.c1, wa.agree, i, gi);
+    let small = small_mul(wa.off, x * size, w.bs.len(), st.inside, w.short);
+    let sr = scaled_runs(blocks, wa.c1, i, x, at.next, ar, sc.witness, size, sc.proof.right, small);
+    let sw = scaled(i, size);
+    let c3 = sr.ran.c2;
+    let here: (c3.locals.refs(at.place) = Some(x86_64_memory_contract::Loc(w.ib, wa.off))) = trans(agree_ref(wa.c1.locals, c3.locals, at.next, sr.ran.agree, at.place, wa.place_lt), wa.place);
+    let by: ((c3.locals.word(sw.id)).toNat() = x * size) = trans(cong_fn(λ (y: BitVec(64)) => y.toNat(), sr.ran.word), BitVec::toNat_ofNat(64, x * size, small));
+    let newloc = x86_64_memory_contract::Loc(w.ib, wa.off + x * size);
+    let c4 = Config(c3.locals.set_ref(sw.next, newloc), c3.memory, c3.io);
+    let ofs = offset_runs(blocks, c3, sw.next, at.place, sw.id, w.ib, wa.off, x * size, here, by);
+    let g1 = sr.ran.grows;
+    let g0 = wa.grows;
+    WalkAt(c1 := c4, d := Dyn::at(tys, strs, sel, wa.d), off := wa.off + x * size,
+        run := run_then(blocks, at.instrs, sw.instrs ++ [bytes_level::Offset(sw.next, at.place, sw.id)], c, wa.c1, c4, wa.run,
+            run_then(blocks, sw.instrs, [bytes_level::Offset(sw.next, at.place, sw.id)], wa.c1, c3, c4, sr.ran.run, ofs)),
+        place := set_ref_here(c3.locals, sw.next, newloc),
+        located := st.located, fit := f,
+        code := sym(sl.elem_code(wa.d.val, ix)),
+        len := λ k never => absurd(never),
+        place_lt := { omega },
+        agree := Locals::agree_trans(c.locals, wa.c1.locals, c4.locals, next, wa.agree,
+            Locals::agree_trans(wa.c1.locals, c3.locals, c4.locals, next, agree_mono(wa.c1.locals, c3.locals, next, at.next, sr.ran.agree, wa.grows),
+                Locals::agree_set_ref(c3.locals, sw.next, newloc, next, omega(g0, g1)))),
+        grows := omega(g0, g1),
+        memory := trans(sr.ran.memory, wa.memory), io := trans(sr.ran.io, wa.io))
+}
+
+fn win_walk(at: Walk, sw: Word1, k: Word1, wc: Shape) → Walk {
+    Walk(at.instrs ++ sw.instrs ++ [bytes_level::Offset(sw.next, at.place, sw.id)], sw.next, Some(k.id), wc, sw.next + 1)
+}
+
+// Through a window: its start scaled, the reference moved by it, its
+// length the second atom's word.
+theorem walk_win(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), at: Walk, ss: List<Sel>, wa: WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at, ss),
+    lo, n: Atom, el: Shape, size: Nat, wc: Shape, lay: Shape::layout(tys, strs, at.code) = LSeq(el, size, Some(wc)),
+    l: Word1, gl: e.atom(lo, at.next) = Some(l), k: Word1, gk: e.atom(n, l.next) = Some(k),
+    f: Sel::fit(tys, strs, ss ++ [OnSeq(SeqRun(lo.ix(Mach::ixs(tys, strs, m)), n.ix(Mach::ixs(tys, strs, m))))], w.ov) = True):
+    WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc),
+        ss ++ [OnSeq(SeqRun(lo.ix(Mach::ixs(tys, strs, m)), n.ix(Mach::ixs(tys, strs, m))))])
+{
+    let li = lo.ix(Mach::ixs(tys, strs, m));
+    let ni = n.ix(Mach::ixs(tys, strs, m));
+    let x = li.toNat();
+    let sel = OnSeq(SeqRun(li, ni));
+    let lay_d: (Shape::layout(tys, strs, wa.d.code) = LSeq(el, size, Some(wc))) = trans(cong_fn(λ (cd: Shape) => Shape::layout(tys, strs, cd), sym(wa.code)), lay);
+    let so: (Sel::step_off(tys, strs, wa.d, sel) = Some(x * size)) = j(sym(lay_d), λ lyt _ => Sel::step_at(lyt, sel) = Some(x * size), refl);
+    let st = step_at(tys, strs, w.laid, w.ov, w.bs, w.enc, w.short, ss, wa.d, wa.off, wa.located, sel, x * size, so, f);
+    let laid2 = w.laid.left(wa.d.code, el, size, Some(wc), lay_d);
+    let sl = laid2.left;
+    let wl: WinLaid(tys, strs, wa.d.code, el, size, wc) = laid2.right;
+    let sc = Shape::size_cases(el, size, sl.el_size);
+    let arl = atom_runs(tys, strs, inj, blocks, act, e, m, c, next, w.rel, lo, at.next, wa.grows, wa.c1, wa.agree, l, gl);
+    let g0 = wa.grows;
+    let gl1 = arl.grows;
+    let ark = atom_runs(tys, strs, inj, blocks, act, e, m, c, next, w.rel, n, l.next, omega(g0, gl1), arl.c2,
+        Locals::agree_trans(c.locals, wa.c1.locals, arl.c2.locals, next, wa.agree, agree_mono(wa.c1.locals, arl.c2.locals, next, at.next, arl.agree, wa.grows)), k, gk);
+    let pr = pair_runs(blocks, wa.c1, l, x, at.next, arl, k, ni.toNat(), ark);
+    let small = small_mul(wa.off, x * size, w.bs.len(), st.inside, w.short);
+    let lk = Word1(l.instrs ++ k.instrs, l.id, k.next);
+    let sr = scaled_runs(blocks, wa.c1, lk, x, at.next, pr.ran, sc.witness, size, sc.proof.right, small);
+    let sw = scaled(lk, size);
+    let c3 = sr.ran.c2;
+    let here: (c3.locals.refs(at.place) = Some(x86_64_memory_contract::Loc(w.ib, wa.off))) = trans(agree_ref(wa.c1.locals, c3.locals, at.next, sr.ran.agree, at.place, wa.place_lt), wa.place);
+    let by: ((c3.locals.word(sw.id)).toNat() = x * size) = trans(cong_fn(λ (y: BitVec(64)) => y.toNat(), sr.ran.word), BitVec::toNat_ofNat(64, x * size, small));
+    let newloc = x86_64_memory_contract::Loc(w.ib, wa.off + x * size);
+    let c4 = Config(c3.locals.set_ref(sw.next, newloc), c3.memory, c3.io);
+    let ofs = offset_runs(blocks, c3, sw.next, at.place, sw.id, w.ib, wa.off, x * size, here, by);
+    let g1 = sr.ran.grows;
+    let kw: (c3.locals.word(k.id) = BitVec::ofNat(ni.toNat())) = trans(agree_word(pr.ran.c2.locals, c3.locals, k.next, sr.after, k.id, pr.second_lt), pr.second);
+    let wlen: (Dyn::len(tys, strs, Dyn::at(tys, strs, sel, wa.d)) = ni.toNat()) = wl.win_len(wa.d.val, li, ni, st.fits);
+    let kb = sr.beyond;
+    let klt = pr.second_lt;
+    WalkAt(c1 := c4, d := Dyn::at(tys, strs, sel, wa.d), off := wa.off + x * size,
+        run := run_then(blocks, at.instrs, sw.instrs ++ [bytes_level::Offset(sw.next, at.place, sw.id)], c, wa.c1, c4, wa.run,
+            run_then(blocks, sw.instrs, [bytes_level::Offset(sw.next, at.place, sw.id)], wa.c1, c3, c4, sr.ran.run, ofs)),
+        place := set_ref_here(c3.locals, sw.next, newloc),
+        located := st.located, fit := f,
+        code := sym(wl.win_code(wa.d.val, li, ni)),
+        len := λ kk e2 => {
+            let ke: (k.id = kk) = Option::some_inj(k.id, kk, e2);
+            ⟨j(ke, λ q _ => c4.locals.word(q) = BitVec::ofNat(Dyn::len(tys, strs, Dyn::at(tys, strs, sel, wa.d))), trans(kw, cong_fn(λ (z: Nat) => BitVec::ofNat(z, n := 64), sym(wlen)))),
+             j(ke, λ q _ => q < sw.next + 1, omega(kb, klt))⟩
+        },
+        place_lt := { omega },
+        agree := Locals::agree_trans(c.locals, wa.c1.locals, c4.locals, next, wa.agree,
+            Locals::agree_trans(wa.c1.locals, c3.locals, c4.locals, next, agree_mono(wa.c1.locals, c3.locals, next, at.next, sr.ran.agree, wa.grows),
+                Locals::agree_set_ref(c3.locals, sw.next, newloc, next, omega(g0, g1)))),
+        grows := omega(g0, g1),
+        memory := trans(sr.ran.memory, wa.memory), io := trans(sr.ran.io, wa.io))
+}
+
+fn field_walk(at: Walk, fo: Nat, fc: Shape) → Walk {
+    Walk(at.instrs ++ [Compute(Const(64, at.next, fo)), bytes_level::Offset(at.next + 1, at.place, at.next)], at.next + 1, None, fc, at.next + 2)
+}
+
+// Through a field: its offset a constant, the reference moved by it.
+theorem walk_field(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), at: Walk, ss: List<Sel>, wa: WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at, ss),
+    i: Nat, fs: List<Shape>, lay: Shape::layout(tys, strs, at.code) = LRecord(fs), fo: Nat, ho: fields_offset(fs, i) = Some(fo), fc: Shape, hn: fields_nth(fs, i) = Some(fc),
+    f: Sel::fit(tys, strs, ss ++ [OnField(i)], w.ov) = True): WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, field_walk(at, fo, fc), ss ++ [OnField(i)])
+{
+    let lay_d: (Shape::layout(tys, strs, wa.d.code) = LRecord(fs)) = trans(cong_fn(λ (cd: Shape) => Shape::layout(tys, strs, cd), sym(wa.code)), lay);
+    let so: (Sel::step_off(tys, strs, wa.d, OnField(i)) = Some(fo)) = trans(j(lay_d, λ lyt _ => Sel::step_off(tys, strs, wa.d, OnField(i)) = Sel::step_at(lyt, OnField(i)), refl), ho);
+    let st = step_at(tys, strs, w.laid, w.ov, w.bs, w.enc, w.short, ss, wa.d, wa.off, wa.located, OnField(i), fo, so, f);
+    let rl = w.laid.right(wa.d.code, fs, lay_d);
+    let small = small_mul(wa.off, fo, w.bs.len(), st.inside, w.short);
+    let c1 = wa.c1;
+    let value = λ (wd: Nat) => BitVec::ofNat(fo, n := wd);
+    let c2 = Config(Locals(Valuation::set(c1.locals.words, at.next, value), c1.locals.refs), c1.memory, c1.io);
+    let by: ((c2.locals.word(at.next)).toNat() = fo) = trans(cong_fn(λ (y: BitVec(64)) => y.toNat(), Valuation::set_here(c1.locals.words, at.next, value, 64)), BitVec::toNat_ofNat(64, fo, small));
+    let newloc = x86_64_memory_contract::Loc(w.ib, wa.off + fo);
+    let c4 = Config(c2.locals.set_ref(at.next + 1, newloc), c2.memory, c2.io);
+    let ofs = offset_runs(blocks, c2, at.next + 1, at.place, at.next, w.ib, wa.off, fo, wa.place, by);
+    let g0 = wa.grows;
+    let pl = wa.place_lt;
+    WalkAt(c1 := c4, d := Dyn::at(tys, strs, OnField(i), wa.d), off := wa.off + fo,
+        run := run_then(blocks, at.instrs, [Compute(Const(64, at.next, fo)), bytes_level::Offset(at.next + 1, at.place, at.next)], c, c1, c4, wa.run,
+            run_then(blocks, [Compute(Const(64, at.next, fo))], [bytes_level::Offset(at.next + 1, at.place, at.next)], c1, c2, c4, refl, ofs)),
+        place := set_ref_here(c2.locals, at.next + 1, newloc),
+        located := st.located, fit := f,
+        code := sym(rl.field_code(wa.d.val, i, fc, hn)),
+        len := λ k never => absurd(never),
+        place_lt := { omega },
+        agree := Locals::agree_trans(c.locals, c1.locals, c4.locals, next, wa.agree,
+            Locals::agree_trans(c1.locals, c2.locals, c4.locals, next, Locals::agree_set(c1.locals, at.next, value, next, g0),
+                Locals::agree_set_ref(c2.locals, at.next + 1, newloc, next, omega(g0)))),
+        grows := omega(g0),
+        memory := wa.memory, io := wa.io)
+}
+
+fn WalkIH(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), rest: List<steps::Step>) → Type {
+    (at: Walk) → (ss: List<Sel>) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at, ss) → (at2: Walk) → e.walk(tys, strs, rest, at) = Some(at2) →
+        Sel::fit(tys, strs, ss ++ Steps::sels(rest, Mach::ixs(tys, strs, m)), w.ov) = True → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Steps::sels(rest, Mach::ixs(tys, strs, m)))
+}
+
+// One step taken, the rest walked.
+record StepFit(tys: Nat → Type, strs: Strs(tys), ov: Dyn(tys), ss: List<Sel>, s: Sel, rs: List<Sel>) {
+    one: Sel::fit(tys, strs, ss ++ [s], ov) = True,
+    all: Sel::fit(tys, strs, (ss ++ [s]) ++ rs, ov) = True,
+}
+
+theorem step_fit(tys: Nat → Type, strs: Strs(tys), ov: Dyn(tys), ss: List<Sel>, s: Sel, rs: List<Sel>, f: Sel::fit(tys, strs, ss ++ Cons(s, rs), ov) = True): StepFit(tys, strs, ov, ss, s, rs) {
+    let all = j(sym(ss.append_assoc([s], rs)), λ l _ => Sel::fit(tys, strs, l, ov) = True, f);
+    StepFit(one := (fit_prefix(tys, strs, ss ++ [s], rs, ov, all)).left, all := all)
+}
+
+theorem walk_next(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), rest: List<steps::Step>, ih: WalkIH(tys, strs, inj, blocks, act, e, m, c, next, w, rest),
+    s: Sel, ss: List<Sel>, at1: Walk, wa1: WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at1, ss ++ [s]), at2: Walk, g: e.walk(tys, strs, rest, at1) = Some(at2),
+    sf: StepFit(tys, strs, w.ov, ss, s, Steps::sels(rest, Mach::ixs(tys, strs, m)))):
+    WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(s, Steps::sels(rest, Mach::ixs(tys, strs, m))))
+{
+    j(ss.append_assoc([s], Steps::sels(rest, Mach::ixs(tys, strs, m))), λ l _ => WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, l), ih(at1, ss ++ [s], wa1, at2, g, sf.all))
+}
+
+theorem walk_go(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    w: WalkCx(tys, strs, inj, blocks, act, e, m, c, next), xs: List<steps::Step>): WalkIH(tys, strs, inj, blocks, act, e, m, c, next, w, xs)
+{
+    let ws = Mach::ixs(tys, strs, m);
+    match xs {
+        Nil => λ at ss wa at2 g _ => j(Option::some_inj(at, at2, g), λ q _ => WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, q, ss ++ Nil),
+            j(sym(ss.append_nil()), λ l _ => WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at, l), wa)),
+        Cons(x, rest) => λ at ss wa at2 g f => {
+            let ih: WalkIH(tys, strs, inj, blocks, act, e, m, c, next, w, rest) = λ a1 s1 w1 a2 g1 f1 => walk_go(tys, strs, inj, blocks, act, e, m, c, next, w, rest, a1, s1, w1, a2, g1, f1);
+            let rs = Steps::sels(rest, ws);
+            (match x as λ x2 => e.walk(tys, strs, Cons(x2, rest), at) = Some(at2) → Sel::fit(tys, strs, ss ++ Cons(x2.sel(ws), rs), w.ov) = True →
+                    WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(x2.sel(ws), rs)) {
+                SElem(a) => λ g2 f2 => {
+                    let sf = step_fit(tys, strs, w.ov, ss, OnSeq(SeqOne(a.ix(ws))), rs, f2);
+                    (match hl: Shape::layout(tys, strs, at.code) as λ lyt => (match lyt as λ _ => Option<Walk> {
+                                LSeq(el, size, _) => match e.atom(a, at.next) as λ _ => Option<Walk> { None => None, Some(i) => e.walk(tys, strs, rest, elem_walk(at, scaled(i, size), el)) },
+                                LRecord(_) => None, LNone => None,
+                            }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(OnSeq(SeqOne(a.ix(ws))), rs)) {
+                        LRecord(_) => λ never => absurd(never),
+                        LNone => λ never => absurd(never),
+                        LSeq(el, size, wc) => (match hi: e.atom(a, at.next) as λ oi => (match oi as λ _ => Option<Walk> { None => None, Some(i) => e.walk(tys, strs, rest, elem_walk(at, scaled(i, size), el)) })
+                                = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(OnSeq(SeqOne(a.ix(ws))), rs)) {
+                            None => λ never => absurd(never),
+                            Some(i) => λ g3 => walk_next(tys, strs, inj, blocks, act, e, m, c, next, w, rest, ih, OnSeq(SeqOne(a.ix(ws))), ss, elem_walk(at, scaled(i, size), el),
+                                walk_elem(tys, strs, inj, blocks, act, e, m, c, next, w, at, ss, wa, a, el, size, wc, hl, i, hi, sf.one), at2, g3, sf),
+                        }),
+                    })(g2)
+                },
+                SWindow(lo, n) => λ g2 f2 => {
+                    let sel = OnSeq(SeqRun(lo.ix(ws), n.ix(ws)));
+                    let sf = step_fit(tys, strs, w.ov, ss, sel, rs, f2);
+                    (match hl: Shape::layout(tys, strs, at.code) as λ lyt => (match lyt as λ _ => Option<Walk> {
+                                LSeq(_, size, win) => match win as λ _ => Option<Walk> {
+                                    None => None,
+                                    Some(wc) => match e.atom(lo, at.next) as λ _ => Option<Walk> {
+                                        None => None,
+                                        Some(l) => match e.atom(n, l.next) as λ _ => Option<Walk> {
+                                            None => None,
+                                            Some(k) => e.walk(tys, strs, rest, win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc)),
+                                        },
+                                    },
+                                },
+                                LRecord(_) => None, LNone => None,
+                            }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(sel, rs)) {
+                        LRecord(_) => λ never => absurd(never),
+                        LNone => λ never => absurd(never),
+                        LSeq(el, size, win) => (match win as λ wn => Shape::layout(tys, strs, at.code) = LSeq(el, size, wn) → (match wn as λ _ => Option<Walk> {
+                                    None => None,
+                                    Some(wc) => match e.atom(lo, at.next) as λ _ => Option<Walk> {
+                                        None => None,
+                                        Some(l) => match e.atom(n, l.next) as λ _ => Option<Walk> {
+                                            None => None,
+                                            Some(k) => e.walk(tys, strs, rest, win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc)),
+                                        },
+                                    },
+                                }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(sel, rs)) {
+                            None => λ _ never => absurd(never),
+                            Some(wc) => λ hl2 => (match hgl: e.atom(lo, at.next) as λ ol => (match ol as λ _ => Option<Walk> {
+                                        None => None,
+                                        Some(l) => match e.atom(n, l.next) as λ _ => Option<Walk> {
+                                            None => None,
+                                            Some(k) => e.walk(tys, strs, rest, win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc)),
+                                        },
+                                    }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(sel, rs)) {
+                                None => λ never => absurd(never),
+                                Some(l) => (match hgk: e.atom(n, l.next) as λ ok => (match ok as λ _ => Option<Walk> {
+                                            None => None,
+                                            Some(k) => e.walk(tys, strs, rest, win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc)),
+                                        }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(sel, rs)) {
+                                    None => λ never => absurd(never),
+                                    Some(k) => λ g3 => walk_next(tys, strs, inj, blocks, act, e, m, c, next, w, rest, ih, sel, ss,
+                                        win_walk(at, scaled(Word1(l.instrs ++ k.instrs, l.id, k.next), size), k, wc),
+                                        walk_win(tys, strs, inj, blocks, act, e, m, c, next, w, at, ss, wa, lo, n, el, size, wc, hl2, l, hgl, k, hgk, sf.one), at2, g3, sf),
+                                }),
+                            }),
+                        })(hl),
+                    })(g2)
+                },
+                SField(i) => λ g2 f2 => {
+                    let sf = step_fit(tys, strs, w.ov, ss, OnField(i), rs, f2);
+                    (match hl: Shape::layout(tys, strs, at.code) as λ lyt => (match lyt as λ _ => Option<Walk> {
+                                LRecord(fs) => match fields_offset(fs, i) as λ _ => Option<Walk> {
+                                    None => None,
+                                    Some(fo) => match fields_nth(fs, i) as λ _ => Option<Walk> { None => None, Some(fc) => e.walk(tys, strs, rest, field_walk(at, fo, fc)) },
+                                },
+                                LSeq(_, _, _) => None, LNone => None,
+                            }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(OnField(i), rs)) {
+                        LSeq(_, _, _) => λ never => absurd(never),
+                        LNone => λ never => absurd(never),
+                        LRecord(fs) => (match ho: fields_offset(fs, i) as λ oo => (match oo as λ _ => Option<Walk> {
+                                    None => None,
+                                    Some(fo) => match fields_nth(fs, i) as λ _ => Option<Walk> { None => None, Some(fc) => e.walk(tys, strs, rest, field_walk(at, fo, fc)) },
+                                }) = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(OnField(i), rs)) {
+                            None => λ never => absurd(never),
+                            Some(fo) => (match hn: fields_nth(fs, i) as λ on => (match on as λ _ => Option<Walk> { None => None, Some(fc) => e.walk(tys, strs, rest, field_walk(at, fo, fc)) })
+                                    = Some(at2) → WalkAt(tys, strs, blocks, c, next, w.ib, w.ov, at2, ss ++ Cons(OnField(i), rs)) {
+                                None => λ never => absurd(never),
+                                Some(fc) => λ g3 => walk_next(tys, strs, inj, blocks, act, e, m, c, next, w, rest, ih, OnField(i), ss, field_walk(at, fo, fc),
+                                    walk_field(tys, strs, inj, blocks, act, e, m, c, next, w, at, ss, wa, i, fs, hl, fo, ho, fc, hn, sf.one), at2, g3, sf),
+                            }),
+                        }),
+                    })(g2)
+                },
+                SKey(_, _) => λ never _ => absurd(never),
+                SVariant(_) => λ never _ => absurd(never),
+            })(g, f)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A place located: its root's reference walked by its steps
+
+fn root_len(ids: List<Typed>) → Option<Nat> { match ids { Cons(_, rest) => match rest { Cons(l, _) => Some(l.id), Nil => None }, Nil => None } }
+
+fn root_walk(s: PSlot, r: Typed, next: Nat) → Walk { Walk(Nil, r.id, root_len(s.ids), s.code, next) }
+
+record LocateInv(tys: Nat → Type, strs: Strs(tys), e: PEnv, p: body::Place, next: Nat, at: Walk) {
+    s: PSlot,
+    r: Typed,
+    root: e.get(p.root) = Some(s),
+    reference: s.reference() = Some(r),
+    walked: e.walk(tys, strs, p.steps, root_walk(s, r, next)) = Some(at),
+}
+
+theorem locate_inv(tys: Nat → Type, strs: Strs(tys), e: PEnv, p: body::Place, next: Nat, at: Walk, got: e.locate(tys, strs, p, next) = Some(at)): LocateInv(tys, strs, e, p, next, at) {
+    (match hs: e.get(p.root) as λ o => (match o as λ _ => Option<Walk> {
+                None => None,
+                Some(s) => match s.reference() as λ _ => Option<Walk> { None => None, Some(r) => e.walk(tys, strs, p.steps, root_walk(s, r, next)) },
+            }) = Some(at) → LocateInv(tys, strs, e, p, next, at) {
+        None => λ never => absurd(never),
+        Some(s) => (match hr: s.reference() as λ o2 => (match o2 as λ _ => Option<Walk> { None => None, Some(r) => e.walk(tys, strs, p.steps, root_walk(s, r, next)) }) = Some(at) →
+                LocateInv(tys, strs, e, p, next, at) {
+            None => λ never => absurd(never),
+            Some(r) => λ g => LocateInv(s := s, r := r, root := hs, reference := hr, walked := g),
+        }),
+    })(got)
+}
+
+// The root slot's length word, where it has one.
+theorem root_len_at(s: PSlot, r: Typed, rest: List<Typed>, sid: s.ids = Cons(r, rest), k: Nat, e: root_len(s.ids) = Some(k)):
+    Exists<Typed>(λ l1 => Exists<List<Typed>>(λ rest2 => (s.ids = Cons(r, Cons(l1, rest2))) ∧ (k = l1.id)))
+{
+    (match rest as λ q => s.ids = Cons(r, q) → root_len(Cons(r, q)) = Some(k) → Exists<Typed>(λ l1 => Exists<List<Typed>>(λ rest2 => (s.ids = Cons(r, Cons(l1, rest2))) ∧ (k = l1.id))) {
+        Nil => λ _ never => absurd(never),
+        Cons(l1, rest2) => λ sid2 e2 => Exists(l1, Exists(rest2, ⟨sid2, sym(Option::some_inj(l1.id, k, e2))⟩)),
+    })(sid, j(sid, λ q _ => root_len(q) = Some(k), e))
+}
+
+// The place located: the root refers to a live block, and the walk is at
+// the selections level 2 reads, the located part its value.
+record PlaceRan(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, m: Mach(tys), c: Config, next: Nat, p: body::Place, at: Walk, dd: Dyn(tys)) {
+    rf: level2::Ref,
+    o: Obj(tys),
+    refer: (REnv::get(tys, m.env, p.root)).v = Refer(rf),
+    obj: level2::Heap::obj(tys, m.heap, rf.b) = Some(o),
+    walk: WalkAt(tys, strs, blocks, c, next, inj(rf.b), o.val, at, rf.sels ++ Steps::sels(p.steps, Mach::ixs(tys, strs, m))),
+    is_d: walk.d = dd,
+}
+
+theorem locate_runs(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), laid: Strs::Laid(tys, strs), p: body::Place, at: Walk, got: e.locate(tys, strs, p, next) = Some(at),
+    dd: Dyn(tys), mp: Mach::place(tys, strs, m, p) = Some(dd)): PlaceRan(tys, strs, inj, blocks, m, c, next, p, at, dd)
+{
+    let li = locate_inv(tys, strs, e, p, next, at, got);
+    let s = li.s;
+    let r = li.r;
+    let cell = REnv::get(tys, m.env, p.root);
+    let rs = ref_slot(tys, strs, inj, m.heap, c.memory, rel.injects, s, cell, c.locals, var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, s, li.root), r, li.reference);
+    let ids = ref_ids(s, r, li.reference);
+    let sid = ids.proof.left;
+    let below = slot_below(e, next, rel.below, p.root, s, li.root);
+    let inj_o = rel.injects.left(rs.rf.b, rs.o, rs.obj);
+    let w = WalkCx(rel := rel, laid := laid, ib := inj(rs.rf.b), ov := rs.o.val, bs := c.memory.bytes(inj(rs.rf.b)), enc := inj_o.right.left, short := inj_o.right.right.right.right);
+    let at0 = root_walk(s, r, next);
+    let wa0: WalkAt(tys, strs, blocks, c, next, inj(rs.rf.b), rs.o.val, at0, rs.rf.sels) = WalkAt(c1 := c, d := rs.pr.snd, off := rs.pr.fst, run := refl, place := rs.place,
+        located := rs.at, fit := rs.fit, code := sym(rs.code),
+        len := λ k e2 => {
+            let rl = root_len_at(s, r, ids.witness, sid, k, e2);
+            let l1 = rl.witness;
+            let parts = rl.proof.proof;
+            let lw = rs.len(l1, rl.proof.witness, parts.left);
+            let lt = below(l1, j(sym(parts.left), λ q _ => Mem(l1, q), Inr(Inl(refl))));
+            ⟨j(sym(parts.right), λ q _ => c.locals.word(q) = BitVec::ofNat(Dyn::len(tys, strs, rs.pr.snd)), lw), j(sym(parts.right), λ q _ => q < next, lt)⟩
+        },
+        place_lt := below(r, j(sym(sid), λ q _ => Mem(r, q), Inl(refl))),
+        agree := Locals::agree_refl(c.locals, next), grows := Nat::le_refl(next), memory := refl, io := refl);
+    let sels = Steps::sels(p.steps, Mach::ixs(tys, strs, m));
+    let hval = heap_val(tys, strs, m.heap, rs.rf.b, rs.o, rs.obj, inj_o.left);
+    let mp1: (Value::get(tys, strs, m.heap, Refer(rs.rf), sels) = Some(dd)) = j(rs.refer, λ v _ => Value::get(tys, strs, m.heap, v, sels) = Some(dd), mp);
+    let mp2: (Sel::get(tys, strs, rs.rf.sels ++ sels, rs.o.val) = Some(dd)) =
+        j(hval, λ q _ => (match q as λ _ => Option<Dyn(tys)> { Some(d) => Sel::get(tys, strs, rs.rf.sels ++ sels, d), None => None }) = Some(dd), mp1);
+    let sg = sel_get_some(tys, strs, rs.rf.sels ++ sels, rs.o.val, dd, mp2);
+    let wa = walk_go(tys, strs, inj, blocks, act, e, m, c, next, w, p.steps, at0, rs.rf.sels, wa0, at, li.walked, sg.left);
+    let rd = locate_reads(tys, strs, rs.rf.sels ++ sels, rs.o.val, 0, Pair(wa.off, wa.d), wa.located);
+    PlaceRan(rf := rs.rf, o := rs.o, refer := rs.refer, obj := rs.obj, walk := wa, is_d := trans(rd, sym(sg.right)))
+}
+
+// ---------------------------------------------------------------------------
+// A word at a located place, loaded
+
+theorem index_lt_at(tys: Nat → Type, b: Nat, c: Shape, e: c = SWord(WBits(b))): (v: El(tys, c)) → Dyn::index(tys, Dyn(c, v)) < Nat::pow(2, b) {
+    j(sym(e), λ c2 _ => (v: El(tys, c2)) → Dyn::index(tys, Dyn(c2, v)) < Nat::pow(2, b), λ v => BitVec::toNat_lt_pow(b, v))
+}
+
+theorem index_lt(tys: Nat → Type, d: Dyn(tys), b: Nat, e: d.code = SWord(WBits(b))): Dyn::index(tys, d) < Nat::pow(2, b) { index_lt_at(tys, b, d.code, e, d.val) }
+
+// The located word's bytes, read as a word: its index.
+theorem walk_load(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), blocks: Blocks, c: Config, next, ib: Nat, ov: Dyn(tys),
+    enc: Dyn::encode(tys, strs, ov) = Some(c.memory.bytes(ib)), short: (c.memory.bytes(ib)).len() < Nat::pow(2, 64),
+    np: Heap::NoPointerIn(c.memory, ib), clear: (jj: Nat) → c.memory.undefined(ib, jj) = False,
+    at: Walk, ss: List<Sel>, wa: WalkAt(tys, strs, blocks, c, next, ib, ov, at, ss), size: Nat, sized: wa.d.code.word_size() = Some(size)):
+    wa.c1.memory.load(x86_64_memory_contract::Loc(ib, wa.off), size) = Some(BitVec::ofNat(Dyn::index(tys, wa.d)))
+{
+    let bs = c.memory.bytes(ib);
+    let li = locate_image(tys, strs, laid, ss, ov, bs, enc, short, wa.fit, 0, Pair(wa.off, wa.d), wa.located);
+    let r = li.witness;
+    let ys = li.proof.right.witness;
+    let parts = li.proof.right.proof;
+    let img: (Some(ys) = Some(word_bytes_at(size, Dyn::index(tys, wa.d)))) = trans(sym(parts.left), image_word(tys, strs, wa.d, size, sized));
+    let ys_is: (ys = word_bytes_at(size, Dyn::index(tys, wa.d))) = Option::some_inj(ys, word_bytes_at(size, Dyn::index(tys, wa.d)), img);
+    let rng = Shape::size_range(wa.d.code, size, sized);
+    let yl: (ys.len() = size) = trans(cong_fn(λ (q: List<BitVec(8)>) => q.len(), ys_is), word_bytes_at_len(size, Dyn::index(tys, wa.d), rng.right));
+    let offr: (wa.off = r) = { let q = li.proof.left; omega(q) };
+    let rin = parts.right.left;
+    let inside: (wa.off + size <= bs.len()) = omega(offr, yl, rin);
+    let win: (bs.window(wa.off, wa.off + size) = ys) = trans(cong_fn(λ (q: Nat) => bs.window(q, q + size), offr), trans(cong_fn(λ (q: Nat) => bs.window(r, r + q), sym(yl)), parts.right.right));
+    let rd: (c.memory.read_bytes(x86_64_memory_contract::Loc(ib, wa.off), size) = Some(ys)) = trans(read_clean(c.memory, ib, np, clear, wa.off, size, inside), cong_fn(λ (q: List<BitVec(8)>) => Some(q), win));
+    let sc = Shape::size_cases(wa.d.code, size, sized);
+    let round = word_round(sc.witness, size, sc.proof.right, Dyn::index(tys, wa.d), index_lt(tys, wa.d, sc.witness, sc.proof.left));
+    let ld: (c.memory.load(x86_64_memory_contract::Loc(ib, wa.off), size) = Some(BitVec::ofNat(Dyn::index(tys, wa.d)))) =
+        trans(cong_fn(λ (o: Option<List<BitVec(8)>>) => match o as λ _ => Option<BitVec(64)> { None => None, Some(q) => Some(word_of_bytes(q)) }, rd),
+            cong_fn(λ (q: List<BitVec(8)>) => Some(word_of_bytes(q)), ys_is)).trans(cong_fn(λ (x: BitVec(64)) => Some(x), round));
+    j(sym(wa.memory), λ hm _ => hm.load(x86_64_memory_contract::Loc(ib, wa.off), size) = Some(BitVec::ofNat(Dyn::index(tys, wa.d))), ld)
+}
+
+// A `Load` of a located place's word.
+theorem place_load(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), laid: Strs::Laid(tys, strs), p: body::Place, at: Walk, dd: Dyn(tys),
+    pr: PlaceRan(tys, strs, inj, blocks, m, c, next, p, at, dd), size: Nat, sized: dd.code.word_size() = Some(size), out: Nat):
+    run_instrs(blocks, [bytes_level::Load(size, 64, out, at.place)], pr.walk.c1) =
+        Some(Config(pr.walk.c1.locals.set_word(out, word_value(BitVec::ofNat(Dyn::index(tys, dd)))), pr.walk.c1.memory, pr.walk.c1.io))
+{
+    let wa = pr.walk;
+    let io = rel.injects.left(pr.rf.b, pr.o, pr.obj);
+    let sized2: (wa.d.code.word_size() = Some(size)) = j(sym(pr.is_d), λ x _ => x.code.word_size() = Some(size), sized);
+    let ld = walk_load(tys, strs, laid, blocks, c, next, inj(pr.rf.b), pr.o.val, io.right.left, io.right.right.right.right, io.right.right.right.left, io.right.right.left,
+        at, pr.rf.sels ++ Steps::sels(p.steps, Mach::ixs(tys, strs, m)), wa, size, sized2);
+    let ld2 = j(pr.is_d, λ x _ => wa.c1.memory.load(x86_64_memory_contract::Loc(inj(pr.rf.b), wa.off), size) = Some(BitVec::ofNat(Dyn::index(tys, x))), ld);
+    let step: ((bytes_level::Load(size, 64, out, at.place)).step(blocks, wa.c1) =
+            Some(Config(wa.c1.locals.set_word(out, word_value(BitVec::ofNat(Dyn::index(tys, dd)))), wa.c1.memory, wa.c1.io))) =
+        trans(cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.and_then(λ (loc: x86_64_memory_contract::Loc) =>
+                wa.c1.memory.load(loc, size).and_then(λ (x: BitVec(64)) => Some(Config(wa.c1.locals.set_word(out, word_value(x)), wa.c1.memory, wa.c1.io)))), wa.place),
+            cong_fn(λ (o: Option<BitVec(64)>) => o.and_then(λ (x: BitVec(64)) => Some(Config(wa.c1.locals.set_word(out, word_value(x)), wa.c1.memory, wa.c1.io))), ld2));
+    cong_fn(λ (o: Option<Config>) => o.and_then(λ (after: Config) => run_instrs(blocks, Nil, after)), step)
+}
