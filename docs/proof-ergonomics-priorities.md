@@ -26,7 +26,6 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | [[omega-listed-facts-only]] | Perf | 5 | 5 | S | `omega(h)` still scans all ambient hypotheses, forcing manual hoisting out of every large proof. |
 | [[invert-monadic-bool-pipelines]] | Tactic | 5 | 5 | M | One `invert hv;` replaces 30–40% of checker/compiler soundness proofs (`and_then`, `Bool::then`, `&&`, `all_bit`). |
 | [[bool-prop-reflection-kit]] | Language | 5 | 4 | S–M | `Reflect(P, b)` + `generate decidable_eq(T)` kills hand-written `same_self`/`same_sound`/`all_bit` boilerplate and feeds `invert`. |
-| [[rewrite-conveniences]] | Syntax | 5 | 4 | S | Block-level `rewrite h1, h2;` and auto-`refl` turn nested `rewrite(h1, rewrite(h2, …))` towers into linear scripts. |
 | [[elaborated-let-sharing-lost]] | Perf | 4 | 5 | M | Preserving `Rc` sharing on `let` stops exponential term blowup without manual `have`/`shared` workarounds. |
 
 ---
@@ -59,7 +58,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 ## Dependency chain (natural build order)
 
-1. **Quick wins that pay back immediately:** [[omega-listed-facts-only]], [[rewrite-conveniences]], [[bool-prop-reflection-kit]], [[list-literal-left-of-append]], [[all-numeral-relations-default-to-nat]].
+1. **Quick wins that pay back immediately:** [[omega-listed-facts-only]], [[bool-prop-reflection-kit]], [[list-literal-left-of-append]], [[all-numeral-relations-default-to-nat]].
 2. **Inversion & framing leap:** [[invert-monadic-bool-pipelines]] (leverages [[bool-prop-reflection-kit]] + [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
 3. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]] (and [[tactic-auto-param-discharge]] once [[omega-listed-facts-only]] makes bounded discharge cheap).
 

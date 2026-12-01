@@ -4,7 +4,7 @@ status: open
 labels: [tooling,syntax,editor,testing]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-01
 ---
 
 Heather's lexer and parser are the authority for the language, but every
@@ -66,3 +66,4 @@ without forcing unrelated concepts into one table.
 - 2026-08-20: Filed from the editor-support discussion. The intended economy
   is a shared lexical contract and differential fixtures, not mechanically
   generating a Tree-sitter grammar from Heather's recursive-descent parser.
+- 2026-12-01: Related drift filed: [[tree-sitter-grammar-drift]] — `scripts/check-tree-sitter` already fails on master on eight library files (`export import`, list-pattern arms), the kind of drift a shared manifest would catch earlier.
