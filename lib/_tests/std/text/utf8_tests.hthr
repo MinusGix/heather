@@ -164,7 +164,7 @@ theorem reencode_two_open(b, c: BitVec(8), rest: List<BitVec(8)>, s: String,
 // determined by its bytes exactly as a `Char` is by its code.
 theorem reencode_section(u: utf8::Utf8): utf8::ofString(u.toString()) = u { utf8::ofString_toString(u) }
 theorem reencode_retraction(s: String): utf8::ofString(s).toString() = s { utf8::toString_ofString(s) }
-theorem reencode_determined(u, v: utf8::Utf8, p: u.bytes = v.bytes): u = v { utf8::bytes_injective(u, v, p) }
+theorem reencode_determined(u, v: utf8::Utf8, p: u.bytes = v.bytes): u = v { utf8::Utf8::ext(u, v, p) }
 
 // The wrong values, as `¬` theorems. Neither byte lists nor decoded options
 // have a `Decide` instance, so each is told apart through a function into

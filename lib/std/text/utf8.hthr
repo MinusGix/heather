@@ -27,6 +27,7 @@ import list;
 import bitvec;
 import char;
 import string;
+import derive;
 
 // ---------------------------------------------------------------------------
 // Bytes: the five shapes, their payloads, and the header bits that tell them
@@ -1186,13 +1187,11 @@ theorem decode_toString(u: Utf8): decode(u.bytes) = Some(u.toString()) {
     }(u.valid)
 }
 
-theorem bytes_injective(u, v: Utf8, p: u.bytes = v.bytes): u = v {
-    j(p, λ y _ => (w: utf8_valid(y)) → u = Utf8(bytes := y, valid := w),
-        λ (w: utf8_valid(u.bytes)) =>
-            rewrite(sym(is_utf8(u.bytes).is_true_unique(u.valid, w)), refl))(v.valid)
-}
+// `Utf8::ext(u, v, bytes_eq)`: `valid` is a witness of a decided Boolean,
+// so the bytes decide (`derive`'s `ext`).
+generate ext(Utf8);
 
 theorem ofString_toString(u: Utf8): ofString(u.toString()) = u {
-    bytes_injective(ofString(u.toString()), u,
+    Utf8::ext(ofString(u.toString()), u,
         encode_decode(u.bytes, u.toString(), decode_toString(u)))
 }
