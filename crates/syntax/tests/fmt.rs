@@ -172,7 +172,9 @@ fn a_rest_in_braces_keeps_the_padding() {
 #[test]
 fn an_update_rest_closer_is_spaced() {
     check("fn f(s: S) -> S { s with { x = 1, ..:=omega } }", "fn f(s: S) -> S { s with { x = 1, .. := omega } }");
-    check("fn f(s: S) -> S { s with {.. := omega} }", "fn f(s: S) -> S { s with { .. := omega } }");
+    // `{` before `..` is padded; the gap before `}` is the source's, as after
+    // any other word (`Gap::Keep`).
+    check("fn f(s: S) -> S { s with {.. := omega } }", "fn f(s: S) -> S { s with { .. := omega } }");
 }
 
 /// Inherited from the `tight-negation-spacing` lint, which this replaces.
