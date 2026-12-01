@@ -193,3 +193,87 @@ generate half_wrong(Tm);
 
 // expect-error: unbound name `kept`
 fn uses_kept() → Nat { kept() }
+
+// ---------------------------------------------------------------------------
+// `generate injections(T);` and `generate disjointness(T);`
+// (issues/derive-record-injectivity-congruence.md).
+
+inductive Ex { Num(n: Nat), Add(l: Ex, r: Ex), Neg(e: Ex), Nought }
+
+generate injections(Ex);
+generate disjointness(Ex);
+
+// One lemma per field, its sides implicit and its equation explicit.
+theorem add_inj_l(a, b, c, d: Ex, e: Ex::Add(a, b) = Ex::Add(c, d)): a = c { Ex::Add_inj_l(e) }
+theorem add_inj_r(a, b, c, d: Ex, e: Ex::Add(a, b) = Ex::Add(c, d)): b = d { Ex::Add_inj_r(e) }
+theorem num_inj(n, m: Nat, e: Ex::Num(n) = Ex::Num(m)): n = m { Ex::Num_inj_n(e) }
+
+// One lemma per pair, the earlier constructor first; fieldless sides too.
+theorem num_ne_add(n: Nat, a, b: Ex): Ex::Num(n) ≠ Ex::Add(a, b) { Ex::Num_ne_Add() }
+theorem neg_ne_nought(a: Ex): Ex::Neg(a) ≠ Ex::Nought { Ex::Neg_ne_Nought() }
+theorem add_ne_nought(a, b: Ex): Ex::Add(a, b) ≠ Ex::Nought { Ex::Add_ne_Nought() }
+
+// A fieldless constructor has no injectivity to state.
+// expect-error: neither an imported module nor a type or function in scope here with a member by that name
+theorem nought_inj(): Ex::Nought = Ex::Nought { Ex::Nought_inj_x0() }
+
+// Only the earlier-before-later order is declared.
+// expect-error: neither an imported module nor a type or function in scope here with a member by that name
+theorem nought_ne_num(n: Nat): Ex::Nought ≠ Ex::Num(n) { Ex::Nought_ne_Num() }
+
+// Negative control: injectivity gives the matching field, not another.
+// expect-error(mismatch)
+theorem add_inj_wrong(a, b, c, d: Ex, e: Ex::Add(a, b) = Ex::Add(c, d)): a = d { Ex::Add_inj_l(e) }
+
+// A dependent field is refused, naming the constructor.
+// expect-error: a field of `Sized` mentions an earlier field
+generate injections(Sized);
+
+// One constructor: no pair, so nothing to state and nothing refused.
+generate disjointness(Sized);
+
+inductive Dep { Bare, Sized2(n: Nat, v: Fin(n)) }
+
+// expect-error: a field of `Sized2` mentions an earlier field
+generate disjointness(Dep);
+
+// ---------------------------------------------------------------------------
+// `generate ext(R);`: a record is determined by its relevant fields.
+
+// A squashed field is proof-irrelevant: no equation for it.
+record Pt { x: Nat, y: Nat, ok: ∥x < 100∥ }
+
+generate ext(Pt);
+
+theorem pt_ext(a, b: Pt, hx: a.x = b.x, hy: a.y = b.y): a = b { Pt::ext(a, b, hx, hy) }
+theorem pt_cong(a, b: Pt, h: a = b): a.y = b.y { Pt::cong_y(h) }
+
+// A field whose type unfolds to `IsTrue` (`Char`'s shape): equated by
+// `Bool::is_true_unique` once the code is, so the code alone decides.
+record Code { code: Nat, valid: char::scalar(code) }
+
+generate ext(Code);
+
+theorem code_ext(a, b: Code, h: a.code = b.code): a = b { Code::ext(a, b, h) }
+theorem code_cong(a, b: Code, h: a = b): a.code = b.code { Code::cong_code(h) }
+
+// No congruence for an irrelevant field.
+// expect-error: neither an imported module nor a type or function in scope here with a member by that name
+theorem code_valid_cong(a, b: Code, h: a = b): a.code = b.code { Code::cong_valid(h) }
+
+// Relevant fields of any type, `String` included.
+record Named { label: String, size: Nat }
+
+generate ext(Named);
+
+theorem named_ext(a, b: Named, h: a.label = b.label, k: a.size = b.size): a = b { Named::ext(a, b, h, k) }
+
+// A relevant field whose type mentions an earlier one is refused.
+record Sized3 { n: Nat, v: Fin(n) }
+
+// expect-error: the field `v` of `Sized3` mentions an earlier field and is not a proof
+generate ext(Sized3);
+
+// More than one constructor: that is `injections`' job.
+// expect-error: has more than one constructor
+generate ext(Ex);

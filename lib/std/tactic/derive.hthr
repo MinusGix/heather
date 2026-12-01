@@ -1,4 +1,7 @@
-// Declarations a generator writes from a type's shape (design §19).
+// Declarations a generator writes from a type's or a definition's shape
+// (design §19, §29, §30). In order below: `congruences(T)`,
+// `injections(T)`, `disjointness(T)`, `decidable_eq(T)`, `decidable(F)`,
+// `ext(R)`.
 //
 // `generate congruences(T);` declares, for each constructor `C` of the
 // inductive `T` with fields and no field whose type mentions an earlier one,
@@ -251,6 +254,157 @@ fn congruences(t: Expr) → Tac<List<Decl>> {
 }
 
 // ---------------------------------------------------------------------------
+// `generate injections(T);` and `generate disjointness(T);`
+// (issues/derive-record-injectivity-congruence.md): constructor injectivity,
+// one lemma per field, and constructor disjointness, one lemma per pair.
+// For each constructor `C` of `T` with fields `f, …` and each pair of
+// constructors `C` before `D`,
+//
+//     theorem T::C_inj_f({f1 …: A}, {f2 …: A}, e: C(f1, …) = C(f2, …)): f1 = f2
+//     theorem T::C_ne_D({…1}, {…2}): ¬(C(…1) = D(…2))
+//
+// the first side's fields before the second's, implicit, named after the
+// fields as `congruences` names them. Proved by the host's `inj` and
+// `absurd`, which the kernel checks as the surface forms. A field whose
+// type mentions an earlier one is refused, naming the constructor;
+// disjointness of a type with one constructor has nothing to state.
+
+fn ctor_term(what: String, info: CtorInfo) → Tac<Fields> {
+    match fields_from(info.fields, 0) {
+        None => fail(what ++ ": a field of `" ++ info.name ++ "` mentions an earlier field", []),
+        Some(fs) => pure(fs),
+    }
+}
+
+fn ctor_fn(what: String, info: CtorInfo) → Tac<Expr> {
+    match info.ctor {
+        None => fail(what ++ ": `" ++ info.name ++ "` is not a function of its fields", []),
+        Some(c) => pure(Hd(c)),
+    }
+}
+
+fn checked_proof(what: String, c: Checked<Handle>) → Tac<Handle> {
+    match c {
+        Refused(why) => fail(what ++ ": " ++ why, []),
+        Accepted(h) => pure(h),
+    }
+}
+
+// `T::C_inj_f` for the fields from the `k`th on.
+fn inj_lemmas(ty: String, info: CtorInfo, names: List<String>, xs: List<LocalRef>, ys: List<LocalRef>, e: LocalRef, params: List<Param>, k: Nat) → Tac<List<Decl>> {
+    match names {
+        Nil => pure([]),
+        Cons(n, ns) => match xs {
+            Nil => pure([]),
+            Cons(x, xr) => match ys {
+                Nil => pure([]),
+                Cons(y, yr) => inj_field(Local(e), k).bind(λ c => checked_proof("injections", c)).bind(λ p =>
+                    inj_lemmas(ty, info, ns, xr, yr, e, params, k + 1).bind(λ rest =>
+                    pure(Cons(Decl(AsTheorem, ty ++ "::" ++ info.name ++ "_inj_" ++ n, params, Equation(Local(x), Local(y)), Hd(p)), rest)))),
+            },
+        },
+    }
+}
+
+fn injection_of(ty: String, info: CtorInfo) → Tac<List<Decl>> {
+    match info.fields {
+        Nil => pure([]),
+        Cons(_, _) => ctor_term("injections", info).bind(λ fs =>
+            ctor_fn("injections", info).bind(λ c =>
+            assume_chain(hyps_of(fs.names, fs.tys, "1"), None).bind(λ xs =>
+            assume_chain(hyps_of(fs.names, fs.tys, "2"), last_ref(None, xs)).bind(λ ys =>
+            assume_chain([Hyp(Equation(apps(c, locals_of(xs)), apps(c, locals_of(ys))), "e")], last_ref(None, ys)).bind(λ es =>
+            match es {
+                Nil => pure([]),
+                Cons(e, _) => inj_lemmas(ty, info, fs.names, xs, ys, e, implicit_params(xs) ++ implicit_params(ys) ++ explicit_params(es), 0),
+            }))))),
+    }
+}
+
+fn injections_of(ty: String, cs: List<CtorInfo>) → Tac<List<Decl>> {
+    match cs {
+        Nil => pure([]),
+        Cons(c, rest) => injection_of(ty, c).bind(λ ds => injections_of(ty, rest).bind(λ es => pure(ds ++ es))),
+    }
+}
+
+// The named inductive `t` stands for, and its constructors.
+record Shape { name: String, ctors: List<CtorInfo> }
+
+fn shape_of(what: String, t: Expr) → Tac<Shape> {
+    as_type(t).bind(λ c => match c {
+        Refused(why) => fail(what ++ ": not a type: " ++ why, []),
+        Accepted(h) => pure(h),
+    }).bind(λ h =>
+    view(h).bind(λ v => match v {
+        HGlobal(_, name, _) => pure(name),
+        _ => fail(what ++ ": the type is not a named inductive", []),
+    }).bind(λ name =>
+    ctors(h).bind(λ c => match c {
+        Refused(why) => fail(what ++ ": " ++ why, []),
+        Accepted(cs) => pure(Shape(name, cs)),
+    })))
+}
+
+// `generate injections(T);`: `T::C_inj_f` for each field `f` of each
+// constructor `C` of `T`.
+fn injections(t: Expr) → Tac<List<Decl>> {
+    shape_of("injections", t).bind(λ s => injections_of(s.name, s.ctors))
+}
+
+// `T::C_ne_D`: `λ e => absurd(e)` at `C(…1) = D(…2) → False`.
+fn disjoint_pair(ty: String, falsity: Handle, ci: CtorInfo, cj: CtorInfo) → Tac<Decl> {
+    ctor_term("disjointness", ci).bind(λ fi =>
+    ctor_term("disjointness", cj).bind(λ fj =>
+    ctor_fn("disjointness", ci).bind(λ c =>
+    ctor_fn("disjointness", cj).bind(λ d =>
+    assume_chain(hyps_of(fi.names, fi.tys, "1"), None).bind(λ xs =>
+    assume_chain(hyps_of(fj.names, fj.tys, "2"), last_ref(None, xs)).bind(λ ys =>
+    assume_beside([Hyp(Equation(apps(c, locals_of(xs)), apps(d, locals_of(ys))), "e")], last_ref(last_ref(None, xs), ys)).bind(λ es =>
+    match es {
+        Nil => fail("disjointness: no equation", []),
+        Cons(e, _) => absurd_at(Local(e), falsity).bind(λ a => checked_proof("disjointness", a)).bind(λ p =>
+            pure(Decl(AsTheorem, ty ++ "::" ++ ci.name ++ "_ne_" ++ cj.name, implicit_params(xs) ++ implicit_params(ys),
+                Pi(e, Hd(falsity)), Lam(e, Hd(p))))),
+    })))))))
+}
+
+fn disjoint_from(ty: String, falsity: Handle, c: CtorInfo, ds: List<CtorInfo>) → Tac<List<Decl>> {
+    match ds {
+        Nil => pure([]),
+        Cons(d, rest) => disjoint_pair(ty, falsity, c, d).bind(λ x => disjoint_from(ty, falsity, c, rest).bind(λ xs => pure(Cons(x, xs)))),
+    }
+}
+
+fn disjoint_all(ty: String, falsity: Handle, cs: List<CtorInfo>) → Tac<List<Decl>> {
+    match cs {
+        Nil => pure([]),
+        Cons(c, rest) => disjoint_from(ty, falsity, c, rest).bind(λ ds => disjoint_all(ty, falsity, rest).bind(λ es => pure(ds ++ es))),
+    }
+}
+
+// `False`, as a handle: the domain of `false_elim<T>` (the name `False`
+// in a term's place is `Bool`'s constructor, and the kernel's empty type
+// has no code to apply).
+fn falsity_of(t: Expr) → Tac<Handle> {
+    global_named("logic::false_elim").bind(λ elim =>
+    infer(App(Global(elim), t)).bind(λ c => checked_handle("disjointness: `False`", c)).bind(λ h =>
+    whnf(h).bind(λ c => checked_handle("disjointness: `False`", c)).bind(λ w =>
+    view(w).bind(λ v => match v {
+        HPi(dom) => pure(dom),
+        _ => fail("disjointness: `False`: `false_elim` is not a function", []),
+    }))))
+}
+
+// `generate disjointness(T);`: `T::C_ne_D` for each pair of constructors
+// `C` before `D` of `T`.
+fn disjointness(t: Expr) → Tac<List<Decl>> {
+    shape_of("disjointness", t).bind(λ s =>
+    falsity_of(t).bind(λ falsity =>
+    disjoint_all(s.name, falsity, s.ctors)))
+}
+
+// ---------------------------------------------------------------------------
 // `generate decidable_eq(T);` (issues/bool-prop-reflection-kit.md): Boolean
 // equality on `T` and its reflection of `=`. For an inductive or record `T`
 // with no parameters whose fields have a `same` of their own (`Nat`, `Int`,
@@ -485,3 +639,316 @@ fn decidable_eq(t: Expr) → Tac<List<Decl>> {
     eq_ctors(name, cs).bind(λ es =>
     pure([source_decl(name ++ "::same", decidable_eq_source(name, es))])))))
 }
+
+// ---------------------------------------------------------------------------
+// `generate decidable(F);` (issues/derive-decide-instances.md): `Decide` for
+// a proposition definition `fn F(x: A, …) → Type { body }` built from
+// decidable parts. Resolution keys an instance by the goal's head, so at
+// `F(a)` it finds nothing until `F` has an instance of its own; this
+// unfolds `F` once at its parameters, has the search `:= infer` runs find
+// `Decide<body>` (the connective instances, `Nat`'s order and equality, a
+// derived `Decide<a = b>`, any instance of a part's head), and declares
+//
+//     fn F::decision(x: A, …) → Decide<F(x, …)>                the dictionary found
+//     instance(x: A, …) Decide<F(x, …)>                         its fields
+//
+// so `decide`, `if F(a)` and `decide_bit<F(a)>()` reach `F` by name. The
+// decision is the dictionary the search built, a `fn`, so a closed `F(a)`'s
+// `decide` still computes. Refused, naming the first part of the body no
+// instance decides: a body the search cannot decide (unfold that part with
+// a `generate decidable` of its own, or write its instance), and a
+// definition whose type does not end in `Type`.
+
+record Defined { g: GlobalRef, name: String }
+
+fn decidable_named(f: Expr) → Tac<Head> {
+    match f {
+        Hd(h) => view(h),
+        _ => pure(HOther),
+    }
+}
+
+// The definition's value opened at one new parameter per `λ`, each under
+// the one before (`x0`, `x1`, …): the parameters, and the body under them.
+record Opening { params: List<LocalRef>, tys: List<Handle>, body: Handle }
+
+fn open_params(fuel: Nat, h: Handle, i: Nat) → Tac<Opening> {
+    match fuel {
+        Zero => fail("decidable: the definition takes too many parameters", []),
+        Succ(fuel) => view(h).bind(λ v => match v {
+            HLam(_) => open(h, var_name("x", i)).or_fail("decidable: ").bind(λ o =>
+                open_params(fuel, o.body, i + 1).bind(λ rest =>
+                    pure(Opening(Cons(o.local.ref, rest.params), Cons(o.local.ty, rest.tys), rest.body)))),
+            _ => pure(Opening([], [], h)),
+        }),
+    }
+}
+
+// `Decide<P>`, as a type.
+fn decide_of(decide: GlobalRef, p: Handle) → Tac<Checked<Handle>> { as_type(App(Global(decide), Hd(p))) }
+
+// The first of `ps` that no instance decides, read depth first: a part
+// that does not decide is named by its own first undecided argument where
+// it has one, and by itself where every argument decides. A part that is
+// not a type (a `Nat` argument) is passed over. One step of `fuel` per part
+// read.
+fn spine_args(xs: List<SpineArg>) → List<Handle> {
+    match xs { Nil => [], Cons(x, rest) => Cons(x.arg, spine_args(rest)) }
+}
+
+// A part's arguments: those its call writes, or, for a type former held
+// as a term (a definition's body, `And<P, Q>`), every argument it is
+// applied to.
+fn parts(p: Handle) → Tac<List<Handle>> {
+    view(p).bind(λ v => match head_args(v) {
+        Cons(a, rest) => pure(Cons(a, rest)),
+        Nil => spine(p).bind(λ c => match c {
+            Refused(_) => pure([]),
+            Accepted(sp) => pure(spine_args(sp.args)),
+        }),
+    })
+}
+
+fn undecided(fuel: Nat, decide: GlobalRef, ps: List<Handle>) → Tac<Option<Handle>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(fuel) => match ps {
+            Nil => pure(None),
+            Cons(p, rest) => decide_of(decide, p).bind(λ c => match c {
+                // A function type as a part: a `∀` (it depends on its
+                // binder) decides by no instance; an implication as its
+                // two sides do.
+                Refused(_) => view(p).bind(λ v => match v {
+                    HPi(dom) => open(p, "x").bind(λ o => match o {
+                        Refused(_) => undecided(fuel, decide, rest),
+                        Accepted(o) => match o.dependent {
+                            True => pure(Some(p)),
+                            False => undecided(fuel, decide, Cons(dom, Cons(o.body, rest))),
+                        },
+                    }),
+                    _ => undecided(fuel, decide, rest),
+                }),
+                Accepted(goal) => synth(goal).bind(λ found => match found {
+                    Accepted(_) => undecided(fuel, decide, rest),
+                    Refused(_) => parts(p).bind(λ ps => undecided(fuel, decide, ps).bind(λ inner => match inner {
+                        Some(q) => pure(Some(q)),
+                        None => pure(Some(p)),
+                    })),
+                }),
+            }),
+        },
+    }
+}
+
+// The definition `g`'s name as the caller writes it. A view names a global
+// by its base name (`Lt` for `Rat::Lt`), so the qualified spelling is found
+// as the member of a parameter's type that `lookup` resolves to `g` itself
+// (`Rat::Lt` from `x: Rat`), or the base name where that resolves to `g`.
+fn written_name(g: GlobalRef, base: String, tys: List<Handle>) → Tac<String> {
+    match tys {
+        Nil => lookup(base).bind(λ c => match c {
+            Accepted(h) => match h.id.same(g.id) {
+                True => pure(base),
+                False => fail("decidable: `" ++ base ++ "` here names another global than the definition; write it in its own namespace", []),
+            },
+            Refused(_) => fail("decidable: `" ++ base ++ "` is not in scope by a name this generator can spell", []),
+        }),
+        Cons(t, rest) => view(t).bind(λ v => match v {
+            HGlobal(_, owner, _) => lookup(owner ++ "::" ++ base).bind(λ c => match c {
+                Accepted(h) => match h.id.same(g.id) {
+                    True => pure(owner ++ "::" ++ base),
+                    False => written_name(g, base, rest),
+                },
+                Refused(_) => written_name(g, base, rest),
+            }),
+            _ => written_name(g, base, rest),
+        }),
+    }
+}
+
+fn decidable(f: Expr) → Tac<List<Decl>> {
+    decidable_named(f).bind(λ v => match v {
+        HGlobal(g, name, _) => pure(Defined(g, name)),
+        _ => fail("decidable: the argument is not a definition's name", []),
+    }).bind(λ gn => {
+    global_named("Decide").bind(λ decide =>
+    body(gn.g).or_fail("decidable: `" ++ gn.name ++ "` has no body to unfold: ").bind(λ value =>
+    open_params(64, value, 0).bind(λ o =>
+    written_name(gn.g, gn.name, o.tys).bind(λ name => {
+    let stated = apps(Global(gn.g), locals_of(o.params));
+    decide_of(decide, o.body).or_fail("decidable: `" ++ name ++ "` is not a proposition: ").bind(λ goal =>
+    synth(goal).bind(λ found => match found {
+        Accepted(d) => pure([Decl(AsInstance("bool::Decide", [stated], []), name ++ "::decision",
+            explicit_params(o.params), App(Global(decide), stated), Hd(d))]),
+        Refused(why) => undecided(64, decide, [o.body]).bind(λ part => match part {
+            Some(q) => fail("decidable: no instance decides this part of `" ++ name ++ "`'s body; give its head an instance (or a `generate decidable` of its own)",
+                [At(Hd(q), Tried("Decide", "no instance"))]),
+            None => fail("decidable: `" ++ name ++ "`'s body does not decide: " ++ why, []),
+        }),
+    }))}))))})
+}
+
+// ---------------------------------------------------------------------------
+// `generate ext(R);` (issues/derive-record-injectivity-congruence.md): a
+// record is determined by its relevant fields. For a record `R` with
+// constructor `C` it declares
+//
+//     theorem R::ext(a, b: R, f_eq: a.f = b.f, …): a = b      one equation per relevant field
+//     theorem R::cong_f({a, b: R}, p: a = b): a.f = b.f        per relevant field
+//
+// A field is irrelevant when any two of its values are equal: one whose
+// type is definitionally proof-irrelevant (`∥A∥`, `True`), which needs
+// nothing, and one whose type unfolds to `b.IsTrue()` (`Char`'s `valid:
+// scalar(code)`, `Utf8`'s `valid: utf8_valid(bytes)`), which
+// `Bool::is_true_unique` equates once the fields it mentions are. Each is
+// left out of `ext`'s equations, so `ext` is `code_injective` for `Char`.
+// Written as source (design §29), proved by matching both sides and
+// substituting each equation; names in the text resolve where the
+// `generate` is. Refused: a type that is not a record, and a relevant field
+// whose type mentions an earlier field (its equation would be
+// heterogeneous), naming the field.
+
+inductive FieldKind { Relevant, Irrelevant, Witness }
+
+record ExtField { name: String, kind: FieldKind }
+
+// Whether the type `h` is `IsTrue` of something, through the definitions
+// at its head.
+fn witness_type(fuel: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(fuel) => view(h).bind(λ v => match v {
+            HGlobal(g, n, _) => match decide_bit<n = "IsTrue">() || decide_bit<n = "Bool::IsTrue">() {
+                True => pure(True),
+                False => body(g).bind(λ c => match c {
+                    Refused(_) => pure(False),
+                    Accepted(value) => attempt(open_params(16, value, 0)).bind(λ o => match o {
+                        Done(o) => witness_type(fuel, o.body),
+                        Failed(_, _) => pure(False),
+                    }),
+                }),
+            },
+            _ => pure(False),
+        }),
+    }
+}
+
+// Field `f`, read off a split of `a: R` as the term `x`, all of the
+// split's locals enclosed by `under`.
+fn ext_field(c: String, f: FieldInfo, i: Nat, under: LocalRef, x: Handle) → Tac<ExtField> {
+    let name = field_name(f, i);
+    infer(Hd(x)).bind(λ k => checked_handle("ext", k)).bind(λ ty =>
+    assume(Hd(ty), "u", Some(under)).bind(λ k => assumed(k)).bind(λ u =>
+    assume(Hd(ty), "v", Some(u)).bind(λ k => assumed(k)).bind(λ v =>
+    defeq(Local(u), Local(v)).bind(λ same => match same {
+        True => pure(ExtField(name, Irrelevant)),
+        False => witness_type(8, ty).bind(λ w => match w {
+            True => pure(ExtField(name, Witness)),
+            False => match f.ty {
+                Some(_) => pure(ExtField(name, Relevant)),
+                None => fail("ext: the field `" ++ name ++ "` of `" ++ c ++ "` mentions an earlier field and is not a proof, so no equation of its own states it", []),
+            },
+        }),
+    }))))
+}
+
+fn ext_fields(c: String, fs: List<FieldInfo>, under: LocalRef, xs: List<Handle>, i: Nat) → Tac<List<ExtField>> {
+    match fs {
+        Nil => pure([]),
+        Cons(f, rest) => match xs {
+            Nil => fail("ext: the split of `" ++ c ++ "` read fewer fields than it has", []),
+            Cons(x, xr) => ext_field(c, f, i, under, x).bind(λ e => ext_fields(c, rest, under, xr, i + 1).bind(λ es => pure(Cons(e, es)))),
+        },
+    }
+}
+
+fn is_relevant(f: ExtField) → Bool { match f.kind { Relevant => True, _ => False } }
+
+// The pattern variable at field `i`: named where the proof reads it (a
+// witness), `_` elsewhere.
+fn ext_vars(fs: List<ExtField>, prefix: String, i: Nat) → List<String> {
+    match fs {
+        Nil => [],
+        Cons(f, rest) => Cons(match f.kind { Witness => var_name(prefix, i), _ => "_" }, ext_vars(rest, prefix, i + 1)),
+    }
+}
+
+// Each witness field's two values equated around `inner`.
+fn ext_witnesses(fs: List<ExtField>, i: Nat, inner: String) → String {
+    match fs {
+        Nil => inner,
+        Cons(f, rest) => match f.kind {
+            Witness => "subst(witness_unique(" ++ var_name("x", i) ++ ", " ++ var_name("y", i) ++ "), " ++ ext_witnesses(rest, i + 1, inner) ++ ")",
+            _ => ext_witnesses(rest, i + 1, inner),
+        },
+    }
+}
+
+// Each relevant field's equation substituted around `inner`: first, so
+// that the witnesses' types agree by the time they are equated.
+fn ext_relevant(fs: List<ExtField>, inner: String) → String {
+    match fs {
+        Nil => inner,
+        Cons(f, rest) => match f.kind {
+            Relevant => "subst(" ++ f.name ++ "_eq, " ++ ext_relevant(rest, inner) ++ ")",
+            _ => ext_relevant(rest, inner),
+        },
+    }
+}
+
+fn ext_hyps(r: String, fs: List<ExtField>) → String {
+    match fs {
+        Nil => "",
+        Cons(f, rest) => match f.kind {
+            Relevant => ", " ++ f.name ++ "_eq: a." ++ f.name ++ " = b." ++ f.name ++ ext_hyps(r, rest),
+            _ => ext_hyps(r, rest),
+        },
+    }
+}
+
+fn ext_congs(r: String, fs: List<ExtField>) → String {
+    match fs {
+        Nil => "",
+        Cons(f, rest) => match f.kind {
+            Relevant => "theorem " ++ r ++ "::cong_" ++ f.name ++ "({a, b: " ++ r ++ "}, p: a = b): a." ++ f.name ++ " = b." ++ f.name
+                ++ " { rewrite(p, refl) }\n\n" ++ ext_congs(r, rest),
+            _ => ext_congs(r, rest),
+        },
+    }
+}
+
+fn ext_source(r: String, c: String, fs: List<ExtField>) → String {
+    "theorem " ++ r ++ "::ext(a, b: " ++ r ++ ext_hyps(r, fs) ++ "): a = b {\n"
+    ++ "    match a { " ++ pattern(c, ext_vars(fs, "x", 0)) ++ " => match b { " ++ pattern(c, ext_vars(fs, "y", 0))
+    ++ " => " ++ ext_relevant(fs, ext_witnesses(fs, 0, "refl")) ++ " } }\n}\n\n"
+    ++ ext_congs(r, fs)
+}
+
+// `generate ext(R);`: `R::ext` and `R::cong_f` for the record `R`.
+fn ext(t: Expr) → Tac<List<Decl>> {
+    shape_of("ext", t).bind(λ s => match s.ctors {
+        Cons(c, rest) => match rest {
+            // The fields' types, dependent ones included, as a split of a
+            // local `a: R` binds them.
+            Nil => as_type(t).bind(λ k => checked_handle("ext", k)).bind(λ h =>
+                assume(Hd(h), "a", None).bind(λ k => assumed(k)).bind(λ a =>
+                cases(Local(a), h).bind(λ k => match k {
+                    Refused(why) => fail("ext: " ++ why, []),
+                    Accepted(sp) => match sp.branches {
+                        Cons(br, _) => match br.locals {
+                            Cons(last, _) => ext_fields(c.name, c.fields, last.ref, br.fields, 0).bind(λ fs =>
+                                pure([source_decl(s.name ++ "::ext", ext_source(s.name, c.name, fs))])),
+                            Nil => fail("ext: the split of `" ++ s.name ++ "` bound nothing", []),
+                        },
+                        Nil => fail("ext: `" ++ s.name ++ "` splits into no branch", []),
+                    },
+                }))),
+            Cons(_, _) => fail("ext: `" ++ s.name ++ "` has more than one constructor; `generate injections` states each one's", []),
+        },
+        Nil => fail("ext: `" ++ s.name ++ "` has no constructor", []),
+    })
+}
+
+// Two witnesses of one Boolean fact are equal: what `ext`'s source cites
+// for a field whose type unfolds to `IsTrue`.
+theorem witness_unique({b: Bool}, p, q: b.IsTrue()): p = q { b.is_true_unique(p, q) }
