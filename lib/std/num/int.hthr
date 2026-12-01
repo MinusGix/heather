@@ -949,6 +949,8 @@ theorem Int::same_sound(self a: Int): (b: Int) → a.same(b) = True → a = b {
 
 theorem Int::ne_of_same(self a, b: Int, h: a.same(b) = False): a ≠ b { λ e => absurd(trans(sym(h), j(e, λ c _ => a.same(c) = True, a.same_self()))) }
 
+theorem Int::same_reflects(self a, b: Int): Reflects(a = b, a.same(b)) { reflects_eq_of_same(Int::same, Int::same_self, Int::same_sound, a, b) }
+
 theorem Int::le_of_leb(self a: Int): (b: Int) → a.leb(b) = True → a <= b {
     match a {
         OfNat(m) => λ b => match b {
