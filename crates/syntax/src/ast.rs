@@ -955,6 +955,40 @@ pub const INDUCT_CASES: &str = "\0induct-cases";
 /// as [`SPLIT_ALL_GOALS`] is (issues/cases-on-hypothesis-tactic.md).
 pub const CASES_HYPOTHESIS: &str = "\0cases-hypothesis";
 
+/// Parser-generated head for `invert h;` / `invert h as x, hx, …;`
+/// (argument: the rest of the block). The hypotheses still to take apart
+/// and the names still to give ride in the head, as [`CASES_HYPOTHESIS`]'s
+/// do (issues/invert-monadic-bool-pipelines.md). Unspellable.
+pub const INVERT_HYPOTHESIS: &str = "\0invert-hypothesis";
+
+/// The head of an `invert` step: the locals still to take apart, in order,
+/// and the names still to give: `\0invert-hypothesis`, then `\u{1}h` per
+/// local, then `\u{2}x` per name.
+pub fn invert_head(pending: &[String], names: &[String]) -> String {
+    let mut head = INVERT_HYPOTHESIS.to_string();
+    for h in pending {
+        head.push('\u{1}');
+        head.push_str(h);
+    }
+    for x in names {
+        head.push('\u{2}');
+        head.push_str(x);
+    }
+    head
+}
+
+/// The inverse of [`invert_head`]; `None` for any other head.
+pub fn invert_of_head(head: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let rest = head.strip_prefix(INVERT_HYPOTHESIS)?;
+    let (pending, names) = match rest.split_once('\u{2}') {
+        Some((p, n)) => (p, Some(n)),
+        None => (rest, None),
+    };
+    let pending = pending.split('\u{1}').filter(|h| !h.is_empty()).map(str::to_string).collect();
+    let names = names.map_or(Vec::new(), |n| n.split('\u{2}').map(str::to_string).collect());
+    Some((pending, names))
+}
+
 /// Parser-generated head for anonymous `suffices P by justify; <rest>`
 /// (issues/block-suffices-statement.md). Arguments: `TyLit(P)`, `justify`,
 /// and `<rest>`. Named `suffices h: P by justify; <rest>` lowers directly

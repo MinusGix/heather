@@ -283,6 +283,63 @@ equation (`Bool::is_true_of_eq(apart)`). Probes:
 `lib/native/` (`Stmt::emits_extends`, `Stmt::emits_runs`,
 `Stmt::checked_sound`, `StructuredRegion::faithful`).
 
+## `invert h`
+
+`invert h;` takes apart a hypothesis that says what a checker or a
+pipeline returned, through the combinators it is built from rather than
+the tests its definition makes, and the rest of the block sees the parts
+as propositions (issues/invert-monadic-bool-pipelines.md):
+
+```text
+theorem same3_sound(a, b, c, x, y, z: Nat, h: same3(a, b, c, x, y, z) = True): (a = x) ∧ ((b = y) ∧ (c = z)) {
+    invert h as p, q, r;
+    ⟨p, ⟨q, r⟩⟩
+}
+
+theorem pipe_bound(n, r: Nat, h: stage(n).and_then(λ m => stage(m)) = Some(r)): n <= 5 ∧ r = n + 2 {
+    invert h as m, small, m_small;
+    ⟨small, refl⟩
+}
+```
+
+Each step is the link of the hand chain it replaces
+(`crates/elab/src/hypothesis_invert.rs`):
+
+- `absurd(h)` at a constructor clash and `subst(h, rest)` at an equation of
+  one constructor's applications with a local in a field, as `cases h`;
+- else the first *split lemma* that applies to `h`, each taking `h` with
+  everything else implicit (so applying it unifies its premise with `h`'s
+  statement): `and_parts`/`exists_parts` (a conjunction, an existential),
+  `Bool::and_true_split`, `Bool::or_false_split`, `Bool::then_split` (both
+  parts), `Option::and_then_split`, `Option::map_split`,
+  `List::any_bit_true_split`, `List::all_bit_false_split` (a witness, bound
+  by `exists_elim`'s continuation so a later `subst` can replace it, then
+  its facts), `Bool::not_true_split`/`not_false_split`,
+  `List::all_bit_true_split`/`any_bit_false_split` (one statement), and
+  `Bool::or_true_split`/`and_false_split` (a case each, the rest of the
+  block in both);
+- else a guard `f(x̄) = True`/`False` of one or two arguments is read
+  through `f`'s reflection lemma, found by name as `f_reflects`
+  (`Nat::same_reflects`, `Nat::leb_reflects`, every `generate
+  decidable_eq(T)`'s `T::same_reflects`), by `reflects_true_split_k`;
+- else the part is left: under the next name of `as …` if one is left,
+  else under a hidden name that `known`, `omega` and `grind` read.
+
+The hypothesis itself, and an `Option` a chain passed on (`stage(n) =
+Some(m)`), are read through their definitions (`same3(…) = True` is an
+`&&`); a Boolean guard taken out of it is split only by the connective it
+is written with, so `facts.reads(…) = True` stays that guard rather than
+being split by what `reads` unfolds to. Names go, in order, to each witness
+as it is introduced and to each part as it is left, depth first and left to
+right; more names than parts is refused, as is a hypothesis nothing takes
+apart. Probes: `lib/_tests/std/tactic/invert_tests.hthr`; uses:
+`function_ir_replay`'s `same3_sound`, `same4_sound`,
+`Range::inside_holds`, `Order::gives_holds`, `Facts::reads_one`/`two`/`apart`.
+
+Not yet: reading leaves through the `Reflection` registry (`by reflect(h)`,
+lib/std/tactic/reflect.hthr) rather than the `f_reflects` name, a test with
+type parameters, and `Result` chains (issues/invert-monadic-bool-pipelines.md).
+
 ## `decide`
 
 `decide` is a leaf, not a goal producer: at a goal `P` with a `Decide<P>`

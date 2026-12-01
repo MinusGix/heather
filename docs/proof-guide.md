@@ -100,6 +100,11 @@ Prefer these over hand-written `j` motives:
 - **`cases h;` / `cases h as e1(a), e2(b);`:** inverts a stuck call equation
   (`f(x) = Some(y)`, `p(x) = True`) along `f`'s tests, refuting impossible arms
   and naming surviving equations/values. Giving `k` names stops after `k` splits.
+- **`invert h;` / `invert h as x, hx, …;`:** takes apart a checker's verdict or
+  pipeline result (`&&`/`||`/`!` verdicts, `and_then`/`map`/`Bool::then` results,
+  `all_bit`/`any_bit`, constructor equations) into propositions, reading guards
+  through `f_reflects` (`a.same(b) = True` → `a = b`); names go to witnesses and
+  leftover parts in order (docs/tactics/goal-combinators.md, `invert h`).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`

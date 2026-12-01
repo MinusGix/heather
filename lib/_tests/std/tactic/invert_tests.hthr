@@ -1,0 +1,70 @@
+// Probes of `invert h;` (crates/elab/src/hypothesis_invert.rs,
+// issues/invert-monadic-bool-pipelines.md). Tests, not library: nothing
+// imports this module.
+
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import option;
+import tactic;
+import derive;
+
+// `&&` verdicts, through a definition, read through `Nat::same_reflects`.
+fn same3(a, b, c, x, y, z: Nat) → Bool { a.same(x) && (b.same(y) && c.same(z)) }
+
+theorem same3_sound(a, b, c, x, y, z: Nat, h: same3(a, b, c, x, y, z) = True): (a = x) ∧ ((b = y) ∧ (c = z)) {
+    invert h as ax, by_, cz;
+    ⟨ax, ⟨by_, cz⟩⟩
+}
+
+// A pipeline: `and_then` and `Bool::then`, the witness named.
+fn stage(n: Nat) → Option<Nat> { n.leb(5).then(Some(n + 1)) }
+
+fn pipe(n: Nat) → Option<Nat> { stage(n).and_then(λ m => stage(m)) }
+
+theorem pipe_bound(n, r: Nat, h: pipe(n) = Some(r)): n <= 5 ∧ r = n + 2 {
+    invert h as m, small, m_small;
+    ⟨small, refl⟩
+}
+
+// `||` true splits into two cases; `!` flips.
+theorem or_cases(a, b, c: Nat, h: (a.leb(b) || !c.leb(a)) = True): a <= b + c {
+    invert h as hp;
+    omega
+}
+
+// A clash closes the case: nothing is left to prove.
+theorem clash(n: Nat, h: False.then(Some(n)) = Some(n)): n = 0 {
+    invert h;
+    refl
+}
+
+// The list tests: `all_bit` true is the `∀`, `any_bit` true the witness.
+theorem every(xs: List<Nat>, k: Nat, h: xs.all_bit(λ a => a.same(k)) && k.leb(3) = True): (a: Nat) → Mem(a, xs) → a.same(k) = True {
+    invert h as all, small;
+    all
+}
+
+theorem some(xs: List<Nat>, k: Nat, h: xs.any_bit(λ a => a.same(k)) = True): Mem(k, xs) {
+    invert h as a, inside, same;
+    rewrite(sym(same), inside)
+}
+
+// A derived equality reads through its generated `same_reflects`.
+inductive Colour { Red, Green, Blue(shade: Nat) }
+
+generate decidable_eq(Colour);
+
+theorem colour(c, d: Colour, n: Nat, h: c.same(d) && n.leb(4) = True): c = d ∧ n <= 4 {
+    invert h as cd, small;
+    ⟨cd, small⟩
+}
+
+// Negative control: a hypothesis nothing takes apart.
+// expect-error: nothing takes `h` apart
+theorem stuck(n: Nat, h: n = 3): n = 3 {
+    invert h;
+    h
+}

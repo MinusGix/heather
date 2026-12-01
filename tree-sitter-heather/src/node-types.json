@@ -1021,6 +1021,10 @@
           "named": true
         },
         {
+          "type": "invert_statement",
+          "named": true
+        },
+        {
           "type": "let_statement",
           "named": true
         },
@@ -4936,6 +4940,32 @@
     }
   },
   {
+    "type": "invert_statement",
+    "named": true,
+    "fields": {
+      "hypothesis": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "j_expression",
     "named": true,
     "fields": {},
@@ -8063,6 +8093,10 @@
   },
   {
     "type": "invariant",
+    "named": false
+  },
+  {
+    "type": "invert",
     "named": false
   },
   {

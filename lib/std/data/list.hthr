@@ -1421,6 +1421,23 @@ theorem List::any_bit_false_iff<A>(self xs: List<A>, p: A → Bool): xs.any_bit(
             λ some => match some { Exists(a, w) => absurd(trans(sym(w.right), none(a, w.left))) }))
 }
 
+// `invert h;`'s split lemmas for the list tests (crates/elab/src/hypothesis_invert.rs).
+theorem List::all_bit_true_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.all_bit(p) = True): (a: A) → Mem(a, xs) → p(a) = True {
+    xs.all_bit_sound(p, h)
+}
+
+theorem List::all_bit_false_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.all_bit(p) = False): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = False) {
+    xs.all_bit_refute(p, h)
+}
+
+theorem List::any_bit_true_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.any_bit(p) = True): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = True) {
+    xs.any_bit_sound(p, h)
+}
+
+theorem List::any_bit_false_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.any_bit(p) = False): (a: A) → Mem(a, xs) → p(a) = False {
+    xs.any_bit_refute(p, h)
+}
+
 // Membership's verdict, at an equality test that reflects `=`: the law at
 // every list and element, from the test's reflection (`T::same_reflects`).
 theorem List::member_true_iff<A>(same: A → A → Bool, r: (x: A) → (y: A) → Reflects(x = y, same(x, y))):

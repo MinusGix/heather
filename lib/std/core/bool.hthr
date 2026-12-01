@@ -562,6 +562,43 @@ theorem Bool::not_false_iff(self a: Bool): !a = False ↔ a = True {
 
 theorem Bool::is_true_iff(self b: Bool): b.IsTrue() ↔ b = True { Iff(mp := λ h => eq_true_of_is_true(b, h), mpr := Bool::is_true_of_eq) }
 
+// `invert h;`'s split lemmas (crates/elab/src/hypothesis_invert.rs,
+// issues/invert-monadic-bool-pipelines.md): each takes the hypothesis and
+// leaves the rest to inference, so applying one is unifying its premise
+// with what the hypothesis states.
+theorem Bool::and_true_split({a, b: Bool}, h: (a && b) = True): a = True ∧ b = True { a.and_true_parts(b, h) }
+
+theorem Bool::or_false_split({a, b: Bool}, h: (a || b) = False): a = False ∧ b = False { a.or_false_parts(b, h) }
+
+theorem Bool::or_true_split({a, b: Bool}, h: (a || b) = True): a = True ∨ b = True { a.or_true_parts(b, h) }
+
+theorem Bool::and_false_split({a, b: Bool}, h: (a && b) = False): a = False ∨ b = False { a.and_false_iff(b).mp(h) }
+
+theorem Bool::not_true_split({a: Bool}, h: !a = True): a = False { a.not_true_iff().mp(h) }
+
+theorem Bool::not_false_split({a: Bool}, h: !a = False): a = True { a.not_false_iff().mp(h) }
+
+// A test's verdict read through its reflection lemma (`Nat::same_reflects`).
+theorem reflects_true_split_1({A: Type}, {P: A → Type}, {f: A → Bool}, {x: A}, r: (a: A) → Reflects(P(a), f(a)), h: f(x) = True): P(x) {
+    r(x).left(h)
+}
+
+theorem reflects_false_split_1({A: Type}, {P: A → Type}, {f: A → Bool}, {x: A}, r: (a: A) → Reflects(P(a), f(a)), h: f(x) = False): ¬P(x) {
+    r(x).right(h)
+}
+
+theorem reflects_true_split_2({A, B: Type}, {P: A → B → Type}, {f: A → B → Bool}, {x: A}, {y: B},
+    r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)), h: f(x, y) = True): P(x, y)
+{
+    r(x, y).left(h)
+}
+
+theorem reflects_false_split_2({A, B: Type}, {P: A → B → Type}, {f: A → B → Bool}, {x: A}, {y: B},
+    r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)), h: f(x, y) = False): ¬P(x, y)
+{
+    r(x, y).right(h)
+}
+
 theorem Bool::is_true_and(self a: Bool): (b: Bool) → (a && b).IsTrue() → a.IsTrue() ∧ b.IsTrue() {
     match a {
         False => λ b h => false_elim(h),
