@@ -1,0 +1,59 @@
+// A record constructor whose value parameter is a predicate, `P: A → Type`,
+// inferred from its proof field (issues/instantiation-code-drops-id-at-inferred-type-arg.md).
+// A callee whose type argument is still open (`0` waits for a later argument
+// to fix its carrier) infers such an argument blind, and the field `pf: P(w)`
+// read against `Pair<Nat, w = w>` used to take the aligned spine's guess
+// `P := Pair<Nat>` — a type constructor where `Nat → Type` is declared, which
+// pairs `w` with the equation. The constructor was then built at the wrong
+// instance: a mismatch naming `Pair<Nat, w>`, or, where the field's own check
+// converted, a term the kernel refused. The guess is now held to the slot's
+// declared type, so the argument waits and is checked at the callee's domain.
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic;
+import nat;
+import relation;
+import order;
+import algebra_rel;
+import semiring;
+import ordered_field;
+
+record Ex2<A>(P: A → Type) { w: A, pf: P(w) }
+
+theorem takes_ex2<A>(a: A, al: Ex2(λ (d: A) => Pair<Nat, d = d>)): Nat { 0 }
+
+// The type argument inferred, the equation the second argument of a
+// two-argument type application in the predicate.
+theorem ex2_inferred(w: Nat, p: Pair<Nat, w = w>): Nat { takes_ex2(0, Ex2(w, p)) }
+
+// The type argument written: checked from the start.
+theorem ex2_written(w: Nat, p: Pair<Nat, w = w>): Nat { takes_ex2<Nat>(0, Ex2(w, p)) }
+
+// The same through `∃` and `∧`.
+theorem takes_exists<A>(a: A, al: ∃ d: A, a = d ∧ d = d): Nat { 0 }
+
+theorem exists_inferred(w: Nat, p: 0 = w ∧ w = w): Nat { takes_exists(0, Exists(w, p)) }
+
+// Negative control: a genuinely different second argument is still refused.
+// expect-error: this has type `Pair<Nat, w = 0>`, but `Pair<Nat, w = w>` is expected here
+theorem ex2_other_equation(w: Nat, p: Pair<Nat, w = 0>): Nat { takes_ex2(0, Ex2(w, p)) }
+
+// Negative control through `∧`: the second conjunct is not the predicate's.
+// expect-error: this has type `And<0 = w, w = 0>`, but `And<0 = w, w = w>` is expected here
+theorem exists_other_conjunct(w: Nat, p: 0 = w ∧ w = 0): Nat { takes_exists(0, Exists(w, p)) }
+
+// With nothing to check it against, the predicate is not guessed: the
+// refusal names it rather than a mismatch against `Pair<Nat, w>`.
+// expect-error: cannot infer the value argument `P` of `Ex2` here
+theorem ex2_alone(w: Nat, p: Pair<Nat, w = w>): Nat { let e = Ex2(w, p); 0 }
+
+// In a section over an ordered field, where the elaborator used to accept
+// the call and the kernel refused it (`And<unit < w, w>`).
+section<K: OrderedField(≈, <, <=, +, *)> {
+    theorem takes_pos(x: K, al: ∃ d: K, K.unit < d ∧ d = d): Nat { 0 }
+
+    theorem pos_inferred(w: K, p: K.unit < w ∧ w = w): Nat { takes_pos(K.unit, Exists(w, p)) }
+
+    // expect-error: , w = w>` is expected here
+    theorem pos_other_conjunct(w: K, p: K.unit < w ∧ w = K.unit): Nat { takes_pos(K.unit, Exists(w, p)) }
+}

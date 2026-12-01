@@ -993,6 +993,26 @@ impl Constructors<'_> {
         });
         let mut pat = shape.shift_global(n).apply_local(&to_scratch);
         let mut sols = vec![Sol::Unsolved; n as usize];
+        // Each slot's declared type in the same scratch world, the earlier
+        // parameters as their slots: what the unifier holds a write to
+        // (`SolutionCheck`). Without them a field `pf: P(w)` read against
+        // `Pair<Nat, w = w>` took the aligned spine's guess `?P :=
+        // Pair<Nat>`, a type constructor at the predicate's `A → Type`, and
+        // the instance the constructor was built at lost the equation
+        // (issues/instantiation-code-drops-id-at-inferred-type-arg.md).
+        let doms: Vec<Type> = decls
+            .iter()
+            .enumerate()
+            .map(|(j, (ty, _))| {
+                let earlier = (0..j as u32).fold(LocalSubst::id(&cx.gamma), |s, i| {
+                    s.extended(Rc::new(Term::GlobalTm {
+                        var: GlobalVar::index(i),
+                        subst: LocalSubst::id(&cx.gamma),
+                    }))
+                });
+                ty.shift_global(n).apply_local(&earlier)
+            })
+            .collect();
         let solved = |sols: &[Sol]| sols.iter().all(|s| s.solved().is_some());
         let step = |pat: &Type, tm: Term| match pat {
             Type::Sigma { snd, .. } => Some(
@@ -1021,7 +1041,7 @@ impl Constructors<'_> {
                 Some(real) => self.elab_check(cx, arg.borrow(), &real, fst_level)?,
                 None => match self.elab_infer(cx, arg.borrow()) {
                     Ok((tm, ty, _)) => {
-                        AppUnify(self).unify_arg_ty(cx, fst, &ty, n, &mut sols, &[], crate::unification::Guesses::Take, span);
+                        AppUnify(self).unify_arg_ty(cx, fst, &ty, n, &mut sols, &doms, crate::unification::Guesses::Take, span);
                         tm
                     }
                     Err(e) => {
