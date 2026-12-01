@@ -2177,6 +2177,29 @@ impl Mapper for RootTerms {
     }
 }
 
+/// Every distinct term node, at any depth: [`Term::distinct_term_nodes`].
+struct DistinctTerms {
+    out: Vec<Rc<Term>>,
+    seen: std::collections::HashSet<usize>,
+    changes: u64,
+}
+
+impl Mapper for DistinctTerms {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "distinct_term_nodes";
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn pre_tm(&mut self, t: &Rc<Term>, _at: Depths) -> Option<Term> {
+        if self.seen.insert(Rc::as_ptr(t) as usize) {
+            self.out.push(Rc::clone(t));
+        }
+        None
+    }
+}
+
 /// Global substitution `σ` (instantiation form, see [`GlobalSubst`]).
 struct SubstGlobal<'a> {
     sigma: &'a GlobalSubst,
@@ -2565,6 +2588,19 @@ impl Type {
         let mut m = AbstractLocal::new(pats, None);
         let out = map_type(self, &mut m, Depths::default());
         (m.hits > 0).then_some(out)
+    }
+}
+
+impl Term {
+    /// Every distinct term node under `self` (by address), at any depth, in
+    /// the order a walk first meets them. A diagnostic for sharing: two
+    /// entries that are `==` are one value held twice
+    /// (`issues/elaborated-let-sharing-lost.md`). It walks the term as a
+    /// tree, so it is for small terms only.
+    pub fn distinct_term_nodes(&self) -> Vec<Rc<Term>> {
+        let mut m = DistinctTerms { out: Vec::new(), seen: Default::default(), changes: 0 };
+        let _ = map_term(self, &mut m, Depths::default());
+        m.out
     }
 }
 

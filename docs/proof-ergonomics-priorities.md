@@ -26,7 +26,6 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | [[omega-listed-facts-only]] | Perf | 5 | 5 | S | `omega(h)` still scans all ambient hypotheses, forcing manual hoisting out of every large proof. |
 | [[invert-monadic-bool-pipelines]] | Tactic | 5 | 5 | M | One `invert hv;` replaces 30–40% of checker/compiler soundness proofs (`and_then`, `Bool::then`, `&&`, `all_bit`). |
 | [[bool-prop-reflection-kit]] | Language | 5 | 4 | S–M | `Reflect(P, b)` + `generate decidable_eq(T)` kills hand-written `same_self`/`same_sound`/`all_bit` boilerplate and feeds `invert`. |
-| [[elaborated-let-sharing-lost]] | Perf | 4 | 5 | M | Preserving `Rc` sharing on `let` stops exponential term blowup without manual `have`/`shared` workarounds. |
 
 ---
 
@@ -52,6 +51,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | [[record-composition-and-partial-patterns]] | Syntax | 4 | 3 | M | `VEnt { mode := Writing, .. }` punning/wildcard patterns + `extends` for layered invariants. |
 | [[list-literal-left-of-append]] | Syntax | 4 | 2 | S | Removes the `[x] ++ ys` carrier-missing papercut. |
 | [[all-numeral-relations-default-to-nat]] | Syntax | 3 | 2 | S | Stops `0 < 1` from silently elaborating at `Nat` when `Rat`/`CReal` is expected. |
+| [[elaborated-let-sharing-lost]] | Perf | 2 | 2 | S | Re-rated 2026-12-01 (measured): syntax is already linear-shared, and evaluate-once is `have`; left is exact handle identity. |
 | [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Fixes superlinear elaboration/kernel cost when matching nested `Exists` results. |
 
 ---

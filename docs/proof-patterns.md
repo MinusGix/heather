@@ -45,8 +45,10 @@ Companion docs:
   ([[elaborated-let-sharing-lost]]; a planner that read its `let`s twice
   per level of nesting was the memory of
   [[compile-x86-certificate-memory]]). What is computed once is an
-  argument: pass the value to a function (`shared(v, λ x => …)`,
-  `nat_map.hthr`, or a helper taking it as a parameter), hold it in a
+  argument: bind it with `have x = v;` (the same β-redex as
+  `shared(v, λ x => …)` in `nat_map.hthr`, given a name; it hides `v` from
+  conversion, so use `let` where a later step needs `x ≡ v`), or a helper
+  taking it as a parameter, hold it in a
   record field a constructor computes (`Layout::of` holds the leaf pool),
   or put `Option::some_get` around a compile. In evaluated Nat code write
   `q * 2`, not `q + q`.
