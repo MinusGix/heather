@@ -109,13 +109,12 @@ fn Node::same(self a: Node, b: Node) → Bool {
 }
 
 theorem same3_sound(a, b, c, x, y, z: Nat, h: same3(a, b, c, x, y, z) = True): (a = x) ∧ ((b = y) ∧ (c = z)) {
-    let p = Bool::and_true_parts(a.same(x), b.same(y) && c.same(z), h);
-    let q = Bool::and_true_parts(b.same(y), c.same(z), p.right);
-    ⟨a.same_sound(x, p.left), ⟨b.same_sound(y, q.left), c.same_sound(z, q.right)⟩⟩
+    invert h as p, q, r;
+    ⟨p, ⟨q, r⟩⟩
 }
 theorem same4_sound(a, b, c, d, w, x, y, z: Nat, h: same4(a, b, c, d, w, x, y, z) = True): (a = w) ∧ ((b = x) ∧ ((c = y) ∧ (d = z))) {
-    let p = Bool::and_true_parts(a.same(w), b.same(x) && (c.same(y) && d.same(z)), h);
-    ⟨a.same_sound(w, p.left), same3_sound(b, c, d, x, y, z, p.right)⟩
+    invert h as p, q, r, s;
+    ⟨p, ⟨q, ⟨r, s⟩⟩⟩
 }
 
 theorem con3(f: Nat → Nat → Nat → Node, a, b, c, x, y, z: Nat, e: (a = x) ∧ ((b = y) ∧ (c = z))): f(a, b, c) = f(x, y, z) {
@@ -294,9 +293,8 @@ theorem Range::meet_holds(self a: Range, b: Range, word: BitVec(64), first: a.Ho
 fn Range::inside(self a: Range, b: Range) → Bool { b.low.leb(a.low) && a.high.leb(b.high) }
 
 theorem Range::inside_holds(self a: Range, b: Range, word: BitVec(64), inside: a.inside(b) = True, held: a.Holds(word)): b.Holds(word) {
-    let both = Bool::and_true_parts(b.low.leb(a.low), a.high.leb(b.high), inside);
-    ⟨Nat::le_trans(b.low, a.low, word.toNat(), b.low.leb_sound(a.low, Bool::is_true_of_eq(both.left)), held.left),
-        Nat::le_trans(word.toNat(), a.high, b.high, held.right, a.high.leb_sound(b.high, Bool::is_true_of_eq(both.right)))⟩
+    invert inside as low, high;
+    ⟨Nat::le_trans(b.low, a.low, word.toNat(), low, held.left), Nat::le_trans(word.toNat(), a.high, b.high, held.right, high)⟩
 }
 
 // A word and a number at most another word and a number, the words as
@@ -319,12 +317,10 @@ theorem order_weaker(x, y, m, n, p, q: Nat, known: x + m <= y + n, slack: p + n 
 
 theorem Order::gives_holds(self known: Order, wanted: Order, values: Valuation(), gives: known.gives(wanted) = True, held: known.Holds(values)):
     wanted.Holds(values) {
-    let c1 = Bool::and_true_parts(known.low.same(wanted.low), known.high.same(wanted.high) && (wanted.add + known.more).leb(known.add + wanted.more), gives);
-    let c2 = Bool::and_true_parts(known.high.same(wanted.high), (wanted.add + known.more).leb(known.add + wanted.more), c1.right);
-    j(known.low.same_sound(wanted.low, c1.left), λ id _ => values(64, id).toNat() + wanted.add <= values(64, wanted.high).toNat() + wanted.more,
-        j(known.high.same_sound(wanted.high, c2.left), λ id _ => values(64, known.low).toNat() + wanted.add <= values(64, id).toNat() + wanted.more,
-            order_weaker(values(64, known.low).toNat(), values(64, known.high).toNat(), known.add, known.more, wanted.add, wanted.more, held,
-                (wanted.add + known.more).leb_sound(known.add + wanted.more, Bool::is_true_of_eq(c2.right)))))
+    invert gives as low, high, slack;
+    j(low, λ id _ => values(64, id).toNat() + wanted.add <= values(64, wanted.high).toNat() + wanted.more,
+        j(high, λ id _ => values(64, known.low).toNat() + wanted.add <= values(64, id).toNat() + wanted.more,
+            order_weaker(values(64, known.low).toNat(), values(64, known.high).toNat(), known.add, known.more, wanted.add, wanted.more, held, slack)))
 }
 
 fn OrdersHold(values: Valuation(), orders: List<Order>) → Type {
@@ -942,17 +938,15 @@ fn Node::reading(self node: Node, facts: Facts, a, b: Nat) → Option<Node> {
 
 theorem Facts::reads_one(self facts: Facts, values: Valuation(), held: facts.Hold(values), width, old, a: Nat, made, new: Node,
     h: facts.reads(width, old, a).then(Some(made)) = Some(new)): (values(width, old) = values(width, a)) ∧ (made = new) {
-    let got = Bool::then_some(facts.reads(width, old, a), Some(made), new, h);
-    ⟨facts.reads_same(values, held, width, old, a, got.left), Option::some_inj(made, new, got.right)⟩
+    invert h as reads;
+    ⟨facts.reads_same(values, held, width, old, a, reads), refl⟩
 }
 
 theorem Facts::reads_two(self facts: Facts, values: Valuation(), held: facts.Hold(values), width, left, right, a, b: Nat, made, new: Node,
     h: (facts.reads(width, left, a) && facts.reads(width, right, b)).then(Some(made)) = Some(new)):
     ((values(width, left) = values(width, a)) ∧ (values(width, right) = values(width, b))) ∧ (made = new) {
-    let got = Bool::then_some(facts.reads(width, left, a) && facts.reads(width, right, b), Some(made), new, h);
-    let both = Bool::and_true_parts(facts.reads(width, left, a), facts.reads(width, right, b), got.left);
-    ⟨⟨facts.reads_same(values, held, width, left, a, both.left), facts.reads_same(values, held, width, right, b, both.right)⟩,
-        Option::some_inj(made, new, got.right)⟩
+    invert h as first, second;
+    ⟨⟨facts.reads_same(values, held, width, left, a, first), facts.reads_same(values, held, width, right, b, second)⟩, refl⟩
 }
 
 // The same of two ids read at two widths, as a wide store reads its index
@@ -960,10 +954,8 @@ theorem Facts::reads_two(self facts: Facts, values: Valuation(), held: facts.Hol
 theorem Facts::reads_apart(self facts: Facts, values: Valuation(), held: facts.Hold(values), width, left, other, right, a, b: Nat, made, new: Node,
     h: (facts.reads(width, left, a) && facts.reads(other, right, b)).then(Some(made)) = Some(new)):
     ((values(width, left) = values(width, a)) ∧ (values(other, right) = values(other, b))) ∧ (made = new) {
-    let got = Bool::then_some(facts.reads(width, left, a) && facts.reads(other, right, b), Some(made), new, h);
-    let both = Bool::and_true_parts(facts.reads(width, left, a), facts.reads(other, right, b), got.left);
-    ⟨⟨facts.reads_same(values, held, width, left, a, both.left), facts.reads_same(values, held, other, right, b, both.right)⟩,
-        Option::some_inj(made, new, got.right)⟩
+    invert h as first, second;
+    ⟨⟨facts.reads_same(values, held, width, left, a, first), facts.reads_same(values, held, other, right, b, second)⟩, refl⟩
 }
 
 // It runs wherever the node ran: what it reads is what the node read.
