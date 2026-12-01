@@ -230,6 +230,18 @@ theorem iff_forall_congr<A>(P, Q: A → Type, h: (x: A) → (P(x) ↔ Q(x))): ((
 
 record Exists<A>(P: A → Type) { witness: A, proof: P(witness) }
 
+// `invert h;`'s readings of a conjunction and an existential
+// (crates/elab/src/hypothesis_invert.rs): the identity, so applying one asks
+// whether the hypothesis is one.
+theorem and_parts<P, Q>(h: P ∧ Q): P ∧ Q { h }
+
+theorem exists_parts<A>({P: A → Type}, h: Exists(P)): Exists(P) { h }
+
+// An existential used by a continuation that binds its witness: what
+// `invert` takes one apart with, since a `match` on the record binds the
+// witness as its projection, which `subst` cannot replace.
+theorem exists_elim<A, G>({P: A → Type}, e: Exists(P), k: (x: A) → P(x) → G): G { k(e.witness, e.proof) }
+
 // Below an `∃` a step of `↔` is pointwise, as below a `∀`
 // (`iff_forall_congr`).
 theorem iff_exists_congr<A>(P, Q: A → Type, h: (x: A) → (P(x) ↔ Q(x))): Exists(P) ↔ Exists(Q) {

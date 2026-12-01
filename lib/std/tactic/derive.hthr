@@ -470,6 +470,19 @@ fn eq_type_named(h: Handle) → Tac<String> {
     })
 }
 
+// Where the `generate` sees the `Reflection` registry (it imports
+// `reflect`, lib/std/tactic/reflect.hthr), `T::same_reflects` is registered
+// there, so `by reflect(h)` reads `a.same(b)` as `a = b` and
+// `xs.member(a, T::same)` as `Mem(a, xs)`
+// (issues/reflects-tactic-registration.md).
+fn eq_reflection(t: String) → Tac<String> {
+    lookup("Reflection").bind(λ found => match found {
+        Accepted(_) => pure("\nregister def " ++ t ++ "::same_reflection: Reflection = ReflectsEq(name_of(" ++ t
+            ++ "::same), name_of(" ++ t ++ "::same_reflects));\n"),
+        Refused(_) => pure(""),
+    })
+}
+
 // `generate decidable_eq(T);`: `T::same`, its laws, `T::eq_dec` and
 // `Decide<a = b>` at `T`.
 fn decidable_eq(t: Expr) → Tac<List<Decl>> {
@@ -483,5 +496,6 @@ fn decidable_eq(t: Expr) → Tac<List<Decl>> {
         Accepted(cs) => pure(cs),
     }).bind(λ cs =>
     eq_ctors(name, cs).bind(λ es =>
-    pure([source_decl(name ++ "::same", decidable_eq_source(name, es))])))))
+    eq_reflection(name).bind(λ reg =>
+    pure([source_decl(name ++ "::same", decidable_eq_source(name, es) ++ reg)]))))))
 }

@@ -32,7 +32,7 @@ const PREC = {
 
 // Words that introduce a special form only before their fixed follower
 // (`contextual_identifier` below); elsewhere they are names.
-const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'suffices', 'require', 'rewrite'];
+const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'invert', 'suffices', 'require', 'rewrite'];
 
 module.exports = grammar({
   name: 'heather',
@@ -313,7 +313,7 @@ module.exports = grammar({
     repr_clause: $ => seq(optional('mk'), field('name', $.identifier), ':=', field('value', $._expression)),
 
     block: $ => seq('{',
-      repeat(choice($.let_statement, $.have_statement, $.cases_statement, $.rewrite_statement, $.suffices_statement, $.require_statement, $.expression_statement, $.assignment_statement, $.statement_form, $.exit_statement)),
+      repeat(choice($.let_statement, $.have_statement, $.cases_statement, $.invert_statement, $.rewrite_statement, $.suffices_statement, $.require_statement, $.expression_statement, $.assignment_statement, $.statement_form, $.exit_statement)),
       optional(choice(
         $.goal_combinators,
         seq(choice($.split_statement, field('result', $._expression)), repeat($.on_statement)),
@@ -381,6 +381,13 @@ module.exports = grammar({
     cases_statement: $ => seq(
       'cases', field('hypothesis', $.identifier),
       optional(seq('as', commaSep1($.cases_name))), ';',
+    ),
+    // `invert h;` / `invert h as x, hx;`: take the hypothesis apart through
+    // the connectives, chains and reflections it states; the rest of the
+    // block sees the parts (docs/tactics/goal-combinators.md, `invert h`).
+    invert_statement: $ => seq(
+      'invert', field('hypothesis', $.identifier),
+      optional(seq('as', commaSep1(field('name', $.identifier)))), ';',
     ),
     // `rewrite h₁, …, hₙ;`: rewrite the goal along each equation in turn;
     // the rest of the block proves what is left, and an empty rest closes

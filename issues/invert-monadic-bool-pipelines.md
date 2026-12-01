@@ -1,11 +1,11 @@
 ---
 title: "`invert h`: recursively invert Option/Result/Bool pipelines and reflection predicates"
-status: open
+status: closed
 labels: [tactics,elaborator,proofs,ergonomics]
 area: tactics
 milestone: [lang-proof-modularity,tac-general]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 `cases h;` ([[cases-on-hypothesis-tactic]]) already inverts a single function's
@@ -51,3 +51,7 @@ Soundness lemmas over `Option::and_then` / `Bool::then` / `&&` / `all_bit`
 verdicts unpack their hypotheses in one `invert hv;` line, with tests in
 `lib/_tests/std/tactic/` covering nested pipelines, `Bool` connectives, clashes,
 and negative controls.
+
+## Log
+
+- 2026-12-01: Built (2026-12-01): `invert h;` / `invert h as x, hx, …;`, a block statement (crates/elab/src/hypothesis_invert.rs, docs/tactics/goal-combinators.md `invert h`). Each step is absurd/subst at constructor equations (as `cases h`), else the first split lemma that applies to `h` (`Bool::and_true_split`, `Option::and_then_split`, `Bool::then_split`, `List::all_bit_true_split`, … in bool/option/list, each taking `h` with the rest implicit, tried by inference and a kernel check), else a guard leaf read through `f_reflects` by name. Witnesses are bound by `exists_elim`'s continuation so a later `subst` replaces them (a record `match` binds a projection). The hypothesis and Option parts are read through definitions; Boolean guard parts only by their written connective. Rewritten: function_ir_replay's `same3_sound`, `same4_sound`, `Range::inside_holds`, `Order::gives_holds`, `Facts::reads_one`/`reads_two`/`reads_apart`. Probes: lib/_tests/std/tactic/invert_tests.hthr (nested pipeline with subst, connectives, `||` cases, clash, list tests, derived equality, refusal). Left for round 2: [[invert-reads-reflection-registry]].

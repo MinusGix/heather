@@ -1149,9 +1149,13 @@ additions serve it, and neither is specific to it:
   that is Heather source rather than a built declaration
   (`source_decl(name, text)` in `tactic.hthr`). When the group is
   published, `text` is parsed as module items and each `fn`, `theorem`,
-  `instance`, `inductive` or `record` in it is elaborated as the same item
-  written where the `generate` is, in order, inside the group's one
-  transaction (`HostMut::publish_source`). The `Decl`'s name labels its
+  `instance`, `inductive`, `record` or `register def` in it is elaborated
+  as the same item written where the `generate` is, in order, inside the
+  group's one transaction (`HostMut::publish_source`). `register def` is
+  the built-in prefix only (a generator named `register` in scope is not
+  run from source): what lets `decidable_eq` enter `T::same_reflection` in
+  the `Reflection` registry (`lib/std/tactic/reflect.hthr`) where its
+  caller sees that type. The `Decl`'s name labels its
   diagnostics; its parameters, result and body are not read. Decl form 5;
   the host reads the text front to back (`str_more`, `str_first`,
   `str_rest`), linear in its length, since `String`'s indexed reader is
@@ -1175,7 +1179,7 @@ additions serve it, and neither is specific to it:
   member is still the right form where the generator has terms in hand
   (a handle from a view, a `Numeral`), which source cannot spell.
 - **Refusals**: text that does not parse ("its source does not parse"), an
-  item other than the five above ("its source may hold only …"), and any
+  item other than the six above ("its source may hold only …"), and any
   refusal of a generated item, quoted. A refused item rolls back the whole
   group. Probes: `lib/_tests/std/tactic/derive_tests.hthr` (a recursive
   `tm_size` and a theorem citing it in one group, and the three refusals).
