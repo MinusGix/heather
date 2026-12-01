@@ -260,7 +260,7 @@ theorem jv_first_real(s: CSt, real: VEnt → Bool,
 theorem jv_pp_head(L: List<Nat>, lvl: Nat):
     Mem(match (match L { Nil => [lvl], Cons(_, _) => L }) { Cons(p, _) => p, Nil => lvl }, match L { Nil => [lvl], Cons(_, _) => L })
 {
-    match L as λ z => Mem(match (match z { Nil => [lvl], Cons(_, _) => z }) { Cons(p, _) => p, Nil => lvl }, match z { Nil => [lvl], Cons(_, _) => z }) {
+    match L {
         Nil => Inl(refl),
         Cons(_, _) => Inl(refl),
     }
@@ -324,25 +324,10 @@ theorem jv_yoa_unfold(s: CSt, l: Nat, rest, seen: List<Nat>):
 theorem jv_yoa_ents_tail(s: CSt, l: Nat, rest, seen: List<Nat>):
     jv_yoa_role(s, l, rest, seen, KView) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True)
 {
-    match s.ents(l) as λ z => (match z {
-        Cons(e, Nil) => match e.mode {
-            Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
-            Reading => s.yield_objs_apart(rest, seen),
-        },
-        _ => s.yield_objs_apart(rest, seen),
-    }) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
+    match s.ents(l) {
         Nil => λ q => Exists(seen, q),
-        Cons(e, t) => match t as λ t2 => (match Cons(e, t2) {
-            Cons(e3, Nil) => match e3.mode {
-                Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
-                Reading => s.yield_objs_apart(rest, seen),
-            },
-            _ => s.yield_objs_apart(rest, seen),
-        }) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
-            Nil => match e.mode as λ md => (match md {
-                Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
-                Reading => s.yield_objs_apart(rest, seen),
-            }) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
+        Cons(e, t) => match t {
+            Nil => match e.mode {
                 Writing => λ q => Exists(seen, and_r_sr(q)),
                 Reading => λ q => Exists(seen, q),
             },
@@ -367,7 +352,7 @@ theorem jv_yoa_head_w(s: CSt, l: Nat, rest, seen: List<Nat>, hv: s.role(l) = KVi
     h: s.yield_objs_apart(Cons(l, rest), seen) = True): l.member(rest) = False
 {
     have h1: (jv_yoa_role(s, l, rest, seen, KView) = True) = j(hv, λ r _ => jv_yoa_role(s, l, rest, seen, r) = True, trans(sym(jv_yoa_unfold(s, l, rest, seen)), h));
-    have h2: ((match Cons(f, Nil) {
+    have h2: ((match ([f]: List<VEnt>) {
         Cons(e, Nil) => match e.mode {
             Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
             Reading => s.yield_objs_apart(rest, seen),
@@ -392,8 +377,8 @@ theorem jv_yoa_nodup(s: CSt, a: Nat, hv: s.role(a) = KView, f: VEnt, he: s.ents(
 {
     match ls {
         Nil => λ _ _ _ _ no _ => absurd(no),
-        Cons(l, rest) => λ seen h k1 k2 => (match k1 as λ x => (Cons(l, rest)).nth(x) = Some(a) → (Cons(l, rest)).nth(k2) = Some(a) → x = k2 {
-            Zero => (match k2 as λ y => (Cons(l, rest)).nth(Zero) = Some(a) → (Cons(l, rest)).nth(y) = Some(a) → Zero = y {
+        Cons(l, rest) => λ seen h k1 k2 => (match k1 {
+            Zero => (match k2 {
                 Zero => λ _ _ => refl,
                 Succ(j2) => λ e1 e2 => {
                     have la: (l = a) = Option::some_inj(l, a, e1);
@@ -402,7 +387,7 @@ theorem jv_yoa_nodup(s: CSt, a: Nat, hv: s.role(a) = KView, f: VEnt, he: s.ents(
                     absurd(trans(sym(nf), mr))
                 },
             }),
-            Succ(j1) => (match k2 as λ y => (Cons(l, rest)).nth(Succ(j1)) = Some(a) → (Cons(l, rest)).nth(y) = Some(a) → Succ(j1) = y {
+            Succ(j1) => (match k2 {
                 Zero => λ e1 e2 => {
                     have la: (l = a) = Option::some_inj(l, a, e2);
                     have mr: (a.member(rest) = True) = inv_nat_member_of_mem(a, rest, list_nth_mem(rest, j1, a, e1));

@@ -213,7 +213,7 @@ theorem ja_ra_mono(s: CSt, real: VEnt → Bool, f: Nat):
 {
     match f {
         Zero => λ _ _ no => false_elim(no),
-        Succ(f1) => λ ev x m f2 => match f2 as λ n => Succ(f1) <= n → Mem(x, s.real_anc_of(real, ev, n)) {
+        Succ(f1) => λ ev x m f2 => match f2 {
             Zero => λ le => false_elim(ja_succ_le_zero(f1, le)),
             Succ(g2) => λ le => {
                 have c = ja_ra_cases(s, real, f1, ev, x, m);
@@ -363,15 +363,11 @@ theorem ja_yoa_tail_view(s: CSt, l: Nat, rest, seen: List<Nat>,
         _ => s.yield_objs_apart(rest, seen),
     }) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
         Nil => λ h1 => Exists(seen, h1),
-        Cons(e, t) => match t as λ t2 => (match Cons(e, t2) {
-            Cons(e3, Nil) => match e3.mode { Writing => !l.member(rest) && s.yield_objs_apart(rest, seen), Reading => s.yield_objs_apart(rest, seen) },
-            _ => s.yield_objs_apart(rest, seen),
-        }) = True → Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
-            Nil => λ h1 => (match e.mode as λ md => (match md { Writing => !l.member(rest) && s.yield_objs_apart(rest, seen), Reading => s.yield_objs_apart(rest, seen) }) = True →
-                Exists<List<Nat>>(λ sn => s.yield_objs_apart(rest, sn) = True) {
-                Writing => λ h2 => Exists(seen, (Bool::and_true_parts(!l.member(rest), s.yield_objs_apart(rest, seen), h2)).right),
-                Reading => λ h2 => Exists(seen, h2),
-            })(h1),
+        Cons(e, t) => match t {
+            Nil => λ h1 => match e.mode {
+                Writing => Exists(seen, (Bool::and_true_parts(!l.member(rest), s.yield_objs_apart(rest, seen), h1)).right),
+                Reading => Exists(seen, h1),
+            },
             Cons(_, _) => λ h1 => Exists(seen, h1),
         },
     })(h)
@@ -498,11 +494,11 @@ theorem ja_norm(s: CSt, wf: CStWf(s), real: VEnt → Bool, g: VEnt, mg: Mem(g, s
 
 theorem ja_a2_mem_r(xs: List<VEnt>): (ys: List<VEnt>) → All2Alike(xs, ys) → (y: VEnt) → Mem(y, ys) → Exists<VEnt>(λ x => Mem(x, xs) ∧ (x.alike(y) = True)) {
     match xs {
-        Nil => λ ys => match ys as λ z => All2Alike(Nil, z) → (y: VEnt) → Mem(y, z) → Exists<VEnt>(λ x => Mem(x, Nil) ∧ (x.alike(y) = True)) {
+        Nil => λ ys => match ys {
             Nil => λ _ _ no => false_elim(no),
             Cons(_, _) => λ no _ _ => false_elim(no),
         },
-        Cons(x0, xr) => λ ys => match ys as λ z => All2Alike(Cons(x0, xr), z) → (y: VEnt) → Mem(y, z) → Exists<VEnt>(λ x => Mem(x, Cons(x0, xr)) ∧ (x.alike(y) = True)) {
+        Cons(x0, xr) => λ ys => match ys {
             Nil => λ no _ _ => false_elim(no),
             Cons(_, yr) => λ a2 y my => match my {
                 Inl(eq) => Exists(x0, ⟨Inl(refl), j(sym(eq), λ q _ => x0.alike(q) = True, a2.left)⟩),
@@ -1235,7 +1231,7 @@ theorem jf_views_apart(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, str
     cl: JoinCls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1),
     ok1: StaticOk(tys, strs, sg, s1)):
     (e1, e2: VEnt) → Mem(e1, s1.views) → Mem(e2, s1.views) →
-        j_real(s0, tk, yT, yU, ji.invT.real)(e1) = True → j_real(s0, tk, yT, yU, ji.invT.real)(e2) = True →
+        j_real(s0, tk, yT, yU, ji.invT.real, e1) = True → j_real(s0, tk, yT, yU, ji.invT.real, e2) = True →
         e1.obj = e2.obj → ¬(e1.lvl = e2.lvl) →
         e1.lvl.member(s1.real_anc_of(j_real(s0, tk, yT, yU, ji.invT.real), e2, s1.na + s1.nd)) = False →
         e2.lvl.member(s1.real_anc_of(j_real(s0, tk, yT, yU, ji.invT.real), e1, s1.na + s1.nd)) = False →
