@@ -1,0 +1,54 @@
+// Every stage of `placement_sound`, proved, as the body's simulation takes them
+// (`Stages`, placement_body_defs.hthr), from the calls answered alike.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import placement;
+import placement_seam;
+import bytes_memory;
+import bytes_level;
+import bytes_level_scope;
+import function_ir;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+import placement_body_defs;
+import placement_stages;
+import placement_leaves;
+import placement_store;
+import placement_call;
+import placement_leave;
+
+theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(),
+    blocks: Blocks, lower: CallsLower(tys, strs, fns, prim, call, blocks, calls)): Stages(tys, strs, fns, prim, call, calls, blocks)
+{
+    Stages(
+        op := stage_op(tys, strs, sl, laid, fns, prim, call, blocks),
+        lit := stage_lit(tys, strs, fns, prim, call, blocks),
+        read := stage_read(tys, strs, sl, laid, fns, prim, call, blocks),
+        write := stage_write(tys, strs, sl, laid, fns, prim, call, blocks),
+        back := stage_back(tys, strs, sl, laid, fns, prim, call, blocks),
+        len := stage_len(tys, strs, sl, laid, fns, prim, call, blocks),
+        view := stage_view(tys, strs, sl, laid, fns, prim, call, blocks),
+        take := stage_take(tys, strs, sl, laid, fns, prim, call, blocks),
+        death := stage_death(tys, strs, fns, prim, call, blocks),
+        calling := stage_call_seam(tys, strs, fns, prim, call, calls, blocks),
+        test := stage_test(tys, strs, blocks),
+        ret := stage_ret(blocks),
+        jump := stage_jump(blocks),
+        lower := lower,
+    )
+}
