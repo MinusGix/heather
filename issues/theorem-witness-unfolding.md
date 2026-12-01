@@ -1,10 +1,10 @@
 ---
 title: Compute with a theorem's witness without making the author choose fn
-status: open
+status: closed
 labels: [kernel,elaboration,design,reals,cache]
 area: language
 created: 2026-10-16
-updated: 2026-10-16
+updated: 2026-12-01
 ---
 
 A `theorem` is opaque: its proof is kernel-checked, then dropped, and every
@@ -125,3 +125,10 @@ declarations that unfolded it.
     - Not done, owing nothing: loading kept proofs lazily from the image (not needed at today's sizes), and turning the `fn` deciders back into theorems (design note §6).
 - 2026-10-16: Full suite found the classifier's other failure mode. Spelling a decoded statement to recurse into it re-evaluated `CodeResident` over the wc program's bytes (a conjunction per byte) at every level and ran the wc certificate build out of memory. The classifier now walks the value domain under fresh variables with one fuel budget and a node bound, and **an unsettled statement keeps its proof out**: a kept proof is run wherever an elimination is stuck on it, so "unknown" must mean opaque, not kept. The wc build then passes; it keeps 338 proofs (native run triples, which carry data), none opened, at a peak RSS roughly a tenth above master. Split out: [[sealed-proof-memory]].
 - 2026-11-05: gardener: cites a file it shares with [[native-tool-test-cold-certificate-rail]] (`crates/elab/src/sealing.rs`, `docs/kernel/theorem-witness-unfolding-design.md`); [[omega-listed-facts-only]] (`docs/library/creal.md`).
+- 2026-12-01: Closed. The remaining design §6 item, turning the `fn` deciders into theorems, was checked and declined (docs/kernel/theorem-witness-unfolding-design.md §7):
+
+  - **Not every use is an elimination.** A picker is compared by the value it picks (`max_of(2, 5) = 5`: an application, never opened), so a theorem `or_pick` still fails `NotConvertible`; `Bool::is_true_dec_yes` compares a decision with `Inl(p)` directly. A theorem decider under a `fn` picker does compute by `refl`.
+  - **The elaborator and the run machine do not open sealed proofs.** With `Nat::le_dec` a theorem, `nat` fails at `Nat::ldiv_bit_parts` (goal-motive synthesis no longer finds the call through `ldiv_bit`) with 17 errors following; a minimal probe reproduces it. `heather eval` on a theorem decider is `Stuck("a declaration without a body")` in `crates/run` and falls back to the kernel, and that machine runs tactics and `compile-x86`'s reads of `lib/native/function_ir/`, which branch on `Nat::eq_dec`/`le_dec`. `unfold`/`body` refuse it.
+  - **Nothing is bought.** Every client of a decider opens it, so the edit firewall never applies, and every opener loses its verdict-store entry, re-elaborates on a decider edit and carries a copy in its image.
+
+  The rule in docs/library/nat-order-design.md §2 and docs/language/classes/decide-class-design.md §4 is restated on these grounds, as are the source notes at `or_pick` and `Nat::eq_dec`. No perf run: nothing on a hot path changed. The three consumer gaps are real for proofs that *are* opened and are split out as [[sealed-proof-consumers-outside-kernel]]; lazy proofs on a cold run stay with [[sealed-proof-cold-and-glue]].
