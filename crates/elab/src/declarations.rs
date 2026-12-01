@@ -1890,6 +1890,16 @@ impl DeclarationsMut<'_> {
             None => self.elab_ty(&cx, &decl.result)?,
         };
         drop(decl_type);
+        // The `let` values the body splices, made one node each once it is
+        // built (issues/elaborated-let-sharing-lost.md). Only the body's: the
+        // statement is elaborated before this and kept as it is, and a body
+        // holds the statement's subterms (a `refl` at it, a motive), so a
+        // value of the statement's restored in the body and not in the
+        // statement would compare two differently shared copies of one term,
+        // which the conversion's pair memo does not bound. An inferred
+        // `def`'s value is its type's source too, and is left alone the same
+        // way.
+        let spliced = crate::context::SplicedValues::enter();
         *self.attempt.telescope.borrow_mut() = cx.names.clone();
         // The graph records what the checked proof/body references, not names
         // appearing only in its public statement (issues/axiom-provenance.md).
@@ -1953,8 +1963,9 @@ impl DeclarationsMut<'_> {
                 )?
             };
             self.solve_goals(&decl.body.ons, &decl.name)?;
-            Some(body)
+            Some(spliced.reshare(body))
         };
+        drop(spliced);
         // A capacity restart discards this attempt: none of it is gated.
         if self.attempt.goal_arena.restart_requested() {
             return err("internal: restarting declaration for goal capacity", decl.span);

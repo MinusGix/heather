@@ -10,11 +10,12 @@
 //
 // **Value numbering.** A block's `let` is an alias, so the source's sharing
 // is a shared subterm, not a binder. The host hands out one handle per
-// shared subterm, and the reflector memoises on handles; it also numbers
+// shared subterm, and the reflector memoises on handles: a let-bound value
+// is one node at all its uses (`issues/elaborated-let-sharing-lost.md`,
+// `lib/_tests/std/tactic/tactic_sharing_tests.hthr`). It also numbers
 // values (a node whose operands it has already bound is bound once), as
-// the Rust reflector does, because an elaborated body today repeats a
-// let-bound value at each use rather than sharing it
-// (`issues/elaborated-let-sharing-lost.md`).
+// the Rust reflector does: the fallback for the same computation written
+// twice, which no `let` names.
 //
 // What it reads, and what it refuses with the reason: words and `Bool`,
 // records it is told about, byte buffers, lists of lines (`Nil` and `Cons`);
