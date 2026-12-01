@@ -474,8 +474,21 @@ fn fragment_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), sig
     }
 }
 
+// A loop carries in its state the answers it does not keep in its
+// parameters, zero to start: those are words (C1: a loop answering a view
+// it made has no reference to start from).
+fn Func::loop_state_words(self fn_: Func) → Bool {
+    !body_jumps(fn_.body) || match rets_args(fn_.body, fn_.sig.results.len()) {
+        Some(o) => match fn_.sig.placed_codes().len().same(fn_.sig.results.len()) {
+            True => match o { Some(_) => True, None => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()) },
+            False => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()),
+        },
+        None => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()),
+    }
+}
+
 fn Func::fragment(self fn_: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool) → Bool {
-    Sig::fragment(tys, strs, fn_.sig) && fragment_go(body_size(fn_.body) + 1, fn_.body, tys, strs, sigs, prim, Nil, CEnv(fn_.sig.params.len(), fn_.sig.params.map(λ p => p.code)))
+    Sig::fragment(tys, strs, fn_.sig) && fn_.loop_state_words() && fragment_go(body_size(fn_.body) + 1, fn_.body, tys, strs, sigs, prim, Nil, CEnv(fn_.sig.params.len(), fn_.sig.params.map(λ p => p.code)))
 }
 
 // `place` is complete on the fragment: every checked function in it, in a

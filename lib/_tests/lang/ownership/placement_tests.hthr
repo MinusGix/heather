@@ -705,3 +705,15 @@ fn scaled_word() → Option<BitVec(64)> {
 }
 
 theorem index_scaled(): scaled_word() = Some(BitVec::ofNat(8)) { refl }
+
+// C1 (`PlaceComplete`): a loop answering a view it made is checked, but
+// `place` carries such an answer in the loop's state, zero to start, which
+// a reference cannot be. The fragment leaves it out (`Func::loop_state_words`).
+fn loop_view_f() → Func {
+    Func(Sig([rd(0), word_p()], [Result(buf_s(), OView(0, Nil))]),
+        seq([View(whole(Arg(0)), Reading)], Join(TLt(Arg(1), Arg(1)), Jump([Arg(0), Arg(1)]), Ret([Loc(0)]), Ret([Loc(0)]))))
+}
+
+theorem loop_view_outside(): Pair(why([loop_view_f()], 0), Pair((loop_view_f()).fragment(tys(), strs(), sigs_of([loop_view_f()]), prim_or_past(no_prim(), 1)),
+        (placed([loop_view_f()])).is_some()))
+    = Pair(None, Pair(False, False)) { refl }
