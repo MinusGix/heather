@@ -33,6 +33,8 @@ mod omega_relevance;
 mod omega_defined_propositions;
 #[path = "../omega_fact_arguments.rs"]
 mod omega_fact_arguments;
+#[path = "../omega_only_scaling.rs"]
+mod omega_only_scaling;
 #[path = "../module_delta_omega_bench.rs"]
 mod module_delta_omega_bench;
 #[path = "../mutual_recursion.rs"]

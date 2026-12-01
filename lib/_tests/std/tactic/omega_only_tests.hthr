@@ -1,0 +1,79 @@
+// Probes of `omega_only(h…)` (issues/omega-listed-facts-only.md): the
+// spelling of `omega` that reads only the facts it lists, and what its own
+// certificate binds, never the rest of the context. `omega(h…)` adds its
+// listed facts to everything in scope; `omega_only` is that list alone.
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import int; import omega; import list;
+
+// ---- Reading what is listed ----
+
+// A listed parameter, at Nat and at Int.
+theorem listed_param(x, y: Nat, h: x <= y): x < y + 1 { omega_only(h) }
+theorem listed_param_int(a, b: Int, h: a < b): a + OfNat(1) <= b { omega_only(h) }
+// The goal alone: nothing to list.
+theorem goal_only(x: Nat): x < x + 1 { omega_only }
+theorem goal_only_literal(): 3 + 4 = 7 { omega_only }
+// A listed expression, bound as a fact for the call as `omega(e)` binds it:
+// a projection, and a lemma applied.
+theorem listed_projection(x, y, z: Nat, h: x <= y ∧ y <= z): x <= z { omega_only(h.left, h.right) }
+theorem listed_lemma(x, y: Nat): x <= x + y { omega_only(Nat::le_add_r(x, y)) }
+// A conjunction listed whole is read as its conjuncts.
+theorem listed_conjunction(x, y, z: Nat, h: x <= y ∧ y <= z): x <= z { omega_only(h) }
+// An `Exists`'s proof, whose type is a redex until contracted.
+theorem listed_exists(a: Nat, e: Exists<Nat>(λ k => a = k + 2 ∧ k < 3)): a < 5 { omega_only(e.proof) }
+// A local `let` and a `have`, listed by name, among others that are not.
+theorem listed_locals(x, y, z: Nat, h: x <= y, k: y <= z): x <= z + 1 {
+    let a: (x <= z) = omega_only(h, k);
+    have unrelated: (y <= y + z) = omega_only;
+    omega_only(a)
+}
+
+// ---- What the certificate binds is still read ----
+
+// A disequality splits into two branches; each branch's assumption is the
+// certificate's own, read although nothing listed it.
+theorem listed_disequality(x: Nat, h: x ≠ 3, k: x <= 3): x < 3 { omega_only(h, k) }
+// A truncated subtraction splits into its two cases.
+theorem listed_truncated(x, y: Nat, h: y <= x): x - y + y = x { omega_only(h) }
+// A Bool guard listed is taken apart by a guard round, whose inner calls
+// read its parts.
+theorem listed_guard(x, y: Nat, h: x.leb(y) = True): x < y + 1 { omega_only(h) }
+// A negated goal: assumed, then refuted.
+theorem listed_negated_goal(a, b: Int, h: a < b): ¬(b <= a) { omega_only(h) }
+
+// ---- Open element type, checking position ----
+
+// The atom is an application at an open type; the listed fact is about it.
+theorem open_atom<A>(f: A → Nat, a: A, n: Nat, h: f(a) < n): f(a) + 1 <= n { omega_only(h) }
+// In a checking position under a binder, with the fact from outside it.
+theorem under_binder(n: Nat, h: 2 <= n): (m: Nat) → m + 2 <= m + n {
+    λ m => { let k: (m + 2 <= m + n) = omega_only(h); k }
+}
+
+// ---- Negative controls: what is not listed is not read ----
+
+// The parameter that would prove it is in scope but not listed.
+// expect-error: got stuck
+theorem unlisted_param(x, y: Nat, h: x <= y): x < y + 1 { omega_only }
+// `omega(h…)` reads the whole context; `omega_only` lists one of two facts.
+theorem whole_context(x, y, z: Nat, h: x <= y, k: y <= z): x <= z { omega(h) }
+// expect-error: got stuck
+theorem one_of_two(x, y, z: Nat, h: x <= y, k: y <= z): x <= z { omega_only(h) }
+// A local `let` in scope is not read unless listed.
+// expect-error: got stuck
+theorem unlisted_let(x, y, z: Nat, h: x <= y, k: y <= z): x <= z {
+    let a: (x <= z) = omega_only(h, k);
+    omega_only
+}
+// A contradiction among unlisted facts proves nothing.
+// expect-error: got stuck
+theorem unlisted_contradiction(x: Nat, bad: 3 < 2): x < 1 { omega_only }
+// A listed fact reaches its own call only, not a sibling `omega_only`.
+// expect-error: got stuck
+theorem sibling(x, y: Nat, h: x <= y): x < y + 1 ∧ x <= y + 1 {
+    And(omega_only(h), omega_only)
+}
+// A named argument is refused, as `omega`'s is.
+// expect-error: takes its facts positionally
+theorem named_arg(x, y: Nat, h: x <= y): x < y + 1 { omega_only(fact := h) }
