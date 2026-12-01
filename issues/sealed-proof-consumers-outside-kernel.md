@@ -1,0 +1,59 @@
+---
+title: Let the run machine, unfold and motive synthesis see a sealed theorem proof
+status: open
+labels: [kernel,elaboration,tactics]
+area: language
+created: 2026-12-01
+updated: 2026-12-01
+---
+
+A theorem whose statement carries data keeps a sealed proof that the
+kernel opens under a stuck elimination
+(docs/kernel/theorem-witness-unfolding-design.md, left by
+[[theorem-witness-unfolding]]). Three consumers outside the kernel's checks
+do not see that proof, so a client that computes with a theorem's witness
+gets less there than in a `refl`:
+
+- **The untrusted evaluator** (`crates/run`, `Machine::body`) reads only
+  `GlobalBinding::Tm { body: Some(_) }`; a sealed theorem is
+  `Stuck("a declaration without a body")` and the whole read falls back to
+  the kernel's evaluator. That machine runs `heather eval`, every tactic
+  (`host.rs::speak`) and `compile-x86`'s reads. It is correct (the fallback
+  answers) but slower, and `HEATHER_READ_TRACE=1` shows it ("left to the
+  kernel's evaluator"). Reading `GlobalCtx::sealed` where an erased
+  elimination is stuck on a global would close it; the machine erases
+  proofs, so it would have to keep the eliminated ones.
+- **`unfold`/`body` tactic primitives** (`host.rs::unfold_request`) refuse
+  a global without a body ("a theorem's proof is not kept"), which is now
+  only true of theorems without data. A tactic reading a `creal` witness
+  through its definition is refused.
+- **Goal-motive synthesis** (`crates/elab/src/matching.rs`, `motive_of`
+  and its rungs) reads the goal reduced and abstracts the stuck positions
+  that convert to the scrutinee. A `match T(a)` on a sealed theorem `T`
+  under a goal that mentions a definition casing on `T(a)` does not find
+  the call, and the arms are checked against the unrefined goal. Probe:
+
+  ```heather
+  fn IsZ(n: Nat) → Type { match n { Zero => True, Succ(_) => False } }
+  theorem zdec(n: Nat): IsZ(n) ∨ ¬IsZ(n) { match n { Zero => Inl(trivial), Succ(_) => Inr(λ h => h) } }
+  fn bitz(n: Nat) → Nat { match zdec(n) { Inl(_) => 1, Inr(_) => 0 } }
+  fn IsOne(n: Nat) → Type { match n { Zero => False, Succ(k) => match k { Zero => True, Succ(_) => False } } }
+  // `trivial` proves `True`, but `IsOne(bitz(n))` is expected here;
+  // passes with `zdec` a `fn`.
+  theorem t(n: Nat): IsZ(n) → IsOne(bitz(n)) {
+      match zdec(n) { Inl(_) => λ _ => trivial, Inr(no) => λ yes => absurd_of(yes, no) }
+  }
+  ```
+
+  Making `Nat::le_dec` a theorem broke `Nat::ldiv_bit_parts` the same way.
+  Likely the reduced goal's stuck position is read back as the opened
+  proof's own `match n` rather than as `zdec(n)`; check how the reader
+  spells a sealed glue against a definition's.
+
+None of these blocks anything today: `creal`'s witnesses are read by
+`refl` and by kernel conversion, and the deciders stay `fn`s for reasons
+that would remain after this (design §7). Each fix should record what it
+opens the way the kernel does (`heather_kernel::unseal`), or an opened
+proof's edit would not re-elaborate the item that depended on it; the
+untrusted evaluator needs that least, since nothing it answers is trusted
+without a check.
