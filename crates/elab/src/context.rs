@@ -234,7 +234,7 @@ pub(crate) struct Alias {
     /// twice doubled per link (`issues/subst-shared-node-memo.md`). The
     /// shift itself keeps a shared value's own sharing
     /// (`heather_kernel::subst`, §Keeping a shared DAG shared).
-    pub(crate) shifted: Mutex<Vec<(u32, Term, Type)>>,
+    pub(crate) shifted: Mutex<Vec<(u32, Rc<Term>, Type)>>,
 }
 
 impl Alias {
@@ -242,27 +242,88 @@ impl Alias {
     /// recorded as having reached the term being built. Only a use whose
     /// result goes into that term may call this: recording a value the term
     /// never contains would let a `let` the kernel never saw pass unchecked.
+    ///
+    /// What it hands out is a copy of the value's root, since the term being
+    /// built takes a `Term`; the value itself is recorded with the
+    /// declaration being elaborated ([`SplicedValues`]), which restores it
+    /// at every copy once the body is built, so the value is one node at all
+    /// its uses (issues/elaborated-let-sharing-lost.md).
     pub(crate) fn splice(&self, by: u32) -> (Term, Type) {
         if let Some(spliced) = &self.spliced {
             spliced.store(true, Ordering::Relaxed);
         }
-        self.at(by)
+        let (term, ty) = self.at_rc(by);
+        SplicedValues::record(&term);
+        ((*term).clone(), ty)
     }
 
     /// The value and type at a use `by` binders past the binding, for
     /// reading. Shifted once per depth (see [`Alias::shifted`]); a clone of
     /// either is a clone of its root node.
     pub(crate) fn at(&self, by: u32) -> (Term, Type) {
+        let (term, ty) = self.at_rc(by);
+        ((*term).clone(), ty)
+    }
+
+    /// [`Self::at`], the value as its node.
+    fn at_rc(&self, by: u32) -> (Rc<Term>, Type) {
         if by == 0 {
-            return ((*self.term).clone(), self.ty.clone());
+            return (Rc::clone(&self.term), self.ty.clone());
         }
         let mut shifted = self.shifted.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, term, ty)) = shifted.iter().find(|(at, _, _)| *at == by) {
-            return (term.clone(), ty.clone());
+            return (Rc::clone(term), ty.clone());
         }
-        let (term, ty) = (self.term.shift_local(by), self.ty.shift_local(by));
-        shifted.push((by, term.clone(), ty.clone()));
+        let (term, ty) = (Rc::new(self.term.shift_local(by)), self.ty.shift_local(by));
+        shifted.push((by, Rc::clone(&term), ty.clone()));
         (term, ty)
+    }
+}
+
+thread_local! {
+    /// One entry per declaration body being elaborated on this thread,
+    /// innermost last ([`SplicedValues::enter`]).
+    static SPLICED: RefCell<Vec<heather_kernel::subst::SharedValues>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The `let` values a declaration's body spliced, for
+/// [`heather_kernel::subst::reshare`] to make each one node again: a use
+/// hands the term being built a copy of the value's root (the elaborator
+/// builds terms by value), so without this every use of a `let` is a node
+/// of its own, and a reader keyed on node identity (the tactic host's
+/// handles, the kernel's memos) meets the value once per use
+/// (issues/elaborated-let-sharing-lost.md). Entered for a body's extent;
+/// a value recorded outside every body is not kept.
+pub(crate) struct SplicedValues(());
+
+impl SplicedValues {
+    pub(crate) fn enter() -> SplicedValues {
+        SPLICED.with(|s| s.borrow_mut().push(heather_kernel::subst::SharedValues::new()));
+        SplicedValues(())
+    }
+
+    fn record(value: &Rc<Term>) {
+        SPLICED.with(|s| {
+            if let Some(values) = s.borrow_mut().last_mut() {
+                values.insert(value);
+            }
+        });
+    }
+
+    /// `body` with every spliced value one node at all its uses.
+    pub(crate) fn reshare(&self, body: Term) -> Term {
+        SPLICED.with(|s| {
+            let s = s.borrow();
+            let Some(values) = s.last().filter(|v| !v.is_empty()) else { return body };
+            let shared = heather_kernel::subst::reshare(&Rc::new(body), values);
+            Rc::try_unwrap(shared).unwrap_or_else(|shared| (*shared).clone())
+        })
+    }
+}
+
+impl Drop for SplicedValues {
+    fn drop(&mut self) {
+        SPLICED.with(|s| s.borrow_mut().pop());
     }
 }
 

@@ -218,7 +218,10 @@ probe of the same goal costs about three times more with three unrelated
 of them (logged on
 [omega-fact-arguments](../../issues/omega-fact-arguments.md)). Chaining
 `le_max_l`/`le_max_r` through `le_trans` costs far less than either, so
-`creal` writes its index arithmetic that way.
+`creal` writes its index arithmetic that way. `omega_only(h…)` reads only its listed facts
+(docs/tactics/omega-measure-reduction-design.md §28): on this declaration it
+makes an inline call as cheap as one with no `Rat` facts in scope, but the
+certificate's check still costs more than the chain.
 
 ### Next
 

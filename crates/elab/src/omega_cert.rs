@@ -151,6 +151,11 @@ pub struct OmegaPhases {
     pub parse_ns: u64,
     pub reconstruct_ns: u64,
     pub check_ns: u64,
+    /// Locals the reconstruction resolved and read as candidate facts,
+    /// summed over every reading of the context (each split reads it
+    /// again). A count, not a time: what `omega_only(h…)` bounds by its
+    /// list (issues/omega-listed-facts-only.md).
+    pub locals_read: u64,
 }
 
 thread_local! {
@@ -961,6 +966,24 @@ pub(crate) fn local_facts(elab: &Elaborator, cx: &Cx) -> Vec<(String, Type)> {
     local_fact_entries(elab, cx).into_iter().map(|fact| (fact.name, fact.ty)).collect()
 }
 
+/// The narrowed spelling of `omega(h…)`: reads only the listed facts and
+/// what its own certificate binds (issues/omega-listed-facts-only.md).
+pub(crate) const OMEGA_ONLY: &str = "omega_only";
+
+/// What an `omega_only(h…)` call may read of the context it was written in:
+/// the binders and aliases from `names` and `aliases` on (the facts its
+/// arguments were bound as, then whatever its certificate binds), and of
+/// those before, only the ones `listed` names. Set for the call's extent in
+/// [`DynamicScope::omega_only`](crate::lifetimes::DynamicScope), so the
+/// certificate's inner calls (a disequality's branches, a guard round's
+/// `omega`s) read the same narrowed context.
+#[derive(Debug)]
+pub(crate) struct Narrowing {
+    pub(crate) names: usize,
+    pub(crate) aliases: usize,
+    pub(crate) listed: std::collections::HashSet<String>,
+}
+
 /// A fact `local_facts` lists, with its evidence and its type's level.
 pub(crate) struct LocalFact {
     pub(crate) name: String,
@@ -970,12 +993,26 @@ pub(crate) struct LocalFact {
 }
 
 pub(crate) fn local_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<LocalFact> {
+    let narrowing = elab.scope.omega_only.borrow().clone();
     let mut seen = std::collections::HashSet::new();
     let mut facts = Vec::new();
-    for name in cx.names.iter().chain(cx.aliases.iter().map(|alias| alias.name.as_str())) {
-        if name.starts_with('#') || name.starts_with(HIDDEN) || !seen.insert(name.to_string()) {
+    let binders = cx.names.iter().enumerate().map(|(pos, name)| (name, narrowing.as_ref().is_none_or(|n| pos >= n.names)));
+    let aliases = cx.aliases.iter().into_iter().enumerate().map(|(pos, alias)| (alias.name.as_str(), narrowing.as_ref().is_none_or(|n| pos >= n.aliases)));
+    for (name, after) in binders.chain(aliases) {
+        if name.starts_with('#') || name.starts_with(HIDDEN) {
             continue;
         }
+        // Under `omega_only(h…)`, a local bound before the call is read
+        // only when it is listed; what the call's own certificate binds
+        // (the negated goal, a branch's assumption, a guard's parts) is
+        // always read.
+        if !after && !narrowing.as_ref().is_some_and(|n| n.listed.contains(name)) {
+            continue;
+        }
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        add_phase(|p| &mut p.locals_read, 1);
         if let Ok((term, ty, level)) = elab.resolve_reading(cx, name, heather_syntax::Span { start: 0, end: 0 }) {
             push_conjuncts(elab, cx, name.to_string(), Rc::new(term), ty, level, &mut facts);
         }
