@@ -1,0 +1,97 @@
+// Probes of `generate decidable(F);` (lib/std/tactic/derive.hthr,
+// issues/derive-decide-instances.md): `Decide` for a proposition definition
+// built from decidable parts, and the parameterised generated instance it
+// publishes (`AsInstance` with parameters, design §29). Tests, not library:
+// nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import derive;
+
+// The connectives over `Nat`'s order and equality.
+fn Small(n: Nat) → Type { n < 10 ∧ ¬(n = 3) }
+
+generate decidable(Small);
+
+theorem small_5(): Small(5) { decide }
+theorem small_3(): ¬Small(3) { decide }
+
+// `if` reads the derived decision, and a closed one computes.
+fn small_count(n: Nat) → Nat { if Small(n) { 1 } else { 0 } }
+theorem small_count_4(): small_count(4) = 1 { refl }
+theorem small_count_12(): small_count(12) = 0 { refl }
+
+// The dictionary is a declared `fn`, `F::decision`, at the definition's
+// parameters.
+theorem small_bit(): decide_bit<Small(7)>() = True { refl }
+
+// A Boolean fact, `char`'s `scalar` shape.
+fn Flag(b: Bool) → Type { b.IsTrue() }
+
+generate decidable(Flag);
+
+theorem flag_true(): Flag(True) { decide }
+
+// A definition built from another derived one, and from a derived `=`.
+fn Either(n: Nat) → Type { Small(n) ∨ n = 42 }
+
+generate decidable(Either);
+
+theorem either_42(): Either(42) { decide }
+
+inductive Mode { Read, Write }
+
+generate decidable_eq(Mode);
+
+fn Writes(m: Mode, n: Nat) → Type { m = Mode::Write ∧ 0 < n }
+
+generate decidable(Writes);
+
+theorem writes(): Writes(Mode::Write, 2) { decide }
+theorem not_writes(): ¬Writes(Mode::Read, 2) { decide }
+
+// A body whose head has an instance of its own is decided through it, a
+// definition one level down included: the search unfolds `Below3` itself.
+fn Below3(n: Nat) → Type { n < 3 }
+fn Nested(n: Nat) → Type { Below3(n) ∧ n ≠ 1 }
+
+generate decidable(Nested);
+
+theorem nested_2(): Nested(2) { decide }
+theorem nested_1(): ¬Nested(1) { decide }
+
+// A definition in a type's namespace keeps its qualified name.
+record Box { size: Nat }
+
+fn Box::Fits(self b: Box, n: Nat) → Type { b.size <= n }
+
+generate decidable(Box::Fits);
+
+theorem box_fits(): Box(3).Fits(5) { decide }
+
+// ---------------------------------------------------------------------------
+// Refusals.
+
+// A quantifier decides by no instance: the part is named.
+fn Bounded(n: Nat) → Type { n < 3 ∧ ((m: Nat) → m < n) }
+
+// expect-error: no instance decides this part of `Bounded`'s body
+generate decidable(Bounded);
+
+// Not a definition.
+// expect-error: the argument is not a definition's name
+generate decidable(3);
+
+// A second run declares the same instance again.
+// expect-error: the generated `Small::decision` was refused
+generate decidable(Small);
+
+// Negative control: the bit is the decision's, `False` at a refuted `Small`.
+// expect-error: `refl` needs both sides to be definitionally equal
+theorem small_bit_wrong(): decide_bit<Small(3)>() = True { refl }

@@ -81,7 +81,10 @@ impl Defaults<'_> {
             return stop;
         }
         let callee = owner.rsplit("::").next().unwrap_or(owner);
-        let goal = self.spell_type_source(cx, expected).or_else(|| self.spell_type(cx, expected)).unwrap_or_else(|| "its type".into());
+        // The obligation as the caller reads it: their names, the operators
+        // the statement was written with (`i < xs.len()`, not its qualified
+        // spelling).
+        let goal = self.display_type(cx, expected);
         let mut hidden = cx.hygienic();
         for j in mentioned_parameters(params, index) {
             let Some(arg) = earlier.iter().find(|e| e.param == j) else {
@@ -127,7 +130,11 @@ impl Defaults<'_> {
                 give it by name (`{name} := …`){or_test}", match error {
                     ElabError::Elab { msg, .. } => msg,
                     other => other.to_string(),
-                }),
+                }
+                // The default ran in the caller's locals under the reserved
+                // spelling `Cx::hygienic` gives them; reported at the call,
+                // they are the names the caller wrote.
+                .replace("__caller_", "")),
             span,
         })
     }

@@ -488,6 +488,11 @@ pub(super) struct CheckNote {
     /// The head of the checked call, as written, read for the message only
     /// if it names a `partial fn` (docs/language/partial-functions-design.md §4.2).
     pub(super) partial: Option<String>,
+    /// For a field a record update kept from its base (`st with { … }`
+    /// checked at another instance of an indexed record): the field's name
+    /// and the base as written, read for the message only, which then names
+    /// the field to give (docs/language/surface-records.md, record update).
+    pub(super) kept: Option<(String, String)>,
 }
 
 /// One written `refl` and the equation it claimed, for the same deferred

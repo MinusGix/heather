@@ -5,7 +5,7 @@ labels: [tactics]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-01
 ---
 
 Round 4 of [[grind-port]] (`docs/tactics/grind-design.md` §6): case splits, and
@@ -28,3 +28,7 @@ by `grind()`, and its failure prints the tree.
   extended in a branch and an edge carry any proof.
 - **[[tactic-composition-ergonomics]]** owns how deciders compose. Assumed
   here: only that `omega` can be run on a side goal.
+
+## Log
+
+- 2026-12-01: First part landed (docs/tactics/grind-design.md §16): opt-in `grind_split(names, hints)` — leaf `grind_using` then `arith()` (omega over the locals, §11.7), each under `complete`; where both fail, split on the goal's blocking `match` (an equation side's, else the head's arguments as written, else the head normal form) and recurse, three splits deep. The failure is the decision tree: the scrutinee, then each case's goal and verdict with a failing case's own report nested. lib/_tests/std/tactic/grind_split_tests.hthr: one `Bool` split + a linear fact per case closes (`bump_le`, `bump_lt`), an equation case closes by the graph, a no-split goal by the leaf, and a false goal fails with the tree. Left open: theory exchange proper (omega-proved equalities between classes as graph edges; omega reading the graph's equations, not only the locals) and whether `grind()` itself should split by default.

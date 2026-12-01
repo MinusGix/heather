@@ -31,6 +31,7 @@ import semiring;
 import rat;
 import dyadic;
 import float;
+import derive;
 
 // ---------------------------------------------------------------------------
 // Modes.
@@ -305,12 +306,10 @@ fn Format::ovf(self F: Format) → Rat { F.grid(F.ovf_h().int()) }
 // otherwise (every IEEE format; docs/library/float-p3109-design.md D5).
 fn Format::TieStays(self F: Format, even: Bool) → Type { even.IsTrue() ∧ F.MaxEven() }
 
-fn Format::tie_stays_dec(self F: Format, even: Bool) → F.TieStays(even) ∨ ¬F.TieStays(even) {
-    match even.is_true_dec() {
-        Inl(e) => match Nat::even_dec(F.lsb(F.max_mag(), F.span)) { Inl(m) => Inl(And(e, m)), Inr(nm) => Inr(λ t => nm(t.right)) },
-        Inr(ne) => Inr(λ t => ne(t.left)),
-    }
-}
+generate decidable(Format::MaxEven);
+generate decidable(Format::TieStays);
+
+fn Format::tie_stays_dec(self F: Format, even: Bool) → F.TieStays(even) ∨ ¬F.TieStays(even) { decide<F.TieStays(even)>() }
 
 // A nearest rounding of `x` is finite: below the threshold, or on it when
 // the tie stays.
@@ -322,6 +321,9 @@ fn Format::Fits(self F: Format, even: Bool, x: Rat) → Type {
 fn Format::Over(self F: Format, even: Bool, x: Rat) → Type { F.ovf() <= x ∧ (F.TieStays(even) → F.ovf() < x) }
 
 fn Format::Under(self F: Format, even: Bool, x: Rat) → Type { x <= -F.ovf() ∧ (F.TieStays(even) → x < -F.ovf()) }
+
+generate decidable(Format::Over);
+generate decidable(Format::Under);
 
 // `r` is a correct rounding of `x` in `F` under `mode`. A format without
 // infinities saturates: a directed rounding past the largest float is the

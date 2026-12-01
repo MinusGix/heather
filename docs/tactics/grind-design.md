@@ -605,12 +605,7 @@ library's closure by hand list grind's.
 
 ### 11.5 Not done
 
-- **A premise tactic.** A `grind_by(names, hints, t)` running a caller's
-  tactic at an unproved premise was tried and left out: with
-  `apply(Nat::le_trans, assumption())` on `commit_chain`'s first branch it
-  changed which other instances were added in a way not yet understood,
-  while the hint route above closes the same proofs. Filed as
-  [grind-premise-tactic](../../issues/grind-premise-tactic.md).
+- **A premise tactic.** Done in §11.6.
 - **Premises by a decider.** An order premise that needs arithmetic
   (`p < k + i` from `i <= p`) is `omega`'s; that is the theory exchange of R4.
 - **Cost.** Each premise asks one `Defeq` per local and hint, and an
@@ -618,6 +613,89 @@ library's closure by hand list grind's.
   caps; if one is, a cheap key on the premise's head before `Defeq` is the
   first thing to add.
 
+
+
+### 11.6 A caller's premise tactic: `grind_by` (2026-12-01)
+
+Issue: [grind-premise-tactic](../../issues/grind-premise-tactic.md).
+`grind_by(names, hints, t)` is `grind_using` with a fifth rung after §11.2's
+three (and the disequality read): `t` runs at the premise's statement with
+the goal's locals (`focus`), its failure caught (`attempt`). The tactic
+travels as `GrindLaws.by`, since every premise is proved where the laws are.
+
+**What counts as a proof.** The prototype that §11.5 set aside took any
+result `infer` and `Defeq` accepted. A hole-leaving run (`apply` whose
+conclusion matched by computation, its premises left as holes) then passed:
+the instance's equation stood on an unsolved hole and joined classes it had
+no right to, the likely source of the "different instances added" the
+sweep saw (not reproduced: the prototype is not in the tree). Now a
+result counts only if it **mentions no unsolved hole** and is of the
+premise's type. The hole test is a new request, `Closed(e)`
+(`tactic::hole_free`; `Host::closed_request` reads `e` and forgets whatever
+the reading itself solved before asking `Run::committed_tm`, so only
+solutions made before the question count). A result that fails either test
+restores the holes' solutions to the mark taken before the run. A result
+that passes keeps them: they are its proof's (`apply(le_trans, …)`'s
+middle point, which `assumption` solved).
+
+**`complete(t)`** (`tactic.hthr`) is the same test as a combinator: `t`,
+failing where its proof mentions an unsolved hole. Inside `first_of` it is
+what makes an alternative that "succeeds" with a hole give way to the next.
+Without it `first_of` stops at the first success, and `grind_by` then
+rejects that proof without trying the rest.
+
+**Evidence.** `lib/_tests/std/tactic/grind_premise_tests.hthr` closes all
+three of `commit_chain`'s branches with one tactic and no hint, and has two
+controls: the same premise with no tactic stays unproved, and a tactic whose
+proof is a bare hole leaves it unproved with a message naming the reason.
+A mutation that disables the hole test makes the second control refused
+for a different reason, so the test is what the control measures.
+
+**What the tactic needed, and why the library keeps its hints.** Two
+spellings were needed, both limits of `assumption` and `apply` rather than of
+`grind_by`. `apply` proves premises left to right, so a chain whose first
+step only matches once the middle point is fixed (`a + 1 <= ?m` against
+`ab: a <= b`) needs the later step first (`le_trans_later_first`).
+`assumption` compares a local with a premise that holds a hole without
+unfolding, so `a < ?b → False` does not meet `first: (a + 1).Le(b) → False`
+(`no_total_progress_le` restates the lemma in the locals' spelling).
+`parser_diagnostics.hthr`'s `commit_chain` keeps its one hint per branch,
+which is shorter than those two helpers.
+
+
+### 11.7 Index side conditions by `omega`: `arith()` (2026-12-01)
+
+Issue: [list-index-array-theory](../../issues/list-index-array-theory.md).
+List index reasoning is a handful of equations whose side conditions are
+arithmetic: `xs.update(i, f).nth(k) = xs.nth(k)` when `k ≠ i`,
+`(xs ++ ys).nth(i) = xs.nth(i)` when `i < xs.len()`, `= ys.nth(i -
+xs.len())` when `xs.len() <= i`, `xs.map(f).nth(i) = xs.nth(i).map(f)`,
+and the length laws. §11.6 made the side condition a caller's tactic's; what
+was missing was a tactic that does arithmetic. `arith()` (`tactic.hthr`) is
+the goal by the elaborator's `omega`, over the goal's locals, through a new
+request, `Arith(goal)` (`Host::arith_request`: `omega` elaborated at the
+committed goal in the goal's scope, its refusal the answer's). So
+
+```heather
+by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())
+```
+
+instantiates the laws by matching and proves `k ≠ i` from `k < i`, or
+`i < xs.len()` from `i + 1 < xs.len()`, as each instance asks. The laws the
+form wants are equations with the side condition a premise; `list.hthr`
+gained `nth_append_lt`, `nth_append_ge` and `nth_map` in that form beside
+the existing `nth_update_other`, `len_update`, `len_map`, `len_append`.
+
+**The boundary.** `omega` reads the goal's *locals*, not the graph. A bound
+on a composed list's length (`j < xs.update(i, f).len()`) needs the length
+equation among the locals (`let same_len = xs.len_update(i, f);`); naming
+`List::len_update` to `grind` puts it in the graph, where `omega` does not
+look. Handing the graph's arithmetic equations to `omega` is theory
+combination, [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+
+Probes: `lib/_tests/std/tactic/list_index_tests.hthr` (select-store,
+append left and right, map index and length, the composition, and an
+unbounded control that leaves the premise unproved).
 
 ## 12. Conjunctions and records (2026-11-02)
 
@@ -1126,3 +1204,46 @@ fifth.
 - Which heads to spell: today every stuck head under the sides, up to the
   caps; a lemma-directed choice (spell toward a head some pattern names)
   would spell less.
+
+## 16. Case splits: `grind_split` (round 4, first part, 2026-12-01)
+
+Issue: [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+`grind_split(names, hints)` is opt-in; `grind()` and `grind_using` are
+unchanged, so no existing call pays for a split it did not ask for.
+
+**What it does.** The leaf is `grind_using(names, hints)`, then `arith()`
+(§11.7: `omega` over the locals), each under `complete` so a proof with an
+unsolved hole is not taken. Where the leaf fails, the goal is split on the
+`match` it is stuck on and the same runs in every case, up to three splits
+deep. The blocker (`goal_blocker`) is an equation side's deepest stuck
+`match`, else the deepest among the head's arguments *as written*
+(`bump(b, x) <= x + 1`'s `bump(b, x)`), else the goal's head normal form.
+The order matters: a relation's head normal form is its definition's
+eliminator (`<=` unfolds to `Nat`'s recursor), where `View` shows no
+`match`, so reading the reduct first finds nothing. The split is the
+`Cases` request, the proof the elaborator's own `match` (`Close`), as for
+`split_all`.
+
+**The failure is the decision tree.** Every case is attempted, not only up
+to the first that fails (`prove_cases`), and the refusal lists the split's
+scrutinee, then each case's goal and verdict (`closed`, or its failure with
+that failure's own report under it):
+
+```text
+grind_split: split on a `match` the goal is stuck on, and not every case closed
+  at `b`                      tried the split: by cases
+  at `bump(False, x) <= x`    tried case 1: closed
+  at `bump(True, x) <= x`     tried case 2: no alternative succeeded
+    … grind's graph, then omega's model …
+```
+
+**Done-when, against the issue.** A goal that needs one `Bool` split and a
+linear fact in each case closes (`bump_le`, `bump_lt` in
+`lib/_tests/std/tactic/grind_split_tests.hthr`), and the failure prints the
+tree — by `grind_split`, not by `grind()`. Not done: **theory exchange** —
+an equality `omega` proves between two classes' arithmetic terms coming back
+into the graph as an edge, and `omega` reading the graph's equations rather
+than only the locals (the boundary §11.7 names). Making `grind()` split by
+default is a separate decision, to take once the cost of a failing split is
+measured on the library.
+

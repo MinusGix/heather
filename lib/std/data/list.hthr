@@ -971,6 +971,39 @@ theorem List::nth_append_r<A>(self xs: List<A>, ys: List<A>, i: Nat):
     }
 }
 
+// The index laws in the form a rewrite or `grind` instantiates: an
+// equation whose side condition is arithmetic (`grind_by(…, arith())`,
+// issues/list-index-array-theory.md).
+theorem List::nth_append_lt<A>(self xs: List<A>, ys: List<A>): (i: Nat) → i < xs.len() → (xs ++ ys).nth(i) = xs.nth(i) {
+    match xs {
+        Nil => λ i never => false_elim(never),
+        Cons(_, t) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ below => t.nth_append_lt(ys, k, below),
+        },
+    }
+}
+
+theorem List::nth_append_ge<A>(self xs: List<A>, ys: List<A>): (i: Nat) → xs.len() <= i → (xs ++ ys).nth(i) = ys.nth(i - xs.len()) {
+    match xs {
+        Nil => λ i _ => rewrite(Nat::sub_zero(i), refl),
+        Cons(_, t) => λ i => match i {
+            Zero => λ never => false_elim(never),
+            Succ(k) => λ past => t.nth_append_ge(ys, k, past),
+        },
+    }
+}
+
+theorem List::nth_map<A, B>(self xs: List<A>, f: A → B): (i: Nat) → xs.map(f).nth(i) = xs.nth(i).map(f) {
+    match xs {
+        Nil => λ i => refl,
+        Cons(_, t) => λ i => match i {
+            Zero => refl,
+            Succ(k) => t.nth_map(f, k),
+        },
+    }
+}
+
 theorem List::nth_past_end<A>(self xs: List<A>): (i: Nat) → xs.len() <= i → xs.nth(i) = None {
     match xs {
         Nil => λ _ _ => refl,
@@ -1396,6 +1429,74 @@ theorem List::member_reflects<A>(self xs: List<A>, a: A, same: A → A → Bool,
     reflects_iff(xs.any_bit_reflects(λ y => same(a, y), λ y => r(a, y)),
         λ some => match some { Exists(_, w) => rewrite(w.right, w.left) },
         λ m => Exists(a, And(m, refl)))
+}
+
+// The four verdicts as statements (`reflect`'s laws,
+// issues/reflects-tactic-registration.md): each element's verdict is left
+// as `p(a) = True`, which the element test's own law reads on.
+theorem List::all_bit_true_iff<A>(self xs: List<A>, p: A → Bool): xs.all_bit(p) = True ↔ ((a: A) → Mem(a, xs) → p(a) = True) {
+    reflects_true_iff(xs.all_bit_reflects(p, λ a => Bool::eq_true_reflects(p(a))))
+}
+
+theorem List::all_bit_false_iff<A>(self xs: List<A>, p: A → Bool): xs.all_bit(p) = False ↔ Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = False) {
+    Iff(mp := xs.all_bit_refute(p),
+        mpr := λ some => reflects_false_iff(xs.all_bit_reflects(p, λ a => Bool::eq_true_reflects(p(a)))).mpr(
+            λ every => match some { Exists(a, w) => absurd(trans(sym(every(a, w.left)), w.right)) }))
+}
+
+theorem List::any_bit_true_iff<A>(self xs: List<A>, p: A → Bool): xs.any_bit(p) = True ↔ Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = True) {
+    reflects_true_iff(xs.any_bit_reflects(p, λ a => Bool::eq_true_reflects(p(a))))
+}
+
+theorem List::any_bit_false_iff<A>(self xs: List<A>, p: A → Bool): xs.any_bit(p) = False ↔ ((a: A) → Mem(a, xs) → p(a) = False) {
+    Iff(mp := xs.any_bit_refute(p),
+        mpr := λ none => reflects_false_iff(xs.any_bit_reflects(p, λ a => Bool::eq_true_reflects(p(a)))).mpr(
+            λ some => match some { Exists(a, w) => absurd(trans(sym(w.right), none(a, w.left))) }))
+}
+
+// `invert h;`'s split lemmas for the list tests (crates/elab/src/hypothesis_invert.rs).
+theorem List::all_bit_true_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.all_bit(p) = True): (a: A) → Mem(a, xs) → p(a) = True {
+    xs.all_bit_sound(p, h)
+}
+
+theorem List::all_bit_false_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.all_bit(p) = False): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = False) {
+    xs.all_bit_refute(p, h)
+}
+
+theorem List::any_bit_true_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.any_bit(p) = True): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = True) {
+    xs.any_bit_sound(p, h)
+}
+
+theorem List::any_bit_false_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.any_bit(p) = False): (a: A) → Mem(a, xs) → p(a) = False {
+    xs.any_bit_refute(p, h)
+}
+
+// The same, each element's verdict read by a reflection of the element
+// test: what `invert` takes a guard under `all_bit`'s λ apart with.
+theorem List::all_bit_true_by<A>({xs: List<A>}, {P: A → Type}, {p: A → Bool}, r: (a: A) → Reflects(P(a), p(a)), h: xs.all_bit(p) = True):
+    (a: A) → Mem(a, xs) → P(a)
+{
+    λ a m => r(a).left(xs.all_bit_sound(p, h, a, m))
+}
+
+theorem List::any_bit_false_by<A>({xs: List<A>}, {P: A → Type}, {p: A → Bool}, r: (a: A) → Reflects(P(a), p(a)), h: xs.any_bit(p) = False):
+    (a: A) → Mem(a, xs) → ¬P(a)
+{
+    λ a m => r(a).right(xs.any_bit_refute(p, h, a, m))
+}
+
+// Membership's verdict, at an equality test that reflects `=`: the law at
+// every list and element, from the test's reflection (`T::same_reflects`).
+theorem List::member_true_iff<A>(same: A → A → Bool, r: (x: A) → (y: A) → Reflects(x = y, same(x, y))):
+    (xs: List<A>) → (a: A) → (xs.member(a, same) = True ↔ Mem(a, xs))
+{
+    λ xs a => reflects_true_iff(xs.member_reflects(a, same, r))
+}
+
+theorem List::member_false_iff<A>(same: A → A → Bool, r: (x: A) → (y: A) → Reflects(x = y, same(x, y))):
+    (xs: List<A>) → (a: A) → (xs.member(a, same) = False ↔ ¬Mem(a, xs))
+{
+    λ xs a => reflects_false_iff(xs.member_reflects(a, same, r))
 }
 
 // The first element a predicate holds of. A function, so the witness of a

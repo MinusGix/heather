@@ -353,7 +353,7 @@ impl Checking<'_> {
             && let Some(Ok((t, got, _))) = receiver.get()
         {
             stats::count(stats::Counter::DotReceiverReuses);
-            MismatchNotes(self).note_check_mismatch(cx, got, expected, lvl, e.span);
+            MismatchNotes(self).note_check_at(cx, e, got, expected, lvl);
             return Ok(t.clone());
         }
         if capture_slots && has_free_slots(e) {
@@ -566,6 +566,14 @@ impl Checking<'_> {
                 // Reached only off a spine walker's path, which hands the
                 // call's earlier arguments to `check_param_default` instead.
                 Defaults(self).elab_param_default(cx, args, expected, lvl, e.span, &[])
+            }
+            ExprKind::App { head, args, named, explicit: false, goal_oriented: false }
+                if matches!(&head.kind, ExprKind::Var(name) if name.starts_with(heather_syntax::INVERT_HYPOTHESIS))
+                    && named.is_empty() =>
+            {
+                let ExprKind::Var(name) = &head.kind else { unreachable!("guarded above") };
+                let step = crate::hypothesis_invert::step(self, cx, name, args, e.span)?;
+                self.elab_check_skel_slots(cx, &step, expected, lvl, hint, skel, capture_slots)
             }
             ExprKind::App { head, args, named, explicit: false, goal_oriented: false }
                 if matches!(&head.kind, ExprKind::Var(name) if name.starts_with(heather_syntax::CASES_HYPOTHESIS))
@@ -1699,7 +1707,7 @@ impl Checking<'_> {
                 }
                 match resolution {
                     DotResolution::Inferred(t, got, _) => {
-                        MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                        MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                         Ok(t)
                     }
                     DotResolution::Project(t, ty, l, fskel) => match args {
@@ -1736,13 +1744,13 @@ impl Checking<'_> {
                                         false,
                                         e.span,
                                     )?;
-                                    MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                                    MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                                     return Ok(t);
                                 }
                             }
                             // A projection synthesizes; its field type is
                             // compared at the gate like any inferred type's.
-                            MismatchNotes(self).note_check_mismatch(cx, &ty, expected, lvl, e.span);
+                            MismatchNotes(self).note_check_at(cx, e, &ty, expected, lvl);
                             Ok(t)
                         }
                         Some(args) => {
@@ -1758,7 +1766,7 @@ impl Checking<'_> {
                                 Some(expected),
                                 e.span,
                             )?;
-                            MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                            MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                             Ok(t)
                         }
                     },
@@ -1778,7 +1786,7 @@ impl Checking<'_> {
                             Some(expected),
                             e.span,
                         )?;
-                        MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                        MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                         Ok(t)
                     }
                     DotResolution::Method(m) => self

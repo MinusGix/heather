@@ -235,7 +235,10 @@ record Node2 { a: Nat, b: Nat }
 record Diseq { proof: Expr, name: String, lhs: Handle, rhs: Handle, sides: Node2 }
 
 // The lemmas a proof cites.
-record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef }
+// `by` is the caller's premise tactic (`grind_by`), run at a premise
+// nothing else proves (§11.6); it travels with the laws because every
+// premise is proved where they are.
+record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef, by: Option<Tac<Expr>> }
 
 // What constructors and disequalities have given (docs/tactics/grind-design.md §14):
 // the laws a proof cites, `Succ`'s reference, the goal a disjointness proves (under the binders the
@@ -1871,11 +1874,11 @@ fn resolve_nears(g: Graph, ls: List<Lemma>, ns: List<Near>, seen: List<Inst>, bu
 
 fn law(name: String) → Tac<GlobalRef> { lookup(name).or_fail("grind: `" ++ name ++ "`: ") }
 
-fn grind_laws() → Tac<GrindLaws> {
+fn grind_laws(by: Option<Tac<Expr>>) → Tac<GrindLaws> {
     law("trans").bind(λ t => law("sym").bind(λ s => law("cong").bind(λ c =>
     law("grind::congr").bind(λ cr => law("grind::congr_fun").bind(λ cf => law("tactic::rfl").bind(λ r => law("grind::defn").bind(λ d =>
     law("False").bind(λ f => law("grind::elim_false").bind(λ fe => law("grind::exfalso").bind(λ ex => law("grind::succ_inj").bind(λ si =>
-    law("grind::congr_dep").bind(λ cd => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd))))))))))))))
+    law("grind::congr_dep").bind(λ cd => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by))))))))))))))
 }
 
 // The names of the facts a path cites, by the same explanation the proof is.
@@ -2395,8 +2398,34 @@ fn by_diseq(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
     }
 }
 
-// The premise `ty`: by the graph, by a local, by a disequality read, or by
-// `Synth`.
+// The premise `ty` by the caller's tactic (§11.6), the last resort: run at
+// `ty` with the goal's locals, its failure caught. Its proof counts only if
+// it mentions no unsolved hole and is of `ty`; a proof that is not leaves
+// the holes' solutions as they were before the run. The solutions of a run
+// that counts stay: they are its proof's (`apply`'s middle point, which
+// `assumption` solved).
+fn by_tactic(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
+    let none = pure(Premised(fs, None, [], []));
+    match l.by {
+        None => none,
+        Some(t) => mark().bind(λ m => attempt_from(m, focus(GoalInfo(ty, fs.locals), t)).bind(λ o => match o {
+            Failed(_, _) => none,
+            Done(e) => hole_free(e).bind(λ closed => match closed {
+                False => restore(m).bind(λ _ => none),
+                True => infer(e).bind(λ c => match c {
+                    Refused(_) => restore(m).bind(λ _ => none),
+                    Accepted(ety) => defeq(Hd(ety), Hd(ty)).bind(λ same => match same {
+                        True => pure(Premised(fs, Some(e), [], [])),
+                        False => restore(m).bind(λ _ => none),
+                    }),
+                }),
+            }),
+        })),
+    }
+}
+
+// The premise `ty`: by the graph, by a local, by a disequality read, by
+// `Synth`, or by the caller's tactic.
 fn prove_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
     on_premised(by_graph(l, fs, ty), λ pg => match pg.proof {
         Some(_) => pure(pg),
@@ -2406,7 +2435,7 @@ fn prove_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
                 Some(_) => pure(pd),
                 None => synth(ty).bind(λ c => match c {
                     Accepted(h) => pure(Premised(pd.fs, Some(Hd(h)), [], [])),
-                    Refused(_) => pure(Premised(pd.fs, None, [], [])),
+                    Refused(_) => by_tactic(l, pd.fs, ty),
                 }),
             }),
         }),
@@ -2445,7 +2474,7 @@ fn build(l: GrindLaws, fs: Facts, name: String, pr: Expr, uses: List<String>, fo
                 Accepted(ty) => pi_domain(ty).bind(λ od => match od {
                     None => pure(Building(fs, BDrop)),
                     Some(dom) => prove_premise(l, fs, dom).bind(λ pm => match pm.proof {
-                        None => pure(Building(pm.fs, BMiss(At(Hd(dom), Tried(premise_name(name, k), "not proved: its sides are not in one class, no local or hint is it, and the instance search finds none"))))),
+                        None => pure(Building(pm.fs, BMiss(At(Hd(dom), Tried(premise_name(name, k), "not proved: its sides are not in one class, no local or hint is it, and the instance search finds none" ++ match l.by { None => "", Some(_) => "; nor does the premise tactic, or its proof mentions a hole nothing solved" }))))),
                         Some(pp) => build(l, pm.fs, name, App(pr, pp), uses ++ pm.uses, found ++ pm.found, rest, k + 1),
                     }),
                 }),
@@ -2814,8 +2843,8 @@ fn read_goal(g: Graph, o: Option<Pair<Handle, Handle>>) → Tac<GoalRead> {
 // `grind_run`: the goal, its binders opened, its locals and the opened
 // binders', the lemmas `names` names and the facts `hints` prove,
 // saturated.
-fn grind_run(names: List<String>, hints: List<Expr>, report: Bool) → Tac<Expr> {
-    goal().bind(λ gl => grind_laws().bind(λ l => law("Succ").bind(λ sr => resolve("grind::succ_fn").bind(λ sc => match sc {
+fn grind_run_by(names: List<String>, hints: List<Expr>, report: Bool, by: Option<Tac<Expr>>) → Tac<Expr> {
+    goal().bind(λ gl => grind_laws(by).bind(λ l => law("Succ").bind(λ sr => resolve("grind::succ_fn").bind(λ sc => match sc {
         Refused(why) => fail("grind: `grind::succ_fn`: " ++ why, []),
         Accepted(sh) => open_goal(64, gl.target, []).bind(λ og => read_goal(graph_seeded(sr.id, sh), og.sides).bind(λ gr => {
             let locals = gl.locals ++ og.opened;
@@ -2826,6 +2855,8 @@ fn grind_run(names: List<String>, hints: List<Expr>, report: Bool) → Tac<Expr>
         })),
     }))))
 }
+
+fn grind_run(names: List<String>, hints: List<Expr>, report: Bool) → Tac<Expr> { grind_run_by(names, hints, report, None) }
 
 // `grind_using(names, hints)`: prove the goal, an equation, from the
 // equations among its locals, the lemmas `names` names (resolved where the
@@ -2840,8 +2871,87 @@ fn grind_using(names: List<String>, hints: List<Expr>) → Tac<Expr> { grind_run
 // (a `tactic-report` warning), so the call can be narrowed to those it used.
 fn grind_report(names: List<String>, hints: List<Expr>) → Tac<Expr> { grind_run(names, hints, True) }
 
+// `grind_by(names, hints, t)`: `grind_using`, with `t` proving a lemma's
+// premise that the graph, the locals and hints, and the instance search
+// do not (§11.6): `apply(Nat::le_trans, assumption())` for an order premise
+// two locals chain to.
+fn grind_by(names: List<String>, hints: List<Expr>, t: Tac<Expr>) → Tac<Expr> { grind_run_by(names, hints, False, Some(t)) }
+
 // `grind_with(hints)`: `grind_using` with no lemma named.
 fn grind_with(hints: List<Expr>) → Tac<Expr> { grind_run([], hints, False) }
 
 // `grind()`: from the goal's locals alone.
 fn grind() → Tac<Expr> { grind_run([], [], False) }
+
+// ---------------------------------------------------------------------------
+// Case splits (round 4, §16): when the graph and `omega` do not close the
+// goal, split it on the `match` that blocks it and try again in each case.
+
+// What blocks a goal: for an equation, the deepest `match` one of its sides
+// is stuck on; otherwise the deepest one among the head's arguments as
+// written (`bump(b, x) <= x + 1`'s `bump(b, x)`). Read before the goal's own
+// head normal form, which for a relation is its definition's eliminator
+// (`<=` unfolds to `Nat`'s recursor), where no `match` shows.
+fn goal_blocker(target: Handle) → Tac<Option<Handle>> {
+    view(target).bind(λ v => match v {
+        HEq(l, r) => blocker_among([l, r], λ h => blocker(64, h)),
+        _ => blocker_among(head_args(v), λ h => blocker(64, h)).bind(λ inside => match inside {
+            Some(s) => pure(Some(s)),
+            None => whnf_or(target).bind(λ w => view(w).bind(λ wv => match wv {
+                HEq(l, r) => blocker_among([l, r], λ h => blocker(64, h)),
+                _ => blocker(64, w),
+            })),
+        }),
+    })
+}
+
+// Each branch tried in turn, every one of them: their proofs if all close,
+// and in any case one line per case (its goal, and what became of it, with a
+// failing case's own report under it). The lines are the decision tree.
+record Cased { proofs: List<Expr>, notes: List<Note>, all: Bool }
+
+fn case_name(k: Nat) → String { "case " ++ decimal_name(k + 2, k + 1) }
+
+fn prove_cases(bs: List<Branch>, locals: List<LocalInfo>, t: Tac<Expr>, k: Nat) → Tac<Cased> {
+    match bs {
+        Nil => pure(Cased([], [], True)),
+        Cons(b, rest) => attempt(focus(GoalInfo(b.goal, b.locals ++ locals), t)).bind(λ o =>
+            prove_cases(rest, locals, t, k + 1).bind(λ more => match o {
+                Done(p) => pure(Cased(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried(case_name(k), "closed")), more.notes), more.all)),
+                Failed(msg, notes) => pure(Cased(more.proofs, Cons(At(Hd(b.goal), Tried(case_name(k), msg)), under_all(notes) ++ more.notes), False)),
+            })),
+    }
+}
+
+// `leaf`, and where it fails and `fuel` allows, a split on the goal's
+// blocker with this again in every case.
+fn split_run(fuel: Nat, leaf: Tac<Expr>) → Tac<Expr> {
+    attempt(leaf).bind(λ first => match first {
+        Done(p) => pure(p),
+        Failed(msg, notes) => match fuel {
+            Zero => fail(msg, notes),
+            Succ(f) => goal().bind(λ g => goal_blocker(g.target).bind(λ found => match found {
+                None => fail(msg, notes),
+                Some(s) => cases(Hd(s), g.target).bind(λ c => match c {
+                    Refused(_) => fail(msg, notes),
+                    Accepted(sp) => prove_cases(sp.branches, g.locals, split_run(f, leaf), 0).bind(λ cs => match cs.all {
+                        True => close(sp.id, cs.proofs).bind(λ cl => match cl {
+                            Refused(why) => fail("grind_split: close: " ++ why, []),
+                            Accepted(h) => pure(Hd(h)),
+                        }),
+                        False => fail("grind_split: split on a `match` the goal is stuck on, and not every case closed", Cons(At(Hd(s), Tried("the split", "by cases")), cs.notes)),
+                    }),
+                }),
+            })),
+        },
+    })
+}
+
+// `grind_split(names, hints)`: `grind_using(names, hints)`, then `omega` over
+// the locals (`arith()`); where neither closes the goal, split it on the
+// `match` it is stuck on and do the same in each case, up to three splits
+// deep. A failure is the decision tree: each case, its goal, and what
+// became of it.
+fn grind_split(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    split_run(3, first_of([complete(grind_run_by(names, hints, False, None)), complete(arith())]))
+}

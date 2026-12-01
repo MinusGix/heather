@@ -366,7 +366,7 @@ implementation had to settle, and what a later round should read first:
 ### 5.6 As landed, theorems 7–8 (2026-09-18)
 
 Theorem 7 (`encode_decode`) and theorem 8 (`ofString_toString`, through
-`bytes_injective` and `decode_toString`) closed in `lib/std/text/utf8.hthr`; the
+`bytes_injective`, since 2026-12-01 the derived `Utf8::ext`, and `decode_toString`) closed in `lib/std/text/utf8.hthr`; the
 decoder was not weakened. Against §5.5's route:
 
 - **The hoist was not taken; a named dispatch after the fact was.** Hoisting

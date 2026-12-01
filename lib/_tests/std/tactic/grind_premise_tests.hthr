@@ -1,0 +1,89 @@
+// Probes of `grind_by(names, hints, t)`: a caller's tactic proving the
+// premise of a lemma `grind` instantiates when the graph, the locals and
+// hints, and the instance search do not (issues/grind-premise-tactic.md,
+// docs/tactics/grind-design.md §11.6). Tests, not library: nothing outside
+// lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import nat; import list; import tactic; import grind; import parser_core::{Failure}; import parser_diagnostics;
+
+// `apply` of a global named where the tactic is declared.
+fn apply_named(name: String, premise: Tac<Expr>) → Tac<Expr> {
+    lookup(name).bind(λ c => match c {
+        Refused(why) => fail(name ++ ": " ++ why, []),
+        Accepted(g) => apply(Global(g), premise),
+    })
+}
+
+// `le_trans` with its premises the other way round: the later step first,
+// so a local fixes the middle point before the earlier step is asked
+// (`apply` proves premises left to right).
+theorem le_trans_later_first(n, m, l: Nat, later: m <= l, earlier: n <= m): n <= l { n.le_trans(m, l, earlier, later) }
+
+// `no_total_progress` spelled as the branches' locals are (`Le`, where it
+// says `Lt`): `assumption` meets a local and a premise with a hole in it
+// without unfolding, so the spelling is what lets it fix `b`.
+theorem no_total_progress_le(a, b, c: Nat, first: (a + 1).Le(b) → False, second: (b + 1).Le(c) → False): a.Lt(c) → False {
+    no_total_progress(a, b, c, first, second)
+}
+
+// `commit_chain` itself, every branch by the one tactic: an order premise
+// by a chain of two locals (`a + 1 <= b + 1` is `a <= b` by computation,
+// which `assumption` reads once the middle point is fixed), a refuted one
+// by `no_total_progress`, each premise of those by a local.
+fn chain_step() → Tac<Expr> {
+    first_of([
+        complete(apply_named("le_trans_later_first", assumption())),
+        complete(apply_named("no_total_progress_le", assumption())),
+    ])
+}
+
+// `commit_chain`'s first two branches with no hint: the order premise of
+// `commit_later` is a chain of two locals, which `apply(le_trans, …)`
+// builds, its middle point a hole `assumption` solves.
+theorem chain_first<T>(source: List<T>, a, b, c: Nat, bc: b.Le(c), error: Failure<T>(source), first: (a + 1).Le(b)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], apply(Nat::le_trans, assumption()))
+}
+
+theorem chain_second<T>(source: List<T>, a, b, c: Nat, ab: a.Le(b), error: Failure<T>(source), first: (a + 1).Le(b) → False, second: (b + 1).Le(c)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], chain_step())
+}
+
+theorem chain_all<T>(source: List<T>, a, b, c: Nat, ab: a.Le(b), bc: b.Le(c), error: Failure<T>(source)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    or_elim((a + 1).le_dec(b),
+        λ first => by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], chain_step()),
+        λ first => or_elim((b + 1).le_dec(c),
+            λ second => by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], chain_step()),
+            λ second => by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], chain_step())))
+}
+
+// The control: the same premise with no tactic is not proved.
+// expect-error: premise 1: not proved
+theorem chain_first_no_tactic<T>(source: List<T>, a, b, c: Nat, bc: b.Le(c), error: Failure<T>(source), first: (a + 1).Le(b)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    by grind_using(["commit_later", "commit_not_later", "commit_absorbs"], [])
+}
+
+// A premise tactic whose proof is a hole nothing solves is not a proof: the
+// premise stays unproved and the instance is not added, rather than an
+// equation standing on a hole joining two classes.
+fn hole_at_goal() → Tac<Expr> {
+    goal().bind(λ g => hole(g.target).bind(λ c => match c {
+        Refused(why) => fail(why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+// expect-error: nor does the premise tactic, or its proof mentions a hole nothing solved
+theorem hole_is_no_proof<T>(source: List<T>, a, b, c: Nat, bc: b.Le(c), error: Failure<T>(source), first: (a + 1).Le(b)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], hole_at_goal())
+}
+
+// `complete` turns the same hole into a failure, so `first_of` goes on to
+// an alternative that is a proof.
+theorem complete_moves_on<T>(source: List<T>, a, b, c: Nat, bc: b.Le(c), error: Failure<T>(source), first: (a + 1).Le(b)):
+    commit_offsets(source, a, b, commit_offsets(source, b, c, error)) = commit_offsets(source, a, c, error) {
+    by grind_by(["commit_later", "commit_not_later", "commit_absorbs"], [], first_of([complete(hole_at_goal()), chain_step()]))
+}

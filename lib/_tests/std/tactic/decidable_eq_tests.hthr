@@ -56,6 +56,42 @@ theorem cell_differ(): Cell(1, Mode::Read, Tm::Hole, -3, True).same(Cell(1, Mode
 theorem list_of_derived(): List::Cons(Mode::Read, [Mode::Exec]) = List::Cons(Mode::Read, [Mode::Exec]) { decide }
 
 // ---------------------------------------------------------------------------
+// `String` and `Char` fields, which have `DecEq` but no `same` of their own:
+// compared through `dec_same` (issues/decidable-eq-parameterized-and-text-fields.md).
+
+record Entry { key: String, tag: Char, n: Nat }
+
+generate decidable_eq(Entry);
+
+theorem entry_same(): Entry("ab", 'x', 1) = Entry("ab", 'x', 1) { decide }
+theorem entry_differ(): Entry("ab", 'x', 1) ≠ Entry("ab", 'y', 1) { decide }
+theorem entry_bit(): Entry("ab", 'x', 1).same(Entry("ac", 'x', 1)) = False { refl }
+theorem entry_sound(a, b: Entry, h: a.same(b) = True): a = b { a.same_sound(b, h) }
+
+// A type with parameters, written as its type former: `same` at `Tree<A>`
+// given `A: DecEq`, its element compared through `DecEq`.
+inductive Tree<A> { Leaf, Node(l: Tree<A>, v: A, r: Tree<A>) }
+
+generate decidable_eq(λ (A: Type) => Tree<A>);
+
+theorem tree_closed(): Tree::Node(Tree::Leaf, 3, Tree::Leaf).same(Tree::Node(Tree::Leaf, 3, Tree::Leaf)) = True { refl }
+theorem tree_differ(): Tree::Node(Tree::Leaf, 3, Tree::Leaf) ≠ Tree::Node(Tree::Leaf, 4, Tree::Leaf) { decide }
+theorem tree_sound<A: DecEq>(s, t: Tree<A>, h: s.same(t) = True): s = t { s.same_sound(t, h) }
+theorem tree_ne<A: DecEq>(s, t: Tree<A>, h: s.same(t) = False): s ≠ t { s.ne_of_same(t, h) }
+
+// At a derived element type, and inside a generic container.
+theorem tree_of_derived(): Tree::Node(Tree::Leaf, Mode::Read, Tree::Leaf) ≠ Tree::Node(Tree::Leaf, Mode::Exec, Tree::Leaf) { decide }
+theorem list_of_trees(): List::Cons(Tree::Node(Tree::Leaf, 1, Tree::Leaf), Nil) = List::Cons(Tree::Node(Tree::Leaf, 1, Tree::Leaf), Nil) { decide }
+
+// Two parameters, and a field of another generic type with `DecEq`.
+inductive Tagged<A, B> { Tagged(a: A, b: B, rest: List<A>) }
+
+generate decidable_eq(λ (A: Type) (B: Type) => Tagged<A, B>);
+
+theorem tagged_same(): Tagged::Tagged(1, True, [1, 2]) = Tagged::Tagged(1, True, [1, 2]) { decide }
+theorem tagged_differ(): Tagged::Tagged(1, True, [1, 2]) ≠ Tagged::Tagged(1, True, [2]) { decide }
+
+// ---------------------------------------------------------------------------
 // Refusals.
 
 inductive Fun { Fun(f: Nat → Nat) }
@@ -68,12 +104,20 @@ inductive Sized { Sized(n: Nat, v: Fin(n)) }
 // expect-error: a field of `Sized` mentions an earlier field
 generate decidable_eq(Sized);
 
-// A field whose type has no `same` and laws in scope: refused, naming the
-// field and the type.
-inductive Holder { Holder(s: String) }
+// A field whose type has neither a `same` with its laws nor a `DecEq`
+// instance: refused, naming the field and the type.
+inductive Opaque { Opaque(n: Nat) }
 
-// expect-error: which has no `String::same` with its laws in scope
+inductive Holder { Holder(o: Opaque) }
+
+// expect-error: which has neither a `Opaque::same` with its laws in scope nor a `DecEq` instance
 generate decidable_eq(Holder);
+
+// A type former applied to arguments is not a type the generator names.
+inductive Box<A> { Box(a: A) }
+
+// expect-error: is applied to arguments
+generate decidable_eq(Box<Nat>);
 
 // A second run declares the same names again.
 // expect-error: the generated `Mode::same` was refused

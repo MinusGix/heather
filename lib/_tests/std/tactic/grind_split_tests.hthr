@@ -1,0 +1,25 @@
+// Probes of `grind_split(names, hints)`: case splits on the `match` a goal
+// is stuck on, each case closed by the graph or by `omega`, and the decision
+// tree as the failure (issues/grind-splits-and-theories.md,
+// docs/tactics/grind-design.md §16). Tests, not library: nothing outside
+// lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import tactic; import grind;
+
+fn bump(b: Bool, x: Nat) → Nat { match b { True => x + 1, False => x } }
+
+// One `Bool` split and one linear fact in each case: neither the graph nor
+// `omega` alone sees through `bump`'s `match`.
+theorem bump_le(b: Bool, x: Nat): bump(b, x) <= x + 1 { by grind_split([], []) }
+
+// A linear fact from the locals in each case.
+theorem bump_lt(b: Bool, x, y: Nat, h: x + 1 < y): bump(b, x) < y { by grind_split([], []) }
+
+// An equation side stuck on the split, the case closed by the graph.
+theorem bump_eq(b: Bool, x: Nat, t: b = True): bump(b, x) = x + 1 { by grind_split([], []) }
+
+// No split needed: the leaf alone.
+theorem no_split(x, y: Nat, h: x < y): x + 1 <= y { by grind_split([], []) }
+
+// The failure is the tree: the `True` case is false, the `False` one closes.
+// expect-error: not every case closed
+theorem bump_not_le(b: Bool, x: Nat): bump(b, x) <= x { by grind_split([], []) }

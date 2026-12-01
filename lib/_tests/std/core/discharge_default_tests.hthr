@@ -1,0 +1,32 @@
+// Probes of a proof parameter whose default is a tactic (`lt: i < xs.len()
+// := omega`): the caller leaves it out and the bound in scope proves it, an
+// explicit proof is passed by name, and a bound nothing proves is reported
+// as the instantiated obligation, in the caller's names
+// (issues/tactic-auto-param-discharge.md,
+// docs/language/named-arguments-design.md §9). Tests, not library: nothing
+// imports this module (docs/test-value-audit.md §4.5).
+import logic; import nat; import list; import omega;
+
+// An index with its bound: the bound is discharged at each call.
+fn at_or_zero(xs: List<Nat>, i: Nat, lt: i < xs.len() := omega) → Nat { i }
+
+// A bound the caller's hypothesis implies, not states.
+fn from_wider(xs: List<Nat>, i: Nat, h: i + 1 < xs.len()) → Nat { at_or_zero(xs, i) }
+
+// The bound after a computation on the arguments: the default sees
+// `Cons(x, xs)`'s length as the call instantiated it.
+fn from_cons(x: Nat, xs: List<Nat>, i: Nat, h: i <= xs.len()) → Nat { at_or_zero(Cons(x, xs), i) }
+
+// An explicit proof, by name: the tactic does not run.
+fn explicit(xs: List<Nat>, i: Nat, h: i < xs.len()) → Nat { at_or_zero(xs, i, lt := h) }
+
+// Nothing in scope bounds `i`: the refusal is the obligation as the caller
+// reads it, not the callee's qualified spelling.
+// expect-error: `at_or_zero`'s `lt` was left to its default, which did not give `i < len(xs)` here
+fn unbounded(xs: List<Nat>, i: Nat) → Nat { at_or_zero(xs, i) }
+
+// The caller's locals are named as the caller wrote them in the default's
+// own diagnostic too (they are hidden from the default's names while it
+// runs, `Cx::hygienic`).
+// expect-error: locals [xs: List<Nat>, i: Nat
+fn unbounded_locals(xs: List<Nat>, i: Nat) → Nat { at_or_zero(xs, i) }
