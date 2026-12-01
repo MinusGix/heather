@@ -407,8 +407,9 @@ fn disjointness(t: Expr) → Tac<List<Decl>> {
 // ---------------------------------------------------------------------------
 // `generate decidable_eq(T);` (issues/bool-prop-reflection-kit.md): Boolean
 // equality on `T` and its reflection of `=`. For an inductive or record `T`
-// with no parameters whose fields have a `same` of their own (`Nat`, `Int`,
-// `Bool`, or a type this generator ran on, `T` itself included), it declares
+// whose fields have a `same` of their own (`Nat`, `Int`, `Bool`, or a type
+// this generator ran on, `T` itself included) or a `DecEq` instance
+// (`Char`, `String`, `List<A>`, compared through `dec_same`), it declares
 //
 //     fn T::same(self a, b: T) → Bool                       field by field, `&&`-joined
 //     theorem T::same_self(self a: T): a.same(a) = True
@@ -425,8 +426,17 @@ fn disjointness(t: Expr) → Tac<List<Decl>> {
 // same items written by hand: `same` by structural recursion, `same_self`
 // and `same_sound` by the field's own `same_self`/`same_sound`. Names in the
 // text resolve where the `generate` is, so that module imports `bool`.
+//
+// A type with parameters is written as its type former, `generate
+// decidable_eq(λ (A: Type) => Tree<A>);` (a bare `Tree` is not a term):
+// every member then takes `<A: DecEq, …>`, a field of a parameter's type
+// (or of another type with `DecEq` and no `same`) compares through
+// `DecEq`, and the instances are `instance<A: DecEq> DecEq<Tree<A>>` and
+// `instance<A: DecEq>(a, b: Tree<A>) Decide<a = b>`, as `list`'s are.
 // Refused, naming the constructor: a field whose type mentions an earlier
-// field, and a function field (no Boolean equality decides it).
+// field, a function field (no Boolean equality decides it), and a field
+// type with neither a `same` nor a `DecEq` instance; and a type applied to
+// arguments (`Box<Nat>`).
 
 fn var_name(prefix: String, i: Nat) → String { prefix ++ decimal_name(i + 1, i) }
 
@@ -446,28 +456,49 @@ fn pattern(c: String, xs: List<String>) → String {
     match xs { Nil => c, Cons(_, _) => c ++ "(" ++ join_with(", ", xs) ++ ")" }
 }
 
+// A field compared by its own `same` (`x.same(y)`, its laws `same_self`
+// and `same_sound`), or, where `byDec`, through its `DecEq` instance
+// (`dec_same(x, y)` and `dec_same_self`/`dec_same_sound`, below): a type
+// parameter `A: DecEq`, and a field type with `DecEq` but no `same` of its
+// own (`Char`, `String`, `List<A>`).
+fn same_call(byDec: Bool, x: String, y: String) → String {
+    match byDec { True => "dec_same(" ++ x ++ ", " ++ y ++ ")", False => x ++ ".same(" ++ y ++ ")" }
+}
+
+fn self_call(byDec: Bool, x: String) → String {
+    match byDec { True => "dec_same_self(" ++ x ++ ")", False => x ++ ".same_self()" }
+}
+
+fn sound_call(byDec: Bool, x: String, y: String, e: String) → String {
+    match byDec { True => "dec_same_sound(" ++ x ++ ", " ++ y ++ ", " ++ e ++ ")", False => x ++ ".same_sound(" ++ y ++ ", " ++ e ++ ")" }
+}
+
+fn head_flag(ds: List<Bool>) → Bool { match ds { Nil => False, Cons(d, _) => d } }
+
+fn tail_flags(ds: List<Bool>) → List<Bool> { match ds { Nil => [], Cons(_, rest) => rest } }
+
 // `x0.same(y0) && (x1.same(y1) && …)`, right-nested; `True` for none.
-fn same_chain(xs: List<String>, ys: List<String>) → String {
+fn same_chain(ds: List<Bool>, xs: List<String>, ys: List<String>) → String {
     match xs {
         Nil => "True",
         Cons(x, xr) => match ys {
             Nil => "True",
             Cons(y, yr) => match xr {
-                Nil => x ++ ".same(" ++ y ++ ")",
-                Cons(_, _) => x ++ ".same(" ++ y ++ ") && (" ++ same_chain(xr, yr) ++ ")",
+                Nil => same_call(head_flag(ds), x, y),
+                Cons(_, _) => same_call(head_flag(ds), x, y) ++ " && (" ++ same_chain(tail_flags(ds), xr, yr) ++ ")",
             },
         },
     }
 }
 
 // A proof of `same_chain(xs, xs) = True`.
-fn self_proof(xs: List<String>) → String {
+fn self_proof(ds: List<Bool>, xs: List<String>) → String {
     match xs {
         Nil => "refl",
         Cons(x, rest) => match rest {
-            Nil => x ++ ".same_self()",
-            Cons(_, _) => "Bool::and_true_of(" ++ x ++ ".same(" ++ x ++ "), " ++ same_chain(rest, rest) ++ ", "
-                ++ x ++ ".same_self(), " ++ self_proof(rest) ++ ")",
+            Nil => self_call(head_flag(ds), x),
+            Cons(_, _) => "Bool::and_true_of(" ++ same_call(head_flag(ds), x, x) ++ ", " ++ same_chain(tail_flags(ds), rest, rest) ++ ", "
+                ++ self_call(head_flag(ds), x) ++ ", " ++ self_proof(tail_flags(ds), rest) ++ ")",
         },
     }
 }
@@ -476,27 +507,28 @@ fn self_proof(xs: List<String>) → String {
 // parts (`p0`, …) and the field equations, in order.
 record SoundSteps { lets: String, eqs: List<String> }
 
-fn sound_steps(xs: List<String>, ys: List<String>, e: String, i: Nat) → SoundSteps {
+fn sound_steps(ds: List<Bool>, xs: List<String>, ys: List<String>, e: String, i: Nat) → SoundSteps {
     match xs {
         Nil => SoundSteps("", []),
         Cons(x, xr) => match ys {
             Nil => SoundSteps("", []),
             Cons(y, yr) => match xr {
-                Nil => SoundSteps("", [x ++ ".same_sound(" ++ y ++ ", " ++ e ++ ")"]),
+                Nil => SoundSteps("", [sound_call(head_flag(ds), x, y, e)]),
                 Cons(_, _) => {
                     let p = var_name("p", i);
-                    let rest = sound_steps(xr, yr, p ++ ".right", i + 1);
-                    let step = "let " ++ p ++ " = Bool::and_true_parts(" ++ x ++ ".same(" ++ y ++ "), "
-                        ++ same_chain(xr, yr) ++ ", " ++ e ++ "); ";
-                    SoundSteps(step ++ rest.lets, Cons(x ++ ".same_sound(" ++ y ++ ", " ++ p ++ ".left)", rest.eqs))
+                    let rest = sound_steps(tail_flags(ds), xr, yr, p ++ ".right", i + 1);
+                    let step = "let " ++ p ++ " = Bool::and_true_parts(" ++ same_call(head_flag(ds), x, y) ++ ", "
+                        ++ same_chain(tail_flags(ds), xr, yr) ++ ", " ++ e ++ "); ";
+                    SoundSteps(step ++ rest.lets, Cons(sound_call(head_flag(ds), x, y, p ++ ".left"), rest.eqs))
                 },
             },
         },
     }
 }
 
-// One constructor as the generator writes it: its name and field count.
-record EqCtor { name: String, arity: Nat }
+// One constructor as the generator writes it: its name, its field count,
+// and which fields compare through `DecEq`.
+record EqCtor { name: String, arity: Nat, dec: List<Bool> }
 
 fn other_arm(many: Bool, body: String) → String {
     match many { True => ", _ => " ++ body, False => "" }
@@ -505,13 +537,13 @@ fn other_arm(many: Bool, body: String) → String {
 fn same_arm(c: EqCtor, many: Bool) → String {
     let xs = var_names("x", 0, c.arity);
     let ys = var_names("y", 0, c.arity);
-    "        " ++ pattern(c.name, xs) ++ " => match b { " ++ pattern(c.name, ys) ++ " => " ++ same_chain(xs, ys)
+    "        " ++ pattern(c.name, xs) ++ " => match b { " ++ pattern(c.name, ys) ++ " => " ++ same_chain(c.dec, xs, ys)
         ++ other_arm(many, "False") ++ " },\n"
 }
 
 fn self_arm(c: EqCtor) → String {
     let xs = var_names("x", 0, c.arity);
-    "        " ++ pattern(c.name, xs) ++ " => " ++ self_proof(xs) ++ ",\n"
+    "        " ++ pattern(c.name, xs) ++ " => " ++ self_proof(c.dec, xs) ++ ",\n"
 }
 
 fn named_eqs(qs: List<String>, eqs: List<String>) → String {
@@ -530,7 +562,7 @@ fn sound_arm(c: EqCtor, many: Bool) → String {
             // Each field's equation is named before `rewrite` reads it: a
             // recursive `same_sound` inside `rewrite`'s arguments is not
             // seen to descend.
-            let s = sound_steps(xs, ys, "e", 0);
+            let s = sound_steps(c.dec, xs, ys, "e", 0);
             let qs = var_names("q", 0, c.arity);
             "{ " ++ s.lets ++ named_eqs(qs, s.eqs) ++ "rewrite(" ++ join_with(", ", qs) ++ ", refl) }"
         },
@@ -547,10 +579,17 @@ fn several(cs: List<EqCtor>) → Bool {
     match cs { Nil => False, Cons(_, rest) => match rest { Nil => False, Cons(_, _) => True } }
 }
 
-// The group's source, for the type named `t` with constructors `cs`.
-fn decidable_eq_source(t: String, cs: List<EqCtor>) → String {
+fn bounded(ps: List<String>) → List<String> {
+    match ps { Nil => [], Cons(p, rest) => Cons(p ++ ": DecEq", bounded(rest)) }
+}
+
+// The group's source, for the type named `t` with type parameters `ps`
+// (each bound by `DecEq`) and constructors `cs`.
+fn decidable_eq_source(t: String, ps: List<String>, cs: List<EqCtor>) → String {
     let many = several(cs);
     let none = match cs { Nil => True, Cons(_, _) => False };
+    let ty = match ps { Nil => t, Cons(_, _) => t ++ "<" ++ join_with(", ", ps) ++ ">" };
+    let gp = match ps { Nil => "", Cons(_, _) => "<" ++ join_with(", ", bounded(ps)) ++ ">" };
     let same_body = match none {
         True => "True",
         False => "match a {\n" ++ arms_of(cs, λ c => same_arm(c, many)) ++ "    }",
@@ -563,62 +602,112 @@ fn decidable_eq_source(t: String, cs: List<EqCtor>) → String {
         True => "match a {}",
         False => "match a {\n" ++ arms_of(cs, λ c => sound_arm(c, many)) ++ "    }",
     };
-    "fn " ++ t ++ "::same(self a, b: " ++ t ++ ") → Bool {\n    " ++ same_body ++ "\n}\n\n"
-    ++ "theorem " ++ t ++ "::same_self(self a: " ++ t ++ "): a.same(a) = True {\n    " ++ self_body ++ "\n}\n\n"
-    ++ "theorem " ++ t ++ "::same_sound(self a: " ++ t ++ "): (b: " ++ t ++ ") → a.same(b) = True → a = b {\n    "
+    // At a parameterised type the laws are passed as `λ`s at the applied
+    // type, so their implicit parameters are not left to the citation.
+    let laws = match ps {
+        Nil => t ++ "::same, " ++ t ++ "::same_self, " ++ t ++ "::same_sound",
+        Cons(_, _) => "λ (x: " ++ ty ++ ") (y: " ++ ty ++ ") => x.same(y), λ (x: " ++ ty ++ ") => x.same_self(), λ (x: " ++ ty
+            ++ ") (y: " ++ ty ++ ") (e: x.same(y) = True) => x.same_sound(y, e)",
+    };
+    "fn " ++ t ++ "::same" ++ gp ++ "(self a, b: " ++ ty ++ ") → Bool {\n    " ++ same_body ++ "\n}\n\n"
+    ++ "theorem " ++ t ++ "::same_self" ++ gp ++ "(self a: " ++ ty ++ "): a.same(a) = True {\n    " ++ self_body ++ "\n}\n\n"
+    ++ "theorem " ++ t ++ "::same_sound" ++ gp ++ "(self a: " ++ ty ++ "): (b: " ++ ty ++ ") → a.same(b) = True → a = b {\n    "
     ++ sound_body ++ "\n}\n\n"
-    ++ "theorem " ++ t ++ "::same_reflects(self a, b: " ++ t ++ "): Reflects(a = b, a.same(b)) {\n"
-    ++ "    reflects_eq_of_same(" ++ t ++ "::same, " ++ t ++ "::same_self, " ++ t ++ "::same_sound, a, b)\n}\n\n"
-    ++ "theorem " ++ t ++ "::ne_of_same(self a, b: " ++ t ++ ", h: a.same(b) = False): a ≠ b { a.same_reflects(b).right(h) }\n\n"
-    ++ "fn " ++ t ++ "::eq_dec(self a, b: " ++ t ++ ") → a = b ∨ a ≠ b {\n"
+    ++ "theorem " ++ t ++ "::same_reflects" ++ gp ++ "(self a, b: " ++ ty ++ "): Reflects(a = b, a.same(b)) {\n"
+    ++ "    reflects_eq_of_same(" ++ laws ++ ", a, b)\n}\n\n"
+    ++ "theorem " ++ t ++ "::ne_of_same" ++ gp ++ "(self a, b: " ++ ty ++ ", h: a.same(b) = False): a ≠ b { a.same_reflects(b).right(h) }\n\n"
+    ++ "fn " ++ t ++ "::eq_dec" ++ gp ++ "(self a, b: " ++ ty ++ ") → a = b ∨ a ≠ b {\n"
     ++ "    match h: a.same(b) { True => Inl(a.same_reflects(b).left(h)), False => Inr(a.same_reflects(b).right(h)) }\n}\n\n"
-    ++ "instance DecEq<" ++ t ++ "> { eq_dec := " ++ t ++ "::eq_dec }\n\n"
-    ++ "instance(a, b: " ++ t ++ ") Decide<a = b> { dec := a.eq_dec(b), bit := a.same(b), reflects := a.same_reflects(b) }\n"
+    ++ "instance" ++ gp ++ " DecEq<" ++ ty ++ "> { eq_dec := " ++ t ++ "::eq_dec }\n\n"
+    ++ "instance" ++ gp ++ "(a, b: " ++ ty ++ ") Decide<a = b> { dec := " ++ t ++ "::eq_dec(a, b), bit := a.same(b), reflects := a.same_reflects(b) }\n"
 }
 
-// A field's type has the laws the derived ones are built from: a function
-// field has none, and a named type must have its `same_sound` in scope
-// (the type being derived has its own once the group is published). A
-// type the view does not name (a kernel former such as `Nat`) is left to
-// the elaboration of the group, which names what is missing.
-fn eq_field_ok(t: String, c: String, f: FieldInfo) → Tac<Nat> {
+// Whether `class<ty>` resolves here.
+fn has_instance(class: GlobalRef, ty: Handle) → Tac<Bool> {
+    as_type(App(Global(class), Hd(ty))).bind(λ k => match k {
+        Refused(_) => pure(False),
+        Accepted(goal) => synth(goal).bind(λ s => match s { Accepted(_) => pure(True), Refused(_) => pure(False) }),
+    })
+}
+
+// How a field compares, `True` for through `DecEq`. A function field has
+// no Boolean equality; a type parameter compares by its `DecEq` bound; a
+// named type by its own `same` where its `same_sound` is in scope (the
+// type being derived has its own once the group is published), else by
+// its `DecEq` instance where one resolves. A type the view does not name
+// (a kernel former such as `Nat`) is left to the elaboration of the group,
+// which names what is missing.
+fn eq_field_route(t: String, c: String, deceq: GlobalRef, generic: Bool, f: FieldInfo) → Tac<Bool> {
     match f.ty {
         None => fail("decidable_eq: a field of `" ++ c ++ "` mentions an earlier field", []),
         Some(ty) => view(ty).bind(λ v => match v {
             HPi(_) => fail("decidable_eq: the field `" ++ f.name ++ "` of `" ++ c ++ "` is a function, which no Boolean equality decides", []),
-            HGlobal(_, n, _) => if n = t { pure(1) } else {
+            HLocal(_, _) => pure(True),
+            HGlobal(_, n, _) => if n = t { pure(False) } else {
                 lookup(n ++ "::same_sound").bind(λ found => match found {
-                    Accepted(_) => pure(1),
-                    Refused(_) => fail("decidable_eq: the field `" ++ f.name ++ "` of `" ++ c ++ "` is a `" ++ n
-                        ++ "`, which has no `" ++ n ++ "::same` with its laws in scope: run `generate decidable_eq("
-                        ++ n ++ ");` first, or write them", []),
+                    Accepted(_) => pure(False),
+                    // At a parameterised type the instance may need the
+                    // parameters' bounds, which only the group has.
+                    Refused(_) => match generic {
+                        True => pure(True),
+                        False => has_instance(deceq, ty).bind(λ found => match found {
+                            True => pure(True),
+                            False => fail("decidable_eq: the field `" ++ f.name ++ "` of `" ++ c ++ "` is a `" ++ n
+                                ++ "`, which has neither a `" ++ n ++ "::same` with its laws in scope nor a `DecEq` instance: run `generate decidable_eq("
+                                ++ n ++ ");` first, or write them", []),
+                        }),
+                    },
                 })
             },
-            _ => pure(1),
+            _ => pure(False),
         }),
     }
 }
 
-fn eq_fields_ok(t: String, c: String, fs: List<FieldInfo>) → Tac<Nat> {
+fn eq_fields_route(t: String, c: String, deceq: GlobalRef, generic: Bool, fs: List<FieldInfo>) → Tac<List<Bool>> {
     match fs {
-        Nil => pure(0),
-        Cons(f, rest) => eq_field_ok(t, c, f).bind(λ k => eq_fields_ok(t, c, rest).bind(λ n => pure(k + n))),
+        Nil => pure([]),
+        Cons(f, rest) => eq_field_route(t, c, deceq, generic, f).bind(λ d => eq_fields_route(t, c, deceq, generic, rest).bind(λ ds => pure(Cons(d, ds)))),
     }
 }
 
-fn eq_ctors(t: String, cs: List<CtorInfo>) → Tac<List<EqCtor>> {
+fn eq_ctors(t: String, deceq: GlobalRef, generic: Bool, cs: List<CtorInfo>) → Tac<List<EqCtor>> {
     match cs {
         Nil => pure([]),
-        Cons(c, rest) => eq_fields_ok(t, c.name, c.fields).bind(λ n =>
-            eq_ctors(t, rest).bind(λ es => pure(Cons(EqCtor(c.name, n), es)))),
+        Cons(c, rest) => eq_fields_route(t, c.name, deceq, generic, c.fields).bind(λ ds =>
+            eq_ctors(t, deceq, generic, rest).bind(λ es => pure(Cons(EqCtor(c.name, ds.len(), ds), es)))),
     }
 }
 
-fn eq_type_named(h: Handle) → Tac<String> {
-    view(h).bind(λ v => match v {
-        HGlobal(_, name, args) => match args {
-            Nil => pure(name),
-            Cons(_, _) => fail("decidable_eq: `" ++ name ++ "` has parameters, which this generator does not take yet", []),
+// A type with parameters, written as the type former `λ (A: Type) =>
+// T<A>`: its binders opened, their names (`A`, as written), and the type
+// `T<A>` under them.
+record Applied { names: List<String>, ty: Handle }
+
+fn eq_type_params(fuel: Nat, h: Handle, i: Nat) → Tac<Applied> {
+    match fuel {
+        Zero => fail("decidable_eq: the type takes too many parameters", []),
+        Succ(fuel) => view(h).bind(λ v => match v {
+            HLam(_) => open(h, var_name("A", i)).bind(λ k => match k {
+                Refused(why) => fail("decidable_eq: " ++ why, []),
+                Accepted(o) => eq_type_params(fuel, o.body, i + 1).bind(λ rest => pure(Applied(Cons(var_name("A", i), rest.names), rest.ty))),
+            }),
+            _ => as_type(Hd(h)).bind(λ k => match k {
+                Refused(why) => fail("decidable_eq: not a type: " ++ why, []),
+                Accepted(t) => pure(Applied([], t)),
+            }),
+        }),
+    }
+}
+
+fn eq_type_name(a: Applied) → Tac<String> {
+    view(a.ty).bind(λ v => match v {
+        HGlobal(_, name, args) => match a.names {
+            Nil => match args {
+                Nil => pure(name),
+                Cons(_, _) => fail("decidable_eq: `" ++ name ++ "` is applied to arguments; name the type itself, `generate decidable_eq(" ++ name ++ ");`", []),
+            },
+            Cons(_, _) => pure(name),
         },
         _ => fail("decidable_eq: the type is not a named inductive", []),
     })
@@ -638,21 +727,44 @@ fn eq_reflection(t: String) → Tac<String> {
 }
 
 // `generate decidable_eq(T);`: `T::same`, its laws, `T::eq_dec` and
-// `Decide<a = b>` at `T`.
+// `Decide<a = b>` at `T`, or at `T<A, …>` given `A: DecEq, …` for a type
+// with parameters.
 fn decidable_eq(t: Expr) → Tac<List<Decl>> {
+    global_named("logic::DecEq").bind(λ deceq =>
     as_type(t).bind(λ c => match c {
-        Refused(why) => fail("decidable_eq: not a type: " ++ why, []),
-        Accepted(h) => pure(h),
-    }).bind(λ h =>
-    eq_type_named(h).bind(λ name =>
-    ctors(h).bind(λ c => match c {
+        Accepted(h) => pure(Applied([], h)),
+        // A type with parameters stands for its code's function of them.
+        Refused(why) => match t {
+            Hd(h) => eq_type_params(16, h, 0),
+            _ => fail("decidable_eq: not a type: " ++ why, []),
+        },
+    }).bind(λ a =>
+    eq_type_name(a).bind(λ name =>
+    ctors(a.ty).bind(λ c => match c {
         Refused(why) => fail("decidable_eq: " ++ why, []),
         Accepted(cs) => pure(cs),
     }).bind(λ cs =>
+<<<<<<< HEAD
     eq_ctors(name, cs).bind(λ es =>
     eq_reflection(name).bind(λ reg =>
     pure([source_decl(name ++ "::same", decidable_eq_source(name, es) ++ reg)]))))))
+=======
+    eq_ctors(name, deceq, match a.names { Nil => False, Cons(_, _) => True }, cs).bind(λ es =>
+    pure([source_decl(name ++ "::same", decidable_eq_source(name, a.names, es))]))))))
+>>>>>>> origin/claude/derive-injectivity-decide
 }
+
+// Equality through `DecEq`, as a Boolean with the two laws a derived `same`
+// cites for a field compared this way (a type parameter `A: DecEq`, or a
+// field type with an instance and no `same` of its own). A `fn`, so a
+// closed comparison computes.
+fn dec_same<A: DecEq>(x, y: A) → Bool { or_bit(A.eq_dec(x, y)) }
+
+theorem dec_same_self<A: DecEq>(x: A): dec_same(x, x) = True {
+    match h: dec_same(x, x) { True => refl, False => false_elim(or_bit_reflects(A.eq_dec(x, x)).right(h)(refl)) }
+}
+
+theorem dec_same_sound<A: DecEq>(x, y: A, e: dec_same(x, y) = True): x = y { or_bit_reflects(A.eq_dec(x, y)).left(e) }
 
 // ---------------------------------------------------------------------------
 // `generate decidable(F);` (issues/derive-decide-instances.md): `Decide` for

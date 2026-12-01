@@ -60,7 +60,10 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Derived decidable equality:** `generate decidable_eq(T);` (`import derive;`)
   emits `T::same`, `same_self`, `same_sound`, `same_reflects`, `ne_of_same`,
   `eq_dec` and the `DecEq<T>`/`Decide<a = b>` instances (fields need their own
-  `same`: `Nat`, `Int`, `Bool`, or another derived type). Never hand-write that group.
+  `same`, as `Nat`, `Int`, `Bool` or another derived type have, or a `DecEq`
+  instance, as `Char`, `String` and `List<A>` have). A type with parameters is
+  written as its type former, `generate decidable_eq(λ (A: Type) => Tree<A>);`,
+  and derives at `Tree<A>` given `A: DecEq`. Never hand-write that group.
 - **Bool ↔ Prop (`Reflects(P, b)`):** build a guard's reflection from its parts
   with `reflects_and`/`reflects_or`/`reflects_not`/`reflects_imp`,
   `T::same_reflects`, `xs.all_bit_reflects(p, r)` (`∀ Mem`),

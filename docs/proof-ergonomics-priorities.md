@@ -31,7 +31,6 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 | Issue | Kind | Freq | Payoff | Effort | Why it matters |
 |---|---|---:|---:|:-:|---|
-| [[invert-reads-reflection-registry]] | Tactic | 4 | 3 | M | `invert` finds a guard's bridge by the name `f_reflects`; reading the `Reflection` registry `by reflect` uses (plus `Result` chains, guards under binders) makes one registration serve both. |
 | [[record-update-closes-moved-fields]] | Tactic | 3 | 3 | M | `with` now frames unchanged invariant fields; what's left is closing the *moved* ones from bridges (`.. := t` / `frame`). |
 | [[theorem-witness-unfolding]] | Language | 3 | 4 | M–L | Use-site `unfolding`/`reveal` removes the forced `theorem` (opaque forever) vs `fn` (leaks everywhere) dilemma. |
 
@@ -43,15 +42,13 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 |---|---|---:|---:|:-:|---|
 | [[record-composition-and-partial-patterns]] | Syntax | 4 | 3 | M | `VEnt { mode := Writing, .. }` punning/wildcard patterns + `extends` for layered invariants. |
 | [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Fixes superlinear elaboration/kernel cost when matching nested `Exists` results. |
-| [[derive-for-core-types]] | Language | 3 | 2 | S–M | `Char`/`String`/`List` keep hand-written injectivity/`Decide` because `derive` imports them; break the cycle and they generate too. |
-| [[decidable-eq-parameterized-and-text-fields]] | Language | 3 | 2 | M | `generate decidable_eq` refuses parameterised types (`Option<A>`, `Tree<A>`) and `String`/`Char` fields. |
 
 ---
 
 ## Dependency chain (natural build order)
 
 1. **Unified SMT-lite core:** [[grind-splits-and-theories]]. Premises take a caller's tactic (`grind_by`), `arith()` is `omega` as that tactic, and `grind_split` splits; what is left is the theory exchange between the graph and `omega`.
-2. **Inversion & framing, second round:** [[invert-reads-reflection-registry]], then [[record-update-closes-moved-fields]] (which can use `invert`, `grind_by` and `complete` as its per-field closers).
+2. **Framing, second round:** [[record-update-closes-moved-fields]] (`invert`, `grind_by`/`arith()` and `complete` are its per-field closers).
 3. **Polish as it comes up:** Tier 3.
 
 ## Landed
@@ -63,6 +60,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 - 2026-12-01: [[reflects-tactic-registration]] (`Reflection` registry, `by reflect(h)`), [[invert-monadic-bool-pipelines]] (`invert h;`, adopted on seven `function_ir_replay` soundness proofs), [[derive-record-injectivity-congruence]] (`generate injections`/`disjointness`/`ext`), [[derive-decide-instances]] (`generate decidable(F)`; `Rat::Lt` gained a `Decide`).
 - 2026-12-01: [[list-index-array-theory]] (`grind_by(index laws, [], arith())`, `Arith` request; `filter`/`take`/`drop` and `Mem` laws not yet).
 - 2026-12-01: [[grind-splits-and-theories]], first part: `grind_split(names, hints)` (split on the blocking `match`, leaf `grind_using` then `arith()`, the decision tree as the failure).
+- 2026-12-01: [[invert-reads-reflection-registry]] (`invert` reads the `Reflection` registry, `Result` chains, guards under `all_bit`/`any_bit`), [[decidable-eq-parameterized-and-text-fields]] (`decidable_eq` at type formers and `DecEq`-only fields), [[derive-for-core-types]] (closed: `derive` itself rests on the core's hand laws, so the cycle stays; design §30).
 
 ## Updating this sheet
 
