@@ -1,6 +1,6 @@
 ---
 title: A module-qualified constructor pattern silently matches nothing
-status: open
+status: closed
 labels: [elaborator,patterns,bug]
 area: language
 created: 2026-12-01
@@ -24,3 +24,7 @@ call, and the statement looked fine. The bare `Call(…)` pattern works.
 Fix: resolve a qualified constructor in a pattern as the constructor (or refuse it with an error
 naming the bare form); never bind it to nothing. A probe pinning the behaviour belongs in the elaborator's
 pattern tests.
+
+## Log
+
+- 2026-12-01: Fixed: `Patterns::resolve_written_arms` resolves a qualified arm head (`m::C`, `T::C`) against the scrutinee's type to the bare constructor, or refuses it naming the bare spelling; nested qualified sub-patterns parse as constructor patterns and resolve the same way; `emit_top` refuses any arm the `_` expansion cannot place instead of dropping it. Pinned in `lib/_tests/lang/qualified_pattern_tests.hthr`.
