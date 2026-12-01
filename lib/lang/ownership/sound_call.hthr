@@ -892,16 +892,6 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
             },
         };
 
-    // 8a. `arg_stable`!
-    have inv_arg_stable: ((i: Nat) → i < s3.na → i.member(s3.wrote) = False →
-        env_lvl(tys, e3, i) = ds0.nth(i).unwrap_or(Dyn::none(tys))) =
-        λ i lta nw => {
-            have lta0: (i < s0.na) = cp_lt_of_eq(i, s3.na, s0.na, lta, eq_s3_na);
-            have ltb: (i < base) = cpa_lt_add_r2(i, s0.na, s0.nd, lta0);
-            have eq_wr: (s3.wrote = s0.wrote) = trans(sl_spec.wrote, trans(rs_spec.wrote, ca.lend_rel.wrote));
-            trans(cpc.e3_old(i, ltb), cpc.inv0.arg_stable(i, lta0, j(eq_wr, λ ws0 _ => i.member(ws0) = False, nw)))
-        };
-
     // 8b. `plain_write_fits`!
     have inv_plain_write_fits: ((l, o: Nat) → (a0: Acc) → l < s3.na + s3.nd → s3.role(l) = KHold(o, a0) →
         ¬(a0 = AcOwn) → o < s3.na → Dyn::Fits(tys, cx.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e3, l))) =
@@ -1354,7 +1344,6 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
         anc_new_eq := anc_new_eq,
         inv_views_apart := inv_views_apart,
         inv_children_apart := inv_children_apart,
-        inv_arg_stable := inv_arg_stable,
         inv_plain_write_fits := inv_plain_write_fits,
         inv_write_view_fit := inv_write_view_fit,
         inv_plain_view_no_ref := inv_plain_view_no_ref,
@@ -3485,7 +3474,6 @@ theorem inv_call_post(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.strs
         real := λ z => call_post_real(s0, inv0.real, z),
         views_apart := cv.inv_views_apart,
         children_apart := cv.inv_children_apart,
-        arg_stable := cv.inv_arg_stable,
         plain_write_fits := cv.inv_plain_write_fits,
         write_view_fit := cv.inv_write_view_fit,
         plain_view_no_ref := cv.inv_plain_view_no_ref,

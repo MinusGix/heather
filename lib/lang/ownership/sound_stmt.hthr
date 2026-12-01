@@ -876,11 +876,6 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
             j(sym(ws_view_at(e1v, m1v)), λ s1a _ => Sel::Apart(tys, p.strs, s1a, Steps::sels(e2v.at, env_ws(tys, e1))),
                 j(sym(ws_view_at(e2v, m2v)), λ s2a _ => Sel::Apart(tys, p.strs, Steps::sels(e1v.at, env_ws(tys, e)), s2a),
                     inv0.children_apart(e1v, e2v, m1v, m2v, ep, ne, w1, w2))),
-        // arg_stable
-        λ i lta nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv0.arg_stable(i, lta, nw))
-        },
         // plain_write_fits
         λ l o a lt1 rh na lta => match Nat::dec(l, s.na + s.nd) {
             Inl(eq) => {
@@ -1228,7 +1223,6 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
                 trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_real_anc_of_views_only(s1, s, inv.real, inv.real, refl, λ _ _ => refl, s.na + s.nd, e2v))), na12),
                 trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_real_anc_of_views_only(s1, s, inv.real, inv.real, refl, λ _ _ => refl, s.na + s.nd, e1v))), na21), mw),
         inv.children_apart,
-        inv.arg_stable,
         λ k o a ltk rh na lta => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
             inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), na, lta)
@@ -1305,7 +1299,6 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
         },
         inv.views_apart,
         inv.children_apart,
-        inv.arg_stable,
         inv.plain_write_fits,
         inv.write_view_fit,
         inv.plain_view_no_ref,
@@ -1745,8 +1738,6 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         },
         // children_apart
         λ e1v e2v m1v m2v ep ne w1 w2 => inv.children_apart(e1v, e2v, (mem_vs1_elim(e1v, m1v)).left, (mem_vs1_elim(e2v, m2v)).left, ep, ne, w1, w2),
-        // arg_stable
-        inv.arg_stable,
         // plain_write_fits
         λ k o a ltk rh na lta => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));

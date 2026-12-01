@@ -1987,8 +1987,6 @@ record CallPostViews(tys: Nat → Type, cx: Ctx(tys),
         e1.mode = Writing → e2.mode = Writing →
         Sel::Apart(tys, cx.strs, Steps::sels(e1.at, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)))),
             Steps::sels(e2.at, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n))))),
-    inv_arg_stable: (i: Nat) → i < s3.na → i.member(s3.wrote) = False →
-        env_lvl(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)), i) = ds0.nth(i).unwrap_or(Dyn::none(tys)),
     inv_plain_write_fits: (l, o: Nat) → (a0: Acc) → l < s3.na + s3.nd → s3.role(l) = KHold(o, a0) →
         ¬(a0 = AcOwn) → o < s3.na →
         Dyn::Fits(tys, cx.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)), l)),

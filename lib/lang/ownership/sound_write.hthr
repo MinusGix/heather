@@ -1107,12 +1107,6 @@ theorem inv_plain_write_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
                     j(sym(ws_view_at(ev1, ex1.proof.left)), λ s1a _ => Sel::Apart(tys, strs, s1a, Steps::sels(ev2.at, env_ws(tys, e1))),
                         j(sym(ws_view_at(ev2, ex2.proof.left)), λ s2a _ => Sel::Apart(tys, strs, Steps::sels(ev1.at, env_ws(tys, e)), s2a), ap0))))
         },
-        // arg_stable
-        λ i lta nw_i => {
-            let nei: ¬(i = l) = λ eq => absurd(trans(sym(nw_i), j(sym(eq), λ q _ => q.member(ww) = True, l_wrote)));
-            trans(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, i, hl, { omega(lta) }, nei, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d)),
-                inv0.arg_stable(i, lta, ww_sup(i, nw_i)))
-        },
         // plain_write_fits
         λ k o a ltk rh na lta => match Nat::dec(k, l) {
             Inl(eq) => {
@@ -2609,13 +2603,6 @@ theorem inv_write_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
                 j(ex2.proof.right, λ z2 _ => Sel::Apart(tys, strs, Steps::sels(ev1.at, env_ws(tys, e1)), Steps::sels(z2.at, env_ws(tys, e1))),
                     j(sym(ws_view_at(ev1, ex1.proof.left)), λ s1a _ => Sel::Apart(tys, strs, s1a, Steps::sels(ev2.at, env_ws(tys, e1))),
                         j(sym(ws_view_at(ev2, ex2.proof.left)), λ s2a _ => Sel::Apart(tys, strs, Steps::sels(ev1.at, env_ws(tys, e)), s2a), ap0))))
-        },
-        // arg_stable
-        λ i lti nw => {
-            let ne_il: ¬(i = l) = λ eq => absurd(trans(sym(j(sym(eq), λ q _ => l.same(q) = True, l.same_self())), bool_or_false_l(l.same(i), i.member(s.wrote), nw)));
-            let lt_i: (i < s.na + s.nd) = { omega(lti) };
-            trans(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, i, hl, lt_i, ne_il, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d)),
-                inv0.arg_stable(i, lti, bool_or_false_r(l.same(i), i.member(s.wrote), nw)))
         },
         // plain_write_fits
         λ k o2 a2 ltk rh na2 o2lt => match Nat::dec(k, l) {

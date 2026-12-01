@@ -564,11 +564,6 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             j(sym(ws_at(e1v, m1v)), λ s1a _ => Sel::Apart(tys, strs, s1a, Steps::sels(e2v.at, env_ws(tys, e1))),
                 j(sym(ws_at(e2v, m2v)), λ s2a _ => Sel::Apart(tys, strs, Steps::sels(e1v.at, env_ws(tys, e)), s2a),
                     inv_mid.children_apart(e1v, e2v, m1v, m2v, ep, ne, w1, w2))),
-        // arg_stable
-        λ i lta nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv_mid.arg_stable(i, lta, nw))
-        },
         // plain_write_fits
         λ k o2 a2 ltk rh na2 lta => match Nat::dec(k, s.na + s.nd) {
             Inl(eq) => {
@@ -1502,11 +1497,6 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 j(sym(e2_at), λ xs2 _ => Sel::Apart(tys, strs, Steps::sels(ev1.at, env_ws(tys, e1)), Steps::sels(xs2, env_ws(tys, e1))),
                     j(sym(ws_at(ev1, og1.proof.left)), λ s1a _ => Sel::Apart(tys, strs, s1a, Steps::sels(ev2.at, env_ws(tys, e1))),
                         j(sym(ws_at(ev2, og2.proof.left)), λ s2a _ => Sel::Apart(tys, strs, Steps::sels(ev1.at, env_ws(tys, e)), s2a), ap0))))
-        },
-        // arg_stable
-        λ i lta nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv0.arg_stable(i, lta, nw))
         },
         // plain_write_fits
         λ k o2 a2 ltk rh na2 lta => {

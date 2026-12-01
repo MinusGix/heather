@@ -1538,15 +1538,6 @@ theorem inv_back_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys
                 trans(sym(ws_at(ex2.witness, ex2.proof.left)), cong_fn(λ (z: VEnt) => Steps::sels(z.at, env_ws(tys, e1)), ex2.proof.right));
             rewrite(sym(a1_eq), sym(a2_eq), ap0)
         },
-        // arg_stable
-        λ i lti nw => {
-            let p_or = bool_or_false_l(l.same(i), i.member(s.wrote), nw);
-            let q_or = bool_or_false_r(l.same(i), i.member(s.wrote), nw);
-            let ne_il: ¬(i = l) = λ eq => absurd(trans(sym(p_or), j(eq, λ q _ => q.same(i) = True, i.same_self())));
-            let lt_i = nat_lt_add_r(i, s.na, s.nd, lti);
-            trans(env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, i, hl, lt_i, ne_il, λ d1 => Sel::write_at(tys, strs, ss, λ _ => d_new, d1)),
-                inv0.arg_stable(i, lti, q_or))
-        },
         // plain_write_fits
         λ k o a ltk rh na lto => match Nat::dec(k, l) {
             Inl(eq_kl) => j(sym(eq_kl), λ q _ => Dyn::Fits(tys, strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e1, q)),

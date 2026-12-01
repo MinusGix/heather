@@ -879,11 +879,6 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                             Inr(mo2) => inv0.children_apart(e1v, e2v, mo1, mo2, ep, ne, w1, w2),
                         },
                     })),
-        // arg_stable
-        λ i lta nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ q _ => i < q, lti)), inv0.arg_stable(i, lta, nw))
-        },
         // plain_write_fits
         λ k o a ltk rh na lta => {
             let ne: ¬(k = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), rh));
