@@ -37,6 +37,9 @@ import linux_world;
 import placement_seam;
 import placement_top;
 import placement_sound;
+import omega;
+import list_window;
+import place_complete;
 
 theorem placement_sound_cited(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), prim: Nat → Bool): PlacementSoundAll(tys, strs, w, prim) {
     placement_top::placement_sound(tys, strs, w, prim)
@@ -51,4 +54,8 @@ theorem end_to_end_cited<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys),
 {
     ownership_end_to_end<M>(tys, strs, w, pres, need, prim, reaches, fs, sl, laid, pc, placed, hplace, placement, program, lowered, fetch, data, last, origin, stack, top, spans,
         blocks)
+}
+
+theorem place_complete_cited(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool): PlaceComplete(tys, strs, prim) {
+    place_complete::place_complete(tys, strs, prim)
 }
