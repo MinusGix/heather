@@ -521,6 +521,9 @@ pub enum Request {
     /// A term's next spelling: its head definition unfolded and the head
     /// reduced on until a call, a local or a value is at the head again.
     Spell(RExpr),
+    /// Whether a term mentions no unsolved hole, as it stands
+    /// ([`Host::closed_request`]).
+    Closed(RExpr),
     /// A handle with a local of the goal's context abstracted out of it.
     Abstract(u64, RExpr),
     /// A type handle with a local of the goal's context bound in front.
@@ -1212,6 +1215,10 @@ impl<B: Values> Interpreted<B> {
             32 => {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
+            }
+            40 => {
+                let mut budget = READ_BUDGET;
+                Ok(Step::Ask(Request::Closed(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
             33 => {
                 let mut budget = READ_BUDGET;
@@ -2525,6 +2532,7 @@ impl Host<'_> {
                 Request::Unfold(h) => Answer::Handle(refusable(self.unfold_request(run, h))?),
                 Request::Repr(ty) => Answer::Handle(refusable(self.repr_request(run, ty))?),
                 Request::Spell(e) => Answer::Handle(refusable(self.spell_request(run, &e))?),
+                Request::Closed(e) => Answer::Bool(self.closed_request(run, &e).map_err(Fault::msg)?),
                 Request::Abstract(h, x) => Answer::Handle(refusable(self.abstract_request(run, h, &x))?),
                 Request::Revert(h, x) => Answer::Handle(refusable(self.revert_request(run, h, &x))?),
                 Request::Simp(laws, goal) => Answer::Handle(refusable(self.simp_request(run, &laws, goal, span))?),
@@ -3045,6 +3053,24 @@ impl Host<'_> {
     /// read) and when the walk's budget runs out first. What a reader that
     /// follows a term through its definitions, one call at a time, reads
     /// (docs/tactics/grind-design.md §15).
+    fn closed_request(&self, run: &mut Run, e: &RExpr) -> Result<bool, Fault> {
+        // Reading `e` checks its applications, which may solve holes it
+        // mentions; those solutions are forgotten before asking, so a term
+        // is closed only by what was solved before the question. A term that
+        // does not read back is not one a tactic may keep.
+        let at = run.scope_of(e)?;
+        let mark = run.trail.len();
+        let read = self.reify(run, e, at);
+        run.restore(mark);
+        Ok(match read {
+            Ok(r) => run.committed_tm(&r.term).is_some() && run.committed_ty(&r.ty).is_some(),
+            Err(_) => false,
+        })
+    }
+
+    /// `Closed(e)`: whether `e` mentions no unsolved hole. Its term and type
+    /// are read as [`Self::spell_request`] reads them; see
+    /// `lib/std/tactic/tactic.hthr`'s `Closed`.
     fn spell_request(&self, run: &mut Run, e: &RExpr) -> Result<u64, Fault> {
         let at = run.scope_of(e)?;
         let mark = run.trail.len();

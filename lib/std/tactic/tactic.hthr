@@ -412,6 +412,11 @@ inductive Req {
     // which a generator builds a function from. Refused where `goal`
     // mentions `e` (`Cases` is the split for that).
     Branches(e: Expr, goal: Handle),
+    // Whether `e` mentions no hole that is still unsolved, read as `e` is
+    // now: solutions checking `e` would find are not counted. What a tactic
+    // asks before it keeps a proof another tactic made, whose holes it did
+    // not create (issues/grind-premise-tactic.md).
+    Closed(e: Expr),
 }
 
 // What the solver found (`Sat`).
@@ -465,6 +470,7 @@ fn Resp(r: Req) → Type {
         Numeral(_) => Checked<Handle>,
         Sat(_, _) => Checked<SatVerdict>,
         Branches(_, _) => Checked<Split>,
+        Closed(_) => Bool,
     }
 }
 
@@ -496,6 +502,8 @@ instance Pointed<Tac> { pure := λ {A} a => pure(a) }
 fn goal() → Tac<GoalInfo> { ask(Goal) }
 
 fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
+// Whether `e` mentions no unsolved hole (`Closed`).
+fn hole_free(e: Expr) → Tac<Bool> { ask(Closed(e)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -648,6 +656,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Numeral(_) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Sat(_, _) => match a { ASat(c) => Fits(c), _ => Mismatch },
         Branches(_, _) => match a { ASplit(c) => Fits(c), _ => Mismatch },
+        Closed(_) => match a { ABool(b) => Fits(b), _ => Mismatch },
     }
 }
 
@@ -713,6 +722,17 @@ fn first_of_among<A>(ts: List<Tac<A>>, tried: List<Note>) → Tac<A> {
 // The first of `ts` that succeeds. A failure lists every alternative's
 // failure, with its own notes beneath it.
 fn first_of<A>(ts: List<Tac<A>>) → Tac<A> { first_of_among(ts, []) }
+
+// `complete(t)`: `t`, failing where its proof still mentions a hole nothing
+// solved, so that an alternative in `first_of` is tried instead of a proof
+// that is not one (`apply` whose conclusion matched by computation, its
+// premises left as holes).
+fn complete(t: Tac<Expr>) → Tac<Expr> {
+    t.bind(λ e => hole_free(e).bind(λ closed => match closed {
+        True => pure(e),
+        False => fail("the proof mentions a hole nothing solved", []),
+    }))
+}
 
 // ---------------------------------------------------------------------------
 // Tactics.
@@ -1058,6 +1078,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Numeral(_) => 37,
             Sat(_, _) => 38,
             Branches(_, _) => 39,
+            Closed(_) => 40,
         },
     }
 }
@@ -1083,6 +1104,7 @@ fn host_lhs(t: Tac<Expr>) → Expr {
             Numeral(e) => e,
             Sat(cs, _) => cs,
             Branches(e, _) => e,
+            Closed(e) => e,
             Abstract(_, x) => x,
             Revert(_, x) => x,
             _ => NatLit(0),
