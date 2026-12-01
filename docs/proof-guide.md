@@ -31,7 +31,10 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
-  proposition params via locals, computation, and `evidence theorem` rules.
+  proposition params via locals, computation, and `evidence theorem` rules;
+  `lt: i < xs.len() := omega` (or `:= positivity`, `:= by t`) runs the tactic
+  at each call in the caller's hypotheses, so callers omit routine bounds
+  (override by name: `f(xs, i, lt := h)`).
 - **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
   duplicated into every use. Use for reused proofs instead of `let`.
 - **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`

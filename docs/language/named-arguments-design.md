@@ -732,6 +732,15 @@ meaning apart from the goal a call poses and the hypotheses it has, as
 (`defaults::is_discharge`; it reads the head only, so `mk(omega)` is a value.
 `trivial` is a value: it has a type of its own, `True`.)
 
+A discharge that fails at a call is reported there as the obligation the
+call instantiated, in the caller's reading: `` `at_or_zero`'s `lt` was left
+to its default, which did not give `i < len(xs)` here ``, then the
+default's own diagnostic. The default runs in the caller's locals under the
+reserved spelling `Cx::hygienic` gives them (`__caller_xs`), so that none of
+the caller's names can capture one of the default's; the report strips that
+spelling, since at the call they are the names the caller wrote
+(`lib/_tests/std/core/discharge_default_tests.hthr`, 2026-12-01).
+
 **A value is a term, and the kernel judges it at the declaration.** It is
 elaborated in the declaration's telescope — the parameters before it bound
 as binders, names resolving in the declaring scope, as at every call — and

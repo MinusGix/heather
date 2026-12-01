@@ -35,7 +35,6 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | [[grind-splits-and-theories]] | Tactic | 5 | 5 | L | Nelson-Oppen `grind` + `omega`/`ring` + case splits eliminates the human glue between silos. |
 | [[record-invariant-frame-tactic]] | Tactic | 4 | 5 | M | `by frame(old_inv, [bridges…])` closes ~80% of unchanged fields in 20-field indexed invariant preservation lemmas. |
 | [[list-index-array-theory]] | Tactic | 4 | 5 | M | Select-store/append/map/filter/len + `omega` theory kills the #1 recurring boilerplate sink in compiler/state proofs. |
-| [[tactic-auto-param-discharge]] | Language | 4 | 4 | M | Tactic-backed parameter defaults (`lt: i < n := omega`) remove routine bound/membership plumbing from dependent APIs. |
 | [[grind-premise-tactic]] | Tactic | 4 | 4 | S–M | `grind_by` lets `grind` discharge lemma premises instead of stalling on side conditions. |
 | [[theorem-witness-unfolding]] | Language | 3 | 4 | M–L | Use-site `unfolding`/`reveal` removes the forced `theorem` (opaque forever) vs `fn` (leaks everywhere) dilemma. |
 
@@ -55,12 +54,14 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 ## Dependency chain (natural build order)
 
 1. **Inversion & framing leap:** [[reflects-tactic-registration]] → [[invert-monadic-bool-pipelines]] (leverages [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
-2. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]], and [[tactic-auto-param-discharge]] now that `omega_only(h…)` makes bounded discharge cheap.
+2. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]].
 3. **Polish as it comes up:** Tier 3, plus [[decidable-eq-parameterized-and-text-fields]] when a parameterised type wants `generate decidable_eq`.
 
 ## Landed
 
 - 2026-12-01: [[omega-listed-facts-only]] (`omega_only(h…)`), [[elaborated-let-sharing-lost]] (`subst::reshare`; evaluation per occurrence is [[let-sharing-workarounds-remeasure]]), [[rewrite-conveniences]] (block `rewrite h₁, …;`, auto-`refl`), [[bool-prop-reflection-kit]] (`Reflects` kit, `generate decidable_eq`, `AsSource` members), [[list-literal-left-of-append]] (operand diagnostics; the all-literal refusal kept as the negative control), [[all-numeral-relations-default-to-nat]] (`numeral-default-carrier` warning, calc numeral endpoints wait for a carrier).
+
+- 2026-12-01: [[tactic-auto-param-discharge]] was already implemented (`lt: i < n := omega`, named-arguments §9); its failure now reads in the caller's names.
 
 ## Updating this sheet
 
