@@ -1062,6 +1062,7 @@ fn encode_warnings(
             Lint::InexactLiteral => 10,
             Lint::TacticReport => 11,
             Lint::RecursionMeaning => 12,
+            Lint::NumeralDefaultCarrier => 13,
         });
         put_warning_string(out, &warning.msg, limits)?;
         put_span(out, warning.span);
@@ -1117,6 +1118,7 @@ fn decode_warnings(
             10 => Lint::InexactLiteral,
             11 => Lint::TacticReport,
             12 => Lint::RecursionMeaning,
+            13 => Lint::NumeralDefaultCarrier,
             _ => return Err(ModuleCacheError::Corrupt("module warning has an invalid lint tag")),
         };
         let msg = reader.string()?;

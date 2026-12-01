@@ -130,6 +130,11 @@ theorem refl_step(x, y: Rat, a: x + 0 <= y): x + 0 <= y { calc { x + 0 = x + 0 :
 theorem one(x, y: Rat, a: x < y): x < y { calc { x < y := a } }
 theorem nat_mixed(x, y, z, w: Nat, a: x < y, b: y <= z, c: z < w): x < w { calc { x < y := a, <= z := b, < w := c } }
 theorem int_mixed(x, y, z: Int, a: x <= y, b: y < z): x < z { calc { x <= y := a, < z := b } }
+// Leading numeral endpoints take the first non-numeral endpoint's carrier:
+// `0 + 0` waits for `x` as a bare `0` does, rather than inferring `Nat` first
+// (all-numeral-relations-default-to-nat).
+theorem numeral_led(x: Rat, a: 0 + 0 ≈ x): 0 ≈ x { calc { 0 ≈ 0 + 0 := Rat::same_refl(0), ≈ x := a } }
+theorem numeral_led3(x: Rat, a: 0 ≈ x): 0 ≈ x { calc { 0 ≈ 0 + 0 := Rat::same_refl(0), ≈ 0 := Rat::same_refl(0), ≈ x := a } }
 
 // |x| is not x: -1/2 has absolute value 1/2.
 theorem abs_neg_half(): Rat(NegSucc(0), 2).abs() ≈ Rat(OfNat(1), 2) { refl }

@@ -64,7 +64,7 @@ theorem dne_tail_bind<P>(f: ¬P → False): ¬¬P {
 }
 
 // Exiting `Dne` at a `Nat::Le` goal (literal and neutral).
-theorem dne_nat_le_literal(): 2 <= 5 {
+theorem dne_nat_le_literal(): (2: Nat) <= 5 {
     within Dne {
         let c <- Dne::em(2 = 5);
         match c {

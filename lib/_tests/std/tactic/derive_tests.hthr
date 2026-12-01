@@ -151,3 +151,45 @@ theorem apply_tm_is_application(x: Tm): apply_tm(λ y => Tm::Lam(y), x) = Tm::La
 fn nothing(t: Expr) → Tac<List<Decl>> { pure([]) }
 
 generate nothing(Tm);
+
+// ---------------------------------------------------------------------------
+// Members written as source (`AsSource`, design §29): elaborated as the same
+// items written here, so they may recurse and cite one another.
+
+fn sourced(t: Expr) → Tac<List<Decl>> {
+    pure([
+        source_decl("tm_size", "fn tm_size(t: Tm) → Nat { match t { Var(_) => 1, App(f, a) => tm_size(f) + tm_size(a), Lam(b) => tm_size(b) + 1, Hole => 0 } }"),
+        source_decl("tm_size_hole", "theorem tm_size_hole(): tm_size(Tm::Hole) = 0 { refl }"),
+    ])
+}
+
+generate sourced(Tm);
+
+theorem tm_size_app(): tm_size(Tm::App(Tm::Var(0), Tm::Lam(Tm::Hole))) = 2 { refl }
+theorem tm_size_hole_cited(): tm_size(Tm::Hole) = 0 { tm_size_hole() }
+
+// A source member that does not parse.
+fn unparsed(t: Expr) → Tac<List<Decl>> { pure([source_decl("broken", "fn broken( → Nat { 0 }")]) }
+
+// expect-error: the generated `broken` was refused: its source does not parse
+generate unparsed(Tm);
+
+// Only declarations: an `import` is not an item a group can hold.
+fn imports(t: Expr) → Tac<List<Decl>> { pure([source_decl("imported", "import nat;")]) }
+
+// expect-error: its source may hold only
+generate imports(Tm);
+
+// A refused source member rolls the group back: `kept` is not declared.
+fn half_wrong(t: Expr) → Tac<List<Decl>> {
+    pure([
+        source_decl("kept", "fn kept() → Nat { 0 }"),
+        source_decl("wrong", "theorem wrong(): kept() = 1 { refl }"),
+    ])
+}
+
+// expect-error: in the generated declaration
+generate half_wrong(Tm);
+
+// expect-error: unbound name `kept`
+fn uses_kept() → Nat { kept() }

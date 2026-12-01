@@ -289,6 +289,8 @@ theorem Nat::same_sound(self n: Nat): (m: Nat) → n.same(m) = True → n = m {
 
 theorem Nat::ne_of_same(self n, m: Nat, h: n.same(m) = False): n ≠ m { λ e => absurd(trans(sym(h), j(e, λ k _ => n.same(k) = True, n.same_self()))) }
 
+theorem Nat::same_reflects(self n, m: Nat): Reflects(n = m, n.same(m)) { reflects_eq_of_same(Nat::same, Nat::same_self, Nat::same_sound, n, m) }
+
 fn Nat::sub(self m, n: Nat) → Nat {
     match m {
         Zero => Zero,

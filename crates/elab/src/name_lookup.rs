@@ -397,6 +397,9 @@ impl NameLookup<'_> {
     }
 
     pub(crate) fn run_source_lints(&self, item: &Item, source: &lint::Source<'_>) {
+        self.pass.warnings.borrow_mut().retain(|w| {
+            w.lint != Lint::NumeralDefaultCarrier || source.holds_numeral_notation(w.span)
+        });
         for warning in self
             .pass.warnings
             .borrow_mut()

@@ -1,0 +1,58 @@
+// Probes of the block statement `rewrite h₁, …, hₙ;` and its auto-`refl`
+// (issues/rewrite-conveniences.md, docs/tactics/equation-rewrite-design.md
+// §12). Tests, not library: nothing imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat;
+
+// The statement is the expression form with the rest of the block as body.
+theorem stmt_then_body(k, n, m: Nat, h: n <= m): k + n <= k + m {
+    rewrite k.add_comm(n), k.add_comm(m);
+    k.add_le_mono_r(n, m, h)
+}
+
+// Statements before it are the block's own; after it, they see the
+// rewritten goal.
+theorem stmt_mid_block(a, b, c: Nat, h: a = b, g: b = c): 0 + a = c {
+    let ab = h;
+    rewrite a.add_left_zero(), ab, g;
+    refl
+}
+
+// An empty rest closes by `refl`: the congruence shape needs no body.
+theorem stmt_auto_refl(a, b: Nat, h: a = b): a + a = b + b {
+    rewrite h;
+}
+
+theorem stmt_auto_refl_many(a, b, c: Nat, h: a = b, g: b = c): a * 2 = c * 2 {
+    rewrite h, g;
+}
+
+// Two statements nest, each seeing the goal the last one left.
+theorem stmt_twice(a, b, c: Nat, h: a = b, g: b = c): a + 1 = c + 1 {
+    rewrite h;
+    rewrite g;
+}
+
+// An empty rest that does not close says what is left.
+// expect-error: unsolved
+theorem stmt_auto_refl_open(a, b, c: Nat, h: a = b): a + c = b + 0 {
+    rewrite h;
+}
+
+// An explicit body after the statement is still allowed.
+theorem stmt_explicit_refl(a, b: Nat, h: a = b): b = a {
+    rewrite h;
+    refl
+}
+
+// A local named `rewrite` is an ordinary name.
+fn rewrite_as_name(rewrite: Nat) → Nat { rewrite + rewrite }
+
+// `rewrite(h, refl)` at a calc step (a checking position) works as-is.
+theorem calc_step(a, b, c: Nat, h: a = b, g: b + 0 = c): a + 0 = c {
+    calc {
+        a + 0
+            = b + 0 := rewrite(h, refl),
+            = c := g,
+    }
+}

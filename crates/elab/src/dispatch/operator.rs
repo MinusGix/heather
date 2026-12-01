@@ -11,7 +11,7 @@ use heather_syntax::{Expr, ExprKind, OpFixity, Span};
 use super::Carrier;
 use crate::surface::{
     expression_left_leaf_is_numeral, expression_needs_numeral_carrier, is_shift,
-    operator_carrier_leaf,
+    numeral_only_operator_tree, operator_carrier_leaf,
 };
 use crate::{Cx, Elaborator, OperatorFallbackUse, R, err, traits};
 use crate::dispatch::Carriers;
@@ -207,6 +207,9 @@ impl Operators<'_> {
                 // that sees two `List`s asks about the one its operand
                 // actually has, and the other module's `++` is not consulted.
                 if let Some(op) = self.designated(sym, fixity, &head.key) {
+                    if from == Elaborator::FROM_OPERAND {
+                        self.warn_numeral_default(cx, sym, fixity, args, &op, span);
+                    }
                     return Ok(op);
                 }
                 uncovered_carrier = Some((head, from));
@@ -275,6 +278,31 @@ impl Operators<'_> {
         {
             return Err(refusal);
         }
+        // The same for an element of a collection-literal operand: `[get(b)]
+        // ++ [b]` with `get` unbound is that name's refusal, not a missing
+        // carrier (issues/list-literal-left-of-append.md, 2026-10-26).
+        if uncovered_carrier.is_none() {
+            for arg in args {
+                let ExprKind::CollectionLit(items) = &arg.kind else { continue };
+                for item in items {
+                    if AppUnify(self).is_checking_only(cx, item) {
+                        continue;
+                    }
+                    if let Err(refusal @ crate::ElabError::Elab { .. }) =
+                        self.probe(|| self.elab_infer(cx, item).map(|_| ()))
+                    {
+                        return Err(refusal);
+                    }
+                }
+            }
+        }
+        // Every operand a collection literal, and nothing expected: no
+        // operand names a container, and `[…]` is checking-only, so which
+        // designation is meant is the writer's to say. Deliberately not
+        // guessed (a negative control pins it): `List` is not the only
+        // carrier a literal can build.
+        let all_literals = !args.is_empty()
+            && args.iter().all(|a| matches!(a.kind, ExprKind::CollectionLit(_)));
         // Reporting "unbound name `add`" would name something the writer
         // never typed. Say what *was* typed, and what would have to be
         // true for it to mean something.
@@ -323,9 +351,106 @@ impl Operators<'_> {
                 } else {
                     format!("`{sym}` designates something at {}", known.join(", "))
                 }
-            ),
+            ) + if all_literals {
+                ". Every operand is a collection literal, which names no container until it \
+                 is checked against one: give one operand its type (`([…]: List<T>)`) or \
+                 state the expected type of the whole"
+            } else {
+                ""
+            },
             span,
         )
+    }
+
+    /// The numeral default chose this operator's carrier: every operand is a
+    /// numeral or a numeral-only operator tree, no checking position or
+    /// sibling supplied a carrier, and rung 2 took the first numeral's `Nat`
+    /// (issues/all-numeral-relations-default-to-nat.md). That is silent and
+    /// usually right — `2 + 3 = 5` means `Nat` — so it is said only where it
+    /// is likely a mistake: the symbol is designated at another carrier too,
+    /// and the result is a **relation** (`0 < 1` states `Nat`'s order, and a
+    /// `Rat` instance field would still accept it by computation) or a `/`
+    /// whose `Nat` quotient truncates (`1 / 2` is `0`). A warning, not a
+    /// refusal: the library states `Nat` facts this way on purpose
+    /// (docs/language/carrier-directed-numerals-design.md, 2026-12-01).
+    fn warn_numeral_default(
+        &self,
+        cx: &Cx,
+        sym: &str,
+        fixity: OpFixity,
+        args: &[Expr],
+        op: &str,
+        span: Span,
+    ) {
+        let numeral_only = |a: &Expr| {
+            matches!(a.kind, ExprKind::Num(_)) || numeral_only_operator_tree(a)
+        };
+        if fixity != OpFixity::Infix || args.len() != 2 || !args.iter().all(numeral_only) {
+            return;
+        }
+        let others: Vec<String> = self
+            .traits
+            .designations_for(fixity, sym)
+            .into_iter()
+            .filter(|(_, other)| other != op)
+            .map(|(carrier, _)| format!("`{carrier}`"))
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let written = format!(
+            "{} {sym} {}",
+            traits::render_expr(&args[0]),
+            traits::render_expr(&args[1])
+        );
+        let truncates = sym == "/"
+            && match (&args[0].kind, &args[1].kind) {
+                (ExprKind::Num(a), ExprKind::Num(b)) => a
+                    .as_u128()
+                    .zip(b.as_u128())
+                    .is_some_and(|(a, b)| b != 0 && a % b != 0),
+                _ => false,
+            };
+        let what = if truncates {
+            "a `Nat` division, which truncates"
+        } else if self.op_states_a_relation(cx, op, span) {
+            "a `Nat` relation"
+        } else {
+            return;
+        };
+        let first = &args[0];
+        self.emit_lint(
+            crate::Lint::NumeralDefaultCarrier,
+            format!(
+                "`{written}` has only numeral operands, so the numeral default reads it at \
+                 `Nat` (`{op}`): {what}. `{sym}` is also designated at {}; to mean one of \
+                 those, give an operand its carrier (`({}: T) {sym} …`) or name the \
+                 operation; to keep `Nat`, write `({}: Nat) {sym} …`",
+                others.join(", "),
+                traits::render_expr(first),
+                traits::render_expr(first),
+            ),
+            span,
+        );
+    }
+
+    /// Is the global `op` a relation — does its type end in a universe after
+    /// its parameters (`Nat::Lt : Nat → Nat → Type`)? Read structurally, so
+    /// a codomain spelled through a definition answers `false`, which only
+    /// withholds a warning.
+    fn op_states_a_relation(&self, cx: &Cx, op: &str, span: Span) -> bool {
+        self.probe(|| {
+            let var = Expr { kind: ExprKind::Var(op.into()), span };
+            let (_, mut ty, _) = self.elab_infer(cx, &var).ok()?;
+            loop {
+                match ty {
+                    Type::Pi { cod, .. } => ty = (*cod).clone(),
+                    Type::Ty(_) => return Some(true),
+                    _ => return Some(false),
+                }
+            }
+        })
+        .unwrap_or(false)
     }
 
     /// Does rung 1's binder `binder` decline these operands — are they at a

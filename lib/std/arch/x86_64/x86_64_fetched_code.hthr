@@ -487,7 +487,7 @@ theorem zero_bits_of_zero(n: Nat): (x: BitVec(n)) → x.toNat() = 0 → is_zero_
 }
 theorem zero_bits_of_pos(n: Nat): (x: BitVec(n)) → 0 < x.toNat() → is_zero_bits(n, x) = False {
     match n {
-        Zero => λ x some => false_elim({ let z: (0 < 0) = some; omega }),
+        Zero => λ x some => false_elim({ let z: ((0: Nat) < 0) = some; omega }),
         Succ(k, ih) => λ x some => {
             let t = x.tail_bits();
             (match x.head_bit() as λ h => 0 < Nat::of_bit(h) + t.toNat().twice() → h.not() && is_zero_bits(k, t) = False {

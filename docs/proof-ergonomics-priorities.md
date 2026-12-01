@@ -23,11 +23,8 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 | Issue | Kind | Freq | Payoff | Effort | Why it leads |
 |---|---|---:|---:|:-:|---|
-| [[omega-listed-facts-only]] | Perf | 5 | 5 | S | `omega(h)` still scans all ambient hypotheses, forcing manual hoisting out of every large proof. |
 | [[invert-monadic-bool-pipelines]] | Tactic | 5 | 5 | M | One `invert hv;` replaces 30–40% of checker/compiler soundness proofs (`and_then`, `Bool::then`, `&&`, `all_bit`). |
-| [[bool-prop-reflection-kit]] | Language | 5 | 4 | S–M | `Reflect(P, b)` + `generate decidable_eq(T)` kills hand-written `same_self`/`same_sound`/`all_bit` boilerplate and feeds `invert`. |
-| [[rewrite-conveniences]] | Syntax | 5 | 4 | S | Block-level `rewrite h1, h2;` and auto-`refl` turn nested `rewrite(h1, rewrite(h2, …))` towers into linear scripts. |
-| [[elaborated-let-sharing-lost]] | Perf | 4 | 5 | M | Preserving `Rc` sharing on `let` stops exponential term blowup without manual `have`/`shared` workarounds. |
+| [[reflects-tactic-registration]] | Tactic | 4 | 4 | M | The `Reflects` kit and `generate decidable_eq` exist; no tactic uses them yet. Registering them is what lets `invert`/`simp_only` cross `Bool`↔`Prop` unasked. |
 
 ---
 
@@ -51,17 +48,19 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | [[derive-record-injectivity-congruence]] | Language | 4 | 3 | S | Completes `derive.hthr` alongside `generate congruences` and `generate decidable_eq`. |
 | [[derive-decide-instances]] | Language | 3 | 3 | S | Auto-derives `Decide` for predicates built from decidable parts (feeds `if P` and `bool-from-decidable-prop`). |
 | [[record-composition-and-partial-patterns]] | Syntax | 4 | 3 | M | `VEnt { mode := Writing, .. }` punning/wildcard patterns + `extends` for layered invariants. |
-| [[list-literal-left-of-append]] | Syntax | 4 | 2 | S | Removes the `[x] ++ ys` carrier-missing papercut. |
-| [[all-numeral-relations-default-to-nat]] | Syntax | 3 | 2 | S | Stops `0 < 1` from silently elaborating at `Nat` when `Rat`/`CReal` is expected. |
 | [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Fixes superlinear elaboration/kernel cost when matching nested `Exists` results. |
 
 ---
 
 ## Dependency chain (natural build order)
 
-1. **Quick wins that pay back immediately:** [[omega-listed-facts-only]], [[rewrite-conveniences]], [[bool-prop-reflection-kit]], [[list-literal-left-of-append]], [[all-numeral-relations-default-to-nat]].
-2. **Inversion & framing leap:** [[invert-monadic-bool-pipelines]] (leverages [[bool-prop-reflection-kit]] + [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
-3. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]] (and [[tactic-auto-param-discharge]] once [[omega-listed-facts-only]] makes bounded discharge cheap).
+1. **Inversion & framing leap:** [[reflects-tactic-registration]] → [[invert-monadic-bool-pipelines]] (leverages [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
+2. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]], and [[tactic-auto-param-discharge]] now that `omega_only(h…)` makes bounded discharge cheap.
+3. **Polish as it comes up:** Tier 3, plus [[decidable-eq-parameterized-and-text-fields]] when a parameterised type wants `generate decidable_eq`.
+
+## Landed
+
+- 2026-12-01: [[omega-listed-facts-only]] (`omega_only(h…)`), [[elaborated-let-sharing-lost]] (`subst::reshare`; evaluation per occurrence is [[let-sharing-workarounds-remeasure]]), [[rewrite-conveniences]] (block `rewrite h₁, …;`, auto-`refl`), [[bool-prop-reflection-kit]] (`Reflects` kit, `generate decidable_eq`, `AsSource` members), [[list-literal-left-of-append]] (operand diagnostics; the all-literal refusal kept as the negative control), [[all-numeral-relations-default-to-nat]] (`numeral-default-carrier` warning, calc numeral endpoints wait for a carrier).
 
 ## Updating this sheet
 

@@ -35,8 +35,8 @@ theorem halves_viewed(spans: Spans, sixteen: spans.size(0) = 16, writes: spans.w
     let whole: (0 + 8 <= spans.size(0)) = omega(sixteen);
     let upper: (8 + 8 <= spans.size(0)) = omega(sixteen);
     let none: (0 + 0 <= spans.size(0)) = omega(sixteen);
-    let meet: (0 + 8 <= 8) = omega;
-    let empty: (0 + 0 <= 0) = omega;
+    let meet: ((0 + 8: Nat) <= 8) = omega;
+    let empty: ((0 + 0: Nat) <= 0) = omega;
     Viewed(
         inside := λ v => match v {
             Zero => whole,
@@ -100,7 +100,7 @@ theorem second_half_kept<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, 
     loan: Loan<M>(fetch, data, stack, top, spans), sixteen: spans.size(0) = 16, writes: spans.written(0) = True, i: Nat, low: i <= top,
     before, after: M, wrote: stack.WroteIn(i, halves().spans(spans), before, after)):
     data.read(after, spans.byte(0, 12)) = data.read(before, spans.byte(0, 12)) {
-    let past: (0 + 8 <= 12) = omega;
+    let past: ((0 + 8: Nat) <= 12) = omega;
     loan.view_outside(halves(), halves_viewed(spans, sixteen, writes), i, low, 0, 12, omega(sixteen),
         λ v => match v {
             Zero => λ _ _ => Inr(past),
