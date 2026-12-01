@@ -149,7 +149,18 @@ module.exports = grammar({
 
     record_declaration: $ => seq(
       'record', field('name', $._qualified_name), optional($.type_parameters),
-      optional($.value_parameters), optional($.varies_clause), field('body', $.field_list),
+      optional($.value_parameters), optional($.varies_clause),
+      optional(seq('extends', commaSep1($.parent_record_reference))),
+      field('body', $.field_list),
+    ),
+
+    // `extends Frame`, `Pair<A>`, `Bounded(n)`, `Frame as spare`
+    // (docs/language/surface-records.md §6.4): a record parent's brackets are
+    // optional, unlike a class reference's.
+    parent_record_reference: $ => seq(
+      field('name', $._qualified_name), optional(field('arguments', $.type_arguments)),
+      optional(field('indices', $.class_index_arguments)),
+      optional(seq('as', field('tag', $.identifier))),
     ),
 
     // `varies A`: the parameter a type constructor over the declaration
