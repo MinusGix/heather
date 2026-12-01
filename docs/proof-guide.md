@@ -110,7 +110,13 @@ Prefer these over hand-written `j` motives:
   `omega` over the locals; put a composed list's length equation in a `let`.
   `by grind_split(names, hints)`: `grind_using`, then `omega`, and where both
   fail, a case split on the `match` the goal is stuck on (up to three deep);
-  its failure is the decision tree, one line per case.
+  its failure is the decision tree, one line per case. `grind()` itself
+  does not split (grind-design §16).
+  Where `omega` is loaded, every grind variant uses it as a theory: the
+  graph's `Nat`/`Int` equations reach `omega` (for the goal and for a
+  lemma's order premise), and `omega`-proved equalities between arguments
+  come back for congruence (`f(a) = f(b)` from `a <= b`, `b <= a`;
+  grind-design §17).
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,

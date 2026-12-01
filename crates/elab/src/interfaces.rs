@@ -89,6 +89,18 @@ impl InterfaceDefs<'_> {
         (!withheld.is_empty()).then(|| Rc::new(withheld))
     }
 
+    /// The goal world as the gate converts in it: another module's
+    /// interface definitions withheld at open arguments. A search that
+    /// decides by conversion (`omega`'s atoms) asks this one, so that what
+    /// it finds equal the gate does too.
+    pub(crate) fn gate_oracle(&self) -> crate::oracle::SemanticOracle {
+        let world = match self.withheld_policy() {
+            Some(w) => self.goal_psi().withholding(Some(w)),
+            None => self.goal_psi(),
+        };
+        crate::oracle::SemanticOracle::in_world(world, self.policy.fuel)
+    }
+
     /// Whether `key` names an interface definition this module may not see
     /// into: what the withheld-mismatch note asks.
     pub(crate) fn withheld_here(&self, key: &str) -> bool {
