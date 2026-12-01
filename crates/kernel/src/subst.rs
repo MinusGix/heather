@@ -278,12 +278,31 @@ trait Mapper {
     /// Name of the operation, for the change-reporting assertion only.
     const NAME: &'static str;
 
-    /// The counter bumped per node visited, if any: `shift_global_nodes`
-    /// for the global rescoping, whose cost is what the refl-theorem family
-    /// pays and no fuel counter sees (`issues/refl-theorem-step-cost.md`),
-    /// and `local_subst_nodes` for the local shift and substitutions, whose
-    /// node count is the claim §Keeping a shared DAG shared makes.
-    const COUNT_NODES: Option<fn(u64)> = None;
+    /// Record one visited node, batched on the mapper and flushed once in `Drop`.
+    /// No-op for mappers that do not report node counts.
+    #[inline(always)]
+    fn count_node(&mut self) {}
+
+    /// Native recursion depth counter for [`sub_tm`], stored directly on hot
+    /// mappers to avoid TLS traffic; `None` falls back to [`SUB_DEPTH`].
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        None
+    }
+
+    /// Wrap a rebuilt type node in [`Rc`], optionally pre-populating its
+    /// [`crate::rc::Head`] non-atomically without a later walk or `LOCK OR`.
+    #[inline]
+    fn build_ty(&self, _orig: &Rc<Type>, mapped: Type, _at: Depths) -> Rc<Type> {
+        Rc::new(mapped)
+    }
+
+    /// Wrap a rebuilt term node in [`Rc`], optionally pre-populating its
+    /// [`crate::rc::Head`] non-atomically without a later walk or `LOCK OR`.
+    #[inline]
+    fn build_tm(&self, _orig: &Rc<Term>, mapped: Term, _at: Depths) -> Rc<Term> {
+        mapped.into_rc()
+    }
 
     /// Whether a skip this mapper takes ([`Self::skip_ty`], [`Self::skip_tm`])
     /// claims the walk would change nothing, which debug builds then verify
@@ -423,9 +442,7 @@ fn shared_tm<M: Mapper>(orig: &Rc<Term>, mapped: Term) -> Rc<Term> {
 }
 
 fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
-    if let Some(count) = M::COUNT_NODES {
-        count(1);
-    }
+    m.count_node();
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_ty(t, at) {
         // A skip claims the whole traversal is a no-op here. Verify the
         // claim in debug builds, exactly as shared_ty verifies the change
@@ -474,7 +491,7 @@ fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
     let before = *m.changes();
     let mapped = map_type(t, m, at);
     let changed = *m.changes() != before;
-    let out = if changed { Rc::new(mapped) } else { shared_ty::<M>(t, mapped) };
+    let out = if changed { m.build_ty(t, mapped, at) } else { shared_ty::<M>(t, mapped) };
     if shared {
         if let Some(memo) = m.memo() {
             memo.keep_type(key, (Rc::clone(t), Rc::clone(&out), changed));
@@ -532,38 +549,59 @@ thread_local! {
     static SUB_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-fn sub_tm<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
-    if let Some(done) = sub_tm_answered(t, m, at) {
-        return done;
+enum TmAns {
+    Done(Rc<Term>),
+    Walk(bool),
+}
+
+#[inline(always)]
+fn get_sub_depth<M: Mapper>(m: &mut M) -> u32 {
+    match m.sub_depth() {
+        Some(d) => *d,
+        None => SUB_DEPTH.with(|d| d.get()),
     }
-    let depth = SUB_DEPTH.with(|d| d.get());
+}
+
+#[inline(always)]
+fn set_sub_depth<M: Mapper>(m: &mut M, val: u32) {
+    match m.sub_depth() {
+        Some(d) => *d = val,
+        None => SUB_DEPTH.with(|d| d.set(val)),
+    }
+}
+
+fn sub_tm<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
+    let shared = match sub_tm_answered(t, m, at) {
+        TmAns::Done(done) => return done,
+        TmAns::Walk(shared) => shared,
+    };
+    let depth = get_sub_depth(m);
     if depth >= crate::term::SPINE_ITERATE_AT && crate::term::spine_child(t).is_some() {
         return sub_tm_spine(t, m, at);
     }
-    SUB_DEPTH.with(|d| d.set(depth + 1));
-    let out = sub_tm_walked(t, m, at);
-    SUB_DEPTH.with(|d| d.set(depth));
+    set_sub_depth(m, depth + 1);
+    let out = sub_tm_walked(t, m, at, shared);
+    set_sub_depth(m, depth);
     out
 }
 
 /// [`sub_tm`]'s answers that take no walk of `t`'s children: a whole-node
 /// replacement, a skipped subtree, a variable, a memoized shared node.
-/// `None` means "walk it" ([`sub_tm_walked`]).
-fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<Term>> {
-    if let Some(count) = M::COUNT_NODES {
-        count(1);
-    }
+/// [`TmAns::Walk`] means "walk it" ([`sub_tm_walked`]), carrying whether `t`
+/// was shared so `sub_tm_walked` does not re-read its refcount.
+fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
+    m.count_node();
     // Whole-node replacement, before anything else: a mapper that matches
     // *terms* has to see a node before its children are rebuilt, and its
     // answer is by construction a change (rule 1's "over-reporting is safe"
     // does not even apply — the node really is different).
     if let Some(r) = m.pre_tm(t, at) {
         m.note();
-        return Some(r.into_rc());
+        return TmAns::Done(r.into_rc());
     }
     if let Some(r) = m.pre_tm_rc(t, at) {
         m.note();
-        return Some(r);
+        return TmAns::Done(r);
     }
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_tm(t, at) {
         #[cfg(debug_assertions)]
@@ -577,7 +615,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<
                 M::NAME
             );
         }
-        return Some(Rc::clone(t));
+        return TmAns::Done(Rc::clone(t));
     }
     // A variable is answered by the mapper and never by the memo: the leaf
     // is shared by construction (`Term::var_rc`), so its count says nothing
@@ -585,7 +623,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<
     // that payload at this depth ([`Mapper::local_var`]), the same along
     // every path.
     if let Term::Var(v) = **t {
-        return Some(match m.local_var(v, at) {
+        return TmAns::Done(match m.local_var(v, at) {
             None => Rc::clone(t),
             Some(out) => {
                 m.note();
@@ -615,16 +653,15 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<
             if changed {
                 m.note();
             }
-            return Some(out);
+            return TmAns::Done(out);
         }
     }
-    None
+    TmAns::Walk(shared)
 }
 
 /// [`sub_tm`] past its answers: map the children, keep `t` when nothing
 /// changed, and memoize a shared node.
-fn sub_tm_walked<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
-    let shared = Rc::strong_count(t) > 1;
+fn sub_tm_walked<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, shared: bool) -> Rc<Term> {
     let before = *m.changes();
     let mapped = map_term(t, m, at);
     let changed = *m.changes() != before;
@@ -635,7 +672,7 @@ fn sub_tm_walked<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
 /// the memo's entry for a node that was shared (`strong_count > 1`) before
 /// the walk.
 fn sub_tm_settled<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, mapped: Term, changed: bool, shared: bool) -> Rc<Term> {
-    let out = if changed { mapped.into_rc() } else { shared_tm::<M>(t, mapped) };
+    let out = if changed { m.build_tm(t, mapped, at) } else { shared_tm::<M>(t, mapped) };
     if shared {
         if let Some(memo) = m.memo() {
             memo.keep_term((Rc::as_ptr(t) as usize, at), (Rc::clone(t), Rc::clone(&out), changed));
@@ -659,26 +696,32 @@ fn sub_tm_spine<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
     while bottom.is_none() {
         let last = path.last().expect("the path starts at t");
         let child = crate::term::spine_child(last).expect("only spine forms join the path");
-        if let Some(done) = sub_tm_answered(child, m, at) {
-            bottom = Some((done, false));
-        } else if crate::term::spine_child(child).is_some() {
-            let child = Rc::clone(child);
-            path.push(child);
-        } else {
-            let child = Rc::clone(child);
-            let depth = SUB_DEPTH.with(|d| d.replace(0));
-            let before = *m.changes();
-            let out = sub_tm_walked(&child, m, at);
-            let changed = *m.changes() != before;
-            SUB_DEPTH.with(|d| d.set(depth));
-            bottom = Some((out, changed));
+        match sub_tm_answered(child, m, at) {
+            TmAns::Done(done) => {
+                bottom = Some((done, false));
+            }
+            TmAns::Walk(_) if crate::term::spine_child(child).is_some() => {
+                let child = Rc::clone(child);
+                path.push(child);
+            }
+            TmAns::Walk(shared) => {
+                let child = Rc::clone(child);
+                let depth = get_sub_depth(m);
+                set_sub_depth(m, 0);
+                let before = *m.changes();
+                let out = sub_tm_walked(&child, m, at, shared);
+                let changed = *m.changes() != before;
+                set_sub_depth(m, depth);
+                bottom = Some((out, changed));
+            }
         }
     }
     let (mut acc, mut acc_changed) = bottom.expect("the loop ends at a bottom");
     // `acc_changed` is whether the mapped child differs from the original;
     // an answered child (a skip, a memo hit) reports through the counter,
     // so compare the nodes instead.
-    let depth = SUB_DEPTH.with(|d| d.replace(0));
+    let depth = get_sub_depth(m);
+    set_sub_depth(m, 0);
     let shared: Vec<bool> = path.iter().map(|node| Rc::strong_count(node) > 2).collect();
     for (node, shared) in path.iter().zip(shared).rev() {
         let child = crate::term::spine_child(node).expect("a spine form");
@@ -689,7 +732,7 @@ fn sub_tm_spine<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
         acc = sub_tm_settled(node, m, at, mapped, changed, shared);
         acc_changed = changed;
     }
-    SUB_DEPTH.with(|d| d.set(depth));
+    set_sub_depth(m, depth);
     acc
 }
 
@@ -1405,13 +1448,63 @@ fn map_subst<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> LocalSubst {
 struct ShiftLocal {
     by: u32,
     changes: u64,
+    nodes: u64,
+    depth: u32,
     memo: NodeMemo,
+}
+
+impl ShiftLocal {
+    #[inline]
+    fn new(by: u32) -> Self {
+        ShiftLocal { by, changes: 0, nodes: 0, depth: 0, memo: NodeMemo::default() }
+    }
+}
+
+impl Drop for ShiftLocal {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes != 0 {
+            crate::stats::local_subst_nodes(self.nodes);
+        }
+    }
 }
 
 impl Mapper for ShiftLocal {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "shift_local";
-    const COUNT_NODES: Option<fn(u64)> = Some(crate::stats::local_subst_nodes);
+
+    #[inline(always)]
+    fn count_node(&mut self) {
+        self.nodes += 1;
+    }
+
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        Some(&mut self.depth)
+    }
+
+    #[inline]
+    fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
+        let local = bounds::type_known_use(orig)
+            .map(|u| {
+                let su = bounds::shift_local_use(u, at.local, self.by);
+                (su.bound, su.has_wk, su.uses)
+            });
+        let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
+        Rc::new_with_head(mapped, head)
+    }
+
+    #[inline]
+    fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
+        debug_assert!(!matches!(mapped, Term::Var(_)));
+        let local = bounds::term_known_use(orig)
+            .map(|u| {
+                let su = bounds::shift_local_use(u, at.local, self.by);
+                (su.bound, su.has_wk, su.uses)
+            });
+        let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
+        Rc::new_with_head(mapped, head)
+    }
 
     fn changes(&mut self) -> &mut u64 {
         &mut self.changes
@@ -1450,10 +1543,17 @@ impl Mapper for ShiftLocal {
 struct ShiftGlobal {
     by: u32,
     changes: u64,
+    nodes: u64,
+    depth: u32,
     memo: NodeMemo,
 }
 
 impl ShiftGlobal {
+    #[inline]
+    fn new(by: u32) -> Self {
+        ShiftGlobal { by, changes: 0, nodes: 0, depth: 0, memo: NodeMemo::default() }
+    }
+
     fn var(&mut self, v: GlobalVar, at: Depths) -> GlobalVar {
         match v.as_index() {
             // `by` is nonzero here, so a free variable is always renumbered.
@@ -1468,10 +1568,43 @@ impl ShiftGlobal {
     }
 }
 
+impl Drop for ShiftGlobal {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes != 0 {
+            crate::stats::shift_global_nodes(self.nodes);
+        }
+    }
+}
+
 impl Mapper for ShiftGlobal {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "shift_global";
-    const COUNT_NODES: Option<fn(u64)> = Some(crate::stats::shift_global_nodes);
+
+    #[inline(always)]
+    fn count_node(&mut self) {
+        self.nodes += 1;
+    }
+
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        Some(&mut self.depth)
+    }
+
+    #[inline]
+    fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
+        let g = Rc::head(orig).global().map(|gb| if gb > at.global { gb.saturating_add(self.by) } else { gb });
+        let head = crate::rc::Head::with_parts(Rc::head(orig).local(), g);
+        Rc::new_with_head(mapped, head)
+    }
+
+    #[inline]
+    fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
+        debug_assert!(!matches!(mapped, Term::Var(_)));
+        let g = Rc::head(orig).global().map(|gb| if gb > at.global { gb.saturating_add(self.by) } else { gb });
+        let head = crate::rc::Head::with_parts(Rc::head(orig).local(), g);
+        Rc::new_with_head(mapped, head)
+    }
 
     fn changes(&mut self) -> &mut u64 {
         &mut self.changes
@@ -1643,7 +1776,7 @@ pub(crate) fn shift_global_tables(
     by: u32,
 ) -> (Motives, Branches) {
     let at = Depths::default();
-    let mut m = ShiftGlobal { by, changes: 0, memo: NodeMemo::default() };
+    let mut m = ShiftGlobal::new(by);
     let mo = map_motives(motives, &mut m, at);
     let br = map_branches(branches, &mut m, at);
     (mo, br)
@@ -1770,10 +1903,10 @@ impl<K: Copy + Eq + std::hash::Hash> Lifted<K> {
         }
         let mut out = Rc::clone(payload);
         if at.local != 0 {
-            out = sub_tm(&out, &mut ShiftLocal { by: at.local, changes: 0, memo: NodeMemo::default() }, Depths::default());
+            out = sub_tm(&out, &mut ShiftLocal::new(at.local), Depths::default());
         }
         if at.global != 0 {
-            out = sub_tm(&out, &mut ShiftGlobal { by: at.global, changes: 0, memo: NodeMemo::default() }, Depths::default());
+            out = sub_tm(&out, &mut ShiftGlobal::new(at.global), Depths::default());
         }
         if at.univ != 0 {
             out = sub_tm(&out, &mut ShiftUniv { by: at.univ, changes: 0, memo: NodeMemo::default() }, Depths::default());
@@ -1788,14 +1921,48 @@ impl<K: Copy + Eq + std::hash::Hash> Lifted<K> {
 struct SubstLocal<'a> {
     delta: &'a LocalSubst,
     changes: u64,
+    nodes: u64,
+    depth: u32,
     lifted: Lifted<usize>,
     memo: NodeMemo,
+}
+
+impl<'a> SubstLocal<'a> {
+    #[inline]
+    fn new(delta: &'a LocalSubst) -> Self {
+        SubstLocal {
+            delta,
+            changes: 0,
+            nodes: 0,
+            depth: 0,
+            lifted: Lifted::default(),
+            memo: NodeMemo::default(),
+        }
+    }
+}
+
+impl Drop for SubstLocal<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes != 0 {
+            crate::stats::local_subst_nodes(self.nodes);
+        }
+    }
 }
 
 impl Mapper for SubstLocal<'_> {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "apply_local";
-    const COUNT_NODES: Option<fn(u64)> = Some(crate::stats::local_subst_nodes);
+
+    #[inline(always)]
+    fn count_node(&mut self) {
+        self.nodes += 1;
+    }
+
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        Some(&mut self.depth)
+    }
 
     fn changes(&mut self) -> &mut u64 {
         &mut self.changes
@@ -1873,16 +2040,52 @@ struct InstTop<'a> {
     payload: &'a Term,
     by: u32,
     changes: u64,
+    nodes: u64,
+    depth: u32,
     /// The payload as a node, made at its first occurrence.
     node: Option<Rc<Term>>,
     lifted: Lifted<()>,
     memo: NodeMemo,
 }
 
+impl<'a> InstTop<'a> {
+    #[inline]
+    fn new(payload: &'a Term, by: u32) -> Self {
+        InstTop {
+            payload,
+            by,
+            changes: 0,
+            nodes: 0,
+            depth: 0,
+            node: None,
+            lifted: Lifted::default(),
+            memo: NodeMemo::default(),
+        }
+    }
+}
+
+impl Drop for InstTop<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes != 0 {
+            crate::stats::local_subst_nodes(self.nodes);
+        }
+    }
+}
+
 impl Mapper for InstTop<'_> {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "inst_top";
-    const COUNT_NODES: Option<fn(u64)> = Some(crate::stats::local_subst_nodes);
+
+    #[inline(always)]
+    fn count_node(&mut self) {
+        self.nodes += 1;
+    }
+
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        Some(&mut self.depth)
+    }
 
     fn changes(&mut self) -> &mut u64 {
         &mut self.changes
@@ -2387,7 +2590,7 @@ macro_rules! ops {
 
             /// Apply a local substitution `δ` (`self` scoped in δ's target).
             pub fn apply_local(&self, delta: &LocalSubst) -> $ty {
-                $map(self, &mut SubstLocal { delta, changes: 0, lifted: Lifted::default(), memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut SubstLocal::new(delta), Depths::default())
             }
 
             /// Apply a global substitution `σ`.
@@ -2399,7 +2602,7 @@ macro_rules! ops {
             /// `Γ, x`, `s` and the result in `Γ, Δ` with `|Δ| = by`. See
             /// [`InstTop`].
             pub fn inst_top(&self, by: u32, payload: &Term) -> $ty {
-                $map(self, &mut InstTop { payload, by, changes: 0, node: None, lifted: Lifted::default(), memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut InstTop::new(payload, by), Depths::default())
             }
 
             /// [`Self::inst_top`] below `cutoff` binders that stay fixed:
@@ -2410,7 +2613,7 @@ macro_rules! ops {
             pub fn inst_top_above(&self, by: u32, cutoff: u32, payload: &Term) -> $ty {
                 $map(
                     self,
-                    &mut InstTop { payload, by, changes: 0, node: None, lifted: Lifted::default(), memo: NodeMemo::default() },
+                    &mut InstTop::new(payload, by),
                     Depths { local: cutoff, ..Depths::default() },
                 )
             }
@@ -2420,7 +2623,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut ShiftLocal::new(by), Depths::default())
             }
 
             /// Weaken the local context by `by` entries between existing
@@ -2431,7 +2634,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths { local: cutoff, ..Depths::default() })
+                $map(self, &mut ShiftLocal::new(by), Depths { local: cutoff, ..Depths::default() })
             }
 
             /// Weaken the global context by `by` bindings.
@@ -2439,7 +2642,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftGlobal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut ShiftGlobal::new(by), Depths::default())
             }
 
             /// Weaken the universe context by `by` variables.
@@ -2474,7 +2677,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftGlobal { by, changes: 0, memo: NodeMemo::default() }, Depths { global: cutoff, ..Depths::default() })
+                $map(self, &mut ShiftGlobal::new(by), Depths { global: cutoff, ..Depths::default() })
             }
 
             /// Rename every free global variable through `map`, which sees
@@ -2629,7 +2832,7 @@ impl LocalCtx {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_ctx(self, &mut ShiftGlobal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_ctx(self, &mut ShiftGlobal::new(by), Depths::default())
     }
 
     /// [`Self::shift_global`] between existing bindings: the innermost
@@ -2638,7 +2841,7 @@ impl LocalCtx {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_ctx(self, &mut ShiftGlobal { by, changes: 0, memo: NodeMemo::default() }, Depths { global: cutoff, ..Depths::default() })
+        map_ctx(self, &mut ShiftGlobal::new(by), Depths { global: cutoff, ..Depths::default() })
     }
 
     pub fn shift_univ(&self, by: u32) -> LocalCtx {
@@ -2674,7 +2877,7 @@ impl LocalSubst {
 
     /// Composition `self ∘ other`: `t[self][other] == t[self.compose(other)]`.
     pub fn compose(&self, other: &LocalSubst) -> LocalSubst {
-        map_subst(self, &mut SubstLocal { delta: other, changes: 0, lifted: Lifted::default(), memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut SubstLocal::new(other), Depths::default())
     }
 
     pub fn apply_univ(&self, phi: &[Level]) -> LocalSubst {
@@ -2689,14 +2892,14 @@ impl LocalSubst {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_subst(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut ShiftLocal::new(by), Depths::default())
     }
 
     pub fn shift_global(&self, by: u32) -> LocalSubst {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_subst(self, &mut ShiftGlobal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut ShiftGlobal::new(by), Depths::default())
     }
 }
 
@@ -2967,7 +3170,7 @@ mod tests {
 
         // `inst_top` has one payload, by value: one node for it per depth.
         let top = |t: &Rc<Term>| {
-            let mut m = InstTop { payload: &open, by: 1, changes: 0, node: None, lifted: Lifted::default(), memo: NodeMemo::default() };
+            let mut m = InstTop::new(&open, 1);
             sub_tm(t, &mut m, Depths::default())
         };
         let (f, a) = children(&top(&flat));
@@ -2985,7 +3188,7 @@ mod tests {
     }
 
     fn subst_local(delta: &LocalSubst) -> SubstLocal<'_> {
-        SubstLocal { delta, changes: 0, lifted: Lifted::default(), memo: NodeMemo::default() }
+        SubstLocal::new(delta)
     }
 
     #[test]

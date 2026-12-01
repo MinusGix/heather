@@ -474,7 +474,11 @@ impl Term {
     /// (substitution, `subst.rs` §Keeping a shared DAG shared).
     pub fn var_rc(i: u32) -> Rc<Term> {
         if i >= INTERNED_LOCAL_VARS {
-            return Rc::new(Term::Var(LocalVar(i)));
+            let uses = if i < crate::rc::USES_BITS { 1u64 << i } else { 0 };
+            return Rc::new_with_head(
+                Term::Var(LocalVar(i)),
+                crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses)), Some(0)),
+            );
         }
         LOCAL_VAR_LEAVES.with(|leaves| {
             let mut leaves = leaves.borrow_mut();
@@ -502,7 +506,13 @@ impl Term {
             // Grow geometrically, so a context deepening one binder at a time
             // does not come back here per binder.
             let want = len.max(have * 2).max(64).min(INTERNED_LOCAL_VARS);
-            leaves.extend((have..want).map(|i| Rc::new(Term::Var(LocalVar(i)))));
+            leaves.extend((have..want).map(|i| {
+                let uses = if i < crate::rc::USES_BITS { 1u64 << i } else { 0 };
+                Rc::new_with_head(
+                    Term::Var(LocalVar(i)),
+                    crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses)), Some(0)),
+                )
+            }));
         }
     }
 

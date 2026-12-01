@@ -27,11 +27,16 @@ use std::cell::Cell;
 
 macro_rules! counters {
     ($($(#[$m:meta])* $name:ident),* $(,)? ; peaks: $($(#[$pm:meta])* $peak:ident),* $(,)?) => {
-        #[derive(Default)]
         struct Cells { $($name: Cell<u64>,)* $($peak: Cell<u64>,)* }
 
+        impl Cells {
+            const fn new() -> Self {
+                Cells { $($name: Cell::new(0),)* $($peak: Cell::new(0),)* }
+            }
+        }
+
         thread_local! {
-            static CELLS: Cells = Cells::default();
+            static CELLS: Cells = const { Cells::new() };
         }
 
         /// A copyable reading of every counter on this thread.
