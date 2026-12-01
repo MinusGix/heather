@@ -1985,9 +1985,10 @@ fn PathEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(t
         (((ex = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, h0, a, c2)) ∨ YieldEnd(tys, strs, blocks, act, y, inj, h0, l0, next0, fo, no, a, c2))
 }
 
-// The body's simulation, with the shared outputs' ids apart from every slot that may
-// yield to them (`SharesOk`): The body's simulation, without it is false (see the
-// report), and `place`'s routine starts with no frames, where it holds.
+// The body's simulation, given the shared outputs' ids apart from every
+// slot that may yield to them (`SharesOk`): without it the statement is
+// false (a yield's copies could overwrite their own sources), and a
+// routine starts with no frames, where it holds.
 fn BodySimOk(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
     tail: Leave, rp: List<Var> → Type, lo, hi: Nat, fuel: Nat, b: body::Body) → Type
 {
