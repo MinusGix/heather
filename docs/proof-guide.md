@@ -45,6 +45,16 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   calc { a + 0 = a := refl, = b := h, }
   ```
 - **Derived congruences:** `generate congruences(T);` (`import derive;`) emits `T::cong_Ctor`.
+- **Derived constructor and record laws** (`import derive;`):
+  `generate injections(T);` emits `T::C_inj_f(e)` (`C(…) = C(…)` gives the
+  field `f`'s equation), `generate disjointness(T);` emits `T::C_ne_D()`
+  (`C` declared before `D`), and `generate ext(R);` emits `R::ext(a, b,
+  f_eq, …)` over a record's relevant fields (squashed and `IsTrue`-witness
+  fields are skipped) and `R::cong_f(p)`.
+- **Derived `Decide` for a proposition definition:** `generate decidable(F);`
+  (`import derive;`) for `fn F(…) → Type { body }` built from decidable parts
+  emits `F::decision` and `instance Decide<F(…)>`, so `decide` and `if F(x)`
+  reach `F` by name. Prefer it to a hand-written `F_dec`.
 - **Derived decidable equality:** `generate decidable_eq(T);` (`import derive;`)
   emits `T::same`, `same_self`, `same_sound`, `same_reflects`, `ne_of_same`,
   `eq_dec` and the `DecEq<T>`/`Decide<a = b>` instances (fields need their own

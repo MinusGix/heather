@@ -46,6 +46,8 @@ const MODULES: &[(&str, &str)] = &[
     ("ring", include_str!("../../../lib/std/tactic/ring.hthr")),
     ("big_operator", include_str!("../../../lib/std/algebra/big_operator.hthr")),
     ("linarith", include_str!("../../../lib/std/tactic/linarith.hthr")),
+    ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
+    ("derive", include_str!("../../../lib/std/tactic/derive.hthr")),
     ("rat", include_str!("../../../lib/std/num/rat.hthr")),
     ("lattice", include_str!("../../../lib/std/algebra/lattice.hthr")),
     ("dyadic", include_str!("../../../lib/std/num/float/dyadic.hthr")),

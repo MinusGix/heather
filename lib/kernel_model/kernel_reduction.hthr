@@ -21,6 +21,7 @@ import logic;
 import bool;
 import nat;
 import option;
+import derive;
 
 // The two projections out of a pair.
 inductive Proj { PFst, PSnd }
@@ -98,18 +99,10 @@ theorem same_false_of_lt(i, k: Nat, h: i < k): i.same(k) = False {
     }(refl)
 }
 
-theorem Tm::cong_lam({a, b: Tm}, p: a = b): Lam(a) = Lam(b) { rewrite(p, refl) }
-theorem Tm::cong_succ({a, b: Tm}, p: a = b): NSucc(a) = NSucc(b) { rewrite(p, refl) }
-theorem Tm::cong_app({f, g, a, b: Tm}, p: f = g, q: a = b): App(f, a) = App(g, b) {
-    rewrite p, q;
-}
-theorem Tm::cong_rec({z, z2, s, s2, n, n2: Tm}, p: z = z2, q: s = s2, r: n = n2):
-        NRec(z, s, n) = NRec(z2, s2, n2) {
-    rewrite p, q, r;
-}
-theorem Tm::cong_pair({a, b, c, d: Tm}, p: a = b, q: c = d): SPair(a, c) = SPair(b, d) {
-    rewrite p, q;
-}
+// Each constructor's congruence (`derive`'s `congruences`): `Tm::cong_Lam`,
+// `cong_App`, `cong_NSucc`, `cong_NRec`, `cong_SPair`, …, its sides implicit.
+generate congruences(Tm);
+
 theorem Tm::cong_proj(pr: Proj, {a, b: Tm}, p: a = b): SProj(pr, a) = SProj(pr, b) { rewrite(p, refl) }
 theorem Tm::cong_run(c: Nat, {a, b: Tm}, p: a = b): NRun(c, a) = NRun(c, b) { rewrite(p, refl) }
 
@@ -120,15 +113,15 @@ theorem Tm::open_lc(self t: Tm): (d, k: Nat) → t.Lc(d) → d <= k → (u: Tm) 
             j(sym(same_false_of_lt(i, k, (i + 1).le_trans(d, k, h, le))),
               λ y p => Tm::bv_or(y, u, i) = Bv(i), refl),
         Fv(_) => λ d k h le u => refl,
-        Lam(b) => λ d k h le u => Tm::cong_lam(b.open_lc(d + 1, k + 1, h, le, u)),
+        Lam(b) => λ d k h le u => Tm::cong_Lam(b.open_lc(d + 1, k + 1, h, le, u)),
         App(f, a) => λ d k h le u =>
-            Tm::cong_app(f.open_lc(d, k, h.left, le, u), a.open_lc(d, k, h.right, le, u)),
+            Tm::cong_App(f.open_lc(d, k, h.left, le, u), a.open_lc(d, k, h.right, le, u)),
         NZero => λ d k h le u => refl,
-        NSucc(p) => λ d k h le u => Tm::cong_succ(p.open_lc(d, k, h, le, u)),
+        NSucc(p) => λ d k h le u => Tm::cong_NSucc(p.open_lc(d, k, h, le, u)),
         NRec(z, s, n) => λ d k h le u =>
-            Tm::cong_rec(z.open_lc(d, k, h.left, le, u), s.open_lc(d, k, h.right.left, le, u),
+            Tm::cong_NRec(z.open_lc(d, k, h.left, le, u), s.open_lc(d, k, h.right.left, le, u),
                          n.open_lc(d, k, h.right.right, le, u)),
-        SPair(a, b) => λ d k h le u => Tm::cong_pair(a.open_lc(d, k, h.left, le, u), b.open_lc(d, k, h.right, le, u)),
+        SPair(a, b) => λ d k h le u => Tm::cong_SPair(a.open_lc(d, k, h.left, le, u), b.open_lc(d, k, h.right, le, u)),
         SProj(p, w) => λ d k h le u => Tm::cong_proj(p, w.open_lc(d, k, h, le, u)),
         NRun(c, w) => λ d k h le u => Tm::cong_run(c, w.open_lc(d, k, h, le, u)),
     }
@@ -168,16 +161,16 @@ theorem Tm::inst_open_at(self t: Tm, sub: Nat → Tm, closed: (a: Nat) → sub(a
     match t {
         Bv(i) => λ k u => Tm::inst_bv_or(i.same(k), u, i, sub),
         Fv(a) => λ k u => sym(sub(a).open_lc(0, k, closed(a), k.nonneg(), u.inst(sub))),
-        Lam(b) => λ k u => Tm::cong_lam(b.inst_open_at(sub, closed, k + 1, u)),
+        Lam(b) => λ k u => Tm::cong_Lam(b.inst_open_at(sub, closed, k + 1, u)),
         App(f, a) => λ k u =>
-            Tm::cong_app(f.inst_open_at(sub, closed, k, u), a.inst_open_at(sub, closed, k, u)),
+            Tm::cong_App(f.inst_open_at(sub, closed, k, u), a.inst_open_at(sub, closed, k, u)),
         NZero => λ k u => refl,
-        NSucc(p) => λ k u => Tm::cong_succ(p.inst_open_at(sub, closed, k, u)),
+        NSucc(p) => λ k u => Tm::cong_NSucc(p.inst_open_at(sub, closed, k, u)),
         NRec(z, s, n) => λ k u =>
-            Tm::cong_rec(z.inst_open_at(sub, closed, k, u), s.inst_open_at(sub, closed, k, u),
+            Tm::cong_NRec(z.inst_open_at(sub, closed, k, u), s.inst_open_at(sub, closed, k, u),
                          n.inst_open_at(sub, closed, k, u)),
         SPair(a, b) => λ k u =>
-            Tm::cong_pair(a.inst_open_at(sub, closed, k, u), b.inst_open_at(sub, closed, k, u)),
+            Tm::cong_SPair(a.inst_open_at(sub, closed, k, u), b.inst_open_at(sub, closed, k, u)),
         SProj(p, w) => λ k u => Tm::cong_proj(p, w.inst_open_at(sub, closed, k, u)),
         NRun(c, w) => λ k u => Tm::cong_run(c, w.inst_open_at(sub, closed, k, u)),
     }
@@ -690,14 +683,14 @@ theorem Tm::inst_ground(self t: Tm, sub: Nat → Tm): t.Ground() → t.inst(sub)
     match t {
         Bv(_) => λ q => refl,
         Fv(_) => λ q => false_elim(q),
-        Lam(b) => λ q => Tm::cong_lam(b.inst_ground(sub, q)),
-        App(f, a) => λ q => Tm::cong_app(f.inst_ground(sub, q.left), a.inst_ground(sub, q.right)),
+        Lam(b) => λ q => Tm::cong_Lam(b.inst_ground(sub, q)),
+        App(f, a) => λ q => Tm::cong_App(f.inst_ground(sub, q.left), a.inst_ground(sub, q.right)),
         NZero => λ q => refl,
-        NSucc(p) => λ q => Tm::cong_succ(p.inst_ground(sub, q)),
+        NSucc(p) => λ q => Tm::cong_NSucc(p.inst_ground(sub, q)),
         NRec(z, s, n) => λ q =>
-            Tm::cong_rec(z.inst_ground(sub, q.left), s.inst_ground(sub, q.right.left),
+            Tm::cong_NRec(z.inst_ground(sub, q.left), s.inst_ground(sub, q.right.left),
                          n.inst_ground(sub, q.right.right)),
-        SPair(a, b) => λ q => Tm::cong_pair(a.inst_ground(sub, q.left), b.inst_ground(sub, q.right)),
+        SPair(a, b) => λ q => Tm::cong_SPair(a.inst_ground(sub, q.left), b.inst_ground(sub, q.right)),
         SProj(p, w) => λ q => Tm::cong_proj(p, w.inst_ground(sub, q)),
         NRun(c, w) => λ q => Tm::cong_run(c, w.inst_ground(sub, q)),
     }

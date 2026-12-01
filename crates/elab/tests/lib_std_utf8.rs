@@ -37,6 +37,8 @@ const MODULES: &[(&str, &str)] = &[
     ("bitvec", include_str!("../../../lib/std/bitvec/bitvec.hthr")),
     ("char", include_str!("../../../lib/std/text/char.hthr")),
     ("string", include_str!("../../../lib/std/text/string.hthr")),
+    ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
+    ("derive", include_str!("../../../lib/std/tactic/derive.hthr")),
     ("utf8", include_str!("../../../lib/std/text/utf8.hthr")),
 ];
 

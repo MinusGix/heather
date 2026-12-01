@@ -4,7 +4,7 @@ status: open
 labels: [stdlib,frontend,syntax,elaboration,design]
 area: heather-in-heather
 created: 2026-09-18
-updated: 2026-09-18
+updated: 2026-12-01
 ---
 
 `Char` and `String` as specification types, with literals. Design record:
@@ -65,3 +65,4 @@ separate `Utf8` spec type with the encode/decode iso in a later round.
 - 2026-09-18: Round 2 landed 2026-09-18: `lib/std/text/utf8.hthr` with theorems 1–6; the strictness theorem is [[utf8-encode-decode-strictness]]; the fuel-shaped decoder is [[list-course-of-values-recursion]]; conversion finding [[utf8-decode-conversion-blowup]].
 - 2026-09-18: Theorem 7 closed 2026-09-18 ([[utf8-encode-decode-strictness]]), and theorem 8 with it: `Utf8` and `String` are mutually inverse presentations. docs/library/string-char-design.md §5.6.
 - 2026-11-05: gardener: cites a file it shares with [[wf-nested-match-motive-synthesis-kernel-refusal]] (`lib/std/text/utf8.hthr`).
+- 2026-12-01: Follow-ups [[derive-decide-instances]] and [[derive-record-injectivity-congruence]] landed as generators (`generate decidable`, `ext`, `injections`), but `char`/`string` sit upstream of `derive`, so `scalar`'s instance and `code_injective`/`chars_injective` stay hand-written: [[derive-for-core-types]].

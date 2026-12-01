@@ -883,9 +883,9 @@ publishes all of them where the generator was invoked, or none.
   the statements are the same up to the names' case; `cong_proj` and
   `cong_run` differ, since the hand-written ones hold their non-`Tm` field
   fixed (`cong_proj(pr, p)`) where the generated one varies every field. The
-  library is not migrated in this round: the kernel model would import the
-  tactic protocol for five one-line lemmas, and its 46 call sites cite the
-  hand-written shapes.
+  library was not migrated in this round; it is since (2026-12-01, §30):
+  the kernel model runs `generate congruences(Tm)` and keeps only
+  `cong_proj`/`cong_run` by hand.
 - **Cost.** As for tactics: evaluating the generator between requests
   dominates, and each member then costs what the same declaration written in
   source costs. A generator's output is not imaged separately; the module's
@@ -1196,3 +1196,64 @@ additions serve it, and neither is specific to it:
   parameterless ones, §19) and `String`/`Char` fields (no `same` there).
   Adopted for `BVExpr` (`lib/std/tactic/bv_normalize.hthr`), whose
   hand-written `same` and 120-line `same_sound` it replaces.
+
+## 30. Generated instances with parameters; record and constructor laws (2026-12-01)
+
+- **`AsInstance` members may take parameters.** A member `Decl(AsInstance(class,
+  args, []), name, params, result, body)` with parameters is published as the
+  function `name(params) → result`, and its instance as `instance(x, …)
+  class<args…> { field := name(x, …).field, … }`: the parameters are the
+  instance's value binders (`docs/language/classes/value-generic-instances-design.md`),
+  their types leaves under the binders before them, and `args` are reified
+  under the last parameter rather than at the root. The parameters must be
+  explicit (the instance's fields call the function positionally); an
+  implicit one is refused. A parameterless member is the `def` it was.
+- **Keying a leaf carrier.** A written instance is keyed by its carrier's
+  spelling (`head_name`), and a generated carrier is spelled by a leaf, which
+  spells no head. `Classes::host_leaf_carrier` reads the head off the type
+  the leaf holds instead: the global at the head of its application spine,
+  by its qualified key and its name within its module (`Rat::Lt`), so
+  `Decide<Rat::Lt(x, y)>` generated is keyed, named (`Rat::Lt::Decide`) and
+  resolved exactly as the same instance written in source. A leaf whose
+  type has no global at its head falls back to the old route (an arrow is
+  still keyed as `#Fn`).
+- **The customer: `decidable(F)`** (`lib/std/tactic/derive.hthr`,
+  `issues/derive-decide-instances.md`). For `fn F(x: A, …) → Type { body }`
+  it opens `F`'s value (`Body`, then `Open` per `λ`), has the `:= infer`
+  search (`Synth`) find `Decide<body>`, and publishes the dictionary as `fn
+  F::decision(x, …) → Decide<F(x, …)>` with the instance above. The search
+  already reads through the connective instances, `Nat`/`Int` order and
+  equality, derived `Decide<a = b>` instances, and a definition one level
+  down whose own head has an instance. Refused: a body that does not decide,
+  naming the first part no instance decides, depth first (a `∀` by itself,
+  an implication by its sides); a non-definition. Because a view names a
+  global by its base name, the generator recovers the qualified spelling
+  `F::decision` needs as the member of a parameter's type that `Lookup`
+  resolves back to `F` (`Rat::Lt` from `x: Rat`), else the bare name.
+  Adopted for `Rat::Lt` (which had no instance), `SInt::Lt`/`Le`,
+  `Format::MaxEven`/`TieStays`/`Over`/`Under`, the last three replacing
+  hand-written `tie_stays_dec`/`over_dec`/`under_dec` bodies with
+  `decide<…>()`. Not adopted: `Format::over_dir_dec`/`under_dir_dec`, whose
+  callers' `match` abstracts the decision's own call out of a goal reached
+  through `project_dir_at`, which a dictionary projection no longer
+  exposes.
+- **`injections(T)` and `disjointness(T)`**, built members: `T::C_inj_f({…1},
+  {…2}, e: C(…1) = C(…2)): f1 = f2` per field, proved by `Inj` (§25), and
+  `T::C_ne_D({…1}, {…2}): ¬(C(…1) = D(…2))` per pair of constructors, `C`
+  declared first, proved by `λ e => absurd(e)` (`Absurd`). `False` comes
+  from the domain of `false_elim<T>`'s type: the name `False` in a term's
+  place is `Bool`'s constructor, and the kernel's empty type has no code to
+  apply.
+- **`ext(R)`**, written as source: `R::ext(a, b: R, f_eq: a.f = b.f, …): a
+  = b` over the relevant fields and `R::cong_f({a, b: R}, p: a = b): a.f =
+  b.f` per relevant field. A field's type is read off a `Cases` split of a
+  local `a: R` (records have no projection globals to infer, and `Ctors`
+  gives a dependent field no type). Irrelevant: a type at which two fresh
+  locals are `Defeq` (`∥A∥`, `True`), which needs no equation; a witness: a
+  type whose head unfolds, through definitions' bodies, to `IsTrue`, equated
+  by `witness_unique` after the relevant fields are substituted. Proof:
+  `match` both sides, `subst` each equation. Adopted for `Utf8`
+  (`utf8::bytes_injective`, a hand `j` over `is_true_unique`, becomes
+  `Utf8::ext`). `Char` and `String` are upstream of `derive` (it imports
+  them), so their `code_injective`/`chars_injective` stay by hand, as do
+  `list`'s `cons_inj`/`nil_ne_cons`.
