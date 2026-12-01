@@ -711,55 +711,17 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         semantic.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
         let position: std::collections::HashMap<&str, usize> =
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
-        let mut checked = vec![false; modules.len()];
-        let mut pending: Vec<usize> = (0..modules.len()).collect();
-        while !pending.is_empty() {
-            let ready = |i: usize, checked: &[bool]| {
-                imports[i].iter().all(|d| position.get(d.as_str()).is_none_or(|&j| checked[j]))
-            };
-            let first_ready = pending.iter().position(|&i| ready(i, &checked));
-            let has_second_ready = first_ready.is_some_and(|pos| {
-                pending[pos + 1..].iter().any(|&i| ready(i, &checked))
-            });
-            let pick = if has_second_ready {
-                pending
-                    .iter()
-                    .position(|&i| {
-                        ready(i, &checked)
-                            && !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
-                    })
-                    .or(first_ready)
-                    .unwrap_or(0)
-            } else {
-                first_ready.unwrap_or(0)
-            };
-            let i = pending.remove(pick);
-            checked[i] = true;
-            let m = &modules[i];
-            elab.reset_value_metrics();
-            let outcome = semantic.check_with_imports(&mut elab, m, lint_profiles[i], Some(&imports[i]));
-            if report_metrics {
-                if let Some(snapshot) = elab.value_metrics() {
-                    eprintln!("value metrics {}: {snapshot:?}", display_path(&m.path, path));
-                }
-                // The typing seam's conversion-miss table for this module
-                // (non-empty only under the `value-metrics` feature). A
-                // replayed import records nothing, so with `--cache` the
-                // excerpts are the root module's own.
-                if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
-                    eprint!("{report}");
-                }
-            }
+        let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
             for notice in &outcome.notices {
                 eprintln!("{notice}");
             }
             forced_items += outcome.forced_items;
             // A module refused for its import's failure is not checked, and
             // not reported as ok; the error was that import's, shown with it.
-            if semantic.blocked_by_import(&m.name) {
+            if blocked {
                 root_ok = false;
                 failed = true;
-                continue;
+                return;
             }
             let mut hint = None;
             let errs = if outcome.expected_refusals > 0 {
@@ -801,7 +763,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                 eprintln!("{shown}: {}", color::warning_count(&count, stderr_color));
             }
             if errs.is_empty() {
-                continue;
+                return;
             }
             root_ok = false;
             failed = true;
@@ -838,6 +800,207 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                     "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
                     if n == 1 { "" } else { "s" },
                 );
+            }
+        };
+
+        let max_module_workers: usize = if opts.deny_axioms
+            || report_metrics
+            || opts.only.is_some()
+            || modules.len() <= 1
+            || opts.kernel_workers == Some(1)
+        {
+            1
+        } else {
+            std::env::var("HEATHER_MODULE_WORKERS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .map(|n| n.max(1))
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism()
+                        .map_or(1, |n| n.get())
+                        .min(8)
+                })
+        };
+
+        if max_module_workers > 1 {
+            let n = modules.len();
+            let total_budget = elab.kernel_workers().max(1);
+            let mut remaining_deps = vec![0usize; n];
+            let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+            for i in 0..n {
+                for d in &imports[i] {
+                    if let Some(&j) = position.get(d.as_str())
+                        && j != i
+                    {
+                        remaining_deps[i] += 1;
+                        dependents[j].push(i);
+                    }
+                }
+            }
+            // Critical-path weight: schedule modules on the longest chain first.
+            let mut chain = vec![0usize; n];
+            for i in (0..n).rev() {
+                chain[i] = modules[i].src.len()
+                    + dependents[i].iter().map(|&d| chain[d]).max().unwrap_or(0);
+            }
+            let mut ready_queue: Vec<usize> =
+                (0..n).filter(|&i| remaining_deps[i] == 0).collect();
+            let mut outcomes: Vec<Option<(heather_cli::semantic::ModuleOutcome, bool)>> =
+                (0..n).map(|_| None).collect();
+            let mut next_emit = 0usize;
+            let mut in_flight = 0usize;
+            let mut total_done = 0usize;
+            let collect_timings = heather_elab::stats::collecting();
+
+            std::thread::scope(|scope| {
+                let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+                while total_done < n {
+                    while in_flight < max_module_workers && !ready_queue.is_empty() {
+                        // Pick the highest critical-path ready module, preferring one not
+                        // currently locked by another process when alternatives exist.
+                        let pick_pos = if ready_queue.len() >= 2 {
+                            ready_queue
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &i)| {
+                                    !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
+                                })
+                                .max_by_key(|&(_, &i)| (chain[i], std::cmp::Reverse(i)))
+                                .or_else(|| {
+                                    ready_queue
+                                        .iter()
+                                        .enumerate()
+                                        .max_by_key(|&(_, &i)| (chain[i], std::cmp::Reverse(i)))
+                                })
+                                .map(|(pos, _)| pos)
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        let i = ready_queue.swap_remove(pick_pos);
+                        let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
+                        let worker_kw = (total_budget / wave).max(1);
+                        match semantic.prepare_parallel(
+                            &mut elab,
+                            i,
+                            &modules[i],
+                            lint_profiles[i],
+                            Some(&imports[i]),
+                            worker_kw,
+                        ) {
+                            heather_cli::semantic::ParallelPlan::Done(outcome) => {
+                                let blocked = semantic.blocked_by_import(&modules[i].name);
+                                outcomes[i] = Some((outcome, blocked));
+                                total_done += 1;
+                                for &d in &dependents[i] {
+                                    remaining_deps[d] -= 1;
+                                    if remaining_deps[d] == 0 {
+                                        ready_queue.push(d);
+                                    }
+                                }
+                                while next_emit < n && outcomes[next_emit].is_some() {
+                                    let (out, blk) = outcomes[next_emit].take().unwrap();
+                                    emit_outcome(&modules[next_emit], out, blk);
+                                    next_emit += 1;
+                                }
+                            }
+                            heather_cli::semantic::ParallelPlan::Serial => {
+                                let outcome = semantic.check_with_imports(
+                                    &mut elab,
+                                    &modules[i],
+                                    lint_profiles[i],
+                                    Some(&imports[i]),
+                                );
+                                let blocked = semantic.blocked_by_import(&modules[i].name);
+                                outcomes[i] = Some((outcome, blocked));
+                                total_done += 1;
+                                for &d in &dependents[i] {
+                                    remaining_deps[d] -= 1;
+                                    if remaining_deps[d] == 0 {
+                                        ready_queue.push(d);
+                                    }
+                                }
+                                while next_emit < n && outcomes[next_emit].is_some() {
+                                    let (out, blk) = outcomes[next_emit].take().unwrap();
+                                    emit_outcome(&modules[next_emit], out, blk);
+                                    next_emit += 1;
+                                }
+                            }
+                            heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
+                                in_flight += 1;
+                                let tx = tx.clone();
+                                scope.spawn(move || {
+                                    let done = prepared.execute(collect_timings);
+                                    let _ = tx.send(done);
+                                });
+                            }
+                        }
+                    }
+                    if total_done == n || in_flight == 0 {
+                        break;
+                    }
+                    let done = rx.recv().expect("module worker finished");
+                    in_flight -= 1;
+                    let idx = done.index;
+                    let outcome = semantic.commit_parallel(done);
+                    let blocked = semantic.blocked_by_import(&modules[idx].name);
+                    outcomes[idx] = Some((outcome, blocked));
+                    total_done += 1;
+                    for &d in &dependents[idx] {
+                        remaining_deps[d] -= 1;
+                        if remaining_deps[d] == 0 {
+                            ready_queue.push(d);
+                        }
+                    }
+                    while next_emit < n && outcomes[next_emit].is_some() {
+                        let (out, blk) = outcomes[next_emit].take().unwrap();
+                        emit_outcome(&modules[next_emit], out, blk);
+                        next_emit += 1;
+                    }
+                }
+            });
+        } else {
+            let mut checked = vec![false; modules.len()];
+            let mut pending: Vec<usize> = (0..modules.len()).collect();
+            while !pending.is_empty() {
+                let ready = |i: usize, checked: &[bool]| {
+                    imports[i].iter().all(|d| position.get(d.as_str()).is_none_or(|&j| checked[j]))
+                };
+                let first_ready = pending.iter().position(|&i| ready(i, &checked));
+                let has_second_ready = first_ready.is_some_and(|pos| {
+                    pending[pos + 1..].iter().any(|&i| ready(i, &checked))
+                });
+                let pick = if has_second_ready {
+                    pending
+                        .iter()
+                        .position(|&i| {
+                            ready(i, &checked)
+                                && !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
+                        })
+                        .or(first_ready)
+                        .unwrap_or(0)
+                } else {
+                    first_ready.unwrap_or(0)
+                };
+                let i = pending.remove(pick);
+                checked[i] = true;
+                let m = &modules[i];
+                elab.reset_value_metrics();
+                let outcome = semantic.check_with_imports(&mut elab, m, lint_profiles[i], Some(&imports[i]));
+                if report_metrics {
+                    if let Some(snapshot) = elab.value_metrics() {
+                        eprintln!("value metrics {}: {snapshot:?}", display_path(&m.path, path));
+                    }
+                    // The typing seam's conversion-miss table for this module
+                    // (non-empty only under the `value-metrics` feature). A
+                    // replayed import records nothing, so with `--cache` the
+                    // excerpts are the root module's own.
+                    if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
+                        eprint!("{report}");
+                    }
+                }
+                let blocked = semantic.blocked_by_import(&m.name);
+                emit_outcome(m, outcome, blocked);
             }
         }
         if root_ok && opts.only.is_some() {

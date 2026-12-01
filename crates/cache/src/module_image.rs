@@ -443,6 +443,7 @@ impl From<std::io::Error> for ModuleCacheError {
 /// (issues/showcase-harness.md). The budget is what that history costs.
 pub const DEFAULT_RETAIN_BYTES: u64 = 4 << 30;
 
+#[derive(Clone)]
 pub struct ModuleImageCache {
     dir: PathBuf,
     limits: ModuleImageLimits,

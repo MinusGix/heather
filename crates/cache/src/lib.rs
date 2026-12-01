@@ -14,9 +14,9 @@
 //! kernel, never inside it: the kernel stays at zero dependencies and knows
 //! nothing about any of this.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use heather_elab::gate::{GateItem, KernelGate};
 use heather_kernel::term::GlobalCtx;
@@ -138,8 +138,13 @@ pub const STATEMENT_ENTRY: &str = "<statement>";
 /// The name column of a whole-replay verdict ([`KernelGate::replay_accepted`]).
 pub const REPLAY_ENTRY: &str = "<replay>";
 
-struct Inner {
+struct Shared {
     store: Store,
+    counts: Counts,
+}
+
+#[derive(Default)]
+struct PrefixState {
     /// Interface hash per Ψ binding, in binding order. `None` is a poisoned
     /// binding (`merkle::Prefix`).
     prefix: Vec<Option<Hash>>,
@@ -162,41 +167,17 @@ struct Inner {
     /// as the asking Ψ has in common with this one. `None` with an empty
     /// prefix.
     mark: Option<heather_kernel::term::GlobalMark>,
-    /// The open questions: identities computed by [`Inner::identify`] for
+    /// The open questions: identities computed by [`PrefixState::identify`] for
     /// declarations `admits` has been asked about and `accepted` has not yet
     /// answered, keyed by the Ψ length they were asked at, then by name and
-    /// opacity. Hashing a declaration is a full render of it — the one thing
-    /// on this path that costs real time — and `accepted` asks the same
-    /// question `admits` asked: immediately after, with the inline gate, or
-    /// at the join of a deferred pass, when many other declarations have
-    /// been asked about since and each is answered against the Ψ snapshot it
-    /// was queued with. A single "last question" memo keyed on Ψ length
-    /// served the first shape and missed the second on every item, so the
-    /// deferred gate hashed everything twice and rebuilt the prefix once per
-    /// module (`issues/merkle-walk-cold-share.md`).
-    ///
-    /// Exactness is what makes this safe to consult before hashing anything:
-    /// an entry is opened by `admits`, closed by the `admits` hit or the
-    /// `accepted` that answers it, and killed by [`KernelGate::abandon`] when
-    /// its declaration fails — the elaborator keeps going after a refused
-    /// declaration, and the next one lands at the same Ψ length. As a belt,
-    /// a second Ψ-landing question at one length kills the first: only one
-    /// declaration can be waiting to land at a position.
+    /// opacity.
     open: BTreeMap<usize, Vec<OpenQuestion>>,
     /// Prefixes of other Ψs this gate was asked about lately, most recent
-    /// last, each with the mark of the Ψ it describes in full. A process
-    /// checking a module DAG asks in turn about its own world and about each
-    /// module's canonical world (`docs/infrastructure/module-dag-design.md` §6), which share
-    /// a prefix and then differ; with one prefix every switch re-hashed
-    /// everything past the shared part, which once a large chain (grind's)
-    /// sat in one world and not the other was seconds per module
-    /// (`issues/grind-closure-cost.md`). `sync` takes whichever of these
-    /// and the current one shares the most with the asking Ψ.
+    /// last, each with the mark of the Ψ it describes in full.
     worlds: Vec<(heather_kernel::term::GlobalMark, Vec<Option<Hash>>)>,
-    counts: Counts,
 }
 
-/// How many other Ψs' prefixes [`Inner::worlds`] keeps.
+/// How many other Ψs' prefixes [`PrefixState::worlds`] keeps.
 const KEPT_WORLDS: usize = 8;
 
 struct OpenQuestion {
@@ -210,7 +191,8 @@ struct OpenQuestion {
 /// every root of a run so that a declaration checked for one file is not
 /// re-checked for the next.
 pub struct Cache {
-    inner: RefCell<Inner>,
+    shared: Arc<Mutex<Shared>>,
+    local: Mutex<PrefixState>,
 }
 
 impl Cache {
@@ -242,39 +224,34 @@ impl Cache {
     /// hashing without the persistence.
     pub fn over(store: Store) -> Cache {
         Cache {
-            inner: RefCell::new(Inner {
+            shared: Arc::new(Mutex::new(Shared {
                 store,
-                prefix: Vec::new(),
-                pending: None,
-                statement: None,
-                mark: None,
-                open: BTreeMap::new(),
-                worlds: Vec::new(),
                 counts: Counts::default(),
-            }),
+            })),
+            local: Mutex::new(PrefixState::default()),
         }
     }
 
     pub fn counts(&self) -> Counts {
-        self.inner.borrow().counts
+        self.shared.lock().unwrap().counts
     }
 
     pub fn entries(&self) -> usize {
-        self.inner.borrow().store.entries.len()
+        self.shared.lock().unwrap().store.entries.len()
     }
 
     /// Write the file back if anything was added, or if this kernel's
     /// section is due a fresh last-used stamp (`store::REFRESH_SECS`): other
     /// kernels sharing the store evict by that stamp.
     pub fn save(&self) -> std::io::Result<()> {
-        let inner = self.inner.borrow();
-        if inner.store.dir.as_os_str().is_empty() {
+        let shared = self.shared.lock().unwrap();
+        if shared.store.dir.as_os_str().is_empty() {
             // `Cache::in_process`: there is no directory to write to.
             return Ok(());
         }
         let now = store::now_secs();
-        if inner.store.wants_save(now) {
-            inner.store.save_at(KERNEL_SEMANTICS, now)?;
+        if shared.store.wants_save(now) {
+            shared.store.save_at(KERNEL_SEMANTICS, now)?;
         }
         Ok(())
     }
@@ -282,12 +259,12 @@ impl Cache {
     /// The interface hashes this cache has computed, in Ψ order. Test-facing:
     /// it is how the statement-vs-proof tests observe what moved.
     pub fn interface_hashes(&self) -> Vec<Option<Hash>> {
-        self.inner.borrow().prefix.clone()
+        self.local.lock().unwrap().prefix.clone()
     }
 
     /// Every check key recorded, in sorted order. Test-facing, same reason.
     pub fn keys(&self) -> Vec<String> {
-        self.inner.borrow().store.entries.keys().cloned().collect()
+        self.shared.lock().unwrap().store.entries.keys().cloned().collect()
     }
 
     /// Recorded entries by name: `name → (check key, interface hash)`.
@@ -297,8 +274,9 @@ impl Cache {
     /// *that* declaration's key move", which is how the red-green rule is
     /// observed at all.
     pub fn recorded(&self) -> std::collections::BTreeMap<String, (String, String)> {
-        self.inner
-            .borrow()
+        self.shared
+            .lock()
+            .unwrap()
             .store
             .entries
             .iter()
@@ -307,21 +285,14 @@ impl Cache {
     }
 
     /// Start a new elaboration against this cache.
-    ///
-    /// The prefix of interface hashes describes **one** Ψ, and each root file
-    /// gets its own fresh elaborator with its own Ψ. Carrying the previous
-    /// root's prefix into the next one would hash new declarations against
-    /// referents they do not have. The stored entries survive — those are
-    /// content-addressed and belong to no particular Ψ — which is the whole
-    /// reason one cache is shared across roots.
     pub fn begin_run(&self) {
-        let mut inner = self.inner.borrow_mut();
-        inner.prefix.clear();
-        inner.pending = None;
-        inner.statement = None;
-        inner.mark = None;
-        inner.open.clear();
-        inner.worlds.clear();
+        let mut local = self.local.lock().unwrap();
+        local.prefix.clear();
+        local.pending = None;
+        local.statement = None;
+        local.mark = None;
+        local.open.clear();
+        local.worlds.clear();
     }
 }
 
@@ -332,7 +303,7 @@ fn is_signature(psi: &GlobalCtx) -> bool {
     psi.consts() == psi.bindings.len()
 }
 
-impl Inner {
+impl PrefixState {
     /// Bring `prefix` up to Ψ's length.
     ///
     /// Bindings normally arrive one at a time through the gate, but not all of
@@ -431,26 +402,18 @@ impl Inner {
     }
 
     /// Interface hash and check key for the item at the gate, or `None` if
-    /// either is unhashable (§3.1: fail closed, never cache).
-    fn identify(&mut self, psi: &GlobalCtx, item: &GateItem<'_>) -> Option<(Hash, Hash)> {
+    /// either is unhashable (§3.1: fail closed, never cache). Also reports
+    /// whether a fresh hash computation occurred (`true` on miss).
+    fn identify(&mut self, psi: &GlobalCtx, item: &GateItem<'_>) -> (bool, Option<(Hash, Hash)>) {
         if !is_signature(psi) {
-            return None;
+            return (false, None);
         }
         let at = psi.bindings.len();
-        // The `admits`/`accepted` pair asks about one declaration in one Ψ;
-        // answering twice would double the run's hashing, which is the whole
-        // of its overhead. An open question is answered without touching the
-        // prefix: at a deferred join, `psi` is the snapshot the declaration
-        // was queued with and the prefix has long since grown past it.
         if let Some(q) = self.open.get(&at).and_then(|qs| {
             qs.iter().find(|q| q.opaque == item.opaque && q.name == item.name)
         }) {
-            return q.answer;
+            return (false, q.answer);
         }
-        // A miss. Questions open at a greater length were asked by a pass
-        // that is not coming back (the join answers in order, and answers
-        // never miss); a Ψ-landing question open at *this* length is a
-        // declaration that never landed.
         self.open.split_off(&(at + 1));
         if let Some(qs) = self.open.get_mut(&at) {
             if item.lands_in_psi {
@@ -458,10 +421,6 @@ impl Inner {
             }
         }
         self.sync(psi);
-        self.counts.hashed += 1;
-        // Hashing a declaration is a full render of it — the one thing on this
-        // path that costs real time, and until now the only thing about it the
-        // cache reported was a count (`docs/infrastructure/instrumentation-design.md` §5).
         heather_elab::stats::count(heather_elab::stats::Counter::CacheHashes);
         let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::CacheHash);
         let binding = item.binding();
@@ -469,21 +428,12 @@ impl Inner {
             eprintln!("merkle-item\t{}\t{}\t{}", item.name, self.prefix.len(), item.opaque);
         }
         let iface = merkle::interface_hash(&self.prefix, &binding);
-        // Recorded for `sync` whether or not it succeeded: the binding lands
-        // at this index either way, and a poisoned entry must be *stored* as
-        // poison so that its dependents fail closed too. Only for an item
-        // that *does* land — a `meta fn` never reaches Ψ, and a pending hash
-        // left behind for it would be absorbed by whatever binding lands at
-        // this index next, mis-describing it to every dependent.
         if item.lands_in_psi {
             self.pending = Some((self.prefix.len(), iface));
         }
         let answer = (|| {
             let iface = iface?;
             let key = merkle::check_key(&self.prefix, item.body, item.opaque, &iface)?;
-            // A check made under an interface boundary is a different
-            // question: the same item may pass transparently and be refused
-            // with bodies withheld (docs/language/interface-definitions-design.md §3).
             let key = match psi.withheld.as_deref() {
                 Some(withheld) => {
                     let mut h = crate::sha256::Sha256::new();
@@ -505,7 +455,7 @@ impl Inner {
             lands_in_psi: item.lands_in_psi,
             answer,
         });
-        answer
+        (true, answer)
     }
 
     /// Close a question: it has been answered (an `admits` hit, or the
@@ -523,113 +473,105 @@ impl Inner {
 
 impl KernelGate for Cache {
     fn admits(&self, psi: &GlobalCtx, item: &GateItem<'_>) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let Some((_, key)) = inner.identify(psi, item) else {
-            inner.counts.checked += 1;
+        let mut local = self.local.lock().unwrap();
+        let (hashed, answer) = local.identify(psi, item);
+        let mut shared = self.shared.lock().unwrap();
+        if hashed {
+            shared.counts.hashed += 1;
+        }
+        let Some((_, key)) = answer else {
+            shared.counts.checked += 1;
             return false;
         };
-        if inner.store.contains(&key) {
-            inner.counts.hits += 1;
+        if shared.store.contains(&key) {
+            shared.counts.hits += 1;
+            drop(shared);
             // A hit ends the question: no `accepted` follows.
-            inner.close(psi, item);
+            local.close(psi, item);
             true
         } else {
-            inner.counts.checked += 1;
+            shared.counts.checked += 1;
             false
         }
     }
 
     fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize]) {
-        let mut inner = self.inner.borrow_mut();
-        // A check that opened a sealed proof leaned on that proof's body,
-        // which no interface hash covers: its verdict is not stored, so a
-        // later run re-checks it against whatever the proof is then
-        // (`issues/theorem-witness-unfolding.md`). A check that opened none
-        // took the same path whatever the sealed proofs are — which theorems
-        // carry one is fixed by their statements — so its key stays sound.
+        let mut local = self.local.lock().unwrap();
         if unsealed.is_empty() {
-            if let Some((iface, key)) = inner.identify(psi, item) {
-                inner.store.insert(key, iface, item.name);
-                // A theorem lands without its proof, and a replay of the
-                // module's image asks about that binding's statement alone
-                // (`admits_statement`). The gate just checked it, as the
-                // first half of this verdict, and its key is one hash of the
-                // interface hash in hand: kept here, the first replay of an
-                // image finds what the build that wrote it knew
-                // (`issues/first-replay-rechecks-what-the-build-checked.md`).
-                // Only where this check is the replay's: an empty context
-                // (the gate does not check a context), nothing withheld
-                // (a replay withholds nothing), a binding that lands.
-                if item.opaque && item.lands_in_psi && item.ctx.len() == 0 && psi.withheld.is_none() {
-                    if let Some(statement) = merkle::statement_key(&inner.prefix, &iface) {
-                        inner.store.insert(statement, iface, STATEMENT_ENTRY);
-                    }
+            let (hashed, answer) = local.identify(psi, item);
+            let stmt_key = if let Some((iface, _)) = answer
+                && item.opaque
+                && item.lands_in_psi
+                && item.ctx.len() == 0
+                && psi.withheld.is_none()
+            {
+                merkle::statement_key(&local.prefix, &iface).map(|sk| (sk, iface))
+            } else {
+                None
+            };
+            local.close(psi, item);
+            drop(local);
+            let mut shared = self.shared.lock().unwrap();
+            if hashed {
+                shared.counts.hashed += 1;
+            }
+            if let Some((iface, key)) = answer {
+                shared.store.insert(key, iface, item.name);
+                if let Some((statement, iface)) = stmt_key {
+                    shared.store.insert(statement, iface, STATEMENT_ENTRY);
                 }
             }
         } else {
-            // `identify` still runs: the binding's interface hash is pending
-            // for `sync` whether or not a verdict is kept.
-            inner.identify(psi, item);
+            let (hashed, _) = local.identify(psi, item);
+            local.close(psi, item);
+            drop(local);
+            if hashed {
+                self.shared.lock().unwrap().counts.hashed += 1;
+            }
         }
-        inner.close(psi, item);
     }
 
     fn abandon(&self, psi: &GlobalCtx) {
-        let mut inner = self.inner.borrow_mut();
+        let mut local = self.local.lock().unwrap();
         let at = psi.bindings.len();
-        inner.open.split_off(&at);
-        // The interface hash a dead question left for `sync` goes with it:
-        // what lands at its index next is some other binding, and one that
-        // lands without asking (an inductive's, a prelude's) would be
-        // described to every dependent by this hash.
-        if inner.pending.as_ref().is_some_and(|(index, _)| *index >= at) {
-            inner.pending = None;
+        local.open.split_off(&at);
+        if local.pending.as_ref().is_some_and(|(index, _)| *index >= at) {
+            local.pending = None;
         }
     }
 
-    /// A statement verdict is "the kernel accepted this binding's statement
-    /// in a context whose interfaces hash thus": the interface hash covers
-    /// the statement and, through its references, everything the statement
-    /// check reads (`merkle::statement_key`).
-    /// A whole module replay, keyed by its caller (the bytes and the world
-    /// under them, `docs/infrastructure/module-dag-design.md` §13). Its interface hashes are
-    /// not taken: the prefix absorbs them lazily if a later declaration asks.
     fn admits_replay(&self, key: &[u8; 32]) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let hit = inner.store.contains(key);
+        let mut shared = self.shared.lock().unwrap();
+        let hit = shared.store.contains(key);
         if hit {
-            inner.counts.replay_hits += 1;
+            shared.counts.replay_hits += 1;
         }
         hit
     }
 
     fn replay_accepted(&self, key: &[u8; 32]) {
-        self.inner.borrow_mut().store.insert(*key, *key, REPLAY_ENTRY);
+        self.shared.lock().unwrap().store.insert(*key, *key, REPLAY_ENTRY);
     }
 
     fn admits_statement(&self, psi: &GlobalCtx, binding: &heather_kernel::term::GlobalBinding) -> bool {
-        let mut inner = self.inner.borrow_mut();
-        let hit = match inner.statement_key(psi, binding) {
-            Some((_, key)) => inner.store.contains(&key),
-            None => false,
-        };
+        let key = self.local.lock().unwrap().statement_key(psi, binding).map(|(_, k)| k);
+        let mut shared = self.shared.lock().unwrap();
+        let hit = key.is_some_and(|k| shared.store.contains(&k));
         if hit {
-            inner.counts.statement_hits += 1;
+            shared.counts.statement_hits += 1;
         } else {
-            inner.counts.statements_checked += 1;
+            shared.counts.statements_checked += 1;
         }
         hit
     }
 
     fn statement_accepted(&self, psi: &GlobalCtx, binding: &heather_kernel::term::GlobalBinding, unsealed: &[usize]) {
-        // The same rule as `accepted`: a check that opened a sealed proof
-        // leaned on a body no interface hash covers.
         if !unsealed.is_empty() {
             return;
         }
-        let mut inner = self.inner.borrow_mut();
-        if let Some((iface, key)) = inner.statement_key(psi, binding) {
-            inner.store.insert(key, iface, STATEMENT_ENTRY);
+        let pair = self.local.lock().unwrap().statement_key(psi, binding);
+        if let Some((iface, key)) = pair {
+            self.shared.lock().unwrap().store.insert(key, iface, STATEMENT_ENTRY);
         }
     }
 
@@ -639,11 +581,30 @@ impl KernelGate for Cache {
         _name: &str,
         binding: &heather_kernel::term::GlobalBinding,
     ) {
-        let mut inner = self.inner.borrow_mut();
-        inner.sync(psi);
-        let at = inner.prefix.len();
-        let hash = merkle::assumption_interface_hash(&inner.prefix, binding);
-        inner.pending = Some((at, hash));
-        inner.counts.checked += 1;
+        {
+            let mut local = self.local.lock().unwrap();
+            local.sync(psi);
+            let at = local.prefix.len();
+            let hash = merkle::assumption_interface_hash(&local.prefix, binding);
+            local.pending = Some((at, hash));
+        }
+        self.shared.lock().unwrap().counts.checked += 1;
+    }
+
+    fn fork_for_worker(&self) -> Option<Arc<dyn KernelGate>> {
+        let snap = self.local.lock().unwrap();
+        let forked = PrefixState {
+            prefix: snap.prefix.clone(),
+            pending: None,
+            statement: None,
+            mark: snap.mark.clone(),
+            open: BTreeMap::new(),
+            worlds: snap.worlds.clone(),
+        };
+        drop(snap);
+        Some(Arc::new(Cache {
+            shared: Arc::clone(&self.shared),
+            local: Mutex::new(forked),
+        }))
     }
 }

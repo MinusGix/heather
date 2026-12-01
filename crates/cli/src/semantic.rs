@@ -18,7 +18,7 @@ use std::io::Write as _;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use heather_cache::merkle::{self, Hash};
 use heather_cache::module_image::{
@@ -718,6 +718,170 @@ impl SemanticSession {
             self.process.push((module.name.clone(), start..end));
         }
         outcome
+    }
+
+    /// Prepare `module` for concurrent checking on a worker thread when its
+    /// import closure has already finished in this session.
+    ///
+    /// Returns [`ParallelPlan::Done`] if the module resolved immediately (a
+    /// failed import or a vouched exact-build cache hit), [`ParallelPlan::Spawn`]
+    /// with a self-contained [`PreparedModule`] (`Send`) to execute off-thread,
+    /// or [`ParallelPlan::Serial`] for modes that stay on the main session path
+    /// (process world, `--only`, stale relocation, audit, or refusing-module
+    /// `--expectations` probes).
+    pub fn prepare_parallel(
+        &mut self,
+        elab: &mut Elaborator,
+        index: usize,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
+        worker_kernel_workers: usize,
+    ) -> ParallelPlan {
+        if self.process_world
+            || !self.only.is_empty()
+            || (self.images_usable
+                && (self.freshness != ImageFreshness::Exact
+                    || self.audit.is_some()
+                    || (self.expectations && crate::expect::count(&module.src) > 0)))
+        {
+            return ParallelPlan::Serial;
+        }
+        elab.set_lint_profile(lint_profile);
+        if self.base.is_none() {
+            self.base = Some(Base { image: elab.semantic_image(), len: elab.psi().bindings.len(), hashes: None });
+        }
+        let mut imports: Vec<String> = match known_imports {
+            Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
+                .into_iter()
+                .filter(|m| self.done.contains_key(m))
+                .collect(),
+        };
+        imports.sort();
+        imports.dedup();
+        let canon = self.canon_of(&imports);
+        let source_len = module.src.len();
+        let failed_import = canon.order.iter().find(|m| self.done[*m].failed).cloned();
+        if let Some(failed) = failed_import {
+            self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+            self.finished_with(&module.name);
+            return ParallelPlan::Done(ModuleOutcome {
+                errors: vec![ElabError::Elab {
+                    msg: format!(
+                        "module `{}` is not checked: its import closure holds `{failed}`, which did not check",
+                        module.name
+                    ),
+                    span: heather_syntax::Span { start: 0, end: 0 },
+                }],
+                warnings: Vec::new(),
+                replayed: false,
+                replayed_items: 0,
+                forced_items: 0,
+                expected_refusals: 0,
+                notices: Vec::new(),
+            });
+        }
+        let dependencies =
+            ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
+        let key = ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile);
+        if self.images_usable {
+            if let Some(outcome) = self.try_vouched_hit(elab, module, lint_profile, key, &imports, &canon) {
+                self.finished_with(&module.name);
+                return ParallelPlan::Done(outcome);
+            }
+        }
+        let world = match stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, &canon)) {
+            Ok(world) => world,
+            Err(why) => {
+                self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+                self.finished_with(&module.name);
+                return ParallelPlan::Done(internal_failure(&module.name, why));
+            }
+        };
+        let start = world.psi().bindings.len();
+        let world_view = if self.images_usable {
+            Some(stats::timed(stats::Timer::ImageRelocate, || self.world_view(&world, &canon)))
+        } else {
+            None
+        };
+        let image = world.semantic_image();
+        let base_len = self.base.as_ref().expect("base").len;
+        let canon_deps: Vec<(String, [u8; 32], Option<[u8; 32]>)> = canon
+            .order
+            .iter()
+            .map(|m| {
+                let f = &self.done[m];
+                (m.clone(), f.identity, f.content)
+            })
+            .collect();
+        let source = if self.images_usable {
+            Some(SourceKey::for_source(&module.name, &module.src, lint_profile))
+        } else {
+            None
+        };
+        ParallelPlan::Spawn(Box::new(PreparedModule {
+            index,
+            module: module.clone(),
+            lint_profile,
+            review_lints: elab.review_lints(),
+            meaning_check: elab.meaning_check(),
+            kernel_workers: worker_kernel_workers,
+            gate: elab.gate(),
+            expectations: self.expectations,
+            imports,
+            canon_order: canon.order.to_vec(),
+            canon_spine: canon.spine,
+            canon_deps,
+            base_len,
+            dependencies,
+            key,
+            source,
+            start,
+            image,
+            images: self.images_usable.then(|| self.images.as_ref().expect("usable cache").clone()),
+            world_view,
+        }))
+    }
+
+    /// Commit the result of a [`PreparedModule::execute`] back into this
+    /// session, releasing any dependency worlds that no remaining module needs.
+    pub fn commit_parallel(&mut self, done: CompletedModule) -> ModuleOutcome {
+        stats::merge_worker(done.stats);
+        let canon = Canon { order: Rc::from(done.canon_order), spine: done.canon_spine };
+        let source_len = done.module.src.len();
+        if done.was_hit {
+            self.hits += 1;
+        }
+        self.replayed_items += done.replayed_items;
+        let Some(delta) = done.delta else {
+            self.done.insert(done.module.name.clone(), Finished::failed(done.imports, canon, source_len));
+            self.finished_with(&done.module.name);
+            return done.outcome;
+        };
+        let identity = done
+            .hit
+            .as_ref()
+            .map_or_else(|| ModuleImageCache::interface_hash(&delta), |hit| hit.identity);
+        let finished = Finished {
+            imports: done.imports,
+            canon,
+            failed: false,
+            len: delta.binding_count(),
+            identity,
+            key: done.key,
+            source_len,
+            registry: Some(delta.registry_part()),
+            digest: OnceLock::new(),
+            hashes: None,
+            delta: Some(Rc::new(delta)),
+            content: done.hit.map(|hit| hit.content),
+            source: Some((Rc::new(done.module.clone()), done.lint_profile)),
+            state: done.state,
+        };
+        self.done.insert(done.module.name.clone(), finished);
+        self.finished_with(&done.module.name);
+        done.outcome
     }
 
     /// Whether `module` was refused only because a module of its import
@@ -1945,6 +2109,373 @@ impl MoveMap {
 /// the prefix with the world's.
 fn placeholder(len: usize) -> GlobalCtx {
     GlobalCtx::new(vec![GlobalBinding::Ctx; len])
+}
+
+/// Outcome of [`SemanticSession::prepare_parallel`].
+pub enum ParallelPlan {
+    /// Already decided on the main thread (vouched hit or blocked by failed import).
+    Done(ModuleOutcome),
+    /// Self-contained work unit ready to execute on any worker thread.
+    Spawn(Box<PreparedModule>),
+    /// Mode requires running on the main session path (`check_with_imports`).
+    Serial,
+}
+
+/// Self-contained, `Send` unit of work for checking one module over its
+/// canonical import world on a worker thread.
+pub struct PreparedModule {
+    pub index: usize,
+    module: Module,
+    lint_profile: LintProfile,
+    review_lints: bool,
+    meaning_check: bool,
+    kernel_workers: usize,
+    gate: Option<Arc<dyn heather_elab::gate::KernelGate>>,
+    expectations: bool,
+    imports: Vec<String>,
+    canon_order: Vec<String>,
+    canon_spine: usize,
+    canon_deps: Vec<(String, [u8; 32], Option<[u8; 32]>)>,
+    base_len: usize,
+    dependencies: ModuleDependencyIdentity,
+    key: ModuleCacheKey,
+    source: Option<SourceKey>,
+    start: usize,
+    image: SemanticImage,
+    images: Option<ModuleImageCache>,
+    world_view: Option<(Vec<WorldModule>, Vec<Option<Hash>>)>,
+}
+
+/// Result returned from a worker thread to [`SemanticSession::commit_parallel`].
+pub struct CompletedModule {
+    pub index: usize,
+    module: Module,
+    lint_profile: LintProfile,
+    imports: Vec<String>,
+    canon_order: Vec<String>,
+    canon_spine: usize,
+    key: ModuleCacheKey,
+    outcome: ModuleOutcome,
+    delta: Option<ModuleDelta>,
+    state: Option<SemanticImage>,
+    hit: Option<Hit>,
+    was_hit: bool,
+    replayed_items: usize,
+    stats: stats::ThreadStats,
+}
+
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<PreparedModule>();
+    assert_send::<CompletedModule>();
+};
+
+fn replay_key_for_deps(
+    base_len: usize,
+    deps: &[(String, [u8; 32], Option<[u8; 32]>)],
+    content: &[u8; 32],
+    opened_deps: usize,
+) -> Option<[u8; 32]> {
+    let mut h = Sha256::new();
+    if opened_deps == 0 {
+        h.update(b"heather/module-replay/1\0");
+        h.update(&SemanticsIdentity::current().bytes());
+        h.update(&(base_len as u64).to_le_bytes());
+        h.update(&(deps.len() as u64).to_le_bytes());
+        for (m, identity, _) in deps {
+            h.update(&(m.len() as u64).to_le_bytes());
+            h.update(m.as_bytes());
+            h.update(identity);
+        }
+        h.update(content);
+        Some(h.finish())
+    } else {
+        h.update(b"heather/module-replay-proofs/1\0");
+        h.update(&SemanticsIdentity::current().bytes());
+        h.update(&(base_len as u64).to_le_bytes());
+        h.update(&(deps.len() as u64).to_le_bytes());
+        for (m, identity, dep_content) in deps {
+            let dep_content = (*dep_content)?;
+            h.update(&(m.len() as u64).to_le_bytes());
+            h.update(m.as_bytes());
+            h.update(identity);
+            h.update(&dep_content);
+        }
+        h.update(content);
+        Some(h.finish())
+    }
+}
+
+impl PreparedModule {
+    /// Execute this module check on the current (worker) thread.
+    pub fn execute(self, collect_timings: bool) -> CompletedModule {
+        let mark = stats::collect_worker_start(collect_timings);
+        let (outcome, delta, state, hit, was_hit, replayed_items) = {
+            let _module = stats::scope(stats::ScopeKind::Module, &self.module.name, "");
+            let mut elab = self.image.elaborator();
+            elab.set_review_lints(self.review_lints);
+            elab.set_meaning_check(self.meaning_check);
+            elab.set_kernel_workers(self.kernel_workers);
+            elab.set_lint_profile(self.lint_profile);
+            if let Some(g) = &self.gate {
+                elab.set_gate(g.fork_for_worker().unwrap_or_else(|| Arc::clone(g)));
+            }
+            let mut notices = Vec::new();
+            if let Some(images) = &self.images {
+                let mut build_lock = None;
+                let mut replayed_result = None;
+                loop {
+                    let decoded = stats::timed(stats::Timer::ImageDecode, || {
+                        images.load(self.key, elab.psi().clone(), self.module.src.len(), ImageFreshness::Exact)
+                    });
+                    let decoded = decoded.map(|loaded| {
+                        loaded.filter(|l| l.refusals == 0 || (self.expectations && l.stale.is_none()))
+                    });
+                    match decoded {
+                        Ok(Some(loaded)) => {
+                            let replay = replay_key_for_deps(
+                                self.base_len,
+                                &self.canon_deps,
+                                &loaded.content,
+                                loaded.delta.opened_dependencies_count(),
+                            );
+                            match stats::timed(stats::Timer::ImageRecheck, || {
+                                elab.replay_module_delta_keyed(&loaded.delta, &self.dependencies, replay.as_ref())
+                            }) {
+                                Ok(()) => {
+                                    if let (Some(gate), Some(rkey)) = (elab.gate(), replay.as_ref())
+                                        && loaded.stale.is_none()
+                                    {
+                                        gate.replay_accepted(rkey);
+                                    }
+                                    let state = Some(elab.semantic_image());
+                                    replayed_result = Some((
+                                        ModuleOutcome {
+                                            errors: Vec::new(),
+                                            warnings: loaded.warnings,
+                                            replayed: true,
+                                            replayed_items: 0,
+                                            forced_items: 0,
+                                            expected_refusals: loaded.refusals,
+                                            notices: std::mem::take(&mut notices),
+                                        },
+                                        Some(loaded.delta),
+                                        state,
+                                        Some(Hit { content: loaded.content, identity: loaded.interface_hash }),
+                                        true,
+                                        0,
+                                    ));
+                                    break;
+                                }
+                                Err(heather_elab::ModuleReplayError::OpenedProofChanged) => {}
+                                Err(error) => notices.push(CacheNotice {
+                                    module: self.module.name.clone(),
+                                    kind: CacheNoticeKind::ReplayRejected,
+                                    error: error.to_string(),
+                                }),
+                            }
+                        }
+                        Ok(None) if build_lock.is_none() => {
+                            if let Some(lock) = images.build_lock(self.key) {
+                                build_lock = Some(lock);
+                                continue;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => notices.push(CacheNotice {
+                            module: self.module.name.clone(),
+                            kind: CacheNoticeKind::LoadRejected,
+                            error: error.to_string(),
+                        }),
+                    }
+                    break;
+                }
+                if let Some(res) = replayed_result {
+                    res
+                } else {
+                    let view = self.world_view.as_ref().and_then(|(w, m)| {
+                        stats::timed(stats::Timer::ImageRelocate, || observe_world(w, m, &elab, &self.module))
+                    });
+                    let previous = match stats::timed(stats::Timer::ImageDecode, || {
+                        images.load_previous(
+                            &self.module.name,
+                            &self.dependencies,
+                            elab.psi().clone(),
+                            ImageFreshness::Exact,
+                        )
+                    }) {
+                        Ok(previous) => previous,
+                        Err(error) => {
+                            notices.push(CacheNotice {
+                                module: self.module.name.clone(),
+                                kind: CacheNoticeKind::PreviousUnusable,
+                                error: error.to_string(),
+                            });
+                            None
+                        }
+                    };
+                    heather_elab::record_name_lookups();
+                    let checked = match &previous {
+                        Some(previous) => elab
+                            .check_module_delta_from(
+                                &self.module.name,
+                                &self.module.src,
+                                self.dependencies.clone(),
+                                &previous.delta,
+                            )
+                            .map(|(delta, report)| (delta, report.replayed)),
+                        None => elab
+                            .check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone())
+                            .map(|delta| (delta, 0)),
+                    };
+                    let looked_up = heather_elab::take_name_lookups().unwrap_or_default();
+                    let lookups = match &previous {
+                        Some(previous) => previous.world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>()),
+                        None => Some(BTreeSet::new()),
+                    }
+                    .map(|mut lookups| {
+                        lookups.extend(looked_up);
+                        let identifiers = source_identifiers(&self.module.src);
+                        lookups.into_iter().filter(|l| !identifiers.contains(l)).collect::<Vec<_>>()
+                    });
+                    match checked {
+                        Ok((delta, replayed_items)) => {
+                            elab.take_omega_reports();
+                            let warnings = elab.take_warnings();
+                            let state = Some(elab.semantic_image());
+                            let record = self.world_view.as_ref().zip(view.zip(lookups)).and_then(|((w, m), (view, lookups))| {
+                                stats::timed(stats::Timer::ImageRelocate, || {
+                                    world_record(w, m, self.start, &delta, &view, lookups)
+                                })
+                            });
+                            let source = self.source.expect("source key for cacheable module");
+                            let hit = match stats::timed(stats::Timer::ImagePublish, || {
+                                images.publish_world_with_content(
+                                    self.key,
+                                    &delta,
+                                    &warnings,
+                                    SemanticsIdentity::current(),
+                                    record.as_ref().map(|r| (source, r)),
+                                )
+                            }) {
+                                Ok((identity, content)) => {
+                                    if let Some(gate) = elab.gate()
+                                        && let Some(replay) = replay_key_for_deps(
+                                            self.base_len,
+                                            &self.canon_deps,
+                                            &content,
+                                            delta.opened_dependencies_count(),
+                                        )
+                                    {
+                                        gate.replay_accepted(&replay);
+                                    }
+                                    Some(Hit { content, identity })
+                                }
+                                Err(error) => {
+                                    notices.push(CacheNotice {
+                                        module: self.module.name.clone(),
+                                        kind: CacheNoticeKind::PublishFailed,
+                                        error: error.to_string(),
+                                    });
+                                    None
+                                }
+                            };
+                            (
+                                ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings,
+                                    replayed: false,
+                                    replayed_items,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices,
+                                },
+                                Some(delta),
+                                state,
+                                hit,
+                                false,
+                                replayed_items,
+                            )
+                        }
+                        Err(errors) => (
+                            ModuleOutcome {
+                                errors,
+                                warnings: elab.take_warnings(),
+                                replayed: false,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: 0,
+                                notices,
+                            },
+                            None,
+                            None,
+                            None,
+                            false,
+                            0,
+                        ),
+                    }
+                }
+            } else {
+                let checked = elab.check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone());
+                elab.take_omega_reports();
+                match checked {
+                    Ok(delta) => {
+                        let warnings = elab.take_warnings();
+                        let state = Some(elab.semantic_image());
+                        (
+                            ModuleOutcome {
+                                errors: Vec::new(),
+                                warnings,
+                                replayed: false,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: 0,
+                                notices,
+                            },
+                            Some(delta),
+                            state,
+                            None,
+                            false,
+                            0,
+                        )
+                    }
+                    Err(errors) => (
+                        ModuleOutcome {
+                            errors,
+                            warnings: elab.take_warnings(),
+                            replayed: false,
+                            replayed_items: 0,
+                            forced_items: 0,
+                            expected_refusals: 0,
+                            notices,
+                        },
+                        None,
+                        None,
+                        None,
+                        false,
+                        0,
+                    ),
+                }
+            }
+        };
+        let worker_stats = stats::collect_worker_finish(mark);
+        CompletedModule {
+            index: self.index,
+            module: self.module,
+            lint_profile: self.lint_profile,
+            imports: self.imports,
+            canon_order: self.canon_order,
+            canon_spine: self.canon_spine,
+            key: self.key,
+            outcome,
+            delta,
+            state,
+            hit,
+            was_hit,
+            replayed_items,
+            stats: worker_stats,
+        }
+    }
 }
 
 /// The modules module `name` imports: [`written_imports`], plus the common
