@@ -4567,19 +4567,20 @@ theorem call_pushes<M, S>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8,
 // The CALL against the callee's claim (`Pre`, `Post`): the CALL is one
 // machine step, counted; `enters` and `leaves` relate the caller's clause
 // and world to the callee's, as `call_step_by`'s do.
-theorem call_step_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, site: Site<M>,
+theorem call_step_claim_kept<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, site: Site<M>,
     laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type,
     kernel: Kernel<M, W>, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), d: Nat, s0: MachineState<M>,
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, prog: Prog, callee: Nat, deep: 24 <= d, count: Nat, few: count <= 2,
     words: List<BitVec(64)>, answer: BitVec(64), extra: List<BitVec(64)>, before, after: S, calls, least: Nat,
     Pre: Nat → Running<M, W> → Type, Post: Nat → Running<M, W> → Running<M, W> → Type,
     returns: site.ReturnsClaim(stack, kernel, calls, least, asm_labels(site.program)(callee + 1), Pre, Post),
-    enters: (u: Running<M, W>) → stack.Passed(words, (d - 8 * count) - 8, u.state) → Mem(before, u.state.memory) → World(before, u.io) →
+    g0: Gprs, enters: (u: Running<M, W>) → stack.Passed(words, (d - 8 * count) - 8, u.state) → Mem(before, u.state.memory) → World(before, u.io) →
+        Kept(callee_kept(), g0, u.state.gprs) →
         Pre((d - 8 * count) - 8, u),
     leaves: (u, t: Running<M, W>) → Mem(before, u.state.memory) → World(before, u.io) → Post((d - 8 * count) - 8, u, t) →
         (((read_gpr(Rax, t.state.gprs) = answer) ∧ ArgsIn(extra, answer_registers(), t.state.gprs)) ∧ (Kept(callee_kept(), u.state.gprs, t.state.gprs) ∧
             (stack.WroteIn((d - 8 * count) - 8, spans, u.state.memory, t.state.memory) ∧ Mem(after, t.state.memory)))) ∧ World(after, t.io),
-    g0: Gprs, k: Nat, at: asm_back(site.program, k) = At(prog, 0, CallTo(callee + 1))):
+    k: Nat, at: asm_back(site.program, k) = At(prog, 0, CallTo(callee + 1))):
     site.Claims(stack.writes, kernel, calls, 1 + least, prog_len(prog),
         λ (x: Running<M, W>) => stack.ArgsReadyBy(saved, spans, Mem, d, slots, s0, before, g0, count, words, x.state) ∧ World(before, x.io),
         site.Arrived(prog_len(prog) + 5, λ (t: Running<M, W>) => stack.CalledBy(saved, spans, Mem, d, slots, s0, after, g0, count, answer, extra, t.state) ∧
@@ -4603,7 +4604,8 @@ theorem call_step_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len(
         λ x held => {
             let pushed = pushes(x.state, held.left);
             ⟨pushed.left, ⟨entered, enters(Running(call_near_after(stack.writes, displacement, x.state), x.io), pushed.right.right.right,
-                pushed.right.right.left.right, held.right)⟩⟩
+                pushed.right.right.left.right, held.right, kept_trans(callee_kept(), g0, x.state.gprs, call_near_after(stack.writes, displacement, x.state).gprs,
+                    held.left.right.right.left, kept_past_rsp(x.state.gprs, push_address(x.state.gprs))))⟩⟩
         },
         λ x t held rsp_t returned => {
             let pushed = pushes(x.state, held.left);
@@ -4621,6 +4623,26 @@ theorem call_step_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len(
                stack.wrote_in_frame(d, spans, loan.stable_saved(d, d, g0, saved, 0, { omega }, saved_top), x.state.memory, t.state.memory, wrote,
                     held.left.right.right.right.right)⟩⟩⟩⟩, handed.right⟩
         })
+}
+
+theorem call_step_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, site: Site<M>,
+    laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type,
+    kernel: Kernel<M, W>, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), d: Nat, s0: MachineState<M>,
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, prog: Prog, callee: Nat, deep: 24 <= d, count: Nat, few: count <= 2,
+    words: List<BitVec(64)>, answer: BitVec(64), extra: List<BitVec(64)>, before, after: S, calls, least: Nat,
+    Pre: Nat → Running<M, W> → Type, Post: Nat → Running<M, W> → Running<M, W> → Type,
+    returns: site.ReturnsClaim(stack, kernel, calls, least, asm_labels(site.program)(callee + 1), Pre, Post),
+    enters: (u: Running<M, W>) → stack.Passed(words, (d - 8 * count) - 8, u.state) → Mem(before, u.state.memory) → World(before, u.io) →
+        Pre((d - 8 * count) - 8, u),
+    leaves: (u, t: Running<M, W>) → Mem(before, u.state.memory) → World(before, u.io) → Post((d - 8 * count) - 8, u, t) →
+        (((read_gpr(Rax, t.state.gprs) = answer) ∧ ArgsIn(extra, answer_registers(), t.state.gprs)) ∧ (Kept(callee_kept(), u.state.gprs, t.state.gprs) ∧
+            (stack.WroteIn((d - 8 * count) - 8, spans, u.state.memory, t.state.memory) ∧ Mem(after, t.state.memory)))) ∧ World(after, t.io),
+    g0: Gprs, k: Nat, at: asm_back(site.program, k) = At(prog, 0, CallTo(callee + 1))):
+    site.Claims(stack.writes, kernel, calls, 1 + least, prog_len(prog),
+        λ (x: Running<M, W>) => stack.ArgsReadyBy(saved, spans, Mem, d, slots, s0, before, g0, count, words, x.state) ∧ World(before, x.io),
+        site.Arrived(prog_len(prog) + 5, λ (t: Running<M, W>) => stack.CalledBy(saved, spans, Mem, d, slots, s0, after, g0, count, answer, extra, t.state) ∧
+            World(after, t.io))) {
+    call_step_claim_kept<M, S, W>(saved, slots, eight, slotted, site, laid, stack, top, spans, Mem, World, kernel, loan, stable, d, s0, fits, under, prog, callee, deep, count, few, words, answer, extra, before, after, calls, least, Pre, Post, returns, g0, λ u passed held world _ => enters(u, passed, held, world), leaves, k, at)
 }
 
 // The CALL, against the callee's contract (`Pre`, `Post`): the return
@@ -5050,7 +5072,7 @@ fn CallClaims<M, S, W>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), sp
 
 // The call, its argument moves found: under `Facts`, from which the CALL
 // is claimed for the registers the call starts with.
-theorem call_emits_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem call_emits_claim_kept<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
     values: Valuation(), d: Nat, s0: MachineState<M>,
     rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d,
@@ -5061,7 +5083,7 @@ theorem call_emits_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len
     moves: Lowered, moves_keeps: Keeps<M>(values, file.write(Rsp, None), True, moves),
     placed: moves.file.outputs_check(word_ports(arguments.take(6)), argument_registers()).IsTrue(),
     leaves: leaves_all(moves.code, callee_saved()).IsTrue(), Facts: Type, before, after: S,
-    step: Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+    step: Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(At(call_staged(saved, prog, sources), 0, Block(moves.code)), 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, sources.len(),
             words_of(values, arguments), values(64, result), words_of(values, also), At(call_staged(saved, prog, sources), 0, Block(moves.code)))):
@@ -5097,7 +5119,7 @@ theorem call_emits_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len
                     t.state) ∧ World(after, t.io)),
                 site.Arrived(prog_len(out_prog), λ (t: Running<M, W>) => (file.called(saved, result, also).Represents(values, t.state.gprs) ∧
                     stack.TrailedBy(saves, spans, Mem, d + 8 * slots, s0, after, t.state)) ∧ World(after, t.io)),
-                step(holds.left.left.right, s.gprs, holds.left.left.left, rsp_s, called_in.witness, called_in.proof),
+                step(holds.left.left.right, s.gprs, holds.left.left.left, rsp_s, trailed.left, called_in.witness, called_in.proof),
                 λ x arrived => {
                     let raising = site.moves_then(stack.writes, prog_len(called), prog_len(raised),
                         λ (t: MachineState<M>) => stack.CalledBy(saved, spans, Mem, d, slots, s0, after, s.gprs, count, answer, extra, t),
@@ -5120,9 +5142,29 @@ theorem call_emits_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len
      }⟩
 }
 
+theorem call_emits_claim<M, S, W>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
+    values: Valuation(), d: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d,
+    prog: Prog, file: File, callee: Nat, arguments: List<Nat>, result: Nat, also: List<Nat>,
+    apart: answer_registers().take(also.len()).clear_of(saved).IsTrue(), placement: List<Place>, names: Nat,
+    sources: List<Gpr>, few: sources.len() <= 2, same: sources.len() = arguments.drop(6).len(),
+    sourced: file.write(Rsp, None).outputs_check(word_ports(arguments.drop(6)), sources).IsTrue(),
+    moves: Lowered, moves_keeps: Keeps<M>(values, file.write(Rsp, None), True, moves),
+    placed: moves.file.outputs_check(word_ports(arguments.take(6)), argument_registers()).IsTrue(),
+    leaves: leaves_all(moves.code, callee_saved()).IsTrue(), Facts: Type, before, after: S,
+    step: Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+        asm_back(site.program, k) = At(At(call_staged(saved, prog, sources), 0, Block(moves.code)), 0, CallTo(callee + 1)) →
+        CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, sources.len(),
+            words_of(values, arguments), values(64, result), words_of(values, also), At(call_staged(saved, prog, sources), 0, Block(moves.code)))):
+    EmitsClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
+        before, after, Emitted(call_prog(saved, prog, sources, moves.code, callee), file.called(saved, result, also), placement, names)) {
+    call_emits_claim_kept<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, file, callee, arguments, result, also, apart, placement, names, sources, few, same, sourced, moves, moves_keeps, placed, leaves, Facts, before, after, λ facts g0 rep rsp _ k at => step(facts, g0, rep, rsp, k, at))
+}
+
 // The call once the stack pointer is no word of the file: its sources
 // found and checked, then its argument moves.
-theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+theorem File::emit_call_staged_claim_kept<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type,
     World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
     values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
@@ -5130,7 +5172,7 @@ theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>,
     also: List<Nat>, apart: answer_registers().take(also.len()).clear_of(saved).IsTrue(),
     placement: List<Place>, names: Nat, Facts: Type, before, after: S, few: arguments.drop(6).len() <= 2,
     step: (count: Nat) → count <= 2 → (moved: Prog) → Facts →
-        (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+        (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
@@ -5171,7 +5213,7 @@ theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>,
                                     leaves_all(moves.code, callee_saved()),
                                     is_true_of_eq(moves.file.outputs_check(ports, argument_registers()) && leaves_all(moves.code, callee_saved()),
                                         checked));
-                                call_emits_claim<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep,
+                                call_emits_claim_kept<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep,
                                     prog, file, callee, arguments, result, also, apart, placement, names, sources, few_sources, same, sourced.right,
                                     moves, keeps, both.left, both.right, Facts, before, after,
                                     step(sources.len(), few_sources, At(call_staged(saved, prog, sources), 0, Block(moves.code))))
@@ -5183,17 +5225,34 @@ theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>,
     }
 }
 
+theorem File::emit_call_staged_claim<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type,
+    World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
+    values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
+    also: List<Nat>, apart: answer_registers().take(also.len()).clear_of(saved).IsTrue(),
+    placement: List<Place>, names: Nat, Facts: Type, before, after: S, few: arguments.drop(6).len() <= 2,
+    step: (count: Nat) → count <= 2 → (moved: Prog) → Facts →
+        (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+        asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
+        CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
+            words_of(values, arguments), values(64, result), words_of(values, also), moved)):
+    MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
+        before, after, file.emit_call_staged(saved, file.write(Rsp, None), prog, callee, arguments, result, also, placement, names)) {
+    file.emit_call_staged_claim_kept<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, apart, placement, names, Facts, before, after, few, λ count few moved facts g0 rep rsp _ k at => step(count, few, moved, facts, g0, rep, rsp, k, at))
+}
+
 // The call, whatever its CALL is proved against: a callee entered over the
 // caller's file (`File::emit_call_runs`) or over views of it
 // (`File::emit_lend_runs`).
-theorem File::emit_call_saving_claim<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+theorem File::emit_call_saving_claim_kept<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, bound: Nat, spans: Spans, Mem: S → M → Type,
     World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
     values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
     fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
     also: List<Nat>, placement: List<Place>, names: Nat, counts: List<Nat>, homes: List<Lent>, Facts: Type, before, after: S,
     step: callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() → (count: Nat) → count <= 2 →
-        (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+        (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
         asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
         CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
@@ -5209,16 +5268,61 @@ theorem File::emit_call_saving_claim<M, S, W>(self file: File, saved: List<Gpr>,
                 is_true_of_eq((callee + 1).leb(bound) && (lends && (short && landing)), under_bound));
             let rest = Bool::is_true_and(lends, short && landing, allowed.right);
             let last = Bool::is_true_and(short, landing, rest.right);
-            file.emit_call_staged_claim<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee,
+            file.emit_call_staged_claim_kept<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee,
                 arguments, result, also, last.right, placement, names, Facts, before, after, arguments.drop(6).len().leb_sound(2, last.left),
                 step((callee + 1).leb_sound(bound, allowed.left), rest.left))
         },
     }
 }
 
+theorem File::emit_call_saving_claim<M, S, W>(self file: File, saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, named: saves_named(saved).IsTrue(), saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, bound: Nat, spans: Spans, Mem: S → M → Type,
+    World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
+    values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
+    also: List<Nat>, placement: List<Place>, names: Nat, counts: List<Nat>, homes: List<Lent>, Facts: Type, before, after: S,
+    step: callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() → (count: Nat) → count <= 2 →
+        (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → (k: Nat) →
+        asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
+        CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, saved, d, slots, s0, before, after, g0, count,
+            words_of(values, arguments), values(64, result), words_of(values, also), moved)):
+    MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
+        before, after, file.emit_call_saving(saved, prog, callee, arguments, result, also, placement, names, bound, counts, homes)) {
+    file.emit_call_saving_claim_kept<M, S, W>(saved, slots, eight, slotted, named, saves, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ below lends count few moved facts g0 rep rsp _ k at => step(below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
+}
+
 // The call as the placement has it saved: the list is checked, and the
 // CALL is proved for the list the placement names.
 // The call as the placement has it saved, its CALL a claim.
+theorem File::emit_call_steps_claim_kept<M, S, W>(self file: File, saves: Nat, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, bound: Nat, spans: Spans, Mem: S → M → Type,
+    World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
+    values: Valuation(), d: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d),
+    fits: d + 8 * slots <= stack.size, under: (d + 8 * slots) + 8 <= top, deep: 24 <= d, prog: Prog, callee: Nat, arguments: List<Nat>, result: Nat,
+    also: List<Nat>, placement: List<Place>, names: Nat, counts: List<Nat>, homes: List<Lent>, Facts: Type, before, after: S,
+    step: call_saves(placement).len() <= 8 → call_saves(placement).len() <= slots → callee + 1 <= bound → args_lend(homes, lent_count(counts, callee), 0, arguments).IsTrue() →
+        (count: Nat) → count <= 2 →
+        (moved: Prog) → Facts → (g0: Gprs) → file.Represents(values, g0) → read_gpr(Rsp, g0) = stack.at(d) → Kept(body_kept(saves), s0.gprs, g0) → (k: Nat) →
+        asm_back(site.program, k) = At(moved, 0, CallTo(callee + 1)) →
+        CallClaims<M, S, W>(site, stack, spans, Mem, World, kernel, calls, least, call_saves(placement), d, slots, s0, before, after, g0, count,
+            words_of(values, arguments), values(64, result), words_of(values, also), moved)):
+    MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
+        before, after, file.emit_call(slots, prog, callee, arguments, result, also, placement, names, bound, counts, homes)) {
+    let saved = call_saves(placement);
+    match ok: saves_ok(slots, saved) {
+        False => trivial,
+        True => {
+            let all = Bool::is_true_and(saved.len().leb(slots), saved.len().leb(8) && saves_named(saved), is_true_of_eq(saves_ok(slots, saved), ok));
+            let slotted = saved.len().leb_sound(slots, all.left);
+            let both = Bool::is_true_and(saved.len().leb(8), saves_named(saved), all.right);
+            let eight = saved.len().leb_sound(8, both.left);
+            file.emit_call_saving_claim_kept<M, S, W>(saved, slots, eight, slotted, both.right, saves, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0,
+                fits, under, deep, prog, callee, arguments, result, also, after_saves(placement), names, counts, homes, Facts, before, after,
+                step(eight, slotted))
+        },
+    }
+}
+
 theorem File::emit_call_steps_claim<M, S, W>(self file: File, saves: Nat, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, bound: Nat, spans: Spans, Mem: S → M → Type,
     World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, stable: stack.ClauseStable(top, Mem),
@@ -5233,19 +5337,7 @@ theorem File::emit_call_steps_claim<M, S, W>(self file: File, saves: Nat, slots:
             words_of(values, arguments), values(64, result), words_of(values, also), moved)):
     MayEmitClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, s0, prog, file, Facts,
         before, after, file.emit_call(slots, prog, callee, arguments, result, also, placement, names, bound, counts, homes)) {
-    let saved = call_saves(placement);
-    match ok: saves_ok(slots, saved) {
-        False => trivial,
-        True => {
-            let all = Bool::is_true_and(saved.len().leb(slots), saved.len().leb(8) && saves_named(saved), is_true_of_eq(saves_ok(slots, saved), ok));
-            let slotted = saved.len().leb_sound(slots, all.left);
-            let both = Bool::is_true_and(saved.len().leb(8), saves_named(saved), all.right);
-            let eight = saved.len().leb_sound(8, both.left);
-            file.emit_call_saving_claim<M, S, W>(saved, slots, eight, slotted, both.right, saves, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0,
-                fits, under, deep, prog, callee, arguments, result, also, after_saves(placement), names, counts, homes, Facts, before, after,
-                step(eight, slotted))
-        },
-    }
+    file.emit_call_steps_claim_kept<M, S, W>(saves, slots, site, laid, stack, top, bound, spans, Mem, World, kernel, calls, least, stable, values, d, s0, rsp0, fits, under, deep, prog, callee, arguments, result, also, placement, names, counts, homes, Facts, before, after, λ eight slotted below lends count few moved facts g0 rep rsp _ k at => step(eight, slotted, below, lends, count, few, moved, facts, g0, rep, rsp, k, at))
 }
 
 theorem File::emit_call_steps_by<M, S>(self file: File, saves: Nat, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
@@ -7694,10 +7786,15 @@ theorem function_runs_saved_claim<M, S, W>(slots, saves: Nat, few: slots <= 8, s
         }, calls, least, Running(x1, w), ran)
 }
 
-theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+// The same, the body told the frame state's callee-saved registers are the
+// entry's (docs/language/ownership-design.md §17.10: a routine-level
+// invariant held in a callee-saved register, as the out-of-room floor in
+// RBP is, reaches the body through it). The lemma below is its instance.
+theorem function_runs_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), k: Nat,
     prog: Prog, file: File, parameters: List<Nat>, result: Nat, also: List<Nat>, body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S,
-    body_emits: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
+    s0: MachineState<M>,
+    body_emits: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) → Kept(callee_kept(), s0.gprs, x1.gprs) →
         EmitsClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, x1, function_opened(prog, k, parameters.drop(6).len(), slots, saves), file,
             facts, before, after, body),
     moves: Lowered, keeps: Keeps<M>(values, body.file, True, moves),
@@ -7706,7 +7803,7 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
     entered: (g: Gprs) → PortsAt(values, word_ports(parameters), parameter_registers(), g) → file.Represents(values, g),
     few: parameters.drop(6).len() <= 2,
     within: function_closed(body.prog, moves.code, slots, saves).Within(site.program),
-    s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
+    rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
     fits: d + frame_size(slots, saves) <= stack.size, under: (d + frame_size(slots, saves)) + 8 <= top,
     in_memory: Mem(before, s0.memory),
     passed: stack.Passes(words_of(values, parameters), argument_registers(), (d + frame_size(slots, saves)) + 8, s0.gprs, s0.memory),
@@ -7736,9 +7833,12 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
         trans(load_words_misses(Rsp, stack_registers(), ws.drop(6), s0.gprs, trivial), rsp);
     let rsp_g1: (read_gpr(Rsp, g1) = stack.at(d)) =
         moved_rsp_reads(frame_size(slots, saves), stack.at(d), stack.at(d + frame_size(slots, saves)), g_loaded, rsp_s1, λ (z: frame_size(slots, saves) = 0) => { let e: (d + frame_size(slots, saves) = d) = { omega }; cong_fn<Nat, BitVec(64)>(λ n => stack.at(n), e) });
+    let kept01: Kept(callee_kept(), s0.gprs, g_loaded) = kept_loads(callee_kept(), stack_registers(), ws.drop(6), s0.gprs, trivial);
+    let kept1: Kept(callee_kept(), s0.gprs, g1) = kept_trans(callee_kept(), s0.gprs, g_loaded, g1, kept01,
+        moved_rsp_kept(frame_size(slots, saves), stack.at(d), g_loaded));
     // The entry lies in the program because the body does, which the
     // body's emission says at any state: at the opened one here.
-    let opened_in = Prog::within_trans(body_emits(stack.opened(d, frame_size(slots, saves), s1), rsp_g1).left, body_in);
+    let opened_in = Prog::within_trans(body_emits(stack.opened(d, frame_size(slots, saves), s1), rsp_g1, kept1).left, body_in);
     let loaded_in = Prog::within_trans(loaded_opened(prog, k, loads, slots, saves), opened_in);
     // The parameters: six in their registers, the rest loaded.
     let counted: (ws.drop(6).len() = loads) =
@@ -7760,7 +7860,6 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
                 λ (t: MachineState<M>) => (t.gprs = g_loaded) ∧ (t.memory = s0.memory)),
         site.moves_loads(stack, site.program.laid_out_fits(laid), d + frame_size(slots, saves), s0.gprs, s0.memory, stack_registers(), ws.drop(6), label, 1,
             s0.gprs, small, trivial, rsp, stacked))(loaded_in);
-    let kept01: Kept(callee_kept(), s0.gprs, g_loaded) = kept_loads(callee_kept(), stack_registers(), ws.drop(6), s0.gprs, trivial);
     λ r here resident held => {
         let a = first(r.state, here, resident, held.left);
         let s = a.witness;
@@ -7770,7 +7869,8 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
         let at1 = entering.proof.right.right.right;
         let rsp_x1: (read_gpr(Rsp, x1.gprs) = stack.at(d)) = trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), at1.left), rsp_g1);
         let ran = function_runs_saved_claim<M, S, W>(slots, saves, slotted, site, laid, stack, top, spans, Mem, World, kernel, calls, least, loan, opened,
-            file, result, also, body, facts, values, d, before, after, x1, body_emits(x1, rsp_x1), moves, keeps, placed, leaves, within, s1, rsp_s1, fits,
+            file, result, also, body, facts, values, d, before, after, x1,
+            body_emits(x1, rsp_x1, j(sym(at1.left), λ g _ => Kept(callee_kept(), s0.gprs, g), kept1)), moves, keeps, placed, leaves, within, s1, rsp_s1, fits,
             under, ready, holds, entering.proof.right.left, entering.proof.right.right.left, at1, r.io, held.right);
         site.performs_after(stack.writes, kernel, site.Arrived(prog_len(closed), λ (t: Running<M, W>) =>
                 stack.ClosedBy(spans, Mem, d + frame_size(slots, saves), s0, after, answer, words_of(values, also), t.state) ∧ World(after, t.io)),
@@ -7787,20 +7887,48 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
     }
 }
 
+theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), k: Nat,
+    prog: Prog, file: File, parameters: List<Nat>, result: Nat, also: List<Nat>, body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S,
+    body_emits: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
+        EmitsClaim<M, S, W>(saves, site, stack, spans, Mem, World, kernel, calls, least, values, d + 8 * slots, x1, function_opened(prog, k, parameters.drop(6).len(), slots, saves), file,
+            facts, before, after, body),
+    moves: Lowered, keeps: Keeps<M>(values, body.file, True, moves),
+    placed: moves.file.outputs_check(Cons(Port(id := result, width := 64), word_ports(also)), result_registers()).IsTrue(),
+    leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
+    entered: (g: Gprs) → PortsAt(values, word_ports(parameters), parameter_registers(), g) → file.Represents(values, g),
+    few: parameters.drop(6).len() <= 2,
+    within: function_closed(body.prog, moves.code, slots, saves).Within(site.program),
+    s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
+    fits: d + frame_size(slots, saves) <= stack.size, under: (d + frame_size(slots, saves)) + 8 <= top,
+    in_memory: Mem(before, s0.memory),
+    passed: stack.Passes(words_of(values, parameters), argument_registers(), (d + frame_size(slots, saves)) + 8, s0.gprs, s0.memory),
+    holds: facts):
+    site.Claims(stack.writes, kernel, calls, least, prog_len(prog),
+        λ (x: Running<M, W>) => ((x.state.gprs = s0.gprs) ∧ (x.state.memory = s0.memory)) ∧ World(before, x.io),
+        site.Arrived(prog_len(function_closed(body.prog, moves.code, slots, saves)), λ (t: Running<M, W>) =>
+            stack.ClosedBy(spans, Mem, d + frame_size(slots, saves), s0, after, values(64, result), words_of(values, also), t.state) ∧ World(after, t.io))) {
+    function_runs_claim_kept<M, S, W>(slots, saves, slotted, site, laid, stack, top, spans, Mem, World, kernel, calls, least, loan, stable, k, prog, file,
+        parameters, result, also, body, facts, values, d, before, after, s0, λ x1 rsp_x1 _ => body_emits(x1, rsp_x1), moves, keeps, placed, leaves, entered,
+        few, within, rsp, fits, under, in_memory, passed, holds)
+}
+
 // The entry's loads and the frame opened, then whatever the body's code
 // claims from there (`body_claims`, at any state the frame opens to): what
-// a routine's code does while its body has not finished.
-theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+// a routine's code does while its body has not finished. The body is told
+// the frame state's callee-saved registers are the entry's (§17.10); the
+// lemma below is its instance without that.
+theorem function_enters_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat,
     stable: stack.ClauseStable(top, Mem), k: Nat, prog: Prog, file: File, parameters: List<Nat>, facts: Type, values: Valuation(), d: Nat, before: S,
-    goal: Running<M, W> → Type,
-    body_claims: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
+    goal: Running<M, W> → Type, s0: MachineState<M>,
+    body_claims: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) → Kept(callee_kept(), s0.gprs, x1.gprs) →
         site.Claims(stack.writes, kernel, calls, least, prog_len(function_opened(prog, k, parameters.drop(6).len(), slots, saves)),
             λ (r: Running<M, W>) => ((file.Represents(values, r.state.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, Mem, d + 8 * slots, x1, before, r.state)) ∧
                 World(before, r.io), goal),
     opened_in: function_opened(prog, k, parameters.drop(6).len(), slots, saves).Within(site.program),
     entered: (g: Gprs) → PortsAt(values, word_ports(parameters), parameter_registers(), g) → file.Represents(values, g),
-    few: parameters.drop(6).len() <= 2, s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
+    few: parameters.drop(6).len() <= 2, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
     fits: d + frame_size(slots, saves) <= stack.size, under: d + frame_size(slots, saves) <= top, in_memory: Mem(before, s0.memory),
     passed: stack.Passes(words_of(values, parameters), argument_registers(), (d + frame_size(slots, saves)) + 8, s0.gprs, s0.memory),
     holds: facts):
@@ -7840,6 +7968,9 @@ theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, s
                 λ (t: MachineState<M>) => (t.gprs = g_loaded) ∧ (t.memory = s0.memory)),
         site.moves_loads(stack, site.program.laid_out_fits(laid), d + frame_size(slots, saves), s0.gprs, s0.memory, stack_registers(), ws.drop(6), label, 1,
             s0.gprs, small, trivial, rsp, stacked))(loaded_in);
+    let kept01: Kept(callee_kept(), s0.gprs, g_loaded) = kept_loads(callee_kept(), stack_registers(), ws.drop(6), s0.gprs, trivial);
+    let kept1: Kept(callee_kept(), s0.gprs, g1) = kept_trans(callee_kept(), s0.gprs, g_loaded, g1, kept01,
+        moved_rsp_kept(frame_size(slots, saves), stack.at(d), g_loaded));
     λ r here resident held => {
         let a = first(r.state, here, resident, held.left);
         let s = a.witness;
@@ -7852,9 +7983,30 @@ theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, s
             ⟨kept_refl(body_kept(saves), x1.gprs), ⟨stack.wrote_in_refl(d + 8 * slots, spans, x1.memory), at1.right.left.right⟩⟩;
         site.performs_after(stack.writes, kernel, goal, calls, least, r, x1,
             machine_steps_trans(site.fetch, site.data, stack.writes, r.state, s, x1, a.proof.left, entering.proof.left),
-            body_claims(x1, rsp_x1)(Running(x1, r.io), entering.proof.right.left, entering.proof.right.right.left,
+            body_claims(x1, rsp_x1, j(sym(at1.left), λ g _ => Kept(callee_kept(), s0.gprs, g), kept1))(Running(x1, r.io), entering.proof.right.left, entering.proof.right.right.left,
                 ⟨⟨⟨j(sym(at1.left), λ g _ => file.Represents(values, g), ready), holds⟩, start⟩, held.right⟩))
     }
+}
+
+theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat,
+    stable: stack.ClauseStable(top, Mem), k: Nat, prog: Prog, file: File, parameters: List<Nat>, facts: Type, values: Valuation(), d: Nat, before: S,
+    goal: Running<M, W> → Type,
+    body_claims: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
+        site.Claims(stack.writes, kernel, calls, least, prog_len(function_opened(prog, k, parameters.drop(6).len(), slots, saves)),
+            λ (r: Running<M, W>) => ((file.Represents(values, r.state.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, Mem, d + 8 * slots, x1, before, r.state)) ∧
+                World(before, r.io), goal),
+    opened_in: function_opened(prog, k, parameters.drop(6).len(), slots, saves).Within(site.program),
+    entered: (g: Gprs) → PortsAt(values, word_ports(parameters), parameter_registers(), g) → file.Represents(values, g),
+    few: parameters.drop(6).len() <= 2, s0: MachineState<M>, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)),
+    fits: d + frame_size(slots, saves) <= stack.size, under: d + frame_size(slots, saves) <= top, in_memory: Mem(before, s0.memory),
+    passed: stack.Passes(words_of(values, parameters), argument_registers(), (d + frame_size(slots, saves)) + 8, s0.gprs, s0.memory),
+    holds: facts):
+    site.Claims(stack.writes, kernel, calls, least, prog_len(prog),
+        λ (x: Running<M, W>) => ((x.state.gprs = s0.gprs) ∧ (x.state.memory = s0.memory)) ∧ World(before, x.io), goal) {
+    function_enters_claim_kept<M, S, W>(slots, saves, slotted, site, laid, stack, top, spans, Mem, World, kernel, calls, least, stable, k, prog, file,
+        parameters, facts, values, d, before, goal, s0, λ x1 rsp_x1 _ => body_claims(x1, rsp_x1), opened_in, entered, few, rsp, fits, under, in_memory,
+        passed, holds)
 }
 
 // The entry's loads, then the frame and the body, whatever its emission is
