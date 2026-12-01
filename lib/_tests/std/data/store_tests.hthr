@@ -57,7 +57,7 @@ theorem generation_refuses(): REUSED().after.get(ONE().value) = None { refl }
 
 // The read through the stale key, its validity left to `known`: refused,
 // with the obligation named.
-// expect-error: `read`'s `valid` was left to its default, which did not give `store::Store::Valid((REUSED).after, (ONE).value)` here
+// expect-error: `read`'s `valid` was left to its default, which did not give `Valid((REUSED).after, (ONE).value)` here
 fn stale_read() → Nat { REUSED().after.read(ONE().value) }
 
 // The checked access at both keys: the compare answers absent for the stale
@@ -73,7 +73,7 @@ theorem checked_new(): REUSED().after.checked(REUSED().value).option() = Some(9)
 fn read_known<V>(s: Store<V>, k: Key, valid: s.Valid(k)) → V { s.read(k) }
 
 // With nothing in scope, the read is refused.
-// expect-error: `known` found no hypothesis `store::Store::Valid(__caller_s, __caller_k)` in scope
+// expect-error: `known` found no hypothesis `store::Store::Valid(s, k)` in scope
 fn read_unknown<V>(s: Store<V>, k: Key) → V { s.read(k) }
 
 // The generation compared: a guard on `check` gives the proof the read takes.

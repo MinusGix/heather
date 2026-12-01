@@ -1117,6 +1117,7 @@ fn RegionFits(bound: Nat, refs: List<Nat>, s: Scope, region: StructuredRegion, n
         Call(callee, arguments, result, also) => (also = []) ∧
             (AllWords(bound, refs, arguments.drop(pairs(lent_count(lents, callee)))) ∧ ((result < bound) ∧ (mem_nat(result, refs) = False))),
         Loop(_, _, _, _, _, _, _, _, _) => False,
+        Until(_, _, _, _, _, _) => False,
         Lend(_, _, _, _) => False,
     }
 }
@@ -1298,6 +1299,7 @@ theorem region_owes(blocks: Blocks, calls: Calls(), old: Writers(), fuel, bound:
                 })(refl, translated2))
         },
         Loop(_, _, _, _, _, _, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
+        Until(_, _, _, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
         Lend(_, _, _, _) => λ s hs rs next reads made translated fits => false_elim(fits),
     }
 }

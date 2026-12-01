@@ -97,7 +97,7 @@ theorem fresh_reads(): SECOND().after.read(W2(), 1, valid := fresh_window_valid(
 
 // The read through the stale window, its validity left to `known`: refused,
 // the obligation named. This is the stale window as a refused obligation.
-// expect-error: `read`'s `valid` was left to its default, which did not give `arena_handles::Heap::Valid((SECOND).after, W1)` here
+// expect-error: `read`'s `valid` was left to its default, which did not give `get(((SECOND).after).claims.value, ((W1).key).value) = Some(claim(W1))` here
 fn stale_read() → u64 { SECOND().after.read(W1(), 1) }
 
 // And a store through it, the same.
@@ -173,7 +173,7 @@ theorem x_kept_by_law(): G().after.read(X(), 0, valid := H0().grow_keeps(V0(), v
 // read through it is refused.
 theorem old_data_invalid(): ¬G().after.Valid(DW()) { let none: (G().after.claims.value.get(DW().key.value) = None) = refl; λ valid => absurd(trans(sym(none), valid)) }
 
-// expect-error: `read`'s `valid` was left to its default, which did not give `arena_handles::Heap::Valid((G).after, DW)` here
+// expect-error: `read`'s `valid` was left to its default, which did not give `get(((G).after).claims.value, ((DW).key).value) = Some(claim(DW))` here
 fn old_data_read() → u64 { G().after.read(DW(), 0, inside := squash(d0_in())) }
 
 // ---------------------------------------------------------------------------

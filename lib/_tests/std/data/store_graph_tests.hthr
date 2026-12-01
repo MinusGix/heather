@@ -53,5 +53,5 @@ theorem stale_c(): ¬REUSED().after.Valid(C()) { λ valid => valid }
 theorem checked_stale_unchanged(): Graph::bump_checked(REUSED().after, C()).get(REUSED().value) = Some(Node(99, [])) { refl }
 
 // The static bump through it is refused, the obligation named.
-// expect-error: `bump`'s `valid` was left to its default, which did not give `store::Store::Valid((REUSED).after, C)` here
+// expect-error: `bump`'s `valid` was left to its default, which did not give `Valid((REUSED).after, C)` here
 fn static_stale() → Store<Node> { Graph::bump(REUSED().after, C()) }

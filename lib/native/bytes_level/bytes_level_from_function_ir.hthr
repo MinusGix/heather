@@ -124,6 +124,7 @@ fn region_reads(region: StructuredRegion) → List<Nat> {
         Conditional(_, condition, _, _, yes, no) => Cons(condition, region_reads(yes) ++ region_reads(no)),
         Call(_, arguments, _, _) => arguments,
         Loop(inputs, bound, _, _, body, exit, next, _, _) => Cons(bound, Cons(exit, inputs ++ (next ++ region_reads(body)))),
+        Until(inputs, _, body, exit, next, _) => Cons(exit, inputs ++ (next ++ region_reads(body))),
         Lend(views, _, arguments, _) => views_ids(views) ++ arguments,
     }
 }
@@ -139,6 +140,8 @@ fn region_ids(region: StructuredRegion) → List<Nat> {
         Call(_, arguments, result, also) => Cons(result, arguments ++ also),
         Loop(inputs, bound, parameters, count, body, exit, next, outputs, exhausted) =>
             Cons(bound, Cons(count, Cons(exit, Cons(exhausted, inputs ++ (parameters ++ (next ++ (outputs ++ region_ids(body)))))))),
+        Until(inputs, parameters, body, exit, next, outputs) =>
+            Cons(exit, inputs ++ (parameters ++ (next ++ (outputs ++ region_ids(body))))),
         Lend(views, _, arguments, result) => Cons(result, views_ids(views) ++ arguments),
     }
 }
@@ -162,6 +165,7 @@ fn scope_reads(region: StructuredRegion) → List<Nat> {
         Conditional(_, condition, _, _, yes, no) => Cons(condition, scope_reads(yes) ++ scope_reads(no)),
         Call(_, arguments, _, _) => arguments,
         Loop(inputs, bound, _, _, _, _, _, _, _) => Cons(bound, inputs),
+        Until(inputs, _, _, _, _, _) => inputs,
         Lend(views, _, arguments, _) => views_ids(views) ++ arguments,
     }
 }
@@ -585,6 +589,7 @@ fn translate_region(s: Scope, region: StructuredRegion, next: Nat, reads: List<N
                     pass.next, s.after_loop(inputs, parameters, later, outputs))),
             }
         },
+        Until(_, _, _, _, _, _) => None,
     }
 }
 
