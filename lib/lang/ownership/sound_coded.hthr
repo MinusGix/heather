@@ -1,0 +1,1191 @@
+// A checked statement's meaning keeps every level's recorded code
+// (`CodedAll`, live or not), and leaves the old levels it does not write
+// as they were (docs/language/ownership-design.md §3).
+//
+// The facts are static: they read the checker's state and the meaning only,
+// never a run. A statement either pushes one value (`Pushed`), pushes a
+// call's results and written parameters, writes one old level in place
+// (`Write`/`Back`, which record it as written), or leaves the environment
+// as it is with every code kept (`SameCodes`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_write;
+import sound_call_spec;
+import sound_call_post;
+import sound_static;
+
+// ---------------------------------------------------------------------------
+// Codes kept, one value pushed
+
+// A state with the same levels and the same codes at them.
+record SameCodes(s, t: CSt) {
+    na: t.na = s.na,
+    nd: t.nd = s.nd,
+    code: (l: Nat) → l < s.na + s.nd → (t.var(l)).code = (s.var(l)).code,
+}
+
+// A state with one more level, of code `c`, the old ones' codes kept.
+record Pushed(s: CSt, c: Shape, t: CSt) {
+    na: t.na = s.na,
+    nd: t.nd = s.nd + 1,
+    old: (l: Nat) → l < s.na + s.nd → (t.var(l)).code = (s.var(l)).code,
+    new: (t.var(s.na + s.nd)).code = c,
+}
+
+theorem same_refl(s: CSt): SameCodes(s, s) { SameCodes(na := refl, nd := refl, code := λ _ _ => refl) }
+
+theorem sc_lt(a, b, c, d, l: Nat, h1: c = a, h2: d = b, lt: l < a + b): l < c + d { omega(h1, h2, lt) }
+
+theorem same_trans(s, t, u: CSt, st: SameCodes(s, t), tu: SameCodes(t, u)): SameCodes(s, u) {
+    SameCodes(
+        na := trans(tu.na, st.na),
+        nd := trans(tu.nd, st.nd),
+        code := λ l lt => trans(tu.code(l, sc_lt(s.na, s.nd, t.na, t.nd, l, st.na, st.nd, lt)), st.code(l, lt)),
+    )
+}
+
+// A role set keeps every code, at any level.
+theorem cvar_update_code(r: Role, xs: List<CVar>): (i, k: Nat) →
+    ((xs.update(i, λ c => CVar(c.code, r))).nth(k).unwrap_or(CVar::none())).code = (xs.nth(k).unwrap_or(CVar::none())).code
+{
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(_, t) => λ i k => match i {
+            Zero => match k { Zero => refl, Succ(_) => refl },
+            Succ(i1) => match k { Zero => refl, Succ(k1) => cvar_update_code(r, t, i1, k1) },
+        },
+    }
+}
+
+fn cv_code(c: CVar) → Shape { c.code }
+
+theorem cst_set_code(s: CSt, l: Nat, r: Role, k: Nat): ((s.set(l, r)).var(k)).code = (s.var(k)).code {
+    (match (l + 1).leb(s.na) as λ b =>
+        cv_code(match (k + 1).leb(s.na) {
+            True => (match b { True => s.args.update(l, λ c => CVar(c.code, r)), False => s.args }).nth(k).unwrap_or(CVar::none()),
+            False => (match b { True => s.locs, False => s.locs.update(s.na + s.nd - 1 - l, λ c => CVar(c.code, r)) }).nth(s.na + s.nd - 1 - k).unwrap_or(CVar::none()),
+        }) = cv_code(s.var(k))
+    {
+        True => (match (k + 1).leb(s.na) as λ c =>
+            cv_code(match c { True => (s.args.update(l, λ c0 => CVar(c0.code, r))).nth(k).unwrap_or(CVar::none()), False => s.locs.nth(s.na + s.nd - 1 - k).unwrap_or(CVar::none()) }) =
+            cv_code(match c { True => s.args.nth(k).unwrap_or(CVar::none()), False => s.locs.nth(s.na + s.nd - 1 - k).unwrap_or(CVar::none()) })
+        {
+            True => cvar_update_code(r, s.args, l, k),
+            False => refl,
+        }),
+        False => (match (k + 1).leb(s.na) as λ c =>
+            cv_code(match c { True => s.args.nth(k).unwrap_or(CVar::none()), False => (s.locs.update(s.na + s.nd - 1 - l, λ c0 => CVar(c0.code, r))).nth(s.na + s.nd - 1 - k).unwrap_or(CVar::none()) }) =
+            cv_code(match c { True => s.args.nth(k).unwrap_or(CVar::none()), False => s.locs.nth(s.na + s.nd - 1 - k).unwrap_or(CVar::none()) })
+        {
+            True => refl,
+            False => cvar_update_code(r, s.locs, s.na + s.nd - 1 - l, s.na + s.nd - 1 - k),
+        }),
+    })
+}
+
+theorem same_set(s: CSt, l: Nat, r: Role): SameCodes(s, s.set(l, r)) {
+    SameCodes(na := refl, nd := refl, code := λ k _ => cst_set_code(s, l, r, k))
+}
+
+theorem same_views(s: CSt, vs: List<VEnt>): SameCodes(s, s.with_views(vs)) { SameCodes(na := refl, nd := refl, code := λ _ _ => refl) }
+
+theorem cst_var_push_old_any(s: CSt, cv: CVar, l: Nat, lt: l < s.na + s.nd): (s.push(cv)).var(l) = s.var(l) {
+    match eb: (l + 1).leb(s.na) as λ c => (l + 1).leb(s.na) = c →
+        (match c { True => s.args.nth(l).unwrap_or(CVar::none()), False => (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - l).unwrap_or(CVar::none()) }) =
+        (match c { True => s.args.nth(l).unwrap_or(CVar::none()), False => s.locs.nth(s.na + s.nd - 1 - l).unwrap_or(CVar::none()) })
+    {
+        True => λ _ => refl,
+        False => λ ef => {
+            have ge: (s.na <= l) = { have nle = Nat::not_le_of_leb(l + 1, s.na, ef); omega(nle) };
+            have eq_i: (s.na + (s.nd + 1) - 1 - l = Succ(s.na + s.nd - 1 - l)) = { omega(ge, lt) };
+            cong_fn(λ k => (Cons(cv, s.locs)).nth(k).unwrap_or(CVar::none()), eq_i)
+        },
+    }(refl)
+}
+
+theorem sum_eq(a, b, c, d: Nat, h1: c = a, h2: d = b): c + d = a + b { omega(h1, h2) }
+
+theorem pushed_of(s, u: CSt, sc: SameCodes(s, u), cv: CVar): Pushed(s, cv.code, u.push(cv)) {
+    have eq_sum: (u.na + u.nd = s.na + s.nd) = sum_eq(s.na, s.nd, u.na, u.nd, sc.na, sc.nd);
+    Pushed(
+        na := sc.na,
+        nd := cong_fn(λ k => k + 1, sc.nd),
+        old := λ l lt => trans(cong_fn(λ (x: CVar) => x.code, cst_var_push_old_any(u, cv, l, sc_lt(s.na, s.nd, u.na, u.nd, l, sc.na, sc.nd, lt))), sc.code(l, lt)),
+        new := j(eq_sum, λ k _ => ((u.push(cv)).var(k)).code = cv.code, cong_fn(λ (x: CVar) => x.code, cst_var_push_new(u, cv))),
+    )
+}
+
+theorem pushed_fresh(s: CSt, c: Shape, t: CSt, pt: Pushed(s, c, t)): Pushed(s, c, t.fresh_obj()) {
+    Pushed(na := pt.na, nd := pt.nd, old := pt.old, new := pt.new)
+}
+
+// ---------------------------------------------------------------------------
+// The goal, and its push and keep cases
+
+fn StmtCoded(tys: Nat → Type, s, t: CSt, e, e2: Env(tys)) → Type {
+    CodedAll(tys, t, e2) ∧ ((l: Nat) → l < s.na + s.nd → l.member(t.wrote) = False → env_lvl(tys, e2, l) = env_lvl(tys, e, l))
+}
+
+theorem lt_succ_split(l, a, b: Nat, lt: l < a + (b + 1)): (l < a + b) ∨ (l = a + b) {
+    match Nat::dec(l, a + b) { Inl(eq) => Inr(eq), Inr(ne) => Inl({ omega(lt, ne) }) }
+}
+
+theorem lt_of_eqs(l, a, b, c, d: Nat, h1: a = c, h2: b = d, lt: l < c + d): l < a + b { omega(h1, h2, lt) }
+
+theorem coded_same(tys: Nat → Type, s, t: CSt, e: Env(tys), cd: CodedAll(tys, s, e), sc: SameCodes(s, t)): StmtCoded(tys, s, t, e, e) {
+    ⟨⟨trans(cd.left, sym(sc.na)), ⟨trans(cd.right.left, sym(sc.nd)),
+        λ l lt => {
+            have lt0: (l < s.na + s.nd) = sc_lt(t.na, t.nd, s.na, s.nd, l, sym(sc.na), sym(sc.nd), lt);
+            trans(cd.right.right(l, lt0), sym(sc.code(l, lt0)))
+        }⟩⟩,
+     λ _ _ _ => refl⟩
+}
+
+theorem coded_pushed(tys: Nat → Type, s, t: CSt, e: Env(tys), d: Dyn(tys), cd: CodedAll(tys, s, e), pt: Pushed(s, d.code, t)):
+    StmtCoded(tys, s, t, e, Env::push(tys, e, d))
+{
+    have ha: (e.args.len() = s.na) = cd.left;
+    have hd: (e.locs.len() = s.nd) = cd.right.left;
+    have hd1: ((Env::push(tys, e, d)).locs.len() = t.nd) = { have p1 = pt.nd; have e1: ((Env::push(tys, e, d)).locs.len() = Succ(e.locs.len())) = refl; omega(p1, e1, hd) };
+    ⟨⟨trans(ha, sym(pt.na)), ⟨hd1,
+        λ l lt => {
+            have lt1: (l < s.na + (s.nd + 1)) = lt_of_eqs(l, s.na, s.nd + 1, t.na, t.nd, sym(pt.na), sym(pt.nd), lt);
+            match lt_succ_split(l, s.na, s.nd, lt1) {
+                Inl(lt0) => {
+                    have lte: (l < e.args.len() + e.locs.len()) = lt_of_eqs(l, e.args.len(), e.locs.len(), s.na, s.nd, ha, hd, lt0);
+                    trans(cong_fn(λ (x: Dyn(tys)) => x.code, env_lvl_push_old(tys, e, d, l, lte)), trans(cd.right.right(l, lt0), sym(pt.old(l, lt0))))
+                },
+                Inr(eq) => {
+                    have eqe: (e.args.len() + e.locs.len() = l) = trans(sum_eq(s.na, s.nd, e.args.len(), e.locs.len(), ha, hd), sym(eq));
+                    j(eqe, λ k _ => (env_lvl(tys, Env::push(tys, e, d), k)).code = (t.var(k)).code,
+                        trans(cong_fn(λ (x: Dyn(tys)) => x.code, env_lvl_push_new(tys, e, d)),
+                            j(sym(sum_eq(s.na, s.nd, e.args.len(), e.locs.len(), ha, hd)), λ k _ => d.code = (t.var(k)).code, sym(pt.new))))
+                },
+            }
+        }⟩⟩,
+     λ l lt _ => env_lvl_push_old(tys, e, d, l, lt_of_eqs(l, e.args.len(), e.locs.len(), s.na, s.nd, ha, hd, lt))⟩
+}
+
+// ---------------------------------------------------------------------------
+// A predicate of a verdict's state, where it has one
+
+fn OptP(o: Option<checker::Next>, P: CSt → Type) → Type { match o { Some(n) => P(n.st), None => True } }
+
+theorem optp_get(o: Option<checker::Next>, P: CSt → Type, h: OptP(o, P), nx: checker::Next, e: o = Some(nx)): P(nx.st) {
+    j(e, λ o0 _ => OptP(o0, P), h)
+}
+
+theorem optp_and_then<A>(o: Option<A>, f: A → Option<checker::Next>, P: CSt → Type, h: (a: A) → o = Some(a) → OptP(f(a), P)): OptP(o.and_then(f), P) {
+    (match o as λ o0 => o = o0 → OptP(o0.and_then(f), P) { None => λ _ => trivial, Some(a) => λ e => h(a, e) })(refl)
+}
+
+theorem optp_map<A>(o: Option<A>, f: A → checker::Next, P: CSt → Type, h: (a: A) → o = Some(a) → P((f(a)).st)): OptP(o.map(f), P) {
+    (match o as λ o0 => o = o0 → OptP(o0.map(f), P) { None => λ _ => trivial, Some(a) => λ e => h(a, e) })(refl)
+}
+
+theorem optp_then(b: Bool, o: Option<checker::Next>, P: CSt → Type, h: OptP(o, P)): OptP(b.then(o), P) {
+    match b as λ b0 => OptP(b0.then(o), P) { True => h, False => trivial }
+}
+
+// ---------------------------------------------------------------------------
+// Codes of values
+
+// A read along steps the code has has the code at their end.
+theorem dyn_read_code(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, xs: List<Step>): (d: Dyn(tys)) → (c: Shape) →
+    Shape::steps_ok(tys, strs, xs, d.code) = Some(c) → (Dyn::read(tys, strs, ws, xs, d)).code = c
+{
+    match xs {
+        Nil => λ d c h => Option::some_inj(d.code, c, h),
+        Cons(a, rest) => λ d c h => {
+            have ex = opt_and_then_some(Shape::step_ok(tys, strs, a, d.code), λ c2 => Shape::steps_ok(tys, strs, rest, c2), c, h);
+            let c2 = ex.witness;
+            have code1: ((Dyn::at(tys, strs, a.sel(ws), d)).code = c2) = dyn_code_at_step(tys, strs, a, ws, d, c2, ex.proof.left);
+            dyn_read_code(tys, strs, ws, rest, Dyn::at(tys, strs, a.sel(ws), d), c,
+                j(sym(code1), λ k _ => Shape::steps_ok(tys, strs, rest, k) = Some(c), ex.proof.right))
+        },
+    }
+}
+
+// A write keeps the owner's code where what is written has the code at the steps.
+theorem dyn_write_code(tys: Nat → Type, strs: Strs(tys), ws: List<Ix>, xs: List<Step>, g: Dyn(tys) → Dyn(tys), d: Dyn(tys), c: Shape,
+    ok: Shape::steps_ok(tys, strs, xs, d.code) = Some(c), hg: (x: Dyn(tys)) → (g(x)).code = c):
+    (Dyn::write(tys, strs, ws, xs, g, d)).code = d.code
+{
+    (match xs as λ xs0 => Shape::steps_ok(tys, strs, xs0, d.code) = Some(c) → (Dyn::write(tys, strs, ws, xs0, g, d)).code = d.code {
+        Nil => λ h => trans(hg(d), sym(Option::some_inj(d.code, c, h))),
+        Cons(_, _) => λ _ => refl,
+    })(ok)
+}
+
+// A word primitive's value is a word of its first operand's width.
+theorem words_code(tys: Nat → Type, x, y: Dyn(tys), op: Prim, c: Shape, hx: x.code = c, hw: c.is_word() = True):
+    (Dyn::words<Dyn(tys)>(tys, x, y, λ wd a b => Dyn(SWord(wd), Width::op(wd, op, a, b)))).code = c
+{
+    have gen: ((Dyn::words<Dyn(tys)>(tys, x, y, λ wd a b => Dyn(SWord(wd), Width::op(wd, op, a, b)))).code = match x.code { SWord(w) => SWord(w), SNamed(_) => SWord(WNat) }) =
+        match x as λ x0 => (Dyn::words<Dyn(tys)>(tys, x0, y, λ wd a b => Dyn(SWord(wd), Width::op(wd, op, a, b)))).code = match x0.code { SWord(w) => SWord(w), SNamed(_) => SWord(WNat) } {
+            Dyn(xc, xv) => (match xc as λ c0 => (v: El(tys, c0)) → (Dyn::words<Dyn(tys)>(tys, Dyn(c0, v), y, λ wd a b => Dyn(SWord(wd), Width::op(wd, op, a, b)))).code = match c0 { SWord(w) => SWord(w), SNamed(_) => SWord(WNat) } {
+                SWord(_) => λ _ => refl,
+                SNamed(_) => λ _ => refl,
+            })(xv),
+        };
+    trans(gen, j(sym(hx), λ c1 _ => (match c1 { SWord(w) => SWord(w), SNamed(_) => SWord(WNat) }) = c,
+        (match c as λ c0 => c0.is_word() = True → (match c0 { SWord(w) => SWord(w), SNamed(_) => SWord(WNat) }) = c0 {
+            SWord(_) => λ _ => refl,
+            SNamed(_) => λ no => absurd(no),
+        })(hw)))
+}
+
+// A value got at its own code, built into a value of code `k`.
+theorem get_some_code(tys: Nat → Type, a: Shape, d: Dyn(tys), k: Shape, f: El(tys, a) → El(tys, k), h: d.code.same(a) = True):
+    (match Dyn::get(tys, a, d) { Some(x) => Dyn(k, f(x)), None => Dyn::none(tys) }).code = k
+{
+    (match Shape::dec(d.code, a) as λ o => (match o { Inl(_) => True, Inr(_) => False }) = True →
+            (match (match o { Inl(h1) => Some(Shape::cast(tys, h1, d.val)), Inr(_) => None }) { Some(x) => Dyn(k, f(x)), None => Dyn::none(tys) }).code = k {
+        Inl(_) => λ _ => refl,
+        Inr(_) => λ no => absurd(no),
+    })(h)
+}
+
+// A fresh object the check allows has its code.
+theorem fresh_code(tys: Nat → Type, strs: Strs(tys), c: Shape, n, v: Dyn(tys), nw: Bool,
+    ok: (match c { SWord(_) => False, SNamed(k) => match strs(k).kind { Sequence(q) => nw && v.code.same(q.elem), Opaque => False, Record(_) => False } }) = True):
+    (Dyn::fresh(tys, strs, c, n, v)).code = c
+{
+    (match c as λ c0 => (match c0 { SWord(_) => False, SNamed(k) => match strs(k).kind { Sequence(q) => nw && v.code.same(q.elem), Opaque => False, Record(_) => False } }) = True →
+            (Dyn::fresh(tys, strs, c0, n, v)).code = c0 {
+        SWord(_) => λ no => absurd(no),
+        SNamed(k) => λ h => (match strs(k).kind as λ kd => (match kd { Sequence(q) => nw && v.code.same(q.elem), Opaque => False, Record(_) => False }) = True →
+                (match kd { Sequence(q) => match Dyn::get(tys, q.elem, v) { Some(x) => Dyn(SNamed(k), q.make(Dyn::ix(tys, n), x)), None => Dyn::none(tys) }, Opaque => Dyn::none(tys), Record(_) => Dyn::none(tys) }).code = SNamed(k) {
+            Sequence(q) => λ h1 => get_some_code(tys, q.elem, v, SNamed(k), λ x => q.make(Dyn::ix(tys, n), x), (Bool::and_true_parts(nw, v.code.same(q.elem), h1)).right),
+            Opaque => λ no => absurd(no),
+            Record(_) => λ no => absurd(no),
+        })(h),
+    })(ok)
+}
+
+// ---------------------------------------------------------------------------
+// Reads, at the state and in the meaning
+
+theorem cst_read_inv(tys: Nat → Type, strs: Strs(tys), s: CSt, p: Place, g: Got, h: s.read(tys, strs, p) = Some(g)):
+    (s.lvl(p.root) = Some(g.root)) ∧ (Shape::steps_ok(tys, strs, p.steps, (s.var(g.root)).code) = Some(g.code))
+{
+    have e1 = opt_and_then_some(s.lvl(p.root), λ l =>
+        s.steps(p.steps).and_then(λ xs =>
+            Shape::steps_ok(tys, strs, p.steps, (s.var(l)).code).and_then(λ c =>
+                s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
+                    s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()))))), g, h);
+    let l = e1.witness;
+    have e2 = opt_and_then_some(s.steps(p.steps), λ xs =>
+            Shape::steps_ok(tys, strs, p.steps, (s.var(l)).code).and_then(λ c =>
+                s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
+                    s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses())))), g, e1.proof.right);
+    let xs = e2.witness;
+    have e3 = opt_and_then_some(Shape::steps_ok(tys, strs, p.steps, (s.var(l)).code), λ c =>
+                s.atoms_ok(Steps::lvls(xs)).and_then(λ ra =>
+                    s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()))), g, e2.proof.right);
+    let c = e3.witness;
+    have e4 = opt_and_then_some(s.atoms_ok(Steps::lvls(xs)), λ ra =>
+                    s.read_at(l, xs).map(λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses())), g, e3.proof.right);
+    let ra = e4.witness;
+    have e5 = opt_map_some(s.read_at(l, xs), λ rl => Got(c, xs, l, ra ++ rl ++ p.accesses()), g, e4.proof.right);
+    have eg: (Got(c, xs, l, ra ++ e5.witness ++ p.accesses()) = g) = e5.proof.right;
+    have er: (l = g.root) = cong_fn(λ (x: Got) => x.root, eg);
+    have ec: (c = g.code) = cong_fn(λ (x: Got) => x.code, eg);
+    ⟨j(er, λ k _ => s.lvl(p.root) = Some(k), e1.proof.left),
+     j(er, λ k _ => Shape::steps_ok(tys, strs, p.steps, (s.var(k)).code) = Some(g.code), j(ec, λ c1 _ => Shape::steps_ok(tys, strs, p.steps, (s.var(l)).code) = Some(c1), e3.proof.left))⟩
+}
+
+// A variable's meaning has the code the state records for it.
+theorem var_code(tys: Nat → Type, s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), x: Var, l: Nat, hl: s.lvl(x) = Some(l)):
+    (Env::get(tys, e, x)).code = (s.var(l)).code
+{
+    trans(cong_fn(λ (d: Dyn(tys)) => d.code, sym(env_lvl_of_var(tys, s, e, cd.left, cd.right.left, x, l, hl))),
+        cd.right.right(l, (cst_lvl_inv(s, x, l, hl)).left))
+}
+
+theorem code_of_lvl(s: CSt, x: Var, l: Nat, hl: s.lvl(x) = Some(l)): s.code(x) = (s.var(l)).code {
+    j(sym(hl), λ o _ => (match o { Some(q) => (s.var(q)).code, None => SWord(WNat) }) = (s.var(l)).code, refl)
+}
+
+theorem val_code(tys: Nat → Type, strs: Strs(tys), s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), p: Place, g: Got, h: s.read(tys, strs, p) = Some(g)):
+    (p.val(tys, strs, e)).code = g.code
+{
+    have ri = cst_read_inv(tys, strs, s, p, g, h);
+    have rc: ((Env::get(tys, e, p.root)).code = (s.var(g.root)).code) = var_code(tys, s, e, cd, p.root, g.root, ri.left);
+    dyn_read_code(tys, strs, Env::ixs(tys, e), p.steps, Env::get(tys, e, p.root), g.code,
+        j(sym(rc), λ k _ => Shape::steps_ok(tys, strs, p.steps, k) = Some(g.code), ri.right))
+}
+
+theorem read_var_code(tys: Nat → Type, strs: Strs(tys), s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), x: Var, g: Got, h: s.read_var(tys, strs, x) = Some(g)):
+    ((Env::get(tys, e, x)).code = g.code) ∧ (s.code(x) = g.code)
+{
+    have ri = cst_read_inv(tys, strs, s, Place(x, Nil), g, h);
+    have ec: ((s.var(g.root)).code = g.code) = Option::some_inj((s.var(g.root)).code, g.code, ri.right);
+    ⟨trans(var_code(tys, s, e, cd, x, g.root, ri.left), ec), trans(code_of_lvl(s, x, g.root, ri.left), ec)⟩
+}
+
+// ---------------------------------------------------------------------------
+// The statements that push one value
+
+theorem op_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, op: Prim, a, b: Var,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    cok: (Op(op, a, b)).code_ok(tys, strs, sigs, s) = True,
+    hv: (Op(op, a, b)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn::words<Dyn(tys)>(tys, Env::get(tys, e, a), Env::get(tys, e, b), λ wd x y => Dyn(SWord(wd), Width::op(wd, op, x, y)))))
+{
+    let d = Dyn::words<Dyn(tys)>(tys, Env::get(tys, e, a), Env::get(tys, e, b), λ wd x y => Dyn(SWord(wd), Width::op(wd, op, x, y)));
+    have isw: (s.code(a).is_word() = True) = (Bool::and_true_parts(s.code(a).is_word(), s.code(b).same(s.code(a)), cok)).left;
+    have pt = optp_get(s.read_var(tys, strs, a).and_then(λ ga => s.read_var(tys, strs, b).map(λ gb => checker::Next(s.push(CVar(ga.code, KPlain)), ga.rs ++ gb.rs))),
+        λ t => Pushed(s, d.code, t),
+        optp_and_then(s.read_var(tys, strs, a), λ ga => s.read_var(tys, strs, b).map(λ gb => checker::Next(s.push(CVar(ga.code, KPlain)), ga.rs ++ gb.rs)),
+            λ t => Pushed(s, d.code, t),
+            λ ga hga => optp_map(s.read_var(tys, strs, b), λ gb => checker::Next(s.push(CVar(ga.code, KPlain)), ga.rs ++ gb.rs), λ t => Pushed(s, d.code, t),
+                λ _ _ => {
+                    have rc = read_var_code(tys, strs, s, e, cd, a, ga, hga);
+                    have dc: (d.code = ga.code) = words_code(tys, Env::get(tys, e, a), Env::get(tys, e, b), op, ga.code, rc.left,
+                        j(rc.right, λ c _ => c.is_word() = True, isw));
+                    j(sym(dc), λ c _ => Pushed(s, c, s.push(CVar(ga.code, KPlain))), pushed_of(s, s, same_refl(s), CVar(ga.code, KPlain)))
+                })),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, d, cd, pt)
+}
+
+theorem lit_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, w: Width, n: Nat,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Stmt::Lit(w, n)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn(SWord(w), Width::of_nat(w, n))))
+{
+    have pt = optp_get(Some(checker::Next(s.push(CVar(SWord(w), KPlain)), Nil)), λ t => Pushed(s, SWord(w), t),
+        pushed_of(s, s, same_refl(s), CVar(SWord(w), KPlain)), nx, hv);
+    coded_pushed(tys, s, nx.st, e, Dyn(SWord(w), Width::of_nat(w, n)), cd, pt)
+}
+
+theorem read_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Read(p)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, p.val(tys, strs, e)))
+{
+    let c0 = (p.val(tys, strs, e)).code;
+    have pt = optp_get(s.read(tys, strs, p).map(λ g => checker::Next(s.push(CVar(g.code, KPlain)), g.rs)), λ t => Pushed(s, c0, t),
+        optp_map(s.read(tys, strs, p), λ g => checker::Next(s.push(CVar(g.code, KPlain)), g.rs), λ t => Pushed(s, c0, t),
+            λ g hg => j(sym(val_code(tys, strs, s, e, cd, p, g, hg)), λ c _ => Pushed(s, c, s.push(CVar(g.code, KPlain))), pushed_of(s, s, same_refl(s), CVar(g.code, KPlain)))),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, p.val(tys, strs, e), cd, pt)
+}
+
+theorem len_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place, w: Width,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Len(p, w)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn(SWord(w), Width::of_nat(w, Dyn::len(tys, strs, p.val(tys, strs, e))))))
+{
+    have pt = optp_get(s.read(tys, strs, p).map(λ g => checker::Next(s.push(CVar(SWord(w), KPlain)), g.rs ++ Residual::len_fits(p, w))), λ t => Pushed(s, SWord(w), t),
+        optp_map(s.read(tys, strs, p), λ g => checker::Next(s.push(CVar(SWord(w), KPlain)), g.rs ++ Residual::len_fits(p, w)), λ t => Pushed(s, SWord(w), t),
+            λ _ _ => pushed_of(s, s, same_refl(s), CVar(SWord(w), KPlain))),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, Dyn(SWord(w), Width::of_nat(w, Dyn::len(tys, strs, p.val(tys, strs, e)))), cd, pt)
+}
+
+theorem fresh_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, c: Shape, n, v: Var,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    cok: (Fresh(c, n, v)).code_ok(tys, strs, sigs, s) = True,
+    hv: (Fresh(c, n, v)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn::fresh(tys, strs, c, Env::get(tys, e, n), Env::get(tys, e, v))))
+{
+    let d = Dyn::fresh(tys, strs, c, Env::get(tys, e, n), Env::get(tys, e, v));
+    have pt = optp_get(s.read_var(tys, strs, n).and_then(λ gn => s.read_var(tys, strs, v).map(λ gv => checker::Next(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj(), gn.rs ++ gv.rs))),
+        λ t => Pushed(s, d.code, t),
+        optp_and_then(s.read_var(tys, strs, n), λ gn => s.read_var(tys, strs, v).map(λ gv => checker::Next(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj(), gn.rs ++ gv.rs)),
+            λ t => Pushed(s, d.code, t),
+            λ gn _ => optp_map(s.read_var(tys, strs, v), λ gv => checker::Next(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj(), gn.rs ++ gv.rs), λ t => Pushed(s, d.code, t),
+                λ gv hgv => {
+                    have rc = read_var_code(tys, strs, s, e, cd, v, gv, hgv);
+                    have ev: (s.code(v) = (Env::get(tys, e, v)).code) = trans(rc.right, sym(rc.left));
+                    have ok2 = j(ev, λ c1 _ => (match c { SWord(_) => False, SNamed(k) => match strs(k).kind { Sequence(q) => s.code(n).is_word() && c1.same(q.elem), Opaque => False, Record(_) => False } }) = True, cok);
+                    have dc: (d.code = c) = fresh_code(tys, strs, c, Env::get(tys, e, n), Env::get(tys, e, v), s.code(n).is_word(), ok2);
+                    j(sym(dc), λ c1 _ => Pushed(s, c1, s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj()),
+                        pushed_fresh(s, c, s.push(CVar(c, KHold(s.nobj, AcOwn))), pushed_of(s, s, same_refl(s), CVar(c, KHold(s.nobj, AcOwn)))))
+                })),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, d, cd, pt)
+}
+
+theorem view_branches(tys: Nat → Type, strs: Strs(tys), s: CSt, md: Mode, g: Got):
+    OptP(match s.role(g.root) {
+            KGone => None,
+            KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+            KHold(o, _) => match md {
+                Reading => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).map(λ rw =>
+                    checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+            },
+            KView => match md {
+                Reading => Some(checker::Next(s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).and_then(λ rw => match s.ents(g.root) {
+                    Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                    _ => None,
+                }),
+            },
+        }, λ t => Pushed(s, g.code, t))
+{
+    match s.role(g.root) as λ ro => OptP(match ro {
+            KGone => None,
+            KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+            KHold(o, _) => match md {
+                Reading => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).map(λ rw =>
+                    checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+            },
+            KView => match md {
+                Reading => Some(checker::Next(s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).and_then(λ rw => match s.ents(g.root) {
+                    Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                    _ => None,
+                }),
+            },
+        }, λ t => Pushed(s, g.code, t))
+    {
+        KGone => trivial,
+        KPlain => pushed_of(s, s, same_refl(s), CVar(g.code, KPlain)),
+        KHold(o, _) => match md as λ m0 => OptP(match m0 {
+                Reading => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).map(λ rw =>
+                    checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+            }, λ t => Pushed(s, g.code, t))
+        {
+            Reading => pushed_of(s, s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)),
+                same_views(s, Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)), CVar(g.code, KView)),
+            Writing => optp_map(s.write_at(g.root, g.at), λ rw =>
+                    checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw),
+                λ t => Pushed(s, g.code, t),
+                λ _ _ => pushed_of(s, s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)),
+                    same_views(s, Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)), CVar(g.code, KView))),
+        },
+        KView => match md as λ m0 => OptP(match m0 {
+                Reading => Some(checker::Next(s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views).push(CVar(g.code, KView)), g.rs)),
+                Writing => s.write_at(g.root, g.at).and_then(λ rw => match s.ents(g.root) {
+                    Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                    _ => None,
+                }),
+            }, λ t => Pushed(s, g.code, t))
+        {
+            Reading => pushed_of(s, s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views),
+                same_views(s, (s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views), CVar(g.code, KView)),
+            Writing => optp_and_then(s.write_at(g.root, g.at), λ rw => match s.ents(g.root) {
+                    Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                    _ => None,
+                },
+                λ t => Pushed(s, g.code, t),
+                λ rw _ => match s.ents(g.root) as λ es => OptP(match es {
+                        Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                        _ => None,
+                    }, λ t => Pushed(s, g.code, t))
+                {
+                    Nil => trivial,
+                    Cons(e0, rest) => match rest as λ r0 => OptP(match Cons(e0, r0) {
+                            Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                            _ => None,
+                        }, λ t => Pushed(s, g.code, t))
+                    {
+                        Nil => pushed_of(s, s.with_views(Cons(VEnt(s.next(), e0.obj, e0.reg ++ g.at, Writing, g.root, g.at, True), s.views)),
+                            same_views(s, Cons(VEnt(s.next(), e0.obj, e0.reg ++ g.at, Writing, g.root, g.at, True), s.views)), CVar(g.code, KView)),
+                        Cons(_, _) => trivial,
+                    },
+                }),
+        },
+    }
+}
+
+theorem view_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place, md: Mode,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (View(p, md)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, p.val(tys, strs, e)))
+{
+    let c0 = (p.val(tys, strs, e)).code;
+    have pt = optp_get(s.view(tys, strs, p, md), λ t => Pushed(s, c0, t),
+        optp_and_then(s.read(tys, strs, p), λ g => match s.role(g.root) {
+                KGone => None,
+                KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                KHold(o, _) => match md {
+                    Reading => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs)),
+                    Writing => s.write_at(g.root, g.at).map(λ rw =>
+                        checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                },
+                KView => match md {
+                    Reading => Some(checker::Next(s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views).push(CVar(g.code, KView)), g.rs)),
+                    Writing => s.write_at(g.root, g.at).and_then(λ rw => match s.ents(g.root) {
+                        Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                        _ => None,
+                    }),
+                },
+            },
+            λ t => Pushed(s, c0, t),
+            λ g hg => j(sym(val_code(tys, strs, s, e, cd, p, g, hg)), λ c _ => OptP(match s.role(g.root) {
+                    KGone => None,
+                    KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                    KHold(o, _) => match md {
+                        Reading => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Reading, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs)),
+                        Writing => s.write_at(g.root, g.at).map(λ rw =>
+                            checker::Next(s.with_views(Cons(VEnt(s.next(), o, g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                    },
+                    KView => match md {
+                        Reading => Some(checker::Next(s.with_views((s.ents(g.root)).map(λ e => VEnt(s.next(), e.obj, e.reg ++ g.at, Reading, g.root, g.at, True)) ++ s.views).push(CVar(g.code, KView)), g.rs)),
+                        Writing => s.write_at(g.root, g.at).and_then(λ rw => match s.ents(g.root) {
+                            Cons(e, Nil) => Some(checker::Next(s.with_views(Cons(VEnt(s.next(), e.obj, e.reg ++ g.at, Writing, g.root, g.at, True), s.views)).push(CVar(g.code, KView)), g.rs ++ rw)),
+                            _ => None,
+                        }),
+                    },
+                }, λ t => Pushed(s, c, t)), view_branches(tys, strs, s, md, g))),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, p.val(tys, strs, e), cd, pt)
+}
+
+theorem take_branches(tys: Nat → Type, strs: Strs(tys), s: CSt, xs: List<Step>, g: Got):
+    OptP(match xs {
+            Cons(_, _) => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+            Nil => match s.role(g.root) {
+                KGone => None,
+                KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                KHold(o, a) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs))),
+                KView => (!s.has_children(g.root)).then(Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs))),
+            },
+        }, λ t => Pushed(s, g.code, t))
+{
+    match xs as λ xs0 => OptP(match xs0 {
+            Cons(_, _) => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+            Nil => match s.role(g.root) {
+                KGone => None,
+                KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                KHold(o, a) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs))),
+                KView => (!s.has_children(g.root)).then(Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs))),
+            },
+        }, λ t => Pushed(s, g.code, t))
+    {
+        Cons(_, _) => pushed_of(s, s, same_refl(s), CVar(g.code, KPlain)),
+        Nil => match s.role(g.root) as λ ro => OptP(match ro {
+                KGone => None,
+                KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                KHold(o, a) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs))),
+                KView => (!s.has_children(g.root)).then(Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs))),
+            }, λ t => Pushed(s, g.code, t))
+        {
+            KGone => trivial,
+            KPlain => pushed_of(s, s, same_refl(s), CVar(g.code, KPlain)),
+            KHold(o, a) => optp_then(!s.has_obj_views(o), Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs)), λ t => Pushed(s, g.code, t),
+                pushed_of(s, s.set(g.root, KGone), same_set(s, g.root, KGone), CVar(g.code, KHold(o, a)))),
+            KView => optp_then(!s.has_children(g.root), Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs)), λ t => Pushed(s, g.code, t),
+                pushed_of(s, s.rename(g.root, s.next()).set(g.root, KGone),
+                    same_trans(s, s.rename(g.root, s.next()), s.rename(g.root, s.next()).set(g.root, KGone),
+                        same_views(s, s.views.map(λ e => match e.lvl.same(g.root) { True => VEnt(s.next(), e.obj, e.reg, e.mode, e.par, e.at, e.back), False => e })),
+                        same_set(s.rename(g.root, s.next()), g.root, KGone)),
+                    CVar(g.code, KView))),
+        },
+    }
+}
+
+theorem take_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Take(p)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, p.val(tys, strs, e)))
+{
+    let c0 = (p.val(tys, strs, e)).code;
+    have pt = optp_get(s.take(tys, strs, p), λ t => Pushed(s, c0, t),
+        optp_and_then(s.read(tys, strs, p), λ g => match p.steps {
+                Cons(_, _) => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                Nil => match s.role(g.root) {
+                    KGone => None,
+                    KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                    KHold(o, a) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs))),
+                    KView => (!s.has_children(g.root)).then(Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs))),
+                },
+            },
+            λ t => Pushed(s, c0, t),
+            λ g hg => j(sym(val_code(tys, strs, s, e, cd, p, g, hg)), λ c _ => OptP(match p.steps {
+                    Cons(_, _) => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                    Nil => match s.role(g.root) {
+                        KGone => None,
+                        KPlain => Some(checker::Next(s.push(CVar(g.code, KPlain)), g.rs)),
+                        KHold(o, a) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone).push(CVar(g.code, KHold(o, a))), g.rs))),
+                        KView => (!s.has_children(g.root)).then(Some(checker::Next(s.rename(g.root, s.next()).set(g.root, KGone).push(CVar(g.code, KView)), g.rs))),
+                    },
+                }, λ t => Pushed(s, c, t)), take_branches(tys, strs, s, p.steps, g))),
+        nx, hv);
+    coded_pushed(tys, s, nx.st, e, p.val(tys, strs, e), cd, pt)
+}
+
+// ---------------------------------------------------------------------------
+// A death: the meaning unchanged, every code kept
+
+theorem death_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Death(p)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, e)
+{
+    have sc = optp_get(s.death(p), λ t => SameCodes(s, t),
+        match p.steps as λ xs0 => OptP(match xs0 {
+                Cons(_, _) => Some(checker::Next(s, Nil)),
+                Nil => s.lvl(p.root).and_then(λ l => match s.role(l) {
+                    KGone => None,
+                    KPlain => (!s.in_regions(l)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                    KHold(o, _) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                    KView => (!s.has_children(l) && (s.ents(l)).all_bit(λ e => !e.mode.writes() || e.back)).then(
+                        Some(checker::Next(s.with_views(s.views.filter(λ e => !e.lvl.same(l))).set(l, KGone), Nil))),
+                }),
+            }, λ t => SameCodes(s, t))
+        {
+            Cons(_, _) => same_refl(s),
+            Nil => optp_and_then(s.lvl(p.root), λ l => match s.role(l) {
+                    KGone => None,
+                    KPlain => (!s.in_regions(l)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                    KHold(o, _) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                    KView => (!s.has_children(l) && (s.ents(l)).all_bit(λ e => !e.mode.writes() || e.back)).then(
+                        Some(checker::Next(s.with_views(s.views.filter(λ e => !e.lvl.same(l))).set(l, KGone), Nil))),
+                },
+                λ t => SameCodes(s, t),
+                λ l _ => match s.role(l) as λ ro => OptP(match ro {
+                        KGone => None,
+                        KPlain => (!s.in_regions(l)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                        KHold(o, _) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(l, KGone), Nil))),
+                        KView => (!s.has_children(l) && (s.ents(l)).all_bit(λ e => !e.mode.writes() || e.back)).then(
+                            Some(checker::Next(s.with_views(s.views.filter(λ e => !e.lvl.same(l))).set(l, KGone), Nil))),
+                    }, λ t => SameCodes(s, t))
+                {
+                    KGone => trivial,
+                    KPlain => optp_then(!s.in_regions(l), Some(checker::Next(s.set(l, KGone), Nil)), λ t => SameCodes(s, t), same_set(s, l, KGone)),
+                    KHold(o, _) => optp_then(!s.has_obj_views(o), Some(checker::Next(s.set(l, KGone), Nil)), λ t => SameCodes(s, t), same_set(s, l, KGone)),
+                    KView => optp_then(!s.has_children(l) && (s.ents(l)).all_bit(λ e => !e.mode.writes() || e.back),
+                        Some(checker::Next(s.with_views(s.views.filter(λ e => !e.lvl.same(l))).set(l, KGone), Nil)), λ t => SameCodes(s, t),
+                        same_trans(s, s.with_views(s.views.filter(λ e => !e.lvl.same(l))), s.with_views(s.views.filter(λ e => !e.lvl.same(l))).set(l, KGone),
+                            same_views(s, s.views.filter(λ e => !e.lvl.same(l))), same_set(s.with_views(s.views.filter(λ e => !e.lvl.same(l))), l, KGone))),
+                }),
+        },
+        nx, hv);
+    coded_same(tys, s, nx.st, e, cd, sc)
+}
+
+// ---------------------------------------------------------------------------
+// A write in place: the root's level, recorded as written
+
+theorem member_cons_self(l: Nat, w: List<Nat>): l.member(Cons(l, w)) = True {
+    j(sym(Nat::same_self(l)), λ b _ => (b || l.member(w)) = True, refl)
+}
+
+theorem wrote_to_ok(t: CSt, l: Nat): SameCodes(t, t.wrote_to(l)) ∧ (l.member((t.wrote_to(l)).wrote) = True) {
+    match t.role(l) as λ ro => SameCodes(t, match ro { KPlain => t.written(l), _ => t.written(l).unback(l) }) ∧
+        (l.member((match ro { KPlain => t.written(l), _ => t.written(l).unback(l) }).wrote) = True)
+    {
+        KPlain => ⟨SameCodes(na := refl, nd := refl, code := λ _ _ => refl), member_cons_self(l, t.wrote)⟩,
+        KHold(_, _) => ⟨SameCodes(na := refl, nd := refl, code := λ _ _ => refl), member_cons_self(l, t.wrote)⟩,
+        KView => ⟨SameCodes(na := refl, nd := refl, code := λ _ _ => refl), member_cons_self(l, t.wrote)⟩,
+        KGone => ⟨SameCodes(na := refl, nd := refl, code := λ _ _ => refl), member_cons_self(l, t.wrote)⟩,
+    }
+}
+
+theorem member_ne(k, l: Nat, w: List<Nat>, hk: k.member(w) = False, hl: l.member(w) = True): ¬(k = l) {
+    λ eq => absurd(trans(sym(hk), j(sym(eq), λ q _ => q.member(w) = True, hl)))
+}
+
+theorem write_core(tys: Nat → Type, strs: Strs(tys), s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), p: Place, v: Var, nx: checker::Next,
+    hw: s.write(tys, strs, p, v) = Some(nx),
+    cokw: (match Shape::steps_ok(tys, strs, p.steps, s.code(p.root)) { Some(c) => s.code(v).same(c), None => False }) = True):
+    StmtCoded(tys, s, nx.st, e, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), d)))
+{
+    let f = λ (d: Dyn(tys)) => Dyn::write(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), d);
+    cst_write_elim(tys, strs, s, p, v, nx, hw, λ gv lv l xs c ra hgv hlv hl hxs hc hra not_reg live_l hlast => {
+        have st_ok: (SameCodes(s, nx.st) ∧ (l.member(nx.st.wrote) = True)) = optp_get(
+            match s.is_back(l, xs, lv) {
+                True => Some(checker::Next(s.backed(lv).wrote_to(l), gv.rs ++ ra)),
+                False => s.write_at(l, xs).map(λ rl => checker::Next(s.wrote_to(l), gv.rs ++ ra ++ rl ++ p.accesses() ++ match Shape::is_seq(tys, strs, c) { True => [RFits(p, v)], False => Nil })),
+            },
+            λ t => SameCodes(s, t) ∧ (l.member(t.wrote) = True),
+            match s.is_back(l, xs, lv) as λ b => OptP(match b {
+                    True => Some(checker::Next(s.backed(lv).wrote_to(l), gv.rs ++ ra)),
+                    False => s.write_at(l, xs).map(λ rl => checker::Next(s.wrote_to(l), gv.rs ++ ra ++ rl ++ p.accesses() ++ match Shape::is_seq(tys, strs, c) { True => [RFits(p, v)], False => Nil })),
+                }, λ t => SameCodes(s, t) ∧ (l.member(t.wrote) = True))
+            {
+                True => {
+                    have wt = wrote_to_ok(s.backed(lv), l);
+                    ⟨same_trans(s, s.backed(lv), s.backed(lv).wrote_to(l), SameCodes(na := refl, nd := refl, code := λ _ _ => refl), wt.left), wt.right⟩
+                },
+                False => optp_map(s.write_at(l, xs), λ rl => checker::Next(s.wrote_to(l), gv.rs ++ ra ++ rl ++ p.accesses() ++ match Shape::is_seq(tys, strs, c) { True => [RFits(p, v)], False => Nil }),
+                    λ t => SameCodes(s, t) ∧ (l.member(t.wrote) = True), λ _ _ => wrote_to_ok(s, l)),
+            },
+            nx, hlast);
+        have sc: SameCodes(s, nx.st) = st_ok.left;
+        have ha: (e.args.len() = s.na) = cd.left;
+        have hd: (e.locs.len() = s.nd) = cd.right.left;
+        have ls = env_set_lens(tys, e, p.root, f);
+        have lt_l: (l < s.na + s.nd) = (cst_lvl_inv(s, p.root, l, hl)).left;
+        // The written value's code.
+        have code_root: (s.code(p.root) = (s.var(l)).code) = code_of_lvl(s, p.root, l, hl);
+        have cv_same: (s.code(v).same(c) = True) =
+            j(hc, λ o _ => (match o { Some(c1) => s.code(v).same(c1), None => False }) = True,
+                j(code_root, λ sh _ => (match Shape::steps_ok(tys, strs, p.steps, sh) { Some(c1) => s.code(v).same(c1), None => False }) = True, cokw));
+        have v_code: ((Env::get(tys, e, v)).code = c) =
+            trans(var_code(tys, s, e, cd, v, lv, hlv), trans(sym(code_of_lvl(s, v, lv, hlv)), shape_same_sound(s.code(v), c, cv_same)));
+        have el_code: ((env_lvl(tys, e, l)).code = (s.var(l)).code) = cd.right.right(l, lt_l);
+        have new_code: ((f(env_lvl(tys, e, l))).code = (env_lvl(tys, e, l)).code) =
+            dyn_write_code(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), env_lvl(tys, e, l), c,
+                j(sym(el_code), λ sh _ => Shape::steps_ok(tys, strs, p.steps, sh) = Some(c), hc), λ _ => v_code);
+        ⟨⟨trans(ls.left, trans(ha, sym(sc.na))), ⟨trans(ls.right, trans(hd, sym(sc.nd))),
+            λ k lt => {
+                have lt0: (k < s.na + s.nd) = sc_lt(nx.st.na, nx.st.nd, s.na, s.nd, k, sym(sc.na), sym(sc.nd), lt);
+                match Nat::dec(k, l) {
+                    Inl(eq) => j(sym(eq), λ q _ => (env_lvl(tys, Env::set(tys, e, p.root, f), q)).code = (nx.st.var(q)).code,
+                        trans(cong_fn(λ (x: Dyn(tys)) => x.code, env_lvl_set_same(tys, s, e, ha, hd, p.root, l, hl, f)),
+                            trans(new_code, trans(el_code, sym(sc.code(l, lt_l)))))),
+                    Inr(ne) => trans(cong_fn(λ (x: Dyn(tys)) => x.code, env_lvl_set_other(tys, s, e, ha, hd, p.root, l, k, hl, lt0, ne, f)),
+                        trans(cd.right.right(k, lt0), sym(sc.code(k, lt0)))),
+                }
+            }⟩⟩,
+         λ k lt nm => env_lvl_set_other(tys, s, e, ha, hd, p.root, l, k, hl, lt, member_ne(k, l, nx.st.wrote, nm, st_ok.right), f)⟩
+    })
+}
+
+theorem write_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place, v: Var,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    cok: (Write(p, v)).code_ok(tys, strs, sigs, s) = True,
+    hv: (Write(p, v)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), d)))
+{
+    write_core(tys, strs, s, e, cd, p, v, nx, (bool_then_some(!s.back_of(p, v), s.write(tys, strs, p, v), nx, hv)).right, cok)
+}
+
+theorem back_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place, v: Var,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    cok: (Back(p, v)).code_ok(tys, strs, sigs, s) = True,
+    hv: (Back(p, v)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::set(tys, e, p.root, λ d => Dyn::write(tys, strs, Env::ixs(tys, e), p.steps, λ _ => Env::get(tys, e, v), d)))
+{
+    write_core(tys, strs, s, e, cd, p, v, nx, (bool_then_some(s.back_of(p, v), s.write(tys, strs, p, v), nx, hv)).right, cok)
+}
+
+// ---------------------------------------------------------------------------
+// A call: the lends keep every code, and the arguments have the parameters'
+
+fn Al(t: CSt) → Type { (t.args.len() = t.na) ∧ (t.locs.len() = t.nd) }
+
+theorem lvl_same(s, t: CSt, sc: SameCodes(s, t), x: Var): t.lvl(x) = s.lvl(x) {
+    match x {
+        Arg(_) => rewrite(sym(sc.na), refl),
+        Loc(_) => rewrite(sym(sc.na), rewrite(sym(sc.nd), refl)),
+    }
+}
+
+theorem code_same(s, t: CSt, sc: SameCodes(s, t), x: Var): t.code(x) = s.code(x) {
+    (match s.lvl(x) as λ o => s.lvl(x) = o → t.code(x) = s.code(x) {
+        Some(l) => λ hl => trans(code_of_lvl(t, x, l, trans(lvl_same(s, t, sc, x), hl)),
+            trans(sc.code(l, (cst_lvl_inv(s, x, l, hl)).left), sym(code_of_lvl(s, x, l, hl)))),
+        None => λ hn => trans(j(sym(trans(lvl_same(s, t, sc, x), hn)), λ o _ => (match o { Some(q) => (t.var(q)).code, None => SWord(WNat) }) = SWord(WNat), refl),
+            j(sym(hn), λ o _ => SWord(WNat) = (match o { Some(q) => (s.var(q)).code, None => SWord(WNat) }), refl)),
+    })(refl)
+}
+
+theorem lend_one(tys: Nat → Type, strs: Strs(tys), s: CSt, al: Al(s), p: Param, x: Var, n1: checker::Next, h: s.lend(tys, strs, p, x) = Some(n1)):
+    (SameCodes(s, n1.st) ∧ Al(n1.st)) ∧ Exists<Got>(λ g => s.read_var(tys, strs, x) = Some(g))
+{
+    have ex = opt_and_then_some(s.read_var(tys, strs, x), λ g => match p.mode {
+            ByRead => Some(checker::Next(s, g.rs)),
+            ByWrite => s.write_at(g.root, Nil).map(λ rw => checker::Next(s, g.rs ++ rw)),
+            ByTake => match s.role(g.root) {
+                KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) {
+                    True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                    False => Some(checker::Next(s, g.rs)),
+                },
+                _ => Some(checker::Next(s, g.rs)),
+            },
+        }, n1, h);
+    let g = ex.witness;
+    have base: (SameCodes(s, s) ∧ Al(s)) = ⟨same_refl(s), al⟩;
+    have br: OptP(match p.mode {
+            ByRead => Some(checker::Next(s, g.rs)),
+            ByWrite => s.write_at(g.root, Nil).map(λ rw => checker::Next(s, g.rs ++ rw)),
+            ByTake => match s.role(g.root) {
+                KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) {
+                    True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                    False => Some(checker::Next(s, g.rs)),
+                },
+                _ => Some(checker::Next(s, g.rs)),
+            },
+        }, λ t => SameCodes(s, t) ∧ Al(t)) =
+        match p.mode as λ md => OptP(match md {
+                ByRead => Some(checker::Next(s, g.rs)),
+                ByWrite => s.write_at(g.root, Nil).map(λ rw => checker::Next(s, g.rs ++ rw)),
+                ByTake => match s.role(g.root) {
+                    KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) {
+                        True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                        False => Some(checker::Next(s, g.rs)),
+                    },
+                    _ => Some(checker::Next(s, g.rs)),
+                },
+            }, λ t => SameCodes(s, t) ∧ Al(t))
+        {
+            ByRead => base,
+            ByWrite => optp_map(s.write_at(g.root, Nil), λ rw => checker::Next(s, g.rs ++ rw), λ t => SameCodes(s, t) ∧ Al(t), λ _ _ => base),
+            ByTake => match s.role(g.root) as λ ro => OptP(match ro {
+                    KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) {
+                        True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                        False => Some(checker::Next(s, g.rs)),
+                    },
+                    _ => Some(checker::Next(s, g.rs)),
+                }, λ t => SameCodes(s, t) ∧ Al(t))
+            {
+                KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) as λ b => OptP(match b {
+                        True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                        False => Some(checker::Next(s, g.rs)),
+                    }, λ t => SameCodes(s, t) ∧ Al(t))
+                {
+                    True => match a as λ a0 => OptP(match a0 { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                            λ t => SameCodes(s, t) ∧ Al(t))
+                    {
+                        AcOwn => optp_then(!s.has_obj_views(o), Some(checker::Next(s.set(g.root, KGone), g.rs)), λ t => SameCodes(s, t) ∧ Al(t),
+                            ⟨same_set(s, g.root, KGone), cst_set_al(s, al, g.root, KGone)⟩),
+                        AcRead => base,
+                        AcWrite => base,
+                    },
+                    False => base,
+                },
+                KPlain => base,
+                KView => base,
+                KGone => base,
+            },
+        };
+    ⟨optp_get(match p.mode {
+            ByRead => Some(checker::Next(s, g.rs)),
+            ByWrite => s.write_at(g.root, Nil).map(λ rw => checker::Next(s, g.rs ++ rw)),
+            ByTake => match s.role(g.root) {
+                KHold(o, a) => match a.writes() && Shape::moves(tys, strs, p.code) {
+                    True => match a { AcOwn => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(g.root, KGone), g.rs))), AcRead => Some(checker::Next(s, g.rs)), AcWrite => Some(checker::Next(s, g.rs)) },
+                    False => Some(checker::Next(s, g.rs)),
+                },
+                _ => Some(checker::Next(s, g.rs)),
+            },
+        }, λ t => SameCodes(s, t) ∧ Al(t), br, n1, ex.proof.right),
+     Exists(g, ex.proof.left)⟩
+}
+
+theorem lend_all_coded(tys: Nat → Type, strs: Strs(tys), s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), xs: List<Var>):
+    (ps: List<Param>) → (s1: CSt) → SameCodes(s, s1) → Al(s1) → Shape::same_list(s.codes(xs), ps.map(λ q => q.code)) = True →
+    (nl: checker::Next) → s1.lend_all(tys, strs, ps, xs) = Some(nl) →
+    (SameCodes(s, nl.st) ∧ Al(nl.st)) ∧ Dyn::Coded(tys, xs.map(λ x => Env::get(tys, e, x)), ps)
+{
+    match xs {
+        Nil => λ ps s1 sc al hc0 nl h0 => (match ps as λ ps0 => Shape::same_list(Nil, ps0.map(λ q => q.code)) = True → s1.lend_all(tys, strs, ps0, Nil) = Some(nl) →
+            (SameCodes(s, nl.st) ∧ Al(nl.st)) ∧ Dyn::Coded(tys, Nil, ps0)
+        {
+            Nil => λ _ h => {
+                have eq_st: (s1 = nl.st) = cong_fn(λ (z: checker::Next) => z.st, Option::some_inj(checker::Next(s1, Nil), nl, h));
+                ⟨⟨j(eq_st, λ t _ => SameCodes(s, t), sc), j(eq_st, λ t _ => Al(t), al)⟩, refl⟩
+            },
+            Cons(_, _) => λ no _ => absurd(no),
+        })(hc0, h0),
+        Cons(x, rest) => λ ps s1 sc al hc0 nl h0 => (match ps as λ ps0 => Shape::same_list(s.codes(Cons(x, rest)), ps0.map(λ q => q.code)) = True → s1.lend_all(tys, strs, ps0, Cons(x, rest)) = Some(nl) →
+            (SameCodes(s, nl.st) ∧ Al(nl.st)) ∧ Dyn::Coded(tys, (Cons(x, rest)).map(λ z => Env::get(tys, e, z)), ps0)
+        {
+            Nil => λ no _ => absurd(no),
+            Cons(q, pr) => λ hc h => {
+                have hcp = Bool::and_true_parts(s.code(x).same(q.code), Shape::same_list(s.codes(rest), pr.map(λ q0 => q0.code)), hc);
+                have ex1 = opt_and_then_some(s1.lend(tys, strs, q, x), λ n1 => n1.st.lend_all(tys, strs, pr, rest).map(λ n2 => checker::Next(n2.st, n1.rs ++ n2.rs)), nl, h);
+                let n1 = ex1.witness;
+                have lo = lend_one(tys, strs, s1, al, q, x, n1, ex1.proof.left);
+                have ex2 = opt_map_some(n1.st.lend_all(tys, strs, pr, rest), λ n2 => checker::Next(n2.st, n1.rs ++ n2.rs), nl, ex1.proof.right);
+                have eq_st: (ex2.witness.st = nl.st) = cong_fn(λ (z: checker::Next) => z.st, ex2.proof.right);
+                have ih = lend_all_coded(tys, strs, s, e, cd, rest, pr, n1.st, same_trans(s, s1, n1.st, sc, lo.left.left), lo.left.right, hcp.right, ex2.witness, ex2.proof.left);
+                let g = lo.right.witness;
+                have cd1: CodedAll(tys, s1, e) = (coded_same(tys, s, s1, e, cd, sc)).left;
+                have rc = read_var_code(tys, strs, s1, e, cd1, x, g, lo.right.proof);
+                have ex_code: ((Env::get(tys, e, x)).code = s.code(x)) = trans(rc.left, trans(sym(rc.right), code_same(s, s1, sc, x)));
+                have same_x: ((Env::get(tys, e, x)).code.same(q.code) = True) = j(sym(ex_code), λ c _ => c.same(q.code) = True, hcp.left);
+                ⟨⟨j(eq_st, λ t _ => SameCodes(s, t), ih.left.left), j(eq_st, λ t _ => Al(t), ih.left.right)⟩,
+                 Bool::and_true_of((Env::get(tys, e, x)).code.same(q.code), Dyn::coded(tys, rest.map(λ z => Env::get(tys, e, z)), pr), same_x, ih.right)⟩
+            },
+        })(hc0, h0),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A call: its results' and written parameters' codes, the signature's
+
+theorem param_code_at(ps: List<Param>, i: Nat):
+    ps.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)) = (ps.nth(i).unwrap_or(Param(SWord(WNat), ByRead))).code
+{
+    match ps.nth(i) as λ o => o.map(λ q => q.code).unwrap_or(SWord(WNat)) = (o.unwrap_or(Param(SWord(WNat), ByRead))).code { Some(_) => refl, None => refl }
+}
+
+theorem ca_lt_res(a, b, r, j, n2a, n2d: Nat, h1: n2a = a, h2: n2d = b + r, lt: j < r): a + b + j < n2a + n2d { omega(h1, h2, lt) }
+theorem ca_idx_res(a, b, base, j: Nat, hb: a + b = base): a + b + j = base + j { omega(hb) }
+theorem ca_ge(j, r: Nat, h: (j + 1).leb(r) = False): r <= j { have nle = Nat::not_le_of_leb(j + 1, r, h); omega(nle) }
+theorem ca_lt(j, r: Nat, h: (j + 1).leb(r) = True): j < r { have le = Nat::le_of_leb(j + 1, r, h); omega(le) }
+theorem ca_lt_w(j, r, w: Nat, ge: r <= j, lt: j < r + w): j - r < w { omega(ge, lt) }
+theorem ca_idx_w(j, r, rl: Nat, ge: r <= j, h: rl = r): j = (j - r) + rl { omega(ge, h) }
+theorem ca_idx_slot(a, b, base, r, j, n2a, n2d: Nat, hb: a + b = base, h1: n2a = a, h2: n2d = b + r, ge: r <= j): n2a + n2d + (j - r) = base + j { omega(hb, h1, h2, ge) }
+
+theorem call_slot_code(tys: Nat → Type, strs: Strs(tys), s, s1, s2, s3: CSt, sig: Sig, xs: List<Var>,
+    rspec: ResultsSpec(tys, strs, s, s1, s2, sig, xs, sig.results), sspec: SlotsSpec(s, s2, s3, sig, xs, sig.written()),
+    base: Nat, hb: s1.na + s1.nd = base):
+    (j: Nat) → j < sig.results.len() + sig.written().len() →
+    Exists<Shape>(λ cj => (sig.ret_codes().nth(j) = Some(cj)) ∧ ((s3.var(base + j)).code = cj))
+{
+    λ j lt => (match (j + 1).leb(sig.results.len()) as λ b => (j + 1).leb(sig.results.len()) = b →
+            Exists<Shape>(λ cj => (sig.ret_codes().nth(j) = Some(cj)) ∧ ((s3.var(base + j)).code = cj)) {
+        True => λ hlt => {
+            have ltr: (j < sig.results.len()) = ca_lt(j, sig.results.len(), hlt);
+            have ex = list_lt_nth_some(sig.results, j, ltr);
+            let r = ex.witness;
+            have rc = list_nth_map_some(sig.results, λ (r0: Result) => r0.code, j, r, ex.proof);
+            have rcn: (sig.ret_codes().nth(j) = Some(r.code)) =
+                (sig.results.map(λ (r0: Result) => r0.code)).nth_append_l(sig.written().map(λ i => sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat))), j, r.code, rc);
+            have lt2: (s1.na + s1.nd + j < s2.na + s2.nd) = ca_lt_res(s1.na, s1.nd, sig.results.len(), j, s2.na, s2.nd, rspec.na, rspec.nd, ltr);
+            have c2: ((s2.var(s1.na + s1.nd + j)).code = r.code) = (rspec.res_at(j, r, ex.proof)).left;
+            have c3: ((s3.var(s1.na + s1.nd + j)).code = r.code) = trans(cong_fn(λ (cv: CVar) => cv.code, sspec.var_old(s1.na + s1.nd + j, lt2)), c2);
+            Exists(r.code, ⟨rcn, j(ca_idx_res(s1.na, s1.nd, base, j, hb), λ k _ => (s3.var(k)).code = r.code, c3)⟩)
+        },
+        False => λ hge => {
+            have ge: (sig.results.len() <= j) = ca_ge(j, sig.results.len(), hge);
+            let t = j - sig.results.len();
+            have ltw: (t < sig.written().len()) = ca_lt_w(j, sig.results.len(), sig.written().len(), ge, lt);
+            have exw = list_lt_nth_some(sig.written(), t, ltw);
+            let i = exw.witness;
+            have wc = list_nth_map_some(sig.written(), λ i0 => sig.params.nth(i0).map(λ q => q.code).unwrap_or(SWord(WNat)), t, i, exw.proof);
+            have rlen: ((sig.results.map(λ (r0: Result) => r0.code)).len() = sig.results.len()) = sig.results.len_map(λ (r0: Result) => r0.code);
+            have eidx: (j = t + (sig.results.map(λ (r0: Result) => r0.code)).len()) = ca_idx_w(j, sig.results.len(), (sig.results.map(λ (r0: Result) => r0.code)).len(), ge, rlen);
+            have rcn0 = (sig.results.map(λ (r0: Result) => r0.code)).nth_append_r(sig.written().map(λ i0 => sig.params.nth(i0).map(λ q => q.code).unwrap_or(SWord(WNat))), t);
+            have rcn: (sig.ret_codes().nth(j) = Some(sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)))) =
+                j(sym(eidx), λ k _ => sig.ret_codes().nth(k) = Some(sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat))), trans(rcn0, wc));
+            have c3: ((s3.var(s2.na + s2.nd + t)).code = (sig.params.nth(i).unwrap_or(Param(SWord(WNat), ByRead))).code) = (sspec.slot_at(t, i, exw.proof)).left;
+            have eix: (s2.na + s2.nd + t = base + j) = ca_idx_slot(s1.na, s1.nd, base, sig.results.len(), j, s2.na, s2.nd, hb, rspec.na, rspec.nd, ge);
+            Exists(sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)), ⟨rcn,
+                j(eix, λ k _ => (s3.var(k)).code = sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)), trans(c3, sym(param_code_at(sig.params, i))))⟩)
+        },
+    })(refl)
+}
+
+theorem ca_off(a, b, na, nd: Nat, h1: na = a, h2: nd = b): na + nd = a + b + 0 { omega(h1, h2) }
+theorem ca_lt2(l, a, d, r, n2a, n2d: Nat, h1: n2a = a, h2: n2d = d + r, lt: l < a + d): l < n2a + n2d { omega(h1, h2, lt) }
+theorem ca_new(l, a, d, r, w, n3a, n3d: Nat, h1: n3a = a, h2: n3d = d + r + w, lt: l < n3a + n3d, ge: a + d <= l): l - (a + d) < r + w { omega(h1, h2, lt, ge) }
+theorem ca_ix(l, base: Nat, ge: base <= l): base + (l - base) = l { omega(ge) }
+theorem ca_ix2(l, a, d, ea, ed: Nat, h1: ea = a, h2: ed = d, ge: a + d <= l): ea + ed + (l - (a + d)) = l { omega(h1, h2, ge) }
+theorem ca_locs(el, ol, d, n, nn, r, w, n3d: Nat, h1: el = d, h2: ol = n, h3: n = nn, h4: nn = r + w, h5: n3d = d + r + w): el + ol = n3d { omega(h1, h2, h3, h4, h5) }
+theorem ca_lt_n(j, r, w, n, nn: Nat, h1: j < r + w, h2: n = nn, h3: nn = r + w): j < n { omega(h1, h2, h3) }
+theorem ca_lt_nn(j, r, w, nn: Nat, h1: j < r + w, h3: nn = r + w): j < nn { omega(h1, h3) }
+theorem ca_lt_e(l, a, d, ea, ed: Nat, h1: ea = a, h2: ed = d, lt: l < a + d): l < ea + ed { omega(h1, h2, lt) }
+theorem ca_len3(a, b, c, r, w: Nat, h1: a = b + c, h2: b = r, h3: c = w): a = r + w { omega(h1, h2, h3) }
+
+theorem param_codes_eq(sg: Sig): sg.param_codes() = sg.params.map(λ q => q.code) { refl }
+
+theorem sig_ok_from(tys: Nat → Type, strs: Strs(tys), sg: Sig, h: Sig::ok(tys, strs, sg) = True): Sig::ok_from(tys, strs, sg.params, sg.results, 0) = True {
+    (Bool::and_true_parts(Sig::ok_from(tys, strs, sg.params, sg.results, 0), Sig::once(tys, strs, sg.params, sg.results), h)).left
+}
+
+// The call's verdict in parts, at a neutral signature table.
+theorem call_parts(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, g: Nat, xs: List<Var>,
+    s: CSt, nx: checker::Next, hv: s.call(tys, strs, sigs, prim, mo, g, xs) = Some(nx)):
+    (Sig::ok(tys, strs, sigs(g)) = True) ∧ Exists<checker::Next>(λ nl => Exists<CSt>(λ s2 =>
+        (s.lend_all(tys, strs, (sigs(g)).params, xs) = Some(nl)) ∧
+        (nl.st.results(tys, strs, s, sigs(g), xs, (sigs(g)).results) = Some(s2)) ∧
+        (s2.slots(s, sigs(g), xs, (sigs(g)).written()) = Some(nx.st))))
+{
+    let sig = sigs(g);
+    have cond_p = Bool::then_some(
+        (!prim(g) || Sig::reads_only(tys, strs, sig)) && Sig::ok(tys, strs, sig),
+        s.lend_all(tys, strs, sig.params, xs).and_then(λ nl =>
+            s.apart_args(s.lent(sig.params, xs)).and_then(λ ra =>
+                nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+                    s2.slots(s, sig, xs, sig.written()).map(λ s3 =>
+                        checker::Next(s3, nl.rs ++ ra ++ Cons(RPre(g, xs), Residual::measure(mo && !prim(g), g, xs))))))),
+        nx, hv);
+    have hok = (Bool::and_true_parts(!prim(g) || Sig::reads_only(tys, strs, sig), Sig::ok(tys, strs, sig), cond_p.left)).right;
+    let ex1 = opt_and_then_some(s.lend_all(tys, strs, sig.params, xs),
+        λ nl => s.apart_args(s.lent(sig.params, xs)).and_then(λ ra =>
+            nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+                s2.slots(s, sig, xs, sig.written()).map(λ s3 =>
+                    checker::Next(s3, nl.rs ++ ra ++ Cons(RPre(g, xs), Residual::measure(mo && !prim(g), g, xs)))))),
+        nx, cond_p.right);
+    let nl = ex1.witness;
+    let ex2 = opt_and_then_some(s.apart_args(s.lent(sig.params, xs)),
+        λ ra => nl.st.results(tys, strs, s, sig, xs, sig.results).and_then(λ s2 =>
+            s2.slots(s, sig, xs, sig.written()).map(λ s3 =>
+                checker::Next(s3, nl.rs ++ ra ++ Cons(RPre(g, xs), Residual::measure(mo && !prim(g), g, xs))))),
+        nx, ex1.proof.right);
+    let ra = ex2.witness;
+    let ex3 = opt_and_then_some(nl.st.results(tys, strs, s, sig, xs, sig.results),
+        λ s2 => s2.slots(s, sig, xs, sig.written()).map(λ s3 =>
+            checker::Next(s3, nl.rs ++ ra ++ Cons(RPre(g, xs), Residual::measure(mo && !prim(g), g, xs)))),
+        nx, ex2.proof.right);
+    let s2 = ex3.witness;
+    let ex4 = opt_map_some(s2.slots(s, sig, xs, sig.written()),
+        λ s3 => checker::Next(s3, nl.rs ++ ra ++ Cons(RPre(g, xs), Residual::measure(mo && !prim(g), g, xs))),
+        nx, ex3.proof.right);
+    have eq_st: (ex4.witness = nx.st) = cong_fn(λ (z: checker::Next) => z.st, ex4.proof.right);
+    ⟨hok, Exists(nl, Exists(s2, ⟨ex1.proof.left, ⟨ex3.proof.left, j(eq_st, λ t _ => s2.slots(s, sig, xs, sig.written()) = Some(t), ex4.proof.left)⟩⟩))⟩
+}
+
+theorem codes_len(s: CSt, xs: List<Var>): (s.codes(xs)).len() = xs.len() { xs.len_map(λ x => s.code(x)) }
+
+theorem ret_codes_len(sg: Sig): sg.ret_codes().len() = sg.results.len() + sg.written().len() {
+    ca_len3(sg.ret_codes().len(), (sg.results.map(λ (r0: Result) => r0.code)).len(),
+        (sg.written().map(λ i => sg.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)))).len(), sg.results.len(), sg.written().len(),
+        (sg.results.map(λ (r0: Result) => r0.code)).len_append(sg.written().map(λ i => sg.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat)))),
+        sg.results.len_map(λ (r0: Result) => r0.code),
+        sg.written().len_map(λ i => sg.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat))))
+}
+
+theorem ret_params_len(sg: Sig): sg.ret_params().len() = sg.ret_codes().len() { sg.ret_codes().len_map(λ c => Param(c, ByTake)) }
+
+theorem ret_params_nth(sg: Sig, j: Nat, c: Shape, h: sg.ret_codes().nth(j) = Some(c)): sg.ret_params().nth(j) = Some(Param(c, ByTake)) {
+    list_nth_map_some(sg.ret_codes(), λ c0 => Param(c0, ByTake), j, c, h)
+}
+
+// After the lends, the results and the slots, at a neutral signature: the
+// results pushed are the callee's answer, of the signature's codes.
+theorem call_post_coded(tys: Nat → Type, strs: Strs(tys), sig: Sig, xs: List<Var>, n: Nat, w_out: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), wf: CStWf(s), cd: CodedAll(tys, s, e),
+    h_code_ok: Shape::same_list(s.codes(xs), sig.params.map(λ q => q.code)) = True,
+    h_n: n = sig.ret_codes().len(),
+    hok_from: Sig::ok_from(tys, strs, sig.params, sig.results, 0) = True,
+    pcf: Dyn::Coded(tys, xs.map(λ x => Env::get(tys, e, x)), sig.params) → Dyn::Coded(tys, w_out.take(sig.ret_codes().len()), sig.ret_params()),
+    nl: checker::Next, s2, s3: CSt,
+    h_lend: s.lend_all(tys, strs, sig.params, xs) = Some(nl),
+    h_res: nl.st.results(tys, strs, s, sig, xs, sig.results) = Some(s2),
+    h_slots: s2.slots(s, sig, xs, sig.written()) = Some(s3)):
+    StmtCoded(tys, s, s3, e, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)))
+{
+    let outs = Dyn::take_n(tys, w_out, n);
+    let e3 = Env::push_all(tys, e, outs);
+    have al0: Al(s) = ⟨wf.len_a, wf.len_d⟩;
+    have la = lend_all_coded(tys, strs, s, e, cd, xs, sig.params, s, same_refl(s), al0, h_code_ok, nl, h_lend);
+    have sc1: SameCodes(s, nl.st) = la.left.left;
+    have xs_len: (xs.len() = sig.params.len()) =
+        trans(sym(codes_len(s, xs)), trans(shape_same_list_len(s.codes(xs), sig.params.map(λ q => q.code), h_code_ok), sig.params.len_map(λ q => q.code)));
+    have rsp = cst_results_spec(tys, strs, s, sig, xs, xs_len, sig.results, 0, nl.st, s2, la.left.right,
+        ca_off(s.na, s.nd, nl.st.na, nl.st.nd, sc1.na, sc1.nd), hok_from, h_res);
+    have ssp = cst_slots_spec(s, sig, xs, sig.written(), s2, s3, rsp.left, h_slots);
+    let rspec = rsp.right;
+    let sspec = ssp.right;
+    let base = s.na + s.nd;
+    let rn = sig.results.len();
+    let wn = sig.written().len();
+    have hb: (nl.st.na + nl.st.nd = base) = sum_eq(s.na, s.nd, nl.st.na, nl.st.nd, sc1.na, sc1.nd);
+    have e_na2: (s2.na = s.na) = trans(rspec.na, sc1.na);
+    have e_nd2: (s2.nd = s.nd + rn) = trans(rspec.nd, cong_fn(λ k => k + rn, sc1.nd));
+    have e_na3: (s3.na = s.na) = trans(sspec.na, e_na2);
+    have e_nd3: (s3.nd = s.nd + rn + wn) = trans(sspec.nd, cong_fn(λ k => k + wn, e_nd2));
+    have ret_len: (sig.ret_codes().len() = rn + wn) = ret_codes_len(sig);
+    let nn = sig.ret_codes().len();
+    have pcd: Dyn::Coded(tys, w_out.take(nn), sig.ret_params()) = pcf(la.right);
+    have tlen: ((w_out.take(nn)).len() = nn) = trans(dyn_coded_len(tys, w_out.take(nn), sig.ret_params(), pcd), ret_params_len(sig));
+    have ha: (e.args.len() = s.na) = cd.left;
+    have hd: (e.locs.len() = s.nd) = cd.right.left;
+    have lens = env_push_all_lens(tys, outs, e);
+    have olen: (outs.len() = n) = dyn_take_n_len(tys, n, w_out);
+    have codes3: ((l: Nat) → l < s3.na + s3.nd → (env_lvl(tys, e3, l)).code = (s3.var(l)).code) = λ l lt =>
+        (match (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → (env_lvl(tys, e3, l)).code = (s3.var(l)).code {
+            True => λ hlt => {
+                have lt0: (l < s.na + s.nd) = ca_lt(l, base, hlt);
+                have lte: (l < e.args.len() + e.locs.len()) = ca_lt_e(l, s.na, s.nd, e.args.len(), e.locs.len(), ha, hd, lt0);
+                have lt2: (l < s2.na + s2.nd) = ca_lt2(l, s.na, s.nd, rn, s2.na, s2.nd, e_na2, e_nd2, lt0);
+                have lt1: (l < nl.st.na + nl.st.nd) = sc_lt(s.na, s.nd, nl.st.na, nl.st.nd, l, sc1.na, sc1.nd, lt0);
+                trans(cong_fn(λ (x: Dyn(tys)) => x.code, env_lvl_push_all_old(tys, outs, e, l, lte)),
+                    trans(cd.right.right(l, lt0),
+                        trans(sym(sc1.code(l, lt0)),
+                            trans(cong_fn(λ (cv: CVar) => cv.code, sym(rspec.var_old(l, lt1))),
+                                cong_fn(λ (cv: CVar) => cv.code, sym(sspec.var_old(l, lt2)))))))
+            },
+            False => λ hge => {
+                have ge: (base <= l) = ca_ge(l, base, hge);
+                let j0 = l - base;
+                have ltj: (j0 < rn + wn) = ca_new(l, s.na, s.nd, rn, wn, s3.na, s3.nd, e_na3, e_nd3, lt, ge);
+                have scd = call_slot_code(tys, strs, s, nl.st, s2, s3, sig, xs, rspec, sspec, base, hb, j0, ltj);
+                let cj = scd.witness;
+                have ltnn: (j0 < nn) = ca_lt_nn(j0, rn, wn, nn, ltj, ret_len);
+                have ltn: (j0 < n) = ca_lt_n(j0, rn, wn, n, nn, ltj, h_n, ret_len);
+                have exd = list_lt_nth_some(w_out.take(nn), j0, j(sym(tlen), λ k _ => j0 < k, ltnn));
+                let d = exd.witness;
+                have hw: (w_out.nth(j0) = Some(d)) = trans(sym(list_take_nth(w_out, nn, j0, ltnn)), exd.proof);
+                have ho: (outs.nth(j0) = Some(d)) = dyn_take_n_nth(tys, n, w_out, j0, ltn, d, hw);
+                have ev: (env_lvl(tys, e3, e.args.len() + e.locs.len() + j0) = d) = env_lvl_push_all_new(tys, outs, e, j0, d, ho);
+                have rp: (sig.ret_params().nth(j0) = Some(Param(cj, ByTake))) = ret_params_nth(sig, j0, cj, scd.proof.left);
+                have dcode: (d.code = cj) = sound_inv::dyn_coded_nth(tys, w_out.take(nn), sig.ret_params(), pcd, j0, d, Param(cj, ByTake), exd.proof, rp);
+                have il: (e.args.len() + e.locs.len() + j0 = l) = ca_ix2(l, s.na, s.nd, e.args.len(), e.locs.len(), ha, hd, ge);
+                have ib: (base + j0 = l) = ca_ix(l, base, ge);
+                j(il, λ k _ => (env_lvl(tys, e3, k)).code = (s3.var(l)).code,
+                    trans(cong_fn(λ (x: Dyn(tys)) => x.code, ev), trans(dcode, j(ib, λ k _ => cj = (s3.var(k)).code, sym(scd.proof.right)))))
+            },
+        })(refl);
+    have goal3: StmtCoded(tys, s, s3, e, e3) =
+        ⟨⟨trans(cong_fn(λ (xs0: List<Dyn(tys)>) => xs0.len(), lens.left), trans(ha, sym(e_na3))),
+          ⟨trans(lens.right, ca_locs(e.locs.len(), outs.len(), s.nd, n, nn, rn, wn, s3.nd, hd, olen, h_n, ret_len, e_nd3)),
+           codes3⟩⟩,
+         λ l lt _ => env_lvl_push_all_old(tys, outs, e, l, ca_lt_e(l, s.na, s.nd, e.args.len(), e.locs.len(), ha, hd, lt))⟩;
+    goal3
+}
+
+theorem call_coded(tys: Nat → Type, p: Prog(tys), pc: Prog::Coded(tys, p), mo: Bool, g: Nat, xs: List<Var>, n: Nat,
+    s: CSt, nx: checker::Next, e: Env(tys), wf: CStWf(s), cd: CodedAll(tys, s, e),
+    cok: (Call(g, xs, n)).code_ok(tys, p.strs, λ g2 => (p.fns(g2)).sig, s) = True,
+    hv: (Call(g, xs, n)).verdict(tys, p.strs, λ g2 => (p.fns(g2)).sig, p.prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push_all(tys, e, Dyn::take_n(tys, p.w(g, xs.map(λ x => Env::get(tys, e, x))), n)))
+{
+    let sig = (p.fns(g)).sig;
+    have cok_p = Bool::and_true_parts(Shape::same_list(s.codes(xs), sig.param_codes()), n.same(sig.ret_codes().len()), cok);
+    have h_code_ok: (Shape::same_list(s.codes(xs), sig.params.map(λ q => q.code)) = True) =
+        j(param_codes_eq(sig), λ ps _ => Shape::same_list(s.codes(xs), ps) = True, cok_p.left);
+    have h_n: (n = sig.ret_codes().len()) = Nat::same_sound(n, sig.ret_codes().len(), cok_p.right);
+    have cp = call_parts(tys, p.strs, λ g2 => (p.fns(g2)).sig, p.prim, mo, g, xs, s, nx, hv);
+    let nl = cp.right.witness;
+    let s2 = cp.right.proof.witness;
+    have hp = cp.right.proof.proof;
+    call_post_coded(tys, p.strs, sig, xs, n, p.w(g, xs.map(λ x => Env::get(tys, e, x))), s, e, wf, cd, h_code_ok, h_n,
+        sig_ok_from(tys, p.strs, sig, cp.left),
+        λ hc => pc(g, xs.map(λ x => Env::get(tys, e, x)), hc),
+        nl, s2, nx.st, hp.left, hp.right.left, hp.right.right)
+}
+
+// ---------------------------------------------------------------------------
+// A checked statement's meaning keeps every level's code, and changes no old
+// level it does not record as written.
+
+theorem stmt_coded(tys: Nat → Type, p: Prog(tys), pc: Prog::Coded(tys, p), mo: Bool,
+    st: Stmt, s: CSt, nx: checker::Next, e: Env(tys),
+    wf: CStWf(s),
+    cd: CodedAll(tys, s, e),
+    cok: st.code_ok(tys, p.strs, λ g => (p.fns(g)).sig, s) = True,
+    hv: st.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, s) = Some(nx)):
+    CodedAll(tys, nx.st, st.eval(Env(tys), tys, p.strs, p.w, e, λ x => x)) ∧
+    ((l: Nat) → l < s.na + s.nd → l.member(nx.st.wrote) = False →
+        env_lvl(tys, st.eval(Env(tys), tys, p.strs, p.w, e, λ x => x), l) = env_lvl(tys, e, l))
+{
+    (match st as λ st0 => st0.code_ok(tys, p.strs, λ g => (p.fns(g)).sig, s) = True →
+            st0.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, s) = Some(nx) →
+            StmtCoded(tys, s, nx.st, e, st0.eval(Env(tys), tys, p.strs, p.w, e, λ x => x)) {
+        Op(op, a, b) => λ c h => op_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, op, a, b, s, nx, e, cd, c, h),
+        Lit(w, k) => λ _ h => lit_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, w, k, s, nx, e, cd, h),
+        Read(pl) => λ _ h => read_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
+        Write(pl, v) => λ c h => write_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, v, s, nx, e, cd, c, h),
+        Back(pl, v) => λ c h => back_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, v, s, nx, e, cd, c, h),
+        Len(pl, w) => λ _ h => len_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, w, s, nx, e, cd, h),
+        View(pl, md) => λ _ h => view_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, md, s, nx, e, cd, h),
+        Take(pl) => λ _ h => take_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
+        Fresh(c0, n, v) => λ c h => fresh_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, c0, n, v, s, nx, e, cd, c, h),
+        Call(g, xs, n) => λ c h => call_coded(tys, p, pc, mo, g, xs, n, s, nx, e, wf, cd, c, h),
+        Death(pl) => λ _ h => death_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
+    })(cok, hv)
+}
