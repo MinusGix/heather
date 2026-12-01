@@ -200,6 +200,11 @@ fn gap_between(a: &Tok, b: &Tok, roles: Option<&HashMap<usize, TokenRole>>) -> G
     {
         return Gap::Space;
     }
+    // An update's rest closer, `.. := t` (surface-records.md §6.5): `:=` is
+    // spaced as everywhere, and nothing else puts a `.` before it.
+    if matches!(a.kind, Dot) && matches!(b.kind, ColonEq) {
+        return Gap::Space;
+    }
     // Projection binds tighter than anything around it.
     if matches!(a.kind, Dot) || matches!(b.kind, Dot) {
         return Gap::Tight;

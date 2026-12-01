@@ -168,6 +168,13 @@ fn a_rest_in_braces_keeps_the_padding() {
     check("fn f(s: S) -> Nat { match s { R(w, ..) => w } }", "fn f(s: S) -> Nat { match s { R(w, ..) => w } }");
 }
 
+/// An update's rest closer spaces its `:=` as every `:=` is.
+#[test]
+fn an_update_rest_closer_is_spaced() {
+    check("fn f(s: S) -> S { s with { x = 1, ..:=omega } }", "fn f(s: S) -> S { s with { x = 1, .. := omega } }");
+    check("fn f(s: S) -> S { s with {.. := omega} }", "fn f(s: S) -> S { s with { .. := omega } }");
+}
+
 /// Inherited from the `tight-negation-spacing` lint, which this replaces.
 #[test]
 fn prefix_negation_is_written_tight() {

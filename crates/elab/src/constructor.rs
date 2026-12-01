@@ -35,6 +35,12 @@ use crate::name_lookup::NameLookup;
 /// markers, this head cannot collide with a source name.
 pub(crate) const FIELD_DEFAULT: &str = "\0field-default";
 
+/// A field an update with a rest closer keeps (`s with { …, .. := t }`):
+/// `\0with-rest(s.f, { let f = s.f; t })`, which is `s.f` where that fits
+/// the field's type here and the closer otherwise
+/// ([`Constructors::elab_with_rest`], surface-records.md §6.5).
+pub(crate) const WITH_REST: &str = "\0with-rest";
+
 /// Constructor applications' part of the elaborator.
 pub(crate) struct Constructors<'e>(pub(crate) &'e Elaborator);
 
@@ -276,7 +282,26 @@ impl Constructors<'_> {
     /// once, and the term is the same. A kept field whose type mentions a
     /// replaced one (a dependent record) is refused, since its old value is no
     /// longer about the new one: the update has to give it too.
-    pub(super) fn record_update_expr(&self, cx: &Cx, base: &Expr, fields: &[RecordLitField], span: Span) -> R<Expr> {
+    ///
+    /// A last entry `.. := t` (the rest closer, surface-records.md §6.5)
+    /// turns each kept field into [`WITH_REST`]'s marker: kept where it fits,
+    /// closed by `t` where it does not, which only an expected type can say,
+    /// so `checking` is required of it. It also lifts the dependent-field
+    /// refusal, since the closer is what gives such a field its new value.
+    pub(super) fn record_update_expr(&self, cx: &Cx, base: &Expr, fields: &[RecordLitField], checking: bool, span: Span) -> R<Expr> {
+        let (rest, fields): (Vec<&RecordLitField>, Vec<&RecordLitField>) =
+            fields.iter().partition(|f| f.name == heather_syntax::RECORD_REST);
+        let rest = rest.first().copied();
+        if let Some(rest) = rest
+            && !checking
+        {
+            return err(
+                "`.. := t` closes the fields that do not fit the record expected here, and no record type is expected: annotate it",
+                rest.span,
+            );
+        }
+        let fields: Vec<RecordLitField> = fields.into_iter().cloned().collect();
+        let fields = fields.as_slice();
         let (_, ty, _) = self.elab_infer(cx, base)?;
         let ty = self.whnf(cx, &ty, base.span)?;
         let Some(ind) = self.tag_of(&ty).filter(|ind| ind.is_record) else {
@@ -295,7 +320,7 @@ impl Constructors<'_> {
             let Some(name) = name else {
                 return err(format!("`{}` has an unnamed field, which `with` cannot keep", ind.name), span);
             };
-            if fields.iter().any(|f| f.name == *name) {
+            if fields.iter().any(|f| f.name == *name) || rest.is_some() {
                 continue;
             }
             if let Some(replaced) = fields.iter().find(|f| crate::datarepr::mentions_free_ty(field_ty, std::slice::from_ref(&f.name), &mut Vec::new())) {
@@ -312,13 +337,16 @@ impl Constructors<'_> {
             .iter()
             .map(|(name, _)| {
                 let name = name.clone().unwrap_or_default();
-                fields.iter().find(|f| f.name == name).cloned().unwrap_or_else(|| RecordLitField {
-                    expr: Expr {
+                fields.iter().find(|f| f.name == name).cloned().unwrap_or_else(|| {
+                    let kept = Expr {
                         kind: ExprKind::Dot { recv: Box::new(receiver.clone()), name: name.clone(), tyargs: Vec::new(), args: None, named: Vec::new() },
                         span: base.span,
-                    },
-                    name,
-                    span: base.span,
+                    };
+                    let expr = match rest {
+                        None => kept,
+                        Some(rest) => Self::with_rest_marker(&name, kept, &rest.expr, base.span),
+                    };
+                    RecordLitField { expr, name, span: base.span }
                 })
             })
             .collect();
@@ -334,6 +362,70 @@ impl Constructors<'_> {
                 span,
             })),
             span,
+        })
+    }
+
+    /// `\0with-rest(kept, { let f = kept; closer })`: the closer sees the
+    /// field's old value under the field's own name, as an alias, so `omega`
+    /// reads it with the context and `omega_only(f, …)` can list it.
+    fn with_rest_marker(name: &str, kept: Expr, closer: &Expr, span: Span) -> Expr {
+        let closed = Expr {
+            kind: ExprKind::Block(Box::new(heather_syntax::Block {
+                stmts: vec![heather_syntax::Stmt::Let { name: name.into(), ty: None, expr: kept.clone(), span, opaque: false }],
+                result: Box::new(closer.clone()),
+                ons: Vec::new(),
+                span: closer.span,
+            })),
+            span: closer.span,
+        };
+        Expr {
+            kind: ExprKind::App {
+                head: Box::new(Expr { kind: ExprKind::Var(WITH_REST.into()), span }),
+                args: vec![kept, closed],
+                named: vec![],
+                explicit: false,
+                goal_oriented: false,
+            },
+            span,
+        }
+    }
+
+    /// A field kept by an update with a rest closer ([`WITH_REST`]): the
+    /// base's field where its type is the one expected here, which is every
+    /// field the update did not move, and the closer otherwise. A closer
+    /// that fails is reported as the field's, by name, since the field is
+    /// what the reader has to give by hand instead.
+    pub(crate) fn elab_with_rest(&self, cx: &Cx, args: &[Expr], expected: &Type, lvl: &Level, span: Span) -> R<Term> {
+        let [kept, closer] = args else {
+            return err("internal record update rest has the wrong form", span);
+        };
+        let ExprKind::Dot { name, recv, .. } = &kept.kind else {
+            return err("internal record update rest keeps no field", span);
+        };
+        // Decided by a probe and then checked afresh: the checking path is
+        // what elaborates every kept field without a closer, so a field that
+        // fits gets the same term it would have (an inferred projection can
+        // be a costlier spelling of it at the gate).
+        let fits = self.probe(|| match self.elab_infer(cx, kept) {
+            Ok((_, ty, _)) => self.conv_types(cx, &ty, expected, lvl),
+            Err(_) => false,
+        });
+        if fits {
+            return self.elab_check(cx, kept, expected, lvl);
+        }
+        self.elab_check(cx, closer, expected, lvl).map_err(|e| match e {
+            crate::ElabError::Elab { msg, span } => {
+                let base = match &recv.kind {
+                    ExprKind::Var(b) if !b.starts_with("__") => format!("`{b}`"),
+                    _ => "the updated record".into(),
+                };
+                let goal = self.display_type_clean(cx, expected).unwrap_or_else(|| self.display_type(cx, expected));
+                crate::ElabError::Elab {
+                    msg: format!("`.. := …` does not close `{name}`, whose type moved from {base}'s to `{goal}`: {msg}"),
+                    span,
+                }
+            }
+            other => other,
         })
     }
 

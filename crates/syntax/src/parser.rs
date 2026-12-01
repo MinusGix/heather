@@ -7148,6 +7148,27 @@ impl Parser {
         self.with_record_lit(false, |p| {
             let mut fields = Vec::new();
             while !matches!(p.peek(), TokKind::RBrace) {
+                // `.. := t` — close every kept field that no longer fits by
+                // `t` (surface-records.md §6.5). Last, as a pattern's `..` is.
+                if matches!(p.peek(), TokKind::Dot) && matches!(p.nth(1), TokKind::Dot) {
+                    let start = p.peek_span();
+                    p.bump();
+                    p.bump();
+                    if matches!(p.peek(), TokKind::Eq) {
+                        return p.err("the rest of an update is closed by a term with `:=`: `s with { f = v, .. := omega }`");
+                    }
+                    p.expect(&TokKind::ColonEq, "`:=` (record update rest: `.. := t`)")?;
+                    let expr = p.expr()?;
+                    let span = start.join(expr.span);
+                    fields.push(RecordLitField { name: crate::ast::RECORD_REST.into(), expr, span });
+                    if matches!(p.peek(), TokKind::Comma) {
+                        p.bump();
+                    }
+                    if !matches!(p.peek(), TokKind::RBrace) {
+                        return p.err("`.. := t` is the last entry of a record update");
+                    }
+                    break;
+                }
                 let (fname, fsp) = p.ident("record field name")?;
                 // `s with { bytes, inside = False }` — a bare field name puns
                 // the local of the same name (surface-records.md §6.3).
@@ -9425,6 +9446,20 @@ mod tests {
         assert!(parse_file("fn f(with: Nat) -> Nat { with }").is_ok(), "`with` is still a name");
         assert!(parse_file("fn f(s: P) -> P { s with { } }").is_err());
         assert!(parse_file("fn f(s: P) -> P { s with { x: 1 } }").is_err(), "an update writes `=`");
+    }
+
+    #[test]
+    fn record_update_rest_closer_is_its_last_entry() {
+        let d = parse_file("fn f(s: P) -> P { s with { x = 1, .. := omega(h), } }").unwrap().items.remove(0).into_decl();
+        let ExprKind::RecordUpdate { fields, .. } = &d.body.result.kind else {
+            panic!("expected a record update, got {:?}", d.body.result.kind)
+        };
+        assert_eq!(fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["x", crate::ast::RECORD_REST]);
+        assert!(parse_file("fn f(s: P) -> P { s with { .. := omega } }").is_ok(), "the rest alone is an update");
+        let eq = parse_file("fn f(s: P) -> P { s with { x = 1, .. = omega } }").expect_err("`..` takes `:=`");
+        assert!(eq.msg.contains("`:=`"), "{}", eq.msg);
+        let later = parse_file("fn f(s: P) -> P { s with { .. := omega, x = 1 } }").expect_err("`..` is last");
+        assert!(later.msg.contains("last entry"), "{}", later.msg);
     }
 
     #[test]

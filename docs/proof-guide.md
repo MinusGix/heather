@@ -29,7 +29,9 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   Named/renamed form works in `let` and patterns: `let { witness := x, proof := hx } = h;`, `Cons(head := h, tail := t)`.
 - **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
   and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
-  where `Inv(…, jn, ln)` is expected) frames every field you do not write;
+  where `Inv(…, jn, ln)` is expected) frames every field you do not write,
+  and a last `.. := omega(h…)` closes the ones whose type moved (each with
+  its old value bound under the field's name; docs/language/surface-records.md §6.5);
   record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges

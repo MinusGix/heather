@@ -806,12 +806,22 @@ pub enum TyKind {
 /// One field of a record literal: `unit: 0`. The span is the whole
 /// `name: expr`, so a duplicate or unknown field is reported at the field
 /// rather than at the literal.
+///
+/// In a record update only, a field named [`RECORD_REST`] is the update's
+/// **rest closer**, `.. := t` (docs/language/surface-records.md §6.5): not a
+/// field of the record but the term each kept field that no longer fits is
+/// closed by. It rides in the field list so that every traversal of the
+/// update reaches it with no case of its own.
 #[derive(Debug, Clone)]
 pub struct RecordLitField {
     pub name: String,
     pub expr: Expr,
     pub span: Span,
 }
+
+/// The name of a record update's rest closer, `s with { f = v, .. := t }`
+/// ([`RecordLitField`]); no identifier can be spelled so.
+pub const RECORD_REST: &str = "..";
 
 /// One **named argument** at a call site: `xs := ys`
 /// (docs/language/named-arguments-design.md §3). The span covers the whole
@@ -1465,7 +1475,8 @@ pub enum ExprKind {
     /// `base`'s projections, with the written fields replaced. The elaborator
     /// knows the declaration, so it reports an unknown or repeated field, and
     /// refuses a dependent record whose kept field's type mentions a replaced
-    /// one.
+    /// one. A last field `.. := t` ([`RECORD_REST`]) closes each kept field
+    /// that does not fit where the update is checked.
     RecordUpdate { base: Box<Expr>, fields: Vec<RecordLitField> },
     /// `{ let x = e; … result }` — a **block in expression position**
     /// (docs/language/let-and-blocks-design.md §4).

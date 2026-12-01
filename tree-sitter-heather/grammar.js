@@ -801,10 +801,17 @@ module.exports = grammar({
     // A bare name puns the local of that name (surface-records.md §6.3).
     record_field: $ => seq(field('name', $.identifier), optional(seq(':', field('value', $._expression)))),
     // `s with { f = v, … }` — functional record update; `with` is a word only
-    // before the `{`.
+    // before the `{`. A last `.. := t` closes the kept fields that moved
+    // (surface-records.md §6.5).
     record_update_expression: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._expression), 'with', '{', commaSep1($.record_update_field), optional(','), '}',
+      field('value', $._expression), 'with', '{',
+      choice(
+        seq(commaSep1($.record_update_field), optional(seq(',', $.record_update_rest))),
+        $.record_update_rest,
+      ),
+      optional(','), '}',
     )),
+    record_update_rest: $ => seq('..', ':=', field('closer', $._expression)),
     record_update_field: $ => seq(field('name', $.identifier), optional(seq('=', field('value', $._expression)))),
 
     function_type: $ => prec.right(PREC.ARROW, seq(
