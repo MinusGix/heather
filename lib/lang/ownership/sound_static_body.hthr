@@ -1,0 +1,118 @@
+// The syntactic invariants through a checked body (docs/language/ownership-design.md §3):
+// a body's yield state is checked (`StaticOk`), related to its start
+// (`ArmRel`), and has nothing pending, whether its arm runs or not.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_defs;
+import sound_meet;
+import sound_static;
+import sound_static_stmt;
+import sound_static_rel;
+import sound_static_meet;
+import sound_vd;
+
+fn YieldStatic(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt, oy: Option<Yd>) → Type {
+    (y: Yd) → oy = Some(y) → StaticOk(tys, strs, sg, y.st) ∧ ArmRel(s, y.st) ∧ (y.st.pending() = False)
+}
+
+theorem ys_none(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt): YieldStatic(tys, strs, sg, s, None) { λ y h => absurd(h) }
+
+theorem some_inj_yd(a, b: Yd, h: Some(a) = Some(b)): b = a { sym(Option::some_inj(a, b, h)) }
+
+// A join's state, from its arms' yields.
+theorem joined_static(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt, ok: StaticOk(tys, strs, sg, s), oy, on: Option<Yd>, s1: CSt,
+    fy: YieldStatic(tys, strs, sg, s.arm(), oy), fn: YieldStatic(tys, strs, sg, s.arm(), on),
+    hj: CSt::joined(s, oy, on) = Some(s1)):
+    StaticOk(tys, strs, sg, s1) ∧ ArmRel(s, s1)
+{
+    (match oy as λ x => YieldStatic(tys, strs, sg, s.arm(), x) → CSt::joined(s, x, on) = Some(s1) → StaticOk(tys, strs, sg, s1) ∧ ArmRel(s, s1) {
+        None => λ _ => (match on as λ x => YieldStatic(tys, strs, sg, s.arm(), x) → CSt::joined(s, None, x) = Some(s1) → StaticOk(tys, strs, sg, s1) ∧ ArmRel(s, s1) {
+            None => λ _ hj2 => {
+                have eq: (s = s1) = Option::some_inj(s, s1, hj2);
+                j(eq, λ z _ => StaticOk(tys, strs, sg, z) ∧ ArmRel(s, z), ⟨ok, sound_static_rel::arm_rel_refl(s, ok.wf)⟩)
+            },
+            Some(n) => λ fn2 hj2 => {
+                have fnn = fn2(n, refl);
+                meet_static(tys, strs, sg, s, n, n, s1, ok, fnn.left, fnn.left, fnn.right.left, fnn.right.left, fnn.right.right, fnn.right.right, hj2)
+            },
+        })(fn),
+        Some(y) => λ fy2 => (match on as λ x => YieldStatic(tys, strs, sg, s.arm(), x) → CSt::joined(s, Some(y), x) = Some(s1) → StaticOk(tys, strs, sg, s1) ∧ ArmRel(s, s1) {
+            None => λ _ hj2 => {
+                have fyy = fy2(y, refl);
+                meet_static(tys, strs, sg, s, y, y, s1, ok, fyy.left, fyy.left, fyy.right.left, fyy.right.left, fyy.right.right, fyy.right.right, hj2)
+            },
+            Some(n) => λ fn2 hj2 => {
+                have fyy = fy2(y, refl);
+                have fnn = fn2(n, refl);
+                meet_static(tys, strs, sg, s, y, n, s1, ok, fyy.left, fnn.left, fyy.right.left, fnn.right.left, fyy.right.right, fnn.right.right, hj2)
+            },
+        })(fn),
+    })(fy, hj)
+}
+
+theorem body_static(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, sg: Sig, b: Body):
+    (s: CSt) → (cr: CRes) → b.verdict(tys, strs, sigs, prim, meas, me, s) = VOk(cr) → StaticOk(tys, strs, sg, s) → YieldStatic(tys, strs, sg, s, cr.yld)
+{
+    match b {
+        Ret(xs) => λ s cr hv ok => {
+            have p = body_verdict_ret(tys, strs, sigs, prim, meas, me, xs, s, cr, hv);
+            j(sym(p.right.right), λ c _ => YieldStatic(tys, strs, sg, s, c.yld), ys_none(tys, strs, sg, s))
+        },
+        Jump(xs) => λ s cr hv ok => {
+            have p = body_verdict_jump(tys, strs, sigs, prim, meas, me, xs, s, cr, hv);
+            j(sym(p.right.right.proof.right), λ c _ => YieldStatic(tys, strs, sg, s, c.yld), ys_none(tys, strs, sg, s))
+        },
+        Yield(xs) => λ s cr hv ok => {
+            have p = body_verdict_yield(tys, strs, sigs, prim, meas, me, xs, s, cr, hv);
+            have here: YieldStatic(tys, strs, sg, s, Some(Yd(s, xs))) = λ y hy => {
+                have ey: (y = Yd(s, xs)) = some_inj_yd(Yd(s, xs), y, hy);
+                j(sym(ey), λ z _ => StaticOk(tys, strs, sg, z.st) ∧ ArmRel(s, z.st) ∧ (z.st.pending() = False), ⟨ok, ⟨sound_static_rel::arm_rel_refl(s, ok.wf), p.left⟩⟩)
+            };
+            j(sym(p.right), λ c _ => YieldStatic(tys, strs, sg, s, c.yld), here)
+        },
+        Do(st, rest) => λ s cr hv ok => {
+            have p = body_verdict_do(tys, strs, sigs, prim, meas, me, st, rest, s, cr, hv);
+            let nx = p.right.right.right.witness;
+            have hnx = p.right.right.right.proof.left;
+            let c0 = p.right.right.right.proof.right.witness;
+            have hr = p.right.right.right.proof.right.proof.left;
+            have st1 = stmt_static(tys, strs, sigs, prim, meas(me), sg, st, s, nx, ok, p.left, p.right.right.left, hnx);
+            have ih = body_static(tys, strs, sl, sigs, prim, meas, me, sg, rest, nx.st, c0, hr, st1.left);
+            have here: YieldStatic(tys, strs, sg, s, c0.yld) = λ y hy => {
+                have q = ih(y, hy);
+                ⟨q.left, ⟨arm_rel_trans(s, nx.st, y.st, ok.wf, st1.left.wf, st1.right, q.right.left), q.right.right⟩⟩
+            };
+            j(sym(p.right.right.right.proof.right.proof.right), λ c _ => YieldStatic(tys, strs, sg, s, c.yld), here)
+        },
+        Join(t, yes, no, rest) => λ s cr hv ok => {
+            have jv = body_verdict_join(tys, strs, sigs, prim, meas, me, t, yes, no, rest, s, cr, hv);
+            have oka = static_arm(tys, strs, sg, s, ok);
+            have fy = body_static(tys, strs, sl, sigs, prim, meas, me, sg, yes, s.arm(), jv.cy, jv.hy, oka);
+            have fn = body_static(tys, strs, sl, sigs, prim, meas, me, sg, no, s.arm(), jv.cn, jv.hn, oka);
+            have st1 = joined_static(tys, strs, sg, s, ok, jv.cy.yld, jv.cn.yld, jv.s1, fy, fn, jv.hj);
+            have ih = body_static(tys, strs, sl, sigs, prim, meas, me, sg, rest, jv.s1, jv.c0, jv.hr, st1.left);
+            have here: YieldStatic(tys, strs, sg, s, jv.c0.yld) = λ y hy => {
+                have q = ih(y, hy);
+                ⟨q.left, ⟨arm_rel_trans(s, jv.s1, y.st, ok.wf, st1.left.wf, st1.right, q.right.left), q.right.right⟩⟩
+            };
+            j(sym(jv.eq), λ c _ => YieldStatic(tys, strs, sg, s, c.yld), here)
+        },
+    }
+}
