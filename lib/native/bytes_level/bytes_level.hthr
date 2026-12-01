@@ -273,69 +273,112 @@ inductive Body {
     // bound at `results`.
     Call(callee: Nat, arguments: List<Typed>, results: List<Typed>),
     // The values at `inputs` start the state; each pass binds it to
-    // `parameters`, on ids of its own, and runs `body`; the bit `exit` set
-    // ends the loop with the values at `next`, which are otherwise the next
-    // pass's state. The final state is bound at `outputs`.
-    Loop(inputs: List<Typed>, parameters: List<Typed>, body: Body, exit: Nat, next: List<Typed>, outputs: List<Typed>),
+    // `parameters`, on ids of its own, and runs `pass` in pass position
+    // (`Body::pass`): every path through it ends at a leaf that goes on
+    // (`Again`) or leaves (`Leave`). The values a pass leaves with are bound
+    // at `outputs`.
+    Loop(inputs: List<Typed>, parameters: List<Typed>, pass: Body, outputs: List<Typed>),
     Sys(call: SysCall),
     // The run ends with the word `status`.
     Exit(status: Nat),
+    // A pass's leaves: go on to the next pass with the values at `next` as
+    // its state, or leave the loop with the values at `values`. Nowhere
+    // else do they have a meaning.
+    Again(next: List<Typed>),
+    Leave(values: List<Typed>),
 }
+
+// How a pass ends: going on (`again`) or leaving, with the values, memory
+// and the world.
+record Turn { again: Bool, state: List<Value>, memory: Heap, io: Io }
 
 // How a loop ends: its state, memory and the world.
 record Ended { state: List<Value>, memory: Heap, io: Io }
 
 fn pass_locals(parameters: List<Typed>, state: List<Value>) → Option<Locals> { bind_values(parameters, state, Locals::empty()) }
 
-// One pass from `state` at `fuel`: the state bound to the parameters, the
-// body, the next state read; the exit bit set ends the loop there, and
-// otherwise `later` runs from the next state.
-fn loop_pass(step: Nat → Config → Ran<Config>, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat,
-    later: List<Value> → Heap → Io → Ran<Ended>) → List<Value> → Heap → Io → Ran<Ended> {
+// One pass from `state` at `fuel`: the state bound to the parameters and
+// the pass run to its leaf; one that goes on runs `later` from its values,
+// one that leaves ends the loop there.
+fn loop_pass(step: Nat → Config → Ran<Turn>, parameters: List<Typed>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>) →
+    List<Value> → Heap → Io → Ran<Ended> {
     λ state m io => Ran::of(pass_locals(parameters, state), io).then(λ (l: Locals) =>
-        step(fuel, Config(l, m, io)).then(λ (after: Config) => Ran::of(read_values(next, after.locals), after.io).then(λ (more: List<Value>) =>
-            match after.locals.words(1, exit).head_bit() {
-                False => later(more, after.memory, after.io),
-                True => Done(Ended(more, after.memory, after.io)),
-            })))
+        step(fuel, Config(l, m, io)).then(λ (t: Turn) => match t.again {
+            True => later(t.state, t.memory, t.io),
+            False => Done(Ended(t.state, t.memory, t.io)),
+        }))
 }
 
 // The passes after a first, at `fuel`: each turn back to the head spends
 // one, and the pass after it runs at the rest (docs/language/ownership-design.md
 // §17.7: fuel is spent where the machine takes a step, here the turn's jump).
-fn loop_later(step: Nat → Config → Ran<Config>, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat) →
-    List<Value> → Heap → Io → Ran<Ended> {
+fn loop_later(step: Nat → Config → Ran<Turn>, parameters: List<Typed>, fuel: Nat) → List<Value> → Heap → Io → Ran<Ended> {
     match fuel {
         Zero => λ state m io => Going(io),
-        Succ(rest) => loop_pass(step, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass(step, parameters, rest, loop_later(step, parameters, rest)),
     }
 }
 
 // The loop's passes from `state`: the first at the loop's own fuel, each
 // later one after a turn that spends one.
-fn loop_run(step: Nat → Config → Ran<Config>, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat) →
-    List<Value> → Heap → Io → Ran<Ended> {
-    loop_pass(step, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel))
+fn loop_run(step: Nat → Config → Ran<Turn>, parameters: List<Typed>, fuel: Nat) → List<Value> → Heap → Io → Ran<Ended> {
+    loop_pass(step, parameters, fuel, loop_later(step, parameters, fuel))
 }
 
-fn Body::run(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config) → Ran<Config> {
+// A pass's leaf: the values at `ids`, the turn it makes.
+fn turn_at(again: Bool, ids: List<Typed>, c: Config) → Ran<Turn> {
+    Ran::of(read_values(ids, c.locals), c.io).then(λ (vs: List<Value>) => Done(Turn(again, vs, c.memory, c.io)))
+}
+
+// A region's two readings, by one recursion: straight (`run`, to where the
+// region ends) and in pass position (`pass`, to the leaf it ends at).
+// In pass position a sequence runs its first part straight and its rest
+// in pass position, a branch's arms are in pass position, an exit exits,
+// and a leaf, call, loop or system call there has no meaning (every path
+// of a pass ends at a leaf). Straight, `Again` and `Leave` have none.
+record Readings { straight: Nat → Config → Ran<Config>, in_pass: Nat → Config → Ran<Turn> }
+
+fn Body::readings(self body: Body, blocks: Blocks, calls: Calls()) → Readings {
     match body {
-        Leaf(instrs) => Ran::of(run_instrs(blocks, instrs, c), c.io),
-        Seq(first, rest) => first.run(blocks, calls, fuel, c).then(λ (mid: Config) => rest.run(blocks, calls, fuel, mid)),
-        Branch(condition, yes, no) => match c.locals.words(1, condition).head_bit() {
-            True => yes.run(blocks, calls, fuel, c),
-            False => no.run(blocks, calls, fuel, c),
-        },
-        Call(callee, arguments, results) => Ran::of(read_values(arguments, c.locals), c.io).then(λ (args: List<Value>) =>
-            calls(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
-                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io))))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => Ran::of(read_values(inputs, c.locals), c.io).then(λ (state: List<Value>) =>
-            loop_run(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), parameters, exit, next, fuel, state, c.memory, c.io)
-                .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))))),
-        Sys(call) => call.run(blocks, c),
-        Exit(status) => Exited(c.locals.word(status), c.io),
+        Leaf(instrs) => Readings(λ (fuel: Nat) (c: Config) => Ran::of(run_instrs(blocks, instrs, c), c.io), λ (fuel: Nat) (c: Config) => Stuck(c.io)),
+        Seq(first, rest) => Readings(
+            λ (fuel: Nat) (c: Config) => (first.readings(blocks, calls).straight(fuel, c)).then(λ (mid: Config) => rest.readings(blocks, calls).straight(fuel, mid)),
+            λ (fuel: Nat) (c: Config) => (first.readings(blocks, calls).straight(fuel, c)).then(λ (mid: Config) => rest.readings(blocks, calls).in_pass(fuel, mid))),
+        Branch(condition, yes, no) => Readings(
+            λ (fuel: Nat) (c: Config) => match c.locals.words(1, condition).head_bit() {
+                True => yes.readings(blocks, calls).straight(fuel, c),
+                False => no.readings(blocks, calls).straight(fuel, c),
+            },
+            λ (fuel: Nat) (c: Config) => match c.locals.words(1, condition).head_bit() {
+                True => yes.readings(blocks, calls).in_pass(fuel, c),
+                False => no.readings(blocks, calls).in_pass(fuel, c),
+            }),
+        Call(callee, arguments, results) => Readings(
+            λ (fuel: Nat) (c: Config) => Ran::of(read_values(arguments, c.locals), c.io).then(λ (args: List<Value>) =>
+                calls(callee, args, c.memory, c.io).then(λ (answer: Answer) =>
+                    Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => Done(Config(l, answer.heap, answer.io))))),
+            λ (fuel: Nat) (c: Config) => Stuck(c.io)),
+        Loop(inputs, parameters, inner, outputs) => Readings(
+            λ (fuel: Nat) (c: Config) => Ran::of(read_values(inputs, c.locals), c.io).then(λ (state: List<Value>) =>
+                loop_run(λ (n: Nat) (pass: Config) => inner.readings(blocks, calls).in_pass(n, pass), parameters, fuel, state, c.memory, c.io)
+                    .then(λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))))),
+            λ (fuel: Nat) (c: Config) => Stuck(c.io)),
+        Sys(call) => Readings(λ (fuel: Nat) (c: Config) => call.run(blocks, c), λ (fuel: Nat) (c: Config) => Stuck(c.io)),
+        Exit(status) => Readings(λ (fuel: Nat) (c: Config) => Exited(c.locals.word(status), c.io), λ (fuel: Nat) (c: Config) => Exited(c.locals.word(status), c.io)),
+        Again(next) => Readings(λ (fuel: Nat) (c: Config) => Stuck(c.io), λ (fuel: Nat) (c: Config) => turn_at(True, next, c)),
+        Leave(values) => Readings(λ (fuel: Nat) (c: Config) => Stuck(c.io), λ (fuel: Nat) (c: Config) => turn_at(False, values, c)),
     }
 }
+
+fn Body::run(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config) → Ran<Config> { body.readings(blocks, calls).straight(fuel, c) }
+
+fn Body::pass(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat, c: Config) → Ran<Turn> { body.readings(blocks, calls).in_pass(fuel, c) }
+
+// The loop of the form before the leaves (one test at the pass's end): the
+// exit bit set leaves with the values at `next`, which are otherwise the
+// next pass's state. It is the instance whose pass is the body, then a
+// branch on the bit between the two leaves.
+fn exit_tested(inner: Body, exit: Nat, next: List<Typed>) → Body { Seq(inner, Branch(exit, Leave(next), Again(next))) }
 
 // A routine: its parameters, its body, and the ids it answers.
 record Routine { parameters: List<Typed>, body: Body, results: List<Typed> }
@@ -668,39 +711,60 @@ fn SysCall::check(self call: SysCall, kinds: List<Typed>) → Option<List<Typed>
 // What both arms bound alike.
 fn meet_kinds(yes, no: List<Typed>) → List<Typed> { yes.filter(λ (v: Typed) => has_kind(no, v.id, v.kind)) }
 
-fn Body::check(self body: Body, signatures: Nat → Option<Signature>, kinds: List<Typed>) → Option<List<Typed>> {
+// A region's validity, straight (the kinds bound after it) and in pass
+// position (every leaf it ends at gives the state's kinds `state`), by one
+// recursion as its readings are.
+record Checks { straight: List<Typed> → Option<List<Typed>>, in_pass: List<ValueKind> → List<Typed> → Bool }
+
+fn leaf_fits(ids: List<Typed>, state: List<ValueKind>, kinds: List<Typed>) → Bool { has_kinds(kinds, ids) && same_kinds(kinds_of(ids), state) }
+
+fn Body::checks(self body: Body, signatures: Nat → Option<Signature>) → Checks {
     match body {
-        Leaf(instrs) => check_instrs(instrs, kinds),
-        Seq(first, rest) => match first.check(signatures, kinds) { None => None, Some(mid) => rest.check(signatures, mid) },
-        Branch(condition, yes, no) => match has_kind(kinds, condition, WordKind) {
-            False => None,
-            True => match yes.check(signatures, kinds) {
-                None => None,
-                Some(after_yes) => match no.check(signatures, kinds) { None => None, Some(after_no) => Some(meet_kinds(after_yes, after_no)) },
+        Leaf(instrs) => Checks(λ (kinds: List<Typed>) => check_instrs(instrs, kinds), λ (state: List<ValueKind>) (kinds: List<Typed>) => False),
+        Seq(first, rest) => Checks(
+            λ (kinds: List<Typed>) => match first.checks(signatures).straight(kinds) { None => None, Some(mid) => rest.checks(signatures).straight(mid) },
+            λ (state: List<ValueKind>) (kinds: List<Typed>) => match first.checks(signatures).straight(kinds) {
+                None => False,
+                Some(mid) => rest.checks(signatures).in_pass(state, mid),
+            }),
+        Branch(condition, yes, no) => Checks(
+            λ (kinds: List<Typed>) => match has_kind(kinds, condition, WordKind) {
+                False => None,
+                True => match yes.checks(signatures).straight(kinds) {
+                    None => None,
+                    Some(after_yes) => match no.checks(signatures).straight(kinds) { None => None, Some(after_no) => Some(meet_kinds(after_yes, after_no)) },
+                },
             },
-        },
-        Call(callee, arguments, results) => match has_kinds(kinds, arguments) && fits_signature(signatures, callee, arguments, results) {
-            False => None,
-            True => bind_kinds(kinds, results),
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
-            match has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) &&
-                (same_kinds(kinds_of(next), kinds_of(parameters)) && same_kinds(kinds_of(outputs), kinds_of(parameters)))) {
+            λ (state: List<ValueKind>) (kinds: List<Typed>) =>
+                has_kind(kinds, condition, WordKind) && (yes.checks(signatures).in_pass(state, kinds) && no.checks(signatures).in_pass(state, kinds))),
+        Call(callee, arguments, results) => Checks(
+            λ (kinds: List<Typed>) => match has_kinds(kinds, arguments) && fits_signature(signatures, callee, arguments, results) {
+                False => None,
+                True => bind_kinds(kinds, results),
+            },
+            λ (state: List<ValueKind>) (kinds: List<Typed>) => False),
+        Loop(inputs, parameters, inner, outputs) => Checks(
+            λ (kinds: List<Typed>) => match has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) &&
+                same_kinds(kinds_of(outputs), kinds_of(parameters))) {
                 False => None,
                 True => match bind_kinds([], parameters) {
                     None => None,
-                    Some(start) => match inner.check(signatures, start) {
-                        None => None,
-                        Some(after) => match has_kinds(after, next) && has_kind(after, exit, WordKind) {
-                            False => None,
-                            True => bind_kinds(kinds, outputs),
-                        },
-                    },
+                    Some(start) => match inner.checks(signatures).in_pass(kinds_of(parameters), start) { False => None, True => bind_kinds(kinds, outputs) },
                 },
             },
-        Sys(call) => call.check(kinds),
-        Exit(status) => when_ok(has_kind(kinds, status, WordKind), kinds),
+            λ (state: List<ValueKind>) (kinds: List<Typed>) => False),
+        Sys(call) => Checks(λ (kinds: List<Typed>) => call.check(kinds), λ (state: List<ValueKind>) (kinds: List<Typed>) => False),
+        Exit(status) => Checks(λ (kinds: List<Typed>) => when_ok(has_kind(kinds, status, WordKind), kinds),
+            λ (state: List<ValueKind>) (kinds: List<Typed>) => has_kind(kinds, status, WordKind)),
+        Again(next) => Checks(λ (kinds: List<Typed>) => None, λ (state: List<ValueKind>) (kinds: List<Typed>) => leaf_fits(next, state, kinds)),
+        Leave(values) => Checks(λ (kinds: List<Typed>) => None, λ (state: List<ValueKind>) (kinds: List<Typed>) => leaf_fits(values, state, kinds)),
     }
+}
+
+fn Body::check(self body: Body, signatures: Nat → Option<Signature>, kinds: List<Typed>) → Option<List<Typed>> { body.checks(signatures).straight(kinds) }
+
+fn Body::check_pass(self body: Body, signatures: Nat → Option<Signature>, state: List<ValueKind>, kinds: List<Typed>) → Bool {
+    body.checks(signatures).in_pass(state, kinds)
 }
 
 fn Routine::valid(self routine: Routine, signatures: Nat → Option<Signature>) → Bool {
@@ -737,52 +801,73 @@ fn Program::valid(self p: Program) → Bool { routines_valid(program_signatures(
 // Where `r` is done, `k` of its value; nothing more otherwise.
 fn Ran::deeper<T>(self r: Ran<T>, k: T → Nat) → Nat { match r { Done(v) => k(v), Exited(_, _) => 0, Going(_) => 0, Stuck(_) => 0 } }
 
-fn loop_pass_peak(step: Nat → Config → Ran<Config>, peak: Nat → Config → Nat, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat,
+fn loop_pass_peak(step: Nat → Config → Ran<Turn>, peak: Nat → Config → Nat, parameters: List<Typed>, fuel: Nat,
     later: List<Value> → Heap → Io → Nat) → List<Value> → Heap → Io → Nat {
     λ state m io => match pass_locals(parameters, state) {
         None => 0,
-        Some(l) => peak(fuel, Config(l, m, io)).max(step(fuel, Config(l, m, io)).deeper(λ (after: Config) => match read_values(next, after.locals) {
-            None => 0,
-            Some(more) => match after.locals.words(1, exit).head_bit() { False => later(more, after.memory, after.io), True => 0 },
+        Some(l) => peak(fuel, Config(l, m, io)).max(step(fuel, Config(l, m, io)).deeper(λ (t: Turn) => match t.again {
+            True => later(t.state, t.memory, t.io),
+            False => 0,
         })),
     }
 }
 
-fn loop_later_peak(step: Nat → Config → Ran<Config>, peak: Nat → Config → Nat, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat) →
-    List<Value> → Heap → Io → Nat {
+fn loop_later_peak(step: Nat → Config → Ran<Turn>, peak: Nat → Config → Nat, parameters: List<Typed>, fuel: Nat) → List<Value> → Heap → Io → Nat {
     match fuel {
         Zero => λ state m io => 0,
-        Succ(rest) => loop_pass_peak(step, peak, parameters, exit, next, rest, loop_later_peak(step, peak, parameters, exit, next, rest)),
+        Succ(rest) => loop_pass_peak(step, peak, parameters, rest, loop_later_peak(step, peak, parameters, rest)),
     }
 }
 
-fn loop_run_peak(step: Nat → Config → Ran<Config>, peak: Nat → Config → Nat, parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat) →
-    List<Value> → Heap → Io → Nat {
-    loop_pass_peak(step, peak, parameters, exit, next, fuel, loop_later_peak(step, peak, parameters, exit, next, fuel))
+fn loop_run_peak(step: Nat → Config → Ran<Turn>, peak: Nat → Config → Nat, parameters: List<Typed>, fuel: Nat) → List<Value> → Heap → Io → Nat {
+    loop_pass_peak(step, peak, parameters, fuel, loop_later_peak(step, peak, parameters, fuel))
 }
 
 // What a program's routines' chains are at one fuel, as `Calls()` is what
 // they answer.
 fn Peaks() → Type { Nat → List<Value> → Heap → Io → Nat }
 
-fn Body::peak(self body: Body, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, c: Config) → Nat {
+// A region's chain, straight and in pass position, by one recursion.
+record PeakReadings { straight: Nat → Config → Nat, in_pass: Nat → Config → Nat }
+
+fn Body::chains(self body: Body, blocks: Blocks, calls: Calls(), peaks: Peaks()) → PeakReadings {
     match body {
-        Leaf(_) => 0,
-        Seq(first, rest) => first.peak(blocks, calls, peaks, fuel, c).max(first.run(blocks, calls, fuel, c).deeper(λ (mid: Config) =>
-            rest.peak(blocks, calls, peaks, fuel, mid))),
-        Branch(condition, yes, no) => match c.locals.words(1, condition).head_bit() {
-            True => yes.peak(blocks, calls, peaks, fuel, c),
-            False => no.peak(blocks, calls, peaks, fuel, c),
-        },
-        Call(callee, arguments, _) => match read_values(arguments, c.locals) { None => 0, Some(args) => peaks(callee, args, c.memory, c.io) + 1 },
-        Loop(inputs, parameters, inner, exit, next, _) => match read_values(inputs, c.locals) {
-            None => 0,
-            Some(state) => loop_run_peak(λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass),
-                λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass), parameters, exit, next, fuel, state, c.memory, c.io),
-        },
-        Sys(_) => 0,
-        Exit(_) => 0,
+        Leaf(_) => PeakReadings(λ (fuel: Nat) (c: Config) => 0, λ (fuel: Nat) (c: Config) => 0),
+        Seq(first, rest) => PeakReadings(
+            λ (fuel: Nat) (c: Config) => first.chains(blocks, calls, peaks).straight(fuel, c).max(first.run(blocks, calls, fuel, c).deeper(λ (mid: Config) =>
+                rest.chains(blocks, calls, peaks).straight(fuel, mid))),
+            λ (fuel: Nat) (c: Config) => first.chains(blocks, calls, peaks).straight(fuel, c).max(first.run(blocks, calls, fuel, c).deeper(λ (mid: Config) =>
+                rest.chains(blocks, calls, peaks).in_pass(fuel, mid)))),
+        Branch(condition, yes, no) => PeakReadings(
+            λ (fuel: Nat) (c: Config) => match c.locals.words(1, condition).head_bit() {
+                True => yes.chains(blocks, calls, peaks).straight(fuel, c),
+                False => no.chains(blocks, calls, peaks).straight(fuel, c),
+            },
+            λ (fuel: Nat) (c: Config) => match c.locals.words(1, condition).head_bit() {
+                True => yes.chains(blocks, calls, peaks).in_pass(fuel, c),
+                False => no.chains(blocks, calls, peaks).in_pass(fuel, c),
+            }),
+        Call(callee, arguments, _) => PeakReadings(
+            λ (fuel: Nat) (c: Config) => match read_values(arguments, c.locals) { None => 0, Some(args) => peaks(callee, args, c.memory, c.io) + 1 },
+            λ (fuel: Nat) (c: Config) => 0),
+        Loop(inputs, parameters, inner, _) => PeakReadings(
+            λ (fuel: Nat) (c: Config) => match read_values(inputs, c.locals) {
+                None => 0,
+                Some(state) => loop_run_peak(λ (n: Nat) (pass: Config) => inner.pass(blocks, calls, n, pass),
+                    λ (n: Nat) (pass: Config) => inner.chains(blocks, calls, peaks).in_pass(n, pass), parameters, fuel, state, c.memory, c.io),
+            },
+            λ (fuel: Nat) (c: Config) => 0),
+        Sys(_) => PeakReadings(λ (fuel: Nat) (c: Config) => 0, λ (fuel: Nat) (c: Config) => 0),
+        Exit(_) => PeakReadings(λ (fuel: Nat) (c: Config) => 0, λ (fuel: Nat) (c: Config) => 0),
+        Again(_) => PeakReadings(λ (fuel: Nat) (c: Config) => 0, λ (fuel: Nat) (c: Config) => 0),
+        Leave(_) => PeakReadings(λ (fuel: Nat) (c: Config) => 0, λ (fuel: Nat) (c: Config) => 0),
     }
+}
+
+fn Body::peak(self body: Body, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, c: Config) → Nat { body.chains(blocks, calls, peaks).straight(fuel, c) }
+
+fn Body::pass_peak(self body: Body, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, c: Config) → Nat {
+    body.chains(blocks, calls, peaks).in_pass(fuel, c)
 }
 
 fn Routine::peak(self routine: Routine, blocks: Blocks, calls: Calls(), peaks: Peaks(), fuel: Nat, args: List<Value>, heap: Heap, io: Io) → Nat {

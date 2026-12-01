@@ -13,12 +13,15 @@
 //   reference is formed there and its byte loaded back there.
 // - A guard's comparison is folded into its branch.
 // - A loop's registers are the old ones: the state's, then the counter's
-//   and the flag's (the state's last two elements here; `exhausted` is the
-//   flag out). The tail's counter and flag are placed in their registers,
-//   its constants and its `stop` folded.
-// - Label numbers shift by two per loop (its bound-zero branch), so the
-//   function's `Short` hints are renumbered. The old loop's fourth label
-//   (the exhausted mark) has no counterpart.
+//   (the state's last element here). Its leaves' words (the counter
+//   stepped, the exhausted words) are placed in the counter's register, its
+//   constants and its `stop` folded, and where the exit test is sunk into
+//   the pass's last branch (`sink_exit`), the exit bit's constants are
+//   folded: nothing reads them. The walk lays the pass out as the emission
+//   does: an arm that leaves after one that goes on.
+// - Labels: the old loop's H, X (the passes ran out) and J are the new H,
+//   the head branch's and J; the old loop's C and a sunk conditional's join
+//   have no counterpart, so the function's `Short` hints are renumbered.
 //
 // None of this is trusted: `Program::lower` checks what it is given, and
 // a placement it cannot use is a refusal the report names.
@@ -79,20 +82,22 @@ fn Spare::one(self s: Spare, flag: Gpr) → Gpr { match s.first { None => flag, 
 
 fn Spare::two(self s: Spare, flag: Gpr) → Gpr { match s.second { None => s.one(flag), Some(r) => r } }
 
-fn placed_nodes(s: Scope, nodes: List<Node>, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels) → Option<Placed> {
+// A leaf's places; a constant binding `fold` (where it is `Some`) folded.
+fn placed_nodes_folding(s: Scope, nodes: List<Node>, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels, fold: Option<Nat>) → Option<Placed> {
     match nodes {
         Nil => Some(Placed([], old, next, s, labels)),
         Cons(node, rest) => match old {
             Nil => None,
-            Cons(q, later) => {
+            Cons(q0, later) => {
+                let q = match fold { None => q0, Some(x) => match node { Const(_, output, _) => match output.same(x) { True => Folded, False => q0 }, _ => q0 } };
                 let after = Scope(s.homes, s.node_refs(node), node_known(node, s.known));
                 match s.node_form(node, rest, next, reads) {
                     Refused => None,
-                    Plain(instrs) => match placed_nodes(after, rest, later, next + 2, reads, labels) {
+                    Plain(instrs) => match placed_nodes_folding(after, rest, later, next + 2, reads, labels, fold) {
                         None => None,
                         Some(more) => Some(Placed(instrs_places(instrs, q) ++ more.places, more.rest, more.next, more.scope, more.labels)),
                     },
-                    Guarded(_, instrs) => match placed_nodes(after, rest, later, next + 2, reads, Labels(labels.old, labels.new + 2, labels.pairs)) {
+                    Guarded(_, instrs) => match placed_nodes_folding(after, rest, later, next + 2, reads, Labels(labels.old, labels.new + 2, labels.pairs), fold) {
                         None => None,
                         Some(more) => Some(Placed(Cons(Folded, repeat_place(q, instrs.len() + 1)) ++ more.places, more.rest, more.next, more.scope, more.labels)),
                     },
@@ -102,19 +107,129 @@ fn placed_nodes(s: Scope, nodes: List<Node>, old: List<Place>, next: Nat, reads:
     }
 }
 
+fn placed_nodes(s: Scope, nodes: List<Node>, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels) → Option<Placed> {
+    placed_nodes_folding(s, nodes, old, next, reads, labels, None)
+}
+
 // A call's places: its spill mask, where the old placement has one.
 fn call_places(old: List<Place>) → List<Place> {
     match old { Nil => [], Cons(p, _) => match p { Spilling(m) => [Spilling(m)], Into(_) => [], Folded => [], Saving(_) => [], CallSlots(_) => [], Short(_) => [] } }
 }
 
-// The old loop's registers: the state's, the counter's, the flag's.
-record LoopPlaces { state: List<Gpr>, counter: Gpr, flag: Gpr, rest: List<Place> }
+// The old loop's registers: the state's and the counter's (its flag's has
+// no counterpart).
+record LoopPlaces { state: List<Gpr>, counter: Gpr, rest: List<Place> }
 
 fn loop_places(n: Nat, old: List<Place>) → Option<LoopPlaces> {
-    match loop_registers(n, old) { None => None, Some(r) => Some(LoopPlaces(r.state, r.counter, r.flag, r.rest)) }
+    match loop_registers(n, old) { None => None, Some(r) => Some(LoopPlaces(r.state, r.counter, r.rest)) }
+}
+
+// How a region's last part binds `id` (the translation's `Body::binding_of`
+// read off FunctionIR's region at offset `d`).
+fn nodes_binding_of(nodes: List<Node>, id: Nat, found: Option<Option<Bool>>) → Option<Option<Bool>> {
+    match nodes {
+        Nil => found,
+        Cons(node, rest) => nodes_binding_of(rest, id, match node_output(node).id.same(id) {
+            False => found,
+            True => match node { Const(_, _, value) => Some(Some(!value.same(0))), _ => Some(None) },
+        }),
+    }
+}
+
+fn region_binding_of(region: StructuredRegion, id, d: Nat) → Option<Option<Bool>> {
+    match region {
+        Dataflow(body) => nodes_binding_of(shift_nodes(body.nodes, d), id, None),
+        Sequence(prefix, rest) => match region_binding_of(rest, id, d) { None => nodes_binding_of(shift_nodes(prefix.nodes, d), id, None), Some(x) => Some(x) },
+        Compose(first, rest) => match region_binding_of(rest, id, d) { None => region_binding_of(first, id, d), Some(x) => Some(x) },
+        _ => Some(None),
+    }
+}
+
+fn region_decides(region: StructuredRegion, id, d: Nat) → Option<Bool> { match region_binding_of(region, id, d) { None => None, Some(x) => x } }
+
+// What the walk knows of a pass's tail (`bounded_loop`): the exit bit, whether
+// the exhausted words are made, and the counter's register.
+record PassTail { exit: Nat, read: Bool, counter: Gpr }
+
+// A leaf's places: the exited leaf's word, or the counter stepped.
+fn PassTail::places(self t: PassTail, set: Bool) → List<Place> {
+    match set { True => match t.read { True => [Into(t.counter)], False => [] }, False => [Folded, Into(t.counter)] }
 }
 
 fn into_all(registers: List<Gpr>) → List<Place> { registers.map(λ (r: Gpr) => Into(r)) }
+
+// A pass's body in pass position, as `sink_exit` makes it and the
+// emission lays it out (`Body::emissions`): a sequence's rest in pass
+// position; a last conditional both of whose arms decide the exit bit by a
+// constant, its arms each with its tail, the one that leaves laid out
+// second where only one does, one label for the branch; any other last
+// part, then its tail (where it decides the exit bit) or the exit's branch
+// (one label), whose arm that goes on is laid out first.
+fn placed_pass(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels, spare: Spare, d: Nat, tail: PassTail) →
+    Option<Placed> {
+    match region {
+        Sequence(prefix, rest) => match placed_nodes(s, shift_nodes(prefix.nodes, d), old, next, reads, labels) {
+            None => None,
+            Some(first) => match placed_pass(first.scope, rest, first.rest, first.next, reads, first.labels, spare, d, tail) {
+                None => None,
+                Some(second) => Some(Placed(first.places ++ second.places, second.rest, second.next, second.scope, second.labels)),
+            },
+        },
+        Compose(prefix, rest) => match placed_region(s, prefix, old, next, reads, labels, spare, d) {
+            None => None,
+            Some(first) => match placed_pass(first.scope, rest, first.rest, first.next, reads, first.labels, spare, d, tail) {
+                None => None,
+                Some(second) => Some(Placed(first.places ++ second.places, second.rest, second.next, second.scope, second.labels)),
+            },
+        },
+        Conditional(_, condition, _, _, yes, no) => match region_decides(yes, tail.exit, d) {
+            None => placed_last(s, region, old, next, reads, labels, spare, d, tail),
+            Some(set_yes) => match region_decides(no, tail.exit, d) {
+                None => placed_last(s, region, old, next, reads, labels, spare, d, tail),
+                Some(set_no) => {
+                    let branched = Labels(labels.old + 2, labels.new + 1, labels.pairs ++ [labels.old + 1, labels.new + 1]);
+                    match placed_pass(s.know(Truth(condition + d)), yes, old, next, reads, branched, spare, d, tail) {
+                        None => None,
+                        Some(left) => match placed_pass(s.know(Falsity(condition + d)), no, left.rest, left.next, reads, left.labels, spare, d, tail) {
+                            None => None,
+                            Some(right) => {
+                                let places = match set_yes && !set_no { True => right.places ++ left.places, False => left.places ++ right.places };
+                                Some(Placed(places, right.rest, right.next, s, right.labels))
+                            },
+                        },
+                    }
+                },
+            },
+        },
+        _ => placed_last(s, region, old, next, reads, labels, spare, d, tail),
+    }
+}
+
+// A pass's last part: its places (the exit bit's constants folded where it
+// decides it), then its tail's, or the exit branch's arm that goes on.
+fn placed_last(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels, spare: Spare, d: Nat, tail: PassTail) →
+    Option<Placed> {
+    match region_decides(region, tail.exit, d) {
+        None => placed_region(s, region, old, next, reads, labels, spare, d).map(λ (p: Placed) =>
+            Placed(p.places ++ (tail.places(False) ++ tail.places(True)), p.rest, p.next, p.scope, Labels(p.labels.old, p.labels.new + 1, p.labels.pairs))),
+        Some(set) => {
+            let body: Option<Placed> = match region {
+                Dataflow(body) => placed_nodes_folding(s, shift_nodes(body.nodes, d), old, next, reads, labels, Some(tail.exit)),
+                Sequence(prefix, rest) => match placed_nodes(s, shift_nodes(prefix.nodes, d), old, next, reads, labels) {
+                    None => None,
+                    Some(first) => match rest {
+                        Dataflow(more) => placed_nodes_folding(first.scope, shift_nodes(more.nodes, d), first.rest, first.next, reads, first.labels, Some(tail.exit))
+                            .map(λ (second: Placed) => Placed(first.places ++ second.places, second.rest, second.next, second.scope, second.labels)),
+                        _ => placed_region(first.scope, rest, first.rest, first.next, reads, first.labels, spare, d)
+                            .map(λ (second: Placed) => Placed(first.places ++ second.places, second.rest, second.next, second.scope, second.labels)),
+                    },
+                },
+                _ => placed_region(s, region, old, next, reads, labels, spare, d),
+            };
+            body.map(λ (p: Placed) => Placed(p.places ++ tail.places(set), p.rest, p.next, p.scope, p.labels))
+        },
+    }
+}
 
 fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat, reads: List<Nat>, labels: Labels, spare: Spare, d: Nat) → Option<Placed> {
     match region {
@@ -150,36 +265,32 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                 Some(Placed(front ++ call_places(after), after_saves(after), next, s, labels))
             },
         },
-        Loop(inputs0, bound0, parameters0, count0, body0, exit0, later0, outputs0, exhausted) => match loop_places(parameters0.len(), old) {
+        Loop(inputs0, bound0, parameters0, count0, body0, exit0, later0, outputs0, exhausted0) => match loop_places(parameters0.len(), old) {
             None => None,
             Some(lp) => {
                 // The pass at its own offset, as the translation reads it.
                 let inputs = shift_ids(inputs0, d);
                 let outputs = shift_ids(outputs0, d);
-                let bound = bound0 + d;
                 let e = next + loop_ids();
                 let parameters = shift_ids(parameters0, e);
                 let later = shift_ids(later0, e);
                 let pass_reads = shift_ids(Cons(exit0, later0 ++ region_reads(body0)), e) ++ reads;
                 let inner = Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []);
-                // Old labels H, C, X, J are old + 1 to + 4. The new loop's
-                // H, C, J come after the bound-zero branch's two labels,
-                // where there is one.
-                let skip = match s.runs_once(bound) { True => 0, False => 2 };
-                let entered = Labels(labels.old + 4, labels.new + skip + 4,
-                    labels.pairs ++ [labels.old + 1, labels.new + skip + 1, labels.old + 2, labels.new + skip + 2, labels.old + 4, labels.new + skip + 3]);
-                match placed_region(inner, body0, lp.rest, e + pass_span(parameters0, count0, body0, exit0, later0), pass_reads, entered, spare, e) {
+                let read = mem_nat(exhausted0 + d, reads);
+                // Old labels H, C, X, J are old + 1 to + 4; the new loop's H
+                // and J are new + 1 and + 2, its head branch's new + 3.
+                let entered = Labels(labels.old + 4, labels.new + 3,
+                    labels.pairs ++ [labels.old + 1, labels.new + 1, labels.old + 4, labels.new + 2, labels.old + 3, labels.new + 3]);
+                match placed_pass(inner, body0, lp.rest, e + pass_span(parameters0, count0, body0, exit0, later0), pass_reads, entered, spare, e,
+                    PassTail(exit0 + e, read, lp.counter)) {
                     None => None,
                     Some(pass) => {
-                        let check: List<Place> = match s.runs_once(bound) {
-                            True => [],
-                            False => [Folded, Folded] ++ (into_all(lp.state) ++ [Into(lp.flag)]),
-                        };
-                        let front: List<Place> = check ++ (into_all(lp.state) ++ [Into(lp.counter), Into(lp.flag)]);
-                        // The tail's branch: its yes arm, then its no arm.
-                        let tail: List<Place> = [Into(lp.counter), Into(lp.flag), Folded, Into(lp.counter), Into(lp.flag), Folded, Folded];
-                        Some(Placed(front ++ (pass.places ++ (tail ++ [Folded, Folded])), pass.rest, pass.next, s.after_loop(inputs, parameters, later, outputs),
-                            Labels(pass.labels.old, pass.labels.new + 2, pass.labels.pairs)))
+                        // The entry's registers, the head's stop folded, the
+                        // pass, then the leaf where the passes ran out (last,
+                        // where it moves a word), then `exhausted` folded.
+                        let front: List<Place> = into_all(lp.state) ++ [Into(lp.counter), Folded, Folded];
+                        let tail: List<Place> = match read { True => [Into(lp.counter), Folded, Folded], False => [] };
+                        Some(Placed(front ++ (pass.places ++ tail), pass.rest, pass.next, s.after_loop(inputs, parameters, later, outputs), pass.labels))
                     },
                 }
             },
@@ -418,18 +529,21 @@ fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, sp
             },
         },
         Call(_, _, _) => [14],
-        Loop(inputs, parameters, inner, exit, next, outputs) => match state_registers(placement, typed_ids(parameters).len()) {
+        Loop(inputs, parameters, inner, outputs) => match state_registers(placement, typed_ids(parameters).len()) {
             None => [13, 7],
             Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
                 None => [13, 8],
-                Some(entry) => match inner.emit(saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => [13, 0] ++ inner.refused(saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4),
+                Some(entry) => match inner.emit_pass(CallGuards::none(), saves, slots, short, bound, spare, LoopTo(taken.registers, names + 1, names + 2), True,
+                    plain_head(prog, entry.code, names), entry.head, taken.rest, names + 2) {
+                    None => [13, 0],
                     Some(_) => [13, 9],
                 },
             },
         },
         Sys(_) => [15],
         Exit(_) => [16],
+        Again(_) => [17],
+        Leave(_) => [18],
     }
 }
 
@@ -568,12 +682,14 @@ fn Body::dup(self body: Body, used: List<Nat>) → List<Nat> {
         Seq(first, rest) => match first.fresh(used) { None => first.dup(used), Some(mid) => rest.dup(mid) },
         Branch(_, yes, no) => match yes.fresh(used) { None => yes.dup(used), Some(_) => no.dup(used) },
         Call(_, _, results) => dup_ids(used, typed_ids(results), 2),
-        Loop(_, parameters, inner, _, _, outputs) => match fresh_ids([], typed_ids(parameters)) {
+        Loop(_, parameters, inner, outputs) => match fresh_ids([], typed_ids(parameters)) {
             None => dup_ids([], typed_ids(parameters), 1),
-            Some(start) => match inner.fresh(start) { None => inner.dup(start), Some(inside) => dup_ids(used ++ inside, typed_ids(outputs), 1) },
+            Some(start) => match inner.fresh(start) { None => inner.dup(start), Some(inside) => dup_ids(used, typed_ids(outputs), 1) },
         },
         Sys(_) => [],
         Exit(_) => [],
+        Again(_) => [],
+        Leave(_) => [],
     }
 }
 
@@ -649,20 +765,18 @@ fn Body::invalid(self body: Body, signatures: Nat → Option<Signature>, kinds: 
             },
         },
         Call(callee, arguments, results) => [14, callee],
-        Loop(inputs, parameters, inner, exit, next, outputs) =>
-            match has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) &&
-                (same_kinds(kinds_of(next), kinds_of(parameters)) && same_kinds(kinds_of(outputs), kinds_of(parameters)))) {
+        Loop(inputs, parameters, inner, outputs) =>
+            match has_kinds(kinds, inputs) && (same_kinds(kinds_of(inputs), kinds_of(parameters)) && same_kinds(kinds_of(outputs), kinds_of(parameters))) {
                 False => [13, 7],
                 True => match bind_kinds([], parameters) {
                     None => [13, 8],
-                    Some(start) => match inner.check(signatures, start) {
-                        None => [13, 0] ++ inner.invalid(signatures, start),
-                        Some(_) => [13, 9],
-                    },
+                    Some(start) => match inner.check_pass(signatures, kinds_of(parameters), start) { False => [13, 0], True => [13, 9] },
                 },
             },
         Sys(_) => [15],
         Exit(_) => [16],
+        Again(_) => [17],
+        Leave(_) => [18],
     }
 }
 

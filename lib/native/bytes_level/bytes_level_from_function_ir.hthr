@@ -374,30 +374,75 @@ fn translate_nodes(s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) →
 //
 // FunctionIR's loop of at most `bound` passes, the passes left counted
 // down from `bound` in `count`, and the bit `exhausted` set where the
-// passes ran out. At the bytes level, from the fresh id `t` on:
+// passes ran out. At the bytes level, from the fresh id `t` on, one loop
+// over the state and the counter whose pass is a tree of leaves
+// (issues/bytes-level-loop-exits.md), the old lowering's layout:
 //
-//   z = 0; zb = (bound = 0)   (where the path knows the bound is a
-//                              nonzero constant, none of this: a pass runs)
-//   zb set:   the outputs are the inputs, exhausted = 1   (no pass runs)
-//   zb clear: the plain loop over the state, the counter and a flag:
-//               the pass's body, then on its exit bit
-//                 set:   the counter 0, the flag 0
-//                 clear: the counter count + (2^64 - 1), that is count - 1
-//                        as the old step adds it, the flag 1;
-//               then stop = (counter = 0);
-//             the loop ends where `stop` is set, its flag out;
-//   exhausted = (flag = 1), the flag a word, 1 where no pass ran.
+//   H:  stop = (counter = 0)
+//       stop set:   leave with the state (ran out)
+//       stop clear: the pass's body, then on its exit bit
+//                     set:   leave with the next state
+//                     clear: counter - 1; go on with the next state
 //
-// A pass that exits ends the loop with the flag clear, and one that does
-// not ends it only where it was the last the bound allows, with the flag
-// set: the old bit. The counter and the flag are the state's last two
-// elements, so the loop's registers are the old placement's (the state's,
-// the counter's, the flag's), and `exhausted` is a comparison a branch on
-// it can fold, as the old one branches on its flag. The first pass's flag is the bound's word,
-// never read. The exit bit is only branched on, never read as a word,
-// since the old lowering may have folded its comparison into the test,
-// and `stop` is a comparison with a constant the loop's test can fold:
-// the tail needs no register past the counter's and the flag's.
+// No flag word: which leaf left is the exhausted bit. Where the function
+// reads it, each leaf that leaves puts its value in the counter's place
+// (1 where the passes ran out, 0 where the pass exited) and `exhausted` is
+// that word's comparison with one after the loop; where nothing reads it,
+// both leave the counter as it is, so the leaf where the passes ran out
+// moves nothing and its branch jumps straight past the loop.
+//
+// The exit test is sunk into the pass: where the body ends at a branch both
+// of whose arms set the exit bit by a constant (FunctionIR's conditional
+// whose outputs carry it), the test goes into each arm, where its value is
+// known, and the arm ends at the leaf it picks.
+
+// How a leaf's last binding of `id` binds it: not at all (`None`), by a
+// constant (`Some(Some(bit))`, the bit its value sets) or otherwise
+// (`Some(None)`).
+fn binding_of_id(instrs: List<Instr>, id: Nat, found: Option<Option<Bool>>) → Option<Option<Bool>> {
+    match instrs {
+        Nil => found,
+        Cons(instr, rest) => binding_of_id(rest, id, match instr {
+            Compute(node) => match node_output(node).id.same(id) {
+                False => found,
+                True => match node { Const(_, _, value) => Some(Some(!value.same(0))), _ => Some(None) },
+            },
+            _ => found,
+        }),
+    }
+}
+
+// How a region's last part binds `id`: a sequence's rest, or its first
+// part where the rest does not; anything but a leaf or a sequence, as
+// unknown.
+fn Body::binding_of(self b: Body, id: Nat) → Option<Option<Bool>> {
+    match b {
+        Leaf(instrs) => binding_of_id(instrs, id, None),
+        Seq(first, rest) => match rest.binding_of(id) { None => first.binding_of(id), Some(x) => Some(x) },
+        _ => Some(None),
+    }
+}
+
+fn Body::decides(self b: Body, id: Nat) → Option<Bool> { match b.binding_of(id) { None => None, Some(x) => x } }
+
+fn decided(b: Body, exit: Nat) → Bool { match b.decides(exit) { None => False, Some(_) => True } }
+
+// The pass's body in pass position, ending at `leave` where the exit bit
+// is set and `again` where it is clear. The constant stays: nothing reads
+// it, and the old placement folds it (bytes_level_compare).
+fn sink_exit(b: Body, exit: Nat, leave, again: Body) → Body {
+    match b {
+        Seq(first, rest) => Seq(first, sink_exit(rest, exit, leave, again)),
+        Branch(condition, yes, no) => match decided(yes, exit) && decided(no, exit) {
+            True => Branch(condition, sink_exit(yes, exit, leave, again), sink_exit(no, exit, leave, again)),
+            False => Seq(b, Branch(exit, leave, again)),
+        },
+        _ => match b.decides(exit) {
+            None => Seq(b, Branch(exit, leave, again)),
+            Some(set) => match set { True => Seq(b, leave), False => Seq(b, again) },
+        },
+    }
+}
 
 // The copies of the inputs to the outputs, word by word; a reference by an
 // offset of zero.
@@ -411,15 +456,10 @@ fn copies(s: Scope, inputs, outputs: List<Nat>, zero: Nat) → List<Instr> {
     }
 }
 
-// What a pass adds after the body (ids `t + 2` to `t + 6`): the counter
-// next at `t + 4`, the flag at `t + 3`, `stop` at `t + 2`.
-fn pass_tail(count, exit, t: Nat) → Body {
-    Seq(Branch(exit, Leaf([Compute(Const(64, t + 4, 0)), Compute(Const(64, t + 3, 0))]),
-            Leaf([Compute(Const(64, t + 5, 18446744073709551615)), Compute(Add(64, t + 4, count, t + 5)), Compute(Const(64, t + 3, 1))])),
-        Leaf([Compute(Const(64, t + 6, 0)), Compute(Equal(64, t + 2, t + 4, t + 6))]))
-}
-
-// The ids a loop's translation takes past `t`.
+// The ids a loop's translation takes past `t`: the stop bit at `t + 2`
+// and its zero at `t + 3`, the counter next at `t + 4` and its step at
+// `t + 5`, the leaves' exhausted words at `t + 6` and `t + 7`, the counter
+// out at `t + 9`, and one at `t + 10`.
 fn loop_ids() → Nat { 11 }
 
 fn ref_ids_of(s: Scope, inputs, ids: List<Nat>) → List<Nat> {
@@ -439,18 +479,25 @@ fn Scope::runs_once(self s: Scope, bound: Nat) → Bool {
 }
 
 fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
-    exhausted, t: Nat) → Body {
+    exhausted, t: Nat, reads: List<Nat>) → Body {
     let pass_scope = Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []);
     let out_scope = s.with_refs(ref_ids_of(s, inputs, outputs));
-    let plain = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound), word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count), word_id(t + 8)],
-        seq_bodies(pass, pass_tail(count, exit, t)), t + 2, pass_scope.typed_all(next) ++ [word_id(t + 4), word_id(t + 3)],
-        out_scope.typed_all(outputs) ++ [word_id(t + 7), word_id(t + 9)]);
-    let after = Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))]);
-    match s.runs_once(bound) {
-        True => Seq(plain, after),
-        False => Seq(Leaf([Compute(Const(64, t, 0)), Compute(Equal(64, t + 1, bound, t))]),
-            Seq(Branch(t + 1, Leaf(copies(s, inputs, outputs, t) ++ [Compute(Const(64, t + 9, 1))]), plain), after)),
-    }
+    let read = mem_nat(exhausted, reads);
+    let state = pass_scope.typed_all(parameters);
+    let later = pass_scope.typed_all(next);
+    let ran_out = match read {
+        True => Seq(Leaf([Compute(Const(64, t + 6, 1))]), Leave(state ++ [word_id(t + 6)])),
+        False => Leave(state ++ [word_id(count)]),
+    };
+    let exited = match read {
+        True => Seq(Leaf([Compute(Const(64, t + 7, 0))]), Leave(later ++ [word_id(t + 7)])),
+        False => Leave(later ++ [word_id(count)]),
+    };
+    let again = Seq(Leaf([Compute(Const(64, t + 5, 18446744073709551615)), Compute(Add(64, t + 4, count, t + 5))]), Again(later ++ [word_id(t + 4)]));
+    let tree = Seq(Leaf([Compute(Const(64, t + 3, 0)), Compute(Equal(64, t + 2, count, t + 3))]),
+        Branch(t + 2, ran_out, sink_exit(pass, exit, exited, again)));
+    let lp = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], state ++ [word_id(count)], tree, out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
+    match read { True => Seq(lp, Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))])), False => lp }
 }
 
 // ---------------------------------------------------------------------------
@@ -585,7 +632,8 @@ fn translate_region(s: Scope, region: StructuredRegion, next: Nat, reads: List<N
             let inner = Scope(carried_homes(loop_carried(s.homes, inputs, parameters, later)), ref_ids_of(s, inputs, parameters), []);
             match translate_region(inner, body, e + pass_span(parameters0, count0, body, exit0, later0), pass_reads, at, lents, e) {
                 None => None,
-                Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next),
+                Some(pass) => Some(Made(bounded_loop(s, inputs, bound0 + d, parameters, count0 + e, pass.body, exit0 + e, later, outputs, exhausted0 + d, next,
+                    reads),
                     pass.next, s.after_loop(inputs, parameters, later, outputs))),
             }
         },

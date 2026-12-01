@@ -1746,9 +1746,11 @@ fn Body::calls(self body: Body) → Bool {
         Seq(first, rest) => first.calls() || rest.calls(),
         Branch(_, yes, no) => yes.calls() || no.calls(),
         Call(_, _, _) => True,
-        Loop(_, _, inner, _, _, _) => inner.calls(),
+        Loop(_, _, inner, _) => inner.calls(),
         Sys(_) => False,
         Exit(_) => False,
+        Again(_) => False,
+        Leave(_) => False,
     }
 }
 
@@ -1758,9 +1760,11 @@ fn Body::Fits(self body: Body, rooms: Nat → Nat, bound, avail: Nat) → Type {
         Seq(first, rest) => first.Fits(rooms, bound, avail) ∧ rest.Fits(rooms, bound, avail),
         Branch(_, yes, no) => yes.Fits(rooms, bound, avail) ∧ no.Fits(rooms, bound, avail),
         Call(callee, _, _) => callee + 1 <= bound → rooms(callee) + 24 <= avail,
-        Loop(_, _, inner, _, _, _) => inner.Fits(rooms, bound, avail),
+        Loop(_, _, inner, _) => inner.Fits(rooms, bound, avail),
         Sys(_) => True,
         Exit(_) => True,
+        Again(_) => True,
+        Leave(_) => True,
     }
 }
 
@@ -1773,9 +1777,11 @@ fn Body::FitsBy(self body: Body, guards: List<Nat>, rooms: Nat → Nat, bound, a
         Seq(first, rest) => first.FitsBy(guards, rooms, bound, avail) ∧ rest.FitsBy(guards, rooms, bound, avail),
         Branch(_, yes, no) => yes.FitsBy(guards, rooms, bound, avail) ∧ no.FitsBy(guards, rooms, bound, avail),
         Call(callee, _, _) => match among(guards, callee) { True => True, False => rooms(callee) + 24 <= avail },
-        Loop(_, _, inner, _, _, _) => inner.FitsBy(guards, rooms, bound, avail),
+        Loop(_, _, inner, _) => inner.FitsBy(guards, rooms, bound, avail),
         Sys(_) => True,
         Exit(_) => True,
+        Again(_) => True,
+        Leave(_) => True,
     }
 }
 
@@ -1786,9 +1792,11 @@ fn Body::callee_room(self body: Body, rooms: Nat → Nat) → Nat {
         Seq(first, rest) => first.callee_room(rooms).max(rest.callee_room(rooms)),
         Branch(_, yes, no) => yes.callee_room(rooms).max(no.callee_room(rooms)),
         Call(callee, _, _) => rooms(callee) + 24,
-        Loop(_, _, inner, _, _, _) => inner.callee_room(rooms),
+        Loop(_, _, inner, _) => inner.callee_room(rooms),
         Sys(_) => 0,
         Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
     }
 }
 
@@ -3265,55 +3273,192 @@ theorem guarded_call_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.progr
     }
 }
 
-// A region's code: a leaf's nodes; a sequence's parts one after the other;
-// a branch as FunctionIR's conditional (the test of its bit, or of the
+// A loop's code, as its pass sees it: the state's registers, the head H
+// a leaf that goes on jumps back to, and the end J a leaf that leaves
+// reaches.
+record LoopTo { registers: List<Gpr>, head: Nat, end: Nat }
+
+// A leaf's moves: its values into the state's registers; refused where one
+// does not reach them or the moves touch a register the body keeps.
+fn File::leaf_moves(self file: File, saves: Nat, registers: List<Gpr>, ids: List<Nat>) → Option<List<Instruction>> {
+    match file.move_outputs(word_ports(ids), registers) {
+        None => None,
+        Some(moves) => match moves.file.outputs_check(word_ports(ids), registers) && leaves_all(moves.code, body_kept(saves)) {
+            False => None,
+            True => Some(moves.code),
+        },
+    }
+}
+
+// A leaf that leaves with nothing to move: its branch's jump is J itself.
+fn Body::leaves_bare(self body: Body, file: File, saves: Nat, lp: LoopTo) → Bool {
+    match body {
+        Leave(values) => match file.leaf_moves(saves, lp.registers, typed_ids(values)) { None => False, Some(code) => code.is_empty() },
+        Leaf(_) => False,
+        Seq(_, _) => False,
+        Branch(_, _, _) => False,
+        Call(_, _, _) => False,
+        Loop(_, _, _, _) => False,
+        Sys(_) => False,
+        Exit(_) => False,
+        Again(_) => False,
+    }
+}
+
+// Whether a region in pass position ends, along its last parts, at a leaf
+// that leaves: an arm laid out last, it falls through to J.
+fn Body::ends_leaving(self body: Body) → Bool {
+    match body {
+        Leave(_) => True,
+        Seq(_, rest) => rest.ends_leaving(),
+        Leaf(_) => False,
+        Branch(_, _, _) => False,
+        Call(_, _, _) => False,
+        Loop(_, _, _, _) => False,
+        Sys(_) => False,
+        Exit(_) => False,
+        Again(_) => False,
+    }
+}
+
+// A leaf's code: its moves, then the jump to `target`, or nothing where it
+// falls through to it (`falls`).
+fn leaf_code(prog: Prog, moves: List<Instruction>, falls: Bool, target: Nat, short: List<Nat>) → Prog {
+    match falls { True => At(prog, 0, Block(moves)), False => At(At(prog, 0, Block(moves)), 0, jmp_item(shorts(short, target), target)) }
+}
+
+// A region's code, straight and in pass position, by one recursion (the
+// straight emission of a loop asks its pass's, and a pass's sequence the
+// straight emission of its first part).
+//
+// Straight: a leaf's nodes; a sequence's parts one after the other; a
+// branch as FunctionIR's conditional (the test of its bit, or of the
 // comparison the file knows it to be, the first arm, a jump to the join,
 // the second arm, the join, where only what both arms' files agree on
 // survives: `File::branch_test`, `File::meet`); a call as FunctionIR's,
-// lending no buffers, of a routine below `bound`, its frame's `slots`
-// call slots. `short` names the labels whose jumps take their short form.
+// lending no buffers, of a routine below `bound`, its frame's `slots` call
+// slots; a loop: its inputs moved into the state's registers, the head H,
+// its pass, the end J, after which the outputs are in those registers.
+//
+// In pass position (`lp`, `last` where the region is laid out last, just
+// before J): a sequence's first part straight and its rest in pass
+// position; a branch tests its bit and jumps forward to the arm laid out
+// second (the one that leaves, where only one does, so that it can fall
+// through to J), or, where an arm is a leaf that leaves with nothing to
+// move, straight to J (the other arm then laid out alone; the branch's
+// label is reserved either way); a leaf that goes on moves its values
+// into the state's registers and jumps back to H, the step the fuel pays
+// for; one that leaves moves them and jumps to J, or falls through to it
+// where laid out last; an exit as straight. No jump is a backward `Jcc`.
+// `short` names the labels whose jumps take their short form.
+record Emissions {
+    straight: Prog → File → List<Place> → Nat → Option<Emitted>,
+    in_pass: LoopTo → Bool → Prog → File → List<Place> → Nat → Option<Emitted>,
+}
+
+fn Body::emissions(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat) → Emissions {
+    match body {
+        Leaf(instrs) => Emissions(λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => emit_instrs(saves, prog, file, instrs, placement, names),
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None),
+        Seq(first, rest) => Emissions(
+            λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) =>
+                match first.emissions(g, saves, slots, short, bound, spare).straight(prog, file, placement, names) {
+                    None => None,
+                    Some(done) => rest.emissions(g, saves, slots, short, bound, spare).straight(done.prog, done.file, done.placement, done.names),
+                },
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) =>
+                match first.emissions(g, saves, slots, short, bound, spare).straight(prog, file, placement, names) {
+                    None => None,
+                    Some(done) => rest.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last, done.prog, done.file, done.placement, done.names),
+                }),
+        Branch(condition, yes, no) => Emissions(
+            λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => match file.branch_test(condition) {
+                None => None,
+                Some(tested) => match yes.emissions(g, saves, slots, short, bound, spare).straight(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                    file.know(Truth(condition)), placement, names + 2) {
+                    None => None,
+                    Some(left) => match no.emissions(g, saves, slots, short, bound, spare).straight(left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
+                        file.know(Falsity(condition)), left.placement, left.names) {
+                        None => None,
+                        Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
+                    },
+                },
+            },
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => match file.branch_test(condition) {
+                None => None,
+                Some(tested) => match yes.leaves_bare(file.know(Truth(condition)), saves, lp) {
+                    True => no.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last,
+                        prog.branched_by(tested.test.negated(), lp.end, shorts(short, lp.end)), file.know(Falsity(condition)), placement, names + 1),
+                    False => match no.leaves_bare(file.know(Falsity(condition)), saves, lp) {
+                        True => yes.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last,
+                            prog.branched_by(tested.test, lp.end, shorts(short, lp.end)), file.know(Truth(condition)), placement, names + 1),
+                        False => match yes.ends_leaving() && !no.ends_leaving() {
+                            False => match yes.emissions(g, saves, slots, short, bound, spare).in_pass(lp, False,
+                                prog.branched_by(tested.test, names + 1, shorts(short, names + 1)), file.know(Truth(condition)), placement, names + 1) {
+                                None => None,
+                                Some(left) => no.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last, At(left.prog, names + 1, Block([])),
+                                    file.know(Falsity(condition)), left.placement, left.names),
+                            },
+                            True => match no.emissions(g, saves, slots, short, bound, spare).in_pass(lp, False,
+                                prog.branched_by(tested.test.negated(), names + 1, shorts(short, names + 1)), file.know(Falsity(condition)), placement, names + 1) {
+                                None => None,
+                                Some(left) => yes.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last, At(left.prog, names + 1, Block([])),
+                                    file.know(Truth(condition)), left.placement, left.names),
+                            },
+                        },
+                    },
+                },
+            }),
+        Call(callee, arguments, results) => Emissions(
+            λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => match g.guards(callee) {
+                False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
+                    [], []),
+                True => match g.need(callee).leb(guard_most()) {
+                    False => None,
+                    True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
+                        call_also(results), placement, names, bound, [], []),
+                },
+            },
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None),
+        Loop(inputs, parameters, inner, outputs) => Emissions(
+            λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => match state_registers(placement, typed_ids(parameters).len()) {
+                None => None,
+                Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                    None => None,
+                    Some(entry) => match inner.emissions(g, saves, slots, short, bound, spare).in_pass(LoopTo(taken.registers, names + 1, names + 2), True,
+                        plain_head(prog, entry.code, names), entry.head, taken.rest, names + 2) {
+                        None => None,
+                        Some(pass) => match input_file(word_ports(typed_ids(outputs)), taken.registers) {
+                            None => None,
+                            Some(out) => Some(Emitted(At(pass.prog, names + 2, Block([])), out, pass.placement, pass.names)),
+                        },
+                    },
+                },
+            },
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None),
+        Sys(call) => Emissions(λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => emit_sys(saves, prog, file, call, placement, names),
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None),
+        Exit(status) => Emissions(λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => emit_exit(prog, file, status, placement, names),
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => emit_exit(prog, file, status, placement, names)),
+        Again(next) => Emissions(λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None,
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) =>
+                file.leaf_moves(saves, lp.registers, typed_ids(next)).map(λ (moves: List<Instruction>) =>
+                    Emitted(leaf_code(prog, moves, False, lp.head, short), file, placement, names))),
+        Leave(values) => Emissions(λ (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) => None,
+            λ (lp: LoopTo) (last: Bool) (prog: Prog) (file: File) (placement: List<Place>) (names: Nat) =>
+                file.leaf_moves(saves, lp.registers, typed_ids(values)).map(λ (moves: List<Instruction>) =>
+                    Emitted(leaf_code(prog, moves, last, lp.end, short), file, placement, names))),
+    }
+}
+
 fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) →
     Option<Emitted> {
-    match body {
-        Leaf(instrs) => emit_instrs(saves, prog, file, instrs, placement, names),
-        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) {
-            None => None,
-            Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-        },
-        Branch(condition, yes, no) => match file.branch_test(condition) {
-            None => None,
-            Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                file.know(Truth(condition)), placement, names + 2) {
-                None => None,
-                Some(left) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                    file.know(Falsity(condition)), left.placement, left.names) {
-                    None => None,
-                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                },
-            },
-        },
-        Call(callee, arguments, results) => match g.guards(callee) {
-            False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
-                [], []),
-            True => match g.need(callee).leb(guard_most()) {
-                False => None,
-                True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
-                    call_also(results), placement, names, bound, [], []),
-            },
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) => match state_registers(placement, typed_ids(parameters).len()) {
-            None => None,
-            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => None,
-                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                },
-            },
-        },
-        Sys(call) => emit_sys(saves, prog, file, call, placement, names),
-        Exit(status) => emit_exit(prog, file, status, placement, names),
-    }
+    body.emissions(g, saves, slots, short, bound, spare).straight(prog, file, placement, names)
+}
+
+fn Body::emit_pass(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, lp: LoopTo, last: Bool, prog: Prog, file: File,
+    placement: List<Place>, names: Nat) → Option<Emitted> {
+    body.emissions(g, saves, slots, short, bound, spare).in_pass(lp, last, prog, file, placement, names)
 }
 
 // The emission with no guard: every program with no cycle, and every
