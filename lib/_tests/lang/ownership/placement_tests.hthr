@@ -6,7 +6,7 @@
 // reflected body. For each: the checker's verdict by `refl`; the pin of its
 // meaning to a pure source function at closed arguments by `refl`; `place`'s
 // routine; the level-2 run and the bytes level's run of the routine agreeing
-// at closed arguments; and `Program::lower` answering `Some`.
+// at closed arguments; and `Program::lower` answering `Some` at the planner's plan.
 //
 // The environment has one named type, a byte buffer (`List<u8>`) indexed by
 // a word, with windows: `sequences.hthr`'s `Seq::words` (§25.4 item 10).
@@ -37,6 +37,7 @@ import placement_stages;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_plan;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -442,27 +443,21 @@ theorem sum_agree(): b_seen(runb(sum_fns(), none_written(), 4, 0, [word(4)], Nil
 theorem sum_going(): Pair(going2(run2(sum_fns(), sum_world(), 3, 0, [word(4)], Nil)), goingb(runb(sum_fns(), none_written(), 3, 0, [word(4)], Nil))) = Pair(True, True) { refl }
 
 // ---------------------------------------------------------------------------
-// Lowered: `Program::lower` answers `Some` for each placed program, at a
-// placement written by a linear scan over each path (the planner is not yet
-// on the bytes level: §25), so every layout premise is met.
+// Lowered: `Program::lower` answers `Some` for each placed program at the
+// bytes level's own register plan (`Program::plan`, bytes_level_plan.hthr),
+// and the code assembles to x86 bytes; no place list is written by hand.
 
-fn nl_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R9), Into(R8), Into(R9), Into(R8), Into(Rax), Into(R8), Into(R8), Into(R8), Into(Rax), Into(Rcx), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax), Into(R9), Into(R10), CallSlots(0), Into(Rcx), Spilling(0), Into(Rax)] }
+fn lowered_bytes(p: Option<Program>) → Option<Nat> {
+    p.and_then(λ (q: Program) => q.lower_planned()).map(λ (prog: x86_64_asm::Prog) => (assemble(no_fills(), prog, Nil)).len())
+}
 
-fn nl_lowered() → Option<x86_64_asm::Prog> { placed(nl_fns()).and_then(λ (q: Program) => q.lower(nl_places())) }
+fn lowers_to_bytes(p: Option<Program>) → Bool { match lowered_bytes(p) { None => False, Some(n) => !n.same(0) } }
 
-theorem nl_lowers(): nl_lowered().is_some() = True { refl }
+theorem nl_lowers(): lowers_to_bytes(placed(nl_fns())) = True { refl }
 
-fn cw_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R10), Into(Rax), Into(Rax), Into(R9), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax), Into(R10), Into(R11), CallSlots(0), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(Rcx), Into(Rsi), Into(Rdx), Into(Rdi), Spilling(0), Into(Rax)] }
+theorem cw_lowers(): lowers_to_bytes(placed(cw_fns())) = True { refl }
 
-fn cw_lowered() → Option<x86_64_asm::Prog> { placed(cw_fns()).and_then(λ (q: Program) => q.lower(cw_places())) }
-
-theorem cw_lowers(): cw_lowered().is_some() = True { refl }
-
-fn sum_places() → List<function_ir_lower::Place> { [CallSlots(1), Into(Rcx), Into(Rdx), Into(Rsi), Into(R8), Spilling(8), Into(Rdi), Into(Rax), Into(Rax)] }
-
-fn sum_lowered() → Option<x86_64_asm::Prog> { placed(sum_fns()).and_then(λ (q: Program) => q.lower(sum_places())) }
-
-theorem sum_lowers(): sum_lowered().is_some() = True { refl }
+theorem sum_lowers(): lowers_to_bytes(placed(sum_fns())) = True { refl }
 
 // ---------------------------------------------------------------------------
 // Checked, in the fragment, and refused by `place` (§25.5): what `place`
@@ -718,9 +713,10 @@ theorem loop_view_outside(): Pair(why([loop_view_f()], 0), Pair((loop_view_f()).
         (placed([loop_view_f()])).is_some()))
     = Pair(None, Pair(False, False)) { refl }
 
-// C2 (`PlaceComplete`): a view of a word (or of a record) is checked, but
-// `place` gives a view the slots of a sequence only, a reference and its
-// length. The fragment leaves it out (a view is of a sequence).
+// C2 (`PlaceComplete`): a view of a word is checked, but `place` gives a
+// view the slots of a sequence (a reference and its length) or of a record
+// (its reference). The fragment leaves it out (a view is of a sequence or a
+// record; records: `rec_views_in_fragment` below).
 fn view_word_f() → Func { Func(Sig([rd(0)], Nil), seq([View(el(Arg(0), Lit(0)), Reading)], Ret(Nil))) }
 
 theorem view_word_outside(): Pair(why([view_word_f()], 0), Pair((view_word_f()).fragment(tys(), strs(), sigs_of([view_word_f()]), prim_or_past(no_prim(), 1)),
@@ -768,3 +764,131 @@ theorem prim_body_unchecked(): Pair((check(tys())(strs(), sigs_of([prim_body_f()
         Pair((prim_body_f()).fragment(tys(), strs(), sigs_of([prim_body_f()]), prim_or_past(λ _ => True, 1)),
         (place(tys(), strs(), λ _ => True, [prim_body_f()])).is_some()))
     = Pair(True, Pair(True, False)) { refl }
+
+// ---------------------------------------------------------------------------
+// A multiply (`PMul`), placed as FunctionIR's `Apply(Mul, …)`: the low word
+// of the product on both levels, wrapping alike.
+//
+//    fn mul(x, y: u64) → u64 { x * y }
+
+fn mul_r() → Func { Func(Sig([word_p(), word_p()], [word_r()]), seq([Op(PMul, Arg(0), Arg(1))], Ret([Loc(0)]))) }
+
+fn mul_fns() → List<Func> { [mul_r()] }
+
+theorem mul_checked(): why(mul_fns(), 0) = None { refl }
+
+theorem mul_in_fragment(): in_fragment(mul_fns()) = [True] { refl }
+
+theorem mul_placed_apply(): (placed(mul_fns())).map(λ (q: Program) => q.routines.map(λ (r: Routine) => r.body))
+    = Some([bytes_level::Seq(Leaf([Compute(Apply(Mul, 64, 3, 0, 1))]), Leaf([Compute(Move(64, 2, 3))]))]) { refl }
+
+theorem mul_agree(): b_seen(runb(mul_fns(), none_written(), 1, 0, [word(6), word(7)], Nil))
+    = l2_seen(mul_fns(), 0, run2(mul_fns(), λ _ _ => Nil, 1, 0, [word(6), word(7)], Nil)) { refl }
+
+theorem mul_value(): l2_seen(mul_fns(), 0, run2(mul_fns(), λ _ _ => Nil, 1, 0, [word(6), word(7)], Nil))
+    = Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(42))]), Nil)) { refl }
+
+// 2^63 · 3 wraps to 2^63 on both levels.
+theorem mul_wraps(): Pair(b_seen(runb(mul_fns(), none_written(), 1, 0, [word(Nat::pow(2, 63)), word(3)], Nil)),
+        l2_seen(mul_fns(), 0, run2(mul_fns(), λ _ _ => Nil, 1, 0, [word(Nat::pow(2, 63)), word(3)], Nil)))
+    = Pair(Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(Nat::pow(2, 63)))]), Nil)),
+        Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(Nat::pow(2, 63)))]), Nil))) { refl }
+
+// ---------------------------------------------------------------------------
+// Views of a record (issues/ownership-place-record-views.md, C2 retired for
+// records): a record of two words held by reference; a view of it is its
+// reference alone at the narrowed offset, read and written through.
+//
+//    fn prod(p: &Pt) → u64 { let v = &p; v.0 * v.1 }
+//    fn scale(p: &mut Pt, k: u64) { let v = &mut p; v.1 := v.0 * k }
+
+fn tysr() → Nat → Type { λ k => match k { Zero => Pair<u64, u64>, Succ(_) => True } }
+
+fn pt_s() → Shape { SNamed(0) }
+
+fn strsr() → Strs(tysr()) {
+    λ k => match k {
+        Zero => Struct(Object, None, Record([Field(u64_s(), λ (p: Pair<u64, u64>) => p.fst, λ (p: Pair<u64, u64>) x => Pair(x, p.snd)),
+            Field(u64_s(), λ (p: Pair<u64, u64>) => p.snd, λ (p: Pair<u64, u64>) x => Pair(p.fst, x))])),
+        Succ(_) => Struct(Plain, None, Opaque),
+    }
+}
+
+fn prod_r() → Func {
+    Func(Sig([Param(pt_s(), ByRead)], [word_r()]),
+        seq([View(whole(Arg(0)), Reading),                 // [v]
+             Stmt::Read(Place(Loc(0), [SField(0)])),       // [a, v]
+             Stmt::Read(Place(Loc(1), [SField(1)])),       // [b, a, v]
+             Op(PMul, Loc(1), Loc(0)),                     // [r, b, a, v]
+             Death(whole(Loc(3)))],
+            Ret([Loc(0)])))
+}
+
+fn scale_r() → Func {
+    Func(Sig([Param(pt_s(), ByWrite), word_p()], Nil),
+        seq([View(whole(Arg(0)), Writing),                 // [v]
+             Stmt::Read(Place(Loc(0), [SField(0)])),       // [a, v]
+             Op(PMul, Loc(0), Arg(1)),                     // [r, a, v]
+             Stmt::Write(Place(Loc(2), [SField(1)]), Loc(0)),
+             Stmt::Back(whole(Arg(0)), Loc(2)),
+             Death(whole(Loc(2)))],
+            Ret([Arg(0)])))
+}
+
+fn rec_fns() → List<Func> { [prod_r(), scale_r()] }
+
+fn sigs_r(fs: List<Func>) → Nat → Sig { λ g => (fs.nth(g).unwrap_or(nofunc())).sig }
+
+fn why_r(fs: List<Func>, g: Nat) → Option<Why> { (fs.nth(g).unwrap_or(nofunc())).refusal(tysr(), strsr(), sigs_r(fs), no_prim(), λ _ => True, g) }
+
+fn placed_r(fs: List<Func>) → Option<Program> { place(tysr(), strsr(), no_prim(), fs) }
+
+theorem rec_views_checked(): Pair(why_r(rec_fns(), 0), why_r(rec_fns(), 1)) = Pair(None, None) { refl }
+
+theorem rec_views_in_fragment(): rec_fns().map(λ (f: Func) => f.fragment(tysr(), strsr(), sigs_r(rec_fns()), prim_or_past(no_prim(), 2))) = [True, True] { refl }
+
+// The view's slot is the record's reference alone.
+theorem rec_view_slot_one(): (Stmt::View(whole(Arg(0)), Reading)).place(tysr(), PCx(strsr(), sigs_r(rec_fns()), no_prim()), PEnv(1, [PSlot(pt_s(), [ref_id(0)])]), 1)
+    .map(λ (o: SOut) => o.env.vars) = Some([PSlot(pt_s(), [ref_id(0)]), PSlot(pt_s(), [ref_id(0)])]) { refl }
+
+fn pt(a, b: Nat) → Dyn(tysr()) { Dyn(pt_s(), Pair(BitVec::ofNat(a), BitVec::ofNat(b))) }
+
+fn heap_pt(a, b: Nat) → level2::Heap(tysr()) { [Live(Obj(pt(a, b), Nil))] }
+
+fn blocks_r(h: level2::Heap(tysr())) → List<Option<List<u8>>> {
+    h.map(λ (bl: Block(tysr())) => match bl { Live(o) => Dyn::encode(tysr(), strsr(), o.val), Dead => None })
+}
+
+fn bheap_r(h: level2::Heap(tysr())) → x86_64_memory_contract::Heap { x86_64_memory_contract::Heap(blocks_r(h).map(λ (o: Option<List<u8>>) => o.unwrap_or(Nil)), Nil, Nil) }
+
+fn l2_seen_r(fs: List<Func>, g: Nat, r: level2::Ran(tysr())) → Option<Seen> {
+    match r {
+        Done(a) => Some(Seen(values_lower(tysr(), strsr(), ident(), a.heap, (funcs_at(fs)(g)).sig.returned(tysr(), a.results)), blocks_r(a.heap))),
+        Exited(_, _) => None, Going(_) => None, Stuck => None,
+    }
+}
+
+fn run2_r(fs: List<Func>, fuel, g: Nat, vs: List<level2::Value(tysr())>, h: level2::Heap(tysr())) → level2::Ran(tysr()) {
+    Run::of(tysr(), strsr(), funcs_at(fs), λ _ _ => Nil, no_prim(), fuel, g, vs, h, io0())
+}
+
+fn runb_r(fs: List<Func>, wr: Nat → Bool, fuel, g: Nat, vs: List<level2::Value(tysr())>, h: level2::Heap(tysr())) → x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
+    bytes_level::run(placed_r(fs).unwrap_or(Program(Nil)), Blocks(wr), fuel + 1, g, values_lower(tysr(), strsr(), ident(), h, vs).unwrap_or(Nil), bheap_r(h), io0())
+}
+
+fn obj_r(b: Nat) → level2::Value(tysr()) { Refer(level2::Ref(b, Nil)) }
+
+fn word_r2(n: Nat) → level2::Value(tysr()) { Plain(Dyn(u64_s(), BitVec::ofNat(n))) }
+
+// prod over (6, 7): 42 on both levels, the block unchanged.
+theorem prod_agree(): Pair(b_seen(runb_r(rec_fns(), none_written(), 1, 0, [obj_r(0)], heap_pt(6, 7))), l2_seen_r(rec_fns(), 0, run2_r(rec_fns(), 1, 0, [obj_r(0)], heap_pt(6, 7))))
+    = Pair(Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(42))]), blocks_r(heap_pt(6, 7)))),
+        Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(42))]), blocks_r(heap_pt(6, 7))))) { refl }
+
+// scale of (6, 7) by 5: the block becomes (6, 30) on both levels.
+theorem scale_agree(): Pair(b_seen(runb_r(rec_fns(), first_written(), 1, 1, [obj_r(0), word_r2(5)], heap_pt(6, 7))),
+        l2_seen_r(rec_fns(), 1, run2_r(rec_fns(), 1, 1, [obj_r(0), word_r2(5)], heap_pt(6, 7))))
+    = Pair(Some(Seen(Some(Nil), blocks_r(heap_pt(6, 30)))), Some(Seen(Some(Nil), blocks_r(heap_pt(6, 30))))) { refl }
+
+// Both lowered at the planner's plan, and the multiply too.
+theorem rec_views_lower(): Pair(lowers_to_bytes(placed_r(rec_fns())), lowers_to_bytes(placed(mul_fns()))) = Pair(True, True) { refl }

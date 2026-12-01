@@ -150,6 +150,9 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                 Some(Placed(front ++ call_places(after), after_saves(after), next, s, labels))
             },
         },
+        // An unbounded loop has no bytes-level translation here
+        // (`bytes_level_from_function_ir` refuses it too).
+        Until(_, _, _, _, _, _) => None,
         Loop(inputs0, bound0, parameters0, count0, body0, exit0, later0, outputs0, exhausted) => match loop_places(parameters0.len(), old) {
             None => None,
             Some(lp) => {
