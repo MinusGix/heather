@@ -15,6 +15,12 @@ const MODULES: &[(&str, &str)] = &[
     ("bool", include_str!("../../../lib/std/core/bool.hthr")),
     ("nat", include_str!("../../../lib/std/num/nat.hthr")),
     ("option", include_str!("../../../lib/std/core/option.hthr")),
+    ("pair", include_str!("../../../lib/std/core/pair.hthr")),
+    ("list", include_str!("../../../lib/std/data/list.hthr")),
+    ("char", include_str!("../../../lib/std/text/char.hthr")),
+    ("string", include_str!("../../../lib/std/text/string.hthr")),
+    ("tactic", include_str!("../../../lib/std/tactic/tactic.hthr")),
+    ("derive", include_str!("../../../lib/std/tactic/derive.hthr")),
     ("kernel_reduction", include_str!("../../../lib/kernel_model/kernel_reduction.hthr")),
 ];
 
