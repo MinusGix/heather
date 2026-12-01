@@ -1,8 +1,8 @@
 ---
 title: A module-qualified constructor pattern silently matches nothing
 status: open
-labels: [elaborator,bug]
-area: tactics
+labels: [elaborator,patterns,bug]
+area: language
 created: 2026-12-01
 updated: 2026-12-01
 ---

@@ -5,7 +5,7 @@ labels: [compiler,design,runtime,metaprogramming]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-08-11
-updated: 2026-11-25
+updated: 2026-12-01
 ---
 
 Direction, user-stated 2026-08-11 (explicitly still very much theoretical): a Rust-like ownership model for a subset of Heather so that fast, low-level, memory-safe code WITH mathematical proofs is excellent to write; linear types and similar disciplines by the same route.
@@ -29,3 +29,4 @@ Prerequisites, all owned elsewhere: the reflected-AST layer (elabcode-abstractio
 - 2026-11-25: Minus asked for an investigation of whether the design's reflected languages could be typed by construction: [[reflected-languages-typed-by-construction]]. It is to report before the three interfaces of `docs/language/ownership-design.md` §16 are fixed.
 - 2026-11-25: The back half's target and the stages are `docs/language/ownership-design.md` §17: the call contract stated once, a new memory and call layer beside the old, then one switch. Started: stage 1 as [[x86-memory-contract]] and the first part of stage 2 as [[bytes-level-language]]. The checker's fourth experiment is [[ownership-checker-loans-and-joins]].
 - 2026-11-25: Stage 1 ([[x86-memory-contract]]) and the first part of stage 2 ([[bytes-level-language]]) are merged. Stage 2 continues as [[bytes-level-on-the-contract]] and [[lowering-generic-in-memory]] beside each other, then [[bytes-level-lowering]], [[bytes-level-translation]] and [[bytes-level-passes]]. Decided from the first part's report: `Stuck` carries its history so refinement is transitive; the existing emission theorems are made generic in their memory clause and cited, not restated. The checker's experiments are folded into one module by [[ownership-site-facts-into-the-checker]].
+- 2026-12-01: M1.1 (check_sound) and M1.2 (placement_sound, ownership_end_to_end, place_complete) proved with zero axioms. Filed follow-ups [[qualified-constructor-pattern-never-matches]], [[scripts-fmt-rebuilds-every-call]], [[member-named-refl-hides-builtin-refl]], and [[ownership-place-record-views]].
