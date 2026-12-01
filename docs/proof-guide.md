@@ -1,0 +1,120 @@
+# Heather proof guide: syntax and tactics
+
+Concise reference of Heather's proof syntax and tactics. Assumes familiarity
+with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
+
+- Cost heuristics & current workarounds: `docs/proof-patterns.md`
+- Idiomatic style: `docs/library/program-and-proof-style.md`
+- Hit a missing tactic feature, syntax wart, or forced workaround? **File an
+  issue** (`scripts/issue`) rather than silently normalizing the friction
+  (`docs/agent-policy.md`).
+
+---
+
+## 1. Setup & CLI
+
+- **All tactics in one import:** `import tactics;` brings `omega`, `bv_omega`,
+  `bv_decide`, `ring`, `linarith`, `simp`, `grind`, `mono`, `norm_num`,
+  `intervals`, `sets`, `wlog`, `derive`, `cast` into scope bare.
+- **Check:** `target/release/heather check --limits dev --cache --review <file>`
+- **Zero-axiom check:** `target/release/heather axioms <decl> --limits dev --deny-axioms <file>`
+- **Single-item timing:** `--cache --only mod::Owner::name --timings f.tsv` (read with `scripts/timings`).
+
+---
+
+## 2. Bindings & proof structure
+
+- **Destructuring:** `let ⟨a, b, c⟩ = h;` works on `And`, `Exists`, `Pair`,
+  `Iff`, and records, **flattening right-nested `∧`/`∃`** (e.g. `∃ n, P(n) ∧ Q(n)`).
+  Named form: `let { left := ⟨_, b⟩, right := c } = h;`.
+- **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
+  duplicated into every use. Use for reused proofs instead of `let`.
+- **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`
+  discharged at block end with `on ?hole := e;` (used for `decreases` and `calc` steps).
+- **`calc` chains:** work over `=`, `<=`, and setoid `≈` (`:= refl` bridges
+  definitional steps; `cong(p)` synthesizes its context inside a step):
+  ```heather
+  calc { a + 0 = a := refl, = b := h, }
+  ```
+- **Record η is definitional:** `R(r.a, r.b) = r` is `refl` for neutral `r` (never write `T::eta`).
+- **Derived congruences:** `generate congruences(T);` (`import derive;`) emits `T::cong_Ctor`.
+
+---
+
+## 3. Rewriting, congruence, & simplification
+
+Prefer these over hand-written `j` motives:
+
+- **`rewrite(h₁, …, hₙ, e)`** (built-in, checking position): LHS→RHS in goal
+  (use `sym(h)` for RHS→LHS); `at := 2` or `at := [1, 3]` picks 1-indexed
+  occurrences; `rewrite(h, in := hyp)` rewrites a hypothesis. Also rewrites
+  along **setoid relations `≈`** (including under binders and constructors).
+- **`subst(eq, e)` / `known`:** `subst` injects constructors (`Some(x) = Some(y)`,
+  `Cons(a, xs) = Cons(b, ys)`), substitutes locals, and refutes clashes; `known`
+  closes `True` or any goal with a constructor clash in context.
+- **`cong(p)`:** anti-unifies context from expected equation (`cong_fn(λ x => …, p)` if needed).
+- **`by grind()`:** congruence closure + E-matching up to defeq.
+  Variants: `by grind_with([lem(x)])`, `by grind_using(["List::append_assoc"], [])`.
+- **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
+  `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
+  `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,
+  `then := e`, `using := h`, `discharge := e`. Inspect routes with `simp_show(…)`.
+  In `lib/`, prefer `simp_only` so proofs stay pinned.
+
+---
+
+## 4. Case splits, inversion, & induction
+
+- **Convoy `match h: expr { … }`:** automatically abstracts `expr` in goal and
+  hypotheses, binding `h : expr = pat`. Only write `as λ x => …` if motive synthesis fails.
+- **`cases h;` / `cases h as e1(a), e2(b);`:** inverts a stuck call equation
+  (`f(x) = Some(y)`, `p(x) = True`) along `f`'s tests, refuting impossible arms
+  and naming surviving equations/values. Giving `k` names stops after `k` splits.
+- **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
+  both goal **and** hypotheses, closing contradictory arms.
+- **`induct f(x̄)`:** functional induction along any structural or `decreases`
+  function's own recursion (auto-reverts relevant hypotheses; supplies branch
+  tests, equations, and `ih`):
+  - Uniform: `induct up(i, n, acc); all_goals { omega }`
+  - Named arms: `induct f(x) { True::False => …, … }` (`runtime fn` arms see source test names).
+- **Auto-generated function equations** (usable directly or in `simp_only`):
+  `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
+- **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
+  loops; `List::foldl_invariant` / `List::foldl_induct` for `for` loops.
+
+---
+
+## 5. Domain solvers
+
+Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
+
+| Domain | Tool | Heather-specific notes |
+|---|---|---|
+| Closed verdicts | `refl`, `trivial`, `decide` | Same kernel cost (`b = True` or `b.IsTrue()`) |
+| Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
+| `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof` |
+| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`; `bv_decide` handles bitwise/shifts/slices/Bool+BV |
+| Polynomials | `ring` / `ring(h₁, …)` | Works on `Nat`, `Int`, `BitVec`, and up to `≈` on `Rat`/`CReal`; `ring(h)` substitutes/cross-multiplies |
+| Ordered fields (`Rat`/`CReal`) | `linarith`, `nlinarith`, `positivity`, `by mono()` | `linarith` clears positive denominators (`0 < d`); `by mono_with([…])` adds facts for monotonicity leaves |
+| Sets & list membership | `by sets()` | Truth-table solver over `DecSet` (`Mem`, `.has`, `++`, `filter`, `SpanSet`, `within`, `disjoint`, inclusions) |
+| Symmetry | `by wlog(a, b, sym, main, over := […])` | Also `by wlog_sign(x, …)` and `by wlog_within(…)` for `CReal` |
+
+---
+
+## 6. Scoped proof worlds (`within`)
+
+Internal logics translated back to plain constructive Heather at block exit (zero axioms):
+
+- `within Dne { … }`: constructive classical reasoning (`if h: P`, `Dne::em(P)`) when the goal has `Stable<G>` (`False`, `¬P`, `And`, `Decide<G>`, `CReal::Le`).
+- `within Eventually for n { let u <- e; … }`: auto-combines directed thresholds (`Nat::max`, `Rat::min`, …).
+- `within Squash { let x <- q; … }`: opens propositional truncations `∥A∥` when exiting to `False`, `∥G∥`, or `Decide<G>`.
+
+---
+
+## 7. Current rough edges (mostly tracked open issues)
+
+1. **Equality annotations in `let`/`have` need parens:** `let p: (a = b) = …;` (`<=` and `<` parse bare).
+2. **`[x] ++ ys` lacks a carrier** (`[[list-literal-left-of-append]]`): write `Cons(x, ys)` or `List::append([x], ys)`.
+3. **All-numeral relations default to `Nat`** (`[[all-numeral-relations-default-to-nat]]`): write `Rat::Lt(0, 1)`; `BitVec` numerals need `import algebra;`.
+4. **Perf pitfalls in large proofs** (`docs/proof-patterns.md`): `omega(h)` currently still scans ambient context (`[[omega-listed-facts-only]]`)—hoist tiny `Nat` steps out of huge proofs; `let` duplicates reused subterms (`[[elaborated-let-sharing-lost]]`)—use `have`; prefer flat `record`s and `let ⟨…⟩` over nested `Exists` matches (`[[nested-exists-match-cost]]`).
+5. **Opaque `theorem` witnesses** (`[[theorem-witness-unfolding]]`): `theorem` bodies never unfold, so callers needing definitional equality on a returned field/witness must either expose an equality in the return type or use `fn`.

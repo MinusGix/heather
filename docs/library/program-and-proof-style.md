@@ -4,8 +4,9 @@ A style for code that is proved about. A proof inherits how its definitions
 and its data are spelled: it cannot be shorter than the statement it proves,
 and a statement cannot be shorter than the call it is about. So the order
 of repair is the order of this document: definitions, then data, then
-proofs. `docs/proof-patterns.md` is the companion on what a proof costs the
-kernel; this one is about what a reader sees.
+proofs. Companion docs: `docs/proof-guide.md` maps Heather's tactics and proof
+syntax, and `docs/proof-patterns.md` covers kernel/elaborator cost heuristics;
+this one is about what a reader sees.
 
 The standard: a file about a compiler should be about a quarter the size
 its first working version is, and easy to read. Nothing in the language

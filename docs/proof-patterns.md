@@ -1,13 +1,19 @@
-# Proof patterns: what costs, and what the language wants
+# Proof patterns: cost heuristics and current workarounds
 
-The rules rounds kept rediscovering, checked against master on 2026-10-29
-([[proof-patterns-audit-2026-10]] in issues/ has the probes and what was
-retired). Each rule says why, so it can be dropped when the reason goes.
-A rule that names an open issue is a workaround for that issue, not a
-property of Heather.
+Heuristics about what costs the kernel and elaborator, audited against master
+on 2026-10-29 (`[[proof-patterns-audit-2026-10]]` in `issues/` has the probes
+and retired items). Treat these as **cost diagnostics and temporary
+workarounds**, not rigid laws: each item states *why* it exists so it can be
+dropped when the reason goes. Anything citing an open issue is a workaround for
+that issue, not a property of Heather—question it or fix the underlying issue
+when it gets in the way.
 
-What a proof costs is this document; how definitions, data and proofs
-should read is `docs/library/program-and-proof-style.md`.
+Companion docs:
+- **`docs/proof-guide.md`** (start here): concise map of Heather's proof syntax
+  and tactics (`rewrite`, `cases`, `split_all`, `induct`, `simp`, `grind`,
+  `omega`, `sets`, `within`, `let ⟨…⟩`, `suffices`, etc.).
+- **`docs/library/program-and-proof-style.md`**: how definitions, data, and
+  proofs should read.
 
 ## 1. Closed facts: evaluate once, in the kernel
 
