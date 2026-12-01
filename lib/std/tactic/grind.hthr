@@ -3015,8 +3015,8 @@ fn theory_pass(l: GrindLaws, fs0: Facts, gt: GoalAt, th: ThState) → Tac<Theory
 // The failure's line for the exchange: what `omega` gave.
 fn th_noted(fs: Facts, th: ThState) → Facts {
     facts_note(fs, match th.joined {
-        Zero => Tried("omega", "proved neither the goal nor an equation between two classes' arguments (" ++ counted(th.tried.len(), "pair", "pairs") ++ " asked), with the graph's equations"),
-        Succ(_) => Tried("omega", "gave " ++ counted(th.joined, "equation", "equations") ++ " between classes (" ++ counted(th.tried.len(), "pair", "pairs") ++ " asked), and then not the goal"),
+        Zero => Tried("omega", "proved neither the goal nor an equation between two classes' arguments (" ++ counted(th.tried.len(), "pair", "pairs") ++ " looked at), with the graph's equations"),
+        Succ(_) => Tried("omega", "gave " ++ counted(th.joined, "equation", "equations") ++ " between classes (" ++ counted(th.tried.len(), "pair", "pairs") ++ " looked at), and then not the goal"),
     })
 }
 

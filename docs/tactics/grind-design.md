@@ -1334,7 +1334,8 @@ nothing for it, and pays three `Lookup`s.
 
 **Failure.** A stuck report says what the exchange did: "omega: proved
 neither the goal nor an equation between two classes' arguments (k pairs
-asked)", or "gave n equations between classes, and then not the goal".
+looked at)", or "gave n equations between classes (k pairs looked at), and
+then not the goal"; a pair not at a carrier is looked at, not asked.
 `grind_report` names `omega` among what the proof uses (`order_cong_report`).
 Controls: `order_cong_one_way` (one order only), `not_arith` (`Bool`
 arguments, no pair asked of `omega`).
