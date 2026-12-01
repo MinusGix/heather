@@ -3063,15 +3063,27 @@ impl Host<'_> {
         // Reading `e` checks its applications, which may solve holes it
         // mentions; those solutions are forgotten before asking, so a term
         // is closed only by what was solved before the question. A term that
-        // does not read back is not one a tactic may keep.
+        // does not read back is not one a tactic may keep. The holes the
+        // reading itself makes (a `Blank` argument, `cong(_, _, f, _, _, p)`)
+        // are the term's own, and the reading's solutions of those are kept
+        // for the question: forgetting them too called every proof with a
+        // `Blank` open, grind's congruence steps among them.
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
+        let before = run.world();
         let read = self.reify(run, e, at);
-        run.restore(mark);
-        Ok(match read {
+        for i in mark..run.trail.len() {
+            let j = run.trail[i];
+            if j < before {
+                run.set_solution(j, None);
+            }
+        }
+        let closed = match read {
             Ok(r) => run.committed_tm(&r.term).is_some() && run.committed_ty(&r.ty).is_some(),
             Err(_) => false,
-        })
+        };
+        run.restore(mark);
+        Ok(closed)
     }
 
     /// `Closed(e)`: whether `e` mentions no unsolved hole. Its term and type
