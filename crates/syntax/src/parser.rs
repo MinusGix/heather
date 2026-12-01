@@ -225,8 +225,9 @@ pub fn written_paths(src: &str) -> Vec<String> {
         // Line comment `// ... \n` — invisible to the token stream.
         if c == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
             i += 2;
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
+            match bytes[i..].iter().position(|&b| b == b'\n') {
+                Some(nl) => i += nl + 1,
+                None => break,
             }
             continue;
         }

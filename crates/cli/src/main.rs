@@ -611,14 +611,16 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         // (`docs/infrastructure/module-dag-design.md`), so the closure is all a check loads:
         // `--world` no longer changes what a module means or how its image is
         // keyed, and is accepted for the callers that still pass it.
-        let loaded = loader::load_many(&root_refs, &search);
-        let modules = match loaded {
-            Ok(m) => m,
+        let loaded = loader::load_graph(&root_refs, &search);
+        let graph = match loaded {
+            Ok(g) => g,
             Err(e) => {
                 eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
                 return ExitCode::from(2);
             }
         };
+        let modules = graph.modules;
+        let raw_imports = graph.raw_imports;
         if let Some(jobs) = opts.build_jobs {
             build_ahead(opts, &search, modules.clone(), jobs);
             if opts.build_only {
@@ -679,6 +681,9 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         // first (`docs/infrastructure/module-dag-design.md` §7): the library gate's
         // children share one store, and without this one waits on another's
         // build lock with modules of its own ready.
+        let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+        let lint_profiles: Vec<heather_elab::LintProfile> =
+            modules.iter().map(|m| m.lint_profile_with(stdlib_dir.as_deref())).collect();
         let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
         let imports: Vec<Vec<String>> = modules
             .iter()
@@ -686,10 +691,19 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             .map(|(i, m)| {
                 // Not a module after it: a written path (§3.8) can name one,
                 // which the loader did not load for it.
-                heather_cli::semantic::module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i))
-                    .into_iter()
-                    .filter(|d| modules[i..].iter().all(|later| later.name != *d))
-                    .collect::<Vec<_>>()
+                let mut imps: Vec<String> = raw_imports[i]
+                    .iter()
+                    .filter(|d| modules[i..].iter().all(|later| later.name != **d))
+                    .cloned()
+                    .collect();
+                let common = heather_elab::COMMON_MODULE;
+                if common_at.is_some_and(|c| c < i)
+                    && m.name != common
+                    && !imps.iter().any(|d| d == common)
+                {
+                    imps.push(common.to_string());
+                }
+                imps
             })
             .collect();
         // What each module still to come needs, so a finished module's world
@@ -703,16 +717,27 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             let ready = |i: usize, checked: &[bool]| {
                 imports[i].iter().all(|d| position.get(d.as_str()).is_none_or(|&j| checked[j]))
             };
-            let pick = pending
-                .iter()
-                .position(|&i| ready(i, &checked) && !semantic.built_elsewhere(&modules[i], &imports[i], modules[i].lint_profile()))
-                .or_else(|| pending.iter().position(|&i| ready(i, &checked)))
-                .unwrap_or(0);
+            let first_ready = pending.iter().position(|&i| ready(i, &checked));
+            let has_second_ready = first_ready.is_some_and(|pos| {
+                pending[pos + 1..].iter().any(|&i| ready(i, &checked))
+            });
+            let pick = if has_second_ready {
+                pending
+                    .iter()
+                    .position(|&i| {
+                        ready(i, &checked)
+                            && !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
+                    })
+                    .or(first_ready)
+                    .unwrap_or(0)
+            } else {
+                first_ready.unwrap_or(0)
+            };
             let i = pending.remove(pick);
             checked[i] = true;
             let m = &modules[i];
             elab.reset_value_metrics();
-            let outcome = semantic.check(&mut elab, m, m.lint_profile());
+            let outcome = semantic.check_with_imports(&mut elab, m, lint_profiles[i], Some(&imports[i]));
             if report_metrics {
                 if let Some(snapshot) = elab.value_metrics() {
                     eprintln!("value metrics {}: {snapshot:?}", display_path(&m.path, path));

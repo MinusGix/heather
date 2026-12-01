@@ -44,6 +44,18 @@ impl Module {
         let Ok(stdlib) = Path::new(STDLIB_DIR).canonicalize() else {
             return LintProfile::Default;
         };
+        self.lint_profile_with(Some(&stdlib))
+    }
+
+    /// [`Module::lint_profile`] using a pre-canonicalized `STDLIB_DIR` path so
+    /// callers checking many modules avoid repeating the `canonicalize` syscall.
+    pub fn lint_profile_with(&self, stdlib: Option<&Path>) -> LintProfile {
+        let Some(stdlib) = stdlib else {
+            return LintProfile::Default;
+        };
+        if self.path.is_absolute() && self.path.starts_with(stdlib) {
+            return LintProfile::Stdlib;
+        }
         match self.path.canonicalize() {
             Ok(path) if path.starts_with(stdlib) => LintProfile::Stdlib,
             _ => LintProfile::Default,
@@ -100,6 +112,7 @@ pub fn load_providing(root: &Path, search: &[PathBuf], provided: &[&str]) -> Res
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
+        raw_imports: Vec::new(),
         by_name: HashMap::new(),
         common: None,
     };
@@ -172,6 +185,9 @@ pub struct Graph {
     /// Per module, the modules it imports (indices into `modules`), in the
     /// order its source writes them.
     pub imports: Vec<Vec<usize>>,
+    /// Per module, the raw leading imports + written path roots scanned from
+    /// source (excluding `prelude`), avoiding redundant source scans in callers.
+    pub raw_imports: Vec<Vec<String>>,
 }
 
 /// [`load_many`], keeping the import graph.
@@ -180,7 +196,7 @@ pub fn load_graph(roots: &[&Path], search: &[PathBuf]) -> Result<Graph, LoadErro
     let w = load_many_inner(roots, search, &none)?;
     let at: HashMap<&str, usize> = w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
     let imports = w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
-    Ok(Graph { modules: w.out, imports })
+    Ok(Graph { modules: w.out, imports, raw_imports: w.raw_imports })
 }
 
 fn load_many_inner<'a>(
@@ -198,6 +214,7 @@ fn load_many_inner<'a>(
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
+        raw_imports: Vec::new(),
         by_name: HashMap::new(),
         common: None,
     };
@@ -229,6 +246,8 @@ struct Walk<'a> {
     out: Vec<Module>,
     /// Per module of `out`, the names of the modules it imports.
     imports: Vec<Vec<String>>,
+    /// Per module of `out`, the raw scanned leading imports + written paths.
+    raw_imports: Vec<Vec<String>>,
     /// Module name → the file that claimed it. Two files with one stem are an
     /// error: names are how imports refer to each other, so a duplicate makes
     /// every reference to it ambiguous in a way qualification cannot fix.
@@ -293,6 +312,16 @@ impl Walk<'_> {
             self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
             (l, w)
         };
+        let mut raw_imports: Vec<String> = leading
+            .iter()
+            .filter(|m| m.as_str() != heather_elab::PRELUDE_MODULE)
+            .cloned()
+            .collect();
+        for p in &written_all {
+            if *p != name && p.as_str() != heather_elab::PRELUDE_MODULE && !raw_imports.contains(p) {
+                raw_imports.push(p.clone());
+            }
+        }
         let mut imports: Vec<(String, PathBuf)> = Vec::new();
         for module in leading {
             if module == heather_elab::PRELUDE_MODULE {
@@ -336,6 +365,7 @@ impl Walk<'_> {
         self.done.insert(canon.clone(), name.clone());
         self.out.push(Module { name, path: canon, src });
         self.imports.push(imports.into_iter().map(|(_, dep)| self.done[&dep.canonicalize().expect("visited")].clone()).collect());
+        self.raw_imports.push(raw_imports);
         Ok(())
     }
 
@@ -407,6 +437,7 @@ impl Walk<'_> {
                         stack: Vec::new(),
                         out: Vec::new(),
                         imports: Vec::new(),
+                        raw_imports: Vec::new(),
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),

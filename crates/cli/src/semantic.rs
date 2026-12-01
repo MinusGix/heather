@@ -570,7 +570,20 @@ impl SemanticSession {
         module: &Module,
         lint_profile: LintProfile,
     ) -> ModuleOutcome {
-        let outcome = self.check_held(elab, module, lint_profile);
+        self.check_with_imports(elab, module, lint_profile, None)
+    }
+
+    /// [`Self::check`] when the caller already scanned the module's imports
+    /// (e.g. from [`crate::loader::load_graph`]), skipping a redundant scan of
+    /// `module.src`.
+    pub fn check_with_imports(
+        &mut self,
+        elab: &mut Elaborator,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
+    ) -> ModuleOutcome {
+        let outcome = self.check_held(elab, module, lint_profile, known_imports);
         self.finished_with(&module.name);
         outcome
     }
@@ -580,6 +593,7 @@ impl SemanticSession {
         elab: &mut Elaborator,
         module: &Module,
         lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
     ) -> ModuleOutcome {
         // One module scope, so the dump has a per-module row whose total covers
         // the declarations inside it plus the module-level work — parse,
@@ -592,11 +606,13 @@ impl SemanticSession {
         if self.base.is_none() {
             self.base = Some(Base { image: elab.semantic_image(), len: elab.psi().bindings.len(), hashes: None });
         }
-        let mut imports: Vec<String> =
-            module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
+        let mut imports: Vec<String> = match known_imports {
+            Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
+            None => module_imports(&module.name, &module.src, self.done.contains_key(heather_elab::COMMON_MODULE))
                 .into_iter()
                 .filter(|m| self.done.contains_key(m))
-                .collect();
+                .collect(),
+        };
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
@@ -623,7 +639,6 @@ impl SemanticSession {
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
         let key = ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile);
-        let source = SourceKey::for_source(&module.name, &module.src, lint_profile);
         let in_place = self.process_world
             && self.process.len() == canon.order.len()
             && self.process.iter().zip(canon.order.iter()).all(|((n, _), m)| n == m);
@@ -645,6 +660,8 @@ impl SemanticSession {
                 return outcome;
             }
         }
+
+        let source = SourceKey::for_source(&module.name, &module.src, lint_profile);
 
         let start = elab.psi().bindings.len();
         let (outcome, delta, state) = if in_place {
@@ -834,9 +851,13 @@ impl SemanticSession {
         // A replay is vouched for whole over its own canonical world, and a
         // moved one over the pair of worlds the move is computed from (§13).
         let canonical = f.canon.order[..] == *before;
-        let replay = content.map(|c| match canonical {
-            true => self.replay_key(before, &c),
-            false => self.moved_replay_key(&f.canon.order, before.iter().map(String::as_str), &c),
+        let opened = delta.opened_dependencies_count();
+        let replay = content.and_then(|c| match canonical {
+            true => self.replay_key_for(before, &c, opened),
+            false if opened == 0 => {
+                Some(self.moved_replay_key(&f.canon.order, before.iter().map(String::as_str), &c))
+            }
+            false => None,
         });
         let moved = if canonical {
             delta.over_prefix(world.psi().clone()).ok_or_else(|| format!("`{name}`'s world has another length"))?
@@ -854,7 +875,13 @@ impl SemanticSession {
         stats::timed(stats::Timer::ImageRecheck, || {
             world.replay_module_delta_keyed(&moved, delta.dependencies(), replay.as_ref())
         })
-        .map_err(|e| format!("replaying `{name}`: {e}"))
+        .map_err(|e| format!("replaying `{name}`: {e}"))?;
+        if self.freshness == ImageFreshness::Exact
+            && let (Some(gate), Some(rkey)) = (world.gate(), replay.as_ref())
+        {
+            gate.replay_accepted(rkey);
+        }
+        Ok(())
     }
 
     /// The identity of replaying the stored bytes `content` over the world
