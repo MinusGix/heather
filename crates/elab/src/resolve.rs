@@ -68,6 +68,61 @@ pub struct TraceLine {
     pub value: String,
 }
 
+/// Whether `t` is an elimination spine rooted at a bare local variable `Var(_)`:
+/// in DeLaM, local binders carry no definitions, so `El(t)` evaluates to a
+/// stuck `VNeTy::El` neutral and can never convert to a canonical type former.
+fn is_local_neutral(mut t: &Term) -> bool {
+    loop {
+        match t {
+            Term::Var(_) => return true,
+            Term::App { fun, .. }
+            | Term::AppAt { fun, .. }
+            | Term::UApp { fun, .. }
+            | Term::CtxApp { fun, .. }
+            | Term::TyApp { fun, .. } => t = fun,
+            Term::Fst { pair, .. }
+            | Term::Snd { pair, .. }
+            | Term::FstAt { pair }
+            | Term::SndAt { pair } => t = pair,
+            _ => return false,
+        }
+    }
+}
+
+/// Rigid head discriminant of a WHNF-canonical type former (or a stuck `El`
+/// neutral rooted at a local variable); `None` for types that may reduce. Two
+/// types with distinct `Some` heads are never convertible.
+fn rigid_type_head(t: &Type) -> Option<u8> {
+    Some(match t {
+        Type::Nat => 1,
+        Type::Ty(_) => 2,
+        Type::Pi { .. } => 3,
+        Type::UPi { .. } => 4,
+        Type::Id { .. } => 5,
+        Type::SEq { .. } => 6,
+        Type::SEmpty { .. } => 7,
+        Type::Squash { .. } => 8,
+        Type::Sigma { .. } => 9,
+        Type::Unit { .. } => 10,
+        Type::Empty { .. } => 11,
+        Type::Sum { .. } => 12,
+        Type::W { .. } => 13,
+        Type::Wf { .. } => 14,
+        Type::IWf { .. } => 15,
+        Type::M { .. } => 16,
+        Type::CtxPi { .. } => 17,
+        Type::TyPi { .. } => 18,
+        Type::CodeTy { .. } => 19,
+        Type::CodeTm { .. } => 20,
+        Type::El { tm, .. } if is_local_neutral(tm) => 21,
+        Type::El { .. }
+        | Type::GlobalTy { .. }
+        | Type::Vec { .. }
+        | Type::Fin { .. }
+        | Type::DVec { .. } => return None,
+    })
+}
+
 /// Two goals whose carrier heads are both known and differ are not compared
 /// by conversion in the derived table (see [`DerivedInst::head`]).
 fn heads_may_agree(a: Option<&str>, b: Option<&str>) -> bool {
@@ -184,6 +239,7 @@ pub(crate) struct SearchMark {
     warnings: usize,
     omega_reports: usize,
     omega_failures: usize,
+    resolve_memo: usize,
 }
 
 impl SearchMark {
@@ -195,6 +251,7 @@ impl SearchMark {
             warnings: e.pass.warnings.borrow().len(),
             omega_reports: e.pass.omega_reports.borrow().len(),
             omega_failures: e.pass.omega_failure_reports.borrow().len(),
+            resolve_memo: e.attempt.resolve_memo.borrow().len(),
         }
     }
 
@@ -205,6 +262,7 @@ impl SearchMark {
         e.pass.warnings.borrow_mut().truncate(self.warnings);
         e.pass.omega_reports.borrow_mut().truncate(self.omega_reports);
         e.pass.omega_failure_reports.borrow_mut().truncate(self.omega_failures);
+        e.attempt.resolve_memo.borrow_mut().truncate(self.resolve_memo);
     }
 }
 
@@ -435,17 +493,108 @@ impl Resolution<'_> {
             return None;
         }
 
+        let goal_head = rigid_type_head(goal);
+        let goal_tag = self.type_tag_id(goal);
+        let class_info = self.tag_of(goal).and_then(|ind| {
+            let k = crate::names::qkey(&ind.scope.module, &ind.name);
+            self.traits.has_class(&k).then_some((ind, k))
+        });
+        let can_memo = !self.under_quotation()
+            && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil);
+        let in_tactic = self.scope.ring_depth.get() > 0 || self.scope.omega_depth.get() > 0;
+
+        if can_memo {
+            if let Some(hit) = self.resolve_memo_hit(
+                cx,
+                goal,
+                lvl,
+                prefer,
+                goal_head,
+                goal_tag,
+                class_info.as_ref(),
+                in_tactic,
+                up,
+            ) {
+                tr.push(line(depth, "cached", "reused within declaration"));
+                return Some(hit);
+            }
+        }
+
+        let dep_mark = self.attempt.direct_dependencies.borrow().mark();
+        let notes_mark = self.attempt.check_notes.borrow().len();
+        let refl_mark = self.attempt.refl_notes.borrow().len();
+        let decide_mark = self.attempt.decide_uses.borrow().len();
+        let trivial_mark = self.attempt.trivial_uses.borrow().len();
+        let goals_mark = self.attempt.goal_arena.mark();
+        let warn_mark = self.pass.warnings.borrow().len();
+
+        let out = self.resolve_goal_uncached(
+            cx,
+            spelled,
+            inline.is_some(),
+            goal,
+            lvl,
+            prefer,
+            span,
+            depth,
+            tr,
+            up,
+            goal_head,
+            goal_tag,
+        );
+        if let Some(ref term) = out
+            && can_memo
+            && self.attempt.check_notes.borrow().len() == notes_mark
+            && self.attempt.refl_notes.borrow().len() == refl_mark
+            && self.attempt.decide_uses.borrow().len() == decide_mark
+            && self.attempt.trivial_uses.borrow().len() == trivial_mark
+            && self.attempt.goal_arena.mark() == goals_mark
+            && self.pass.warnings.borrow().len() == warn_mark
+        {
+            self.resolve_memo_store(
+                cx,
+                goal,
+                lvl,
+                prefer,
+                goal_head,
+                goal_tag,
+                class_info.as_ref(),
+                in_tactic,
+                term,
+                up.as_ref(),
+                dep_mark,
+            );
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_goal_uncached(
+        &self,
+        cx: &Cx,
+        spelled: &Type,
+        was_spelled: bool,
+        goal: &Type,
+        lvl: &Level,
+        prefer: Option<&str>,
+        span: Span,
+        depth: usize,
+        tr: &mut Vec<TraceLine>,
+        up: &mut Option<(Term, Type)>,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+    ) -> Option<Term> {
         // 0. The canonical table (design §8). Checked before the scope only
         //    because a hit is a *reference to the very value* the registry
         //    route would rebuild: it cannot shadow anything, since a local of
         //    the goal type would have been minted from nothing.
-        if let Some(t) = self.derived_hit(cx, goal, prefer) {
+        if let Some(t) = self.derived_hit(cx, goal, prefer, goal_head, goal_tag) {
             return Some(t);
         }
         // A merged class's assembly is minted at its applied spelling (step
         // 2b), which the inline lowering does not convert to within the
         // table's lookup fuel.
-        if inline.is_some() && self.tag_of(goal).is_some_and(|i| i.name.contains('+')) {
+        if was_spelled && self.tag_of(goal).is_some_and(|i| i.name.contains('+')) {
             if let Some(t) = self.joined_hit(cx, spelled, prefer) {
                 return Some(t);
             }
@@ -455,6 +604,12 @@ impl Resolution<'_> {
         //    "An explicit value in scope always wins over derivation" is this
         //    step returning before step 2 runs (design §3).
         for pos in (0..cx.names.len()).rev() {
+            let entry = &cx.gamma.entries[pos];
+            if entry.level != *lvl
+                || self.types_manifestly_disjoint(&entry.ty, goal_head, goal_tag)
+            {
+                continue;
+            }
             let (t, ty, l) = self.local(cx, pos);
             if self.conv_here(cx, &ty, goal, &l) {
                 tr.push(line(depth, "local", cx.names[pos].to_string()));
@@ -462,6 +617,9 @@ impl Resolution<'_> {
             }
         }
         for a in cx.aliases.iter_inner() {
+            if a.level != *lvl || self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag) {
+                continue;
+            }
             let by = (cx.names.len() - a.depth) as u32;
             let ty = a.ty.shift_local(by);
             if self.conv_here(cx, &ty, goal, &a.level) {
@@ -1189,8 +1347,13 @@ impl Resolution<'_> {
             return None;
         }
         // Innermost first, exactly as the exact pass: the two passes must not
-        // disagree about which binder is nearer.
+        // disagree about which binder is nearer. Pre-check whether each entry's
+        // unshifted type is even a descendant class of `ckey` BEFORE paying
+        // for `shift_local` on its type or (for aliases) its proof term.
         for pos in (0..cx.names.len()).rev() {
+            if !self.is_descendant_class_ty(&cx.gamma.entries[pos].ty, &cind.name, &ckey) {
+                continue;
+            }
             let (t, ty, l) = self.local(cx, pos);
             if let Some(u) = self.upcast_from(cx, &cind, &ckey, goal, lvl, &t, &ty, &l, span) {
                 return Some((
@@ -1201,6 +1364,9 @@ impl Resolution<'_> {
             }
         }
         for a in cx.aliases.iter_inner() {
+            if !self.is_descendant_class_ty(&a.ty, &cind.name, &ckey) {
+                continue;
+            }
             let by = (cx.names.len() - a.depth) as u32;
             let ty = a.ty.shift_local(by);
             let t = (*a.term).shift_local(by);
@@ -1214,6 +1380,317 @@ impl Resolution<'_> {
             }
         }
         None
+    }
+
+    /// Shift-invariant nominal inductive/record tag of `t`, if directly visible
+    /// either on the inline lowering or on a respelled `TyCodeFn` application.
+    fn type_tag_id(&self, t: &Type) -> Option<u32> {
+        self.tag_of(t).map(|i| i.tag).or_else(|| match t {
+            Type::El { tm, .. } => match self.gen_app_of(tm) {
+                Some((crate::gendefs::GenDef::TyCodeFn(tag), _)) => Some(tag),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
+    /// Cheap, shift-invariant pre-check: can `cand` ever be convertible to a
+    /// goal with rigid head `goal_head` and optional inductive tag `goal_tag`?
+    /// Returns `true` only when disjointness is guaranteed by WHNF injectivity.
+    fn types_manifestly_disjoint(
+        &self,
+        cand: &Type,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+    ) -> bool {
+        if let (Some(ch), Some(gh)) = (rigid_type_head(cand), goal_head)
+            && ch != gh
+        {
+            return true;
+        }
+        if let Some(gt) = goal_tag
+            && let Some(ct) = self.type_tag_id(cand)
+            && ct != gt
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Cheap, shift-invariant pre-check for [`Self::upcast_from`]: whether
+    /// `dict_ty`'s outer tag names a strict descendant class of `ckey`.
+    fn is_descendant_class_ty(&self, dict_ty: &Type, cind_name: &str, ckey: &str) -> bool {
+        let Some(dind) = self.tag_of(dict_ty) else {
+            return false;
+        };
+        if dind.name == cind_name {
+            return false;
+        }
+        let dkey = crate::names::qkey(&dind.scope.module, &dind.name);
+        let Some(dinfo) = self.traits.class(&dkey) else {
+            return false;
+        };
+        dinfo
+            .ancestors
+            .iter()
+            .any(|r| self.key_of(&r.name).as_deref() == Some(ckey))
+    }
+
+    /// Could any local binder at `from_pos..` or any `let` alias in `cx`
+    /// answer a class goal `(goal_head, goal_tag, cind, ckey)` directly or by
+    /// upcast? If `false`, a resolution valid at `cx.gamma[0..from_pos]` stays
+    /// unshadowed at `cx`.
+    fn scope_may_answer_class(
+        &self,
+        cx: &Cx,
+        from_pos: usize,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+        cind: &crate::inductive::Inductive,
+        ckey: &str,
+    ) -> bool {
+        for pos in from_pos..cx.gamma.entries.len() {
+            let ty = &cx.gamma.entries[pos].ty;
+            if !self.types_manifestly_disjoint(ty, goal_head, goal_tag)
+                || self.is_descendant_class_ty(ty, &cind.name, ckey)
+            {
+                return true;
+            }
+        }
+        for a in cx.aliases.iter_inner() {
+            if !self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag)
+                || self.is_descendant_class_ty(&a.ty, &cind.name, ckey)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_memo_hit(
+        &self,
+        cx: &Cx,
+        goal: &Type,
+        lvl: &Level,
+        prefer: Option<&str>,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+        class_info: Option<&(Rc<crate::inductive::Inductive>, String)>,
+        in_tactic: bool,
+        up: &mut Option<(Term, Type)>,
+    ) -> Option<Term> {
+        let n = cx.gamma.entries.len();
+        let mut cache_exact: Option<crate::attempt::ResolveMemoEntry> = None;
+        let hit = {
+            let memo = self.attempt.resolve_memo.borrow();
+            let mut found = None;
+            // Pass 1: exact-depth hits first (zero `shift_local`).
+            for e in memo.iter().rev() {
+                if e.prefix_only
+                    || e.tag != goal_tag
+                    || e.level != *lvl
+                    || e.prefer.as_deref() != prefer
+                    || (class_info.is_none() && e.in_tactic != in_tactic)
+                {
+                    continue;
+                }
+                if e.prefix_gamma.entries.len() == n
+                    && e.aliases.same(&cx.aliases)
+                    && e.dicts.same(&cx.dicts)
+                    && e.goal == *goal
+                    && e.prefix_gamma == cx.gamma
+                {
+                    found = Some((e.term.clone(), e.up.clone(), e.deps.clone()));
+                    break;
+                }
+            }
+            // Pass 2: prefix-strengthened class hits (only if exact-depth missed).
+            if found.is_none()
+                && let Some((cind, ckey)) = class_info
+            {
+                for e in memo.iter().rev() {
+                    if !e.prefix_only
+                        || e.tag != goal_tag
+                        || e.level != *lvl
+                        || e.prefer.as_deref() != prefer
+                    {
+                        continue;
+                    }
+                    let m = e.prefix_gamma.entries.len();
+                    if m > n {
+                        continue;
+                    }
+                    if !e
+                        .prefix_gamma
+                        .entries
+                        .iter()
+                        .zip(cx.gamma.entries.iter())
+                        .all(|(a, b)| a == b)
+                    {
+                        continue;
+                    }
+                    if self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey) {
+                        continue;
+                    }
+                    let shift = (n - m) as u32;
+                    let goal_matches = if shift == 0 {
+                        e.goal == *goal
+                    } else {
+                        e.goal.shift_local(shift) == *goal
+                    };
+                    if !goal_matches {
+                        continue;
+                    }
+                    let term = e.term.shift_local(shift);
+                    let up_val = e
+                        .up
+                        .as_ref()
+                        .map(|(t, ty)| (t.shift_local(shift), ty.shift_local(shift)));
+                    if shift > 0 {
+                        cache_exact = Some(crate::attempt::ResolveMemoEntry {
+                            tag: goal_tag,
+                            prefer: prefer.map(str::to_string),
+                            in_tactic,
+                            prefix_only: false,
+                            prefix_gamma: cx.gamma.clone(),
+                            aliases: cx.aliases.clone(),
+                            dicts: cx.dicts.clone(),
+                            goal: goal.clone(),
+                            level: lvl.clone(),
+                            term: term.clone(),
+                            up: up_val.clone(),
+                            deps: e.deps.clone(),
+                        });
+                    }
+                    found = Some((term, up_val, e.deps.clone()));
+                    break;
+                }
+            }
+            found
+        };
+        let (term, up_val, deps) = hit?;
+        if let Some(exact) = cache_exact {
+            self.attempt.resolve_memo.borrow_mut().push(exact);
+        }
+        if !deps.is_empty() {
+            let mut dd = self.attempt.direct_dependencies.borrow_mut();
+            for d in deps {
+                dd.insert(d);
+            }
+        }
+        *up = up_val;
+        Some(term)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_memo_store(
+        &self,
+        cx: &Cx,
+        goal: &Type,
+        lvl: &Level,
+        prefer: Option<&str>,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+        class_info: Option<&(Rc<crate::inductive::Inductive>, String)>,
+        in_tactic: bool,
+        term: &Term,
+        up: Option<&(Term, Type)>,
+        dep_mark: usize,
+    ) {
+        let pad = self.global_padding();
+        if pad > 0 {
+            if heather_kernel::subst::global_var_bound_ty(&Rc::new(goal.clone())) != 0
+                || heather_kernel::subst::global_var_bound_tm(&Rc::new(term.clone())) != 0
+                || up.is_some_and(|(ut, uty)| {
+                    heather_kernel::subst::global_var_bound_tm(&Rc::new(ut.clone())) != 0
+                        || heather_kernel::subst::global_var_bound_ty(&Rc::new(uty.clone())) != 0
+                })
+            {
+                return;
+            }
+        }
+        let deps = self.attempt.direct_dependencies.borrow().since(dep_mark);
+        let n = cx.gamma.entries.len();
+        let mut prefix_entry = None;
+        if let Some((cind, ckey)) = class_info {
+            let mut drop = heather_kernel::subst::unused_innermost_ty(goal)
+                .min(heather_kernel::subst::unused_innermost_tm(term));
+            if let Some((ut, uty)) = up {
+                drop = drop
+                    .min(heather_kernel::subst::unused_innermost_tm(ut))
+                    .min(heather_kernel::subst::unused_innermost_ty(uty));
+            }
+            let drop = (drop as usize).min(n);
+            let m = n - drop;
+            if drop > 0 && !self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey) {
+                let pre = LocalCtx::from_vec(
+                    heather_kernel::term::CtxBase::Nil,
+                    (0..m).map(|i| cx.gamma.entries[i].clone()).collect(),
+                );
+                let drop_u32 = drop as u32;
+                if let (Some(g), Some(t)) = (
+                    crate::unification::strengthen_ty(&pre, goal, drop_u32),
+                    crate::unification::strengthen_tm(&pre, term, drop_u32),
+                ) {
+                    let u = match up {
+                        Some((ut, uty)) => match (
+                            crate::unification::strengthen_tm(&pre, ut, drop_u32),
+                            crate::unification::strengthen_ty(&pre, uty, drop_u32),
+                        ) {
+                            (Some(ut), Some(uty)) => Some(Some((ut, uty))),
+                            _ => None,
+                        },
+                        None => Some(None),
+                    };
+                    if let Some(u) = u {
+                        prefix_entry = Some(crate::attempt::ResolveMemoEntry {
+                            tag: goal_tag,
+                            prefer: prefer.map(str::to_string),
+                            in_tactic,
+                            prefix_only: true,
+                            prefix_gamma: pre,
+                            aliases: crate::spine::Spine::new(),
+                            dicts: crate::spine::Spine::new(),
+                            goal: g,
+                            level: lvl.clone(),
+                            term: t,
+                            up: u,
+                            deps: deps.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let mut memo = self.attempt.resolve_memo.borrow_mut();
+        if let Some(pe) = prefix_entry {
+            let dup = memo.iter().any(|e| {
+                e.prefix_only
+                    && e.tag == pe.tag
+                    && e.level == pe.level
+                    && e.prefer == pe.prefer
+                    && e.prefix_gamma.entries.len() == pe.prefix_gamma.entries.len()
+                    && e.goal == pe.goal
+                    && e.prefix_gamma == pe.prefix_gamma
+            });
+            if !dup {
+                memo.push(pe);
+            }
+        }
+        memo.push(crate::attempt::ResolveMemoEntry {
+            tag: goal_tag,
+            prefer: prefer.map(str::to_string),
+            in_tactic,
+            prefix_only: false,
+            prefix_gamma: cx.gamma.clone(),
+            aliases: cx.aliases.clone(),
+            dicts: cx.dicts.clone(),
+            goal: goal.clone(),
+            level: lvl.clone(),
+            term: term.clone(),
+            up: up.cloned(),
+            deps,
+        });
     }
 
     /// One candidate for the upcast: is `dict_ty`'s class a descendant of the
@@ -1295,7 +1772,9 @@ impl Resolution<'_> {
                     span,
                 });
             }
+            let mark = SearchMark::of(self);
             let Ok(t) = self.build_ctor(&tcx, cind, 0, &args, goal, lvl, span) else {
+                mark.rollback(self);
                 continue;
             };
             // The gate every proposal passes (design §4.4). In particular it
@@ -1303,6 +1782,7 @@ impl Resolution<'_> {
             if self.checks_at(cx, &t, goal, lvl) {
                 return Some(t);
             }
+            mark.rollback(self);
         }
         None
     }
@@ -1350,12 +1830,23 @@ impl Resolution<'_> {
         })
     }
 
-    fn derived_hit(&self, cx: &Cx, goal: &Type, prefer: Option<&str>) -> Option<Term> {
+    fn derived_hit(
+        &self,
+        cx: &Cx,
+        goal: &Type,
+        prefer: Option<&str>,
+        goal_head: Option<u8>,
+        goal_tag: Option<u32>,
+    ) -> Option<Term> {
         let d = self
             .traits
             .derived()
             .iter()
-            .filter(|d| !is_open_head(d.head.as_deref()) && heads_may_agree(d.head.as_deref(), prefer))
+            .filter(|d| {
+                !is_open_head(d.head.as_deref())
+                    && heads_may_agree(d.head.as_deref(), prefer)
+                    && !self.types_manifestly_disjoint(&d.ty, goal_head, goal_tag)
+            })
             .find(|d| self.derived_conv(cx, &d.ty, goal, &d.level))?;
         Some(self.derived_ref(d.abs))
     }
@@ -1366,11 +1857,17 @@ impl Resolution<'_> {
     /// certificate is elaborated with goals in flight, which is where
     /// nearly every such call is.
     fn joined_hit(&self, cx: &Cx, spelled: &Type, prefer: Option<&str>) -> Option<Term> {
+        let spelled_head = rigid_type_head(spelled);
+        let spelled_tag = self.type_tag_id(spelled);
         let d = self
             .traits
             .derived()
             .iter()
-            .filter(|d| !is_open_head(d.head.as_deref()) && heads_may_agree(d.head.as_deref(), prefer))
+            .filter(|d| {
+                !is_open_head(d.head.as_deref())
+                    && heads_may_agree(d.head.as_deref(), prefer)
+                    && !self.types_manifestly_disjoint(&d.ty, spelled_head, spelled_tag)
+            })
             .find(|d| self.derived_conv(cx, &d.ty, spelled, &d.level))?;
         Some(self.derived_ref(d.abs))
     }
@@ -1492,17 +1989,26 @@ impl Resolution<'_> {
             let tm = crate::unification::strengthen_tm(&pre, term, n - m)?;
             Some((ty, tm))
         };
-        // The shortest prefix: strengthening is monotone in its length.
-        let (mut lo, mut hi) = (0u32, n);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if fits(mid).is_some() {
-                hi = mid;
-            } else {
-                lo = mid + 1;
+        // The shortest prefix: read directly off the 60-bit `uses` mask when
+        // possible, falling back to binary search only past 60 unused binders.
+        let unused = heather_kernel::subst::unused_innermost_ty(goal)
+            .min(heather_kernel::subst::unused_innermost_tm(term));
+        let m = if unused == u32::MAX {
+            0
+        } else if unused < 60 || n <= 60 {
+            n.saturating_sub(unused)
+        } else {
+            let (mut lo, mut hi) = (0u32, n.saturating_sub(60));
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if fits(mid).is_some() {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
             }
-        }
-        let m = lo;
+            lo
+        };
         if m == 0 {
             return; // closed: the canonical table's business
         }
@@ -1821,7 +2327,8 @@ impl ResolutionMut<'_> {
 
     fn mint_one(&mut self, goal: &Type, lvl: &Level, prefer: Option<&str>) {
         let cx = Cx::empty();
-        if Resolution(self).derived_hit(&cx, goal, prefer).is_some() {
+        let res = Resolution(self);
+        if res.derived_hit(&cx, goal, prefer, rigid_type_head(goal), res.type_tag_id(goal)).is_some() {
             return;
         }
         let mut tr = Vec::new();

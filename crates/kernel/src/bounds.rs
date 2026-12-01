@@ -427,6 +427,32 @@ pub(crate) fn type_ref_local_use(t: &Type) -> LocalUse {
     WALK.with(|c| c.borrow_mut().compute_type(t))
 }
 
+/// [`term_local_use`] for a term the caller holds by reference.
+pub(crate) fn term_ref_local_use(t: &Term) -> LocalUse {
+    if let Some(u) = term_leaf(t) {
+        return u;
+    }
+    WALK.with(|c| c.borrow_mut().compute_term_ref(t))
+}
+
+/// Number of innermost local binders that `u` does not mention (`u32::MAX` if
+/// locally closed; `0` if a weakening tail is present or `Var(0)` occurs; at
+/// most [`USES_BITS`] when free variables exist at or above [`USES_BITS`]).
+#[inline]
+pub(crate) fn unused_innermost(u: LocalUse) -> u32 {
+    if u.has_wk {
+        return 0;
+    }
+    if u.bound == 0 {
+        return u32::MAX;
+    }
+    if u.uses != 0 {
+        u.uses.trailing_zeros()
+    } else {
+        USES_BITS
+    }
+}
+
 /// Whether a type is locally closed: no free local variable and no
 /// weakening tail, so that it reads nothing of Γ and is the same syntax
 /// under any binders. The one reader that is not a traversal is the
@@ -550,7 +576,11 @@ impl Walk {
     }
 
     fn compute_term(&mut self, t: &Rc<Term>) -> LocalUse {
-        match &**t {
+        self.compute_term_ref(t)
+    }
+
+    fn compute_term_ref(&mut self, t: &Term) -> LocalUse {
+        match t {
             Term::Var(v) => LocalUse {
                 bound: v.0.saturating_add(1),
                 has_wk: false,

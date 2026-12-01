@@ -3009,6 +3009,17 @@ pub fn global_var_bound_ty(t: &Rc<Type>) -> u32 {
     bounds::global_bound_type(t)
 }
 
+/// Number of innermost local binders unused by `t` (`u32::MAX` if locally
+/// closed; `0` if `Var(0)` or a weakening tail occurs).
+pub fn unused_innermost_ty(t: &Type) -> u32 {
+    bounds::unused_innermost(bounds::type_ref_local_use(t))
+}
+
+/// [`unused_innermost_ty`] for a term.
+pub fn unused_innermost_tm(t: &Term) -> u32 {
+    bounds::unused_innermost(bounds::term_ref_local_use(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
