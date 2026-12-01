@@ -184,6 +184,8 @@ fn placed_region(s: Scope, region: StructuredRegion, old: List<Place>, next: Nat
                 }
             },
         },
+        // The translation refuses it (`translate_region`).
+        Until(_, _, _, _, _, _) => None,
     }
 }
 
@@ -335,8 +337,10 @@ fn first_refused(prog: Prog, routines: List<Routine>, k, bound: Nat, placement: 
 // - [4, k]: lowered, but not laid out (k routines emitted).
 // - [5, n]: the same `n` bytes.
 // - [6, old, new, at]: `old` and `new` bytes, first different at `at`.
-fn compare_report(functions: List<Function>, counts: List<Nat>, placement: List<Place>, code: Prog) → List<Nat> {
-    match translate_program(functions) {
+// The report for a program `translated` stands for (`--deep`: the probe's
+// translation of a recursion, below).
+fn compare_report_of(translated: Option<Program>, functions: List<Function>, placement: List<Place>, code: Prog) → List<Nat> {
+    match translated {
         None => [0],
         Some(p) => match translate_placement(functions, placement) {
             None => [1],
@@ -356,6 +360,10 @@ fn compare_report(functions: List<Function>, counts: List<Nat>, placement: List<
             },
         },
     }
+}
+
+fn compare_report(functions: List<Function>, counts: List<Nat>, placement: List<Place>, code: Prog) → List<Nat> {
+    compare_report_of(translate_program(functions), functions, placement, code)
 }
 
 // ---------------------------------------------------------------------------
@@ -474,8 +482,8 @@ fn refusal_of(functions: List<Function>, placement: List<Place>) → List<Nat> {
 
 fn starts(p: Prog, k, n: Nat) → List<Nat> { match n { Zero => [], Succ(m) => Cons(asm_labels(p)(k + 1), starts(p, k + 1, m)) } }
 
-fn both_codes(functions: List<Function>, placement: List<Place>, code: Prog) → List<List<Nat>> {
-    match translate_program(functions) {
+fn both_codes_of(translated: Option<Program>, functions: List<Function>, placement: List<Place>, code: Prog) → List<List<Nat>> {
+    match translated {
         None => [],
         Some(p) => match translate_placement(functions, placement) {
             None => [],
@@ -484,6 +492,54 @@ fn both_codes(functions: List<Function>, placement: List<Place>, code: Prog) →
                 Some(lowered) => [prog_bytes(code), prog_bytes(lowered), prog_starts(code, functions.len()), prog_starts(lowered, functions.len())],
             },
         },
+    }
+}
+
+fn both_codes(functions: List<Function>, placement: List<Place>, code: Prog) → List<List<Nat>> { both_codes_of(translate_program(functions), functions, placement, code) }
+
+// ---------------------------------------------------------------------------
+// A recursion, by the probe's translation (`scripts/bytes-level-compare
+// --deep`; issues/bytes-level-out-of-room.md step 4)
+//
+// FunctionIR ties a recursion by `levels`: its meaning answers zero past the
+// last level, which the bytes level has no counterpart of, so the
+// translation refuses it (`Function::translate`). The probe translates each
+// function as one of no levels with its calls admitted at any index (the
+// caller counted past every function, `calls_below`), so a call of itself is
+// a call of the routine and the lowering guards it (§17.9). Not what
+// `bytes_level_from_function_ir_sound` proves: where the recursion ends
+// within the levels, the two meanings agree, and past them the bytes level's
+// stops spent where FunctionIR's answers zero.
+
+fn translate_deep_last_first(functions: List<Function>, lents: List<Nat>, n: Nat) → Option<List<Routine>> {
+    match functions {
+        Nil => Some([]),
+        Cons(last, earlier) => match translate_deep_last_first(earlier, lents, n) {
+            None => None,
+            Some(routines) => match (last with { levels = 0 }).translate(n, lents) { None => None, Some(r) => Some(routines ++ [r]) },
+        },
+    }
+}
+
+fn translate_program_deep(functions: List<Function>) → Option<Program> {
+    translate_deep_last_first(functions, program_counts(functions), functions.len()).map(λ (routines: List<Routine>) => Program(routines))
+}
+
+fn compare_report_deep(functions: List<Function>, counts: List<Nat>, placement: List<Place>, code: Prog) → List<Nat> {
+    compare_report_of(translate_program_deep(functions), functions, placement, code)
+}
+
+fn both_codes_deep(functions: List<Function>, placement: List<Place>, code: Prog) → List<List<Nat>> {
+    both_codes_of(translate_program_deep(functions), functions, placement, code)
+}
+
+// The program and placement a started run is given: the deep translation's.
+record Translated { program: Program, placement: List<Place> }
+
+fn translated_deep(functions: List<Function>, placement: List<Place>) → Option<Translated> {
+    match translate_program_deep(functions) {
+        None => None,
+        Some(p) => translate_placement(functions, placement).map(λ (places: List<Place>) => Translated(p, places)),
     }
 }
 
@@ -542,6 +598,7 @@ fn region_binding(region: StructuredRegion, id: Nat) → List<Node> {
         Conditional(_, _, _, _, yes, no) => region_binding(yes, id) ++ region_binding(no, id),
         Call(_, _, _, _) => [],
         Loop(_, _, _, _, body, _, _, _, _) => region_binding(body, id),
+        Until(_, _, body, _, _, _) => region_binding(body, id),
         Lend(_, _, _, _) => [],
     }
 }
