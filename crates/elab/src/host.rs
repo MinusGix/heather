@@ -524,6 +524,8 @@ pub enum Request {
     /// Whether a term mentions no unsolved hole, as it stands
     /// ([`Host::closed_request`]).
     Closed(RExpr),
+    /// A goal's handle, to be proved by `omega` ([`Host::arith_request`]).
+    Arith(u64),
     /// A handle with a local of the goal's context abstracted out of it.
     Abstract(u64, RExpr),
     /// A type handle with a local of the goal's context bound in front.
@@ -1218,6 +1220,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
+            41 => Ok(Step::Ask(Request::Arith(self.nat_of("host_handle", vec![tree])?))),
             40 => {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Closed(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
@@ -2527,6 +2530,7 @@ impl Host<'_> {
                 Request::Body(g) => Answer::Handle(refusable(self.body_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
+                Request::Arith(h) => Answer::Handle(refusable(self.arith_request(run, h, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -3856,6 +3860,27 @@ impl Host<'_> {
                 mark.rollback(self);
                 Err(Fault::Ill(format!("no evidence for `{spelled}` — the search:{}", crate::resolve::render_trace(&trace))))
             }
+        }
+    }
+
+    /// `Arith(goal)`: the goal proved by the elaborator's `omega`, checked
+    /// in the goal's scope, so `omega` reads that scope's locals. A goal
+    /// with an unsolved hole is refused (`omega` decides a closed statement);
+    /// `omega`'s refusal is the answer's.
+    fn arith_request(&self, run: &mut Run, h: u64, span: Span) -> Result<u64, Fault> {
+        let unsolved = || Fault::Ill("`Arith` needs a goal that mentions no unsolved hole".into());
+        let (at, ty, level) = match run.held(h)? {
+            (s, Held::Type(t, l)) => (s, run.committed_ty(&t).ok_or_else(unsolved)?, l),
+            (_, Held::Term(..)) => return Err(Fault::Ill(format!("handle {h} stands for a term, not a type"))),
+        };
+        let cx = run.cx(at)?;
+        let omega = Expr { kind: heather_syntax::ExprKind::Var("omega".into()), span };
+        match self.elab_check(&cx, &omega, &ty, &level) {
+            Ok(t) => Ok(run.issue(at, Held::Term(t, ty, level))),
+            Err(e) => Err(Fault::Ill(match e {
+                crate::ElabError::Elab { msg, .. } => msg,
+                other => other.to_string(),
+            })),
         }
     }
 

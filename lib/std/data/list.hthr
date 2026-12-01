@@ -971,6 +971,39 @@ theorem List::nth_append_r<A>(self xs: List<A>, ys: List<A>, i: Nat):
     }
 }
 
+// The index laws in the form a rewrite or `grind` instantiates: an
+// equation whose side condition is arithmetic (`grind_by(…, arith())`,
+// issues/list-index-array-theory.md).
+theorem List::nth_append_lt<A>(self xs: List<A>, ys: List<A>): (i: Nat) → i < xs.len() → (xs ++ ys).nth(i) = xs.nth(i) {
+    match xs {
+        Nil => λ i never => false_elim(never),
+        Cons(_, t) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ below => t.nth_append_lt(ys, k, below),
+        },
+    }
+}
+
+theorem List::nth_append_ge<A>(self xs: List<A>, ys: List<A>): (i: Nat) → xs.len() <= i → (xs ++ ys).nth(i) = ys.nth(i - xs.len()) {
+    match xs {
+        Nil => λ i _ => rewrite(Nat::sub_zero(i), refl),
+        Cons(_, t) => λ i => match i {
+            Zero => λ never => false_elim(never),
+            Succ(k) => λ past => t.nth_append_ge(ys, k, past),
+        },
+    }
+}
+
+theorem List::nth_map<A, B>(self xs: List<A>, f: A → B): (i: Nat) → xs.map(f).nth(i) = xs.nth(i).map(f) {
+    match xs {
+        Nil => λ i => refl,
+        Cons(_, t) => λ i => match i {
+            Zero => refl,
+            Succ(k) => t.nth_map(f, k),
+        },
+    }
+}
+
 theorem List::nth_past_end<A>(self xs: List<A>): (i: Nat) → xs.len() <= i → xs.nth(i) = None {
     match xs {
         Nil => λ _ _ => refl,

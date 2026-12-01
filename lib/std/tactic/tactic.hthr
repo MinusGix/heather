@@ -417,6 +417,12 @@ inductive Req {
     // asks before it keeps a proof another tactic made, whose holes it did
     // not create (issues/grind-premise-tactic.md).
     Closed(e: Expr),
+    // A proof of `goal` by the elaborator's `omega`, over the goal's locals:
+    // linear arithmetic at `Nat`/`Int` (`i < xs.len()` from `i + 1 <
+    // xs.len()`, `k ≠ i` from `k < i`). What a tactic hands a side condition
+    // it cannot read itself (`grind_by(…, arith())`). Refused with `omega`'s
+    // own message.
+    Arith(goal: Handle),
 }
 
 // What the solver found (`Sat`).
@@ -471,6 +477,7 @@ fn Resp(r: Req) → Type {
         Sat(_, _) => Checked<SatVerdict>,
         Branches(_, _) => Checked<Split>,
         Closed(_) => Bool,
+        Arith(_) => Checked<Handle>,
     }
 }
 
@@ -504,6 +511,8 @@ fn goal() → Tac<GoalInfo> { ask(Goal) }
 fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
 // Whether `e` mentions no unsolved hole (`Closed`).
 fn hole_free(e: Expr) → Tac<Bool> { ask(Closed(e)) }
+// A proof of `goal` by `omega` (`Arith`).
+fn arith_at(goal: Handle) → Tac<Checked<Handle>> { ask(Arith(goal)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -657,6 +666,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Sat(_, _) => match a { ASat(c) => Fits(c), _ => Mismatch },
         Branches(_, _) => match a { ASplit(c) => Fits(c), _ => Mismatch },
         Closed(_) => match a { ABool(b) => Fits(b), _ => Mismatch },
+        Arith(_) => match a { AHandle(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -722,6 +732,15 @@ fn first_of_among<A>(ts: List<Tac<A>>, tried: List<Note>) → Tac<A> {
 // The first of `ts` that succeeds. A failure lists every alternative's
 // failure, with its own notes beneath it.
 fn first_of<A>(ts: List<Tac<A>>) → Tac<A> { first_of_among(ts, []) }
+
+// `arith()`: the goal by `omega` over its locals. The premise tactic for
+// index side conditions (`grind_by(["List::nth_update_other"], [], arith())`).
+fn arith() → Tac<Expr> {
+    goal().bind(λ g => arith_at(g.target).bind(λ c => match c {
+        Refused(why) => fail("arith: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
 
 // `complete(t)`: `t`, failing where its proof still mentions a hole nothing
 // solved, so that an alternative in `first_of` is tried instead of a proof
@@ -1079,6 +1098,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Sat(_, _) => 38,
             Branches(_, _) => 39,
             Closed(_) => 40,
+            Arith(_) => 41,
         },
     }
 }
@@ -1137,6 +1157,7 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Body(g) => g.id,
             Arms(h) => h.id,
             Synth(goal) => goal.id,
+            Arith(goal) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
             Unfold(h) => h.id,

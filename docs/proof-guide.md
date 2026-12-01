@@ -102,6 +102,9 @@ Prefer these over hand-written `j` motives:
   `by grind_by(names, hints, t)` runs tactic `t` at a lemma premise nothing
   else proves (e.g. `apply(…, assumption())`); wrap alternatives in
   `complete(t)` so a proof that still has an unsolved hole is not taken.
+  List index goals: `by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())`
+  — `arith()` proves the laws' side conditions (`k ≠ i`, `i < xs.len()`) by
+  `omega` over the locals; put a composed list's length equation in a `let`.
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,

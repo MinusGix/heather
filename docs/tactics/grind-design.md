@@ -662,6 +662,41 @@ unfolding, so `a < ?b → False` does not meet `first: (a + 1).Le(b) → False`
 `parser_diagnostics.hthr`'s `commit_chain` keeps its one hint per branch,
 which is shorter than those two helpers.
 
+
+### 11.7 Index side conditions by `omega`: `arith()` (2026-12-01)
+
+Issue: [list-index-array-theory](../../issues/list-index-array-theory.md).
+List index reasoning is a handful of equations whose side conditions are
+arithmetic: `xs.update(i, f).nth(k) = xs.nth(k)` when `k ≠ i`,
+`(xs ++ ys).nth(i) = xs.nth(i)` when `i < xs.len()`, `= ys.nth(i -
+xs.len())` when `xs.len() <= i`, `xs.map(f).nth(i) = xs.nth(i).map(f)`,
+and the length laws. §11.6 made the side condition a caller's tactic's; what
+was missing was a tactic that does arithmetic. `arith()` (`tactic.hthr`) is
+the goal by the elaborator's `omega`, over the goal's locals, through a new
+request, `Arith(goal)` (`Host::arith_request`: `omega` elaborated at the
+committed goal in the goal's scope, its refusal the answer's). So
+
+```heather
+by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())
+```
+
+instantiates the laws by matching and proves `k ≠ i` from `k < i`, or
+`i < xs.len()` from `i + 1 < xs.len()`, as each instance asks. The laws the
+form wants are equations with the side condition a premise; `list.hthr`
+gained `nth_append_lt`, `nth_append_ge` and `nth_map` in that form beside
+the existing `nth_update_other`, `len_update`, `len_map`, `len_append`.
+
+**The boundary.** `omega` reads the goal's *locals*, not the graph. A bound
+on a composed list's length (`j < xs.update(i, f).len()`) needs the length
+equation among the locals (`let same_len = xs.len_update(i, f);`); naming
+`List::len_update` to `grind` puts it in the graph, where `omega` does not
+look. Handing the graph's arithmetic equations to `omega` is theory
+combination, [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+
+Probes: `lib/_tests/std/tactic/list_index_tests.hthr` (select-store,
+append left and right, map index and length, the composition, and an
+unbounded control that leaves the premise unproved).
+
 ## 12. Conjunctions and records (2026-11-02)
 
 Issue: [grind-read-conjunctions](../../issues/grind-read-conjunctions.md). The
