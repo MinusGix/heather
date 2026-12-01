@@ -961,12 +961,20 @@ fn VEnt::atoms_below(self e: VEnt, lo: Nat, wrote: List<Nat>) → Bool {
 }
 
 // No arm may yield two holders of the same object (would alias one block
-// under two live holders after the join).
+// under two live holders after the join), nor yield the same writing view
+// twice (would create two unrelated `Writing` view levels on the same region).
 fn CSt::yield_objs_apart(self s: CSt, ls: List<Nat>, seen: List<Nat>) → Bool {
     match ls {
         Nil => True,
         Cons(l, rest) => match s.role(l) {
             KHold(o, _) => !o.member(seen) && s.yield_objs_apart(rest, Cons(o, seen)),
+            KView => match s.ents(l) {
+                Cons(e, Nil) => match e.mode {
+                    Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
+                    Reading => s.yield_objs_apart(rest, seen),
+                },
+                _ => s.yield_objs_apart(rest, seen),
+            },
             _ => s.yield_objs_apart(rest, seen),
         },
     }

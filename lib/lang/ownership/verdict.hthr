@@ -426,14 +426,20 @@ fn Prog::Pinned(tys: Nat → Type, p: Prog(tys)) → Type {
     (g: Nat) → p.prim(g) = False → (ds: List<Dyn(tys)>) → p.w(g, ds) = (p.fns(g)).denote(tys, p.strs, p.w, g, ds)
 }
 
-// A law of the world (§23.21): a primitive's answer at coded arguments has
-// its signature's result codes. A function with a body gives its results'
-// codes from its own checked `Ret`; a primitive's answer is the world's, so
-// the program states it. Without it `y = g(); Read(y.f)`, checked, is stuck
-// at a world answering a word (`prim_word_stuck`).
+// A signature's full return codes (results then written parameters) read as
+// parameters, for `Prog::Coded` (the mode is not read).
+fn Sig::ret_params(self sg: Sig) → List<Param> { sg.ret_codes().map(λ c => Param(c, ByTake)) }
+
+// A law of the world (§23.21): every callee's answer at coded arguments has
+// its signature's return codes (results and written parameters). Required for
+// primitives (which have no body) and for non-primitive callees called inside
+// an untaken `Join` arm (where `Body::joined` packs at the yes arm's codes
+// even when the no arm is taken, and `Prog::Pinned` alone does not constrain
+// looping callees). Without it `y = g(); Read(y.f)`, checked, is stuck at a
+// world answering a word (`prim_word_stuck`).
 fn Prog::Coded(tys: Nat → Type, p: Prog(tys)) → Type {
-    (g: Nat) → p.prim(g) = True → (ds: List<Dyn(tys)>) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) →
-        Dyn::Coded(tys, (p.w(g, ds)).take((p.fns(g)).sig.results.len()), (p.fns(g)).sig.res_params())
+    (g: Nat) → (ds: List<Dyn(tys)>) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) →
+        Dyn::Coded(tys, (p.w(g, ds)).take((p.fns(g)).sig.ret_codes().len()), (p.fns(g)).sig.ret_params())
 }
 
 // `check_sound`: in a program whose functions are pinned and whose

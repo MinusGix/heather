@@ -1396,11 +1396,14 @@ theorem inv_back_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys
             let nex: ¬(x = l) = λ eq => cst_in_regions_false_mem(s, l, not_reg, ev, mv, Inr(j(eq, λ q _ => Mem(q, Steps::lvls(ev.at)), mx)));
             env_ws_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, x, hl, ao.left, nex, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d))
         });
-    let live_back: ((o: Nat) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o lo => match lo {
+    let real1 = λ (z: VEnt) => inv0.real(z) || z.mode.writes();
+    let live_back: ((o: Nat) → obj_live_role(s1, real1, o) → obj_live_role(s, inv0.real, o)) = λ o lo => match lo {
         Inl(eh) => Inl(eh),
         Inr(ex) => {
             let e0 = list_mem_map_elim(λ z => map_back_ent(f_back, z), ex.witness, s.views, ex.proof.left);
-            Inr(Exists(e0.witness, ⟨e0.proof.left, trans(cong_fn(λ (z: VEnt) => z.obj, e0.proof.right), ex.proof.right)⟩))
+            Inr(Exists(e0.witness, ⟨e0.proof.left, ⟨trans(cong_fn(λ (z: VEnt) => z.obj, e0.proof.right), ex.proof.right.left),
+                trans(sym(map_back_real_eq(s, inv0.real, f_back, inv0.write_real, f_back_rd, e0.witness, e0.proof.left)),
+                    j(sym(e0.proof.right), λ z _ => real1(z) = True, ex.proof.right.right))⟩⟩))
         },
     };
     let writes_back: ((o: Nat) → obj_writes(s1, o) → obj_writes(s, o)) = λ o wo => match wo {
@@ -1429,7 +1432,8 @@ theorem inv_back_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys
             Inr(ne_kl) => trans(cong_fn(λ (d: Dyn(tys)) => d.code, env_lvl_set_other(tys, s, e, inv0.e_na, inv0.e_nd, pl.root, l, k, hl, ltk, ne_kl, λ d => Sel::write_at(tys, strs, ss, λ _ => d_new, d))),
                 inv0.coded(k, ltk, live_k)),
         },
-        // obj_live
+        // real, obj_live
+        real1,
         λ o ro lo eor => {
             let ol0 = inv0.obj_live(o, ro, live_back(o, lo), eor);
             ⟨ol0.left, ⟨λ wo => ol0.right.left(writes_back(o, wo)), ol0.right.right⟩⟩
@@ -1494,8 +1498,7 @@ theorem inv_back_refer_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys
         // agree_refer
         λ k rk ltk live_k erk => inv_back_refer_agree(tys, strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, pl, v, gv, l, lv, ev_v, rl, vl_l, ss,
             hgv, hlv, hl, live_l, not_reg, he_v, mv_v, elv_v, ew_v, ep_v, ne_lv_l, eq_ss, erf_l, g_l, rd_vl_l, fit_ss_l, fits_l_lv, k, rk, ltk, live_k, erk),
-        // real & views_apart
-        λ z => inv0.real(z) || z.mode.writes(),
+        // views_apart
         λ e1v e2v m1 m2 r1v r2v eo ne na12 na21 ew => {
             let real1 = λ (z: VEnt) => inv0.real(z) || z.mode.writes();
             let ex1 = list_mem_map_elim(λ z => map_back_ent(f_back, z), e1v, s.views, m1);

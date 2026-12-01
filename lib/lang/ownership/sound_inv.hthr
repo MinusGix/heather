@@ -520,9 +520,9 @@ fn CSt::first_real(self s: CSt, real: VEnt → Bool, l: Nat) → Option<VEnt> {
 // ---------------------------------------------------------------------------
 // The refined §3 Local Invariant (`Inv`)
 
-fn obj_live_role(s: CSt, o: Nat) → Type {
+fn obj_live_role(s: CSt, real: VEnt → Bool, o: Nat) → Type {
     Exists<Nat>(λ l => (l < s.na + s.nd) ∧ Exists<Acc>(λ a => s.role(l) = KHold(o, a))) ∨
-    Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.obj = o))
+    Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.obj = o) ∧ (real(ev) = True))
 }
 
 fn obj_writes(s: CSt, o: Nat) → Type {
@@ -593,10 +593,14 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
     // 3. Meaning codes match `CSt` codes for every live level.
     coded: (l: Nat) → l < s.na + s.nd → ¬(s.role(l) = KGone) → (env_lvl(tys, e, l)).code = (s.var(l)).code,
 
+    // Real-entry selector (the unique dynamically active entry per `KView` level,
+    // separating taken-arm from untaken-arm entries across `Join`).
+    real: VEnt → Bool,
+
     // 4. Every live referring object has a live, bare block whose root selections
     //    fit, obeys `act.may` if writable, stays fresh (`h0.len() <= r.b ∧ r.sels = Nil`)
     //    if `s.is_fresh_obj(o)`, and matches `vs0.nth(o)` if `o < s.na`.
-    obj_live: (o: Nat) → (r: Ref) → obj_live_role(s, o) → obj_ref(o) = Some(r) →
+    obj_live: (o: Nat) → (r: Ref) → obj_live_role(s, real, o) → obj_ref(o) = Some(r) →
         Exists<Dyn(tys)>(λ d => (Heap::obj(tys, m.heap, r.b) = Some(Obj(d, Nil))) ∧ (Sel::fit(tys, strs, r.sels, d) = True)) ∧
         (obj_writes(s, o) → act.may(r.b, r.sels) = True) ∧
         (s.is_fresh_obj(o) = True → (h0.len() <= r.b) ∧ (r.sels = Nil)) ∧
@@ -608,7 +612,7 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
     // Distinct live referring objects are apart whenever either may write; an
     // owned object is a whole block (`r.sels = Nil`) disjoint in block id from
     // every other live referring object.
-    obj_apart: (o1, o2: Nat) → (r1, r2: Ref) → ¬(o1 = o2) → obj_live_role(s, o1) → obj_live_role(s, o2) →
+    obj_apart: (o1, o2: Nat) → (r1, r2: Ref) → ¬(o1 = o2) → obj_live_role(s, real, o1) → obj_live_role(s, real, o2) →
         obj_ref(o1) = Some(r1) → obj_ref(o2) = Some(r2) →
         ((obj_writes(s, o1) ∨ obj_writes(s, o2)) → Ref::Apart(tys, strs, r1, r2)) ∧
         (obj_owned(s, o1) → (r1.sels = Nil) ∧ ¬(r1.b = r2.b)),
@@ -633,11 +637,9 @@ record InvAt(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: L
             Dyn::Fits(tys, strs, vl, env_lvl(tys, e, l)) ∧
             AgreeAt(tys, strs, s, e, l, vl)),
 
-    // 7. Real-entry selector (the unique dynamically active entry per `KView` level,
-    //    separating taken-arm from untaken-arm entries across `Join`), pairwise footprint
-    //    apartness between unrelated real live views on the same object, and apartness
-    //    between sibling write-views of the same parent in their relative `at` paths.
-    real: VEnt → Bool,
+    // 7. Pairwise footprint apartness between unrelated real live views on the
+    //    same object, and apartness between sibling write-views of the same parent
+    //    in their relative `at` paths.
     views_apart: (e1, e2: VEnt) → Mem(e1, s.views) → Mem(e2, s.views) →
         real(e1) = True → real(e2) = True →
         e1.obj = e2.obj → ¬(e1.lvl = e2.lvl) →
@@ -1346,7 +1348,7 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
             let lt0: (l < s.na + s.nd) = { omega(lt1, eq_sum, ne) };
             ⟨lt0, trans(sym(cong_fn(λ (x: CVar) => x.role, cst_var_push_old(s, inv.wf, CVar(c, KPlain), l, lt0))), r1)⟩
         };
-    let live_back: ((o: Nat) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o h => match h {
+    let live_back: ((o: Nat) → obj_live_role(s1, inv.real, o) → obj_live_role(s, inv.real, o)) = λ o h => match h {
         Inl(ex) => {
             let hb = hold_back(ex.witness, o, ex.proof.right.witness, ex.proof.left, ex.proof.right.proof);
             Inl(Exists(ex.witness, ⟨hb.left, Exists(ex.proof.right.witness, hb.right)⟩))
@@ -1382,7 +1384,8 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
                     trans(inv.coded(l, lt0, λ g => live(trans(r_eq, g))), sym(cong_fn(λ (x: CVar) => x.code, cst_var_push_old(s, inv.wf, CVar(c, KPlain), l, lt0)))))
             },
         },
-        // obj_live, obj_plain_arg, obj_apart, obj_own_whole
+        // real, obj_live, obj_plain_arg, obj_apart, obj_own_whole
+        inv.real,
         λ o r lv er => {
             let ol = inv.obj_live(o, r, live_back(o, lv), er);
             ⟨ol.left, ⟨λ w => ol.right.left(writes_back(o, w)), ol.right.right⟩⟩
@@ -1539,8 +1542,7 @@ theorem inv_push_plain(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: A
                 Exists(vl, ⟨ag.proof.left, ⟨j(sym(e_eq), λ dv _ => Dyn::Fits(tys, strs, vl, dv), ag.proof.right.left), ag1⟩⟩)
             },
         },
-        // real & views_apart
-        inv.real,
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
             j(sym(ws_view_reg(e1v, m1v)), λ s1r _ => Sel::Apart(tys, strs, s1r, Steps::sels(e2v.reg, env_ws(tys, e1))),
                 j(sym(ws_view_reg(e2v, m2v)), λ s2r _ => Sel::Apart(tys, strs, Steps::sels(e1v.reg, env_ws(tys, e)), s2r),
@@ -3121,7 +3123,8 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
                 trans(dyn_coded_nth(tys, ds0, sig.params, cd, l, ed.witness, ep.witness, ed.proof, ep.proof),
                     sym(cong_fn(λ (cv: CVar) => cv.code, s_var_at(l, lt_p, ep.witness, ep.proof)))))
         },
-        // obj_live
+        // real, obj_live
+        λ _ => False,
         λ o r live hr => {
             let at_v: (vs0.nth(o) = Some(Refer(r))) = obj_ref_some(o, r, hr);
             ⟨ld.live(o, r, at_v),
@@ -3278,8 +3281,7 @@ theorem inv_start(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), s
             };
             Exists(vl, ⟨get_eq, ⟨dyn_fits_refl(tys, strs, vl), ag⟩⟩)
         },
-        // real, views_apart & children_apart (s.views = Nil)
-        λ _ => False,
+        // views_apart & children_apart (s.views = Nil)
         λ _ _ no => false_elim(no),
         λ _ _ no => false_elim(no),
         // arg_stable

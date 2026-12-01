@@ -291,7 +291,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     let s1 = s_mid.push(CVar(c, KHold(o, a)));
     let not_in_reg: ((ev: VEnt) → Mem(ev, s.views) → ¬(Mem(l, Steps::lvls(ev.reg)) ∨ Mem(l, Steps::lvls(ev.at)))) = λ ev mv ml =>
         absurd(trans(sym(((inv0.wf.view_ok(ev, mv)).right.right.right.right.left(l, ml)).right), eh));
-    let inv_mid = inv_set_gone(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eg => absurd(trans(sym(eh), eg)), not_in_reg);
+    have mx = inv_set_gone(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eg => absurd(trans(sym(eh), eg)), not_in_reg);
+    let inv_mid = mx.witness;
     let wf1 = take_hold_wf(s, inv0.wf, l, o, a, c, lt, eh, inv_mid.wf);
     let eq_sum: (s1.na + s1.nd = Succ(s.na + s.nd)) = { omega };
     let e_sum: (e.args.len() + e.locs.len() = s.na + s.nd) = { let ha = inv0.e_na; let hd = inv0.e_nd; omega(ha, hd) };
@@ -304,8 +305,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     let ws_at: ((ev: VEnt) → Mem(ev, s.views) → Steps::sels(ev.at, env_ws(tys, e1)) = Steps::sels(ev.at, env_ws(tys, e))) =
         λ ev mv => steps_sels_eq(ev.at, env_ws(tys, e1), env_ws(tys, e), λ x mx =>
             env_ws_push_old(tys, e, d, x, j(sym(e_sum), λ q _ => x < q, ((inv0.wf.view_ok(ev, mv)).right.right.right.right.left(x, Inr(mx))).left)));
-    let live_back: ((o2: Nat) → obj_live_role(s1, o2) → obj_live_role(s, o2)) = λ o2 lv => match lv {
-        Inr(ev) => Inr(ev),
+    let live_back: ((o2: Nat) → obj_live_role(s1, inv_mid.real, o2) → obj_live_role(s, inv0.real, o2)) = λ o2 lv => match lv {
+        Inr(ev) => j(mx.proof, λ f _ => obj_live_role(s, f, o2), Inr(ev)),
         Inl(eh2) => match Nat::dec(eh2.witness, s.na + s.nd) {
             Inl(eq) => {
                 let eq_h: (KHold(o, a) = KHold(o2, eh2.proof.right.witness)) =
@@ -371,7 +372,8 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     trans(inv_mid.coded(k, lt0, λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), eg))), sym(cong_fn(λ (cv: CVar) => cv.code, veq))))
             },
         },
-        // obj_live
+        // real, obj_live
+        inv_mid.real,
         λ o2 r lv hr => {
             let ol = inv0.obj_live(o2, r, live_back(o2, lv), hr);
             ⟨ol.left, ⟨λ ow => ol.right.left(writes_back(o2, ow)), ol.right.right⟩⟩
@@ -550,8 +552,7 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 Exists(vl, ⟨get_vl, ⟨dyn_fits_refl(tys, strs, vl), ag_k⟩⟩)
             },
         },
-        // real & views_apart
-        inv_mid.real,
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
             j(sym(ws_reg(e1v, m1v)), λ s1r _ => Sel::Apart(tys, strs, s1r, Steps::sels(e2v.reg, env_ws(tys, e1))),
                 j(sym(ws_reg(e2v, m2v)), λ s2r _ => Sel::Apart(tys, strs, Steps::sels(e1v.reg, env_ws(tys, e)), s2r),
@@ -660,6 +661,37 @@ theorem take_hold_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             inv_mid.plain_view_has_none(k, lt0, rv0, nr0)
         },
     )
+}
+
+// The renamed-entry selector of `take_view_inv` pulls back to the original:
+// an entry `evx = ren(ev0)` real under the renamed selector has `ev0` real.
+theorem take_view_real_back(s: CSt, wf: CStWf(s), real0: VEnt → Bool, l: Nat, ev0: VEnt, evx: VEnt, mv0: Mem(ev0, s.views),
+    erx: (match ev0.lvl.same(l) { True => VEnt(s.next(), ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back), False => ev0 }) = evx,
+    rx: (match evx.lvl.same(s.next()) { True => real0(VEnt(l, evx.obj, evx.reg, evx.mode, evx.par, evx.at, evx.back)), False => real0(evx) }) = True):
+    real0(ev0) = True
+{
+    let real1 = λ (z: VEnt) => match z.lvl.same(s.next()) { True => real0(VEnt(l, z.obj, z.reg, z.mode, z.par, z.at, z.back)), False => real0(z) };
+    match es: ev0.lvl.same(l) as λ b => ev0.lvl.same(l) = b →
+        (match b { True => VEnt(s.next(), ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back), False => ev0 }) = evx → real0(ev0) = True
+    {
+        True => λ bt eq => {
+            let e0l = Nat::same_sound(ev0.lvl, l, bt);
+            let rx1: (real1(VEnt(s.next(), ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back)) = True) = j(sym(eq), λ z _ => real1(z) = True, rx);
+            let rx2: (real0(VEnt(l, ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back)) = True) =
+                j((s.next()).same_self(), λ b0 _ => (match b0 { True => real0(VEnt(l, ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back)), False => real0(VEnt(s.next(), ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back)) }) = True, rx1);
+            let veq: (VEnt(l, ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back) = ev0) =
+                match ev0 as λ z => z.lvl = l → VEnt(l, z.obj, z.reg, z.mode, z.par, z.at, z.back) = z {
+                    VEnt(_, o, rg, md, pr, at, bk) => λ eqv => cong_fn(λ q => VEnt(q, o, rg, md, pr, at, bk), sym(eqv)),
+                }(e0l);
+            j(veq, λ z _ => real0(z) = True, rx2)
+        },
+        False => λ _ eq => {
+            let rx1: (real1(ev0) = True) = j(sym(eq), λ z _ => real1(z) = True, rx);
+            let lt0: (ev0.lvl < s.next()) = (wf.view_ok(ev0, mv0)).left;
+            j(nat_same_ne(ev0.lvl, s.next(), λ eq0 => { omega(lt0, eq0) }),
+                λ b0 _ => (match b0 { True => real0(VEnt(l, ev0.obj, ev0.reg, ev0.mode, ev0.par, ev0.at, ev0.back)), False => real0(ev0) }) = True, rx1)
+        },
+    }(refl, erx)
 }
 
 theorem take_view_orig(s: CSt, l: Nat, c: Shape, ev1: VEnt,
@@ -1060,10 +1092,12 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     let ws_at: ((ev: VEnt) → Mem(ev, s.views) → Steps::sels(ev.at, env_ws(tys, e1)) = Steps::sels(ev.at, env_ws(tys, e))) =
         λ ev mv => steps_sels_eq(ev.at, env_ws(tys, e1), env_ws(tys, e), λ x mx =>
             env_ws_push_old(tys, e, d, x, j(sym(e_sum), λ q _ => x < q, ((inv0.wf.view_ok(ev, mv)).right.right.right.right.left(x, Inr(mx))).left)));
-    let live_back: ((o2: Nat) → obj_live_role(s1, o2) → obj_live_role(s, o2)) = λ o2 lv => match lv {
+    let real1 = λ (z: VEnt) => match z.lvl.same(s.next()) { True => inv0.real(VEnt(l, z.obj, z.reg, z.mode, z.par, z.at, z.back)), False => inv0.real(z) };
+    let live_back: ((o2: Nat) → obj_live_role(s1, real1, o2) → obj_live_role(s, inv0.real, o2)) = λ o2 lv => match lv {
         Inr(ev1) => {
             let og = take_view_orig(s, l, c, ev1.witness, ev1.proof.left);
-            Inr(Exists(og.witness, ⟨og.proof.left, trans(sym(og.proof.right.right.left), ev1.proof.right)⟩))
+            Inr(Exists(og.witness, ⟨og.proof.left, ⟨trans(sym(og.proof.right.right.left), ev1.proof.right.left),
+                take_view_real_back(s, inv0.wf, inv0.real, l, og.witness, ev1.witness, og.proof.left, og.proof.right.left, ev1.proof.right.right)⟩⟩))
         },
         Inl(eh2) => {
             let ne_n: ¬(eh2.witness = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), eh2.proof.right.proof));
@@ -1108,7 +1142,8 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     trans(inv0.coded(k, lt0, λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), eg))), sym(cong_fn(λ (cv: CVar) => cv.code, veq))))
             },
         },
-        // obj_live
+        // real, obj_live
+        real1,
         λ o2 r lv hr => {
             let ol = inv0.obj_live(o2, r, live_back(o2, lv), hr);
             ⟨ol.left, ⟨λ ow => ol.right.left(writes_back(o2, ow)), ol.right.right⟩⟩
@@ -1377,8 +1412,7 @@ theorem take_view_inv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             };
             Exists(vl, ⟨get_vl, ⟨dyn_fits_refl(tys, strs, vl), ag_k⟩⟩)
         },
-        // real & views_apart
-        λ z => match z.lvl.same(s.next()) { True => inv0.real(VEnt(l, z.obj, z.reg, z.mode, z.par, z.at, z.back)), False => inv0.real(z) },
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw => {
             let real1 = λ (z: VEnt) => match z.lvl.same(s.next()) { True => inv0.real(VEnt(l, z.obj, z.reg, z.mode, z.par, z.at, z.back)), False => inv0.real(z) };
             let og1 = take_view_orig(s, l, c, e1v, m1v);

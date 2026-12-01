@@ -1153,9 +1153,9 @@ theorem inv_lend_all_go(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.st
                                                 have lr1: LendRel(s1, n1.st) = j(eq_st1, λ st0 _ => LendRel(s1, st0), lend_rel_set_gone(s1, inv1.wf, l, lt1));
                                                 have inv_gone: InvAt(tys, cx.strs, h0, act, vs0, ds0, n1.st, e, m, obj_ref) =
                                                     j(eq_st1, λ st0 _ => InvAt(tys, cx.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
-                                                        inv_set_gone(tys, cx.strs, h0, act, vs0, ds0, s1, e, m, obj_ref, inv1, l, lt1,
+                                                        (inv_set_gone(tys, cx.strs, h0, act, vs0, ds0, s1, e, m, obj_ref, inv1, l, lt1,
                                                             λ ev => absurd(trans(sym(eh_own), ev)),
-                                                            λ ev mv mem_l => absurd(trans(sym(eh_own), ((inv1.wf.view_ok(ev, mv)).right.right.right.right.left(l, mem_l)).right))));
+                                                            λ ev mv mem_l => absurd(trans(sym(eh_own), ((inv1.wf.view_ok(ev, mv)).right.right.right.right.left(l, mem_l)).right)))).witness);
                                                 have n1_gone: (n1.st.role(l) = KGone) =
                                                     trans(cong_fn(λ st0 => st0.role(l), sym(eq_st1)), cong_fn(λ (cv: CVar) => cv.role, cst_var_set_same(s1, inv1.wf, l, KGone, lt1)));
                                                 have ch = inv1.cell_hold(l, o, AcOwn, lt1, eh_own);
@@ -1484,7 +1484,7 @@ record RefPlaceInfo(tys: Nat → Type, s: CSt, e: Env(tys), obj_ref: Nat → Opt
     ro: Ref,
     reg: List<Step>,
     eor: obj_ref(obj) = Some(ro),
-    live_o: obj_live_role(s, obj),
+    live_o: obj_live_role(s, real, obj),
     r_eq: r = ro.narrow(env_ws(tys, e), reg),
     pl_mem: Mem(Pl(obj, reg), s.places(l, Nil)),
     reg_lt: (k: Nat) → Mem(k, Steps::lvls(reg)) → k < s.na + s.nd,
@@ -1547,7 +1547,7 @@ theorem inv_refer_place_info(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), 
                         list_mem_map(λ (z: VEnt) => Pl(z.obj, z.reg ++ Nil), ent, s.ents(l), m_ents)));
             RefPlaceInfo(
                 obj := ent.obj, ro := ro, reg := ent.reg, eor := eor,
-                live_o := Inr(Exists(ent, ⟨m_ent, refl⟩)),
+                live_o := Inr(Exists(ent, ⟨m_ent, ⟨refl, r_ent⟩⟩)),
                 r_eq := r_eq, pl_mem := pl_m,
                 reg_lt := λ k mk => ((inv0.wf.view_ok(ent, m_ent)).right.right.right.right.left(k, Inl(mk))).left,
                 if_view := λ _ => Exists(ent, ⟨m_ent, ⟨el_ent, ⟨refl, refl⟩⟩⟩),

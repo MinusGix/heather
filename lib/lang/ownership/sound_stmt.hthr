@@ -220,9 +220,9 @@ theorem inv_refer_obj(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
     vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
     inv: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref),
     l: Nat, r: Ref, lt: l < s.na + s.nd, live: ¬(s.role(l) = KGone), ev: (renv_lvl(tys, m.env, l)).v = Refer(r)):
-    Exists<Nat>(λ o => obj_live_role(s, o) ∧ Exists<Ref>(λ ro => (obj_ref(o) = Some(ro)) ∧ (r.b = ro.b)))
+    Exists<Nat>(λ o => obj_live_role(s, inv.real, o) ∧ Exists<Ref>(λ ro => (obj_ref(o) = Some(ro)) ∧ (r.b = ro.b)))
 {
-    match er: s.role(l) as λ rl => s.role(l) = rl → Exists<Nat>(λ o => obj_live_role(s, o) ∧ Exists<Ref>(λ ro => (obj_ref(o) = Some(ro)) ∧ (r.b = ro.b))) {
+    match er: s.role(l) as λ rl => s.role(l) = rl → Exists<Nat>(λ o => obj_live_role(s, inv.real, o) ∧ Exists<Ref>(λ ro => (obj_ref(o) = Some(ro)) ∧ (r.b = ro.b))) {
         KGone => λ eg => false_elim(live(eg)),
         KPlain => λ ep => {
             let pc = inv.cell_plain(l, lt, ep);
@@ -230,12 +230,12 @@ theorem inv_refer_obj(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
         },
         KHold(o, a) => λ eh => {
             let ch = inv.cell_hold(l, o, a, lt, eh);
-            let live_o: obj_live_role(s, o) = Inl(Exists(l, ⟨lt, Exists(a, eh)⟩));
+            let live_o: obj_live_role(s, inv.real, o) = Inl(Exists(l, ⟨lt, Exists(a, eh)⟩));
             match eo: obj_ref(o) as λ x => obj_ref(o) = x →
                 (match x as λ _ => Type {
                     Some(ro) => renv_lvl(tys, m.env, l) = Cell(Refer(ro), match a { AcOwn => True, AcRead => False, AcWrite => False }),
                     None => Exists<Dyn(tys)>(λ v => renv_lvl(tys, m.env, l) = Cell(Plain(v), False)),
-                }) → Exists<Nat>(λ o2 => obj_live_role(s, o2) ∧ Exists<Ref>(λ ro => (obj_ref(o2) = Some(ro)) ∧ (r.b = ro.b)))
+                }) → Exists<Nat>(λ o2 => obj_live_role(s, inv.real, o2) ∧ Exists<Ref>(λ ro => (obj_ref(o2) = Some(ro)) ∧ (r.b = ro.b)))
             {
                 Some(ro) => λ eor hc => {
                     let eq_r: (r = ro) = cong_fn(λ v => match v { Refer(q) => q, Plain(_) => r }, trans(sym(ev), cong_fn(λ (c: Cell(tys)) => c.v, hc)));
@@ -245,16 +245,11 @@ theorem inv_refer_obj(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
             }(refl, ch)
         },
         KView => λ ek => {
-            let cv = inv.cell_view(l, lt, ek);
-            let vr = j(ev, λ v _ => match v as λ _ => Type {
-                Plain(_) => (ev2: VEnt) → Mem(ev2, s.views) → ev2.lvl = l → ev2.mode = Writing → ¬(s.role(ev2.par) = KGone) → Value::refers(tys, (renv_lvl(tys, m.env, ev2.par)).v) = False,
-                Refer(r2) => Exists<VEnt>(λ ev2 => Mem(ev2, s.views) ∧ ((ev2.lvl = l) ∧ Exists<Ref>(λ ro => (obj_ref(ev2.obj) = Some(ro)) ∧ (r2 = ro.narrow(env_ws(tys, e), ev2.reg))))) ∧
-                    ((ev2: VEnt) → Mem(ev2, s.views) → ev2.lvl = l → ev2.mode = Writing → ¬(s.role(ev2.par) = KGone) → Exists<Ref>(λ rp => ((renv_lvl(tys, m.env, ev2.par)).v = Refer(rp)) ∧ (r2 = rp.narrow(env_ws(tys, e), ev2.at)))),
-            }, cv.right);
-            let ev2 = vr.left.witness;
-            let ro = vr.left.proof.right.right.witness;
-            let live_o: obj_live_role(s, ev2.obj) = Inr(Exists(ev2, ⟨vr.left.proof.left, refl⟩));
-            Exists(ev2.obj, ⟨live_o, Exists(ro, ⟨vr.left.proof.right.right.proof.left, cong_fn(λ (q: Ref) => q.b, vr.left.proof.right.right.proof.right)⟩)⟩)
+            let rv = inv.real_view(l, r, lt, ek, ev);
+            let ev2 = rv.witness;
+            let ro = rv.proof.right.right.right.witness;
+            let live_o: obj_live_role(s, inv.real, ev2.obj) = Inr(Exists(ev2, ⟨rv.proof.left, ⟨refl, rv.proof.right.right.left⟩⟩));
+            Exists(ev2.obj, ⟨live_o, Exists(ro, ⟨rv.proof.right.right.right.proof.left, cong_fn(λ (q: Ref) => q.b, rv.proof.right.right.right.proof.right)⟩)⟩)
         },
     }(refl)
 }
@@ -534,7 +529,7 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
             inv0.wf.view_write_par_not_plain(ev, mem, ewr, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(ev.par, par_lt))), rp))
         },
     );
-    let old_live_back: ((o: Nat) → ¬(o = s.nobj) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o ne h => match h {
+    let old_live_back: ((o: Nat) → ¬(o = s.nobj) → obj_live_role(s1, inv0.real, o) → obj_live_role(s, inv0.real, o)) = λ o ne h => match h {
         Inr(ev) => Inr(ev),
         Inl(eh) => match Nat::dec(eh.witness, s.na + s.nd) {
             Inl(eq) => {
@@ -603,7 +598,8 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
                     trans(inv0.coded(l, lt0, λ g => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), g))), sym(cong_fn(λ (cv: CVar) => cv.code, veq))))
             },
         },
-        // obj_live
+        // real & obj_live
+        inv0.real,
         λ o r live hr => match Nat::dec(o, s.nobj) {
             Inl(eq) => {
                 let sm: (o.same(s.nobj) = True) = j(sym(eq), λ k _ => k.same(s.nobj) = True, s.nobj.same_self());
@@ -857,8 +853,7 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
                 Exists(vl, ⟨get1, ⟨j(sym(e_eq), λ dv _ => Dyn::Fits(tys, p.strs, vl, dv), ag.proof.right.left), ag1⟩⟩)
             },
         },
-        // real & views_apart
-        inv0.real,
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
             j(sym(ws_view_reg(e1v, m1v)), λ s1r _ => Sel::Apart(tys, p.strs, s1r, Steps::sels(e2v.reg, env_ws(tys, e1))),
                 j(sym(ws_view_reg(e2v, m2v)), λ s2r _ => Sel::Apart(tys, p.strs, Steps::sels(e1v.reg, env_ws(tys, e)), s2r),
@@ -1112,7 +1107,7 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
     l: Nat, lt: l < s.na + s.nd,
     not_view: ¬(s.role(l) = KView),
     not_in_reg: (ev: VEnt) → Mem(ev, s.views) → ¬(Mem(l, Steps::lvls(ev.reg)) ∨ Mem(l, Steps::lvls(ev.at)))):
-    InvAt(tys, strs, h0, act, vs0, ds0, s.set(l, KGone), e, m, obj_ref)
+    Exists<InvAt(tys, strs, h0, act, vs0, ds0, s.set(l, KGone), e, m, obj_ref)>(λ inv1 => inv1.real = inv.real)
 {
     let s1 = s.set(l, KGone);
     let wf1 = cst_wf_set_gone(s, inv.wf, l, lt, not_view, not_in_reg);
@@ -1120,7 +1115,7 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
         λ k ltk ne => cst_var_set_other(s, l, k, KGone, lt, ltk, λ eq => ne(sym(eq)));
     let var_same: (s1.role(l) = KGone) = cong_fn(λ (cv: CVar) => cv.role, cst_var_set_same(s, inv.wf, l, KGone, lt));
     let live_ne: ((k: Nat) → ¬(s1.role(k) = KGone) → ¬(k = l)) = λ k live eq => live(trans(cong_fn(λ q => s1.role(q), eq), var_same));
-    let live_back: ((o: Nat) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o h => match h {
+    let live_back: ((o: Nat) → obj_live_role(s1, inv.real, o) → obj_live_role(s, inv.real, o)) = λ o h => match h {
         Inr(ev) => Inr(ev),
         Inl(eh) => {
             let nek = live_ne(eh.witness, λ g => absurd(trans(sym(g), eh.proof.right.proof)));
@@ -1138,7 +1133,7 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
         let nek = live_ne(h.witness, λ g => absurd(trans(sym(g), h.proof.right)));
         Exists(h.witness, ⟨h.proof.left, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(h.witness, h.proof.left, nek))), h.proof.right)⟩)
     };
-    InvAt(
+    Exists(InvAt(
         wf1, inv.e_na, inv.e_nd, inv.m_na, inv.m_nd, inv.act_h0,
         inv.h_frame, inv.h_kept, inv.act_apart, inv.h_lent_fits,
         λ k ltk live => {
@@ -1146,6 +1141,7 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
             let veq = var_other(k, ltk, nek);
             trans(inv.coded(k, ltk, λ g => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), g))), sym(cong_fn(λ (cv: CVar) => cv.code, veq)))
         },
+        inv.real,
         λ o r live hr => {
             let ol = inv.obj_live(o, r, live_back(o, live), hr);
             ⟨ol.left, ⟨λ ow => ol.right.left(writes_back(o, ow)), ol.right.right⟩⟩
@@ -1216,7 +1212,6 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
                 }(ag.proof.right.right));
             Exists(vl, ⟨ag.proof.left, ⟨ag.proof.right.left, ag1⟩⟩)
         },
-        inv.real,
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
             inv.views_apart(e1v, e2v, m1v, m2v, r1v, r2v, eo, ne,
                 trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_real_anc_of_views_only(s1, s, inv.real, inv.real, refl, λ _ _ => refl, s.na + s.nd, e2v))), na12),
@@ -1247,7 +1242,7 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rv)));
             inv.plain_view_has_none(k, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rv), nr)
         },
-    )
+    ), refl)
 }
 
 // Killing a block `b` that no live object in `s` refers to preserves `InvAt`.
@@ -1256,7 +1251,7 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
     inv: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref),
     b: Nat,
     ok_act: (h0.len() <= b) ∨ Exists<Ref>(λ r => Mem(r, act.lent) ∧ ((r.b = b) ∧ (r.sels = Nil))),
-    no_live: (o: Nat) → (r: Ref) → obj_live_role(s, o) → obj_ref(o) = Some(r) → ¬(r.b = b)):
+    no_live: (o: Nat) → (r: Ref) → obj_live_role(s, inv.real, o) → obj_ref(o) = Some(r) → ¬(r.b = b)):
     InvAt(tys, strs, h0, act, vs0, ds0, s, e, Mach(Heap::kill(tys, m.heap, b), m.env, m.io), obj_ref)
 {
     let h1 = Heap::kill(tys, m.heap, b);
@@ -1271,6 +1266,7 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
             Inr(ne) => inv.h_lent_fits(r, mr, nw, ob0, ob, at0, trans(sym(heap_obj_kill_other(tys, m.heap, b, r.b, ne)), at1)),
         },
         inv.coded,
+        inv.real,
         λ o r live hr => {
             let ol = inv.obj_live(o, r, live, hr);
             let neb: ¬(r.b = b) = no_live(o, r, live, hr);
@@ -1296,7 +1292,6 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
                 trans(value_get_same_bare(tys, strs, m.heap, h1, r, lv.witness, br, trans(heap_obj_kill_other(tys, m.heap, b, r.b, neb), br)), ag.proof.left);
             Exists(ag.witness, ⟨get1, ag.proof.right⟩)
         },
-        inv.real,
         inv.views_apart,
         inv.children_apart,
         inv.arg_stable,
@@ -1510,7 +1505,7 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             inv.wf.view_write_par_not_plain(ev, p1.left, ewr, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(ev.par, par_lt, ne_p))), rp))
         },
     );
-    let live_back: ((o: Nat) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o h => match h {
+    let live_back: ((o: Nat) → obj_live_role(s1, inv.real, o) → obj_live_role(s, inv.real, o)) = λ o h => match h {
         Inr(ev) => Inr(Exists(ev.witness, ⟨(mem_vs1_elim(ev.witness, ev.proof.left)).left, ev.proof.right⟩)),
         Inl(eh) => {
             let nek = live_ne(eh.witness, λ g => absurd(trans(sym(g), eh.proof.right.proof)));
@@ -1551,6 +1546,7 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             let veq = var_other(k, ltk, nek);
             trans(inv.coded(k, ltk, λ g => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), g))), sym(cong_fn(λ (cv: CVar) => cv.code, veq)))
         },
+        inv.real,
         λ o r live hr => {
             let ol = inv.obj_live(o, r, live_back(o, live), hr);
             ⟨ol.left, ⟨λ ow => ol.right.left(writes_back(o, ow)), ol.right.right⟩⟩
@@ -1728,8 +1724,7 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 }(refl, ag.proof.right.right));
             Exists(vl, ⟨ag.proof.left, ⟨ag.proof.right.left, ag1⟩⟩)
         },
-        // real & views_apart
-        inv.real,
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw => {
             let p1 = mem_vs1_elim(e1v, m1v);
             let p2 = mem_vs1_elim(e2v, m2v);
@@ -1830,7 +1825,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                         }
                     };
                     StepOk(m, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
-                        inv_set_gone(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eq => absurd(trans(sym(ep), eq)), not_in_reg))))
+                        (inv_set_gone(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eq => absurd(trans(sym(ep), eq)), not_in_reg)).witness)))
                 },
                 KHold(o, a) => λ eh h1 => {
                     let pt = Bool::then_some(!s.has_obj_views(o), Some(checker::Next(s.set(l, KGone), Nil)), nx, h1);
@@ -1838,7 +1833,8 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                     let eq_st: (s.set(l, KGone) = nx.st) = cong_fn(λ (z: checker::Next) => z.st, Option::some_inj(checker::Next(s.set(l, KGone), Nil), nx, pt.right));
                     let not_in_reg: ((ev: VEnt) → Mem(ev, s.views) → ¬(Mem(l, Steps::lvls(ev.reg)) ∨ Mem(l, Steps::lvls(ev.at)))) = λ ev mv ml =>
                         absurd(trans(sym(((inv0.wf.view_ok(ev, mv)).right.right.right.right.left(l, ml)).right), eh));
-                    let inv_g = inv_set_gone(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eq => absurd(trans(sym(eh), eq)), not_in_reg);
+                    have gx = inv_set_gone(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eq => absurd(trans(sym(eh), eq)), not_in_reg);
+                    let inv_g = gx.witness;
                     let ch = inv0.cell_hold(l, o, a, lt, eh);
                     let same_m: ((REnv::get(tys, m.env, pl.root)).own = False → StmtStep(tys, p, h0, act, vs0, ds0, nx.st, e, m, me, fuel, call, Death(pl))) = λ own_f => {
                         let runs: ((k: Mach(tys) → Ran(tys)) → Death(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m)) = λ k =>
@@ -1860,7 +1856,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                             AcRead => λ _ hc0 => same_m(cong_fn(λ (cl: Cell(tys)) => cl.own, trans(sym(m_eq), hc0))),
                             AcWrite => λ _ hc0 => same_m(cong_fn(λ (cl: Cell(tys)) => cl.own, trans(sym(m_eq), hc0))),
                             AcOwn => λ eh_own hc0 => {
-                                let live_o: obj_live_role(s, o) = Inl(Exists(l, ⟨lt, Exists(AcOwn, eh_own)⟩));
+                                let live_o: obj_live_role(s, inv0.real, o) = Inl(Exists(l, ⟨lt, Exists(AcOwn, eh_own)⟩));
                                 let own_o: obj_owned(s, o) = Exists(l, ⟨lt, eh_own⟩);
                                 let wr_o: obj_writes(s, o) = Inl(Exists(l, ⟨lt, Exists(AcOwn, ⟨eh_own, refl⟩)⟩));
                                 let ol = inv0.obj_live(o, r, live_o, hor);
@@ -1871,11 +1867,11 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                                         Inl(ge) => Inl(ge),
                                         Inr(er0) => Inr(Exists(er0.witness, ⟨er0.proof.left, ⟨er0.proof.right.left, sel_starts_nil(er0.witness.sels, er0.proof.right.right)⟩⟩)),
                                     };
-                                let no_live_after: ((o2: Nat) → (r2: Ref) → obj_live_role(s.set(l, KGone), o2) → obj_ref(o2) = Some(r2) → ¬(r2.b = r.b)) = λ o2 r2 lv2 hr2 => {
+                                let no_live_after: ((o2: Nat) → (r2: Ref) → obj_live_role(s.set(l, KGone), inv_g.real, o2) → obj_ref(o2) = Some(r2) → ¬(r2.b = r.b)) = λ o2 r2 lv2 hr2 => {
                                     let ne_o: ¬(o = o2) = λ eq_o => match lv2 {
                                         Inr(ev2) => {
                                             let hf = list_any_bit_false_mem(s.views, λ z => z.obj.same(o), nov, ev2.witness, ev2.proof.left);
-                                            absurd(trans(sym(hf), j(sym(trans(ev2.proof.right, sym(eq_o))), λ q _ => q.same(o) = True, o.same_self())))
+                                            absurd(trans(sym(hf), j(sym(trans(ev2.proof.right.left, sym(eq_o))), λ q _ => q.same(o) = True, o.same_self())))
                                         },
                                         Inl(eh2) => {
                                             let l2 = eh2.witness;
@@ -1885,8 +1881,8 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                                             ne2(sym(inv0.wf.hold_uniq(l, l2, o, o2, AcOwn, eh2.proof.right.witness, lt, lt2, eh_own, r2_0, eq_o)))
                                         },
                                     };
-                                    let lv2_0: obj_live_role(s, o2) = match lv2 {
-                                        Inr(ev2) => Inr(ev2),
+                                    let lv2_0: obj_live_role(s, inv0.real, o2) = match lv2 {
+                                        Inr(ev2) => Inr(Exists(ev2.witness, ⟨ev2.proof.left, ⟨ev2.proof.right.left, trans(cong_fn(λ (f: VEnt → Bool) => f(ev2.witness), sym(gx.proof)), ev2.proof.right.right)⟩⟩)),
                                         Inl(eh2) => {
                                             let l2 = eh2.witness;
                                             let lt2 = eh2.proof.left;

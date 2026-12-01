@@ -1076,6 +1076,10 @@ theorem list_take_len_le_of_len<A>(xs: List<A>): (n: Nat) → (xs.take(n)).len()
     }
 }
 
+theorem list_map_map<A, B, C>(xs: List<A>, f: A → B, g: B → C): (xs.map(f)).map(g) = xs.map(λ a => g(f(a))) {
+    match xs { Nil => refl, Cons(h, rest) => cong_fn(λ ys => Cons(g(f(h)), ys), list_map_map(rest, f, g)) }
+}
+
 theorem prim_safe_at(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), pc: Prog::Coded(tys, p),
     g, fuel: Nat, hprim: p.prim(g) = True, hro: Sig::reads_only(tys, p.strs, (p.fns(g)).sig) = True):
     SafeAt(tys, p, g, fuel)
@@ -1090,10 +1094,20 @@ theorem prim_safe_at(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs),
         have hrun: (p.run(tys, fuel, g, vs, h, io) = Done(ans)) =
             trans(j(sym(hprim), λ b _ => (match b { True => Run::prim(tys, p.strs, p.w, g, vs, h, io), False => (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io) }) = Run::prim(tys, p.strs, p.w, g, vs, h, io), refl),
                 cong_fn(λ o => match o { Some(ds0) => Done(Answer((p.w(g, ds0)).map(λ d => Plain(d)), h, io)), None => Stuck }, hga));
-        have res_coded: Dyn::Coded(tys, (p.w(g, ds)).take(sig.results.len()), sig.res_params()) = pc(g, hprim, ds, hcod);
+        have wr_nil: (sig.written() = Nil) = reads_only_written_nil(tys, p.strs, sig.params, ro_parts.left, 0);
+        have ret_eq: (sig.ret_codes() = sig.results.map(λ r => r.code)) =
+            trans(cong_fn(λ ws => sig.results.map(λ r => r.code) ++ ws.map(λ i => sig.params.nth(i).map(λ q => q.code).unwrap_or(SWord(WNat))), wr_nil),
+                (sig.results.map(λ r => r.code)).append_nil());
+        have ret_len_eq: (sig.ret_codes().len() = sig.results.len()) =
+            trans(cong_fn(λ cs => cs.len(), ret_eq), sig.results.len_map(λ r => r.code));
+        have ret_params_eq: (sig.ret_params() = sig.res_params()) =
+            trans(cong_fn(λ cs => cs.map(λ c => Param(c, ByTake)), ret_eq),
+                list_map_map(sig.results, λ r => r.code, λ c => Param(c, ByTake)));
+        have res_coded: Dyn::Coded(tys, (p.w(g, ds)).take(sig.results.len()), sig.res_params()) =
+            j(ret_len_eq, λ k _ => Dyn::Coded(tys, (p.w(g, ds)).take(k), sig.res_params()),
+                j(ret_params_eq, λ ps _ => Dyn::Coded(tys, (p.w(g, ds)).take(sig.ret_codes().len()), ps), pc(g, ds, hcod)));
         have res_le: (sig.results.len() <= (p.w(g, ds)).len()) = list_take_len_le_of_len(p.w(g, ds), sig.results.len(),
             trans(dyn_coded_len(tys, (p.w(g, ds)).take(sig.results.len()), sig.res_params(), res_coded), sig.results.len_map(λ r => Param(r.code, ByTake))));
-        have wr_nil: (sig.written() = Nil) = reads_only_written_nil(tys, p.strs, sig.params, ro_parts.left, 0);
         ⟨λ st => absurd(trans(sym(hrun), st)),
         ⟨match p.need(g) as λ on => match on as λ _ => Type { Some(n) => n(g, ds) <= fuel → Exists<Answer(tys)>(λ a => p.run(tys, fuel, g, vs, h, io) = Done(a)), None => True } {
             Some(_) => λ _ => Exists(ans, hrun),

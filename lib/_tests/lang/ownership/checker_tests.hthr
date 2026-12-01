@@ -708,10 +708,10 @@ theorem prim_record_done(io: Io): (pt_prog(pt_world())).run(tys(), 2, 1, Nil, Ni
 theorem prim_word_stuck(io: Io): (pt_prog(word_world())).run(tys(), 2, 1, Nil, Nil, io) = Stuck { refl }
 
 theorem pt_world_coded(): Prog::Coded(tys(), pt_prog(pt_world())) {
-    λ g => match g { Zero => λ _ _ _ => refl, Succ(_) => λ no => absurd(no) }
+    λ g => match g { Zero => λ _ _ => refl, Succ(g1) => match g1 { Zero => λ _ _ => refl, Succ(_) => λ _ _ => refl } }
 }
 
-theorem word_world_not_coded(): ¬Prog::Coded(tys(), pt_prog(word_world())) { λ c => absurd(c(0, refl, Nil, refl)) }
+theorem word_world_not_coded(): ¬Prog::Coded(tys(), pt_prog(word_world())) { λ c => absurd(c(0, Nil, refl)) }
 
 // ---------------------------------------------------------------------------
 // 8. A residual about a callee's answer (call_check_tests §8):

@@ -350,3 +350,18 @@ fn bug10_dropped_second_ancestor() → Func {
 }
 
 theorem bug10_refused(): check_fn([bug10_dropped_second_ancestor()], 0) = None { refl }
+
+// Bug 11 (found by `sound_join` proof): yielding the same `Writing` view twice
+// from a `Join` arm (`Yield([v, v])`) created two distinct `Writing` view levels
+// with the same region and no ancestor relationship, letting writes to one
+// mutate the other unchecked.
+fn bug11_dup_write_view_yield() → Func {
+    Func(Sig([Param(SNamed(0), ByWrite), Param(SWord(WNat), ByTake)], Nil),
+        seq([View(Place(Arg(0), [SField(0)]), Writing)],
+            Join(TLt(Arg(1), Arg(1)),
+                Yield([Loc(0), Loc(0)]),
+                Yield([Loc(0), Loc(0)]),
+                seq([Lit(WNat, 9), Write(Place(Loc(1), Nil), Loc(0)), Read(Place(Loc(2), Nil))], Ret([Arg(0)])))))
+}
+
+theorem bug11_refused(): check_fn([bug11_dup_write_view_yield()], 0) = None { refl }

@@ -254,14 +254,42 @@ theorem cst_real_anc_of_push_views_new(s: CSt, wf: CStWf(s), real0, real_new: VE
 
 // General helper: pushing a synced view level (`KView`) with entries `new_ents`
 // from a synced state (`s.pending() = False`) preserves `InvAt`.
+// The pushed-view selector `λ z => z.lvl = next ? real_new(z) : real0(z)`
+// read at a new entry (level `next`) and at an old one (level below `next`).
+theorem real_push_new(s: CSt, real0, real_new: VEnt → Bool, ev: VEnt, el: ev.lvl = s.next(),
+    r: (match ev.lvl.same(s.next()) { True => real_new(ev), False => real0(ev) }) = True): real_new(ev) = True
+{
+    j(j(sym(el), λ q _ => q.same(s.next()) = True, (s.next()).same_self()), λ b _ => (match b { True => real_new(ev), False => real0(ev) }) = True, r)
+}
+
+theorem real_push_old(s: CSt, wf: CStWf(s), real0, real_new: VEnt → Bool, ev: VEnt, mv: Mem(ev, s.views),
+    r: (match ev.lvl.same(s.next()) { True => real_new(ev), False => real0(ev) }) = True): real0(ev) = True
+{
+    let lt1: (ev.lvl < s.next()) = (wf.view_ok(ev, mv)).left;
+    j(nat_same_ne(ev.lvl, s.next(), λ eq => { omega(lt1, eq) }), λ b _ => (match b { True => real_new(ev), False => real0(ev) }) = True, r)
+}
+
+// A view-of-view's new entry that is real (the image of the parent's first
+// real entry `h`) refers to a live object: `h`'s.
+theorem view_real_new_live(s: CSt, real0: VEnt → Bool, l: Nat, g_at: List<Step>, md: Mode, h: VEnt,
+    fr: s.first_real(real0, l) = Some(h), mh: Mem(h, s.views), rh: real0(h) = True, z: VEnt,
+    rn: (match s.first_real(real0, l) { Some(h0) => z.same_all(VEnt(s.next(), h0.obj, h0.reg ++ g_at, md, l, g_at, True)), None => False }) = True):
+    obj_live_role(s, real0, z.obj)
+{
+    let eqz: (z = VEnt(s.next(), h.obj, h.reg ++ g_at, md, l, g_at, True)) =
+        vent_same_all_sound(z, VEnt(s.next(), h.obj, h.reg ++ g_at, md, l, g_at, True),
+            j(fr, λ oh _ => (match oh { Some(h0) => z.same_all(VEnt(s.next(), h0.obj, h0.reg ++ g_at, md, l, g_at, True)), None => False }) = True, rn));
+    Inr(Exists(h, ⟨mh, ⟨sym(cong_fn(λ (q: VEnt) => q.obj, eqz)), rh⟩⟩))
+}
+
 theorem inv_push_view_wf(s: CSt, wf0: CStWf(s), l: Nat, lt: l < s.na + s.nd, not_plain_l: ¬(s.role(l) = KPlain),
-    g_code: Shape, g_at: List<Step>, md: Mode,
+    g_code: Shape, g_at: List<Step>, md: Mode, real0, real_new: VEnt → Bool,
     at_ok: (k: Nat) → Mem(k, Steps::lvls(g_at)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain),
     new_ents: List<VEnt>,
     ne_nonempty: Exists<VEnt>(λ en => Mem(en, new_ents)),
     ne_shape: (en: VEnt) → Mem(en, new_ents) →
         (en.lvl = s.next()) ∧ (en.mode = md) ∧ (en.par = l) ∧ (en.at = g_at) ∧ (en.back = True) ∧
-        (en.obj < s.nobj) ∧ obj_live_role(s, en.obj) ∧ (md = Writing → obj_writes(s, en.obj)) ∧
+        (en.obj < s.nobj) ∧ (real_new(en) = True → obj_live_role(s, real0, en.obj)) ∧ (md = Writing → obj_writes(s, en.obj)) ∧
         ((k: Nat) → Mem(k, Steps::lvls(en.reg)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain)),
     ne_wr_uniq: md = Writing → Exists<VEnt>(λ en => new_ents = [en]),
     ne_wr_par: (en: VEnt) → Mem(en, new_ents) → md = Writing →
@@ -409,7 +437,7 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     inv0: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref),
     np: s.pending() = False,
     l: Nat, lt: l < s.na + s.nd, live_l: ¬(s.role(l) = KGone), not_plain_l: ¬(s.role(l) = KPlain),
-    g_code: Shape, g_at: List<Step>, md: Mode,
+    g_code: Shape, g_at: List<Step>, md: Mode, real_new: VEnt → Bool,
     at_ok: (k: Nat) → Mem(k, Steps::lvls(g_at)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain),
     fit_at: Sel::fit(tys, strs, Steps::sels(g_at, env_ws(tys, e)), env_lvl(tys, e, l)) = True,
     d_code: (Sel::read_at(tys, strs, Steps::sels(g_at, env_ws(tys, e)), env_lvl(tys, e, l))).code = g_code,
@@ -417,13 +445,12 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
     ne_nonempty: Exists<VEnt>(λ en => Mem(en, new_ents)),
     ne_shape: (en: VEnt) → Mem(en, new_ents) →
         (en.lvl = s.next()) ∧ (en.mode = md) ∧ (en.par = l) ∧ (en.at = g_at) ∧ (en.back = True) ∧
-        (en.obj < s.nobj) ∧ obj_live_role(s, en.obj) ∧ (md = Writing → obj_writes(s, en.obj)) ∧
+        (en.obj < s.nobj) ∧ (real_new(en) = True → obj_live_role(s, inv0.real, en.obj)) ∧ (md = Writing → obj_writes(s, en.obj)) ∧
         ((k: Nat) → Mem(k, Steps::lvls(en.reg)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain)),
     ne_wr_uniq: md = Writing → Exists<VEnt>(λ en => new_ents = [en]),
     ne_wr_par: (en: VEnt) → Mem(en, new_ents) → md = Writing →
         ((o: Nat) → (a: Acc) → s.role(l) = KHold(o, a) → (en.obj = o) ∧ (en.reg = g_at)) ∧
         ((e0: VEnt) → Mem(e0, s.views) → e0.lvl = l → (en.obj = e0.obj) ∧ (en.reg = e0.reg ++ g_at) ∧ (e0.mode = Writing)),
-    real_new: VEnt → Bool,
     ne_wr_real: (en: VEnt) → Mem(en, new_ents) → md = Writing → real_new(en) = True,
     ne_real_uniq: (e1, e2: VEnt) → Mem(e1, new_ents) → Mem(e2, new_ents) → real_new(e1) = True → real_new(e2) = True → e1 = e2,
     ne_cell_ref: (r: Ref) → (renv_lvl(tys, m.env, l)).v = Refer(r) →
@@ -466,16 +493,19 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             Inl(mn) => λ k mk => (at_ok(k, j((ne_shape(ev, mn)).right.right.right.left, λ xs _ => Mem(k, Steps::lvls(xs)), mk))).left,
             Inr(mo) => λ k mk => ((inv0.wf.view_ok(ev, mo)).right.right.right.right.left(k, Inr(mk))).left,
         });
-    let wf1 = inv_push_view_wf(s, inv0.wf, l, lt, not_plain_l, g_code, g_at, md, at_ok, new_ents, ne_nonempty, ne_shape, ne_wr_uniq, ne_wr_par);
-    let live_back: ((o: Nat) → obj_live_role(s1, o) → obj_live_role(s, o)) = λ o lv => match lv {
+    let wf1 = inv_push_view_wf(s, inv0.wf, l, lt, not_plain_l, g_code, g_at, md, inv0.real, real_new, at_ok, new_ents, ne_nonempty, ne_shape, ne_wr_uniq, ne_wr_par);
+    let real1 = λ (z: VEnt) => match z.lvl.same(s.next()) { True => real_new(z), False => inv0.real(z) };
+    let live_back: ((o: Nat) → obj_live_role(s1, real1, o) → obj_live_role(s, inv0.real, o)) = λ o lv => match lv {
         Inl(eh) => {
             let ne: ¬(eh.witness = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_new))), eh.proof.right.proof));
             let lt0: (eh.witness < s.na + s.nd) = { let h = eh.proof.left; omega(h, eq_sum, ne) };
             Inl(Exists(eh.witness, ⟨lt0, Exists(eh.proof.right.witness, trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_old_ok(eh.witness, lt0))), eh.proof.right.proof))⟩))
         },
         Inr(ev) => match list_mem_app_elim(ev.witness, new_ents, s.views, ev.proof.left) {
-            Inl(mn) => j(ev.proof.right, λ o0 _ => obj_live_role(s, o0), (ne_shape(ev.witness, mn)).right.right.right.right.right.right.left),
-            Inr(mo) => Inr(Exists(ev.witness, ⟨mo, ev.proof.right⟩)),
+            Inl(mn) => j(ev.proof.right.left, λ o0 _ => obj_live_role(s, inv0.real, o0),
+                (ne_shape(ev.witness, mn)).right.right.right.right.right.right.left(
+                    real_push_new(s, inv0.real, real_new, ev.witness, ne_lvl(ev.witness, mn), ev.proof.right.right))),
+            Inr(mo) => Inr(Exists(ev.witness, ⟨mo, ⟨ev.proof.right.left, real_push_old(s, inv0.wf, inv0.real, real_new, ev.witness, mo, ev.proof.right.right)⟩⟩)),
         },
     };
     let writes_back: ((o: Nat) → obj_writes(s1, o) → obj_writes(s, o)) = λ o ow => match ow {
@@ -514,7 +544,8 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                     trans(inv0.coded(k, lt0, λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, veq), eg))), sym(cong_fn(λ (cv: CVar) => cv.code, veq))))
             },
         },
-        // obj_live
+        // real, obj_live
+        real1,
         λ o r lv hr => {
             let ol = inv0.obj_live(o, r, live_back(o, lv), hr);
             ⟨ol.left, ⟨λ ow => ol.right.left(writes_back(o, ow)), ol.right.right⟩⟩
@@ -763,8 +794,7 @@ theorem inv_push_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
             };
             Exists(vl, ⟨get_vl, ⟨dyn_fits_refl(tys, strs, vl), ag_k⟩⟩)
         },
-        // real & views_apart
-        λ z => match z.lvl.same(s.next()) { True => real_new(z), False => inv0.real(z) },
+        // views_apart
         λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw => {
             let real1 = λ (z: VEnt) => match z.lvl.same(s.next()) { True => real_new(z), False => inv0.real(z) };
             let r_new: ((en: VEnt) → Mem(en, new_ents) → real1(en) = True → real_new(en) = True) = λ en mn ren =>
@@ -1195,15 +1225,15 @@ theorem view_sound_hold_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
             j(sym(e_eq), λ dv _ => Sel::fit(tys, p.strs, Steps::sels(pl.steps, Env::ixs(tys, e)), dv) = True, rd.right.right.right.right.left));
     let ne_e = VEnt(s.next(), o, g.at, md, l, g.at, True);
     let inv1 = inv_push_view(tys, p.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, np, l, lt, λ eg => absurd(trans(sym(eh), eg)), λ ep => absurd(trans(sym(eh), ep)),
-        g.code, g.at, md, at_ok, fit_at, trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, sym(d_eq)), rd.right.left), [ne_e],
+        g.code, g.at, md, λ _ => True, at_ok, fit_at, trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, sym(d_eq)), rd.right.left), [ne_e],
         Exists(ne_e, Inl(refl)),
         λ en mn => {
             let eq = match mn { Inl(e0) => e0, Inr(no) => false_elim(no) };
             j(sym(eq), λ z _ => (z.lvl = s.next()) ∧ (z.mode = md) ∧ (z.par = l) ∧ (z.at = g.at) ∧ (z.back = True) ∧
-                (z.obj < s.nobj) ∧ obj_live_role(s, z.obj) ∧ (md = Writing → obj_writes(s, z.obj)) ∧
+                (z.obj < s.nobj) ∧ (True = True → obj_live_role(s, inv0.real, z.obj)) ∧ (md = Writing → obj_writes(s, z.obj)) ∧
                 ((k: Nat) → Mem(k, Steps::lvls(z.reg)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain)),
                 ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨inv0.wf.hold_bound(l, o, a, lt, eh),
-                 ⟨Inl(Exists(l, ⟨lt, Exists(a, eh)⟩)), ⟨λ mw => Inl(Exists(l, ⟨lt, Exists(a, ⟨eh, mw_a(mw)⟩)⟩)), at_ok⟩⟩⟩⟩⟩⟩⟩⟩)
+                 ⟨λ _ => Inl(Exists(l, ⟨lt, Exists(a, eh)⟩)), ⟨λ mw => Inl(Exists(l, ⟨lt, Exists(a, ⟨eh, mw_a(mw)⟩)⟩)), at_ok⟩⟩⟩⟩⟩⟩⟩⟩)
         },
         λ _ => Exists(ne_e, refl),
         λ en mn _ => {
@@ -1214,7 +1244,6 @@ theorem view_sound_hold_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
             },
             λ e0 me0 e0l => false_elim(absurd(trans(sym(eh), trans(cong_fn(λ q => s.role(q), sym(e0l)), (inv0.wf.view_ok(e0, me0)).right.left))))⟩
         },
-        λ _ => True,
         λ _ _ _ => refl,
         λ e1 e2 m1 m2 _ _ => trans(match m1 { Inl(e0) => e0, Inr(no) => false_elim(no) }, sym(match m2 { Inl(e0) => e0, Inr(no) => false_elim(no) })),
         λ r erf => {
@@ -1587,8 +1616,10 @@ theorem view_sound_view_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
                 j(sym(pw.proof.right.right.left), λ xs0 _ => Mem(VEnt(s.next(), e0.obj, e0.reg ++ g.at, Writing, l, g.at, True), xs0), Inl(refl)))
         },
     }(refl);
+    let rnw = λ (z: VEnt) => match s.first_real(inv0.real, l) { Some(h) => z.same_all(VEnt(s.next(), h.obj, h.reg ++ g.at, md, l, g.at, True)), None => False };
+    let fr0 = inv_first_real(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, ek);
     let inv1 = inv_push_view(tys, p.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, np, l, lt, λ eg => absurd(trans(sym(ek), eg)), λ ep => absurd(trans(sym(ek), ep)),
-        g.code, g.at, md, at_ok, fit_at, trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, sym(d_eq)), rd.right.left), new_ents, ne_nonempty,
+        g.code, g.at, md, rnw, at_ok, fit_at, trans(cong_fn(λ (dv: Dyn(tys)) => dv.code, sym(d_eq)), rd.right.left), new_ents, ne_nonempty,
         λ en mn => {
             let og = view_orig_en(s, l, g.at, md, new_ents, pls, if_wr, if_rd, en, mn);
             let e0 = og.witness;
@@ -1596,10 +1627,11 @@ theorem view_sound_view_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
             let ok0 = inv0.wf.view_ok(e0, mv0);
             let eq_en = og.proof.right.right.right.left;
             j(sym(eq_en), λ z _ => (z.lvl = s.next()) ∧ (z.mode = md) ∧ (z.par = l) ∧ (z.at = g.at) ∧ (z.back = True) ∧
-                (z.obj < s.nobj) ∧ obj_live_role(s, z.obj) ∧ (md = Writing → obj_writes(s, z.obj)) ∧
+                (z.obj < s.nobj) ∧ (rnw(z) = True → obj_live_role(s, inv0.real, z.obj)) ∧ (md = Writing → obj_writes(s, z.obj)) ∧
                 ((k: Nat) → Mem(k, Steps::lvls(z.reg)) → (k < s.na + s.nd) ∧ (s.role(k) = KPlain)),
                 ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨ok0.right.right.left,
-                 ⟨Inr(Exists(e0, ⟨mv0, refl⟩)),
+                 ⟨λ rn => view_real_new_live(s, inv0.real, l, g.at, md, fr0.witness, fr0.proof.left, fr0.proof.right.left, fr0.proof.right.right.right,
+                     VEnt(s.next(), e0.obj, e0.reg ++ g.at, md, l, g.at, True), rn),
                   ⟨λ mw => Inr(Exists(e0, ⟨mv0, ⟨refl, og.proof.right.right.right.right.right(mw)⟩⟩)),
                    λ k mk => match list_mem_app_elim(k, Steps::lvls(e0.reg), Steps::lvls(g.at), j(steps_lvls_app(e0.reg, g.at), λ ls _ => Mem(k, ls), mk)) {
                        Inl(m1) => ok0.right.right.right.right.left(k, Inl(m1)),
@@ -1621,7 +1653,6 @@ theorem view_sound_view_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
                    trans(cong_fn(λ (z: VEnt) => z.mode, eq2), pw.proof.right.left)⟩⟩
              }⟩
         },
-        λ z => match s.first_real(inv0.real, l) { Some(h) => z.same_all(VEnt(s.next(), h.obj, h.reg ++ g.at, md, l, g.at, True)), None => False },
         λ en mn mw => {
             let pw = if_wr(mw);
             let e0 = pw.witness;
