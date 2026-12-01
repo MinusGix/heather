@@ -1,6 +1,6 @@
 ---
 title: A field's expected type loses an equation when the callee's type argument is inferred
-status: open
+status: closed
 labels: [elaboration,defect,records]
 area: language
 created: 2026-12-01
@@ -46,3 +46,26 @@ Done when `v4` checks, the `real_fn` variant is not refused by the kernel,
 and a test pins both (an inferred type argument under a two-argument type
 application inside a dependent field), with a negative control that a
 genuinely different second argument is still refused.
+
+## Log
+
+- 2026-12-01: Fixed. The per-instantiation code was innocent: it was minted
+  correctly for a *wrongly inferred* predicate. `u4(0, Ex2(w, p))` defers
+  the numeral `0` (it waits on a later argument for its carrier), so `?A`
+  is still open when `Ex2(w, p)` comes, and the argument is inferred blind
+  (`Inductives::infer_ctor_values`). That reads the field `pf: P(w)` against
+  `p`'s type `Pair<Nat, w = w>` with the unifier, and the aligned spine's
+  higher-kinded guess took `?P := Pair<Nat>`, pairing `w` with the equation.
+  `infer_ctor_values` passed no slot types (`&[]`), so `SolutionCheck`
+  never held the guess to `P`'s declared `A → Type` — a `Type → Type`
+  solution went through, and `build_ctor` was handed `Ex2<Nat>(Pair<Nat>)`,
+  whose field is `Pair<Nat, w>`. Now the value telescope's declared types
+  are passed (in the same scratch world, earlier parameters as their slots);
+  the guess is refused, the constructor reports `P` uninferable, the call
+  re-plans the argument as deferred, the numeral falls back to `Nat`, and
+  `Ex2(w, p)` is checked at the solved domain. Standalone `Ex2(w, p)` with
+  nothing to check it against is now "cannot infer the value argument `P`"
+  instead of a mismatch against `Pair<Nat, w>`. Tests:
+  `lib/_tests/lang/constructor_value_inference_tests.hthr` (the repro, the
+  `∃`/`∧` form, the ordered-field section form, and negative controls with a
+  genuinely different second argument).
