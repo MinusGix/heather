@@ -386,8 +386,14 @@ theorem end_to_end(tys: Nat → Type): EndToEndAll(tys) {
 // primitive call, no multiply, no arithmetic below 64 bits; no copy of a
 // sequence (a read of a whole sequence, or of a sequence part as a value);
 // a call lends a sequence only to read or write, and answers no object made
-// or given back. The codes are followed as the checker follows them
-// (`Shape::steps_ok`), along each path, what follows a join in each arm.
+// or given back; a view is of a sequence (C2: a view of a word or a record
+// has no slots here); a place steps only through codes laid out for the
+// step, its indices word variables or literals (C3: a window's code need
+// not be laid out); a function the world answers is not placed
+// (`PlaceComplete`'s premise, C4: the checker does not look into it). The
+// codes are followed as `place` follows them (`CEnv::walk`, which is
+// `Shape::steps_ok` where both answer), along each path, what follows a
+// join in each arm.
 
 fn Shape::placeable(tys: Nat → Type, strs: Strs(tys), c: Shape) → Bool {
     match c.word_size() { Some(_) => True, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => True, LRecord(_) => True, LNone => False } }
@@ -407,7 +413,42 @@ fn CEnv::get(self e: CEnv, v: Var) → Option<Shape> {
 
 fn CEnv::push_all(self e: CEnv, cs: List<Shape>) → CEnv { CEnv(e.na, e.codes ++ cs) }
 
-fn CEnv::target(tys: Nat → Type, strs: Strs(tys), self e: CEnv, p: body::Place) → Option<Shape> { e.get(p.root).and_then(λ c => Shape::steps_ok(tys, strs, p.steps, c)) }
+// An index: a literal, or a variable holding a word (as `PEnv::atom` reads it).
+fn CEnv::ix_ok(self e: CEnv, a: Atom) → Bool {
+    match a {
+        Lit(_) => True,
+        Var(w) => match e.get(match (w + 1).leb(e.na) { True => Arg(w), False => Loc(w - e.na) }) { Some(c) => c.word_size().is_some(), None => False },
+    }
+}
+
+// A place's steps through codes laid out for them, as `PEnv::walk` takes
+// them: the code reached.
+fn CEnv::walk(tys: Nat → Type, strs: Strs(tys), self e: CEnv, xs: List<Step>, c: Shape) → Option<Shape> {
+    match xs {
+        Nil => Some(c),
+        Cons(x, rest) => match x {
+            SElem(a) => match Shape::layout(tys, strs, c) {
+                LSeq(el, _, _) => match e.ix_ok(a) { True => e.walk(tys, strs, rest, el), False => None },
+                LRecord(_) => None,
+                LNone => None,
+            },
+            SWindow(lo, n) => match Shape::layout(tys, strs, c) {
+                LSeq(_, _, win) => match win { Some(wc) => match e.ix_ok(lo) && e.ix_ok(n) { True => e.walk(tys, strs, rest, wc), False => None }, None => None },
+                LRecord(_) => None,
+                LNone => None,
+            },
+            SField(i) => match Shape::layout(tys, strs, c) {
+                LRecord(fs) => match fs.nth(i) { Some(fc) => e.walk(tys, strs, rest, fc), None => None },
+                LSeq(_, _, _) => None,
+                LNone => None,
+            },
+            SKey(_, _) => None,
+            SVariant(_) => None,
+        },
+    }
+}
+
+fn CEnv::target(tys: Nat → Type, strs: Strs(tys), self e: CEnv, p: body::Place) → Option<Shape> { e.get(p.root).and_then(λ c => e.walk(tys, strs, p.steps, c)) }
 
 fn Param::fragment(tys: Nat → Type, strs: Strs(tys), p: Param) → Bool {
     Shape::placeable(tys, strs, p.code) && match p.code.word_size() { Some(_) => True, None => match p.mode { ByTake => False, ByRead => True, ByWrite => True } }
@@ -429,13 +470,14 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
         Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         // A sequence written whole would be a typed copy.
-        Stmt::Write(_, v) => e.get(v).and_then(λ c => match c.word_size() { Some(_) => Some(Nil), None => None }),
-        Stmt::Back(_, _) => Some(Nil),
+        Stmt::Write(p, v) => e.target(tys, strs, p).and_then(λ _ => e.get(v).and_then(λ c => match c.word_size() { Some(_) => Some(Nil), None => None })),
+        Stmt::Back(p, v) => e.target(tys, strs, p).and_then(λ _ => e.get(v).map(λ _ => Nil)),
         Stmt::Len(p, w) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) {
             LSeq(_, _, _) => match (SWord(w)).is_wide() { True => Some([SWord(w)]), False => None },
             LRecord(_) => None, LNone => None,
         }),
-        View(p, _) => e.target(tys, strs, p).map(λ c => [c]),
+        // A view of a sequence: its reference and length (C2).
+        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => None, LNone => None }),
         Take(p) => match p.steps {
             Nil => e.get(p.root).map(λ c => [c]),
             Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
@@ -493,13 +535,13 @@ fn Func::fragment(self fn_: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat 
 
 // `place` is complete on the fragment: every checked function in it, in a
 // program all of whose functions are, is placed. A call in the fragment is
-// to one of the program's functions (`prim_or_past`).
+// to one of the program's functions (`prim_or_past`), and none of them is
+// a primitive (C4: `check` answers a primitive from its signature alone).
 fn PlaceComplete(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool) → Type {
-    (fs: List<Func>) → ((g: Nat) → g < fs.len() → Exists<Owes>(λ d => check(tys)(strs, λ g2 => (funcs_at(fs)(g2)).sig, prim, λ _ => True, g, funcs_at(fs)(g)) = Some(d)) ∧
+    (fs: List<Func>) → ((g: Nat) → g < fs.len() → (prim(g) = False) ∧ Exists<Owes>(λ d => check(tys)(strs, λ g2 => (funcs_at(fs)(g2)).sig, prim, λ _ => True, g, funcs_at(fs)(g)) = Some(d)) ∧
         ((funcs_at(fs)(g)).fragment(tys, strs, λ g2 => (funcs_at(fs)(g2)).sig, prim_or_past(prim, fs.len())) = True)) →
     Exists<Program>(λ placed => place(tys, strs, prim, fs) = Some(placed))
 }
-
 
 // ---------------------------------------------------------------------------
 // The stages of `placement_sound` (types only; docs/language/ownership-design.md

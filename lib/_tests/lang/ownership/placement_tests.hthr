@@ -717,3 +717,54 @@ fn loop_view_f() → Func {
 theorem loop_view_outside(): Pair(why([loop_view_f()], 0), Pair((loop_view_f()).fragment(tys(), strs(), sigs_of([loop_view_f()]), prim_or_past(no_prim(), 1)),
         (placed([loop_view_f()])).is_some()))
     = Pair(None, Pair(False, False)) { refl }
+
+// C2 (`PlaceComplete`): a view of a word (or of a record) is checked, but
+// `place` gives a view the slots of a sequence only, a reference and its
+// length. The fragment leaves it out (a view is of a sequence).
+fn view_word_f() → Func { Func(Sig([rd(0)], Nil), seq([View(el(Arg(0), Lit(0)), Reading)], Ret(Nil))) }
+
+theorem view_word_outside(): Pair(why([view_word_f()], 0), Pair((view_word_f()).fragment(tys(), strs(), sigs_of([view_word_f()]), prim_or_past(no_prim(), 1)),
+        (placed([view_word_f()])).is_some()))
+    = Pair(None, Pair(False, False)) { refl }
+
+// C3 (`PlaceComplete`): a window's code need not be laid out. Here the
+// buffer's windows are records of a word and an opaque part, so a read of
+// a window's first field is checked (the checker follows `Shape::steps_ok`)
+// while `place` has no layout to walk. The fragment follows the codes as
+// `place` does (`CEnv::walk`).
+fn tys3() → Nat → Type { λ k => match k { Zero => List<u8>, Succ(j) => match j { Zero => Pair<u64, Bool>, Succ(_) => Bool } } }
+
+fn win3() → Win(tys3(), List<u8>) {
+    Win(SNamed(1), λ _ => 1, λ _ _ _ => Pair(BitVec::ofNat(0), True), λ xs _ _ _ => xs, λ _ _ _ => True, λ _ _ _ => True)
+}
+
+fn strs3() → Strs(tys3()) {
+    λ k => match k {
+        Zero => Struct(Object, None, Sequence(Seq::words(tys3(), u8_s(), BitVec::ofNat(0), Some(win3())))),
+        Succ(j) => match j {
+            Zero => Struct(Plain, None, Record([Field(u64_s(), λ (p: Pair<u64, Bool>) => p.fst, λ (p: Pair<u64, Bool>) x => Pair(x, p.snd)),
+                Field(SNamed(2), λ (p: Pair<u64, Bool>) => p.snd, λ (p: Pair<u64, Bool>) x => Pair(p.fst, x))])),
+            Succ(_) => Struct(Plain, None, Opaque),
+        },
+    }
+}
+
+fn window_field_f() → Func {
+    Func(Sig([rd(0), word_p()], [word_r()]), seq([Read(Place(Arg(0), [SWindow(Var(1), Var(1)), SField(0)]))], Ret([Loc(0)])))
+}
+
+theorem window_field_outside(): Pair((window_field_f()).refusal(tys3(), strs3(), λ _ => (window_field_f()).sig, no_prim(), λ _ => True, 0),
+        Pair((window_field_f()).fragment(tys3(), strs3(), λ _ => (window_field_f()).sig, prim_or_past(no_prim(), 1)),
+        (place(tys3(), strs3(), no_prim(), [window_field_f()])).is_some()))
+    = Pair(None, Pair(False, False)) { refl }
+
+// C4 (`PlaceComplete`): `check` answers a function the world answers (a
+// primitive) from its signature alone, so its body is not looked into,
+// while `place` places every function's body. `PlaceComplete` asks that no
+// function of the program is a primitive.
+fn prim_body_f() → Func { Func(Sig(Nil, [word_r()]), Ret(Nil)) }
+
+theorem prim_body_unchecked(): Pair((check(tys())(strs(), sigs_of([prim_body_f()]), λ _ => True, λ _ => True, 0, prim_body_f())).is_some(),
+        Pair((prim_body_f()).fragment(tys(), strs(), sigs_of([prim_body_f()]), prim_or_past(λ _ => True, 1)),
+        (place(tys(), strs(), λ _ => True, [prim_body_f()])).is_some()))
+    = Pair(True, Pair(True, False)) { refl }
