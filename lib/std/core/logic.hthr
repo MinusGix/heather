@@ -108,9 +108,11 @@ theorem or_resolve<P, Q>(h: P ∨ Q, nq: ¬Q): P {
 // Branching on a disjunction to pick a *value* — the `Or` counterpart of
 // `list_algos`'s old `ins_pick` and the successor to `algebra`'s `cmp_pick`, which
 // picked on a `Bool`. It is a `fn` and NOT a `theorem` for a reason that is
-// easy to lose: a `theorem` is opaque, so `or_elim` above — which computes the
-// same thing — never unfolds in conversion, and `max_of(2, 5) = 5` would stop
-// being `refl`. Deciding is computation, so its eliminator has to be a `fn`.
+// easy to lose: a theorem's proof is opened only under an elimination stuck on
+// it, and `max_of(2, 5) = 5` compares the picked value itself, so with
+// `or_elim` above — which computes the same thing — in its place the equation
+// would stop being `refl`. Deciding is computation, so its eliminator has to
+// be a `fn` (docs/kernel/theorem-witness-unfolding-design.md §7).
 //
 // The right side is the FIRST result and the left the second, matching
 // `cmp_pick`'s `False => x, True => y` so that `Inl` (the relation holds)

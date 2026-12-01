@@ -1,7 +1,8 @@
 # Theorem witnesses compute: sealed proofs, unsealed where they are eliminated
 
-Status: landed 2026-10-16. Owner: `issues/theorem-witness-unfolding.md`
-(option D). Tests: `crates/kernel/tests/sealed.rs` (both machines, the
+Status: landed 2026-10-16; deciders checked and kept as `fn`s 2026-12-01
+(§7). Owner: `issues/theorem-witness-unfolding.md` (option D, closed).
+Tests: `crates/kernel/tests/sealed.rs` (both machines, the
 checking position, the negative controls), `crates/elab/tests/slice_replay.rs`
 (the edit firewall, in a module and across a module image),
 `crates/cache/tests/end_to_end.rs` (the verdict store),
@@ -145,10 +146,62 @@ elaborated.
 - **Lazy proofs on a cold run** ([[sealed-proof-cold-and-glue]]). A cold
   run's own proofs stay in memory, and the value machine loads a lazy proof
   when it glues it, before a comparison may decide on the spine.
-- **Deciders.** `le_dec`, `or_pick` and the other deciders are `fn`s by a
-  rule written when a theorem never unfolded (docs/library/nat-order-design.md,
-  docs/language/classes/decide-class-design.md). A decision's statement carries data, so as
-  theorems they would now be kept and opened where matched on. This round
-  leaves them as they are: nothing needs the change, and whether every place
-  a decision is used is an elimination (rather than, say, a comparison of
-  two decisions) has not been checked.
+- **Consumers outside the kernel's checks**
+  ([[sealed-proof-consumers-outside-kernel]]): the untrusted evaluator, the
+  `unfold`/`body` tactic primitives and goal-motive synthesis do not see a
+  sealed proof, so §7's probes fail or fall back there.
+
+## 7. Deciders stay `fn`s
+
+`le_dec`, `or_pick` and the library's other deciders (about forty
+`…_dec` functions, `Decide::dec`, `DecEq::eq_dec`) are `fn`s by a rule
+written when a theorem never unfolded (docs/library/nat-order-design.md §2,
+docs/language/classes/decide-class-design.md §4). A decision's statement
+carries data, so as a theorem a decider would now be kept and opened where
+it is matched on. Checked 2026-12-01 whether that makes the rule obsolete;
+it does not.
+
+**Not every use is an elimination.**
+
+- A *picker* is compared by the value it picks: `max_of(2, 5) = 5` converts
+  `or_pick(le_dec(2, 5), 2, 5)` with `5`. That is an application, never
+  opened (§3), so a theorem picker still fails with `NotConvertible` (probed
+  with a theorem `or_pick` over a theorem decider: rejected; the decider
+  alone as a theorem: `refl` holds, the match in `or_pick` opens it).
+- A decision is compared as a value: `Bool::is_true_dec_yes` states
+  `b.is_true_dec() = Inl(p)`, whose arms are `refl` at a constructor `b`;
+  the call is not under an eliminator there.
+
+**The elaborator and the run machine do not open sealed proofs.**
+
+- Goal-motive synthesis reads the goal reduced and abstracts the stuck
+  positions that are the scrutinee. With `Nat::le_dec` a theorem,
+  `Nat::ldiv_bit_parts` (`match (h + h + 1).le_dec(n)` under a goal that
+  mentions `ldiv_bit(n, h)`, which cases on that call) no longer finds the
+  call, its arms are checked against the unrefined goal, and the 17 later
+  errors in `nat` follow from that one. A minimal probe (a theorem `zdec(n)`, a
+  `fn bitz(n)` casing on it, a `match zdec(n)` proving `IsZ(n) →
+  IsOne(bitz(n))`) fails the same way and passes with `zdec` a `fn`.
+- The untrusted evaluator (`crates/run`) reads only bindings with a body,
+  so a theorem decider is `Stuck("a declaration without a body")` and the
+  read falls back to the kernel's evaluator: seen with `heather eval` on the
+  probe. That machine also runs every tactic (`simp` and `derive`
+  branch on deciders while they run) and `compile-x86`'s reads of the
+  verified lowering, which branches on `Nat::eq_dec`/`le_dec` throughout
+  `lib/native/function_ir/`.
+- `unfold`/`body` refuse a global without a body; the native runtime's
+  reflection reads an operation through its definition with `unfold`
+  (`rt_transfer`).
+
+**Nothing is bought.** What sealing gives is the edit firewall for a proof
+nobody opens. Every client of a decider opens it, by design, so the firewall
+never applies, and each opener instead pays what an opened proof costs: its
+verdict is not stored (§4), its slice is re-elaborated on any edit of the
+decider, and its module image carries a copy of the decider's proof.
+
+So the deciders and their pickers stay `fn`s, and the rule in both library
+docs is restated on these grounds. The gaps above are real for proofs that
+*are* opened (a `creal` witness read by a tactic or `heather eval`, a case
+split on a theorem call reached through a definition) and are tracked as
+[[sealed-proof-consumers-outside-kernel]]; closing them would remove the
+second group of reasons, not the first or the last.
