@@ -1188,8 +1188,8 @@ additions serve it, and neither is specific to it:
   computes by `same`. Before writing anything it views each field and
   refuses a function field, a dependent one, and a named field type with
   no `same_sound` in scope (naming the type and the generator run that
-  would give it one). Not yet: types with parameters (`Ctors` takes only
-  parameterless ones, §19) and `String`/`Char` fields (no `same` there).
+  would give it one). Types with parameters and `String`/`Char` fields
+  came after (§30).
   Adopted for `BVExpr` (`lib/std/tactic/bv_normalize.hthr`), whose
   hand-written `same` and 120-line `same_sound` it replaces.
 
@@ -1253,3 +1253,31 @@ additions serve it, and neither is specific to it:
   `Utf8::ext`). `Char` and `String` are upstream of `derive` (it imports
   them), so their `code_injective`/`chars_injective` stay by hand, as do
   `list`'s `cons_inj`/`nil_ne_cons`.
+- **`decidable_eq` at parameters and text fields.** A field compares by its
+  type's own `same` where one with laws is in scope, else through its
+  `DecEq` instance: `dec_same(x, y)` (`or_bit` of `eq_dec`) with
+  `dec_same_self`/`dec_same_sound` from `or_bit_reflects`, all in
+  `derive.hthr`. So `Char` and `String` fields derive (`string.hthr` gains
+  the missing `DecEq<String>`), and so does a type with parameters, written
+  as its type former, `generate decidable_eq(λ (A: Type) => Tree<A>);`: a
+  bare `Tree` does not elaborate as a term, and the `λ`'s binders, opened
+  (`Open` on an `HLam`), give `Tree<A0>` to run `Ctors` on (it reads any
+  applied non-indexed inductive; §19's "parameterless" was about the bare
+  name). Every member takes `<A0: DecEq, …>`; a parameter-typed field and
+  any field type without a `same` go through `DecEq`; `same_reflects` passes
+  its laws as `λ`s at the applied type; and the `Decide` instance's `dec`
+  names `T::eq_dec` (a receiver call is ambiguous with `DecEq<T>`'s member
+  at a generic type).
+- **Why the core types still write their laws by hand**
+  (`issues/derive-for-core-types.md`, closed). `derive`'s own text needs
+  them: each string literal in a generator elaborates with `decide` at
+  `char::scalar` (so that instance precedes any generator), and `derive`
+  compares names with `String` equality, which is `string_eq_dec` over
+  `list_eq_dec` and `char_eq_dec`, i.e. `chars_injective`, `cons_eq`,
+  `nil_ne_cons`/`cong_head`/`cong_tail` and `code_injective`. Moving those
+  laws below a module that imports `derive` would put `tactic` and `derive`
+  in the closure of every module that compares characters or strings (52
+  import `char`), the opposite of small closures; a `String`-free protocol
+  would rewrite `tactic.hthr` and the host's string reads. A downstream
+  module restating them by generator would only duplicate the hand forms
+  the core still needs.
