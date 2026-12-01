@@ -2288,7 +2288,6 @@ theorem cst_slots_spec(s0: CSt, sig: Sig, xs: List<Var>, ws: List<Nat>):
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Section 3b: View-list prefix, `ents`, `anc_of`, and `Steps::apart` helpers
 

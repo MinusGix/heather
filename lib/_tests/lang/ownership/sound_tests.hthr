@@ -1,0 +1,7 @@
+// `check_sound` (lib/lang/ownership/sound.hthr), cited as a client would:
+// the checker's verdict gives every checked function's safety.
+import verdict;
+import checker;
+import sound;
+
+theorem check_sound_cited(tys: Nat → Type): CheckSound(tys, checker::check(tys)) { sound::check_sound(tys) }

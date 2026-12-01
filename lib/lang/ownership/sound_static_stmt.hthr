@@ -1677,7 +1677,6 @@ theorem apart_args_diff_hold_s(s0: CSt,
     }
 }
 
-
 // A copy of `cst_call_post_wf` (sound_call_post.hthr) with the argument check
 // read statically (`apart_args_diff_hold_s`) instead of through its residuals.
 theorem cst_call_post_wf_s(tys: Nat → Type, strs: Strs(tys),
@@ -2285,8 +2284,6 @@ theorem cst_call_post_wf_s(tys: Nat → Type, strs: Strs(tys),
         view_write_par_not_plain := wf_write_par_not_plain,
     ), ents_old⟩
 }
-
-
 
 // ---------------------------------------------------------------------------
 // A call's lends, statically: an owned holder moved is set gone, the rest kept

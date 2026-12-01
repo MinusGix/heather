@@ -167,7 +167,6 @@ theorem sj_lt_le_zero_absurd(a, b: Nat, h1: a < b, h2: b <= 0): False { omega(h1
 theorem sj_lt_le_succ_le(a, b, f: Nat, h1: a < b, h2: b <= Succ(f)): a <= f { omega(h1, h2) }
 theorem sj_lt_succ_self(f: Nat): f < Succ(f) { omega }
 
-
 // ---------------------------------------------------------------------------
 // What `keeps_place` and `keeps_atom` say
 

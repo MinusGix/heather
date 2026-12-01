@@ -91,7 +91,6 @@ theorem cpa_real_anc_singleton_false(s0: CSt, real0: VEnt → Bool, l_w, k: Nat,
         cst_real_anc_of_false_of_anc_false(s0, real0, e_w, s0.na + s0.nd, k, h_na))
 }
 
-
 theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
     h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
     s0, s2, s3: CSt, sig: Sig, xs: List<Var>, n: Nat,
@@ -899,18 +898,18 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
             Dyn::Fits(tys, cx.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e3, l))
         {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have rh1: (s1.role(l) = KHold(o, a0)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), rh);
                 have rh0: (s0.role(l) = KHold(o, a0)) = trans(sym(lend_rel_role_live(s0, s1, ca.lend_rel, l, ltb, λ eg => absurd(trans(sym(rh1), eg)))), rh1);
                 j(sym(cpc.e3_old(l, ltb)), λ dv _ => Dyn::Fits(tys, cx.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), dv),
                     cpc.inv0.plain_write_fits(l, o, a0, ltb, rh0, na, cp_lt_of_eq(o, s3.na, s0.na, lto, eq_s3_na)))
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → Dyn::Fits(tys, cx.strs, ds0.nth(o).unwrap_or(Dyn::none(tys)), env_lvl(tys, e3, l)) {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         let res_j = ex_r.witness;
                         have rra = rs_spec.res_at(j, res_j, ex_r.proof);
@@ -942,7 +941,7 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
                         }(rra.right))
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have ex_i = list_lt_nth_some(sig.written(), t, ltt);
@@ -1124,13 +1123,13 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
             };
             // And `k` MUST be `< base`!
             have ltk_base: (k < base) = match eb1: (k + 1).leb(base) as λ b => (k + 1).leb(base) = b → k < base {
-                True => λ et => cp_lt_of_leb(k , base, et),
+                True => λ et => cp_lt_of_leb(k, base, et),
                 False => λ ef => {
-                    have geb: (base <= k) = cp_ge_of_leb_false(k , base, ef);
+                    have geb: (base <= k) = cp_ge_of_leb_false(k, base, ef);
                     false_elim(match eb2: (k + 1).leb(base2) as λ b => (k + 1).leb(base2) = b → False {
                         True => λ et2 => {
                             let j = k - base;
-                            have ltj: (j < n_res) = cp_sub_lt_of_leb(k , base, n_res, geb, et2);
+                            have ltj: (j < n_res) = cp_sub_lt_of_leb(k, base, n_res, geb, et2);
                             have ex_r = list_lt_nth_some(sig.results, j, ltj);
                             let res_j = ex_r.witness;
                             have rra = rs_spec.res_at(j, res_j, ex_r.proof);
@@ -1229,7 +1228,7 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
                             }(refl, rra.right)
                         },
                         False => λ ef2 => {
-                            have geb2: (base2 <= k) = cp_ge_of_leb_false(k , base2, ef2);
+                            have geb2: (base2 <= k) = cp_ge_of_leb_false(k, base2, ef2);
                             let t = k - base2;
                             have ltt: (t < n_wr) = cp_sub_lt_sum(k, base2, n_wr, s3.na + s3.nd, geb2, ltk, eq_s3_sum);
                             have ex_i = list_lt_nth_some(sig.written(), t, ltt);
@@ -1335,8 +1334,6 @@ theorem call_post_views(tys: Nat → Type, cx: Ctx(tys),
                 },
             }
         };
-
-
 
     CallPostViews(
         old_view_apart_write_arg := old_view_apart_write_arg,
@@ -2841,7 +2838,6 @@ theorem call_post_real_props(tys: Nat → Type, cx: Ctx(tys),
             },
         }(refl);
 
-
     CallPostReal(
         inv_write_real := inv_write_real,
         inv_real_uniq := inv_real_uniq,
@@ -2921,16 +2917,16 @@ theorem call_post_agree(tys: Nat → Type, cx: Ctx(tys),
             Exists<Dyn(tys)>(λ vl => (Value::get(tys, cx.strs, a.heap, Refer(r), Nil) = Some(vl)) ∧
                 Dyn::Fits(tys, cx.strs, vl, env_lvl(tys, e3, l)) ∧ AgreeAt(tys, cx.strs, s3, e3, l, vl))
         {
-            True => λ et => call_post_agree_old(tys, cx, h0, act, vs0, ds0, s0, s2, s3, sig, xs, n, e, m, obj_ref, nl, ra, ca, w_out, a, rs_spec, sl_spec, cpc, co, cc, cv, l, r, cp_lt_of_leb(l , base, et), live, evr),
+            True => λ et => call_post_agree_old(tys, cx, h0, act, vs0, ds0, s0, s2, s3, sig, xs, n, e, m, obj_ref, nl, ra, ca, w_out, a, rs_spec, sl_spec, cpc, co, cc, cv, l, r, cp_lt_of_leb(l, base, et), live, evr),
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b →
                     Exists<Dyn(tys)>(λ vl => (Value::get(tys, cx.strs, a.heap, Refer(r), Nil) = Some(vl)) ∧
                         Dyn::Fits(tys, cx.strs, vl, env_lvl(tys, e3, l)) ∧ AgreeAt(tys, cx.strs, s3, e3, l, vl))
                 {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         let res_j = ex_r.witness;
@@ -3023,7 +3019,7 @@ theorem call_post_agree(tys: Nat → Type, cx: Ctx(tys),
                         }(refl)
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have eq_l: (base2 + t = l) = cp_add_sub(base2, l, geb2);
@@ -3430,7 +3426,6 @@ theorem inv_call_post(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.strs
         cong_fn(λ k => s3.role(k), eq_k)
     };
 
-
     let cp: CallPostCtx(tys, cx, h0, act, vs0, ds0, s0, s2, s3, sig, xs, n, e, m, obj_ref, nl, ra, ca, w_out, a, rs_spec, sl_spec) = CallPostCtx(
         sl := sl, inv0 := inv0, np0 := np0, hok := hok, h_code_ok := h_code_ok, h_n := h_n,
         h_lend := h_lend, h_nl_rs := h_nl_rs, h_apart := h_apart, h_ra := h_ra, h_res := h_res, h_slots := h_slots,
@@ -3484,7 +3479,6 @@ theorem inv_call_post(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.strs
         plain_view_has_none := cr.inv_plain_view_has_none,
     ))
 }
-
 
 // ---------------------------------------------------------------------------
 // Section 4: `call_sound` and the 11-arm `stmt_sound` dispatcher

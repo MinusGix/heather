@@ -968,7 +968,6 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
     StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell(Refer(Ref(b_new, Nil)), True), l, lt), Exists(obj_ref1, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e1, m1, obj_ref1), inv1)))
 }
 
-
 // ---------------------------------------------------------------------------
 // Shared `puts` & state-transition helpers: `puts_filter_drop_sync`,
 // `inv_set_gone`, `inv_heap_kill`, `inv_drop_view`
@@ -1925,8 +1924,6 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
     }(refl, hv)
 }
 
-
-
 // Shared list/pending/puts/ancestry helpers
 
 theorem list_mem_map_elim<A, B>(f: A → B, b: B, xs: List<A>): Mem(b, xs.map(f)) → Exists<A>(λ a => Mem(a, xs) ∧ (f(a) = b)) {
@@ -2013,4 +2010,3 @@ theorem list_foldr_app_of_mem<A, B>(xs: List<A>, f: A → List<B>, a: A, b: B, m
         },
     }
 }
-

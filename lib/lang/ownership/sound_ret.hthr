@@ -359,7 +359,7 @@ theorem rt_sig_var_ix(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
                 KHold(_, _) => λ no => absurd(no),
             })(ex1.proof.right);
             have vx = rt_lvls_nth(s, xs, ls, hls, k - s.na, lw, ex1.proof.left);
-            
+
             have ltl: (lw < s.na + s.nd) = (cst_lvl_inv(s, vx.witness, lw, vx.proof.right)).left;
             have lt2: (lw < e.args.len() + e.locs.len()) = j(sym(ln), λ z _ => lw < z, ltl);
             have w1: ((env_ws(tys, e)).nth(lw) = Some(Dyn::ix(tys, env_lvl(tys, e, lw)))) = env_ws_nth(tys, e, lw, lt2);

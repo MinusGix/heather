@@ -79,6 +79,46 @@ Write `cell(l)` for level `l`'s runtime `Cell`, `val(l)` for what `cell(l)` read
 ### Run stuck on meaning fallbacks (old §26.5)
 Wherever the total meaning takes a junk fallback (`Dyn::words`, `Dyn::back`/`over_in`, `Dyn::at_in`, `Dyn::ix`, `REnv::get`/`ixs`, `Cell::pass_all`/`args`/`results`, `Kind::len`), the run is stuck. `check_sound`'s "not stuck" then discharges code agreement cleanly without `place` needing interim runtime code checks.
 
+### 3.1 The proof (`check_sound`, M1.1 — done)
+
+`theorem check_sound(tys): CheckSound(tys, checker::check(tys))` (`sound.hthr`) is proved with zero axioms
+(`heather axioms check_sound --deny-axioms`). Its layers:
+
+1. **The local invariant** `InvAt` (`sound_inv`) over a real-entry selector `real` (one dynamically
+   active entry per view level, so a join's untaken-arm entries are static over-approximations), and
+   per-statement steps `StmtStep` (`sound_stmt` … `sound_call`): `stmt_sound`. A step records which old
+   levels keep their cells (`StepOk.keep`).
+2. **Leaves:** `ret_sound`, `test_sound` (`sound_ret`), `jump_sound` (`sound_jump`).
+3. **Static invariants of the verdict alone**, for both arms of a join, taken or not (`sound_static*`):
+   `StaticOk` (wf, read entries written back, `ParamOwn`, `ParamTakeOwn`) and `ArmRel(s0, s)` (what a
+   checked path leaves of the levels it started with, including write-back closure: a written view's
+   parent is written by the next yield, `wrote_new_to_par`/`unbacked_to_par`; a view with a child is
+   never killed unwritten, `par_kept_old/new`). `stmt_static`, `meet_static`, `body_static`.
+4. **Meaning codes:** `CodedAll` (every level's meaning has its recorded code, live or not) through
+   statements (`stmt_coded`) and joins (`coded_join`), so an arm's meaning yields its verdict's codes
+   (`body_mean_coded`) and `Body::joined` is the taken arm's outputs (`joined_true`/`joined_false`).
+5. **The join** (`sound_join*`): the invariant after the join is the taken arm's, read through the
+   meet: old levels unwritten by the arm keep the cells and meaning from before the join; outputs are
+   the taken arm's yielded levels; a kept entry is real where an alike taken-arm entry is; a read
+   output's real entry is opened on the taken arm's nearest real ancestor the join keeps
+   (`chosen_par`); minted ids map to the taken arm's objects (`obj_ref_join`). `join_cls` classifies
+   the meet; `sound_join_objs`/`views`/`apart` prove the fields; `views_apart` walks real ancestor
+   chains, which survive the meet because writes climb chains (write-back closure) and yielded or
+   killed views are childless.
+6. **The body** (`sound.hthr`): `body_sound` by induction on the body, carrying `InvAt`, `StaticOk`,
+   `CodedAll`, argument stability with the writes before the enclosing joins (`ArgStable`, `AtomsFree`;
+   an atom written forces the body to yield it written, `body_atom_leaf`), the meaning equation and
+   the owed residuals, with a callback for the yield; then `check_sound`.
+
+**Changes the proof forced (spec, checker, invariant):**
+- `Value::ViewIs` (returned views are this call's, not an argument's); `Prog::Coded` covers every callee.
+- `obj_live_role` counts only real view entries.
+- Checker bugs #6–#13 (regressions in `oracle_tests.hthr`): #11 the same `Writing` view yielded twice;
+  #12 a function body that yields (no results; `SafeAt` fails); #13 a view yielded with live children
+  against a gone output (its child kept with its ancestry cut).
+- `arg_stable` moved out of `InvAt` (false at an arm's start, `CSt::arm` resets `wrote`).
+- `StepOk.keep`; `ParamTakeOwn` in `StaticOk`; `ArmRel`'s write-back and parent fields.
+
 ---
 
 ## 4. Process Guardrails (Anti-Spiral Rules)
@@ -97,13 +137,14 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 ### Current ownership modules (`lib/lang/ownership/`)
 - Core interfaces & semantics: `atom.hthr`, `steps.hthr`, `shape.hthr`, `sequences.hthr`, `body.hthr`, `level2.hthr`, `run.hthr`, `checker.hthr`, `verdict.hthr`
 - Placement to bytes level: `placement.hthr`, `placement_inject.hthr`, `placement_laid.hthr`, `placement_seam.hthr`, `placement_stages.hthr`
+- Soundness proof (§3.1): `sound_lens`, `sound_inv`, `sound_stmt`, `sound_take`, `sound_view`, `sound_write`, `sound_back`, `sound_call_prep`, `sound_call_spec`, `sound_call_post`, `sound_call` (statements); `sound_defs`, `sound_vd`, `sound_ret`, `sound_jump`, `sound_meet`, `sound_mean`, `sound_coded`, `sound_coded_body`, `sound_mean_body`; `sound_static`, `sound_static_stmt`, `sound_static_rel`, `sound_static_meet`, `sound_static_body`; `sound_join_defs`, `sound_join_cls`, `sound_join_objs`, `sound_join_views`, `sound_join_apart`, `sound_join`; `sound` (`body_sound`, `check_sound`)
 - Verification oracle: `oracle.hthr` (deciders for `SafeAt`, `Owes::Due`, and step-by-step refined §3 local invariant)
 - Surface reflector: `owned.hthr` (`owned fn` prefix generator: reflects §27 Heather functions with dynamically synthesized `TypeDesc` schemas into `body::Func`, checks with `checker.hthr`, and publishes `<name>::schema`, `<name>::ir`, `<name>::checked`, and `<name>::placed`)
 
 ### Milestones
 - **M0 — Executable Oracle & Checker Hardening (done):** Built `oracle.hthr` + fast enumerator, calibrated 10/10 on historical §23 mutants, found and fixed 5 `Join` soundness bugs in `checker.hthr`, and verified 0 `SafeAt` / 0 local-invariant failures across 1.26M due-passing runs.
 - **M1 — End-to-end First Fragment (words, flat records, sequences of words; no allocation, no holes):**
-  1. Re-prove `check_sound` over the §3 local invariant (with §3 fallback-stuckness).
+  1. **Done (M1.1):** `check_sound` over the §3 local invariant, zero axioms (§3.1).
   2. Complete `PlacementSound` stages and `PlaceComplete`.
   3. Merge out-of-room stop and bytes-level loop exits (`issues/bytes-level-loop-exits.md`).
 - **M2 — Usable Surface (§2) (in progress):**

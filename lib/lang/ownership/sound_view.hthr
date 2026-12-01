@@ -1936,4 +1936,3 @@ theorem view_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
         }),
     }(refl, hv)
 }
-

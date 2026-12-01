@@ -273,7 +273,6 @@ fn bug5_view_dangling_arm_atom() → Func {
 
 theorem bug5_refused(): check_fn([bug5_view_dangling_arm_atom()], 0) = None { refl }
 
-
 // Bug 6: Joining `KHold(o1, AcOwn)` with `KHold(o2, AcRead)` via `a1.min(a2)`
 // yielded `KHold(nobj, AcRead)` while the runtime cell still had `own = True`
 // on the `yes` arm, causing `Cell::pass` to move and `Death` the block while

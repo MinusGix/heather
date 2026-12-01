@@ -1480,7 +1480,6 @@ theorem pairwise_apart_of_filter(tys: Nat → Type, strs: Strs(tys), vs: List<VE
     }
 }
 
-
 theorem cp_zero_add(n: Nat): 0 + n = n { omega }
 theorem cp_lt_of_leb(a, b: Nat, h: (a + 1).leb(b) = True): a < b { have le = Nat::le_of_leb(a + 1, b, h); omega(le) }
 theorem cp_ge_of_leb_false(a, b: Nat, h: (a + 1).leb(b) = False): b <= a { have nle = Nat::not_le_of_leb(a + 1, b, h); omega(nle) }
@@ -2094,17 +2093,17 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                 have eh = ex_h.proof.right.proof;
                 match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → obj_live_role(s0, real0, o) {
                     True => λ et => {
-                        have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                        have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                         have eh1: (s1.role(l) = KHold(o, a0)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), eh);
                         have eh0: (s0.role(l) = KHold(o, a0)) = trans(sym(lend_rel_role_live(s0, s1, ca.lend_rel, l, ltb, λ eg => absurd(trans(sym(eh1), eg)))), eh1);
                         Inl(Exists(l, ⟨ltb, Exists(a0, eh0)⟩))
                     },
                     False => λ ef => {
-                        have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                        have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                         match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → obj_live_role(s0, real0, o) {
                             True => λ et2 => {
                                 let j = l - base;
-                                have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                                have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                                 have ex_r = list_lt_nth_some(sig.results, j, ltj);
                                 have rra = rs_spec.res_at(j, ex_r.witness, ex_r.proof);
                                 have eh2: (s2.role(s1.na + s1.nd + j) = KHold(o, a0)) =
@@ -2146,7 +2145,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                                 }(rra.right)
                             },
                             False => λ ef2 => {
-                                have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                                have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                                 let t = l - base2;
                                 have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt_l, eq_s3_sum);
                                 have ex_i = list_lt_nth_some(sig.written(), t, ltt);
@@ -2231,17 +2230,17 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                 have aw = ex_h.proof.right.proof.right;
                 match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → obj_writes(s0, o) {
                     True => λ et => {
-                        have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                        have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                         have eh1: (s1.role(l) = KHold(o, a0)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), eh);
                         have eh0: (s0.role(l) = KHold(o, a0)) = trans(sym(lend_rel_role_live(s0, s1, ca.lend_rel, l, ltb, λ eg => absurd(trans(sym(eh1), eg)))), eh1);
                         Inl(Exists(l, ⟨ltb, Exists(a0, ⟨eh0, aw⟩)⟩))
                     },
                     False => λ ef => {
-                        have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                        have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                         match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → obj_writes(s0, o) {
                             True => λ et2 => {
                                 let j = l - base;
-                                have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                                have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                                 have ex_r = list_lt_nth_some(sig.results, j, ltj);
                                 have rra = rs_spec.res_at(j, ex_r.witness, ex_r.proof);
                                 have eh2: (s2.role(s1.na + s1.nd + j) = KHold(o, a0)) =
@@ -2283,7 +2282,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                                 }(rra.right)
                             },
                             False => λ ef2 => {
-                                have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                                have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                                 let t = l - base2;
                                 have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt_l, eq_s3_sum);
                                 have ex_i = list_lt_nth_some(sig.written(), t, ltt);
@@ -2363,17 +2362,17 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
         have eh = ex_h.proof.right;
         match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → obj_owned(s0, o) {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have eh1: (s1.role(l) = KHold(o, AcOwn)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), eh);
                 have eh0: (s0.role(l) = KHold(o, AcOwn)) = trans(sym(lend_rel_role_live(s0, s1, ca.lend_rel, l, ltb, λ eg => absurd(trans(sym(eh1), eg)))), eh1);
                 Exists(l, ⟨ltb, eh0⟩)
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → obj_owned(s0, o) {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         have rra = rs_spec.res_at(j, ex_r.witness, ex_r.proof);
                         have eh2: (s2.role(s1.na + s1.nd + j) = KHold(o, AcOwn)) =
@@ -2415,7 +2414,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                         }(rra.right)
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt_l, eq_s3_sum);
                         have ex_i = list_lt_nth_some(sig.written(), t, ltt);
@@ -2509,7 +2508,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
             (o < s3.na → vs0.nth(o) = Some(Refer(r)))
         {
             True => λ et => {
-                have lto: (o < s0.nobj) = cp_lt_of_leb(o , s0.nobj, et);
+                have lto: (o < s0.nobj) = cp_lt_of_leb(o, s0.nobj, et);
                 have eor0: (obj_ref(o) = Some(r)) = trans(sym(cpc.or3_old(o, lto)), eor3);
                 have lr0 = old_obj_live_back(o, lto, lr3);
                 have ol0 = cpc.inv0.obj_live(o, r, lr0, eor0);
@@ -2769,17 +2768,17 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                                                     have eh_h = ex_h.proof.right.proof;
                                                     match eb1: (lh + 1).leb(base) as λ b1 => (lh + 1).leb(base) = b1 → Exists<Obj(tys)>(λ ob2 => (Heap::obj(tys, a.heap, r.b) = Some(ob2)) ∧ (r.sels = Nil)) {
                                                         True => λ et1 => {
-                                                            have ltb: (lh < base) = cp_lt_of_leb(lh , base, et1);
+                                                            have ltb: (lh < base) = cp_lt_of_leb(lh, base, et1);
                                                             have eh1: (s1.role(lh) = KHold(o, ah)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(lh, ltb))), eh_h);
                                                             have eh0 = trans(sym(lend_rel_role_live(s0, s1, ca.lend_rel, lh, ltb, λ eg => absurd(trans(sym(eh1), eg)))), eh1);
                                                             have eq_l: (lh = aiw.lvl) = cpc.inv0.wf.hold_uniq(lh, aiw.lvl, o, oi, ah, AcOwn, ltb, aiw.lt, eh0, eh_i, sym(eq_o));
                                                             false_elim(absurd(trans(sym(j(eq_l, λ k _ => s1.role(k) = KHold(o, ah), eh1)), gone_i)))
                                                         },
                                                         False => λ ef1 => {
-                                                            have geb: (base <= lh) = cp_ge_of_leb_false(lh , base, ef1);
+                                                            have geb: (base <= lh) = cp_ge_of_leb_false(lh, base, ef1);
                                                             match eb2: (lh + 1).leb(base2) as λ b2 => (lh + 1).leb(base2) = b2 → Exists<Obj(tys)>(λ ob2 => (Heap::obj(tys, a.heap, r.b) = Some(ob2)) ∧ (r.sels = Nil)) {
                                                                 False => λ ef2 => {
-                                                                    have geb2: (base2 <= lh) = cp_ge_of_leb_false(lh , base2, ef2);
+                                                                    have geb2: (base2 <= lh) = cp_ge_of_leb_false(lh, base2, ef2);
                                                                     let t = lh - base2;
                                                                     have ex_i = list_lt_nth_some(sig.written(), t, cp_sub_lt_sum(lh, base2, n_wr, s3.na + s3.nd, geb2, lt_lh, eq_s3_sum));
                                                                     have sra = sl_spec.slot_at(t, ex_i.witness, ex_i.proof);
@@ -2795,7 +2794,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                                                                 },
                                                                 True => λ et2 => {
                                                                     let j = lh - base;
-                                                                    have ltj: (j < n_res) = cp_sub_lt_of_leb(lh , base, n_res, geb, et2);
+                                                                    have ltj: (j < n_res) = cp_sub_lt_of_leb(lh, base, n_res, geb, et2);
                                                                     have ex_r = list_lt_nth_some(sig.results, j, ltj);
                                                                     let res_j = ex_r.witness;
                                                                     have rra = rs_spec.res_at(j, res_j, ex_r.proof);
@@ -2888,9 +2887,9 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                  λ lta => ol0.right.right.right(cp_lt_of_eq(o, s3.na, s0.na, lta, eq_s3_na))⟩⟩⟩
             },
             False => λ ef => {
-                have ge0: (s0.nobj <= o) = cp_ge_of_leb_false(o , s0.nobj, ef);
+                have ge0: (s0.nobj <= o) = cp_ge_of_leb_false(o, s0.nobj, ef);
                 have lto2: (o < s2.nobj) = match eb2: (o + 1).leb(s2.nobj) as λ c => (o + 1).leb(s2.nobj) = c → o < s2.nobj {
-                    True => λ et2 => cp_lt_of_leb(o , s2.nobj, et2),
+                    True => λ et2 => cp_lt_of_leb(o, s2.nobj, et2),
                     False => λ ef2 => false_elim(absurd(trans(sym(cpc.or3_past(o, ge0, ef2)), eor3))),
                 }(refl);
                 let j = rs_spec.fresh_idx(o);
@@ -2921,7 +2920,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
         Exists<Shape>(λ c => sig.results.nth(rs_spec.fresh_idx(o)) = Some(Result(c, OFresh)))) =
         λ o r ge0 eor3 => {
             have lto2: (o < s2.nobj) = match eb2: (o + 1).leb(s2.nobj) as λ c => (o + 1).leb(s2.nobj) = c → o < s2.nobj {
-                True => λ et2 => cp_lt_of_leb(o , s2.nobj, et2),
+                True => λ et2 => cp_lt_of_leb(o, s2.nobj, et2),
                 False => λ ef2 => false_elim(absurd(trans(sym(cpc.or3_past(o, ge0, ef2)), eor3))),
             }(refl);
             let j = rs_spec.fresh_idx(o);
@@ -2941,7 +2940,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
             (obj_owned(s3, o1) → (r1.sels = Nil) ∧ ¬(r1.b = r2.b))
         {
             True => λ et1 => {
-                have lt1: (o1 < s0.nobj) = cp_lt_of_leb(o1 , s0.nobj, et1);
+                have lt1: (o1 < s0.nobj) = cp_lt_of_leb(o1, s0.nobj, et1);
                 have er1: (obj_ref(o1) = Some(r1)) = trans(sym(cpc.or3_old(o1, lt1)), e1);
                 have lr01 = old_obj_live_back(o1, lt1, lr1);
                 match eb2: (o2 + 1).leb(s0.nobj) as λ c2 => (o2 + 1).leb(s0.nobj) = c2 →
@@ -2949,14 +2948,14 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                     (obj_owned(s3, o1) → (r1.sels = Nil) ∧ ¬(r1.b = r2.b))
                 {
                     True => λ et2 => {
-                        have lt2: (o2 < s0.nobj) = cp_lt_of_leb(o2 , s0.nobj, et2);
+                        have lt2: (o2 < s0.nobj) = cp_lt_of_leb(o2, s0.nobj, et2);
                         have er2: (obj_ref(o2) = Some(r2)) = trans(sym(cpc.or3_old(o2, lt2)), e2);
                         have ap0 = cpc.inv0.obj_apart(o1, o2, r1, r2, ne_o, lr01, old_obj_live_back(o2, lt2, lr2), er1, er2);
                         ⟨λ ow => ap0.left(match ow { Inl(w1) => Inl(old_obj_writes_back(o1, lt1, w1)), Inr(w2) => Inr(old_obj_writes_back(o2, lt2, w2)) }),
                          λ own1 => ap0.right(old_obj_owned_back(o1, lt1, own1))⟩
                     },
                     False => λ ef2 => {
-                        have ge2: (s0.nobj <= o2) = cp_ge_of_leb_false(o2 , s0.nobj, ef2);
+                        have ge2: (s0.nobj <= o2) = cp_ge_of_leb_false(o2, s0.nobj, ef2);
                         have fb2 = fresh_block_ge(o2, r2, ge2, e2);
                         have ol1 = cpc.inv0.obj_live(o1, r1, lr01, er1);
                         have lt_b1 = heap_obj_lt_len(tys, m.heap, r1.b, Obj(ol1.left.witness, Nil), ol1.left.proof.left);
@@ -2967,14 +2966,14 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                 }(refl)
             },
             False => λ ef1 => {
-                have ge1: (s0.nobj <= o1) = cp_ge_of_leb_false(o1 , s0.nobj, ef1);
+                have ge1: (s0.nobj <= o1) = cp_ge_of_leb_false(o1, s0.nobj, ef1);
                 have fb1 = fresh_block_ge(o1, r1, ge1, e1);
                 match eb2: (o2 + 1).leb(s0.nobj) as λ c2 => (o2 + 1).leb(s0.nobj) = c2 →
                     ((obj_writes(s3, o1) ∨ obj_writes(s3, o2)) → Ref::Apart(tys, cx.strs, r1, r2)) ∧
                     (obj_owned(s3, o1) → (r1.sels = Nil) ∧ ¬(r1.b = r2.b))
                 {
                     True => λ et2 => {
-                        have lt2: (o2 < s0.nobj) = cp_lt_of_leb(o2 , s0.nobj, et2);
+                        have lt2: (o2 < s0.nobj) = cp_lt_of_leb(o2, s0.nobj, et2);
                         have er2: (obj_ref(o2) = Some(r2)) = trans(sym(cpc.or3_old(o2, lt2)), e2);
                         have ol2 = cpc.inv0.obj_live(o2, r2, old_obj_live_back(o2, lt2, lr2), er2);
                         have lt_b2 = heap_obj_lt_len(tys, m.heap, r2.b, Obj(ol2.left.witness, Nil), ol2.left.proof.left);
@@ -2982,7 +2981,7 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
                         ⟨λ _ eqb => false_elim(ne_b(eqb)), λ _ => ⟨fb1.right.right.left, ne_b⟩⟩
                     },
                     False => λ ef2 => {
-                        have ge2: (s0.nobj <= o2) = cp_ge_of_leb_false(o2 , s0.nobj, ef2);
+                        have ge2: (s0.nobj <= o2) = cp_ge_of_leb_false(o2, s0.nobj, ef2);
                         have fb2 = fresh_block_ge(o2, r2, ge2, e2);
                         have ne_j: ¬(rs_spec.fresh_idx(o1) = rs_spec.fresh_idx(o2)) = λ eqj => {
                             have fo1 = rs_spec.fresh_of(o1, cp_ge_of_eq(s0.nobj, s1.nobj, o1, ge1, lr_nobj), fb1.left);
@@ -3007,15 +3006,14 @@ theorem call_post_objs(tys: Nat → Type, cx: Ctx(tys),
     have inv_obj_own_whole: ((o: Nat) → (r: Ref) → obj_owned(s3, o) → obj_ref3(o) = Some(r) → r.sels = Nil) = λ o r own3 eor3 =>
         match eb: (o + 1).leb(s0.nobj) as λ c => (o + 1).leb(s0.nobj) = c → r.sels = Nil {
             True => λ et => {
-                have lto: (o < s0.nobj) = cp_lt_of_leb(o , s0.nobj, et);
+                have lto: (o < s0.nobj) = cp_lt_of_leb(o, s0.nobj, et);
                 cpc.inv0.obj_own_whole(o, r, old_obj_owned_back(o, lto, own3), trans(sym(cpc.or3_old(o, lto)), eor3))
             },
             False => λ ef => {
-                have ge0: (s0.nobj <= o) = cp_ge_of_leb_false(o , s0.nobj, ef);
+                have ge0: (s0.nobj <= o) = cp_ge_of_leb_false(o, s0.nobj, ef);
                 (fresh_block_ge(o, r, ge0, eor3)).right.right.left
             },
         }(refl);
-
 
     CallPostObjs(
         lent_detail := lent_detail,
@@ -3066,7 +3064,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
     have inv_coded: ((l: Nat) → l < s3.na + s3.nd → ¬(s3.role(l) = KGone) → (env_lvl(tys, e3, l)).code = (s3.var(l)).code) =
         λ l lt live => match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → (env_lvl(tys, e3, l)).code = (s3.var(l)).code {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have live1: ¬(s1.role(l) = KGone) = λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb)), eg));
                 have live0: ¬(s0.role(l) = KGone) = λ eg => live1(trans(lend_rel_role_live(s0, s1, ca.lend_rel, l, ltb, live1), eg));
                 calc {
@@ -3078,11 +3076,11 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                 }
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → (env_lvl(tys, e3, l)).code = (s3.var(l)).code {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         have ex_d = list_lt_nth_some(w_out, j, cp_lt_of_le_eq(j, n_res, a.results.len(), w_out.len(), ltj, h_res_le_ar, h_ar_w_len));
@@ -3100,7 +3098,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                         trans(cong_fn(λ (d: Dyn(tys)) => d.code, eq_d), trans(eq_c_w, sym(eq_c_s3)))
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have eq_l: (base + (n_res + t) = l) = cp_add_sub2(base, n_res, l, geb2);
@@ -3132,17 +3130,17 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
     have inv_cell_plain: ((l: Nat) → l < s3.na + s3.nd → s3.role(l) = KPlain → Exists<Dyn(tys)>(λ v => renv_lvl(tys, m3.env, l) = Cell(Plain(v), False))) =
         λ l lt ep => match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → Exists<Dyn(tys)>(λ v => renv_lvl(tys, m3.env, l) = Cell(Plain(v), False)) {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have ep1: (s1.role(l) = KPlain) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), ep);
                 have cp = ca.inv_lent.cell_plain(l, cpc.lt_s1(l, ltb), ep1);
                 Exists(cp.witness, trans(cpc.m3_old(l, ltb), cp.proof))
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → Exists<Dyn(tys)>(λ v => renv_lvl(tys, m3.env, l) = Cell(Plain(v), False)) {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         let res_j = ex_r.witness;
@@ -3205,7 +3203,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                                 cong_fn(λ b0 => Cell(Plain(v_plain.witness), b0), match res_j.origin.owns(sig.params) as λ b => (b && False) = False { True => refl, False => refl }))))
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have eq_l: (base2 + t = l) = cp_add_sub(base2, l, geb2);
@@ -3249,7 +3247,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
     have inv_cell_hold: ((l, o: Nat) → (a0: Acc) → l < s3.na + s3.nd → s3.role(l) = KHold(o, a0) → HoldCellAt(tys, m3, obj_ref3, l, o, a0)) =
         λ l o a0 lt eh => match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → HoldCellAt(tys, m3, obj_ref3, l, o, a0) {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have eh1: (s1.role(l) = KHold(o, a0)) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), eh);
                 have lto: (o < s0.nobj) = j(ca.lend_rel.nobj, λ n0 _ => o < n0, ca.inv_lent.wf.hold_bound(l, o, a0, cpc.lt_s1(l, ltb), eh1));
                 have ch1 = ca.inv_lent.cell_hold(l, o, a0, cpc.lt_s1(l, ltb), eh1);
@@ -3263,10 +3261,10 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                     }(ch1))
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → HoldCellAt(tys, m3, obj_ref3, l, o, a0) {
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ex_i = list_lt_nth_some(sig.written(), t, cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum));
                         have sra = sl_spec.slot_at(t, ex_i.witness, ex_i.proof);
@@ -3282,7 +3280,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                     },
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         let res_j = ex_r.witness;
@@ -3421,7 +3419,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
     have inv_cell_view: ((l: Nat) → l < s3.na + s3.nd → s3.role(l) = KView → ViewCellAt(tys, s3, e3, m3, obj_ref3, l)) =
         λ l lt erv => match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → ViewCellAt(tys, s3, e3, m3, obj_ref3, l) {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have erv1: (s1.role(l) = KView) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb))), erv);
                 have cv1 = ca.inv_lent.cell_view(l, cpc.lt_s1(l, ltb), erv1);
                 have eq_c = cpc.m3_old(l, ltb);
@@ -3475,11 +3473,11 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                  }(cv1.right))⟩
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → ViewCellAt(tys, s3, e3, m3, obj_ref3, l) {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         let res_j = ex_r.witness;
@@ -3626,7 +3624,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                         }(refl, vj, rra.right)
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have eq_l: (base2 + t = l) = cp_add_sub(base2, l, geb2);
@@ -3750,16 +3748,16 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
     have inv_agree_plain: ((l: Nat) → (v: Dyn(tys)) → l < s3.na + s3.nd → ¬(s3.role(l) = KGone) → (renv_lvl(tys, m3.env, l)).v = Plain(v) → v = env_lvl(tys, e3, l)) =
         λ l v lt live evp => match eb1: (l + 1).leb(base) as λ b => (l + 1).leb(base) = b → v = env_lvl(tys, e3, l) {
             True => λ et => {
-                have ltb: (l < base) = cp_lt_of_leb(l , base, et);
+                have ltb: (l < base) = cp_lt_of_leb(l, base, et);
                 have live1: ¬(s1.role(l) = KGone) = λ eg => live(trans(cong_fn(λ (cv: CVar) => cv.role, cpc.s3_var_old(l, ltb)), eg));
                 trans(ca.inv_lent.agree_plain(l, v, cpc.lt_s1(l, ltb), live1, trans(sym(cong_fn(λ (c0: Cell(tys)) => c0.v, cpc.m3_old(l, ltb))), evp)), sym(cpc.e3_old(l, ltb)))
             },
             False => λ ef => {
-                have geb: (base <= l) = cp_ge_of_leb_false(l , base, ef);
+                have geb: (base <= l) = cp_ge_of_leb_false(l, base, ef);
                 match eb2: (l + 1).leb(base2) as λ b => (l + 1).leb(base2) = b → v = env_lvl(tys, e3, l) {
                     True => λ et2 => {
                         let j = l - base;
-                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l , base, n_res, geb, et2);
+                        have ltj: (j < n_res) = cp_sub_lt_of_leb(l, base, n_res, geb, et2);
                         have eq_l: (base + j = l) = cp_add_sub(base, l, geb);
                         have ex_r = list_lt_nth_some(sig.results, j, ltj);
                         have ex_v = list_lt_nth_some(a.results, j, cp_lt_of_le(j, n_res, a.results.len(), ltj, h_res_le_ar));
@@ -3769,7 +3767,7 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                         trans(Option::some_inj(v, ex_d.witness, h_rd), sym(j(eq_l, λ k _ => env_lvl(tys, e3, k) = ex_d.witness, cpc.e3_new(j, ex_d.witness, cp_lt_add_r(j, n_res, n_wr, n, ltj, h_n_eq), ex_d.proof))))
                     },
                     False => λ ef2 => {
-                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l , base2, ef2);
+                        have geb2: (base2 <= l) = cp_ge_of_leb_false(l, base2, ef2);
                         let t = l - base2;
                         have ltt: (t < n_wr) = cp_sub_lt_sum(l, base2, n_wr, s3.na + s3.nd, geb2, lt, eq_s3_sum);
                         have eq_l: (base2 + t = l) = cp_add_sub(base2, l, geb2);
@@ -3784,7 +3782,6 @@ theorem call_post_cells(tys: Nat → Type, cx: Ctx(tys),
                 }(refl)
             },
         }(refl);
-
 
     CallPostCells(
         inv_coded := inv_coded,
