@@ -181,6 +181,13 @@ fn Sig::returned(tys: Nat → Type, self s: Sig, rs: List<level2::Value(tys)>) �
         s.params.nth(q.fst).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False)).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd)
 }
 
+// Every argument reference reaches a live, bare block at selections that
+// fit it (`Lendable.live`): what level 2 reads through it is defined (G2).
+fn ArgsFit(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), vs: List<level2::Value(tys)>) → Type {
+    (i: Nat) → (r: level2::Ref) → vs.nth(i) = Some(Refer(r)) →
+        Exists<Dyn(tys)>(λ d => (level2::Heap::obj(tys, h, r.b) = Some(Obj(d, Nil))) ∧ (Sel::fit(tys, strs, r.sels, d) = True))
+}
+
 // The bytes level may write every block a parameter lent to change reaches:
 // the one premise left of writability (§25.9). The run is stuck at a store
 // outside what the activation may change (`Act::may`, §23.22), so at the
@@ -217,7 +224,7 @@ fn ran_lowers(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h:
 fn PlacementSound(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: Callees(tys), prim: Nat → Bool, placed: Program) → Type {
     (n, g: Nat) → g < fs.len() → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
         (args: List<x86_64_call_contract::Value>) → (blocks: Blocks) →
-        HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
+        HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
         (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
         ran_lowers(tys, strs, (funcs_at(fs)(g)).sig, inj, h, Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io), bytes_level::run(placed, blocks, n + 1, g, args, hb, io))
 }
@@ -356,7 +363,7 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
         let done = sa.right.right.left(a, ex.proof);
         let lens = place_len(tys, strs, prim, fs, placed, hplace);
         let glt: (f < fs.len()) = { omega };
-        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, vs, h, io, inj, heap, args, blocks, injh, low, wr, ds, ra, cod);
+        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, vs, h, io, inj, heap, args, blocks, injh, low, lend.live, wr, ds, ra, cod);
         let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, (funcs_at(fs)(f)).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
         let a2 = ps2.witness;
         let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, x, bytes_level::run(placed, blocks, x, f, args, heap, io)), t);
@@ -617,7 +624,7 @@ record AnswerRel(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat,
 // bytes-level call related.
 fn CallsLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks, calls: Calls()) → Type {
     (g: Nat) → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
-        (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) →
+        (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) →
         WritesLent(tys, inj, blocks, (fns(g)).sig.params, vs) →
         (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (fns(g)).sig.params) →
         (a: level2::Answer(tys)) → call(g, vs, h, io) = level2::Done(a) →
@@ -741,16 +748,4 @@ fn StageJump(blocks: Blocks) → Type {
             })))),
             _ => False,
         })
-}
-
-// A function placed as a routine: level 2's run of it done, from related
-// entries, is the routine's `RoutineRan` with the answers related; at a
-// loop, level 2's passes are joined by `Jump`s, each a call of itself.
-fn StageRoutine(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, calls: Calls()) → Type {
-    (f: Func) → (r: Routine) → f.place(tys, stage_cx(tys, strs, fns, prim)) = Some(r) → (g: Nat) → (fns(g) = f) → (call: Caller(tys)) → (blocks: Blocks) →
-        CallsLower(tys, strs, fns, prim, call, blocks, calls) →
-        (fuel: Nat) → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
-        (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
-        (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) → (a: level2::Answer(tys)) → f.run(tys, strs, fns, call, g, vs, h, io) = level2::Done(a) →
-        Exists<x86_64_call_contract::Answer>(λ a2 => RoutineRan(r, blocks, calls, fuel, args, hb, io, a2) ∧ AnswerRel(tys, strs, f.sig, inj, h, a, a2))
 }
