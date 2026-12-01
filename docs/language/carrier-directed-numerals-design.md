@@ -145,6 +145,14 @@ the default working as intended and says nothing. An ascription is a carrier,
 not a numeral, so `(0: Nat) < 1` keeps `Nat` without the warning; `Rat::Lt(0,
 1)` or `(0: Rat) < 1` means the other carrier.
 
+Measured before landing: a whole-library check raised it at 42 sites (16 in
+library modules, 26 in `lib/_tests`), every one an intended `Nat` fact and none
+a bug, mostly hypotheses closed by `omega` such as `let z: (0 < 0) = some`.
+They now carry the documented ascription (`(0: Nat) < 0`). Two were terms a
+tactic synthesized (`split_all`'s literal comparisons); those carry a span into
+the tactic's own text, so the source-lint pass drops a warning whose span does
+not hold written numeral notation (`lint::Source::holds_numeral_notation`).
+
 It is a warning rather than a refusal because the library states `Nat` facts
 this way on purpose — hypotheses such as `let one: (1 + 0 < 1) = over` inside a
 `BitVec` proof — and a refusal would turn every such site into a build break

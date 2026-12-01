@@ -121,6 +121,18 @@ impl<'a> Source<'a> {
         &self.text[span.start..span.end]
     }
 
+    /// Does `span` hold written all-numeral operator notation (`0 < 1`,
+    /// `(1 + 0) < 1`)? A [`Lint::NumeralDefaultCarrier`] raised on a term a
+    /// tactic synthesized (`split_all`'s literal comparisons) carries a span
+    /// into that tactic's own text, which lands anywhere in the file.
+    pub fn holds_numeral_notation(&self, span: Span) -> bool {
+        let Some(text) = self.text.get(span.start..span.end) else { return false };
+        text.chars().any(|c| c.is_ascii_digit())
+            && text.chars().all(|c| {
+                c.is_ascii_digit() || c.is_whitespace() || "()_+-*/%<=>≤≥≈".contains(c)
+            })
+    }
+
     fn item_tokens(&self, item: &Item) -> impl Iterator<Item = &Tok> {
         let span = item_span(item);
         let first = self.toks.partition_point(|t| t.span.end <= span.start);
