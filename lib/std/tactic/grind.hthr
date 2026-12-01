@@ -2882,3 +2882,76 @@ fn grind_with(hints: List<Expr>) → Tac<Expr> { grind_run([], hints, False) }
 
 // `grind()`: from the goal's locals alone.
 fn grind() → Tac<Expr> { grind_run([], [], False) }
+
+// ---------------------------------------------------------------------------
+// Case splits (round 4, §16): when the graph and `omega` do not close the
+// goal, split it on the `match` that blocks it and try again in each case.
+
+// What blocks a goal: for an equation, the deepest `match` one of its sides
+// is stuck on; otherwise the deepest one among the head's arguments as
+// written (`bump(b, x) <= x + 1`'s `bump(b, x)`). Read before the goal's own
+// head normal form, which for a relation is its definition's eliminator
+// (`<=` unfolds to `Nat`'s recursor), where no `match` shows.
+fn goal_blocker(target: Handle) → Tac<Option<Handle>> {
+    view(target).bind(λ v => match v {
+        HEq(l, r) => blocker_among([l, r], λ h => blocker(64, h)),
+        _ => blocker_among(head_args(v), λ h => blocker(64, h)).bind(λ inside => match inside {
+            Some(s) => pure(Some(s)),
+            None => whnf_or(target).bind(λ w => view(w).bind(λ wv => match wv {
+                HEq(l, r) => blocker_among([l, r], λ h => blocker(64, h)),
+                _ => blocker(64, w),
+            })),
+        }),
+    })
+}
+
+// Each branch tried in turn, every one of them: their proofs if all close,
+// and in any case one line per case (its goal, and what became of it, with a
+// failing case's own report under it). The lines are the decision tree.
+record Cased { proofs: List<Expr>, notes: List<Note>, all: Bool }
+
+fn case_name(k: Nat) → String { "case " ++ decimal_name(k + 2, k + 1) }
+
+fn prove_cases(bs: List<Branch>, locals: List<LocalInfo>, t: Tac<Expr>, k: Nat) → Tac<Cased> {
+    match bs {
+        Nil => pure(Cased([], [], True)),
+        Cons(b, rest) => attempt(focus(GoalInfo(b.goal, b.locals ++ locals), t)).bind(λ o =>
+            prove_cases(rest, locals, t, k + 1).bind(λ more => match o {
+                Done(p) => pure(Cased(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried(case_name(k), "closed")), more.notes), more.all)),
+                Failed(msg, notes) => pure(Cased(more.proofs, Cons(At(Hd(b.goal), Tried(case_name(k), msg)), under_all(notes) ++ more.notes), False)),
+            })),
+    }
+}
+
+// `leaf`, and where it fails and `fuel` allows, a split on the goal's
+// blocker with this again in every case.
+fn split_run(fuel: Nat, leaf: Tac<Expr>) → Tac<Expr> {
+    attempt(leaf).bind(λ first => match first {
+        Done(p) => pure(p),
+        Failed(msg, notes) => match fuel {
+            Zero => fail(msg, notes),
+            Succ(f) => goal().bind(λ g => goal_blocker(g.target).bind(λ found => match found {
+                None => fail(msg, notes),
+                Some(s) => cases(Hd(s), g.target).bind(λ c => match c {
+                    Refused(_) => fail(msg, notes),
+                    Accepted(sp) => prove_cases(sp.branches, g.locals, split_run(f, leaf), 0).bind(λ cs => match cs.all {
+                        True => close(sp.id, cs.proofs).bind(λ cl => match cl {
+                            Refused(why) => fail("grind_split: close: " ++ why, []),
+                            Accepted(h) => pure(Hd(h)),
+                        }),
+                        False => fail("grind_split: split on a `match` the goal is stuck on, and not every case closed", Cons(At(Hd(s), Tried("the split", "by cases")), cs.notes)),
+                    }),
+                }),
+            })),
+        },
+    })
+}
+
+// `grind_split(names, hints)`: `grind_using(names, hints)`, then `omega` over
+// the locals (`arith()`); where neither closes the goal, split it on the
+// `match` it is stuck on and do the same in each case, up to three splits
+// deep. A failure is the decision tree: each case, its goal, and what
+// became of it.
+fn grind_split(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    split_run(3, first_of([complete(grind_run_by(names, hints, False, None)), complete(arith())]))
+}

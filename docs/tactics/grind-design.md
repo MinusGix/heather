@@ -1204,3 +1204,46 @@ fifth.
 - Which heads to spell: today every stuck head under the sides, up to the
   caps; a lemma-directed choice (spell toward a head some pattern names)
   would spell less.
+
+## 16. Case splits: `grind_split` (round 4, first part, 2026-12-01)
+
+Issue: [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+`grind_split(names, hints)` is opt-in; `grind()` and `grind_using` are
+unchanged, so no existing call pays for a split it did not ask for.
+
+**What it does.** The leaf is `grind_using(names, hints)`, then `arith()`
+(§11.7: `omega` over the locals), each under `complete` so a proof with an
+unsolved hole is not taken. Where the leaf fails, the goal is split on the
+`match` it is stuck on and the same runs in every case, up to three splits
+deep. The blocker (`goal_blocker`) is an equation side's deepest stuck
+`match`, else the deepest among the head's arguments *as written*
+(`bump(b, x) <= x + 1`'s `bump(b, x)`), else the goal's head normal form.
+The order matters: a relation's head normal form is its definition's
+eliminator (`<=` unfolds to `Nat`'s recursor), where `View` shows no
+`match`, so reading the reduct first finds nothing. The split is the
+`Cases` request, the proof the elaborator's own `match` (`Close`), as for
+`split_all`.
+
+**The failure is the decision tree.** Every case is attempted, not only up
+to the first that fails (`prove_cases`), and the refusal lists the split's
+scrutinee, then each case's goal and verdict (`closed`, or its failure with
+that failure's own report under it):
+
+```text
+grind_split: split on a `match` the goal is stuck on, and not every case closed
+  at `b`                      tried the split: by cases
+  at `bump(False, x) <= x`    tried case 1: closed
+  at `bump(True, x) <= x`     tried case 2: no alternative succeeded
+    … grind's graph, then omega's model …
+```
+
+**Done-when, against the issue.** A goal that needs one `Bool` split and a
+linear fact in each case closes (`bump_le`, `bump_lt` in
+`lib/_tests/std/tactic/grind_split_tests.hthr`), and the failure prints the
+tree — by `grind_split`, not by `grind()`. Not done: **theory exchange** —
+an equality `omega` proves between two classes' arithmetic terms coming back
+into the graph as an edge, and `omega` reading the graph's equations rather
+than only the locals (the boundary §11.7 names). Making `grind()` split by
+default is a separate decision, to take once the cost of a failing split is
+measured on the library.
+
