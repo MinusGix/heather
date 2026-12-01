@@ -34,6 +34,10 @@ theorem msp_add_succ(b, k: Nat): b + 1 + k = b + Succ(k) { omega }
 theorem msp_lt_self_succ0(b: Nat): b + 0 < b + 1 { omega }
 theorem msp_add_zero(n: Nat): n + 0 = n { omega }
 theorem msp_not_lt_zero(k: Nat, h: k < 0): False { omega(h) }
+
+theorem list_map_len_ms<A, B>(xs: List<A>, f: A → B): (xs.map(f)).len() = xs.len() {
+    match xs { Nil => refl, Cons(_, rest) => cong_fn(λ k => Succ(k), list_map_len_ms(rest, f)) }
+}
 theorem msp_lt_of_succ_lt(k, n: Nat, h: Succ(k) < Succ(n)): k < n { omega(h) }
 
 theorem msp_var_push_new(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar):
@@ -368,4 +372,267 @@ theorem outs_spec(s0, roles: CSt, y, n: Yd, ly: List<Nat>): (ln: List<Nat>) → 
             },
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// Every output has the yes arm's code
+
+fn CodeIs(oo: Option<OutR>, c: Shape) → Type { (o: OutR) → oo = Some(o) → o.cv.code = c }
+
+theorem ci_some(x: OutR, c: Shape, hx: x.cv.code = c): CodeIs(Some(x), c) { λ o h => trans(cong_fn(λ (z: OutR) => z.cv.code, sym(Option::some_inj(x, o, h))), hx) }
+
+theorem ci_none(c: Shape): CodeIs(None, c) { λ o h => absurd(h) }
+
+theorem ci_then(b: Bool, oo: Option<OutR>, c: Shape, h: CodeIs(oo, c)): CodeIs(b.then(oo), c) {
+    match b as λ x => CodeIs(x.then(oo), c) { True => h, False => ci_none(c) }
+}
+
+theorem ci_then_i({oo: Option<OutR>}, b: Bool, c: Shape, h: CodeIs(oo, c)): CodeIs(b.then(oo), c) { ci_then(b, oo, c, h) }
+
+theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(CSt::out_role(s0, roles, y, n, ly, ln, lo, nobj), (y.st.var(ly)).code) {
+    let base = s0.na + s0.nd;
+    let cy = y.st.var(ly);
+    let rn = n.st.role(ln);
+    let c = cy.code;
+    match cy.role as λ r => CodeIs(match r {
+        KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+        KPlain => match rn {
+            KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+            KPlain => Some(OutR(CVar(cy.code, KPlain), Nil, False, False)),
+            KHold(o2, a2) => (!n.st.has_obj_views(o2)).then(Some(OutR(CVar(cy.code, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)))),
+            KView => None,
+        },
+        KHold(o1, a1) => match rn {
+            KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+            KPlain => (!y.st.has_obj_views(o1)).then(Some(OutR(CVar(cy.code, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)))),
+            KHold(o2, a2) => (match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }).then(match o1.same(o2) {
+                True => Some(OutR(CVar(cy.code, KHold(o1, a1.min(a2))), Nil, False, False)),
+                False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+                    Some(OutR(CVar(cy.code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+            }),
+            KView => None,
+        },
+        KView => match rn {
+            KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+            KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
+                let ey = y.st.ents(ly);
+                let en = n.st.ents(ln);
+                (ey.all_bit(λ e => e.atoms_below(base, y.st.wrote)) && en.all_bit(λ e => e.atoms_below(base, n.st.wrote))).then(
+                    match ey.all_bit(λ e => !e.mode.writes()) && en.all_bit(λ e => !e.mode.writes()) {
+                        True => Some(OutR(CVar(cy.code, KView),
+                            ey.foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+                                ++ en.foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+                            False, False)),
+                        False => match ey {
+                            Cons(e, Nil) => match en {
+                                Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                                    && (e.par + 1).leb(base)).then(Some(OutR(CVar(cy.code, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                                _ => None,
+                            },
+                            _ => None,
+                        },
+                    })
+            }),
+            KPlain => None,
+            KHold(_, _) => None,
+        },
+    }, c) {
+        KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+        KPlain => match rn as λ r2 => CodeIs(match r2 {
+                KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+                KPlain => Some(OutR(CVar(c, KPlain), Nil, False, False)),
+                KHold(o2, a2) => (!n.st.has_obj_views(o2)).then(Some(OutR(CVar(c, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)))),
+                KView => None,
+            }, c) {
+            KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KPlain => ci_some(OutR(CVar(c, KPlain), Nil, False, False), c, refl),
+            KHold(o2, a2) => ci_then(!n.st.has_obj_views(o2), Some(OutR(CVar(c, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2))), c, ci_some(OutR(CVar(c, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)), c, refl)),
+            KView => ci_none(c),
+        },
+        KHold(o1, a1) => match rn as λ r2 => CodeIs(match r2 {
+                KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+                KPlain => (!y.st.has_obj_views(o1)).then(Some(OutR(CVar(c, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)))),
+                KHold(o2, a2) => (match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }).then(match o1.same(o2) {
+                    True => Some(OutR(CVar(c, KHold(o1, a1.min(a2))), Nil, False, False)),
+                    False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+                        Some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+                }),
+                KView => None,
+            }, c) {
+            KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KPlain => ci_then(!y.st.has_obj_views(o1), Some(OutR(CVar(c, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1))), c, ci_some(OutR(CVar(c, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)), c, refl)),
+            KHold(o2, a2) => ci_then(match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }, match o1.same(o2) {
+                    True => Some(OutR(CVar(c, KHold(o1, a1.min(a2))), Nil, False, False)),
+                    False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+                        Some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+                }, c,
+                match o1.same(o2) as λ bb => CodeIs(match bb {
+                    True => Some(OutR(CVar(c, KHold(o1, a1.min(a2))), Nil, False, False)),
+                    False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+                        Some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+                }, c) {
+                    True => ci_some(OutR(CVar(c, KHold(o1, a1.min(a2))), Nil, False, False), c, refl),
+                    False => ci_then(!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2), Some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2))), c,
+                        ci_some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)), c, refl)),
+                }),
+            KView => ci_none(c),
+        },
+        KView => match rn as λ r2 => CodeIs(match r2 {
+                KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+                KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
+                    let ey = y.st.ents(ly);
+                    let en = n.st.ents(ln);
+                    (ey.all_bit(λ e => e.atoms_below(base, y.st.wrote)) && en.all_bit(λ e => e.atoms_below(base, n.st.wrote))).then(
+                        match ey.all_bit(λ e => !e.mode.writes()) && en.all_bit(λ e => !e.mode.writes()) {
+                            True => Some(OutR(CVar(c, KView),
+                                ey.foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+                                    ++ en.foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+                                False, False)),
+                            False => match ey {
+                                Cons(e, Nil) => match en {
+                                    Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                                        && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                                    _ => None,
+                                },
+                                _ => None,
+                            },
+                        })
+                }),
+                KPlain => None,
+                KHold(_, _) => None,
+            }, c) {
+            KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KView => {
+                let ey = y.st.ents(ly);
+                let en = n.st.ents(ln);
+                let wr_out: Option<OutR> = match ey {
+                    Cons(e, Nil) => match en {
+                        Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                            && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                have ci_wr: CodeIs(wr_out, c) = match ey as λ ee => CodeIs(match ee {
+                        Cons(e, Nil) => match en {
+                            Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                                && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                            _ => None,
+                        },
+                        _ => None,
+                    }, c) {
+                    Nil => ci_none(c),
+                    Cons(e, er) => match er as λ er2 => CodeIs(match Cons(e, er2) {
+                            Cons(e1, Nil) => match en {
+                                Cons(f, Nil) => (e1.mode.writes() && f.mode.writes() && e1.obj.same(f.obj) && Steps::same(e1.reg, f.reg) && e1.par.same(f.par) && Steps::same(e1.at, f.at)
+                                    && (e1.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e1.obj, e1.reg, Writing, e1.par, e1.at, e1.back && f.back)], False, False))),
+                                _ => None,
+                            },
+                            _ => None,
+                        }, c) {
+                        Cons(_, _) => ci_none(c),
+                        Nil => match en as λ en2 => CodeIs(match en2 {
+                                Cons(f, Nil) => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                                    && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                                _ => None,
+                            }, c) {
+                            Nil => ci_none(c),
+                            Cons(f, fr) => match fr as λ fr2 => CodeIs(match Cons(f, fr2) {
+                                    Cons(f1, Nil) => (e.mode.writes() && f1.mode.writes() && e.obj.same(f1.obj) && Steps::same(e.reg, f1.reg) && e.par.same(f1.par) && Steps::same(e.at, f1.at)
+                                        && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f1.back)], False, False))),
+                                    _ => None,
+                                }, c) {
+                                Cons(_, _) => ci_none(c),
+                                Nil => ci_then(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                                    && (e.par + 1).leb(base), Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False)), c,
+                                    ci_some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False), c, refl)),
+                            },
+                        },
+                    },
+                };
+                ci_then_i(!y.st.has_children(ly) && !n.st.has_children(ln), c,
+                    ci_then_i(ey.all_bit(λ e => e.atoms_below(base, y.st.wrote)) && en.all_bit(λ e => e.atoms_below(base, n.st.wrote)), c,
+                        match ey.all_bit(λ e => !e.mode.writes()) && en.all_bit(λ e => !e.mode.writes()) as λ bb => CodeIs(match bb {
+                            True => Some(OutR(CVar(c, KView),
+                                ey.foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+                                    ++ en.foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+                                False, False)),
+                            False => wr_out,
+                        }, c) {
+                            True => ci_some(OutR(CVar(c, KView),
+                                ey.foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+                                    ++ en.foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+                                False, False), c, refl),
+                            False => ci_wr,
+                        }))
+            },
+            KPlain => ci_none(c),
+            KHold(_, _) => ci_none(c),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The state after a meet
+
+theorem meet_pre_al(s0: CSt, al0: s0.Al(), y, n: Yd, ly, ln: List<Nat>, os: Outs): (meet_pre(s0, y, n, ly, ln, os)).Al() {
+    met_roles_al(s0, y, n, y.st.touched ++ n.st.touched ++ ly ++ ln, s0, al0)
+}
+
+record MeetShape(s0: CSt, y, n: Yd, s1: CSt, mp: MeetParts(s0, y, n, s1)) {
+    na: s1.na = s0.na,
+    nd: s1.nd = s0.nd + mp.ly.len(),
+    al: s1.Al(),
+    views: s1.views = CSt::kept(meet_roles(s0, y, n, mp.ly, mp.ln), y, n) ++ mp.os.ents,
+    nobj: s1.nobj = mp.os.nobj,
+    non_fresh: s1.non_fresh = s0.non_fresh ++ y.st.non_fresh ++ n.st.non_fresh ++ mp.os.non_fresh,
+    wrote: s1.wrote = s0.wrote ++ y.st.wrote ++ n.st.wrote,
+    var_old: (k: Nat) → k < s0.na + s0.nd →
+        s1.var(k) = CVar((s0.var(k)).code, match k.member(y.st.touched ++ n.st.touched ++ mp.ly ++ mp.ln) { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }),
+    var_out: (k: Nat) → (o: OutR) →
+        (outs_list(s0, meet_roles(s0, y, n, mp.ly, mp.ln), y, n, mp.ly, mp.ln, s0.na + s0.nd, Nat::max2(y.st.nobj, n.st.nobj))).nth(k) = Some(o) →
+        s1.var(s0.na + s0.nd + k) = o.cv,
+    code_out: (k, a: Nat) → mp.ly.nth(k) = Some(a) → (s1.var(s0.na + s0.nd + k)).code = (y.st.var(a)).code,
+}
+
+theorem msp_add_eq(a, b, c, d: Nat, h1: a = c, h2: b = d): a + b = c + d { omega(h1, h2) }
+
+theorem meet_shape(s0: CSt, al0: s0.Al(), y, n: Yd, s1: CSt, mp: MeetParts(s0, y, n, s1)): MeetShape(s0, y, n, s1, mp) {
+    let lo = s0.na + s0.nd;
+    let roles = meet_roles(s0, y, n, mp.ly, mp.ln);
+    let pre = meet_pre(s0, y, n, mp.ly, mp.ln, mp.os);
+    let L = outs_list(s0, roles, y, n, mp.ly, mp.ln, lo, Nat::max2(y.st.nobj, n.st.nobj));
+    have osp = outs_spec(s0, roles, y, n, mp.ly, mp.ln, lo, Nat::max2(y.st.nobj, n.st.nobj), mp.os, mp.h_outs);
+    have rp = met_roles_parts(s0, y, n, y.st.touched ++ n.st.touched ++ mp.ly ++ mp.ln, s0);
+    have pal: pre.Al() = meet_pre_al(s0, al0, y, n, mp.ly, mp.ln, mp.os);
+    have pp = cst_push_all_parts(mp.os.cvs, pre);
+    have pre_base: (pre.na + pre.nd = lo) = msp_add_eq(pre.na, pre.nd, s0.na, s0.nd, rp.left, rp.right.left);
+    have cvs_len: (mp.os.cvs.len() = mp.ly.len()) = trans(cong_fn(λ (cs: List<CVar>) => cs.len(), osp.cvs), trans(list_map_len_ms(L, λ (o: OutR) => o.cv), osp.len_l));
+    have var_out: ((k: Nat) → (o: OutR) → L.nth(k) = Some(o) → s1.var(lo + k) = o.cv) = λ k o hk => {
+        have hc: (mp.os.cvs.nth(k) = Some(o.cv)) = trans(cong_fn(λ (cs: List<CVar>) => cs.nth(k), osp.cvs),
+            trans(list_nth_map(λ (o2: OutR) => o2.cv, L, k), cong_fn(λ oo => oo.map(λ (o2: OutR) => o2.cv), hk)));
+        trans(cong_fn(λ q => s1.var(q + k), sym(pre_base)),
+            trans(cong_fn(λ (st: CSt) => st.var(pre.na + pre.nd + k), sym(mp.eq_s1)), cst_var_push_all_new(mp.os.cvs, pre, pal, k, o.cv, hc)))
+    };
+    MeetShape(
+        na := trans(cong_fn(λ (st: CSt) => st.na, sym(mp.eq_s1)), trans(pp.left, rp.left)),
+        nd := trans(cong_fn(λ (st: CSt) => st.nd, sym(mp.eq_s1)), trans(pp.right.left, msp_add_eq(pre.nd, mp.os.cvs.len(), s0.nd, mp.ly.len(), rp.right.left, cvs_len))),
+        al := j(mp.eq_s1, λ st _ => st.Al(), cst_push_all_al(mp.os.cvs, pre, pal)),
+        views := trans(cong_fn(λ (st: CSt) => st.views, sym(mp.eq_s1)), pp.right.right.left),
+        nobj := trans(cong_fn(λ (st: CSt) => st.nobj, sym(mp.eq_s1)), pp.right.right.right.left),
+        non_fresh := trans(cong_fn(λ (st: CSt) => st.non_fresh, sym(mp.eq_s1)), pp.right.right.right.right.left),
+        wrote := trans(cong_fn(λ (st: CSt) => st.wrote, sym(mp.eq_s1)), pp.right.right.right.right.right.right.left),
+        var_old := λ k lt => trans(cong_fn(λ (st: CSt) => st.var(k), sym(mp.eq_s1)),
+            trans(cst_var_push_all_old(mp.os.cvs, pre, pal, k, j(sym(pre_base), λ q _ => k < q, lt)),
+                met_roles_var(s0, y, n, y.st.touched ++ n.st.touched ++ mp.ly ++ mp.ln, s0, al0, refl, k, lt))),
+        var_out := var_out,
+        code_out := λ k a ha => {
+            have ex = osp.at(k, list_nth_some_lt(mp.ly, k, a, ha));
+            have q = ex.proof.proof.proof;
+            have eq_a: (ex.witness = a) = Option::some_inj(ex.witness, a, trans(sym(q.left), ha));
+            trans(cong_fn(λ (cv: CVar) => cv.code, var_out(k, ex.proof.proof.witness, q.right.right.left)),
+                trans(out_role_code(s0, roles, y, n, ex.witness, ex.proof.witness, lo + k, OutR::mints(L.take(k), Nat::max2(y.st.nobj, n.st.nobj)), ex.proof.proof.witness, q.right.right.right),
+                    cong_fn(λ q2 => (y.st.var(q2)).code, eq_a)))
+        },
+    )
 }
