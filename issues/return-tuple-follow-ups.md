@@ -34,6 +34,4 @@ and the flat tuple for several `&mut` parameters.
    directly (`lib/native/runtime/*_loop.hthr`, `linux_world_while.hthr`). A
    flat record per loop would need a name the parser can write.
 4. **Tree-sitter**: a lone named component `→ (x: A)` reads as an ascription
-   (only two components or more are a `return_tuple` node), and the grammar
-   has no slice `xs[a..b]` or `&mut` parameter form at all, so the issue's own
-   example parses with an error node there.
+   (only two components or more are a `return_tuple` node).

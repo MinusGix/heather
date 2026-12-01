@@ -408,6 +408,10 @@
           "named": true
         },
         {
+          "type": "lent_argument",
+          "named": true
+        },
+        {
           "type": "named_argument",
           "named": true
         },
@@ -1975,6 +1979,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "slice_range",
+            "named": true
           }
         ]
       },
@@ -3123,6 +3131,10 @@
           "named": true
         },
         {
+          "type": "returned_view",
+          "named": true
+        },
+        {
           "type": "slot_path",
           "named": true
         },
@@ -3788,6 +3800,10 @@
         "types": [
           {
             "type": "_expression",
+            "named": true
+          },
+          {
+            "type": "slice_range",
             "named": true
           }
         ]
@@ -4795,6 +4811,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "slice_range",
+            "named": true
           }
         ]
       },
@@ -5030,6 +5050,32 @@
     }
   },
   {
+    "type": "lent_argument",
+    "named": true,
+    "fields": {
+      "place": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "live_path_mode",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "let_statement",
     "named": true,
     "fields": {
@@ -5130,6 +5176,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "live_path_mode",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "match_arm",
@@ -5952,6 +6003,10 @@
       "required": true,
       "types": [
         {
+          "type": "live_path_mode",
+          "named": true
+        },
+        {
           "type": "parameter_name",
           "named": true
         }
@@ -6652,6 +6707,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "slice_range",
+    "named": true,
+    "fields": {
+      "end": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "start": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {

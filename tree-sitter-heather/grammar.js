@@ -84,6 +84,7 @@ module.exports = grammar({
     [$.return_tuple_component, $.parameter_name, $.refl_expression, $.contextual_identifier],
     [$.returned_view],
     [$.return_tuple_component, $.parameter_name, $._expression],
+    [$.return_tuple_component, $.tuple_expression],
   ],
 
   rules: {
@@ -128,7 +129,7 @@ module.exports = grammar({
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
       optional(seq('for', $.slot_path)),
-      choice('->', '→'), field('return_type', choice($.return_tuple, $._declaration_type)),
+      choice('->', '→'), optional($.returned_view), field('return_type', choice($.return_tuple, $._declaration_type)),
       optional($.decreases_clause), optional($.unfolding_clause), field('body', $.block),
     ),
     // `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)` and the unnamed
@@ -281,8 +282,10 @@ module.exports = grammar({
       seq('{', $.parameter_run, '}'),
       $.parameter_run,
     ),
+    // `x: &mut T`, a live path (docs/language/sequencing-surface-design.md §24).
+    live_path_mode: _ => seq('&', 'mut'),
     parameter_run: $ => seq(
-      commaSep1($.parameter_name), ':', field('type', $._expression),
+      commaSep1($.parameter_name), ':', optional($.live_path_mode), field('type', $._expression),
       // A lone operator symbol is a designation reference, as in an argument list.
       optional(seq(':=', choice('infer', field('default', choice($.operator, $._expression))))),
     ),
@@ -461,7 +464,7 @@ module.exports = grammar({
     head_member_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, choice('.', '::'), $.identifier, optional($.argument_list))),
     head_type_application: $ => prec.left(PREC.POSTFIX, seq(choice($.identifier, $.qualified_identifier), $.type_arguments)),
     head_index_expression: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._head_expression), '[', field('index', $._expression), ']',
+      field('value', $._head_expression), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
     head_prefix_expression: $ => prec(PREC.PREFIX, seq(choice('-', '!', '~', '¬', '↑'), $._head_expression)),
     head_binary_expression: $ => choice(
@@ -513,6 +516,7 @@ module.exports = grammar({
       $.squash_type,
       $.boolean_reflection_expression,
       seq('(', $._expression, ')'),
+      $.tuple_expression,
       $.ascription_expression,
       $.declaration_type_application,
       $.declaration_call_type,
@@ -532,7 +536,7 @@ module.exports = grammar({
       field('value', $._type_atom), choice('.', '::'), field('member', $.identifier), optional($.argument_list),
     )),
     declaration_index_type: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._type_atom), '[', field('index', $._expression), ']',
+      field('value', $._type_atom), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
     declaration_function_type: $ => prec.right(PREC.ARROW, seq(
       choice($.binder_group, $.implicit_binder_group, $._declaration_type), choice('->', '→'), $._declaration_type,
@@ -796,7 +800,10 @@ module.exports = grammar({
       $.named_argument,
       $.operator,
       $._expression,
+      $.lent_argument,
     )), optional(','), ')'),
+    // `f(&mut a, &mut b.g)`: a place lent to a `&mut` parameter (§24.3).
+    lent_argument: $ => seq($.live_path_mode, field('place', $._expression)),
     // Contextual words remain ordinary names away from their fixed followers;
     // `Char(code := n)` is a named argument, not a half-written `code { … }`.
     named_argument: $ => seq(
@@ -805,8 +812,11 @@ module.exports = grammar({
     ),
     member_expression: $ => prec.left(PREC.POSTFIX, seq(field('value', $._expression), choice('.', '::'), field('member', $.identifier), optional($.argument_list))),
     index_expression: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._expression), '[', field('index', $._expression), ']',
+      field('value', $._expression), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
+    // `xs[lo..hi]`, `xs[lo..]`, `xs[..len]`: a slice (§27.3), the place a
+    // returned view `&{line[lo..hi]}` names.
+    slice_range: $ => prec.right(seq(optional(field('start', $._expression)), '..', optional(field('end', $._expression)))),
     type_application_expression: $ => prec.dynamic(4, prec.left(PREC.POSTFIX, seq(
       field('value', choice($.identifier, $.qualified_identifier, $.member_expression)),
       $.type_arguments,
