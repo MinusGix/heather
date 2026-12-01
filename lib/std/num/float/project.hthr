@@ -146,31 +146,9 @@ fn Format::undercuts_dec(self F: Format, x: Rat) → F.Undercuts(x) ∨ ¬F.Unde
     }
 }
 
-fn Format::over_dec(self F: Format, even: Bool, x: Rat) → F.Over(even, x) ∨ ¬F.Over(even, x) {
-    match F.ovf().le_dec(x) {
-        Inr(nle) => Inr(λ o => nle(o.left)),
-        Inl(le) => match F.tie_stays_dec(even) {
-            Inr(nt) => Inl(And(le, λ t => false_elim(nt(t)))),
-            Inl(t) => match x.le_dec(F.ovf()) {
-                Inl(xle) => Inr(λ o => Rat::not_le_of_lt(x := F.ovf(), y := x, h := o.right(t))(xle)),
-                Inr(nxle) => Inl(And(le, λ _ => Rat::lt_of_not_le(x := F.ovf(), y := x, h := nxle))),
-            },
-        },
-    }
-}
+fn Format::over_dec(self F: Format, even: Bool, x: Rat) → F.Over(even, x) ∨ ¬F.Over(even, x) { decide<F.Over(even, x)>() }
 
-fn Format::under_dec(self F: Format, even: Bool, x: Rat) → F.Under(even, x) ∨ ¬F.Under(even, x) {
-    match x.le_dec(-F.ovf()) {
-        Inr(nle) => Inr(λ u => nle(u.left)),
-        Inl(le) => match F.tie_stays_dec(even) {
-            Inr(nt) => Inl(And(le, λ t => false_elim(nt(t)))),
-            Inl(t) => match (-F.ovf()).le_dec(x) {
-                Inl(ge) => Inr(λ u => Rat::not_le_of_lt(x := x, y := -F.ovf(), h := u.right(t))(ge)),
-                Inr(nge) => Inl(And(le, λ _ => Rat::lt_of_not_le(x := x, y := -F.ovf(), h := nge))),
-            },
-        },
-    }
-}
+fn Format::under_dec(self F: Format, even: Bool, x: Rat) → F.Under(even, x) ∨ ¬F.Under(even, x) { decide<F.Under(even, x)>() }
 
 fn Format::over_up_dec(self F: Format, mode: Mode, x: Rat) → F.OverUp(mode, x) ∨ ¬F.OverUp(mode, x) {
     match mode as λ md => F.OverUp(md, x) ∨ ¬F.OverUp(md, x) {
