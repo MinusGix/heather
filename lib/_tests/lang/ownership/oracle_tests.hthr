@@ -365,3 +365,16 @@ fn bug11_dup_write_view_yield() → Func {
 }
 
 theorem bug11_refused(): check_fn([bug11_dup_write_view_yield()], 0) = None { refl }
+
+// Bug #12: a function body whose own leaf is a `Yield` (no join receives
+// it) was checked, but its run ends with no results (`Func::run`'s `yld`),
+// so `SafeAt`'s `Value::Views` fails for any signature with a result.
+fn bug12_top_yield() → Func { Func(Sig([Param(nat_s(), ByTake)], [Result(nat_s(), OFresh)]), Yield(Nil)) }
+
+fn bug12_world() → Callees(tys()) { λ g ds => (bug12_top_yield()).denote(tys(), strs(), λ _ _ => Nil, g, ds) }
+
+theorem bug12_run_unsafe(io: Io):
+    SafeAt::check(tys(), strs(), eq_ty(), λ _ => bug12_top_yield(), bug12_world(), λ _ => False, λ _ => None, 2, 0, [Plain(Dyn(nat_s(), 1))], Nil, io, [Dyn(nat_s(), 1)]) = Some(FailViews)
+{ refl }
+
+theorem bug12_refused(): check_fn([bug12_top_yield()], 0) = None { refl }

@@ -1163,9 +1163,15 @@ fn CSt::params(tys: Nat → Type, strs: Strs(tys), ps: List<Param>, i: Nat) → 
 fn CSt::start(tys: Nat → Type, strs: Strs(tys), sig: Sig) → CSt { CSt(CSt::params(tys, strs, sig.params, 0), Nil, sig.params.len(), 0, Nil, sig.params.len(), Nil, Nil, Nil) }
 
 // A function whose own signature no caller can bind is refused where it is
-// written (`Sig::ok`).
+// written (`Sig::ok`), and so is one whose body yields: a `Yield` with no
+// join to receive it ends the run with no results (`Func::run`'s `yld`),
+// which answers no signature with results or written parameters
+// (`bug12_refused`).
 fn Func::verdict(self f: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat) → Vd {
-    match Sig::ok(tys, strs, f.sig) { True => f.body.verdict(tys, strs, sigs, prim, meas, me, CSt::start(tys, strs, f.sig)), False => VNo(WOwn) }
+    match Sig::ok(tys, strs, f.sig) {
+        True => f.body.verdict(tys, strs, sigs, prim, meas, me, CSt::start(tys, strs, f.sig)).then(λ cr => match cr.yld { None => VOk(cr), Some(_) => VNo(WOwn) }),
+        False => VNo(WOwn),
+    }
 }
 
 // Why a function is refused, if it is.
