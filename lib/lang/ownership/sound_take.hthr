@@ -1804,7 +1804,7 @@ theorem take_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
             let runs: ((k: Mach(tys) → Ran(tys)) → Take(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m2)) = λ k =>
                 j(sym(eps), λ q _ => (match q { Nil => match Mach::val(tys, p.strs, m, pl.root) { Some(_) => k(Mach::push(tys, m, REnv::get(tys, m.env, pl.root))), None => Stuck }, Cons(_, _) => match Mach::place(tys, p.strs, m, pl) { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck } }) = k(m2),
                     cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck }, rd.left));
-            StepOk(m2, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, obj_ref),
+            StepOk(m2, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, obj_ref),
                 inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, d, g.code, rd.right.left))))
         },
         Nil => λ eps h => {
@@ -1841,7 +1841,7 @@ theorem take_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
                         j(sym(eps), λ q _ => (match q { Nil => match Mach::val(tys, p.strs, m, pl.root) { Some(_) => k(Mach::push(tys, m, REnv::get(tys, m.env, pl.root))), None => Stuck }, Cons(_, _) => match Mach::place(tys, p.strs, m, pl) { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck } }) = k(m2),
                             trans(cong_fn(λ o => match o { Some(_) => k(Mach::push(tys, m, REnv::get(tys, m.env, pl.root))), None => Stuck }, mval),
                                 cong_fn(λ cl => k(Mach::push(tys, m, cl)), cl_eq)));
-                    StepOk(m2, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, obj_ref),
+                    StepOk(m2, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, obj_ref),
                         inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, d, g.code, rd.right.left))))
                 },
                 KHold(o, a) => λ eh h1 => {
@@ -1864,7 +1864,7 @@ theorem take_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
                     let runs: ((k: Mach(tys) → Ran(tys)) → Take(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m1)) = λ k =>
                         j(sym(eps), λ q _ => (match q { Nil => match Mach::val(tys, p.strs, m, pl.root) { Some(_) => k(Mach::push(tys, m, REnv::get(tys, m.env, pl.root))), None => Stuck }, Cons(_, _) => match Mach::place(tys, p.strs, m, pl) { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck } }) = k(m1),
                             cong_fn(λ o0 => match o0 { Some(_) => k(m1), None => Stuck }, mval));
-                    StepOk(m1, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
+                    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, cl_root, l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
                 },
                 KView => λ ek h1 => {
                     let pt = Bool::then_some(!s.has_children(l), Some(checker::Next(s.rename(l, s.next()).set(l, KGone).push(CVar(g.code, KView)), g.rs)), nx, h1);
@@ -1887,7 +1887,7 @@ theorem take_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
                     let runs: ((k: Mach(tys) → Ran(tys)) → Take(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m1)) = λ k =>
                         j(sym(eps), λ q _ => (match q { Nil => match Mach::val(tys, p.strs, m, pl.root) { Some(_) => k(Mach::push(tys, m, REnv::get(tys, m.env, pl.root))), None => Stuck }, Cons(_, _) => match Mach::place(tys, p.strs, m, pl) { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck } }) = k(m1),
                             cong_fn(λ o0 => match o0 { Some(_) => k(m1), None => Stuck }, mval));
-                    StepOk(m1, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
+                    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, cl_root, l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
                 },
             }(refl, h)
         },

@@ -32,6 +32,13 @@ fn NeedUnmet(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, fuel
     match p.need(me) { Some(n) => ¬(n(me, ds0) <= fuel), None => True }
 }
 
+// Small helpers for `StmtStep.keep`.
+theorem keep_lt_sum(k, a, d, na, nd: Nat, h: k < a + d, ha: a = na, hd: d = nd): k < na + nd { omega(h, ha, hd) }
+
+theorem member_cons_false_ne(k, l: Nat, ls: List<Nat>, h: k.member(Cons(l, ls)) = False): ¬(k = l) {
+    λ eq => absurd(trans(sym(h), j(sym(eq), λ q _ => (l.same(q) || q.member(ls)) = True, j(sym(l.same_self()), λ b _ => (b || l.member(ls)) = True, refl))))
+}
+
 // Uniform outcome of executing one checked statement `st` from a valid `Inv`
 // state: every non-`Call` statement lands in `StepOk`; `Call` may also land
 // in `StepGoing` (out of fuel) or `StepExited` (callee exited), neither of
@@ -43,6 +50,10 @@ inductive StmtStep(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
     StepOk(m2: Mach(tys),
         runs: (k: Mach(tys) → Ran(tys)) → st.run(tys, p.strs, p.fns, call, act, m, k) = k(m2),
         io_eq: m2.io = m.io,
+        // A level from before the statement that it does not record as
+        // written keeps its cell (what a join's arm leaves of the levels it
+        // started with).
+        keep: (l: Nat) → l < m.env.args.len() + m.env.locs.len() → l.member(s2.wrote) = False → renv_lvl(tys, m2.env, l) = renv_lvl(tys, m.env, l),
         inv2: Inv(tys, p.strs, h0, act, vs0, ds0, s2, e2, m2)),
     StepGoing(
         runs: (k: Mach(tys) → Ran(tys)) → st.run(tys, p.strs, p.fns, call, act, m, k) = Going(m.io),
@@ -309,7 +320,7 @@ theorem op_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
     let runs: ((k: Mach(tys) → Ran(tys)) → Op(op, a, b).run(tys, p.strs, p.fns, call, act, m, k) = k(m2)) = λ k =>
         trans(cong_fn(λ o => match o { Some(vx) => match Mach::val(tys, p.strs, m, b) { Some(vy) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::words<Dyn(tys)>(tys, vx, vy, λ wd u w => Dyn(SWord(wd), Width::op(wd, op, u, w)))))), None => Stuck }, None => Stuck }, ra.left),
             cong_fn(λ o => match o { Some(vy) => k(Mach::push(tys, m, Cell::plain(tys, Dyn::words<Dyn(tys)>(tys, x, vy, λ wd u w => Dyn(SWord(wd), Width::op(wd, op, u, w)))))), None => Stuck }, rb.left));
-    StepOk(m2, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, res), m2, obj_ref),
+    StepOk(m2, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, res), l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, res), m2, obj_ref),
         inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, res, ga.code, res_code))))
 }
 
@@ -323,7 +334,7 @@ theorem lit_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
     let d: Dyn(tys) = Dyn(SWord(wd), Width::of_nat(wd, n));
     let eq_st: (s.push(CVar(SWord(wd), KPlain)) = nx.st) = cong_fn(λ (x: Next) => x.st, Option::some_inj(Next(s.push(CVar(SWord(wd), KPlain)), Nil), nx, hv));
     let m2 = Mach::push(tys, m, Cell::plain(tys, d));
-    StepOk(m2, λ _ => refl, refl, Exists(inv.witness,
+    StepOk(m2, λ _ => refl, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(inv.witness,
         j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, inv.witness),
             inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, d, SWord(wd), refl))))
 }
@@ -345,7 +356,7 @@ theorem read_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
         j(sym(eq_rs), λ q _ => Residual::All(q, tys, cx, e, True), hold));
     let d = pl.val(tys, p.strs, e);
     let m2 = Mach::push(tys, m, Cell::plain(tys, d));
-    StepOk(m2, λ k => cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck }, rd.left), refl,
+    StepOk(m2, λ k => cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, dv))), None => Stuck }, rd.left), refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt),
         Exists(inv.witness, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, inv.witness),
             inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, d, g.code, rd.right.left))))
 }
@@ -368,7 +379,7 @@ theorem len_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h0
     let rd = inv_read_synced(tys, cx, sl, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, np, pl, g, ex.proof.left, hold_g);
     let d: Dyn(tys) = Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, p.strs, pl.val(tys, p.strs, e))));
     let m2 = Mach::push(tys, m, Cell::plain(tys, d));
-    StepOk(m2, λ k => cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, p.strs, dv)))))), None => Stuck }, rd.left), refl,
+    StepOk(m2, λ k => cong_fn(λ o => match o { Some(dv) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(wd), Width::of_nat(wd, Dyn::len(tys, p.strs, dv)))))), None => Stuck }, rd.left), refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt),
         Exists(inv.witness, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m2, inv.witness),
             inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, inv.witness, inv.proof, d, SWord(wd), refl))))
 }
@@ -959,7 +970,7 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
             Exists(ev, ⟨ex.proof.left, ⟨ex.proof.right.left, ⟨ex.proof.right.right.left, or_eq⟩⟩⟩)
         },
     );
-    StepOk(m1, runs, refl, Exists(obj_ref1, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e1, m1, obj_ref1), inv1)))
+    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell(Refer(Ref(b_new, Nil)), True), l, lt), Exists(obj_ref1, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e1, m1, obj_ref1), inv1)))
 }
 
 
@@ -1795,7 +1806,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
             let eq_st: (s = nx.st) = cong_fn(λ (z: checker::Next) => z.st, Option::some_inj(checker::Next(s, Nil), nx, h1));
             let runs: ((k: Mach(tys) → Ran(tys)) → Death(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m)) = λ k =>
                 j(sym(eps), λ q _ => (match q { Cons(_, _) => k(m), Nil => match (REnv::get(tys, m.env, pl.root)).own { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r) => match Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => Stuck } } } }) = k(m), refl);
-            StepOk(m, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref), inv0)))
+            StepOk(m, runs, refl, λ _ _ _ => refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref), inv0)))
         },
         Nil => λ eps h => {
             let h0_v = j(eps, λ q _ => (match q { Cons(_, _) => Some(checker::Next(s, Nil)), Nil => s.lvl(pl.root).and_then(λ l => match s.role(l) { KGone => None, KPlain => (!s.in_regions(l)).then(Some(checker::Next(s.set(l, KGone), Nil))), KHold(o, _) => (!s.has_obj_views(o)).then(Some(checker::Next(s.set(l, KGone), Nil))), KView => (!s.has_children(l) && (s.ents(l)).all_bit(λ z => !z.mode.writes() || z.back)).then(Some(checker::Next(s.with_views(s.views.filter(λ z => !z.lvl.same(l))).set(l, KGone), Nil))) }) }) = Some(nx), h);
@@ -1824,7 +1835,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                             Inr(m2) => absurd(trans(sym(hf), match l.member(Steps::lvls(ev.reg)) as λ b => (b || l.member(Steps::lvls(ev.at))) = True { True => refl, False => nat_member_of_mem(l, Steps::lvls(ev.at), m2) })),
                         }
                     };
-                    StepOk(m, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
+                    StepOk(m, runs, refl, λ _ _ _ => refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
                         (inv_set_gone(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, λ eq => absurd(trans(sym(ep), eq)), not_in_reg)).witness)))
                 },
                 KHold(o, a) => λ eh h1 => {
@@ -1840,7 +1851,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                         let runs: ((k: Mach(tys) → Ran(tys)) → Death(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m)) = λ k =>
                             j(sym(eps), λ q _ => (match q { Cons(_, _) => k(m), Nil => match (REnv::get(tys, m.env, pl.root)).own { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r) => match Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => Stuck } } } }) = k(m),
                                 j(sym(own_f), λ b _ => (match b { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r) => match Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => Stuck } } }) = k(m), refl));
-                        StepOk(m, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref), inv_g)))
+                        StepOk(m, runs, refl, λ _ _ _ => refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref), inv_g)))
                     };
                     match eor: obj_ref(o) as λ ox => obj_ref(o) = ox →
                         (match ox as λ _ => Type {
@@ -1898,7 +1909,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                                     j(sym(eps), λ q _ => (match q { Cons(_, _) => k(m), Nil => match (REnv::get(tys, m.env, pl.root)).own { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r0) => match Heap::obj(tys, m.heap, r0.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r0.b), m.env, m.io)), None => Stuck } } } }) = k(m1),
                                         j(sym(cell_at), λ cl _ => (match cl.own { False => k(m), True => match cl.v { Plain(_) => k(m), Refer(r0) => match Heap::obj(tys, m.heap, r0.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r0.b), m.env, m.io)), None => Stuck } } }) = k(m1),
                                             cong_fn(λ ob => match ob { Some(_) => k(m1), None => Stuck }, ol.left.proof.left)));
-                                StepOk(m1, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m1, obj_ref),
+                                StepOk(m1, runs, refl, λ _ _ _ => refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m1, obj_ref),
                                     inv_heap_kill(tys, p.strs, h0, act, vs0, ds0, s.set(l, KGone), e, m, obj_ref, inv_g, r.b, ok_kill, no_live_after))))
                             },
                         }(eh, hc),
@@ -1915,7 +1926,7 @@ theorem death_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                     let runs: ((k: Mach(tys) → Ran(tys)) → Death(pl).run(tys, p.strs, p.fns, call, act, m, k) = k(m)) = λ k =>
                         j(sym(eps), λ q _ => (match q { Cons(_, _) => k(m), Nil => match (REnv::get(tys, m.env, pl.root)).own { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r) => match Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => Stuck } } } }) = k(m),
                             j(sym(own_f), λ b _ => (match b { False => k(m), True => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(m), Refer(r) => match Heap::obj(tys, m.heap, r.b) { Some(_) => k(Mach(Heap::kill(tys, m.heap, r.b), m.env, m.io)), None => Stuck } } }) = k(m), refl));
-                    StepOk(m, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
+                    StepOk(m, runs, refl, λ _ _ _ => refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e, m, obj_ref),
                         inv_drop_view(tys, p.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, l, lt, ek, no_ch, conds.right))))
                 },
             }(refl, exl.proof.right)

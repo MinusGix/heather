@@ -1313,7 +1313,7 @@ theorem view_sound_hold_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
                 k(Mach::push(tys, m, match v0 { Plain(_) => Cell::plain(tys, d), Refer(r) => Cell(Refer(r.narrow(Mach::ixs(tys, p.strs, m), pl.steps)), False) }))
             { Plain(_) => refl, Refer(_) => refl },
                 cong_fn(λ cl => k(Mach::push(tys, m, cl)), cl_eq)));
-    StepOk(m1, runs, refl, Exists(obj_ref,
+    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, cl_new, l, lt), Exists(obj_ref,
         j(sym(d_eq), λ dv _ => InvAt(tys, p.strs, h0, act, vs0, ds0, nx.st, Env::push(tys, e, dv), m1, obj_ref),
             j(sym(st_eq), λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d_sub), m1, obj_ref), inv1))))
 }
@@ -1722,7 +1722,7 @@ theorem view_sound_view_core(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, 
                 k(Mach::push(tys, m, match v0 { Plain(_) => Cell::plain(tys, d), Refer(r) => Cell(Refer(r.narrow(Mach::ixs(tys, p.strs, m), pl.steps)), False) }))
             { Plain(_) => refl, Refer(_) => refl },
                 cong_fn(λ cl => k(Mach::push(tys, m, cl)), cl_eq)));
-    StepOk(m1, runs, refl, Exists(obj_ref,
+    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, cl_new, l, lt), Exists(obj_ref,
         j(sym(d_eq), λ dv _ => InvAt(tys, p.strs, h0, act, vs0, ds0, nx.st, Env::push(tys, e, dv), m1, obj_ref),
             j(sym(st_eq), λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d_sub), m1, obj_ref), inv1))))
 }
@@ -1933,7 +1933,7 @@ theorem view_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), h
                         trans(cong_fn(λ o0 => match o0 { None => Stuck, Some(dv) => match (REnv::get(tys, m.env, pl.root)).v { Plain(_) => k(Mach::push(tys, m, Cell::plain(tys, dv))), Refer(r) => k(Mach::push(tys, m, Cell(Refer(r.narrow(Mach::ixs(tys, p.strs, m), pl.steps)), False))) } }, rd.left),
                             j(sym(root_pl), λ v0 _ => (match v0 { Plain(_) => k(m1), Refer(r) => k(Mach::push(tys, m, Cell(Refer(r.narrow(Mach::ixs(tys, p.strs, m), pl.steps)), False))) }) = k(m1), refl));
                     let inv1 = inv_push_plain(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, d, g.code, rd.right.left);
-                    StepOk(m1, runs, refl, Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
+                    StepOk(m1, runs, refl, λ l lt _ => renv_lvl_push_old(tys, m.env, Cell::plain(tys, d), l, lt), Exists(obj_ref, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, Env::push(tys, e, d), m1, obj_ref), inv1)))
                 },
                 KHold(o, a) => λ eh h1 => view_sound_hold(tys, p, sl, h0, act, vs0, ds0, s, e, m, obj_ref, me, fuel, call, pl, md, inv0, np, g, hread, rl_rd, read_at_ok, rl_rd_holds, at_ok, o, a, eh, nx, h1, hold),
                 KView => λ ek h1 => view_sound_view(tys, p, sl, h0, act, vs0, ds0, s, e, m, obj_ref, me, fuel, call, pl, md, inv0, np, g, hread, rl_rd, read_at_ok, rl_rd_holds, at_ok, ek, nx, h1, hold),

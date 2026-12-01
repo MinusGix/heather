@@ -3642,6 +3642,7 @@ theorem call_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
                         Stuck => Stuck,
                     }, h_done)),
                 h_io,
+                λ l lt _ => renv_lvl_push_all_old(tys, Cell::results(tys, sig, sig.results, Value::slots(tys, sig, ca.vs, a.results), n), m.env, l, lt),
                 j(eq_st, λ st0 _ => Inv(tys, p.strs, h0, act, vs0, ds0, st0, e3, m3), inv3))
         };
 

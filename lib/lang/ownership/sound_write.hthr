@@ -3091,7 +3091,7 @@ theorem write_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                             },
                         }(refl, hwa2),
                     }(refl, hwa);
-                StepOk(m2, runs_pl, refl, Exists(obj_ref, j(s1_eq, λ st1 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st1, (Write(pl, v)).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m2, obj_ref),
+                StepOk(m2, runs_pl, refl, λ k ltk nm => renv_lvl_set_other(tys, s, m.env, inv0.m_na, inv0.m_nd, pl.root, l, k, hl, keep_lt_sum(k, m.env.args.len(), m.env.locs.len(), s.na, s.nd, ltk, inv0.m_na, inv0.m_nd), member_cons_false_ne(k, l, s.wrote, trans(cong_fn(λ (st: CSt) => k.member(st.wrote), s1_eq), nm)), Cell(Plain(nw), (REnv::get(tys, m.env, pl.root)).own)), Exists(obj_ref, j(s1_eq, λ st1 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st1, (Write(pl, v)).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m2, obj_ref),
                     j(e1_eq, λ e1x _ => InvAt(tys, p.strs, h0, act, vs0, ds0, CSt(s.args, s.locs, s.na, s.nd, s.views.map(λ ev => map_back_ent(f_back, ev)), s.nobj, s.non_fresh, Cons(l, s.touched), Cons(l, s.wrote)), e1x, m2, obj_ref),
                         inv_plain_write_step(tys, p.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, pl, l, hl, live_l, not_reg, old, d_new, ss, e_pl, fit_ss_old, fits_new_old, f_back, Cons(l, s.touched), Cons(l, s.wrote),
                             j(sym(l.same_self()), λ b _ => (b || l.member(s.wrote)) = True, refl),
@@ -3256,7 +3256,7 @@ theorem write_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), 
                                     Inl(ha) => j(sym(ha.proof.left), λ rl0 _ => s.written(l).unback(l) = match rl0 { KPlain => s.written(l), _ => s.written(l).unback(l) }, refl),
                                     Inr(he) => j(sym(he.proof.left), λ rl0 _ => s.written(l).unback(l) = match rl0 { KPlain => s.written(l), _ => s.written(l).unback(l) }, refl),
                                 }, eq_st));
-                        StepOk(m2, runs_rf, refl, Exists(obj_ref,
+                        StepOk(m2, runs_rf, refl, λ _ _ _ => refl, Exists(obj_ref,
                             j(st_eq_ref, λ st1 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st1, (Write(pl, v)).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m2, obj_ref),
                                 j(e1_eq, λ e1x _ => InvAt(tys, p.strs, h0, act, vs0, ds0, CSt(s.args, s.locs, s.na, s.nd, s.views.map(λ ev => map_back_ent(λ z => match z.lvl.same(l) { True => False, False => z.back }, ev)), s.nobj, s.non_fresh, Cons(l, s.touched), Cons(l, s.wrote)), e1x, m2, obj_ref),
                                     inv_write_refer_step(tys, p.strs, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv0, np, pl, l, o, hl, live_l, not_reg, ro, r, reg_l, ss, old_b, d_new, eor, live_o, ow_o, r_eq, e_rf, at_b, fit_ro, fit_rss, fits_new_b, l_info, apart_other)))))
