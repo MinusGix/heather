@@ -511,7 +511,9 @@ fn wc_step(s: WcState, b: BitVec(8)) → WcState {
   expected here needs `…ln…`: give `steps` its new value ``. A kept field
   is told from a written projection by its span, the base's own
   (`mismatch_notes::kept_field`), which a written `st.steps` cannot have.
-  Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`.
+  Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`. The
+  fields that do mention it can be closed by one term instead, `.. := t`
+  (§6.5).
 
 ### 6.3 Punning (added 2026-12-01)
 
@@ -554,6 +556,65 @@ Forwarded-by-default was rejected: it needs `.f` to search a hidden field,
 patterns and literals to understand nesting, and gives every inherited field
 two spellings; and it would make records disagree with classes, which *are*
 records. The implementation is `issues/record-extends.md`.
+
+### 6.5 Closing the moved fields: `.. := t` (added 2026-12-01)
+
+§6.2's update frames every field whose type does not mention what moved;
+the ones that do still had to be written, and in an invariant step they
+are mostly one `omega` each over the old field and a count lemma
+(`issues/record-update-closes-moved-fields.md`). A last entry `.. := t`
+closes them:
+
+```heather
+st with {
+    cross = λ s x s4 si a xnz before => …,
+    .. := omega(nj, cn, dl, before_z),
+}
+```
+
+- **Which fields.** Each field the update does not write is kept as
+  `st.f` when that fits the field's type *here* — decided by conversion,
+  in a probe, at the point the literal checks the field, so a field
+  written earlier is already substituted — and is closed by `t` otherwise.
+  Nothing is closed that the update could keep: `t` runs only where `st.f`
+  would have been refused. A kept field is then elaborated exactly as
+  without a closer, so its term is the same.
+- **What `t` sees.** The field's expected type as its goal, and the
+  field's old value under the field's own name, as an alias
+  (`let steps = st.steps;`): `omega` reads it with the rest of the context,
+  and `omega_only(nj, steps)` can list it. Only the field being closed is
+  bound, so a closer that lists a name names it for every field it runs
+  at; a narrowed call that has to list per-field facts is the place to
+  write the fields instead. `t` is any term checked at the goal: `by
+  first_of([complete(assumption()), arith()])` is a tactic closer, and
+  `complete(t)` is its guard against a proof with a hole left.
+- **Refusals.** A field `t` does not close is refused by name, with the
+  closer's own message after it: `` `.. := …` does not close `b4`, whose
+  type moved from `st`'s to `bn < 4`: … ``. In inference position nothing
+  is expected, so nothing can be told to have moved: `.. := t` is refused
+  there (annotate). `.. = t` is a parse error that says `:=`, and `..` is
+  the last entry.
+- **Dependent fields.** With a closer, a kept field whose type mentions a
+  *written* one is no longer refused up front (§6.2): it is closed by `t`
+  like any field that moved (`d with { m = k, .. := omega(kl, le) }`).
+
+The spelling follows the pattern side's `..` for "the fields not named"
+(§6.3) and the evidence parameter's `h: P := omega` for "discharged by",
+rather than an update field's `=`: `t` is not a value of one field but a
+rule run at several, each with its own goal and its own old value. `..=`
+would also read as a range to a reader of the token stream.
+
+Not chosen: a `frame(st, [bridges], t)` **tactic** that walks the expected
+record's fields. It would have to re-implement §6.2's framing (which
+fields fit, the written ones, the literal's dependent substitution) as
+requests, cost a tactic run per field, and take the written fields as
+arguments; the elaborator already decides each field where the literal
+checks it, and a closer is one more branch there
+(`Constructors::elab_with_rest`, the `\0with-rest` marker the update emits
+for each kept field). `WordMap::shift_skip` writes one field (`cross`) of
+the five it wrote with §6.2 alone, and its kernel work is about the hand-written
+fields' (`lib/native/runtime/word_map_laws.hthr`). Probes:
+`lib/_tests/std/core/record_update_rest_tests.hthr`.
 
 ## 7. Equality of records
 
