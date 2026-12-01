@@ -1,0 +1,2279 @@
+// What the proof of the invariant after a join reads of the join's state
+// (`JoinCls`, `sound_join_defs.hthr`), from what it is given (`JoinIn`)
+// (docs/language/ownership-design.md §3).
+//
+// The meet is first restated with the arms' own yielded levels (`JMeet`);
+// a level from before the join is classified by its met role (`JOld`); an
+// output by its `out_role` (`OutQ`, one inversion of the whole case tree);
+// the minted ids by `OutR::mints`. Each fact is proved for the yes arm and
+// the no arm, and `join_cls` picks the taken arm's by `tk`.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_spec;
+import sound_call_post;
+import sound_defs;
+import sound_meet;
+import sound_static;
+import sound_join_defs;
+
+// ---------------------------------------------------------------------------
+// Booleans, members, accesses, roles
+
+theorem jc_or_false(a, b: Bool, h: (a || b) = False): (a = False) ∧ (b = False) {
+    (match a as λ x => (x || b) = False → (x = False) ∧ (b = False) { True => λ no => absurd(no), False => λ hb => ⟨refl, hb⟩ })(h)
+}
+
+theorem jc_or_true(a, b: Bool, h: (a || b) = True): (a = True) ∨ (b = True) {
+    (match a as λ x => (x || b) = True → (x = True) ∨ (b = True) { True => λ _ => Inl(refl), False => λ hb => Inr(hb) })(h)
+}
+
+theorem jc_not_true(b: Bool, h: (!b) = True): b = False {
+    (match b as λ x => (!x) = True → x = False { True => λ no => absurd(no), False => λ _ => refl })(h)
+}
+
+theorem jc_member_app_l(l: Nat, xs, ys: List<Nat>, h: l.member(xs) = True): l.member(xs ++ ys) = True {
+    inv_nat_member_of_mem(l, xs ++ ys, list_mem_app_l(l, xs, ys, nat_member_mem(l, xs, h)))
+}
+
+theorem jc_member_app_r(l: Nat, xs, ys: List<Nat>, h: l.member(ys) = True): l.member(xs ++ ys) = True {
+    inv_nat_member_of_mem(l, xs ++ ys, list_mem_app_r(l, xs, ys, nat_member_mem(l, ys, h)))
+}
+
+theorem jc_member_app_false(l: Nat, xs, ys: List<Nat>, h: l.member(xs ++ ys) = False): (l.member(xs) = False) ∧ (l.member(ys) = False) {
+    ⟨(match ex: l.member(xs) as λ b => l.member(xs) = b → b = False { True => λ et => absurd(trans(sym(h), jc_member_app_l(l, xs, ys, et))), False => λ _ => refl })(refl),
+     (match ey: l.member(ys) as λ b => l.member(ys) = b → b = False { True => λ et => absurd(trans(sym(h), jc_member_app_r(l, xs, ys, et))), False => λ _ => refl })(refl)⟩
+}
+
+theorem jc_mode_writing(m: Mode, h: m.writes() = True): m = Writing {
+    (match m as λ x => x.writes() = True → x = Writing { Reading => λ no => absurd(no), Writing => λ _ => refl })(h)
+}
+
+theorem jc_mode_reading(m: Mode, h: (!m.writes()) = True): m = Reading {
+    (match m as λ x => (!x.writes()) = True → x = Reading { Reading => λ _ => refl, Writing => λ no => absurd(no) })(h)
+}
+
+theorem jc_acc_same_sound(a, b: Acc, h: a.same(b) = True): a = b {
+    (match a as λ x => x.same(b) = True → x = b {
+        AcRead => match b as λ q => AcRead.same(q) = True → AcRead = q { AcRead => λ _ => refl, AcWrite => λ no => absurd(no), AcOwn => λ no => absurd(no) },
+        AcWrite => match b as λ q => AcWrite.same(q) = True → AcWrite = q { AcRead => λ no => absurd(no), AcWrite => λ _ => refl, AcOwn => λ no => absurd(no) },
+        AcOwn => match b as λ q => AcOwn.same(q) = True → AcOwn = q { AcRead => λ no => absurd(no), AcWrite => λ no => absurd(no), AcOwn => λ _ => refl },
+    })(h)
+}
+
+theorem jc_role_same_sound(a, b: Role, h: a.same(b) = True): a = b {
+    (match a as λ x => x.same(b) = True → x = b {
+        KPlain => match b as λ q => KPlain.same(q) = True → KPlain = q { KPlain => λ _ => refl, KHold(_, _) => λ no => absurd(no), KView => λ no => absurd(no), KGone => λ no => absurd(no) },
+        KHold(o, x) => match b as λ q => (KHold(o, x)).same(q) = True → KHold(o, x) = q {
+            KPlain => λ no => absurd(no),
+            KHold(o2, x2) => λ e => {
+                have ps = Bool::and_true_parts(o.same(o2), x.same(x2), e);
+                have e1 = Nat::same_sound(o, o2, ps.left);
+                have e2 = jc_acc_same_sound(x, x2, ps.right);
+                j(e1, λ q _ => KHold(o, x) = KHold(q, x2), cong_fn(λ z => KHold(o, z), e2))
+            },
+            KView => λ no => absurd(no),
+            KGone => λ no => absurd(no),
+        },
+        KView => match b as λ q => KView.same(q) = True → KView = q { KPlain => λ no => absurd(no), KHold(_, _) => λ no => absurd(no), KView => λ _ => refl, KGone => λ no => absurd(no) },
+        KGone => match b as λ q => KGone.same(q) = True → KGone = q { KPlain => λ no => absurd(no), KHold(_, _) => λ no => absurd(no), KView => λ no => absurd(no), KGone => λ _ => refl },
+    })(h)
+}
+
+theorem jc_role_same_self(a: Role): a.same(a) = True {
+    match a {
+        KPlain => refl,
+        KHold(o, x) => Bool::and_true_of(o.same(o), x.same(x), o.same_self(), x.rank().same_self()),
+        KView => refl,
+        KGone => refl,
+    }
+}
+
+// Two holders met where both own or neither does: the met access owns as
+// each does, and writes only where each does.
+record AccMin(a1, a2: Acc) {
+    own1: (a1.min(a2)).is_own() = a1.is_own(),
+    own2: (a1.min(a2)).is_own() = a2.is_own(),
+    wr1: (a1.min(a2)).writes() = True → a1.writes() = True,
+    wr2: (a1.min(a2)).writes() = True → a2.writes() = True,
+}
+
+theorem jc_acc_min(a1, a2: Acc, h: (match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }) = True): AccMin(a1, a2) {
+    (match a1 as λ x => (match x.is_own() { True => a2.is_own(), False => !a2.is_own() }) = True → AccMin(x, a2) {
+        AcRead => match a2 as λ q => (!q.is_own()) = True → AccMin(AcRead, q) {
+            AcRead => λ _ => AccMin(own1 := refl, own2 := refl, wr1 := λ w => w, wr2 := λ w => w),
+            AcWrite => λ _ => AccMin(own1 := refl, own2 := refl, wr1 := λ w => absurd(w), wr2 := λ w => absurd(w)),
+            AcOwn => λ no => absurd(no),
+        },
+        AcWrite => match a2 as λ q => (!q.is_own()) = True → AccMin(AcWrite, q) {
+            AcRead => λ _ => AccMin(own1 := refl, own2 := refl, wr1 := λ w => absurd(w), wr2 := λ w => absurd(w)),
+            AcWrite => λ _ => AccMin(own1 := refl, own2 := refl, wr1 := λ w => w, wr2 := λ w => w),
+            AcOwn => λ no => absurd(no),
+        },
+        AcOwn => match a2 as λ q => q.is_own() = True → AccMin(AcOwn, q) {
+            AcRead => λ no => absurd(no),
+            AcWrite => λ no => absurd(no),
+            AcOwn => λ _ => AccMin(own1 := refl, own2 := refl, wr1 := λ w => w, wr2 := λ w => w),
+        },
+    })(h)
+}
+
+theorem jc_le_self(a: Nat): a <= a { omega }
+theorem jc_le_of_not_le(a, b: Nat, h: ¬(a <= b)): b <= a { omega(h) }
+
+theorem jc_max2_l(a, b: Nat): a <= Nat::max2(a, b) {
+    (match e: a.leb(b) as λ x => a.leb(b) = x → a <= (match x { True => b, False => a }) {
+        True => λ et => Nat::le_of_leb(a, b, et),
+        False => λ _ => jc_le_self(a),
+    })(refl)
+}
+
+theorem jc_max2_r(a, b: Nat): b <= Nat::max2(a, b) {
+    (match e: a.leb(b) as λ x => a.leb(b) = x → b <= (match x { True => b, False => a }) {
+        True => λ _ => jc_le_self(b),
+        False => λ ef => jc_le_of_not_le(a, b, Nat::not_le_of_leb(a, b, ef)),
+    })(refl)
+}
+
+// ---------------------------------------------------------------------------
+// Alike entries and `All2Alike`
+
+theorem jc_alike_of_eqs(a, c: VEnt, el: a.lvl = c.lvl, eo: a.obj = c.obj, er: a.reg = c.reg, em: a.mode = c.mode, ep: a.par = c.par, ea: a.at = c.at):
+    a.alike(c) = True
+{
+    Bool::and_true_of(
+        a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg) && a.mode.same(c.mode) && a.par.same(c.par),
+        Steps::same(a.at, c.at),
+        Bool::and_true_of(
+            a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg) && a.mode.same(c.mode),
+            a.par.same(c.par),
+            Bool::and_true_of(
+                a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg),
+                a.mode.same(c.mode),
+                Bool::and_true_of(
+                    a.lvl.same(c.lvl) && a.obj.same(c.obj),
+                    Steps::same(a.reg, c.reg),
+                    Bool::and_true_of(a.lvl.same(c.lvl), a.obj.same(c.obj),
+                        j(el, λ x _ => a.lvl.same(x) = True, a.lvl.same_self()),
+                        j(eo, λ x _ => a.obj.same(x) = True, a.obj.same_self())),
+                    j(er, λ x _ => Steps::same(a.reg, x) = True, steps_same_self(a.reg))),
+                j(em, λ x _ => a.mode.same(x) = True, mode_same_self(a.mode))),
+            j(ep, λ x _ => a.par.same(x) = True, a.par.same_self())),
+        j(ea, λ x _ => Steps::same(a.at, x) = True, steps_same_self(a.at)))
+}
+
+theorem jc_alike_trans(a, b, c: VEnt, h1: a.alike(b) = True, h2: b.alike(c) = True): a.alike(c) = True {
+    have p = vent_alike_parts(a, b, h1);
+    have q = vent_alike_parts(b, c, h2);
+    jc_alike_of_eqs(a, c, trans(p.left, q.left), trans(p.right.left, q.right.left), trans(p.right.right.left, q.right.right.left),
+        trans(p.right.right.right.left, q.right.right.right.left), trans(p.right.right.right.right.left, q.right.right.right.right.left),
+        trans(p.right.right.right.right.right, q.right.right.right.right.right))
+}
+
+theorem jc_alike_sym(a, b: VEnt, h: a.alike(b) = True): b.alike(a) = True {
+    have p = vent_alike_parts(a, b, h);
+    jc_alike_of_eqs(b, a, sym(p.left), sym(p.right.left), sym(p.right.right.left), sym(p.right.right.right.left),
+        sym(p.right.right.right.right.left), sym(p.right.right.right.right.right))
+}
+
+theorem jc_alike_reflag(e: VEnt, b: Bool): (VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, b)).alike(e) = True {
+    jc_alike_of_eqs(VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, b), e, refl, refl, refl, refl, refl, refl)
+}
+
+theorem jc_a2_trans(xs: List<VEnt>): (ys, zs: List<VEnt>) → All2Alike(xs, ys) → All2Alike(ys, zs) → All2Alike(xs, zs) {
+    match xs {
+        Nil => λ ys zs => match ys as λ y => All2Alike(Nil, y) → All2Alike(y, zs) → All2Alike(Nil, zs) {
+            Nil => λ _ h => h,
+            Cons(_, _) => λ no _ => false_elim(no),
+        },
+        Cons(x, xr) => λ ys zs => match ys as λ y => All2Alike(Cons(x, xr), y) → All2Alike(y, zs) → All2Alike(Cons(x, xr), zs) {
+            Nil => λ no _ => false_elim(no),
+            Cons(y, yr) => match zs as λ z => All2Alike(Cons(x, xr), Cons(y, yr)) → All2Alike(Cons(y, yr), z) → All2Alike(Cons(x, xr), z) {
+                Nil => λ _ no => false_elim(no),
+                Cons(z, zr) => λ h1 h2 => ⟨jc_alike_trans(x, y, z, h1.left, h2.left), jc_a2_trans(xr, yr, zr, h1.right, h2.right)⟩,
+            },
+        },
+    }
+}
+
+theorem jc_a2_sym(xs: List<VEnt>): (ys: List<VEnt>) → All2Alike(xs, ys) → All2Alike(ys, xs) {
+    match xs {
+        Nil => λ ys => match ys as λ y => All2Alike(Nil, y) → All2Alike(y, Nil) { Nil => λ h => h, Cons(_, _) => λ no => false_elim(no) },
+        Cons(x, xr) => λ ys => match ys as λ y => All2Alike(Cons(x, xr), y) → All2Alike(y, Cons(x, xr)) {
+            Nil => λ no => false_elim(no),
+            Cons(y, yr) => λ h => ⟨jc_alike_sym(x, y, h.left), jc_a2_sym(xr, yr, h.right)⟩,
+        },
+    }
+}
+
+theorem jc_a2_len(xs: List<VEnt>): (zs: List<VEnt>) → All2Alike(xs, zs) → xs.len() = zs.len() {
+    match xs {
+        Nil => λ zs => match zs as λ z => All2Alike(Nil, z) → (Nil: List<VEnt>).len() = z.len() { Nil => λ _ => refl, Cons(_, _) => λ no => false_elim(no) },
+        Cons(x, xr) => λ zs => match zs as λ z => All2Alike(Cons(x, xr), z) → (Cons(x, xr)).len() = z.len() {
+            Nil => λ no => false_elim(no),
+            Cons(_, zr) => λ h => cong_fn(λ k => Succ(k), jc_a2_len(xr, zr, h.right)),
+        },
+    }
+}
+
+// Two lists alike to one list: each entry of the first has an alike in the second.
+theorem jc_a2_mem(xs: List<VEnt>): (ys, zs: List<VEnt>) → All2Alike(xs, zs) → All2Alike(ys, zs) → (x: VEnt) → Mem(x, xs) →
+    Exists<VEnt>(λ w => Mem(w, ys) ∧ (x.alike(w) = True))
+{
+    match xs {
+        Nil => λ _ _ _ _ _ no => false_elim(no),
+        Cons(x0, xr) => λ ys zs => match ys as λ y => All2Alike(Cons(x0, xr), zs) → All2Alike(y, zs) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                Exists<VEnt>(λ w => Mem(w, y) ∧ (x.alike(w) = True)) {
+            Nil => match zs as λ z => All2Alike(Cons(x0, xr), z) → All2Alike(Nil, z) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                    Exists<VEnt>(λ w => Mem(w, Nil) ∧ (x.alike(w) = True)) {
+                Nil => λ no _ _ _ => false_elim(no),
+                Cons(_, _) => λ _ no _ _ => false_elim(no),
+            },
+            Cons(y0, yr) => match zs as λ z => All2Alike(Cons(x0, xr), z) → All2Alike(Cons(y0, yr), z) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                    Exists<VEnt>(λ w => Mem(w, Cons(y0, yr)) ∧ (x.alike(w) = True)) {
+                Nil => λ no _ _ _ => false_elim(no),
+                Cons(z0, zr) => λ h1 h2 x m => match m {
+                    Inl(eq) => Exists(y0, ⟨Inl(refl), j(sym(eq), λ q _ => q.alike(y0) = True,
+                        jc_alike_trans(x0, z0, y0, h1.left, jc_alike_sym(y0, z0, h2.left)))⟩),
+                    Inr(mr) => {
+                        have ex = jc_a2_mem(xr, yr, zr, h1.right, h2.right, x, mr);
+                        Exists(ex.witness, ⟨Inr(ex.proof.left), ex.proof.right⟩)
+                    },
+                },
+            },
+        },
+    }
+}
+
+// `CSt::met_role`'s check on two view variables both alike to one list passes.
+theorem jc_a2_check(xs, ys, zs: List<VEnt>, h1: All2Alike(xs, zs), h2: All2Alike(ys, zs)):
+    (xs.len().same(ys.len()) && xs.all_bit(λ e => ys.any_bit(λ f => e.alike(f)))) = True
+{
+    have el: (xs.len() = ys.len()) = trans(jc_a2_len(xs, zs, h1), sym(jc_a2_len(ys, zs, h2)));
+    Bool::and_true_of(xs.len().same(ys.len()), xs.all_bit(λ e => ys.any_bit(λ f => e.alike(f))),
+        j(el, λ q _ => xs.len().same(q) = True, xs.len().same_self()),
+        list_all_bit_of(xs, λ e => ys.any_bit(λ f => e.alike(f)), λ x m => {
+            have ex = jc_a2_mem(xs, ys, zs, h1, h2, x, m);
+            list_any_bit_of(ys, λ f => x.alike(f), ex.witness, ex.proof.left, ex.proof.right)
+        }))
+}
+
+theorem jc_mem_ents(s: CSt, l: Nat, ev: VEnt, m: Mem(ev, s.ents(l))): Mem(ev, s.views) ∧ (ev.lvl = l) {
+    ⟨s.views.mem_filter(ev, λ e => e.lvl.same(l), m), Nat::same_sound(ev.lvl, l, s.views.mem_filter_holds(ev, λ e => e.lvl.same(l), m))⟩
+}
+
+theorem jc_ents_of_mem(s: CSt, ev: VEnt, m: Mem(ev, s.views)): Mem(ev, s.ents(ev.lvl)) {
+    mem_of_filter(s.views, ev, λ e => e.lvl.same(ev.lvl), m, ev.lvl.same_self())
+}
+
+// ---------------------------------------------------------------------------
+// Yielded levels
+
+theorem jc_lvls_spec(s: CSt, xs: List<Var>): (ls: List<Nat>) → s.lvls(xs) = Some(ls) →
+    (ls.len() = xs.len()) ∧ ((k, a: Nat) → ls.nth(k) = Some(a) → Exists<Var>(λ x => (xs.nth(k) = Some(x)) ∧ (s.lvl(x) = Some(a))))
+{
+    match xs {
+        Nil => λ ls h => {
+            have eq: (Nil<Nat> = ls) = Option::some_inj(Nil<Nat>, ls, h);
+            j(eq, λ q _ => (q.len() = (Nil: List<Var>).len()) ∧ ((k, a: Nat) → q.nth(k) = Some(a) → Exists<Var>(λ x => ((Nil: List<Var>).nth(k) = Some(x)) ∧ (s.lvl(x) = Some(a)))),
+                ⟨refl, λ k a e => absurd(e)⟩)
+        },
+        Cons(x, rest) => λ ls h => {
+            have e1 = opt_and_then_some(s.lvl(x), λ l => s.lvls(rest).map(λ lr => Cons(l, lr)), ls, h);
+            let l = e1.witness;
+            have e2 = opt_map_some(s.lvls(rest), λ lr => Cons(l, lr), ls, e1.proof.right);
+            let lr = e2.witness;
+            have ih = jc_lvls_spec(s, rest, lr, e2.proof.left);
+            j(e2.proof.right, λ q _ => (q.len() = (Cons(x, rest)).len()) ∧ ((k, a: Nat) → q.nth(k) = Some(a) → Exists<Var>(λ x2 => ((Cons(x, rest)).nth(k) = Some(x2)) ∧ (s.lvl(x2) = Some(a)))),
+                ⟨cong_fn(λ k => Succ(k), ih.left), λ k a => match k {
+                    Zero => λ e => Exists(x, ⟨refl, trans(e1.proof.left, e)⟩),
+                    Succ(k1) => λ e => ih.right(k1, a, e),
+                }⟩)
+        },
+    }
+}
+
+theorem jc_lvls_eq(y: Yd, ly: List<Nat>, h: y.st.lvls(y.outs) = Some(ly)): y.lvls() = ly {
+    cong_fn(λ (oo: Option<List<Nat>>) => match oo { Some(ls) => ls, None => Nil<Nat> }, h)
+}
+
+theorem jc_lvls_lt(y: Yd, h: y.st.lvls(y.outs) = Some(y.lvls()), k, a: Nat, hk: y.lvls().nth(k) = Some(a)): a < y.st.na + y.st.nd {
+    have sp = jc_lvls_spec(y.st, y.outs, y.lvls(), h);
+    have ex = sp.right(k, a, hk);
+    (cst_lvl_inv(y.st, ex.witness, a, ex.proof.right)).left
+}
+
+// ---------------------------------------------------------------------------
+// A successful meet, with the arms' yielded levels
+
+record JMeet(s0: CSt, y, n: Yd, s1: CSt) {
+    h_ly: y.st.lvls(y.outs) = Some(y.lvls()),
+    h_ln: n.st.lvls(n.outs) = Some(n.lvls()),
+    na: s1.na = s0.na,
+    nd: s1.nd = s0.nd + y.lvls().len(),
+    al: s1.Al(),
+    len_n: n.lvls().len() = y.lvls().len(),
+    len_l: (j_outs(s0, y, n)).len() = y.lvls().len(),
+    views: s1.views = CSt::kept(j_roles(s0, y, n), y, n) ++ OutR::ents_all(j_outs(s0, y, n)),
+    nobj: s1.nobj = OutR::mints(j_outs(s0, y, n), j_max2(y, n)),
+    non_fresh: s1.non_fresh = s0.non_fresh ++ y.st.non_fresh ++ n.st.non_fresh ++ OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)),
+    var_old: (k: Nat) → k < s0.na + s0.nd → s1.var(k) = (j_roles(s0, y, n)).var(k),
+    r_var: (k: Nat) → k < s0.na + s0.nd → (j_roles(s0, y, n)).var(k) =
+        CVar((s0.var(k)).code, match k.member(y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls()) { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }),
+    var_out: (k: Nat) → (o: OutR) → (j_outs(s0, y, n)).nth(k) = Some(o) → s1.var(s0.na + s0.nd + k) = o.cv,
+    at: (k: Nat) → k < y.lvls().len() → Exists<Nat>(λ a => Exists<Nat>(λ b => Exists<OutR>(λ o =>
+        (y.lvls().nth(k) = Some(a)) ∧ (n.lvls().nth(k) = Some(b)) ∧ ((j_outs(s0, y, n)).nth(k) = Some(o)) ∧
+        (CSt::out_role(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n))) = Some(o))))),
+}
+
+theorem j_meet(s0: CSt, al0: s0.Al(), y, n: Yd, s1: CSt, h: CSt::meet(s0, y, n) = Some(s1)): JMeet(s0, y, n, s1) {
+    have mp = meet_parts(s0, y, n, s1, h);
+    have eq_ly: (y.lvls() = mp.ly) = jc_lvls_eq(y, mp.ly, mp.h_ly);
+    have eq_ln: (n.lvls() = mp.ln) = jc_lvls_eq(n, mp.ln, mp.h_ln);
+    let base = s0.na + s0.nd;
+    let mx = Nat::max2(y.st.nobj, n.st.nobj);
+    let os = mp.os;
+    have h_ly: (y.st.lvls(y.outs) = Some(y.lvls())) = j(sym(eq_ly), λ q _ => y.st.lvls(y.outs) = Some(q), mp.h_ly);
+    have h_ln: (n.st.lvls(n.outs) = Some(n.lvls())) = j(sym(eq_ln), λ q _ => n.st.lvls(n.outs) = Some(q), mp.h_ln);
+    have ap_y: (y.st.yield_objs_apart(y.lvls(), Nil) = True) = j(sym(eq_ly), λ q _ => y.st.yield_objs_apart(q, Nil) = True, mp.ap_y);
+    have ap_n: (n.st.yield_objs_apart(n.lvls(), Nil) = True) = j(sym(eq_ln), λ q _ => n.st.yield_objs_apart(q, Nil) = True, mp.ap_n);
+    have h_outs: (CSt::outs(s0, meet_roles(s0, y, n, y.lvls(), n.lvls()), y, n, y.lvls(), n.lvls(), base, mx) = Some(os)) =
+        j(sym(eq_ly), λ q _ => CSt::outs(s0, meet_roles(s0, y, n, q, n.lvls()), y, n, q, n.lvls(), base, mx) = Some(os),
+            j(sym(eq_ln), λ q _ => CSt::outs(s0, meet_roles(s0, y, n, mp.ly, q), y, n, mp.ly, q, base, mx) = Some(os), mp.h_outs));
+    have drops_y: (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, y.lvls(), n.lvls()), y, n) ++ os.ents) = True) =
+        j(sym(eq_ly), λ q _ => CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, q, n.lvls()), y, n) ++ os.ents) = True,
+            j(sym(eq_ln), λ q _ => CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, mp.ly, q), y, n) ++ os.ents) = True, mp.drops_y));
+    have drops_n: (CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, y.lvls(), n.lvls()), y, n) ++ os.ents) = True) =
+        j(sym(eq_ly), λ q _ => CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, q, n.lvls()), y, n) ++ os.ents) = True,
+            j(sym(eq_ln), λ q _ => CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, mp.ly, q), y, n) ++ os.ents) = True, mp.drops_n));
+    have eq_s1: ((meet_pre(s0, y, n, y.lvls(), n.lvls(), os)).push_all(os.cvs) = s1) =
+        j(sym(eq_ly), λ q _ => (meet_pre(s0, y, n, q, n.lvls(), os)).push_all(os.cvs) = s1,
+            j(sym(eq_ln), λ q _ => (meet_pre(s0, y, n, mp.ly, q, os)).push_all(os.cvs) = s1, mp.eq_s1));
+    let mp2: MeetParts(s0, y, n, s1) = MeetParts(ly := y.lvls(), ln := n.lvls(), os := os, h_ly := h_ly, h_ln := h_ln, ap_y := ap_y, ap_n := ap_n,
+        h_outs := h_outs, drops_y := drops_y, drops_n := drops_n, eq_s1 := eq_s1);
+    have ms = meet_shape(s0, al0, y, n, s1, mp2);
+    let R = meet_roles(s0, y, n, y.lvls(), n.lvls());
+    have osp = outs_spec(s0, R, y, n, y.lvls(), n.lvls(), base, mx, os, h_outs);
+    let pre = meet_pre(s0, y, n, y.lvls(), n.lvls(), os);
+    have pal: pre.Al() = meet_pre_al(s0, al0, y, n, y.lvls(), n.lvls(), os);
+    have rp = met_roles_parts(s0, y, n, y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls(), s0);
+    have pre_base: (pre.na + pre.nd = base) = msp_add_eq(pre.na, pre.nd, s0.na, s0.nd, rp.left, rp.right.left);
+    JMeet(
+        h_ly := h_ly, h_ln := h_ln,
+        na := ms.na, nd := ms.nd, al := ms.al,
+        len_n := osp.len_n, len_l := osp.len_l,
+        views := trans(ms.views, cong_fn(λ es => CSt::kept(R, y, n) ++ es, osp.ents)),
+        nobj := trans(ms.nobj, osp.nobj_eq),
+        non_fresh := trans(ms.non_fresh, cong_fn(λ nf => s0.non_fresh ++ y.st.non_fresh ++ n.st.non_fresh ++ nf, osp.nf)),
+        var_old := λ k lt => trans(cong_fn(λ (st: CSt) => st.var(k), sym(eq_s1)), cst_var_push_all_old(os.cvs, pre, pal, k, j(sym(pre_base), λ q _ => k < q, lt))),
+        r_var := λ k lt => met_roles_var(s0, y, n, y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls(), s0, al0, refl, k, lt),
+        var_out := ms.var_out,
+        at := osp.at,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// A level from before the join: plain, gone (and why), or live as both arms
+// leave it
+
+fn JWhy(y, n: Yd, l: Nat) → Type {
+    (l.member(y.lvls()) = True) ∨ (l.member(n.lvls()) = True) ∨ (l.member(y.st.wrote) = True) ∨ (l.member(n.st.wrote) = True) ∨
+    (y.st.role(l) = KGone) ∨ (n.st.role(l) = KGone)
+}
+
+record JGone(s0: CSt, y, n: Yd, l: Nat, r1: Role) {
+    np: ¬(s0.role(l) = KPlain),
+    g: r1 = KGone,
+    why: JWhy(y, n, l),
+}
+
+record JLive(s0: CSt, y, n: Yd, l: Nat, r1: Role) {
+    np: ¬(s0.role(l) = KPlain),
+    eq: r1 = y.st.role(l),
+    same: y.st.role(l) = n.st.role(l),
+    sub: y.st.role(l) = s0.role(l),
+    ng: ¬(y.st.role(l) = KGone),
+    ly: l.member(y.lvls()) = False,
+    ln: l.member(n.lvls()) = False,
+    wy: l.member(y.st.wrote) = False,
+    wn: l.member(n.st.wrote) = False,
+}
+
+fn JOldCls(s0: CSt, y, n: Yd, l: Nat, r1: Role) → Type {
+    ((s0.role(l) = KPlain) ∧ (r1 = KPlain)) ∨ JGone(s0, y, n, l, r1) ∨ JLive(s0, y, n, l, r1)
+}
+
+record JCondF(y, n: Yd, l: Nat) {
+    ly: l.member(y.lvls()) = False,
+    ln: l.member(n.lvls()) = False,
+    wy: l.member(y.st.wrote) = False,
+    wn: l.member(n.st.wrote) = False,
+}
+
+fn jc_mr_check(y, n: Yd, l: Nat) → Bool {
+    ((y.st.ents(l)).len().same((n.st.ents(l)).len())) && (y.st.ents(l)).all_bit(λ e => (n.st.ents(l)).any_bit(λ f => e.alike(f)))
+}
+
+fn jc_mr_view(y, n: Yd, l: Nat) → Role { match jc_mr_check(y, n, l) { True => KView, False => KGone } }
+
+fn jc_mr_agree(y, n: Yd, l: Nat, ry: Role) → Role { match ry { KView => jc_mr_view(y, n, l), _ => ry } }
+
+fn jc_mr_live(y, n: Yd, l: Nat, b: Bool) → Role { match b { False => KGone, True => jc_mr_agree(y, n, l, y.st.role(l)) } }
+
+fn jc_mr_cond(y, n: Yd, l: Nat) → Bool { l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote) || l.member(n.st.wrote) }
+
+fn jc_mr_np(y, n: Yd, l: Nat, c: Bool) → Role { match c { True => KGone, False => jc_mr_live(y, n, l, (y.st.role(l)).same(n.st.role(l))) } }
+
+fn jc_mr_body(y, n: Yd, l: Nat, r0: Role) → Role { match r0 { KPlain => KPlain, _ => jc_mr_np(y, n, l, jc_mr_cond(y, n, l)) } }
+
+theorem jc_mr_unfold(s0: CSt, y, n: Yd, l: Nat): CSt::met_role(s0, y, n, l) = jc_mr_body(y, n, l, s0.role(l)) { refl }
+
+theorem jc_cond_false(y, n: Yd, l: Nat, h: jc_mr_cond(y, n, l) = False): JCondF(y, n, l) {
+    have p1 = jc_or_false(l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote), l.member(n.st.wrote), h);
+    have p2 = jc_or_false(l.member(y.lvls()) || l.member(n.lvls()), l.member(y.st.wrote), p1.left);
+    have p3 = jc_or_false(l.member(y.lvls()), l.member(n.lvls()), p2.left);
+    JCondF(ly := p3.left, ln := p3.right, wy := p2.right, wn := p1.right)
+}
+
+theorem jc_cond_true(y, n: Yd, l: Nat, h: jc_mr_cond(y, n, l) = True): JWhy(y, n, l) {
+    match jc_or_true(l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote), l.member(n.st.wrote), h) {
+        Inr(w) => Inr(Inr(Inr(Inl(w)))),
+        Inl(h1) => match jc_or_true(l.member(y.lvls()) || l.member(n.lvls()), l.member(y.st.wrote), h1) {
+            Inr(w) => Inr(Inr(Inl(w))),
+            Inl(h2) => match jc_or_true(l.member(y.lvls()), l.member(n.lvls()), h2) {
+                Inl(w) => Inl(w),
+                Inr(w) => Inr(Inl(w)),
+            },
+        },
+    }
+}
+
+theorem jc_sub_of_ng(s0: CSt, y: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), ng: ¬(y.st.role(l) = KGone)): y.st.role(l) = s0.role(l) {
+    match ay.role_sub(l, lt) {
+        Inl(p) => p,
+        Inr(g) => false_elim(ng(g)),
+    }
+}
+
+theorem jc_mr_live_ng(s0: CSt, y, n: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), np: ¬(s0.role(l) = KPlain), cf: JCondF(y, n, l),
+    same: y.st.role(l) = n.st.role(l), ng: ¬(y.st.role(l) = KGone)): JLive(s0, y, n, l, y.st.role(l))
+{
+    JLive(np := np, eq := refl, same := same, sub := jc_sub_of_ng(s0, y, l, lt, ay, ng), ng := ng, ly := cf.ly, ln := cf.ln, wy := cf.wy, wn := cf.wn)
+}
+
+theorem jc_mr_agree_cls(s0: CSt, y, n: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st),
+    np: ¬(s0.role(l) = KPlain), cf: JCondF(y, n, l), same: y.st.role(l) = n.st.role(l)): JOldCls(s0, y, n, l, jc_mr_agree(y, n, l, y.st.role(l)))
+{
+    (match er: y.st.role(l) as λ r => y.st.role(l) = r → JOldCls(s0, y, n, l, jc_mr_agree(y, n, l, r)) {
+        KPlain => λ e => Inr(Inr(j(e, λ r _ => JLive(s0, y, n, l, r), jc_mr_live_ng(s0, y, n, l, lt, ay, np, cf, same, λ g => absurd(trans(sym(e), g)))))),
+        KHold(_, _) => λ e => Inr(Inr(j(e, λ r _ => JLive(s0, y, n, l, r), jc_mr_live_ng(s0, y, n, l, lt, ay, np, cf, same, λ g => absurd(trans(sym(e), g)))))),
+        KGone => λ e => Inr(Inl(JGone(np := np, g := refl, why := Inr(Inr(Inr(Inr(Inl(e)))))))),
+        KView => λ e => {
+            have h1: All2Alike(y.st.ents(l), s0.ents(l)) = ay.ents_old(l, lt, e);
+            have h2: All2Alike(n.st.ents(l), s0.ents(l)) = an.ents_old(l, lt, trans(sym(same), e));
+            have ck: (jc_mr_check(y, n, l) = True) = jc_a2_check(y.st.ents(l), n.st.ents(l), s0.ents(l), h1, h2);
+            have lv: JLive(s0, y, n, l, KView) = j(e, λ r _ => JLive(s0, y, n, l, r), jc_mr_live_ng(s0, y, n, l, lt, ay, np, cf, same, λ g => absurd(trans(sym(e), g))));
+            j(sym(ck), λ b _ => JOldCls(s0, y, n, l, match b { True => KView, False => KGone }), Inr(Inr(lv)))
+        },
+    })(refl)
+}
+
+theorem jc_mr_np_cls(s0: CSt, y, n: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st),
+    np: ¬(s0.role(l) = KPlain)): JOldCls(s0, y, n, l, jc_mr_np(y, n, l, jc_mr_cond(y, n, l)))
+{
+    (match ec: jc_mr_cond(y, n, l) as λ c => jc_mr_cond(y, n, l) = c → JOldCls(s0, y, n, l, jc_mr_np(y, n, l, c)) {
+        True => λ ct => Inr(Inl(JGone(np := np, g := refl, why := jc_cond_true(y, n, l, ct)))),
+        False => λ cf0 => {
+            have cf = jc_cond_false(y, n, l, cf0);
+            (match es: (y.st.role(l)).same(n.st.role(l)) as λ b => (y.st.role(l)).same(n.st.role(l)) = b → JOldCls(s0, y, n, l, jc_mr_live(y, n, l, b)) {
+                True => λ st => jc_mr_agree_cls(s0, y, n, l, lt, ay, an, np, cf, jc_role_same_sound(y.st.role(l), n.st.role(l), st)),
+                False => λ sf => {
+                    have why: JWhy(y, n, l) = match ay.role_sub(l, lt) {
+                        Inr(gy) => Inr(Inr(Inr(Inr(Inl(gy))))),
+                        Inl(py) => match an.role_sub(l, lt) {
+                            Inr(gn) => Inr(Inr(Inr(Inr(Inr(gn))))),
+                            Inl(pn) => {
+                                have st: ((y.st.role(l)).same(n.st.role(l)) = True) = j(trans(py, sym(pn)), λ q _ => (y.st.role(l)).same(q) = True, jc_role_same_self(y.st.role(l)));
+                                absurd(trans(sym(sf), st))
+                            },
+                        },
+                    };
+                    Inr(Inl(JGone(np := np, g := refl, why := why)))
+                },
+            })(refl)
+        },
+    })(refl)
+}
+
+theorem jc_mr_cls(s0: CSt, y, n: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st)):
+    JOldCls(s0, y, n, l, CSt::met_role(s0, y, n, l))
+{
+    j(sym(jc_mr_unfold(s0, y, n, l)), λ r _ => JOldCls(s0, y, n, l, r),
+        (match e0: s0.role(l) as λ r => s0.role(l) = r → JOldCls(s0, y, n, l, jc_mr_body(y, n, l, r)) {
+            KPlain => λ e => Inl(⟨e, refl⟩),
+            KHold(_, _) => λ e => jc_mr_np_cls(s0, y, n, l, lt, ay, an, λ p => absurd(trans(sym(e), p))),
+            KView => λ e => jc_mr_np_cls(s0, y, n, l, lt, ay, an, λ p => absurd(trans(sym(e), p))),
+            KGone => λ e => jc_mr_np_cls(s0, y, n, l, lt, ay, an, λ p => absurd(trans(sym(e), p))),
+        })(refl))
+}
+
+// An old level neither arm touched or yielded keeps its role in both.
+theorem jc_unwrote(s0: CSt, y: Yd, ay: ArmRel(s0.arm(), y.st), l: Nat, nt: l.member(y.st.touched) = False): l.member(y.st.wrote) = False {
+    (match ew: l.member(y.st.wrote) as λ b => l.member(y.st.wrote) = b → b = False {
+        True => λ wt => absurd(trans(sym(nt), ay.wrote_touched(l, wt, refl))),
+        False => λ _ => refl,
+    })(refl)
+}
+
+theorem jc_untouched_cls(s0: CSt, y, n: Yd, l: Nat, lt: l < s0.na + s0.nd, ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st),
+    nt: l.member(y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls()) = False): JOldCls(s0, y, n, l, s0.role(l))
+{
+    have p1 = jc_member_app_false(l, y.st.touched, n.st.touched ++ y.lvls() ++ n.lvls(), nt);
+    have p2 = jc_member_app_false(l, n.st.touched, y.lvls() ++ n.lvls(), p1.right);
+    have p3 = jc_member_app_false(l, y.lvls(), n.lvls(), p2.right);
+    have vy: (y.st.var(l) = s0.var(l)) = ay.untouched(l, lt, p1.left);
+    have vn: (n.st.var(l) = s0.var(l)) = an.untouched(l, lt, p2.left);
+    have ry: (y.st.role(l) = s0.role(l)) = cong_fn(λ (cv: CVar) => cv.role, vy);
+    have rn: (n.st.role(l) = s0.role(l)) = cong_fn(λ (cv: CVar) => cv.role, vn);
+    have cf = JCondF(ly := p3.left, ln := p3.right, wy := jc_unwrote(s0, y, ay, l, p1.left), wn := jc_unwrote(s0, n, an, l, p2.left));
+    (match e0: s0.role(l) as λ r => s0.role(l) = r → JOldCls(s0, y, n, l, r) {
+        KPlain => λ e => Inl(⟨e, refl⟩),
+        KGone => λ e => Inr(Inl(JGone(np := λ p => absurd(trans(sym(e), p)), g := refl, why := Inr(Inr(Inr(Inr(Inl(trans(ry, e))))))))),
+        KHold(_, _) => λ e => Inr(Inr(JLive(np := λ p => absurd(trans(sym(e), p)), eq := sym(trans(ry, e)), same := trans(ry, sym(rn)), sub := ry,
+            ng := λ g => absurd(trans(sym(trans(ry, e)), g)), ly := cf.ly, ln := cf.ln, wy := cf.wy, wn := cf.wn))),
+        KView => λ e => Inr(Inr(JLive(np := λ p => absurd(trans(sym(e), p)), eq := sym(trans(ry, e)), same := trans(ry, sym(rn)), sub := ry,
+            ng := λ g => absurd(trans(sym(trans(ry, e)), g)), ly := cf.ly, ln := cf.ln, wy := cf.wy, wn := cf.wn))),
+    })(refl)
+}
+
+theorem jc_old_cls(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), l: Nat, lt: l < s0.na + s0.nd):
+    JOldCls(s0, y, n, l, s1.role(l))
+{
+    let L = y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls();
+    have rl: (s1.role(l) = (match l.member(L) { True => CSt::met_role(s0, y, n, l), False => s0.role(l) })) =
+        cong_fn(λ (cv: CVar) => cv.role, trans(jm.var_old(l, lt), jm.r_var(l, lt)));
+    j(sym(rl), λ r _ => JOldCls(s0, y, n, l, r),
+        (match em: l.member(L) as λ b => l.member(L) = b → JOldCls(s0, y, n, l, match b { True => CSt::met_role(s0, y, n, l), False => s0.role(l) }) {
+            True => λ _ => jc_mr_cls(s0, y, n, l, lt, ay, an),
+            False => λ nt => jc_untouched_cls(s0, y, n, l, lt, ay, an, nt),
+        })(refl))
+}
+
+// ---------------------------------------------------------------------------
+// An output's `out_role`, inverted once
+
+theorem jc_not_false(b: Bool, h: (!b) = False): b = True {
+    (match b as λ x => (!x) = False → x = True { True => λ _ => refl, False => λ no => absurd(no) })(h)
+}
+
+// `CSt::out_role`, case by case.
+fn jc_or_wr(s0: CSt, y, n: Yd, a, b, lo: Nat, ey, en: List<VEnt>) → Option<OutR> {
+    match ey {
+        Nil => None,
+        Cons(e, et) => match et {
+            Nil => match en {
+                Nil => None,
+                Cons(f, ft) => match ft {
+                    Nil => (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                        && (e.par + 1).leb(s0.na + s0.nd)).then(Some(OutR(CVar((y.st.var(a)).code, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False))),
+                    Cons(_, _) => None,
+                },
+            },
+            Cons(_, _) => None,
+        },
+    }
+}
+
+fn jc_or_rd(s0, roles: CSt, y, n: Yd, a, b, lo: Nat) → OutR {
+    OutR(CVar((y.st.var(a)).code, KView),
+        (y.st.ents(a)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, s0.na + s0.nd, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+            ++ (n.st.ents(b)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, s0.na + s0.nd, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+        False, False)
+}
+
+fn jc_or_md(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, md: Bool) → Option<OutR> {
+    match md { True => Some(jc_or_rd(s0, roles, y, n, a, b, lo)), False => jc_or_wr(s0, y, n, a, b, lo, y.st.ents(a), n.st.ents(b)) }
+}
+
+fn jc_or_ab(s0: CSt, y, n: Yd, a, b: Nat) → Bool {
+    (y.st.ents(a)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, y.st.wrote)) && (n.st.ents(b)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, n.st.wrote))
+}
+
+fn jc_or_rdg(y, n: Yd, a, b: Nat) → Bool { (y.st.ents(a)).all_bit(λ e => !e.mode.writes()) && (n.st.ents(b)).all_bit(λ e => !e.mode.writes()) }
+
+fn jc_or_vv(s0, roles: CSt, y, n: Yd, a, b, lo: Nat) → Option<OutR> {
+    (!y.st.has_children(a) && !n.st.has_children(b)).then(jc_or_ab(s0, y, n, a, b).then(jc_or_md(s0, roles, y, n, a, b, lo, jc_or_rdg(y, n, a, b))))
+}
+
+fn jc_or_g(y: Yd, a: Nat) → OutR { OutR(CVar((y.st.var(a)).code, KGone), Nil, False, False) }
+
+fn jc_or_view(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => (!y.st.has_children(a)).then(Some(jc_or_g(y, a))),
+        KView => jc_or_vv(s0, roles, y, n, a, b, lo),
+        KPlain => None,
+        KHold(_, _) => None,
+    }
+}
+
+fn jc_or_gone(y, n: Yd, a, b: Nat, rn: Role) → Option<OutR> {
+    match rn { KView => (!n.st.has_children(b)).then(Some(jc_or_g(y, a))), _ => Some(jc_or_g(y, a)) }
+}
+
+fn jc_or_plain(y, n: Yd, a, b, nobj: Nat, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => Some(jc_or_g(y, a)),
+        KPlain => Some(OutR(CVar((y.st.var(a)).code, KPlain), Nil, False, False)),
+        KHold(o2, a2) => (!n.st.has_obj_views(o2)).then(Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)))),
+        KView => None,
+    }
+}
+
+fn jc_or_hh(y, n: Yd, a, b, nobj, o1: Nat, a1: Acc, o2: Nat, a2: Acc) → Option<OutR> {
+    match o1.same(o2) {
+        True => Some(OutR(CVar((y.st.var(a)).code, KHold(o1, a1.min(a2))), Nil, False, False)),
+        False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+            Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+    }
+}
+
+fn jc_or_hold(y, n: Yd, a, b, nobj, o1: Nat, a1: Acc, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => Some(jc_or_g(y, a)),
+        KPlain => (!y.st.has_obj_views(o1)).then(Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)))),
+        KHold(o2, a2) => (match a1.is_own() { True => a2.is_own(), False => !a2.is_own() }).then(jc_or_hh(y, n, a, b, nobj, o1, a1, o2, a2)),
+        KView => None,
+    }
+}
+
+fn jc_or_body(s0, roles: CSt, y, n: Yd, a, b, lo, nobj: Nat, r: Role) → Option<OutR> {
+    match r {
+        KGone => jc_or_gone(y, n, a, b, n.st.role(b)),
+        KPlain => jc_or_plain(y, n, a, b, nobj, n.st.role(b)),
+        KHold(o1, a1) => jc_or_hold(y, n, a, b, nobj, o1, a1, n.st.role(b)),
+        KView => jc_or_view(s0, roles, y, n, a, b, lo, n.st.role(b)),
+    }
+}
+
+theorem jc_or_unfold(s0, roles: CSt, y, n: Yd, a, b, lo, nobj: Nat):
+    CSt::out_role(s0, roles, y, n, a, b, lo, nobj) = jc_or_body(s0, roles, y, n, a, b, lo, nobj, (y.st.var(a)).role)
+{ refl }
+
+// What an output's state says of the arms' yielded levels.
+record ORead(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, o: OutR) {
+    ry: (y.st.ents(a)).all_bit(λ e => !e.mode.writes()) = True,
+    rn: (n.st.ents(b)).all_bit(λ e => !e.mode.writes()) = True,
+    eq: o = jc_or_rd(s0, roles, y, n, a, b, lo),
+}
+
+record OWrite(s0: CSt, y, n: Yd, a, b, lo: Nat, o: OutR) {
+    e: VEnt,
+    f: VEnt,
+    hy: y.st.ents(a) = [e],
+    hn: n.st.ents(b) = [f],
+    me: e.mode = Writing,
+    mf: f.mode = Writing,
+    obj: e.obj = f.obj,
+    reg: e.reg = f.reg,
+    par: e.par = f.par,
+    at: e.at = f.at,
+    plt: e.par < s0.na + s0.nd,
+    eq: o = OutR(CVar((y.st.var(a)).code, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False),
+}
+
+record OView(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, o: OutR) {
+    vy: y.st.role(a) = KView,
+    vn: n.st.role(b) = KView,
+    ab_y: (y.st.ents(a)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, y.st.wrote)) = True,
+    ab_n: (n.st.ents(b)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, n.st.wrote)) = True,
+    kind: ORead(s0, roles, y, n, a, b, lo, o) ∨ OWrite(s0, y, n, a, b, lo, o),
+}
+
+record OutQ(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, o: OutR) {
+    ch_y: y.st.role(a) = KView → y.st.has_children(a) = False,
+    ch_n: n.st.role(b) = KView → n.st.has_children(b) = False,
+    side_y: OutSide(y.st, a, o, nobj, mx),
+    side_n: OutSide(n.st, b, o, nobj, mx),
+    nil: ¬(o.cv.role = KView) → o.ents = Nil,
+    view: o.cv.role = KView → OView(s0, roles, y, n, a, b, lo, o),
+}
+
+fn OQ(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, oo: Option<OutR>) → Type {
+    (o: OutR) → oo = Some(o) → OutQ(s0, roles, y, n, a, b, lo, nobj, mx, o)
+}
+
+theorem oq_none(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat): OQ(s0, roles, y, n, a, b, lo, nobj, mx, None) { λ o h => absurd(h) }
+
+theorem oq_some(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, x: OutR, q: OutQ(s0, roles, y, n, a, b, lo, nobj, mx, x)):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, Some(x))
+{
+    λ o h => j(Option::some_inj(x, o, h), λ z _ => OutQ(s0, roles, y, n, a, b, lo, nobj, mx, z), q)
+}
+
+theorem oq_then(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, bb: Bool, oo: Option<OutR>, k: bb = True → OQ(s0, roles, y, n, a, b, lo, nobj, mx, oo)):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, bb.then(oo))
+{
+    (match eb: bb as λ t => bb = t → OQ(s0, roles, y, n, a, b, lo, nobj, mx, t.then(oo)) {
+        True => λ et => k(et),
+        False => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+    })(refl)
+}
+
+theorem oq_gone(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat,
+    chy: y.st.role(a) = KView → y.st.has_children(a) = False, chn: n.st.role(b) = KView → n.st.has_children(b) = False):
+    OutQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a))
+{
+    OutQ(ch_y := chy, ch_n := chn, side_y := trivial, side_n := trivial, nil := λ _ => refl, view := λ no => absurd(no))
+}
+
+theorem jc_gone_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, er: y.st.role(a) = KGone, rn: Role, en: n.st.role(b) = rn):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_gone(y, n, a, b, rn))
+{
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match rn as λ r => n.st.role(b) = r → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_gone(y, n, a, b, r)) {
+        KView => λ _ => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !n.st.has_children(b), Some(jc_or_g(y, a)), λ ct =>
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ _ => jc_not_true(n.st.has_children(b), ct)))),
+        KGone => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ v => absurd(trans(sym(e), v)))),
+        KPlain => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ v => absurd(trans(sym(e), v)))),
+        KHold(_, _) => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ v => absurd(trans(sym(e), v)))),
+    })(en)
+}
+
+theorem jc_plain_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, er: y.st.role(a) = KPlain, rn: Role, en: n.st.role(b) = rn):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_plain(y, n, a, b, nobj, rn))
+{
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match rn as λ r => n.st.role(b) = r → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_plain(y, n, a, b, nobj, r)) {
+        KGone => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ v => absurd(trans(sym(e), v)))),
+        KPlain => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, OutR(CVar((y.st.var(a)).code, KPlain), Nil, False, False),
+            OutQ(ch_y := chy, ch_n := λ v => absurd(trans(sym(e), v)), side_y := er, side_n := e, nil := λ _ => refl, view := λ no => absurd(no))),
+        KHold(o2, a2) => λ e => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !n.st.has_obj_views(o2),
+            Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2))), λ ct =>
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, OutR(CVar((y.st.var(a)).code, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)),
+                OutQ(ch_y := chy, ch_n := λ v => absurd(trans(sym(e), v)),
+                    side_y := ⟨refl, Inl(er)⟩,
+                    side_n := ⟨refl, Inr(Exists(o2, Exists(a2, ⟨e, ⟨jc_not_true(n.st.has_obj_views(o2), ct), ⟨refl, ⟨λ w => w, λ nf => jc_not_false(n.st.is_fresh_obj(o2), nf)⟩⟩⟩⟩)))⟩,
+                    nil := λ _ => refl, view := λ no => absurd(no)))),
+        KView => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+    })(en)
+}
+
+theorem jc_hh_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, o1: Nat, a1: Acc, o2: Nat, a2: Acc,
+    er: y.st.role(a) = KHold(o1, a1), en: n.st.role(b) = KHold(o2, a2), am: AccMin(a1, a2), hy: o1 < mx):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_hh(y, n, a, b, nobj, o1, a1, o2, a2))
+{
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    have chn: (n.st.role(b) = KView → n.st.has_children(b) = False) = λ v => absurd(trans(sym(en), v));
+    (match es: o1.same(o2) as λ t => o1.same(o2) = t → OQ(s0, roles, y, n, a, b, lo, nobj, mx, match t {
+            True => Some(OutR(CVar((y.st.var(a)).code, KHold(o1, a1.min(a2))), Nil, False, False)),
+            False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+                Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+        }) {
+        True => λ st => {
+            have eo: (o1 = o2) = Nat::same_sound(o1, o2, st);
+            have en1: (n.st.role(b) = KHold(o1, a2)) = trans(en, cong_fn(λ q => KHold(q, a2), sym(eo)));
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, OutR(CVar((y.st.var(a)).code, KHold(o1, a1.min(a2))), Nil, False, False),
+                OutQ(ch_y := chy, ch_n := chn,
+                    side_y := ⟨hy, Exists(a1, ⟨er, ⟨am.own1, am.wr1⟩⟩)⟩,
+                    side_n := ⟨hy, Exists(a2, ⟨en1, ⟨am.own2, am.wr2⟩⟩)⟩,
+                    nil := λ _ => refl, view := λ no => absurd(no)))
+        },
+        False => λ _ => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !y.st.has_obj_views(o1) && !n.st.has_obj_views(o2),
+            Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2))), λ ct => {
+            have ps = Bool::and_true_parts(!y.st.has_obj_views(o1), !n.st.has_obj_views(o2), ct);
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, OutR(CVar((y.st.var(a)).code, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)),
+                OutQ(ch_y := chy, ch_n := chn,
+                    side_y := ⟨refl, Inr(Exists(o1, Exists(a1, ⟨er, ⟨jc_not_true(y.st.has_obj_views(o1), ps.left), ⟨am.own1, ⟨am.wr1,
+                        λ nf => jc_not_false(y.st.is_fresh_obj(o1), (jc_or_false(!y.st.is_fresh_obj(o1), !n.st.is_fresh_obj(o2), nf)).left)⟩⟩⟩⟩)))⟩,
+                    side_n := ⟨refl, Inr(Exists(o2, Exists(a2, ⟨en, ⟨jc_not_true(n.st.has_obj_views(o2), ps.right), ⟨am.own2, ⟨am.wr2,
+                        λ nf => jc_not_false(n.st.is_fresh_obj(o2), (jc_or_false(!y.st.is_fresh_obj(o1), !n.st.is_fresh_obj(o2), nf)).right)⟩⟩⟩⟩)))⟩,
+                    nil := λ _ => refl, view := λ no => absurd(no)))
+        }),
+    })(refl)
+}
+
+theorem jc_hold_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, o1: Nat, a1: Acc, er: y.st.role(a) = KHold(o1, a1), hy: o1 < mx, rn: Role, en: n.st.role(b) = rn):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_hold(y, n, a, b, nobj, o1, a1, rn))
+{
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match rn as λ r => n.st.role(b) = r → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_hold(y, n, a, b, nobj, o1, a1, r)) {
+        KGone => λ e => oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, chy, λ v => absurd(trans(sym(e), v)))),
+        KPlain => λ e => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !y.st.has_obj_views(o1),
+            Some(OutR(CVar((y.st.var(a)).code, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1))), λ ct =>
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, OutR(CVar((y.st.var(a)).code, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)),
+                OutQ(ch_y := chy, ch_n := λ v => absurd(trans(sym(e), v)),
+                    side_y := ⟨refl, Inr(Exists(o1, Exists(a1, ⟨er, ⟨jc_not_true(y.st.has_obj_views(o1), ct), ⟨refl, ⟨λ w => w, λ nf => jc_not_false(y.st.is_fresh_obj(o1), nf)⟩⟩⟩⟩)))⟩,
+                    side_n := ⟨refl, Inl(e)⟩,
+                    nil := λ _ => refl, view := λ no => absurd(no)))),
+        KHold(o2, a2) => λ e => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, match a1.is_own() { True => a2.is_own(), False => !a2.is_own() },
+            jc_or_hh(y, n, a, b, nobj, o1, a1, o2, a2), λ ct => jc_hh_q(s0, roles, y, n, a, b, lo, nobj, mx, o1, a1, o2, a2, er, e, jc_acc_min(a1, a2, ct), hy)),
+        KView => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+    })(en)
+}
+
+// The view×view output: its entries.
+record VVFacts(s0: CSt, y, n: Yd, a, b: Nat) {
+    vy: y.st.role(a) = KView,
+    vn: n.st.role(b) = KView,
+    chy: y.st.has_children(a) = False,
+    chn: n.st.has_children(b) = False,
+    ab_y: (y.st.ents(a)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, y.st.wrote)) = True,
+    ab_n: (n.st.ents(b)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, n.st.wrote)) = True,
+}
+
+theorem jc_side_view(A: CSt, x: Nat, o: OutR, nobj, mx: Nat, rv: o.cv.role = KView, v: A.role(x) = KView, c: A.has_children(x) = False):
+    OutSide(A, x, o, nobj, mx)
+{
+    (match o as λ z => z.cv.role = KView → OutSide(A, x, z, nobj, mx) {
+        OutR(cv, es, fr, nf) => match cv as λ cz => cz.role = KView → OutSide(A, x, OutR(cz, es, fr, nf), nobj, mx) {
+            CVar(cd, r) => match r as λ r2 => r2 = KView → OutSide(A, x, OutR(CVar(cd, r2), es, fr, nf), nobj, mx) {
+                KView => λ _ => ⟨v, c⟩,
+                KGone => λ no => absurd(no),
+                KPlain => λ no => absurd(no),
+                KHold(_, _) => λ no => absurd(no),
+            },
+        },
+    })(rv)
+}
+
+theorem jc_vv_out_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, vf: VVFacts(s0, y, n, a, b), o: OutR, rv: o.cv.role = KView,
+    kind: ORead(s0, roles, y, n, a, b, lo, o) ∨ OWrite(s0, y, n, a, b, lo, o)): OutQ(s0, roles, y, n, a, b, lo, nobj, mx, o)
+{
+    have sy: OutSide(y.st, a, o, nobj, mx) = jc_side_view(y.st, a, o, nobj, mx, rv, vf.vy, vf.chy);
+    have sn: OutSide(n.st, b, o, nobj, mx) = jc_side_view(n.st, b, o, nobj, mx, rv, vf.vn, vf.chn);
+    OutQ(ch_y := λ _ => vf.chy, ch_n := λ _ => vf.chn, side_y := sy, side_n := sn,
+        nil := λ ne => false_elim(ne(rv)),
+        view := λ _ => OView(vy := vf.vy, vn := vf.vn, ab_y := vf.ab_y, ab_n := vf.ab_n, kind := kind))
+}
+
+theorem jc_wr_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, vf: VVFacts(s0, y, n, a, b), ey: List<VEnt>, hey: y.st.ents(a) = ey, en: List<VEnt>, hen: n.st.ents(b) = en):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_wr(s0, y, n, a, b, lo, ey, en))
+{
+    (match ey as λ q => y.st.ents(a) = q → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_wr(s0, y, n, a, b, lo, q, en)) {
+        Nil => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+        Cons(e, er) => match er as λ q2 => y.st.ents(a) = Cons(e, q2) → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_wr(s0, y, n, a, b, lo, Cons(e, q2), en)) {
+            Cons(_, _) => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+            Nil => λ hy1 => (match en as λ q3 => n.st.ents(b) = q3 → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_wr(s0, y, n, a, b, lo, [e], q3)) {
+                Nil => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+                Cons(f, fr) => match fr as λ q4 => n.st.ents(b) = Cons(f, q4) → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_wr(s0, y, n, a, b, lo, [e], Cons(f, q4))) {
+                    Cons(_, _) => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+                    Nil => λ hn1 => oq_then(s0, roles, y, n, a, b, lo, nobj, mx,
+                        e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+                            && (e.par + 1).leb(s0.na + s0.nd),
+                        Some(OutR(CVar((y.st.var(a)).code, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False)), λ ct => {
+                        have p6 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at),
+                            (e.par + 1).leb(s0.na + s0.nd), ct);
+                        have p5 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par), Steps::same(e.at, f.at), p6.left);
+                        have p4 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg), e.par.same(f.par), p5.left);
+                        have p3 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj), Steps::same(e.reg, f.reg), p4.left);
+                        have p2 = Bool::and_true_parts(e.mode.writes() && f.mode.writes(), e.obj.same(f.obj), p3.left);
+                        have p1 = Bool::and_true_parts(e.mode.writes(), f.mode.writes(), p2.left);
+                        let w = OutR(CVar((y.st.var(a)).code, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False);
+                        have ow: OWrite(s0, y, n, a, b, lo, w) = OWrite(e := e, f := f, hy := hy1, hn := hn1,
+                            me := jc_mode_writing(e.mode, p1.left), mf := jc_mode_writing(f.mode, p1.right),
+                            obj := Nat::same_sound(e.obj, f.obj, p2.right), reg := steps_same_sound(e.reg, f.reg, p3.right),
+                            par := Nat::same_sound(e.par, f.par, p4.right), at := steps_same_sound(e.at, f.at, p5.right),
+                            plt := cp_lt_of_leb(e.par, s0.na + s0.nd, p6.right), eq := refl);
+                        oq_some(s0, roles, y, n, a, b, lo, nobj, mx, w, jc_vv_out_q(s0, roles, y, n, a, b, lo, nobj, mx, vf, w, refl, Inr(ow)))
+                    }),
+                },
+            })(hen),
+        },
+    })(hey)
+}
+
+theorem jc_vv_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, vy: y.st.role(a) = KView, vn: n.st.role(b) = KView):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_vv(s0, roles, y, n, a, b, lo))
+{
+    oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !y.st.has_children(a) && !n.st.has_children(b),
+        jc_or_ab(s0, y, n, a, b).then(jc_or_md(s0, roles, y, n, a, b, lo, jc_or_rdg(y, n, a, b))), λ c1 => {
+        have pc = Bool::and_true_parts(!y.st.has_children(a), !n.st.has_children(b), c1);
+        oq_then(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_ab(s0, y, n, a, b), jc_or_md(s0, roles, y, n, a, b, lo, jc_or_rdg(y, n, a, b)), λ c2 => {
+            have pa = Bool::and_true_parts((y.st.ents(a)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, y.st.wrote)), (n.st.ents(b)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, n.st.wrote)), c2);
+            have vf = VVFacts(vy := vy, vn := vn, chy := jc_not_true(y.st.has_children(a), pc.left), chn := jc_not_true(n.st.has_children(b), pc.right),
+                ab_y := pa.left, ab_n := pa.right);
+            (match em: jc_or_rdg(y, n, a, b) as λ t => jc_or_rdg(y, n, a, b) = t → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_md(s0, roles, y, n, a, b, lo, t)) {
+                True => λ rt => {
+                    have pr = Bool::and_true_parts((y.st.ents(a)).all_bit(λ e => !e.mode.writes()), (n.st.ents(b)).all_bit(λ e => !e.mode.writes()), rt);
+                    oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_rd(s0, roles, y, n, a, b, lo),
+                        jc_vv_out_q(s0, roles, y, n, a, b, lo, nobj, mx, vf, jc_or_rd(s0, roles, y, n, a, b, lo), refl, Inl(ORead(ry := pr.left, rn := pr.right, eq := refl))))
+                },
+                False => λ _ => jc_wr_q(s0, roles, y, n, a, b, lo, nobj, mx, vf, y.st.ents(a), refl, n.st.ents(b), refl),
+            })(refl)
+        })
+    })
+}
+
+theorem jc_view_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, er: y.st.role(a) = KView, rn: Role, en: n.st.role(b) = rn):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_view(s0, roles, y, n, a, b, lo, rn))
+{
+    (match rn as λ r => n.st.role(b) = r → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_view(s0, roles, y, n, a, b, lo, r)) {
+        KGone => λ e => oq_then(s0, roles, y, n, a, b, lo, nobj, mx, !y.st.has_children(a), Some(jc_or_g(y, a)), λ ct =>
+            oq_some(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_g(y, a), oq_gone(s0, roles, y, n, a, b, lo, nobj, mx, λ _ => jc_not_true(y.st.has_children(a), ct), λ v => absurd(trans(sym(e), v))))),
+        KView => λ e => jc_vv_q(s0, roles, y, n, a, b, lo, nobj, mx, er, e),
+        KPlain => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+        KHold(_, _) => λ _ => oq_none(s0, roles, y, n, a, b, lo, nobj, mx),
+    })(en)
+}
+
+// Every output's state, inverted.
+theorem jc_out_q(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, hy: (ob: Nat) → (ac: Acc) → y.st.role(a) = KHold(ob, ac) → ob < mx):
+    OQ(s0, roles, y, n, a, b, lo, nobj, mx, CSt::out_role(s0, roles, y, n, a, b, lo, nobj))
+{
+    j(sym(jc_or_unfold(s0, roles, y, n, a, b, lo, nobj)), λ oo _ => OQ(s0, roles, y, n, a, b, lo, nobj, mx, oo),
+        (match er: (y.st.var(a)).role as λ r => (y.st.var(a)).role = r → OQ(s0, roles, y, n, a, b, lo, nobj, mx, jc_or_body(s0, roles, y, n, a, b, lo, nobj, r)) {
+            KGone => λ e => jc_gone_q(s0, roles, y, n, a, b, lo, nobj, mx, e, n.st.role(b), refl),
+            KPlain => λ e => jc_plain_q(s0, roles, y, n, a, b, lo, nobj, mx, e, n.st.role(b), refl),
+            KHold(o1, a1) => λ e => jc_hold_q(s0, roles, y, n, a, b, lo, nobj, mx, o1, a1, e, hy(o1, a1, e), n.st.role(b), refl),
+            KView => λ e => jc_view_q(s0, roles, y, n, a, b, lo, nobj, mx, e, n.st.role(b), refl),
+        })(refl))
+}
+
+// ---------------------------------------------------------------------------
+// Kept entries
+
+record KeptOf(roles: CSt, y, n: Yd, ev: VEnt) {
+    e: VEnt,
+    me: Mem(e, y.st.views),
+    eq: VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back)) = ev,
+    lt: (e.lvl + 1).leb(roles.na + roles.nd) = True,
+    rv: roles.role(e.lvl) = KView,
+    an: n.st.views.any_bit(λ f => e.alike(f)) = True,
+}
+
+theorem jc_isview(r: Role, h: (match r { KView => True, _ => False }) = True): r = KView {
+    (match r as λ x => (match x { KView => True, _ => False }) = True → x = KView {
+        KView => λ _ => refl,
+        KPlain => λ no => absurd(no),
+        KGone => λ no => absurd(no),
+        KHold(_, _) => λ no => absurd(no),
+    })(h)
+}
+
+theorem jc_kept_mem(roles: CSt, y, n: Yd, ev: VEnt, m: Mem(ev, CSt::kept(roles, y, n))): KeptOf(roles, y, n, ev) {
+    let pk = λ (e: VEnt) => (e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }) && n.st.views.any_bit(λ f => e.alike(f));
+    let rf = λ (e: VEnt) => VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back));
+    have ex = list_mem_map_inv(rf, ev, y.st.views.filter(pk), m);
+    let e = ex.witness;
+    have hp: (pk(e) = True) = y.st.views.mem_filter_holds(e, pk, ex.proof.left);
+    have p2 = Bool::and_true_parts((e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }), n.st.views.any_bit(λ f => e.alike(f)), hp);
+    have p1 = Bool::and_true_parts((e.lvl + 1).leb(roles.na + roles.nd), match roles.role(e.lvl) { KView => True, _ => False }, p2.left);
+    KeptOf(e := e, me := y.st.views.mem_filter(e, pk, ex.proof.left), eq := ex.proof.right, lt := p1.left, rv := jc_isview(roles.role(e.lvl), p1.right), an := p2.right)
+}
+
+theorem jc_kept_of(roles: CSt, y, n: Yd, e: VEnt, me: Mem(e, y.st.views), lt: (e.lvl + 1).leb(roles.na + roles.nd) = True, rv: roles.role(e.lvl) = KView,
+    an: n.st.views.any_bit(λ f => e.alike(f)) = True):
+    Mem(VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back)), CSt::kept(roles, y, n))
+{
+    let pk = λ (e2: VEnt) => (e2.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e2.lvl) { KView => True, _ => False }) && n.st.views.any_bit(λ f => e2.alike(f));
+    let rf = λ (e2: VEnt) => VEnt(e2.lvl, e2.obj, e2.reg, e2.mode, e2.par, e2.at, e2.back && n.st.views.any_bit(λ f => e2.alike(f) && f.back));
+    have isv: ((match roles.role(e.lvl) { KView => True, _ => False }) = True) = j(sym(rv), λ r _ => (match r { KView => True, _ => False }) = True, refl);
+    have c: (pk(e) = True) = Bool::and_true_of((e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }), n.st.views.any_bit(λ f => e.alike(f)),
+        Bool::and_true_of((e.lvl + 1).leb(roles.na + roles.nd), match roles.role(e.lvl) { KView => True, _ => False }, lt, isv), an);
+    list_mem_map(rf, e, y.st.views.filter(pk), mem_of_filter(y.st.views, e, pk, me, c))
+}
+
+// The met roles count the levels before the join.
+theorem jc_roles_base(s0: CSt, y, n: Yd): (j_roles(s0, y, n)).na + (j_roles(s0, y, n)).nd = s0.na + s0.nd {
+    have rp = met_roles_parts(s0, y, n, y.st.touched ++ n.st.touched ++ y.lvls() ++ n.lvls(), s0);
+    msp_add_eq((j_roles(s0, y, n)).na, (j_roles(s0, y, n)).nd, s0.na, s0.nd, rp.left, rp.right.left)
+}
+
+theorem jc_kept_lt(s0: CSt, y, n: Yd, ev: VEnt, k: KeptOf(j_roles(s0, y, n), y, n, ev)): ev.lvl < s0.na + s0.nd {
+    j(k.eq, λ z _ => z.lvl < s0.na + s0.nd, j(jc_roles_base(s0, y, n), λ q _ => k.e.lvl < q, cp_lt_of_leb(k.e.lvl, (j_roles(s0, y, n)).na + (j_roles(s0, y, n)).nd, k.lt)))
+}
+
+theorem jc_kept_alike(roles: CSt, y, n: Yd, ev: VEnt, k: KeptOf(roles, y, n, ev)): ev.alike(k.e) = True {
+    j(k.eq, λ z _ => z.alike(k.e) = True, jc_alike_reflag(k.e, k.e.back && n.st.views.any_bit(λ f => k.e.alike(f) && f.back)))
+}
+
+// ---------------------------------------------------------------------------
+// The entries after the join: kept, or an output's
+
+theorem jc_mem_ents_all(os: List<OutR>): (ev: VEnt) → Mem(ev, OutR::ents_all(os)) →
+    Exists<Nat>(λ k => Exists<OutR>(λ o => (os.nth(k) = Some(o)) ∧ Mem(ev, o.ents)))
+{
+    match os {
+        Nil => λ _ no => false_elim(no),
+        Cons(o, rest) => λ ev m => match list_mem_app_elim(ev, o.ents, OutR::ents_all(rest), m) {
+            Inl(mo) => Exists(0, Exists(o, ⟨refl, mo⟩)),
+            Inr(mr) => {
+                have ih = jc_mem_ents_all(rest, ev, mr);
+                Exists(Succ(ih.witness), Exists(ih.proof.witness, ih.proof.proof))
+            },
+        },
+    }
+}
+
+theorem jc_ents_all_of(os: List<OutR>): (k: Nat) → (o: OutR) → os.nth(k) = Some(o) → (ev: VEnt) → Mem(ev, o.ents) → Mem(ev, OutR::ents_all(os)) {
+    match os {
+        Nil => λ _ _ no _ _ => absurd(no),
+        Cons(o0, rest) => λ k => match k {
+            Zero => λ o ho ev m => list_mem_app_l(ev, o0.ents, OutR::ents_all(rest), j(sym(Option::some_inj(o0, o, ho)), λ z _ => Mem(ev, z.ents), m)),
+            Succ(k1) => λ o ho ev m => list_mem_app_r(ev, o0.ents, OutR::ents_all(rest), jc_ents_all_of(rest, k1, o, ho, ev, m)),
+        },
+    }
+}
+
+record OutEnt(s0: CSt, y, n: Yd, ev: VEnt) {
+    k: Nat,
+    o: OutR,
+    ho: (j_outs(s0, y, n)).nth(k) = Some(o),
+    mo: Mem(ev, o.ents),
+}
+
+theorem jc_views_cases(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views)):
+    KeptOf(j_roles(s0, y, n), y, n, ev) ∨ OutEnt(s0, y, n, ev)
+{
+    have m1: Mem(ev, CSt::kept(j_roles(s0, y, n), y, n) ++ OutR::ents_all(j_outs(s0, y, n))) = j(jm.views, λ z _ => Mem(ev, z), m);
+    match list_mem_app_elim(ev, CSt::kept(j_roles(s0, y, n), y, n), OutR::ents_all(j_outs(s0, y, n)), m1) {
+        Inl(mk) => Inl(jc_kept_mem(j_roles(s0, y, n), y, n, ev, mk)),
+        Inr(mo) => {
+            have ex = jc_mem_ents_all(j_outs(s0, y, n), ev, mo);
+            Inr(OutEnt(k := ex.witness, o := ex.proof.witness, ho := ex.proof.proof.left, mo := ex.proof.proof.right))
+        },
+    }
+}
+
+theorem jc_view_of_kept(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ev: VEnt, mk: Mem(ev, CSt::kept(j_roles(s0, y, n), y, n))): Mem(ev, s1.views) {
+    j(sym(jm.views), λ z _ => Mem(ev, z), list_mem_app_l(ev, CSt::kept(j_roles(s0, y, n), y, n), OutR::ents_all(j_outs(s0, y, n)), mk))
+}
+
+theorem jc_view_of_out(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), k: Nat, o: OutR, ho: (j_outs(s0, y, n)).nth(k) = Some(o), ev: VEnt, m: Mem(ev, o.ents)):
+    Mem(ev, s1.views)
+{
+    j(sym(jm.views), λ z _ => Mem(ev, z), list_mem_app_r(ev, CSt::kept(j_roles(s0, y, n), y, n), OutR::ents_all(j_outs(s0, y, n)),
+        jc_ents_all_of(j_outs(s0, y, n), k, o, ho, ev, m)))
+}
+
+// ---------------------------------------------------------------------------
+// One output, looked up
+
+theorem jc_lt_le_trans(a, b, c: Nat, h1: a < b, h2: b <= c): a < c { omega(h1, h2) }
+
+record JOut(s0: CSt, y, n: Yd, k: Nat, o: OutR) {
+    a: Nat,
+    b: Nat,
+    ha: y.lvls().nth(k) = Some(a),
+    hb: n.lvls().nth(k) = Some(b),
+    hr: CSt::out_role(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n))) = Some(o),
+    q: OutQ(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n), o),
+}
+
+theorem jc_out(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k: Nat, o: OutR, ho: (j_outs(s0, y, n)).nth(k) = Some(o)): JOut(s0, y, n, k, o) {
+    have klt: (k < y.lvls().len()) = j(jm.len_l, λ q _ => k < q, list_nth_some_lt(j_outs(s0, y, n), k, o, ho));
+    have ex = jm.at(k, klt);
+    let a = ex.witness;
+    let b = ex.proof.witness;
+    let o2 = ex.proof.proof.witness;
+    have p = ex.proof.proof.proof;
+    have eo: (o2 = o) = Option::some_inj(o2, o, trans(sym(p.right.right.left), ho));
+    let nobj = OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n));
+    have hr: (CSt::out_role(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, nobj) = Some(o)) = trans(p.right.right.right, cong_fn(λ (z: OutR) => Some(z), eo));
+    have hy: ((ob: Nat) → (ac: Acc) → y.st.role(a) = KHold(ob, ac) → ob < j_max2(y, n)) = λ ob ac h =>
+        jc_lt_le_trans(ob, y.st.nobj, j_max2(y, n), wfy.hold_bound(a, ob, ac, jc_lvls_lt(y, jm.h_ly, k, a, p.left), h), jc_max2_l(y.st.nobj, n.st.nobj));
+    JOut(a := a, b := b, ha := p.left, hb := p.right.left, hr := hr,
+        q := jc_out_q(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, nobj, j_max2(y, n), hy, o, hr))
+}
+
+record JOA(s0: CSt, y, n: Yd, k, a: Nat) {
+    b: Nat,
+    o: OutR,
+    hb: n.lvls().nth(k) = Some(b),
+    ho: (j_outs(s0, y, n)).nth(k) = Some(o),
+    q: OutQ(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n), o),
+}
+
+record JOB(s0: CSt, y, n: Yd, k, b: Nat) {
+    a: Nat,
+    o: OutR,
+    ha: y.lvls().nth(k) = Some(a),
+    ho: (j_outs(s0, y, n)).nth(k) = Some(o),
+    q: OutQ(s0, j_roles(s0, y, n), y, n, a, b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n), o),
+}
+
+theorem jc_out_some(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), k: Nat, klt: k < y.lvls().len()): Exists<OutR>(λ o => (j_outs(s0, y, n)).nth(k) = Some(o)) {
+    list_lt_nth_some(j_outs(s0, y, n), k, j(sym(jm.len_l), λ q _ => k < q, klt))
+}
+
+theorem jc_out_a(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, ha: y.lvls().nth(k) = Some(a)): JOA(s0, y, n, k, a) {
+    have exo = jc_out_some(s0, y, n, s1, jm, k, list_nth_some_lt(y.lvls(), k, a, ha));
+    have jo = jc_out(s0, y, n, s1, jm, wfy, k, exo.witness, exo.proof);
+    have ea: (jo.a = a) = Option::some_inj(jo.a, a, trans(sym(jo.ha), ha));
+    JOA(b := jo.b, o := exo.witness, hb := jo.hb, ho := exo.proof,
+        q := j(ea, λ z _ => OutQ(s0, j_roles(s0, y, n), y, n, z, jo.b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n), exo.witness), jo.q))
+}
+
+theorem jc_out_b(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, b: Nat, hb: n.lvls().nth(k) = Some(b)): JOB(s0, y, n, k, b) {
+    have klt: (k < y.lvls().len()) = j(jm.len_n, λ q _ => k < q, list_nth_some_lt(n.lvls(), k, b, hb));
+    have exo = jc_out_some(s0, y, n, s1, jm, k, klt);
+    have jo = jc_out(s0, y, n, s1, jm, wfy, k, exo.witness, exo.proof);
+    have eb: (jo.b = b) = Option::some_inj(jo.b, b, trans(sym(jo.hb), hb));
+    JOB(a := jo.a, o := exo.witness, ha := jo.ha, ho := exo.proof,
+        q := j(eb, λ z _ => OutQ(s0, j_roles(s0, y, n), y, n, jo.a, z, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n), exo.witness), jo.q))
+}
+
+// An output's entries.
+theorem jc_role_view_dec(r: Role): (r = KView) ∨ ¬(r = KView) {
+    match r {
+        KView => Inl(refl),
+        KPlain => Inr(λ no => absurd(no)),
+        KGone => Inr(λ no => absurd(no)),
+        KHold(_, _) => Inr(λ no => absurd(no)),
+    }
+}
+
+theorem jc_q_view(s0, roles: CSt, y, n: Yd, a, b, lo, nobj, mx: Nat, o: OutR, q: OutQ(s0, roles, y, n, a, b, lo, nobj, mx, o), ev: VEnt, m: Mem(ev, o.ents)):
+    OView(s0, roles, y, n, a, b, lo, o)
+{
+    match jc_role_view_dec(o.cv.role) {
+        Inl(rv) => q.view(rv),
+        Inr(nv) => false_elim(j(q.nil(nv), λ z _ => Mem(ev, z), m)),
+    }
+}
+
+record RdEnt(ev: VEnt, lo: Nat) {
+    lvl: ev.lvl = lo,
+    md: ev.mode = Reading,
+    bk: ev.back = True,
+}
+
+theorem jc_rd_side(st, roles: CSt, base, lo: Nat, xs: List<VEnt>, ev: VEnt,
+    m: Mem(ev, xs.foldr(λ (e: VEnt) (acc: List<VEnt>) => (st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil))):
+    RdEnt(ev, lo)
+{
+    have ex = sound_stmt::list_foldr_app_mem(xs, λ e => (st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)), ev, m);
+    let e = ex.witness;
+    have ex2 = list_mem_map_inv(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True), ev, st.pre_pars(roles, e, base, lo), ex.proof.right);
+    have eq: (VEnt(lo, e.obj, e.reg, Reading, ex2.witness, e.at, True) = ev) = ex2.proof.right;
+    RdEnt(lvl := sym(cong_fn(λ (z: VEnt) => z.lvl, eq)), md := sym(cong_fn(λ (z: VEnt) => z.mode, eq)), bk := sym(cong_fn(λ (z: VEnt) => z.back, eq)))
+}
+
+theorem jc_rd_ent(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, ev: VEnt, m: Mem(ev, (jc_or_rd(s0, roles, y, n, a, b, lo)).ents)): RdEnt(ev, lo) {
+    match list_mem_app_elim(ev,
+        (y.st.ents(a)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(roles, e, s0.na + s0.nd, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil),
+        (n.st.ents(b)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(roles, e, s0.na + s0.nd, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil), m) {
+        Inl(my) => jc_rd_side(y.st, roles, s0.na + s0.nd, lo, y.st.ents(a), ev, my),
+        Inr(mn) => jc_rd_side(n.st, roles, s0.na + s0.nd, lo, n.st.ents(b), ev, mn),
+    }
+}
+
+// An entry of a written output is its one entry.
+theorem jc_wr_ent(s0: CSt, y, n: Yd, a, b, lo: Nat, o: OutR, w: OWrite(s0, y, n, a, b, lo, o), ev: VEnt, m: Mem(ev, o.ents)):
+    ev = VEnt(lo, w.e.obj, w.e.reg, Writing, w.e.par, w.e.at, w.e.back && w.f.back)
+{
+    have m2: Mem(ev, [VEnt(lo, w.e.obj, w.e.reg, Writing, w.e.par, w.e.at, w.e.back && w.f.back)]) = j(w.eq, λ z _ => Mem(ev, z.ents), m);
+    match m2 { Inl(eq) => eq, Inr(no) => false_elim(no) }
+}
+
+theorem jc_ov_lvl(s0, roles: CSt, y, n: Yd, a, b, lo: Nat, o: OutR, ov: OView(s0, roles, y, n, a, b, lo, o), ev: VEnt, m: Mem(ev, o.ents)): ev.lvl = lo {
+    match ov.kind {
+        Inl(rd) => { have re = jc_rd_ent(s0, roles, y, n, a, b, lo, ev, j(rd.eq, λ z _ => Mem(ev, z.ents), m)); re.lvl },
+        Inr(w) => cong_fn(λ (z: VEnt) => z.lvl, jc_wr_ent(s0, y, n, a, b, lo, o, w, ev, m)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Minted ids
+
+theorem jc_le_succ(a: Nat): a <= a + 1 { omega }
+theorem jc_le_trans(a, b, c: Nat, h1: a <= b, h2: b <= c): a <= c { omega(h1, h2) }
+theorem jc_lt_of_succ_le(a, b: Nat, h: a + 1 <= b): a < b { omega(h) }
+theorem jc_sub_self(a: Nat): a - a = 0 { omega }
+theorem jc_sub_succ(m, a: Nat, h: a + 1 <= m): m - a = Succ(m - (a + 1)) { omega(h) }
+theorem jc_lt_ne(a, b: Nat, h: a < b, e: a = b): False { omega(h, e) }
+theorem jc_le_lt_false(a, b: Nat, h1: a <= b, h2: b < a): False { omega(h1, h2) }
+theorem jc_succ_le_of_ne(a, b: Nat, h: a <= b, ne: ¬(b = a)): a + 1 <= b { omega(h, ne) }
+theorem jc_lt_of_not_succ_le(a, b: Nat, h: ¬(a + 1 <= b), ne: ¬(a = b)): b < a { omega(h, ne) }
+
+theorem jc_tri(a, b: Nat): (a < b) ∨ ((a = b) ∨ (b < a)) {
+    (match e: (a + 1).leb(b) as λ t => (a + 1).leb(b) = t → (a < b) ∨ ((a = b) ∨ (b < a)) {
+        True => λ et => Inl(cp_lt_of_leb(a, b, et)),
+        False => λ ef => match Nat::dec(a, b) {
+            Inl(eq) => Inr(Inl(eq)),
+            Inr(ne) => Inr(Inr(jc_lt_of_not_succ_le(a, b, Nat::not_le_of_leb(a + 1, b, ef), ne))),
+        },
+    })(refl)
+}
+
+theorem jc_bump_fresh(o: OutR, nobj: Nat, ef: o.fresh = True): o.bump(nobj) = nobj + 1 {
+    j(sym(ef), λ f _ => (match f { True => nobj + 1, False => nobj }) = nobj + 1, refl)
+}
+
+theorem jc_bump_nf(o: OutR, nobj: Nat, ef: o.fresh = False): o.bump(nobj) = nobj {
+    j(sym(ef), λ f _ => (match f { True => nobj + 1, False => nobj }) = nobj, refl)
+}
+
+theorem jc_bump_ge(o: OutR, nobj: Nat): nobj <= o.bump(nobj) {
+    (match ef: o.fresh as λ f => o.fresh = f → nobj <= o.bump(nobj) {
+        True => λ e => j(sym(jc_bump_fresh(o, nobj, e)), λ q _ => nobj <= q, jc_le_succ(nobj)),
+        False => λ e => j(sym(jc_bump_nf(o, nobj, e)), λ q _ => nobj <= q, jc_le_self(nobj)),
+    })(refl)
+}
+
+theorem jc_mints_ge(os: List<OutR>): (nobj: Nat) → nobj <= OutR::mints(os, nobj) {
+    match os {
+        Nil => λ nobj => jc_le_self(nobj),
+        Cons(o, rest) => λ nobj => jc_le_trans(nobj, o.bump(nobj), OutR::mints(rest, o.bump(nobj)), jc_bump_ge(o, nobj), jc_mints_ge(rest, o.bump(nobj))),
+    }
+}
+
+theorem jc_mints_fresh_lt(os: List<OutR>): (nobj, k1, k2: Nat) → (o1: OutR) → k1 < k2 → os.nth(k1) = Some(o1) → o1.fresh = True →
+    OutR::mints(os.take(k1), nobj) < OutR::mints(os.take(k2), nobj)
+{
+    match os {
+        Nil => λ _ _ _ _ _ no _ => absurd(no),
+        Cons(o, rest) => λ nobj k1 => match k1 {
+            Zero => λ k2 => match k2 {
+                Zero => λ o1 lt _ _ => false_elim(msp_not_lt_zero(0, lt)),
+                Succ(k2r) => λ o1 lt ho fr => {
+                    have fr0: (o.fresh = True) = trans(cong_fn(λ (z: OutR) => z.fresh, Option::some_inj(o, o1, ho)), fr);
+                    have be = jc_bump_fresh(o, nobj, fr0);
+                    have ge: (nobj + 1 <= OutR::mints(rest.take(k2r), nobj + 1)) = jc_mints_ge(rest.take(k2r), nobj + 1);
+                    j(sym(be), λ q _ => nobj < OutR::mints(rest.take(k2r), q), jc_lt_of_succ_le(nobj, OutR::mints(rest.take(k2r), nobj + 1), ge))
+                },
+            },
+            Succ(k1r) => λ k2 => match k2 {
+                Zero => λ o1 lt _ _ => false_elim(msp_not_lt_zero(Succ(k1r), lt)),
+                Succ(k2r) => λ o1 lt ho fr => jc_mints_fresh_lt(rest, o.bump(nobj), k1r, k2r, o1, msp_lt_of_succ_lt(k1r, k2r, lt), ho, fr),
+            },
+        },
+    }
+}
+
+theorem jc_mint_inj(os: List<OutR>, nobj, k1, k2: Nat, o1, o2: OutR, h1: os.nth(k1) = Some(o1), h2: os.nth(k2) = Some(o2), f1: o1.fresh = True, f2: o2.fresh = True,
+    eq: OutR::mints(os.take(k1), nobj) = OutR::mints(os.take(k2), nobj)): k1 = k2
+{
+    match jc_tri(k1, k2) {
+        Inl(lt) => false_elim(jc_lt_ne(OutR::mints(os.take(k1), nobj), OutR::mints(os.take(k2), nobj), jc_mints_fresh_lt(os, nobj, k1, k2, o1, lt, h1, f1), eq)),
+        Inr(r) => match r {
+            Inl(e) => e,
+            Inr(gt) => false_elim(jc_lt_ne(OutR::mints(os.take(k2), nobj), OutR::mints(os.take(k1), nobj), jc_mints_fresh_lt(os, nobj, k2, k1, o2, gt, h2, f2), sym(eq))),
+        },
+    }
+}
+
+theorem jc_mint_refs_nth(sT: CSt, objT: Nat → Option<Ref>, os: List<OutR>): (lT: List<Nat>) → (k, nobj: Nat) → (o: OutR) → (a: Nat) →
+    os.nth(k) = Some(o) → lT.nth(k) = Some(a) → o.fresh = True →
+    (j_mint_refs(sT, objT, os, lT)).nth(OutR::mints(os.take(k), nobj) - nobj) = Some(j_src(sT, objT, a))
+{
+    match os {
+        Nil => λ _ _ _ _ _ no _ _ => absurd(no),
+        Cons(o0, rest) => λ lT => match lT {
+            Nil => λ _ _ _ _ _ no _ => absurd(no),
+            Cons(a0, lr) => λ k => match k {
+                Zero => λ nobj o a ho ha fr => {
+                    have fr0: (o0.fresh = True) = trans(cong_fn(λ (z: OutR) => z.fresh, Option::some_inj(o0, o, ho)), fr);
+                    have ea: (a0 = a) = Option::some_inj(a0, a, ha);
+                    have z: (nobj - nobj = 0) = jc_sub_self(nobj);
+                    trans(cong_fn(λ i => (j_mint_refs(sT, objT, Cons(o0, rest), Cons(a0, lr))).nth(i), z),
+                        j(sym(fr0), λ f _ => (match f { True => Cons(j_src(sT, objT, a0), j_mint_refs(sT, objT, rest, lr)), False => j_mint_refs(sT, objT, rest, lr) }).nth(0) = Some(j_src(sT, objT, a)),
+                            cong_fn(λ q => Some(j_src(sT, objT, q)), ea)))
+                },
+                Succ(k1) => λ nobj o a ho ha fr => (match ef: o0.fresh as λ f => o0.fresh = f →
+                        (j_mint_refs(sT, objT, Cons(o0, rest), Cons(a0, lr))).nth(OutR::mints(rest.take(k1), o0.bump(nobj)) - nobj) = Some(j_src(sT, objT, a)) {
+                    True => λ e => {
+                        have be = jc_bump_fresh(o0, nobj, e);
+                        have ih = jc_mint_refs_nth(sT, objT, rest, lr, k1, nobj + 1, o, a, ho, ha, fr);
+                        have si = jc_sub_succ(OutR::mints(rest.take(k1), nobj + 1), nobj, jc_mints_ge(rest.take(k1), nobj + 1));
+                        have step: ((Cons(j_src(sT, objT, a0), j_mint_refs(sT, objT, rest, lr))).nth(OutR::mints(rest.take(k1), nobj + 1) - nobj) = Some(j_src(sT, objT, a))) =
+                            trans(cong_fn(λ i => (Cons(j_src(sT, objT, a0), j_mint_refs(sT, objT, rest, lr))).nth(i), si), ih);
+                        j(sym(be), λ q _ => (j_mint_refs(sT, objT, Cons(o0, rest), Cons(a0, lr))).nth(OutR::mints(rest.take(k1), q) - nobj) = Some(j_src(sT, objT, a)),
+                            j(sym(e), λ f _ => (match f { True => Cons(j_src(sT, objT, a0), j_mint_refs(sT, objT, rest, lr)), False => j_mint_refs(sT, objT, rest, lr) }).nth(OutR::mints(rest.take(k1), nobj + 1) - nobj) = Some(j_src(sT, objT, a)),
+                                step))
+                    },
+                    False => λ e => {
+                        have be = jc_bump_nf(o0, nobj, e);
+                        have ih = jc_mint_refs_nth(sT, objT, rest, lr, k1, nobj, o, a, ho, ha, fr);
+                        j(sym(be), λ q _ => (j_mint_refs(sT, objT, Cons(o0, rest), Cons(a0, lr))).nth(OutR::mints(rest.take(k1), q) - nobj) = Some(j_src(sT, objT, a)),
+                            j(sym(e), λ f _ => (match f { True => Cons(j_src(sT, objT, a0), j_mint_refs(sT, objT, rest, lr)), False => j_mint_refs(sT, objT, rest, lr) }).nth(OutR::mints(rest.take(k1), nobj) - nobj) = Some(j_src(sT, objT, a)),
+                                ih))
+                    },
+                })(refl),
+            },
+        },
+    }
+}
+
+fn jc_flat(oo: Option<Option<Ref>>) → Option<Ref> { match oo { Some(r) => r, None => None } }
+
+fn jc_orj(objT: Nat → Option<Ref>, max2: Nat, mr: List<Option<Ref>>, o: Nat, t: Bool) → Option<Ref> {
+    match t { True => jc_flat(mr.nth(o - max2)), False => objT(o) }
+}
+
+theorem jc_orj_unfold(objT: Nat → Option<Ref>, max2: Nat, mr: List<Option<Ref>>, o: Nat): obj_ref_join(objT, max2, mr)(o) = jc_orj(objT, max2, mr, o, max2.leb(o)) { refl }
+
+theorem jc_mint_ref(objT: Nat → Option<Ref>, mx: Nat, sT: CSt, os: List<OutR>, lT: List<Nat>, k: Nat, o: OutR, a: Nat,
+    ho: os.nth(k) = Some(o), ha: lT.nth(k) = Some(a), fr: o.fresh = True):
+    obj_ref_join(objT, mx, j_mint_refs(sT, objT, os, lT))(OutR::mints(os.take(k), mx)) = j_src(sT, objT, a)
+{
+    let M = OutR::mints(os.take(k), mx);
+    have leb: (mx.leb(M) = True) = Nat::leb_true(mx, M, jc_mints_ge(os.take(k), mx));
+    have nth = jc_mint_refs_nth(sT, objT, os, lT, k, mx, o, a, ho, ha, fr);
+    trans(jc_orj_unfold(objT, mx, j_mint_refs(sT, objT, os, lT), M),
+        j(sym(leb), λ t _ => jc_orj(objT, mx, j_mint_refs(sT, objT, os, lT), M, t) = j_src(sT, objT, a),
+            cong_fn(jc_flat, nth)))
+}
+
+theorem jc_old_ref(objT: Nat → Option<Ref>, mx: Nat, mr: List<Option<Ref>>, o: Nat, lt: o < mx): obj_ref_join(objT, mx, mr)(o) = objT(o) {
+    trans(jc_orj_unfold(objT, mx, mr, o),
+        j(sym(Nat::leb_false(mx, o, lt)), λ t _ => jc_orj(objT, mx, mr, o, t) = objT(o), refl))
+}
+
+theorem jc_mint_of(os: List<OutR>): (nobj, o: Nat) → nobj <= o → o < OutR::mints(os, nobj) →
+    Exists<Nat>(λ k => Exists<OutR>(λ ou => (os.nth(k) = Some(ou)) ∧ (ou.fresh = True) ∧ (o = OutR::mints(os.take(k), nobj))))
+{
+    match os {
+        Nil => λ nobj o le lt => false_elim(jc_le_lt_false(nobj, o, le, lt)),
+        Cons(o0, rest) => λ nobj o le lt => (match ef: o0.fresh as λ f => o0.fresh = f →
+                Exists<Nat>(λ k => Exists<OutR>(λ ou => ((Cons(o0, rest)).nth(k) = Some(ou)) ∧ (ou.fresh = True) ∧ (o = OutR::mints((Cons(o0, rest)).take(k), nobj)))) {
+            True => λ e => {
+                have be = jc_bump_fresh(o0, nobj, e);
+                match Nat::dec(o, nobj) {
+                    Inl(eq) => Exists(0, Exists(o0, ⟨refl, ⟨e, eq⟩⟩)),
+                    Inr(ne) => {
+                        have lt1: (o < OutR::mints(rest, nobj + 1)) = j(be, λ q _ => o < OutR::mints(rest, q), lt);
+                        have ih = jc_mint_of(rest, nobj + 1, o, jc_succ_le_of_ne(nobj, o, le, ne), lt1);
+                        have p = ih.proof.proof;
+                        Exists(Succ(ih.witness), Exists(ih.proof.witness, ⟨p.left, ⟨p.right.left,
+                            trans(p.right.right, cong_fn(λ q => OutR::mints(rest.take(ih.witness), q), sym(be)))⟩⟩))
+                    },
+                }
+            },
+            False => λ e => {
+                have be = jc_bump_nf(o0, nobj, e);
+                have lt1: (o < OutR::mints(rest, nobj)) = j(be, λ q _ => o < OutR::mints(rest, q), lt);
+                have ih = jc_mint_of(rest, nobj, o, le, lt1);
+                have p = ih.proof.proof;
+                Exists(Succ(ih.witness), Exists(ih.proof.witness, ⟨p.left, ⟨p.right.left,
+                    trans(p.right.right, cong_fn(λ q => OutR::mints(rest.take(ih.witness), q), sym(be)))⟩⟩))
+            },
+        })(refl),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Levels from before the join, field by field
+
+theorem jc_add_lt_false(b, k, l: Nat, e: l = b + k, lt: l < b): False { omega(e, lt) }
+theorem jc_add_cancel(b, k1, k2: Nat, h: b + k1 = b + k2): k1 = k2 { omega(h) }
+theorem jc_lt_add(b, k, n, l: Nat, e: l = b + k, lt: k < n): l < b + n { omega(e, lt) }
+
+theorem jc_roles_role(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd): s1.role(l) = (j_roles(s0, y, n)).role(l) {
+    cong_fn(λ (cv: CVar) => cv.role, jm.var_old(l, lt))
+}
+
+theorem jc_old_code(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd): (s1.var(l)).code = (s0.var(l)).code {
+    cong_fn(λ (cv: CVar) => cv.code, trans(jm.var_old(l, lt), jm.r_var(l, lt)))
+}
+
+theorem jc_plain_old(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), l: Nat, lt: l < s0.na + s0.nd,
+    p: s1.role(l) = KPlain): s0.role(l) = KPlain
+{
+    match jc_old_cls(s0, y, n, s1, jm, ay, an, l, lt) {
+        Inl(c1) => c1.left,
+        Inr(r) => match r {
+            Inl(g) => absurd(trans(sym(g.g), p)),
+            Inr(lv) => trans(sym(lv.sub), trans(sym(lv.eq), p)),
+        },
+    }
+}
+
+theorem jc_view_both(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), l: Nat, lt: l < s0.na + s0.nd,
+    v: s1.role(l) = KView): (y.st.role(l) = KView) ∧ (n.st.role(l) = KView)
+{
+    match jc_old_cls(s0, y, n, s1, jm, ay, an, l, lt) {
+        Inl(c1) => absurd(trans(sym(v), c1.right)),
+        Inr(r) => match r {
+            Inl(g) => absurd(trans(sym(v), g.g)),
+            Inr(lv) => {
+                have vy: (y.st.role(l) = KView) = trans(sym(lv.eq), v);
+                ⟨vy, trans(sym(lv.same), vy)⟩
+            },
+        },
+    }
+}
+
+record ViewEnts(s0: CSt, y, n: Yd, l: Nat) {
+    hy: All2Alike(y.st.ents(l), s0.ents(l)),
+    hn: All2Alike(n.st.ents(l), s0.ents(l)),
+}
+
+theorem jc_view_ents(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), l: Nat, lt: l < s0.na + s0.nd,
+    v: s1.role(l) = KView): ViewEnts(s0, y, n, l)
+{
+    have vb = jc_view_both(s0, y, n, s1, jm, ay, an, l, lt, v);
+    ViewEnts(hy := ay.ents_old(l, lt, vb.left), hn := an.ents_old(l, lt, vb.right))
+}
+
+// Each yes-arm entry at an old view kept by the join is kept.
+theorem jc_kept_cond(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), l: Nat, ve: ViewEnts(s0, y, n, l), lt: l < s0.na + s0.nd, v: s1.role(l) = KView,
+    e: VEnt, me: Mem(e, y.st.ents(l))):
+    ((e.lvl + 1).leb((j_roles(s0, y, n)).na + (j_roles(s0, y, n)).nd) = True) ∧ ((j_roles(s0, y, n)).role(e.lvl) = KView) ∧ (n.st.views.any_bit(λ f => e.alike(f)) = True)
+{
+    have pe = jc_mem_ents(y.st, l, e, me);
+    have ltb: (e.lvl < (j_roles(s0, y, n)).na + (j_roles(s0, y, n)).nd) = j(sym(jc_roles_base(s0, y, n)), λ q _ => e.lvl < q, j(sym(pe.right), λ q _ => q < s0.na + s0.nd, lt));
+    have rv: ((j_roles(s0, y, n)).role(e.lvl) = KView) = j(sym(pe.right), λ q _ => (j_roles(s0, y, n)).role(q) = KView, trans(sym(jc_roles_role(s0, y, n, s1, jm, l, lt)), v));
+    have ex = jc_a2_mem(y.st.ents(l), n.st.ents(l), s0.ents(l), ve.hy, ve.hn, e, me);
+    have mw = jc_mem_ents(n.st, l, ex.witness, ex.proof.left);
+    ⟨Nat::leb_true(e.lvl + 1, (j_roles(s0, y, n)).na + (j_roles(s0, y, n)).nd, ltb), ⟨rv,
+        list_any_bit_of(n.st.views, λ f => e.alike(f), ex.witness, mw.left, ex.proof.right)⟩⟩
+}
+
+theorem jc_a2_map(ys: List<VEnt>, f: VEnt → VEnt, h: (e: VEnt) → (f(e)).alike(e) = True): All2Alike(ys.map(f), ys) {
+    match ys { Nil => trivial, Cons(e, rest) => ⟨h(e), jc_a2_map(rest, f, h)⟩ }
+}
+
+theorem jc_out_lvl(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), ev: VEnt, oe: OutEnt(s0, y, n, ev)): ev.lvl = s0.na + s0.nd + oe.k {
+    have jo = jc_out(s0, y, n, s1, jm, wfy, oe.k, oe.o, oe.ho);
+    have ov = jc_q_view(s0, j_roles(s0, y, n), y, n, jo.a, jo.b, s0.na + s0.nd + oe.k, OutR::mints((j_outs(s0, y, n)).take(oe.k), j_max2(y, n)), j_max2(y, n), oe.o, jo.q, ev, oe.mo);
+    jc_ov_lvl(s0, j_roles(s0, y, n), y, n, jo.a, jo.b, s0.na + s0.nd + oe.k, oe.o, ov, ev, oe.mo)
+}
+
+theorem jc_s1_ents(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), wfy: CStWf(y.st),
+    l: Nat, lt: l < s0.na + s0.nd, v: s1.role(l) = KView):
+    s1.ents(l) = (y.st.ents(l)).map(λ e => VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back)))
+{
+    let R = j_roles(s0, y, n);
+    let pk = λ (e: VEnt) => (e.lvl + 1).leb(R.na + R.nd) && (match R.role(e.lvl) { KView => True, _ => False }) && n.st.views.any_bit(λ f => e.alike(f));
+    let rf = λ (e: VEnt) => VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back));
+    let pl = λ (e: VEnt) => e.lvl.same(l);
+    let outs = OutR::ents_all(j_outs(s0, y, n));
+    have ve = jc_view_ents(s0, y, n, s1, jm, ay, an, l, lt, v);
+    have onil: (outs.filter(pl) = Nil) = list_nil_of_no_mem(outs.filter(pl), λ ev m => {
+        have mo = outs.mem_filter(ev, pl, m);
+        have el: (ev.lvl = l) = Nat::same_sound(ev.lvl, l, outs.mem_filter_holds(ev, pl, m));
+        have ex = jc_mem_ents_all(j_outs(s0, y, n), ev, mo);
+        have oe = OutEnt(k := ex.witness, o := ex.proof.witness, ho := ex.proof.proof.left, mo := ex.proof.proof.right);
+        jc_add_lt_false(s0.na + s0.nd, oe.k, l, trans(sym(el), jc_out_lvl(s0, y, n, s1, jm, wfy, ev, oe)), lt)
+    });
+    have all_pk: ((y.st.ents(l)).filter(pk) = y.st.ents(l)) = list_filter_true_all(y.st.ents(l), pk, λ e me => {
+        have kc = jc_kept_cond(s0, y, n, s1, jm, l, ve, lt, v, e, me);
+        Bool::and_true_of((e.lvl + 1).leb(R.na + R.nd) && (match R.role(e.lvl) { KView => True, _ => False }), n.st.views.any_bit(λ f => e.alike(f)),
+            Bool::and_true_of((e.lvl + 1).leb(R.na + R.nd), match R.role(e.lvl) { KView => True, _ => False }, kc.left,
+                j(sym(kc.right.left), λ r _ => (match r { KView => True, _ => False }) = True, refl)), kc.right.right)
+    });
+    calc {
+        s1.ents(l)
+        = (CSt::kept(R, y, n) ++ outs).filter(pl) := cong_fn(λ vs => vs.filter(pl), jm.views),
+        = (CSt::kept(R, y, n)).filter(pl) ++ outs.filter(pl) := List::filter_append(CSt::kept(R, y, n), outs, pl),
+        = (CSt::kept(R, y, n)).filter(pl) ++ Nil := cong_fn(λ t => (CSt::kept(R, y, n)).filter(pl) ++ t, onil),
+        = (CSt::kept(R, y, n)).filter(pl) := List::append_nil((CSt::kept(R, y, n)).filter(pl)),
+        = ((y.st.views.filter(pk)).filter(λ e => pl(rf(e)))).map(rf) := List::filter_map(y.st.views.filter(pk), rf, pl),
+        = ((y.st.views.filter(pl)).filter(pk)).map(rf) := cong_fn(λ t => t.map(rf), list_filter_comm(y.st.views, pk, pl)),
+        = (y.st.ents(l)).map(rf) := cong_fn(λ t => t.map(rf), all_pk),
+    }
+}
+
+theorem jc_old_ents_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), wfy: CStWf(y.st),
+    l: Nat, lt: l < s0.na + s0.nd, v: s1.role(l) = KView): All2Alike(s1.ents(l), y.st.ents(l))
+{
+    j(sym(jc_s1_ents(s0, y, n, s1, jm, ay, an, wfy, l, lt, v)), λ z _ => All2Alike(z, y.st.ents(l)),
+        jc_a2_map(y.st.ents(l), λ e => VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back)),
+            λ e => jc_alike_reflag(e, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back))))
+}
+
+theorem jc_old_ents_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), wfy: CStWf(y.st),
+    l: Nat, lt: l < s0.na + s0.nd, v: s1.role(l) = KView): All2Alike(s1.ents(l), n.st.ents(l))
+{
+    have ve = jc_view_ents(s0, y, n, s1, jm, ay, an, l, lt, v);
+    jc_a2_trans(s1.ents(l), y.st.ents(l), n.st.ents(l), jc_old_ents_y(s0, y, n, s1, jm, ay, an, wfy, l, lt, v),
+        jc_a2_trans(y.st.ents(l), s0.ents(l), n.st.ents(l), ve.hy, jc_a2_sym(n.st.ents(l), s0.ents(l), ve.hn)))
+}
+
+// Why an old view is gone, in the taken arm's terms.
+fn GoneWhy(sT, sU: CSt, lT, lU: List<Nat>, l: Nat) → Type {
+    (l.member(sT.wrote) = True) ∨ (l.member(sU.wrote) = True) ∨ (l.member(lT) = True) ∨ (l.member(lU) = True) ∨ (sT.role(l) = KGone) ∨ (sU.role(l) = KGone)
+}
+
+theorem jc_gone_why(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st), l: Nat, lt: l < s0.na + s0.nd,
+    v0: s0.role(l) = KView, g1: s1.role(l) = KGone): JWhy(y, n, l)
+{
+    match jc_old_cls(s0, y, n, s1, jm, ay, an, l, lt) {
+        Inl(c1) => absurd(trans(sym(v0), c1.left)),
+        Inr(r) => match r {
+            Inl(g) => g.why,
+            Inr(lv) => absurd(trans(sym(trans(trans(lv.eq, lv.sub), v0)), g1)),
+        },
+    }
+}
+
+theorem jc_gone_why_y(y, n: Yd, l: Nat, w: JWhy(y, n, l)): GoneWhy(y.st, n.st, y.lvls(), n.lvls(), l) {
+    match w {
+        Inl(a) => Inr(Inr(Inl(a))),
+        Inr(w1) => match w1 {
+            Inl(b) => Inr(Inr(Inr(Inl(b)))),
+            Inr(w2) => match w2 {
+                Inl(c) => Inl(c),
+                Inr(w3) => match w3 {
+                    Inl(d) => Inr(Inl(d)),
+                    Inr(w4) => match w4 { Inl(e) => Inr(Inr(Inr(Inr(Inl(e))))), Inr(f) => Inr(Inr(Inr(Inr(Inr(f))))) },
+                },
+            },
+        },
+    }
+}
+
+theorem jc_gone_why_n(y, n: Yd, l: Nat, w: JWhy(y, n, l)): GoneWhy(n.st, y.st, n.lvls(), y.lvls(), l) {
+    match w {
+        Inl(a) => Inr(Inr(Inr(Inl(a)))),
+        Inr(w1) => match w1 {
+            Inl(b) => Inr(Inr(Inl(b))),
+            Inr(w2) => match w2 {
+                Inl(c) => Inr(Inl(c)),
+                Inr(w3) => match w3 {
+                    Inl(d) => Inl(d),
+                    Inr(w4) => match w4 { Inl(e) => Inr(Inr(Inr(Inr(Inr(e))))), Inr(f) => Inr(Inr(Inr(Inr(Inl(f))))) },
+                },
+            },
+        },
+    }
+}
+
+// An old level after the join, in the taken arm's terms (`JoinCls.old_cls`).
+fn OldCls(tys: Nat → Type, s0, s1, sT, sU: CSt, lT, lU: List<Nat>, e1, eT: Env(tys), m1, mT: Mach(tys), l: Nat) → Type {
+    ((s0.role(l) = KPlain) ∧ (s1.role(l) = KPlain)) ∨ (s1.role(l) = KGone) ∨ OldLive(tys, s1, sT, sU, lT, lU, e1, eT, m1, mT, l)
+}
+
+theorem jc_old_cls_y(tys: Nat → Type, s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st),
+    e1, eT: Env(tys), m1, mT: Mach(tys), l: Nat, lt: l < s0.na + s0.nd,
+    envT: l.member(y.st.wrote) = False → (env_lvl(tys, e1, l) = env_lvl(tys, eT, l)) ∧ (renv_lvl(tys, m1.env, l) = renv_lvl(tys, mT.env, l))):
+    OldCls(tys, s0, s1, y.st, n.st, y.lvls(), n.lvls(), e1, eT, m1, mT, l)
+{
+    match jc_old_cls(s0, y, n, s1, jm, ay, an, l, lt) {
+        Inl(c1) => Inl(c1),
+        Inr(r) => match r {
+            Inl(g) => Inr(Inl(g.g)),
+            Inr(lv) => {
+                have ev = envT(lv.wy);
+                Inr(Inr(⟨lv.eq, ⟨lv.ng, ⟨λ p => lv.np(trans(sym(lv.sub), p)), ⟨sym(lv.same), ⟨lv.wy, ⟨lv.wn, ⟨lv.ly, ⟨lv.ln, ⟨ev.left, ev.right⟩⟩⟩⟩⟩⟩⟩⟩⟩))
+            },
+        },
+    }
+}
+
+theorem jc_old_cls_n(tys: Nat → Type, s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st),
+    e1, eT: Env(tys), m1, mT: Mach(tys), l: Nat, lt: l < s0.na + s0.nd,
+    envT: l.member(n.st.wrote) = False → (env_lvl(tys, e1, l) = env_lvl(tys, eT, l)) ∧ (renv_lvl(tys, m1.env, l) = renv_lvl(tys, mT.env, l))):
+    OldCls(tys, s0, s1, n.st, y.st, n.lvls(), y.lvls(), e1, eT, m1, mT, l)
+{
+    match jc_old_cls(s0, y, n, s1, jm, ay, an, l, lt) {
+        Inl(c1) => Inl(c1),
+        Inr(r) => match r {
+            Inl(g) => Inr(Inl(g.g)),
+            Inr(lv) => {
+                have ev = envT(lv.wn);
+                Inr(Inr(⟨trans(lv.eq, lv.same), ⟨λ g => lv.ng(trans(lv.same, g)), ⟨λ p => lv.np(trans(sym(lv.sub), trans(lv.same, p))), ⟨lv.same, ⟨lv.wn, ⟨lv.wy, ⟨lv.ln, ⟨lv.ly, ⟨ev.left, ev.right⟩⟩⟩⟩⟩⟩⟩⟩⟩))
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entries after the join, field by field
+
+fn KeptEnt(sT, sU: CSt, ev: VEnt) → Type {
+    Exists<VEnt>(λ f => Mem(f, sT.views) ∧ (f.alike(ev) = True)) ∧ Exists<VEnt>(λ g => Mem(g, sU.views) ∧ (g.alike(ev) = True))
+}
+
+theorem jc_kept_ent(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), ev: VEnt, m: Mem(ev, s1.views), lt: ev.lvl < s0.na + s0.nd):
+    KeptEnt(y.st, n.st, ev)
+{
+    match jc_views_cases(s0, y, n, s1, jm, ev, m) {
+        Inl(kp) => {
+            have ae: (kp.e.alike(ev) = True) = jc_alike_sym(ev, kp.e, jc_kept_alike(j_roles(s0, y, n), y, n, ev, kp));
+            have ex = list_any_bit_mem(n.st.views, λ f => kp.e.alike(f), kp.an);
+            ⟨Exists(kp.e, ⟨kp.me, ae⟩), Exists(ex.witness, ⟨ex.proof.left, jc_alike_trans(ex.witness, kp.e, ev, jc_alike_sym(kp.e, ex.witness, ex.proof.right), ae)⟩)⟩
+        },
+        Inr(oe) => false_elim(jc_add_lt_false(s0.na + s0.nd, oe.k, ev.lvl, jc_out_lvl(s0, y, n, s1, jm, wfy, ev, oe), lt)),
+    }
+}
+
+theorem jc_kept_ent_swap(sT, sU: CSt, ev: VEnt, h: KeptEnt(sT, sU, ev)): KeptEnt(sU, sT, ev) { ⟨h.right, h.left⟩ }
+
+fn KeptOfT(s1, sT: CSt, base: Nat) → Type {
+    (f: VEnt) → Mem(f, sT.views) → f.lvl < base → s1.role(f.lvl) = KView → Exists<VEnt>(λ ev => Mem(ev, s1.views) ∧ (ev.alike(f) = True))
+}
+
+theorem jc_kept_of_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st)): KeptOfT(s1, y.st, s0.na + s0.nd) {
+    λ f mf lt v => {
+        have ve = jc_view_ents(s0, y, n, s1, jm, ay, an, f.lvl, lt, v);
+        have kc = jc_kept_cond(s0, y, n, s1, jm, f.lvl, ve, lt, v, f, jc_ents_of_mem(y.st, f, mf));
+        Exists(VEnt(f.lvl, f.obj, f.reg, f.mode, f.par, f.at, f.back && n.st.views.any_bit(λ g => f.alike(g) && g.back)),
+            ⟨jc_view_of_kept(s0, y, n, s1, jm, VEnt(f.lvl, f.obj, f.reg, f.mode, f.par, f.at, f.back && n.st.views.any_bit(λ g => f.alike(g) && g.back)),
+                jc_kept_of(j_roles(s0, y, n), y, n, f, mf, kc.left, kc.right.left, kc.right.right)),
+             jc_alike_reflag(f, f.back && n.st.views.any_bit(λ g => f.alike(g) && g.back))⟩)
+    }
+}
+
+theorem jc_kept_of_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), ay: ArmRel(s0.arm(), y.st), an: ArmRel(s0.arm(), n.st)): KeptOfT(s1, n.st, s0.na + s0.nd) {
+    λ f mf lt v => {
+        have ve = jc_view_ents(s0, y, n, s1, jm, ay, an, f.lvl, lt, v);
+        have ex = jc_a2_mem(n.st.ents(f.lvl), y.st.ents(f.lvl), s0.ents(f.lvl), ve.hn, ve.hy, f, jc_ents_of_mem(n.st, f, mf));
+        let e = ex.witness;
+        have pe = jc_mem_ents(y.st, f.lvl, e, ex.proof.left);
+        have lt2: (e.lvl < s0.na + s0.nd) = j(sym(pe.right), λ q _ => q < s0.na + s0.nd, lt);
+        have v2: (s1.role(e.lvl) = KView) = j(sym(pe.right), λ q _ => s1.role(q) = KView, v);
+        have ve2 = jc_view_ents(s0, y, n, s1, jm, ay, an, e.lvl, lt2, v2);
+        have kc = jc_kept_cond(s0, y, n, s1, jm, e.lvl, ve2, lt2, v2, e, jc_ents_of_mem(y.st, e, pe.left));
+        have ef: (e.alike(f) = True) = jc_alike_sym(f, e, ex.proof.right);
+        Exists(VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ g => e.alike(g) && g.back)),
+            ⟨jc_view_of_kept(s0, y, n, s1, jm, VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ g => e.alike(g) && g.back)),
+                jc_kept_of(j_roles(s0, y, n), y, n, e, pe.left, kc.left, kc.right.left, kc.right.right)),
+             jc_alike_trans(VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ g => e.alike(g) && g.back)), e, f,
+                jc_alike_reflag(e, e.back && n.st.views.any_bit(λ g => e.alike(g) && g.back)), ef)⟩)
+    }
+}
+
+theorem jc_out_ent_lvl(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), ev: VEnt, m: Mem(ev, s1.views), ge: ¬(ev.lvl < s0.na + s0.nd)):
+    ev.lvl < s0.na + s0.nd + y.lvls().len()
+{
+    match jc_views_cases(s0, y, n, s1, jm, ev, m) {
+        Inl(kp) => false_elim(ge(jc_kept_lt(s0, y, n, ev, kp))),
+        Inr(oe) => jc_lt_add(s0.na + s0.nd, oe.k, y.lvls().len(), ev.lvl, jc_out_lvl(s0, y, n, s1, jm, wfy, ev, oe),
+            j(jm.len_l, λ q _ => oe.k < q, list_nth_some_lt(j_outs(s0, y, n), oe.k, oe.o, oe.ho))),
+    }
+}
+
+// An entry after the join at output `k`'s level is that output's.
+theorem jc_out_ent_at(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k: Nat, ev: VEnt, m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k):
+    Exists<OutR>(λ o => ((j_outs(s0, y, n)).nth(k) = Some(o)) ∧ Mem(ev, o.ents))
+{
+    match jc_views_cases(s0, y, n, s1, jm, ev, m) {
+        Inl(kp) => false_elim(jc_add_lt_false(s0.na + s0.nd, k, ev.lvl, el, jc_kept_lt(s0, y, n, ev, kp))),
+        Inr(oe) => {
+            have ek: (oe.k = k) = jc_add_cancel(s0.na + s0.nd, oe.k, k, trans(sym(jc_out_lvl(s0, y, n, s1, jm, wfy, ev, oe)), el));
+            j(ek, λ z _ => Exists<OutR>(λ o => ((j_outs(s0, y, n)).nth(z) = Some(o)) ∧ Mem(ev, o.ents)), Exists(oe.o, ⟨oe.ho, oe.mo⟩))
+        },
+    }
+}
+
+record OutAt(s0: CSt, y, n: Yd, k: Nat, ev: VEnt) {
+    o: OutR,
+    ho: (j_outs(s0, y, n)).nth(k) = Some(o),
+    mo: Mem(ev, o.ents),
+    jo: JOut(s0, y, n, k, o),
+    ov: OView(s0, j_roles(s0, y, n), y, n, jo.a, jo.b, s0.na + s0.nd + k, o),
+}
+
+theorem jc_out_at(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k: Nat, ev: VEnt, m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k):
+    OutAt(s0, y, n, k, ev)
+{
+    have ex = jc_out_ent_at(s0, y, n, s1, jm, wfy, k, ev, m, el);
+    have jo = jc_out(s0, y, n, s1, jm, wfy, k, ex.witness, ex.proof.left);
+    OutAt(o := ex.witness, ho := ex.proof.left, mo := ex.proof.right, jo := jo,
+        ov := jc_q_view(s0, j_roles(s0, y, n), y, n, jo.a, jo.b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n),
+            ex.witness, jo.q, ev, ex.proof.right))
+}
+
+// A written output's entry (`out_write`), for each arm.
+fn OutWr(sT: CSt, x: Nat, ev: VEnt) → Type {
+    Exists<VEnt>(λ f => Mem(f, sT.views) ∧ (f.lvl = x) ∧ (f.obj = ev.obj) ∧ (f.reg = ev.reg) ∧ (f.at = ev.at) ∧ (f.par = ev.par) ∧ (f.mode = Writing))
+}
+
+theorem jc_md_ne(h: Reading = Writing): False { absurd(h) }
+
+theorem jc_out_write(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a, b: Nat, ev: VEnt,
+    ha: y.lvls().nth(k) = Some(a), hb: n.lvls().nth(k) = Some(b), m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k, md: ev.mode = Writing):
+    OutWr(y.st, a, ev) ∧ OutWr(n.st, b, ev) ∧ (ev.par < s0.na + s0.nd)
+{
+    have oa = jc_out_at(s0, y, n, s1, jm, wfy, k, ev, m, el);
+    have ea: (oa.jo.a = a) = Option::some_inj(oa.jo.a, a, trans(sym(oa.jo.ha), ha));
+    have eb: (oa.jo.b = b) = Option::some_inj(oa.jo.b, b, trans(sym(oa.jo.hb), hb));
+    match oa.ov.kind {
+        Inl(rd) => {
+            have re = jc_rd_ent(s0, j_roles(s0, y, n), y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + k, ev, j(rd.eq, λ z _ => Mem(ev, z.ents), oa.mo));
+            false_elim(jc_md_ne(trans(sym(re.md), md)))
+        },
+        Inr(w) => {
+            have eqv = jc_wr_ent(s0, y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + k, oa.o, w, ev, oa.mo);
+            have me = jc_mem_ents(y.st, oa.jo.a, w.e, j(sym(w.hy), λ z _ => Mem(w.e, z), Inl(refl)));
+            have mf = jc_mem_ents(n.st, oa.jo.b, w.f, j(sym(w.hn), λ z _ => Mem(w.f, z), Inl(refl)));
+            ⟨Exists(w.e, ⟨me.left, ⟨trans(me.right, ea), ⟨cong_fn(λ (z: VEnt) => z.obj, sym(eqv)), ⟨cong_fn(λ (z: VEnt) => z.reg, sym(eqv)),
+                ⟨cong_fn(λ (z: VEnt) => z.at, sym(eqv)), ⟨cong_fn(λ (z: VEnt) => z.par, sym(eqv)), w.me⟩⟩⟩⟩⟩⟩),
+             ⟨Exists(w.f, ⟨mf.left, ⟨trans(mf.right, eb), ⟨trans(sym(w.obj), cong_fn(λ (z: VEnt) => z.obj, sym(eqv))), ⟨trans(sym(w.reg), cong_fn(λ (z: VEnt) => z.reg, sym(eqv))),
+                ⟨trans(sym(w.at), cong_fn(λ (z: VEnt) => z.at, sym(eqv))), ⟨trans(sym(w.par), cong_fn(λ (z: VEnt) => z.par, sym(eqv))), w.mf⟩⟩⟩⟩⟩⟩),
+              j(cong_fn(λ (z: VEnt) => z.par, sym(eqv)), λ q _ => q < s0.na + s0.nd, w.plt)⟩⟩
+        },
+    }
+}
+
+// A view output's entries all have the arms' mode there (`out_mode`).
+theorem jc_mode_of_rd(xs: List<VEnt>, h: xs.all_bit(λ e => !e.mode.writes()) = True, f: VEnt, m: Mem(f, xs)): f.mode = Reading {
+    jc_mode_reading(f.mode, list_all_bit_mem(xs, λ e => !e.mode.writes(), h, f, m))
+}
+
+theorem jc_one_mem(e, f: VEnt, xs: List<VEnt>, h: xs = [e], m: Mem(f, xs)): f = e {
+    match j(h, λ z _ => Mem(f, z), m) { Inl(eq) => eq, Inr(no) => false_elim(no) }
+}
+
+theorem jc_out_mode(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k: Nat, ev: VEnt, m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k):
+    Exists<Nat>(λ a => Exists<Nat>(λ b => (y.lvls().nth(k) = Some(a)) ∧ (n.lvls().nth(k) = Some(b)) ∧
+        ((f: VEnt) → Mem(f, y.st.ents(a)) → ev.mode = f.mode) ∧ ((f: VEnt) → Mem(f, n.st.ents(b)) → ev.mode = f.mode)))
+{
+    have oa = jc_out_at(s0, y, n, s1, jm, wfy, k, ev, m, el);
+    Exists(oa.jo.a, Exists(oa.jo.b, ⟨oa.jo.ha, ⟨oa.jo.hb, match oa.ov.kind {
+        Inl(rd) => {
+            have re = jc_rd_ent(s0, j_roles(s0, y, n), y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + k, ev, j(rd.eq, λ z _ => Mem(ev, z.ents), oa.mo));
+            ⟨λ f mf => trans(re.md, sym(jc_mode_of_rd(y.st.ents(oa.jo.a), rd.ry, f, mf))),
+             λ f mf => trans(re.md, sym(jc_mode_of_rd(n.st.ents(oa.jo.b), rd.rn, f, mf)))⟩
+        },
+        Inr(w) => {
+            have eqv = jc_wr_ent(s0, y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + k, oa.o, w, ev, oa.mo);
+            have mdv: (ev.mode = Writing) = cong_fn(λ (z: VEnt) => z.mode, eqv);
+            ⟨λ f mf => trans(mdv, sym(trans(cong_fn(λ (z: VEnt) => z.mode, jc_one_mem(w.e, f, y.st.ents(oa.jo.a), w.hy, mf)), w.me))),
+             λ f mf => trans(mdv, sym(trans(cong_fn(λ (z: VEnt) => z.mode, jc_one_mem(w.f, f, n.st.ents(oa.jo.b), w.hn, mf)), w.mf)))⟩
+        },
+    }⟩⟩))
+}
+
+fn OutModeT(s0, s1, sT: CSt, lT: List<Nat>) → Type {
+    (k, a: Nat) → (ev: VEnt) → (f: VEnt) → lT.nth(k) = Some(a) → Mem(ev, s1.views) → ev.lvl = s0.na + s0.nd + k → Mem(f, sT.views) → f.lvl = a → ev.mode = f.mode
+}
+
+theorem jc_out_mode_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutModeT(s0, s1, y.st, y.lvls()) {
+    λ k a ev f ha m el mf fl => {
+        have om = jc_out_mode(s0, y, n, s1, jm, wfy, k, ev, m, el);
+        have p = om.proof.proof;
+        have ea: (om.witness = a) = Option::some_inj(om.witness, a, trans(sym(p.left), ha));
+        p.right.right.left(f, j(trans(fl, sym(ea)), λ q _ => Mem(f, y.st.ents(q)), jc_ents_of_mem(y.st, f, mf)))
+    }
+}
+
+theorem jc_out_mode_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutModeT(s0, s1, n.st, n.lvls()) {
+    λ k b ev f hb m el mf fl => {
+        have om = jc_out_mode(s0, y, n, s1, jm, wfy, k, ev, m, el);
+        have p = om.proof.proof;
+        have eb: (om.proof.witness = b) = Option::some_inj(om.proof.witness, b, trans(sym(p.right.left), hb));
+        p.right.right.right(f, j(trans(fl, sym(eb)), λ q _ => Mem(f, n.st.ents(q)), jc_ents_of_mem(n.st, f, mf)))
+    }
+}
+
+// A read output keeps each of the arm's entries there, opened on each parent (`out_read`).
+fn OutReadT(s0, s1, sT, roles: CSt, lT: List<Nat>) → Type {
+    (k, a: Nat) → (f: VEnt) → (p: Nat) → lT.nth(k) = Some(a) → s1.role(s0.na + s0.nd + k) = KView →
+        Mem(f, sT.views) → f.lvl = a → f.mode = Reading → Mem(p, sT.pre_pars(roles, f, s0.na + s0.nd, s0.na + s0.nd + k)) →
+        Mem(VEnt(s0.na + s0.nd + k, f.obj, f.reg, Reading, p, f.at, True), s1.views)
+}
+
+theorem jc_rd_wr_false(e, f: VEnt, xs: List<VEnt>, h: xs = [e], me: e.mode = Writing, m: Mem(f, xs), mr: f.mode = Reading): False {
+    jc_md_ne(trans(sym(mr), trans(cong_fn(λ (z: VEnt) => z.mode, jc_one_mem(e, f, xs, h, m)), me)))
+}
+
+theorem jc_out_read_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutReadT(s0, s1, y.st, j_roles(s0, y, n), y.lvls()) {
+    λ k a f p ha v mf fl fr mp => {
+        let R = j_roles(s0, y, n);
+        let lo = s0.na + s0.nd + k;
+        have ja = jc_out_a(s0, y, n, s1, jm, wfy, k, a, ha);
+        have rv: (ja.o.cv.role = KView) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, jm.var_out(k, ja.o, ja.ho))), v);
+        have ov = ja.q.view(rv);
+        have mfe: Mem(f, y.st.ents(a)) = j(fl, λ q _ => Mem(f, y.st.ents(q)), jc_ents_of_mem(y.st, f, mf));
+        let ev = VEnt(lo, f.obj, f.reg, Reading, p, f.at, True);
+        match ov.kind {
+            Inl(rd) => {
+                have mb: Mem(ev, (y.st.pre_pars(R, f, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, f.obj, f.reg, Reading, p2, f.at, True))) =
+                    list_mem_map(λ p2 => VEnt(lo, f.obj, f.reg, Reading, p2, f.at, True), p, y.st.pre_pars(R, f, s0.na + s0.nd, lo), mp);
+                have my = sound_stmt::list_foldr_app_of_mem(y.st.ents(a), λ e => (y.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)),
+                    f, ev, mb, mfe);
+                have mo: Mem(ev, ja.o.ents) = j(sym(rd.eq), λ z _ => Mem(ev, z.ents), list_mem_app_l(ev,
+                    (y.st.ents(a)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)) ++ acc, Nil),
+                    (n.st.ents(ja.b)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)) ++ acc, Nil), my));
+                jc_view_of_out(s0, y, n, s1, jm, k, ja.o, ja.ho, ev, mo)
+            },
+            Inr(w) => false_elim(jc_rd_wr_false(w.e, f, y.st.ents(a), w.hy, w.me, mfe, fr)),
+        }
+    }
+}
+
+theorem jc_out_read_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutReadT(s0, s1, n.st, j_roles(s0, y, n), n.lvls()) {
+    λ k b f p hb v mf fl fr mp => {
+        let R = j_roles(s0, y, n);
+        let lo = s0.na + s0.nd + k;
+        have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+        have rv: (jb.o.cv.role = KView) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, jm.var_out(k, jb.o, jb.ho))), v);
+        have ov = jb.q.view(rv);
+        have mfe: Mem(f, n.st.ents(b)) = j(fl, λ q _ => Mem(f, n.st.ents(q)), jc_ents_of_mem(n.st, f, mf));
+        let ev = VEnt(lo, f.obj, f.reg, Reading, p, f.at, True);
+        match ov.kind {
+            Inl(rd) => {
+                have mb: Mem(ev, (n.st.pre_pars(R, f, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, f.obj, f.reg, Reading, p2, f.at, True))) =
+                    list_mem_map(λ p2 => VEnt(lo, f.obj, f.reg, Reading, p2, f.at, True), p, n.st.pre_pars(R, f, s0.na + s0.nd, lo), mp);
+                have mn = sound_stmt::list_foldr_app_of_mem(n.st.ents(b), λ e => (n.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)),
+                    f, ev, mb, mfe);
+                have mo: Mem(ev, jb.o.ents) = j(sym(rd.eq), λ z _ => Mem(ev, z.ents), list_mem_app_r(ev,
+                    (y.st.ents(jb.a)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (y.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)) ++ acc, Nil),
+                    (n.st.ents(b)).foldr(λ (e: VEnt) (acc: List<VEnt>) => (n.st.pre_pars(R, e, s0.na + s0.nd, lo)).map(λ p2 => VEnt(lo, e.obj, e.reg, Reading, p2, e.at, True)) ++ acc, Nil), mn));
+                jc_view_of_out(s0, y, n, s1, jm, k, jb.o, jb.ho, ev, mo)
+            },
+            Inr(w) => false_elim(jc_rd_wr_false(w.f, f, n.st.ents(b), w.hn, w.mf, mfe, fr)),
+        }
+    }
+}
+
+// A yielded view's atoms (`out_atoms`).
+fn OutAtomsT(s0, s1, sT: CSt, lT: List<Nat>) → Type {
+    (k, a: Nat) → lT.nth(k) = Some(a) → (s1.role(s0.na + s0.nd + k) = KView) → (f: VEnt) → Mem(f, sT.views) → f.lvl = a → (x: Nat) →
+        (Mem(x, Steps::lvls(f.reg)) ∨ Mem(x, Steps::lvls(f.at))) → (x < s0.na + s0.nd) ∧ (x.member(sT.wrote) = False)
+}
+
+theorem jc_atom_below(xs: List<Nat>, lo: Nat, wrote: List<Nat>, h: xs.all_bit(λ a => (a + 1).leb(lo) && !a.member(wrote)) = True, x: Nat, m: Mem(x, xs)):
+    (x < lo) ∧ (x.member(wrote) = False)
+{
+    have p = Bool::and_true_parts((x + 1).leb(lo), !x.member(wrote), list_all_bit_mem(xs, λ a => (a + 1).leb(lo) && !a.member(wrote), h, x, m));
+    ⟨cp_lt_of_leb(x, lo, p.left), jc_not_true(x.member(wrote), p.right)⟩
+}
+
+theorem jc_atoms_below(f: VEnt, lo: Nat, wrote: List<Nat>, h: f.atoms_below(lo, wrote) = True, x: Nat, m: Mem(x, Steps::lvls(f.reg)) ∨ Mem(x, Steps::lvls(f.at))):
+    (x < lo) ∧ (x.member(wrote) = False)
+{
+    have p = Bool::and_true_parts(Steps::lvls(f.reg).all_bit(λ a => (a + 1).leb(lo) && !a.member(wrote)), Steps::lvls(f.at).all_bit(λ a => (a + 1).leb(lo) && !a.member(wrote)), h);
+    match m {
+        Inl(mr) => jc_atom_below(Steps::lvls(f.reg), lo, wrote, p.left, x, mr),
+        Inr(ma) => jc_atom_below(Steps::lvls(f.at), lo, wrote, p.right, x, ma),
+    }
+}
+
+theorem jc_out_atoms_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutAtomsT(s0, s1, y.st, y.lvls()) {
+    λ k a ha v f mf fl x mx => {
+        have ja = jc_out_a(s0, y, n, s1, jm, wfy, k, a, ha);
+        have rv: (ja.o.cv.role = KView) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, jm.var_out(k, ja.o, ja.ho))), v);
+        have ov = ja.q.view(rv);
+        have mfe: Mem(f, y.st.ents(a)) = j(fl, λ q _ => Mem(f, y.st.ents(q)), jc_ents_of_mem(y.st, f, mf));
+        jc_atoms_below(f, s0.na + s0.nd, y.st.wrote, list_all_bit_mem(y.st.ents(a), λ e => e.atoms_below(s0.na + s0.nd, y.st.wrote), ov.ab_y, f, mfe), x, mx)
+    }
+}
+
+theorem jc_out_atoms_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st)): OutAtomsT(s0, s1, n.st, n.lvls()) {
+    λ k b hb v f mf fl x mx => {
+        have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+        have rv: (jb.o.cv.role = KView) = trans(sym(cong_fn(λ (cv: CVar) => cv.role, jm.var_out(k, jb.o, jb.ho))), v);
+        have ov = jb.q.view(rv);
+        have mfe: Mem(f, n.st.ents(b)) = j(fl, λ q _ => Mem(f, n.st.ents(q)), jc_ents_of_mem(n.st, f, mf));
+        jc_atoms_below(f, s0.na + s0.nd, n.st.wrote, list_all_bit_mem(n.st.ents(b), λ e => e.atoms_below(s0.na + s0.nd, n.st.wrote), ov.ab_n, f, mfe), x, mx)
+    }
+}
+
+// Nothing is pending after the join.
+theorem jc_any_false<A>(xs: List<A>, p: A → Bool, h: (a: A) → Mem(a, xs) → p(a) = False): xs.any_bit(p) = False {
+    match xs {
+        Nil => refl,
+        Cons(x, rest) => j(sym(h(x, Inl(refl))), λ b _ => (b || rest.any_bit(p)) = False, jc_any_false(rest, p, λ a m => h(a, Inr(m)))),
+    }
+}
+
+theorem jc_np_ev(ev: VEnt, h: ev.mode = Writing → ev.back = True): (ev.mode.writes() && !ev.back) = False {
+    (match em: ev.mode as λ md => ev.mode = md → (md.writes() && !ev.back) = False {
+        Reading => λ _ => refl,
+        Writing => λ e => j(sym(h(e)), λ b _ => (True && !b) = False, refl),
+    })(refl)
+}
+
+theorem jc_np1(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), npy: y.st.pending() = False, npn: n.st.pending() = False): s1.pending() = False {
+    jc_any_false(s1.views, λ e => e.mode.writes() && !e.back, λ ev m => jc_np_ev(ev, λ wr => match jc_views_cases(s0, y, n, s1, jm, ev, m) {
+        Inl(kp) => {
+            let e = kp.e;
+            have em: (e.mode = Writing) = trans(cong_fn(λ (z: VEnt) => z.mode, kp.eq), wr);
+            have eb: (e.back = True) = cst_pending_false_back(y.st, npy, e, kp.me, em);
+            have ex = list_any_bit_mem(n.st.views, λ f => e.alike(f), kp.an);
+            have gm: (ex.witness.mode = Writing) = trans(sym((vent_alike_parts(e, ex.witness, ex.proof.right)).right.right.right.left), em);
+            have gb: (ex.witness.back = True) = cst_pending_false_back(n.st, npn, ex.witness, ex.proof.left, gm);
+            have an2: (n.st.views.any_bit(λ f => e.alike(f) && f.back) = True) = list_any_bit_of(n.st.views, λ f => e.alike(f) && f.back, ex.witness, ex.proof.left,
+                Bool::and_true_of(e.alike(ex.witness), ex.witness.back, ex.proof.right, gb));
+            trans(sym(cong_fn(λ (z: VEnt) => z.back, kp.eq)), Bool::and_true_of(e.back, n.st.views.any_bit(λ f => e.alike(f) && f.back), eb, an2))
+        },
+        Inr(oe) => {
+            have oa = jc_out_at(s0, y, n, s1, jm, wfy, oe.k, ev, m, jc_out_lvl(s0, y, n, s1, jm, wfy, ev, oe));
+            match oa.ov.kind {
+                Inl(rd) => {
+                    have re = jc_rd_ent(s0, j_roles(s0, y, n), y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + oe.k, ev, j(rd.eq, λ z _ => Mem(ev, z.ents), oa.mo));
+                    re.bk
+                },
+                Inr(w) => {
+                    have eqv = jc_wr_ent(s0, y, n, oa.jo.a, oa.jo.b, s0.na + s0.nd + oe.k, oa.o, w, ev, oa.mo);
+                    have me = jc_mem_ents(y.st, oa.jo.a, w.e, j(sym(w.hy), λ z _ => Mem(w.e, z), Inl(refl)));
+                    have mf = jc_mem_ents(n.st, oa.jo.b, w.f, j(sym(w.hn), λ z _ => Mem(w.f, z), Inl(refl)));
+                    trans(cong_fn(λ (z: VEnt) => z.back, eqv), Bool::and_true_of(w.e.back, w.f.back,
+                        cst_pending_false_back(y.st, npy, w.e, me.left, w.me), cst_pending_false_back(n.st, npn, w.f, mf.left, w.mf)))
+                },
+            }
+        },
+    }))
+}
+
+// Non-fresh objects stay non-fresh.
+theorem jc_nf_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), o: Nat, h: o.member(y.st.non_fresh) = True): o.member(s1.non_fresh) = True {
+    j(sym(jm.non_fresh), λ z _ => o.member(z) = True,
+        jc_member_app_r(o, s0.non_fresh, y.st.non_fresh ++ n.st.non_fresh ++ OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)),
+            jc_member_app_l(o, y.st.non_fresh, n.st.non_fresh ++ OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)), h)))
+}
+
+theorem jc_nf_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), o: Nat, h: o.member(n.st.non_fresh) = True): o.member(s1.non_fresh) = True {
+    j(sym(jm.non_fresh), λ z _ => o.member(z) = True,
+        jc_member_app_r(o, s0.non_fresh, y.st.non_fresh ++ n.st.non_fresh ++ OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)),
+            jc_member_app_r(o, y.st.non_fresh, n.st.non_fresh ++ OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)),
+                jc_member_app_l(o, n.st.non_fresh, OutR::non_fresh_all(j_outs(s0, y, n), j_max2(y, n)), h))))
+}
+
+// ---------------------------------------------------------------------------
+// Outputs, field by field
+
+theorem jc_childless_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, ha: y.lvls().nth(k) = Some(a), v: y.st.role(a) = KView):
+    y.st.has_children(a) = False
+{
+    have ja = jc_out_a(s0, y, n, s1, jm, wfy, k, a, ha);
+    ja.q.ch_y(v)
+}
+
+theorem jc_childless_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, b: Nat, hb: n.lvls().nth(k) = Some(b), v: n.st.role(b) = KView):
+    n.st.has_children(b) = False
+{
+    have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+    jb.q.ch_n(v)
+}
+
+theorem jc_side_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, o: OutR, ha: y.lvls().nth(k) = Some(a), ho: (j_outs(s0, y, n)).nth(k) = Some(o)):
+    OutSide(y.st, a, o, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n))
+{
+    have ja = jc_out_a(s0, y, n, s1, jm, wfy, k, a, ha);
+    have eo: (ja.o = o) = Option::some_inj(ja.o, o, trans(sym(ja.ho), ho));
+    j(eo, λ z _ => OutSide(y.st, a, z, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n)), ja.q.side_y)
+}
+
+theorem jc_side_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, b: Nat, o: OutR, hb: n.lvls().nth(k) = Some(b), ho: (j_outs(s0, y, n)).nth(k) = Some(o)):
+    OutSide(n.st, b, o, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n))
+{
+    have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+    have eo: (jb.o = o) = Option::some_inj(jb.o, o, trans(sym(jb.ho), ho));
+    j(eo, λ z _ => OutSide(n.st, b, z, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), j_max2(y, n)), jb.q.side_n)
+}
+
+theorem jc_code_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, ha: y.lvls().nth(k) = Some(a)):
+    (s1.var(s0.na + s0.nd + k)).code = (y.st.var(a)).code
+{
+    have exo = jc_out_some(s0, y, n, s1, jm, k, list_nth_some_lt(y.lvls(), k, a, ha));
+    have jo = jc_out(s0, y, n, s1, jm, wfy, k, exo.witness, exo.proof);
+    have ea: (jo.a = a) = Option::some_inj(jo.a, a, trans(sym(jo.ha), ha));
+    trans(cong_fn(λ (cv: CVar) => cv.code, jm.var_out(k, exo.witness, exo.proof)),
+        trans(out_role_code(s0, j_roles(s0, y, n), y, n, jo.a, jo.b, s0.na + s0.nd + k, OutR::mints((j_outs(s0, y, n)).take(k), j_max2(y, n)), exo.witness, jo.hr),
+            cong_fn(λ q => (y.st.var(q)).code, ea)))
+}
+
+fn jc_code_of(s: CSt, oo: Option<Nat>) → Shape { match oo { Some(l) => (s.var(l)).code, None => SWord(WNat) } }
+
+theorem jc_codes_nth(y: Yd, h: y.st.lvls(y.outs) = Some(y.lvls()), k, a: Nat, ha: y.lvls().nth(k) = Some(a)): (y.codes()).nth(k) = Some((y.st.var(a)).code) {
+    have sp = jc_lvls_spec(y.st, y.outs, y.lvls(), h);
+    have ex = sp.right(k, a, ha);
+    trans(List::nth_map_some(y.outs, λ x => y.st.code(x), k, ex.witness, ex.proof.left),
+        cong_fn(λ oo => Some(jc_code_of(y.st, oo)), ex.proof.right))
+}
+
+theorem jc_same_list_nth(xs: List<Shape>): (ys: List<Shape>) → (k: Nat) → (c1, c2: Shape) → Shape::same_list(xs, ys) = True → xs.nth(k) = Some(c1) → ys.nth(k) = Some(c2) → c1 = c2 {
+    match xs {
+        Nil => λ _ _ _ _ _ no _ => absurd(no),
+        Cons(x, xr) => λ ys => match ys {
+            Nil => λ _ _ _ no _ _ => absurd(no),
+            Cons(y0, yr) => λ k => match k {
+                Zero => λ c1 c2 hs h1 h2 => {
+                    have ps = Bool::and_true_parts(x.same(y0), Shape::same_list(xr, yr), hs);
+                    trans(sym(Option::some_inj(x, c1, h1)), trans(shape_same_sound(x, y0, ps.left), Option::some_inj(y0, c2, h2)))
+                },
+                Succ(k1) => λ c1 c2 hs h1 h2 => {
+                    have ps = Bool::and_true_parts(x.same(y0), Shape::same_list(xr, yr), hs);
+                    jc_same_list_nth(xr, yr, k1, c1, c2, ps.right, h1, h2)
+                },
+            },
+        },
+    }
+}
+
+theorem jc_code_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), hal: Shape::same_list(y.codes(), n.codes()) = True,
+    k, b: Nat, hb: n.lvls().nth(k) = Some(b)): (s1.var(s0.na + s0.nd + k)).code = (n.st.var(b)).code
+{
+    have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+    trans(jc_code_y(s0, y, n, s1, jm, wfy, k, jb.a, jb.ha),
+        jc_same_list_nth(y.codes(), n.codes(), k, (y.st.var(jb.a)).code, (n.st.var(b)).code, hal,
+            jc_codes_nth(y, jm.h_ly, k, jb.a, jb.ha), jc_codes_nth(n, jm.h_ln, k, b, hb)))
+}
+
+theorem jc_wr_y_full(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, ev: VEnt,
+    ha: y.lvls().nth(k) = Some(a), m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k, md: ev.mode = Writing):
+    OutWr(y.st, a, ev) ∧ (ev.par < s0.na + s0.nd)
+{
+    have ja = jc_out_a(s0, y, n, s1, jm, wfy, k, a, ha);
+    have r = jc_out_write(s0, y, n, s1, jm, wfy, k, a, ja.b, ev, ha, ja.hb, m, el, md);
+    ⟨r.left, r.right.right⟩
+}
+
+theorem jc_wr_n_full(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, b: Nat, ev: VEnt,
+    hb: n.lvls().nth(k) = Some(b), m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k, md: ev.mode = Writing):
+    OutWr(n.st, b, ev) ∧ (ev.par < s0.na + s0.nd)
+{
+    have jb = jc_out_b(s0, y, n, s1, jm, wfy, k, b, hb);
+    have r = jc_out_write(s0, y, n, s1, jm, wfy, k, jb.a, b, ev, jb.ha, hb, m, el, md);
+    ⟨r.right.left, r.right.right⟩
+}
+
+theorem jc_wr_y(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, a: Nat, ev: VEnt,
+    ha: y.lvls().nth(k) = Some(a), m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k, md: ev.mode = Writing): OutWr(y.st, a, ev)
+{
+    have r = jc_wr_y_full(s0, y, n, s1, jm, wfy, k, a, ev, ha, m, el, md);
+    r.left
+}
+
+theorem jc_wr_n(s0: CSt, y, n: Yd, s1: CSt, jm: JMeet(s0, y, n, s1), wfy: CStWf(y.st), k, b: Nat, ev: VEnt,
+    hb: n.lvls().nth(k) = Some(b), m: Mem(ev, s1.views), el: ev.lvl = s0.na + s0.nd + k, md: ev.mode = Writing): OutWr(n.st, b, ev)
+{
+    have r = jc_wr_n_full(s0, y, n, s1, jm, wfy, k, b, ev, hb, m, el, md);
+    r.left
+}
+
+// ---------------------------------------------------------------------------
+// The meaning and the machine after the join
+
+record EnvFacts(tys: Nat → Type, s0, s1: CSt, e: Env(tys), m: Mach(tys), eT: Env(tys), mT: Mach(tys), T: Yd) {
+    e1_na: (j_env(tys, e, eT, T)).args.len() = s1.na,
+    e1_nd: (j_env(tys, e, eT, T)).locs.len() = s1.nd,
+    m1_na: (j_mach(tys, m, mT, T)).env.args.len() = s1.na,
+    m1_nd: (j_mach(tys, m, mT, T)).env.locs.len() = s1.nd,
+    old_env: (l: Nat) → l < s0.na + s0.nd → env_lvl(tys, j_env(tys, e, eT, T), l) = env_lvl(tys, e, l),
+    old_renv: (l: Nat) → l < s0.na + s0.nd → renv_lvl(tys, (j_mach(tys, m, mT, T)).env, l) = renv_lvl(tys, m.env, l),
+    out_env: (k, a: Nat) → T.lvls().nth(k) = Some(a) → env_lvl(tys, j_env(tys, e, eT, T), s0.na + s0.nd + k) = env_lvl(tys, eT, a),
+    out_renv: (k, a: Nat) → T.lvls().nth(k) = Some(a) → renv_lvl(tys, (j_mach(tys, m, mT, T)).env, s0.na + s0.nd + k) = renv_lvl(tys, mT.env, a),
+    env_t: (l: Nat) → l < s0.na + s0.nd → l.member(T.st.wrote) = False →
+        (env_lvl(tys, j_env(tys, e, eT, T), l) = env_lvl(tys, eT, l)) ∧ (renv_lvl(tys, (j_mach(tys, m, mT, T)).env, l) = renv_lvl(tys, mT.env, l)),
+    ws_eq: (xs: List<Step>) → ((x: Nat) → Mem(x, Steps::lvls(xs)) → (x < s0.na + s0.nd) ∧ (x.member(T.st.wrote) = False)) →
+        Steps::sels(xs, env_ws(tys, j_env(tys, e, eT, T))) = Steps::sels(xs, env_ws(tys, eT)),
+}
+
+theorem jc_lt_widen(x, na, nd, A, L, K: Nat, h: x < na + nd, hA: A = na, hL: L = nd + K): x < A + L { omega(h, hA, hL) }
+theorem jc_lt_widen2(x, na, nd, A, L: Nat, h: x < na + nd, hA: A = na, hL: nd <= L): x < A + L { omega(h, hA, hL) }
+
+theorem jc_env(tys: Nat → Type, s0, s1: CSt, e: Env(tys), m: Mach(tys), eT: Env(tys), mT: Mach(tys), T: Yd,
+    hT: T.st.lvls(T.outs) = Some(T.lvls()), na1: s1.na = s0.na, nd1: s1.nd = s0.nd + T.lvls().len(),
+    e_na: e.args.len() = s0.na, e_nd: e.locs.len() = s0.nd, m_na: m.env.args.len() = s0.na, m_nd: m.env.locs.len() = s0.nd,
+    eT_na: eT.args.len() = T.st.na, eT_nd: eT.locs.len() = T.st.nd, mT_na: mT.env.args.len() = T.st.na, mT_nd: mT.env.locs.len() = T.st.nd,
+    tna: T.st.na = s0.na, tnd: s0.nd <= T.st.nd, dr: DynRel(tys, s0.na + s0.nd, e, m, T.st, eT, mT)):
+    EnvFacts(tys, s0, s1, e, m, eT, mT, T)
+{
+    let ds = T.outs.map(λ x => Env::get(tys, eT, x));
+    let cs = T.outs.map(λ x => REnv::get(tys, mT.env, x));
+    have sp = jc_lvls_spec(T.st, T.outs, T.lvls(), hT);
+    have dlen: (ds.len() = T.lvls().len()) = trans(list_map_len(T.outs, λ x => Env::get(tys, eT, x)), sym(sp.left));
+    have clen: (cs.len() = T.lvls().len()) = trans(list_map_len(T.outs, λ x => REnv::get(tys, mT.env, x)), sym(sp.left));
+    have el = env_push_all_lens(tys, ds, e);
+    have rl = renv_push_all_lens(tys, cs, m.env);
+    have base_e: (e.args.len() + e.locs.len() = s0.na + s0.nd) = msp_add_eq(e.args.len(), e.locs.len(), s0.na, s0.nd, e_na, e_nd);
+    have base_m: (m.env.args.len() + m.env.locs.len() = s0.na + s0.nd) = msp_add_eq(m.env.args.len(), m.env.locs.len(), s0.na, s0.nd, m_na, m_nd);
+    have e1_na: ((Env::push_all(tys, e, ds)).args.len() = s1.na) = trans(cong_fn(λ (z: List<Dyn(tys)>) => z.len(), el.left), trans(e_na, sym(na1)));
+    have e1_nd: ((Env::push_all(tys, e, ds)).locs.len() = s1.nd) = trans(el.right, trans(msp_add_eq(e.locs.len(), ds.len(), s0.nd, T.lvls().len(), e_nd, dlen), sym(nd1)));
+    have old_env: ((l: Nat) → l < s0.na + s0.nd → env_lvl(tys, Env::push_all(tys, e, ds), l) = env_lvl(tys, e, l)) =
+        λ l lt => env_lvl_push_all_old(tys, ds, e, l, j(sym(base_e), λ q _ => l < q, lt));
+    have old_renv: ((l: Nat) → l < s0.na + s0.nd → renv_lvl(tys, REnv::push_all(tys, m.env, cs), l) = renv_lvl(tys, m.env, l)) =
+        λ l lt => renv_lvl_push_all_old(tys, cs, m.env, l, j(sym(base_m), λ q _ => l < q, lt));
+    have env_t: ((l: Nat) → l < s0.na + s0.nd → l.member(T.st.wrote) = False →
+        (env_lvl(tys, Env::push_all(tys, e, ds), l) = env_lvl(tys, eT, l)) ∧ (renv_lvl(tys, REnv::push_all(tys, m.env, cs), l) = renv_lvl(tys, mT.env, l))) =
+        λ l lt wr => {
+            have d = dr(l, lt, wr);
+            ⟨trans(old_env(l, lt), sym(d.left)), trans(old_renv(l, lt), sym(d.right))⟩
+        };
+    EnvFacts(
+        e1_na := e1_na,
+        e1_nd := e1_nd,
+        m1_na := trans(cong_fn(λ (z: List<Cell(tys)>) => z.len(), rl.left), trans(m_na, sym(na1))),
+        m1_nd := trans(rl.right, trans(msp_add_eq(m.env.locs.len(), cs.len(), s0.nd, T.lvls().len(), m_nd, clen), sym(nd1))),
+        old_env := old_env,
+        old_renv := old_renv,
+        out_env := λ k a ha => {
+            have ex = sp.right(k, a, ha);
+            have hd: (ds.nth(k) = Some(Env::get(tys, eT, ex.witness))) = List::nth_map_some(T.outs, λ x2 => Env::get(tys, eT, x2), k, ex.witness, ex.proof.left);
+            trans(cong_fn(λ q => env_lvl(tys, Env::push_all(tys, e, ds), q + k), sym(base_e)),
+                trans(env_lvl_push_all_new(tys, ds, e, k, Env::get(tys, eT, ex.witness), hd), sym(env_lvl_of_var(tys, T.st, eT, eT_na, eT_nd, ex.witness, a, ex.proof.right))))
+        },
+        out_renv := λ k a ha => {
+            have ex = sp.right(k, a, ha);
+            have hc: (cs.nth(k) = Some(REnv::get(tys, mT.env, ex.witness))) = List::nth_map_some(T.outs, λ x2 => REnv::get(tys, mT.env, x2), k, ex.witness, ex.proof.left);
+            trans(cong_fn(λ q => renv_lvl(tys, REnv::push_all(tys, m.env, cs), q + k), sym(base_m)),
+                trans(renv_lvl_push_all_new(tys, cs, m.env, k, REnv::get(tys, mT.env, ex.witness), hc), sym(renv_lvl_of_var(tys, T.st, mT.env, mT_na, mT_nd, ex.witness, a, ex.proof.right))))
+        },
+        env_t := env_t,
+        ws_eq := λ xs h => steps_sels_eq(xs, env_ws(tys, Env::push_all(tys, e, ds)), env_ws(tys, eT), λ x mx => {
+            have hx = h(x, mx);
+            have lt1: (x < (Env::push_all(tys, e, ds)).args.len() + (Env::push_all(tys, e, ds)).locs.len()) =
+                jc_lt_widen(x, s0.na, s0.nd, (Env::push_all(tys, e, ds)).args.len(), (Env::push_all(tys, e, ds)).locs.len(), T.lvls().len(), hx.left, trans(e1_na, na1), trans(e1_nd, nd1));
+            have lt2: (x < eT.args.len() + eT.locs.len()) =
+                jc_lt_widen2(x, s0.na, s0.nd, eT.args.len(), eT.locs.len(), hx.left, trans(eT_na, tna), j(sym(eT_nd), λ q _ => s0.nd <= q, tnd));
+            have et = env_t(x, hx.left, hx.right);
+            trans(env_ws_nth(tys, Env::push_all(tys, e, ds), x, lt1), trans(cong_fn(λ d => Some(Dyn::ix(tys, d)), et.left), sym(env_ws_nth(tys, eT, x, lt2))))
+        }),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The join's facts, by the taken arm
+
+// The yes arm was taken.
+theorem jc_cls_yes(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt,
+    ji: JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, True, yT, yU, eT, mT, objT, s1)):
+    JoinCls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, True, yT, yU, eT, mT, objT, s1)
+{
+    have jm = j_meet(s0, ⟨ji.inv0.wf.len_a, ji.inv0.wf.len_d⟩, yT, yU, s1, ji.hm);
+    have wfy = ji.okT.wf;
+    have ef = jc_env(tys, s0, s1, e, m, eT, mT, yT, jm.h_ly, jm.na, jm.nd, ji.inv0.e_na, ji.inv0.e_nd, ji.inv0.m_na, ji.inv0.m_nd,
+        ji.invT.e_na, ji.invT.e_nd, ji.invT.m_na, ji.invT.m_nd, ji.rT.na, ji.rT.nd_le, ji.drT);
+    let L = j_outs(s0, yT, yU);
+    let mx = j_max2(yT, yU);
+    JoinCls(
+        lT_ok := jm.h_ly,
+        lU_ok := jm.h_ln,
+        lens_U := jm.len_n,
+        lens_outs := jm.len_l,
+        na1 := jm.na,
+        nd1 := jm.nd,
+        naT := ji.rT.na,
+        naU := ji.rU.na,
+        ndT := ji.rT.nd_le,
+        ndU := ji.rU.nd_le,
+        e1_na := ef.e1_na,
+        e1_nd := ef.e1_nd,
+        m1_na := ef.m1_na,
+        m1_nd := ef.m1_nd,
+        np1 := jc_np1(s0, yT, yU, s1, jm, wfy, ji.npT, ji.npU),
+        lT_lt := λ k a hk => jc_lvls_lt(yT, jm.h_ly, k, a, hk),
+        lU_lt := λ k b hk => jc_lvls_lt(yU, jm.h_ln, k, b, hk),
+        old_env := ef.old_env,
+        old_renv := ef.old_renv,
+        old_code := λ l lt => ⟨jc_old_code(s0, yT, yU, s1, jm, l, lt), ji.rT.var_code(l, lt)⟩,
+        old_cls := λ l lt => jc_old_cls_y(tys, s0, yT, yU, s1, jm, ji.rT, ji.rU, j_env(tys, e, eT, yT), eT, j_mach(tys, m, mT, yT), mT, l, lt, λ wr => ef.env_t(l, lt, wr)),
+        plain_old := λ l lt p => jc_plain_old(s0, yT, yU, s1, jm, ji.rT, ji.rU, l, lt, p),
+        old_ents := λ l lt v => jc_old_ents_y(s0, yT, yU, s1, jm, ji.rT, ji.rU, wfy, l, lt, v),
+        roles_role := λ l lt => jc_roles_role(s0, yT, yU, s1, jm, l, lt),
+        gone_why := λ l lt v0 g => jc_gone_why_y(yT, yU, l, jc_gone_why(s0, yT, yU, s1, jm, ji.rT, ji.rU, l, lt, v0, g)),
+        yield_childless_T := λ k a ha v => jc_childless_y(s0, yT, yU, s1, jm, wfy, k, a, ha, v),
+        yield_childless_U := λ k b hb v => jc_childless_n(s0, yT, yU, s1, jm, wfy, k, b, hb, v),
+        out_env := ef.out_env,
+        out_renv := ef.out_renv,
+        out_var := λ k o ho => jm.var_out(k, o, ho),
+        out_code := λ k a ha => jc_code_y(s0, yT, yU, s1, jm, wfy, k, a, ha),
+        out_T := λ k a o ha ho => jc_side_y(s0, yT, yU, s1, jm, wfy, k, a, o, ha, ho),
+        out_U := λ k b o hb ho => jc_side_n(s0, yT, yU, s1, jm, wfy, k, b, o, hb, ho),
+        max2_T := jc_max2_l(yT.st.nobj, yU.st.nobj),
+        max2_U := jc_max2_r(yT.st.nobj, yU.st.nobj),
+        mint_ge := λ k => jc_mints_ge(L.take(k), mx),
+        mint_inj := λ k1 k2 o1 o2 h1 h2 f1 f2 eq => jc_mint_inj(L, mx, k1, k2, o1, o2, h1, h2, f1, f2, eq),
+        mint_ref := λ k a o ha ho fr => jc_mint_ref(objT, mx, yT.st, L, yT.lvls(), k, o, a, ho, ha, fr),
+        old_ref := λ o lt => jc_old_ref(objT, mx, j_mint_refs(yT.st, objT, L, yT.lvls()), o, lt),
+        mint_of := λ o le lt => jc_mint_of(L, mx, o, le, j(jm.nobj, λ q _ => o < q, lt)),
+        nf_T := λ o h => jc_nf_y(s0, yT, yU, s1, jm, o, h),
+        kept_ent := λ ev mv lt => jc_kept_ent(s0, yT, yU, s1, jm, wfy, ev, mv, lt),
+        kept_of_T := jc_kept_of_y(s0, yT, yU, s1, jm, ji.rT, ji.rU),
+        out_ent_lvl := λ ev mv ge => jc_out_ent_lvl(s0, yT, yU, s1, jm, wfy, ev, mv, ge),
+        out_write := λ k a ev ha mv el md => jc_wr_y_full(s0, yT, yU, s1, jm, wfy, k, a, ev, ha, mv, el, md),
+        out_write_U := λ k b ev hb mv el md => jc_wr_n(s0, yT, yU, s1, jm, wfy, k, b, ev, hb, mv, el, md),
+        out_read := jc_out_read_y(s0, yT, yU, s1, jm, wfy),
+        out_mode := jc_out_mode_y(s0, yT, yU, s1, jm, wfy),
+        out_atoms := jc_out_atoms_y(s0, yT, yU, s1, jm, wfy),
+        ws_eq := ef.ws_eq,
+    )
+}
+
+// The no arm was taken.
+theorem jc_cls_no(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt,
+    ji: JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, False, yT, yU, eT, mT, objT, s1)):
+    JoinCls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, False, yT, yU, eT, mT, objT, s1)
+{
+    have jm = j_meet(s0, ⟨ji.inv0.wf.len_a, ji.inv0.wf.len_d⟩, yU, yT, s1, ji.hm);
+    have wfy = ji.okU.wf;
+    have nd1: (s1.nd = s0.nd + yT.lvls().len()) = trans(jm.nd, cong_fn(λ q => s0.nd + q, sym(jm.len_n)));
+    have ef = jc_env(tys, s0, s1, e, m, eT, mT, yT, jm.h_ln, jm.na, nd1, ji.inv0.e_na, ji.inv0.e_nd, ji.inv0.m_na, ji.inv0.m_nd,
+        ji.invT.e_na, ji.invT.e_nd, ji.invT.m_na, ji.invT.m_nd, ji.rT.na, ji.rT.nd_le, ji.drT);
+    let L = j_outs(s0, yU, yT);
+    let mx = j_max2(yU, yT);
+    JoinCls(
+        lT_ok := jm.h_ln,
+        lU_ok := jm.h_ly,
+        lens_U := sym(jm.len_n),
+        lens_outs := trans(jm.len_l, sym(jm.len_n)),
+        na1 := jm.na,
+        nd1 := nd1,
+        naT := ji.rT.na,
+        naU := ji.rU.na,
+        ndT := ji.rT.nd_le,
+        ndU := ji.rU.nd_le,
+        e1_na := ef.e1_na,
+        e1_nd := ef.e1_nd,
+        m1_na := ef.m1_na,
+        m1_nd := ef.m1_nd,
+        np1 := jc_np1(s0, yU, yT, s1, jm, wfy, ji.npU, ji.npT),
+        lT_lt := λ k a hk => jc_lvls_lt(yT, jm.h_ln, k, a, hk),
+        lU_lt := λ k b hk => jc_lvls_lt(yU, jm.h_ly, k, b, hk),
+        old_env := ef.old_env,
+        old_renv := ef.old_renv,
+        old_code := λ l lt => ⟨jc_old_code(s0, yU, yT, s1, jm, l, lt), ji.rT.var_code(l, lt)⟩,
+        old_cls := λ l lt => jc_old_cls_n(tys, s0, yU, yT, s1, jm, ji.rU, ji.rT, j_env(tys, e, eT, yT), eT, j_mach(tys, m, mT, yT), mT, l, lt, λ wr => ef.env_t(l, lt, wr)),
+        plain_old := λ l lt p => jc_plain_old(s0, yU, yT, s1, jm, ji.rU, ji.rT, l, lt, p),
+        old_ents := λ l lt v => jc_old_ents_n(s0, yU, yT, s1, jm, ji.rU, ji.rT, wfy, l, lt, v),
+        roles_role := λ l lt => jc_roles_role(s0, yU, yT, s1, jm, l, lt),
+        gone_why := λ l lt v0 g => jc_gone_why_n(yU, yT, l, jc_gone_why(s0, yU, yT, s1, jm, ji.rU, ji.rT, l, lt, v0, g)),
+        yield_childless_T := λ k a ha v => jc_childless_n(s0, yU, yT, s1, jm, wfy, k, a, ha, v),
+        yield_childless_U := λ k b hb v => jc_childless_y(s0, yU, yT, s1, jm, wfy, k, b, hb, v),
+        out_env := ef.out_env,
+        out_renv := ef.out_renv,
+        out_var := λ k o ho => jm.var_out(k, o, ho),
+        out_code := λ k a ha => jc_code_n(s0, yU, yT, s1, jm, wfy, ji.hal, k, a, ha),
+        out_T := λ k a o ha ho => jc_side_n(s0, yU, yT, s1, jm, wfy, k, a, o, ha, ho),
+        out_U := λ k b o hb ho => jc_side_y(s0, yU, yT, s1, jm, wfy, k, b, o, hb, ho),
+        max2_T := jc_max2_r(yU.st.nobj, yT.st.nobj),
+        max2_U := jc_max2_l(yU.st.nobj, yT.st.nobj),
+        mint_ge := λ k => jc_mints_ge(L.take(k), mx),
+        mint_inj := λ k1 k2 o1 o2 h1 h2 f1 f2 eq => jc_mint_inj(L, mx, k1, k2, o1, o2, h1, h2, f1, f2, eq),
+        mint_ref := λ k a o ha ho fr => jc_mint_ref(objT, mx, yT.st, L, yT.lvls(), k, o, a, ho, ha, fr),
+        old_ref := λ o lt => jc_old_ref(objT, mx, j_mint_refs(yT.st, objT, L, yT.lvls()), o, lt),
+        mint_of := λ o le lt => jc_mint_of(L, mx, o, le, j(jm.nobj, λ q _ => o < q, lt)),
+        nf_T := λ o h => jc_nf_n(s0, yU, yT, s1, jm, o, h),
+        kept_ent := λ ev mv lt => jc_kept_ent_swap(yU.st, yT.st, ev, jc_kept_ent(s0, yU, yT, s1, jm, wfy, ev, mv, lt)),
+        kept_of_T := jc_kept_of_n(s0, yU, yT, s1, jm, ji.rU, ji.rT),
+        out_ent_lvl := λ ev mv ge => j(sym(jm.len_n), λ q _ => ev.lvl < s0.na + s0.nd + q, jc_out_ent_lvl(s0, yU, yT, s1, jm, wfy, ev, mv, ge)),
+        out_write := λ k a ev ha mv el md => jc_wr_n_full(s0, yU, yT, s1, jm, wfy, k, a, ev, ha, mv, el, md),
+        out_write_U := λ k b ev hb mv el md => jc_wr_y(s0, yU, yT, s1, jm, wfy, k, b, ev, hb, mv, el, md),
+        out_read := jc_out_read_n(s0, yU, yT, s1, jm, wfy),
+        out_mode := jc_out_mode_n(s0, yU, yT, s1, jm, wfy),
+        out_atoms := jc_out_atoms_n(s0, yU, yT, s1, jm, wfy),
+        ws_eq := ef.ws_eq,
+    )
+}
+
+// What the proof of the invariant after a join reads of it, from what it is given.
+theorem join_cls(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    tk: Bool, yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt,
+    ji: JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1)):
+    JoinCls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1)
+{
+    (match tk as λ t => JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, t, yT, yU, eT, mT, objT, s1) →
+            JoinCls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, t, yT, yU, eT, mT, objT, s1) {
+        True => λ j1 => jc_cls_yes(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, yT, yU, eT, mT, objT, s1, j1),
+        False => λ j1 => jc_cls_no(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, yT, yU, eT, mT, objT, s1, j1),
+    })(ji)
+}
