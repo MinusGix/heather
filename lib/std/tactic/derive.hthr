@@ -744,14 +744,12 @@ fn decidable_eq(t: Expr) → Tac<List<Decl>> {
         Refused(why) => fail("decidable_eq: " ++ why, []),
         Accepted(cs) => pure(cs),
     }).bind(λ cs =>
-<<<<<<< HEAD
-    eq_ctors(name, cs).bind(λ es =>
-    eq_reflection(name).bind(λ reg =>
-    pure([source_decl(name ++ "::same", decidable_eq_source(name, es) ++ reg)]))))))
-=======
     eq_ctors(name, deceq, match a.names { Nil => False, Cons(_, _) => True }, cs).bind(λ es =>
-    pure([source_decl(name ++ "::same", decidable_eq_source(name, a.names, es))]))))))
->>>>>>> origin/claude/derive-injectivity-decide
+    // Registered as a reflection only at a type with no parameters: the
+    // registry names `same` and `same_reflects` alone, and at a type former
+    // both take the parameters and their `DecEq`s.
+    match a.names { Nil => eq_reflection(name), Cons(_, _) => pure("") }.bind(λ reg =>
+    pure([source_decl(name ++ "::same", decidable_eq_source(name, a.names, es) ++ reg)])))))))
 }
 
 // Equality through `DecEq`, as a Boolean with the two laws a derived `same`
