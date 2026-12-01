@@ -2206,7 +2206,7 @@ impl DeclarationsMut<'_> {
                 key: qkey(self.names.module(), &decl.name),
                 params,
                 member_base: member.map(|(_, base)| base.to_string()),
-                surface,
+                surface: Rc::new(surface),
             },
         })
     }

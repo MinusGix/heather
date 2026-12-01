@@ -1283,6 +1283,20 @@ impl RegistryLayer for GenDefLayer {
             _ => unreachable!("GenDefLayer has {} tables", Self::TABLES),
         }
     }
+
+    #[inline]
+    fn table_is_empty(&self, table: usize) -> bool {
+        match table {
+            BY_KEY => self.by_key.is_empty(),
+            BY_ABS => self.by_abs.is_empty(),
+            FAM_LVL => self.fam_lvl.is_empty(),
+            TY_CODE => self.ty_code.is_empty(),
+            TY_CODE_FN => self.ty_code_fn.is_empty(),
+            WF_SLOTS => self.wf_slots.is_empty(),
+            SPINE_CODES => self.spine_codes.is_empty(),
+            _ => unreachable!("GenDefLayer has {} tables", Self::TABLES),
+        }
+    }
 }
 
 /// Whether `t` names a binding of Ψ at all, constant or variable. Not a

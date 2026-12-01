@@ -919,10 +919,69 @@ impl SemanticSession {
         self.base.as_ref().expect("base").len + order.iter().map(|m| self.done[m].len).sum::<usize>()
     }
 
+    /// Decode multiple missing dependency deltas from disk in parallel before
+    /// `world_before` replays them, avoiding sequential I/O + SHA-256 + AST
+    /// decoding when an edited module falls back past `try_vouched_hit`.
+    fn prefetch_deltas(&mut self, canon: &Canon) {
+        let Some(images) = self.images.as_ref() else { return };
+        let start = if canon.spine > 0 && self.done[&canon.order[canon.spine - 1]].state.is_some() {
+            canon.spine
+        } else {
+            0
+        };
+        let to_decode: Vec<(String, ModuleCacheKey, usize, usize)> = canon.order[start..]
+            .iter()
+            .filter_map(|m| {
+                let f = &self.done[m];
+                if f.delta.is_some() || f.state.is_some() {
+                    return None;
+                }
+                let wlen = self.world_len(&f.canon.order);
+                Some((m.clone(), f.key, wlen, f.source_len))
+            })
+            .collect();
+        if to_decode.len() < 2 {
+            return;
+        }
+        let freshness = self.freshness;
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(8)
+            .min(to_decode.len());
+        if workers < 2 {
+            return;
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<(ModuleDelta, [u8; 32])>>> =
+            (0..to_decode.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        stats::timed(stats::Timer::ImageDecode, || {
+            std::thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| loop {
+                        let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((_, key, wlen, source_len)) = to_decode.get(idx) else { break };
+                        if let Ok(Some(loaded)) = images.load(*key, placeholder(*wlen), *source_len, freshness) {
+                            *slots[idx].lock().unwrap() = Some((loaded.delta, loaded.content));
+                        }
+                    });
+                }
+            });
+        });
+        for ((name, _, _, _), slot) in to_decode.into_iter().zip(slots) {
+            if let Some((delta, content)) = slot.into_inner().unwrap()
+                && let Some(f) = self.done.get_mut(&name)
+            {
+                f.delta = Some(Rc::new(delta));
+                f.content = Some(content);
+            }
+        }
+    }
+
     /// An elaborator configured as `template` over the canonical world
     /// `canon`: the world of its largest import, extended by the rest
     /// (`docs/infrastructure/module-dag-design.md` §6).
     fn world_before(&mut self, template: &Elaborator, canon: &Canon) -> Result<Elaborator, String> {
+        self.prefetch_deltas(canon);
         let image = match canon.spine {
             0 => self.base.as_ref().expect("base").image.clone(),
             k => self.state_of(template, &canon.order[k - 1].clone())?,

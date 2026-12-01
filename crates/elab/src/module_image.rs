@@ -1839,7 +1839,7 @@ fn put_registration(w: &mut Writer, registration: &GlobalRegistration) {
 fn get_registration(r: &mut Reader<'_>) -> Result<GlobalRegistration, ModuleImageDecodeError> {
     Ok(GlobalRegistration {
         name: r.string()?, key: r.string()?, params: Rc::new(r.vec(get_param_meta)?),
-        member_base: r.option(Reader::string)?, surface: get_decl(r)?,
+        member_base: r.option(Reader::string)?, surface: Rc::new(get_decl(r)?),
     })
 }
 
