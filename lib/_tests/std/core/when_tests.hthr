@@ -10,7 +10,7 @@ import omega; import pair; import vector; import bitvec; import bitvec_nat; impo
 // ---------------------------------------------------------------------------
 // The constructors and members at closed values.
 
-theorem present_val(h, k: 1 <= 2): Present<Nat, 1 <= 2>(7, h).val(holds := k) = 7 { refl }
+theorem present_val(h, k: (1: Nat) <= 2): Present<Nat, (1: Nat) <= 2>(7, h).val(holds := k) = 7 { refl }
 theorem present_option(h: True): Present<Nat, True>(7, h).option() = Some(7) { refl }
 theorem absent_option(n: ¬False): Absent<Nat, False>(n).option() = None { refl }
 theorem present_map(h: True): Present<Nat, True>(7, h).map(λ x => x + 1).option() = Some(8) { refl }
@@ -248,7 +248,7 @@ fn value_again<T, P>(w: When<T, P>, d: T) → T {
 fn val_hyp(n: Nat, w: When<Nat, n < 5>, h: n < 5) → Nat { w.val() }
 fn val_side(n: Nat, w: When<Nat, n < 5>, h: 1 <= n ∧ n < 5) → Nat { w.val() }
 fn val_follows(n: Nat, w: When<Nat, n < 5>, h: n < 3) → Nat { w.val() }
-fn val_closed(w: When<Nat, 2 < 5>) → Nat { w.val() }
+fn val_closed(w: When<Nat, (2: Nat) < 5>) → Nat { w.val() }
 
 theorem nth_twice_lit(): nth_twice(small(), 2, 0) = 7 { refl }
 theorem nth_before_lit(): nth_before(small(), 2) = 6 { refl }
@@ -312,7 +312,7 @@ fn coerce_read<A>({n: Nat}, v: [A; n], i: Nat, d: A) → A {
     if let Present(_) = v.nth(i) { let x: A = entry(v, i); x } else { d }
 }
 
-theorem coerce_result_lit(h: 2 < 5): coerce_result(2, Present(9, h), h) = 9 { refl }
+theorem coerce_result_lit(h: (2: Nat) < 5): coerce_result(2, Present(9, h), h) = 9 { refl }
 theorem coerce_branch_lit(h: True): coerce_branch(Present<Nat, True>(4, h), 0) = 4 { refl }
 
 // ---------------------------------------------------------------------------

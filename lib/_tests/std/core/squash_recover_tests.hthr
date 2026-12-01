@@ -13,7 +13,7 @@ fn squash_absurd<A>(q: ∥False∥) → A { false_elim(unsquash_empty(q)) }
 theorem unsquash_empty_squash(e: False): unsquash_empty(squash(e)) = e { refl }
 
 // A squashed `0 < 0` is absurd: map it to `∥False∥` and release it.
-fn zero_lt_zero_absurd<A>(q: ∥0 < 0∥) → A {
+fn zero_lt_zero_absurd<A>(q: ∥(0: Nat) < 0∥) → A {
     false_elim(unsquash_empty(squash_map(q, Nat::lt_irrefl(0))))
 }
 
@@ -21,9 +21,9 @@ fn zero_lt_zero_absurd<A>(q: ∥0 < 0∥) → A {
 theorem lt_recovered(n: Nat, q: ∥0 < n∥): 0 < n { Squash::recover(q) }
 theorem lt_recovered_by_method(n: Nat, q: ∥0 < n∥): 0 < n { q.recover() }
 theorem word_lt_recovered(i, n: u64, q: ∥i < n∥): i < n { q.recover() }
-theorem lt_recovered_literal(): 2 < 3 {
-    let below: (2 < 3) = omega;
-    let q: ∥2 < 3∥ = squash(below);
+theorem lt_recovered_literal(): (2: Nat) < 3 {
+    let below: ((2: Nat) < 3) = omega;
+    let q: ∥(2: Nat) < 3∥ = squash(below);
     q.recover()
 }
 

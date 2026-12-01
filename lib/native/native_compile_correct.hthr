@@ -1626,7 +1626,7 @@ theorem Target::calls_of(self t: Target, src: Source, call: Writers(), n, k: Nat
         let w_cb: cb.Within(t.program) = Prog::within_trans(Prog::within_words_from(layout, out, results, rets, cb), within);
         let va = env.words_at(args);
         let long: (proc.params.len() <= va.len()) = omega(env.words_at_len(args), fp.args_len);
-        let none: (0 <= 3) = omega();
+        let none: ((0: Nat) <= 3) = omega();
         let k2 = λ (flow: Flow) => kk(proc.leave(env, results, flow));
         // Each answer taken: the results from their registers, or the exit.
         let taken = λ (flow: Flow) => match flow as λ f => t.Taken(live, env, prog_len(cb), proc.answer(f), k2(f)) {
