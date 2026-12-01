@@ -119,6 +119,79 @@ Wherever the total meaning takes a junk fallback (`Dyn::words`, `Dyn::back`/`ove
 - `arg_stable` moved out of `InvAt` (false at an arm's start, `CSt::arm` resets `wrote`).
 - `StepOk.keep`; `ParamTakeOwn` in `StaticOk`; `ArmRel`'s write-back and parent fields.
 
+### 3.2 Placement (`placement_sound`, M1.2)
+
+`theorem placement_sound(tys, strs, w, prim): PlacementSoundAll(tys, strs, w, prim)` (`placement_top.hthr`)
+is proved with zero axioms, and `ownership_end_to_end` (`placement_sound.hthr`) instantiates
+`placement_seam::end_to_end` with it and `check_sound`: a checked program that `place` answers and
+`Program::lower` lowers meets `EndToEnd` at every site. Its layers:
+
+1. **The stage invariant** `StageRel` (`placement_seam`): the heap injected, every variable's slots
+   reading its value lowered at its code (`SlotIs`), the activation's stores writable, ids below the
+   next, every cell live and owning nothing (`CellsGood`). A step concludes `StepTo`: the relation at
+   the next environment, the locals below the next id (`Locals::Agree`), and `HeapEvolves` (every value
+   read before reads at the same code and lowers alike: stores keep lengths and codes under
+   `Strs::Laid`, `evolves_store`). A statement either steps or halts whatever follows (`Halts`).
+2. **The stages**, one per form `place` emits: `stage_lit`, `stage_death` (`placement_stages`); the walk
+   (`placement_walk`: a variable's slot against its cell, an atom's word its index, a place's code to
+   the reference level 2 locates, a load reading the index); `stage_op`/`read`/`len`/`view`/`take`
+   (`placement_leaves`); `stage_write`/`back` (`placement_store`); `stage_call` (`placement_call`, under
+   `CallsLower`, the fuel induction's hypothesis); `stage_test`/`ret`/`jump` (`placement_leave`: a
+   path's end is its copies). `stages_of` bundles them (`placement_stages_all`).
+3. **The body** (`placement_body`, statement in `placement_body_defs`): `body_sim_ok` by induction on
+   `place_go`'s fuel. Level 2's `yld` continuations are `place_go`'s frames (`FramesRel`): a copied
+   join's `rest` runs in the arm where it yields; a shared join's arms end at its outputs
+   (`YieldEnd`) and its `rest` runs once after. A path ends at a `Ret` (`RetEnd`), a `Jump`
+   (`JumpEnd`) or a shared join's outputs.
+4. **Routines** (`placement_routine`): `routine_sound` at the run's own calls; a straight routine is its
+   body's `RetEnd`; a loop, by induction on level 2's calls fuel, joins passes by `JumpEnd`s
+   (`loop_later(Succ k) = loop_run(k)`).
+5. **The program** (`placement_top`): strong induction on the fuel; `CallsLower` at every fuel below
+   from the bytes level's monotonicity (`run_settled`); level 2 never exits and goes only at its start
+   world; the bytes run's history extends its start.
+
+`theorem place_complete(tys, strs, prim): PlaceComplete(tys, strs, prim)` (`place_complete.hthr`) is
+proved with zero axioms, in two halves: a code check in the checker's shape (`cc_go`, what follows a
+join checked once at the codes its arms yield) together with the fragment places every body
+(`pc_go`, by induction on the fragment's fuel; `place_go`'s frames carry the codes each join expects,
+and a slot's ids have the kinds its code lays out, `SlotOk`, so every copy pairs like with like; the
+fuel `body_size² + 1` suffices); and the checker's pass implies the code check (`pc_check_func`,
+relating the checker state's codes by level through every statement, `CSt::meet` and `Body::verdict`).
+So every interim F4 comparison in `place` succeeds on a checked program. The fragment still asks two
+code-only things the checker likely implies but that are not proved from it: an index is a word
+variable or literal, and a `Back`'s variable exists.
+
+**What the proof found** (regressions in `placement_tests.hthr`, `run_tests.hthr`):
+- P1 (run): a callee was given an `Act` from its own arguments, so a block lent to read could be
+  written below it. A call or jump lends to change only what the caller may change (`Cell::lend_all`;
+  `check_sound` discharges it from `CallArgs.lent_may`).
+- P2 (`place`): a taken object, viewed, killed, the view returned: a dead reference answered. `place`
+  takes an object only lent (`Param::placed`), as the fragment does; no cell then owns a reference.
+- P3 (`place`): a call past the program's functions (level 2 runs the empty function, the bytes level
+  has no routine): refused (`prim_or_past`).
+- P6 (`place`): a loop keeping its answer in its parameters answered them as the pass entered, not as
+  its `Ret` left them (a word parameter written whole is rebound): `Leave::ret` takes them as found.
+- P7 (`place`): an index into elements wider than a byte was shifted by an id number (`ShiftLeft`'s
+  count is a literal): every such access was wrong.
+- Seam statements made true: P4 the top function not a primitive; P5 a live cell's value lowers
+  (`SlotIs`); G2 arguments' selections fit (`ArgsFit`, `Lendable.live`'s form); G3 the routine stated at
+  the run's own calls; G5 a shared join's fixed outputs apart from the slots that yield to them
+  (`SharesOk`); G4 `StageCall` matched with a module-qualified constructor pattern, which silently
+  matches nothing (`issues/qualified-constructor-pattern-never-matches.md`).
+- C1 (`PlaceComplete`): a checked loop answering a view it made is refused by `place` (its state's
+  answers start at zero); the fragment leaves it out (`Func::loop_state_words`).
+- C2 (`PlaceComplete`): a view of a word or a record is checked, but `place` gives a view a
+  sequence's slots only; the fragment asks a view's target be a sequence (placing a record view as one
+  reference would be a `place` extension).
+- C3 (`PlaceComplete`): a window's code need not be laid out (`Shape::steps_ok` follows it anyway), so
+  a field of a window is checked but has no layout to walk; the fragment follows codes as `place` does
+  (`CEnv::walk`, equal to `steps_ok` where both answer), and `Write`/`Back` need their place's target.
+- C4 (`PlaceComplete`): `check` answers a primitive from its signature alone while `place` places every
+  body; `PlaceComplete` asks that no function of the program is a primitive.
+- F4 stays: `place`'s interim code comparisons cannot be retired by `check_sound`, since
+  `PlacementSound` holds of every placed program, checked or not, and the run is not stuck at a code
+  mismatch (§3, "Run stuck on meaning fallbacks", is not implemented).
+
 ---
 
 ## 4. Process Guardrails (Anti-Spiral Rules)
@@ -136,7 +209,8 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 
 ### Current ownership modules (`lib/lang/ownership/`)
 - Core interfaces & semantics: `atom.hthr`, `steps.hthr`, `shape.hthr`, `sequences.hthr`, `body.hthr`, `level2.hthr`, `run.hthr`, `checker.hthr`, `verdict.hthr`
-- Placement to bytes level: `placement.hthr`, `placement_inject.hthr`, `placement_laid.hthr`, `placement_seam.hthr`, `placement_stages.hthr`
+- Placement to bytes level: `placement.hthr`, `placement_inject.hthr`, `placement_laid.hthr`, `placement_seam.hthr` (statements)
+- Placement soundness (§3.2): `placement_stages` (kit, Lit, Death), `placement_walk`, `placement_leaves`, `placement_store_shape`, `placement_store`, `placement_call`, `placement_leave`, `placement_stages_all` (stages); `placement_body_defs`, `placement_body` (the body); `placement_routine`, `placement_top` (`placement_sound`); `placement_sound` (`ownership_end_to_end`); `place_complete` (`PlaceComplete`)
 - Soundness proof (§3.1): `sound_lens`, `sound_inv`, `sound_stmt`, `sound_take`, `sound_view`, `sound_write`, `sound_back`, `sound_call_prep`, `sound_call_spec`, `sound_call_post`, `sound_call` (statements); `sound_defs`, `sound_vd`, `sound_ret`, `sound_jump`, `sound_meet`, `sound_mean`, `sound_coded`, `sound_coded_body`, `sound_mean_body`; `sound_static`, `sound_static_stmt`, `sound_static_rel`, `sound_static_meet`, `sound_static_body`; `sound_join_defs`, `sound_join_cls`, `sound_join_objs`, `sound_join_views`, `sound_join_apart`, `sound_join`; `sound` (`body_sound`, `check_sound`)
 - Verification oracle: `oracle.hthr` (deciders for `SafeAt`, `Owes::Due`, and step-by-step refined §3 local invariant)
 - Surface reflector: `owned.hthr` (`owned fn` prefix generator: reflects §27 Heather functions with dynamically synthesized `TypeDesc` schemas into `body::Func`, checks with `checker.hthr`, and publishes `<name>::schema`, `<name>::ir`, `<name>::checked`, and `<name>::placed`)
@@ -145,7 +219,7 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 - **M0 — Executable Oracle & Checker Hardening (done):** Built `oracle.hthr` + fast enumerator, calibrated 10/10 on historical §23 mutants, found and fixed 5 `Join` soundness bugs in `checker.hthr`, and verified 0 `SafeAt` / 0 local-invariant failures across 1.26M due-passing runs.
 - **M1 — End-to-end First Fragment (words, flat records, sequences of words; no allocation, no holes):**
   1. **Done (M1.1):** `check_sound` over the §3 local invariant, zero axioms (§3.1).
-  2. Complete `PlacementSound` stages and `PlaceComplete`.
+  2. **Done (M1.2):** `placement_sound` and `ownership_end_to_end`, zero axioms; `place_complete` (`PlaceComplete` on the narrowed fragment), zero axioms (§3.2).
   3. Merge out-of-room stop and bytes-level loop exits (`issues/bytes-level-loop-exits.md`).
 - **M2 — Usable Surface (§2) (in progress):**
   - **Done:** §27 parameter modes (`x: T` read, `move x: T`, `x: &mut T`, `mut x: T`), call-site `move` / `copy`, compositional slicing (`xs[lo..hi]`, `xs[lo..][..len]`), single returned views (`→ &{…} T`, `→ &T`) + `tactic::return_view`, and `owned fn` prefix generator ([owned.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/lang/ownership/owned.hthr)) with dynamic per-function `TypeDesc` schema synthesis (arbitrary `List<T>` and user `record`s), cross-function `Stmt::Call` + `&mut` write-backs, `Origin::OView`, and `decreases` tail-recursive loops (`Body::Jump`) + non-tail recursion (`Stmt::Call(0, ...)`). Three real §27 looping/recursive functions (`count_newlines_loop`, `copy_span` over `&mut List<u8>`, and `sum_down`) run end-to-end by `refl` through `owned fn` → `checker.hthr` → `placement.hthr` → live `bytes_level::run` execution → `Program::lower` to `x86_64_asm::Prog` ([surface_tests.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/_tests/lang/ownership/surface_tests.hthr)).
