@@ -27,7 +27,9 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Destructuring:** `let ⟨a, b, c⟩ = h;` works on `And`, `Exists`, `Pair`,
   `Iff`, and records, **flattening right-nested `∧`/`∃`** (e.g. `∃ n, P(n) ∧ Q(n)`).
   Named/renamed form works in `let` and patterns: `let { witness := x, proof := hx } = h;`, `Cons(head := h, tail := t)`.
-- **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields;
+- **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
+  and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
+  where `Inv(…, jn, ln)` is expected) frames every field you do not write;
   record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges

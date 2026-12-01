@@ -353,7 +353,7 @@ impl Checking<'_> {
             && let Some(Ok((t, got, _))) = receiver.get()
         {
             stats::count(stats::Counter::DotReceiverReuses);
-            MismatchNotes(self).note_check_mismatch(cx, got, expected, lvl, e.span);
+            MismatchNotes(self).note_check_at(cx, e, got, expected, lvl);
             return Ok(t.clone());
         }
         if capture_slots && has_free_slots(e) {
@@ -1707,7 +1707,7 @@ impl Checking<'_> {
                 }
                 match resolution {
                     DotResolution::Inferred(t, got, _) => {
-                        MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                        MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                         Ok(t)
                     }
                     DotResolution::Project(t, ty, l, fskel) => match args {
@@ -1744,13 +1744,13 @@ impl Checking<'_> {
                                         false,
                                         e.span,
                                     )?;
-                                    MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                                    MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                                     return Ok(t);
                                 }
                             }
                             // A projection synthesizes; its field type is
                             // compared at the gate like any inferred type's.
-                            MismatchNotes(self).note_check_mismatch(cx, &ty, expected, lvl, e.span);
+                            MismatchNotes(self).note_check_at(cx, e, &ty, expected, lvl);
                             Ok(t)
                         }
                         Some(args) => {
@@ -1766,7 +1766,7 @@ impl Checking<'_> {
                                 Some(expected),
                                 e.span,
                             )?;
-                            MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                            MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                             Ok(t)
                         }
                     },
@@ -1786,7 +1786,7 @@ impl Checking<'_> {
                             Some(expected),
                             e.span,
                         )?;
-                        MismatchNotes(self).note_check_mismatch(cx, &got, expected, lvl, e.span);
+                        MismatchNotes(self).note_check_at(cx, e, &got, expected, lvl);
                         Ok(t)
                     }
                     DotResolution::Method(m) => self
