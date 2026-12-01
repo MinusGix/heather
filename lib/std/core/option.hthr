@@ -81,6 +81,25 @@ theorem Bool::then_some<A>(self ok: Bool, next: Option<A>, a: A): ok.then(next) 
     match ok { True => λ h => ⟨refl, h⟩, False => λ h => absurd(h) }
 }
 
+// `invert h;`'s split lemmas for a chain (crates/elab/src/hypothesis_invert.rs):
+// the hypothesis given, the rest inferred.
+theorem Bool::then_split({A: Type}, {ok: Bool}, {next: Option<A>}, {a: A}, h: ok.then(next) = Some(a)): (ok = True) ∧ (next = Some(a)) {
+    ok.then_some(next, a, h)
+}
+
+theorem Option::and_then_split({A, B: Type}, {o: Option<A>}, {f: A → Option<B>}, {b: B}, h: o.and_then(f) = Some(b)):
+    Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = Some(b)))
+{
+    Option::and_then_some(o, f, b, h)
+}
+
+theorem Option::map_split({A, B: Type}, {o: Option<A>}, {f: A → B}, {b: B}, h: o.map(f) = Some(b)): Exists<A>(λ a => (o = Some(a)) ∧ (f(a) = b)) {
+    match o as λ q => q.map(f) = Some(b) → Exists<A>(λ a => (q = Some(a)) ∧ (f(a) = b)) {
+        None => λ e => absurd(e),
+        Some(a) => λ e => Exists(a, ⟨refl, Option::some_inj(f(a), b, e)⟩),
+    }(h)
+}
+
 // Two continuations that answer alike give one chain.
 theorem Option::and_then_ext<A, B>(o: Option<A>, f, g: A → Option<B>, same: (v: A) → f(v) = g(v)): o.and_then(f) = o.and_then(g) {
     match o { None => refl, Some(v) => same(v) }

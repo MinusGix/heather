@@ -521,6 +521,11 @@ pub enum Request {
     /// A term's next spelling: its head definition unfolded and the head
     /// reduced on until a call, a local or a value is at the head again.
     Spell(RExpr),
+    /// Whether a term mentions no unsolved hole, as it stands
+    /// ([`Host::closed_request`]).
+    Closed(RExpr),
+    /// A goal's handle, to be proved by `omega` ([`Host::arith_request`]).
+    Arith(u64),
     /// A handle with a local of the goal's context abstracted out of it.
     Abstract(u64, RExpr),
     /// A type handle with a local of the goal's context bound in front.
@@ -950,7 +955,9 @@ impl<B: Values> Interpreted<B> {
             }
             decls.push(DeclView {
                 theorem: form == 0,
-                value: form == 2 || form == 3 || form == 4,
+                // An instance with parameters is a function of them, its
+                // instance's value binders (`publish_instance_member`).
+                value: form == 2 || form == 4 || (form == 3 && params.is_empty()),
                 instance,
                 registered,
                 source: None,
@@ -1296,6 +1303,11 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
+            41 => Ok(Step::Ask(Request::Arith(self.nat_of("host_handle", vec![tree])?))),
+            40 => {
+                let mut budget = READ_BUDGET;
+                Ok(Step::Ask(Request::Closed(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
+            }
             33 => {
                 let mut budget = READ_BUDGET;
                 let x = self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?;
@@ -1338,8 +1350,8 @@ impl<B: Values> Interpreted<B> {
                 let e = self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?;
                 Ok(Step::Ask(Request::Branches(e, self.nat_of("host_handle", vec![tree])?)))
             }
-            40 => Ok(Step::Ask(Request::Modes(self.nat_of("host_handle", vec![tree])?))),
-            41 => Ok(Step::Ask(Request::ReturnView(self.nat_of("host_handle", vec![tree])?))),
+            42 => Ok(Step::Ask(Request::Modes(self.nat_of("host_handle", vec![tree])?))),
+            43 => Ok(Step::Ask(Request::ReturnView(self.nat_of("host_handle", vec![tree])?))),
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -2605,6 +2617,7 @@ impl Host<'_> {
                 Request::ReturnView(g) => Answer::ReturnView(refusable(self.return_view_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
+                Request::Arith(h) => Answer::Handle(refusable(self.arith_request(run, h, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -2612,6 +2625,7 @@ impl Host<'_> {
                 Request::Unfold(h) => Answer::Handle(refusable(self.unfold_request(run, h))?),
                 Request::Repr(ty) => Answer::Handle(refusable(self.repr_request(run, ty))?),
                 Request::Spell(e) => Answer::Handle(refusable(self.spell_request(run, &e))?),
+                Request::Closed(e) => Answer::Bool(self.closed_request(run, &e).map_err(Fault::msg)?),
                 Request::Abstract(h, x) => Answer::Handle(refusable(self.abstract_request(run, h, &x))?),
                 Request::Revert(h, x) => Answer::Handle(refusable(self.revert_request(run, h, &x))?),
                 Request::Simp(laws, goal) => Answer::Handle(refusable(self.simp_request(run, &laws, goal, span))?),
@@ -3225,6 +3239,24 @@ impl Host<'_> {
     /// read) and when the walk's budget runs out first. What a reader that
     /// follows a term through its definitions, one call at a time, reads
     /// (docs/tactics/grind-design.md §15).
+    fn closed_request(&self, run: &mut Run, e: &RExpr) -> Result<bool, Fault> {
+        // Reading `e` checks its applications, which may solve holes it
+        // mentions; those solutions are forgotten before asking, so a term
+        // is closed only by what was solved before the question. A term that
+        // does not read back is not one a tactic may keep.
+        let at = run.scope_of(e)?;
+        let mark = run.trail.len();
+        let read = self.reify(run, e, at);
+        run.restore(mark);
+        Ok(match read {
+            Ok(r) => run.committed_tm(&r.term).is_some() && run.committed_ty(&r.ty).is_some(),
+            Err(_) => false,
+        })
+    }
+
+    /// `Closed(e)`: whether `e` mentions no unsolved hole. Its term and type
+    /// are read as [`Self::spell_request`] reads them; see
+    /// `lib/std/tactic/tactic.hthr`'s `Closed`.
     fn spell_request(&self, run: &mut Run, e: &RExpr) -> Result<u64, Fault> {
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
@@ -4008,6 +4040,27 @@ impl Host<'_> {
                 mark.rollback(self);
                 Err(Fault::Ill(format!("no evidence for `{spelled}` — the search:{}", crate::resolve::render_trace(&trace))))
             }
+        }
+    }
+
+    /// `Arith(goal)`: the goal proved by the elaborator's `omega`, checked
+    /// in the goal's scope, so `omega` reads that scope's locals. A goal
+    /// with an unsolved hole is refused (`omega` decides a closed statement);
+    /// `omega`'s refusal is the answer's.
+    fn arith_request(&self, run: &mut Run, h: u64, span: Span) -> Result<u64, Fault> {
+        let unsolved = || Fault::Ill("`Arith` needs a goal that mentions no unsolved hole".into());
+        let (at, ty, level) = match run.held(h)? {
+            (s, Held::Type(t, l)) => (s, run.committed_ty(&t).ok_or_else(unsolved)?, l),
+            (_, Held::Term(..)) => return Err(Fault::Ill(format!("handle {h} stands for a term, not a type"))),
+        };
+        let cx = run.cx(at)?;
+        let omega = Expr { kind: heather_syntax::ExprKind::Var("omega".into()), span };
+        match self.elab_check(&cx, &omega, &ty, &level) {
+            Ok(t) => Ok(run.issue(at, Held::Term(t, ty, level))),
+            Err(e) => Err(Fault::Ill(match e {
+                crate::ElabError::Elab { msg, .. } => msg,
+                other => other.to_string(),
+            })),
         }
     }
 
@@ -5281,9 +5334,19 @@ impl HostMut<'_> {
                 heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),
                 heather_syntax::Item::Instance(i) => (crate::traits::ClassesMut(self).elab_instance(i), i.span),
                 heather_syntax::Item::Inductive(i) => (self.elab_inductive(i), i.span),
+                // `register def x: T = e;`, the built-in prefix only: a
+                // group that enters what it declares in a registry
+                // (`generate decidable_eq(T);`'s `T::same_reflection`).
+                heather_syntax::Item::Prefixed(p)
+                    if prefix_name(&p.generator) == "register"
+                        && matches!(p.generator.kind, heather_syntax::ExprKind::Var(_))
+                        && !matches!(self.resolve_name("register"), crate::NameRes::Found(_)) =>
+                {
+                    (self.elab_registered_def(&p.decl), p.decl.span)
+                }
                 _ => {
                     return err(
-                        "its source may hold only `fn`, `theorem`, `instance`, `inductive` and `record` items",
+                        "its source may hold only `fn`, `theorem`, `instance`, `inductive`, `record` and `register def` items",
                         span,
                     )
                 }
@@ -5561,22 +5624,6 @@ impl Host<'_> {
         if d.value && !d.params.is_empty() {
             return Err(at("a value (`AsValue`) takes no parameters; a function is `AsFunction`".into()));
         }
-        let instance = match &d.instance {
-            None => None,
-            Some((class, args, index)) => {
-                let args = args
-                    .iter()
-                    .map(|a| self.reify_ty(run, a, 0))
-                    .collect::<Result<Vec<_>, Fault>>()
-                    .map_err(|f| at(format!("its instance's type argument: {}", f.msg())))?;
-                let args = args
-                    .into_iter()
-                    .map(|(t, l)| run.committed_ty(&t).map(|t| (t, l)))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| at("its instance's type argument mentions a hole nothing solved".into()))?;
-                Some((class.clone(), args, index.clone()))
-            }
-        };
         let mut parent = 0;
         let mut params = Vec::with_capacity(d.params.len());
         for &(x, implicit) in &d.params {
@@ -5593,6 +5640,27 @@ impl Host<'_> {
             params.push((shown, implicit, (*entry.ty).clone(), entry.level.clone()));
             parent = s;
         }
+        // An instance's type arguments live under its parameters, which are
+        // the instance's value binders (`instance(x: A) C<F(x)>`).
+        let instance = match &d.instance {
+            None => None,
+            Some(_) if !d.params.is_empty() && d.params.iter().any(|&(_, implicit)| implicit) => {
+                return Err(at("an instance's parameters are its value binders, explicit in its function".into()));
+            }
+            Some((class, args, index)) => {
+                let args = args
+                    .iter()
+                    .map(|a| self.reify_ty(run, a, parent))
+                    .collect::<Result<Vec<_>, Fault>>()
+                    .map_err(|f| at(format!("its instance's type argument: {}", f.msg())))?;
+                let args = args
+                    .into_iter()
+                    .map(|(t, l)| run.committed_ty(&t).map(|t| (t, l)))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| at("its instance's type argument mentions a hole nothing solved".into()))?;
+                Some((class.clone(), args, index.clone()))
+            }
+        };
         let (result, level) = self.reify_ty(run, &d.result, parent).map_err(|f| at(format!("its statement: {}", f.msg())))?;
         let m = run.world();
         let body = self.reify(run, &d.body, parent).map_err(|f| at(format!("its body: {}", f.msg())))?;
@@ -5671,7 +5739,7 @@ impl HostMut<'_> {
         self.scoped(|s| s.host_leaves.get_mut(), Some(state), |me| if registered { me.elab_registered_def(&decl) } else { me.elab_decl(&decl) })?;
         match &m.instance {
             None => Ok(()),
-            Some(instance) => self.publish_instance_member(&m.name, instance, psi, span),
+            Some(instance) => self.publish_instance_member(&m.name, &m.params, instance, psi, span),
         }
     }
 
@@ -5680,9 +5748,18 @@ impl HostMut<'_> {
     /// same instance written in source (so its key, its coherence and its
     /// index spelling are the ordinary checks). The type arguments are
     /// leaves standing for the types the generator built.
+    ///
+    /// A member with parameters is a function of them, and its instance
+    /// takes them as value binders: `instance(x: A, …) class<args…> { field
+    /// := name(x, …).field, … }`, the binders' types and the arguments
+    /// leaves under the binders before them (a derived
+    /// `Decide<F(x̄)>`, `derive.hthr`'s `decidable`). An argument spelled
+    /// by a leaf is keyed by the head of the type it holds
+    /// (`Classes::host_leaf_carrier`).
     fn publish_instance_member(
         &mut self,
         name: &str,
+        params: &[(String, bool, Type, Level)],
         (class, args, index): &(String, Vec<(Type, Level)>, Vec<String>),
         psi: usize,
         span: Span,
@@ -5705,13 +5782,27 @@ impl HostMut<'_> {
             return err(format!("`{name}` is to be an instance of `{class}`, which is not a class in scope"), span);
         };
         let var = |n: &str| Expr { kind: ExprKind::Var(n.to_string()), span };
+        let n = params.len();
+        let value = || match n {
+            0 => var(name),
+            _ => Expr {
+                kind: ExprKind::App {
+                    head: Box::new(var(name)),
+                    args: params.iter().map(|(x, _, _, _)| var(x)).collect(),
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span,
+            },
+        };
         let fields = info
             .fields
             .iter()
             .filter_map(|f| f.name.clone())
             .map(|field| InstanceField {
                 expr: Expr {
-                    kind: ExprKind::Dot { recv: Box::new(var(name)), name: field.clone(), tyargs: Vec::new(), args: None, named: Vec::new() },
+                    kind: ExprKind::Dot { recv: Box::new(value()), name: field.clone(), tyargs: Vec::new(), args: None, named: Vec::new() },
                     span,
                 },
                 name: field,
@@ -5724,25 +5815,41 @@ impl HostMut<'_> {
         // because an instance's key reads the carrier's head off its
         // spelling: an arrow is keyed as an arrow (`#Fn`), a leaf by nothing.
         let leaf = |k: usize| Ty { kind: TyKind::Named { name: format!("{LEAF}{k}"), args: Vec::new() }, span };
-        let mut fills: Vec<(Held, usize)> = Vec::new();
+        let mut fills: Vec<(Held, usize)> =
+            params.iter().enumerate().map(|(k, (_, _, t, l))| (Held::Type(t.clone(), l.clone()), k)).collect();
+        let valparams = params
+            .iter()
+            .enumerate()
+            .map(|(k, (x, _, _, _))| heather_syntax::ast::Param {
+                name: x.clone(),
+                ty: leaf(k),
+                implicit: true,
+                is_self: false,
+                solver: None,
+                default: None,
+                origin: heather_syntax::ast::ParamOrigin::Written,
+                symbol: None,
+                span,
+            })
+            .collect();
         let mut spelled = Vec::with_capacity(args.len());
         for (t, l) in args {
             match t {
                 Type::Pi { dom_level, cod_level, dom, cod } => {
                     let k = fills.len();
-                    fills.push((Held::Type((**dom).clone(), dom_level.clone()), 0));
-                    fills.push((Held::Type((**cod).clone(), cod_level.clone()), 1));
+                    fills.push((Held::Type((**dom).clone(), dom_level.clone()), n));
+                    fills.push((Held::Type((**cod).clone(), cod_level.clone()), n + 1));
                     spelled.push(Ty { kind: TyKind::Fn { binder: None, implicit: false, dom: Box::new(leaf(k)), cod: Box::new(leaf(k + 1)) }, span });
                 }
                 _ => {
                     spelled.push(leaf(fills.len()));
-                    fills.push((Held::Type(t.clone(), l.clone()), 0));
+                    fills.push((Held::Type(t.clone(), l.clone()), n));
                 }
             }
         }
         let decl = InstanceDecl {
             tyvars: Vec::new(),
-            valparams: Vec::new(),
+            valparams,
             class: ClassRef {
                 name: class.clone(),
                 args: spelled,

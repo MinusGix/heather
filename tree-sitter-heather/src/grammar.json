@@ -2189,6 +2189,15 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "STRING",
+                  "value": "invert"
+                },
+                "named": true,
+                "value": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
                   "value": "suffices"
                 },
                 "named": true,
@@ -2847,6 +2856,15 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "STRING",
+                  "value": "invert"
+                },
+                "named": true,
+                "value": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
                   "value": "suffices"
                 },
                 "named": true,
@@ -3169,6 +3187,10 @@
               },
               {
                 "type": "SYMBOL",
+                "name": "invert_statement"
+              },
+              {
+                "type": "SYMBOL",
                 "name": "rewrite_statement"
               },
               {
@@ -3436,6 +3458,15 @@
                     "content": {
                       "type": "STRING",
                       "value": "cases"
+                    },
+                    "named": true,
+                    "value": "identifier"
+                  },
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "STRING",
+                      "value": "invert"
                     },
                     "named": true,
                     "value": "identifier"
@@ -4134,6 +4165,77 @@
                           {
                             "type": "SYMBOL",
                             "name": "cases_name"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ";"
+        }
+      ]
+    },
+    "invert_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "invert"
+        },
+        {
+          "type": "FIELD",
+          "name": "hypothesis",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "as"
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "FIELD",
+                      "name": "name",
+                      "content": {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      }
+                    },
+                    {
+                      "type": "REPEAT",
+                      "content": {
+                        "type": "SEQ",
+                        "members": [
+                          {
+                            "type": "STRING",
+                            "value": ","
+                          },
+                          {
+                            "type": "FIELD",
+                            "name": "name",
+                            "content": {
+                              "type": "SYMBOL",
+                              "name": "identifier"
+                            }
                           }
                         ]
                       }
@@ -11980,6 +12082,15 @@
           "content": {
             "type": "STRING",
             "value": "cases"
+          },
+          "named": true,
+          "value": "identifier"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "invert"
           },
           "named": true,
           "value": "identifier"

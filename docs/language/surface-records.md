@@ -496,6 +496,22 @@ fn wc_step(s: WcState, b: BitVec(8)) → WcState {
   whose type mentions a replaced one, below binders too (`unit_l` when `unit`
   or `op` is replaced). Its old value is about the old field, so the update
   must give it as well, and then it is accepted.
+- **At another instance of an indexed record** (2026-12-01,
+  `issues/record-invariant-frame-tactic.md`). Checked where a different
+  instance of the base's record is expected, an invariant indexed by the
+  state (`st: ShiftInv(o, k, i0, z, m, i, j, l)` where
+  `ShiftInv(…, m, i, jn, ln)` is wanted), the update is that record's
+  literal: each kept `st.f` is checked at the *new* field type, so a field
+  whose type does not mention what moved is framed for free, and only the
+  fields that do are written. `WordMap::shift_skip` writes 5 of
+  `ShiftInv`'s 17 fields this way (`lib/native/runtime/word_map_laws.hthr`);
+  its term is the one the hand-spelled constructor gave. A kept field whose
+  type does mention what moved is refused by name, when the gate refuses:
+  `` `with` keeps `steps` from `st`, whose type is `…l…`, but the record
+  expected here needs `…ln…`: give `steps` its new value ``. A kept field
+  is told from a written projection by its span, the base's own
+  (`mismatch_notes::kept_field`), which a written `st.steps` cannot have.
+  Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`.
 
 ## 7. Equality of records
 

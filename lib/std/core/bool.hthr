@@ -478,6 +478,140 @@ theorem Bool::same_reflects(self a, b: Bool): Reflects(a = b, a.same(b)) {
 // A Bool reflects its own truth.
 theorem Bool::is_true_reflects(self b: Bool): Reflects(b.IsTrue(), b) { reflects_of_is_true(λ h => h, λ h => h) }
 
+// A reflection read as the two statements a guard's verdict is equivalent
+// to (issues/reflects-tactic-registration.md): what `simp_only` rewrites a
+// guard by, so `reflect` (lib/std/tactic/reflect.hthr) turns `g = True`
+// into the proposition `g` reflects. `_1` and `_2` take a reflection lemma
+// of that many arguments (`Nat::leb_reflects`) to the law at every
+// argument, given the test and the proposition it reflects; `reflects_eq_`
+// an equality test's (any `T::same_reflects`).
+theorem reflects_true_iff({P: Type}, {b: Bool}, r: Reflects(P, b)): b = True ↔ P {
+    Iff(mp := r.left, mpr := λ p => eq_true_of_is_true(b, reflects_intro(r, p)))
+}
+
+theorem reflects_false_iff({P: Type}, {b: Bool}, r: Reflects(P, b)): b = False ↔ ¬P {
+    Iff(mp := r.right, mpr := λ no => eq_false_of_not_is_true(b, λ t => no(reflects_elim(r, t))))
+}
+
+theorem reflects_true_iff_1({A: Type}, P: A → Type, f: A → Bool, r: (a: A) → Reflects(P(a), f(a))): (a: A) → (f(a) = True ↔ P(a)) {
+    λ a => reflects_true_iff(r(a))
+}
+
+theorem reflects_false_iff_1({A: Type}, P: A → Type, f: A → Bool, r: (a: A) → Reflects(P(a), f(a))): (a: A) → (f(a) = False ↔ ¬P(a)) {
+    λ a => reflects_false_iff(r(a))
+}
+
+theorem reflects_true_iff_2({A, B: Type}, P: A → B → Type, f: A → B → Bool, r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b))):
+    (a: A) → (b: B) → (f(a, b) = True ↔ P(a, b))
+{
+    λ a b => reflects_true_iff(r(a, b))
+}
+
+theorem reflects_false_iff_2({A, B: Type}, P: A → B → Type, f: A → B → Bool, r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b))):
+    (a: A) → (b: B) → (f(a, b) = False ↔ ¬P(a, b))
+{
+    λ a b => reflects_false_iff(r(a, b))
+}
+
+// The same at an equality test, whose proposition is `=`.
+theorem reflects_eq_true_iff({A: Type}, same: A → A → Bool, r: (a: A) → (b: A) → Reflects(a = b, same(a, b))):
+    (a: A) → (b: A) → (same(a, b) = True ↔ a = b)
+{
+    λ a b => reflects_true_iff(r(a, b))
+}
+
+theorem reflects_eq_false_iff({A: Type}, same: A → A → Bool, r: (a: A) → (b: A) → Reflects(a = b, same(a, b))):
+    (a: A) → (b: A) → (same(a, b) = False ↔ ¬(a = b))
+{
+    λ a b => reflects_false_iff(r(a, b))
+}
+
+// A Bool reflects its own verdict.
+theorem Bool::eq_true_reflects(self b: Bool): Reflects(b = True, b) { And(λ e => e, λ e h => absurd(trans(sym(h), e))) }
+
+// The connectives' verdicts as statements about their operands' verdicts.
+theorem Bool::and_true_iff(self a, b: Bool): (a && b) = True ↔ a = True ∧ b = True {
+    Iff(mp := a.and_true_parts(b), mpr := λ h => a.and_true_of(b, h.left, h.right))
+}
+
+theorem Bool::and_false_iff(self a, b: Bool): (a && b) = False ↔ a = False ∨ b = False {
+    match a {
+        True => Iff(mp := λ h => Inr(h), mpr := λ o => match o { Inl(h) => absurd(h), Inr(h) => h }),
+        False => Iff(mp := λ _ => Inl(refl), mpr := λ _ => refl),
+    }
+}
+
+theorem Bool::or_true_iff(self a, b: Bool): (a || b) = True ↔ a = True ∨ b = True {
+    match a {
+        True => Iff(mp := λ _ => Inl(refl), mpr := λ _ => refl),
+        False => Iff(mp := λ h => Inr(h), mpr := λ o => match o { Inl(h) => absurd(h), Inr(h) => h }),
+    }
+}
+
+theorem Bool::or_false_iff(self a, b: Bool): (a || b) = False ↔ a = False ∧ b = False {
+    Iff(mp := a.or_false_parts(b), mpr := λ h => a.or_false_of(b, h.left, h.right))
+}
+
+theorem Bool::not_true_iff(self a: Bool): !a = True ↔ a = False {
+    match a { True => Iff(mp := λ h => absurd(h), mpr := λ h => absurd(h)), False => Iff(mp := λ _ => refl, mpr := λ _ => refl) }
+}
+
+theorem Bool::not_false_iff(self a: Bool): !a = False ↔ a = True {
+    match a { True => Iff(mp := λ _ => refl, mpr := λ _ => refl), False => Iff(mp := λ h => absurd(h), mpr := λ h => absurd(h)) }
+}
+
+theorem Bool::is_true_iff(self b: Bool): b.IsTrue() ↔ b = True { Iff(mp := λ h => eq_true_of_is_true(b, h), mpr := Bool::is_true_of_eq) }
+
+// `invert h;`'s split lemmas (crates/elab/src/hypothesis_invert.rs,
+// issues/invert-monadic-bool-pipelines.md): each takes the hypothesis and
+// leaves the rest to inference, so applying one is unifying its premise
+// with what the hypothesis states.
+theorem Bool::and_true_split({a, b: Bool}, h: (a && b) = True): a = True ∧ b = True { a.and_true_parts(b, h) }
+
+theorem Bool::or_false_split({a, b: Bool}, h: (a || b) = False): a = False ∧ b = False { a.or_false_parts(b, h) }
+
+theorem Bool::or_true_split({a, b: Bool}, h: (a || b) = True): a = True ∨ b = True { a.or_true_parts(b, h) }
+
+theorem Bool::and_false_split({a, b: Bool}, h: (a && b) = False): a = False ∨ b = False { a.and_false_iff(b).mp(h) }
+
+theorem Bool::not_true_split({a: Bool}, h: !a = True): a = False { a.not_true_iff().mp(h) }
+
+theorem Bool::not_false_split({a: Bool}, h: !a = False): a = True { a.not_false_iff().mp(h) }
+
+// A test's verdict read through a registered law `(x̄) → (f(x̄) = True ↔
+// Q(x̄))` (a `ReflectsLaws` entry, lib/std/tactic/reflect.hthr): the test
+// first-order, so the fact fixes the point.
+theorem iff_true_split_1({A: Type}, {f: A → Bool}, {Q: A → Type}, {x: A}, l: (a: A) → (f(a) = True ↔ Q(a)), h: f(x) = True): Q(x) {
+    l(x).mp(h)
+}
+
+theorem iff_true_split_2({A, B: Type}, {f: A → B → Bool}, {Q: A → B → Type}, {x: A}, {y: B},
+    l: (a: A) → (b: B) → (f(a, b) = True ↔ Q(a, b)), h: f(x, y) = True): Q(x, y)
+{
+    l(x, y).mp(h)
+}
+
+// A test's verdict read through its reflection lemma (`Nat::same_reflects`).
+theorem reflects_true_split_1({A: Type}, {P: A → Type}, {f: A → Bool}, {x: A}, r: (a: A) → Reflects(P(a), f(a)), h: f(x) = True): P(x) {
+    r(x).left(h)
+}
+
+theorem reflects_false_split_1({A: Type}, {P: A → Type}, {f: A → Bool}, {x: A}, r: (a: A) → Reflects(P(a), f(a)), h: f(x) = False): ¬P(x) {
+    r(x).right(h)
+}
+
+theorem reflects_true_split_2({A, B: Type}, {P: A → B → Type}, {f: A → B → Bool}, {x: A}, {y: B},
+    r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)), h: f(x, y) = True): P(x, y)
+{
+    r(x, y).left(h)
+}
+
+theorem reflects_false_split_2({A, B: Type}, {P: A → B → Type}, {f: A → B → Bool}, {x: A}, {y: B},
+    r: (a: A) → (b: B) → Reflects(P(a, b), f(a, b)), h: f(x, y) = False): ¬P(x, y)
+{
+    r(x, y).right(h)
+}
+
 theorem Bool::is_true_and(self a: Bool): (b: Bool) → (a && b).IsTrue() → a.IsTrue() ∧ b.IsTrue() {
     match a {
         False => λ b h => false_elim(h),

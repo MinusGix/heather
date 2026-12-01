@@ -3212,6 +3212,32 @@ impl ClassesMut<'_> {
         r
     }
 
+    /// The carrier head of a generated instance whose carrier is spelled
+    /// by a host leaf: the global at the head of the leaf's type, by its
+    /// base name and its qualified key. `None` for any other spelling, and
+    /// for a leaf whose type has no global at its head.
+    fn host_leaf_carrier(&self, d: &InstanceDecl, carrier: &Ty) -> R<Option<(String, String)>> {
+        let TyKind::Named { name, args } = &carrier.kind else { return Ok(None) };
+        let Some(k) = crate::host::leaf_index(name) else { return Ok(None) };
+        if !args.is_empty() {
+            return Ok(None);
+        }
+        let cx = Declarations(self).instance_head_cx(d)?;
+        let (ty, _) = crate::host::Host(self).host_ty_leaf(&cx, k, carrier.span)?;
+        let crate::Type::El { tm, .. } = ty else { return Ok(None) };
+        let mut head = &*tm;
+        while let Some((fun, _)) = crate::spelling::app_of(head) {
+            head = fun;
+        }
+        let crate::Term::GlobalTm { var, .. } = head else { return Ok(None) };
+        let Some(abs) = self.global_abs_of(*var) else { return Ok(None) };
+        let Some(key) = self.names.global_name_at(abs as u32) else { return Ok(None) };
+        // The name as its module declares it (`SInt::Lt`, `scalar`): what a
+        // written head spells, and what the canonical name is built from.
+        let base = key.split_once("::").map_or(key, |(_, rest)| rest).to_string();
+        Ok(Some((base, key.to_string())))
+    }
+
     fn elab_instance_inner(&mut self, d: &InstanceDecl) -> R<()> {
         let class = match Classes(self).lookup_class(&d.class.name) {
             Some(c) => c,
@@ -3271,6 +3297,11 @@ impl ClassesMut<'_> {
             let owner = d.class.name.clone();
             let key = format!("#Fn@{}", class_key);
             (owner, key, "#Fn")
+        } else if let Some((head, key)) = self.host_leaf_carrier(d, carrier)? {
+            // A generated instance's carrier is a leaf (`host.rs`,
+            // `publish_instance_member`): keyed by the head of the type the
+            // leaf holds, the definition a derived `Decide<F(x̄)>` is for.
+            (head, key, "")
         } else {
             let Some(head) = head_name(carrier) else {
                 return err(

@@ -205,6 +205,7 @@ mod generalize;
 mod readings;
 mod goal_combinators;
 mod hypothesis_cases;
+mod hypothesis_invert;
 mod goals;
 pub mod host;
 mod indexed;

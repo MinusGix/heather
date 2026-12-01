@@ -23,8 +23,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 | Issue | Kind | Freq | Payoff | Effort | Why it leads |
 |---|---|---:|---:|:-:|---|
-| [[invert-monadic-bool-pipelines]] | Tactic | 5 | 5 | M | One `invert hv;` replaces 30–40% of checker/compiler soundness proofs (`and_then`, `Bool::then`, `&&`, `all_bit`). |
-| [[reflects-tactic-registration]] | Tactic | 4 | 4 | M | The `Reflects` kit and `generate decidable_eq` exist; no tactic uses them yet. Registering them is what lets `invert`/`simp_only` cross `Bool`↔`Prop` unasked. |
+| [[grind-splits-and-theories]] | Tactic | 5 | 5 | M | Case splits landed (`grind_split`, decision-tree failure). Left: theory exchange — `omega`-proved equalities as graph edges, `omega` reading the graph (lifts the `let` workaround of `arith()`). |
 
 ---
 
@@ -32,11 +31,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 | Issue | Kind | Freq | Payoff | Effort | Why it matters |
 |---|---|---:|---:|:-:|---|
-| [[grind-splits-and-theories]] | Tactic | 5 | 5 | L | Nelson-Oppen `grind` + `omega`/`ring` + case splits eliminates the human glue between silos. |
-| [[record-invariant-frame-tactic]] | Tactic | 4 | 5 | M | `by frame(old_inv, [bridges…])` closes ~80% of unchanged fields in 20-field indexed invariant preservation lemmas. |
-| [[list-index-array-theory]] | Tactic | 4 | 5 | M | Select-store/append/map/filter/len + `omega` theory kills the #1 recurring boilerplate sink in compiler/state proofs. |
-| [[tactic-auto-param-discharge]] | Language | 4 | 4 | M | Tactic-backed parameter defaults (`lt: i < n := omega`) remove routine bound/membership plumbing from dependent APIs. |
-| [[grind-premise-tactic]] | Tactic | 4 | 4 | S–M | `grind_by` lets `grind` discharge lemma premises instead of stalling on side conditions. |
+| [[record-update-closes-moved-fields]] | Tactic | 3 | 3 | M | `with` now frames unchanged invariant fields; what's left is closing the *moved* ones from bridges (`.. := t` / `frame`). |
 | [[theorem-witness-unfolding]] | Language | 3 | 4 | M–L | Use-site `unfolding`/`reveal` removes the forced `theorem` (opaque forever) vs `fn` (leaks everywhere) dilemma. |
 
 ---
@@ -45,8 +40,6 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 | Issue | Kind | Freq | Payoff | Effort | Why it's worth picking up |
 |---|---|---:|---:|:-:|---|
-| [[derive-record-injectivity-congruence]] | Language | 4 | 3 | S | Completes `derive.hthr` alongside `generate congruences` and `generate decidable_eq`. |
-| [[derive-decide-instances]] | Language | 3 | 3 | S | Auto-derives `Decide` for predicates built from decidable parts (feeds `if P` and `bool-from-decidable-prop`). |
 | [[record-composition-and-partial-patterns]] | Syntax | 4 | 3 | M | `VEnt { mode := Writing, .. }` punning/wildcard patterns + `extends` for layered invariants. |
 | [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Fixes superlinear elaboration/kernel cost when matching nested `Exists` results. |
 
@@ -54,13 +47,20 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 ## Dependency chain (natural build order)
 
-1. **Inversion & framing leap:** [[reflects-tactic-registration]] → [[invert-monadic-bool-pipelines]] (leverages [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
-2. **Unified SMT-lite core:** [[grind-premise-tactic]] → [[grind-splits-and-theories]] → [[list-index-array-theory]], and [[tactic-auto-param-discharge]] now that `omega_only(h…)` makes bounded discharge cheap.
-3. **Polish as it comes up:** Tier 3, plus [[decidable-eq-parameterized-and-text-fields]] when a parameterised type wants `generate decidable_eq`.
+1. **Unified SMT-lite core:** [[grind-splits-and-theories]]. Premises take a caller's tactic (`grind_by`), `arith()` is `omega` as that tactic, and `grind_split` splits; what is left is the theory exchange between the graph and `omega`.
+2. **Framing, second round:** [[record-update-closes-moved-fields]] (`invert`, `grind_by`/`arith()` and `complete` are its per-field closers).
+3. **Polish as it comes up:** Tier 3.
 
 ## Landed
 
 - 2026-12-01: [[omega-listed-facts-only]] (`omega_only(h…)`), [[elaborated-let-sharing-lost]] (`subst::reshare`; evaluation per occurrence is [[let-sharing-workarounds-remeasure]]), [[rewrite-conveniences]] (block `rewrite h₁, …;`, auto-`refl`), [[bool-prop-reflection-kit]] (`Reflects` kit, `generate decidable_eq`, `AsSource` members), [[list-literal-left-of-append]] (operand diagnostics; the all-literal refusal kept as the negative control), [[all-numeral-relations-default-to-nat]] (`numeral-default-carrier` warning, calc numeral endpoints wait for a carrier).
+- 2026-12-01: [[tactic-auto-param-discharge]] was already implemented (`lt: i < n := omega`, named-arguments §9); its failure now reads in the caller's names.
+- 2026-12-01: [[grind-premise-tactic]] (`grind_by(names, hints, t)`, the `Closed` hole test, `complete(t)`).
+- 2026-12-01: [[record-invariant-frame-tactic]]: framing needed no tactic — `st with { changed… }` at the next instance of an indexed invariant keeps the rest, and a kept field that no longer fits is named.
+- 2026-12-01: [[reflects-tactic-registration]] (`Reflection` registry, `by reflect(h)`), [[invert-monadic-bool-pipelines]] (`invert h;`, adopted on seven `function_ir_replay` soundness proofs), [[derive-record-injectivity-congruence]] (`generate injections`/`disjointness`/`ext`), [[derive-decide-instances]] (`generate decidable(F)`; `Rat::Lt` gained a `Decide`).
+- 2026-12-01: [[list-index-array-theory]] (`grind_by(index laws, [], arith())`, `Arith` request; `filter`/`take`/`drop` and `Mem` laws not yet).
+- 2026-12-01: [[grind-splits-and-theories]], first part: `grind_split(names, hints)` (split on the blocking `match`, leaf `grind_using` then `arith()`, the decision tree as the failure).
+- 2026-12-01: [[invert-reads-reflection-registry]] (`invert` reads the `Reflection` registry, `Result` chains, guards under `all_bit`/`any_bit`), [[decidable-eq-parameterized-and-text-fields]] (`decidable_eq` at type formers and `DecEq`-only fields), [[derive-for-core-types]] (closed: `derive` itself rests on the core's hand laws, so the cycle stays; design §30).
 
 ## Updating this sheet
 

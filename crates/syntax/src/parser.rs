@@ -1078,6 +1078,18 @@ impl Parser {
         self.at_kw("induct") && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(TokKind::Ident(_)))
     }
 
+    /// `invert h;` or `invert h as …;`, read as [`Self::at_cases`] reads
+    /// `cases`: `invert` stays an ordinary identifier elsewhere.
+    fn at_invert(&self) -> bool {
+        self.at_kw("invert")
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.kind), Some(TokKind::Ident(_)))
+            && match self.toks.get(self.pos + 2).map(|t| &t.kind) {
+                Some(TokKind::Semi) => true,
+                Some(TokKind::Ident(word)) => word == "as",
+                _ => false,
+            }
+    }
+
     /// `cases h;` or `cases h as …;`: the word followed by a name and then
     /// `;` or `as`, so `cases` stays an ordinary identifier elsewhere
     /// (`cases(e, g)` in the tactic library).
@@ -4278,6 +4290,51 @@ impl Parser {
         // the block being every case that survives
         // (issues/cases-on-hypothesis-tactic.md). Packaged like `split_all`,
         // since the tests are only known from `h`'s elaborated type.
+        // `invert h;` / `invert h as x, hx;`: take `h` apart through the
+        // Boolean connectives, `Option`/`Bool::then` pipelines and
+        // registered reflections it states, the rest of the block seeing
+        // the parts (issues/invert-monadic-bool-pipelines.md).
+        if self.at_invert() {
+            let start = self.bump().span;
+            let (hypothesis, _) = self.ident("the hypothesis `invert` takes apart")?;
+            let mut names = Vec::new();
+            if self.eat_kw("as") {
+                loop {
+                    names.push(self.ident("a name for a part `invert` takes out")?.0);
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        break;
+                    }
+                    self.bump();
+                }
+            }
+            let semi = self.expect(&TokKind::Semi, "`;` after `invert h`")?;
+            let mut body_stmts = Vec::new();
+            let parsed = self.block_statements(&mut body_stmts)?;
+            let (body_result, ons) = match parsed {
+                Some(result) => (result, self.block_ons(Vec::new())?),
+                None => self.block_result_and_ons()?,
+            };
+            let close = self.expect(&TokKind::RBrace, "`}`")?;
+            let body = if body_stmts.is_empty() {
+                body_result
+            } else {
+                Expr {
+                    kind: ExprKind::Block(Box::new(Block { stmts: body_stmts, result: Box::new(body_result), ons: Vec::new(), span: semi.join(close) })),
+                    span: semi.join(close),
+                }
+            };
+            let result = Expr {
+                kind: ExprKind::App {
+                    head: Box::new(Expr { kind: ExprKind::Var(invert_head(&[hypothesis], &names)), span: start }),
+                    args: vec![body],
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span: start.join(close),
+            };
+            return Ok(Block { stmts, result: Box::new(result), ons, span: open.join(close) });
+        }
         if self.at_cases() {
             let start = self.bump().span;
             let (hypothesis, _) = self.ident("the hypothesis `cases` takes apart")?;
@@ -4938,6 +4995,7 @@ impl Parser {
                 || self.at_kw("split_all")
                 || self.at_induct()
                 || self.at_cases()
+                || self.at_invert()
                 || self.at_suffices()
                 || self.at_rewrite_stmt()
                 || self.at_kw("on")

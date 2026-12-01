@@ -19,6 +19,7 @@ import int;
 import algebra;
 import bitvec;
 import bitvec_div;
+import derive;
 
 record SInt(n: Nat) { bits: BitVec(n) }
 
@@ -125,16 +126,9 @@ fn SInt::max({n: Nat}, self a, b: SInt(n)) → SInt(n) { match a.lt_bit(b) { Tru
 designation < at SInt(n) := SInt::Lt
 designation <= at SInt(n) := SInt::Le
 
-instance(n: Nat, a, b: SInt(n)) Decide<SInt::Lt(a, b)> {
-    dec := a.bits.signed_lt_dec(b.bits),
-    bit := or_bit(a.bits.signed_lt_dec(b.bits)),
-    reflects := or_bit_reflects(a.bits.signed_lt_dec(b.bits)),
-}
-instance(n: Nat, a, b: SInt(n)) Decide<SInt::Le(a, b)> {
-    dec := a.bits.signed_le_dec(b.bits),
-    bit := or_bit(a.bits.signed_le_dec(b.bits)),
-    reflects := or_bit_reflects(a.bits.signed_le_dec(b.bits)),
-}
+// Decided as the word's signed order is (`derive`'s `decidable`).
+generate decidable(SInt::Lt);
+generate decidable(SInt::Le);
 
 // ---------------------------------------------------------------------------
 // Equality is the word's: an `SInt` is its bits.

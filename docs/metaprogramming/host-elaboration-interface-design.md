@@ -883,9 +883,9 @@ publishes all of them where the generator was invoked, or none.
   the statements are the same up to the names' case; `cong_proj` and
   `cong_run` differ, since the hand-written ones hold their non-`Tm` field
   fixed (`cong_proj(pr, p)`) where the generated one varies every field. The
-  library is not migrated in this round: the kernel model would import the
-  tactic protocol for five one-line lemmas, and its 46 call sites cite the
-  hand-written shapes.
+  library was not migrated in this round; it is since (2026-12-01, §30):
+  the kernel model runs `generate congruences(Tm)` and keeps only
+  `cong_proj`/`cong_run` by hand.
 - **Cost.** As for tactics: evaluating the generator between requests
   dominates, and each member then costs what the same declaration written in
   source costs. A generator's output is not imaged separately; the module's
@@ -1149,9 +1149,13 @@ additions serve it, and neither is specific to it:
   that is Heather source rather than a built declaration
   (`source_decl(name, text)` in `tactic.hthr`). When the group is
   published, `text` is parsed as module items and each `fn`, `theorem`,
-  `instance`, `inductive` or `record` in it is elaborated as the same item
-  written where the `generate` is, in order, inside the group's one
-  transaction (`HostMut::publish_source`). The `Decl`'s name labels its
+  `instance`, `inductive`, `record` or `register def` in it is elaborated
+  as the same item written where the `generate` is, in order, inside the
+  group's one transaction (`HostMut::publish_source`). `register def` is
+  the built-in prefix only (a generator named `register` in scope is not
+  run from source): what lets `decidable_eq` enter `T::same_reflection` in
+  the `Reflection` registry (`lib/std/tactic/reflect.hthr`) where its
+  caller sees that type. The `Decl`'s name labels its
   diagnostics; its parameters, result and body are not read. Decl form 5;
   the host reads the text front to back (`str_more`, `str_first`,
   `str_rest`), linear in its length, since `String`'s indexed reader is
@@ -1175,7 +1179,7 @@ additions serve it, and neither is specific to it:
   member is still the right form where the generator has terms in hand
   (a handle from a view, a `Numeral`), which source cannot spell.
 - **Refusals**: text that does not parse ("its source does not parse"), an
-  item other than the five above ("its source may hold only …"), and any
+  item other than the six above ("its source may hold only …"), and any
   refusal of a generated item, quoted. A refused item rolls back the whole
   group. Probes: `lib/_tests/std/tactic/derive_tests.hthr` (a recursive
   `tm_size` and a theorem citing it in one group, and the three refusals).
@@ -1188,7 +1192,96 @@ additions serve it, and neither is specific to it:
   computes by `same`. Before writing anything it views each field and
   refuses a function field, a dependent one, and a named field type with
   no `same_sound` in scope (naming the type and the generator run that
-  would give it one). Not yet: types with parameters (`Ctors` takes only
-  parameterless ones, §19) and `String`/`Char` fields (no `same` there).
+  would give it one). Types with parameters and `String`/`Char` fields
+  came after (§30).
   Adopted for `BVExpr` (`lib/std/tactic/bv_normalize.hthr`), whose
   hand-written `same` and 120-line `same_sound` it replaces.
+
+## 30. Generated instances with parameters; record and constructor laws (2026-12-01)
+
+- **`AsInstance` members may take parameters.** A member `Decl(AsInstance(class,
+  args, []), name, params, result, body)` with parameters is published as the
+  function `name(params) → result`, and its instance as `instance(x, …)
+  class<args…> { field := name(x, …).field, … }`: the parameters are the
+  instance's value binders (`docs/language/classes/value-generic-instances-design.md`),
+  their types leaves under the binders before them, and `args` are reified
+  under the last parameter rather than at the root. The parameters must be
+  explicit (the instance's fields call the function positionally); an
+  implicit one is refused. A parameterless member is the `def` it was.
+- **Keying a leaf carrier.** A written instance is keyed by its carrier's
+  spelling (`head_name`), and a generated carrier is spelled by a leaf, which
+  spells no head. `Classes::host_leaf_carrier` reads the head off the type
+  the leaf holds instead: the global at the head of its application spine,
+  by its qualified key and its name within its module (`Rat::Lt`), so
+  `Decide<Rat::Lt(x, y)>` generated is keyed, named (`Rat::Lt::Decide`) and
+  resolved exactly as the same instance written in source. A leaf whose
+  type has no global at its head falls back to the old route (an arrow is
+  still keyed as `#Fn`).
+- **The customer: `decidable(F)`** (`lib/std/tactic/derive.hthr`,
+  `issues/derive-decide-instances.md`). For `fn F(x: A, …) → Type { body }`
+  it opens `F`'s value (`Body`, then `Open` per `λ`), has the `:= infer`
+  search (`Synth`) find `Decide<body>`, and publishes the dictionary as `fn
+  F::decision(x, …) → Decide<F(x, …)>` with the instance above. The search
+  already reads through the connective instances, `Nat`/`Int` order and
+  equality, derived `Decide<a = b>` instances, and a definition one level
+  down whose own head has an instance. Refused: a body that does not decide,
+  naming the first part no instance decides, depth first (a `∀` by itself,
+  an implication by its sides); a non-definition. Because a view names a
+  global by its base name, the generator recovers the qualified spelling
+  `F::decision` needs as the member of a parameter's type that `Lookup`
+  resolves back to `F` (`Rat::Lt` from `x: Rat`), else the bare name.
+  Adopted for `Rat::Lt` (which had no instance), `SInt::Lt`/`Le`,
+  `Format::MaxEven`/`TieStays`/`Over`/`Under`, the last three replacing
+  hand-written `tie_stays_dec`/`over_dec`/`under_dec` bodies with
+  `decide<…>()`. Not adopted: `Format::over_dir_dec`/`under_dir_dec`, whose
+  callers' `match` abstracts the decision's own call out of a goal reached
+  through `project_dir_at`, which a dictionary projection no longer
+  exposes.
+- **`injections(T)` and `disjointness(T)`**, built members: `T::C_inj_f({…1},
+  {…2}, e: C(…1) = C(…2)): f1 = f2` per field, proved by `Inj` (§25), and
+  `T::C_ne_D({…1}, {…2}): ¬(C(…1) = D(…2))` per pair of constructors, `C`
+  declared first, proved by `λ e => absurd(e)` (`Absurd`). `False` comes
+  from the domain of `false_elim<T>`'s type: the name `False` in a term's
+  place is `Bool`'s constructor, and the kernel's empty type has no code to
+  apply.
+- **`ext(R)`**, written as source: `R::ext(a, b: R, f_eq: a.f = b.f, …): a
+  = b` over the relevant fields and `R::cong_f({a, b: R}, p: a = b): a.f =
+  b.f` per relevant field. A field's type is read off a `Cases` split of a
+  local `a: R` (records have no projection globals to infer, and `Ctors`
+  gives a dependent field no type). Irrelevant: a type at which two fresh
+  locals are `Defeq` (`∥A∥`, `True`), which needs no equation; a witness: a
+  type whose head unfolds, through definitions' bodies, to `IsTrue`, equated
+  by `witness_unique` after the relevant fields are substituted. Proof:
+  `match` both sides, `subst` each equation. Adopted for `Utf8`
+  (`utf8::bytes_injective`, a hand `j` over `is_true_unique`, becomes
+  `Utf8::ext`). `Char` and `String` are upstream of `derive` (it imports
+  them), so their `code_injective`/`chars_injective` stay by hand, as do
+  `list`'s `cons_inj`/`nil_ne_cons`.
+- **`decidable_eq` at parameters and text fields.** A field compares by its
+  type's own `same` where one with laws is in scope, else through its
+  `DecEq` instance: `dec_same(x, y)` (`or_bit` of `eq_dec`) with
+  `dec_same_self`/`dec_same_sound` from `or_bit_reflects`, all in
+  `derive.hthr`. So `Char` and `String` fields derive (`string.hthr` gains
+  the missing `DecEq<String>`), and so does a type with parameters, written
+  as its type former, `generate decidable_eq(λ (A: Type) => Tree<A>);`: a
+  bare `Tree` does not elaborate as a term, and the `λ`'s binders, opened
+  (`Open` on an `HLam`), give `Tree<A0>` to run `Ctors` on (it reads any
+  applied non-indexed inductive; §19's "parameterless" was about the bare
+  name). Every member takes `<A0: DecEq, …>`; a parameter-typed field and
+  any field type without a `same` go through `DecEq`; `same_reflects` passes
+  its laws as `λ`s at the applied type; and the `Decide` instance's `dec`
+  names `T::eq_dec` (a receiver call is ambiguous with `DecEq<T>`'s member
+  at a generic type).
+- **Why the core types still write their laws by hand**
+  (`issues/derive-for-core-types.md`, closed). `derive`'s own text needs
+  them: each string literal in a generator elaborates with `decide` at
+  `char::scalar` (so that instance precedes any generator), and `derive`
+  compares names with `String` equality, which is `string_eq_dec` over
+  `list_eq_dec` and `char_eq_dec`, i.e. `chars_injective`, `cons_eq`,
+  `nil_ne_cons`/`cong_head`/`cong_tail` and `code_injective`. Moving those
+  laws below a module that imports `derive` would put `tactic` and `derive`
+  in the closure of every module that compares characters or strings (52
+  import `char`), the opposite of small closures; a `String`-free protocol
+  would rewrite `tactic.hthr` and the host's string reads. A downstream
+  module restating them by generator would only duplicate the hand forms
+  the core still needs.

@@ -27,11 +27,16 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Destructuring:** `let ⟨a, b, c⟩ = h;` works on `And`, `Exists`, `Pair`,
   `Iff`, and records, **flattening right-nested `∧`/`∃`** (e.g. `∃ n, P(n) ∧ Q(n)`).
   Named/renamed form works in `let` and patterns: `let { witness := x, proof := hx } = h;`, `Cons(head := h, tail := t)`.
-- **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields;
+- **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
+  and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
+  where `Inv(…, jn, ln)` is expected) frames every field you do not write;
   record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
-  proposition params via locals, computation, and `evidence theorem` rules.
+  proposition params via locals, computation, and `evidence theorem` rules;
+  `lt: i < xs.len() := omega` (or `:= positivity`, `:= by t`) runs the tactic
+  at each call in the caller's hypotheses, so callers omit routine bounds
+  (override by name: `f(xs, i, lt := h)`).
 - **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
   duplicated into every use. Use for reused proofs instead of `let`.
 - **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`
@@ -42,15 +47,38 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   calc { a + 0 = a := refl, = b := h, }
   ```
 - **Derived congruences:** `generate congruences(T);` (`import derive;`) emits `T::cong_Ctor`.
+- **Derived constructor and record laws** (`import derive;`):
+  `generate injections(T);` emits `T::C_inj_f(e)` (`C(…) = C(…)` gives the
+  field `f`'s equation), `generate disjointness(T);` emits `T::C_ne_D()`
+  (`C` declared before `D`), and `generate ext(R);` emits `R::ext(a, b,
+  f_eq, …)` over a record's relevant fields (squashed and `IsTrue`-witness
+  fields are skipped) and `R::cong_f(p)`.
+- **Derived `Decide` for a proposition definition:** `generate decidable(F);`
+  (`import derive;`) for `fn F(…) → Type { body }` built from decidable parts
+  emits `F::decision` and `instance Decide<F(…)>`, so `decide` and `if F(x)`
+  reach `F` by name. Prefer it to a hand-written `F_dec`.
 - **Derived decidable equality:** `generate decidable_eq(T);` (`import derive;`)
   emits `T::same`, `same_self`, `same_sound`, `same_reflects`, `ne_of_same`,
   `eq_dec` and the `DecEq<T>`/`Decide<a = b>` instances (fields need their own
-  `same`: `Nat`, `Int`, `Bool`, or another derived type). Never hand-write that group.
+  `same`, as `Nat`, `Int`, `Bool` or another derived type have, or a `DecEq`
+  instance, as `Char`, `String` and `List<A>` have). A type with parameters is
+  written as its type former, `generate decidable_eq(λ (A: Type) => Tree<A>);`,
+  and derives at `Tree<A>` given `A: DecEq`. Never hand-write that group.
 - **Bool ↔ Prop (`Reflects(P, b)`):** build a guard's reflection from its parts
   with `reflects_and`/`reflects_or`/`reflects_not`/`reflects_imp`,
   `T::same_reflects`, `xs.all_bit_reflects(p, r)` (`∀ Mem`),
   `xs.any_bit_reflects(p, r)` (`∃ Mem`), `xs.member_reflects(a, T::same, T::same_reflects)`;
   read it with `reflects_elim` (guard ⇒ prop) / `reflects_intro` (prop ⇒ guard), retarget with `reflects_iff`.
+- **`by reflect(h)`** (`import reflect;`): proves the goal from `h` when the two
+  read as one statement through the registered reflections, either way round
+  (`xs.all_bit(λ a => a.same(k)) && b.same(c) = True` ⇔
+  `(∀ a, Mem(a, xs) → a = k) ∧ b = c`). Covers `&&`/`||`/`!`/`IsTrue`,
+  `all_bit`/`any_bit`, `member`, `Nat`/`Int`/`Bool` `same`, `Nat::leb`, and every
+  `generate decidable_eq(T)` (which registers `T::same_reflects`). Register a
+  test of your own with `register def …: Reflection = ReflectsBy(name_of(f),
+  name_of(P), arity, name_of(f_reflects));`. The iff laws it uses
+  (`Bool::and_true_iff`, `List::all_bit_true_iff`, `reflects_eq_true_iff(T::same,
+  T::same_reflects)`, …) also work in `simp_only`.
 
 ---
 
@@ -74,6 +102,15 @@ Prefer these over hand-written `j` motives:
   conjunctions/records of equations, constructor injectivity/disjointness,
   disequalities, and `False` goals).
   Variants: `by grind_with([lem(x)])`, `by grind_using(["List::append_assoc"], [])`.
+  `by grind_by(names, hints, t)` runs tactic `t` at a lemma premise nothing
+  else proves (e.g. `apply(…, assumption())`); wrap alternatives in
+  `complete(t)` so a proof that still has an unsolved hole is not taken.
+  List index goals: `by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())`
+  — `arith()` proves the laws' side conditions (`k ≠ i`, `i < xs.len()`) by
+  `omega` over the locals; put a composed list's length equation in a `let`.
+  `by grind_split(names, hints)`: `grind_using`, then `omega`, and where both
+  fail, a case split on the `match` the goal is stuck on (up to three deep);
+  its failure is the decision tree, one line per case.
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,
@@ -90,6 +127,13 @@ Prefer these over hand-written `j` motives:
 - **`cases h;` / `cases h as e1(a), e2(b);`:** inverts a stuck call equation
   (`f(x) = Some(y)`, `p(x) = True`) along `f`'s tests, refuting impossible arms
   and naming surviving equations/values. Giving `k` names stops after `k` splits.
+- **`invert h;` / `invert h as x, hx, …;`:** takes apart a checker's verdict or
+  pipeline result (`&&`/`||`/`!` verdicts, `and_then`/`map`/`Bool::then` results,
+  `all_bit`/`any_bit`, `Result::and_then`, constructor equations) into
+  propositions, reading guards through the `Reflection` registry `reflect` uses
+  (or `f_reflects` by name), under `all_bit`'s λ too (`a.same(b) = True` →
+  `a = b`); names go to witnesses and leftover parts in order
+  (docs/tactics/goal-combinators.md, `invert h`).
 - **`split_all; all_goals { tactic }`:** splits nested `if`/`match` blockers in
   both goal **and** hypotheses, closing contradictory arms.
 - **`induct f(x̄)`:** functional induction along any structural or `decreases`

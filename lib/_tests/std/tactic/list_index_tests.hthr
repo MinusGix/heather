@@ -1,0 +1,47 @@
+// Probes of list-index reasoning by `grind_by(laws, [], arith())`: the index
+// laws instantiated by matching, their arithmetic side conditions (`k ≠ i`,
+// `i < xs.len()`) proved by `omega` over the goal's locals
+// (issues/list-index-array-theory.md, docs/tactics/grind-design.md §11.7).
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat; import option; import list; import tactic; import grind;
+
+// Select-store: an update elsewhere is not seen, the disequality from an order.
+theorem update_other(xs: List<Nat>, i, j: Nat, f: Nat → Nat, before: j < i): xs.update(i, f).nth(j) = xs.nth(j) {
+    by grind_by(["List::nth_update_other"], [], arith())
+}
+
+// Append-index, left: a bound the locals imply, not state.
+theorem append_left(xs, ys: List<Nat>, i: Nat, room: i + 1 < xs.len()): (xs ++ ys).nth(i) = xs.nth(i) {
+    by grind_by(["List::nth_append_lt"], [], arith())
+}
+
+// Append-index, right.
+theorem append_right(xs, ys: List<Nat>, k: Nat, past: xs.len() + 2 <= k): (xs ++ ys).nth(k) = ys.nth(k - xs.len()) {
+    by grind_by(["List::nth_append_ge"], [], arith())
+}
+
+// Map-index and length preservation, no side condition.
+theorem map_index(xs: List<Nat>, f: Nat → Nat, i: Nat): xs.map(f).nth(i) = xs.nth(i).map(f) {
+    by grind_by(["List::nth_map"], [], arith())
+}
+
+theorem map_len(xs: List<Nat>, f: Nat → Nat): xs.map(f).len() = xs.len() {
+    by grind_by(["List::len_map"], [], arith())
+}
+
+// Composed: an update under an append, read below the updated slot. The
+// bound on the updated list's length comes from `len_update`, which the
+// locals give `omega` as an equation.
+theorem update_then_append(xs, ys: List<Nat>, i, j: Nat, f: Nat → Nat, before: j < i, inside: i < xs.len()):
+    (xs.update(i, f) ++ ys).nth(j) = xs.nth(j) {
+    let same_len = xs.len_update(i, f);
+    by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())
+}
+
+// The control: no bound in scope, so the side condition is not proved and
+// the lemma's instance is not added.
+// expect-error: premise 1: not proved
+theorem append_unbounded(xs, ys: List<Nat>, i: Nat): (xs ++ ys).nth(i) = xs.nth(i) {
+    by grind_by(["List::nth_append_lt"], [], arith())
+}

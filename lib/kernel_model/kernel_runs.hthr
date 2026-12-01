@@ -386,11 +386,11 @@ fn Tm::succs(n: Nat, t: Tm) → Tm {
 }
 
 theorem Tm::succs_succs(q, q2: Nat, x: Tm): Tm::succs(q, Tm::succs(q2, x)) = Tm::succs(q2 + q, x) {
-    match q { Zero => refl, Succ(k) => Tm::cong_succ(Tm::succs_succs(k, q2, x)) }
+    match q { Zero => refl, Succ(k) => Tm::cong_NSucc(Tm::succs_succs(k, q2, x)) }
 }
 
 theorem Tm::succs_inst(n: Nat, t: Tm, sub: Nat → Tm): Tm::succs(n, t).inst(sub) = Tm::succs(n, t.inst(sub)) {
-    match n { Zero => refl, Succ(m) => Tm::cong_succ(Tm::succs_inst(m, t, sub)) }
+    match n { Zero => refl, Succ(m) => Tm::cong_NSucc(Tm::succs_inst(m, t, sub)) }
 }
 
 theorem Tm::ctx_succs(n: Nat): Tm::Context(λ (t: Tm) => Tm::succs(n, t)) {
@@ -514,7 +514,7 @@ theorem Aff::term_inst(self t: Aff, u: Tm, sub: Nat → Tm): t.term(u).inst(sub)
         Leaf(q, path) => trans(Tm::succs_inst(q, path.apply(u), sub),
             j(path.apply_inst(sub, u), λ y p => Tm::succs(q, path.apply(u).inst(sub)) = Tm::succs(q, y), refl)),
         Lit(q) => Tm::succs_inst(q, NZero, sub),
-        Branch(a, b) => Tm::cong_pair(a.term_inst(u, sub), b.term_inst(u, sub)),
+        Branch(a, b) => Tm::cong_SPair(a.term_inst(u, sub), b.term_inst(u, sub)),
     }
 }
 
@@ -922,7 +922,7 @@ theorem Tm::sync_tail_sound(g: Nat, h, a: Tm, q: Nat, e: Tm::sync_tail(h.is_atom
                     λ y p => App(h, a).Reduces(Tm::succs(y, App(Fv(1), Fv(2)))),
                     Tm::reduces_trans(
                         Tm::reduces_map(λ (y: Tm) => App(h, y), Tm::ctx_app_arg(h), Tm::whnf_sound(g, a, w, ew)),
-                        Tm::reduces_eq(Tm::cong_app(h.is_atom_sound(1, eh), w.is_atom_sound(2, ea))))),
+                        Tm::reduces_eq(Tm::cong_App(h.is_atom_sound(1, eh), w.is_atom_sound(2, ea))))),
                 False => λ ea e4 => absurd(e4),
             }(refl, e3),
         }(refl, e2),

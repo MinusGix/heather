@@ -53,7 +53,7 @@ impl MismatchNotes<'_> {
     /// with an implicit already solved: the clash is said beside the
     /// mismatch if the gate refuses (issues/unifier-checked-assignment.md).
     pub(crate) fn note_check_clash(&self, cx: &Cx, got: &Type, expected: &Type, lvl: &Level, span: Span, clash: Option<application::SlotClash>) {
-        self.note_check_candidate(cx, got, expected, lvl, span, clash, None)
+        self.note_check_candidate(cx, got, expected, lvl, span, clash, None, None)
     }
 
     /// [`Self::note_check_mismatch`] for a written expression `e`. A call's
@@ -68,7 +68,14 @@ impl MismatchNotes<'_> {
             },
             _ => None,
         };
-        self.note_check_candidate(cx, got, expected, lvl, e.span, None, head.filter(|_| got != expected).cloned())
+        self.note_check_candidate(cx, got, expected, lvl, e.span, None, head.filter(|_| got != expected).cloned(), kept_field(e))
+    }
+
+    /// [`Self::note_check_mismatch`] at the expression `e` itself, so that a
+    /// field a record update kept is named if the gate refuses
+    /// ([`kept_field`]).
+    pub(crate) fn note_check_at(&self, cx: &Cx, e: &Expr, got: &Type, expected: &Type, lvl: &Level) {
+        self.note_check_candidate(cx, got, expected, lvl, e.span, None, None, kept_field(e))
     }
 
     /// The candidate itself, with the two optional additions to its message.
@@ -82,6 +89,7 @@ impl MismatchNotes<'_> {
         span: Span,
         clash: Option<application::SlotClash>,
         partial: Option<String>,
+        kept: Option<(String, String)>,
     ) {
         // **Recording is not probing** (`issues/elab-diagnostic-probe-cost.md`).
         // The conversion below used to run here, on every checking site of
@@ -107,6 +115,7 @@ impl MismatchNotes<'_> {
             level: lvl.clone(),
             clash,
             partial,
+            kept,
         });
     }
 
@@ -131,6 +140,7 @@ impl MismatchNotes<'_> {
             level,
             clash,
             partial,
+            kept,
         } = note;
         if self
             .goal_oracle()
@@ -174,6 +184,21 @@ impl MismatchNotes<'_> {
             return Some((MismatchNote::Spelled(msg), *span));
         }
         let (got_s, want_s, unfolds) = self.check_sides(cx, got, expected);
+        // A field a record update kept from its base, where the record
+        // expected is another instance of an indexed record (`st with { … }`
+        // at `ShiftInv(…, jn, ln)`): the field whose type mentions what
+        // changed is the one to give, so it is named.
+        if let (Some((field, base)), Some(g), Some(w)) = (kept, &got_s, &want_s)
+            && g != w
+        {
+            return Some((
+                MismatchNote::Spelled(format!(
+                    "`with` keeps `{field}` from {base}, whose type is `{g}`, but the record expected here needs `{w}`: \
+                     give `{field}` its new value in the `with` (`{field} = …`)"
+                )),
+                *span,
+            ));
+        }
         let note = match (got_s, want_s) {
             (Some(g), Some(w)) if g != w => MismatchNote::Spelled(format!(
                 "this has type `{g}`, but `{w}` is expected here{unfolds}{}{}{}{}",
@@ -596,5 +621,22 @@ mod differing_middle_tests {
         assert_eq!(differing_middle("g(abc, x)", "g(abd, x)"), Some(("abc", "abd")));
         assert_eq!(differing_middle("same", "same"), None);
         assert_eq!(differing_middle("ab", "abab"), Some(("ab", "abab")));
+    }
+}
+
+/// A field `with` kept from its base: `base.f` written at the base's own span
+/// (`Constructors::record_update_expr`), which no projection in source can
+/// be, since its text is longer than its receiver's. The field's name and the
+/// base as the message says it.
+fn kept_field(e: &Expr) -> Option<(String, String)> {
+    match &e.kind {
+        ExprKind::Dot { recv, name, args: None, .. } if recv.span == e.span => {
+            let base = match &recv.kind {
+                ExprKind::Var(b) => format!("`{b}`"),
+                _ => "the updated record".to_string(),
+            };
+            Some((name.clone(), base))
+        }
+        _ => None,
     }
 }

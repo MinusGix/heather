@@ -36,6 +36,7 @@ import morphism;
 import big_operator;
 import linarith;
 import mono_laws;
+import derive;
 export algebra::{Numeral};
 
 record Rat { num: Int, den: Pos<Nat> }
@@ -1570,6 +1571,10 @@ instance(x, y: Rat) Decide<Rat::Le(x, y)> {
     bit := x.le_bool(y),
     reflects := And(x.le_of_bool(y), x.not_le_of_bool(y)),
 }
+
+// `<` decides as its cross-product comparison does, `Int`'s `<`
+// (`derive`'s `decidable`).
+generate decidable(Rat::Lt);
 
 theorem Rat::apart_of_lt_bool(self x, y: Rat, h: x.lt_bool(y) = True): x.Apart(y) { Inl(x.lt_of_bool(y, h)) }
 theorem Rat::apart_of_gt_bool(self x, y: Rat, h: y.lt_bool(x) = True): x.Apart(y) { Inr(y.lt_of_bool(x, h)) }
