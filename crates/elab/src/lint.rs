@@ -223,6 +223,7 @@ pub(crate) fn check_item(item: &Item, source: &Source<'_>) -> Vec<Finding> {
 
 fn inductive(i: &heather_syntax::InductiveDecl, out: &mut Vec<Finding>) {
     i.valparams.iter().for_each(|p| param(p, out));
+    i.extends.iter().for_each(|r| class_ref(r, out));
     i.ctors.iter().for_each(|c| {
         c.fields.iter().for_each(|f| field(f, out));
         c.result.iter().for_each(|e| expr(e, out));

@@ -433,6 +433,14 @@ pub struct InductiveDecl {
     /// must be one `Nat` binder into bare `Type`. `None` for every unindexed
     /// declaration, whose grammar is unchanged.
     pub index: Option<Ty>,
+    /// `record R(p: Prog) extends P(p), Q as q { … }` — the record's
+    /// parents (docs/language/surface-records.md §6.4), each a [`ClassRef`]:
+    /// the parent record's name, its type arguments (`P<A>`), its value
+    /// arguments (`P(p)`, in [`ClassRef::index`]) and, for `as q`, the one
+    /// tag in [`ClassRef::path`]. The elaborator flattens the untagged ones'
+    /// fields ahead of the record's own, as a `class` does. Empty for every
+    /// declaration but a `record` that writes `extends`.
+    pub extends: Vec<ClassRef>,
     pub span: Span,
 }
 

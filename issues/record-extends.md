@@ -1,6 +1,6 @@
 ---
 title: Record composition: `record R extends P, Q { … }` (flattened, with sub-record projection)
-status: open
+status: closed
 labels: [frontend,syntax,records,design,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
@@ -46,3 +46,7 @@ round of its own.
 
 - **[[surface-records]]** owns the record lowering this flattens into.
 - **[[record-in-type-namespace]]** owns `R::P` as a type-namespaced member.
+
+## Log
+
+- 2026-12-01: LANDED (2ff683995, tree-sitter d3f4a4d78): `record R<A>(v) extends P, Q<A>(v), S as s { … }` flattens parents' fields ahead of the record's own (shared ancestor once; same name from two declarations, a redeclared inherited field, one ancestor at two instantiations, and computed/composite parent arguments refused by name), `as tag` is one real field, and `fn R::P(self r)` is generated for every untagged ancestor (transitive included) so `r.P().f` is `r.f` by refl and lemmas about `P` apply. `Inductive` carries `ancestors`/`field_owner`; module image bumped (0x29 / interface 0x23). A parent from another module has its field types re-qualified to its own scope. Tests: lib/_tests/lang/record_extends_tests.hthr, record_extends_client_tests.hthr. No library invariant converted: no `InvAt`-style composed record exists in lib/ yet. Remainder (computed arguments, inherited `Pos` facts, namespaced records, an exact scope walk) split to [[record-extends-residue]].

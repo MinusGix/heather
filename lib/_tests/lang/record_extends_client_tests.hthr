@@ -1,0 +1,19 @@
+// `extends` across a module boundary (docs/language/surface-records.md §6.4):
+// the parents come from record_extends_tests' image. `Kept`'s field type
+// names `Frame`, which this module declares again: an inherited field type
+// means what it meant where the parent was declared. Tests, not library
+// (docs/test-value-audit.md §4.5).
+import nat; import record_extends_tests;
+
+record Wing extends Region { open: Nat }
+
+theorem wing_frame(w: Wing): w.Frame().base = w.base { refl }
+theorem wing_region(w: Wing): w.Region().Budget() = w.Budget() { refl }
+theorem wing_spent(w: Wing): w.spent < w.cap + 1 { spent_below(w.Budget()) }
+
+record Frame { other: Nat }
+
+record Holder extends Kept { extra: Frame }
+
+theorem holder_frame(h: Holder): h.frame.base = h.Kept().frame.base { refl }
+theorem holder_extra(h: Holder): h.extra.other = h.extra.other { refl }

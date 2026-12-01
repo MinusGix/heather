@@ -33,8 +33,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x28";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x22";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x29";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x23";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1928,6 +1928,8 @@ fn put_inductive(w: &mut Writer, info: &Inductive) {
         w.option(m.index.as_ref(), |w, index| w.string(index));
         w.vec(&m.ctors, |w, k| w.u32(*k as u32));
     });
+    w.vec(&info.ancestors, put_class_ref);
+    w.vec(&info.field_owner, |w, owner| w.option(owner.as_ref(), |w, k| w.u32(*k as u32)));
 }
 
 fn get_inductive(r: &mut Reader<'_>) -> Result<Inductive, ModuleImageDecodeError> {
@@ -1952,6 +1954,8 @@ fn get_inductive(r: &mut Reader<'_>) -> Result<Inductive, ModuleImageDecodeError
             index: r.option(Reader::string)?,
             ctors: r.vec(|r| Ok(r.u32()? as usize))?,
         }))?,
+        ancestors: r.vec(get_class_ref)?,
+        field_owner: r.vec(|r| r.option(|r| Ok(r.u32()? as usize)))?,
     }))
 }
 
@@ -2280,6 +2284,15 @@ fn validate_inductive(info: &Inductive) -> Result<(), ModuleImageDecodeError> {
     }
     if let Some(IdxTy::Decl(index)) = &info.index_ty { validate_inductive(index)?; }
     if let Some(skel) = &info.skel { validate_inductive(skel)?; }
+    // A flattened record's owner table runs beside its one constructor's
+    // fields and points into its ancestors (docs/language/surface-records.md §6.4).
+    if !info.field_owner.is_empty()
+        && (info.ctors.len() != 1
+            || info.ctors[0].fields.len() != info.field_owner.len()
+            || info.field_owner.iter().flatten().any(|k| *k >= info.ancestors.len()))
+    {
+        return Err(ModuleImageDecodeError::InvalidStructure("record field/owner tables disagree"));
+    }
     // A group's members partition its family's constructors, one member per
     // constructor of the family's index type.
     if !info.members.is_empty() {

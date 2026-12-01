@@ -33,6 +33,11 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   and a last `.. := omega(h…)` closes the ones whose type moved (each with
   its old value bound under the field's name; docs/language/surface-records.md §6.5);
   record η is definitional (`R(r.a, r.b) = r` is `refl` for neutral `r`—never write `T::eta`).
+- **Record composition:** `record Inv(p: Prog) extends Shape(p), Frame { … }`
+  flattens the parents' fields into `Inv` (read `inv.f` directly, no chains);
+  `inv.Frame()` is the parent rebuilt, so a lemma about `Frame` applies to it
+  and `inv.Frame().f` is `inv.f` by `refl`. `extends Frame as fr` keeps a
+  nested field instead (docs/language/surface-records.md §6.4).
 - **Context factoring & evidence params:** `section<A>(ctx: Ctx) { … }` splices
   leading binders into every `fn`/`theorem` inside; `h: P := infer` discharges
   proposition params via locals, computation, and `evidence theorem` rules;

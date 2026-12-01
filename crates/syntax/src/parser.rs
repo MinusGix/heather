@@ -17,7 +17,9 @@
 //! codata  := "codata" name tyvars? vparams? "{" ctors? "}"
 //!                                     -- a coinductive declaration
 //!                                     (docs/inductives/codata-elaborator-design.md)
-//! record  := "record" name tyvars? "{" rfield ("," rfield)* ","? "}"
+//! record  := "record" name tyvars? vparams? ("extends" rparent ("," rparent)*)?
+//!            "{" rfield ("," rfield)* ","? "}"
+//! rparent := name ("<" type ("," type)* ">")? ("(" expr ("," expr)* ")")? ("as" name)?
 //! rfield  := name ":" type            -- a record field is always named
 //! class   := "class" name tyvars? ("extends" cref ("as" name)? ("," cref ("as" name)?)*)?
 //!            "{" rfield ("," rfield)* ","? "}"
@@ -2679,6 +2681,7 @@ impl Parser {
         }
         valparams.extend(written);
         let varies = self.varies_clause()?;
+        let extends = self.record_parents()?;
         self.expect(&TokKind::LBrace, "`{` (field list)")?;
         let mut fields = Vec::new();
         let mut facts = Vec::new();
@@ -2835,8 +2838,64 @@ impl Parser {
             is_record: true,
             is_codata: false,
             index: None,
+            extends,
             span,
         })
+    }
+
+    /// `extends P<A>(p), Q as q` after a record's head, or nothing
+    /// (docs/language/surface-records.md §6.4). A parent is a record applied
+    /// to its arguments as its type is written — `P`, `P<A>`, `P(p)`,
+    /// `P<A>(p)` — then optionally `as tag`. The value arguments land in
+    /// [`ClassRef::index`] and the tag in [`ClassRef::path`], the shape a
+    /// class's parent has, so the elaborator reads both the same way. Unlike
+    /// a class reference the angle brackets are optional: a record with no
+    /// type parameters is the common parent.
+    fn record_parents(&mut self) -> R<Vec<ClassRef>> {
+        let mut parents = Vec::new();
+        if !self.eat_kw("extends") {
+            return Ok(parents);
+        }
+        loop {
+            let (name, nsp) = self.qual_ident("a parent record (`extends Frame`)")?;
+            let mut span = nsp;
+            let mut args = Vec::new();
+            if matches!(self.peek(), TokKind::Lt) {
+                self.bump();
+                loop {
+                    args.push(self.with_record_lit(true, |p| p.ty())?);
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        break;
+                    }
+                    self.bump();
+                }
+                span = span.join(self.expect(&TokKind::Gt, "`>` to close the parent's type arguments")?);
+            }
+            let mut index = Vec::new();
+            if matches!(self.peek(), TokKind::LParen) {
+                self.bump();
+                while !matches!(self.peek(), TokKind::RParen) {
+                    index.push(self.with_record_lit(false, |p| p.expr())?);
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        break;
+                    }
+                    self.bump();
+                }
+                span = span.join(self.expect(&TokKind::RParen, "`)` to close the parent's arguments")?);
+            }
+            let mut path = Vec::new();
+            if self.eat_kw("as") {
+                let (tag, tag_span) = self.ident("the parent's field name after `as`")?;
+                path.push(tag);
+                span = span.join(tag_span);
+            }
+            parents.push(ClassRef { name, args, index, path, span });
+            if !matches!(self.peek(), TokKind::Comma) {
+                break;
+            }
+            self.bump();
+        }
+        Ok(parents)
     }
 
     /// `(p: T, …)` after a declaration name (and after its `<…>`), or nothing —
@@ -3074,6 +3133,7 @@ impl Parser {
             is_record: false,
             is_codata,
             index,
+            extends: Vec::new(),
             span: start.join(end),
         })
     }

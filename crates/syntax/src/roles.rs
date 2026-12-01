@@ -566,6 +566,9 @@ impl<'a> Walk<'a> {
                 if let Some(t) = &i.index {
                     self.ty(t);
                 }
+                for e in &i.extends {
+                    self.class_ref(e, i.span);
+                }
                 for c in &i.ctors {
                     for f in &c.fields {
                         self.ty(&f.ty);
