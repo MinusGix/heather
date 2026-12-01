@@ -422,15 +422,19 @@ impl Patterns<'_> {
         // not a call still refuses, and there is no such mention that
         // elaborates (a bare self-reference is already an error). A case
         // split inside the recursion (`recursion::guard_param`) hands its
-        // arms the enclosing guard, so its patterns may be deep.
+        // arms the enclosing guard, so its patterns may be deep. The scan is
+        // the self-call walk (`surface::walk_expr`), which enters blocks and
+        // nested matches: the positivity scan `inductive::expr_mentions`
+        // answers "yes" for any block, which refused every `if let` with a
+        // deep pattern on a parameter, since its branches are blocks.
         if let Some(dec) = crate::recursion::guard_param(cx, scrut_t, arms)
             && let Some(s) = cx.selfref.as_ref()
             && arms
                 .iter()
                 .any(|a| {
-                    crate::inductive::expr_mentions(&a.body, &s.name)
+                    crate::measure::mentions(&a.body, &s.name)
                         || (s.written_name != s.name
-                            && crate::inductive::expr_mentions(&a.body, &s.written_name))
+                            && crate::measure::mentions(&a.body, &s.written_name))
                 })
         {
             return err(
