@@ -1,0 +1,466 @@
+// `placement_sound`, from the body's simulation (docs/language/ownership-design.md
+// §3.2, §25): a placed program's run tracks level 2's at one fuel more.
+//
+// - **The fuel induction** (`ps_all`): level 2's run of a function at fuel
+//   `n` done gives the bytes level's at `n + 1` done, the answers related
+//   (`PSDone`). Its hypothesis gives the calls answered alike at every fuel
+//   below (`lower_at`): level 2's `Run::calls(k)` of a callee runs it at
+//   `k - 1`, the bytes level's `program_calls(k)` at `k - 1` too, and more
+//   fuel keeps a done run done (`run_settled`). A routine's run is
+//   `routine_sound`'s (placement_routine.hthr).
+// - **The other outcomes**: level 2 never exits and is going only at the
+//   world it started from (`run_calls_io_ok`, sound_call_spec.hthr), and the
+//   bytes level's history only grows (`run_ext`), so a going level-2 run is
+//   extended by the bytes level's.
+// - **What is taken as a hypothesis**: the routines of loops that keep
+//   their answer in their parameters (`KeptSound`: the body's `RetOut` does
+//   not fix where each argument lies in the loop's state). The body's
+//   simulation is placement_body's `body_sim_nil`, its stages `stages_of`.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_stages;
+import placement_body_defs;
+import placement_stages_all;
+import placement_body;
+import placement_routine;
+import sound_call_spec;
+import bytes_memory;
+import bytes_level;
+import bytes_level_fuel;
+import bytes_level_scope;
+import bytes_level_routines;
+import function_ir;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_calls;
+import linux_world;
+import function_ir_eval;
+
+// ---------------------------------------------------------------------------
+// The bytes level's history only grows
+
+fn RanExt<T>(r: x86_64_call_contract::Ran<T>, iof: T → Io, p: List<Exchange>) → Type {
+    match r { Done(v) => Extends((iof(v)).past, p), Exited(_, io) => Extends(io.past, p), Going(io) => Extends(io.past, p), Stuck(io) => Extends(io.past, p) }
+}
+
+theorem ext_weaken<T>(r: x86_64_call_contract::Ran<T>, iof: T → Io, p1, p2: List<Exchange>, e: Extends(p1, p2), h: RanExt(r, iof, p1)): RanExt(r, iof, p2) {
+    (match r as λ r0 => RanExt(r0, iof, p1) → RanExt(r0, iof, p2) {
+        Done(v) => λ h0 => extends_trans((iof(v)).past, p1, p2, h0, e),
+        Exited(_, io) => λ h0 => extends_trans(io.past, p1, p2, h0, e),
+        Going(io) => λ h0 => extends_trans(io.past, p1, p2, h0, e),
+        Stuck(io) => λ h0 => extends_trans(io.past, p1, p2, h0, e),
+    })(h)
+}
+
+theorem ext_then<T, U>(r: x86_64_call_contract::Ran<T>, iof: T → Io, p: List<Exchange>, h: RanExt(r, iof, p), k: T → x86_64_call_contract::Ran<U>, iog: U → Io,
+    hk: (v: T) → RanExt(k(v), iog, (iof(v)).past)): RanExt(r.then(k), iog, p)
+{
+    (match r as λ r0 => RanExt(r0, iof, p) → RanExt(r0.then(k), iog, p) {
+        Done(v) => λ h0 => ext_weaken(k(v), iog, (iof(v)).past, p, h0, hk(v)),
+        Exited(_, _) => λ h0 => h0,
+        Going(_) => λ h0 => h0,
+        Stuck(_) => λ h0 => h0,
+    })(h)
+}
+
+theorem ext_of<T>(o: Option<T>, io: Io): RanExt(Ran::of(o, io), λ (_: T) => io, io.past) {
+    match o { None => extends_refl(io.past), Some(_) => extends_refl(io.past) }
+}
+
+fn CallsExt(calls: Calls()) → Type {
+    (f: Nat) → (args: List<x86_64_call_contract::Value>) → (heap: x86_64_memory_contract::Heap) → (io: Io) → RanExt(calls(f, args, heap, io), λ (a: x86_64_call_contract::Answer) => a.io, io.past)
+}
+
+theorem ext_exchanged(io: Io, cmd: LinuxCmd<Nat>, answer: cmd.Resp()): Extends((io.exchanged(cmd, answer)).past, io.past) { Exists([Exchange(cmd, answer)], refl) }
+
+theorem read_landed_ext(blocks: Blocks, c: Config, fd: BitVec(64), loc: Loc, n, result: Nat, answer: ReadResult):
+    RanExt(read_landed(blocks, c, fd, loc, n, result, answer), λ (c2: Config) => c2.io, c.io.past)
+{
+    match answer {
+        ReadBytes(bytes) => ext_then(Ran::of(c.memory.put(blocks.written, loc, Piece::plain(bytes.take(n))), c.io), λ (_: x86_64_memory_contract::Heap) => c.io, c.io.past,
+            ext_of(c.memory.put(blocks.written, loc, Piece::plain(bytes.take(n))), c.io), λ (m: x86_64_memory_contract::Heap) =>
+                x86_64_call_contract::Done(Config(c.locals.set_word(result, word_value(count_word(bytes.take(n).len()))), m, c.io.exchanged(ReadCmd(fd, n), ReadBytes(bytes)))),
+            λ (c2: Config) => c2.io, λ m => ext_exchanged(c.io, ReadCmd(fd, n), ReadBytes(bytes))),
+        ReadFailed(errno) => ext_then(Ran::of(c.memory.put(blocks.written, loc, Piece::undefined(n)), c.io), λ (_: x86_64_memory_contract::Heap) => c.io, c.io.past,
+            ext_of(c.memory.put(blocks.written, loc, Piece::undefined(n)), c.io), λ (m: x86_64_memory_contract::Heap) =>
+                x86_64_call_contract::Done(Config(c.locals.set_word(result, word_value(errno_word(errno))), m, c.io.exchanged(ReadCmd(fd, n), ReadFailed(errno)))),
+            λ (c2: Config) => c2.io, λ m => ext_exchanged(c.io, ReadCmd(fd, n), ReadFailed(errno))),
+    }
+}
+
+theorem write_landed_ext(c: Config, fd: BitVec(64), bytes: List<BitVec(8)>, result: Nat, answer: WriteResult):
+    RanExt(write_landed(c, fd, bytes, result, answer), λ (c2: Config) => c2.io, c.io.past)
+{
+    match answer {
+        Wrote(count) => ext_exchanged(c.io, WriteCmd(fd, bytes), Wrote(count)),
+        WriteFailed(errno) => ext_exchanged(c.io, WriteCmd(fd, bytes), WriteFailed(errno)),
+    }
+}
+
+theorem sys_ext(call: SysCall, blocks: Blocks, c: Config): RanExt(call.run(blocks, c), λ (c2: Config) => c2.io, c.io.past) {
+    match call {
+        Read(fd, buf, len, result) => ext_then(Ran::of(c.locals.refs(buf), c.io), λ (_: Loc) => c.io, c.io.past, ext_of(c.locals.refs(buf), c.io),
+            λ (loc: Loc) => read_into(blocks, c, c.locals.word(fd), loc, c.locals.word(len).toNat(), result), λ (c2: Config) => c2.io,
+            λ loc => match c.memory.open(blocks, loc, c.locals.word(len).toNat()) as λ b =>
+                    RanExt(match b as λ _ => x86_64_call_contract::Ran<Config> { False => x86_64_call_contract::Stuck(c.io),
+                        True => read_landed(blocks, c, c.locals.word(fd), loc, c.locals.word(len).toNat(), result, c.io.world(c.io.past, ReadCmd(c.locals.word(fd), c.locals.word(len).toNat()))) },
+                        λ (c2: Config) => c2.io, c.io.past) {
+                False => extends_refl(c.io.past),
+                True => read_landed_ext(blocks, c, c.locals.word(fd), loc, c.locals.word(len).toNat(), result, c.io.world(c.io.past, ReadCmd(c.locals.word(fd), c.locals.word(len).toNat()))),
+            }),
+        Write(fd, buf, len, result) => ext_then(Ran::of(c.locals.refs(buf), c.io), λ (_: Loc) => c.io, c.io.past, ext_of(c.locals.refs(buf), c.io),
+            λ (loc: Loc) => Ran::of(c.memory.read_bytes(loc, c.locals.word(len).toNat()), c.io).then(λ (bytes: List<BitVec(8)>) =>
+                write_landed(c, c.locals.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)))), λ (c2: Config) => c2.io,
+            λ loc => ext_then(Ran::of(c.memory.read_bytes(loc, c.locals.word(len).toNat()), c.io), λ (_: List<BitVec(8)>) => c.io, c.io.past,
+                ext_of(c.memory.read_bytes(loc, c.locals.word(len).toNat()), c.io), λ (bytes: List<BitVec(8)>) =>
+                    write_landed(c, c.locals.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes))), λ (c2: Config) => c2.io,
+                λ bytes => write_landed_ext(c, c.locals.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes))))),
+    }
+}
+
+fn StepExt(step: Nat → Config → x86_64_call_contract::Ran<Config>) → Type { (n: Nat) → (c: Config) → RanExt(step(n, c), λ (c2: Config) => c2.io, c.io.past) }
+
+fn LaterExt(later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>) → Type {
+    (st: List<x86_64_call_contract::Value>) → (m: x86_64_memory_contract::Heap) → (io: Io) → RanExt(later(st, m, io), λ (e: Ended) => e.io, io.past)
+}
+
+theorem loop_pass_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat,
+    later: List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → x86_64_call_contract::Ran<Ended>, le: LaterExt(later)):
+    LaterExt(bytes_level::loop_pass(step, params, exit, next, fuel, later))
+{
+    λ st m io => ext_then(Ran::of(pass_locals(params, st), io), λ (_: Locals) => io, io.past, ext_of(pass_locals(params, st), io),
+        λ (l: Locals) => (step(fuel, Config(l, m, io))).then(λ (after: Config) => Ran::of(read_values(next, after.locals), after.io).then(λ (more: List<x86_64_call_contract::Value>) =>
+            match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
+                False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) })), λ (e: Ended) => e.io,
+        λ l => ext_then(step(fuel, Config(l, m, io)), λ (c2: Config) => c2.io, io.past, se(fuel, Config(l, m, io)),
+            λ (after: Config) => Ran::of(read_values(next, after.locals), after.io).then(λ (more: List<x86_64_call_contract::Value>) =>
+                match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
+                    False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }), λ (e: Ended) => e.io,
+            λ after => ext_then(Ran::of(read_values(next, after.locals), after.io), λ (_: List<x86_64_call_contract::Value>) => after.io, after.io.past,
+                ext_of(read_values(next, after.locals), after.io), λ (more: List<x86_64_call_contract::Value>) =>
+                    match after.locals.words(1, exit).head_bit() as λ _ => x86_64_call_contract::Ran<Ended> {
+                        False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, λ (e: Ended) => e.io,
+                λ more => match after.locals.words(1, exit).head_bit() as λ b =>
+                        RanExt(match b as λ _ => x86_64_call_contract::Ran<Ended> {
+                            False => later(more, after.memory, after.io), True => x86_64_call_contract::Done(Ended(more, after.memory, after.io)) }, λ (e: Ended) => e.io, after.io.past) {
+                    False => le(more, after.memory, after.io),
+                    True => extends_refl(after.io.past),
+                })))
+}
+
+theorem loop_later_ext(step: Nat → Config → x86_64_call_contract::Ran<Config>, se: StepExt(step), params: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    LaterExt(bytes_level::loop_later(step, params, exit, next, fuel))
+{
+    match fuel {
+        Zero => λ st m io => extends_refl(io.past),
+        Succ(rest) => loop_pass_ext(step, se, params, exit, next, rest, bytes_level::loop_later(step, params, exit, next, rest), loop_later_ext(step, se, params, exit, next, rest)),
+    }
+}
+
+theorem body_ext(body: bytes_level::Body, blocks: Blocks, calls: Calls(), ce: CallsExt(calls)): (fuel: Nat) → (c: Config) →
+    RanExt(bytes_level::Body::run(body, blocks, calls, fuel, c), λ (c2: Config) => c2.io, c.io.past)
+{
+    match body {
+        Leaf(instrs) => λ fuel c => match e: run_instrs(blocks, instrs, c) as λ o => RanExt(Ran::of(o, c.io), λ (c2: Config) => c2.io, c.io.past) {
+            None => extends_refl(c.io.past),
+            Some(c2) => j(sym(run_instrs_io(blocks, instrs, c, c2, e)), λ i _ => Extends(i.past, c.io.past), extends_refl(c.io.past)),
+        },
+        Seq(first, rest) => λ fuel c => ext_then(bytes_level::Body::run(first, blocks, calls, fuel, c), λ (c2: Config) => c2.io, c.io.past, body_ext(first, blocks, calls, ce, fuel, c),
+            λ (mid: Config) => bytes_level::Body::run(rest, blocks, calls, fuel, mid), λ (c2: Config) => c2.io, λ mid => body_ext(rest, blocks, calls, ce, fuel, mid)),
+        Branch(condition, yes, no) => λ fuel c => match c.locals.words(1, condition).head_bit() as λ b =>
+                RanExt(match b as λ _ => x86_64_call_contract::Ran<Config> { True => bytes_level::Body::run(yes, blocks, calls, fuel, c), False => bytes_level::Body::run(no, blocks, calls, fuel, c) },
+                    λ (c2: Config) => c2.io, c.io.past) {
+            True => body_ext(yes, blocks, calls, ce, fuel, c),
+            False => body_ext(no, blocks, calls, ce, fuel, c),
+        },
+        Call(callee, arguments, results) => λ fuel c => ext_then(Ran::of(read_values(arguments, c.locals), c.io), λ (_: List<x86_64_call_contract::Value>) => c.io, c.io.past,
+            ext_of(read_values(arguments, c.locals), c.io), λ (args: List<x86_64_call_contract::Value>) => (calls(callee, args, c.memory, c.io)).then(λ (answer: x86_64_call_contract::Answer) =>
+                Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) => x86_64_call_contract::Done(Config(l, answer.heap, answer.io)))), λ (c2: Config) => c2.io,
+            λ args => ext_then(calls(callee, args, c.memory, c.io), λ (a: x86_64_call_contract::Answer) => a.io, c.io.past, ce(callee, args, c.memory, c.io),
+                λ (answer: x86_64_call_contract::Answer) => Ran::of(bind_values(results, answer.words, c.locals), answer.io).then(λ (l: Locals) =>
+                    x86_64_call_contract::Done(Config(l, answer.heap, answer.io))), λ (c2: Config) => c2.io,
+                λ answer => ext_then(Ran::of(bind_values(results, answer.words, c.locals), answer.io), λ (_: Locals) => answer.io, answer.io.past,
+                    ext_of(bind_values(results, answer.words, c.locals), answer.io), λ (l: Locals) => x86_64_call_contract::Done(Config(l, answer.heap, answer.io)), λ (c2: Config) => c2.io,
+                    λ l => extends_refl(answer.io.past)))),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ fuel c => ext_then(Ran::of(read_values(inputs, c.locals), c.io), λ (_: List<x86_64_call_contract::Value>) => c.io, c.io.past,
+            ext_of(read_values(inputs, c.locals), c.io), λ (state: List<x86_64_call_contract::Value>) =>
+                (bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel, state, c.memory, c.io)).then(λ (end: Ended) =>
+                    Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io)))), λ (c2: Config) => c2.io,
+            λ state => ext_then(bytes_level::loop_run(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel, state, c.memory, c.io),
+                λ (e: Ended) => e.io, c.io.past,
+                loop_pass_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, exit, next, fuel,
+                    bytes_level::loop_later(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), parameters, exit, next, fuel),
+                    loop_later_ext(λ (n: Nat) (pass: Config) => bytes_level::Body::run(inner, blocks, calls, n, pass), λ n pass => body_ext(inner, blocks, calls, ce, n, pass), parameters, exit, next, fuel),
+                    state, c.memory, c.io),
+                λ (end: Ended) => Ran::of(bind_values(outputs, end.state, c.locals), end.io).then(λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io))), λ (c2: Config) => c2.io,
+                λ end => ext_then(Ran::of(bind_values(outputs, end.state, c.locals), end.io), λ (_: Locals) => end.io, end.io.past, ext_of(bind_values(outputs, end.state, c.locals), end.io),
+                    λ (l: Locals) => x86_64_call_contract::Done(Config(l, end.memory, end.io)), λ (c2: Config) => c2.io, λ l => extends_refl(end.io.past)))),
+        Sys(call) => λ fuel c => sys_ext(call, blocks, c),
+        Exit(_) => λ fuel c => extends_refl(c.io.past),
+    }
+}
+
+theorem routine_ext(r: Routine, blocks: Blocks, calls: Calls(), ce: CallsExt(calls), fuel: Nat, args: List<x86_64_call_contract::Value>, heap: x86_64_memory_contract::Heap, io: Io):
+    RanExt(r.call(blocks, calls, fuel, args, heap, io), λ (a: x86_64_call_contract::Answer) => a.io, io.past)
+{
+    ext_then(Ran::of(bind_values(r.parameters, args, Locals::empty()), io), λ (_: Locals) => io, io.past, ext_of(bind_values(r.parameters, args, Locals::empty()), io),
+        λ (l: Locals) => (bytes_level::Body::run(r.body, blocks, calls, fuel, Config(l, heap, io))).then(λ (after: Config) =>
+            Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<x86_64_call_contract::Value>) => x86_64_call_contract::Done(x86_64_call_contract::Answer(words, after.memory, after.io)))),
+        λ (a: x86_64_call_contract::Answer) => a.io,
+        λ l => ext_then(bytes_level::Body::run(r.body, blocks, calls, fuel, Config(l, heap, io)), λ (c2: Config) => c2.io, io.past, body_ext(r.body, blocks, calls, ce, fuel, Config(l, heap, io)),
+            λ (after: Config) => Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<x86_64_call_contract::Value>) =>
+                x86_64_call_contract::Done(x86_64_call_contract::Answer(words, after.memory, after.io))), λ (a: x86_64_call_contract::Answer) => a.io,
+            λ after => ext_then(Ran::of(read_values(r.results, after.locals), after.io), λ (_: List<x86_64_call_contract::Value>) => after.io, after.io.past,
+                ext_of(read_values(r.results, after.locals), after.io), λ (words: List<x86_64_call_contract::Value>) =>
+                    x86_64_call_contract::Done(x86_64_call_contract::Answer(words, after.memory, after.io)), λ (a: x86_64_call_contract::Answer) => a.io, λ words => extends_refl(after.io.past))))
+}
+
+theorem program_ext(routines: List<Routine>, blocks: Blocks, fuel: Nat): CallsExt(program_calls(routines, blocks, fuel)) {
+    match fuel {
+        Zero => λ f args heap io => extends_refl(io.past),
+        Succ(rest) => λ f args heap io => match routines.nth(f) as λ o =>
+                RanExt(match o as λ _ => x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
+                    None => x86_64_call_contract::Stuck(io), Some(routine) => routine.call(blocks, program_calls(routines, blocks, rest), rest, args, heap, io) },
+                    λ (a: x86_64_call_contract::Answer) => a.io, io.past) {
+            None => extends_refl(io.past),
+            Some(routine) => routine_ext(routine, blocks, program_calls(routines, blocks, rest), program_ext(routines, blocks, rest), rest, args, heap, io),
+        },
+    }
+}
+
+theorem run_ext(p: Program, blocks: Blocks, fuel, f: Nat, args: List<x86_64_call_contract::Value>, heap: x86_64_memory_contract::Heap, io: Io):
+    Extends((bytes_level::run(p, blocks, fuel, f, args, heap, io)).past(), io.past)
+{
+    (match bytes_level::run(p, blocks, fuel, f, args, heap, io) as λ r0 => RanExt(r0, λ (a: x86_64_call_contract::Answer) => a.io, io.past) → Extends(r0.past(), io.past) {
+        Done(_) => λ h => h,
+        Exited(_, _) => λ h => h,
+        Going(_) => λ h => h,
+        Stuck(_) => λ h => h,
+    })(program_ext(p.routines, blocks, fuel, f, args, heap, io))
+}
+
+// ---------------------------------------------------------------------------
+// Level 2's run never exits, and is going only where it started
+
+theorem run_of_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: body::Callees(tys), prim: Nat → Bool, fuel, g: Nat, vs: List<level2::Value(tys)>,
+    h: level2::Heap(tys), io: Io): Ran::IoOk(tys, io, Run::of(tys, strs, fns, w, prim, fuel, g, vs, h, io))
+{
+    match prim(g) {
+        True => match Value::get_all(tys, strs, h, vs) { Some(_) => refl, None => trivial },
+        False => body_run_io_ok(tys, strs, fns, Run::calls(tys, strs, fns, w, prim, fuel),
+            run_calls_io_ok(tys, strs, fns, w, prim, fuel),
+            Act(Value::lent(tys, (fns(g)).sig.params, vs), h.len()), g, (fns(g)).body,
+            Mach(h, REnv(Cell::args(tys, (fns(g)).sig.params, vs), Nil), io),
+            λ rs m2 => level2::Done(level2::Answer(rs, m2.heap, m2.io)),
+            λ _ m2 => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
+            λ _ _ eio => eio,
+            λ _ _ eio => eio),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The program's routines
+
+theorem place_all_nth(tys: Nat → Type, cx: PCx(tys), fs: List<Func>): (rs: List<Routine>) → place_all(tys, cx, fs) = Some(rs) → (g: Nat) → (f: Func) → fs.nth(g) = Some(f) →
+    Exists<Routine>(λ r => (rs.nth(g) = Some(r)) ∧ (f.place(tys, cx) = Some(r)))
+{
+    match fs {
+        Nil => λ rs e g f e2 => absurd(e2),
+        Cons(f0, rest) => λ rs e => {
+            have s1: Exists<Routine>(λ r0 => (f0.place(tys, cx) = Some(r0)) ∧ ((place_all(tys, cx, rest).map(λ (rs2: List<Routine>) => Cons(r0, rs2))) = Some(rs))) =
+                Option::and_then_some(f0.place(tys, cx), λ (r0: Routine) => place_all(tys, cx, rest).map(λ (rs2: List<Routine>) => Cons(r0, rs2)), rs, e);
+            have s2: Exists<List<Routine>>(λ rs2 => (place_all(tys, cx, rest) = Some(rs2)) ∧ (Cons(s1.witness, rs2) = rs)) =
+                map_some(place_all(tys, cx, rest), λ (rs2: List<Routine>) => Cons(s1.witness, rs2), rs, s1.proof.right);
+            λ g => match g {
+                Zero => λ f e2 => Exists(s1.witness, ⟨trans(cong_fn(λ (l: List<Routine>) => l.nth(0), sym(s2.proof.right)), refl),
+                    j(Option::some_inj(f0, f, e2), λ y _ => y.place(tys, cx) = Some(s1.witness), s1.proof.left)⟩),
+                Succ(g1) => λ f e2 => {
+                    have ih: Exists<Routine>(λ r => (s2.witness.nth(g1) = Some(r)) ∧ (f.place(tys, cx) = Some(r))) = place_all_nth(tys, cx, rest, s2.witness, s2.proof.left, g1, f, e2);
+                    Exists(ih.witness, ⟨trans(cong_fn(λ (l: List<Routine>) => l.nth(Succ(g1)), sym(s2.proof.right)), ih.proof.left), ih.proof.right⟩)
+                },
+            }
+        },
+    }
+}
+
+theorem nth_below<A>(xs: List<A>): (i: Nat) → i < xs.len() → Exists<A>(λ x => (xs.nth(i) = Some(x))) {
+    match xs {
+        Nil => λ i lt => false_elim(omega(lt)),
+        Cons(x, rest) => λ i => match i {
+            Zero => λ _ => Exists(x, refl),
+            Succ(i1) => λ lt => nth_below(rest, i1, omega(lt)),
+        },
+    }
+}
+
+theorem routine_call_of(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, args: List<x86_64_call_contract::Value>, heap: x86_64_memory_contract::Heap, io: Io,
+    a: x86_64_call_contract::Answer, rr: RoutineRan(r, blocks, calls, fuel, args, heap, io, a)): r.call(blocks, calls, fuel, args, heap, io) = x86_64_call_contract::Done(a)
+{
+    let K3 = λ (words: List<x86_64_call_contract::Value>) => x86_64_call_contract::Done(x86_64_call_contract::Answer(words, rr.after.memory, rr.after.io));
+    let K2 = λ (after: Config) => Ran::of(read_values(r.results, after.locals), after.io).then(λ (words: List<x86_64_call_contract::Value>) =>
+        x86_64_call_contract::Done(x86_64_call_contract::Answer(words, after.memory, after.io)));
+    let K1 = λ (l: Locals) => (bytes_level::Body::run(r.body, blocks, calls, fuel, Config(l, heap, io))).then(K2);
+    trans(cong_fn(λ (o: Option<Locals>) => Ran::of(o, io).then(K1), rr.bound),
+        trans(cong_fn(λ (x: x86_64_call_contract::Ran<Config>) => x.then(K2), rr.ran),
+            trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => Ran::of(o, rr.after.io).then(K3), rr.read),
+                cong_fn(λ (x: x86_64_call_contract::Answer) => x86_64_call_contract::Done(x),
+                    eq2(λ (m: x86_64_memory_contract::Heap) (i: Io) => x86_64_call_contract::Answer(a.words, m, i), sym(rr.heaped), sym(rr.world))))))
+}
+
+// ---------------------------------------------------------------------------
+// The fuel induction
+
+// The body's simulation from no frames (placement_body), its stages from the calls related.
+theorem sim_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool): SimAll(tys, strs, fns, prim) {
+    λ call calls blocks lower act me sig tail rp lo hi lv msig placed fuel b e next out g inj m c rel hn av y yld rsat a ran fb =>
+        body_sim_nil(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, stages_of(tys, strs, sl, laid, fns, prim, call, calls, blocks, lower), lv, msig, placed,
+            fuel, b, e, next, out, g, inj, m, c, rel, hn, av, y, yld, rsat, a, ran, fb)
+}
+
+fn PSDone(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Callees(tys), prim: Nat → Bool, placed: Program, n: Nat) → Type {
+    (blocks: Blocks) → (g: Nat) → g < fs.len() → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) →
+    (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) →
+    ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
+    (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
+    (a: level2::Answer(tys)) → Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io) = level2::Done(a) →
+    Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
+        AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2))
+}
+
+theorem or_false(a, b: Bool, e: (a || b) = False): (a = False) ∧ (b = False) {
+    (match a as λ x => (x || b) = False → (x = False) ∧ (b = False) { True => λ f => absurd(f), False => λ h => ⟨refl, h⟩ })(e)
+}
+
+// The calls answered alike at every fuel at most `n`, against the
+// program's routines at `n`, from the induction below `n`.
+theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Callees(tys), prim: Nat → Bool, placed: Program, blocks: Blocks, n: Nat,
+    below: (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)):
+    (k1: Nat) → k1 <= n → CallsLower(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), Run::calls(tys, strs, funcs_at(fs), w, prim, k1), blocks, program_calls(placed.routines, blocks, n))
+{
+    λ k1 le g npp vs h io inj hb args hi low fit wl ds ra cod a ran => {
+        have parts: ((prim(g) = False) ∧ (fs.len().leb(g) = False)) = or_false(prim(g), fs.len().leb(g), npp);
+        have glt: (g < fs.len()) = {
+            let nl: ¬(fs.len() <= g) = λ le2 => absurd(trans(sym(Nat::leb_true(fs.len(), g, le2)), parts.right));
+            omega(nl)
+        };
+        have cd: Exists<Nat>(λ k2 => (k1 = Succ(k2)) ∧ ((funcs_at(fs)(g)).run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, k2), g, vs, h, io) = level2::Done(a))) =
+            calls_done(tys, strs, funcs_at(fs), w, prim, k1, g, vs, h, io, a, parts.left, ran);
+        let k2 = cd.witness;
+        have ek: (k1 = Succ(k2)) = cd.proof.left;
+        have rof: (Run::of(tys, strs, funcs_at(fs), w, prim, k2, g, vs, h, io) = level2::Done(a)) = j(sym(parts.left), λ b _ => (match b as λ _ => level2::Ran(tys) {
+                True => Run::prim(tys, strs, w, g, vs, h, io),
+                False => (funcs_at(fs)(g)).run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, k2), g, vs, h, io),
+            }) = level2::Done(a), cd.proof.right);
+        have lt2: (k2 < n) = omega(le, ek);
+        have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
+                AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
+            below(k2, lt2, blocks, g, glt, parts.left, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, rof);
+        have settled: (bytes_level::run(placed, blocks, k2 + 1, g, args, hb, io)).Below(bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io)) =
+            run_settled(placed, blocks, k2 + 1, g, args, hb, io, n - (k2 + 1));
+        have done: (bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io) = x86_64_call_contract::Done(pd.witness)) =
+            j(pd.proof.left, λ x _ => x.Below(bytes_level::run(placed, blocks, (k2 + 1) + (n - (k2 + 1)), g, args, hb, io)), settled);
+        have en: ((k2 + 1) + (n - (k2 + 1)) = n) = omega(lt2);
+        Exists(pd.witness, ⟨trans(sym(cong_fn(λ (m: Nat) => bytes_level::run(placed, blocks, m, g, args, hb, io), en)), done), pd.proof.right⟩)
+    }
+}
+
+theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), w: body::Callees(tys), prim: Nat → Bool,
+    fs: List<Func>, kept: KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim), placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    n: Nat, below: (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)): PSDone(tys, strs, fs, w, prim, placed, n)
+{
+    λ blocks g glt np vs h io inj hb args hi low fit wl ds ra cod a ran => {
+        let cx = stage_cx(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()));
+        have pa: Exists<List<Routine>>(λ rs => (place_all(tys, cx, fs) = Some(rs)) ∧ (Program(rs) = placed)) =
+            map_some(place_all(tys, cx, fs), λ (rs: List<Routine>) => Program(rs), placed, hplace);
+        let rs = pa.witness;
+        have fx: Exists<Func>(λ f => (fs.nth(g) = Some(f))) = nth_below(fs, g, glt);
+        let f = fx.witness;
+        have fg: (funcs_at(fs)(g) = f) = cong_fn(λ (o: Option<Func>) => o.unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))), fx.proof);
+        have rx: Exists<Routine>(λ r => (rs.nth(g) = Some(r)) ∧ (f.place(tys, cx) = Some(r))) = place_all_nth(tys, cx, fs, rs, pa.proof.left, g, f, fx.proof);
+        let r = rx.witness;
+        have ran1: (f.run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, n), g, vs, h, io) = level2::Done(a)) =
+            j(fg, λ ff _ => ff.run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, n), g, vs, h, io) = level2::Done(a),
+                j(np, λ b _ => (match b as λ _ => level2::Ran(tys) {
+                    True => Run::prim(tys, strs, w, g, vs, h, io),
+                    False => (funcs_at(fs)(g)).run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, n), g, vs, h, io),
+                }) = level2::Done(a), ran));
+        have rg: RoutineGoal(tys, strs, f.sig, r, blocks, program_calls(rs, blocks, n), n, args, hb, io, inj, h, a) =
+            routine_sound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), sim_of(tys, strs, sl, laid, funcs_at(fs), prim_or_past(prim, fs.len())), w, prim, kept,
+                f, g, fg, np, r, rx.proof.right, blocks, program_calls(rs, blocks, n), n,
+                j(sym(pa.proof.right), λ q _ => (k1: Nat) → k1 <= n → CallsLower(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), Run::calls(tys, strs, funcs_at(fs), w, prim, k1), blocks,
+                    program_calls(q.routines, blocks, n)), lower_at(tys, strs, fs, w, prim, placed, blocks, n, below)),
+                vs, h, io, inj, hb, args, hi, low, fit, j(fg, λ ff _ => WritesLent(tys, inj, blocks, ff.sig.params, vs), wl), ds, ra,
+                j(fg, λ ff _ => Dyn::Coded(tys, ds, ff.sig.params), cod), a, ran1);
+        have call: (rx.witness.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) = x86_64_call_contract::Done(rg.witness)) =
+            routine_call_of(r, blocks, program_calls(rs, blocks, n), n, args, hb, io, rg.witness, rg.proof.left);
+        have brun: (bytes_level::run(Program(rs), blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(rg.witness)) =
+            trans(cong_fn(λ (o: Option<Routine>) => match o as λ _ => x86_64_call_contract::Ran<x86_64_call_contract::Answer> {
+                    None => x86_64_call_contract::Stuck(io), Some(routine) => routine.call(blocks, program_calls(rs, blocks, n), n, args, hb, io) }, rx.proof.left), call);
+        Exists(rg.witness, ⟨j(pa.proof.right, λ q _ => bytes_level::run(q, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(rg.witness), brun),
+            j(sym(fg), λ ff _ => AnswerRel(tys, strs, ff.sig, inj, h, a, rg.witness), rg.proof.right)⟩)
+    }
+}
+
+theorem ps_all(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), w: body::Callees(tys), prim: Nat → Bool,
+    fs: List<Func>, kept: KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim), placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    n: Nat): (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)
+{
+    match n {
+        Zero => λ j lt => false_elim(omega(lt)),
+        Succ(m) => λ j lt => match Nat::dec(j, m) {
+            Inl(e) => j(sym(e), λ x _ => PSDone(tys, strs, fs, w, prim, placed, x),
+                ps_done(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m, ps_all(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m))),
+            Inr(ne) => ps_all(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m, j, omega(lt, ne)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `placement_sound`
+
+// The kept-answer loops' routines, at every program: the one hypothesis
+// left beside the body's simulation (G4).
+fn KeptAll(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool) → Type {
+    (fs: List<Func>) → KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim)
+}
+
+theorem placement_sound_of(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool, kept: KeptAll(tys, strs, w, prim)):
+    PlacementSoundAll(tys, strs, w, prim)
+{
+    λ sl laid fs placed hplace n g glt np vs h io inj hb args blocks hi low fit wl ds ra cod =>
+        match e: Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io) as λ x =>
+                ran_lowers(tys, strs, (funcs_at(fs)(g)).sig, inj, h, x, bytes_level::run(placed, blocks, n + 1, g, args, hb, io)) {
+            Done(a) => {
+                have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
+                        AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
+                    ps_all(tys, strs, sl, laid, w, prim, fs, kept(fs), placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, e);
+                let ar = pd.proof.right;
+                Exists(pd.witness, ⟨pd.proof.left, Exists(ar.inj2, ⟨ar.evolves.kept, ⟨ar.injects, ⟨ar.words, ar.io⟩⟩⟩)⟩)
+            },
+            Exited(st, o) => false_elim(j(e, λ x _ => Ran::IoOk(tys, io, x), run_of_ok(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io))),
+            Going(o) => {
+                have oq: (o = io) = j(e, λ x _ => Ran::IoOk(tys, io, x), run_of_ok(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io));
+                j(sym(oq), λ i _ => Extends((bytes_level::run(placed, blocks, n + 1, g, args, hb, io)).past(), i.past), run_ext(placed, blocks, n + 1, g, args, hb, io))
+            },
+            Stuck => trivial,
+        }
+}
