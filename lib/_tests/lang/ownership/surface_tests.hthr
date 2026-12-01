@@ -27,6 +27,8 @@ import owned;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_asm;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir_lower;
@@ -402,6 +404,21 @@ fn count_newlines_places() → List<function_ir_lower::Place> {
 }
 
 theorem count_newlines_lowers_x86(): lower_ok(count_newlines_loop::schema, count_newlines_loop::ir, count_newlines_places()) = True { refl }
+
+// The same three programs lowered at the bytes level's own register plan
+// (`Program::plan`, bytes_level_plan.hthr) instead of a hand-written one,
+// and assembled to x86 bytes (`assemble`): no place list written by hand.
+fn planned_bytes(ds: List<owned::TypeDesc>, f: body::Func) → Option<List<BitVec(8)>> {
+    owned::place_prog(ds, f).and_then(λ (q: bytes_level::Program) => q.lower_planned()).map(λ (p: x86_64_asm::Prog) => assemble(no_fills(), p, Nil))
+}
+
+fn planned_nonempty(ds: List<owned::TypeDesc>, f: body::Func) → Option<Bool> { planned_bytes(ds, f).map(λ (bs: List<BitVec(8)>) => !bs.len().same(0)) }
+
+theorem sum_down_planned_x86(): planned_nonempty(sum_down::schema, sum_down::ir) = Some(True) { refl }
+
+theorem copy_span_planned_x86(): planned_nonempty(copy_span::schema, copy_span::ir) = Some(True) { refl }
+
+theorem count_newlines_planned_x86(): planned_nonempty(count_newlines_loop::schema, count_newlines_loop::ir) = Some(True) { refl }
 
 // Negative loop ownership check: writing through a read-only (`xs: List<u8>`)
 // parameter inside a `decreases` loop is refused by `checker.hthr`!
