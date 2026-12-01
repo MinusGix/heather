@@ -237,8 +237,10 @@ record Diseq { proof: Expr, name: String, lhs: Handle, rhs: Handle, sides: Node2
 // The lemmas a proof cites.
 // `by` is the caller's premise tactic (`grind_by`), run at a premise
 // nothing else proves (§11.6); it travels with the laws because every
-// premise is proved where they are.
-record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef, by: Option<Tac<Expr>> }
+// premise is proved where they are. `theory` is the references of the
+// carriers `omega` decides (`Nat`, `Int`), empty where `omega` is not
+// loaded, which turns the theory exchange off (§17).
+record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef, by: Option<Tac<Expr>>, theory: List<Nat> }
 
 // What constructors and disequalities have given (docs/tactics/grind-design.md §14):
 // the laws a proof cites, `Succ`'s reference, the goal a disjointness proves (under the binders the
@@ -1874,11 +1876,23 @@ fn resolve_nears(g: Graph, ls: List<Lemma>, ns: List<Near>, seen: List<Inst>, bu
 
 fn law(name: String) → Tac<GlobalRef> { lookup(name).or_fail("grind: `" ++ name ++ "`: ") }
 
+fn ref_ids(c: Checked<GlobalRef>) → List<Nat> { match c { Accepted(r) => [r.id], Refused(_) => [] } }
+
+// The carriers `omega` decides, by the references `View` names them with,
+// where `omega`'s certificate library is loaded (the `Arith` request needs
+// it); none where it is not.
+fn theory_carriers() → Tac<List<Nat>> {
+    lookup("omega::nat_le_of_not_not_le").bind(λ o => match o {
+        Refused(_) => pure([]),
+        Accepted(_) => lookup("Nat").bind(λ n => lookup("Int").bind(λ i => pure(ref_ids(n) ++ ref_ids(i)))),
+    })
+}
+
 fn grind_laws(by: Option<Tac<Expr>>) → Tac<GrindLaws> {
     law("trans").bind(λ t => law("sym").bind(λ s => law("cong").bind(λ c =>
     law("grind::congr").bind(λ cr => law("grind::congr_fun").bind(λ cf => law("tactic::rfl").bind(λ r => law("grind::defn").bind(λ d =>
     law("False").bind(λ f => law("grind::elim_false").bind(λ fe => law("grind::exfalso").bind(λ ex => law("grind::succ_inj").bind(λ si =>
-    law("grind::congr_dep").bind(λ cd => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by))))))))))))))
+    law("grind::congr_dep").bind(λ cd => theory_carriers().bind(λ th => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by, th)))))))))))))))
 }
 
 // The names of the facts a path cites, by the same explanation the proof is.
@@ -1943,12 +1957,13 @@ fn say_used(fs: Facts, used0: List<String>, found: List<String>) → Tac<True> {
     let cited = fs.offered.filter(λ n => name_in(used, n));
     let needed = fs.offered.filter(λ n => name_in(used, n).not().and(name_in(found, n)));
     let unused = fs.offered.filter(λ n => name_in(used, n).not().and(name_in(found, n).not()));
-    let locals = used.filter(λ n => name_in(fs.offered, n).not());
+    let locals = used.filter(λ n => name_in(fs.offered, n).not().and(chars_same(n.chars, "omega".chars).not()));
+    let theory: String = match name_in(used, "omega") { True => ", and omega", False => "" };
     let hints: String = match cited { Nil => "none of the hints", Cons(_, _) => names_line(cited) };
     let rest: String = match locals { Nil => "", Cons(_, _) => ", and the locals " ++ names_line(locals) };
     let lurk: String = match needed { Nil => "", Cons(_, _) => "; not cited, but needed to find it: " ++ names_line(needed) };
     let not: String = match unused { Nil => "", Cons(_, _) => "; not used: " ++ names_line(unused) };
-    say("grind: the proof uses " ++ hints ++ rest ++ lurk ++ not, [])
+    say("grind: the proof uses " ++ hints ++ rest ++ theory ++ lurk ++ not, [])
 }
 
 fn finish_with(report: Bool, fs: Facts, used: List<String>, found: List<String>, p: Expr) → Tac<Expr> {
@@ -2280,6 +2295,144 @@ fn ctor_closed(l: GrindLaws, fs0: Facts, fuel: Nat) → Tac<Facts> {
 }
 
 // ---------------------------------------------------------------------------
+// Theories (round 4, docs/tactics/grind-design.md §17): `omega` beside the
+// graph, Nelson–Oppen style. The graph hands `omega` its equations at
+// `Nat` and `Int` (each class's whole members, each equal to the class's
+// first by its explanation), so `omega` sees that `f(b)` is `x` when the
+// graph does; and an equality `omega` proves between two classes comes back
+// as an edge carrying `omega`'s proof, which congruence then propagates.
+
+// Does `v`, a type's view, name one of `omega`'s carriers?
+fn is_carrier(cs: List<Nat>, v: Head) → Bool { match v { HGlobal(g, _, _) => nat_in(cs, g.id), _ => False } }
+
+// Is node `n`'s term of one of `omega`'s carriers?
+fn arith_node(cs: List<Nat>, g: Graph, n: Nat) → Tac<Bool> {
+    infer(expr_at(g, n)).bind(λ c => match c {
+        Refused(_) => pure(False),
+        Accepted(ty) => view(ty).bind(λ v => pure(is_carrier(cs, v))),
+    })
+}
+
+// How many of the graph's equations `omega` is handed at most.
+fn grind_theory_facts() → Nat { 32 }
+
+// `ms = r` for each of `ms`, by explanation.
+fn class_eqs(l: GrindLaws, g: Graph, r: Nat, ms: List<Nat>) → List<Expr> {
+    match ms {
+        Nil => [],
+        Cons(m, rest) => match g.eg.explain(proof_alg(l, g), m, r) {
+            None => class_eqs(l, g, r, rest),
+            Some(p) => Cons(p, class_eqs(l, g, r, rest)),
+        },
+    }
+}
+
+fn motived(l: GrindLaws, ps: List<Expr>) → Tac<List<Expr>> {
+    match ps {
+        Nil => pure([]),
+        Cons(p, rest) => with_motives(l, p).bind(λ p2 => motived(l, rest).bind(λ more => pure(Cons(p2, more)))),
+    }
+}
+
+// The equations of the classes `rows` of more than one whole member whose
+// first is of a carrier, at most `left` of them.
+fn theory_facts_from(l: GrindLaws, g: Graph, rows: List<List<Nat>>, left: Nat, acc: List<Expr>) → Tac<List<Expr>> {
+    match left {
+        Zero => pure(acc),
+        Succ(_) => match rows {
+            Nil => pure(acc),
+            Cons(row, rest) => match row.filter(λ m => is_whole(g, m)) {
+                Nil => theory_facts_from(l, g, rest, left, acc),
+                Cons(r, others) => match others {
+                    Nil => theory_facts_from(l, g, rest, left, acc),
+                    Cons(_, _) => arith_node(l.theory, g, r).bind(λ a => match a {
+                        False => theory_facts_from(l, g, rest, left, acc),
+                        True => shared(class_eqs(l, g, r, others).take(left), λ es => theory_facts_from(l, g, rest, left.sub(es.len()), acc ++ es)),
+                    }),
+                },
+            },
+        },
+    }
+}
+
+fn opt_list<A>(o: Option<A>) → List<A> { match o { None => [], Some(x) => [x] } }
+
+// Every value of a map, in no particular order (`nat_map_dense` stops at
+// the first key with none).
+fn map_values<A>(m: NatMap<A>) → List<A> {
+    match m { MEmpty => [], MNode(here, even, odd) => opt_list(here) ++ map_values(even) ++ map_values(odd) }
+}
+
+// The whole nodes from `i` on, by class, each class's in node order. The
+// class table leaves out a node merged with its congruent twin (§15.2),
+// which `omega` needs: `f(b)` is `f(a)`'s twin once `a = b`.
+fn whole_rows(g: Graph, i: Nat, fuel: Nat, acc: NatMap<List<Nat>>) → NatMap<List<Nat>> {
+    match fuel {
+        Zero => acc,
+        Succ(f) => match g.info.nth(i) {
+            None => acc,
+            Some(n) => whole_rows(g, i + 1, f, match n.whole {
+                False => acc,
+                True => shared(g.eg.find(i), λ c => nat_map_set(acc, c, match nat_map_get(acc, c) { None => [i], Some(ms) => ms ++ [i] })),
+            }),
+        },
+    }
+}
+
+// The graph's equations at `omega`'s carriers, as proofs `omega` is
+// handed beside the goal's locals (`Arith`'s facts).
+fn theory_facts(l: GrindLaws, g: Graph) → Tac<List<Expr>> {
+    theory_facts_from(l, g, map_values(whole_rows(g, 0, g.info.len(), NatMap::empty())), grind_theory_facts(), []).bind(λ ps => motived(l, ps))
+}
+
+fn read_all(g: Graph, hs: List<Handle>) → Tac<Graph> {
+    match hs { Nil => pure(g), Cons(h, rest) => read_term(g, h).bind(λ r => read_all(r.g, rest)) }
+}
+
+// The sides of `ty`, when it is a relation between two terms of a carrier
+// (`f(a) < 3`, `j < xs.update(i, f).len()`), read into the graph: the
+// graph's equations about them are what `omega` is handed, and a lemma's
+// pattern may meet them.
+fn read_relation(l: GrindLaws, g: Graph, ty: Handle) → Tac<Graph> {
+    view(ty).bind(λ v => match v {
+        HGlobal(_, _, args) => match args.len().same(2) {
+            False => pure(g),
+            True => match args {
+                Nil => pure(g),
+                Cons(x, _) => infer(Hd(x)).bind(λ c => match c {
+                    Refused(_) => pure(g),
+                    Accepted(xt) => view(xt).bind(λ tv => match is_carrier(l.theory, tv) {
+                        False => pure(g),
+                        True => read_all(g, args),
+                    }),
+                }),
+            },
+        },
+        _ => pure(g),
+    })
+}
+
+// `read_relation` of each local's type, when `omega` is a theory (§17).
+fn read_relation_sides(l: GrindLaws, g: Graph, ls: List<LocalInfo>) → Tac<Graph> {
+    match ls {
+        Nil => pure(g),
+        Cons(lo, rest) => read_relation(l, g, lo.ty).bind(λ g2 => read_relation_sides(l, g2, rest)),
+    }
+}
+
+// The statement `ty` by `omega`, over the goal's locals and the graph's
+// equations; `None` where `omega` is not loaded or does not prove it.
+fn by_omega(l: GrindLaws, g: Graph, ty: Handle) → Tac<Option<Expr>> {
+    match l.theory {
+        Nil => pure(None),
+        Cons(_, _) => theory_facts(l, g).bind(λ es => arith_at(ty, es).bind(λ c => match c {
+            Refused(_) => pure(None),
+            Accepted(h) => pure(Some(Hd(h))),
+        })),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Instances: a lemma applied to the nodes its binders met, each premise
 // proved in order.
 //
@@ -2424,8 +2577,24 @@ fn by_tactic(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
     }
 }
 
+// A premise by `omega` (§17): its sides are read into the graph first, and
+// stay there, so that a lemma about them (`List::len_update` for
+// `j < xs.update(i, f).len()`) is matched in the next round, and the waiting
+// instance, tried again, finds its equation among those `omega` is handed.
+fn by_omega_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
+    match l.theory {
+        Nil => pure(Premised(fs, None, [], [])),
+        Cons(_, _) => read_relation(l, fs.g, ty).bind(λ g2 => on_closed(closed(with_graph(fs, g2)), λ f2 =>
+            by_omega(l, f2.g, ty).bind(λ om => match om {
+                Some(pf) => pure(Premised(f2, Some(pf), ["omega"], [])),
+                None => pure(Premised(f2, None, [], [])),
+            }))),
+    }
+}
+
 // The premise `ty`: by the graph, by a local, by a disequality read, by
-// `Synth`, or by the caller's tactic.
+// `Synth`, by `omega` over the locals and the graph's equations (§17), or
+// by the caller's tactic.
 fn prove_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
     on_premised(by_graph(l, fs, ty), λ pg => match pg.proof {
         Some(_) => pure(pg),
@@ -2435,7 +2604,10 @@ fn prove_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
                 Some(_) => pure(pd),
                 None => synth(ty).bind(λ c => match c {
                     Accepted(h) => pure(Premised(pd.fs, Some(Hd(h)), [], [])),
-                    Refused(_) => by_tactic(l, pd.fs, ty),
+                    Refused(_) => by_omega_premise(l, pd.fs, ty).bind(λ po => match po.proof {
+                        Some(_) => pure(po),
+                        None => by_tactic(l, po.fs, ty),
+                    }),
                 }),
             }),
         }),
@@ -2737,22 +2909,157 @@ fn spelled(l: GrindLaws, fs: Facts, sp: SpellState) → Tac<SpellOut> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Equalities from `omega` (§17): where the graph is stuck, two applications
+// of one function's class to arguments in two classes (`f(a)`, `f(b)`), whose
+// own classes differ, are a place an equation between the arguments would
+// let congruence through. Each such pair of arguments at `Nat` or `Int` is
+// asked of `omega`, with the graph's equations; a proof comes back as an
+// edge between the two classes, named `omega`.
+
+// Where the exchange has got to: how many passes are left, the argument
+// pairs already asked (by node), and how many edges `omega` has given.
+// `read` says whether the relations among the locals and the goal have been
+// read into the graph yet: only once the graph is stuck, so a run that
+// closes without `omega` pays nothing for it.
+record ThState { left: Nat, tried: List<Node2>, joined: Nat, read: Bool }
+
+// How many theory passes a run may make, and how many argument pairs a pass
+// looks at.
+fn grind_theory_passes() → Nat { 2 }
+
+fn grind_theory_pairs() → Nat { 24 }
+
+fn th_start() → ThState { ThState(grind_theory_passes(), [], 0, False) }
+
+fn arg_of(g: Graph, n: Nat) → Option<Nat> { match app_parts(g, n) { Some(p) => Some(p.b), None => None } }
+
+// The argument pairs of `x` (argument `ax`) against each of `ys`, all
+// applications of one function's class.
+fn pairs_against(g: Graph, x: Nat, ax: Nat, ys: List<Nat>, tried: List<Node2>) → List<Node2> {
+    match ys {
+        Nil => [],
+        Cons(y, rest) => match arg_of(g, y) {
+            None => pairs_against(g, x, ax, rest, tried),
+            Some(ay) => match g.eg.same_class(x, y).or(g.eg.same_class(ax, ay)).or(node2_in(tried, ax, ay)).or(node2_in(tried, ay, ax)) {
+                True => pairs_against(g, x, ax, rest, tried),
+                False => Cons(Node2(ax, ay), pairs_against(g, x, ax, rest, tried)),
+            },
+        },
+    }
+}
+
+fn group_pairs(g: Graph, ns: List<Nat>, tried: List<Node2>) → List<Node2> {
+    match ns {
+        Nil => [],
+        Cons(x, rest) => match arg_of(g, x) {
+            None => group_pairs(g, rest, tried),
+            Some(ax) => pairs_against(g, x, ax, rest, tried) ++ group_pairs(g, rest, tried),
+        },
+    }
+}
+
+// The argument pairs congruence would use, grouped by the function's class
+// (`uses_index`).
+fn theory_pairs(g: Graph, tried: List<Node2>) → List<Node2> {
+    concat_map(map_values(uses_index(g)), λ ns => group_pairs(g, ns, tried))
+}
+
+record Exchanged { fs: Facts, tried: List<Node2>, added: Nat }
+
+// Ask `omega` for each pair's equation, with the graph's equations `es`,
+// at most `left` pairs; each proved is an edge.
+fn exchange(l: GrindLaws, fs: Facts, es: List<Expr>, ps: List<Node2>, tried: List<Node2>, left: Nat, added: Nat) → Tac<Exchanged> {
+    match left {
+        Zero => pure(Exchanged(fs, tried, added)),
+        Succ(lf) => match ps {
+            Nil => pure(Exchanged(fs, tried, added)),
+            Cons(p, rest) => shared(fs.g, λ g => match g.eg.same_class(p.a, p.b).or(node2_in(tried, p.a, p.b)) {
+                True => exchange(l, fs, es, rest, tried, left, added),
+                False => arith_node(l.theory, g, p.a).bind(λ ar => match ar {
+                    False => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
+                    True => as_type(Equation(expr_at(g, p.a), expr_at(g, p.b))).bind(λ c => match c {
+                        Refused(_) => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
+                        Accepted(ty) => arith_at(ty, es).bind(λ r => match r {
+                            Refused(_) => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
+                            Accepted(h) => exchange(l, with_graph(fs, Graph(g.eg.union(p.a, p.b, Fact(Hd(h), "omega", [], provs(g, [p.a, p.b]))), g.info, g.atoms)),
+                                es, rest, Cons(p, tried), lf, added + 1),
+                        }),
+                    }),
+                }),
+            }),
+        },
+    }
+}
+
+record TheoryOut { proof: Option<Expr>, ex: Exchanged }
+
+// The relations among the locals and the goal (`fa: f(a) < 3`, `f(b) < 5`)
+// read into the graph and closed, the first time the graph is stuck.
+fn theory_read(l: GrindLaws, fs: Facts, gt: GoalAt, th: ThState) → Tac<Facts> {
+    match th.read {
+        True => pure(fs),
+        False => read_relation_sides(l, fs.g, fs.locals).bind(λ g1 => read_relation(l, g1, gt.target).bind(λ g2 => closed(with_graph(fs, g2)))),
+    }
+}
+
+// One theory pass over a closed, stuck graph: the goal by `omega` with the
+// graph's equations, else the argument pairs' equations as edges.
+fn theory_pass(l: GrindLaws, fs0: Facts, gt: GoalAt, th: ThState) → Tac<TheoryOut> {
+    theory_read(l, fs0, gt, th).bind(λ fs => theory_facts(l, fs.g).bind(λ es => arith_at(gt.target, es).bind(λ c => match c {
+        Accepted(h) => pure(TheoryOut(Some(Hd(h)), Exchanged(fs, th.tried, 0))),
+        Refused(_) => exchange(l, fs, es, theory_pairs(fs.g, th.tried), th.tried, grind_theory_pairs(), 0).bind(λ ex => pure(TheoryOut(None, ex))),
+    })))
+}
+
+// The failure's line for the exchange: what `omega` gave.
+fn th_noted(fs: Facts, th: ThState) → Facts {
+    facts_note(fs, match th.joined {
+        Zero => Tried("omega", "proved neither the goal nor an equation between two classes' arguments (" ++ counted(th.tried.len(), "pair", "pairs") ++ " asked), with the graph's equations"),
+        Succ(_) => Tried("omega", "gave " ++ counted(th.joined, "equation", "equations") ++ " between classes (" ++ counted(th.tried.len(), "pair", "pairs") ++ " asked), and then not the goal"),
+    })
+}
+
 // Close the graph; prove `l = r` from it, or instantiate the lemmas once
 // more (at most `rounds` times), or spell its terms further (at most
-// `spells` times), or fail with what it holds. `fuel` bounds the two
-// together.
-fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: GrindLaws, fs0: Facts, gt: GoalAt, sp: SpellState) → Tac<Expr> {
+// `spells` times), or ask `omega` (at most `th.left` times, §17), or fail
+// with what it holds. `fuel` bounds them together.
+fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: GrindLaws, fs0: Facts, gt: GoalAt, sp: SpellState, th: ThState) → Tac<Expr> {
     match fuel {
         Zero => on_closed(ctor_closed(l, fs0, grind_ctor_fuel()), λ fs => settle(report, l, fs, gt, "stopped after " ++ decimal_name(done + 1, done) ++ " rounds")),
         Succ(f) => on_closed(ctor_closed(l, fs0, grind_ctor_fuel()), λ fs => {
             let g = fs.g;
+            // Stuck after everything else: `omega` with the graph's
+            // equations proves the goal, or gives equations between
+            // classes, and the graph is closed again (§17).
+            let theory_or_stuck = λ (at: Facts) (why: String) (spells2: Nat) (sp2: SpellState) => match l.theory {
+                Nil => stuck(at.g, at, gt, why),
+                Cons(_, _) => match th.left {
+                    Zero => stuck(at.g, th_noted(at, th), gt, why),
+                    Succ(tl) => theory_pass(l, at, gt, th).bind(λ to => match to.proof {
+                        Some(pf) => finish_with(report, at, ["omega"], [], pf),
+                        None => match to.ex.added {
+                            // Nothing from `omega`; but the relations read may
+                            // be terms a lemma's pattern meets.
+                            Zero => match to.ex.fs.lemmas {
+                                Cons(_, _) => match to.ex.fs.g.info.len().same(at.g.info.len()) {
+                                    False => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined, True)),
+                                    True => stuck(to.ex.fs.g, th_noted(to.ex.fs, ThState(tl, to.ex.tried, th.joined, True)), gt, why),
+                                },
+                                Nil => stuck(to.ex.fs.g, th_noted(to.ex.fs, ThState(tl, to.ex.tried, th.joined, True)), gt, why),
+                            },
+                            Succ(_) => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined + to.ex.added, True)),
+                        },
+                    }),
+                },
+            };
             // Stuck as written: spelled further, and the graph matched
             // again, while that joins something (§15).
             let spell_or_stuck = λ (at: Facts) (why: String) => match spells {
-                Zero => stuck(at.g, at, gt, why),
+                Zero => theory_or_stuck(at, why, 0, sp),
                 Succ(s) => spelled(l, at, sp).bind(λ so => match so.fs.g.eg.edges.len().same(at.g.eg.edges.len()) {
-                    True => stuck(so.fs.g, so.fs, gt, why),
-                    False => add_insts(l, with_pending(so.fs, []), so.fs.pending.map(λ p => p.inst)).bind(λ fs2 => saturate(f, rounds, s, done, report, l, fs2, gt, so.sp)),
+                    True => theory_or_stuck(so.fs, why, s, so.sp),
+                    False => add_insts(l, with_pending(so.fs, []), so.fs.pending.map(λ p => p.inst)).bind(λ fs2 => saturate(f, rounds, s, done, report, l, fs2, gt, so.sp, th)),
                 }),
             };
             // Stuck as written: the sides' head normal forms are read, and
@@ -2761,7 +3068,7 @@ fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: Gri
             let give_up = λ (at: Facts) (why: String) => match at.cf.unreduced {
                 Cons(_, _) => reduced(at).bind(λ fr => match fr.g.eg.edges.len().same(at.g.eg.edges.len()) {
                     True => spell_or_stuck(fr, why),
-                    False => saturate(f, rounds, spells, done, report, l, fr, gt, sp),
+                    False => saturate(f, rounds, spells, done, report, l, fr, gt, sp, th),
                 }),
                 Nil => spell_or_stuck(at, why),
             };
@@ -2780,7 +3087,7 @@ fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: Gri
                                 shared(Facts(g, fs.read, fs.skipped, near.lemmas, fs.seen ++ insts, fs.offered, fs.locals, fs.givens, fs.pending, fs.cf), λ next =>
                                 match insts {
                                     Nil => give_up(next, match done { Zero => "no instance in the graph", Succ(_) => "no new instance after " ++ decimal_name(done + 1, done) ++ " rounds" }),
-                                    Cons(_, _) => add_insts(l, with_pending(next, []), insts ++ next.pending.map(λ p => p.inst)).bind(λ fs2 => saturate(f, r, spells, done + 1, report, l, fs2, gt, sp)),
+                                    Cons(_, _) => add_insts(l, with_pending(next, []), insts ++ next.pending.map(λ p => p.inst)).bind(λ fs2 => saturate(f, r, spells, done + 1, report, l, fs2, gt, sp, th)),
                                 }))
                             })))))
                         },
@@ -2851,7 +3158,7 @@ fn grind_run_by(names: List<String>, hints: List<Expr>, report: Bool, by: Option
             let gt = GoalAt(gr.sides, og.target, og.opened.map(λ lo => lo.ref));
             read_locals(Facts(gr.g, [], [], [], [], [], locals, [], [], cstate_empty(l, sr.id, og.target)), locals).bind(λ fs => read_hints(fs, hints, 0).bind(λ fs2 =>
             read_names(fs2, names).bind(λ fs3 =>
-            saturate(grind_rounds() + grind_spell_passes() + grind_rounds(), grind_rounds(), grind_spell_passes(), 0, report, l, fs3, gt, spell_empty()).bind(λ p => with_motives(l, p).bind(λ p2 => pure(lams(gt.intros, p2)))))))
+            saturate(grind_rounds() + grind_spell_passes() + grind_theory_passes() + grind_rounds(), grind_rounds(), grind_spell_passes(), 0, report, l, fs3, gt, spell_empty(), th_start()).bind(λ p => with_motives(l, p).bind(λ p2 => pure(lams(gt.intros, p2)))))))
         })),
     }))))
 }
