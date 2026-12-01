@@ -44,8 +44,38 @@ struct Row {
     span: Span,
 }
 
+fn is_qualified_arm(a: &Arm) -> bool {
+    !a.default && a.ctor.contains("::")
+}
+
 fn is_anonymous_ctor(name: &str) -> bool {
     matches!(name, ANON_CTOR_ONLY | ANON_CTOR_LEFT | ANON_CTOR_RIGHT)
+}
+
+/// A constructor written with a qualifier — `m::C` (module), `T::C` (type),
+/// `m::T::C` — read against the scrutinee's own inductive `ind`: its bare
+/// name when the qualified spelling names a constructor of `ind`, else `None`.
+/// The bare name is what every lowering and the pattern matrix compare
+/// against, so a qualified arm left as written would group with nothing and,
+/// beside a `_`, silently never match
+/// (issues/qualified-constructor-pattern-never-matches.md).
+fn qualified_ctor_name<'a>(el: &Elaborator, ind: &'a crate::inductive::Inductive, written: &str) -> Option<&'a str> {
+    let (qual, base) = written.rsplit_once("::")?;
+    let ctor = ind.ctors.iter().find(|c| c.name == base)?;
+    if qual == ind.name {
+        return Some(ctor.name.as_str());
+    }
+    let (found, k) = el.lookup_ctor(written)?;
+    (found.name == ind.name && found.ctors[k].name == base).then_some(ctor.name.as_str())
+}
+
+/// The bare constructor name a written pattern head stands for at `ind`:
+/// an anonymous `⟨…⟩` sentinel or a qualified spelling resolved, any other
+/// name unchanged.
+fn written_ctor_name<'a>(el: &Elaborator, ind: &'a crate::inductive::Inductive, written: &'a str) -> &'a str {
+    anonymous_ctor_name(ind, written)
+        .or_else(|| qualified_ctor_name(el, ind, written))
+        .unwrap_or(written)
 }
 
 fn anonymous_ctor_name<'a>(ind: &'a crate::inductive::Inductive, written: &str) -> Option<&'a str> {
@@ -176,8 +206,8 @@ impl Patterns<'_> {
         mlvl: &Level,
         span: Span,
     ) -> R<Option<(Cx, Vec<Arm>)>> {
-        let had_anonymous = arms.iter().any(|a| is_anonymous_ctor(&a.ctor));
-        let arms = self.resolve_anonymous_arms(cx, arms, scrut_ty, span)?;
+        let had_anonymous = arms.iter().any(|a| is_anonymous_ctor(&a.ctor) || is_qualified_arm(a));
+        let arms = self.resolve_written_arms(cx, arms, scrut_ty, span)?;
         let arms = arms.as_slice();
         let has_named = arms.iter().any(|a| a.binders.iter().any(Pat::has_named));
         // The fast path, and the reason the pass may be called from three
@@ -539,6 +569,27 @@ impl Patterns<'_> {
         let mut order: Vec<String> = Vec::new();
         if let Some(cs) = &ctors {
             order.extend(cs.iter().map(|(n, _)| n.clone()));
+            // A row whose constructor is not in the expansion would join no
+            // group and vanish, and the `_` would take its values without a
+            // word (issues/qualified-constructor-pattern-never-matches.md).
+            if let Some((i, _)) = rows.iter().find(|(i, _)| !order.contains(&arms[*i].ctor)) {
+                let written = &arms[*i].ctor;
+                let hint = match written.rsplit_once("::") {
+                    Some((_, base)) if order.iter().any(|n| n == base) => {
+                        format!(". Write the bare `{base}`")
+                    }
+                    _ => String::new(),
+                };
+                return err(
+                    format!(
+                        "`{written}` is not a constructor of this `{}`'s scrutinee type, whose \
+                         constructors are {}{hint}",
+                        st.form.keyword(),
+                        order.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                    ),
+                    arms[*i].span,
+                );
+            }
         } else {
             for (i, _) in &rows {
                 if !order.contains(&arms[*i].ctor) {
@@ -935,7 +986,7 @@ impl Patterns<'_> {
             Pat::Ctor { name, args, span } => {
                 let resolved = col
                     .and_then(|c| self.inductive_at(&c.cx, &c.ty, *span))
-                    .and_then(|ind| anonymous_ctor_name(&ind, name).map(str::to_owned))
+                    .map(|ind| written_ctor_name(self, &ind, name).to_owned())
                     .unwrap_or_else(|| name.clone());
                 Pat::Ctor {
                     name: resolved.clone(),
@@ -1058,7 +1109,7 @@ impl Patterns<'_> {
             };
         }
         let ind = self.inductive_at(cx, ty, span)?;
-        let ctor_name = anonymous_ctor_name(&ind, ctor_name).unwrap_or(ctor_name);
+        let ctor_name = written_ctor_name(self, &ind, ctor_name);
         let i = crate::inductive::arm_ctor_index(&ind, ctor_name)?;
         let ctor = &ind.ctors[i];
         // The type as written first: an indexed family's literal index
@@ -1138,24 +1189,59 @@ impl Patterns<'_> {
         Some(fields)
     }
 
-    fn resolve_anonymous_arms(
+    /// The written arm heads that are not yet bare constructor names — an
+    /// anonymous `⟨…⟩` and a qualified `m::C` / `T::C` — resolved against the
+    /// scrutinee's type. A qualified head that names no constructor of that
+    /// type is refused here: left as written it would match nothing, and
+    /// beside a `_` arm the `_` would silently take its values
+    /// (issues/qualified-constructor-pattern-never-matches.md).
+    fn resolve_written_arms(
         &self,
         cx: &Cx,
         arms: &[Arm],
         scrut_ty: &Type,
         span: Span,
     ) -> R<Vec<Arm>> {
-        if !arms.iter().any(|a| is_anonymous_ctor(&a.ctor)) {
+        let anonymous = arms.iter().any(|a| is_anonymous_ctor(&a.ctor));
+        if !anonymous && !arms.iter().any(is_qualified_arm) {
             return Ok(arms.to_vec());
         }
         let Some(ind) = self.inductive_at(cx, scrut_ty, span) else {
-            return err(
-                "anonymous constructor patterns need an inductive or record scrutinee",
-                span,
-            );
+            if anonymous {
+                return err(
+                    "anonymous constructor patterns need an inductive or record scrutinee",
+                    span,
+                );
+            }
+            // `Nat`, `Fin` and the other built-in heads: their lowerings
+            // refuse an unknown arm name by themselves, and the `_`
+            // expansion refuses one it cannot place (`emit_top`).
+            return Ok(arms.to_vec());
         };
         arms.iter()
             .map(|arm| {
+                if is_qualified_arm(arm) {
+                    let Some(name) = qualified_ctor_name(self, &ind, &arm.ctor) else {
+                        let base = arm.ctor.rsplit_once("::").map_or(arm.ctor.as_str(), |(_, b)| b);
+                        let hint = match ind.ctors.iter().any(|c| c.name == base) {
+                            true => format!(
+                                "; `{}` does name a constructor of `{}`, but `{}` does not \
+                                 lead to it. Write the bare `{base}`",
+                                base, ind.name, arm.ctor
+                            ),
+                            false => String::new(),
+                        };
+                        return err(
+                            format!(
+                                "`{}` is not a constructor of `{}`, the type of this `match`'s \
+                                 scrutinee{hint}",
+                                arm.ctor, ind.name
+                            ),
+                            arm.span,
+                        );
+                    };
+                    return Ok(Arm { ctor: name.to_owned(), ..arm.clone() });
+                }
                 if !is_anonymous_ctor(&arm.ctor) {
                     return Ok(arm.clone());
                 }
