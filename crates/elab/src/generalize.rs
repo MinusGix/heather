@@ -135,7 +135,7 @@ impl Generalize<'_> {
         let mentions = |p: usize, q: usize| {
             q < p
                 && cx.gamma.entries.get(p).is_some_and(|entry| {
-                    entry.ty.abstract_local(&Term::Var(LocalVar((p - 1 - q) as u32))).is_some()
+                    entry.ty.mentions_local(&Term::Var(LocalVar((p - 1 - q) as u32)))
                 })
         };
         loop {
@@ -244,7 +244,7 @@ impl Generalize<'_> {
         let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrutinee.clone()) };
         let first = (0..m)
             .rev()
-            .find(|&p| wrapped.abstract_local(&Term::Var(LocalVar((m - 1 - p) as u32))).is_some())
+            .find(|&p| wrapped.mentions_local(&Term::Var(LocalVar((m - 1 - p) as u32))))
             .map_or(0, |p| p + 1);
         // A record's type is about the scrutinee where its arguments are,
         // not where a field's type happens to spell it, as the motive reads
@@ -253,9 +253,9 @@ impl Generalize<'_> {
         let contains = |q: usize| {
             cx.gamma.entries.get(q).is_some_and(|entry| {
                 let ty = entry.ty.shift_local((m - q) as u32);
-                ty.abstract_local(scrutinee).is_some()
+                ty.mentions_local(scrutinee)
                     && crate::matching::MotiveSynthesisElab::fold_declarations(self.0, cx, &ty)
-                        .is_none_or(|folded| folded.abstract_local(scrutinee).is_some())
+                        .is_none_or(|folded| folded.mentions_local(scrutinee))
             })
         };
         let named = arm_names(arms);
@@ -330,7 +330,7 @@ impl Generalize<'_> {
                 !machinery(q)
                     && ((named.iter().any(|n| n == &cx.names[q])
                         && eqbind.is_none_or(|h| h != &cx.names[q]))
-                        || expected.abstract_local(&Term::Var(LocalVar((m - 1 - q) as u32))).is_some())
+                        || expected.mentions_local(&Term::Var(LocalVar((m - 1 - q) as u32))))
             })
             .collect();
         // A refined binder's type is only right over the refined binders it
@@ -628,7 +628,7 @@ mod tests {
 /// Whether binder `q`'s type mentions the earlier binder `p`.
 pub(crate) fn mentions_binder(cx: &Cx, q: usize, p: usize) -> bool {
     cx.gamma.entries.get(q).is_some_and(|entry| {
-        entry.ty.abstract_local(&Term::Var(LocalVar((q - 1 - p) as u32))).is_some()
+        entry.ty.mentions_local(&Term::Var(LocalVar((q - 1 - p) as u32)))
     })
 }
 
@@ -692,7 +692,11 @@ impl Generalize<'_> {
             if term == *scrutinee || wrapped.mentions_local(&term) {
                 continue;
             }
-            if ty.abstract_local(scrutinee).is_some() {
+            // Read-only and memoized per shared node: the abstraction itself
+            // is not wanted here, and an alias's type can be a DAG whose tree
+            // is exponential in a chain of matches' depth
+            // (issues/nested-exists-match-cost.md).
+            if ty.mentions_local(scrutinee) {
                 out.push(DependentAlias { name: alias.name.clone(), ty, level: alias.level.clone(), alias: Rc::clone(alias) });
             }
         }

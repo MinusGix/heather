@@ -4168,6 +4168,37 @@ impl Inductives<'_> {
         // every `Case` and every injection, and a payload type embeds its
         // fields' lowerings verbatim.
         let spine_e = self.respell_spine(cx, &spine);
+        // A one-constructor type whose fields have named projections (a
+        // record with a dependent spine, `Exists` first among them): the arm's
+        // binders alias the named projections `D#projⱼ(…, scrut)`, not the
+        // annotated `fst(sndʲ scrut)` walk. The walk's annotations carry the
+        // remaining spine with the earlier projections substituted in, so a
+        // chain of matches whose scrutinees mention the previous match's
+        // fields (`match f(d1) { Exists(d2, p2) => match f(d2) { … } }`)
+        // grew by a constant factor per level, in the term and in the kernel
+        // (issues/nested-exists-match-cost.md; the same exponent
+        // `project_field` removed in issues/theorem-field-projection-oom.md).
+        if let Child::Leaf(k) = spine.layout.root().expect("an empty match returned above")
+            && let Some(fields) = self.named_fields(cx, ind, k, arms[k], scrut_ty, &scrut)
+        {
+            let expected = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::new(scrut.clone())));
+            let skels = arm_field_skels(ind, k);
+            let mut acx = cx.clone();
+            let mut skels = skels.iter();
+            for (pat, (term, ty, level)) in arms[k].binders.iter().zip(fields) {
+                acx.aliases.push(Rc::new(Alias {
+                    skel: skels.next().and_then(|s| s.clone()),
+                    name: pat.name().to_string(),
+                    depth: acx.names.len(),
+                    term: Rc::new(term),
+                    ty,
+                    level,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+            }
+            return self.elab_check(&acx, &arms[k].body, &expected, &mlvl);
+        }
         self.case_tree(
             cx,
             ind,
@@ -4437,6 +4468,92 @@ impl Inductives<'_> {
 }
 
 impl Elaborator {
+    /// Every field of constructor `k`'s arm as a named projection off
+    /// `scrut` (`GeneratedDefs::rec_proj_ref_at`), or `None` where any field
+    /// has none — then the match keeps `elab_arm`'s walk for all of them.
+    fn named_fields(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        k: usize,
+        arm: &Arm,
+        scrut_ty: &Type,
+        scrut: &Term,
+    ) -> Option<Vec<(Term, Type, Level)>> {
+        if ind.ctors.len() != 1 || k != 0 || arm.binders.len() != ind.ctors[0].fields.len() {
+            return None;
+        }
+        // Only where the walk's alternative is the exponent: a non-dependent
+        // spine's walk is linear, and there a reference costs δ + β per read
+        // for nothing (`named_projection`'s gate, the same trade). A closed
+        // record registers its definitions only when its spine is dependent.
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        if telescoped && !GeneratedDefs(self).rec_projs_are_dependent(ind.tag) {
+            return None;
+        }
+        let value = Rc::new(scrut.clone());
+        (0..arm.binders.len()).map(|i| self.named_projection(cx, ind, scrut_ty, &value, i).ok()?).collect()
+    }
+
+    /// [`Self::project_field`]'s named route alone: `Ok(Some(_))` where the
+    /// declaration registered a projection for field `idx` and the receiver
+    /// admits it, `Ok(None)` where it declines (the reason already listed).
+    fn named_projection(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        record_ty: &Type,
+        value: &Rc<Term>,
+        idx: usize,
+    ) -> R<Option<(Term, Type, Level)>> {
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        // The receiver gate first and the recovery only behind it, as before:
+        // asking `instance_args` for a receiver the reference cannot stand at
+        // would be the match's whole cost for nothing. Both answers are kept
+        // so that the listing below can tell the three declines apart without
+        // asking either question twice.
+        //
+        // The **dependent** telescoped device (`docs/telescoped-record-
+        // projections-design.md` §4) is exempt at every receiver, exactly as
+        // the closed device is and for its reason. The gate is a real trade
+        // only where the alternative is linear: a reference is cheap to
+        // compare and dear to compute through, δ + β per read per level, which
+        // is what `caller_native_memory_same_27/28` could not afford. On a
+        // dependent spine the alternative is the *exponent*, so a literal
+        // receiver is the case that needs the name most. The payers are on the
+        // other side of the same predicate — `MachineState<M>`,
+        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
+        // state chain all have non-dependent spines and keep the gate
+        // verbatim — and every read the parser library makes (`op.end`,
+        // `inner.end`, `close.forward`) is off a **bare** binder, which is
+        // precisely what the gate declines.
+        let admits = !telescoped
+            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
+            || receiver_admits_reference(value);
+        let args = admits
+            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
+            .flatten();
+        if let Some(args) = args.as_ref()
+            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, value)
+        {
+            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+            return Ok(Some(t));
+        }
+        decline!(
+            "project_field",
+            &ind.name,
+            "{}-{idx}",
+            if !admits {
+                "receiver-gate"
+            } else if args.is_none() {
+                "instance-args"
+            } else {
+                "no-projection-def"
+            }
+        );
+        Ok(None)
+    }
+
     /// Project field `idx` out of a record value (docs/language/surface-records.md
     /// §4.3). This is [`Inductives::elab_arm`]'s walk with the aliasing removed:
     /// step down the Σ spine, skipping the nominal tag, and stop at the
@@ -4478,51 +4595,9 @@ impl Elaborator {
         // syntactic comparison and charge δ + β for a computation — and only
         // at receiver shapes that survive substitution, which is what
         // `receiver_admits_reference` is for.
-        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
-        // The receiver gate first and the recovery only behind it, as before:
-        // asking `instance_args` for a receiver the reference cannot stand at
-        // would be the match's whole cost for nothing. Both answers are kept
-        // so that the listing below can tell the three declines apart without
-        // asking either question twice.
-        //
-        // The **dependent** telescoped device (`docs/telescoped-record-
-        // projections-design.md` §4) is exempt at every receiver, exactly as
-        // the closed device is and for its reason. The gate is a real trade
-        // only where the alternative is linear: a reference is cheap to
-        // compare and dear to compute through, δ + β per read per level, which
-        // is what `caller_native_memory_same_27/28` could not afford. On a
-        // dependent spine the alternative is the *exponent*, so a literal
-        // receiver is the case that needs the name most. The payers are on the
-        // other side of the same predicate — `MachineState<M>`,
-        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
-        // state chain all have non-dependent spines and keep the gate
-        // verbatim — and every read the parser library makes (`op.end`,
-        // `inner.end`, `close.forward`) is off a **bare** binder, which is
-        // precisely what the gate declines.
-        let admits = !telescoped
-            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
-            || receiver_admits_reference(&value);
-        let args = admits
-            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
-            .flatten();
-        if let Some(args) = args.as_ref()
-            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, &value)
-        {
-            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+        if let Some(t) = self.named_projection(cx, ind, record_ty, &value, idx)? {
             return Ok(t);
         }
-        decline!(
-            "project_field",
-            &ind.name,
-            "{}-{idx}",
-            if !admits {
-                "receiver-gate"
-            } else if args.is_none() {
-                "instance-args"
-            } else {
-                "no-projection-def"
-            }
-        );
         // Checked projections carry no component annotations. Their inferred
         // field type is a structural read too: keep it inline until a caller
         // actually writes an annotation. Emitting a selected conjunction here
