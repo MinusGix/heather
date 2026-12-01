@@ -471,11 +471,21 @@ impl<T> Region<T> {
         Region(std::cell::OnceCell::new())
     }
 
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::mut_from_ref)]
     fn alloc(&self, tally: &Tally, value: T) -> &mut T {
         tally.0.set(tally.0.get() + std::mem::size_of::<T>());
-        self.0.get_or_init(Arena::new).alloc(value)
+        let arena = match self.0.get() {
+            Some(a) => a,
+            None => self.init(),
+        };
+        arena.alloc(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn init(&self) -> &Arena<T> {
+        self.0.get_or_init(Arena::new)
     }
 
     /// How many values it holds.
@@ -982,6 +992,7 @@ impl<'v> ValueArena<'v> {
         }
     }
 
+    #[inline]
     pub fn tm(&'v self, value: TmClo<'v>) -> &'v TmClo<'v> {
         #[cfg(feature = "value-metrics")]
         if let Some(m) = self.metrics {
@@ -1032,7 +1043,20 @@ impl<'v> ValueArena<'v> {
     /// cost `k²` eliminations to describe, per query
     /// (`issues/projection-description-quadratic.md`).
     pub(crate) fn subject(&'v self, t: &Rc<Term>, depth: u32) -> &'v TmClo<'v> {
+        if let Term::Var(v) = &**t {
+            if v.0 < depth {
+                return self.var(depth - 1 - v.0);
+            }
+        }
         let key = |t: &Rc<Term>| (Rc::as_ptr(t) as usize, depth);
+        if !matches!(&**t, Term::FstAt { .. } | Term::SndAt { .. }) {
+            if let Some((_, c)) = self.subjects.borrow().get(&key(t)) {
+                return *c;
+            }
+            let c = self.tm(TmClo::syn(Env::identity(depth), Rc::clone(t)));
+            self.subjects.borrow_mut().insert(key(t), (Rc::clone(t), c));
+            return c;
+        }
         // Down the projections to a node the query has met, or to their
         // head; a loop, since a spine is as long as its author made it.
         // The projections passed are few, so they wait in an array and only
@@ -1053,6 +1077,9 @@ impl<'v> ValueArena<'v> {
                     }
                     passed += 1;
                     at = pair;
+                }
+                Term::Var(v) if v.0 < depth => {
+                    break self.var(depth - 1 - v.0);
                 }
                 _ => {
                     let c = self.tm(TmClo::syn(Env::identity(depth), Rc::clone(at)));
@@ -1092,26 +1119,31 @@ impl<'v> ValueArena<'v> {
         self.tally.0.get()
     }
 
+    #[inline]
     pub fn val(&'v self, value: Val<'v>) -> &'v Val<'v> {
         self.vals.alloc(&self.tally, value)
     }
 
     /// A neutral's head, spine and glue, born in this region.
+    #[inline]
     pub fn neutral(&'v self, value: VNeutral<'v>) -> &'v VNeutral<'v> {
         self.neutrals.alloc(&self.tally, value)
     }
 
     /// An elimination that is not a spine node — a frame's, a glued
     /// unfolding's, an induction hypothesis's — born in this region.
+    #[inline]
     pub fn elim_cell(&'v self, value: Elim<'v>) -> &'v Elim<'v> {
         self.elim_cells.alloc(&self.tally, value)
     }
 
     /// A type value, born in this region.
+    #[inline]
     pub fn vty(&'v self, value: VTy<'v>) -> &'v VTy<'v> {
         self.vtys.alloc(&self.tally, value)
     }
 
+    #[inline]
     pub fn ty(&'v self, value: TyClo<'v>) -> &'v TyClo<'v> {
         #[cfg(feature = "value-metrics")]
         if let Some(m) = self.metrics {
@@ -1138,6 +1170,7 @@ impl<'v> ValueArena<'v> {
     /// Extend a neutral elimination spine in constant time. Spine nodes live
     /// in the query region, so sharing a prefix needs neither a `Vec` copy nor
     /// reference-count bookkeeping.
+    #[inline]
     pub fn elim(&'v self, prev: ElimSpine<'v>, elim: Elim<'v>) -> ElimSpine<'v> {
         ElimSpine(Some(self.elims.alloc(&self.tally, ElimNode { elim, prev: prev.0 })))
     }
@@ -1233,8 +1266,12 @@ impl<'v> ValueArena<'v> {
     /// allocated afresh over each call's arguments. A bare variable is never
     /// closed, and is skipped before the footprint is asked.
     pub fn memo_closed(&self, clo: &'v TmClo<'v>) -> Option<&'v Val<'v>> {
+        let table = self.closed_values.borrow();
+        if table.is_empty() {
+            return None;
+        }
         let key = Self::closed_key(clo)?;
-        self.closed_values.borrow().get(&key).copied()
+        table.get(&key).copied()
     }
 
     pub fn cache_closed(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
@@ -1253,8 +1290,12 @@ impl<'v> ValueArena<'v> {
     /// [`ValueArena::memo_closed`]: a closed type denotes one former
     /// wherever it is read.
     pub(crate) fn memo_former(&self, ty: &Rc<Type>, env: &Env<'v>) -> Option<&'v VTy<'v>> {
+        let table = self.closed_formers.borrow();
+        if table.is_empty() {
+            return None;
+        }
         let key = Self::former_key(ty, env)?;
-        self.closed_formers.borrow().get(&key).map(|(_, former)| *former)
+        table.get(&key).map(|(_, former)| *former)
     }
 
     pub(crate) fn cache_former(&self, ty: &Rc<Type>, env: &Env<'v>, former: &'v VTy<'v>) {
@@ -1274,7 +1315,24 @@ impl<'v> ValueArena<'v> {
 
     fn closed_key(clo: &TmClo<'v>) -> Option<CloId> {
         match clo {
-            TmClo::Syn { body, .. } if !matches!(&**body, Term::Var(_)) => clo.closed_ident(0),
+            TmClo::Syn { body, .. }
+                if !matches!(
+                    &**body,
+                    Term::Var(_)
+                        | Term::Zero
+                        | Term::NatLit(_)
+                        | Term::Triv { .. }
+                        | Term::TmNat
+                        | Term::TmTy(_)
+                        | Term::TmUnit { .. }
+                        | Term::TmEmpty { .. }
+                        | Term::TmSEmpty { .. }
+                        | Term::BoxTy(_)
+                        | Term::BoxTm(_)
+                ) =>
+            {
+                clo.closed_ident(0)
+            }
             _ => None,
         }
     }

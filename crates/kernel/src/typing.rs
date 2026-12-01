@@ -1203,7 +1203,7 @@ struct Tc {
     /// under one scope, and each reading would walk and allocate the type
     /// again; kept, the readings also share one node, which is what the
     /// memos keyed by a type's address and the reflexivity shortcut want.
-    weakened: RefCell<PtrMap<(usize, u32), (Rc<Type>, Rc<Type>)>>,
+    weakened: RefCell<crate::few_map::FewMap<(usize, u32), (Rc<Type>, Rc<Type>)>>,
     /// The miss sampler's *site* columns (issues/perf-profile-build-target.md):
     /// the variant names of the terms on the checker's own stack, innermost
     /// last, and the innermost term whose type is being compared. Both are
@@ -1674,7 +1674,7 @@ impl Tc {
             tele_ids: Cell::new(0),
             closed_tys: RefCell::new(PtrMap::default()),
             closed_sigs: RefCell::new(PtrMap::default()),
-            weakened: RefCell::new(PtrMap::default()),
+            weakened: RefCell::new(crate::few_map::FewMap::default()),
             #[cfg(feature = "value-metrics")]
             diag_stack: RefCell::new(Vec::new()),
             #[cfg(feature = "value-metrics")]
@@ -3220,11 +3220,14 @@ impl Tc {
     /// `ty` weakened by `by` entries, once per node and distance
     /// ([`Tc::weakened`], the field).
     fn weakened(&self, ty: &Rc<Type>, by: u32) -> Rc<Type> {
+        if by == 0 || crate::bounds::skip_type(ty, 0) {
+            return Rc::clone(ty);
+        }
         let key = (Rc::as_ptr(ty) as usize, by);
         if let Some((_, weak)) = self.weakened.borrow().get(&key) {
             return Rc::clone(weak);
         }
-        let weak = Rc::new(ty.shift_local(by));
+        let weak = crate::subst::shift_local_ty_rc(ty, by);
         self.weakened.borrow_mut().insert(key, (Rc::clone(ty), Rc::clone(&weak)));
         weak
     }

@@ -2695,6 +2695,15 @@ macro_rules! ops {
 ops!(Type, map_type);
 ops!(Term, map_term);
 
+/// Weaken an `Rc<Type>` by `by` local entries, preserving node identity when
+/// untouched and populating the shifted root's [`Head`].
+pub(crate) fn shift_local_ty_rc(ty: &Rc<Type>, by: u32) -> Rc<Type> {
+    if by == 0 || bounds::skip_type(ty, 0) {
+        return Rc::clone(ty);
+    }
+    sub_ty(ty, &mut ShiftLocal::new(by), Depths::default())
+}
+
 impl Type {
     /// Abstract a **term** out of a type: the result is scoped in `Γ, z`
     /// (`z` of the abstracted term's type) with every occurrence of `pat`

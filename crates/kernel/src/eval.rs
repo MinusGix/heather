@@ -195,15 +195,19 @@ fn stuck<'v>(arena: &'v ValueArena<'v>, head: &'v Val<'v>, e: &Elim<'v>) -> &'v 
 enum Work<'v> {
     /// Already a weak head value.
     Val(&'v Val<'v>),
-    /// `eval(t, ρ)`.
+    /// `eval(t, ρ)` for owned syntax produced during evaluation (e.g. instantiation).
     Eval(Rc<Term>, Env<'v>),
+    /// `eval(t, ρ)` borrowing syntax already owned by an arena closure (`'v`).
+    EvalRef(&'v Term, Env<'v>),
     /// Force a 0-binder sub-structure.
     Force(&'v TmClo<'v>),
     /// Apply a closure to its pending binders' values.
     Apply(&'v TmClo<'v>, Vec<&'v TmClo<'v>>),
-    /// [`Work::Apply`] at one binder — β's commonest shape, and the one that
-    /// must not allocate a vector to say so.
+    /// [`Work::Apply`] at 1, 2, or 3 binders — covers every β rule without
+    /// allocating a `Vec`.
     Apply1(&'v TmClo<'v>, &'v TmClo<'v>),
+    Apply2(&'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>),
+    Apply3(&'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>),
     /// Eliminate a weak head value.
     Elim(&'v Val<'v>, Elim<'v>),
 }
@@ -493,8 +497,11 @@ impl<'a, 'v> Eval<'a, 'v> {
             // in flight rather than a result slot per callee.
             let next = match work {
                 Work::Eval(t, env) => self.step_eval(&t, &env),
+                Work::EvalRef(t, env) => self.step_eval(t, &env),
                 Work::Elim(head, e) => self.step_elim(head, e),
                 Work::Apply1(c, arg) => Ok(self.step_apply(c, &[arg])),
+                Work::Apply2(c, a, b) => Ok(self.step_apply(c, &[a, b])),
+                Work::Apply3(c, a, b, d) => Ok(self.step_apply(c, &[a, b, d])),
                 Work::Apply(c, args) => Ok(self.step_apply(c, &args)),
                 Work::Force(c) => Ok(self.step_force(c)),
                 Work::Val(v) => {
@@ -516,7 +523,7 @@ impl<'a, 'v> Eval<'a, 'v> {
     #[inline(never)]
     fn step_apply(&mut self, c: &'v TmClo<'v>, args: &[&'v TmClo<'v>]) -> Work<'v> {
         match c {
-            TmClo::Syn { env, body, .. } => Work::Eval(Rc::clone(body), env.extend(self.arena, args)),
+            TmClo::Syn { env, body, .. } => Work::EvalRef(body, env.extend(self.arena, args)),
             // A closure position holding a computed value has no pending
             // binders; it ignores them.
             _ => Work::Force(c),
@@ -539,7 +546,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 if let Some(v) = self.arena.memo_closed(c) {
                     return Work::Val(v);
                 }
-                let w = Work::Eval(Rc::clone(body), *env);
+                let w = Work::EvalRef(body, *env);
                 self.frames.push(Frame::Memo(c));
                 w
             }
@@ -599,6 +606,12 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// Force a 0-binder sub-structure to its weak head value. Memoizes on
     /// success only.
     pub fn force(&mut self, c: &'v TmClo<'v>) -> Res<&'v Val<'v>> {
+        if let Some(at) = self.arena.sealed_glue(c) {
+            crate::unseal::note(at);
+        }
+        if let Some(v) = self.arena.memo_tm(c) {
+            return Ok(v);
+        }
         self.drive(Work::Force(c))
     }
 
@@ -609,10 +622,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
         let v = match c {
             TyClo::Val(v) => *v,
-            TyClo::Syn { env, body, .. } => {
-                let (env, body) = (*env, Rc::clone(body));
-                self.eval_ty(&body, &env)?
-            }
+            TyClo::Syn { env, body, .. } => self.eval_ty(body, env)?,
             TyClo::Vec { level, elem, len, .. } => {
                 let (level, elem, len) = (*level, *elem, *len);
                 let lv = self.force(len)?;
@@ -634,6 +644,8 @@ impl<'a, 'v> Eval<'a, 'v> {
     pub fn apply(&mut self, c: &'v TmClo<'v>, args: &[&'v TmClo<'v>]) -> Res<&'v Val<'v>> {
         let w = match args {
             [a] => Work::Apply1(c, *a),
+            [a, b] => Work::Apply2(c, *a, *b),
+            [a, b, d] => Work::Apply3(c, *a, *b, *d),
             _ => Work::Apply(c, args.to_vec()),
         };
         self.drive(w)
@@ -648,8 +660,8 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
         match c {
             TyClo::Syn { env, body, .. } => {
-                let (env, body) = (env.extend(self.arena, args), Rc::clone(body));
-                self.eval_ty(&body, &env)
+                let env = env.extend(self.arena, args);
+                self.eval_ty(body, &env)
             }
             _ => self.force_ty(c),
         }
@@ -1317,6 +1329,11 @@ impl<'a, 'v> Eval<'a, 'v> {
                 return Err(e);
             }
         };
+        if let Work::Val(v) = w
+            && self.frames.len() == floor
+        {
+            return Ok(v);
+        }
         self.drive_above(w, floor)
     }
 
@@ -2289,7 +2306,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 self.spend()?;
                 let (pred, step) = (*pred, *step);
                 let ih = self.arena.tm(TmClo::elim(pred, self.arena.elim_cell(e.clone())));
-                Ok(Work::Apply(step, vec![pred, ih]))
+                Ok(Work::Apply2(step, pred, ih))
             }
             (Val::Refl { .. }, Elim::J { case, .. }) => {
                 self.spend()?;
@@ -2574,7 +2591,7 @@ impl<'a, 'v> Eval<'a, 'v> {
     ) -> Work<'v> {
         let pred = Val::nat_run_pred(self.arena, program, tail);
         let ih = self.arena.tm(TmClo::elim(pred, self.arena.elim_cell(e.clone())));
-        Work::Apply(step, vec![pred, ih])
+        Work::Apply2(step, pred, ih)
     }
 
     /// The β of a binder over a universe, a context, a type or a box: the
@@ -2678,7 +2695,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         };
         self.frames.push(Frame::Owned(e));
         self.spend()?;
-        Ok(Work::Apply(*step, vec![pred, ih]))
+        Ok(Work::Apply2(*step, pred, ih))
     }
 
     /// Extend a neutral's spine — and, when it is glued, its pending
@@ -2719,10 +2736,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
         let ih = self.arena.val(Val::WIh { elim: self.arena.elim_cell(e.clone()), label, children });
         let step = *step;
-        Ok(Some(Work::Apply(
-            step,
-            vec![label, children, self.vclo(ih)],
-        )))
+        Ok(Some(Work::Apply3(step, label, children, self.vclo(ih))))
     }
 
     /// The λ a [`Val::WIh`] stands for, built as syntax: an ordinary
@@ -2881,10 +2895,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
         let ih = self.arena.val(Val::WfIh { elim: self.arena.elim_cell(e.clone()), label, children });
         let step = *step;
-        Ok(Some(Work::Apply(
-            step,
-            vec![label, children, self.vclo(ih)],
-        )))
+        Ok(Some(Work::Apply3(step, label, children, self.vclo(ih))))
     }
 
     /// `elim_IWf(…; m; sup_i(…; a; cs)) ⇝ s[a, cs, iwfIH a cs]`, at any
@@ -2915,7 +2926,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
         let ih = self.arena.val(Val::IWfIh { elim: self.arena.elim_cell(e.clone()), label, children });
         let step = *step;
-        Ok(Some(Work::Apply(step, vec![label, children, self.vclo(ih)])))
+        Ok(Some(Work::Apply3(step, label, children, self.vclo(ih))))
     }
 
     /// The λ a [`Val::IWfIh`] stands for: `reduce.rs`'s ih, from the one
