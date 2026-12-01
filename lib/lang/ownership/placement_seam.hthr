@@ -383,10 +383,10 @@ theorem end_to_end(tys: Nat → Type): EndToEndAll(tys) {
 //
 // The fragment's limits as a test of a function's text and codes, apart
 // from ownership: every code a variable takes has a layout; no `Fresh`, no
-// primitive call, no multiply, no arithmetic below 64 bits; no copy of a
+// primitive call, no arithmetic below 64 bits; no copy of a
 // sequence (a read of a whole sequence, or of a sequence part as a value);
 // a call lends a sequence only to read or write, and answers no object made
-// or given back; a view is of a sequence (C2: a view of a word or a record
+// or given back; a view is of a sequence or a record (C2: a view of a word
 // has no slots here); a place steps only through codes laid out for the
 // step, its indices word variables or literals (C3: a window's code need
 // not be laid out); a function the world answers is not placed
@@ -465,7 +465,8 @@ fn Sig::fragment(tys: Nat → Type, strs: Strs(tys), s: Sig) → Bool {
 // A statement in the fragment, and the codes it pushes.
 fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → Option<List<Shape>> {
     match st {
-        Op(op, a, _) => match op { PMul => None, PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+        Op(op, a, _) => match op { PMul => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+            PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
             PSub => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }) },
         Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
         Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
@@ -476,8 +477,9 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             LSeq(_, _, _) => match (SWord(w)).is_wide() { True => Some([SWord(w)]), False => None },
             LRecord(_) => None, LNone => None,
         }),
-        // A view of a sequence: its reference and length (C2).
-        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => None, LNone => None }),
+        // A view of a sequence (its reference and length) or of a record (its
+        // reference); a view of a word has no slots here (C2).
+        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => Some([c]), LNone => None }),
         Take(p) => match p.steps {
             Nil => e.get(p.root).map(λ c => [c]),
             Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),

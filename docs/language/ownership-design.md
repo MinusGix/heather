@@ -180,9 +180,10 @@ variable or literal, and a `Back`'s variable exists.
   matches nothing (`issues/qualified-constructor-pattern-never-matches.md`).
 - C1 (`PlaceComplete`): a checked loop answering a view it made is refused by `place` (its state's
   answers start at zero); the fragment leaves it out (`Func::loop_state_words`).
-- C2 (`PlaceComplete`): a view of a word or a record is checked, but `place` gives a view a
-  sequence's slots only; the fragment asks a view's target be a sequence (placing a record view as one
-  reference would be a `place` extension).
+- C2 (`PlaceComplete`): a view of a word is checked, but `place` gives a view a sequence's slots
+  (reference and length) or a record's (its reference at the narrowed offset, the record's layout
+  being fixed); the fragment asks a view's target be a sequence or a record. A record view was placed
+  as one reference slot (`issues/ownership-place-record-views.md`); a word view has no slot.
 - C3 (`PlaceComplete`): a window's code need not be laid out (`Shape::steps_ok` follows it anyway), so
   a field of a window is checked but has no layout to walk; the fragment follows codes as `place` does
   (`CEnv::walk`, equal to `steps_ok` where both answer), and `Write`/`Back` need their place's target.
@@ -223,6 +224,6 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
   3. Merge out-of-room stop and bytes-level loop exits (`issues/bytes-level-loop-exits.md`).
 - **M2 — Usable Surface (§2) (in progress):**
   - **Done:** §27 parameter modes (`x: T` read, `move x: T`, `x: &mut T`, `mut x: T`), call-site `move` / `copy`, compositional slicing (`xs[lo..hi]`, `xs[lo..][..len]`), single returned views (`→ &{…} T`, `→ &T`) + `tactic::return_view`, and `owned fn` prefix generator ([owned.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/lang/ownership/owned.hthr)) with dynamic per-function `TypeDesc` schema synthesis (arbitrary `List<T>` and user `record`s), cross-function `Stmt::Call` + `&mut` write-backs, `Origin::OView`, and `decreases` tail-recursive loops (`Body::Jump`) + non-tail recursion (`Stmt::Call(0, ...)`). Three real §27 looping/recursive functions (`count_newlines_loop`, `copy_span` over `&mut List<u8>`, and `sum_down`) run end-to-end by `refl` through `owned fn` → `checker.hthr` → `placement.hthr` → live `bytes_level::run` execution → `Program::lower` to `x86_64_asm::Prog` ([surface_tests.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/_tests/lang/ownership/surface_tests.hthr)).
-  - **IR/placement friction observed on real programs:** `placement.hthr` does not yet lower `PMul` (`*`) or provide an automatic bytes-level register planner; `List::nth`/`update` take `Nat` so byte-buffer loops unwrap `BitVec::toNat` to preserve `WBits(64)` indices.
+  - **IR/placement friction observed on real programs:** `placement.hthr` now lowers `PMul` (`*`) as FunctionIR's `Apply(Mul, …)` and the bytes level has an automatic register planner (`bytes_level_plan.hthr`, `Program::plan` / `lower_planned`); `List::nth`/`update` take `Nat` so byte-buffer loops unwrap `BitVec::toNat` to preserve `WBits(64)` indices.
   - **Next:** reflect imperative `for`/`while` loops, named dependent return tuples (`issues/named-dependent-return-tuples.md`), solver-default obligations, readable refusal messages, and unifying `TypeDesc`/`Struct` with `Layout`/`Part`.
 - **M3 — Full Shift:** Objects with holes (stored borrows / nested containers), `Fresh` + allocator + reclamation bounds, optimizer on bytes level, port customers (`arena`, `word_map`, lexer, SHA-256) and retire old pipelines.

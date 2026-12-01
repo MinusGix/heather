@@ -1,4 +1,4 @@
-// The leaf stages through places, and the word operation
+// The leaf stages through places, and the word operations
 // (docs/language/ownership-design.md §3.2, §25.8): `Op`, `Read`, `Len`,
 // `View`, `Take`, each a `LeafStage` (placement_seam.hthr). Each cases on
 // level 2's own scrutinee (`Mach::val`, `Mach::place`): where it is `None`
@@ -214,6 +214,93 @@ theorem view_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: C
     })
 }
 
+// A view of a record: the walk's reference alone, a record's layout being
+// fixed (no length beside it), as `Ref::lower` lowers a reference to one.
+theorem rec_view_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), p: body::Place, at: Walk, dd: Dyn(tys), pr: PlaceRan(tys, strs, inj, blocks, m, c, next, p, at, dd),
+    fs: List<Shape>, lay: Shape::layout(tys, strs, at.code) = LRecord(fs)):
+    SlotHolds(tys, strs, inj, m.heap, PSlot(at.code, [ref_id(at.place)]), view_cell(tys, pr.rf, Mach::ixs(tys, strs, m), p.steps), pr.walk.c1.locals)
+{
+    let wa = pr.walk;
+    let l2 = wa.c1.locals;
+    let sels = Steps::sels(p.steps, Mach::ixs(tys, strs, m));
+    let nr = level2::Ref(pr.rf.b, pr.rf.sels ++ sels);
+    let loc = x86_64_memory_contract::Loc(inj(pr.rf.b), wa.off);
+    let vals: List<x86_64_call_contract::Value> = [x86_64_call_contract::Ref(loc)];
+    let rv: (read_values([ref_id(at.place)], l2) = Some(vals)) =
+        cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.map(λ (q: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(q)).and_then(λ (x: x86_64_call_contract::Value) =>
+            Some(Cons(x, Nil<x86_64_call_contract::Value>))), wa.place);
+    let lay_d: (Shape::layout(tys, strs, wa.d.code) = LRecord(fs)) = trans(cong_fn(λ (cd: Shape) => Shape::layout(tys, strs, cd), sym(wa.code)), lay);
+    let low1: (value_lower(tys, strs, inj, m.heap, Refer(nr)) = Ref::lower(tys, strs, inj, nr, Some(pr.o))) =
+        cong_fn(λ (ob: Option<Obj(tys)>) => Ref::lower(tys, strs, inj, nr, ob), pr.obj);
+    let seqv: List<x86_64_call_contract::Value> = [x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, wa.d)))];
+    let low2: (Ref::lower(tys, strs, inj, nr, Some(pr.o)) = (match Shape::layout(tys, strs, wa.d.code) as λ _ => Option<List<x86_64_call_contract::Value>> {
+            LSeq(_, _, _) => Some(seqv), LRecord(_) => Some(vals), LNone => None })) =
+        cong_fn(λ (q: Option<Pair<Nat, Dyn(tys)>>) => match q as λ _ => Option<List<x86_64_call_contract::Value>> {
+                None => None,
+                Some(a2) => match Shape::layout(tys, strs, a2.snd.code) as λ _ => Option<List<x86_64_call_contract::Value>> {
+                    LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(pr.rf.b), a2.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, a2.snd)))]),
+                    LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(pr.rf.b), a2.fst))]),
+                    LNone => None,
+                },
+            }, wa.located);
+    let low3 = cong_fn(λ (lyt: Layout) => match lyt as λ _ => Option<List<x86_64_call_contract::Value>> {
+            LSeq(_, _, _) => Some(seqv), LRecord(_) => Some(vals), LNone => None }, lay_d);
+    let low: (value_lower(tys, strs, inj, m.heap, Refer(nr)) = Some(vals)) = trans(low1, trans(low2, low3));
+    let holes = (rel.injects.left(pr.rf.b, pr.o, pr.obj)).left;
+    let hval = heap_val(tys, strs, m.heap, pr.rf.b, pr.o, pr.obj, holes);
+    let got: (Value::get(tys, strs, m.heap, Refer(nr), Nil) = Some(wa.d)) =
+        trans(cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => Option<Dyn(tys)> { Some(d) => Sel::get(tys, strs, nr.sels ++ Nil, d), None => None }, hval),
+            trans(cong_fn(λ (ss: List<Sel>) => Sel::get(tys, strs, ss, pr.o.val), (pr.rf.sels ++ sels).append_nil()),
+                trans(sel_get_fit(tys, strs, pr.rf.sels ++ sels, pr.o.val, wa.fit),
+                    cong_fn(λ (x: Dyn(tys)) => Some(x), sym(locate_reads(tys, strs, pr.rf.sels ++ sels, pr.o.val, 0, Pair(wa.off, wa.d), wa.located))))));
+    λ _ => SlotIs(reads := trans(rv, sym(low)), lowers := j(sym(low), λ x _ => x.is_some() = True, refl),
+        coded := trans(cong_fn(λ (q: Option<Dyn(tys)>) => q.map(λ (d: Dyn(tys)) => d.code), got), cong_fn(λ (cd: Shape) => Some(cd), sym(wa.code))))
+}
+
+theorem rec_view_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, laid: Strs::Laid(tys, strs), p: body::Place, md: Mode,
+    e: PEnv, next: Nat, at: Walk, got: e.locate(tys, strs, p, next) = Some(at), fs: List<Shape>, lay: Shape::layout(tys, strs, at.code) = LRecord(fs)):
+    LeafGoal(tys, strs, fns, call, blocks, View(p, md), e, next, SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next))
+{
+    λ act inj m c rel => (match hmp: Mach::place(tys, strs, m, p) as λ _ => Halts(tys, strs, fns, call, act, View(p, md), m) ∨
+            Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, View(p, md), m, m2) ∧
+                Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs, c) = Some(c2)) ∧
+                    StepTo(tys, strs, blocks, act, inj, m, c, next, e.push(PSlot(at.code, [ref_id(at.place)])), at.next, inj, m2, c2))) {
+        None => Inl(halts_stuck(tys, strs, fns, call, act, View(p, md), m, λ k => cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                None => level2::Stuck,
+                Some(d) => match (REnv::get(tys, m.env, p.root)).v as λ _ => level2::Ran(tys) {
+                    Plain(_) => k(Mach::push(tys, m, Cell::plain(tys, d))),
+                    Refer(r) => k(Mach::push(tys, m, Cell(Refer(r.narrow(Mach::ixs(tys, strs, m), p.steps)), False))),
+                } }, hmp))),
+        Some(dd) => {
+            let pr = locate_runs(tys, strs, inj, blocks, act, e, m, c, next, rel, laid, p, at, got, dd, hmp);
+            let wa = pr.walk;
+            let cell = view_cell(tys, pr.rf, Mach::ixs(tys, strs, m), p.steps);
+            let slot = PSlot(at.code, [ref_id(at.place)]);
+            let plt = wa.place_lt;
+            let sb: ((t: Typed) → Mem(t, slot.ids) → t.id < at.next) = λ t mm => match mm {
+                Inl(eq) => j(sym(eq), λ x _ => x.id < at.next, plt),
+                Inr(f) => false_elim(f),
+            };
+            let sh = rec_view_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, p, at, dd, pr, fs, lay);
+            let live: (value_live(tys, m.heap, cell.v) = True) = cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), pr.obj);
+            let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb, sh, live, λ no => absurd(no));
+            let ce = config_eq(wa.c1, c, wa.memory, wa.io);
+            Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => trans(cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                        None => level2::Stuck,
+                        Some(d) => match (REnv::get(tys, m.env, p.root)).v as λ _ => level2::Ran(tys) {
+                            Plain(_) => k(Mach::push(tys, m, Cell::plain(tys, d))),
+                            Refer(r) => k(Mach::push(tys, m, Cell(Refer(r.narrow(Mach::ixs(tys, strs, m), p.steps)), False))),
+                        } }, hmp),
+                    cong_fn(λ (v: level2::Value(tys)) => match v as λ _ => level2::Ran(tys) {
+                            Plain(_) => k(Mach::push(tys, m, Cell::plain(tys, dd))),
+                            Refer(r) => k(Mach::push(tys, m, Cell(Refer(r.narrow(Mach::ixs(tys, strs, m), p.steps)), False))),
+                        }, pr.refer)),
+                Exists(Config(wa.c1.locals, c.memory, c.io), ⟨trans(wa.run, cong_fn(λ (x: Config) => Some(x), sym(ce))), st⟩)⟩))
+        },
+    })
+}
+
 theorem stage_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
     StageView(tys, strs, fns, prim, call, blocks)
 {
@@ -221,15 +308,19 @@ theorem stage_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), 
                 None => None,
                 Some(at) => match Shape::layout(tys, strs, at.code) as λ _ => Option<SOut> {
                     LSeq(_, _, _) => match at.len as λ _ => Option<SOut> { None => None, Some(len) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place), word_id(len)])), at.next)) },
-                    LRecord(_) => None, LNone => None,
+                    LRecord(_) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next)),
+                    LNone => None,
                 },
             }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, View(p, md), e, next, o) {
         None => λ never => absurd(never),
         Some(at) => (match hlay: Shape::layout(tys, strs, at.code) as λ lyt => (match lyt as λ _ => Option<SOut> {
                     LSeq(_, _, _) => match at.len as λ _ => Option<SOut> { None => None, Some(len) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place), word_id(len)])), at.next)) },
-                    LRecord(_) => None, LNone => None,
+                    LRecord(_) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next)),
+                    LNone => None,
                 }) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, View(p, md), e, next, o) {
-            LRecord(_) => λ never => absurd(never),
+            LRecord(fs) => λ hp2 => j(Option::some_inj(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next), o, hp2),
+                λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, View(p, md), e, next, o2),
+                rec_view_goal(tys, strs, fns, call, blocks, laid, p, md, e, next, at, hloc, fs, hlay)),
             LNone => λ never => absurd(never),
             LSeq(el, sz, wc) => (match hl: at.len as λ olen => (match olen as λ _ => Option<SOut> {
                         None => None, Some(len) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place), word_id(len)])), at.next)) }) = Some(o) →
@@ -498,7 +589,8 @@ theorem op_lowers(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level
     j(sym(dw.proof), λ d _ => OpLowers(tys, strs, inj, h, op, d, dy), base)
 }
 
-// A 64-bit `Add` or `Sub` node: its output the operation on its operands.
+// A 64-bit `Add`, `Sub` or `Apply(Mul, …)` node: its output the operation
+// on its operands.
 record NodeRan(blocks: Blocks, c: Config, nd: Node, next: Nat, r: BitVec(64)) {
     value: (w: Nat) → BitVec(w),
     run: run_instrs(blocks, [Compute(nd)], c) = Some(Config(Locals(Valuation::set(c.locals.words, next, value), c.locals.refs), c.memory, c.io)),
@@ -510,7 +602,10 @@ theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat, nd: No
 {
     let ws = c.locals.words;
     (match op as λ o2 => o2.node(64, next, ta, tb) = Some(nd) → NodeRan(blocks, c, nd, next, Width::op(WBits(64), o2, c.locals.word(ta), c.locals.word(tb))) {
-        PMul => λ never => absurd(never),
+        // FunctionIR's `Apply(Mul, …)`: the low word of the product, which
+        // requires nothing of its operands.
+        PMul => λ e => j(Option::some_inj(Apply(Mul, 64, next, ta, tb), nd, e), λ n2 _ => NodeRan(blocks, c, n2, next, Width::op(WBits(64), PMul, c.locals.word(ta), c.locals.word(tb))),
+            NodeRan(value := λ w => ws(w, ta).mul(ws(w, tb)), run := refl, at64 := refl)),
         PAdd => λ e => j(Option::some_inj(Add(64, next, ta, tb), nd, e), λ n2 _ => NodeRan(blocks, c, n2, next, Width::op(WBits(64), PAdd, c.locals.word(ta), c.locals.word(tb))),
             NodeRan(value := λ w => ws(w, ta).add(ws(w, tb)), run := refl, at64 := refl)),
         PSub => λ e => j(Option::some_inj(Sub(64, next, ta, tb), nd, e), λ n2 _ => NodeRan(blocks, c, n2, next, Width::op(WBits(64), PSub, c.locals.word(ta), c.locals.word(tb))),
