@@ -1,6 +1,6 @@
 ---
 title: stored_words' runtime links run out of conversion fuel after record-match projection aliasing
-status: open
+status: closed
 labels: [elaboration,performance,native]
 area: language
 created: 2026-12-01
@@ -35,3 +35,7 @@ structurally.
 Wanted: the link comparison succeeds within budget (the projections
 compared as heads first, or the generator's comparison given the
 named-projection spelling it now meets), and `stored_words` checks again.
+
+## Log
+
+- 2026-12-01: Fixed by 75fb8955c ("The named-projection arm only where a chain needs it"). The cause was [[nested-exists-match-cost]]'s first commit: the record-match arm aliased named projections at every non-local scrutinee, including the matches the pattern compiler writes for a nested pattern's columns (`World { … }` in the runtime generators), whose siblings stay spelled by the walk. The two spellings then met in a link's conversion. The named route now needs a scrutinee that is neither a local nor a projection and that mentions a field or `let` an enclosing scope bound. Checked on fresh cache directories: `stored_words`, `runtime_own_callee_tests`, `runtime_depth_tests` and `eft` all pass.
