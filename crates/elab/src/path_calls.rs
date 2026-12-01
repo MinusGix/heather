@@ -173,29 +173,30 @@ impl PathCalls<'_> {
             self.check_modes(cx, call, &lent, &moved, &copied, &named, candidate, span)?;
         }
         let (term, ty, level) = self.0.infer_mut_call(cx, &stripped)?;
-        // One `Mutated` per lent place, the answer innermost, and the
-        // receiver's outermost when it comes back.
+        // The places come back beside the answer, the receiver's first when
+        // it does: one place in the `Mutated` pair, several in one flat
+        // return tuple, the answer last (issues/named-dependent-return-tuples.md).
         let threaded = candidate && Members(self).threads_receiver(cx, &stripped) == Some(true);
         let count = lent.iter().filter(|l| **l).count() + usize::from(threaded);
-        let mut at = (Rc::new(term.clone()), ty.clone());
-        for k in 0..count {
-            let record = self
-                .0
-                .record_for_destructuring(cx, &at.1, span)
-                .filter(|r| r.name == heather_syntax::MUTATED_RECORD);
-            let Some(record) = record else {
-                return err(
-                    format!(
-                        "this call lends {count} place{} `&mut`, so its value is one `Mutated` record per \
-                         place, and {}: the callee's parameters there are not `&mut`",
-                        if count == 1 { "" } else { "s" },
-                        if k == 0 { "it is none".to_string() } else { format!("it has {k}") },
-                    ),
-                    span,
-                );
-            };
-            let (t, ty, _) = self.0.project_destructured_field(cx, &record, &at.1, Rc::clone(&at.0), 1, span)?;
-            at = (Rc::new(t), ty);
+        let record = self.0.record_for_destructuring(cx, &ty, span);
+        let fits = record.as_ref().is_some_and(|r| {
+            let mutated = r.name == heather_syntax::MUTATED_RECORD;
+            if count == 1 { mutated } else { !mutated && r.ctors[0].fields.len() == count + 1 }
+        });
+        if !fits {
+            return err(
+                format!(
+                    "this call lends {count} place{} `&mut`, so its value is {}, and it is not: the callee's \
+                     parameters there are not `&mut`",
+                    if count == 1 { "" } else { "s" },
+                    if count == 1 {
+                        "the `Mutated` record of the place and the answer".to_string()
+                    } else {
+                        format!("a return tuple of the {count} places and the answer")
+                    },
+                ),
+                span,
+            );
         }
         Ok((term, ty, level))
     }

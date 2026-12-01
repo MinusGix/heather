@@ -838,7 +838,68 @@ pub enum TyKind {
     /// written without one (docs/metaprogramming/value-definitions-design.md §2.2). Only
     /// the parser makes it; there is no surface spelling.
     TypeOf(Box<Expr>),
+    /// `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)` — a **return
+    /// tuple** (issues/named-dependent-return-tuples.md): a `fn`'s result
+    /// written as named components, each in scope in the types after it, or
+    /// as the unnamed shorthand `→ (u64, u64)`. Only a `fn`'s result is one,
+    /// and the parser also writes one for a `fn` with several `&mut`
+    /// parameters (the values after, then the answer). The elaborator lowers
+    /// it to a generated record before anything reads the declaration
+    /// (`crates/elab/src/return_tuples.rs`); no kernel former is involved.
+    ///
+    /// `dependent`: a written tuple's component names are in scope in the
+    /// types after them. The `&mut` tuple's are not: its types are the
+    /// parameters' own, so a name in one means the parameter as it was
+    /// passed, even where a component carries that name.
+    Tuple { fields: Vec<TupleField>, dependent: bool },
 }
+
+/// One component of a [`TyKind::Tuple`]. An unnamed component (the shorthand)
+/// has `name: None` and is named by its position, `_0`, `_1`, …, in the
+/// record it lowers to.
+#[derive(Debug, Clone)]
+pub struct TupleField {
+    pub name: Option<String>,
+    pub ty: Ty,
+    /// `f: &{line[lo .. hi]} List<u8>` — the component's returned-view region
+    /// (§27.3), metadata exactly as [`Decl::return_view`] is: the pure
+    /// meaning is `ty`.
+    pub view: Option<ReturnView>,
+    pub span: Span,
+}
+
+/// The name of a [`TyKind::Tuple`]'s component at `index`: its written name,
+/// or `_index` for the unnamed shorthand.
+pub fn tuple_field_name(field: &TupleField, index: usize) -> String {
+    field.name.clone().unwrap_or_else(|| format!("_{index}"))
+}
+
+/// The answer's component in the return tuple of a `fn` with several `&mut`
+/// parameters, after the parameters' own: `value`, as the `Mutated` record's
+/// is, unless a parameter already has that name.
+pub fn mut_tuple_answer(paths: &[String]) -> String {
+    let mut name = "value".to_string();
+    while paths.contains(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// Field-name prefix of a projection counted from a record's **end**,
+/// `e.\0end:1` its last field (issues/named-dependent-return-tuples.md). A
+/// call that lends places `&mut` reads the places back this way, since the
+/// parser does not know whether the callee's record also carries its
+/// receiver first: the answer is always last and the places just before it,
+/// in the `Mutated` pair and a flat return tuple alike. Unspellable.
+pub const FROM_END_FIELD_PREFIX: &str = "\0end:";
+
+/// The projection name of the `k`-th field from the end (`k = 1` the last).
+pub fn from_end_field_name(k: usize) -> String {
+    format!("{FROM_END_FIELD_PREFIX}{k}")
+}
+
+/// The record a `fn`'s written return tuple lowers to: `f::Ret`.
+pub const RETURN_TUPLE_SUFFIX: &str = "Ret";
 
 /// One field of a record literal: `unit: 0`. The span is the whole
 /// `name: expr`, so a duplicate or unknown field is reported at the field

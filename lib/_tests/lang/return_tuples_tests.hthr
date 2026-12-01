@@ -1,0 +1,233 @@
+// Return tuples (issues/named-dependent-return-tuples.md): `→ (x1: T1, x2:
+// T2, …)` with each component in scope in the types after it, the unnamed
+// shorthand `→ (T1, T2)`, `&{…}` returned views on components, the tuple
+// expression `(e1, e2, …)` and `let (a, b, …) = e;`. A tuple lowers to a
+// record generated beside its function (`crates/elab/src/return_tuples.rs`),
+// so its components are ordinary fields and the kernel sees nothing new.
+// Several `&mut` parameters come back the same way, as one flat tuple of the
+// values after and the answer. Each form at literal and open inputs, through
+// a loop and a measured recursion, with the refusals. Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list; import list_window; import option; import tactic; import bitvec;
+
+// ---------------------------------------------------------------------------
+// Named components: projected by name, built by a tuple, destructured.
+
+fn bounds(n: Nat) → (lo: Nat, hi: Nat) { (n, n + 2) }
+theorem bounds_lit(): bounds(3).lo = 3 ∧ bounds(3).hi = 5 { ⟨refl, refl⟩ }
+theorem bounds_open(n: Nat): bounds(n).hi = n + 2 { refl }
+// The whole value is the tuple, compared at the function's record.
+theorem bounds_whole(n: Nat): bounds(n) = (n, n + 2) { refl }
+
+fn width(n: Nat) → Nat {
+    let (lo, hi) = bounds(n);
+    hi - lo
+}
+theorem width_lit(): width(4) = 2 { refl }
+
+// `_` drops a component, and `⟨…⟩` is the same pattern.
+fn high(n: Nat) → Nat {
+    let (_, hi) = bounds(n);
+    let ⟨lo, _⟩ = bounds(hi);
+    lo
+}
+theorem high_open(n: Nat): high(n) = n + 2 { refl }
+
+// ---------------------------------------------------------------------------
+// Dependent components: a later type reads an earlier component, and a
+// component's type may read the function's parameters.
+
+fn span_of(n: Nat) → (lo: Nat, hi: Nat, gap: hi = lo + 2) { (n, n + 2, refl) }
+theorem span_of_gap(n: Nat): span_of(n).hi = span_of(n).lo + 2 { span_of(n).gap }
+
+fn pinned(n: Nat) → (v: Nat, is_n: v = n) { (n, refl) }
+theorem pinned_open(n: Nat): pinned(n).v = n { pinned(n).is_n }
+// Destructured, the proof component still types against the others.
+fn pinned_again(n: Nat) → Nat {
+    let (v, h) = pinned(n);
+    v
+}
+theorem pinned_again_open(n: Nat): pinned_again(n) = n { refl }
+
+// A parameter read before a component of the same name is the parameter;
+// after it, the component.
+fn shadowed(k: Nat) → (was: k = k, k: Nat, now: k = k) { (refl, k + 1, refl) }
+theorem shadowed_open(k: Nat): shadowed(k).k = k + 1 { refl }
+
+// Over a type parameter: the record takes it too.
+fn split_first<A>(x: A, xs: List<A>) → (head: A, rest: List<A>, count: Nat) {
+    match xs {
+        Nil => (x, Nil, 1),
+        Cons(y, ys) => (x, Cons(y, ys), 1 + (1 + ys.len())),
+    }
+}
+theorem split_first_lit(): split_first(1, [2, 3]).count = 3 { refl }
+theorem split_first_open<A>(x: A, xs: List<A>): split_first(x, xs).head = x {
+    match xs { Nil => refl, Cons(_, _) => refl }
+}
+
+// ---------------------------------------------------------------------------
+// The unnamed shorthand: components are positional, read by destructuring.
+
+fn halves(n: Nat) → (Nat, Bool) { (n + n, True) }
+fn halves_sum(n: Nat) → Nat {
+    let (twice, _) = halves(n);
+    twice
+}
+theorem halves_sum_lit(): halves_sum(3) = 6 { refl }
+theorem halves_whole(n: Nat): halves(n) = (n + n, True) { refl }
+
+// ---------------------------------------------------------------------------
+// `&{…}` returned views on components (§27.3): metadata beside the pure
+// type, which may name earlier components (`lo`, `hi`) — a returned view
+// paired with the words and counts that delimit it.
+
+fn field(line: List<Nat>, k: Nat) → (lo: Nat, hi: Nat, f: &{line[lo..hi]} List<Nat>) {
+    let lo = k;
+    let hi = k + 2;
+    (lo, hi, line[lo..hi])
+}
+theorem field_lit(): field([1, 2, 3, 4], 1).f = [2, 3] ∧ field([1, 2, 3, 4], 1).hi = 3 { ⟨refl, refl⟩ }
+
+fn field_width(line: List<Nat>) → Nat {
+    let (lo, hi, f) = field(line, 0);
+    f.len() * 10 + hi - lo
+}
+theorem field_width_lit(): field_width([4, 5, 6]) = 20 + 2 { refl }
+
+// A word beside the view it was read from, and the elided `&` form.
+fn take_word(line: List<u64>, k: Nat) → (w: u64, used: Nat, rest: &{line[k..]} List<u64>) {
+    (line.nth(k).unwrap_or(0), 1, line[k..])
+}
+theorem take_word_lit(): take_word([7, 8, 9], 1).w = 8 ∧ take_word([7, 8, 9], 1).rest = [8, 9] { ⟨refl, refl⟩ }
+
+fn whole_view(line: List<Nat>) → (n: Nat, all: &List<Nat>) { (line.len(), line) }
+theorem whole_view_lit(): whole_view([1, 2]).n = 2 { refl }
+
+// ---------------------------------------------------------------------------
+// Several `&mut` parameters: one flat tuple of the values after, in
+// parameter order, and the answer last, named `value` — not a nest of
+// `Mutated` pairs.
+
+fn swap(a: &mut Nat, b: &mut Nat) → Nat {
+    let t = a;
+    a := b;
+    b := t;
+    a + b
+}
+theorem swap_whole(x, y: Nat): swap(x, y) = (y, x, y + x) { refl }
+theorem swap_fields(x, y: Nat): swap(x, y).a = y ∧ swap(x, y).b = x ∧ swap(x, y).value = y + x { ⟨refl, ⟨refl, refl⟩⟩ }
+
+// Three places, a call site rebinding each.
+fn rotate(a: &mut Nat, b: &mut Nat, c: &mut Nat) → True {
+    let t = a;
+    a := b;
+    b := c;
+    c := t;
+}
+theorem rotate_whole(x, y, z: Nat): rotate(x, y, z) = (y, z, x, trivial) { refl }
+
+fn use_rotate(x, y, z: Nat) → Nat {
+    let mut p = x;
+    let mut q = y;
+    let mut r = z;
+    rotate(&mut p, &mut q, &mut r);
+    p * 100 + q * 10 + r
+}
+theorem use_rotate_lit(): use_rotate(1, 2, 3) = 231 { refl }
+
+// The answer read beside the places, through a field path and a `let`.
+record Two { left: Nat, right: Nat }
+fn use_swap(t: Two) → Nat {
+    let mut u = t;
+    let s = swap(&mut u.left, &mut u.right);
+    s * 100 + u.left * 10 + u.right
+}
+theorem use_swap_open(a, b: Nat): use_swap(Two(a, b)) = (b + a) * 100 + b * 10 + a { refl }
+
+// A parameter named `value`: the answer steps aside.
+fn keep_value(value: &mut Nat, other: &mut Nat) → Nat {
+    value := value + 1;
+    other
+}
+theorem keep_value_whole(x, y: Nat): keep_value(x, y) = (x + 1, y, y) { refl }
+theorem keep_value_answer(x, y: Nat): keep_value(x, y).value_ = y { refl }
+
+// A written tuple as the answer of a function with live paths: one path
+// keeps its `Mutated` pair around the tuple, several nest it as the answer.
+fn tally(n: &mut Nat) → (old: Nat, new: Nat) {
+    let old = n;
+    n := n + 1;
+    (old, n)
+}
+theorem tally_open(x: Nat): tally(x).after = x + 1 ∧ tally(x).value.new = x + 1 { ⟨refl, refl⟩ }
+
+fn tally_two(m: &mut Nat, n: &mut Nat) → (sum: Nat, gap: Nat) {
+    m := m + 1;
+    n := n + 2;
+    (m + n, n - m)
+}
+theorem tally_two_open(x, y: Nat): tally_two(x, y).value.sum = (x + 1) + (y + 2) { refl }
+fn use_tally_two(x: Nat) → Nat {
+    let mut p = x;
+    let mut q = x;
+    let (sum, _) = tally_two(&mut p, &mut q);
+    sum + p + q
+}
+theorem use_tally_two_lit(): use_tally_two(1) = 5 + 2 + 3 { refl }
+
+// ---------------------------------------------------------------------------
+// Loops and measured recursion over a flat tuple.
+
+fn count_split(evens: &mut Nat, odds: &mut Nat, xs: List<Nat>) → Nat {
+    for x in xs {
+        if x % 2 = 0 { evens := evens + 1; } else { odds := odds + 1; }
+    }
+    evens + odds
+}
+theorem count_split_lit(): count_split(0, 0, [1, 2, 3, 4, 5]) = (2, 3, 5) { refl }
+
+fn sum_until(acc: &mut Nat, seen: &mut Nat, xs: List<Nat>) → Bool {
+    for x in xs {
+        if x = 0 { return Bool::False }
+        acc := acc + x;
+        seen := seen + 1;
+    }
+    Bool::True
+}
+theorem sum_until_stops(): sum_until(0, 0, [3, 4, 0, 5]) = (7, 2, Bool::False) { refl }
+
+fn drain(a: &mut Nat, b: &mut Nat, n: Nat) → Nat decreases n {
+    match n {
+        Zero => a + b,
+        Succ(k) => {
+            a := a + 1;
+            b := b + 2;
+            drain(&mut a, &mut b, k)
+        },
+    }
+}
+theorem drain_lit(): drain(0, 0, 3) = (3, 6, 9) { refl }
+
+// A measured recursion whose written tuple is the answer.
+fn digits(n: Nat) → (count: Nat, last: Nat) decreases n {
+    if n < 10 { (1, n) } else {
+        let (c, l) = digits(n / 10);
+        (c + 1, l)
+    }
+}
+theorem digits_lit(): digits(42).count = 2 ∧ digits(42).last = 4 { ⟨refl, refl⟩ }
+
+// ---------------------------------------------------------------------------
+// Refusals.
+
+// A tuple expression needs a record expected where it stands.
+// expect-error: anonymous constructor notation is checking-only
+fn no_expected(n: Nat) → Nat {
+    let p = (n, n);
+    n
+}
+
+// Too many components for the record.
+// expect-error: too_many#ret
+fn too_many(n: Nat) → (lo: Nat, hi: Nat) { (n, n, n) }

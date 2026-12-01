@@ -21,7 +21,9 @@ fn refused(src: &str, says: &str) {
     }
 }
 
-/// `Mutated<A, Mutated<B, …>>` as the names of its type arguments, outermost first.
+/// The values a result carries back, then its answer: `Mutated<A, R>` for
+/// one live path, and the flat return tuple `(a: A, b: B, value: R)` for
+/// several (issues/named-dependent-return-tuples.md).
 fn nest(ty: &Ty) -> Vec<String> {
     match &ty.kind {
         TyKind::Named { name, args } if name == "Mutated" => {
@@ -29,6 +31,7 @@ fn nest(ty: &Ty) -> Vec<String> {
             out.extend(nest(&args[1]));
             out
         }
+        TyKind::Tuple { fields, dependent: false } => fields.iter().map(|f| format!("{:?}", f.ty.kind)).collect(),
         other => vec![format!("{other:?}")],
     }
 }
@@ -77,7 +80,7 @@ fn strip_spans(s: &str) -> String {
 }
 
 #[test]
-fn live_paths_nest_in_parameter_order() {
+fn live_paths_come_back_in_parameter_order() {
     let d = decl("fn f(a: &mut A, n: N, b: &mut B) -> R { n }");
     let shown = nest(&d.result);
     assert_eq!(shown.len(), 3, "{shown:?}");
@@ -194,7 +197,7 @@ fn a_mode_is_written_where_an_argument_is_lent() {
     refused("fn f(x: &mut N := 1) -> N { 0 }", "a `&mut` parameter takes no default");
     refused("theorem t(x: &mut N): P { p }", "only a `fn` takes `mut` parameters");
     // A `mut self` receiver beside other live paths stands first among them,
-    // so its value is the outermost `Mutated` a method call rebinds it from.
+    // so its value is the first component a method call rebinds it from.
     refused("fn T::m(b: &mut N, mut self t: T) -> R { 0 }", "a `mut self` receiver comes first among the `&mut` parameters");
     let d = decl("fn T::m(mut self t: T, n: N, b: &mut B) -> R { n }");
     let shown = nest(&d.result);

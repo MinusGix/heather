@@ -332,3 +332,25 @@ fn a_mode_hugs_what_it_marks() {
     // A designation reference keeps its `&` alone.
     assert_eq!(format_source("fn f() -> R { g(&, x) }\n"), "fn f() -> R { g(&, x) }\n");
 }
+
+/// Return tuples (issues/named-dependent-return-tuples.md): a component list
+/// spaces like an argument list, a returned view's `&` hugs what it marks,
+/// a tuple's `<` is a delimiter, and the tuple expression and `let` pattern
+/// are parentheses like any other.
+#[test]
+fn return_tuples_round_trip() {
+    check(
+        "fn f(line: List<u8>, k: u64) -> ( lo: u64,hi: u64 , f: & {line[lo..hi]} List<u8> ) { (k,k , line) }",
+        "fn f(line: List<u8>, k: u64) -> (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) { (k, k, line) }",
+    );
+    check("fn g(n: Nat) -> (Nat,Bool) { let (a,_) = h(n); (a , True) }", "fn g(n: Nat) -> (Nat, Bool) { let (a, _) = h(n); (a, True) }");
+    check("fn s(a: &mut Nat, b: &mut Nat) -> Nat { a + b }", "fn s(a: &mut Nat, b: &mut Nat) -> Nat { a + b }");
+    for src in [
+        "fn f(line: List<u8>, k: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) { (k, k, line) }",
+        "fn d<A>(n: Nat, xs: List<A>) → (v: List<A>, ok: v.len() = n, whole: &List<A>) { g(n, xs) }",
+        "theorem t(x, y: Nat): swap(x, y) = (y, x, y + x) { refl }",
+    ] {
+        let src = format!("{src}\n");
+        assert_eq!(format_source(&src), src, "a canonical return tuple moved");
+    }
+}

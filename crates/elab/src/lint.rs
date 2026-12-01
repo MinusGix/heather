@@ -301,6 +301,7 @@ fn ty(t: &Ty, out: &mut Vec<Finding>) {
         TyKind::TypeOf(_) => {}
         TyKind::Named { args, .. } => args.iter().for_each(|a| ty(a, out)),
         TyKind::Squash(inner) => ty(inner, out),
+        TyKind::Tuple { fields, .. } => for f in fields { ty(&f.ty, out) },
         TyKind::Vec { elem, len } => {
             ty(elem, out);
             expr(len, out);
@@ -669,6 +670,7 @@ impl BinderUses {
             TyKind::TypeOf(_) => {}
             TyKind::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             TyKind::Squash(inner) => self.ty(inner),
+            TyKind::Tuple { fields, .. } => for f in fields { self.ty(&f.ty) },
             TyKind::Vec { elem, len } => {
                 self.ty(elem);
                 self.expr(len);

@@ -528,13 +528,23 @@ pub(crate) fn tail_updates(arms: &[Arm], eqbind: Option<&str>, xs: &[String]) ->
 }
 
 /// The value of a body that returns its live paths `xs` beside `value`:
-/// `Mutated(x, value)` for one, and for several the values after nested in
-/// parameter order with the answer innermost, `Mutated(a, Mutated(b,
-/// value))` (docs/language/sequencing-surface-design.md §8.2, §24). Every
-/// node carries `value`'s span, as the one-receiver record always has.
+/// `Mutated(x, value)` for one, and for several the flat return tuple of the
+/// values after in parameter order and the answer last, `(a, b, value)`
+/// (docs/language/sequencing-surface-design.md §8.2, §24,
+/// issues/named-dependent-return-tuples.md), which the declared result type
+/// directs to its record. Every node carries `value`'s span, as the
+/// one-receiver record always has.
 pub(crate) fn mutated_nest(xs: &[String], value: Expr, record: &str) -> Expr {
     let span = value.span;
-    xs.iter().rev().fold(value, |value, x| call(record, vec![var(x, span), value], span))
+    match xs {
+        [] => value,
+        [x] => call(record, vec![var(x, span), value], span),
+        _ => {
+            let mut args: Vec<Expr> = xs.iter().map(|x| var(x, span)).collect();
+            args.push(value);
+            call(crate::ast::ANON_CTOR_ONLY, args, span)
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1231,9 +1241,9 @@ pub(crate) fn check_apart(places: &[&Expr]) -> R<()> {
 ///
 /// ```text
 /// let #path = \0pathcall(f(\0mutarg(a), \0mutarg(b.g)));
-/// a := #path.after;
-/// b.g := #path.value.after;
-/// let r = #path.value.value;
+/// a := #path.\0end:3;
+/// b.g := #path.\0end:2;
+/// let r = #path.\0end:1;
 /// ```
 ///
 /// Each place is rebound as an assignment, so the rules of `:=` are the
@@ -1276,14 +1286,19 @@ pub(crate) fn expand_path_call(
         let span = e.span;
         Expr { kind: ExprKind::Dot { recv: Box::new(e), name: name.into(), tyargs: vec![], args: None, named: vec![] }, span }
     };
-    let mut rest = var(&tmp, cspan);
-    for place in &places {
-        let after = field(rest.clone(), "after");
+    // The places come back just before the answer, which is last: the
+    // `Mutated` pair's `after` and `value` for one place, a flat return
+    // tuple's components for several, after the receiver's where it comes
+    // back too (issues/named-dependent-return-tuples.md). Counted from the
+    // end, the reads do not depend on whether it does.
+    let whole = var(&tmp, cspan);
+    for (i, place) in places.iter().enumerate() {
+        let after = field(whole.clone(), &from_end_field_name(places.len() + 1 - i));
         let (root, value) = place_update(place, after).expect("a `&mut` argument is a place");
         out.push(Stmt::Let { name: root, ty: None, expr: marked(ASSIGN, value, place.span), span: place.span, opaque: false });
-        rest = field(rest, "value");
     }
     if let Some((name, ty, wrap)) = answer {
+        let rest = field(whole, &from_end_field_name(1));
         let expr = wrap.iter().rev().fold(rest, |e, m| marked(m, e, cspan));
         out.push(Stmt::Let { name, ty, expr, span, opaque: false });
     }

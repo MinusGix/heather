@@ -140,6 +140,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod access;
 mod module_pass;
+mod return_tuples;
 mod app_unify;
 mod refusals;
 mod inference;

@@ -5327,8 +5327,9 @@ impl HostMut<'_> {
     /// reported at the `generate` and quotes the generated item, as a
     /// `datarepr`'s generated declarations are reported.
     fn publish_source(&mut self, text: &str, span: Span) -> R<()> {
-        let file = heather_syntax::parse_file(text)
+        let mut file = heather_syntax::parse_file(text)
             .map_err(|e| crate::ElabError::Elab { msg: format!("its source does not parse: {}", e.msg), span })?;
+        crate::return_tuples::expand(&mut file.items)?;
         for item in &file.items {
             let (r, at) = match item {
                 heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),

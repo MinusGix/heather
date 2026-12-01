@@ -1730,6 +1730,7 @@ pub(crate) fn mentions_free_ty(t: &Ty, names: &[String], bound: &mut Vec<String>
         }
         TyKind::Fin(e) => mentions_free(e, names, bound),
         TyKind::Squash(inner) => mentions_free_ty(inner, names, bound),
+        TyKind::Tuple { fields, .. } => fields.iter().any(|f| mentions_free_ty(&f.ty, names, bound)),
         TyKind::Fn {
             binder, dom, cod, ..
         } => {

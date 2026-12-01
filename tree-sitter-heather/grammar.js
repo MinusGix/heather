@@ -77,6 +77,14 @@ module.exports = grammar({
     // value; `statement_form`'s dynamic precedence picks the value, as the
     // compiler does.
     [$.statement_form, $._expression],
+    // `→ (x: A, …)` opens a return tuple, a binder group `(x: A, …) → B`,
+    // or an ascription until the group closes; the forks resolve there, as
+    // the compiler's lookahead does (parser.rs `at_return_tuple`).
+    [$.return_tuple_component, $.parameter_name, $.contextual_identifier],
+    [$.return_tuple_component, $.parameter_name, $.refl_expression, $.contextual_identifier],
+    [$.returned_view],
+    [$.return_tuple_component, $.parameter_name, $._expression],
+    [$.return_tuple_component, $.tuple_expression],
   ],
 
   rules: {
@@ -121,9 +129,22 @@ module.exports = grammar({
       optional($.type_parameters), optional($.requires_clause),
       field('parameters', $.parameter_list),
       optional(seq('for', $.slot_path)),
-      choice('->', '→'), field('return_type', $._declaration_type),
+      choice('->', '→'), optional($.returned_view), field('return_type', choice($.return_tuple, $._declaration_type)),
       optional($.decreases_clause), optional($.unfolding_clause), field('body', $.block),
     ),
+    // `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)` and the unnamed
+    // shorthand `→ (u64, u64)` (issues/named-dependent-return-tuples.md).
+    // Two components at least here: a lone `(x: A)` reads as the ascription
+    // it also spells, which keeps the tree valid without a third reading.
+    return_tuple: $ => seq(
+      '(', $.return_tuple_component, repeat1(seq(',', $.return_tuple_component)), optional(','), ')',
+    ),
+    return_tuple_component: $ => seq(
+      optional(seq(field('name', choice($.identifier, ...contextualWords($))), ':')),
+      optional($.returned_view),
+      field('type', $._expression),
+    ),
+    returned_view: $ => prec(PREC.PREFIX, seq('&', optional(seq('{', commaSep($._expression), '}')))),
 
     theorem_declaration: $ => seq(
       optional('evidence'), 'theorem', field('name', $._qualified_name),
@@ -261,8 +282,10 @@ module.exports = grammar({
       seq('{', $.parameter_run, '}'),
       $.parameter_run,
     ),
+    // `x: &mut T`, a live path (docs/language/sequencing-surface-design.md §24).
+    live_path_mode: _ => seq('&', 'mut'),
     parameter_run: $ => seq(
-      commaSep1($.parameter_name), ':', field('type', $._expression),
+      commaSep1($.parameter_name), ':', optional($.live_path_mode), field('type', $._expression),
       // A lone operator symbol is a designation reference, as in an argument list.
       optional(seq(':=', choice('infer', field('default', choice($.operator, $._expression))))),
     ),
@@ -328,7 +351,7 @@ module.exports = grammar({
     // docs/language/sequencing-surface-design.md §3.1).
     let_statement: $ => seq(
       // `let code x = e;` is the surface letbox (surface-v0 §4).
-      'let', optional(choice('mut', 'code')), choice(field('name', choice($.identifier, ...contextualWords($))), $.destructure_pattern, $.anonymous_constructor_pattern),
+      'let', optional(choice('mut', 'code')), choice(field('name', choice($.identifier, ...contextualWords($))), $.destructure_pattern, $.anonymous_constructor_pattern, $.tuple_pattern),
       optional(seq(':', field('type', $._annotation_type))), choice('=', '<-', '←'), field('value', $._expression), ';',
     ),
     // `x := e;` reassigns a `let mut` local (§4).
@@ -441,7 +464,7 @@ module.exports = grammar({
     head_member_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, choice('.', '::'), $.identifier, optional($.argument_list))),
     head_type_application: $ => prec.left(PREC.POSTFIX, seq(choice($.identifier, $.qualified_identifier), $.type_arguments)),
     head_index_expression: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._head_expression), '[', field('index', $._expression), ']',
+      field('value', $._head_expression), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
     head_prefix_expression: $ => prec(PREC.PREFIX, seq(choice('-', '!', '~', '¬', '↑'), $._head_expression)),
     head_binary_expression: $ => choice(
@@ -493,6 +516,7 @@ module.exports = grammar({
       $.squash_type,
       $.boolean_reflection_expression,
       seq('(', $._expression, ')'),
+      $.tuple_expression,
       $.ascription_expression,
       $.declaration_type_application,
       $.declaration_call_type,
@@ -512,7 +536,7 @@ module.exports = grammar({
       field('value', $._type_atom), choice('.', '::'), field('member', $.identifier), optional($.argument_list),
     )),
     declaration_index_type: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._type_atom), '[', field('index', $._expression), ']',
+      field('value', $._type_atom), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
     declaration_function_type: $ => prec.right(PREC.ARROW, seq(
       choice($.binder_group, $.implicit_binder_group, $._declaration_type), choice('->', '→'), $._declaration_type,
@@ -598,6 +622,7 @@ module.exports = grammar({
       $.argument_slot,
       $.universe,
       $.parenthesized_expression,
+      $.tuple_expression,
       $.operator_section,
       $.ascription_expression,
       $.vector_type,
@@ -640,6 +665,9 @@ module.exports = grammar({
     ),
 
     parenthesized_expression: $ => seq('(', $._expression, ')'),
+    // `(e1, e2, …)`: the expected record's anonymous constructor, a return
+    // tuple's value above all (issues/named-dependent-return-tuples.md).
+    tuple_expression: $ => seq('(', $._expression, repeat1(seq(',', $._expression)), optional(','), ')'),
     // `(<=)`: the bare operator symbol as a value, wherever an expression
     // stands (issues/parenthesized-operator-symbols.md).
     operator_section: $ => seq('(', $.operator, ')'),
@@ -714,6 +742,8 @@ module.exports = grammar({
       seq('⟨', field('value', $._pattern), '|', '⟩'),
       seq('⟨', '|', field('value', $._pattern), '⟩'),
     ),
+    // `let (lo, hi, f) = e;`: positional destructuring, as `⟨lo, hi, f⟩`.
+    tuple_pattern: $ => seq('(', commaSep(choice($.named_pattern, $._pattern)), optional(','), ')'),
     named_pattern: $ => seq(field('field', $.identifier), ':=', field('pattern', $._pattern)),
 
     boolean_reflection_expression: $ => seq(
@@ -770,7 +800,10 @@ module.exports = grammar({
       $.named_argument,
       $.operator,
       $._expression,
+      $.lent_argument,
     )), optional(','), ')'),
+    // `f(&mut a, &mut b.g)`: a place lent to a `&mut` parameter (§24.3).
+    lent_argument: $ => seq($.live_path_mode, field('place', $._expression)),
     // Contextual words remain ordinary names away from their fixed followers;
     // `Char(code := n)` is a named argument, not a half-written `code { … }`.
     named_argument: $ => seq(
@@ -779,8 +812,11 @@ module.exports = grammar({
     ),
     member_expression: $ => prec.left(PREC.POSTFIX, seq(field('value', $._expression), choice('.', '::'), field('member', $.identifier), optional($.argument_list))),
     index_expression: $ => prec.left(PREC.POSTFIX, seq(
-      field('value', $._expression), '[', field('index', $._expression), ']',
+      field('value', $._expression), '[', field('index', choice($._expression, $.slice_range)), ']',
     )),
+    // `xs[lo..hi]`, `xs[lo..]`, `xs[..len]`: a slice (§27.3), the place a
+    // returned view `&{line[lo..hi]}` names.
+    slice_range: $ => prec.right(seq(optional(field('start', $._expression)), '..', optional(field('end', $._expression)))),
     type_application_expression: $ => prec.dynamic(4, prec.left(PREC.POSTFIX, seq(
       field('value', choice($.identifier, $.qualified_identifier, $.member_expression)),
       $.type_arguments,
