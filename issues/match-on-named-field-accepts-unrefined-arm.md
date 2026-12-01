@@ -1,6 +1,6 @@
 ---
 title: match x.f, with the goal reaching x.f through a definition: elaborator accepts an arm the kernel refuses
-status: open
+status: closed
 labels: [elaboration,defect,records]
 area: language
 created: 2026-12-01
@@ -39,3 +39,7 @@ or `x` rebuilt around a named projection the way `field_rewrap` rebuilds it
 around the walk) or is refused by the elaborator with the goal it could not
 close, and a test pins it. Once `field_rewrap` reads named projections, the
 local-scrutinee exception in `Inductives::named_fields` can go.
+
+## Log
+
+- 2026-12-01: The missing refinement is fixed for the shape found. `match x.neg { … }` against `x.signed() = … ∨ x.signed() = …` left the goal unrefined because the motive's last rung (`matching::expose_below`, goal-motive-synthesis-design §4.5) read the reduced goal below `Π` and `Σ` formers but not into a sum, and a `∨` reduces to a sum of its constructors' payloads. It now reads both sides of a `Sum`. A plain equation goal was already refined (the third rung). lib/_tests/lang/match_field_disjunction_tests.hthr: the two-way and nested three-way disjunctions check, and the swapped arms are refused. On "the elaborator accepted `refl`": that is by design, not a second defect. The elaborator checks `refl` only as far as it must and leaves convertibility to the kernel's final check (the contract at `Elaborator::elab_check`), so the refusal reached the user as a kernel diagnostic naming both sides. What stays open: the local-scrutinee exception in `Inductives::named_fields` can go only once `field_rewrap` rebuilds a local around a named projection. That is a cleanup with no failing case behind it, so it is noted rather than tracked.
