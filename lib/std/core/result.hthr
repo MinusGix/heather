@@ -2,8 +2,6 @@
 // `varies A`: as a type constructor (a carrier of `Bind`, an implicit
 // `M: Type → Type` learned from a `Result<A, E>`), `Result` abstracts its
 // value type and fixes its error type (docs/language/classes/lambda-carrier-instances-design.md §7).
-import logic;
-
 inductive Result<A, E> varies A { Ok(value: A), Err(error: E) }
 
 fn Result::map<A, B, E>(self r: Result<A, E>, f: A → B) → Result<B, E> {
@@ -12,18 +10,6 @@ fn Result::map<A, B, E>(self r: Result<A, E>, f: A → B) → Result<B, E> {
 
 fn Result::and_then<A, B, E>(self r: Result<A, E>, f: A → Result<B, E>) → Result<B, E> {
     match r { Ok(value) => f(value), Err(error) => Err(error) }
-}
-
-// `invert h;`'s split lemma for a `Result` chain
-// (crates/elab/src/hypothesis_invert.rs): the hypothesis given, the rest
-// inferred.
-theorem Result::and_then_split<A, B, E>({r: Result<A, E>}, {f: A → Result<B, E>}, {b: B}, h: r.and_then(f) = Ok(b)):
-    Exists(λ (a: A) => (r = Ok(a)) ∧ (f(a) = Ok(b)))
-{
-    match r as λ q => q.and_then(f) = Ok(b) → Exists(λ (a: A) => (q = Ok(a)) ∧ (f(a) = Ok(b))) {
-        Ok(a) => λ e => Exists(a, ⟨refl, e⟩),
-        Err(x) => λ e => absurd(e),
-    }(h)
 }
 
 // The binding-statement carrier: `let x <- r;` in a function returning a

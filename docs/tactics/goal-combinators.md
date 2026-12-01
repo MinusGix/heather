@@ -311,7 +311,7 @@ Each step is the link of the hand chain it replaces
   everything else implicit (so applying it unifies its premise with `h`'s
   statement): `and_parts`/`exists_parts` (a conjunction, an existential),
   `Bool::and_true_split`, `Bool::or_false_split`, `Bool::then_split` (both
-  parts), `Option::and_then_split`, `Option::map_split`, `Result::and_then_split`,
+  parts), `Option::and_then_split`, `Option::map_split`, `Result::and_then_split` (in `reflect`),
   `List::any_bit_true_split`, `List::all_bit_false_split` (a witness, bound
   by `exists_elim`'s continuation so a later `subst` can replace it, then
   its facts), `Bool::not_true_split`/`not_false_split`,
