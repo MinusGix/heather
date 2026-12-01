@@ -568,8 +568,13 @@ impl Walk<'_, '_, '_> {
     fn matches_at(&self, law: &Law, pat: &Type, ty: &Type, binds: &mut [Option<Rc<Term>>], deferred: &mut Vec<(Term, Rc<Term>)>) -> bool {
         let k = law.k;
         let rw = Rewrites(self.e);
+        // A side a law's instance left as a β-redex (`(λ a. a.same(k))(x)`,
+        // `all_bit_true_iff`'s `p(a)` at a λ) is matched as its contractum,
+        // as it is displayed (issues/reflects-tactic-registration.md).
+        let contracted = |t: &Rc<Term>| Rc::new(crate::goal_combinators::beta_below(t));
         if let (Type::Id { lhs: pl, rhs: pr, .. }, Type::Id { lhs, rhs, .. }) = (pat, ty) {
-            return rw.match_spine(&self.cx, pl, lhs, k, binds, deferred) && rw.match_spine(&self.cx, pr, rhs, k, binds, deferred);
+            return rw.match_spine(&self.cx, pl, &contracted(lhs), k, binds, deferred)
+                && rw.match_spine(&self.cx, pr, &contracted(rhs), k, binds, deferred);
         }
         let variable = matches!(pat, Type::El { tm, .. } if matches!(&**tm, Term::Var(x) if x.0 < k));
         // A connective in the pattern (`P ∧ True ↔ P`) is matched operand
@@ -589,6 +594,7 @@ impl Walk<'_, '_, '_> {
             return self.matches_at(law, pd, dom, binds, deferred) && self.matches_at(law, &pc, &cod, binds, deferred);
         }
         let (Some(p), Some(t)) = (crate::code::code_of(pat), crate::code::code_of(ty)) else { return false };
+        let t = crate::goal_combinators::beta_below(&t);
         if !variable && !same_key(&p, &t, k) {
             return false;
         }

@@ -51,6 +51,16 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   `T::same_reflects`, `xs.all_bit_reflects(p, r)` (`∀ Mem`),
   `xs.any_bit_reflects(p, r)` (`∃ Mem`), `xs.member_reflects(a, T::same, T::same_reflects)`;
   read it with `reflects_elim` (guard ⇒ prop) / `reflects_intro` (prop ⇒ guard), retarget with `reflects_iff`.
+- **`by reflect(h)`** (`import reflect;`): proves the goal from `h` when the two
+  read as one statement through the registered reflections, either way round
+  (`xs.all_bit(λ a => a.same(k)) && b.same(c) = True` ⇔
+  `(∀ a, Mem(a, xs) → a = k) ∧ b = c`). Covers `&&`/`||`/`!`/`IsTrue`,
+  `all_bit`/`any_bit`, `member`, `Nat`/`Int`/`Bool` `same`, `Nat::leb`, and every
+  `generate decidable_eq(T)` (which registers `T::same_reflects`). Register a
+  test of your own with `register def …: Reflection = ReflectsBy(name_of(f),
+  name_of(P), arity, name_of(f_reflects));`. The iff laws it uses
+  (`Bool::and_true_iff`, `List::all_bit_true_iff`, `reflects_eq_true_iff(T::same,
+  T::same_reflects)`, …) also work in `simp_only`.
 
 ---
 

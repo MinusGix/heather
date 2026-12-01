@@ -5101,9 +5101,19 @@ impl HostMut<'_> {
                 heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),
                 heather_syntax::Item::Instance(i) => (crate::traits::ClassesMut(self).elab_instance(i), i.span),
                 heather_syntax::Item::Inductive(i) => (self.elab_inductive(i), i.span),
+                // `register def x: T = e;`, the built-in prefix only: a
+                // group that enters what it declares in a registry
+                // (`generate decidable_eq(T);`'s `T::same_reflection`).
+                heather_syntax::Item::Prefixed(p)
+                    if prefix_name(&p.generator) == "register"
+                        && matches!(p.generator.kind, heather_syntax::ExprKind::Var(_))
+                        && !matches!(self.resolve_name("register"), crate::NameRes::Found(_)) =>
+                {
+                    (self.elab_registered_def(&p.decl), p.decl.span)
+                }
                 _ => {
                     return err(
-                        "its source may hold only `fn`, `theorem`, `instance`, `inductive` and `record` items",
+                        "its source may hold only `fn`, `theorem`, `instance`, `inductive`, `record` and `register def` items",
                         span,
                     )
                 }

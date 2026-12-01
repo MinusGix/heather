@@ -1,0 +1,76 @@
+// Probes of `by reflect(h)` and the `Reflection` registry
+// (lib/std/tactic/reflect.hthr, issues/reflects-tactic-registration.md).
+// Tests, not library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import derive;
+import reflect;
+
+// The issue's example: a list test and an equality, joined, read as the
+// proposition with one call and no lemma named.
+theorem all_same_and(xs: List<Nat>, k, b, c: Nat, h: xs.all_bit(λ a => a.same(k)) && b.same(c) = True):
+    ((a: Nat) → Mem(a, xs) → a = k) ∧ b = c
+{
+    by reflect(h)
+}
+
+// And back: the guard from the proposition.
+theorem all_same_and_back(xs: List<Nat>, k, b, c: Nat, h: ((a: Nat) → Mem(a, xs) → a = k) ∧ b = c):
+    xs.all_bit(λ a => a.same(k)) && b.same(c) = True
+{
+    by reflect(h)
+}
+
+// `||`, `!` and `IsTrue`.
+theorem or_not(a, b: Nat, h: (!a.same(b) || b.leb(a)).IsTrue()): a ≠ b ∨ b <= a { by reflect(h) }
+
+// A failing verdict: `= False` reads as the negation, `any_bit` as `∃`.
+theorem any_false(xs: List<Int>, k: Int, h: xs.any_bit(λ a => a.same(k)) = False): (a: Int) → Mem(a, xs) → ¬(a = k) {
+    by reflect(h)
+}
+
+theorem all_false(xs: List<Nat>, h: xs.all_bit(λ a => a.leb(3)) = False): Exists(λ (a: Nat) => Mem(a, xs) ∧ ¬(a <= 3)) {
+    by reflect(h)
+}
+
+// Membership by an equality test.
+theorem member_mem(xs: List<Nat>, a: Nat, h: xs.member(a, Nat::same) = True): Mem(a, xs) { by reflect(h) }
+
+// A derived equality is registered by `generate decidable_eq(T);`.
+inductive Colour { Red, Green, Blue(shade: Nat) }
+
+generate decidable_eq(Colour);
+
+theorem colour_member(cs: List<Colour>, c: Colour, h: cs.member(c, Colour::same) && c.same(Colour::Red) = True):
+    Mem(c, cs) ∧ c = Colour::Red
+{
+    by reflect(h)
+}
+
+// Negative control: a guard whose proposition is not the goal. The
+// refusal shows what each side read as.
+// expect-error: reflect: the fact and the goal do not read as one statement
+theorem wrong_reading(a, b: Nat, h: a.same(b) = True): a <= b { by reflect(h) }
+
+// A test with no registered reflection is left as written.
+fn small(n: Nat) → Bool { n.leb(9) }
+
+// expect-error: reflect: the fact and the goal do not read as one statement
+theorem unregistered(n: Nat, h: small(n) && n.same(3) = True): n <= 9 ∧ n = 3 { by reflect(h) }
+
+// Read through a registered reflection of the module's own: `small`'s.
+theorem small_reflects(n: Nat): Reflects(n <= 9, small(n)) { n.leb_reflects(9) }
+
+fn small_le(n: Nat) → Type { n <= 9 }
+
+register def reflect_small: Reflection = ReflectsBy(name_of(small), name_of(small_le), 1, name_of(small_reflects));
+
+theorem registered_small(n: Nat, h: small(n) && n.same(3) = True): small_le(n) ∧ n = 3 { by reflect(h) }

@@ -1,0 +1,216 @@
+// `by reflect(h)`: a Bool guard and the proposition it reflects, read
+// through the reflections registered for the guard's heads
+// (issues/reflects-tactic-registration.md).
+//
+// A guard is built from Boolean tests (`&&`, `||`, `!`, `all_bit`,
+// `any_bit`, `member`, `same`, `leb`, …), each of which reflects a
+// proposition (`Reflects(P, b)`, lib/std/core/bool.hthr). A module that
+// declares a test registers how to read its verdict beside it:
+//
+//     register def reflect_nat_same: Reflection = ReflectsEq(name_of(Nat::same), name_of(Nat::same_reflects));
+//
+// and `reflect` reads every guard in a statement through the registered
+// reflections of the heads it meets, as laws `head(…) = True ↔ P(…)` and
+// `head(…) = False ↔ ¬P(…)` handed to the host's simplifier (`simp_by`,
+// docs/tactics/simp-design.md §12–13), which crosses `∧`, `∨`, `¬`, `→`,
+// `∀` and `∃`. So
+//
+//     h: xs.all_bit(λ a => a.same(k)) && b.same(c) = True
+//
+// is read as `(∀ a, Mem(a, xs) → a = k) ∧ b = c`, the λ's verdict read in
+// turn under the binder. `by reflect(h)` proves a goal that `h`'s
+// statement reads as (either way round: a proposition from a guard, or a
+// guard from a proposition). `generate decidable_eq(T);`
+// registers `T::same_reflects`, so a derived equality is read with no
+// registration written.
+
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import simp;
+
+// How a Boolean test's verdict is read. `head` is the test (a `name_of`
+// key): an entry is used where its head occurs in the statement.
+inductive Reflection {
+    // `lemma: (x̄) → Reflects(prop(x̄), head(x̄))` at `arity` 1 or 2
+    // arguments, `prop` a predicate's name: read as `head(x̄) = True ↔
+    // prop(x̄)` and `head(x̄) = False ↔ ¬prop(x̄)`.
+    ReflectsBy(head: String, prop: String, arity: Nat, lemma: String),
+    // An equality test: `lemma: (a, b) → Reflects(a = b, head(a, b))`, read
+    // as `head(a, b) = True ↔ a = b` (and `= False ↔ ¬(a = b)`), and at
+    // membership by that test (`xs.member(a, head) = True ↔ Mem(a, xs)`).
+    ReflectsEq(head: String, lemma: String),
+    // Laws used as written: proofs of `head(…) = True ↔ …` (or `= False`),
+    // for a test whose reading leaves its operands' verdicts to be read in
+    // turn (`&&`, `all_bit`).
+    ReflectsLaws(head: String, laws: List<String>),
+}
+
+// `Q` from `P`, by a reading `P ↔ Q`.
+theorem reflect_mp({P, Q: Type}, i: P ↔ Q, p: P): Q { i.mp(p) }
+
+fn reflection_head(r: Reflection) → String {
+    match r { ReflectsBy(h, _, _, _) => h, ReflectsEq(h, _) => h, ReflectsLaws(h, _) => h }
+}
+
+// The connectives, the list tests and the core carriers' tests. A carrier
+// above this module registers its own beside its lemmas.
+register def reflect_bool_and: Reflection = ReflectsLaws(name_of(Bool::and), [name_of(Bool::and_true_iff), name_of(Bool::and_false_iff)]);
+
+register def reflect_bool_or: Reflection = ReflectsLaws(name_of(Bool::or), [name_of(Bool::or_true_iff), name_of(Bool::or_false_iff)]);
+
+register def reflect_bool_not: Reflection = ReflectsLaws(name_of(Bool::not), [name_of(Bool::not_true_iff), name_of(Bool::not_false_iff)]);
+
+register def reflect_bool_is_true: Reflection = ReflectsLaws(name_of(Bool::IsTrue), [name_of(Bool::is_true_iff)]);
+
+register def reflect_bool_same: Reflection = ReflectsEq(name_of(Bool::same), name_of(Bool::same_reflects));
+
+register def reflect_list_all_bit: Reflection =
+    ReflectsLaws(name_of(List::all_bit), [name_of(List::all_bit_true_iff), name_of(List::all_bit_false_iff)]);
+
+register def reflect_list_any_bit: Reflection =
+    ReflectsLaws(name_of(List::any_bit), [name_of(List::any_bit_true_iff), name_of(List::any_bit_false_iff)]);
+
+register def reflect_nat_same: Reflection = ReflectsEq(name_of(Nat::same), name_of(Nat::same_reflects));
+
+register def reflect_nat_leb: Reflection = ReflectsBy(name_of(Nat::leb), name_of(Nat::Le), 2, name_of(Nat::leb_reflects));
+
+register def reflect_int_same: Reflection = ReflectsEq(name_of(Int::same), name_of(Int::same_reflects));
+
+// The globals a statement mentions: every subterm the views reach, under
+// binders and λs too, at most `fuel` of them.
+fn reflect_heads(fuel: Nat, todo: List<Handle>, seen: List<Nat>) → Tac<List<Nat>> {
+    match fuel {
+        Zero => pure(seen),
+        Succ(f) => match todo {
+            Nil => pure(seen),
+            Cons(h, rest) => {
+                let v <- view(h);
+                let below <- simp_below(h, v);
+                let more = match v { HGlobal(g, _, _) => Cons(g.id, seen), _ => seen };
+                reflect_heads(f, simp_children(v) ++ below ++ rest, more)
+            },
+        },
+    }
+}
+
+fn reflect_met(id: Nat, ids: List<Nat>) → Bool {
+    match ids { Nil => False, Cons(i, rest) => match i.same(id) { True => True, False => reflect_met(id, rest) } }
+}
+
+fn reflect_global(name: String) → Tac<GlobalRef> {
+    match <- lookup(name) {
+        Accepted(g) => pure(g),
+        Refused(why) => fail("reflect: `" ++ name ++ "` does not resolve here: " ++ why, []),
+    }
+}
+
+// `f(_, …, _, a)`: `k` arguments left to inference, then `a`.
+fn reflect_apply(f: Expr, k: Nat, a: Expr) → Expr {
+    match k { Zero => App(f, a), Succ(j) => reflect_apply(App(f, Blank), j, a) }
+}
+
+fn reflect_named(laws: List<String>) → Tac<List<Expr>> {
+    match laws {
+        Nil => pure([]),
+        Cons(l, rest) => {
+            let g <- reflect_global(l);
+            let more <- reflect_named(rest);
+            pure(Cons(Global(g), more))
+        },
+    }
+}
+
+// `reflects_true_iff_k(P, f, r)` and `reflects_false_iff_k(P, f, r)`: the
+// law at every argument, from the reflection lemma `r` of `k` arguments
+// that `f` reflects `P`. Each leaves its `k` carriers to inference.
+fn reflect_by(arity: Nat, prop: String, test: String, lemma: String) → Tac<List<Expr>> {
+    let p <- reflect_global(prop);
+    let f <- reflect_global(test);
+    let r <- reflect_global(lemma);
+    let one = match arity { Succ(Zero) => True, _ => False };
+    let k = match one { True => 1, False => 2 };
+    let tg <- reflect_global(match one { True => name_of(reflects_true_iff_1), False => name_of(reflects_true_iff_2) });
+    let fg <- reflect_global(match one { True => name_of(reflects_false_iff_1), False => name_of(reflects_false_iff_2) });
+    pure([App(App(reflect_apply(Global(tg), k, Global(p)), Global(f)), Global(r)),
+          App(App(reflect_apply(Global(fg), k, Global(p)), Global(f)), Global(r))])
+}
+
+// `g(_, f, r)` for each `g`.
+fn reflect_at(gs: List<Expr>, f: Expr, r: Expr) → List<Expr> {
+    match gs { Nil => [], Cons(g, rest) => Cons(App(reflect_apply(g, 1, f), r), reflect_at(rest, f, r)) }
+}
+
+// An equality test's laws: its verdict, and membership by it.
+fn reflect_eq(test: String, lemma: String) → Tac<List<Expr>> {
+    let f <- reflect_global(test);
+    let r <- reflect_global(lemma);
+    let names: List<String> = [name_of(reflects_eq_true_iff), name_of(reflects_eq_false_iff), name_of(List::member_true_iff), name_of(List::member_false_iff)];
+    let gs <- reflect_named(names);
+    pure(reflect_at(gs, Global(f), Global(r)))
+}
+
+fn reflect_laws_of(r: Reflection) → Tac<List<Expr>> {
+    match r {
+        ReflectsBy(head, prop, arity, lemma) => reflect_by(arity, prop, head, lemma),
+        ReflectsEq(head, lemma) => reflect_eq(head, lemma),
+        ReflectsLaws(_, laws) => reflect_named(laws),
+    }
+}
+
+// The laws of the entries whose head the statement mentions, in the
+// registry's order.
+fn reflect_chosen(entries: List<Reflection>, met: List<Nat>) → Tac<List<Expr>> {
+    match entries {
+        Nil => pure([]),
+        Cons(e, rest) => {
+            let more <- reflect_chosen(rest, met);
+            match <- lookup(reflection_head(e)) {
+                Accepted(g) => match reflect_met(g.id, met) {
+                    True => {
+                        let here <- reflect_laws_of(e);
+                        pure(here ++ more)
+                    },
+                    False => pure(more),
+                },
+                Refused(_) => pure(more),
+            }
+        },
+    }
+}
+
+// The reflection laws for what `stmts` mention, and the call's own.
+fn reflect_laws(stmts: List<Handle>, extra: List<Expr>, entries: List<Reflection>) → Tac<List<Expr>> {
+    let met <- reflect_heads(512, stmts, []);
+    let chosen <- reflect_chosen(entries, met);
+    pure(extra ++ chosen)
+}
+
+fn reflect_notes(laws: List<Expr>) → List<Note> {
+    match laws { Nil => [Tried("reflections", "none registered for a test the statements mention")], Cons(_, _) => [] }
+}
+
+// `reflect(h)`: the goal, from `h`, where the two read as one statement
+// through the registered reflections (`h`'s guard as the goal's
+// proposition, or the other way round). `extra := [l, …]` adds laws of the
+// call's own, tried first.
+fn reflect(h: Expr, extra: List<Expr> := [], entries: List<Reflection> := registered(Reflection)) → Tac<Expr> {
+    let g <- goal();
+    let ht <- infer(h).or_fail("reflect: the fact given has no type here: ");
+    let laws <- reflect_laws([ht, g.target], extra, entries);
+    let iff <- reflect_global(name_of(Iff));
+    let stmt <- as_type(App(App(Global(iff), Hd(ht)), Hd(g.target))).or_fail("reflect: ");
+    match <- simp_by(laws, stmt) {
+        Accepted(p) => {
+            let mp <- reflect_global(name_of(reflect_mp));
+            pure(App(App(App(App(Global(mp), Blank), Blank), Hd(p)), h))
+        },
+        Refused(why) => fail("reflect: the fact and the goal do not read as one statement: " ++ why, reflect_notes(laws)),
+    }
+}

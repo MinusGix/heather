@@ -21,6 +21,7 @@ export import norm_num_real;
 export import omega;
 export import relation_context;
 export import ring;
+export import reflect;
 export import set_tactic;
 export import simp;
 export import simp_laws;
