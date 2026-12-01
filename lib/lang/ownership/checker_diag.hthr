@@ -1,0 +1,610 @@
+// Readable refusals for the ownership checker (docs/language/ownership-design.md
+// §2, §5): `checker.hthr`'s verdict says only *why* in three words (`WCodes`,
+// `WOwn`, `WMeasure`). This module replays the verdict's walk over a body
+// (`Body::verdict`, in the same order, through the checker's own state
+// functions) to the first statement it refuses, classifies the fault there
+// (a variable used after it was moved, a write through a read-only borrow,
+// an access overlapping a live borrow, two `&mut` arguments that may alias,
+// a result that is not what the signature promises, …) and renders it with
+// the source's names: the parameters' (by position where the surface gives
+// no names), the record fields', and every local as the place or expression
+// it was made from (`p.left[0..2]`, `xs[i]`, `a + b`).
+//
+// Nothing here is trusted or proved: the checker's verdict is what counts,
+// and a fault this walk does not find is reported as the bare verdict.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import char;
+import string;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import verdict;
+import checker;
+
+// ---------------------------------------------------------------------------
+// Names
+
+// What the reflector knows of the source: each parameter's name (or how to
+// say it), each record type's field names by its shape number, and each
+// callee's name by its index in the program (`0` the function itself).
+record Names { params: List<String>, fields: List<List<String>>, callees: List<String> }
+
+fn digit(d: Nat) → String {
+    match d.leb(4) {
+        True => match d.leb(1) { True => match d.same(0) { True => "0", False => "1" }, False => match d.leb(2) { True => "2", False => match d.same(3) { True => "3", False => "4" } } },
+        False => match d.leb(6) { True => match d.same(5) { True => "5", False => "6" }, False => match d.leb(7) { True => "7", False => match d.same(8) { True => "8", False => "9" } } },
+    }
+}
+
+fn nat_str_go(fuel, n: Nat, acc: String) → String {
+    match fuel {
+        Zero => acc,
+        Succ(f) => match n.leb(9) {
+            True => digit(n) ++ acc,
+            False => nat_str_go(f, n / 10, digit(n % 10) ++ acc),
+        },
+    }
+}
+
+fn nat_str(n: Nat) → String { nat_str_go(24, n, "") }
+
+fn ordinal(n: Nat) → String {
+    match n {
+        Zero => "first",
+        Succ(a) => match a { Zero => "second", Succ(b) => match b { Zero => "third", Succ(c) => match c { Zero => "fourth", Succ(_) => "parameter " ++ nat_str(n + 1) } } },
+    }
+}
+
+fn Names::param(self ns: Names, i: Nat) → String { ns.params.nth(i).unwrap_or("#" ++ nat_str(i + 1)) }
+
+fn Names::field(self ns: Names, c: Shape, i: Nat) → String {
+    match c {
+        SNamed(k) => match ns.fields.nth(k).and_then(λ fs => fs.nth(i)) { Some(n) => n, None => "field " ++ nat_str(i) },
+        SWord(_) => "field " ++ nat_str(i),
+    }
+}
+
+fn Names::callee(self ns: Names, g: Nat) → String { ns.callees.nth(g).unwrap_or("function " ++ nat_str(g)) }
+
+fn quote(s: String) → String { "`" ++ s ++ "`" }
+
+// ---------------------------------------------------------------------------
+// Rendering places at levels
+
+// The names the walk gives levels so far (`ls`): the parameters, then each
+// local in the order it was bound.
+fn label_of(ls: List<String>, l: Nat) → String { ls.nth(l).unwrap_or("a temporary") }
+
+fn atom_str(ls: List<String>, a: Atom) → String {
+    match a { Lit(n) => nat_str(n), Var(l) => label_of(ls, l) }
+}
+
+// Steps at levels (`CSt::steps`), from code `c`.
+fn steps_str(tys: Nat → Type, strs: Strs(tys), ns: Names, ls: List<String>, c: Shape, xs: List<Step>) → String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => {
+            let next = (Shape::step_ok(tys, strs, x, c)).unwrap_or(c);
+            let here = match x {
+                SField(i) => "." ++ ns.field(c, i),
+                SElem(a) => "[" ++ atom_str(ls, a) ++ "]",
+                SWindow(lo, n) => match lo {
+                    Lit(a) => match n {
+                        Lit(b) => "[" ++ nat_str(a) ++ ".." ++ nat_str(a + b) ++ "]",
+                        Var(_) => "[" ++ nat_str(a) ++ "..][.." ++ atom_str(ls, n) ++ "]",
+                    },
+                    Var(_) => "[" ++ atom_str(ls, lo) ++ "..][.." ++ atom_str(ls, n) ++ "]",
+                },
+                SKey(_, _) => "[key]",
+                SVariant(_) => ".variant",
+            };
+            here ++ steps_str(tys, strs, ns, ls, next, rest)
+        },
+    }
+}
+
+fn CSt::label(self s: CSt, ls: List<String>, x: Var) → String {
+    match s.lvl(x) { Some(l) => label_of(ls, l), None => "an unbound variable" }
+}
+
+fn CSt::place_str(self s: CSt, tys: Nat → Type, strs: Strs(tys), ns: Names, ls: List<String>, p: Place) → String {
+    match s.steps(p.steps) {
+        Some(xs) => s.label(ls, p.root) ++ steps_str(tys, strs, ns, ls, s.code(p.root), xs),
+        None => s.label(ls, p.root) ++ "[…]",
+    }
+}
+
+fn prim_str(op: Prim) → String { match op { PAdd => " + ", PSub => " - ", PMul => " * " } }
+
+fn vars_str(s: CSt, ls: List<String>, xs: List<Var>) → String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest { Nil => s.label(ls, x), Cons(_, _) => s.label(ls, x) ++ ", " ++ vars_str(s, ls, rest) },
+    }
+}
+
+fn repeat_str(s: String, n: Nat) → List<String> { match n { Zero => Nil, Succ(k) => Cons(s, repeat_str(s, k)) } }
+
+// The labels of the levels a statement binds (none for a write, a
+// write-back or a death).
+fn CSt::binds(self s: CSt, tys: Nat → Type, strs: Strs(tys), ns: Names, ls: List<String>, st: Stmt) → List<String> {
+    match st {
+        Op(op, a, b) => [s.label(ls, a) ++ prim_str(op) ++ s.label(ls, b)],
+        Lit(_, n) => [nat_str(n)],
+        Read(p) => [s.place_str(tys, strs, ns, ls, p)],
+        Write(_, _) => Nil,
+        Back(_, _) => Nil,
+        Len(p, _) => [s.place_str(tys, strs, ns, ls, p) ++ ".len()"],
+        View(p, _) => [s.place_str(tys, strs, ns, ls, p)],
+        Take(p) => [s.place_str(tys, strs, ns, ls, p)],
+        Fresh(_, _, _) => ["a new buffer"],
+        Call(g, xs, n) => repeat_str(ns.callee(g) ++ "(" ++ vars_str(s, ls, xs) ++ ")", n),
+        Death(_) => Nil,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Faults
+
+inductive Cause {
+    // A variable read or passed after it was moved away or let go.
+    CGone(l: Nat),
+    // A write (or a `&mut` loan) through a variable borrowed to read.
+    CReadOnly(l: Nat),
+    // An access overlapping a live borrow `other` of the same object;
+    // `writes` whether the access writes.
+    CConflict(l: Nat, other: Nat, writes: Bool),
+    // A write to a word a live view's region is indexed by.
+    CIndexBusy(l: Nat),
+    // A view to write was changed and not yet written back.
+    CPending(l: Nat),
+    // A variable moved (or let go) while `other` still borrows it.
+    CMoveBorrowed(l: Nat, other: Nat),
+    // Two arguments of a call (or of a loop's next pass) that may overlap
+    // where one of them is lent to change.
+    CArgsAlias(a: Nat, b: Nat),
+    // Result `i` answers a variable its origin does not allow.
+    CRet(i: Nat, l: Nat, origin: Origin),
+    // A `&mut` parameter not given back whole and written back.
+    CGiveBack(i: Nat),
+    // An owned object answered twice.
+    CTwice,
+    // A loop's next pass changes what must stay in its place.
+    CJumpKeeps,
+    // The two arms of an `if` leave ownership the meet cannot join.
+    CJoin,
+    // The function's signature binds nothing a caller could.
+    CSig,
+    // A callee's signature, at a call.
+    CCalleeSig(g: Nat),
+    // A value of the wrong shape (an IR the reflector got wrong).
+    CCodes,
+    // A measured function calls an unmeasured one.
+    CMeasure,
+    // A fault this walk does not classify.
+    COther,
+}
+
+record Fault { cause: Cause, at: Option<Stmt>, labels: List<String>, st: CSt }
+
+// The first live view in `vs` the access `md` by `l` at `ps` meets and is
+// not apart from.
+fn CSt::conflict(self s: CSt, vs: List<VEnt>, md: Mode, l: Nat, ps: List<Pl>) → Option<Nat> {
+    match vs {
+        Nil => None,
+        Cons(e, rest) => match s.meets(l, md, e) && (s.against_all(e, ps)).is_none() {
+            True => Some(e.lvl),
+            False => s.conflict(rest, md, l, ps),
+        },
+    }
+}
+
+// Why an access to `p` in mode `md` is refused.
+fn CSt::access_cause(self s: CSt, p: Place, md: Mode) → Cause {
+    match s.lvl(p.root) {
+        None => COther,
+        Some(l) => {
+            let role = s.role(l);
+            match role.same(KGone) {
+            True => CGone(l),
+            False => {
+                let xs = (s.steps(p.steps)).unwrap_or(Nil);
+                let ro = match md {
+                    Reading => False,
+                    Writing => match role {
+                        KHold(_, a) => !a.writes(),
+                        KView => (s.ents(l)).any_bit(λ e => !e.mode.writes()),
+                        KPlain => False,
+                        KGone => False,
+                    },
+                };
+                match ro {
+                    True => CReadOnly(l),
+                    False => match md.writes() && s.in_regions(l) {
+                        True => CIndexBusy(l),
+                        False => match s.conflict(s.views, md, l, s.places(l, xs)) {
+                            Some(o) => CConflict(l, o, md.writes()),
+                            None => COther,
+                        },
+                    },
+                }
+            },
+            }
+        },
+    }
+}
+
+fn CSt::read_cause(self s: CSt, x: Var) → Cause { s.access_cause(Place(x, Nil), Reading) }
+
+// The first of `xs` a read of refuses, classified.
+fn CSt::reads_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), xs: List<Var>) → Cause {
+    match xs {
+        Nil => COther,
+        Cons(x, rest) => match (s.read_var(tys, strs, x)).is_none() { True => s.read_cause(x), False => s.reads_cause(tys, strs, rest) },
+    }
+}
+
+// The first live view of object `o` (other than `l`'s own).
+fn CSt::view_of(self s: CSt, o, l: Nat) → Nat {
+    match s.views.filter(λ e => e.obj.same(o) && !e.lvl.same(l)) { Cons(e, _) => e.lvl, Nil => l }
+}
+
+fn CSt::child_of(self s: CSt, l: Nat) → Nat {
+    match s.views.filter(λ e => e.par.same(l) && !e.lvl.same(l)) { Cons(e, _) => e.lvl, Nil => l }
+}
+
+fn CSt::move_cause(self s: CSt, l: Nat) → Cause {
+    match s.role(l) {
+        KGone => CGone(l),
+        KHold(o, _) => CMoveBorrowed(l, s.view_of(o, l)),
+        KView => CMoveBorrowed(l, s.child_of(l)),
+        KPlain => match s.in_regions(l) { True => CIndexBusy(l), False => COther },
+    }
+}
+
+// One argument's loan, as `CSt::lend` makes it.
+fn CSt::lend_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), p: body::Param, x: Var) → Option<Cause> {
+    match (s.lend(tys, strs, p, x)).is_none() {
+        False => None,
+        True => match (s.read_var(tys, strs, x)).is_none() {
+            True => Some(s.read_cause(x)),
+            False => match p.mode {
+                ByRead => Some(COther),
+                ByWrite => Some(s.access_cause(Place(x, Nil), Writing)),
+                ByTake => Some(match s.lvl(x) { Some(l) => s.move_cause(l), None => COther }),
+            },
+        },
+    }
+}
+
+fn CSt::lends_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), ps: List<body::Param>, xs: List<Var>) → Option<Cause> {
+    match xs {
+        Nil => None,
+        Cons(x, rest) => match ps {
+            Nil => Some(COther),
+            Cons(p, prest) => match s.lend_cause(tys, strs, p, x) {
+                Some(c) => Some(c),
+                None => match s.lend(tys, strs, p, x) {
+                    Some(n1) => n1.st.lends_cause(tys, strs, prest, rest),
+                    None => Some(COther),
+                },
+            },
+        },
+    }
+}
+
+// The first pair of loans `apart_args` refuses.
+fn CSt::alias_in(self s: CSt, ls: List<Lent>) → Option<Cause> {
+    match ls {
+        Nil => None,
+        Cons(a, rest) => match rest.filter(λ b => (s.apart_lent(a, b)).is_none()) {
+            Cons(b, _) => Some(CArgsAlias(a.l, b.l)),
+            Nil => s.alias_in(rest),
+        },
+    }
+}
+
+fn CSt::call_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, g: Nat, xs: List<Var>) → Cause {
+    let sig = sigs(g);
+    match (!prim(g) || Sig::reads_only(tys, strs, sig)) && Sig::ok(tys, strs, sig) {
+        False => CCalleeSig(g),
+        True => match s.lends_cause(tys, strs, sig.params, xs) {
+            Some(c) => c,
+            None => match s.alias_in(s.lent(sig.params, xs)) { Some(c) => c, None => COther },
+        },
+    }
+}
+
+fn CSt::pending_lvl(self s: CSt) → Nat {
+    match s.views.filter(λ e => e.mode.writes() && !e.back) { Cons(e, _) => e.lvl, Nil => 0 }
+}
+
+// Why statement `st` is refused at `s`.
+fn CSt::stmt_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, st: Stmt) → Cause {
+    match st {
+        Op(_, a, b) => s.reads_cause(tys, strs, [a, b]),
+        Lit(_, _) => COther,
+        Read(p) => s.access_cause(p, Reading),
+        Len(p, _) => s.access_cause(p, Reading),
+        View(p, md) => s.access_cause(p, md),
+        Write(p, v) => match (s.read_var(tys, strs, v)).is_none() { True => s.read_cause(v), False => s.access_cause(p, Writing) },
+        Back(p, v) => match (s.read_var(tys, strs, v)).is_none() { True => s.read_cause(v), False => s.access_cause(p, Writing) },
+        Take(p) => match p.steps {
+            Nil => match s.lvl(p.root) { Some(l) => s.move_cause(l), None => COther },
+            Cons(_, _) => s.access_cause(p, Reading),
+        },
+        Fresh(_, n, v) => s.reads_cause(tys, strs, [n, v]),
+        Call(g, xs, _) => s.call_cause(tys, strs, sigs, prim, g, xs),
+        Death(p) => match s.lvl(p.root) {
+            Some(l) => match s.role(l) {
+                KView => match (s.ents(l)).any_bit(λ e => e.mode.writes() && !e.back) { True => CPending(l), False => s.move_cause(l) },
+                _ => s.move_cause(l),
+            },
+            None => COther,
+        },
+    }
+}
+
+// Why a `Ret` of `xs` is refused against `sig`.
+fn CSt::ret_cause_go(self s: CSt, tys: Nat → Type, strs: Strs(tys), ls: List<Nat>, all: List<Nat>, rs: List<Result>, i: Nat) → Option<Cause> {
+    match rs {
+        Nil => None,
+        Cons(r, rest) => match ls {
+            Nil => Some(COther),
+            Cons(l, lr) => match s.returns(tys, strs, all, l, r) {
+                False => Some(CRet(i, l, r.origin)),
+                True => s.ret_cause_go(tys, strs, lr, all, rest, i + 1),
+            },
+        },
+    }
+}
+
+fn CSt::give_back_cause(self s: CSt, ls: List<Nat>, ws: List<Nat>) → Option<Cause> {
+    match ws {
+        Nil => None,
+        Cons(i, rest) => match ls {
+            Nil => Some(CGiveBack(i)),
+            Cons(l, lr) => match (match s.role(l) { KHold(o, _) => o.same(i) && !s.unsynced(o), _ => False }) {
+                False => Some(CGiveBack(i)),
+                True => s.give_back_cause(lr, rest),
+            },
+        },
+    }
+}
+
+fn CSt::ret_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sig: Sig, xs: List<Var>) → Cause {
+    match s.read_vars(tys, strs, xs) {
+        None => s.reads_cause(tys, strs, xs),
+        Some(_) => match s.pending() {
+            True => CPending(s.pending_lvl()),
+            False => match s.lvls(xs) {
+                None => COther,
+                Some(ls) => match s.ret_cause_go(tys, strs, ls, ls, sig.results, 0) {
+                    Some(c) => c,
+                    None => match s.fresh_once(ls, sig.results) {
+                        False => CTwice,
+                        True => match s.give_back_cause(ls.drop(sig.results.len()), sig.written()) { Some(c) => c, None => COther },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn CSt::jump_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sig: Sig, xs: List<Var>) → Cause {
+    match s.pending() {
+        True => CPending(s.pending_lvl()),
+        False => match s.lends_cause(tys, strs, sig.params, xs) {
+            Some(c) => c,
+            None => match s.alias_in(s.lent(sig.params, xs)) { Some(c) => c, None => CJumpKeeps },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The walk: `Body::verdict`'s, to its first refusal
+
+fn fault_at(c: Cause, st: Option<Stmt>, ls: List<String>, s: CSt) → Option<Fault> { Some(Fault(c, st, ls, s)) }
+
+fn Body::fault(self b: Body, tys: Nat → Type, strs: Strs(tys), ns: Names, sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, s: CSt, ls: List<String>) → Option<Fault> {
+    match b {
+        Ret(xs) => match Shape::same_list(s.codes(xs), sigs(me).ret_codes()) {
+            False => fault_at(CCodes, None, ls, s),
+            True => match s.ret(tys, strs, sigs(me), xs) { True => None, False => fault_at(s.ret_cause(tys, strs, sigs(me), xs), None, ls, s) },
+        },
+        Yield(_) => match s.pending() { True => fault_at(CPending(s.pending_lvl()), None, ls, s), False => None },
+        Jump(xs) => match Shape::same_list(s.codes(xs), sigs(me).param_codes()) {
+            False => fault_at(CCodes, None, ls, s),
+            True => match !s.pending() && (s.jump(tys, strs, sigs(me), meas(me), me, xs)).is_some() {
+                True => None,
+                False => fault_at(s.jump_cause(tys, strs, sigs(me), xs), None, ls, s),
+            },
+        },
+        Do(st, rest) => match st.code_ok(tys, strs, sigs, s) {
+            False => fault_at(CCodes, Some(st), ls, s),
+            True => match st.unmeasured(prim, meas, me) {
+                True => fault_at(CMeasure, Some(st), ls, s),
+                False => match !s.pending() || s.writes_back(st) {
+                    False => fault_at(CPending(s.pending_lvl()), Some(st), ls, s),
+                    True => match st.verdict(tys, strs, sigs, prim, meas(me), s) {
+                        None => fault_at(s.stmt_cause(tys, strs, sigs, prim, st), Some(st), ls, s),
+                        Some(nx) => rest.fault(tys, strs, ns, sigs, prim, meas, me, nx.st, ls ++ s.binds(tys, strs, ns, ls, st)),
+                    },
+                },
+            },
+        },
+        Join(t, yes, no, rest) => match t.code_ok(s) {
+            False => fault_at(CCodes, None, ls, s),
+            True => {
+                let tv: List<Var> = [t.lhs(), t.rhs()];
+                match s.read_vars(tys, strs, tv) {
+                    None => fault_at(s.reads_cause(tys, strs, tv), None, ls, s),
+                    Some(trs) => match trs {
+                        Cons(_, _) => fault_at(s.reads_cause(tys, strs, tv), None, ls, s),
+                        Nil => match yes.fault(tys, strs, ns, sigs, prim, meas, me, s.arm(), ls) {
+                            Some(f) => Some(f),
+                            None => match no.fault(tys, strs, ns, sigs, prim, meas, me, s.arm(), ls) {
+                                Some(f) => Some(f),
+                                None => match yes.verdict(tys, strs, sigs, prim, meas, me, s.arm()) {
+                                    VNo(_) => fault_at(COther, None, ls, s),
+                                    VOk(cy) => match no.verdict(tys, strs, sigs, prim, meas, me, s.arm()) {
+                                        VNo(_) => fault_at(COther, None, ls, s),
+                                        VOk(cn) => match Yd::alike(cy.yld, cn.yld) {
+                                            False => fault_at(CCodes, None, ls, s),
+                                            True => match CSt::joined(s, cy.yld, cn.yld) {
+                                                None => fault_at(CJoin, None, ls, s),
+                                                Some(s1) => {
+                                                    let n_out = match cy.yld { Some(y) => y.outs.len(), None => match cn.yld { Some(y) => y.outs.len(), None => 0 } };
+                                                    rest.fault(tys, strs, ns, sigs, prim, meas, me, s1, ls ++ repeat_str("the `if`'s value", n_out))
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn nat_range_labels(ns: Names, k, n: Nat) → List<String> {
+    match n { Zero => Nil, Succ(m) => Cons(ns.param(k), nat_range_labels(ns, k + 1, m)) }
+}
+
+fn Func::fault(self f: Func, tys: Nat → Type, strs: Strs(tys), ns: Names, sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat) → Option<Fault> {
+    let s = CSt::start(tys, strs, f.sig);
+    let ls = nat_range_labels(ns, 0, f.sig.params.len());
+    match Sig::ok(tys, strs, f.sig) {
+        False => fault_at(CSig, None, ls, s),
+        True => match f.body.fault(tys, strs, ns, sigs, prim, meas, me, s, ls) {
+            Some(fl) => Some(fl),
+            None => match f.body.verdict(tys, strs, sigs, prim, meas, me, s) {
+                VOk(cr) => match cr.yld { None => None, Some(_) => fault_at(COther, None, ls, s) },
+                VNo(_) => fault_at(COther, None, ls, s),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+
+fn mode_of_role(s: CSt, l: Nat) → String {
+    match s.role(l) {
+        KHold(_, a) => match a { AcRead => "borrowed to read", AcWrite => "borrowed `&mut`", AcOwn => "owned" },
+        KView => match (s.ents(l)).any_bit(λ e => e.mode.writes()) { True => "a `&mut` view", False => "a read-only view" },
+        KPlain => "a plain word",
+        KGone => "gone",
+    }
+}
+
+// A signature's view, rendered over the parameters' names.
+fn origin_str(tys: Nat → Type, strs: Strs(tys), ns: Names, s: CSt, ls: List<String>, o: Origin) → String {
+    match o {
+        OFresh => "an owned value made here",
+        OParam(i) => "the `move` parameter " ++ quote(ns.param(i)) ++ " handed back",
+        OView(i, xs) => "the view " ++ quote(ns.param(i) ++ steps_str(tys, strs, ns, ls, (s.var(i)).code, xs)),
+    }
+}
+
+// The place a refused statement accesses, rendered; the variable's name
+// where it names none.
+fn Fault::place(self f: Fault, tys: Nat → Type, strs: Strs(tys), ns: Names, l: Nat) → String {
+    let s = f.st;
+    let whole = label_of(f.labels, l);
+    match f.at {
+        Some(st) => match st {
+            Write(p, _) => s.place_str(tys, strs, ns, f.labels, p),
+            Back(p, _) => s.place_str(tys, strs, ns, f.labels, p),
+            View(p, _) => s.place_str(tys, strs, ns, f.labels, p),
+            Read(p) => s.place_str(tys, strs, ns, f.labels, p),
+            Len(p, _) => s.place_str(tys, strs, ns, f.labels, p),
+            _ => whole,
+        },
+        None => whole,
+    }
+}
+
+fn Fault::context(self f: Fault, ns: Names) → String {
+    match f.at { Some(st) => match st { Call(g, _, _) => "calling " ++ quote(ns.callee(g)) ++ ": ", _ => "" }, None => "" }
+}
+
+fn Cause::message(self c: Cause, tys: Nat → Type, strs: Strs(tys), ns: Names, f: Fault) → String {
+    let s = f.st;
+    let nm = λ (l: Nat) => quote(label_of(f.labels, l));
+    let at = λ (l: Nat) => quote(f.place(tys, strs, ns, l));
+    match c {
+        CGone(l) => nm(l) ++ " is used after it was moved (a `move` argument or call gave it away)",
+        CReadOnly(l) => "cannot write " ++ at(l) ++ ": " ++ nm(l) ++ " is " ++ mode_of_role(s, l) ++ " (declare the parameter `&mut` to change it)",
+        CConflict(l, o, w) => match w {
+            True => match f.at {
+                Some(st) => match st {
+                    Call(_, _, _) => "lending " ++ nm(l) ++ " `&mut` overlaps the live borrow " ++ nm(o) ++ " (" ++ mode_of_role(s, o) ++ "); pass disjoint places",
+                    _ => "writing " ++ at(l) ++ " overlaps the live borrow " ++ nm(o) ++ " (" ++ mode_of_role(s, o) ++ "); write a disjoint place, or finish with " ++ nm(o) ++ " first",
+                },
+                None => "writing " ++ at(l) ++ " overlaps the live borrow " ++ nm(o),
+            },
+            False => "reading " ++ at(l) ++ " overlaps " ++ nm(o) ++ ", which is lent to change (" ++ mode_of_role(s, o) ++ ")",
+        },
+        CIndexBusy(l) => "cannot change " ++ nm(l) ++ " while a live view's place is indexed by it",
+        CPending(l) => "the `&mut` view " ++ nm(l) ++ " was changed and is not written back yet",
+        CMoveBorrowed(l, o) => "cannot move or let go of " ++ nm(l) ++ " while " ++ nm(o) ++ " still borrows it",
+        CArgsAlias(a, b) => match a.same(b) {
+            True => nm(a) ++ " is passed twice, and one of them is lent `&mut`: pass disjoint places",
+            False => "the arguments " ++ nm(a) ++ " and " ++ nm(b) ++ " may overlap, and one is lent `&mut`: pass disjoint places",
+        },
+        CRet(i, l, o) => {
+            let which = match i { Zero => "the result", Succ(_) => "result " ++ nat_str(i + 1) };
+            which ++ " is " ++ nm(l) ++ " (" ++ mode_of_role(s, l) ++ ") but the signature promises " ++ origin_str(tys, strs, ns, s, f.labels, o) ++
+                match o {
+                    OFresh => match s.role(l) {
+                        KHold(_, a) => match a { AcOwn => "", _ => ": a borrowed parameter cannot be returned as owned (take it `move`, or return a view `→ &{…}`)" },
+                        KView => ": a view cannot be returned as owned (declare the result `→ &{…}`)",
+                        _ => "",
+                    },
+                    _ => "",
+                }
+        },
+        CGiveBack(i) => "the `&mut` parameter " ++ quote(ns.param(i)) ++ " is not given back whole and written back",
+        CTwice => "an owned value is answered twice",
+        CJumpKeeps => "the loop's next pass must keep its `&mut` and `move` parameters (and the parameters a returned view names) in place",
+        CJoin => "the two arms of an `if` leave borrows the code after it cannot use together",
+        CSig => "its signature cannot be bound by a caller (a returned view must name a read parameter; a returned `move` parameter, a `move` one)",
+        CCalleeSig(g) => "the callee " ++ quote(ns.callee(g)) ++ "'s signature cannot be bound here",
+        CCodes => "a value has the wrong shape (a reflection bug)",
+        CMeasure => "a measured function calls one without a measure",
+        COther => "ownership / aliasing check failed",
+    }
+}
+
+fn Fault::message(self f: Fault, tys: Nat → Type, strs: Strs(tys), ns: Names) → String { f.context(ns) ++ f.cause.message(tys, strs, ns, f) }
+
+// The checker's terse reason, as before this module.
+fn why_str(w: Why) → String {
+    match w {
+        WCodes => "code mismatch in reflected body",
+        WOwn => "ownership / aliasing check failed",
+        WMeasure => "termination measure check failed",
+    }
+}
+
+// The message for function `me` of a program the checker refused for `w`:
+// the walk's fault where it finds one, the bare reason otherwise.
+fn explain(tys: Nat → Type, strs: Strs(tys), ns: Names, sigs: Nat → Sig, f: Func, me: Nat, w: Why) → String {
+    match f.fault(tys, strs, ns, sigs, λ _ => False, λ _ => False, me) {
+        Some(fl) => match fl.cause { COther => why_str(w), _ => why_str(w) ++ ": " ++ fl.message(tys, strs, ns) },
+        None => why_str(w),
+    }
+}

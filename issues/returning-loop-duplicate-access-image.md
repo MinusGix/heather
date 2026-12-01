@@ -41,3 +41,7 @@ such module pays a cold elaboration on each cached run.
 
 Found while writing `lib/_tests/lang/return_tuples_tests.hthr`
 ([[named-dependent-return-tuples]]), whose `sum_until` hits it.
+
+## Log
+
+- 2026-12-01: Same refusal, another trigger: a prefix generator (`owned fn`, or a generator that publishes nothing) over a function whose `while`/`for` is lifted (`f#run`), no `return` needed — logged on [[module-image-rejected-on-replay]] (2026-12-01). Likely the same repeated designation of the lifted loop's names.
