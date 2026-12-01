@@ -1,0 +1,790 @@
+// Layer 4 of `check_sound`: a `Jump` (the function's own call, last) is sound.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_prep;
+import sound_call_spec;
+import sound_call_post;
+import sound_call;
+import sound_defs;
+
+theorem sj_trivial(): 1 <= 1 { omega }
+
+// ---------------------------------------------------------------------------
+// The heap across `h0 -> m.heap -> a.heap` (as `inv_call_post` composes it)
+
+theorem sj_heap_compose(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.strs),
+    h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
+    s0, s1: CSt, sig: Sig, xs: List<Var>,
+    e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    inv0: InvAt(tys, cx.strs, h0, act, vs0, ds0, s0, e, m, obj_ref),
+    h_xs_len: xs.len() = sig.params.len(),
+    ca: CallArgs(tys, cx, h0, act, vs0, ds0, s0, s1, e, m, obj_ref, sig.params, xs),
+    w_out: List<Dyn(tys)>, a: Answer(tys),
+    cal_read_all: Value::ReadAll(tys, cx.strs, a.heap, a.heap.len(), a.results, w_out),
+    cal_written: Value::Written(tys, cx.strs, ca.vs, xs.map(λ x => Env::get(tys, e, x)), sig.written(), a.results.drop(sig.results.len()), w_out.drop(sig.results.len())),
+    cal_frame: Heap::Frame(tys, cx.strs, m.heap, a.heap, Value::lent(tys, sig.params, ca.vs)),
+    cal_kept: Heap::Kept(tys, m.heap, a.heap)):
+    CallHeapCompose(tys, cx.strs, h0, a.heap, act)
+{
+    let vs = ca.vs;
+    let ds = xs.map(λ x => Env::get(tys, e, x));
+    let cal_lent = Value::lent(tys, sig.params, vs);
+    let n_res = sig.results.len();
+    have arg_at: ((i: Nat) → (p: Param) → sig.params.nth(i) = Some(p) →
+        Exists<Var>(λ x => Exists<Value(tys)>(λ v =>
+            (xs.nth(i) = Some(x)) ∧ (vs.nth(i) = Some(v)) ∧ ArgLendInfo(tys, cx, s0, s1, e, m, obj_ref, p, x, v)))) =
+        λ i p hp => {
+            have lti = list_nth_some_lt(sig.params, i, p, hp);
+            have ex_x = list_lt_nth_some(xs, i, cp_lt_of_eq(i, sig.params.len(), xs.len(), lti, sym(h_xs_len)));
+            have ex_v = list_lt_nth_some(vs, i, cp_lt_of_eq(i, sig.params.len(), vs.len(), lti, sym(ca.lendable.arity)));
+            Exists(ex_x.witness, Exists(ex_v.witness, ⟨ex_x.proof, ⟨ex_v.proof, ca.arg_info(i, p, ex_x.witness, ex_v.witness, hp, ex_x.proof, ex_v.proof)⟩⟩))
+        };
+    have wr_all = (value_written_spec(tys, cx.strs, vs, ds, sig.written(), a.results.drop(n_res), w_out.drop(n_res), cal_written)).right.right;
+    call_heap_compose(tys, cx.strs, sl, h0, m.heap, a.heap, act, inv0.act_h0, cal_lent,
+        inv0.h_frame, inv0.h_kept, inv0.act_apart, inv0.h_lent_fits,
+        cal_frame, cal_kept,
+        λ b => value_lent_pairwise_apart(tys, cx.strs, vs, sig.params, b, ca.lendable.apart),
+        ca.lent_may,
+        λ r mr h_ne ob1 ob2 ho1 ho2 => {
+            // `r ∈ cal_lent` with `¬(r.sels = Nil)` -> `r` MUST be `ByWrite` (since `ByTake` non-plain has `r.sels = Nil`)!
+            have ex_i = value_lent_mem_inv(tys, vs, sig.params, r, mr);
+            let i = ex_i.witness;
+            let p = ex_i.proof.witness;
+            have hp = ex_i.proof.proof.left;
+            have hvr = ex_i.proof.proof.right.left;
+            have hch = ex_i.proof.proof.right.right;
+            have p_wr: (p.mode = ByWrite) = match em: p.mode as λ md => p.mode = md → md.changes() = True → md = ByWrite {
+                ByRead => λ _ no => absurd(no),
+                ByWrite => λ _ _ => refl,
+                ByTake => λ emt _ => match ep: Shape::plain(tys, cx.strs, p.code) as λ b => Shape::plain(tys, cx.strs, p.code) = b → ByTake = ByWrite {
+                    True => λ ept => false_elim(ca.lendable.plain(i, p, hp, emt, ept, r, hvr)),
+                    False => λ epf => false_elim(h_ne((ca.lendable.whole(i, p, hp, emt, epf, r, hvr)).left)),
+                }(refl),
+            }(refl, hch);
+            have ex_t = param_written_from_complete(sig.params, 0, i, p, hp, p_wr);
+            let t = ex_t.witness;
+            have hwt: (sig.written().nth(t) = Some(i)) = trans(ex_t.proof, cong_fn(Some, cp_zero_add(i)));
+            have wspec = wr_all(t, i, hwt);
+            let v_out = wspec.witness;
+            let d_out = wspec.proof.witness;
+            have h_vo: (a.results.nth(n_res + t) = Some(v_out)) = trans(sym(list_drop_nth(a.results, n_res, t)), wspec.proof.proof.left);
+            have h_do: (w_out.nth(n_res + t) = Some(d_out)) = trans(sym(list_drop_nth(w_out, n_res, t)), wspec.proof.proof.right.left);
+            have eq_vo: (v_out = Refer(r)) = j(hvr, λ ov _ => (match ov.unwrap_or(Plain(Dyn::none(tys))) as λ _ => Type { Refer(r0) => v_out = Refer(r0), Plain(_) => Value::refers(tys, v_out) = False }), wspec.proof.proof.right.right.left);
+            have live1 = ca.lendable.live(i, r, hvr);
+            have eq_ob1: (Obj(live1.witness, Nil) = ob1) = Option::some_inj(Obj(live1.witness, Nil), ob1, trans(sym(live1.proof.left), ho1));
+            have ft1: (Sel::fit(tys, cx.strs, r.sels, ob1.val) = True) = j(eq_ob1, λ o0 _ => Sel::fit(tys, cx.strs, r.sels, o0.val) = True, live1.proof.right);
+            have h_no_w: ((r1: Ref) → Mem(r1, cal_lent) → r1.b = r.b → ¬(r1.sels = Nil)) = λ r1 mr1 eqb eq_nil => {
+                have ex_i1 = value_lent_mem_inv(tys, vs, sig.params, r1, mr1);
+                match Nat::dec(i, ex_i1.witness) {
+                    Inl(eq_i) => {
+                        have eq_r1 = ref_inj_val(tys, r, r1, Option::some_inj(Refer(r), Refer(r1),
+                            trans(sym(hvr), trans(cong_fn(λ k => vs.nth(k), eq_i), ex_i1.proof.proof.right.left))));
+                        h_ne(trans(cong_fn(λ (z: Ref) => z.sels, eq_r1), eq_nil))
+                    },
+                    Inr(ne_i) => sel_apart_nil_r_fit_absurd(tys, cx.strs, r.sels, ob1.val, ft1,
+                        j(eq_nil, λ ss _ => Sel::Apart(tys, cx.strs, r.sels, ss),
+                            (ca.lendable.apart(i, ex_i1.witness, ne_i, p, hp, hch, r, r1, hvr, ex_i1.proof.proof.right.left))(sym(eqb)))),
+                }
+            };
+            have ob1_bare: (ob1.holes = Nil) = cong_fn(λ (o0: Obj(tys)) => o0.holes, sym(eq_ob1));
+            have ob2_bare: (ob2.holes = Nil) = {
+                have st = cal_kept.right(r.b, heap_obj_lt_len(tys, m.heap, r.b, ob1, ho1), ob2, ho2);
+                have eq1 = Option::some_inj(st.witness, ob1, trans(sym(st.proof.left), ho1));
+                st.proof.right(trans(cong_fn(λ (o0: Obj(tys)) => o0.holes, eq1), ob1_bare))
+            };
+            have aa = arg_at(i, p, hp);
+            have d_eq_i: (ds.nth(i) = Some(Env::get(tys, e, aa.witness))) =
+                trans(sound_call_prep::list_nth_map(λ x => Env::get(tys, e, x), xs, i), cong_fn(λ o => o.map(λ x => Env::get(tys, e, x)), aa.proof.proof.left));
+            have eq_v_r: (aa.proof.witness = Refer(r)) = Option::some_inj(aa.proof.witness, Refer(r), trans(sym(aa.proof.proof.right.left), hvr));
+            have rd1_eq: (Sel::read_at(tys, cx.strs, r.sels, ob1.val) = Env::get(tys, e, aa.witness)) =
+                value_read_refer_bare_eq(tys, cx.strs, m.heap, m.heap.len(), r, ob1, Env::get(tys, e, aa.witness), ho1, ob1_bare,
+                    j(eq_v_r, λ v0 _ => Value::read(tys, v0, cx.strs, m.heap, m.heap.len()) = Some(Env::get(tys, e, aa.witness)), aa.proof.proof.right.right.v_read));
+            have rd2_eq: (Sel::read_at(tys, cx.strs, r.sels, ob2.val) = d_out) =
+                value_read_refer_bare_eq(tys, cx.strs, a.heap, a.heap.len(), r, ob2, d_out, ho2, ob2_bare,
+                    sound_inv::value_read_all_nth(tys, cx.strs, a.heap, a.heap.len(), a.results, w_out, cal_read_all, n_res + t, Refer(r), d_out,
+                        trans(h_vo, cong_fn(Some, eq_vo)), h_do));
+            have fit_12: Dyn::Fits(tys, cx.strs, Sel::read_at(tys, cx.strs, r.sels, ob1.val), Sel::read_at(tys, cx.strs, r.sels, ob2.val)) =
+                j(sym(rd1_eq), λ v1 _ => Dyn::Fits(tys, cx.strs, v1, Sel::read_at(tys, cx.strs, r.sels, ob2.val)),
+                    j(sym(rd2_eq), λ v2 _ => Dyn::Fits(tys, cx.strs, Env::get(tys, e, aa.witness), v2),
+                        j(d_eq_i, λ od _ => Dyn::Fits(tys, cx.strs, od.unwrap_or(Dyn::none(tys)), d_out), wspec.proof.proof.right.right.right)));
+            have fr_b = cal_frame(r.b, h_no_w, ob1, ho1);
+            have eq_ob2 = Option::some_inj(fr_b.witness, ob2, trans(sym(fr_b.proof.left), ho2));
+            have ob2_puts: (ob2.val = puts(tys, cx.strs, refs_at(cal_lent, r.b), ob2.val, ob1.val)) =
+                trans(cong_fn(λ (o0: Obj(tys)) => o0.val, sym(eq_ob2)),
+                    trans(fr_b.proof.right, trans(cong_fn(λ dv => Sel::put_lent(tys, cx.strs, cal_lent, r.b, dv, ob1.val), cong_fn(λ (o0: Obj(tys)) => o0.val, eq_ob2)),
+                        sel_put_lent_eq_puts(tys, cx.strs, cal_lent, r.b, ob2.val, ob1.val))));
+            have ft2: (Sel::fit(tys, cx.strs, r.sels, ob2.val) = True) =
+                j(sym(ob2_puts), λ v0 _ => Sel::fit(tys, cx.strs, r.sels, v0) = True,
+                    (puts_preserves_fit_and_fits(tys, cx.strs, sl, r.sels, ob2.val, refs_at(cal_lent, r.b), ob1.val, ft1,
+                        value_lent_pairwise_apart(tys, cx.strs, vs, sig.params, r.b, ca.lendable.apart),
+                        λ q mq => {
+                            have ex_r2 = refs_at_mem(cal_lent, r.b, q, mq);
+                            have ex_i2 = value_lent_mem_inv(tys, vs, sig.params, ex_r2.witness, ex_r2.proof.left);
+                            match Nat::dec(i, ex_i2.witness) {
+                                Inl(eq_i) => {
+                                    have eq_r2: (r = ex_r2.witness) = ref_inj_val(tys, r, ex_r2.witness, Option::some_inj(Refer(r), Refer(ex_r2.witness),
+                                        trans(sym(hvr), trans(cong_fn(λ k => vs.nth(k), eq_i), ex_i2.proof.proof.right.left))));
+                                    have eq_q: (q = r.sels ++ Nil) = trans(sym(ex_r2.proof.right.right), trans(cong_fn(λ (z: Ref) => z.sels, sym(eq_r2)), sym(r.sels.append_nil())));
+                                    Inr(Exists(Nil<Sel>, ⟨eq_q, ⟨j(trans(sym(r.sels.append_nil()), sym(eq_q)), λ s0_ _ => Sel::fit(tys, cx.strs, s0_, ob1.val) = True, ft1),
+                                        j(trans(sym(r.sels.append_nil()), sym(eq_q)), λ s0_ _ => Dyn::Fits(tys, cx.strs, Sel::read_at(tys, cx.strs, s0_, ob1.val), Sel::read_at(tys, cx.strs, s0_, ob2.val)), fit_12)⟩⟩))
+                                },
+                                Inr(ne_i) => Inl(j(ex_r2.proof.right.right, λ q0 _ => Sel::Apart(tys, cx.strs, r.sels, q0),
+                                    ca.lendable.apart(i, ex_i2.witness, ne_i, p, hp, hch, r, ex_r2.witness, hvr, ex_i2.proof.proof.right.left)(sym(ex_r2.proof.right.left)))),
+                            }
+                        })).left);
+            ⟨ft1, ⟨ft2, fit_12⟩⟩
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Arithmetic steps, one per line (omega reads only its arguments here)
+
+theorem sj_succ_le(a, n: Nat, h: a < n): a + 1 <= n { omega(h) }
+theorem sj_le_trans(a, b, c: Nat, h1: a <= b, h2: b <= c): a <= c { omega(h1, h2) }
+theorem sj_lt_eq(a, b, c: Nat, h1: a < b, h2: b = c): a < c { omega(h1, h2) }
+theorem sj_sub_add(k, n: Nat, h: n <= k): k - n + n = k { omega(h) }
+
+theorem sj_lt_le_zero_absurd(a, b: Nat, h1: a < b, h2: b <= 0): False { omega(h1, h2) }
+theorem sj_lt_le_succ_le(a, b, f: Nat, h1: a < b, h2: b <= Succ(f)): a <= f { omega(h1, h2) }
+theorem sj_lt_succ_self(f: Nat): f < Succ(f) { omega }
+
+
+// ---------------------------------------------------------------------------
+// What `keeps_place` and `keeps_atom` say
+
+theorem sj_keeps_place_parts(s: CSt, xs: List<Var>, i: Nat, h: s.keeps_place(xs, i) = True):
+    Exists<Var>(λ x => Exists<Nat>(λ l => Exists<Acc>(λ ac => (xs.nth(i) = Some(x)) ∧ (s.lvl(x) = Some(l)) ∧ (s.role(l) = KHold(i, ac)))))
+{
+    match eo: xs.nth(i) as λ ox => xs.nth(i) = ox →
+        (match ox.and_then(λ x => s.lvl(x)) { Some(l) => match s.role(l) { KHold(o, _) => o.same(i), _ => False }, None => False }) = True →
+        Exists<Var>(λ x => Exists<Nat>(λ l => Exists<Acc>(λ ac => (xs.nth(i) = Some(x)) ∧ (s.lvl(x) = Some(l)) ∧ (s.role(l) = KHold(i, ac)))))
+    {
+        None => λ _ no => absurd(no),
+        Some(x) => λ ex => match el: s.lvl(x) as λ ol => s.lvl(x) = ol →
+            (match ol { Some(l) => match s.role(l) { KHold(o, _) => o.same(i), _ => False }, None => False }) = True →
+            Exists<Var>(λ x0 => Exists<Nat>(λ l => Exists<Acc>(λ ac => (xs.nth(i) = Some(x0)) ∧ (s.lvl(x0) = Some(l)) ∧ (s.role(l) = KHold(i, ac)))))
+        {
+            None => λ _ no => absurd(no),
+            Some(l) => λ hl => match er: s.role(l) as λ rl => s.role(l) = rl →
+                (match rl { KHold(o, _) => o.same(i), _ => False }) = True →
+                Exists<Var>(λ x0 => Exists<Nat>(λ l0 => Exists<Acc>(λ ac => (xs.nth(i) = Some(x0)) ∧ (s.lvl(x0) = Some(l0)) ∧ (s.role(l0) = KHold(i, ac)))))
+            {
+                KHold(o, ac) => λ hr ho => Exists(x, Exists(l, Exists(ac, ⟨ex, ⟨hl, trans(hr, cong_fn(λ k => KHold(k, ac), Nat::same_sound(o, i, ho)))⟩⟩))),
+                KPlain => λ _ no => absurd(no),
+                KView => λ _ no => absurd(no),
+                KGone => λ _ no => absurd(no),
+            }(refl),
+        }(refl),
+    }(refl, h)
+}
+
+theorem sj_not_true(b: Bool, h: (!b) = True): b = False {
+    match b as λ b0 => (!b0) = True → b0 = False { True => λ no => absurd(no), False => λ _ => refl }(h)
+}
+
+theorem sj_keeps_atom_parts(s: CSt, xs: List<Var>, a: Nat, h: s.keeps_atom(xs, a) = True, lt: a < s.na):
+    Exists<Var>(λ x => (xs.nth(a) = Some(x)) ∧ (s.lvl(x) = Some(a)) ∧ (a.member(s.wrote) = False))
+{
+    have hb: ((a + 1).leb(s.na) = True) = Nat::leb_true(a + 1, s.na, sj_succ_le(a, s.na, lt));
+    have h1: ((match xs.nth(a).and_then(λ x => s.lvl(x)) { Some(l) => l.same(a) && !a.member(s.wrote), None => False }) = True) =
+        j(hb, λ b _ => (match b { False => True, True => match xs.nth(a).and_then(λ x => s.lvl(x)) { Some(l) => l.same(a) && !a.member(s.wrote), None => False } }) = True, h);
+    match eo: xs.nth(a) as λ ox => xs.nth(a) = ox →
+        (match ox.and_then(λ x => s.lvl(x)) { Some(l) => l.same(a) && !a.member(s.wrote), None => False }) = True →
+        Exists<Var>(λ x => (xs.nth(a) = Some(x)) ∧ (s.lvl(x) = Some(a)) ∧ (a.member(s.wrote) = False))
+    {
+        None => λ _ no => absurd(no),
+        Some(x) => λ ex => match el: s.lvl(x) as λ ol => s.lvl(x) = ol →
+            (match ol { Some(l) => l.same(a) && !a.member(s.wrote), None => False }) = True →
+            Exists<Var>(λ x0 => (xs.nth(a) = Some(x0)) ∧ (s.lvl(x0) = Some(a)) ∧ (a.member(s.wrote) = False))
+        {
+            None => λ _ no => absurd(no),
+            Some(l) => λ hl hp => {
+                have pp = Bool::and_true_parts(l.same(a), !a.member(s.wrote), hp);
+                have eq_l: (l = a) = Nat::same_sound(l, a, pp.left);
+                Exists(x, ⟨ex, ⟨trans(hl, cong_fn(Some, eq_l)), sj_not_true(a.member(s.wrote), pp.right)⟩⟩)
+            },
+        }(refl),
+    }(refl, h1)
+}
+
+// ---------------------------------------------------------------------------
+// An argument passed back in its own place is the activation's own
+
+theorem sj_pass_refer(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), q: Param, r: Ref, ownb: Bool, v: Value(tys),
+    hp: Cell::pass(tys, strs, h, q, Cell(Refer(r), ownb)) = Some(v),
+    tk: q.mode = ByTake → (Shape::plain(tys, strs, q.code) = False) ∧ (ownb = True)):
+    v = Refer(r)
+{
+    match em: q.mode as λ md => q.mode = md →
+        (match md { ByTake => match ownb && !Shape::plain(tys, strs, q.code) { True => Some(Refer(r)), False => Value::get(tys, strs, h, Refer(r), Nil).map(λ d => Plain(d)) }, ByRead => Some(Refer(r)), ByWrite => Some(Refer(r)) }) = Some(v) →
+        v = Refer(r)
+    {
+        ByRead => λ _ h1 => sym(Option::some_inj(Refer(r), v, h1)),
+        ByWrite => λ _ h1 => sym(Option::some_inj(Refer(r), v, h1)),
+        ByTake => λ et h1 => {
+            have t = tk(et);
+            have eb: ((ownb && !Shape::plain(tys, strs, q.code)) = True) =
+                j(sym(t.right), λ o _ => (o && !Shape::plain(tys, strs, q.code)) = True,
+                    j(sym(t.left), λ pl _ => (True && !pl) = True, refl));
+            have h2 = j(eb, λ b _ => (match b { True => Some(Refer(r)), False => Value::get(tys, strs, h, Refer(r), Nil).map(λ d => Plain(d)) }) = Some(v), h1);
+            sym(Option::some_inj(Refer(r), v, h2))
+        },
+    }(refl, hp)
+}
+
+theorem sj_pass_plain(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), q: Param, d: Dyn(tys), v: Value(tys),
+    hp: Cell::pass(tys, strs, h, q, Cell(Plain(d), False)) = Some(v)):
+    Exists<Dyn(tys)>(λ d2 => v = Plain(d2))
+{
+    match em: q.mode as λ md => q.mode = md →
+        (match md { ByTake => match False && !Shape::plain(tys, strs, q.code) { True => Some(Plain(d)), False => Value::get(tys, strs, h, Plain(d), Nil).map(λ d1 => Plain(d1)) }, ByRead => Some(Plain(d)), ByWrite => Some(Plain(d)) }) = Some(v) →
+        Exists<Dyn(tys)>(λ d2 => v = Plain(d2))
+    {
+        ByRead => λ _ h1 => Exists(d, sym(Option::some_inj(Plain(d), v, h1))),
+        ByWrite => λ _ h1 => Exists(d, sym(Option::some_inj(Plain(d), v, h1))),
+        ByTake => λ _ h1 => {
+            have ex = opt_map_some(Value::get(tys, strs, h, Plain(d), Nil), λ d1 => Plain(d1), v, h1);
+            Exists(ex.witness, sym(ex.proof.right))
+        },
+    }(refl, hp)
+}
+
+// The argument at `i`, kept in its own place: the same reference as the
+// activation's, or plain where the activation's was.
+fn PlaceOk(tys: Nat → Type, vs, vs0: List<Value(tys)>, i: Nat) → Type {
+    Exists<Ref>(λ r => (vs0.nth(i) = Some(Refer(r))) ∧ (vs.nth(i) = Some(Refer(r)))) ∨
+    (Exists<Dyn(tys)>(λ d => vs0.nth(i) = Some(Plain(d))) ∧ Exists<Dyn(tys)>(λ d => vs.nth(i) = Some(Plain(d))))
+}
+
+theorem sj_place(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    inv: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref),
+    ps: List<Param>, xs: List<Var>, vs: List<Value(tys)>,
+    pass: Cell::pass_all(tys, strs, m.heap, ps, xs.map(λ x => REnv::get(tys, m.env, x))) = Some(vs),
+    i: Nat, x: Var, l: Nat, ac: Acc, hx: xs.nth(i) = Some(x), hl: s.lvl(x) = Some(l), hr: s.role(l) = KHold(i, ac), lt: i < s.na,
+    q: Param, hq: ps.nth(i) = Some(q), tk: q.mode = ByTake → (Shape::plain(tys, strs, q.code) = False) ∧ (ac = AcOwn),
+    v: Value(tys), hv: vs.nth(i) = Some(v)):
+    PlaceOk(tys, vs, vs0, i)
+{
+    have hlt = (cst_lvl_inv(s, x, l, hl)).left;
+    have eq_c: (REnv::get(tys, m.env, x) = renv_lvl(tys, m.env, l)) = sym(renv_lvl_of_var(tys, s, m.env, inv.m_na, inv.m_nd, x, l, hl));
+    have hc: ((xs.map(λ x0 => REnv::get(tys, m.env, x0))).nth(i) = Some(REnv::get(tys, m.env, x))) =
+        list_nth_map_some(xs, λ x0 => REnv::get(tys, m.env, x0), i, x, hx);
+    have hpass: (Cell::pass(tys, strs, m.heap, q, renv_lvl(tys, m.env, l)) = Some(v)) =
+        j(eq_c, λ c _ => Cell::pass(tys, strs, m.heap, q, c) = Some(v),
+          cell_pass_all_nth(tys, strs, m.heap, xs.map(λ x0 => REnv::get(tys, m.env, x0)), ps, vs, pass, i, q, REnv::get(tys, m.env, x), v, hq, hc, hv));
+    have role_live: obj_live_role(s, inv.real, i) = Inl(Exists(l, ⟨hlt, Exists(ac, hr)⟩));
+    match eo: obj_ref(i) as λ oo => obj_ref(i) = oo →
+        (match oo { Some(r) => renv_lvl(tys, m.env, l) = Cell(Refer(r), match ac { AcOwn => True, AcRead => False, AcWrite => False }), None => Exists<Dyn(tys)>(λ d => renv_lvl(tys, m.env, l) = Cell(Plain(d), False)) }) →
+        PlaceOk(tys, vs, vs0, i)
+    {
+        Some(r) => λ er hcell => {
+            have h0r: (vs0.nth(i) = Some(Refer(r))) = (inv.obj_live(i, r, role_live, er)).right.right.right(lt);
+            have hp2 = j(hcell, λ c _ => Cell::pass(tys, strs, m.heap, q, c) = Some(v), hpass);
+            have eq_v: (v = Refer(r)) = sj_pass_refer(tys, strs, m.heap, q, r, match ac { AcOwn => True, AcRead => False, AcWrite => False }, v, hp2,
+                λ et => { have t = tk(et); ⟨t.left, cong_fn(λ (a0: Acc) => match a0 { AcOwn => True, AcRead => False, AcWrite => False }, t.right)⟩ });
+            Inl(Exists(r, ⟨h0r, trans(hv, cong_fn(Some, eq_v))⟩))
+        },
+        None => λ er hcell => {
+            have h0p = inv.obj_plain_arg(i, lt, er);
+            have hp2 = j(hcell.proof, λ c _ => Cell::pass(tys, strs, m.heap, q, c) = Some(v), hpass);
+            have exv = sj_pass_plain(tys, strs, m.heap, q, hcell.witness, v, hp2);
+            Inr(⟨h0p, Exists(exv.witness, trans(hv, cong_fn(Some, exv.proof)))⟩)
+        },
+    }(refl, inv.cell_hold(l, i, ac, hlt, hr))
+}
+
+// ---------------------------------------------------------------------------
+// `Value::Written` and `Value::Views` carried from the call's arguments to the activation's
+
+theorem sj_written_tr(tys: Nat → Type, strs: Strs(tys), vs, vs0: List<Value(tys)>, ds, ds0: List<Dyn(tys)>, is: List<Nat>):
+    (slots: List<Value(tys)>) → (outs: List<Dyn(tys)>) →
+    ((i: Nat) → Mem(i, is) →
+        ((a: Value(tys)) → (match vs.nth(i).unwrap_or(Plain(Dyn::none(tys))) as λ _ => Type { Refer(r) => a = Refer(r), Plain(_) => Value::refers(tys, a) = False }) →
+            (match vs0.nth(i).unwrap_or(Plain(Dyn::none(tys))) as λ _ => Type { Refer(r) => a = Refer(r), Plain(_) => Value::refers(tys, a) = False })) ∧
+        ((o: Dyn(tys)) → Dyn::Fits(tys, strs, ds.nth(i).unwrap_or(Dyn::none(tys)), o) → Dyn::Fits(tys, strs, ds0.nth(i).unwrap_or(Dyn::none(tys)), o))) →
+    Value::Written(tys, strs, vs, ds, is, slots, outs) → Value::Written(tys, strs, vs0, ds0, is, slots, outs)
+{
+    match is {
+        Nil => λ _ _ _ _ => trivial,
+        Cons(i, rest) => λ slots outs tr => match slots as λ sl =>
+            Value::Written(tys, strs, vs, ds, Cons(i, rest), sl, outs) → Value::Written(tys, strs, vs0, ds0, Cons(i, rest), sl, outs)
+        {
+            Nil => λ no => no,
+            Cons(a, arest) => match outs as λ os =>
+                Value::Written(tys, strs, vs, ds, Cons(i, rest), Cons(a, arest), os) → Value::Written(tys, strs, vs0, ds0, Cons(i, rest), Cons(a, arest), os)
+            {
+                Nil => λ no => no,
+                Cons(o, orest) => λ hw => {
+                    have t = tr(i, Inl(refl));
+                    ⟨t.left(a, hw.left), ⟨t.right(o, hw.right.left),
+                        sj_written_tr(tys, strs, vs, vs0, ds, ds0, rest, arest, orest, λ k mk => tr(k, Inr(mk)), hw.right.right)⟩⟩
+                },
+            },
+        },
+    }
+}
+
+theorem sj_views_tr(tys: Nat → Type, strs: Strs(tys), n, n0: Nat, h: Heap(tys), vs, vs0: List<Value(tys)>, ws, ws0: List<Ix>, rs: List<Result>):
+    (outs: List<Value(tys)>) →
+    ((r: Result) → Mem(r, rs) → (o: Value(tys)) →
+        Value::ViewIs(tys, strs, n, h, vs, ws, r.code, r.origin, o) → Value::ViewIs(tys, strs, n0, h, vs0, ws0, r.code, r.origin, o)) →
+    Value::Views(tys, strs, n, h, vs, ws, rs, outs) → Value::Views(tys, strs, n0, h, vs0, ws0, rs, outs)
+{
+    match rs {
+        Nil => λ _ _ _ => trivial,
+        Cons(r, rest) => λ outs tr => match outs as λ os =>
+            Value::Views(tys, strs, n, h, vs, ws, Cons(r, rest), os) → Value::Views(tys, strs, n0, h, vs0, ws0, Cons(r, rest), os)
+        {
+            Nil => λ no => no,
+            Cons(o, orest) => λ hv => ⟨tr(r, Inl(refl), o, hv.left),
+                sj_views_tr(tys, strs, n, n0, h, vs, vs0, ws, ws0, rest, orest, λ r2 m2 => tr(r2, Inr(m2)), hv.right)⟩,
+        },
+    }
+}
+
+fn sj_param_is(tys: Nat → Type, ov: Option<Value(tys)>, o: Value(tys)) → Type {
+    match ov { Some(v) => match v { Refer(r) => o = Refer(r), Plain(_) => Value::refers(tys, o) = False }, None => False }
+}
+
+fn sj_view_is(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), ws: List<Ix>, xs: List<Step>, ov: Option<Value(tys)>, o: Value(tys)) → Type {
+    match ov {
+        Some(v) => match v { Refer(r) => (o = Refer(r.narrow(ws, xs))) ∧ Exists<Dyn(tys)>(λ d => Value::get(tys, strs, h, o, Nil) = Some(d)), Plain(_) => Value::refers(tys, o) = False },
+        None => False,
+    }
+}
+
+theorem sj_viewis_tr(tys: Nat → Type, strs: Strs(tys), n, n0: Nat, h: Heap(tys), vs, vs0: List<Value(tys)>, ws, ws0: List<Ix>,
+    code: Shape, org: Origin, o: Value(tys), hn: n0 <= n):
+    ((i: Nat) → Mem(i, match org { OParam(i) => [i], OView(i, _) => [i], OFresh => Nil }) → PlaceOk(tys, vs, vs0, i)) →
+    ((k: Nat) → Mem(k, match org { OView(_, xs) => Steps::lvls(xs), OFresh => Nil, OParam(_) => Nil }) → ws.nth(k) = ws0.nth(k)) →
+    Value::ViewIs(tys, strs, n, h, vs, ws, code, org, o) → Value::ViewIs(tys, strs, n0, h, vs0, ws0, code, org, o)
+{
+    match org as λ g =>
+        ((i: Nat) → Mem(i, match g { OParam(i) => [i], OView(i, _) => [i], OFresh => Nil }) → PlaceOk(tys, vs, vs0, i)) →
+        ((k: Nat) → Mem(k, match g { OView(_, xs) => Steps::lvls(xs), OFresh => Nil, OParam(_) => Nil }) → ws.nth(k) = ws0.nth(k)) →
+        Value::ViewIs(tys, strs, n, h, vs, ws, code, g, o) → Value::ViewIs(tys, strs, n0, h, vs0, ws0, code, g, o)
+    {
+        OFresh => λ _ _ => match o as λ o0 => Value::ViewIs(tys, strs, n, h, vs, ws, code, OFresh, o0) → Value::ViewIs(tys, strs, n0, h, vs0, ws0, code, OFresh, o0) {
+            Plain(_) => λ t => t,
+            Refer(r) => λ t => ⟨t.left, ⟨sj_le_trans(n0, n, r.b, hn, t.right.left), t.right.right⟩⟩,
+        },
+        OParam(i) => λ hp _ hv => match hp(i, Inl(refl)) {
+            Inl(ex) => {
+                have h1 = j(ex.proof.right, λ ov _ => sj_param_is(tys, ov, o), hv);
+                j(sym(ex.proof.left), λ ov _ => sj_param_is(tys, ov, o), h1)
+            },
+            Inr(pp) => {
+                have h1 = j(pp.right.proof, λ ov _ => sj_param_is(tys, ov, o), hv);
+                j(sym(pp.left.proof), λ ov _ => sj_param_is(tys, ov, o), h1)
+            },
+        },
+        OView(i, xs) => λ hp ha hv => match hp(i, Inl(refl)) {
+            Inl(ex) => {
+                let r = ex.witness;
+                have h1 = j(ex.proof.right, λ ov _ => sj_view_is(tys, strs, h, ws, xs, ov, o), hv);
+                have eqs: (Steps::sels(xs, ws) = Steps::sels(xs, ws0)) = steps_sels_eq(xs, ws, ws0, λ k mk => ha(k, mk));
+                have eqn: (r.narrow(ws, xs) = r.narrow(ws0, xs)) = cong_fn(λ ss => Ref(r.b, r.sels ++ ss), eqs);
+                have h2: sj_view_is(tys, strs, h, ws0, xs, Some(Refer(r)), o) = ⟨j(eqn, λ q _ => o = Refer(q), h1.left), h1.right⟩;
+                j(sym(ex.proof.left), λ ov _ => sj_view_is(tys, strs, h, ws0, xs, ov, o), h2)
+            },
+            Inr(pp) => {
+                have h1 = j(pp.right.proof, λ ov _ => sj_view_is(tys, strs, h, ws, xs, ov, o), hv);
+                j(sym(pp.left.proof), λ ov _ => sj_view_is(tys, strs, h, ws0, xs, ov, o), h1)
+            },
+        },
+    }
+}
+
+theorem sj_mem_nth<A>(xs: List<A>, a: A): Mem(a, xs) → Exists<Nat>(λ t => xs.nth(t) = Some(a)) {
+    match xs {
+        Nil => λ no => false_elim(no),
+        Cons(_, rest) => λ m => match m {
+            Inl(eq) => Exists(0, cong_fn(Some, sym(eq))),
+            Inr(mr) => {
+                have ih = sj_mem_nth(rest, a, mr);
+                Exists(Succ(ih.witness), ih.proof)
+            },
+        },
+    }
+}
+
+fn sj_wr_is(tys: Nat → Type, ov: Option<Value(tys)>, a0: Value(tys)) → Type {
+    match ov.unwrap_or(Plain(Dyn::none(tys))) as λ _ => Type { Refer(r) => a0 = Refer(r), Plain(_) => Value::refers(tys, a0) = False }
+}
+
+// ---------------------------------------------------------------------------
+// The premise `ParamOwn` does not give: a parameter the signature moves in
+// (`ByTake` at a code that moves) is held, wherever it is held, as owned.
+// `CSt::params` starts it so, and nothing lowers an owned holder's access (a
+// join meets two holders only where both own or neither does).
+fn ParamTakeOwn(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) → Type {
+    (l, o: Nat) → (a: Acc) → l < s.na + s.nd → s.role(l) = KHold(o, a) → o < s.na → (q: Param) → sg.params.nth(o) = Some(q) →
+        q.mode = ByTake → (Shape::plain(tys, strs, q.code) = False) ∧ (a = AcOwn)
+}
+
+// ---------------------------------------------------------------------------
+// The callee's `DoneOk` is the activation's
+
+theorem sj_done_ok(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), me: Nat,
+    vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    inv: InvAt(tys, p.strs, h0, act_of(tys, p, me, vs0, h0), vs0, ds0, s, e, m, obj_ref),
+    hio: m.io = io0,
+    wo: List<Nat>, ast: ArgStable(tys, ds0, s, e, wo), af: AtomsFree((p.fns(me)).sig, wo),
+    po: ParamOwn(tys, p.strs, (p.fns(me)).sig, s), pto: ParamTakeOwn(tys, p.strs, (p.fns(me)).sig, s),
+    hna: s.na = ((p.fns(me)).sig).params.len(), hds: ds0.len() = s.na,
+    xs: List<Var>,
+    hc: Shape::same_list(s.codes(xs), ((p.fns(me)).sig).param_codes()) = True,
+    kp: (((p.fns(me)).sig).written() ++ ((p.fns(me)).sig).results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil)).all_bit(λ i => s.keeps_place(xs, i)) = True,
+    ka: (((p.fns(me)).sig).results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil)).all_bit(λ a => s.keeps_atom(xs, a)) = True,
+    s1: CSt,
+    ca: CallArgs(tys, Prog::ctx(tys, p, me, ds0), h0, act_of(tys, p, me, vs0, h0), vs0, ds0, s, s1, e, m, obj_ref, ((p.fns(me)).sig).params, xs),
+    hw: p.w(me, xs.map(λ x => Env::get(tys, e, x))) = p.w(me, ds0),
+    a: Answer(tys),
+    dn: DoneOk(tys, p, me, ca.vs, m.heap, m.io, xs.map(λ x => Env::get(tys, e, x)), a)):
+    DoneOk(tys, p, me, vs0, h0, io0, ds0, a)
+{
+    let sig = (p.fns(me)).sig;
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let act = act_of(tys, p, me, vs0, h0);
+    let ds = xs.map(λ x => Env::get(tys, e, x));
+    let vs = ca.vs;
+    let w0 = p.w(me, ds0);
+    let wd = p.w(me, ds);
+    let n_res = sig.results.len();
+    let fp = sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil);
+    have d_ra = dn.left;
+    have d_wr = dn.right.left;
+    have d_fr = dn.right.right.left;
+    have d_kp = dn.right.right.right.left;
+    have d_vw = dn.right.right.right.right.left;
+    have d_ap = dn.right.right.right.right.right.left;
+    have d_cd = dn.right.right.right.right.right.right.left;
+    have d_io = dn.right.right.right.right.right.right.right;
+
+    // Lengths.
+    have h_xs_len: (xs.len() = sig.params.len()) =
+        trans(sym(xs.len_map(λ x => s.code(x))), trans(shape_same_list_len(s.codes(xs), sig.param_codes(), hc), sig.params.len_map(λ q => q.code)));
+    have h_ds_len: (ds.len() = s.na) = trans(xs.len_map(λ x => Env::get(tys, e, x)), trans(h_xs_len, sym(hna)));
+
+    // What the checker kept.
+    have kp_mem: ((i: Nat) → Mem(i, sig.written() ++ fp) → s.keeps_place(xs, i) = True) =
+        list_all_bit_mem(sig.written() ++ fp, λ i => s.keeps_place(xs, i), kp);
+    have ka_mem: ((k: Nat) → Mem(k, sig.atoms()) → s.keeps_atom(xs, k) = True) =
+        list_all_bit_mem(sig.atoms(), λ k => s.keeps_atom(xs, k), ka);
+
+    // A kept place is the activation's argument.
+    have place_at: ((i: Nat) → s.keeps_place(xs, i) = True → PlaceOk(tys, vs, vs0, i)) = λ i hk => {
+        have pp = sj_keeps_place_parts(s, xs, i, hk);
+        let x = pp.witness;
+        let l = pp.proof.witness;
+        let ac = pp.proof.proof.witness;
+        have hx = pp.proof.proof.proof.left;
+        have hl = pp.proof.proof.proof.right.left;
+        have hr = pp.proof.proof.proof.right.right;
+        have lt_x: (i < xs.len()) = list_nth_some_lt(xs, i, x, hx);
+        have lt_i: (i < s.na) = sj_lt_eq(i, xs.len(), s.na, lt_x, trans(h_xs_len, sym(hna)));
+        have exq = list_lt_nth_some(sig.params, i, sj_lt_eq(i, xs.len(), sig.params.len(), lt_x, h_xs_len));
+        have exv = list_lt_nth_some(vs, i, sj_lt_eq(i, xs.len(), vs.len(), lt_x, trans(h_xs_len, sym(ca.lendable.arity))));
+        have hlt = (cst_lvl_inv(s, x, l, hl)).left;
+        sj_place(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv, sig.params, xs, vs, ca.pass_all, i, x, l, ac, hx, hl, hr, lt_i,
+            exq.witness, exq.proof, pto(l, i, ac, hlt, hr, lt_i, exq.witness, exq.proof), exv.witness, exv.proof)
+    };
+
+    // `Value::Written`: each written parameter is passed back in its own place.
+    have wr_el: ((i: Nat) → Mem(i, sig.written()) →
+        ((a0: Value(tys)) → sj_wr_is(tys, vs.nth(i), a0) → sj_wr_is(tys, vs0.nth(i), a0)) ∧
+        ((o: Dyn(tys)) → Dyn::Fits(tys, p.strs, ds.nth(i).unwrap_or(Dyn::none(tys)), o) → Dyn::Fits(tys, p.strs, ds0.nth(i).unwrap_or(Dyn::none(tys)), o))) =
+        λ i mi => {
+            have hk = kp_mem(i, list_mem_app_l(i, sig.written(), fp, mi));
+            have pp = sj_keeps_place_parts(s, xs, i, hk);
+            let x = pp.witness;
+            let l = pp.proof.witness;
+            let ac = pp.proof.proof.witness;
+            have hx = pp.proof.proof.proof.left;
+            have hl = pp.proof.proof.proof.right.left;
+            have hr = pp.proof.proof.proof.right.right;
+            have lt_x: (i < xs.len()) = list_nth_some_lt(xs, i, x, hx);
+            have lt_i: (i < s.na) = sj_lt_eq(i, xs.len(), s.na, lt_x, trans(h_xs_len, sym(hna)));
+            have hlt = (cst_lvl_inv(s, x, l, hl)).left;
+            have ext = sj_mem_nth(sig.written(), i, mi);
+            have pw0 = param_written_from_spec(sig.params, 0, ext.witness, i, ext.proof);
+            let q = pw0.right.witness;
+            have hq: (sig.params.nth(i) = Some(q)) = j(cpi_sub_zero(i), λ k _ => sig.params.nth(k) = Some(q), pw0.right.proof.left);
+            have qw: (q.mode = ByWrite) = pw0.right.proof.right;
+            have ne_own: ¬(ac = AcOwn) = λ eqa => {
+                have ex = po(l, i, hlt, j(eqa, λ a0 _ => s.role(l) = KHold(i, a0), hr), lt_i);
+                have eq_q: (ex.witness = q) = Option::some_inj(ex.witness, q, trans(sym(ex.proof.left), hq));
+                have qt: (q.mode = ByTake) = j(eq_q, λ q0 _ => q0.mode = ByTake, ex.proof.right.left);
+                absurd(trans(sym(qw), qt))
+            };
+            have pwf = inv.plain_write_fits(l, i, ac, hlt, hr, ne_own, lt_i);
+            have hds_i: (ds.nth(i) = Some(Env::get(tys, e, x))) = list_nth_map_some(xs, λ x0 => Env::get(tys, e, x0), i, x, hx);
+            have env_eq: (env_lvl(tys, e, l) = Env::get(tys, e, x)) = env_lvl_of_var(tys, s, e, inv.e_na, inv.e_nd, x, l, hl);
+            have exv = list_lt_nth_some(vs, i, sj_lt_eq(i, xs.len(), vs.len(), lt_x, trans(h_xs_len, sym(ca.lendable.arity))));
+            have pl = sj_place(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv, sig.params, xs, vs, ca.pass_all, i, x, l, ac, hx, hl, hr, lt_i,
+                q, hq, λ et => false_elim(absurd(trans(sym(qw), et))), exv.witness, exv.proof);
+            ⟨λ a0 hm => match pl {
+                Inl(ex) => j(sym(ex.proof.left), λ ov _ => sj_wr_is(tys, ov, a0), j(ex.proof.right, λ ov _ => sj_wr_is(tys, ov, a0), hm)),
+                Inr(pq) => j(sym(pq.left.proof), λ ov _ => sj_wr_is(tys, ov, a0), j(pq.right.proof, λ ov _ => sj_wr_is(tys, ov, a0), hm)),
+             },
+             λ o hf => dyn_fits_trans(tys, p.strs, ds0.nth(i).unwrap_or(Dyn::none(tys)), env_lvl(tys, e, l), o, pwf,
+                j(sym(env_eq), λ d _ => Dyn::Fits(tys, p.strs, d, o),
+                    j(hds_i, λ od _ => Dyn::Fits(tys, p.strs, od.unwrap_or(Dyn::none(tys)), o), hf)))⟩
+        };
+    have d_wr0 = j(hw, λ ww _ => Value::Written(tys, p.strs, vs, ds, sig.written(), a.results.drop(n_res), ww.drop(n_res)), d_wr);
+    have o_wr = sj_written_tr(tys, p.strs, vs, vs0, ds, ds0, sig.written(), a.results.drop(n_res), w0.drop(n_res), wr_el, d_wr0);
+
+    // The words a returned view reads agree.
+    have ws_at: ((k: Nat) → Mem(k, sig.atoms()) → (Dyn::ixs(tys, ds ++ w0)).nth(k) = (Dyn::ixs(tys, ds0 ++ w0)).nth(k)) = λ k mk => {
+        have eq_d: ((ds ++ w0).nth(k) = (ds0 ++ w0).nth(k)) = match Nat::lt_or_ge(k, s.na) {
+            Inl(lt) => {
+                have ap = sj_keeps_atom_parts(s, xs, k, ka_mem(k, mk), lt);
+                let x = ap.witness;
+                have hx = ap.proof.left;
+                have hl = ap.proof.right.left;
+                have hnw = ap.proof.right.right;
+                have sa: SigAtom(sig, k) = ⟨sj_lt_eq(k, s.na, sig.params.len(), lt, hna), nat_member_of_mem(k, sig.atoms(), mk)⟩;
+                have stab: (env_lvl(tys, e, k) = ds0.nth(k).unwrap_or(Dyn::none(tys))) = ast(k, lt, hnw, af(k, sa));
+                have exd0 = list_lt_nth_some(ds0, k, sj_lt_eq(k, s.na, ds0.len(), lt, sym(hds)));
+                have eq_u: (ds0.nth(k).unwrap_or(Dyn::none(tys)) = exd0.witness) = cong_fn(λ o => o.unwrap_or(Dyn::none(tys)), exd0.proof);
+                have hdk: (ds.nth(k) = Some(Env::get(tys, e, x))) = list_nth_map_some(xs, λ x0 => Env::get(tys, e, x0), k, x, hx);
+                have eq_get: (Env::get(tys, e, x) = exd0.witness) = trans(sym(env_lvl_of_var(tys, s, e, inv.e_na, inv.e_nd, x, k, hl)), trans(stab, eq_u));
+                have h_dk: (ds.nth(k) = Some(exd0.witness)) = trans(hdk, cong_fn(Some, eq_get));
+                trans(List::nth_append_l(ds, w0, k, exd0.witness, h_dk), sym(List::nth_append_l(ds0, w0, k, exd0.witness, exd0.proof)))
+            },
+            Inr(ge) => {
+                have e1: (k - s.na + s.na = k) = sj_sub_add(k, s.na, ge);
+                have a1: ((ds ++ w0).nth(k - s.na + ds.len()) = w0.nth(k - s.na)) = List::nth_append_r(ds, w0, k - s.na);
+                have a2: ((ds0 ++ w0).nth(k - s.na + ds0.len()) = w0.nth(k - s.na)) = List::nth_append_r(ds0, w0, k - s.na);
+                have i1: (k - s.na + ds.len() = k) = trans(cong_fn(λ z => k - s.na + z, h_ds_len), e1);
+                have i2: (k - s.na + ds0.len() = k) = trans(cong_fn(λ z => k - s.na + z, hds), e1);
+                trans(j(i1, λ z _ => (ds ++ w0).nth(z) = w0.nth(k - s.na), a1), sym(j(i2, λ z _ => (ds0 ++ w0).nth(z) = w0.nth(k - s.na), a2)))
+            },
+        };
+        trans(sound_inv::list_nth_map(λ d => Dyn::ix(tys, d), ds ++ w0, k),
+            trans(cong_fn(λ o => o.map(λ d => Dyn::ix(tys, d)), eq_d), sym(sound_inv::list_nth_map(λ d => Dyn::ix(tys, d), ds0 ++ w0, k))))
+    };
+
+    // `Value::Views`.
+    have d_vw0 = j(hw, λ ww _ => Value::Views(tys, p.strs, m.heap.len(), a.heap, vs, Dyn::ixs(tys, ds ++ ww), sig.results, a.results), d_vw);
+    have o_vw = sj_views_tr(tys, p.strs, m.heap.len(), h0.len(), a.heap, vs, vs0, Dyn::ixs(tys, ds ++ w0), Dyn::ixs(tys, ds0 ++ w0), sig.results, a.results,
+        λ r mr o hv => sj_viewis_tr(tys, p.strs, m.heap.len(), h0.len(), a.heap, vs, vs0, Dyn::ixs(tys, ds ++ w0), Dyn::ixs(tys, ds0 ++ w0),
+            r.code, r.origin, o, inv.h_kept.left,
+            λ i mi => place_at(i, kp_mem(i, list_mem_app_r(i, sig.written(), fp, list_foldr_app_mem_in(sig.results, λ r0 => r0.param(), r, i, mr, mi)))),
+            λ k mk => ws_at(k, list_foldr_app_mem_in(sig.results, λ r0 => r0.atoms(), r, k, mr, mk)),
+            hv),
+        d_vw0);
+
+    // The heap across both frames.
+    have hcmp = sj_heap_compose(tys, cx, sl, h0, act, vs0, ds0, s, s1, sig, xs, e, m, obj_ref, inv, h_xs_len, ca, wd, a, d_ra, d_wr, d_fr, d_kp);
+
+    ⟨j(hw, λ ww _ => Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, ww), d_ra),
+     ⟨o_wr,
+      ⟨hcmp.h_frame,
+       ⟨hcmp.h_kept,
+        ⟨o_vw,
+         ⟨d_ap,
+          ⟨j(hw, λ ww _ => Dyn::Coded(tys, ww.take(n_res), sig.res_params()), d_cd),
+           trans(d_io, hio)⟩⟩⟩⟩⟩⟩⟩
+}
+
+// ---------------------------------------------------------------------------
+// The run's outcome, handed to the function's own continuation
+
+fn sj_ret(tys: Nat → Type, r: Ran(tys)) → Ran(tys) {
+    match r { Done(a) => Done(Answer(a.results, a.heap, a.io)), Exited(st, io2) => Exited(st, io2), Going(io2) => Going(io2), Stuck => Stuck }
+}
+
+theorem sj_good_done(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    a: Answer(tys), dok: DoneOk(tys, p, me, vs0, h0, io0, ds0, a)):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, Done(a))
+{
+    ⟨λ eq => absurd(eq),
+     ⟨match p.need(me) as λ on => match on as λ _ => Type { Some(n) => n(me, ds0) <= fuel → Exists<Answer(tys)>(λ a2 => Done(a) = Done(a2)), None => True } {
+          Some(_) => λ _ => Exists(a, refl),
+          None => trivial,
+      },
+      ⟨λ a2 eq => j(cong_fn(λ (r: Ran(tys)) => match r { Done(x) => x, Exited(_, _) => a, Going(_) => a, Stuck => a }, eq),
+            λ x _ => DoneOk(tys, p, me, vs0, h0, io0, ds0, x), dok),
+       match p.need(me) as λ on => match on as λ _ => Type { Some(_) => True, None => (io2: Io) → Done(a) = Going(io2) → io2 = io0 } {
+          Some(_) => trivial,
+          None => λ io2 eq => absurd(eq),
+       }⟩⟩⟩
+}
+
+theorem sj_good_going(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    io2: Io, heq: io2 = io0, nu: NeedUnmet(tys, p, me, ds0, fuel)):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, Going(io2))
+{
+    ⟨λ eq => absurd(eq),
+     ⟨match en: p.need(me) as λ on => p.need(me) = on →
+          (match on as λ _ => Type { Some(n) => ¬(n(me, ds0) <= fuel), None => True }) →
+          match on as λ _ => Type { Some(n) => n(me, ds0) <= fuel → Exists<Answer(tys)>(λ a2 => (Going(io2): Ran(tys)) = Done(a2)), None => True }
+      {
+          Some(_) => λ _ hn le => false_elim(hn(le)),
+          None => λ _ _ => trivial,
+      }(refl, nu),
+      ⟨λ a2 eq => absurd(eq),
+       match p.need(me) as λ on => match on as λ _ => Type { Some(_) => True, None => (io3: Io) → (Going(io2): Ran(tys)) = Going(io3) → io3 = io0 } {
+          Some(_) => trivial,
+          None => λ io3 eq => trans(sym(cong_fn(λ (r: Ran(tys)) => match r { Going(x) => x, Done(_) => io2, Exited(_, _) => io2, Stuck => io2 }, eq)), heq),
+       }⟩⟩⟩
+}
+
+// A measured function's own call owes its measure below its own.
+theorem sj_measure_lt(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, e: Env(tys), xs: List<Var>,
+    nm: Need(tys), enm: p.need(me) = Some(nm),
+    h_meas: Residual::All(Residual::measure(p.measured(tys, me), me, xs), tys, Prog::ctx(tys, p, me, ds0), e, True)):
+    nm(me, xs.map(λ x => Env::get(tys, e, x))) < nm(me, ds0)
+{
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let ds = xs.map(λ x => Env::get(tys, e, x));
+    have h_me_t: (p.measured(tys, me) = True) = j(sym(enm), λ on _ => (match on { Some(_) => True, None => False }) = True, refl);
+    have lt0: (cx.need(me, ds) < cx.need(me, ds0)) =
+        (j(h_me_t, λ b _ => Residual::All(Residual::measure(b, me, xs), tys, cx, e, True), h_meas)).left;
+    have eq1: (cx.need(me, ds) = nm(me, ds)) = j(sym(enm), λ on _ => (match on { Some(fn0) => fn0(me, ds), None => 0 }) = nm(me, ds), refl);
+    have eq2: (cx.need(me, ds0) = nm(me, ds0)) = j(sym(enm), λ on _ => (match on { Some(fn0) => fn0(me, ds0), None => 0 }) = nm(me, ds0), refl);
+    j(eq1, λ a0 _ => a0 < nm(me, ds0), j(eq2, λ b0 _ => cx.need(me, ds) < b0, lt0))
+}
+
+// ---------------------------------------------------------------------------
+// `jump_sound`
+
+theorem jump_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), me, fuel: Nat,
+    callees: (g2, k: Nat) → k < fuel → SafeAt(tys, p, g2, k),
+    hpm: p.prim(me) = False,
+    vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    inv: InvAt(tys, p.strs, h0, act_of(tys, p, me, vs0, h0), vs0, ds0, s, e, m, obj_ref),
+    hio: m.io = io0,
+    wo: List<Nat>, ast: ArgStable(tys, ds0, s, e, wo), af: AtomsFree((p.fns(me)).sig, wo),
+    po: ParamOwn(tys, p.strs, (p.fns(me)).sig, s),
+    pto: ParamTakeOwn(tys, p.strs, (p.fns(me)).sig, s),
+    hna: s.na = ((p.fns(me)).sig).params.len(), hds: ds0.len() = s.na,
+    xs: List<Var>,
+    hc: Shape::same_list(s.codes(xs), ((p.fns(me)).sig).param_codes()) = True,
+    np: s.pending() = False,
+    rs: List<Residual>, hj: s.jump(tys, p.strs, (p.fns(me)).sig, p.measured(tys, me), me, xs) = Some(rs),
+    hold: Residual::All(rs, tys, Prog::ctx(tys, p, me, ds0), e, True),
+    hw: p.w(me, xs.map(λ x => Env::get(tys, e, x))) = p.w(me, ds0),
+    yld: List<Cell(tys)> → Mach(tys) → Ran(tys)):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0,
+        (Jump(xs)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act_of(tys, p, me, vs0, h0), me, m, ret0(tys), yld))
+{
+    let sig = (p.fns(me)).sig;
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let act = act_of(tys, p, me, vs0, h0);
+    let ds = xs.map(λ x => Env::get(tys, e, x));
+    let mo = p.measured(tys, me);
+    let fp = sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.param() ++ acc, Nil);
+    let fa = sig.results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil);
+
+    // 1. Unpack `CSt::jump`.
+    have cond_p = Bool::then_some(
+        (sig.written() ++ fp).all_bit(λ i => s.keeps_place(xs, i)) && fa.all_bit(λ a => s.keeps_atom(xs, a)),
+        s.lend_all(tys, p.strs, sig.params, xs).and_then(λ nl => s.apart_args(s.lent(sig.params, xs)).map(λ ra => nl.rs ++ ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs)))),
+        rs, hj);
+    have kept = Bool::and_true_parts((sig.written() ++ fp).all_bit(λ i => s.keeps_place(xs, i)), fa.all_bit(λ a => s.keeps_atom(xs, a)), cond_p.left);
+    let ex1 = opt_and_then_some(s.lend_all(tys, p.strs, sig.params, xs),
+        λ nl => s.apart_args(s.lent(sig.params, xs)).map(λ ra => nl.rs ++ ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs))),
+        rs, cond_p.right);
+    let nl = ex1.witness;
+    have h_lend: (s.lend_all(tys, p.strs, sig.params, xs) = Some(nl)) = ex1.proof.left;
+    let ex2 = opt_map_some(s.apart_args(s.lent(sig.params, xs)),
+        λ ra => nl.rs ++ ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs)),
+        rs, ex1.proof.right);
+    let ra = ex2.witness;
+    have h_apart: (s.apart_args(s.lent(sig.params, xs)) = Some(ra)) = ex2.proof.left;
+    have eq_rs: (nl.rs ++ ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs)) = rs) = ex2.proof.right;
+
+    // 2. The residuals.
+    have hold_app = residual_all_app(tys, nl.rs, ra ++ Cons(RPre(me, xs), Residual::measure(mo, me, xs)), cx, e, True,
+        j(sym(eq_rs), λ rs0 _ => Residual::All(rs0, tys, cx, e, True), hold));
+    have h_nl_rs = hold_app.left;
+    have hold_ra = residual_all_app(tys, ra, Cons(RPre(me, xs), Residual::measure(mo, me, xs)), cx, e, True, hold_app.right);
+    have h_ra = hold_ra.left;
+    have h_pre: p.pres(me, ds) = hold_ra.right.left;
+    have h_meas = hold_ra.right.right;
+
+    // 3. The arguments, as a call prepares them.
+    let ca = call_prep_args(tys, cx, sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv, np, sig.params, xs, hc, nl, h_lend, ra, h_apart, h_nl_rs, h_ra);
+
+    // 4. The run is the callee's, handed to `ret0`.
+    have eq_run: ((Jump(xs)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act, me, m, ret0(tys), yld) =
+        sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, ca.vs, m.heap, m.io))) =
+        cong_fn(λ o => match o { None => Stuck, Some(vs) => sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, vs, m.heap, m.io)) }, ca.pass_all);
+
+    // 5. By fuel.
+    have good: RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, ca.vs, m.heap, m.io))) =
+        match efuel: fuel as λ fl => fuel = fl → ((g2, k: Nat) → k < fl → SafeAt(tys, p, g2, k)) →
+            RanGood(tys, p, me, fl, vs0, h0, io0, ds0, sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fl, me, ca.vs, m.heap, m.io)))
+        {
+            Zero => λ _ _ => {
+                have h_going: (Run::calls(tys, p.strs, p.fns, p.w, p.prim, Zero, me, ca.vs, m.heap, m.io) = Going(m.io)) =
+                    j(sym(hpm), λ b _ => (match b { True => Run::prim(tys, p.strs, p.w, me, ca.vs, m.heap, m.io), False => Going(m.io) }) = Going(m.io), refl);
+                have no_done: NeedUnmet(tys, p, me, ds0, Zero) = match en: p.need(me) as λ on =>
+                    p.need(me) = on → match on as λ _ => Type { Some(nm) => ¬(nm(me, ds0) <= 0), None => True }
+                {
+                    None => λ _ => trivial,
+                    Some(nm) => λ enm le => sj_lt_le_zero_absurd(nm(me, ds), nm(me, ds0), sj_measure_lt(tys, p, me, ds0, e, xs, nm, enm, h_meas), le),
+                }(refl);
+                j(sym(h_going), λ r0 _ => RanGood(tys, p, me, Zero, vs0, h0, io0, ds0, sj_ret(tys, r0)),
+                    sj_good_going(tys, p, me, Zero, vs0, h0, io0, ds0, m.io, hio, no_done))
+            },
+            Succ(f1) => λ _ cal1 => {
+                have eq_call_run: (Run::calls(tys, p.strs, p.fns, p.w, p.prim, Succ(f1), me, ca.vs, m.heap, m.io) = p.run(tys, f1, me, ca.vs, m.heap, m.io)) =
+                    j(sym(hpm), λ b _ => (match b { True => Run::prim(tys, p.strs, p.w, me, ca.vs, m.heap, m.io), False => (p.fns(me)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, f1), me, ca.vs, m.heap, m.io) }) =
+                        (match b { True => Run::prim(tys, p.strs, p.w, me, ca.vs, m.heap, m.io), False => (p.fns(me)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, f1), me, ca.vs, m.heap, m.io) }), refl);
+                have sa = cal1(me, f1, sj_lt_succ_self(f1), ca.vs, m.heap, m.io, ds, ca.read_all, ca.coded, h_pre, ca.lendable);
+                have hiok = run_of_io_ok(tys, p, f1, me, ca.vs, m.heap, m.io);
+                have g1 = match er: p.run(tys, f1, me, ca.vs, m.heap, m.io) as λ r0 =>
+                    p.run(tys, f1, me, ca.vs, m.heap, m.io) = r0 → RanGood(tys, p, me, Succ(f1), vs0, h0, io0, ds0, sj_ret(tys, r0))
+                {
+                    Stuck => λ e_st => false_elim(sa.left(e_st)),
+                    Exited(_, _) => λ e_ex => false_elim(j(e_ex, λ r0 _ => Ran::IoOk(tys, m.io, r0), hiok)),
+                    Done(a) => λ e_dn => sj_good_done(tys, p, me, Succ(f1), vs0, h0, io0, ds0, Answer(a.results, a.heap, a.io),
+                        sj_done_ok(tys, p, sl, me, vs0, h0, io0, ds0, s, e, m, obj_ref, inv, hio, wo, ast, af, po, pto, hna, hds, xs, hc,
+                            kept.left, kept.right, nl.st, ca, hw, a, sa.right.right.left(a, e_dn))),
+                    Going(io2) => λ e_go => {
+                        have eq_io: (io2 = m.io) = j(e_go, λ r0 _ => Ran::IoOk(tys, m.io, r0), hiok);
+                        have no_done: NeedUnmet(tys, p, me, ds0, Succ(f1)) = match en: p.need(me) as λ on =>
+                            p.need(me) = on →
+                            (match on as λ _ => Type { Some(n) => n(me, ds) <= f1 → Exists<Answer(tys)>(λ a => p.run(tys, f1, me, ca.vs, m.heap, m.io) = Done(a)), None => True }) →
+                            match on as λ _ => Type { Some(nm) => ¬(nm(me, ds0) <= Succ(f1)), None => True }
+                        {
+                            None => λ _ _ => trivial,
+                            Some(nm) => λ enm hterm le => {
+                                have le_f1 = sj_lt_le_succ_le(nm(me, ds), nm(me, ds0), f1, sj_measure_lt(tys, p, me, ds0, e, xs, nm, enm, h_meas), le);
+                                have ex_a = hterm(le_f1);
+                                absurd(trans(sym(ex_a.proof), e_go))
+                            },
+                        }(refl, sa.right.left);
+                        sj_good_going(tys, p, me, Succ(f1), vs0, h0, io0, ds0, io2, trans(eq_io, hio), no_done)
+                    },
+                }(refl);
+                j(sym(eq_call_run), λ r0 _ => RanGood(tys, p, me, Succ(f1), vs0, h0, io0, ds0, sj_ret(tys, r0)), g1)
+            },
+        }(refl, callees);
+    j(sym(eq_run), λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), good)
+}

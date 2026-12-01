@@ -1,0 +1,90 @@
+// The syntactic invariants of a checked body (docs/language/ownership-design.md §3).
+//
+// A join's untaken arm has no run, but the state after the join is built from
+// both arms (`CSt::meet`): its ghost view entries, its met roles, its kept
+// entries. So what the join's proof needs of an arm's final state is proved
+// of the verdict alone, for both arms alike, by induction on the body:
+// - `StaticOk`: facts of every checked state (well-formed, read entries
+//   written back, parameter objects owned only where moved in);
+// - `ArmRel(s0, s)`: what a checked path from `s0` to `s` leaves of `s0`'s
+//   levels (codes, roles only ever going to `KGone`, entries only re-flagged,
+//   writes recorded as touches, …), transitive (`arm_rel_trans`);
+// - `CodedAll`: every level's meaning has its recorded code (live or not).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_spec;
+import sound_call_post;
+import sound_defs;
+import sound_meet;
+
+// Two entry lists alike, position by position (the same entries but for
+// their write-back flags).
+fn All2Alike(xs, ys: List<VEnt>) → Type {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match ys { Nil => False, Cons(y, yr) => (x.alike(y) = True) ∧ All2Alike(xr, yr) },
+    }
+}
+
+// What every checked state satisfies.
+record StaticOk(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) {
+    wf: CStWf(s),
+    // A read entry is written back (only write entries are ever un-backed).
+    read_back: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Reading → ev.back = True,
+    pown: ParamOwn(tys, strs, sg, s),
+}
+
+// What a checked path from `s0` to `s` leaves of `s0`'s levels (those below
+// `s0.na + s0.nd`, the "old" levels).
+record ArmRel(s0, s: CSt) {
+    na: s.na = s0.na,
+    nd_le: s0.nd <= s.nd,
+    nobj_le: s0.nobj <= s.nobj,
+    nf_sub: (o: Nat) → o.member(s0.non_fresh) = True → o.member(s.non_fresh) = True,
+    wrote_sub: (l: Nat) → l.member(s0.wrote) = True → l.member(s.wrote) = True,
+    touched_sub: (l: Nat) → l.member(s0.touched) = True → l.member(s.touched) = True,
+    // Every level written on the path was touched on it.
+    wrote_touched: (l: Nat) → l.member(s.wrote) = True → l.member(s0.wrote) = False → l.member(s.touched) = True,
+    var_code: (l: Nat) → l < s0.na + s0.nd → (s.var(l)).code = (s0.var(l)).code,
+    // An old level's role only ever goes to `KGone`.
+    role_sub: (l: Nat) → l < s0.na + s0.nd → (s.role(l) = s0.role(l)) ∨ (s.role(l) = KGone),
+    // An old level not touched on the path is as it was.
+    untouched: (l: Nat) → l < s0.na + s0.nd → l.member(s.touched) = False → s.var(l) = s0.var(l),
+    // An old view keeps its entries, re-flagged only.
+    ents_old: (l: Nat) → l < s0.na + s0.nd → s.role(l) = KView → All2Alike(s.ents(l), s0.ents(l)),
+    // An old level's entry is one of `s0`'s, re-flagged only.
+    views_old: (ev: VEnt) → Mem(ev, s.views) → ev.lvl < s0.na + s0.nd → Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev.alike(ev0) = True)),
+    // A write entry's old parent was not plain at `s0` …
+    wpar_i: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing → ev.par < s0.na + s0.nd → ¬(s0.role(ev.par) = KPlain),
+    // … and where that parent was already gone at `s0`, the entry has an
+    // origin there (a view is only ever opened on a live parent).
+    wpar_j: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Writing → ev.par < s0.na + s0.nd → s0.role(ev.par) = KGone →
+        Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev0.mode = Writing) ∧ (ev0.par = ev.par)),
+    // An old entry's atoms were not written on the path.
+    atoms_unwritten: (ev: VEnt) → Mem(ev, s.views) → ev.lvl < s0.na + s0.nd → (a: Nat) →
+        (Mem(a, Steps::lvls(ev.reg)) ∨ Mem(a, Steps::lvls(ev.at))) → a.member(s.wrote) = True → a.member(s0.wrote) = True,
+}
+
+// Every level's meaning has the code the state records (live or not).
+fn CodedAll(tys: Nat → Type, s: CSt, e: Env(tys)) → Type {
+    (e.args.len() = s.na) ∧ (e.locs.len() = s.nd) ∧ ((l: Nat) → l < s.na + s.nd → (env_lvl(tys, e, l)).code = (s.var(l)).code)
+}
