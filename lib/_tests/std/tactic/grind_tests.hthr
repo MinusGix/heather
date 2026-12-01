@@ -239,9 +239,12 @@ theorem keeps_growing(f, g: Nat → Nat, k: (n: Nat) → f(n) = f(g(n)), a: Nat)
 // A congruence is not injectivity: `f(a) = f(b)` says nothing of `a` and `b`.
 // expect-error: grind: the two sides are not in one class
 theorem not_injective(f: Nat → Nat, a, b: Nat, h: f(a) = f(b)): a = b { by grind() }
-// A goal that is no equation is proved only from a contradiction.
+// A goal that is no equation is proved only from a contradiction, or by a
+// theory: `a <= b` from `a = b` is `omega`'s (grind-design §17), a relation
+// no theory reads is not.
 // expect-error: grind: the goal is not an equation, and the facts hold no contradiction
-theorem not_equation(a, b: Nat, h: a = b): a <= b { by grind() }
+theorem not_equation(R: Nat → Nat → Type, a, b: Nat, h: a = b): R(a, b) { by grind() }
+theorem not_equation_by_omega(a, b: Nat, h: a = b): a <= b { by grind() }
 // Injectivity gives the fields' equations and no more; one constructor on
 // both sides, one side of a `Bool`, and a disequality whose sides stay apart
 // are no contradiction.

@@ -42,3 +42,7 @@ theorem post_left_by_grind(x, rr, o0: Nat, os: List<Nat>, exhausted: StructuredR
 theorem plain_head_spelled(f: Interval → Nat, d: Dyadic): f(Interval::point(d)) = f(Bnd(d, d)) { by grind() }
 // expect-error: grind: the two sides are not in one class
 theorem interface_head_folded(f: Interval → Nat, a, b: Dyadic): f(Interval::neg(Bnd(a, b))) = f(Bnd(-b, -a)) { by grind() }
+// `omega` compares atoms in the gate's world too: the two sides are two
+// atoms, not one by unfolding `Interval::neg`, which the gate would refuse.
+// expect-error: `omega` got stuck
+theorem interface_head_folded_omega(f: Interval → Nat, a, b: Dyadic): f(Interval::neg(Bnd(a, b))) = f(Bnd(-b, -a)) { omega }

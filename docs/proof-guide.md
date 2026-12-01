@@ -112,7 +112,13 @@ Prefer these over hand-written `j` motives:
   `omega` over the locals; put a composed list's length equation in a `let`.
   `by grind_split(names, hints)`: `grind_using`, then `omega`, and where both
   fail, a case split on the `match` the goal is stuck on (up to three deep);
-  its failure is the decision tree, one line per case.
+  its failure is the decision tree, one line per case. `grind()` itself
+  does not split (grind-design §16).
+  Where `omega` is loaded, every grind variant uses it as a theory: the
+  graph's `Nat`/`Int` equations reach `omega` (for the goal and for a
+  lemma's order premise), and `omega`-proved equalities between arguments
+  come back for congruence (`f(a) = f(b)` from `a <= b`, `b <= a`;
+  grind-design §17).
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,
@@ -182,5 +188,5 @@ Internal logics translated back to plain constructive Heather at block exit (zer
 1. **Equality annotations in `let`/`have` need parens:** `let p: (a = b) = …;` (`<=` and `<` parse bare).
 2. **`[x] ++ ys` lacks a carrier** (`[[list-literal-left-of-append]]`): write `Cons(x, ys)` or `List::append([x], ys)`.
 3. **All-numeral relations default to `Nat`** (`[[all-numeral-relations-default-to-nat]]`): write `Rat::Lt(0, 1)`; `BitVec` numerals need `import algebra;`.
-4. **Perf pitfalls in large proofs** (`docs/proof-patterns.md`): `omega(h)` currently still scans ambient context (`[[omega-listed-facts-only]]`)—hoist tiny `Nat` steps out of huge proofs; `let` duplicates reused subterms (`[[elaborated-let-sharing-lost]]`)—use `have`; prefer flat `record`s and `let ⟨…⟩` over nested `Exists` matches (`[[nested-exists-match-cost]]`).
+4. **Perf pitfalls in large proofs** (`docs/proof-patterns.md`): `omega(h)` currently still scans ambient context (`[[omega-listed-facts-only]]`)—hoist tiny `Nat` steps out of huge proofs; `let` duplicates reused subterms (`[[elaborated-let-sharing-lost]]`)—use `have`; nested `Exists` matches cost what projections do (`[[nested-exists-match-cost]]`, fixed), but a long chain of `∃` choices that each feed the next still doubles per level either way (`[[exists-chain-projection-types-copied]]`): pass the `∃` value on rather than rebuilding `Exists(w, p)` at a call (`[[instantiation-code-drops-id-at-inferred-type-arg]]`).
 5. **Opaque `theorem` witnesses** (`[[theorem-witness-unfolding]]`): `theorem` bodies never unfold, so callers needing definitional equality on a returned field/witness must either expose an equality in the return type or use `fn`.
