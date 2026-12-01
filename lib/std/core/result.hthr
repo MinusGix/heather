@@ -12,6 +12,18 @@ fn Result::and_then<A, B, E>(self r: Result<A, E>, f: A → Result<B, E>) → Re
     match r { Ok(value) => f(value), Err(error) => Err(error) }
 }
 
+// `invert h;`'s split lemma for a `Result` chain
+// (crates/elab/src/hypothesis_invert.rs): the hypothesis given, the rest
+// inferred.
+theorem Result::and_then_split<A, B, E>({r: Result<A, E>}, {f: A → Result<B, E>}, {b: B}, h: r.and_then(f) = Ok(b)):
+    Exists<A>(λ a => (r = Ok(a)) ∧ (f(a) = Ok(b)))
+{
+    match r as λ q => q.and_then(f) = Ok(b) → Exists<A>(λ a => (q = Ok(a)) ∧ (f(a) = Ok(b))) {
+        Ok(a) => λ e => Exists(a, ⟨refl, e⟩),
+        Err(x) => λ e => absurd(e),
+    }(h)
+}
+
 // The binding-statement carrier: `let x <- r;` in a function returning a
 // `Result<_, E>` stops at the first `Err`.
 instance<E> Bind<λ (A: Type) => Result<A, E>> { bind := λ {A} {B} r f => r.and_then(f) }

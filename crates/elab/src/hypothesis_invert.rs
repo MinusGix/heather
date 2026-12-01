@@ -20,9 +20,15 @@
 //!   destructured (`let ⟨x, hx, hf⟩ = …;`) or, for a disjunction, matched,
 //!   and the parts taken apart in turn;
 //! - a guard `f(x̄) = True` (or `= False`) with no split lemma is read
-//!   through `f`'s reflection lemma, `f_reflects` by name
-//!   (`Nat::same_reflects`, `Nat::leb_reflects`, any `generate
-//!   decidable_eq(T)`'s `T::same_reflects`), as `reflects_true_split_k`;
+//!   through the reflections registered for `f` (`Reflection`,
+//!   lib/std/tactic/reflect.hthr, the table `by reflect(h)` reads: a
+//!   `ReflectsBy`/`ReflectsEq` lemma by `reflects_true_split_k`, a
+//!   `ReflectsLaws` law by `iff_true_split_k`), and failing one through a lemma
+//!   named `f_reflects` (`Nat::same_reflects`, where `reflect` is not
+//!   imported);
+//! - `xs.all_bit(p) = True` (and `any_bit` false) whose element test has a
+//!   reflection is read under the binder, as `∀ a, Mem(a, xs) → P(a)`
+//!   (`List::all_bit_true_by`);
 //! - a part nothing applies to is left in scope: under the next name of
 //!   `invert h as x, hx, …;` if one is left, else under a hidden one that
 //!   `known`, `omega` and `grind` still read.
@@ -71,6 +77,7 @@ const SPLITS: &[(&str, Shape)] = &[
     ("Bool::then_split", Shape::Pair),
     ("Option::and_then_split", Shape::Witness),
     ("Option::map_split", Shape::Witness),
+    ("Result::and_then_split", Shape::Witness),
     ("Bool::not_true_split", Shape::One),
     ("Bool::not_false_split", Shape::One),
     ("Bool::or_true_split", Shape::Either),
@@ -150,6 +157,30 @@ pub(crate) fn step(elab: &Elaborator, cx: &Cx, head: &str, args: &[Expr], span: 
     let guard_part = !root
         && matches!(&reduced, Some(Type::Id { rhs, .. }) if elab.spell_term_source(cx, rhs).is_some_and(|v| v == "True" || v == "False"))
         && !matches!(&written, Type::Id { lhs, .. } if CONNECTIVES.iter().any(|c| crate::omega_cert::named_args(elab, &crate::goal_combinators::beta_below(lhs), c).is_some()));
+    // `xs.all_bit(p) = True` (or `any_bit` false) whose element test has a
+    // reflection: every member's proposition, read under the binder.
+    if let Some(Type::Id { lhs, rhs, .. }) = &reduced
+        && let Some(verdict) = elab.spell_term_source(cx, rhs)
+    {
+        let lhs = crate::goal_combinators::beta_below(match &written { Type::Id { lhs, .. } => lhs, _ => lhs });
+        let by = match verdict.as_str() {
+            "True" => crate::omega_cert::named_args(elab, &lhs, "list::List::all_bit").map(|a| ("List::all_bit_true_by", a)),
+            "False" => crate::omega_cert::named_args(elab, &lhs, "list::List::any_bit").map(|a| ("List::any_bit_false_by", a)),
+            _ => None,
+        };
+        if let Some((lemma, args)) = by
+            && let Some(p) = args.last()
+        {
+            let mut entries = None;
+            for r in pointwise(elab, cx, p, &mut entries, span) {
+                if let Some(read) = applies(&format!("{lemma}({r}, {h})")) {
+                    let a = fresh(cx);
+                    let rest = next(&[vec![a.clone()], pending].concat(), &names);
+                    return Ok(let_named(&a, read, rest, span));
+                }
+            }
+        }
+    }
     for (lemma, shape) in SPLITS {
         if guard_part {
             break;
@@ -180,16 +211,26 @@ pub(crate) fn step(elab: &Elaborator, cx: &Cx, head: &str, args: &[Expr], span: 
             }
         });
     }
-    // A guard read through its test's reflection lemma.
+    // A guard read through its test's registered reflection, or failing
+    // one, a lemma named `f_reflects`.
     if let Some(Type::Id { lhs, rhs, .. }) = &reduced
         && let Some(verdict) = elab.spell_term_source(cx, rhs).filter(|v| v == "True" || v == "False")
-        && let Some((test, arity)) = guard_test(elab, cx, &written, lhs)
     {
+        let lhs = crate::goal_combinators::beta_below(match &written { Type::Id { lhs, .. } => lhs, _ => lhs });
         let polarity = if verdict == "True" { "true" } else { "false" };
-        if let Some(read) = applies(&format!("reflects_{polarity}_split_{arity}({test}_reflects, {h})")) {
-            let a = fresh(cx);
-            let rest = next(&[vec![a.clone()], pending].concat(), &names);
-            return Ok(let_named(&a, read, rest, span));
+        let mut entries = None;
+        for read in readings(elab, cx, &lhs, &mut entries, span) {
+            let text = match read {
+                Reading::Reflects { lemma, arity } => format!("reflects_{polarity}_split_{arity}({lemma}, {h})"),
+                // A law between statements reads the `= True` form only.
+                Reading::Law { law, arity } if polarity == "true" => format!("iff_true_split_{arity}({law}, {h})"),
+                Reading::Law { .. } => continue,
+            };
+            if let Some(read) = applies(&text) {
+                let a = fresh(cx);
+                let rest = next(&[vec![a.clone()], pending].concat(), &names);
+                return Ok(let_named(&a, read, rest, span));
+            }
         }
     }
     if root {
@@ -213,25 +254,199 @@ pub(crate) fn step(elab: &Elaborator, cx: &Cx, head: &str, args: &[Expr], span: 
     }
 }
 
-/// The test of a guard `f(x̄) = v` as written (the statement before
-/// reduction, so a test that computes is read by its own name), with its
-/// argument count, 1 or 2: `Nat::same` of `a.same(b) = True`.
-fn guard_test(elab: &Elaborator, cx: &Cx, written: &Type, reduced_lhs: &Term) -> Option<(String, usize)> {
-    let lhs = match written {
-        Type::Id { lhs, .. } => crate::goal_combinators::beta_below(lhs),
-        _ => crate::goal_combinators::beta_below(reduced_lhs),
+/// One registered `Reflection` (lib/std/tactic/reflect.hthr), read where
+/// the `invert` is: its test's key and what reads its verdict.
+struct Entry {
+    head: String,
+    read: EntryRead,
+}
+
+enum EntryRead {
+    /// `ReflectsBy(head, prop, arity, lemma)` and `ReflectsEq(head, lemma)`
+    /// (arity 2): `lemma: (x̄) → Reflects(P(x̄), head(x̄))`.
+    Reflects { lemma: String, arity: usize },
+    /// `ReflectsLaws(head, laws)`: each `(x̄) → (head(x̄) = True ↔ …)` of 1
+    /// or 2 arguments is read; a law of another shape is skipped.
+    Laws(Vec<String>),
+}
+
+/// How one guard may be read: a reflection lemma of `arity` arguments, or
+/// a `↔` law of as many.
+enum Reading {
+    Reflects { lemma: String, arity: usize },
+    Law { law: String, arity: usize },
+}
+
+/// The values registered at `Reflection` that the block's module sees, each
+/// unfolded and read back as the constructor call it is
+/// (`ReflectsEq("nat::Nat::same", "nat::Nat::same_reflects")`). None where
+/// `Reflection` is not in scope: `invert` then reads by the name rule only.
+fn registered(elab: &Elaborator, cx: &Cx, span: Span) -> Vec<Entry> {
+    let Some(key) = crate::name_lookup::NameLookup(elab).key_of_kinds("Reflection", &[crate::names::NameKind::Inductive]) else {
+        return Vec::new();
     };
-    let mut head: &Term = &lhs;
-    let mut arity = 0usize;
-    while let Some((fun, _)) = crate::spelling::app_of(head) {
-        arity += 1;
+    let globals: Vec<String> = elab
+        .traits
+        .registered(&key)
+        .iter()
+        .filter(|global| crate::names::split_qual(global).is_some_and(|(module, _)| elab.names.reaches(module)))
+        .cloned()
+        .collect();
+    let mut out = Vec::new();
+    for global in globals {
+        let read = elab.probe(|| {
+            let (t, _, _) = elab.elab_infer(cx, &Expr { kind: ExprKind::Var(global.clone()), span }).ok()?;
+            let value = elab.whnf_tm(cx, &t, span).ok()?;
+            elab.spell_term_source(cx, &value)
+        });
+        let Some(text) = read else { continue };
+        let Ok(e) = parse_expr(&text, span) else { continue };
+        let ExprKind::App { head, args, .. } = &e.kind else { continue };
+        let ExprKind::Var(ctor) = &head.kind else { continue };
+        let string = |e: &Expr| match &e.kind {
+            ExprKind::Str(s) => Some(s.clone()),
+            _ => None,
+        };
+        let ctor = ctor.rsplit("::").next().unwrap_or(ctor);
+        let entry = match (ctor, args.as_slice()) {
+            ("ReflectsBy", [h, _, arity, lemma]) => {
+                let ExprKind::Num(n) = &arity.kind else { continue };
+                let Ok(arity) = n.to_string().parse::<usize>() else { continue };
+                string(h).zip(string(lemma)).map(|(head, lemma)| Entry { head, read: EntryRead::Reflects { lemma, arity } })
+            }
+            ("ReflectsEq", [h, lemma]) => {
+                string(h).zip(string(lemma)).map(|(head, lemma)| Entry { head, read: EntryRead::Reflects { lemma, arity: 2 } })
+            }
+            ("ReflectsLaws", [h, laws]) => {
+                let laws: Option<Vec<String>> = list_items(laws).and_then(|items| items.into_iter().map(string).collect());
+                string(h).zip(laws).map(|(head, laws)| Entry { head, read: EntryRead::Laws(laws) })
+            }
+            _ => None,
+        };
+        out.extend(entry);
+    }
+    out
+}
+
+/// A list as spelled back: a literal `[a, …]`, or `Cons(a, …)` down to
+/// `Nil` (spelled `Nil<String>`).
+fn list_items(e: &Expr) -> Option<Vec<&Expr>> {
+    match &e.kind {
+        ExprKind::CollectionLit(items) => Some(items.iter().collect()),
+        ExprKind::Var(nil) if nil.rsplit("::").next() == Some("Nil") => Some(Vec::new()),
+        // `Nil<String>`.
+        ExprKind::TyApp { head, .. } if matches!(&head.kind, ExprKind::Var(nil) if nil.rsplit("::").next() == Some("Nil")) => {
+            Some(Vec::new())
+        }
+        ExprKind::App { head, args, .. } => {
+            let ExprKind::Var(cons) = &head.kind else { return None };
+            let ([first, rest], Some("Cons")) = (args.as_slice(), cons.rsplit("::").next()) else { return None };
+            let mut out = vec![first];
+            out.extend(list_items(rest)?);
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// The test at the head of `test` (a guard's left side, β-contracted), its
+/// arguments, and its spelling.
+fn test_head<'t>(elab: &Elaborator, cx: &Cx, test: &'t Term) -> Option<(&'t Term, Vec<&'t heather_kernel::rc::Rc<Term>>, String)> {
+    let mut head: &Term = test;
+    let mut args = Vec::new();
+    while let Some((fun, arg)) = crate::spelling::app_of(head) {
+        args.push(arg);
         head = fun;
     }
-    if !(1..=2).contains(&arity) || !matches!(head, Term::GlobalTm { .. }) {
+    args.reverse();
+    if !matches!(head, Term::GlobalTm { .. }) {
         return None;
     }
     let name = elab.spell_term_source(cx, head)?;
-    Some((name, arity))
+    Some((head, args, name))
+}
+
+/// How the guard `test = v` may be read, best first: through each
+/// `Reflection` registered for its test, then through `f_reflects` by name
+/// at the test's argument count and at 1 and 2 (a test with type
+/// parameters counts them on its spine). The registry is read once per
+/// step, on the first guard that needs it.
+fn readings(elab: &Elaborator, cx: &Cx, test: &Term, entries: &mut Option<Vec<Entry>>, span: Span) -> Vec<Reading> {
+    let Some((_, args, name)) = test_head(elab, cx, test) else { return Vec::new() };
+    let entries = entries.get_or_insert_with(|| registered(elab, cx, span));
+    let mut out = Vec::new();
+    for entry in entries.iter() {
+        if crate::omega_cert::named_args(elab, test, &entry.head).is_none() {
+            continue;
+        }
+        match &entry.read {
+            EntryRead::Reflects { lemma, arity } => out.push(Reading::Reflects { lemma: lemma.clone(), arity: *arity }),
+            EntryRead::Laws(laws) => {
+                for law in laws {
+                    for arity in 1..=2 {
+                        out.push(Reading::Law { law: law.clone(), arity });
+                    }
+                }
+            }
+        }
+    }
+    let mut arities = vec![args.len()];
+    arities.extend([1, 2].into_iter().filter(|k| *k != args.len()));
+    for arity in arities.into_iter().filter(|k| (1..=2).contains(k)) {
+        out.push(Reading::Reflects { lemma: format!("{name}_reflects"), arity });
+    }
+    out
+}
+
+/// Reflections of an element test `p` (`all_bit`'s argument), each as the
+/// text of a function `(a) → Reflects(P(a), p(a))`: `p`'s own reflection
+/// lemma where `p` is a test, or `λ x => L(…)` where `p` is a λ whose body
+/// is a test call with the reflection lemma `L`, its arguments spelled
+/// under the binder.
+fn pointwise(elab: &Elaborator, cx: &Cx, p: &Term, entries: &mut Option<Vec<Entry>>, span: Span) -> Vec<String> {
+    let mut out = Vec::new();
+    let Term::Lam { dom, dom_level, body, .. } = p else {
+        // `xs.all_bit(Nat::is_zero)`: the test itself, of one argument.
+        if let Some((_, args, name)) = test_head(elab, cx, p)
+            && args.is_empty()
+        {
+            let entries = entries.get_or_insert_with(|| registered(elab, cx, span));
+            for entry in entries.iter() {
+                if let EntryRead::Reflects { lemma, arity: 1 } = &entry.read
+                    && elab.global_abs(&entry.head).is_some()
+                    && crate::omega_cert::named_args(elab, p, &entry.head).is_some()
+                {
+                    out.push(lemma.clone());
+                }
+            }
+            out.push(format!("{name}_reflects"));
+        }
+        return out;
+    };
+    let x = crate::goal_combinators::fresh(elab, cx, format!("__inv_x{}", cx.names.len()));
+    let mut below = cx.clone();
+    below.push(x.clone(), (**dom).clone(), dom_level.clone());
+    let body = crate::goal_combinators::beta_below(body);
+    let Some((_, args, name)) = test_head(elab, &below, &body) else { return out };
+    let spelled: Option<Vec<String>> = args.iter().map(|a| elab.spell_term_source(&below, a)).collect();
+    let Some(spelled) = spelled else { return out };
+    let mut lemmas: Vec<(String, usize)> = Vec::new();
+    let entries = entries.get_or_insert_with(|| registered(elab, cx, span));
+    for entry in entries.iter() {
+        if let EntryRead::Reflects { lemma, arity } = &entry.read
+            && crate::omega_cert::named_args(elab, &body, &entry.head).is_some()
+        {
+            lemmas.push((lemma.clone(), *arity));
+        }
+    }
+    lemmas.push((format!("{name}_reflects"), spelled.len()));
+    for (lemma, arity) in lemmas {
+        // The test's last `arity` arguments: what precedes them are its type
+        // arguments, which the lemma infers.
+        let Some(from) = spelled.len().checked_sub(arity) else { continue };
+        out.push(format!("λ {x} => {lemma}({})", spelled[from..].join(", ")));
+    }
+    out
 }
 
 /// `text` parsed as an expression.

@@ -8,8 +8,11 @@ import nat;
 import int;
 import list;
 import option;
+import result;
+import string;
 import tactic;
 import derive;
+import reflect;
 
 // `&&` verdicts, through a definition, read through `Nat::same_reflects`.
 fn same3(a, b, c, x, y, z: Nat) → Bool { a.same(x) && (b.same(y) && c.same(z)) }
@@ -42,7 +45,7 @@ theorem clash(n: Nat, h: False.then(Some(n)) = Some(n)): n = 0 {
 }
 
 // The list tests: `all_bit` true is the `∀`, `any_bit` true the witness.
-theorem every(xs: List<Nat>, k: Nat, h: xs.all_bit(λ a => a.same(k)) && k.leb(3) = True): (a: Nat) → Mem(a, xs) → a.same(k) = True {
+theorem every(xs: List<Nat>, k: Nat, h: xs.all_bit(λ a => a.same(k)) && k.leb(3) = True): (a: Nat) → Mem(a, xs) → a = k {
     invert h as all, small;
     all
 }
@@ -60,6 +63,73 @@ generate decidable_eq(Colour);
 theorem colour(c, d: Colour, n: Nat, h: c.same(d) && n.leb(4) = True): c = d ∧ n <= 4 {
     invert h as cd, small;
     ⟨cd, small⟩
+}
+
+// Read through the `Reflection` registry (lib/std/tactic/reflect.hthr):
+// a test whose reflection lemma is not named `f_reflects`.
+fn small(n: Nat) → Bool { n.leb(9) }
+
+fn Small(n: Nat) → Type { n <= 9 }
+
+theorem small_bound(n: Nat): Reflects(Small(n), small(n)) { n.leb_reflects(9) }
+
+register def reflect_small: Reflection = ReflectsBy(name_of(small), name_of(Small), 1, name_of(small_bound));
+
+theorem registered_small(n, m: Nat, h: small(n) && m.same(n) = True): Small(n) ∧ m = n {
+    invert h as s, e;
+    ⟨s, e⟩
+}
+
+// A `ReflectsLaws` entry: a law between statements, read forwards.
+fn tiny(n: Nat) → Bool { n.leb(2) }
+
+theorem tiny_iff(n: Nat): tiny(n) = True ↔ n <= 2 { reflects_true_iff(n.leb_reflects(2)) }
+
+register def reflect_tiny: Reflection = ReflectsLaws(name_of(tiny), [name_of(tiny_iff)]);
+
+theorem registered_tiny(n: Nat, h: tiny(n) = True): n <= 2 {
+    invert h as t;
+    t
+}
+
+// A test with a type parameter, read by the name rule.
+fn List::nonempty<A>(self xs: List<A>) → Bool { match xs { Nil => False, Cons(_, _) => True } }
+
+fn List::NonEmpty<A>(self xs: List<A>) → Type { match xs { Nil => False, Cons(_, _) => True } }
+
+theorem List::nonempty_reflects<A>(self xs: List<A>): Reflects(xs.NonEmpty(), xs.nonempty()) {
+    match xs { Nil => And(λ e => absurd(e), λ _ no => no), Cons(_, _) => And(λ _ => trivial, λ e => absurd(e)) }
+}
+
+theorem nonempty_and(xs: List<Nat>, k: Nat, h: xs.nonempty() && k.leb(1) = True): xs.NonEmpty() ∧ k <= 1 {
+    invert h as ne, small;
+    ⟨ne, small⟩
+}
+
+// A `Result` chain.
+fn checked(n: Nat) → Result<Nat, Bool> { match n.leb(7) { True => Ok(n), False => Err(False) } }
+
+fn twice(n: Nat) → Result<Nat, Bool> { checked(n).and_then(λ m => checked(m + m)) }
+
+theorem twice_ok(n, r: Nat, h: twice(n) = Ok(r)): Nat {
+    invert h as m, first, second;
+    m
+}
+
+// Guards under a binder: each member's verdict read as its proposition.
+theorem every_read(xs: List<Nat>, k: Nat, h: xs.all_bit(λ a => a.same(k)) = True): (a: Nat) → Mem(a, xs) → a = k {
+    invert h as all;
+    all
+}
+
+theorem none_read(xs: List<Int>, k: Int, h: xs.any_bit(λ a => k.same(a)) = False): (a: Int) → Mem(a, xs) → ¬(k = a) {
+    invert h as none;
+    none
+}
+
+theorem every_small(xs: List<Nat>, h: xs.all_bit(small) = True): (a: Nat) → Mem(a, xs) → Small(a) {
+    invert h as all;
+    all
 }
 
 // Negative control: a hypothesis nothing takes apart.

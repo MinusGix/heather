@@ -1438,6 +1438,20 @@ theorem List::any_bit_false_split<A>({xs: List<A>}, {p: A → Bool}, h: xs.any_b
     xs.any_bit_refute(p, h)
 }
 
+// The same, each element's verdict read by a reflection of the element
+// test: what `invert` takes a guard under `all_bit`'s λ apart with.
+theorem List::all_bit_true_by<A>({xs: List<A>}, {P: A → Type}, {p: A → Bool}, r: (a: A) → Reflects(P(a), p(a)), h: xs.all_bit(p) = True):
+    (a: A) → Mem(a, xs) → P(a)
+{
+    λ a m => r(a).left(xs.all_bit_sound(p, h, a, m))
+}
+
+theorem List::any_bit_false_by<A>({xs: List<A>}, {P: A → Type}, {p: A → Bool}, r: (a: A) → Reflects(P(a), p(a)), h: xs.any_bit(p) = False):
+    (a: A) → Mem(a, xs) → ¬P(a)
+{
+    λ a m => r(a).right(xs.any_bit_refute(p, h, a, m))
+}
+
 // Membership's verdict, at an equality test that reflects `=`: the law at
 // every list and element, from the test's reflection (`T::same_reflects`).
 theorem List::member_true_iff<A>(same: A → A → Bool, r: (x: A) → (y: A) → Reflects(x = y, same(x, y))):
