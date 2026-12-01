@@ -1475,7 +1475,13 @@ impl application::ImplicitApplicationElab for Elaborator {
         // its carrier, and falls back to its own type (`Nat`, `Char`) when
         // nothing does: in `unsigned_le(9, b)` the width comes from `b`, so
         // `9` is a byte (docs/archive/native-programs-read-like-programs-design.md S3).
-        let literal = matches!(&argument.kind, ExprKind::Num(_) | ExprKind::Scaled(_) | ExprKind::Char(_));
+        // A numeral-only operator tree (`0 + 0`) is no more anchored than a
+        // bare numeral, so it waits the same way: in a `calc` chain's
+        // `relation_step(≈, 0, 0 + 0, x, …)` the carrier is `x`'s, not the
+        // `Nat` the tree would infer first
+        // (issues/all-numeral-relations-default-to-nat.md).
+        let literal = matches!(&argument.kind, ExprKind::Num(_) | ExprKind::Scaled(_) | ExprKind::Char(_))
+            || surface::numeral_only_operator_tree(argument);
         // A binding statement's continuation (`Bind::seq(e, λ #bindN => rest)`,
         // docs/language/sequencing-surface-design.md §2.2) waits for the expected type:
         // the rest of the block is checked at the carrier's `M(B)`, never

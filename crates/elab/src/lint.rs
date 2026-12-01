@@ -62,6 +62,10 @@ pub enum Lint {
     /// What a tactic says about a run that succeeded (`tactic::say`): an
     /// account a reader acts on, such as the lemmas `grind_report` used.
     TacticReport,
+    /// A relation (or a truncating `/`) whose operands are all numerals, read
+    /// at `Nat` by the numeral default while the symbol is designated at
+    /// other carriers too (issues/all-numeral-relations-default-to-nat.md).
+    NumeralDefaultCarrier,
 }
 
 impl Lint {
@@ -81,6 +85,7 @@ impl Lint {
             Self::RecursionMeaning => "recursion-meaning",
             Self::InexactLiteral => "inexact-literal",
             Self::TacticReport => "tactic-report",
+            Self::NumeralDefaultCarrier => "numeral-default-carrier",
         }
     }
 }

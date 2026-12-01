@@ -124,3 +124,48 @@ Int consumer. Negative controls cover false equations, missing embedding
 evidence, nonliteral Nat values, named-call boundaries, and out-of-bounds Fin
 indices. An intentionally nonidentity `Numeral<Nat>` instance checks that
 ordinary Nat literals still take the intrinsic path.
+
+## 2026-12-01: the default, said; numeral-only arguments wait
+
+`issues/all-numeral-relations-default-to-nat.md`: an operand list with no
+anchor at all (`0 < 1`, `1 / 2`) keeps the `Nat` default — this round does
+not change what any program means — but two of its consequences changed.
+
+**A warning where the default is likely a mistake** (`numeral-default-carrier`,
+raised by `Operators::warn_numeral_default`). Rung 2 of the operator resolver
+knows when the carrier it used came from the first numeral rather than from an
+anchor, an expected type or a sibling. It says so when, in addition, the
+symbol is designated at some other carrier in scope **and** the result is a
+relation (the designated operation's type ends in a universe) or a `/` of two
+numerals whose `Nat` quotient truncates. Those are the two shapes that went
+wrong silently: `theorem Rat::zero_lt_one(): 0 < 1 { omega }` stated `Nat`'s
+order and still satisfied a `Rat` instance field by computation, and
+`let x = 1 / 2` is `0`. Arithmetic that is neither (`2 + 3 = 5`, `4 / 2`) is
+the default working as intended and says nothing. An ascription is a carrier,
+not a numeral, so `(0: Nat) < 1` keeps `Nat` without the warning; `Rat::Lt(0,
+1)` or `(0: Rat) < 1` means the other carrier.
+
+It is a warning rather than a refusal because the library states `Nat` facts
+this way on purpose — hypotheses such as `let one: (1 + 0 < 1) = over` inside a
+`BitVec` proof — and a refusal would turn every such site into a build break
+the moment a module that designates `<` elsewhere is imported. Not covered,
+deliberately: a numeral endpoint that takes its carrier from another
+*numeral* endpoint (`1 / 2 = 0` checks `1 / 2` at the right endpoint's `Nat`,
+which arrived as an expected type) and a checking position at `Nat`.
+
+**Numeral-only operator trees wait like numerals.** An argument that is a bare
+numeral has long been deferred at a domain still mentioning an implicit, and
+fallen back to `Nat` only if no later argument fixes the carrier
+(`unsigned_le(9, b)`). An operator tree with only numeral leaves
+(`surface::numeral_only_operator_tree`: `0 + 0`, `-1`, `1 / 2`) is no more
+anchored, but used to be inferred on the spot, so it fixed the carrier to
+`Nat` first. It now takes the same route, including first place in the
+literal fallback. The visible case is a `calc` chain whose leading endpoints
+are numerals: `calc { 0 ≈ 0 + 0 := …, ≈ x := … }` desugars to
+`relation_step(≈, 0, 0 + 0, x, …)`, and `0 + 0` now takes `x`'s carrier.
+
+The other acceptance route the issue lists — passing an expected
+proposition's carrier into a written relation — has no general source: a
+written statement (`let h: 0 < 1 = …`, a theorem's type) *is* the expected
+type, so there is nothing above it to read. Where a carrier does arrive as
+an expected type the existing rung-2 source already uses it.
