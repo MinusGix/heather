@@ -1,0 +1,74 @@
+// Probes of a record update's rest closer (docs/language/surface-records.md
+// §6.5, issues/record-update-closes-moved-fields.md): in
+// `st with { f = v, .. := t }` checked at another instance of an indexed
+// record, every kept field whose type still fits is `st`'s, and every one
+// whose type moved is closed by `t`, with the field's old value in scope
+// under the field's own name. A field `t` does not close is refused by name.
+// Tests, not library: nothing imports this module (docs/test-value-audit.md
+// §4.5).
+import logic; import nat; import omega; import tactic;
+
+record Inv(a, b: Nat) {
+    a4: a < 4,
+    b4: b < 4,
+    ab: a <= b + 4,
+    a_fixed: a + 0 = a,
+    gap: b + 1 <= a + 5,
+}
+
+// `b` moved by one: `b4`, `ab` and `gap` mention it, and the closer proves
+// each from its old value (`ab`, `gap`) or the step alone (`b4`); `a4` and
+// `a_fixed` are framed.
+theorem step(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = (b + 1) % 4, up: b + 1 < 4): Inv(a, bn) {
+    st with { .. := omega(nb, up) }
+}
+
+// A written field and the closer together: the written one is not closed.
+theorem step_written(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = (b + 1) % 4, up: b + 1 < 4): Inv(a, bn) {
+    st with { b4 = omega(nb), .. := omega(nb, up) }
+}
+
+// The old value under the field's own name is what a narrowed call lists.
+record One(b: Nat) {
+    b4: b < 4,
+    k: Nat,
+}
+
+theorem one_only(b: Nat, st: One(b), bn: Nat, nb: bn = b): One(bn) {
+    st with { .. := omega_only(nb, b4) }
+}
+
+// A kept field that fits is `st`'s own: the update is `st` itself, by η.
+fn same(a, b: Nat, st: Inv(a, b)) → Inv(a, b) { st with { .. := omega } }
+
+theorem nothing_moved(a, b: Nat, st: Inv(a, b)): same(a, b, st) = st { refl }
+
+// A tactic closer: `complete(t)` refuses a proof with a hole left, so the
+// next alternative is tried.
+theorem step_by(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = b): Inv(a, bn) {
+    st with { .. := by first_of([complete(assumption()), arith()]) }
+}
+
+// A dependent field: `a_fixed` mentions nothing that moved here, but a
+// closer also gives a field whose type mentions a written one.
+record Dep(n: Nat) {
+    m: Nat,
+    le: m <= n,
+}
+
+theorem shrink(n: Nat, d: Dep(n), k: Nat, kl: k <= d.m): Dep(n) {
+    d with { m = k, .. := omega(kl, le) }
+}
+
+// A field the closer cannot prove names itself: `b4` would need `b + 1 < 4`.
+// expect-error: `.. := …` does not close `b4`, whose type moved from `st`'s to `bn < 4`
+theorem too_far(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = b + 1): Inv(a, bn) {
+    st with { .. := omega(nb) }
+}
+
+// The closer is for a record type that is expected, not inferred.
+// expect-error: no record type is expected
+fn inferred(a, b: Nat, st: Inv(a, b)) → Nat {
+    let s = st with { .. := omega };
+    0
+}

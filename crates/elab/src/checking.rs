@@ -562,6 +562,12 @@ impl Checking<'_> {
             {
                 Constructors(self).elab_field_default(cx, args, expected, lvl, e.span)
             }
+            ExprKind::App { head, args, named, explicit: false, goal_oriented: false }
+                if matches!(&head.kind, ExprKind::Var(name) if name == constructor::WITH_REST)
+                    && named.is_empty() =>
+            {
+                Constructors(self).elab_with_rest(cx, args, expected, lvl, e.span)
+            }
             ExprKind::App { args, .. } if defaults::is_param_default(e) => {
                 // Reached only off a spine walker's path, which hands the
                 // call's earlier arguments to `check_param_default` instead.
@@ -1657,7 +1663,7 @@ impl Checking<'_> {
             // A record update is the record literal that keeps the other
             // fields (`record_update_expr`), checked as one.
             ExprKind::RecordUpdate { base, fields } => {
-                let literal = Constructors(self).record_update_expr(cx, base, fields, e.span)?;
+                let literal = Constructors(self).record_update_expr(cx, base, fields, true, e.span)?;
                 self.elab_check_skel_slots(cx, &literal, expected, lvl, hint, skel, capture_slots)
             }
             // A record literal *is* a constructor application once its fields
