@@ -980,12 +980,18 @@ fn CSt::yield_objs_apart(self s: CSt, ls: List<Nat>, seen: List<Nat>) → Bool {
     }
 }
 
+// A yielded view is childless whatever the other arm yields (`bug13_refused`):
+// against a gone output its level is gone after the join, and a child kept
+// there would have lost its ancestry.
 fn CSt::out_role(s0, roles: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Option<OutR> {
     let base = s0.na + s0.nd;
     let cy = y.st.var(ly);
     let rn = n.st.role(ln);
     match cy.role {
-        KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+        KGone => match rn {
+            KView => (!n.st.has_children(ln)).then(Some(OutR(CVar(cy.code, KGone), Nil, False, False))),
+            _ => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+        },
         KPlain => match rn {
             KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
             KPlain => Some(OutR(CVar(cy.code, KPlain), Nil, False, False)),
@@ -1003,7 +1009,7 @@ fn CSt::out_role(s0, roles: CSt, y, n: Yd, ly, ln, lo: Nat, nobj: Nat) → Optio
             KView => None,
         },
         KView => match rn {
-            KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+            KGone => (!y.st.has_children(ly)).then(Some(OutR(CVar(cy.code, KGone), Nil, False, False))),
             KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
                 let ey = y.st.ents(ly);
                 let en = n.st.ents(ln);

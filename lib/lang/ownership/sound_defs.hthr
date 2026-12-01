@@ -100,6 +100,15 @@ fn ParamOwn(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) → Type {
         Exists<Param>(λ q => (sg.params.nth(o) = Some(q)) ∧ (q.mode = ByTake) ∧ (Shape::plain(tys, strs, q.code) = False))
 }
 
+// The premise `ParamOwn` does not give: a parameter the signature moves in
+// (`ByTake` at a code that moves) is held, wherever it is held, as owned.
+// `CSt::params` starts it so, and nothing lowers an owned holder's access (a
+// join meets two holders only where both own or neither does).
+fn ParamTakeOwn(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) → Type {
+    (l, o: Nat) → (a: Acc) → l < s.na + s.nd → s.role(l) = KHold(o, a) → o < s.na → (q: Param) → sg.params.nth(o) = Some(q) →
+        q.mode = ByTake → (Shape::plain(tys, strs, q.code) = False) ∧ (a = AcOwn)
+}
+
 // What an arm leaves of the first `nb` levels of the state it started from
 // (`eb`, `mb`): a level it does not record as written reads and is held as it was.
 fn DynRel(tys: Nat → Type, nb: Nat, eb: Env(tys), mb: Mach(tys), s: CSt, e: Env(tys), m: Mach(tys)) → Type {

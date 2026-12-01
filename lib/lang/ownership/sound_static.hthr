@@ -51,6 +51,7 @@ record StaticOk(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt) {
     // A read entry is written back (only write entries are ever un-backed).
     read_back: (ev: VEnt) → Mem(ev, s.views) → ev.mode = Reading → ev.back = True,
     pown: ParamOwn(tys, strs, sg, s),
+    ptown: ParamTakeOwn(tys, strs, sg, s),
 }
 
 // What a checked path from `s0` to `s` leaves of `s0`'s levels (those below
@@ -82,6 +83,30 @@ record ArmRel(s0, s: CSt) {
     // An old entry's atoms were not written on the path.
     atoms_unwritten: (ev: VEnt) → Mem(ev, s.views) → ev.lvl < s0.na + s0.nd → (a: Nat) →
         (Mem(a, Steps::lvls(ev.reg)) ∨ Mem(a, Steps::lvls(ev.at))) → a.member(s.wrote) = True → a.member(s0.wrote) = True,
+    // Write-back closure. An entry of `s0`'s not written back is, by `s`,
+    // written back onto its parent (the parent written) or still pending …
+    unbacked_to_par: (ev0: VEnt) → Mem(ev0, s0.views) → ev0.mode = Writing → ev0.back = False →
+        (ev0.par.member(s.wrote) = True) ∨ Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.alike(ev0) = True) ∧ (ev.back = False)),
+    // … and so is a view to write written on the path: at a yield (nothing
+    // pending), a written view's parent is written too.
+    wrote_new_to_par: (ev0: VEnt) → Mem(ev0, s0.views) → ev0.mode = Writing → ev0.lvl.member(s0.wrote) = False → ev0.lvl.member(s.wrote) = True →
+        (ev0.par.member(s.wrote) = True) ∨ Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.alike(ev0) = True) ∧ (ev.back = False)),
+    // A level written on the path was live at `s0` (a gone root is never written).
+    wrote_live: (l: Nat) → l < s0.na + s0.nd → l.member(s.wrote) = True → l.member(s0.wrote) = False → ¬(s0.role(l) = KGone),
+    // A view to read is never written.
+    wrote_not_read: (ev0: VEnt) → Mem(ev0, s0.views) → ev0.mode = Reading → ev0.lvl.member(s.wrote) = True → ev0.lvl.member(s0.wrote) = True,
+    // A view of `s0`'s with a child at an old level is not killed unwritten
+    // (`Death` and `Take` of a view want it childless, and a yield of one too).
+    par_kept_old: (c: VEnt) → Mem(c, s.views) → c.lvl < s0.na + s0.nd → c.par < s0.na + s0.nd → ¬(c.par = c.lvl) →
+        s0.role(c.par) = KView → s.role(c.par) = KGone → c.par.member(s.wrote) = True,
+    // At any level, but for an entry handed on by `Take` from a view whose
+    // entry was its own parent (a join's output with no view before it).
+    par_kept_new: (c: VEnt) → Mem(c, s.views) → c.par < s0.na + s0.nd → ¬(c.par = c.lvl) →
+        s0.role(c.par) = KView → s.role(c.par) = KGone →
+        (c.par.member(s.wrote) = True) ∨ Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev0.lvl = c.par) ∧ (ev0.par = c.par)),
+    // An entry whose old parent was gone at `s0` was opened before `s0`.
+    par_gone_origin: (c: VEnt) → Mem(c, s.views) → c.par < s0.na + s0.nd → s0.role(c.par) = KGone →
+        Exists<VEnt>(λ c0 => Mem(c0, s0.views) ∧ (c0.par = c.par)),
 }
 
 // Every level's meaning has the code the state records (live or not).

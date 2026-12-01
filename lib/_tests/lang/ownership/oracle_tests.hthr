@@ -378,3 +378,20 @@ theorem bug12_run_unsafe(io: Io):
 { refl }
 
 theorem bug12_refused(): check_fn([bug12_top_yield()], 0) = None { refl }
+
+// Bug #13: one arm yields a view that still has a live child while the
+// other yields a gone variable. The output is gone, and so is the view,
+// but its child was kept with its parent gone: the child's ancestry stops
+// there, so it and the view's own parent, an overlapping view to write of
+// the same object, were no longer related (the post-join `views_apart`).
+// A yielded view must be childless whatever the other arm yields.
+fn bug13_view_vs_gone_yield() → Func {
+    Func(Sig([Param(SNamed(1), ByWrite), Param(SNamed(1), ByTake), Param(SWord(WNat), ByTake)], Nil),
+        seq([View(whole(Arg(0)), Writing), View(whole(Loc(0)), Writing), View(whole(Loc(0)), Writing)],
+            Join(TLt(Arg(2), Arg(2)),
+                Yield([Loc(1)]),
+                seq([Take(whole(Arg(1))), Death(whole(Loc(0)))], Yield([Loc(0)])),
+                seq([Death(whole(Loc(1))), Death(whole(Loc(3)))], Ret([Arg(0)])))))
+}
+
+theorem bug13_refused(): check_fn([bug13_view_vs_gone_yield()], 0) = None { refl }

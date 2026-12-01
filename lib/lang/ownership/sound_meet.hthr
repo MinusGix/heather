@@ -395,7 +395,10 @@ theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(C
     let rn = n.st.role(ln);
     let c = cy.code;
     match cy.role as λ r => CodeIs(match r {
-        KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+        KGone => match rn {
+            KView => (!n.st.has_children(ln)).then(Some(OutR(CVar(cy.code, KGone), Nil, False, False))),
+            _ => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+        },
         KPlain => match rn {
             KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
             KPlain => Some(OutR(CVar(cy.code, KPlain), Nil, False, False)),
@@ -413,7 +416,7 @@ theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(C
             KView => None,
         },
         KView => match rn {
-            KGone => Some(OutR(CVar(cy.code, KGone), Nil, False, False)),
+            KGone => (!y.st.has_children(ly)).then(Some(OutR(CVar(cy.code, KGone), Nil, False, False))),
             KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
                 let ey = y.st.ents(ly);
                 let en = n.st.ents(ln);
@@ -437,7 +440,15 @@ theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(C
             KHold(_, _) => None,
         },
     }, c) {
-        KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+        KGone => match rn as λ r2 => CodeIs(match r2 {
+                KView => (!n.st.has_children(ln)).then(Some(OutR(CVar(c, KGone), Nil, False, False))),
+                _ => Some(OutR(CVar(c, KGone), Nil, False, False)),
+            }, c) {
+            KView => ci_then(!n.st.has_children(ln), Some(OutR(CVar(c, KGone), Nil, False, False)), c, ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl)),
+            KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KPlain => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KHold(_, _) => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+        },
         KPlain => match rn as λ r2 => CodeIs(match r2 {
                 KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
                 KPlain => Some(OutR(CVar(c, KPlain), Nil, False, False)),
@@ -478,7 +489,7 @@ theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(C
             KView => ci_none(c),
         },
         KView => match rn as λ r2 => CodeIs(match r2 {
-                KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+                KGone => (!y.st.has_children(ly)).then(Some(OutR(CVar(c, KGone), Nil, False, False))),
                 KView => (!y.st.has_children(ly) && !n.st.has_children(ln)).then({
                     let ey = y.st.ents(ly);
                     let en = n.st.ents(ln);
@@ -501,7 +512,7 @@ theorem out_role_code(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat): CodeIs(C
                 KPlain => None,
                 KHold(_, _) => None,
             }, c) {
-            KGone => ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl),
+            KGone => ci_then(!y.st.has_children(ly), Some(OutR(CVar(c, KGone), Nil, False, False)), c, ci_some(OutR(CVar(c, KGone), Nil, False, False), c, refl)),
             KView => {
                 let ey = y.st.ents(ly);
                 let en = n.st.ents(ln);
