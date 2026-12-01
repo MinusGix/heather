@@ -722,7 +722,7 @@ theorem jump_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), m
     // 4. The run is the callee's, handed to `ret0`.
     have eq_run: ((Jump(xs)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act, me, m, ret0(tys), yld) =
         sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, ca.vs, m.heap, m.io))) =
-        cong_fn(λ o => match o { None => Stuck, Some(vs) => sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, vs, m.heap, m.io)) }, ca.pass_all);
+        cong_fn(λ o => match o { None => Stuck, Some(vs) => sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, vs, m.heap, m.io)) }, ca.lend_all());
 
     // 5. By fuel.
     have good: RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, sj_ret(tys, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel, me, ca.vs, m.heap, m.io))) =

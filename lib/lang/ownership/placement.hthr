@@ -673,14 +673,17 @@ fn zeros(ts: List<Typed>) → Option<List<Instr>> {
 // The zero word a reference's copy adds, where a reference is copied.
 fn zero_for(dsts: List<Typed>, next: Nat) → List<Instr> { match dsts.any_bit(λ (t: Typed) => !t.kind.same(WordKind)) { True => [Compute(Const(64, next, 0))], False => Nil } }
 
-fn Leave::ret(self t: Leave, vals: List<Typed>, next: Nat) → Option<bytes_level::Body> {
+// `cur` is the parameters' slots' ids as the path leaves them: a word
+// parameter written whole is rebound to its value's slot, and a loop whose
+// answer is its parameters answers them as they are at its `Ret` (P6).
+fn Leave::ret(self t: Leave, vals, cur: List<Typed>, next: Nat) → Option<bytes_level::Body> {
     match t {
         TRet(res) => copies(res, vals, next).map(λ is => leaf(zero_for(res, next) ++ is)),
         // The results first: a parameter's copy is to its own state
         // register, after which the register holds the next state's id.
         TLoop(ps, res, nx, exit) => match copies(nx.drop(ps.len()), match res { Nil => Nil, Cons(_, _) => vals }, next) {
             None => None,
-            Some(rs) => copies(nx.take(ps.len()), ps, next).map(λ is => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, exit, 1))])),
+            Some(rs) => copies(nx.take(ps.len()), cur, next).map(λ is => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, exit, 1))])),
         },
     }
 }
@@ -790,7 +793,7 @@ fn place_go(fuel: Nat, b: body::Body, tys: Nat → Type, cx: PCx(tys), sig: Sig,
                 None => None,
                 Some(ss) => match shapes_same(PSlot::codes(ss), sig.ret_codes()) {
                     False => None,
-                    True => tail.ret(ret_values(ss, sig.results.len()), next).map(λ c => BOut(c, next + 1, frames)),
+                    True => tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next).map(λ c => BOut(c, next + 1, frames)),
                 },
             },
             Jump(xs) => match e.gets(xs) {
@@ -913,11 +916,18 @@ fn PSlot::at(ss: List<PSlot>, is: List<Nat>) → Option<List<Typed>> {
     match is { Nil => Some(Nil), Cons(i, rest) => match ss.nth(i) { None => None, Some(s) => PSlot::at(ss, rest).map(λ ts => s.ids ++ ts) } }
 }
 
+// A parameter `place` takes: a word in any mode, an object lent to read or
+// write. A taken object would be owned, and its death would leave a view of
+// it answering nothing (P2); the fragment has none (`Param::fragment`).
+fn Param::placed(self p: Param) → Bool { match p.mode { ByTake => p.code.word_size().is_some(), ByRead => True, ByWrite => True } }
+
 // A function as a routine.
 fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine> {
     let strs = cx.strs;
     let fuel = body_size(f.body) * body_size(f.body) + 1;
-    match PSlot::many(tys, strs, f.sig.params, 0) {
+    match f.sig.params.all_bit(λ p => p.placed()) {
+    False => None,
+    True => match PSlot::many(tys, strs, f.sig.params, 0) {
         None => None,
         Some(ps) => {
             let pids = PSlot::ids_of(ps.fst);
@@ -981,6 +991,7 @@ fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine
                 },
             }
         },
+    },
     }
 }
 
@@ -989,6 +1000,11 @@ fn place_all(tys: Nat → Type, cx: PCx(tys), fs: List<Func>) → Option<List<Ro
     match fs { Nil => Some(Nil), Cons(f, rest) => f.place(tys, cx).and_then(λ r => place_all(tys, cx, rest).map(λ rs => Cons(r, rs))) }
 }
 
+// The calls `place` refuses: a primitive's, and one past the program's
+// functions (level 2 runs the empty function there, the bytes level has no
+// routine: P3).
+fn prim_or_past(prim: Nat → Bool, count: Nat) → Nat → Bool { λ g => prim(g) || count.leb(g) }
+
 fn place(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>) → Option<Program> {
-    place_all(tys, PCx(strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim), fs).map(λ rs => Program(rs))
+    place_all(tys, PCx(strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim_or_past(prim, fs.len())), fs).map(λ rs => Program(rs))
 }

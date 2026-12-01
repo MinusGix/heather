@@ -2874,7 +2874,7 @@ theorem stmt_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 Some(xd) => hk(Mach(m.heap ++ [Live(Obj(Dyn::fresh(tys, strs, c, nd, xd), Nil))], REnv::push(tys, m.env, Cell(Refer(Ref(m.heap.len(), Nil)), True)), m.io), refl),
             },
         },
-        Call(g, args, n) => match Cell::pass_all(tys, strs, m.heap, (fns(g)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
+        Call(g, args, n) => match Cell::lend_all(tys, strs, act, m.heap, (fns(g)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
             None => trivial,
             Some(vs) => match hc: call(g, vs, m.heap, m.io) as λ r => Ran::IoOk(tys, m.io, r) →
                 Ran::IoOk(tys, m.io, match r {
@@ -2923,7 +2923,7 @@ theorem body_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                     body_run_io_ok(tys, strs, fns, call, hcall, act, me, rest, m2, ret, yld,
                         λ rs m3 e3 => j(sym(eio), λ io0 _ => Ran::IoOk(tys, io0, ret(rs, m3)), hret(rs, m3, trans(e3, eio))),
                         λ cs m3 e3 => j(sym(eio), λ io0 _ => Ran::IoOk(tys, io0, yld(cs, m3)), hyld(cs, m3, trans(e3, eio)))))),
-        Jump(args) => λ m ret _ hret _ => match Cell::pass_all(tys, strs, m.heap, (fns(me)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
+        Jump(args) => λ m ret _ hret _ => match Cell::lend_all(tys, strs, act, m.heap, (fns(me)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
             None => trivial,
             Some(vs) => match hc: call(me, vs, m.heap, m.io) as λ r => Ran::IoOk(tys, m.io, r) →
                 Ran::IoOk(tys, m.io, match r {

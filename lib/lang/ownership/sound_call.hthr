@@ -3616,7 +3616,7 @@ theorem call_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
                             Going(io2) => Going(io2),
                             Stuck => Stuck,
                         },
-                    }, ca.pass_all),
+                    }, ca.lend_all()),
                     cong_fn(λ r0 => match r0 {
                         Done(a0) => k(Mach(a0.heap, REnv::push_all(tys, m.env, Cell::results(tys, sig, sig.results, Value::slots(tys, sig, ca.vs, a0.results), n)), a0.io)),
                         Exited(st, io2) => Exited(st, io2),
@@ -3680,7 +3680,7 @@ theorem call_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
                             Going(io2) => Going(io2),
                             Stuck => Stuck,
                         },
-                    }, ca.pass_all),
+                    }, ca.lend_all()),
                     cong_fn(λ r0 => match r0 {
                         Done(a0) => k(Mach(a0.heap, REnv::push_all(tys, m.env, Cell::results(tys, sig, sig.results, Value::slots(tys, sig, ca.vs, a0.results), n)), a0.io)),
                         Exited(st, io2) => Exited(st, io2),
@@ -3757,7 +3757,7 @@ theorem call_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
                                     Going(io2) => Going(io2),
                                     Stuck => Stuck,
                                 },
-                            }, ca.pass_all),
+                            }, ca.lend_all()),
                             cong_fn(λ r0 => match r0 {
                                 Done(a0) => k(Mach(a0.heap, REnv::push_all(tys, m.env, Cell::results(tys, sig, sig.results, Value::slots(tys, sig, ca.vs, a0.results), n)), a0.io)),
                                 Exited(st, io2) => Exited(st, io2),

@@ -324,15 +324,22 @@ theorem view_into_other_stores(io: Io): one_fn(view_into_other_r(), 1, 0, [obj0(
 // caller's slot referred to block 1.
 fn wrong_slot_r() → Func { Func(Sig([Param(pts_s(), ByWrite), Param(pts_s(), ByRead)], Nil), Ret([Arg(1)])) }
 
-fn slot_caller_r() → Func { Func(sig0(), seq([Call(0, [Arg(0), Arg(1)], 1)], Ret([Loc(0)]))) }
+// The caller is lent its first argument to write, so it may lend it so
+// (`Cell::lend_all`).
+fn slot_caller_r() → Func { Func(Sig([Param(pts_s(), ByWrite), Param(pts_s(), ByRead)], Nil), seq([Call(0, [Arg(0), Arg(1)], 1)], Ret([Loc(0)]))) }
 
-fn two_fns() → Nat → Func { λ g => match g { Zero => wrong_slot_r(), Succ(_) => slot_caller_r() } }
+// Lent nothing, it may lend nothing to change: stuck at the call.
+fn unlent_caller_r() → Func { Func(sig0(), seq([Call(0, [Arg(0), Arg(1)], 1)], Ret([Loc(0)]))) }
+
+fn two_fns() → Nat → Func { λ g => match g { Zero => wrong_slot_r(), Succ(k) => match k { Zero => slot_caller_r(), Succ(_) => unlent_caller_r() } } }
 
 fn two_fn(fuel, g: Nat, vs: List<Value(tys())>, h: Heap(tys()), io: Io) → Ran(tys()) { Run::of(tys(), strs(), two_fns(), world(), λ _ => False, fuel, g, vs, h, io) }
 
 fn heap2() → Heap(tys()) { [Live(Obj(pts(ps2()), Nil)), Live(Obj(pts(ps4()), Nil))] }
 
 theorem slot_is_argument(io: Io): two_fn(2, 1, [obj0(), Refer(Ref(1, Nil))], heap2(), io) = Done(Answer([obj0()], heap2(), io)) { refl }
+
+theorem lends_only_what_it_may(io: Io): two_fn(2, 2, [obj0(), Refer(Ref(1, Nil))], heap2(), io) = Stuck { refl }
 
 // Passed plain, the slot is the callee's value, as before: `set_x` on a
 // copy, its caller binding the written copy back.

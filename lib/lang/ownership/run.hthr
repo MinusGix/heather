@@ -217,6 +217,17 @@ fn Cell::pass_all(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), ps: List<Par
     }
 }
 
+// A call's arguments as the callee takes them, where the caller may change
+// every reference it lends to change (`Act::may`): a callee changes only
+// what its caller may, so a block lent to read is never written below it
+// (docs/language/ownership-design.md §3.2, P1). Stuck otherwise.
+fn Cell::lend_all(tys: Nat → Type, strs: Strs(tys), act: Act, h: Heap(tys), ps: List<Param>, cs: List<Cell(tys)>) → Option<List<Value(tys)>> {
+    match Cell::pass_all(tys, strs, h, ps, cs) {
+        None => None,
+        Some(vs) => match Value::lent(tys, ps, vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) { True => Some(vs), False => None },
+    }
+}
+
 fn Value::refers(tys: Nat → Type, v: Value(tys)) → Bool { match v { Plain(_) => False, Refer(_) => True } }
 
 // A written parameter's slot after a call: the argument itself where it
@@ -346,7 +357,7 @@ fn Stmt::run(self s: Stmt, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
             },
             None => Stuck,
         },
-        Call(g, args, n) => match Cell::pass_all(tys, strs, m.heap, (fns(g)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
+        Call(g, args, n) => match Cell::lend_all(tys, strs, act, m.heap, (fns(g)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
             None => Stuck,
             Some(vs) => match call(g, vs, m.heap, m.io) {
                 Done(a) => k(Mach(a.heap, REnv::push_all(tys, m.env, Cell::results(tys, (fns(g)).sig, (fns(g)).sig.results, Value::slots(tys, (fns(g)).sig, vs, a.results), n)), a.io)),
@@ -388,7 +399,7 @@ fn Body::run(self b: Body, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
         Ret(rs) => ret(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m),
         Yield(os) => yld(os.map(λ x => REnv::get(tys, m.env, x)), m),
         Do(s, rest) => s.run(tys, strs, fns, call, act, m, λ m2 => rest.run(tys, strs, fns, call, act, me, m2, ret, yld)),
-        Jump(args) => match Cell::pass_all(tys, strs, m.heap, (fns(me)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
+        Jump(args) => match Cell::lend_all(tys, strs, act, m.heap, (fns(me)).sig.params, args.map(λ x => REnv::get(tys, m.env, x))) {
             None => Stuck,
             Some(vs) => match call(me, vs, m.heap, m.io) {
                 Done(a) => ret(a.results, Mach(a.heap, m.env, a.io)),

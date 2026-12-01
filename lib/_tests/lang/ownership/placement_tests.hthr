@@ -641,3 +641,55 @@ fn after_death() → Option<level2::Heap(tys())> {
 theorem death_breaks_rel(): Pair((Death(whole(Arg(0)))).place(tys(), PCx(strs(), sigs_of(Nil), no_prim()), PEnv(1, [owner_slot()]), 2).is_some(),
         Pair(value_lower(tys(), strs(), ident(), heap1(text()), obj(0)).is_some(), after_death().map(λ (h: level2::Heap(tys())) => value_lower(tys(), strs(), ident(), h, obj(0)).is_some())))
     = Pair(True, Pair(True, Some(False))) { refl }
+
+// ---------------------------------------------------------------------------
+// What proving `placement_sound` found (docs/language/ownership-design.md
+// §3.2): each a program `place` placed where the two levels disagreed.
+
+fn ran_done(r: level2::Ran(tys())) → Bool { match r { Done(_) => True, Exited(_, _) => False, Going(_) => False, Stuck => False } }
+
+fn two() → List<u8> { [BitVec::ofNat(7), BitVec::ofNat(8)] }
+
+// P1: `f(x: &[u8])` lends `x` to `g(y: &mut [u8])`, which stores `y[0]`.
+// The bytes level is stuck at the store (only what `f` is lent to change is
+// writable); level 2 gave the callee its own `Act` from its arguments and
+// answered. Now a call lends to change only what the caller may change
+// (`Cell::lend_all`), and level 2 is stuck too.
+fn lends_up_g() → Func { Func(Sig([wr(0)], Nil), seq([Stmt::Lit(WBits(8), 1), Stmt::Write(el(Arg(0), Lit(0)), Loc(0))], Ret([Arg(0)]))) }
+fn lends_up_f() → Func { Func(Sig([rd(0)], Nil), seq([Stmt::Call(1, [Arg(0)], 1)], Ret(Nil))) }
+fn lends_up() → List<Func> { [lends_up_f(), lends_up_g()] }
+
+theorem read_loan_not_written(): Pair((placed(lends_up())).is_some(), Pair(ran_done(run2(lends_up(), λ _ _ => Nil, 3, 0, [obj(0)], heap1(two()))),
+        b_seen(runb(lends_up(), none_written(), 3, 0, [obj(0)], heap1(two()))).is_some()))
+    = Pair(True, Pair(False, False)) { refl }
+
+// P2: a taken sequence, viewed, killed, and the view returned: level 2
+// answers a reference to a dead block, which lowers to nothing. `place`
+// takes an object only lent (`Param::placed`), as the fragment does.
+fn dead_view_f() → Func {
+    Func(Sig([Param(buf_s(), ByTake)], [Result(buf_s(), OView(0, Nil))]), seq([View(whole(Arg(0)), Reading), Death(whole(Arg(0)))], Ret([Loc(0)])))
+}
+
+theorem taken_object_refused(): (placed([dead_view_f()])).is_some() = False { refl }
+
+// P3: a call past the program's functions: level 2 runs the empty function
+// there and answers, the bytes level has no routine. Refused
+// (`prim_or_past`).
+fn past_f() → Func { Func(Sig(Nil, Nil), seq([Stmt::Call(1, Nil, 0)], Ret(Nil))) }
+
+theorem call_past_refused(): Pair((placed([past_f()])).is_some(), ran_done(run2([past_f()], λ _ _ => Nil, 3, 0, Nil, Nil))) = Pair(False, True) { refl }
+
+// P6: a loop answering its parameter after writing it whole (the
+// parameter's slot rebound): `f(x: u64) → u64 { if x < x { f(x) } else { x := 5; x } }`.
+// The pass's `Ret` left the parameter as the pass entered it in the state,
+// so the bytes level answered 2 where level 2 answers 5. A loop's `Ret`
+// now writes the parameters' slots as it finds them (`Leave::ret`'s `cur`).
+fn kept_written_f() → Func {
+    Func(Sig([word_p()], [word_r()]),
+        Join(TLt(Arg(0), Arg(0)), Jump([Arg(0)]), seq([Stmt::Lit(WBits(64), 5), Stmt::Write(whole(Arg(0)), Loc(0))], Ret([Arg(0)])), Ret([Arg(0)])))
+}
+
+theorem kept_parameter_as_written(): Pair(why([kept_written_f()], 0),
+        Pair(l2_seen([kept_written_f()], 0, run2([kept_written_f()], λ _ _ => Nil, 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words),
+            b_seen(runb([kept_written_f()], none_written(), 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words)))
+    = Pair(None, Pair(Some([x86_64_call_contract::Word(BitVec::ofNat(5))]), Some([x86_64_call_contract::Word(BitVec::ofNat(5))]))) { refl }
