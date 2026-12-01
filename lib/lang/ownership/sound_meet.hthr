@@ -1,0 +1,371 @@
+// The shape of a join's meet (`CSt::meet`, `CSt::joined`), stated once:
+// what a successful meet is made of (`MeetParts`), the roles it gives the
+// levels from before the join (`met_roles`), and its outputs (`CSt::outs`).
+// Purely syntactic: no environment, no machine (docs/language/ownership-design.md §3).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_spec;
+import sound_call_post;
+
+// ---------------------------------------------------------------------------
+// `CSt::push_all`
+
+theorem msp_lt_succ(l, b: Nat, h: l < b): l < b + 1 { omega(h) }
+theorem msp_add_succ(b, k: Nat): b + 1 + k = b + Succ(k) { omega }
+theorem msp_lt_self_succ0(b: Nat): b + 0 < b + 1 { omega }
+theorem msp_add_zero(n: Nat): n + 0 = n { omega }
+theorem msp_not_lt_zero(k: Nat, h: k < 0): False { omega(h) }
+theorem msp_lt_of_succ_lt(k, n: Nat, h: Succ(k) < Succ(n)): k < n { omega(h) }
+
+theorem msp_var_push_new(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar):
+    (s.push(cv)).var(s.na + s.nd) = cv
+{
+    let n = s.na + s.nd;
+    have f1: ((n + 1).leb(s.na) = False) = Nat::leb_false(n + 1, s.na, { omega });
+    have eq0: (s.na + (s.nd + 1) - 1 - n = 0) = { omega };
+    trans(j(sym(f1), λ b _ => (match b { True => s.args.nth(n).unwrap_or(CVar(SWord(WNat), KGone)), False => (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - n).unwrap_or(CVar(SWord(WNat), KGone)) }) = (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - n).unwrap_or(CVar(SWord(WNat), KGone)), refl),
+        cong_fn(λ k => (Cons(cv, s.locs)).nth(k).unwrap_or(CVar(SWord(WNat), KGone)), eq0))
+}
+
+theorem msp_var_push_old(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar, l: Nat, lt: l < s.na + s.nd):
+    (s.push(cv)).var(l) = s.var(l)
+{
+    match eb: (l + 1).leb(s.na) as λ c => (l + 1).leb(s.na) = c →
+        (match c { True => s.args.nth(l).unwrap_or(CVar(SWord(WNat), KGone)), False => (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - l).unwrap_or(CVar(SWord(WNat), KGone)) }) =
+        (match c { True => s.args.nth(l).unwrap_or(CVar(SWord(WNat), KGone)), False => s.locs.nth(s.na + s.nd - 1 - l).unwrap_or(CVar(SWord(WNat), KGone)) })
+    {
+        True => λ _ => refl,
+        False => λ ef => {
+            have ge: (s.na <= l) = { have nle = Nat::not_le_of_leb(l + 1, s.na, ef); omega(nle) };
+            have eq_i: (s.na + (s.nd + 1) - 1 - l = Succ(s.na + s.nd - 1 - l)) = { omega(ge, lt) };
+            cong_fn(λ k => (Cons(cv, s.locs)).nth(k).unwrap_or(CVar(SWord(WNat), KGone)), eq_i)
+        },
+    }(refl)
+}
+
+theorem cst_push_all_parts(cs: List<CVar>): (s: CSt) →
+    ((s.push_all(cs)).na = s.na) ∧ ((s.push_all(cs)).nd = s.nd + cs.len()) ∧ ((s.push_all(cs)).views = s.views) ∧
+    ((s.push_all(cs)).nobj = s.nobj) ∧ ((s.push_all(cs)).non_fresh = s.non_fresh) ∧ ((s.push_all(cs)).touched = s.touched) ∧
+    ((s.push_all(cs)).wrote = s.wrote) ∧ ((s.push_all(cs)).args = s.args)
+{
+    match cs {
+        Nil => λ s => ⟨refl, ⟨sym(msp_add_zero(s.nd)), ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩⟩⟩⟩,
+        Cons(c, rest) => λ s => {
+            have ih = cst_push_all_parts(rest, s.push(c));
+            have nd_eq: ((s.push(c)).nd + rest.len() = s.nd + Succ(rest.len())) = msp_add_succ(s.nd, rest.len());
+            ⟨ih.left, ⟨trans(ih.right.left, nd_eq), ih.right.right⟩⟩
+        },
+    }
+}
+
+theorem cst_push_all_al(cs: List<CVar>): (s: CSt) → ((s.args.len() = s.na) ∧ (s.locs.len() = s.nd)) →
+    ((s.push_all(cs)).args.len() = (s.push_all(cs)).na) ∧ ((s.push_all(cs)).locs.len() = (s.push_all(cs)).nd)
+{
+    match cs {
+        Nil => λ s al => al,
+        Cons(c, rest) => λ s al => cst_push_all_al(rest, s.push(c), ⟨al.left, cong_fn(λ k => Succ(k), al.right)⟩),
+    }
+}
+
+theorem cst_var_push_all_old(cs: List<CVar>): (s: CSt) → ((s.args.len() = s.na) ∧ (s.locs.len() = s.nd)) →
+    (l: Nat) → l < s.na + s.nd → (s.push_all(cs)).var(l) = s.var(l)
+{
+    match cs {
+        Nil => λ _ _ _ _ => refl,
+        Cons(c, rest) => λ s al l lt =>
+            trans(cst_var_push_all_old(rest, s.push(c), ⟨al.left, cong_fn(λ k => Succ(k), al.right)⟩, l, msp_lt_succ(l, s.na + s.nd, lt)),
+                msp_var_push_old(s, al, c, l, lt)),
+    }
+}
+
+theorem cst_var_push_all_new(cs: List<CVar>): (s: CSt) → ((s.args.len() = s.na) ∧ (s.locs.len() = s.nd)) →
+    (k: Nat) → (cv: CVar) → cs.nth(k) = Some(cv) → (s.push_all(cs)).var(s.na + s.nd + k) = cv
+{
+    match cs {
+        Nil => λ _ _ k _ h => match k { Zero => absurd(h), Succ(_) => absurd(h) },
+        Cons(c, rest) => λ s al k cv => {
+            have al1: (((s.push(c)).args.len() = (s.push(c)).na) ∧ ((s.push(c)).locs.len() = (s.push(c)).nd)) = ⟨al.left, cong_fn(λ k0 => Succ(k0), al.right)⟩;
+            match k {
+                Zero => λ h => {
+                    have eq_c: (c = cv) = Option::some_inj(c, cv, h);
+                    trans(cst_var_push_all_old(rest, s.push(c), al1, s.na + s.nd + 0, msp_lt_self_succ0(s.na + s.nd)),
+                        trans(msp_var_push_new(s, al, c), eq_c))
+                },
+                Succ(k1) => λ h => trans(cong_fn(λ q => (s.push_all(Cons(c, rest))).var(q), sym(msp_add_succ(s.na + s.nd, k1))),
+                    cst_var_push_all_new(rest, s.push(c), al1, k1, cv, h)),
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CSt::met_roles`: the roles of the levels from before the join
+
+theorem cvar_eta(c: CVar): CVar(c.code, c.role) = c { match c { CVar(_, _) => refl } }
+
+theorem msp_ne_of_ge(l, k, b: Nat, ge: ¬(l + 1 <= b), lt: k < b): ¬(l = k) { λ eq => { have nle = ge; omega(nle, lt, eq) } }
+
+fn MRParts(s, t: CSt) → Type {
+    (t.na = s.na) ∧ (t.nd = s.nd) ∧ (t.views = s.views) ∧ (t.nobj = s.nobj) ∧ (t.non_fresh = s.non_fresh) ∧ (t.wrote = s.wrote)
+}
+
+fn CSt::Al(self s: CSt) → Type { (s.args.len() = s.na) ∧ (s.locs.len() = s.nd) }
+
+theorem met_roles_parts(s0: CSt, y, n: Yd, ls: List<Nat>): (s: CSt) → MRParts(s, CSt::met_roles(s, s0, y, n, ls)) {
+    match ls {
+        Nil => λ s => ⟨refl, ⟨refl, ⟨refl, ⟨refl, ⟨refl, refl⟩⟩⟩⟩⟩,
+        Cons(l, rest) => λ s => match eb: (l + 1).leb(s0.na + s0.nd) as λ b => (l + 1).leb(s0.na + s0.nd) = b →
+            MRParts(s, match b { True => CSt::met_roles(s.set(l, CSt::met_role(s0, y, n, l)), s0, y, n, rest), False => CSt::met_roles(s, s0, y, n, rest) })
+        {
+            True => λ _ => met_roles_parts(s0, y, n, rest, s.set(l, CSt::met_role(s0, y, n, l))),
+            False => λ _ => met_roles_parts(s0, y, n, rest, s),
+        }(refl),
+    }
+}
+
+theorem met_roles_al(s0: CSt, y, n: Yd, ls: List<Nat>): (s: CSt) → s.Al() → (CSt::met_roles(s, s0, y, n, ls)).Al() {
+    match ls {
+        Nil => λ s al => al,
+        Cons(l, rest) => λ s al => match eb: (l + 1).leb(s0.na + s0.nd) as λ b => (l + 1).leb(s0.na + s0.nd) = b →
+            (match b { True => CSt::met_roles(s.set(l, CSt::met_role(s0, y, n, l)), s0, y, n, rest), False => CSt::met_roles(s, s0, y, n, rest) }).Al()
+        {
+            True => λ _ => met_roles_al(s0, y, n, rest, s.set(l, CSt::met_role(s0, y, n, l)), cst_set_al(s, al, l, CSt::met_role(s0, y, n, l))),
+            False => λ _ => met_roles_al(s0, y, n, rest, s, al),
+        }(refl),
+    }
+}
+
+// A level from before the join keeps its code, and takes the met role where
+// an arm touched or yielded it.
+theorem met_roles_var(s0: CSt, y, n: Yd, ls: List<Nat>): (s: CSt) → s.Al() →
+    s.na + s.nd = s0.na + s0.nd → (k: Nat) → k < s0.na + s0.nd →
+    (CSt::met_roles(s, s0, y, n, ls)).var(k) = CVar((s.var(k)).code, match k.member(ls) { True => CSt::met_role(s0, y, n, k), False => s.role(k) })
+{
+    match ls {
+        Nil => λ s _ _ k _ => sym(cvar_eta(s.var(k))),
+        Cons(l, rest) => λ s al hb k lt => match eb: (l + 1).leb(s0.na + s0.nd) as λ b => (l + 1).leb(s0.na + s0.nd) = b →
+            (match b { True => CSt::met_roles(s.set(l, CSt::met_role(s0, y, n, l)), s0, y, n, rest), False => CSt::met_roles(s, s0, y, n, rest) }).var(k) =
+                CVar((s.var(k)).code, match l.same(k) || k.member(rest) { True => CSt::met_role(s0, y, n, k), False => s.role(k) })
+        {
+            False => λ ef => {
+                have ne: ¬(l = k) = msp_ne_of_ge(l, k, s0.na + s0.nd, Nat::not_le_of_leb(l + 1, s0.na + s0.nd, ef), lt);
+                j(sym(nat_same_ne(l, k, ne)), λ bb _ => (CSt::met_roles(s, s0, y, n, rest)).var(k) =
+                    CVar((s.var(k)).code, match bb || k.member(rest) { True => CSt::met_role(s0, y, n, k), False => s.role(k) }),
+                    met_roles_var(s0, y, n, rest, s, al, hb, k, lt))
+            },
+            True => λ et => {
+                let s2 = s.set(l, CSt::met_role(s0, y, n, l));
+                have al2 = cst_set_al(s, al, l, CSt::met_role(s0, y, n, l));
+                have ih = met_roles_var(s0, y, n, rest, s2, al2, hb, k, lt);
+                have ltk: (k < s.na + s.nd) = j(sym(hb), λ q _ => k < q, lt);
+                match Nat::dec(l, k) {
+                    Inl(eq) => {
+                        have vs: (s2.var(k) = CVar((s.var(k)).code, CSt::met_role(s0, y, n, k))) =
+                            j(sym(eq), λ q _ => (s.set(q, CSt::met_role(s0, y, n, q))).var(k) = CVar((s.var(k)).code, CSt::met_role(s0, y, n, k)),
+                                cst_var_set_same_al(s, al, k, CSt::met_role(s0, y, n, k), ltk));
+                        have st: (l.same(k) = True) = j(sym(eq), λ q _ => q.same(k) = True, k.same_self());
+                        j(sym(st), λ bb _ => (CSt::met_roles(s2, s0, y, n, rest)).var(k) =
+                            CVar((s.var(k)).code, match bb || k.member(rest) { True => CSt::met_role(s0, y, n, k), False => s.role(k) }),
+                            trans(ih, trans(cong_fn(λ (cv: CVar) => CVar(cv.code, match k.member(rest) { True => CSt::met_role(s0, y, n, k), False => cv.role }), vs),
+                                match k.member(rest) as λ bm => CVar((s.var(k)).code, match bm { True => CSt::met_role(s0, y, n, k), False => CSt::met_role(s0, y, n, k) }) = CVar((s.var(k)).code, CSt::met_role(s0, y, n, k)) {
+                                    True => refl, False => refl,
+                                })))
+                    },
+                    Inr(ne) => {
+                        have ltl: (l < s.na + s.nd) = j(sym(hb), λ q _ => l < q, cp_lt_of_leb(l, s0.na + s0.nd, et));
+                        have vs: (s2.var(k) = s.var(k)) = cst_var_set_other(s, l, k, CSt::met_role(s0, y, n, l), ltl, ltk, ne);
+                        j(sym(nat_same_ne(l, k, ne)), λ bb _ => (CSt::met_roles(s2, s0, y, n, rest)).var(k) =
+                            CVar((s.var(k)).code, match bb || k.member(rest) { True => CSt::met_role(s0, y, n, k), False => s.role(k) }),
+                            trans(ih, cong_fn(λ (cv: CVar) => CVar(cv.code, match k.member(rest) { True => CSt::met_role(s0, y, n, k), False => cv.role }), vs)))
+                    },
+                }
+            },
+        }(refl),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A successful meet, in parts
+
+fn meet_roles(s0: CSt, y, n: Yd, ly, ln: List<Nat>) → CSt { CSt::met_roles(s0, s0, y, n, y.st.touched ++ n.st.touched ++ ly ++ ln) }
+
+// The state after the join before its outputs are bound.
+fn meet_pre(s0: CSt, y, n: Yd, ly, ln: List<Nat>, os: Outs) → CSt {
+    CSt((meet_roles(s0, y, n, ly, ln)).args, (meet_roles(s0, y, n, ly, ln)).locs, (meet_roles(s0, y, n, ly, ln)).na, (meet_roles(s0, y, n, ly, ln)).nd,
+        CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents, os.nobj, s0.non_fresh ++ y.st.non_fresh ++ n.st.non_fresh ++ os.non_fresh,
+        (meet_roles(s0, y, n, ly, ln)).touched ++ y.st.touched ++ n.st.touched, s0.wrote ++ y.st.wrote ++ n.st.wrote)
+}
+
+record MeetParts(s0: CSt, y, n: Yd, s1: CSt) {
+    ly: List<Nat>,
+    ln: List<Nat>,
+    os: Outs,
+    h_ly: y.st.lvls(y.outs) = Some(ly),
+    h_ln: n.st.lvls(n.outs) = Some(ln),
+    ap_y: y.st.yield_objs_apart(ly, Nil) = True,
+    ap_n: n.st.yield_objs_apart(ln, Nil) = True,
+    h_outs: CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, s0.na + s0.nd, Nat::max2(y.st.nobj, n.st.nobj)) = Some(os),
+    drops_y: CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) = True,
+    drops_n: CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) = True,
+    eq_s1: (meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs) = s1,
+}
+
+theorem meet_parts(s0: CSt, y, n: Yd, s1: CSt, h: CSt::meet(s0, y, n) = Some(s1)): MeetParts(s0, y, n, s1) {
+    let lo = s0.na + s0.nd;
+    have e1 = opt_and_then_some(y.st.lvls(y.outs), λ ly => n.st.lvls(n.outs).and_then(λ ln =>
+        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then(
+            CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
+                (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
+                    Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)))))), s1, h);
+    let ly = e1.witness;
+    have e2 = opt_and_then_some(n.st.lvls(n.outs), λ ln =>
+        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then(
+            CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
+                (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
+                    Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs))))), s1, e1.proof.right);
+    let ln = e2.witness;
+    have e3 = bool_then_some(y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil),
+        CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
+            (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
+                Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)))), s1, e2.proof.right);
+    have ap = Bool::and_true_parts(y.st.yield_objs_apart(ly, Nil), n.st.yield_objs_apart(ln, Nil), e3.left);
+    have e4 = opt_and_then_some(CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)), λ os =>
+        (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
+            Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs))), s1, e3.right);
+    let os = e4.witness;
+    have e5 = bool_then_some(CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents),
+        Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)), s1, e4.proof.right);
+    have dr = Bool::and_true_parts(CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents), CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents), e5.left);
+    MeetParts(
+        ly := ly, ln := ln, os := os,
+        h_ly := e1.proof.left, h_ln := e2.proof.left,
+        ap_y := ap.left, ap_n := ap.right,
+        h_outs := e4.proof.left,
+        drops_y := dr.left, drops_n := dr.right,
+        eq_s1 := Option::some_inj((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs), s1, e5.right),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// `CSt::outs`, one output at a time
+
+fn OutR::bump(self o: OutR, nobj: Nat) → Nat { match o.fresh { True => nobj + 1, False => nobj } }
+
+// The outputs' states in order, as `CSt::outs` computes them (where it succeeds).
+fn outs_list(s0, roles: CSt, y, n: Yd, ly, ln: List<Nat>, lo, nobj: Nat) → List<OutR> {
+    match ly {
+        Nil => Nil,
+        Cons(a, ry) => match ln {
+            Nil => Nil,
+            Cons(b, rn) => match CSt::out_role(s0, roles, y, n, a, b, lo, nobj) {
+                Some(o) => Cons(o, outs_list(s0, roles, y, n, ry, rn, lo + 1, o.bump(nobj))),
+                None => Nil,
+            },
+        },
+    }
+}
+
+// The object count after the first outputs `os` mint theirs from `nobj`.
+fn OutR::mints(os: List<OutR>, nobj: Nat) → Nat { match os { Nil => nobj, Cons(o, rest) => OutR::mints(rest, o.bump(nobj)) } }
+
+fn OutR::ents_all(os: List<OutR>) → List<VEnt> { match os { Nil => Nil, Cons(o, rest) => o.ents ++ OutR::ents_all(rest) } }
+
+fn OutR::non_fresh_all(os: List<OutR>, nobj: Nat) → List<Nat> {
+    match os { Nil => Nil, Cons(o, rest) => match o.non_fresh { True => Cons(nobj, OutR::non_fresh_all(rest, o.bump(nobj))), False => OutR::non_fresh_all(rest, o.bump(nobj)) } }
+}
+
+record OutsSpec(s0, roles: CSt, y, n: Yd, ly, ln: List<Nat>, lo, nobj: Nat, os: Outs) {
+    len_n: ln.len() = ly.len(),
+    len_l: (outs_list(s0, roles, y, n, ly, ln, lo, nobj)).len() = ly.len(),
+    cvs: os.cvs = (outs_list(s0, roles, y, n, ly, ln, lo, nobj)).map(λ (o: OutR) => o.cv),
+    ents: os.ents = OutR::ents_all(outs_list(s0, roles, y, n, ly, ln, lo, nobj)),
+    nobj_eq: os.nobj = OutR::mints(outs_list(s0, roles, y, n, ly, ln, lo, nobj), nobj),
+    nf: os.non_fresh = OutR::non_fresh_all(outs_list(s0, roles, y, n, ly, ln, lo, nobj), nobj),
+    at: (k: Nat) → k < ly.len() → Exists<Nat>(λ a => Exists<Nat>(λ b => Exists<OutR>(λ o =>
+        (ly.nth(k) = Some(a)) ∧ (ln.nth(k) = Some(b)) ∧ ((outs_list(s0, roles, y, n, ly, ln, lo, nobj)).nth(k) = Some(o)) ∧
+        (CSt::out_role(s0, roles, y, n, a, b, lo + k, OutR::mints((outs_list(s0, roles, y, n, ly, ln, lo, nobj)).take(k), nobj)) = Some(o))))),
+}
+
+theorem msp_add_succ_r(a, k: Nat): a + 1 + k = a + Succ(k) { omega }
+
+theorem outs_spec(s0, roles: CSt, y, n: Yd, ly: List<Nat>): (ln: List<Nat>) → (lo, nobj: Nat) → (os: Outs) →
+    CSt::outs(s0, roles, y, n, ly, ln, lo, nobj) = Some(os) → OutsSpec(s0, roles, y, n, ly, ln, lo, nobj, os)
+{
+    match ly {
+        Nil => λ ln lo nobj os => match ln as λ l2 => CSt::outs(s0, roles, y, n, Nil, l2, lo, nobj) = Some(os) → OutsSpec(s0, roles, y, n, Nil, l2, lo, nobj, os) {
+            Cons(_, _) => λ h => absurd(h),
+            Nil => λ h => {
+                have eq = Option::some_inj(Outs(Nil, Nil, nobj, Nil), os, h);
+                OutsSpec(len_n := refl, len_l := refl,
+                    cvs := cong_fn(λ (z: Outs) => z.cvs, sym(eq)), ents := cong_fn(λ (z: Outs) => z.ents, sym(eq)),
+                    nobj_eq := cong_fn(λ (z: Outs) => z.nobj, sym(eq)), nf := cong_fn(λ (z: Outs) => z.non_fresh, sym(eq)),
+                    at := λ k lt => false_elim(msp_not_lt_zero(k, lt)))
+            },
+        },
+        Cons(a, ry) => λ ln lo nobj os => match ln as λ l2 => CSt::outs(s0, roles, y, n, Cons(a, ry), l2, lo, nobj) = Some(os) → OutsSpec(s0, roles, y, n, Cons(a, ry), l2, lo, nobj, os) {
+            Nil => λ h => absurd(h),
+            Cons(b, rn) => λ h => {
+                have e1 = opt_and_then_some(CSt::out_role(s0, roles, y, n, a, b, lo, nobj), λ o =>
+                    CSt::outs(s0, roles, y, n, ry, rn, lo + 1, match o.fresh { True => nobj + 1, False => nobj }).map(λ rest =>
+                        Outs(Cons(o.cv, rest.cvs), o.ents ++ rest.ents, rest.nobj, match o.non_fresh { True => Cons(nobj, rest.non_fresh), False => rest.non_fresh })), os, h);
+                let o = e1.witness;
+                have h_o: (CSt::out_role(s0, roles, y, n, a, b, lo, nobj) = Some(o)) = e1.proof.left;
+                have e2 = opt_map_some(CSt::outs(s0, roles, y, n, ry, rn, lo + 1, o.bump(nobj)), λ rest =>
+                    Outs(Cons(o.cv, rest.cvs), o.ents ++ rest.ents, rest.nobj, match o.non_fresh { True => Cons(nobj, rest.non_fresh), False => rest.non_fresh }), os, e1.proof.right);
+                let rest = e2.witness;
+                have ih = outs_spec(s0, roles, y, n, ry, rn, lo + 1, o.bump(nobj), rest, e2.proof.left);
+                have eq_os: (Outs(Cons(o.cv, rest.cvs), o.ents ++ rest.ents, rest.nobj, match o.non_fresh { True => Cons(nobj, rest.non_fresh), False => rest.non_fresh }) = os) = e2.proof.right;
+                let L = outs_list(s0, roles, y, n, Cons(a, ry), Cons(b, rn), lo, nobj);
+                let Lr = outs_list(s0, roles, y, n, ry, rn, lo + 1, o.bump(nobj));
+                have eq_L: (L = Cons(o, Lr)) = cong_fn(λ oo => match oo { Some(o2) => Cons(o2, outs_list(s0, roles, y, n, ry, rn, lo + 1, o2.bump(nobj))), None => Nil<OutR> }, h_o);
+                OutsSpec(
+                    len_n := cong_fn(λ k => Succ(k), ih.len_n),
+                    len_l := trans(cong_fn(λ (z: List<OutR>) => z.len(), eq_L), cong_fn(λ k => Succ(k), ih.len_l)),
+                    cvs := trans(sym(cong_fn(λ (z: Outs) => z.cvs, eq_os)), trans(cong_fn(λ cs => Cons(o.cv, cs), ih.cvs), cong_fn(λ (z: List<OutR>) => z.map(λ (o3: OutR) => o3.cv), sym(eq_L)))),
+                    ents := trans(sym(cong_fn(λ (z: Outs) => z.ents, eq_os)), trans(cong_fn(λ es => o.ents ++ es, ih.ents), cong_fn(OutR::ents_all, sym(eq_L)))),
+                    nobj_eq := trans(sym(cong_fn(λ (z: Outs) => z.nobj, eq_os)), trans(ih.nobj_eq, cong_fn(λ (z: List<OutR>) => OutR::mints(z, nobj), sym(eq_L)))),
+                    nf := trans(sym(cong_fn(λ (z: Outs) => z.non_fresh, eq_os)),
+                        trans(match o.non_fresh as λ bf => (match bf { True => Cons(nobj, rest.non_fresh), False => rest.non_fresh }) = (match bf { True => Cons(nobj, OutR::non_fresh_all(Lr, o.bump(nobj))), False => OutR::non_fresh_all(Lr, o.bump(nobj)) }) {
+                                True => cong_fn(λ xs => Cons(nobj, xs), ih.nf), False => ih.nf,
+                            }, cong_fn(λ (z: List<OutR>) => OutR::non_fresh_all(z, nobj), sym(eq_L)))),
+                    at := λ k lt => match k as λ k0 => k0 < Succ(ry.len()) → Exists<Nat>(λ a2 => Exists<Nat>(λ b2 => Exists<OutR>(λ o2 =>
+                            ((Cons(a, ry)).nth(k0) = Some(a2)) ∧ ((Cons(b, rn)).nth(k0) = Some(b2)) ∧ (L.nth(k0) = Some(o2)) ∧
+                            (CSt::out_role(s0, roles, y, n, a2, b2, lo + k0, OutR::mints(L.take(k0), nobj)) = Some(o2)))))
+                    {
+                        Zero => λ _ => Exists(a, Exists(b, Exists(o, ⟨refl, ⟨refl, ⟨cong_fn(λ (z: List<OutR>) => z.nth(0), eq_L),
+                            j(cong_fn(λ (z: List<OutR>) => OutR::mints(z.take(0), nobj), sym(eq_L)), λ q _ => CSt::out_role(s0, roles, y, n, a, b, lo + 0, q) = Some(o), h_o)⟩⟩⟩))),
+                        Succ(k1) => λ lt1 => {
+                            have ex = ih.at(k1, msp_lt_of_succ_lt(k1, ry.len(), lt1));
+                            let a2 = ex.witness;
+                            let b2 = ex.proof.witness;
+                            let o2 = ex.proof.proof.witness;
+                            have q = ex.proof.proof.proof;
+                            Exists(a2, Exists(b2, Exists(o2, ⟨q.left, ⟨q.right.left, ⟨trans(cong_fn(λ (z: List<OutR>) => z.nth(Succ(k1)), eq_L), q.right.right.left),
+                                j(cong_fn(λ (z: List<OutR>) => OutR::mints(z.take(Succ(k1)), nobj), sym(eq_L)), λ mm _ => CSt::out_role(s0, roles, y, n, a2, b2, lo + Succ(k1), mm) = Some(o2),
+                                    j(msp_add_succ_r(lo, k1), λ ll _ => CSt::out_role(s0, roles, y, n, a2, b2, ll, OutR::mints(Lr.take(k1), o.bump(nobj))) = Some(o2), q.right.right.right))⟩⟩⟩)))
+                        },
+                    }(lt),
+                )
+            },
+        },
+    }
+}
