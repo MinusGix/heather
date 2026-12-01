@@ -4,7 +4,7 @@ status: open
 labels: [cache, module-image, performance]
 area: infrastructure
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-01
 ---
 
 Found 2026-11-18 while re-elaborating the whole library cold
@@ -38,3 +38,7 @@ not admit (an access path designed twice, which the module may legitimately
 do, or the decoder's check is too strict), or elaboration really designs one
 twice and the encoder should refuse to write it. The first question is
 which `designed` path repeats in `bitvec_omega_tests`.
+
+## Log
+
+- 2026-12-01: Another trigger, found 2026-12-01 dogfooding `owned fn` loops: any prefix generator over a function whose `while`/`for` is lifted (`f#run`, which the generator also runs over) writes a module image the next run refuses with `duplicate designed access path` — even a generator that publishes nothing (`fn noop(name: String) → Tac<List<Decl>> { pure([]) }` over one `while` reading a `List<u8>`). So `lib/_tests/lang/ownership/surface_tests.hthr` and `owned_customers_tests.hthr` re-elaborate on every warm run. The repeated designation is likely the lifted loop's `f::run` / `f::run_unfold` recorded both by the family (`Family::designations`) and again where the generator's pass over `Family::methods` installs it.
