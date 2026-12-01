@@ -290,3 +290,12 @@ record JoinCls(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0:
     ws_eq: (xs: List<Step>) → ((x: Nat) → Mem(x, Steps::lvls(xs)) → (x < s0.na + s0.nd) ∧ (x.member(yT.st.wrote) = False)) →
         Steps::sels(xs, env_ws(tys, j_env(tys, e, eT, yT))) = Steps::sels(xs, env_ws(tys, eT)),
 }
+
+// What the join's proof gives (`join_sound`): the invariant after the join.
+fn JoinSoundT(tys: Nat → Type, strs: Strs(tys)) → Type {
+    StrsLaws(tys, strs) → (h0: Heap(tys)) → (act: Act) → (vs0: List<Value(tys)>) → (ds0: List<Dyn(tys)>) → (sg: Sig) →
+    (s0: CSt) → (e: Env(tys)) → (m: Mach(tys)) → (obj_ref0: Nat → Option<Ref>) →
+    (tk: Bool) → (yT, yU: Yd) → (eT: Env(tys)) → (mT: Mach(tys)) → (objT: Nat → Option<Ref>) → (s1: CSt) →
+    JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1) →
+    InvAt(tys, strs, h0, act, vs0, ds0, s1, j_env(tys, e, eT, yT), j_mach(tys, m, mT, yT), j_obj(s0, tk, yT, yU, objT))
+}
