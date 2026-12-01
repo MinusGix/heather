@@ -4483,6 +4483,16 @@ impl Elaborator {
         if ind.ctors.len() != 1 || k != 0 || arm.binders.len() != ind.ctors[0].fields.len() {
             return None;
         }
+        // A local scrutinee keeps the walk: its type cannot mention an
+        // earlier match's fields, so there is no exponent to remove, and a
+        // field match inside the arm refines the goal by rebuilding the local
+        // around the walk's `fst(sndʲ x)` (`matching::field_rewrap`), which
+        // reads that spelling and no other. With the named projection the
+        // arm's goal stayed unrefined: `Finite::signed_cases`
+        // (lib/std/num/float/eft.hthr) was refused by the kernel.
+        if matches!(scrut, Term::Var(_)) {
+            return None;
+        }
         // Only where the walk's alternative is the exponent: a non-dependent
         // spine's walk is linear, and there a reference costs δ + β per read
         // for nothing (`named_projection`'s gate, the same trade). A closed
