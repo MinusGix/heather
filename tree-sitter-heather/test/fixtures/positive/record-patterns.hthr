@@ -1,0 +1,10 @@
+// Partial and punning field patterns, and punning literals and updates
+// (docs/language/matching/named-patterns-by-field-design.md §5).
+record VEnt { obj: Nat, mode: Mode, size: Nat }
+
+fn f(v: VEnt, xs: List<VEnt>, s: Shape) → Nat {
+    match v { VEnt { obj, mode := Writing, .. } => obj, VEnt { .. } => 0 }
+}
+fn g(s: Shape) → Nat { match s { Circle(..) => 0, Rect(w, ..) => w, Tri(a, .., c) => c, Tri(a := x, ..) => x } }
+fn h(v: VEnt) → Nat { let { obj, .. } = v; if let VEnt { size, .. } = v { size } else { obj } }
+fn k(obj: Nat, size: Nat, v: VEnt) → VEnt { VEnt { obj, mode: Idle, size } with { size } }

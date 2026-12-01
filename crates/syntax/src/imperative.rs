@@ -472,6 +472,7 @@ fn arm_names(pats: &[Pat], eqbind: Option<&str>, out: &mut Vec<String>) {
             Pat::Var { name, .. } => out.push(name.clone()),
             Pat::Ctor { args, .. } => args.iter().for_each(|a| go(a, out)),
             Pat::Named { pat, .. } => go(pat, out),
+            Pat::Rest { .. } => {}
         }
     }
     pats.iter().for_each(|p| go(p, out));

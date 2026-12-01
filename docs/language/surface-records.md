@@ -513,6 +513,48 @@ fn wc_step(s: WcState, b: BitVec(8)) → WcState {
   (`mismatch_notes::kept_field`), which a written `st.steps` cannot have.
   Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`.
 
+### 6.3 Punning (added 2026-12-01)
+
+A bare field name in a literal or an update is that field set to the local
+of the same name (`issues/record-composition-and-partial-patterns.md`):
+
+```heather
+fn opened(obj: Nat, size: Nat) → VEnt { VEnt { id: 0, obj, mode: Idle, size, tag: False } }
+fn resized(v: VEnt, size: Nat) → VEnt { v with { size } }
+```
+
+It is a parse-time rewrite to `obj: obj` / `size = size`, so every check
+above (unknown, duplicate, missing, dependent kept field) is unchanged. It
+is additive: a field name followed by `,` or `}` was a parse error. The
+pattern side, `VEnt { obj, mode := Writing, .. }`, is
+`docs/language/matching/named-patterns-by-field-design.md` §5.
+
+### 6.4 Composition: `extends` flattens (decided 2026-12-01, not built)
+
+Large invariants (`InvAt`, `MachineState`) want to be assembled from
+sub-invariants without `inv.heap.h_frame` chains. The decision is to
+**flatten, exactly as a `class` does** (docs/language/classes/traits-layer1-design.md §3):
+
+- `record InvAt(…) extends EnvShape(…), HeapFrame(…) { … }` copies each
+  parent's (already flattened) fields, in order, ahead of its own. A shared
+  ancestor reached twice contributes once; two unrelated parents with one
+  field name are refused, naming both. No hidden `to_parent` field exists,
+  so `inv.h_frame`, literals, `with`, and `InvAt { h_frame, .. }` work with
+  no forwarding rule, and an own field may mention a parent's field as an
+  ordinary earlier binder of the Σ spine.
+- **Sub-record projection is a generated function**, the record analogue of
+  a class's synthesized canonical parent (§4.4 there): `InvAt::HeapFrame(inv)
+  = HeapFrame { f: inv.f, … }`, so `inv.HeapFrame().f ≡ inv.f` by β and Σ-β
+  and every lemma about `HeapFrame` applies to the projection.
+- **Forwarding is the opt-in, spelled as classes spell it**: `extends
+  HeapFrame(…) as heap` is one real field `heap: HeapFrame(…)`, reached as
+  `inv.heap.f`, for a parent held at two different arguments.
+
+Forwarded-by-default was rejected: it needs `.f` to search a hidden field,
+patterns and literals to understand nesting, and gives every inherited field
+two spellings; and it would make records disagree with classes, which *are*
+records. The implementation is `issues/record-extends.md`.
+
 ## 7. Equality of records
 
 Two directions, and they are not the same problem.

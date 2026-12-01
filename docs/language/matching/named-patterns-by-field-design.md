@@ -63,3 +63,51 @@ Tests in `crates/elab/tests/named_patterns.rs` cover an open dependent record,
 reverse written order, shorthand equivalence, partial and ignored fields,
 nested constructor patterns, `if let`, computation in both branches, and each
 diagnostic boundary above.
+
+## 5. `..` and the braced form (added 2026-12-01)
+
+`issues/record-composition-and-partial-patterns.md` adds two spellings on top
+of §1–§3, for matching one or two fields of a wide record or constructor:
+
+```heather
+match v { VEnt { obj, mode := Writing, .. } => obj, VEnt { .. } => 0 }
+match s { Circle(..) => 0, Rect(w, ..) => w, Tri(a, .., c) => a + c }
+let { obj, .. } = v;
+```
+
+- **`..` is one entry of a field list**, at most once (`Pat::Rest`). In a
+  positional list it stands for as many `_` as the arity leaves, at the place
+  it is written, so `Tri(.., c)` is `Tri(_, _, c)`; a list longer than the
+  constructor is refused by count. In a named list, and in a record `let`, it
+  is the explicit spelling of what omission already means and is dropped.
+  A built-in `Nat`/`Fin` constructor has no field list for `..` to read, so
+  it is refused there by name.
+- **`C { … }` is the braced form of a named list.** Every entry is named: a
+  bare `f` puns `f := f`, `f := p` is as in §3, and `..` may close the list
+  (it must be last there, as in a record `let`). It is accepted wherever
+  `C(…)` is — a `match` arm, a nested subpattern, `if let`, `on` — because
+  the parser emits exactly the `Pat::Named` list the parenthesised form
+  does. `_` is not an entry (it names no field); `..` is what ignores.
+- **Omission is still `_`, with or without `..`.** A braced list that
+  leaves fields out is accepted as a parenthesised named list is. `..`
+  documents intent; it does not switch on a completeness check. Requiring
+  it (Rust's rule) would have made the braced pattern disagree with the
+  record `let`, which has allowed partial lists since §2 landed.
+
+Normalization is the one pass of §3: `Pat::expand_rest` resolves `..`
+against the constructor's arity, then the named or positional path runs as
+before, so the matrix still sees only full positional lists. The one other
+reader of raw arm binders, the mutual-recursion guard's field map
+(`mutual_rec::binder_names`), expands `..` the same way first.
+
+Adjacent fix: a deep pattern in an `if let` on a parameter was refused
+whenever the declaration had a termination guard, even with no self-call,
+because §6 of the nested-match design scanned arm bodies with the
+positivity check's `expr_mentions`, which answers "yes" for every block, and
+`if let` branches are blocks. The scan is now the self-call walk
+(`measure::mentions` over `surface::walk_expr`), which enters blocks.
+
+Tests: `lib/_tests/lang/record_pattern_tests.hthr` (computation in each
+arm, braced = positional by `refl` at a neutral record, nesting, `if let`,
+record `let`, and the elaboration refusals as `// expect-error:`), and the
+parse-time boundaries in `crates/elab/tests/named_patterns.rs`.

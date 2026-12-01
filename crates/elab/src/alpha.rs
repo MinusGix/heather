@@ -45,6 +45,7 @@ fn rename_pat(p: &mut Pat, from: &str, to: &str) {
         Pat::Var { name, .. } => if name == from { *name = to.to_string(); },
         Pat::Ctor { args, .. } => for a in args { rename_pat(a, from, to); },
         Pat::Named { pat, .. } => rename_pat(pat, from, to),
+        Pat::Rest { .. } => {}
     }
 }
 

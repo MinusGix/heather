@@ -360,7 +360,10 @@ module.exports = grammar({
       optional(seq(':', field('type', $._annotation_type))), '=', field('value', $._expression), ';',
     ),
     destructure_pattern: $ => seq(
-      '{', commaSep1(choice($.identifier, $.named_destructure_field)), optional(','), '}',
+      '{', choice(
+        seq(commaSep1(choice($.identifier, $.named_destructure_field)), optional(seq(',', $.rest_pattern))),
+        $.rest_pattern,
+      ), optional(','), '}',
     ),
     named_destructure_field: $ => seq(
       field('field', $.identifier), ':=', field('name', $._pattern),
@@ -708,7 +711,13 @@ module.exports = grammar({
     match_body: $ => seq('{', commaSep($.match_arm), optional(','), '}'),
     match_arm: $ => seq(field('pattern', $._pattern), '=>', field('body', $._expression)),
     _pattern: $ => choice($.identifier, $.qualified_identifier, $.constructor_pattern, $.anonymous_constructor_pattern),
-    constructor_pattern: $ => seq(field('constructor', choice($.identifier, $.qualified_identifier)), '(', commaSep(choice($.named_pattern, $._pattern)), optional(','), ')'),
+    constructor_pattern: $ => seq(field('constructor', choice($.identifier, $.qualified_identifier)), choice(
+      seq('(', commaSep(choice($.named_pattern, $.rest_pattern, $._pattern)), optional(','), ')'),
+      // `C { f, g := p, .. }` (docs/language/matching/named-patterns-by-field-design.md §5).
+      seq('{', commaSep(choice($.named_pattern, field('field', $.identifier))), optional(seq(',', $.rest_pattern)), optional(','), '}'),
+      seq('{', $.rest_pattern, optional(','), '}'),
+    )),
+    rest_pattern: $ => '..',
     anonymous_constructor_pattern: $ => choice(
       seq('⟨', commaSep(choice($.named_pattern, $._pattern)), optional(','), '⟩'),
       seq('⟨', field('value', $._pattern), '|', '⟩'),
@@ -789,13 +798,14 @@ module.exports = grammar({
       field('type', choice($.identifier, $.qualified_identifier)), optional($.type_arguments),
       '{', commaSep1($.record_field), optional(','), '}',
     )),
-    record_field: $ => seq(field('name', $.identifier), ':', field('value', $._expression)),
+    // A bare name puns the local of that name (surface-records.md §6.3).
+    record_field: $ => seq(field('name', $.identifier), optional(seq(':', field('value', $._expression)))),
     // `s with { f = v, … }` — functional record update; `with` is a word only
     // before the `{`.
     record_update_expression: $ => prec.left(PREC.POSTFIX, seq(
       field('value', $._expression), 'with', '{', commaSep1($.record_update_field), optional(','), '}',
     )),
-    record_update_field: $ => seq(field('name', $.identifier), '=', field('value', $._expression)),
+    record_update_field: $ => seq(field('name', $.identifier), optional(seq('=', field('value', $._expression)))),
 
     function_type: $ => prec.right(PREC.ARROW, seq(
       choice($.binder_group, $.implicit_binder_group, $._expression), choice('->', '→'), $._expression,

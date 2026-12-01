@@ -868,12 +868,22 @@ pub enum Pat {
     /// surface-only: elaboration restores declaration order and fills omitted
     /// slots with `_` before the existing pattern matrix sees it.
     Named { field: String, pat: Box<Pat>, span: Span },
+    /// `..` in a constructor pattern's field list: every field not written
+    /// is `_` (docs/language/matching/named-patterns-by-field-design.md §5).
+    /// Surface-only like [`Pat::Named`]: in a positional list it stands for
+    /// as many `_` as the constructor's arity leaves over, at the place it is
+    /// written; in a named or braced list, where omission already means `_`,
+    /// it says so explicitly and is dropped. Never nested, never a binder.
+    Rest { span: Span },
 }
 
 impl Pat {
     pub fn span(&self) -> Span {
         match self {
-            Pat::Var { span, .. } | Pat::Ctor { span, .. } | Pat::Named { span, .. } => *span,
+            Pat::Var { span, .. }
+            | Pat::Ctor { span, .. }
+            | Pat::Named { span, .. }
+            | Pat::Rest { span } => *span,
         }
     }
 
@@ -886,24 +896,65 @@ impl Pat {
             Pat::Var { name, .. } => name,
             Pat::Ctor { .. } => "#deep",
             Pat::Named { .. } => "#named",
+            Pat::Rest { .. } => "#rest",
         }
     }
 
     /// Is this pattern, or anything under it, a constructor application?
     pub fn is_deep(&self) -> bool {
         match self {
-            Pat::Var { .. } => false,
+            Pat::Var { .. } | Pat::Rest { .. } => false,
             Pat::Ctor { .. } => true,
             Pat::Named { pat, .. } => pat.is_deep(),
         }
     }
 
+    /// Does this pattern, or anything under it, need the field-list
+    /// normalizer — a `field := pattern` or a `..` — before the pattern
+    /// matrix can read it positionally?
     pub fn has_named(&self) -> bool {
         match self {
             Pat::Var { .. } => false,
             Pat::Ctor { args, .. } => args.iter().any(Pat::has_named),
-            Pat::Named { .. } => true,
+            Pat::Named { .. } | Pat::Rest { .. } => true,
         }
+    }
+
+    /// One constructor's field list with a `..` resolved against its
+    /// `arity`: positional entries keep their places around the `..`, which
+    /// becomes the `_`s between them; in a named list the `..` is only the
+    /// explicit spelling of what omission already means, so it is dropped.
+    /// A list without `..` is returned unchanged. `Err` is the user-facing
+    /// message for a `..` written twice or a positional list longer than the
+    /// constructor.
+    pub fn expand_rest(args: &[Pat], arity: usize) -> Result<Vec<Pat>, (String, Span)> {
+        let rests: Vec<usize> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| matches!(p, Pat::Rest { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        let Some(&at) = rests.first() else {
+            return Ok(args.to_vec());
+        };
+        if let Some(&again) = rests.get(1) {
+            return Err(("`..` may appear once in a pattern's field list".into(), args[again].span()));
+        }
+        if args.iter().any(|p| matches!(p, Pat::Named { .. })) {
+            return Ok(args.iter().filter(|p| !matches!(p, Pat::Rest { .. })).cloned().collect());
+        }
+        let written = args.len() - 1;
+        if written > arity {
+            return Err((
+                format!("this pattern writes {written} field(s) besides `..`, and the constructor has {arity}"),
+                args[at].span(),
+            ));
+        }
+        let span = args[at].span();
+        let mut out: Vec<Pat> = args[..at].to_vec();
+        out.extend((0..arity - written).map(|_| Pat::Var { name: "_".into(), span }));
+        out.extend(args[at + 1..].iter().cloned());
+        Ok(out)
     }
 }
 

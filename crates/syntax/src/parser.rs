@@ -4339,6 +4339,17 @@ impl Parser {
             self.bump();
             let mut fields = Vec::new();
             while !matches!(self.peek(), TokKind::RBrace) {
+                // `let { op, .. } = m;` — the explicit spelling of the
+                // omission a record `let` already allows
+                // (docs/language/matching/named-patterns-by-field-design.md §5).
+                if self.at_list_rest() {
+                    self.bump();
+                    self.bump();
+                    if !matches!(self.peek(), TokKind::RBrace) {
+                        return self.err("`..` ends a `let` pattern: `let { f, .. } = e;`");
+                    }
+                    break;
+                }
                 let (n, sp) = self.binder_ident("field name in a `let` pattern")?;
                 let pat = if matches!(self.peek(), TokKind::ColonEq) {
                     self.bump();
@@ -7107,8 +7118,14 @@ impl Parser {
             let mut fields = Vec::new();
             while !matches!(p.peek(), TokKind::RBrace) {
                 let (fname, fsp) = p.ident("record field name")?;
-                p.expect(&TokKind::Colon, "`:` (record field)")?;
-                let expr = p.expr()?;
+                // `R { x, y: 1 }` — a bare field name puns the local of the
+                // same name (docs/language/surface-records.md §6.3).
+                let expr = if matches!(p.peek(), TokKind::Comma | TokKind::RBrace) {
+                    Expr { kind: ExprKind::Var(fname.clone()), span: fsp }
+                } else {
+                    p.expect(&TokKind::Colon, "`:` (record field)")?;
+                    p.expr()?
+                };
                 let span = fsp.join(expr.span);
                 fields.push(RecordLitField { name: fname, expr, span });
                 if !matches!(p.peek(), TokKind::Comma) {
@@ -7132,8 +7149,14 @@ impl Parser {
             let mut fields = Vec::new();
             while !matches!(p.peek(), TokKind::RBrace) {
                 let (fname, fsp) = p.ident("record field name")?;
-                p.expect(&TokKind::Eq, "`=` (record update: `s with { f = v }`)")?;
-                let expr = p.expr()?;
+                // `s with { bytes, inside = False }` — a bare field name puns
+                // the local of the same name (surface-records.md §6.3).
+                let expr = if matches!(p.peek(), TokKind::Comma | TokKind::RBrace) {
+                    Expr { kind: ExprKind::Var(fname.clone()), span: fsp }
+                } else {
+                    p.expect(&TokKind::Eq, "`=` (record update: `s with { f = v }`)")?;
+                    p.expr()?
+                };
                 let span = fsp.join(expr.span);
                 fields.push(RecordLitField { name: fname, expr, span });
                 if !matches!(p.peek(), TokKind::Comma) {
@@ -7500,7 +7523,9 @@ impl Parser {
                 match self.list_pat()? {
                     Pat::Ctor { name, args, span } => (name, span, args),
                     Pat::Var { name, span } => (name, span, Vec::new()),
-                    Pat::Named { span, .. } => return Err(ParseError { msg: "a list pattern is not a field".into(), span }),
+                    Pat::Named { span, .. } | Pat::Rest { span } => {
+                        return Err(ParseError { msg: "a list pattern is not a field".into(), span })
+                    }
                 }
             } else {
                 let (ctor, cspan) = self.qual_ident("constructor name in a `match` arm")?;
@@ -7594,9 +7619,8 @@ impl Parser {
     /// refused here rather than surviving to the elaborator as a shape no
     /// expansion could use.
     fn pat_args(&mut self, head: &str, hspan: Span) -> R<Vec<Pat>> {
-        let mut args = Vec::new();
-        if !matches!(self.peek(), TokKind::LParen) {
-            return Ok(args);
+        if !matches!(self.peek(), TokKind::LParen | TokKind::LBrace) {
+            return Ok(Vec::new());
         }
         if head == "_" {
             return Err(ParseError {
@@ -7606,16 +7630,54 @@ impl Parser {
                 span: hspan,
             });
         }
-        self.bump();
-        while !matches!(self.peek(), TokKind::RParen) {
-            args.push(self.pat_arg()?);
+        Ok(self.pat_field_list("`)` (pattern binders)")?.0)
+    }
+
+    /// A constructor pattern's field list, the caller having seen its `(` or
+    /// `{` (docs/language/matching/named-patterns-by-field-design.md §3, §5):
+    ///
+    /// - `(p, q, ..)` / `(f := p, ..)` — positional or named entries, with at
+    ///   most one `..` standing for every field not written;
+    /// - `{ f, g := p, .. }` — the braced form: every entry is named, a bare
+    ///   `f` puns `f := f`, and a `..` closes the list.
+    ///
+    /// Returns the entries and the closing token's span. Every entry is an
+    /// ordinary [`Pat::Named`] or [`Pat::Rest`], so the elaborator's one
+    /// normalizer serves both spellings.
+    fn pat_field_list(&mut self, close_what: &str) -> R<(Vec<Pat>, Span)> {
+        let braced = matches!(self.peek(), TokKind::LBrace);
+        self.bump(); // `(` or `{`
+        let close = if braced { TokKind::RBrace } else { TokKind::RParen };
+        let mut args = Vec::new();
+        while self.peek() != &close {
+            if self.at_list_rest() {
+                let a = self.bump().span;
+                let b = self.bump().span;
+                args.push(Pat::Rest { span: a.join(b) });
+                if braced && !matches!(self.peek(), TokKind::RBrace) {
+                    return self.err("`..` ends a braced pattern: `C { f, .. }`");
+                }
+            } else if braced && !self.at_named_arg() {
+                let (field, span) = self.binder_ident("a field name in a braced pattern")?;
+                if field == "_" {
+                    return Err(ParseError {
+                        msg: "a braced pattern names its fields; write `..` to ignore the rest".into(),
+                        span,
+                    });
+                }
+                let pat = Pat::Var { name: field.clone(), span };
+                args.push(Pat::Named { field, pat: Box::new(pat), span });
+            } else {
+                args.push(self.pat_arg()?);
+            }
             if !matches!(self.peek(), TokKind::Comma) {
                 break;
             }
             self.bump();
         }
-        self.expect(&TokKind::RParen, "`)` (pattern binders)")?;
-        Ok(args)
+        let close_what = if braced { "`}` to close the braced pattern" } else { close_what };
+        let end = self.expect(&close, close_what)?;
+        Ok((args, end))
     }
 
     /// One field position: a binder, or a **deep pattern**
@@ -7635,7 +7697,7 @@ impl Parser {
             return Ok(Pat::Ctor { name, args, span });
         }
         let (name, span) = self.binder_ident("pattern binder")?;
-        if !matches!(self.peek(), TokKind::LParen) {
+        if !matches!(self.peek(), TokKind::LParen | TokKind::LBrace) {
             return Ok(Pat::Var { name, span });
         }
         if name == "_" {
@@ -7644,16 +7706,7 @@ impl Parser {
                 span,
             });
         }
-        self.bump();
-        let mut args = Vec::new();
-        while !matches!(self.peek(), TokKind::RParen) {
-            args.push(self.pat_arg()?);
-            if !matches!(self.peek(), TokKind::Comma) {
-                break;
-            }
-            self.bump();
-        }
-        let end = self.expect(&TokKind::RParen, "`)` (pattern arguments)")?;
+        let (args, end) = self.pat_field_list("`)` (pattern arguments)")?;
         Ok(Pat::Ctor { name, args, span: span.join(end) })
     }
 
