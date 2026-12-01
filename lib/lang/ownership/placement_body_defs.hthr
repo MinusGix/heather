@@ -154,6 +154,20 @@ fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat �
     }
 }
 
+// A slot's id count, by its code: a word one, a sequence by reference two
+// (the reference and its length), a record one.
+fn code_len(tys: Nat → Type, strs: Strs(tys), c: Shape) → Nat {
+    match c.word_size() { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }
+}
+
+// The arguments at a `Ret`, one per parameter, each lowered to as many
+// values as its parameter's slot has ids: where each lies in the flat
+// lowering (a loop answering its parameters reads them by position).
+fn ArgsLens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), args: List<level2::Value(tys)>) → Type {
+    (args.len() = sig.params.len()) ∧ ((i: Nat) → (v: level2::Value(tys)) → (p: Param) → args.nth(i) = Some(v) → sig.params.nth(i) = Some(p) →
+        Exists<List<x86_64_call_contract::Value>>(λ x => (value_lower(tys, strs, inj, h, v) = Some(x)) ∧ (x.len() = code_len(tys, strs, p.code))))
+}
+
 // A path ending at a `Ret(rs)` in the environment `en`.
 record RetEnd(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config) {
     rs: List<Var>,
@@ -166,6 +180,7 @@ record RetEnd(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, rp: Lis
     io: c2.io = a.io,
     coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
     out: RetOut(tys, strs, sig, tail, inj2, a.heap, a.results, en.args.map(λ (cl: Cell(tys)) => cl.v), c2.locals),
+    shape: ArgsLens(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)),
 }
 
 // What a `Jump` leaves in the next state: its arguments lowered, the

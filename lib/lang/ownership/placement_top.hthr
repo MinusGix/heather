@@ -12,10 +12,10 @@
 //   world it started from (`run_calls_io_ok`, sound_call_spec.hthr), and the
 //   bytes level's history only grows (`run_ext`), so a going level-2 run is
 //   extended by the bytes level's.
-// - **What is taken as a hypothesis**: the routines of loops that keep
-//   their answer in their parameters (`KeptSound`: the body's `RetOut` does
-//   not fix where each argument lies in the loop's state). The body's
-//   simulation is placement_body's `body_sim_nil`, its stages `stages_of`.
+// - **Nothing is taken as a hypothesis**: the body's simulation is
+//   placement_body's `body_sim_nil`, its stages `stages_of`; a loop that
+//   keeps its answer in its parameters reads it by position
+//   (`routine_kept`, the body's `RetEnd.shape`).
 import logic;
 import bool;
 import nat;
@@ -331,9 +331,9 @@ theorem routine_call_of(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, a
 
 // The body's simulation from no frames (placement_body), its stages from the calls related.
 theorem sim_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool): SimAll(tys, strs, fns, prim) {
-    λ call calls blocks lower act me sig tail rp lo hi lv msig placed fuel b e next out g inj m c rel hn av y yld rsat a ran fb =>
+    λ call calls blocks lower act me sig tail rp lo hi lv msig placed fuel b e next out g inj m c rel hn av ash y yld rsat a ran fb =>
         body_sim_nil(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, stages_of(tys, strs, sl, laid, fns, prim, call, calls, blocks, lower), lv, msig, placed,
-            fuel, b, e, next, out, g, inj, m, c, rel, hn, av, y, yld, rsat, a, ran, fb)
+            fuel, b, e, next, out, g, inj, m, c, rel, hn, av, ash, y, yld, rsat, a, ran, fb)
 }
 
 fn PSDone(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Callees(tys), prim: Nat → Bool, placed: Program, n: Nat) → Type {
@@ -384,7 +384,7 @@ theorem lower_at(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: body::Ca
 }
 
 theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), w: body::Callees(tys), prim: Nat → Bool,
-    fs: List<Func>, kept: KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim), placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    fs: List<Func>, placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
     n: Nat, below: (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)): PSDone(tys, strs, fs, w, prim, placed, n)
 {
     λ blocks g glt np vs h io inj hb args hi low fit wl ds ra cod a ran => {
@@ -404,7 +404,7 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
                     False => (funcs_at(fs)(g)).run(tys, strs, funcs_at(fs), Run::calls(tys, strs, funcs_at(fs), w, prim, n), g, vs, h, io),
                 }) = level2::Done(a), ran));
         have rg: RoutineGoal(tys, strs, f.sig, r, blocks, program_calls(rs, blocks, n), n, args, hb, io, inj, h, a) =
-            routine_sound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), sim_of(tys, strs, sl, laid, funcs_at(fs), prim_or_past(prim, fs.len())), w, prim, kept,
+            routine_sound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), sim_of(tys, strs, sl, laid, funcs_at(fs), prim_or_past(prim, fs.len())), w, prim,
                 f, g, fg, np, r, rx.proof.right, blocks, program_calls(rs, blocks, n), n,
                 j(sym(pa.proof.right), λ q _ => (k1: Nat) → k1 <= n → CallsLower(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), Run::calls(tys, strs, funcs_at(fs), w, prim, k1), blocks,
                     program_calls(q.routines, blocks, n)), lower_at(tys, strs, fs, w, prim, placed, blocks, n, below)),
@@ -421,15 +421,15 @@ theorem ps_done(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), lai
 }
 
 theorem ps_all(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), w: body::Callees(tys), prim: Nat → Bool,
-    fs: List<Func>, kept: KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim), placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    fs: List<Func>, placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
     n: Nat): (j: Nat) → j < n → PSDone(tys, strs, fs, w, prim, placed, j)
 {
     match n {
         Zero => λ j lt => false_elim(omega(lt)),
         Succ(m) => λ j lt => match Nat::dec(j, m) {
             Inl(e) => j(sym(e), λ x _ => PSDone(tys, strs, fs, w, prim, placed, x),
-                ps_done(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m, ps_all(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m))),
-            Inr(ne) => ps_all(tys, strs, sl, laid, w, prim, fs, kept, placed, hplace, m, j, omega(lt, ne)),
+                ps_done(tys, strs, sl, laid, w, prim, fs, placed, hplace, m, ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, m))),
+            Inr(ne) => ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, m, j, omega(lt, ne)),
         },
     }
 }
@@ -437,13 +437,7 @@ theorem ps_all(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid
 // ---------------------------------------------------------------------------
 // `placement_sound`
 
-// The kept-answer loops' routines, at every program: the one hypothesis
-// left beside the body's simulation (G4).
-fn KeptAll(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool) → Type {
-    (fs: List<Func>) → KeptSound(tys, strs, funcs_at(fs), prim_or_past(prim, fs.len()), w, prim)
-}
-
-theorem placement_sound_of(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool, kept: KeptAll(tys, strs, w, prim)):
+theorem placement_sound(tys: Nat → Type, strs: Strs(tys), w: body::Callees(tys), prim: Nat → Bool):
     PlacementSoundAll(tys, strs, w, prim)
 {
     λ sl laid fs placed hplace n g glt np vs h io inj hb args blocks hi low fit wl ds ra cod =>
@@ -452,7 +446,7 @@ theorem placement_sound_of(tys: Nat → Type, strs: Strs(tys), w: body::Callees(
             Done(a) => {
                 have pd: Exists<x86_64_call_contract::Answer>(λ a2 => (bytes_level::run(placed, blocks, n + 1, g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧
                         AnswerRel(tys, strs, (funcs_at(fs)(g)).sig, inj, h, a, a2)) =
-                    ps_all(tys, strs, sl, laid, w, prim, fs, kept(fs), placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, e);
+                    ps_all(tys, strs, sl, laid, w, prim, fs, placed, hplace, n + 1, n, { omega }, blocks, g, glt, np, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, e);
                 let ar = pd.proof.right;
                 Exists(pd.witness, ⟨pd.proof.left, Exists(ar.inj2, ⟨ar.evolves.kept, ⟨ar.injects, ⟨ar.words, ar.io⟩⟩⟩)⟩)
             },
