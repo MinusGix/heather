@@ -27,5 +27,22 @@ fi
 
 # Build outside any `ulimit -v` cap: mold reserves ~8 GiB of address space per
 # link and fails under one (see CLAUDE.md).
-cargo build --quiet --release -p heather-cli
-exec target/release/heather fmt --limits dev,cpu=300 "${CHECK[@]}" "${PATHS[@]}"
+#
+# Only when the binary is missing or older than something that builds it: a
+# Cargo pass per call cost a fingerprint walk (and a relink when flags
+# differed) on every format (issues/scripts-fmt-rebuilds-every-call.md). What
+# `heather fmt` does depends on Rust sources and build configuration only, so
+# `.hthr` files — which this very script rewrites — never make it stale.
+# `HEATHER_FMT_BUILD=1` forces the Cargo pass; `=0` skips it.
+BIN=target/release/heather
+stale() {
+  [[ ! -x $BIN ]] && return 0
+  [[ -n $(find crates Cargo.toml Cargo.lock .cargo -type f ! -name '*.hthr' \
+    -newer "$BIN" -print -quit 2>/dev/null) ]]
+}
+case "${HEATHER_FMT_BUILD:-auto}" in
+  1) cargo build --quiet --release -p heather-cli ;;
+  0) ;;
+  *) if stale; then cargo build --quiet --release -p heather-cli; fi ;;
+esac
+exec "$BIN" fmt --limits dev,cpu=300 "${CHECK[@]}" "${PATHS[@]}"

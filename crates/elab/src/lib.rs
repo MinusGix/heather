@@ -3136,6 +3136,19 @@ impl Elaborator {
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
     }
 
+    /// Whether a written `refl` is a binding rather than the built-in form:
+    /// [`Self::shadowed`], except that a *member*'s base name does not count.
+    /// Inside `theorem X::refl` the bare base name would otherwise be the
+    /// self-reference, and the built-in proof has no qualified spelling to
+    /// escape to; the member's own recursive spelling stays `X::refl`
+    /// (issues/member-named-refl-hides-builtin-refl.md).
+    fn refl_shadowed(&self, cx: &Cx) -> bool {
+        cx.names.iter_inner().any(|n| n == "refl")
+            || cx.aliases.iter_inner().any(|a| a.name == "refl")
+            || self.lookup_global("refl").is_some()
+            || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
+    }
+
     // -- names --------------------------------------------------------------
 
     /// `name` as the expression being elaborated: its term goes into the
