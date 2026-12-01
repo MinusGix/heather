@@ -877,6 +877,7 @@ pub(crate) fn has_implicit_mark(ty: &Ty) -> bool {
         TyKind::Named { args, .. } => args.iter().any(has_implicit_mark),
         TyKind::Vec { elem, .. } => has_implicit_mark(elem),
         TyKind::Squash(inner) => has_implicit_mark(inner),
+        TyKind::Tuple { fields, .. } => fields.iter().any(|f| has_implicit_mark(&f.ty)),
         TyKind::Code { ty, .. } => has_implicit_mark(ty),
         TyKind::Nat
         | TyKind::Eq(..)

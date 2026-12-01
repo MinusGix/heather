@@ -3563,31 +3563,18 @@ impl Parser {
             DeclKind::Fn => {
                 if matches!(self.peek(), TokKind::Arrow) {
                     self.bump();
-                    // `→ &{p1, p2} T` or `→ &T`: returned-view region (§27.3).
-                    if matches!(self.peek(), TokKind::Amp) {
-                        self.bump();
-                        if matches!(self.peek(), TokKind::LBrace) {
-                            self.bump();
-                            let mut places = Vec::new();
-                            if !matches!(self.peek(), TokKind::RBrace) {
-                                loop {
-                                    places.push(self.with_record_lit(true, |p| p.expr())?);
-                                    if !matches!(self.peek(), TokKind::Comma) {
-                                        break;
-                                    }
-                                    self.bump();
-                                }
-                            }
-                            self.expect(&TokKind::RBrace, "`}` to close returned-view region")?;
-                            return_view = Some(ReturnView::Places(places));
-                        } else {
-                            return_view = Some(ReturnView::Elided);
-                        }
+                    if self.at_return_tuple() {
+                        // `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)`
+                        // (issues/named-dependent-return-tuples.md).
+                        self.return_tuple()?
+                    } else {
+                        // `→ &{p1, p2} T` or `→ &T`: returned-view region (§27.3).
+                        return_view = self.returned_view()?;
+                        // The declaration's body block follows immediately, so a `{` here
+                        // opens it, not a record literal in the last endpoint of a
+                        // `theorem t: a = D { … }` (docs/language/surface-records.md §6.1).
+                        self.with_record_lit(true, |p| p.ty())?
                     }
-                    // The declaration's body block follows immediately, so a `{` here
-                    // opens it, not a record literal in the last endpoint of a
-                    // `theorem t: a = D { … }` (docs/language/surface-records.md §6.1).
-                    self.with_record_lit(true, |p| p.ty())?
                 } else if !paths.is_empty()
                     && (matches!(self.peek(), TokKind::LBrace)
                         || self.at_kw("decreases")
@@ -3610,10 +3597,9 @@ impl Parser {
         // (docs/language/sequencing-surface-design.md §8.2): `fn Io::read(mut self io:
         // Io, …) → R` has kernel type `Io → … → Mutated<Io, R>`.
         //
-        // Every live path does (`x: &mut T`, §24): with several, the values
-        // after nest in parameter order, the answer innermost, `Mutated<A,
-        // Mutated<B, R>>`, which is the state a statement form's join
-        // threads. One path is `Mutated<T, R>` whichever way it is written.
+        // Every live path does (`x: &mut T`, §24): one path is `Mutated<T,
+        // R>` whichever way it is written, and several one flat return tuple
+        // (below).
         let mut_self = params.iter().find(|p| p.is_self && p.mode == ParamMode::Write).map(|p| p.name.clone());
         if !mut_params.is_empty() && kind != DeclKind::Fn {
             return Err(ParseError {
@@ -3622,8 +3608,8 @@ impl Parser {
             });
         }
         // A `mut self` receiver with other live paths (§24): the values
-        // after nest in parameter order, so the receiver is written first
-        // among them, which puts its value outermost, where a method call
+        // after come back in parameter order, so the receiver is written
+        // first among them, which puts its value first, where a method call
         // rebinds its receiver from (`x.m(&mut b)`).
         if let Some(receiver) = &mut_self
             && let Some(first) = paths.first()
@@ -3632,17 +3618,28 @@ impl Parser {
             return Err(ParseError {
                 msg: format!(
                     "a `mut self` receiver comes first among the `&mut` parameters: `{first}` is written \
-                     before `{receiver}`, and a method call rebinds its receiver from the outermost \
-                     `Mutated`. Move `{receiver}` before `{first}`"
+                     before `{receiver}`, and a method call rebinds its receiver from the first \
+                     component of the result. Move `{receiver}` before `{first}`"
                 ),
                 span: result.span,
             });
         }
-        for receiver in paths.iter().rev() {
-            let receiver_ty = params.iter().find(|p| &p.name == receiver).map(|p| p.ty.clone())
-                .expect("a live-path parameter is in the list");
+        // One live path is the `Mutated` pair; several are one flat return
+        // tuple, the values after in parameter order and the answer last
+        // (issues/named-dependent-return-tuples.md), `(a: A, b: B, value: R)`.
+        let path_ty = |receiver: &String| params.iter().find(|p| &p.name == receiver).map(|p| p.ty.clone())
+            .expect("a live-path parameter is in the list");
+        if let [receiver] = paths.as_slice() {
             let span = result.span;
-            result = Ty { kind: TyKind::Named { name: MUTATED_RECORD.into(), args: vec![receiver_ty, result] }, span };
+            result = Ty { kind: TyKind::Named { name: MUTATED_RECORD.into(), args: vec![path_ty(receiver), result] }, span };
+        } else if !paths.is_empty() {
+            let span = result.span;
+            let mut fields: Vec<TupleField> = paths.iter().map(|x| {
+                let ty = path_ty(x);
+                TupleField { name: Some(x.clone()), span: ty.span, ty, view: None }
+            }).collect();
+            fields.push(TupleField { name: Some(mut_tuple_answer(&paths)), ty: result, view: None, span });
+            result = Ty { kind: TyKind::Tuple { fields, dependent: false }, span };
         }
         // `decreases e` — a termination measure, before the body. Contextual,
         // like `requires`: an identifier can never follow a complete result
@@ -3743,6 +3740,117 @@ impl Parser {
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         let span = start.join(body.span);
         Ok(Decl { kind, is_meta, is_evidence, is_interface, partial: None, value: false, elaborates, name, tyvars, params, result, return_view, decreases, depth, unfolding, body, span })
+    }
+
+    /// `&{p1, p2}` or `&` before a `fn`'s result type, or a return tuple's
+    /// component's: its returned-view region (§27.3). `None` without `&`.
+    fn returned_view(&mut self) -> R<Option<ReturnView>> {
+        if !matches!(self.peek(), TokKind::Amp) {
+            return Ok(None);
+        }
+        self.bump();
+        if !matches!(self.peek(), TokKind::LBrace) {
+            return Ok(Some(ReturnView::Elided));
+        }
+        self.bump();
+        let mut places = Vec::new();
+        if !matches!(self.peek(), TokKind::RBrace) {
+            loop {
+                places.push(self.with_record_lit(true, |p| p.expr())?);
+                if !matches!(self.peek(), TokKind::Comma) {
+                    break;
+                }
+                self.bump();
+            }
+        }
+        self.expect(&TokKind::RBrace, "`}` to close returned-view region")?;
+        Ok(Some(ReturnView::Places(places)))
+    }
+
+    /// Does a return tuple stand at the cursor, after a `fn`'s `→`? A
+    /// parenthesised group with a comma at its own depth, or whose first
+    /// component is named (`(x: A)`), and no `→` after it: `(x: A) → B` is
+    /// still a dependent function type, and `(A → B)` a grouped one.
+    fn at_return_tuple(&self) -> bool {
+        if !matches!(self.peek(), TokKind::LParen) {
+            return false;
+        }
+        let named = matches!(self.nth(1), TokKind::Ident(_)) && matches!(self.nth(2), TokKind::Colon);
+        let mut depth = 0usize;
+        // `D<A, B>`'s comma is not the tuple's: a `<` written tight to its
+        // head opens type arguments (the rule `ty_atom` speculates on).
+        let mut angles = Vec::new();
+        let mut comma = false;
+        let mut i = self.pos;
+        while i < self.toks.len() {
+            match self.toks[i].kind {
+                TokKind::LParen | TokKind::LBrace | TokKind::LBracket | TokKind::LSemantic | TokKind::LAngle => depth += 1,
+                TokKind::RBrace | TokKind::RBracket | TokKind::RSemantic | TokKind::RAngle => depth = depth.saturating_sub(1),
+                TokKind::Lt if self.tight(i) => {
+                    depth += 1;
+                    angles.push(depth);
+                }
+                TokKind::Gt if angles.last() == Some(&depth) => {
+                    angles.pop();
+                    depth -= 1;
+                }
+                TokKind::Comma if depth == 1 => comma = true,
+                TokKind::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return (comma || named) && !matches!(self.nth(i + 1 - self.pos), TokKind::Arrow);
+                    }
+                }
+                TokKind::Eof => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `(x1: T1, x2: &{…} T2, …)` or `(T1, T2, …)` — a return tuple
+    /// ([`TyKind::Tuple`]): every component named, each name in scope in
+    /// the types after it, or none named.
+    fn return_tuple(&mut self) -> R<Ty> {
+        let open = self.expect(&TokKind::LParen, "`(`")?;
+        let mut fields: Vec<TupleField> = Vec::new();
+        loop {
+            let start = self.peek_span();
+            let name = if matches!(self.peek(), TokKind::Ident(_)) && matches!(self.nth(1), TokKind::Colon) {
+                let (name, _) = self.binder_ident("return-tuple component name")?;
+                self.bump(); // `:`
+                Some(name)
+            } else {
+                None
+            };
+            let view = self.returned_view()?;
+            let ty = self.with_eq(false, |p| p.with_record_lit(false, |p| p.ty()))?;
+            let span = start.join(ty.span);
+            if let Some(first) = fields.first()
+                && first.name.is_some() != name.is_some()
+            {
+                return Err(ParseError {
+                    msg: "a return tuple names every component or none: `(lo: u64, hi: u64)` or `(u64, u64)`".into(),
+                    span,
+                });
+            }
+            if let Some(n) = &name
+                && fields.iter().any(|f| f.name.as_ref() == Some(n))
+            {
+                return Err(ParseError { msg: format!("the return tuple names `{n}` twice"), span });
+            }
+            fields.push(TupleField { name, ty, view, span });
+            if !matches!(self.peek(), TokKind::Comma) {
+                break;
+            }
+            self.bump();
+            if matches!(self.peek(), TokKind::RParen) {
+                break;
+            }
+        }
+        let close = self.expect(&TokKind::RParen, "`)` to close the return tuple")?;
+        Ok(Ty { kind: TyKind::Tuple { fields, dependent: true }, span: open.join(close) })
     }
 
     /// `def name<A>: T = e;`, `def name = e;` (docs/metaprogramming/value-definitions-design.md
@@ -3877,6 +3985,19 @@ impl Parser {
     /// method is a candidate no longer, since the arguments' places are what
     /// it updates (the elaborator refuses a `mut self` callee here).
     fn push_expanding_paths(&mut self, stmts: &mut Vec<Stmt>, stmt: Stmt) -> R<()> {
+        // `let (lo, hi) = f(&mut a);` (issues/named-dependent-return-tuples.md):
+        // the call is run and its places rebound under a private name first,
+        // then the answer destructured.
+        let stmt = match stmt {
+            Stmt::LetRecord { fields, expr, span } if self.lends_anywhere(&expr) => {
+                let tmp = self.hygienic("tuple");
+                self.push_expanding_paths(stmts, Stmt::Let { name: tmp.clone(), ty: None, expr, span, opaque: false })?;
+                let expr = Expr { kind: ExprKind::Var(tmp), span };
+                stmts.push(Stmt::LetRecord { fields, expr, span });
+                return Ok(());
+            }
+            stmt => stmt,
+        };
         let Stmt::Let { name, ty, expr, span, opaque: false } = stmt else {
             stmts.push(stmt);
             return Ok(());
@@ -3910,6 +4031,17 @@ impl Parser {
         let receiver = self.mut_receiver(&value);
         stmts.extend(crate::imperative::expand_path_call(tmp, Some((name, ty, &wraps)), value, receiver, span)?);
         Ok(())
+    }
+
+    /// Does `e` lend a place `&mut` anywhere a statement could run it first?
+    fn lends_anywhere(&mut self, e: &Expr) -> bool {
+        let mut probe = e.clone();
+        let mut lifted = Vec::new();
+        let save = self.next_hygienic;
+        let found = !crate::imperative::path_places(&probe).is_empty()
+            || (self.hoist_path_calls(&mut probe, &mut lifted).is_ok() && !lifted.is_empty());
+        self.next_hygienic = save;
+        found
     }
 
     /// Lift every call that lends places `&mut` out of `e` (§24,
@@ -4711,8 +4843,15 @@ impl Parser {
         // `let ⟨a, b⟩ = e;` / `let ⟨a, b, c⟩ = e;` / `let ⟨a, b⟩ <- e;` —
         // positional record destructuring (issues/conjunction-facts-read-by-counting.md).
         // Unambiguous against `let x = …`: a binding name cannot start with `⟨`.
-        if matches!(self.peek(), TokKind::LAngle) {
-            let (ctor_name, pat_span, args) = self.anonymous_constructor_pat()?;
+        // `let (a, b, c) = e;` is the same positional destructuring, spelled
+        // as the tuple a return tuple's value is written
+        // (issues/named-dependent-return-tuples.md).
+        if matches!(self.peek(), TokKind::LAngle | TokKind::LParen) {
+            let (ctor_name, pat_span, args) = if matches!(self.peek(), TokKind::LParen) {
+                self.tuple_pat()?
+            } else {
+                self.anonymous_constructor_pat()?
+            };
             if ctor_name != ANON_CTOR_ONLY {
                 return Err(ParseError {
                     msg: "a destructuring `let ⟨…⟩` pattern is irrefutable and cannot use \
@@ -7346,6 +7485,27 @@ impl Parser {
                     let span = open.join(close);
                     return Ok(Expr { kind: ExprKind::Ascribe { expr: Box::new(e), ty: Box::new(ty) }, span });
                 }
+                // `(e1, e2, …)`: a tuple, the anonymous constructor `⟨e1, e2,
+                // …⟩` of the expected record — a return tuple's above all
+                // (issues/named-dependent-return-tuples.md). A group `(x, y:
+                // A)` never gets here (`at_binder_group` took it).
+                if matches!(self.peek(), TokKind::Comma) {
+                    let mut args = vec![e];
+                    while matches!(self.peek(), TokKind::Comma) {
+                        self.bump();
+                        if matches!(self.peek(), TokKind::RParen) {
+                            break;
+                        }
+                        args.push(self.with_eq(false, |p| p.with_record_lit(false, |p| p.expr()))?);
+                    }
+                    let close = self.expect(&TokKind::RParen, "`)` to close the tuple")?;
+                    let span = open.join(close);
+                    let head = Expr { kind: ExprKind::Var(ANON_CTOR_ONLY.into()), span: open };
+                    return Ok(Expr {
+                        kind: ExprKind::App { head: Box::new(head), args, named: Vec::new(), explicit: false, goal_oriented: false },
+                        span,
+                    });
+                }
                 self.expect(&TokKind::RParen, "`)`")?;
                 Ok(e)
             }
@@ -8000,6 +8160,21 @@ impl Parser {
     /// Pattern counterpart of [`Self::anonymous_constructor_expr`]. Keeping
     /// the same three unspellable constructor sentinels means the elaborator
     /// can resolve both introduction and elimination from the type in hand.
+    /// `(p1, p2, …)` in a `let`: the positional pattern `⟨p1, p2, …⟩`.
+    fn tuple_pat(&mut self) -> R<(String, Span, Vec<Pat>)> {
+        let open = self.expect(&TokKind::LParen, "`(`")?;
+        let mut args = Vec::new();
+        while !matches!(self.peek(), TokKind::RParen) {
+            args.push(self.pat_arg()?);
+            if !matches!(self.peek(), TokKind::Comma) {
+                break;
+            }
+            self.bump();
+        }
+        let close = self.expect(&TokKind::RParen, "`)` to close the tuple pattern")?;
+        Ok((ANON_CTOR_ONLY.into(), open.join(close), args))
+    }
+
     fn anonymous_constructor_pat(&mut self) -> R<(String, Span, Vec<Pat>)> {
         let open = self.expect(&TokKind::LAngle, "`⟨`")?;
         let (name, args) = if matches!(self.peek(), TokKind::Pipe) {

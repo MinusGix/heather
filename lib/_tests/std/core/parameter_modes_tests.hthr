@@ -61,8 +61,8 @@ fn put_front<A>(xs: &mut List<A>, x: A) → A {
 theorem put_front_open<A>(xs: List<A>, x: A): put_front(xs, x).after = Cons(x, xs) { refl }
 
 // ---------------------------------------------------------------------------
-// Several live paths: the values after nest in parameter order, the answer
-// innermost.
+// Several live paths: one flat return tuple, the values after in parameter
+// order and the answer last (issues/named-dependent-return-tuples.md).
 
 fn swap_sum(a: &mut Nat, b: &mut Nat) → Nat {
     let t = a;
@@ -70,18 +70,19 @@ fn swap_sum(a: &mut Nat, b: &mut Nat) → Nat {
     b := t;
     a + b
 }
-theorem swap_sum_kernel(x, y: Nat): swap_sum(x, y) = Mutated(y, Mutated(x, y + x)) { refl }
+theorem swap_sum_kernel(x, y: Nat): swap_sum(x, y) = (y, x, y + x) { refl }
 
 // A run of names shares the mode with the type.
 fn bump_both(a, b: &mut Nat, by: Nat) → True {
     a := a + by;
     b := b + by;
 }
-theorem bump_both_kernel(x, y: Nat): bump_both(x, y, 1) = Mutated(x + 1, Mutated(y + 1, trivial)) { refl }
+theorem bump_both_kernel(x, y: Nat): bump_both(x, y, 1) = (x + 1, y + 1, trivial) { refl }
 
 // Called without `&mut`, a function with live paths gives its record, as
-// `@Fd::read(fd, n)` gives a `mut self` method's.
-theorem swap_sum_record(): swap_sum(1, 2).value.after = 1 { refl }
+// `@Fd::read(fd, n)` gives a `mut self` method's: its components are named
+// after the parameters, and the answer is `value`.
+theorem swap_sum_record(): swap_sum(1, 2).b = 1 ∧ swap_sum(1, 2).a = 2 ∧ swap_sum(1, 2).value = 3 { ⟨refl, ⟨refl, refl⟩⟩ }
 
 // ---------------------------------------------------------------------------
 // Call sites: `&mut place` rebinds the place after the call.
@@ -183,7 +184,7 @@ fn split_count(a: &mut Nat, b: &mut Nat, xs: List<Bool>) → Nat decreases xs.le
         },
     }
 }
-theorem split_count_lit(): split_count(0, 0, [True, False, True]) = Mutated(2, Mutated(1, 3)) { refl }
+theorem split_count_lit(): split_count(0, 0, [True, False, True]) = (2, 1, 3) { refl }
 
 // A loop over words whose state is a path that is not a receiver: lifted
 // as a plain loop, not as a method of the `self` parameter's type.
@@ -220,8 +221,8 @@ fn add_until_zero(a: &mut Nat, b: &mut Nat, xs: List<Nat>) → Bool {
     }
     Bool::True
 }
-theorem add_until_zero_stops(): add_until_zero(0, 0, [3, 4, 0, 5]) = Mutated(7, Mutated(2, Bool::False)) { refl }
-theorem add_until_zero_runs(): add_until_zero(0, 0, [3]) = Mutated(3, Mutated(1, Bool::True)) { refl }
+theorem add_until_zero_stops(): add_until_zero(0, 0, [3, 4, 0, 5]) = (7, 2, Bool::False) { refl }
+theorem add_until_zero_runs(): add_until_zero(0, 0, [3]) = (3, 1, Bool::True) { refl }
 
 // ---------------------------------------------------------------------------
 // `self x: &mut T` spells `mut self x: T`: a method call on a `let mut`
@@ -329,8 +330,8 @@ theorem plain_modes_wrong(): True { by modes_are("plain", [2]) }
 
 // ---------------------------------------------------------------------------
 // A method call lends places (issues/parameter-modes-residue.md): a callee
-// whose receiver is a live path rebinds the receiver from the outermost
-// `Mutated` and the lent places from the ones inside it.
+// whose receiver is a live path rebinds the receiver from the first
+// component of its return tuple and the lent places from the ones after it.
 
 // A function whose first parameter is `&mut`, called as a method of it.
 fn lend_by_method(x, y: Nat) → Nat {
@@ -350,15 +351,15 @@ fn lend_by_fields(t: Two) → Nat {
 }
 theorem lend_by_fields_open(a, b: Nat): lend_by_fields(Two(a, b)) = b * 10 + a { refl }
 
-// `mut self` beside another live path: the receiver comes back outermost,
-// then the lent places in parameter order, the answer innermost.
+// `mut self` beside another live path: the receiver comes back first, then
+// the lent places in parameter order, the answer last, in one flat tuple.
 fn Counter::give(mut self c: Counter, into: &mut Nat, k: Nat) → Nat {
     c := Counter(c.n + k, c.log);
     into := into + c.n;
     k
 }
 theorem give_kernel(c: Counter, a, k: Nat):
-    Counter::give(c, a, k) = Mutated(Counter(c.n + k, c.log), Mutated(a + (c.n + k), k)) { refl }
+    Counter::give(c, a, k) = (Counter(c.n + k, c.log), a + (c.n + k), k) { refl }
 theorem give_modes(): True { by modes_are("Counter::give", [2, 2, 0]) }
 
 fn use_give(c: Counter, a: Nat) → Nat {
@@ -407,7 +408,7 @@ fn Counter::drain(mut self c: Counter, into: &mut Nat, n: Nat) → Nat decreases
         },
     }
 }
-theorem drain_lit(): Counter::drain(Counter(0, []), 0, 2) = Mutated(Counter(2, []), Mutated(1 + 2, 1 + 2)) { refl }
+theorem drain_lit(): Counter::drain(Counter(0, []), 0, 2) = (Counter(2, []), 1 + 2, 1 + 2) { refl }
 
 fn Nat::count_into(a: &mut Nat, b: &mut Nat, n: Nat) → Nat decreases n {
     match n {
@@ -418,7 +419,7 @@ fn Nat::count_into(a: &mut Nat, b: &mut Nat, n: Nat) → Nat decreases n {
         },
     }
 }
-theorem count_into_lit(): Nat::count_into(0, 5, 2) = Mutated(2, Mutated(5, 2)) { refl }
+theorem count_into_lit(): Nat::count_into(0, 5, 2) = (2, 5, 2) { refl }
 
 // ---------------------------------------------------------------------------
 // A dot call threads its receiver where the receiver was written a live path

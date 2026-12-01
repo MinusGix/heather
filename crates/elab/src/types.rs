@@ -136,6 +136,11 @@ impl Types {
     }
 
     pub(crate) fn has_record_field(&self, name: &str) -> bool {
+        // A positional projection (`\0end:k`, `\0pos:i`) reads any record's
+        // field by place ([`crate::inductive::Inductive::field_index`]).
+        if name.starts_with(heather_syntax::FROM_END_FIELD_PREFIX) || name.starts_with(heather_syntax::POSITIONAL_FIELD_PREFIX) {
+            return true;
+        }
         self.tables
             .find(RECORD_FIELDS, name, |layer| layer.record_fields.contains(name).then_some(()))
             .is_some()

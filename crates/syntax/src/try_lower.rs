@@ -153,6 +153,7 @@ fn ty_children(t: &mut Ty, f: &mut impl FnMut(&mut Expr)) {
         TyKind::Vec { elem, len } => { ty_children(elem,f); f(len); }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_children(t,f),
         TyKind::Fn { dom, cod, .. } => { ty_children(dom,f); ty_children(cod,f); }
+        TyKind::Tuple { fields, .. } => for c in fields { ty_children(&mut c.ty,f); },
         _ => {}
     }
 }
@@ -209,6 +210,7 @@ fn ty_visit(t: &Ty, f: &mut impl FnMut(&Expr)) {
         TyKind::Vec { elem, len } => { ty_visit(elem,f); f(len); }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_visit(t,f),
         TyKind::Fn { dom, cod, .. } => { ty_visit(dom,f); ty_visit(cod,f); }
+        TyKind::Tuple { fields, .. } => for c in fields { ty_visit(&c.ty,f); },
         _ => {}
     }
 }

@@ -1,0 +1,43 @@
+---
+title: Returning for-loop writes a semantic image the cache rejects (duplicate designed access path)
+status: open
+labels: [cache,loops]
+area: infrastructure
+created: 2026-12-01
+updated: 2026-12-01
+---
+
+A module whose only function has a `for` loop that `return`s from inside it
+writes a semantic image the cache then refuses on the next run:
+
+```
+cache: stored module `m` is unusable (semantic image was rejected: invalid
+module-image structure: duplicate designed access path) — rebuilding
+```
+
+Minimal reproduction (no `&mut`, no return tuple, nothing but the loop):
+
+```heather
+import logic; import bool; import nat; import list; import option; import tactic;
+
+fn sum_until(acc0: Nat, seen: Nat, xs: List<Nat>) → Bool {
+    let mut acc = acc0;
+    for x in xs {
+        if x = 0 { return Bool::False }
+        acc := acc + x;
+    }
+    Bool::True
+}
+```
+
+Run `heather check --cache` twice: the second run rebuilds every time. The
+same loop without the `return` replays fine. The decoder
+(`crates/elab/src/module_image.rs`, the `DeltaEvent::Access` arm) refuses an
+image that records one designed access path twice; the returning loop's
+lifting (`loops.rs`, the designations in `declarations.rs`'s family loop,
+`f::run::body` and friends) presumably designates the same path twice in one
+module. Correctness is unaffected (the module is re-elaborated), but every
+such module pays a cold elaboration on each cached run.
+
+Found while writing `lib/_tests/lang/return_tuples_tests.hthr`
+([[named-dependent-return-tuples]]), whose `sum_until` hits it.

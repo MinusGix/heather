@@ -1765,10 +1765,18 @@ impl MethodCalls<'_> {
                     },
                     span,
                 };
+                // A call that lends other places too answers a flat return
+                // tuple, the receiver first, whose rest the statements after
+                // this one read from its end (issues/named-dependent-return-tuples.md).
+                let flat = matches!(&call.kind, ExprKind::App { head, .. }
+                    if matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::PATHCALL));
                 stmts.push(Stmt::Let { name: whole.clone(), ty: None, expr: call, span, opaque: false });
-                stmts.push(Stmt::Let { name: receiver, ty: None, expr: field("after"), span, opaque: false });
+                stmts.push(Stmt::Let {
+                    name: receiver, ty: None, expr: field(&heather_syntax::positional_field_name(0)), span, opaque: false,
+                });
                 if !statement {
-                    stmts.push(Stmt::Let { name, ty: None, expr: field("value"), span, opaque: false });
+                    let rest = if flat { var(&whole, span) } else { field("value") };
+                    stmts.push(Stmt::Let { name, ty: None, expr: rest, span, opaque: false });
                 }
                 continue;
             }

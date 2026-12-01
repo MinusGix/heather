@@ -299,6 +299,20 @@ impl Inductive {
         if !self.is_record {
             return None;
         }
+        // `\0end:k`, the `k`-th field from the end: how a call that lends
+        // places `&mut` reads them back, from the `Mutated` pair or a flat
+        // return tuple alike (issues/named-dependent-return-tuples.md).
+        if let Some(k) = name.strip_prefix(heather_syntax::FROM_END_FIELD_PREFIX) {
+            let k: usize = k.parse().ok().filter(|&k| k > 0)?;
+            return self.ctors[0].fields.len().checked_sub(k);
+        }
+        // `\0pos:i`, the `i`-th field: the receiver a `mut self` call
+        // threads, first in the `Mutated` pair and a flat tuple alike.
+        if let Some(i) = name.strip_prefix(heather_syntax::POSITIONAL_FIELD_PREFIX)
+            && let Ok(i) = i.parse::<usize>()
+        {
+            return (i < self.ctors[0].fields.len()).then_some(i);
+        }
         self.ctors[0]
             .fields
             .iter()
@@ -6194,6 +6208,7 @@ pub(crate) fn occurs(t: &Ty, name: &str) -> Option<Span> {
         // costs at worst a rejection, and skipping it would cost positivity.
         TyKind::Fin(len) => expr_mentions(len, name).then_some(t.span),
         TyKind::Squash(inner) => occurs(inner, name),
+        TyKind::Tuple { fields, .. } => fields.iter().find_map(|f| occurs(&f.ty, name)),
         // Modal types (layer m) cannot be field types — they are rejected at
         // elaboration; conservative answers here keep the walkers total.
         TyKind::Ctx | TyKind::TyCode { .. } => None,
@@ -6236,6 +6251,7 @@ pub(crate) fn reject_function_fields(d: &InductiveDecl) -> Result<(), crate::Ela
             TyKind::Named { args, .. } => args.iter().find_map(|a| recursive_fn(a, name)),
             TyKind::Vec { elem, .. } => recursive_fn(elem, name),
             TyKind::Squash(inner) => recursive_fn(inner, name),
+            TyKind::Tuple { fields, .. } => fields.iter().find_map(|f| recursive_fn(&f.ty, name)),
             // Not a `Π` by shape, so not what this check is looking for; a
             // self-occurrence inside it is `occurs`' business.
             TyKind::OfExpr(..) | TyKind::TypeOf(..) => None,

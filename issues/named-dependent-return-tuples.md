@@ -1,11 +1,11 @@
 ---
 title: Surface: named dependent return tuples (and replacing nested `Mutated`)
-status: open
+status: closed
 labels: [surface,ownership]
-area: syntax
+area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-12-01
 ---
 
 Two surface features want the same return-position form:
@@ -25,3 +25,21 @@ Two surface features want the same return-position form:
 2. **Lowering:** Desugar to a generated anonymous/per-declaration `record` (or nested dependent Σ with named projections) so kernel proofs access `.lo`, `.hi`, `.f` cleanly without a new kernel former.
 3. **Destructuring:** `let (a, b, c) = e;` and `let (lo, hi, f) = field(line, k);` in blocks.
 4. **Unify `&mut` returns:** Migrate `Mutated<A, Mutated<B, R>>` onto the flat named-tuple return convention once `loops.rs`, `measure.rs`, and `path_calls.rs` are updated together.
+
+## Log
+
+- 2026-12-01: Landed. Grammar: `→ (x1: T1, …)` and `→ (T1, T2)` in `fn` results
+  (`TyKind::Tuple`, `Parser::at_return_tuple`), `&{…}`/`&` views per component,
+  the tuple expression `(e1, e2)` (sugar for `⟨e1, e2⟩`), and `let (a, b) = e;`
+  (positional `LetRecord`, also over a call that lends places `&mut`).
+  Lowering: `crates/elab/src/return_tuples.rs` turns each tuple into a record
+  `f#ret` declared beside `f`, applied to the type and value parameters its
+  components mention (renaming a parameter where a component shares its name),
+  before any entry point elaborates the module. Several `&mut` parameters now
+  return one flat tuple `(a, b, value)`; call sites read the places from the
+  end (`\0end:k`, `Inductive::field_index`), and statements/measure/path-call
+  checks and the `owned` reflector accept it. Tests:
+  `lib/_tests/lang/return_tuples_tests.hthr`, `crates/syntax/tests/return_tuples.rs`,
+  `crates/syntax/tests/fmt.rs`, tree-sitter fixture `return-tuples.hthr`.
+  Left over: [[return-tuple-follow-ups]]. Found on the way:
+  [[returning-loop-duplicate-access-image]] (pre-existing).

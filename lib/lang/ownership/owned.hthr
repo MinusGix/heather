@@ -726,8 +726,12 @@ fn count_writes(ps: List<body::Param>) → Nat {
     match ps { Nil => 0, Cons(p, rest) => match p.mode { ByWrite => 1 + count_writes(rest), _ => count_writes(rest) } }
 }
 
-// Peel `n_writes` nested `Mutated<T, R>` layers from a return type to find the inner result type `R`.
-fn peel_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
+// Two written parameters or more: the result is one flat return tuple
+// (issues/named-dependent-return-tuples.md) rather than a `Mutated` pair.
+fn several(k: Nat) → Bool { match k { Zero => False, Succ(j) => match j { Zero => False, Succ(_) => True } } }
+
+// Peel `k` (zero or one) `Mutated<T, R>` layers from a return type.
+fn peel_one_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
     match k {
         Zero => pure(h),
         Succ(k1) => whnf(h).bind(λ cw => match cw {
@@ -735,7 +739,7 @@ fn peel_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
             Accepted(hw) => view(hw).bind(λ v => match v {
                 HGlobal(_, gn, args) => match str_same(base_name(gn), "Mutated") {
                     True => match args {
-                        Cons(_, Cons(r, Nil)) => peel_mutated_ty(k1, r),
+                        Cons(_, Cons(r, Nil)) => peel_one_mutated_ty(k1, r),
                         _ => fail("`owned`: unexpected `Mutated` type arity", []),
                     },
                     False => fail("`owned`: expected `Mutated` return type, got `" ++ gn ++ "`", []),
@@ -743,6 +747,26 @@ fn peel_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
                 _ => fail("`owned`: expected `Mutated` return type", []),
             }),
         }),
+    }
+}
+
+// The inner result type `R` of a return type with `n_writes` written
+// parameters: one is `Mutated<T, R>`, and several are one flat return tuple of
+// the values after and the answer last, whose last field's type is `R`.
+fn peel_mutated_ty(k: Nat, h: Handle) → Tac<Handle> {
+    match several(k) {
+        True => ctors(h).bind(λ cs => match cs {
+            Accepted(Cons(ci, Nil)) => match ci.fields.rev() {
+                Cons(last, _) => match last.ty {
+                    Some(t) => pure(t),
+                    None => fail("`owned`: a `&mut` return tuple's answer type depends on its other fields", []),
+                },
+                Nil => fail("`owned`: an empty `&mut` return tuple", []),
+            },
+            Accepted(_) => fail("`owned`: expected a `&mut` return tuple", []),
+            Refused(why) => fail(why, []),
+        }),
+        False => peel_one_mutated_ty(k, h),
     }
 }
 
@@ -863,6 +887,70 @@ fn as_field_proj(h: Handle) → Tac<Option<FieldProj>> {
 
 // Unwrap `.value` / `.after` projections on a `Mutated` call result.
 record MutProj { target: Handle, depth: Nat, want_after: Bool }
+
+fn count_write_modes(ms: List<tactic::ParamMode>) → Nat {
+    match ms {
+        Nil => 0,
+        Cons(m, rest) => match m { ByRead => count_write_modes(rest), ByMove => count_write_modes(rest), ByWrite => 1 + count_write_modes(rest) },
+    }
+}
+
+// The field `fname` of a call's flat return tuple, by position: the `i`-th
+// written parameter's value after, or the answer last.
+fn flat_slot(fs: List<FieldInfo>, fname: String, call: Handle, i: Nat) → Option<MutProj> {
+    match fs {
+        Nil => None,
+        Cons(f, rest) => match str_same(f.name, fname) {
+            True => match rest { Nil => Some(MutProj(call, i, False)), Cons(_, _) => Some(MutProj(call, i, True)) },
+            False => flat_slot(rest, fname, call, i + 1),
+        },
+    }
+}
+
+fn flat_field(call: Handle, fname: String) → Tac<Option<MutProj>> {
+    let cv <- view(call);
+    match cv {
+        HGlobal(g, _, _) => {
+            let cm <- modes(g);
+            match cm {
+                Accepted(ms) => match several(count_write_modes(ms)) {
+                    True => {
+                        let ct <- infer(Hd(call));
+                        match ct {
+                            Accepted(ty) => ctors(ty).bind(λ cs => match cs {
+                                Accepted(cis) => match cis {
+                                    Cons(ci, more) => match more { Nil => pure(flat_slot(ci.fields, fname, call, 0)), Cons(_, _) => pure(None) },
+                                    Nil => pure(None),
+                                },
+                                Refused(_) => pure(None),
+                            }),
+                            Refused(_) => pure(None),
+                        }
+                    },
+                    False => pure(None),
+                },
+                Refused(_) => pure(None),
+            }
+        },
+        _ => pure(None),
+    }
+}
+
+// A field read `call.fname` of a call whose callee has several written
+// parameters, which returns one flat return tuple rather than nested
+// `Mutated` pairs (issues/named-dependent-return-tuples.md). `None` for any
+// other field read.
+fn flat_projection(h: Handle) → Tac<Option<MutProj>> {
+    let v <- view(h);
+    match v {
+        HField(inner, fname, args) => match args { Nil => flat_field(inner, fname), Cons(_, _) => pure(None) },
+        HGlobal(_, gn, args) => match args {
+            Cons(inner, more) => match more { Nil => flat_field(inner, base_name(gn)), Cons(_, _) => pure(None) },
+            Nil => pure(None),
+        },
+        _ => pure(None),
+    }
+}
 
 fn peel_mut_proj(fuel: Nat, h: Handle, depth: Nat, want_after: Bool) → Tac<MutProj> {
     match fuel {
@@ -1273,11 +1361,25 @@ fn reflect_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: Handle)
 // Statement-level reflection, parameterized by the expression reflector `go`
 // (so a loop met inside an expression can reflect its own body).
 
-// Peel `n_writes` nested `Mutated(after, val)` wrappers from the return term,
-// returning `(written_handles_in_order, inner_result_handle)`.
+// Peel the return term of a function with `n_writes` written parameters:
+// one `Mutated(after, val)`, or for several the flat return tuple `(after₁,
+// …, afterₙ, val)` (issues/named-dependent-return-tuples.md), returning
+// `(written_handles_in_order, inner_result_handle)`.
 record PeeledRet { written: List<Handle>, inner: Handle }
 
-fn peel_mutated(k: Nat, h: Handle) → Tac<PeeledRet> {
+// The last `k + 1` of a constructor's arguments, split into the first `k`
+// and the last (a record's value parameters, if any, come before them).
+fn split_flat(k: Nat, args: List<Handle>) → Option<PeeledRet> {
+    match args.rev() {
+        Cons(val, rest) => match rest.take(k).len().same(k) {
+            True => Some(PeeledRet(rest.take(k).rev(), val)),
+            False => None,
+        },
+        Nil => None,
+    }
+}
+
+fn peel_one_mutated(k: Nat, h: Handle) → Tac<PeeledRet> {
     match k {
         Zero => pure(PeeledRet(Nil, h)),
         Succ(k1) => whnf(h).bind(λ cw => match cw {
@@ -1285,14 +1387,14 @@ fn peel_mutated(k: Nat, h: Handle) → Tac<PeeledRet> {
             Accepted(hw) => view(hw).bind(λ v => match v {
                 HCtor(_, _, cn, args) => match str_same(base_name(cn), "Mutated") {
                     True => match args {
-                        Cons(after, Cons(val, Nil)) => peel_mutated(k1, val).bind(λ p => pure(PeeledRet(Cons(after, p.written), p.inner))),
+                        Cons(after, Cons(val, Nil)) => peel_one_mutated(k1, val).bind(λ p => pure(PeeledRet(Cons(after, p.written), p.inner))),
                         _ => fail("`owned`: unexpected `Mutated` arity", []),
                     },
                     False => fail("`owned`: expected `Mutated` return for `&mut` parameter, got `" ++ cn ++ "`", []),
                 },
                 HGlobal(_, gn, args) => match str_same(base_name(gn), "Mutated") {
                     True => match args {
-                        Cons(after, Cons(val, Nil)) => peel_mutated(k1, val).bind(λ p => pure(PeeledRet(Cons(after, p.written), p.inner))),
+                        Cons(after, Cons(val, Nil)) => peel_one_mutated(k1, val).bind(λ p => pure(PeeledRet(Cons(after, p.written), p.inner))),
                         _ => fail("`owned`: unexpected `Mutated` arity", []),
                     },
                     False => fail("`owned`: expected `Mutated` return for `&mut` parameter, got `" ++ gn ++ "`", []),
@@ -1300,6 +1402,27 @@ fn peel_mutated(k: Nat, h: Handle) → Tac<PeeledRet> {
                 _ => fail("`owned`: expected `Mutated` return for `&mut` parameter", []),
             }),
         }),
+    }
+}
+
+fn peeled_flat(k: Nat, args: List<Handle>) → Tac<PeeledRet> {
+    match split_flat(k, args) {
+        Some(p) => pure(p),
+        None => fail("`owned`: expected a `&mut` return tuple for the written parameters", []),
+    }
+}
+
+fn peel_mutated(k: Nat, h: Handle) → Tac<PeeledRet> {
+    match several(k) {
+        True => whnf(h).bind(λ cw => match cw {
+            Refused(why) => fail(why, []),
+            Accepted(hw) => view(hw).bind(λ v => match v {
+                HCtor(_, _, _, args) => peeled_flat(k, args),
+                HGlobal(_, _, args) => peeled_flat(k, args),
+                _ => fail("`owned`: expected a `&mut` return tuple for the written parameters", []),
+            }),
+        }),
+        False => peel_one_mutated(k, h),
     }
 }
 
@@ -2120,13 +2243,16 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                             let mp <- peel_mut_proj(16, h, 0, False);
                             reflect_mut_proj(go, e, mp)
                         },
-                        False => {
+                        False => flat_projection(h).bind(λ ofl => match ofl {
+                          Some(mp) => reflect_mut_proj(go, e, mp),
+                          None => {
                             let ofr <- reflect_field_read(go, e, recv_h, fname);
                             match ofr {
                                 Some(rv) => pure(rv),
                                 None => fail("`owned`: unknown field `" ++ fname ++ "`", []),
                             }
-                        },
+                          },
+                        }),
                     },
                     Cons(_, _) => fail("`owned`: unsupported applied field `" ++ fname ++ "`", []),
                 },

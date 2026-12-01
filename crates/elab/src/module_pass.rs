@@ -182,7 +182,8 @@ impl ModulePassMut<'_> {
         // Parse time is its own column: it is not elaboration, and a frontend
         // regression in one is not a regression in the other
         // (`docs/infrastructure/instrumentation-design.md` §5).
-        let file = stats::timed(stats::Timer::Parse, || parse_file(src))?;
+        let mut file = stats::timed(stats::Timer::Parse, || parse_file(src))?;
+        crate::return_tuples::expand(&mut file.items)?;
         let lint_source = lint::Source::new(src, self.policy.lint_profile);
         self.enter_module(module, &file, src)?;
         DeltasMut(self).slice_enter(module);
@@ -495,10 +496,13 @@ impl ModulePassMut<'_> {
         src: &str,
         deferred_failed: &mut bool,
     ) -> Vec<ElabError> {
-        let file = match stats::timed(stats::Timer::Parse, || parse_file(src)) {
+        let mut file = match stats::timed(stats::Timer::Parse, || parse_file(src)) {
             Ok(f) => f,
             Err(e) => return vec![e.into()],
         };
+        if let Err(e) = crate::return_tuples::expand(&mut file.items) {
+            return vec![e];
+        }
         let lint_source = lint::Source::new(src, self.policy.lint_profile);
         if let Err(e) = self.enter_module(module, &file, src) {
             return vec![e];

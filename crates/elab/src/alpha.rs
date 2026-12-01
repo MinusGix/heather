@@ -60,6 +60,7 @@ pub(crate) fn rename_ty(t: &mut Ty, from: &str, to: &str) {
         }
         TyKind::Vec { elem, len } => { rename_ty(elem, from, to); rename_expr(len, from, to); }
         TyKind::Squash(inner) => rename_ty(inner, from, to),
+        TyKind::Tuple { fields, .. } => for f in fields { rename_ty(&mut f.ty, from, to) },
         TyKind::Fn { binder, dom, cod, .. } => {
             if binder.as_deref() == Some(from) { *binder = Some(to.to_string()); }
             rename_ty(dom, from, to);
@@ -333,6 +334,7 @@ impl Deshadow {
             TyKind::Named { args, .. } => for a in args { self.ty(a); },
             TyKind::Vec { elem, len } => { self.ty(elem); self.expr(len); }
             TyKind::Squash(inner) | TyKind::Code { ty: inner, .. } => self.ty(inner),
+            TyKind::Tuple { fields, .. } => for f in fields { self.ty(&mut f.ty) },
             TyKind::Fn { binder, dom, cod, .. } => {
                 self.ty(dom);
                 let depth = self.env.len();
