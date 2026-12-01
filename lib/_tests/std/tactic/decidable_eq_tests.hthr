@@ -1,0 +1,121 @@
+// Probes of `generate decidable_eq(T);` (lib/std/tactic/derive.hthr) and of
+// the Prop/Bool reflection kit it plugs into (`Reflects`,
+// lib/std/core/bool.hthr; `all_bit`/`any_bit`/`member`,
+// lib/std/data/list.hthr): issues/bool-prop-reflection-kit.md. Tests, not
+// library: nothing imports this module.
+
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import derive;
+
+// A recursive, multi-constructor inductive: `same` recurses on it.
+inductive Tm { Var(n: Nat), App(f: Tm, a: Tm), Lam(body: Tm), Hole }
+
+generate decidable_eq(Tm);
+
+theorem tm_same_closed(): Tm::App(Tm::Var(1), Tm::Hole).same(Tm::App(Tm::Var(1), Tm::Hole)) = True { refl }
+theorem tm_differ_closed(): Tm::App(Tm::Var(1), Tm::Hole).same(Tm::App(Tm::Var(2), Tm::Hole)) = False { refl }
+
+// The laws, at open values.
+theorem tm_self(t: Tm): t.same(t) = True { t.same_self() }
+theorem tm_sound(s, t: Tm, h: s.same(t) = True): s = t { s.same_sound(t, h) }
+theorem tm_ne(s, t: Tm, h: s.same(t) = False): s ≠ t { s.ne_of_same(t, h) }
+
+// `if s = t` decides by the derived instance, whose bit is `same`.
+fn tm_eq_count(s, t: Tm) → Nat { if s = t { 1 } else { 0 } }
+theorem tm_eq_count_same(): tm_eq_count(Tm::Lam(Tm::Hole), Tm::Lam(Tm::Hole)) = 1 { refl }
+theorem tm_eq_count_differ(): tm_eq_count(Tm::Lam(Tm::Hole), Tm::Hole) = 0 { refl }
+
+// A fieldless enum.
+inductive Mode { Read, Write, Exec }
+
+generate decidable_eq(Mode);
+
+theorem mode_differ(): Mode::Read.same(Mode::Exec) = False { refl }
+theorem mode_decide(): Mode::Write = Mode::Write { decide }
+theorem mode_decide_ne(): Mode::Write ≠ Mode::Read { decide }
+
+// A record with nested decidable fields: another derived type, `Nat`,
+// `Int` and `Bool`.
+record Cell { tag: Nat, mode: Mode, body: Tm, delta: Int, live: Bool }
+
+generate decidable_eq(Cell);
+
+theorem cell_sound(c, d: Cell, h: c.same(d) = True): c = d { c.same_sound(d, h) }
+theorem cell_closed(): Cell(1, Mode::Read, Tm::Hole, -3, True).same(Cell(1, Mode::Read, Tm::Hole, -3, True)) = True { refl }
+theorem cell_differ(): Cell(1, Mode::Read, Tm::Hole, -3, True).same(Cell(1, Mode::Read, Tm::Hole, -3, False)) = False { refl }
+
+// A polymorphic container's decider reaches a derived type through `DecEq`.
+theorem list_of_derived(): List::Cons(Mode::Read, [Mode::Exec]) = List::Cons(Mode::Read, [Mode::Exec]) { decide }
+
+// ---------------------------------------------------------------------------
+// Refusals.
+
+inductive Fun { Fun(f: Nat → Nat) }
+
+// expect-error: is a function, which no Boolean equality decides
+generate decidable_eq(Fun);
+
+inductive Sized { Sized(n: Nat, v: Fin(n)) }
+
+// expect-error: a field of `Sized` mentions an earlier field
+generate decidable_eq(Sized);
+
+// A field whose type has no `same` and laws in scope: refused, naming the
+// field and the type.
+inductive Holder { Holder(s: String) }
+
+// expect-error: which has no `String::same` with its laws in scope
+generate decidable_eq(Holder);
+
+// A second run declares the same names again.
+// expect-error: the generated `Mode::same` was refused
+generate decidable_eq(Mode);
+
+// ---------------------------------------------------------------------------
+// The reflection kit: a guard built from `same`, `&&`, `||`, `!`, `all_bit`,
+// `any_bit` and `member` reflects the proposition built from `=`, `∧`, `∨`,
+// `¬`, `∀ Mem` and `∃ Mem`.
+
+theorem and_reflects(a, b: Mode, s, t: Tm): Reflects(a = b ∧ s = t, a.same(b) && s.same(t)) {
+    reflects_and(a.same_reflects(b), s.same_reflects(t))
+}
+
+theorem or_not_reflects(a, b: Mode, n, m: Nat): Reflects(a = b ∨ ¬(n = m), a.same(b) || !n.same(m)) {
+    reflects_or(a.same_reflects(b), reflects_not(n.same_reflects(m)))
+}
+
+theorem all_reflects(xs: List<Mode>): Reflects((a: Mode) → Mem(a, xs) → a = Mode::Read, xs.all_bit(λ a => a.same(Mode::Read))) {
+    xs.all_bit_reflects(λ a => a.same(Mode::Read), λ a => a.same_reflects(Mode::Read))
+}
+
+theorem any_reflects(xs: List<Int>): Reflects(Exists(λ (a: Int) => Mem(a, xs) ∧ a = 0), xs.any_bit(λ a => a.same(0))) {
+    xs.any_bit_reflects(λ a => a.same(0), λ a => a.same_reflects(0))
+}
+
+theorem tm_member_reflects(xs: List<Tm>, t: Tm): Reflects(Mem(t, xs), xs.member(t, Tm::same)) {
+    xs.member_reflects(t, Tm::same, Tm::same_reflects)
+}
+
+// Read either way: a closed guard proves its proposition, and a proposition
+// proves its guard.
+theorem member_closed(): Mem(Mode::Exec, [Mode::Read, Mode::Exec]) {
+    reflects_elim([Mode::Read, Mode::Exec].member_reflects(Mode::Exec, Mode::same, Mode::same_reflects), trivial)
+}
+
+theorem all_from_prop(xs: List<Mode>, h: (a: Mode) → Mem(a, xs) → a = Mode::Read): xs.all_bit(λ a => a.same(Mode::Read)).IsTrue() {
+    reflects_intro(all_reflects(xs), h)
+}
+
+theorem bool_same(a, b: Bool, h: a.same(b) = True): a = b { reflects_elim(a.same_reflects(b), Bool::is_true_of_eq(h)) }
+
+// Negative control: a guard reflects its own proposition, not another.
+// expect-error(mismatch)
+theorem wrong_reflects(a, b: Mode): Reflects(a ≠ b, a.same(b)) { a.same_reflects(b) }
