@@ -41,7 +41,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | Issue | Kind | Freq | Payoff | Effort | Why it's worth picking up |
 |---|---|---:|---:|:-:|---|
 | [[record-composition-and-partial-patterns]] | Syntax | 4 | 3 | M | `VEnt { mode := Writing, .. }` punning/wildcard patterns + `extends` for layered invariants. |
-| [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Fixes superlinear elaboration/kernel cost when matching nested `Exists` results. |
+| [[nested-exists-match-cost]] | Perf | 3 | 3 | M | Done 2026-12-01: matching nested `Exists` results costs what projections do; the residual is [[exists-chain-projection-types-copied]]. |
 
 ---
 
