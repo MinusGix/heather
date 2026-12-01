@@ -5829,6 +5829,7 @@ impl HostMut<'_> {
                 default: None,
                 origin: heather_syntax::ast::ParamOrigin::Written,
                 symbol: None,
+                mode: heather_syntax::ast::ParamMode::Read,
                 span,
             })
             .collect();
