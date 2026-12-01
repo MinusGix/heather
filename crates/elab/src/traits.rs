@@ -954,11 +954,11 @@ pub(crate) struct Ren {
 }
 
 impl Ren {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    fn insert(&mut self, from: String, to: String) {
+    pub(crate) fn insert(&mut self, from: String, to: String) {
         self.names.insert(from, to);
     }
 
@@ -1026,7 +1026,7 @@ fn ren(m: &Ren, n: &str) -> String {
     m.names.get(n).cloned().unwrap_or_else(|| n.to_string())
 }
 
-fn rename_ty(m: &Ren, t: &Ty) -> Ty {
+pub(crate) fn rename_ty(m: &Ren, t: &Ty) -> Ty {
     if let TyKind::Named { name, args } = &t.kind
         && args.is_empty()
         && let Some(image) = m.tys.get(name)
@@ -1071,7 +1071,7 @@ fn rename_ty(m: &Ren, t: &Ty) -> Ty {
     Ty { kind, span: t.span }
 }
 
-fn rename_expr(m: &Ren, e: &Expr) -> Expr {
+pub(crate) fn rename_expr(m: &Ren, e: &Expr) -> Expr {
     use ExprKind::*;
     let kind = match &e.kind {
         Var(n) => match m.exprs.get(n) {
@@ -1858,6 +1858,7 @@ impl ClassesMut<'_> {
             is_record: true,
             is_codata: false,
             index: None,
+            extends: Vec::new(),
             span: d.span,
         };
         self.elab_inductive(&ind)?;

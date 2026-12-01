@@ -1,0 +1,132 @@
+// Record composition (docs/language/surface-records.md §6.4,
+// issues/record-extends.md): `record R extends P, Q { … }` flattens the
+// parents' fields ahead of R's own, and `R::P(r)` rebuilds the parent, so
+// `r.P().f` is `r.f` by conversion and lemmas about `P` apply. Tests, not
+// library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import nat; import list;
+
+record Frame { base: Nat, words: Nat }
+
+record Budget { spent: Nat, cap: Nat, ok: spent <= cap }
+
+// Two parents, then an own field that mentions an inherited one.
+record Region extends Frame, Budget {
+    top: Nat,
+    above: base <= top,
+}
+
+fn region() → Region {
+    Region { base: 1, words: 4, spent: 2, cap: 3, ok: omega(), top: 5, above: omega() }
+}
+
+// The inherited fields are ordinary fields: projection computes.
+theorem region_base(): region().base = 1 { refl }
+theorem region_cap(): region().cap = 3 { refl }
+theorem region_top(): region().top = 5 { refl }
+
+// The positional constructor takes the flattened order, parents first.
+theorem region_positional(): Region(1, 4, 2, 3, omega(), 5, omega()).words = 4 { refl }
+
+// The projection reduces to the field, at a neutral record.
+theorem frame_base(r: Region): r.Frame().base = r.base { refl }
+theorem budget_cap(r: Region): r.Budget().cap = r.cap { refl }
+theorem projection_spelled(r: Region): Region::Frame(r) = r.Frame() { refl }
+
+// The projection is the parent rebuilt from the child's fields (η).
+theorem frame_rebuilt(r: Region): r.Frame() = Frame(r.base, r.words) { refl }
+
+// A lemma about the parent applies to the projection, and its statement
+// reads back at the child's field.
+theorem spent_below(b: Budget): b.spent < b.cap + 1 { omega(b.ok) }
+theorem region_spent(r: Region): r.spent < r.cap + 1 { spent_below(r.Budget()) }
+fn slack(b: Budget) → Nat { b.cap - b.spent }
+theorem region_slack(r: Region): slack(r.Budget()) = r.cap - r.spent { refl }
+
+// Patterns, punning and update reach inherited fields directly.
+fn base_and_top(r: Region) → Nat {
+    let { base, top, .. } = r;
+    base + top
+}
+fn cap_of(r: Region) → Nat { match r { Region { cap, .. } => cap } }
+theorem cap_of_is(): cap_of(region()) = 3 { refl }
+theorem base_and_top_is(): base_and_top(region()) = 6 { refl }
+fn moved(r: Region) → Region { r with { words = 9 } }
+theorem moved_words(): moved(region()).words = 9 { refl }
+theorem moved_keeps(r: Region): moved(r).base = r.base { refl }
+
+// Transitive: a grandparent's projection is generated too, and composing the
+// projections agrees with it.
+record Hall extends Region { doors: Nat }
+theorem hall_frame(h: Hall): h.Frame().words = h.words { refl }
+theorem hall_region(h: Hall): h.Region().Frame() = h.Frame() { refl }
+
+// A diamond: `Frame` reached through both parents contributes once.
+record Left extends Frame { l: Nat }
+record Right extends Frame { r: Nat }
+record Both extends Left, Right { b: Nat }
+fn both() → Both { Both { base: 1, words: 2, l: 3, r: 4, b: 5 } }
+theorem both_base(): both().base = 1 { refl }
+theorem both_left(x: Both): x.Left().base = x.Right().base { refl }
+theorem both_frame(x: Both): x.Left().Frame() = x.Frame() { refl }
+
+// Parameters: the parents are instantiated at the record's own.
+record Pair<A> { fst: A, snd: A }
+record Bounded(n: Nat) { lo: Nat, lo_le: lo <= n }
+record Tagged<A>(n: Nat) extends Pair<A>, Bounded(n) { tag: A }
+fn tagged() → Tagged<Nat>(5) {
+    Tagged { fst: 1, snd: 2, lo: 3, lo_le: omega(), tag: 7 }
+}
+theorem tagged_snd(): tagged().snd = 2 { refl }
+theorem tagged_pair<A>(n: Nat, t: Tagged<A>(n)): t.Pair().fst = t.fst { refl }
+theorem tagged_bound(n: Nat, t: Tagged<Nat>(n)): t.Bounded().lo <= n { t.Bounded().lo_le }
+
+// An inherited default fills an inherited field the literal leaves out.
+record Opts { k: Nat := 3 }
+record Run extends Opts { m: Nat }
+fn run() → Run { Run { m: 1 } }
+theorem run_default(): run().k = 3 { refl }
+
+// `as tag`: one real field, reached through the tag, with no projection.
+record Two extends Frame, Frame as spare { gap: Nat }
+fn two() → Two { Two { base: 1, words: 2, spare: Frame { base: 3, words: 4 }, gap: 0 } }
+theorem two_spare(): two().spare.base = 3 { refl }
+theorem two_base(): two().base = 1 { refl }
+
+// For record_extends_client_tests: a parent whose field type names `Frame`,
+// which the client declares again.
+record Kept { frame: Frame, n: Nat }
+
+// Controls.
+
+record Other { base: Nat }
+
+// expect-error: field `base` of `Clash` is inherited from both `Frame` and `Other`, which are unrelated
+record Clash extends Frame, Other { c: Nat }
+
+// expect-error: `Redeclare` already has a field `words` inherited from `Frame`
+record Redeclare extends Frame { words: Nat }
+
+// expect-error: `Twice` inherits `Bounded` at two instantiations (`Bounded(a)` and `Bounded(b)`)
+record Twice(a: Nat, b: Nat) extends Bounded(a), Bounded(b) { c: Nat }
+
+// expect-error: an `extends` argument must be one of `Computed`'s own value parameters
+record Computed(n: Nat) extends Bounded(n + 1) { c: Nat }
+
+// expect-error: an `extends` argument must be one of `Concrete`'s own type parameters
+record Concrete extends Pair<Nat> { c: Nat }
+
+// expect-error: `Captured` inherits a field `lo` from `Bounded(n)`, and `lo` is also one of `Captured`'s parameters
+record Captured(n: Nat, lo: Nat) extends Bounded(n) { c: Nat }
+
+// expect-error: `Option` is not a record
+record FromInductive extends Option<Nat> { c: Nat }
+
+// expect-error: `Missing` is not a record in scope
+record FromNothing extends Missing { c: Nat }
+
+// expect-error: `Bounded` takes 1 value argument(s), 0 given
+record Unapplied extends Bounded { c: Nat }
+
+// expect-error: `TagClash` already has a parent field `spare`
+record TagClash extends Frame as spare { spare: Nat }

@@ -30,7 +30,7 @@ use heather_kernel::rc::{Mark, Rc};
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::term::{LocalCtx, LocalSubst, LocalVar, Term, Type};
-use heather_syntax::{Arm, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
+use heather_syntax::{Arm, ClassRef, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
 
 use crate::names::{NameKind, Scope, qkey};
 use crate::sum_layout::{Child, Layout};
@@ -172,6 +172,20 @@ pub(crate) struct Inductive {
     /// view at index constructor `k` of the family's index type, the group's
     /// generated `D#member`. Empty for every other declaration.
     pub members: Vec<Member>,
+    /// `record R extends P(…), Q { … }` (docs/language/surface-records.md §6.4):
+    /// every **untagged** ancestor whose fields the record holds flattened,
+    /// each written in the record's own parameter names with its declaration
+    /// key as the name — a parent's ancestors (deduplicated), then the parent,
+    /// in written order. What a record extending this one inherits as its
+    /// own ancestors, and what an `R::P` projection is generated for. A
+    /// tagged parent (`as q`) is one ordinary field and is not listed. Empty
+    /// for every other declaration.
+    pub ancestors: Vec<ClassRef>,
+    /// Parallel to the record constructor's fields when [`Self::ancestors`]
+    /// is not empty: the ancestor that declared each field, as an index into
+    /// it, or `None` for one of the record's own (a tag field included).
+    /// Empty otherwise, meaning every field is the record's own.
+    pub field_owner: Vec<Option<usize>>,
 }
 
 /// One member of a mutual group (docs/inductives/mutual-inductive-design.md §2): a
@@ -1045,8 +1059,19 @@ impl Elaborator {
     /// and assign its nominal tag. Nothing is emitted here — an inductive has
     /// no kernel counterpart of its own; it is lowered at each use (§2).
     pub(crate) fn elab_inductive(&mut self, d: &InductiveDecl) -> R<()> {
+        if !d.extends.is_empty() {
+            return crate::record_extends::RecordsMut(self).elab_extending_record(d);
+        }
         InductivesMut(self).elab_inductive_members(d, Vec::new())
     }
+}
+
+/// What `extends` adds to a record's registration ([`Inductive::ancestors`],
+/// [`Inductive::field_owner`]); empty for every other declaration.
+#[derive(Default)]
+pub(crate) struct Lineage {
+    pub ancestors: Vec<ClassRef>,
+    pub field_owner: Vec<Option<usize>>,
 }
 
 impl InductivesMut<'_> {
@@ -1058,6 +1083,28 @@ impl InductivesMut<'_> {
         d: &InductiveDecl,
         members: Vec<Member>,
     ) -> R<()> {
+        self.elab_inductive_lineage(d, members, Lineage::default())
+    }
+
+    /// [`Self::elab_inductive_members`] for a record whose `extends` has
+    /// already been flattened into `d` (`record_extends.rs`), carrying what
+    /// the flattening learned.
+    pub(crate) fn elab_inductive_lineage(
+        &mut self,
+        d: &InductiveDecl,
+        members: Vec<Member>,
+        lineage: Lineage,
+    ) -> R<()> {
+        if !d.extends.is_empty() {
+            return err(
+                format!(
+                    "`{}` writes `extends`, which only a `record` declared on its own takes \
+                     (docs/language/surface-records.md §6.4)",
+                    d.name
+                ),
+                d.span,
+            );
+        }
         if NameLookup(self).own_declares(&d.name, &[NameKind::Inductive, NameKind::Global]) {
             return err(format!("duplicate name `{}`", d.name), d.span);
         }
@@ -1561,6 +1608,8 @@ impl InductivesMut<'_> {
             skel,
             co_index,
             members,
+            ancestors: lineage.ancestors,
+            field_owner: lineage.field_owner,
         });
         // A tier-2 declaration's lowering can fail on what the declaration
         // *says* — a function domain with no code, domains at two levels
@@ -5969,6 +6018,8 @@ fn shape_of(d: &InductiveDecl, ctors: &[Ctor], tag: u32, scope: Rc<Scope>) -> In
         skel: None,
         co_index: Vec::new(),
         members: Vec::new(),
+        ancestors: Vec::new(),
+        field_owner: Vec::new(),
     }
 }
 

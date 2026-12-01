@@ -243,6 +243,7 @@ mod sealing;
 // (`docs/elaborator/projected-tuple-tower-design.md` §11, `probes/README.md@ef3961a`): the
 // value-graph counter that priced the naming, and the readback itself. Both
 // are inert unless `HEATHER_RB` is set.
+mod record_extends;
 mod recursion;
 mod registered;
 mod representations;
