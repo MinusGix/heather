@@ -912,7 +912,9 @@ impl<B: Values> Interpreted<B> {
             }
             decls.push(DeclView {
                 theorem: form == 0,
-                value: form == 2 || form == 3 || form == 4,
+                // An instance with parameters is a function of them, its
+                // instance's value binders (`publish_instance_member`).
+                value: form == 2 || form == 4 || (form == 3 && params.is_empty()),
                 instance,
                 registered,
                 source: None,
@@ -5381,22 +5383,6 @@ impl Host<'_> {
         if d.value && !d.params.is_empty() {
             return Err(at("a value (`AsValue`) takes no parameters; a function is `AsFunction`".into()));
         }
-        let instance = match &d.instance {
-            None => None,
-            Some((class, args, index)) => {
-                let args = args
-                    .iter()
-                    .map(|a| self.reify_ty(run, a, 0))
-                    .collect::<Result<Vec<_>, Fault>>()
-                    .map_err(|f| at(format!("its instance's type argument: {}", f.msg())))?;
-                let args = args
-                    .into_iter()
-                    .map(|(t, l)| run.committed_ty(&t).map(|t| (t, l)))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| at("its instance's type argument mentions a hole nothing solved".into()))?;
-                Some((class.clone(), args, index.clone()))
-            }
-        };
         let mut parent = 0;
         let mut params = Vec::with_capacity(d.params.len());
         for &(x, implicit) in &d.params {
@@ -5413,6 +5399,27 @@ impl Host<'_> {
             params.push((shown, implicit, (*entry.ty).clone(), entry.level.clone()));
             parent = s;
         }
+        // An instance's type arguments live under its parameters, which are
+        // the instance's value binders (`instance(x: A) C<F(x)>`).
+        let instance = match &d.instance {
+            None => None,
+            Some(_) if !d.params.is_empty() && d.params.iter().any(|&(_, implicit)| implicit) => {
+                return Err(at("an instance's parameters are its value binders, explicit in its function".into()));
+            }
+            Some((class, args, index)) => {
+                let args = args
+                    .iter()
+                    .map(|a| self.reify_ty(run, a, parent))
+                    .collect::<Result<Vec<_>, Fault>>()
+                    .map_err(|f| at(format!("its instance's type argument: {}", f.msg())))?;
+                let args = args
+                    .into_iter()
+                    .map(|(t, l)| run.committed_ty(&t).map(|t| (t, l)))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| at("its instance's type argument mentions a hole nothing solved".into()))?;
+                Some((class.clone(), args, index.clone()))
+            }
+        };
         let (result, level) = self.reify_ty(run, &d.result, parent).map_err(|f| at(format!("its statement: {}", f.msg())))?;
         let m = run.world();
         let body = self.reify(run, &d.body, parent).map_err(|f| at(format!("its body: {}", f.msg())))?;
@@ -5489,7 +5496,7 @@ impl HostMut<'_> {
         self.scoped(|s| s.host_leaves.get_mut(), Some(state), |me| if registered { me.elab_registered_def(&decl) } else { me.elab_decl(&decl) })?;
         match &m.instance {
             None => Ok(()),
-            Some(instance) => self.publish_instance_member(&m.name, instance, psi, span),
+            Some(instance) => self.publish_instance_member(&m.name, &m.params, instance, psi, span),
         }
     }
 
@@ -5498,9 +5505,18 @@ impl HostMut<'_> {
     /// same instance written in source (so its key, its coherence and its
     /// index spelling are the ordinary checks). The type arguments are
     /// leaves standing for the types the generator built.
+    ///
+    /// A member with parameters is a function of them, and its instance
+    /// takes them as value binders: `instance(x: A, …) class<args…> { field
+    /// := name(x, …).field, … }`, the binders' types and the arguments
+    /// leaves under the binders before them (a derived
+    /// `Decide<F(x̄)>`, `derive.hthr`'s `decidable`). An argument spelled
+    /// by a leaf is keyed by the head of the type it holds
+    /// (`Classes::host_leaf_carrier`).
     fn publish_instance_member(
         &mut self,
         name: &str,
+        params: &[(String, bool, Type, Level)],
         (class, args, index): &(String, Vec<(Type, Level)>, Vec<String>),
         psi: usize,
         span: Span,
@@ -5523,13 +5539,27 @@ impl HostMut<'_> {
             return err(format!("`{name}` is to be an instance of `{class}`, which is not a class in scope"), span);
         };
         let var = |n: &str| Expr { kind: ExprKind::Var(n.to_string()), span };
+        let n = params.len();
+        let value = || match n {
+            0 => var(name),
+            _ => Expr {
+                kind: ExprKind::App {
+                    head: Box::new(var(name)),
+                    args: params.iter().map(|(x, _, _, _)| var(x)).collect(),
+                    named: Vec::new(),
+                    explicit: false,
+                    goal_oriented: false,
+                },
+                span,
+            },
+        };
         let fields = info
             .fields
             .iter()
             .filter_map(|f| f.name.clone())
             .map(|field| InstanceField {
                 expr: Expr {
-                    kind: ExprKind::Dot { recv: Box::new(var(name)), name: field.clone(), tyargs: Vec::new(), args: None, named: Vec::new() },
+                    kind: ExprKind::Dot { recv: Box::new(value()), name: field.clone(), tyargs: Vec::new(), args: None, named: Vec::new() },
                     span,
                 },
                 name: field,
@@ -5542,25 +5572,41 @@ impl HostMut<'_> {
         // because an instance's key reads the carrier's head off its
         // spelling: an arrow is keyed as an arrow (`#Fn`), a leaf by nothing.
         let leaf = |k: usize| Ty { kind: TyKind::Named { name: format!("{LEAF}{k}"), args: Vec::new() }, span };
-        let mut fills: Vec<(Held, usize)> = Vec::new();
+        let mut fills: Vec<(Held, usize)> =
+            params.iter().enumerate().map(|(k, (_, _, t, l))| (Held::Type(t.clone(), l.clone()), k)).collect();
+        let valparams = params
+            .iter()
+            .enumerate()
+            .map(|(k, (x, _, _, _))| heather_syntax::ast::Param {
+                name: x.clone(),
+                ty: leaf(k),
+                implicit: true,
+                is_self: false,
+                solver: None,
+                default: None,
+                origin: heather_syntax::ast::ParamOrigin::Written,
+                symbol: None,
+                span,
+            })
+            .collect();
         let mut spelled = Vec::with_capacity(args.len());
         for (t, l) in args {
             match t {
                 Type::Pi { dom_level, cod_level, dom, cod } => {
                     let k = fills.len();
-                    fills.push((Held::Type((**dom).clone(), dom_level.clone()), 0));
-                    fills.push((Held::Type((**cod).clone(), cod_level.clone()), 1));
+                    fills.push((Held::Type((**dom).clone(), dom_level.clone()), n));
+                    fills.push((Held::Type((**cod).clone(), cod_level.clone()), n + 1));
                     spelled.push(Ty { kind: TyKind::Fn { binder: None, implicit: false, dom: Box::new(leaf(k)), cod: Box::new(leaf(k + 1)) }, span });
                 }
                 _ => {
                     spelled.push(leaf(fills.len()));
-                    fills.push((Held::Type(t.clone(), l.clone()), 0));
+                    fills.push((Held::Type(t.clone(), l.clone()), n));
                 }
             }
         }
         let decl = InstanceDecl {
             tyvars: Vec::new(),
-            valparams: Vec::new(),
+            valparams,
             class: ClassRef {
                 name: class.clone(),
                 args: spelled,
