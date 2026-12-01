@@ -425,6 +425,10 @@ pub(crate) struct DynamicScope {
     /// read (`omega_cert::split_bool_guards`), one entry per round: the
     /// omegas inside a round do not read them again.
     pub(crate) omega_settled_guards: RefCell<Vec<Vec<String>>>,
+    /// Set for the extent of an `omega_only(h…)` call: what of its context
+    /// the facts are read from (`omega_cert::local_fact_entries`). `None`
+    /// for every other call, which reads every fact in scope.
+    pub(crate) omega_only: RefCell<Option<Rc<crate::omega_cert::Narrowing>>>,
     /// How many `ring` certificates are being checked above this point
     /// (`ring.rs`): their library names resolve as `omega`'s do.
     pub(crate) ring_depth: Cell<usize>,
@@ -459,6 +463,7 @@ pub(crate) struct ScopeCells {
     host_leaves: Option<Rc<RefCell<host::Leaves>>>,
     omega_depth: usize,
     omega_settled_guards: Vec<Vec<String>>,
+    omega_only: Option<Rc<crate::omega_cert::Narrowing>>,
     ring_depth: usize,
     mut_call_site: Option<Span>,
 }
@@ -491,6 +496,7 @@ impl DynamicScope {
             host_leaves,
             omega_depth,
             omega_settled_guards,
+            omega_only,
             ring_depth,
             mut_call_site,
             tested_site: _,
@@ -509,6 +515,7 @@ impl DynamicScope {
             host_leaves: host_leaves.borrow().clone(),
             omega_depth: omega_depth.get(),
             omega_settled_guards: omega_settled_guards.borrow().clone(),
+            omega_only: omega_only.borrow().clone(),
             ring_depth: ring_depth.get(),
             mut_call_site: mut_call_site.get(),
         }
@@ -528,6 +535,7 @@ impl DynamicScope {
         *self.host_leaves.borrow_mut() = cells.host_leaves;
         self.omega_depth.set(cells.omega_depth);
         *self.omega_settled_guards.borrow_mut() = cells.omega_settled_guards;
+        *self.omega_only.borrow_mut() = cells.omega_only;
         self.ring_depth.set(cells.ring_depth);
         self.mut_call_site.set(cells.mut_call_site);
     }

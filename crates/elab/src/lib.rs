@@ -3288,7 +3288,7 @@ impl Elaborator {
                 // The proof-search tactics are checking forms too: met where
                 // nothing is expected, the name is not a missing import
                 // (`issues/checking-tactic-in-inference-position-diagnostic.md`).
-                if matches!(name, "omega" | "ring" | "linarith" | "nlinarith" | "bv_omega" | "positivity") {
+                if matches!(name, "omega" | "omega_only" | "ring" | "linarith" | "nlinarith" | "bv_omega" | "positivity") {
                     let call = if matches!(name, "bv_omega" | "positivity") {
                         name.to_string()
                     } else {

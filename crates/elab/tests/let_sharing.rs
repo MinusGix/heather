@@ -1,9 +1,9 @@
-//! How much of a block `let`'s value the elaborated body shares
-//! (issues/elaborated-let-sharing-lost.md). A `let` is an alias: each use
-//! splices a clone of the value's root node, whose children are the value's
-//! own, so the body is a DAG linear in the source — one extra root per extra
-//! use, never a copy of the subtree under it. This pins that bound; a fix
-//! that makes every use the value's own node lowers the count to zero.
+//! A block `let`'s value is one node at all its uses in the elaborated body
+//! (issues/elaborated-let-sharing-lost.md): each use splices a clone of the
+//! value's root, and `heather_kernel::subst::reshare` puts the value itself
+//! back at every such copy. Counted from the kernel side, by address, as a
+//! complement to lib/_tests/std/tactic/tactic_sharing_tests.hthr's count
+//! through the tactic host.
 
 use heather_elab::Elaborator;
 use heather_kernel::term::{GlobalBinding, Term};
@@ -29,12 +29,12 @@ fn copied_applications(t: &Term) -> usize {
 }
 
 #[test]
-fn a_let_chain_copies_at_most_each_root() {
+fn a_let_chain_holds_each_value_once() {
     // Each value used twice by the next: a tree of 2⁴ leaves, three lets.
     let body = last_body(
         "fn pair(a: Nat, b: Nat) -> Nat { a }\n\
          fn chain(x: Nat) -> Nat { let a = pair(x, x); let b = pair(a, a); let c = pair(b, b); pair(c, c) }",
     );
     let copies = copied_applications(&body);
-    assert!(copies <= 3, "{copies} copied applications: a let's value is copied below its root");
+    assert_eq!(copies, 0, "a let's value is held at {copies} more addresses than one");
 }

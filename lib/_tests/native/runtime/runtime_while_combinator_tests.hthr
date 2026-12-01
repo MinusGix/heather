@@ -153,8 +153,11 @@ runtime fn down(n: u64) → u64 {
 // Which loops are loop nodes (docs/language/loop-combinator-design.md
 // §6.9): a `while` the elaborator wrote, over a word or over a record of
 // words (its fields read before the node), is one `Tm::Loop`, its code one
-// `Until`. One written by hand is refused above. `there_and_back`'s first loop is read twice, once for `x` and
-// once for `y`'s start.
+// `Until`. One written by hand is refused above. `there_and_back`'s first
+// loop is one node though two places read it (`x`, and `y`'s start): a
+// block's `let` value is one shared subterm, which the reflector meets once
+// (issues/elaborated-let-sharing-lost.md; it was read twice, three nodes,
+// while each use was a copy).
 fn nodes_in(t: Tm) → Nat {
     match t {
         Let(e, b) => nodes_in(e) + nodes_in(b),
@@ -176,7 +179,7 @@ fn iterates_in(t: Tm) → Nat {
 theorem drop_to_node(): Pair(nodes_in(drop_to::rt.body), iterates_in(drop_to::rt.body)) = Pair(1, 0) { refl }
 theorem halve_gap_node(): Pair(nodes_in(halve_gap::rt.body), iterates_in(halve_gap::rt.body)) = Pair(1, 0) { refl }
 theorem count_up_node(): Pair(nodes_in(count_up::rt.body), iterates_in(count_up::rt.body)) = Pair(1, 0) { refl }
-theorem there_and_back_nodes(): Pair(nodes_in(there_and_back::rt.body), iterates_in(there_and_back::rt.body)) = Pair(3, 0) { refl }
+theorem there_and_back_nodes(): Pair(nodes_in(there_and_back::rt.body), iterates_in(there_and_back::rt.body)) = Pair(2, 0) { refl }
 theorem bits_of_node(): Pair(nodes_in(bits_of::rt.body), iterates_in(bits_of::rt.body)) = Pair(1, 0) { refl }
 theorem fib_node(): Pair(nodes_in(fib::rt.body), iterates_in(fib::rt.body)) = Pair(1, 0) { refl }
 

@@ -41,8 +41,9 @@ Companion docs:
   Decide equality with a Bool function and state `same(a, b) = True`.
 - **A computed value is shared only by closure identity.** Two textual
   copies are two evaluations, and so are two reads of one `let`: the
-  elaborator puts the value wherever the name is read
-  ([[elaborated-let-sharing-lost]]; a planner that read its `let`s twice
+  value is one node at every read ([[elaborated-let-sharing-lost]]), but
+  the evaluator computes it at each ([[let-sharing-workarounds-remeasure]];
+  a planner that read its `let`s twice
   per level of nesting was the memory of
   [[compile-x86-certificate-memory]]). What is computed once is an
   argument: bind it with `have x = v;` (the same β-redex as
@@ -217,8 +218,18 @@ Companion docs:
   inline cost more than its lemma and the call together: state it as a
   lemma over bare numbers, as `step_before_back` and `moved_clear` in
   `word_map_laws.hthr` are. `omega(h, …)` names the load-bearing facts (an `Exists`'s
-  `.proof` is read only when named); whether it should read *only* those is
-  [[omega-listed-facts-only]], an open decision.
+  `.proof` is read only when named) and still reads the rest.
+- **In a deep context, `omega_only(h, …)`.** It reads only the facts it
+  lists, parameters included, and what its own certificate binds (the
+  negated goal, a split's branches, a listed guard's parts); bare
+  `omega_only` is the goal alone ([[omega-listed-facts-only]]). Neither the
+  unrelated facts' unfolding nor the subtraction split's six choices are
+  spent on what it does not name: six inline calls under forty `Rat`
+  inequalities went from seconds to the cost of the same calls with none
+  in scope. It replaces hoisting a one-line `omega` into a lemma of its
+  own. Where it is stuck, the missing fact is one the list leaves out: a
+  `match`'s arm equation and an `if`'s guard are facts like any other, so
+  name them.
 - **Remainders by a literal with subtractions inside are its costly
   shape.** `(s + 4 - j) % 4` is a subtraction split under a quotient atom,
   and the real shadow fails on integrality, so each leaf is a CutSat case

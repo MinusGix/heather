@@ -516,6 +516,37 @@ Three things fall out of `let` being an *alias* rather than a binder
    today (`lib.rs:683-690`), now reachable from a block expression too. The
    `meta fn` body path (`elab_meta_decl`) is a separate walk; whether a block
    expression is admitted *inside* a `code { … }` payload is settled by §7.2.
+4. **The value is one node at all its uses** (2026-12-01,
+   issues/elaborated-let-sharing-lost.md). A use hands the term being built
+   a *copy of the value's root* (`Alias::splice`; the elaborator builds
+   terms by value), so for a while each use was a node of its own, with only
+   the value's children shared: one node per use, linear, but a reader keyed
+   on identity (the tactic host's handles, the kernel's memos) met the value
+   once per use. `Alias::splice` now records the value it hands out with the
+   declaration being elaborated (`context::SplicedValues`), and the finished
+   body goes through `heather_kernel::subst::reshare`, which replaces every
+   copy of a recorded value's root by the value (the same syntax: each
+   replacement is `==` to what it replaces). A copy is found by its form and
+   one child's address, which a copy shares with its value, then confirmed
+   by `==`, whose children compare by address first. Types are not walked: an
+   application's `dom` and `cod` are mostly a statement copied out, large and
+   shared already, and walking them cost a body more than it restored. What
+   is not restored is the same computation written twice without a `let`:
+   sharing is the `let`'s, not a pass that merges equal terms. Only the
+   body's values are recorded, not the statement's: a body holds the
+   statement's subterms (a `refl` at it, a motive), and one restored in the
+   body but not in the statement left the gate comparing two differently
+   shared copies of a doubling chain, exponential in its length
+   (`let_and_blocks::two_equal_let_chains_compare_once_per_link`). Within a
+   body, a value in a type annotation keeps its copies, so the comparison
+   of a term with its annotation walks the chain once (linear) where it
+   used to meet the very same nodes. On the lexer's whole closure the
+   kernel's exact counters did not move (conversion misses, equality pairs
+   and evaluator steps within half a percent), the gate's time with them;
+   the pass itself costs a few percent of body elaboration. What it bought
+   there is a reflector that meets a value once: `there_and_back`'s first
+   loop is one loop node, not two. `lib/_tests/std/tactic/tactic_sharing_tests.hthr`
+   counts handles.
 
 **The exhaustive walks the new node must join**, found by grepping every
 `match &e.kind` with no catch-all (this is the checklist, not a guess):
