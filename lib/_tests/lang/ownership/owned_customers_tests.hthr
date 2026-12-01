@@ -4,7 +4,8 @@
 // each verified end to end — reflected into `body::Func` (its loops lifted
 // as functions of the program), checked by `checker.hthr`, placed by
 // `placement.hthr`, run on `bytes_level::run`, and lowered by
-// `Program::lower` to x86 code with `owned::plan_program`'s registers.
+// `Program::lower` to x86 code at the bytes level's register plan
+// (`Program::plan`, bytes_level_plan.hthr).
 import logic;
 import bool;
 import nat;
@@ -18,6 +19,7 @@ import owned;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
+import bytes_level_plan;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir_lower;
@@ -38,7 +40,7 @@ fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool,
 }
 
 fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
-    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => owned::lower_planned(q))).is_some()
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
 }
 
 fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }

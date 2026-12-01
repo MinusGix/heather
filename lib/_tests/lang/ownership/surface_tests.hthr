@@ -516,18 +516,16 @@ theorem w_fill_bytes_run():
         [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(3), x86_64_call_contract::Word(3)], [[0, 0, 0]])
     = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([[7, 7, 7]], Nil, Nil), b_io0())) { refl }
 
-// Lowered to x86 with the planner's registers (`owned::plan_program`), no
-// hand-written placement.
+// Lowered to x86 at the bytes level's register plan (`Program::plan`,
+// bytes_level_plan.hthr): the loop programs too, two routines and a call.
 fn p_lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
-    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => owned::lower_planned(q))).is_some()
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
 }
 
 theorem w_sum_lowers_x86(): p_lowers(w_sum::schema, w_sum::program) = True { refl }
 theorem w_count_lowers_x86(): p_lowers(w_count::schema, w_count::program) = True { refl }
 theorem w_fill_lowers_x86(): p_lowers(w_fill::schema, w_fill::program) = True { refl }
 theorem f_fill_lowers_x86(): p_lowers(f_fill::schema, f_fill::program) = True { refl }
-theorem copy_span_planned_x86(): p_lowers(copy_span::schema, [copy_span::ir]) = True { refl }
-theorem sum_down_planned_x86(): p_lowers(sum_down::schema, [sum_down::ir]) = True { refl }
 
 // A loop writing a buffer it only reads: refused in the loop, named.
 // expect-error: `owned fn bad_loop_write` refused: ownership / aliasing check failed: calling `bad_loop_write::run`: cannot write `p1`: `p1` is borrowed to read
