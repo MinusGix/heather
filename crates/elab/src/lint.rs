@@ -62,6 +62,10 @@ pub enum Lint {
     /// What a tactic says about a run that succeeded (`tactic::say`): an
     /// account a reader acts on, such as the lemmas `grind_report` used.
     TacticReport,
+    /// A relation (or a truncating `/`) whose operands are all numerals, read
+    /// at `Nat` by the numeral default while the symbol is designated at
+    /// other carriers too (issues/all-numeral-relations-default-to-nat.md).
+    NumeralDefaultCarrier,
 }
 
 impl Lint {
@@ -81,6 +85,7 @@ impl Lint {
             Self::RecursionMeaning => "recursion-meaning",
             Self::InexactLiteral => "inexact-literal",
             Self::TacticReport => "tactic-report",
+            Self::NumeralDefaultCarrier => "numeral-default-carrier",
         }
     }
 }
@@ -114,6 +119,18 @@ impl<'a> Source<'a> {
 
     fn written(&self, span: Span) -> &'a str {
         &self.text[span.start..span.end]
+    }
+
+    /// Does `span` hold written all-numeral operator notation (`0 < 1`,
+    /// `(1 + 0) < 1`)? A [`Lint::NumeralDefaultCarrier`] raised on a term a
+    /// tactic synthesized (`split_all`'s literal comparisons) carries a span
+    /// into that tactic's own text, which lands anywhere in the file.
+    pub fn holds_numeral_notation(&self, span: Span) -> bool {
+        let Some(text) = self.text.get(span.start..span.end) else { return false };
+        text.chars().any(|c| c.is_ascii_digit())
+            && text.chars().all(|c| {
+                c.is_ascii_digit() || c.is_whitespace() || "()_+-*/%<=>≤≥≈".contains(c)
+            })
     }
 
     fn item_tokens(&self, item: &Item) -> impl Iterator<Item = &Tok> {

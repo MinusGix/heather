@@ -1,241 +1,196 @@
-# Heather — working notes for Claude
+# Heather — working notes for agents
 
-Notes for one area sit beside it and load when a session works there:
-`crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`, `crates/linked/CLAUDE.md`,
-`perf/CLAUDE.md`. This file holds what every round needs.
+Area-specific notes sit beside the crates they cover and apply when working
+there: `crates/elab/CLAUDE.md`, `crates/kernel/CLAUDE.md`,
+`crates/linked/CLAUDE.md`, `perf/CLAUDE.md`.
 
-## Rails: every run is capped
+## How to read this file
 
-- **Run tests only via `scripts/test`** (wraps `cargo test` in `ulimit -v/-t`
-  plus a thread cap). Never run bare `cargo test`: a runaway test or a
-  Debug-formatted kernel term can OOM the whole machine, not just the process.
-- **Cap every direct `heather` run too**: deep conversion workloads are
-  memory-superlinear. `target/release/heather check --limits dev <file>`
-  (8 GiB of address space, 120 CPU-s, no core), loosening deliberately per
-  run (`--limits dev,cpu=600`, `memory=16G`) — never uncapped. Every
-  subcommand takes `--limits`, and `HEATHER_LIMITS=dev` in the environment
-  does the same; it is off unless asked for, so it stays out of commands
-  written for users (`crates/cli/src/limits.rs`). Keep `core=0` (in `dev`):
-  a process killed at the rail otherwise writes a core of its full size.
-  `cargo` and anything that is not `heather` still takes the shell's
-  `ulimit`.
-  - **To probe one declaration**: `--cache --only <item> --timings f.tsv`
-    elaborates and gates just it over a replayed prefix
-    (`docs/infrastructure/check-only-design.md`; the run is labelled and `scripts/timings`
-    refuses to diff it against a whole run).
-  - **A run killed at the rail still leaves its attribution**: a `--timings`
-    table is appended as scopes close, and `<stem>.open.tsv` beside it names
-    the declaration that was running; `compile-x86` leaves the
-    certificate being checked as `<out>.certificate.unchecked.hthr`.
-  - After editing the compiler's Rust, `--cache --accept-stale-images` replays
-    the library's module images instead of re-elaborating them (the fast
-    lane's trade; drop the flag for a final check).
-- **Builds link with mold** (`.cargo/config.toml`), which reserves ~8 GiB of
-  address space per link, so build (`cargo … --no-run`) *before* entering a
-  `ulimit -v` cap; the scripts already do. A capped command that still has to
-  link fails with `mold: cannot reserve … bytes of virtual memory`.
-- **Never run `cargo fmt`** (any scope): the repo is deliberately not
-  rustfmt-formatted (`issues/fmt-not-enforced-decision.md`); a formatting pass
-  buries the real diff under thousands of lines of churn. Match the
-  surrounding style by hand.
+- **Hard rails (§1) are non-negotiable** — they prevent machine-wide OOMs,
+  corrupted builds, or massive git churn.
+- **Everything else (§2–§5) is working defaults and context, not dogma.** Use
+  engineering judgment. If a default doesn't fit the problem you're actually
+  solving, adapt it and explain why.
+- **Optimize for the real goal, not a literalist reading of a prompt or
+  checklist.** If you hit an obvious bug, spec gap, or awkward design flaw
+  while implementing, fix it directly (with a test if appropriate) and track
+  what you changed, rather than building a fragile workaround to stay strictly
+  inside an initial plan.
+- **Be willing to file issues (`scripts/issue`).** When you hit a language
+  wart, missing tactic capability, confusing diagnostic, or perf trap that
+  forces a workaround, file (or update) an issue so it gets fixed at the root
+  instead of calcifying into folklore. See `docs/agent-policy.md` for how
+  dependency requests and workaround markers work.
+- **Writing Heather proofs or library code?** Read **`docs/proof-guide.md`**
+  first (concise map of tactics and surface syntax) so you don't hand-roll
+  boilerplate the language already automates.
 
-## Which test lane
+---
 
-| What the round is doing | Run |
+## 1. Hard rails
+
+These exist because violating them breaks the machine or the repo:
+
+- **Run Rust tests only via `scripts/test`**, never bare `cargo test`.
+  `scripts/test` wraps `cargo test` in `ulimit -v/-t` and a thread cap; a
+  runaway test or unbounded term check can OOM the whole machine.
+- **Cap every direct `heather` run with `--limits`**: deep conversion workloads
+  are memory-superlinear. Default to `target/release/heather <cmd> --limits dev`
+  (8 GiB address space, 120 CPU-s, `core=0`), loosening deliberately per run
+  (`--limits dev,cpu=600`, `memory=16G`) when needed — never uncapped.
+  `HEATHER_LIMITS=dev` does the same; keep `--limits` out of user-facing docs.
+  Keep `core=0` so a killed process doesn't dump an 8+ GiB core file.
+  Non-`heather` binaries (like `cargo`) still need shell `ulimit` if run directly.
+- **Build before entering `ulimit -v`**: `.cargo/config.toml` links with `mold`,
+  which reserves ~8 GiB virtual address space per link. Build (`cargo … --no-run`)
+  before applying `ulimit -v` (`scripts/test` already handles this); otherwise
+  linking fails with `mold: cannot reserve … bytes of virtual memory`.
+- **Never run `cargo fmt`** (at any scope): the Rust code is intentionally not
+  rustfmt-formatted (`issues/fmt-not-enforced-decision.md`). Match surrounding
+  style by hand. (For `.hthr` files, do use `scripts/fmt`.)
+- **Never share `CARGO_TARGET_DIR` across worktrees**: Cargo's mtime checks
+  will clobber/rebuild the other worktree. Share caches via `HEATHER_CACHE_DIR`
+  instead (`issues/shared-cache-dir.md`), which moves the semantic, native, CLI,
+  and `decl-cache` stores out of `target/`.
+- **Don't hand-edit generated closures or linked bindings**:
+  - `// lib-closure: …` module lists in Rust are maintained by
+    `scripts/lib-closures --fix` (run after adding imports; `scripts/test` checks it).
+  - `crates/linked/generated/*.s` and `*.rs` are regenerated by `scripts/linked`
+    (see `crates/linked/CLAUDE.md`).
+
+---
+
+## 2. Testing and iteration defaults
+
+Pick the lane that matches the blast radius of your change (adjust upward if
+you suspect wider fallout; `scripts/test` header and
+`docs/infrastructure/testing-architecture-design.md` explain the exact cuts):
+
+| Change kind | Typical verification |
 |---|---|
-| Docs-only or issue-only change | no suite at all |
-| Inner loop while editing | `scripts/test --fast` |
-| A round's **final** verification; any change touching `lib/`, the kit or the generators | `scripts/test --pr` |
-| A change to what the elaborator infers | plain `scripts/test`, or the library sweep, before it merges |
-| A change to the image format, the caches or the loader (`crates/cache`, `crates/cli/src/semantic.rs`) | plain `scripts/test` |
-| A change to the kernel's traversals or bounds memo | `scripts/test --long` (own target dir) as a sweep, not a gate |
+| Docs-only or issue-only | No suite (`scripts/issue check` for tracker edits) |
+| Inner loop while editing | `scripts/test --fast` (or targeted `-p <pkg> --test <name>`) |
+| Final check for most rounds; changes touching `lib/`, kit, or generators | `scripts/test --pr` |
+| Changes to what the elaborator infers (motives, unifier, instances, defaults, tactics/rewrites already used in `lib/`) | Plain `scripts/test`, or full library sweep without `--accept-stale-images` |
+| Changes to image format, caches, or loader (`crates/cache`, `crates/cli/src/semantic.rs`) | Plain `scripts/test` |
+| Changes to kernel traversals or bounds memo | `scripts/test --long` (own target dir) as a sweep |
 
-The header of `scripts/test` says exactly what each lane runs and skips; why
-the lanes are cut this way is `docs/infrastructure/testing-architecture-design.md`.
-
-- **`--fast` and `--pr` replay semantic images an earlier compiler build
-  wrote** instead of re-elaborating unchanged library modules (a module
-  whose dependency changed in a way it did not observe has its image moved,
-  `docs/infrastructure/module-interface-cutoff-design.md`). Plain
-  `scripts/test` is the exact image policy, which re-elaborates every library
-  module after a compiler edit; it is the nightly master sentinel's lane, so
-  run it yourself only for the two rows above that name it.
-- **The kernel's slow self-checks are off by default in every lane**
-  (`crates/kernel/src/checks.rs`): a sample of them was most of a `runtime
-  fn` generator module's check under the test profile
-  (`issues/kernel-self-check-cost-on-skipped-terms.md`). The kernel's
-  property tests and `--long` run them in full;
-  `HEATHER_KERNEL_SELF_CHECKS=sampled` or `full` turns them on for one
-  `heather` run.
-- **`--fast`** also skips the whole-library acceptance tests, the mutation
-  controls and the native x86 certificate gates
-  (`crates/cli/tests/native*.rs`): the `SKIP` list in `scripts/test`.
-- **`--pr`** runs only the test files its diff from `origin/master` can
-  affect, and one smoke of the native gates unless the diff touches what they
-  check. `HEATHER_PR_AFFECTED=all` and `HEATHER_PR_NATIVE=all` force the rest.
+Useful mechanics:
+- **Stale image replay**: `--fast` and `--pr` replay cached semantic images for
+  unchanged library modules (via interface cutoff,
+  `docs/infrastructure/module-interface-cutoff-design.md`), so they won't catch
+  an elaborator inference change breaking an existing library proof. In direct
+  CLI runs after Rust edits, `--cache --accept-stale-images` gives the same
+  fast inner loop; drop it for final checks.
+- **Targeted unit test packages**: `heather-kernel-lib` and `heather-elab-lib`
+  compile at opt-level 3 while `heather-kernel` / `heather-elab` keep
+  integration tests at opt-level 0. Kernel unit tests are
+  `-p heather-kernel-lib --lib`; elab unit tests are
+  `-p heather-elab-unit --lib` (not `-p heather-elab --lib`).
+- **Reading suite output**: look for the closing `== suite: N passed, … ==`
+  line. `INCOMPLETE` means a test binary died (usually the ulimit), not a
+  smaller green suite. Run full suites in the background rather than
+  sleep-polling.
+- **Probing one declaration**: `--cache --only <mod::item> --timings f.tsv`
+  elaborates and gates just that item over a replayed prefix
+  (`docs/infrastructure/check-only-design.md`). Even if a run hits a limit rail,
+  `--timings` keeps closed scopes and `<stem>.open.tsv` names the declaration
+  that was running; `compile-x86` writes `<out>.certificate.unchecked.hthr`.
+- **Kernel workers & self-checks**: the kernel gate defaults to 8 workers
+  (`HEATHER_KERNEL_WORKERS` / `--kernel-workers`), while `scripts/test` runs
+  children at width 1; compare item timings only at matching widths. Slow
+  kernel self-checks (`crates/kernel/src/checks.rs`) are off in fast/PR lanes
+  and on in `--long` / property tests (`HEATHER_KERNEL_SELF_CHECKS=sampled` or
+  `full` enables them for a single run).
+- **PR lane overrides**: `HEATHER_PR_AFFECTED=all` and `HEATHER_PR_NATIVE=all`
+  widen `--pr` when diff-based selection is too narrow.
   `HEATHER_PR_BASE=<ref>` measures the round from that ref instead of
-  `origin/master`: for a round on top of a long-lived branch, the branch's
-  last verified commit, so the round runs what it can affect and not what the
-  whole branch can. The branch's own merge is still verified against
+  `origin/master` (for a round on a long-lived branch: the branch's last
+  verified commit); the branch's own merge is still verified against
   `origin/master`.
-- **A change to what the elaborator infers re-elaborates the whole library
-  before it merges**: motive synthesis, the unifier, instance choice,
-  defaults, any tactic or rewrite the library already calls. The fast and PR
-  lanes replay unchanged library modules after a compiler edit, so they cannot
-  see a proof the change moved. Run plain `scripts/test`, or the sweep: every
-  `lib/**/*.hthr` through `heather check --cache --expectations` with the new
-  release binary and no `--accept-stale-images`, capped per file, three at a
-  time. Group failures by the location of their first error: most are
-  importers of one broken module.
+- **Cloud prebuild**: `scripts/session-start` may be prebuilding in the
+  background (`target/session-prebuild.log`), so a first `scripts/test` waiting
+  on Cargo's lock is normal (`HEATHER_NO_PREBUILD=1` disables it).
 
-## Running the suite
+---
 
-- The suite ends with one `== suite: N passed, … ==` line; read that rather
-  than grepping and summing. `INCOMPLETE` means a test binary died (usually
-  the ulimit) and the counts are partial, not a smaller green suite.
-- Run the full suite **in the background** and do doc/bookkeeping work while
-  it runs; don't sleep-poll it.
-- **The kernel and elab libraries are packages of their own**:
-  `heather-kernel-lib` and `heather-elab-lib` (`crates/*-lib/Cargo.toml`,
-  pointing at `crates/kernel/src` and `crates/elab/src`; crate names still
-  `heather_kernel`/`heather_elab`). They build at opt-level 3; `heather-kernel`
-  and `heather-elab` keep the integration tests and benches at the dev
-  profile's opt-level 0, so `-p heather-elab --test X` is unchanged. Cargo
-  applies a package's opt-level to all its targets, which is why
-  (`issues/fresh-container-compile-cost.md`). The kernel's unit tests are
-  `-p heather-kernel-lib --lib`; elab's are `-p heather-elab-unit --lib`, not
-  `-p heather-elab --lib`.
-- **The kernel gate runs eight workers by default** (`HEATHER_KERNEL_WORKERS`,
-  `--kernel-workers`); item timings compare only at the same width, and
-  `HEATHER_KERNEL_WORKERS=1` isolates one item. **`scripts/test` runs its
-  children at width one** (the runner already parallelises targets, and the
-  CPU rail counts every worker thread), so suite timings are width-one
-  timings; an explicit `HEATHER_KERNEL_WORKERS` still wins. The suite's
-  per-process address-space rail is 6 GiB.
-- **`HEATHER_CACHE_DIR`** moves every suite and gate store (the semantic,
-  native and CLI image stores, `decl-cache`, and `heather check --cache`'s
-  default) out of `target/`, so worktrees of this repo can share them
-  (`issues/shared-cache-dir.md`). Never point two worktrees at one
-  `CARGO_TARGET_DIR`: Cargo's mtime freshness then runs the other's build.
-- **Cloud containers prebuild at session start** (`scripts/session-start`,
-  logging to `target/session-prebuild.log`). A first `scripts/test` that says
-  it is waiting on Cargo's lock is waiting on that build, not stuck.
-  `HEATHER_NO_PREBUILD=1` skips it.
+## 3. Where to look before designing or proving
 
-## Read before choosing or designing
+| Working on… | Start here |
+|---|---|
+| **Writing Heather proofs** | `docs/proof-guide.md` (tactics & syntax toolbox), `docs/proof-patterns.md` (cost heuristics & current workarounds), `docs/library/program-and-proof-style.md` (style) |
+| **Choosing work / priorities** | `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
+| **Native / `runtime fn` / `Compile` / `datarepr`** | `docs/compilation-vision.md` |
+| **Elaborator schemas / lowerings / generated terms** | `docs/testing-generated-terms.md` (vary literal vs. neutral scrutinee, open type, checking position, negative control) |
+| **Type theory & kernel** | `docs/delam/README.md` (ch. 04–06 are target; 01–03 are warm-up), `crates/kernel/DESIGN.md` |
+| **Repo doc map** | `docs/README.md` |
 
-- **Areas and importance: `docs/roadmap.md`** owns the project's areas, their
-  priority, the milestones effort goes toward; read it before choosing what
-  a round works on. Every open issue carries `area:` (and `milestone:` when it
-  serves one); `scripts/issue areas` is the overview.
-- **Compilation design starts from `docs/compilation-vision.md`**: the
-  settled principles and the picture. A native, `runtime fn`, `Compile`,
-  `datarepr` or pass round reads it before designing, and extends it rather
-  than re-deriving it.
-- **Writing proofs: `docs/proof-tools-primer.md` and `docs/proof-patterns.md`** —
-  the primer is the quick reference to Heather's surface proof tools
-  (`rewrite`, `calc`, `have`, `section`, named record calls, `with`,
-  `simp`/`grind`/`sets`/`omega`, etc.); `proof-patterns.md` has the rules
-  rounds kept rediscovering (closed verdicts as `b = True` by `refl`, never
-  `refl` between two computations, neutral parameters, stage theorems, what
-  `omega` cannot read yet), each with its reason and the issue that would
-  retire it. Correct them when a rule goes stale.
-- **Testing generated terms** (elaborator schemas, lowerings):
-  `docs/testing-generated-terms.md` — vary all four axes (literal *and*
-  neutral scrutinee, an **open** element type, a *checking* position and not
-  only computation, and a negative control); defects have hidden behind each.
-- Type-theory source of truth: `docs/delam/04–06`; `docs/delam/README.md`
-  explains which chapters are implementation-relevant (01–03 are a
-  simplified warm-up system, not the target).
-- Kernel design decisions: `crates/kernel/DESIGN.md`.
+---
 
-## Conventions
+## 4. Repository conventions
 
-- **Rust test or theorem: `docs/test-value-audit.md` §5.** If Heather can
-  state a claim, write it in Heather. A library PR adds theorems to its module
-  (a client would cite them) or probes to `lib/_tests` (mirrors `lib/`,
-  `<subject>_tests` stems, never imported from outside), not a Rust test: the
-  whole-library gate (`crates/cli/tests/library.rs`) checks every module. A
-  false mathematical claim is a `¬` theorem, not a refusal. A refusal names
-  its reason: in Heather, a declaration under `// expect-error: <what the
-  error says>` (or `(kernel)`, `(mismatch)`), checked by `heather check
-  --expectations`, which the gate passes (§4.3); in Rust,
-  `support::assert_refused` with a `Refusal`. Never a bare `is_err()`.
-- **Module lists in Rust are closures, not hand edits**: a list of
-  `("name", include_str!(…))` library modules marked `// lib-closure: …` is
-  written by `scripts/lib-closures --fix` from the imports (the script's
-  header has the marker's grammar). After adding an `import` to a listed
-  module, run it. It also fails on a `lib/` module nothing reaches, and
-  `scripts/test` runs it first.
-- **Tactics build `Tac` values through calls**: `pure(a)`, `ask(r)`,
-  `ask_then(r, k)`, never `Pure(…)`/`Ask(…)` as a value (patterns are
-  free). A written tier-2 constructor re-spells `Tac`'s `W` encoding for the
-  kernel at every occurrence and every wildcard copy (docs/tactics/grind-design.md
-  §14.6, issues/tier2-constructor-value-cost.md).
-- **Syntax is shared through the kernel's `Rc`**: `use heather_kernel::rc::Rc;`
-  (`crate::rc::Rc` inside the kernel), never `std::sync::Arc` under an alias.
-  It is `Arc` with a head in which the kernel keeps what it computed about
-  the node (free-variable bounds, `crates/kernel/src/rc.rs`), and its API is
-  `Arc`'s. An unsized payload (`[T]`, `str`, `dyn Trait`) is a plain `Arc`.
-  A method cannot take `self: &Rc<Self>`; write it on `impl Rc<T>` in the
-  kernel, or as an associated function.
-- **Perf measurement is not part of an ordinary round.** Elaborator changes —
-  even complex ones, as long as they add no inference route on a hot path —
-  land without timing anything; `scripts/bench --check` catches regressions.
-  Only a round whose issue names performance as the point measures, and then
-  through `scripts/perf ab`; read `perf/CLAUDE.md` first. Docs and these
-  files state costs as shapes (exponents, what dominates), never as concrete
-  numbers — those go stale. A `--timings` TSV is read with `scripts/timings`,
-  never by counting `awk` column indices.
-- Issue tracker: `scripts/issue` over `issues/*.md` (see `issues/README.md`).
-  The issue files are the only tracked state: there is no committed index.
-  `scripts/issue index` prints the one-line-per-issue overview to stdout and
-  `scripts/issue list` the table; never commit an `INDEX.md`.
-- **Docs: `docs/README.md` is the map**; a new doc goes in its area's
-  folder there, and a later round extends its subject's doc. A doc whose code is deleted or
-  replaced leaves in the same change: deleted if nothing live cites it (its
-  mentions become `docs/<name>.md@<rev>`), moved to `docs/archive/` if code
-  still cites its sections. Papers go in `docs/papers/` with a row in its
-  README.
-- Commit a completed issue fix once it is verified. Keep commits narrowly
-  scoped, with descriptive messages, so small iterations are easy to resume
-  across sessions.
+These reflect why the codebase is shaped the way it is; follow them unless a
+specific situation gives a clear reason not to:
 
-## Native and linked code
+- **Prefer Heather theorems over Rust tests when Heather can state the claim**
+  (`docs/test-value-audit.md` §5). Public client lemmas live in their module;
+  internal probes live in `lib/_tests/` (`<subject>_tests.hthr`, never imported
+  externally). State false mathematical claims as `¬` theorems. Refusal tests
+  should assert the reason (`// expect-error: <snippet>` checked with
+  `heather check --expectations`, or `support::assert_refused` in Rust) rather
+  than a bare `is_err()`.
+- **Before pushing `lib/` edits**: run `heather check --limits dev --cache --review <file>`
+  and `scripts/fmt` on touched `.hthr` files.
+- **Tactic `Tac` values**: construct via smart constructors (`pure(a)`,
+  `ask(r)`, `ask_then(r, k)`), not raw `Pure(…)`/`Ask(…)` constructors, because
+  raw tier-2 constructors re-spell `Tac`'s `W` encoding at every occurrence
+  (`issues/tier2-constructor-value-cost.md`). Pattern matching on them is free.
+- **Kernel term sharing (`Rc`)**: use `heather_kernel::rc::Rc` (`crate::rc::Rc`
+  inside the kernel), not `std::sync::Arc` — it carries cached free-variable
+  bounds (`crates/kernel/src/rc.rs`). Plain `Arc` is only for unsized payloads
+  (`[T]`, `str`, `dyn Trait`). Methods taking `&Rc<Self>` go on `impl Rc<T>`
+  or as associated functions.
+- **Performance measurement**: don't spend time benchmarking ordinary feature
+  or refactor rounds unless you added an inference route on a hot path or the
+  task is specifically about performance — `scripts/bench --check` watches for
+  regressions. When you *do* measure, read `perf/CLAUDE.md` and use
+  `scripts/perf ab` (and `scripts/timings` for `--timings` TSVs, never manual
+  `awk` column indices). In docs, describe costs by shape/scaling rather than
+  fragile wall-clock numbers.
+- **Issue tracker (`issues/*.md`)**: managed via `scripts/issue`
+  (`issues/README.md`). Issue files are the single source of truth; don't
+  commit an `INDEX.md`.
+- **Docs hygiene**: place new design docs in their area folder (`docs/README.md`),
+  extend existing docs rather than multiplying them, and delete or archive
+  (`docs/archive/`) docs in the same change when their code is removed.
+- **Commits**: keep verified changes in narrowly scoped, descriptive commits
+  so work is easy to review and resume.
 
-- **Compiled Heather linked into Rust is `crates/linked`**; read
-  `crates/linked/CLAUDE.md` before touching it, adding an export or a token
-  kind, or using `HEATHER_LEXER=linked`. After changing a linked module
-  (`lib/native/crypto/`, `lib/lang/lexer/`), the lowering or the emitter, run
-  **`scripts/linked`** to rewrite its checked-in assembly (`--check`
-  compares). A build that fails with `undefined symbol: scan_token` is one of
-  those files having lost a symbol: `git checkout HEAD --
-  crates/linked/generated/<file>.s`, build, then run `scripts/linked`.
-- **A `compile-x86` that dies at the rail inside `evaluate_numbers`**: set
-  `HEATHER_READ_TRACE=1` and it reports each read's evaluator steps, time and
-  the process's peak memory during it. A read keeps everything it evaluates
-  until it ends, so the read with the steps is the one holding the memory
-  (`issues/compile-x86-address-space-margin.md`).
-- **A read runs on the untrusted evaluator** (`crates/run`,
-  `docs/infrastructure/untrusted-evaluator-design.md`) and falls back to the
-  kernel's where that is stuck; `HEATHER_READ_TRACE=1` says which ran and why.
-  `HEATHER_READS=kernel` asks for the kernel's only, and `HEATHER_READS=check`
-  runs both and refuses a read they differ on: use it after changing either.
-  With `HEATHER_READ_PROFILE=1` a kernel-evaluated read also lists the
-  definitions it referenced most.
-- **`compile-x86` carries the library it reads inside the binary** (the
-  `// lib-closure:` lists): after editing a `lib/native/function_ir` module,
-  rebuild `heather` before compiling with it, or the compile runs the
-  module as it was. `heather check` and `eval` read the files.
-- **A compile whose optimizer did less than expected**: set
-  `HEATHER_OPTIMIZE_TRACE=1` and `compile-x86` says what each search found
-  and each test of a function made answered, and prints a function the
-  lowering refused; a stage it declines is otherwise silent, the compile
-  keeping the function before it.
-- When `compile-x86` answers "the verified lowering refused this program
-  with the planner's placement", it names the node refused, its place and
-  what each register held (`lib/native/function_ir/function_ir_refusal.hthr`
-  mirrors the emitter's tests). The function is usually fine and the
-  placement is not: read the report beside `Node::choose_by` and
-  `StructuredRegion::plan_in`
-  (`issues/function-ir-planner-register-pressure.md`).
+---
+
+## 5. Reference: native & linked debugging (on demand)
+
+Only relevant when touching `crates/linked`, `compile-x86`, `crates/run`, or
+linked library modules (`lib/native/crypto/`, `lib/lang/lexer/`):
+
+- **Linked assembly**: read `crates/linked/CLAUDE.md`. After changing linked
+  modules, lowering, or emitter, run `scripts/linked` (`--check` compares). If
+  a build fails with `undefined symbol: scan_token`, restore the `.s` file with
+  `git checkout HEAD -- crates/linked/generated/<file>.s`, rebuild, then re-run
+  `scripts/linked`.
+- **Rebuilding `heather` for `compile-x86`**: `compile-x86` embeds its
+  `// lib-closure:` modules inside the binary, so rebuild `heather` after
+  editing `lib/native/function_ir/` before running `compile-x86`. (`check` and
+  `eval` read files from disk.)
+- **Diagnostic env vars**:
+  - `HEATHER_READ_TRACE=1`: traces evaluator steps, time, and peak memory per
+    read (useful if `compile-x86` hits the rail inside `evaluate_numbers`), and
+    shows untrusted-evaluator (`crates/run`) vs. kernel fallback.
+  - `HEATHER_READS=kernel` / `HEATHER_READS=check`: force kernel evaluator or
+    differential-check both evaluators after changing either.
+  - `HEATHER_READ_PROFILE=1`: lists most-referenced definitions in kernel reads.
+  - `HEATHER_OPTIMIZE_TRACE=1`: shows optimizer search results and why a stage
+    or lowering declined a function.
+- **Lowering refusal reports**: when `compile-x86` says the verified lowering
+  refused a placement, read the node/register report beside `Node::choose_by`
+  and `StructuredRegion::plan_in` (`lib/native/function_ir/function_ir_refusal.hthr`).

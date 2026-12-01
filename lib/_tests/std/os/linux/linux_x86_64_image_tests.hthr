@@ -103,8 +103,8 @@ theorem overlapping_not_placed(): ¬StackPlaced(4096, 0x410000, 8) {
 
 fn own_profile() → X86Profile { X86Profile::io(4096) }
 
-theorem own_fits(): 1024 + 512 <= 4096 { Nat::leb_sound(1024 + 512, 4096, trivial) }
-theorem own_inside(): 1024 <= 4096 { Nat::leb_sound(1024, 4096, trivial) }
+theorem own_fits(): (1024 + 512: Nat) <= 4096 { Nat::leb_sound(1024 + 512, 4096, trivial) }
+theorem own_inside(): (1024: Nat) <= 4096 { Nat::leb_sound(1024, 4096, trivial) }
 
 fn own_memory() → X86Memory(own_profile()) { X86Memory::io_load(4096, probe_within(), probe_file()) }
 

@@ -1059,4 +1059,55 @@ refutation used rather than every atom reflected (`issues/bv-omega-check-cost.md
 cost 1, now `omega`'s own), and a cheaper certificate for a CutSat leaf.
 Whether a narrowed call reads only its listed facts
 (`issues/omega-listed-facts-only.md`) is a separate lever on the same
-width: it would shrink a leaf's atoms to what the call names.
+width: it would shrink a leaf's atoms to what the call names (§28).
+
+## 28. `omega_only(h…)`: a call that reads only what it lists (2026-12-01)
+
+`issues/omega-listed-facts-only.md` asked for that lever, with two open
+questions. Decided:
+
+- **A separate spelling, `omega_only(h, …)`**, beside `omega(h, …)`, as
+  `simp_only` sits beside `simp`. An argument list does not narrow: the
+  library has well over a thousand `omega(h…)` calls, many leaning on a
+  parameter or an enclosing guard they do not list, and a narrowing that
+  every list switched on would break them for a cost most of them do not
+  pay. Bare `omega_only` reads the goal alone.
+- **Parameters are not read unless listed.** The cost the issue is about is
+  the declaration's own context as much as the block's (records of
+  invariants, `Rat` facts in a signature), and listing is what makes each
+  load-bearing fact visible at the call. A parameter that is not a fact
+  (`x: Nat`) needs no listing: its atoms come from the goal and the listed
+  facts.
+
+What a narrowed call reads is fixed where it is written: the context's
+length then (binders and aliases), and the names among its arguments that
+are locals. `omega_fact_context` binds the other arguments as aliases past
+that mark. The mark sits in `DynamicScope::omega_only` for the call's
+extent, so everything its certificate binds and the calls inside the
+certificate (a goal's negation, a disequality's branches, a guard round
+and its `omega`s, the subtraction and `max`/`min` splits) read past the
+mark as before. Every one of them reads its facts through
+`local_fact_entries`, so the filter sits there and nowhere else. A plain
+written `omega` resets the mark for its own extent.
+
+Measured with the release binary, six inline calls proving `x + j < y + j`
+from `h: x + 2 <= y`, uncached, the declaration's total: with no `Rat`
+inequality in scope the two spellings cost the same; with ten, `omega(h)`
+cost about five times `omega_only(h)`; with forty, about sixteen times, and
+eval steps about twenty-five times. The narrowed call's own growth there is
+the forty parameter types being elaborated and the lifted lemma's context,
+not `omega`. On `CReal::lt_respects`, with the index facts listed in both
+(`omega(at_s, at_far)` against `omega_only(at_s, at_far)`) after `dx`, `dy`
+and `wide`, the two produce the same certificate and the same kernel
+counters, and cost the same within noise: there the relevance layers
+(issues/omega-relevant-facts-only.md) already dropped the `Rat` facts
+cheaply, and what an inline call pays over the `le_trans` chain is the
+certificate's check, which narrowing does not change. The rail is
+`crates/elab/tests/omega_only_scaling.rs`: `OmegaPhases::locals_read` (the
+locals each reading of the context resolved, summed over a call's
+certificate) is equal with no unrelated fact and with forty, and grows by
+at least forty for `omega(h…)`. Probes and negative controls:
+`lib/_tests/std/tactic/omega_only_tests.hthr`.
+
+The split order of §27 is unchanged for `omega`; a narrowed call has no
+unrelated facts to spend its splits on.

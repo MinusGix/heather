@@ -33,6 +33,8 @@ mod named_arguments;
 mod overapplication;
 #[path = "../let_and_blocks.rs"]
 mod let_and_blocks;
+#[path = "../let_sharing.rs"]
+mod let_sharing;
 #[path = "../have.rs"]
 mod have;
 #[path = "../operators.rs"]

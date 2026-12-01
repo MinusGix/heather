@@ -1,13 +1,19 @@
-# Proof patterns: what costs, and what the language wants
+# Proof patterns: cost heuristics and current workarounds
 
-The rules rounds kept rediscovering, checked against master on 2026-10-29
-([[proof-patterns-audit-2026-10]] in issues/ has the probes and what was
-retired). Each rule says why, so it can be dropped when the reason goes.
-A rule that names an open issue is a workaround for that issue, not a
-property of Heather.
+Heuristics about what costs the kernel and elaborator, audited against master
+on 2026-10-29 (`[[proof-patterns-audit-2026-10]]` in `issues/` has the probes
+and retired items). Treat these as **cost diagnostics and temporary
+workarounds**, not rigid laws: each item states *why* it exists so it can be
+dropped when the reason goes. Anything citing an open issue is a workaround for
+that issue, not a property of Heather—question it or fix the underlying issue
+when it gets in the way.
 
-What a proof costs is this document; how definitions, data and proofs
-should read is `docs/library/program-and-proof-style.md`.
+Companion docs:
+- **`docs/proof-guide.md`** (start here): concise map of Heather's proof syntax
+  and tactics (`rewrite`, `cases`, `split_all`, `induct`, `simp`, `grind`,
+  `omega`, `sets`, `within`, `let ⟨…⟩`, `suffices`, etc.).
+- **`docs/library/program-and-proof-style.md`**: how definitions, data, and
+  proofs should read.
 
 ## 1. Closed facts: evaluate once, in the kernel
 
@@ -35,12 +41,15 @@ should read is `docs/library/program-and-proof-style.md`.
   Decide equality with a Bool function and state `same(a, b) = True`.
 - **A computed value is shared only by closure identity.** Two textual
   copies are two evaluations, and so are two reads of one `let`: the
-  elaborator puts the value wherever the name is read
-  ([[elaborated-let-sharing-lost]]; a planner that read its `let`s twice
+  value is one node at every read ([[elaborated-let-sharing-lost]]), but
+  the evaluator computes it at each ([[let-sharing-workarounds-remeasure]];
+  a planner that read its `let`s twice
   per level of nesting was the memory of
   [[compile-x86-certificate-memory]]). What is computed once is an
-  argument: pass the value to a function (`shared(v, λ x => …)`,
-  `nat_map.hthr`, or a helper taking it as a parameter), hold it in a
+  argument: bind it with `have x = v;` (the same β-redex as
+  `shared(v, λ x => …)` in `nat_map.hthr`, given a name; it hides `v` from
+  conversion, so use `let` where a later step needs `x ≡ v`), or a helper
+  taking it as a parameter, hold it in a
   record field a constructor computes (`Layout::of` holds the leaf pool),
   or put `Option::some_get` around a compile. In evaluated Nat code write
   `q * 2`, not `q + q`.
@@ -209,8 +218,18 @@ should read is `docs/library/program-and-proof-style.md`.
   inline cost more than its lemma and the call together: state it as a
   lemma over bare numbers, as `step_before_back` and `moved_clear` in
   `word_map_laws.hthr` are. `omega(h, …)` names the load-bearing facts (an `Exists`'s
-  `.proof` is read only when named); whether it should read *only* those is
-  [[omega-listed-facts-only]], an open decision.
+  `.proof` is read only when named) and still reads the rest.
+- **In a deep context, `omega_only(h, …)`.** It reads only the facts it
+  lists, parameters included, and what its own certificate binds (the
+  negated goal, a split's branches, a listed guard's parts); bare
+  `omega_only` is the goal alone ([[omega-listed-facts-only]]). Neither the
+  unrelated facts' unfolding nor the subtraction split's six choices are
+  spent on what it does not name: six inline calls under forty `Rat`
+  inequalities went from seconds to the cost of the same calls with none
+  in scope. It replaces hoisting a one-line `omega` into a lemma of its
+  own. Where it is stuck, the missing fact is one the list leaves out: a
+  `match`'s arm equation and an `if`'s guard are facts like any other, so
+  name them.
 - **Remainders by a literal with subtractions inside are its costly
   shape.** `(s + 4 - j) % 4` is a subtraction split under a quotient atom,
   and the real shadow fails on integrality, so each leaf is a CutSat case
@@ -398,6 +417,19 @@ should read is `docs/library/program-and-proof-style.md`.
   `i.toNat() < 64` by conversion, so a typed `let lt: (i.toNat() < 64) =
   omega` is accepted for it. They are `simp` laws too, with the hypothesis
   found in scope (`issues/definition-branch-equations.md`).
+- **Never let the kernel reduce a loop node's meaning past its head.** A
+  node's meaning (`Tm::sem_in` at a `Tm::Loop`) is `Loop::rounds` at a
+  numeral fuel, and a reduction that forces its head runs one pass, then the
+  next, without end: the kernel runs out of fuel instead of answering. Two
+  traps were found by 3g (`docs/language/loop-combinator-design.md` §6.8):
+  comparing two loops' meanings by `refl`, even ones that differ only in an
+  argument their passes never read, unrolls `rounds`, so state the one-step
+  unfolding once as its own lemma (`Tm::sem_in_loop`) and compare each side
+  through it with `trans`/`sym`; and a cast of a meaning against the meaning
+  itself (`cast(ty, W64, sem(node)) = sem(node)`) forces the head to reduce
+  the cast, while cast against cast converts argument by argument, so end
+  the pin in `Ty::cast_self` spelled with the meaning's own cast. The same
+  holds for any recursion at a large numeral bound.
 
 ## 5. Names and syntax
 

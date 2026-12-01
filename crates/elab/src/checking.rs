@@ -1362,16 +1362,42 @@ impl Checking<'_> {
                 named,
                 explicit: false,
                 goal_oriented: false,
-            } if matches!(&head.kind, ExprKind::Var(name) if name == "omega")
-                && !self.shadowed(cx, "omega")
-                && Constructors(self).ctor_here_expected(cx, "omega", expected).is_none() =>
+            } if matches!(&head.kind, ExprKind::Var(name) if (name == "omega" || name == omega_cert::OMEGA_ONLY)
+                    && !self.shadowed(cx, name)
+                    && Constructors(self).ctor_here_expected(cx, name, expected).is_none()) =>
             {
+                let ExprKind::Var(tactic) = &head.kind else { unreachable!() };
                 if !named.is_empty() {
-                    return err("`omega` takes its facts positionally", e.span);
+                    return err(format!("`{tactic}` takes its facts positionally"), e.span);
                 }
+                // `omega_only(h, …)` reads only its listed facts
+                // (issues/omega-listed-facts-only.md): the context it was
+                // written in is marked before the arguments are bound, and a
+                // bare local argument is listed by its name.
+                let narrowing = (tactic == omega_cert::OMEGA_ONLY).then(|| omega_cert::Narrowing {
+                    names: cx.names.len(),
+                    aliases: cx.aliases.len(),
+                    listed: args.iter().filter_map(|arg| match &arg.kind {
+                        ExprKind::Var(name) => Some(name.clone()),
+                        _ => None,
+                    }).collect(),
+                });
                 let (cx, facts) = self.omega_fact_context(cx, args)?;
-                let proof = self.elab_omega(&cx, "omega", expected, lvl, e.span)?;
+                let proof = self.elab_omega_narrowed(&cx, narrowing, expected, lvl, e.span)?;
                 Ok(statements::LetValue::discard_around(self.0, &cx, facts, proof, expected, lvl))
+            }
+            // `omega_only`, with nothing listed: the goal alone.
+            ExprKind::Var(name)
+                if name == omega_cert::OMEGA_ONLY
+                    && !self.shadowed(cx, name)
+                    && Constructors(self).ctor_here_expected(cx, name, expected).is_none() =>
+            {
+                let narrowing = omega_cert::Narrowing {
+                    names: cx.names.len(),
+                    aliases: cx.aliases.len(),
+                    listed: Default::default(),
+                };
+                self.elab_omega_narrowed(cx, Some(narrowing), expected, lvl, e.span)
             }
             // `bv_omega` lifts word arithmetic to Nat (docs/tactics/bv-omega-design.md):
             // it writes a proof from the bridge lemmas and `omega`, and this
@@ -1916,6 +1942,21 @@ impl Checking<'_> {
             values.push(value);
         }
         Ok((inner, values))
+    }
+
+    /// A written `omega` call: with a [`omega_cert::Narrowing`] for
+    /// `omega_only`, which its certificate's inner calls read too, and
+    /// without one for `omega`, whose extent then reads every fact even
+    /// where it is nested in a narrowed call's argument.
+    fn elab_omega_narrowed(
+        &self,
+        cx: &Cx,
+        narrowing: Option<omega_cert::Narrowing>,
+        expected: &Type,
+        lvl: &Level,
+        span: Span,
+    ) -> R<Term> {
+        self.0.scoped_cell(|s| &s.omega_only, narrowing.map(Rc::new), || self.elab_omega(cx, "omega", expected, lvl, span))
     }
 
     /// `omega` at `expected`, reading its facts from `cx`: reconstruction

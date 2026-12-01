@@ -89,6 +89,35 @@ pub(crate) fn expression_needs_numeral_carrier(
     }
 }
 
+/// An operator application whose every leaf is a numeral (`0 + 0`, `-1`,
+/// `1 / 2`): it has no carrier of its own, exactly as a bare numeral has
+/// none, so a call's argument scheduling treats it as one — it waits for a
+/// later argument to fix the carrier and falls back to `Nat` when nothing
+/// does (issues/all-numeral-relations-default-to-nat.md, the calc shape).
+/// A bare numeral is not one: it is classified as a literal already. Casts
+/// and every other leaf disqualify. An explicit stack, as
+/// [`operator_carrier_leaf`], keeps a long spine off the Rust stack.
+pub(crate) fn numeral_only_operator_tree(e: &Expr) -> bool {
+    let mut pending = vec![e];
+    let mut operators = 0usize;
+    while let Some(node) = pending.pop() {
+        match &node.kind {
+            ExprKind::Num(_) => {}
+            ExprKind::App { head, args, named, .. }
+                if matches!(head.kind, ExprKind::OpSymbol { .. })
+                    && !is_cast(node)
+                    && !args.is_empty()
+                    && named.is_empty() =>
+            {
+                operators += 1;
+                pending.extend(args.iter());
+            }
+            _ => return false,
+        }
+    }
+    operators > 0
+}
+
 /// Preserve the existing expected-result hint for a numeral-led operator
 /// spine, even if a later ordinary call cannot infer without that hint.
 pub(crate) fn expression_left_leaf_is_numeral(mut e: &Expr) -> bool {
@@ -900,7 +929,7 @@ const DISCHARGE_RUNS: u32 = 8;
 fn tactic_slot_score(e: &Expr) -> u32 {
     match &e.kind {
         // Its atom lists, and its proof lifted (`checking.rs`'s `elab_omega`).
-        ExprKind::Var(v) if v == "omega" || v == "positivity" => OMEGA_ATOM_SLOTS + 1,
+        ExprKind::Var(v) if v == "omega" || v == crate::omega_cert::OMEGA_ONLY || v == "positivity" => OMEGA_ATOM_SLOTS + 1,
         ExprKind::Var(v) if v == "bv_omega" => 1 + BV_OMEGA_ATOM_SLOTS,
         ExprKind::Var(v) if v == crate::measure::CLOSER || v == crate::tested::KNOWN => OMEGA_ATOM_SLOTS + 1 + BV_OMEGA_ATOM_SLOTS,
         _ => 0,

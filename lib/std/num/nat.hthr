@@ -289,6 +289,8 @@ theorem Nat::same_sound(self n: Nat): (m: Nat) → n.same(m) = True → n = m {
 
 theorem Nat::ne_of_same(self n, m: Nat, h: n.same(m) = False): n ≠ m { λ e => absurd(trans(sym(h), j(e, λ k _ => n.same(k) = True, n.same_self()))) }
 
+theorem Nat::same_reflects(self n, m: Nat): Reflects(n = m, n.same(m)) { reflects_eq_of_same(Nat::same, Nat::same_self, Nat::same_sound, n, m) }
+
 fn Nat::sub(self m, n: Nat) → Nat {
     match m {
         Zero => Zero,
@@ -2064,6 +2066,18 @@ theorem Nat::not_even_succ_of_even(self n: Nat): Nat::Even(n) → ¬Nat::Even(n 
         Succ(k) => match k {
             Zero => λ (h: Nat::Even(1)) _ => false_elim(h),
             Succ(l) => { let ih = l.not_even_succ_of_even(); λ h => ih(h) },
+        },
+    }
+}
+
+// Adding an even number keeps the parity. Curried, so the recursion
+// descends on `b` two steps at a time with `a` fixed.
+theorem Nat::even_add_even(self b: Nat, a: Nat): Nat::Even(b) → (Nat::Even(a) → Nat::Even(a + b)) ∧ (¬Nat::Even(a) → ¬Nat::Even(a + b)) {
+    match b {
+        Zero => λ _ => And(λ e => e, λ o => o),
+        Succ(k) => match k {
+            Zero => λ (bad: Nat::Even(1)) => false_elim(bad),
+            Succ(l) => λ (h: Nat::Even(l + 2)) => l.even_add_even(a)(h),
         },
     }
 }

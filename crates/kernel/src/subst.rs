@@ -357,6 +357,14 @@ trait Mapper {
         None
     }
 
+    /// Replace a whole term node by an **existing** node, before its
+    /// children are visited: [`Self::pre_tm`] for an answer that must keep
+    /// its identity, which `pre_tm`'s `Term` would lose to a fresh
+    /// allocation. Only [`Reshare`] answers it. Noted by the caller.
+    fn pre_tm_rc(&mut self, _t: &Rc<Term>, _at: Depths) -> Option<Rc<Term>> {
+        None
+    }
+
     /// Whether this subtree provably cannot be changed by this mapper at
     /// these depths, decided in O(1) from cached per-node metadata
     /// (see §Skipping closed subtrees). `false` — the default — means
@@ -552,6 +560,10 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<
     if let Some(r) = m.pre_tm(t, at) {
         m.note();
         return Some(r.into_rc());
+    }
+    if let Some(r) = m.pre_tm_rc(t, at) {
+        m.note();
+        return Some(r);
     }
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_tm(t, at) {
         #[cfg(debug_assertions)]
@@ -2177,6 +2189,29 @@ impl Mapper for RootTerms {
     }
 }
 
+/// Every distinct term node, at any depth: [`Term::distinct_term_nodes`].
+struct DistinctTerms {
+    out: Vec<Rc<Term>>,
+    seen: std::collections::HashSet<usize>,
+    changes: u64,
+}
+
+impl Mapper for DistinctTerms {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "distinct_term_nodes";
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn pre_tm(&mut self, t: &Rc<Term>, _at: Depths) -> Option<Term> {
+        if self.seen.insert(Rc::as_ptr(t) as usize) {
+            self.out.push(Rc::clone(t));
+        }
+        None
+    }
+}
+
 /// Global substitution `σ` (instantiation form, see [`GlobalSubst`]).
 struct SubstGlobal<'a> {
     sigma: &'a GlobalSubst,
@@ -2568,6 +2603,19 @@ impl Type {
     }
 }
 
+impl Term {
+    /// Every distinct term node under `self` (by address), at any depth, in
+    /// the order a walk first meets them. A diagnostic for sharing: two
+    /// entries that are `==` are one value held twice
+    /// (`issues/elaborated-let-sharing-lost.md`). It walks the term as a
+    /// tree, so it is for small terms only.
+    pub fn distinct_term_nodes(&self) -> Vec<Rc<Term>> {
+        let mut m = DistinctTerms { out: Vec::new(), seen: Default::default(), changes: 0 };
+        let _ = map_term(self, &mut m, Depths::default());
+        m.out
+    }
+}
+
 impl LocalCtx {
     pub fn apply_univ(&self, phi: &[Level]) -> LocalCtx {
         map_ctx(self, &mut SubstUniv { phi, changes: 0, memo: NodeMemo::default() }, Depths::default())
@@ -2815,6 +2863,48 @@ mod tests {
             }
             assert_eq!(*node, leaf, "{name} at the leaf");
         }
+    }
+
+    /// [`reshare`] (issues/elaborated-let-sharing-lost.md): a chain built the
+    /// way the elaborator inlines a `let`, each link holding two copies of
+    /// the previous link's root, comes back as the chain with each link one
+    /// node; the syntax is unchanged, and a node equal to a held value's
+    /// syntax that is not a copy of its root (the same call written twice)
+    /// is still restored only where it is a copy.
+    #[test]
+    fn reshare_restores_each_held_value_at_its_copies() {
+        const K: usize = 16;
+        let nat = Rc::new(Type::Nat);
+        let app = |f: Rc<Term>, a: Rc<Term>| {
+            rt(Term::App { fun: f, dom_level: Level::Zero, cod_level: Level::Zero, dom: Rc::clone(&nat), cod: Rc::clone(&nat), arg: a })
+        };
+        let mut values = SharedValues::new();
+        let mut held = Vec::new();
+        let mut v = app(rt(Term::Var(LocalVar(0))), rt(Term::Var(LocalVar(1))));
+        for _ in 0..K {
+            values.insert(&v);
+            held.push(Rc::clone(&v));
+            // Two uses, each a copy of the value's root.
+            v = app(rt((*v).clone()), rt((*v).clone()));
+        }
+        let out = reshare(&v, &values);
+        assert!(*out == *v, "reshare changed the syntax");
+        let mut node = &out;
+        for i in (0..K).rev() {
+            let Term::App { fun, arg, .. } = &**node else { panic!("the chain's shape changed") };
+            assert!(Rc::ptr_eq(fun, arg), "link {i}: its two uses are two nodes");
+            // A held value built from copies of another is rebuilt once
+            // (its children restored); the innermost, whose children are
+            // leaves, is the held node itself.
+            assert!(i > 0 || Rc::ptr_eq(fun, &held[0]), "the innermost value is the held node");
+            node = fun;
+        }
+        // Nothing held: the term is returned as it is.
+        assert!(Rc::ptr_eq(&reshare(&v, &SharedValues::new()), &v));
+        // A leaf is not held: equal leaves are equal wherever they sit.
+        let mut leaves = SharedValues::new();
+        leaves.insert(&rt(Term::Var(LocalVar(0))));
+        assert!(leaves.is_empty());
     }
 
     /// A substituted variable is a node the substitution already had, never
@@ -3079,6 +3169,153 @@ mod tests {
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| Some(i * 10))), Some(t(0, 10)));
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| (i == 0).then_some(5))), None);
     }
+}
+
+// -- restoring a value's identity (issues/elaborated-let-sharing-lost.md) --------
+
+/// The addresses of `t`'s direct children (terms and types), in the order
+/// [`map_term`] meets them: a node's identity one level down. Every child is
+/// skipped, so the walk is one level and builds a root whose children are
+/// `t`'s own.
+struct ChildAddrs {
+    out: Vec<usize>,
+    changes: u64,
+}
+
+impl Mapper for ChildAddrs {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "child_addrs";
+    // A skip here records the child and claims nothing about it.
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, _at: Depths) -> bool {
+        self.out.push(Rc::as_ptr(t) as *const () as usize);
+        true
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, _at: Depths) -> bool {
+        self.out.push(Rc::as_ptr(t) as *const () as usize);
+        true
+    }
+}
+
+/// A node's form and one child's address: equal for a node and a copy of
+/// its root (`(*rc).clone()`), whose children are the same `Rc`s, and
+/// enough to set most other nodes apart without comparing them. Read
+/// directly for the common forms, so a node that is no copy costs a table
+/// probe and no allocation.
+type RootKey = (std::mem::Discriminant<Term>, usize);
+
+fn root_key(t: &Rc<Term>) -> Option<RootKey> {
+    let addr = |c: &Rc<Term>| Rc::as_ptr(c) as *const () as usize;
+    let child = match &**t {
+        Term::App { arg, .. } => addr(arg),
+        Term::Lam { body, .. } => addr(body),
+        Term::GlobalTm { subst, .. } => addr(subst.terms.last()?),
+        // A leaf (a variable, a literal, a constant) has no identity worth
+        // restoring: equal leaves are equal wherever they sit.
+        Term::Var(_) | Term::Zero | Term::NatLit(_) => return None,
+        _ => {
+            let mut m = ChildAddrs { out: Vec::new(), changes: 0 };
+            drop(map_term(t, &mut m, Depths::default()));
+            *m.out.first()?
+        }
+    };
+    Some((std::mem::discriminant(&**t), child))
+}
+
+/// The nodes whose identity [`reshare`] restores: the values the elaborator
+/// handed out more than once by copying their root, a block `let`'s value
+/// at each use (docs/language/let-and-blocks-design.md §4.4). One node per
+/// syntax: a value equal to one already held is not held again, so every
+/// copy of either becomes the first.
+#[derive(Default)]
+pub struct SharedValues {
+    by_root: std::collections::HashMap<RootKey, Vec<Rc<Term>>>,
+}
+
+impl SharedValues {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_root.is_empty()
+    }
+
+    /// Hold `value` as the node its root copies become.
+    pub fn insert(&mut self, value: &Rc<Term>) {
+        let Some(key) = root_key(value) else { return };
+        let held = self.by_root.entry(key).or_default();
+        if !held.iter().any(|h| Rc::ptr_eq(h, value) || **h == **value) {
+            held.push(Rc::clone(value));
+        }
+    }
+
+    /// The held node `t` is a copy of, if it is one and is not that node.
+    fn original(&self, t: &Rc<Term>) -> Option<Rc<Term>> {
+        let held = self.by_root.get(&root_key(t)?)?;
+        let found = held.iter().find(|h| ***h == **t)?;
+        (!Rc::ptr_eq(found, t)).then(|| Rc::clone(found))
+    }
+}
+
+/// [`reshare`]'s mapper: a node that copies a held value's root is replaced
+/// by that value, itself reshared (a value built from another's uses holds
+/// copies of it too). Memoized, so a held value is walked once.
+struct Reshare<'a> {
+    values: &'a SharedValues,
+    changes: u64,
+    memo: NodeMemo,
+}
+
+impl Mapper for Reshare<'_> {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "reshare";
+    // Types are not walked (below): the skip says nothing about what a walk
+    // of them would restore, so it is not one to verify.
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn pre_tm_rc(&mut self, t: &Rc<Term>, at: Depths) -> Option<Rc<Term>> {
+        let original = self.values.original(t)?;
+        Some(sub_tm(&original, self, at))
+    }
+
+    /// A type is left as it is: the readers keyed on identity that this is
+    /// for walk terms, and a type (an application's `dom` and `cod`) is
+    /// mostly a declaration's statement copied out, shared already and
+    /// large, which walking for the rare value in it costs more than it
+    /// restores.
+    fn skip_ty(&mut self, _t: &Rc<Type>, _at: Depths) -> bool {
+        true
+    }
+
+    fn memo(&mut self) -> Option<&mut NodeMemo> {
+        Some(&mut self.memo)
+    }
+}
+
+/// `t` with every copy of a held value's root replaced by the value: the
+/// same syntax (each replacement is `==` to what it replaces), with each
+/// value one node wherever it occurs in a term position (types are left as
+/// they are, [`Reshare::skip_ty`]). What the elaborator runs over a
+/// declaration's body so that a `let`-bound value, inlined at each use as a
+/// copy of its root, is one shared subterm for every reader keyed on node
+/// identity (the tactic host's handles, the kernel's memos).
+pub fn reshare(t: &Rc<Term>, values: &SharedValues) -> Rc<Term> {
+    if values.is_empty() {
+        return Rc::clone(t);
+    }
+    let mut m = Reshare { values, changes: 0, memo: NodeMemo::default() };
+    sub_tm(t, &mut m, Depths::default())
 }
 
 // -- the quote boundary's rebuild (docs/elaborator/intro-by-type-design.md §2.3) ------

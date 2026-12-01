@@ -1,7 +1,7 @@
 // Probes for a `runtime fn`'s loops over words, which the elaborator writes
 // as the library's `Loop::steps` where they stand
 // (docs/language/loop-combinator-design.md §6.2): the reflector reads one
-// `Iterate` node, and beside each loop the elaborator writes it as a
+// `Iterate` node (a loop node where it fits, §6.9), and beside each loop the elaborator writes it as a
 // `Loop` of its measure, whose step finds the decrease, and `f::loop::runs`,
 // the loop the function runs is that `Loop`'s `run`. Each function here is
 // compiled by its `runtime fn`, so checking this module is the test; each
@@ -21,6 +21,7 @@ import rt;
 import rt_lower;
 import function_ir;
 import function_ir_eval;
+import rt_lower_defined;
 import runtime;
 import loop;
 
@@ -111,24 +112,86 @@ runtime fn climbs(n: u64) → u64 {
     x
 }
 
-// Written by hand, the loop reads as the elaborator's does: a record state
-// read after the loop by its fields, a test of two bits, and the state's
-// field in the test.
+// Written by hand over `Loop::steps(Loop::passes(), …)`, a loop reads as
+// the elaborator's does (a record state read after the loop by its fields;
+// a test of two bits), but it is fuel with no measure: nothing proves it
+// ends, no `f::loop::runs` pins it to a node, and it stays an `Iterate`,
+// which is refused (docs/language/loop-combinator-design.md §6.9).
 record Two { a: u64, b: u64 }
 
+// expect-error: a loop that is not a loop node
 runtime fn moved(n: u64) → u64 {
     let r: Two = loop::Loop::steps(loop::Loop::passes(), λ (s: Two) => loop::Step::turn(decide_bit<0 < s.b>(), λ _ => Two(s.a + 1, s.b - 1), s), Two(0, n));
     r.a + r.b + n
 }
 
-theorem moved_5(): moved(5) = 10 { refl }
-
+// expect-error: a loop that is not a loop node
 runtime fn two_bits(n, cap: u64) → u64 {
     let x: u64 = loop::Loop::steps(loop::Loop::passes(), λ (x: u64) => loop::Step::turn(decide_bit<x < cap>() && decide_bit<x ≠ 7>(), λ _ => x + 1, x), n);
     x * 2
 }
 
-theorem two_bits_runs(): two_bits(1, 20) = 14 { refl }
+// Written on the combinator, a loop states its measure and its step's
+// decrease (`Lower`), which would pin a node with no elaborator companion;
+// the reflector does not read such a step yet, and says so (§6.9).
+fn down_left(x: u64) → Nat { x.toNat() }
+
+fn down_step(x: u64) → loop::Pass<u64, u64>(down_left, x) {
+    if h: 0 < x {
+        let less: ((x - 1).toNat() < x.toNat()) = bv_omega;
+        loop::Again(loop::Lower(next := x - 1, less := squash(less)))
+    } else {
+        loop::Done(x)
+    }
+}
+
+// expect-error: a loop on the combinator (`Loop(m, step).run(s)`) is not read as a loop node yet
+runtime fn down(n: u64) → u64 {
+    loop::Loop(measure := down_left, step := down_step).run(n)
+}
+
+// Which loops are loop nodes (docs/language/loop-combinator-design.md
+// §6.9): a `while` the elaborator wrote, over a word or over a record of
+// words (its fields read before the node), is one `Tm::Loop`, its code one
+// `Until`. One written by hand is refused above. `there_and_back`'s first
+// loop is one node though two places read it (`x`, and `y`'s start): a
+// block's `let` value is one shared subterm, which the reflector meets once
+// (issues/elaborated-let-sharing-lost.md; it was read twice, three nodes,
+// while each use was a copy).
+fn nodes_in(t: Tm) → Nat {
+    match t {
+        Let(e, b) => nodes_in(e) + nodes_in(b),
+        If(_, y, n) => nodes_in(y) + nodes_in(n),
+        Loop(_, _) => 1,
+        _ => 0,
+    }
+}
+
+fn iterates_in(t: Tm) → Nat {
+    match t {
+        Let(e, b) => iterates_in(e) + iterates_in(b),
+        If(_, y, n) => iterates_in(y) + iterates_in(n),
+        Iterate(_, _, _, _, _) => 1,
+        _ => 0,
+    }
+}
+
+theorem drop_to_node(): Pair(nodes_in(drop_to::rt.body), iterates_in(drop_to::rt.body)) = Pair(1, 0) { refl }
+theorem halve_gap_node(): Pair(nodes_in(halve_gap::rt.body), iterates_in(halve_gap::rt.body)) = Pair(1, 0) { refl }
+theorem count_up_node(): Pair(nodes_in(count_up::rt.body), iterates_in(count_up::rt.body)) = Pair(1, 0) { refl }
+theorem there_and_back_nodes(): Pair(nodes_in(there_and_back::rt.body), iterates_in(there_and_back::rt.body)) = Pair(2, 0) { refl }
+theorem bits_of_node(): Pair(nodes_in(bits_of::rt.body), iterates_in(bits_of::rt.body)) = Pair(1, 0) { refl }
+theorem fib_node(): Pair(nodes_in(fib::rt.body), iterates_in(fib::rt.body)) = Pair(1, 0) { refl }
+
+// A node's code is quiet, and what its ending owes is the generator's
+// `f::ends`, from the loop's measure.
+theorem drop_to_quiet(): drop_to::rt.quiet(drop_to::world) = True { refl }
+theorem there_and_back_quiet(): there_and_back::rt.quiet(there_and_back::world) = True { refl }
+theorem bits_of_quiet(): bits_of::rt.quiet(bits_of::world) = True { refl }
+theorem fib_quiet(): fib::rt.quiet(fib::world) = True { refl }
+theorem fib_ends_cited(): True { let _e = fib::ends; trivial }
+theorem drop_to_ends_cited(): True { let _e = drop_to::ends; trivial }
+theorem there_and_back_ends_cited(): True { let _e = there_and_back::ends; trivial }
 
 // A loop given other passes than `Loop::passes()` is not one the reflector
 // reads.

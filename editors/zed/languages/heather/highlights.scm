@@ -99,10 +99,10 @@
 ; an ordinary identifier. This is intentionally lexical: `apply(x)` and a
 ; user binding named `give` may be highlighted the same way as the syntax.
 [
-  "apply" "give"
+  "apply" "give" "rewrite"
 ] @keyword @preproc
 ((identifier) @keyword @preproc
-  (#any-of? @preproc "apply" "give"))
+  (#any-of? @preproc "apply" "give" "rewrite"))
 
 (propagation_expression "?" @operator)
 (head_propagation_expression "?" @operator)

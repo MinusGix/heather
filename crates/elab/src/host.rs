@@ -247,6 +247,8 @@ const GENERATOR_REQUEST_BUDGET: usize = 100_000;
 /// about a hundred byte comparisons) is some five thousand nodes
 /// (`issues/runtime-generator-program-size.md`).
 const READ_BUDGET: usize = 1 << 14;
+/// The longest source text a generator's `AsSource` member may write.
+const SOURCE_BUDGET: usize = 1 << 22;
 
 /// Leading parameters `Match` will treat as unknowns before giving up.
 const MATCH_PARAMETERS: usize = 64;
@@ -449,6 +451,9 @@ pub struct DeclView {
     /// `AsRegistered(ty)`: a `def` that is also registered under the type
     /// named `ty`, as `register def` does.
     pub registered: Option<String>,
+    /// `AsSource(text)`: declarations written as source, parsed and
+    /// elaborated as written items (design §29); the rest is not read.
+    pub source: Option<String>,
     pub name: String,
     pub params: Vec<(u64, bool)>,
     pub result: RExpr,
@@ -929,11 +934,26 @@ impl<B: Values> Interpreted<B> {
                 None
             };
             let registered = if form == 4 { Some(self.string(self.call("decl_registered_type", vec![d])?)?) } else { None };
+            if form == 5 {
+                decls.push(DeclView {
+                    theorem: false,
+                    value: false,
+                    instance: None,
+                    registered: None,
+                    source: Some(self.source_text(self.call("decl_source", vec![d])?)?),
+                    name: self.string(self.call("decl_name", vec![d])?)?,
+                    params: Vec::new(),
+                    result: RExpr::Blank,
+                    body: RExpr::Blank,
+                });
+                continue;
+            }
             decls.push(DeclView {
                 theorem: form == 0,
                 value: form == 2 || form == 3 || form == 4,
                 instance,
                 registered,
+                source: None,
                 name: self.string(self.call("decl_name", vec![d])?)?,
                 params,
                 result: self.expr(self.call("decl_result", vec![d])?, &mut budget)?,
@@ -953,6 +973,24 @@ impl<B: Values> Interpreted<B> {
         }
         if shown < len as usize {
             out.push('…');
+        }
+        Ok(out)
+    }
+
+    /// A source text (`AsSource`), read front to back in one pass: unlike
+    /// [`Self::string`], which indexes each character from the start, it is
+    /// linear in the text's length, and it is not cut short, since a
+    /// truncated source would not parse.
+    fn source_text(&self, s: B::V) -> Result<String, String> {
+        let mut out = String::new();
+        let mut rest = s;
+        while self.nat_of("str_more", vec![rest])? != 0 {
+            if out.len() >= SOURCE_BUDGET {
+                return Err(format!("a generator's source text is longer than {SOURCE_BUDGET} characters"));
+            }
+            let code = self.nat_of("str_first", vec![rest])?;
+            out.push(char::from_u32(code as u32).unwrap_or('\u{FFFD}'));
+            rest = self.call("str_rest", vec![rest])?;
         }
         Ok(out)
     }
@@ -2177,6 +2215,23 @@ impl Run {
 /// parameter's name, implicitness and type (scoped in the parameters before
 /// it), the statement and the body under all of them. Everything is in the
 /// world the run was in.
+/// One member of a generator's group: a declaration the generator built and
+/// the run checked, or declarations it wrote as source (`AsSource`), which
+/// are parsed and elaborated when the group is published.
+pub(crate) enum GroupMember {
+    Built(Member),
+    Source { name: String, text: String },
+}
+
+impl GroupMember {
+    fn name(&self) -> &str {
+        match self {
+            GroupMember::Built(m) => &m.name,
+            GroupMember::Source { name, .. } => name,
+        }
+    }
+}
+
 pub(crate) struct Member {
     theorem: bool,
     value: bool,
@@ -5194,12 +5249,16 @@ impl HostMut<'_> {
     }
 
     /// Publish a generator's checked group, every member or none.
-    fn publish_members(&mut self, members: &[Member], psi: usize, label: &str, span: Span) -> R<()> {
+    fn publish_members(&mut self, members: &[GroupMember], psi: usize, label: &str, span: Span) -> R<()> {
         self.session_transaction(|me| {
             for m in members {
-                HostMut(me).publish_member(m, psi, span).map_err(|e| match e {
+                let published = match m {
+                    GroupMember::Built(m) => HostMut(me).publish_member(m, psi, span),
+                    GroupMember::Source { text, .. } => HostMut(me).publish_source(text, span),
+                };
+                published.map_err(|e| match e {
                     crate::ElabError::Elab { msg, span } => crate::ElabError::Elab {
-                        msg: format!("`{label}`: the generated `{}` was refused: {msg}", m.name),
+                        msg: format!("`{label}`: the generated `{}` was refused: {msg}", m.name()),
                         span,
                     },
                     other => other,
@@ -5207,6 +5266,39 @@ impl HostMut<'_> {
             }
             Ok(())
         })
+    }
+
+    /// An `AsSource` member (design §29): its text parsed as module items and
+    /// each elaborated as the same item written at the `generate`, in order.
+    /// The text's spans index the text, not the module, so a refusal is
+    /// reported at the `generate` and quotes the generated item, as a
+    /// `datarepr`'s generated declarations are reported.
+    fn publish_source(&mut self, text: &str, span: Span) -> R<()> {
+        let file = heather_syntax::parse_file(text)
+            .map_err(|e| crate::ElabError::Elab { msg: format!("its source does not parse: {}", e.msg), span })?;
+        for item in &file.items {
+            let (r, at) = match item {
+                heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),
+                heather_syntax::Item::Instance(i) => (crate::traits::ClassesMut(self).elab_instance(i), i.span),
+                heather_syntax::Item::Inductive(i) => (self.elab_inductive(i), i.span),
+                _ => {
+                    return err(
+                        "its source may hold only `fn`, `theorem`, `instance`, `inductive` and `record` items",
+                        span,
+                    )
+                }
+            };
+            if let Err(e) = r {
+                self.pass.pending_derived.borrow_mut().clear();
+                let quoted = text.get(at.start..at.end).unwrap_or(text);
+                return err(
+                    format!("{}\n  in the generated declaration:\n    {}", e.message(), quoted.replace('\n', "\n    ")),
+                    span,
+                );
+            }
+            crate::resolve::ResolutionMut(self).mint_pending();
+        }
+        Ok(())
     }
 
     /// A declaration under a prefix generator, `P(args) fn f …` or
@@ -5322,7 +5414,7 @@ impl HostMut<'_> {
                 }
                 other => other,
             })?;
-            if d.value && !members.iter().any(|m| m.name == d.name) {
+            if d.value && !members.iter().any(|m| m.name() == d.name) {
                 return err(
                     format!(
                         "`{label}`: the generator did not declare `{}`: a generator prefixing a \
@@ -5422,7 +5514,7 @@ impl Host<'_> {
     /// Run a generator to its declarations, each read back and checked as
     /// far as the run can (its body against its statement), and the number
     /// of globals of the world they were built in.
-    fn run_generator(&self, generator: &Expr, label: &str, span: Span) -> R<(Vec<Member>, usize)> {
+    fn run_generator(&self, generator: &Expr, label: &str, span: Span) -> R<(Vec<GroupMember>, usize)> {
         let fail = |msg: String| err(format!("`{label}`: {msg}"), span);
         let cx = Cx::empty();
         let world = self.goal_psi();
@@ -5457,10 +5549,13 @@ impl Host<'_> {
     /// One published declaration, read back: its parameters must be a
     /// telescope of introduced locals from the root, each in the scope of
     /// the one before, and its body must prove its statement there.
-    fn member(&self, run: &mut Run, d: &DeclView) -> Result<Member, String> {
+    fn member(&self, run: &mut Run, d: &DeclView) -> Result<GroupMember, String> {
         let name = &d.name;
         if !is_name(name) {
             return Err(format!("`{name}` is not a declaration's name"));
+        }
+        if let Some(text) = &d.source {
+            return Ok(GroupMember::Source { name: name.clone(), text: text.clone() });
         }
         let at = |why: String| format!("`{name}`: {why}");
         if d.value && !d.params.is_empty() {
@@ -5512,7 +5607,7 @@ impl Host<'_> {
         let unsolved = |what: &str| at(format!("its {what} mentions a hole nothing solved"));
         let result = run.committed_ty(&result).ok_or_else(|| unsolved("statement"))?;
         let body = run.committed_tm(&body.term).ok_or_else(|| unsolved("body"))?;
-        Ok(Member { theorem: d.theorem, value: d.value, instance, registered: d.registered.clone(), name: name.clone(), params, result: (result, level), body })
+        Ok(GroupMember::Built(Member { theorem: d.theorem, value: d.value, instance, registered: d.registered.clone(), name: name.clone(), params, result: (result, level), body }))
     }
 }
 

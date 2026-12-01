@@ -64,7 +64,7 @@ theorem other_errno_plus_four(e: Nat, error: Errno(e), other: Not(e = eintr())):
     };
     (match e as λ k => (1 <= k) → Not(k = eintr()) → (5 <= k → is_zero_bits(64, errno_word(k).add(BitVec::ofNat(4))) = False) →
             is_zero_bits(64, errno_word(k).add(BitVec::ofNat(4))) = False {
-        Zero => λ low _ _ => false_elim({ let z: (1 <= 0) = low; omega }),
+        Zero => λ low _ _ => false_elim({ let z: ((1: Nat) <= 0) = low; omega }),
         Succ(a) => match a {
             Zero => λ _ _ _ => refl,
             Succ(b) => match b {

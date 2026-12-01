@@ -167,7 +167,7 @@
         },
         {
           "comment": "Goal-directed words, styled apart like the Zed extension's @preproc.",
-          "match": "(?<![.\\w])(apply|give|split|split_all|induct|cases|all_goals)\\b(?!\\s*:(?![:=])|\\.|::)",
+          "match": "(?<![.\\w])(apply|give|split|split_all|induct|cases|rewrite|all_goals)\\b(?!\\s*:(?![:=])|\\.|::)",
           "name": "keyword.other.tactic.heather"
         },
         {

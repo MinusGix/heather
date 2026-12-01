@@ -1,0 +1,94 @@
+// Probes of how the tactic host hands out a definition's body: one handle
+// per shared subterm (`Run::issue_shared`, keyed on the node), so a block's
+// `let`, an alias whose value is one shared subterm of the body
+// (docs/language/let-and-blocks-design.md §4.4), is one handle at all of its
+// uses (issues/elaborated-let-sharing-lost.md). Tests, not library: nothing
+// outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list; import option; import char; import string; import tactic; import bitvec;
+
+fn seen_has(xs: List<Nat>, n: Nat) → Bool { xs.foldl(λ acc x => match acc { True => True, False => x.same(n) }, False) }
+
+// The handles a layer of a term shows below it. A λ is opened instead.
+fn below(hd: Head) → List<Handle> {
+    match hd {
+        HPi(d) => [d],
+        HEq(l, r) => [l, r],
+        HGlobal(_, _, args) => args,
+        HLocal(_, args) => args,
+        HField(of, _, args) => Cons(of, args),
+        HMatch(s) => [s],
+        HCtor(_, _, _, fields) => fields,
+        _ => [],
+    }
+}
+
+// Every handle met walking down from `todo`, each recorded the first time
+// it is met and not walked again: the distinct subterms a reader memoising
+// on handles visits.
+fn walk(fuel: Nat, todo: List<Handle>, seen: List<Nat>) → Tac<List<Nat>> {
+    match fuel {
+        Zero => fail("out of fuel", []),
+        Succ(f) => match todo {
+            Nil => pure(seen),
+            Cons(h, rest) => match seen_has(seen, h.id) {
+                True => walk(f, rest, seen),
+                False => view(h).bind(λ hd => match hd {
+                    HLam(_) => open(h, "x").or_fail("open: ").bind(λ o => walk(f, Cons(o.body, rest), Cons(h.id, seen))),
+                    _ => walk(f, below(hd) ++ rest, Cons(h.id, seen)),
+                }),
+            },
+        },
+    }
+}
+
+// How many handles `name`'s body is, as a literal.
+fn handles(name: String) → Tac<Expr> {
+    let g <- lookup(name).or_fail("lookup: ");
+    let bd <- body(g).or_fail("body: ");
+    let seen <- walk(1000, [bd], []);
+    pure(NatLit(seen.len()))
+}
+
+// The issue's chain: each `let` used twice. Shared, the body is seven
+// handles: the λ, `c.bor(c)`, `c`, `b`, `a`, and the two occurrences of `x`
+// (a variable is a leaf of its own at each occurrence). A use that copied
+// its value's root made each value two handles (ten), and one that copied
+// the value would double per link.
+fn chain(x: BitVec(64)) → BitVec(64) { let a = x.add(x); let b = a.bxor(a); let c = b.sub(b); c.bor(c) }
+def chain_handles: Nat = by handles("chain");
+theorem chain_one_handle_per_value(): chain_handles = 7 { refl }
+
+// Twelve links: one handle per link, so linear in the chain (the λ, the
+// result, twelve values, and `x` twice).
+fn long(x: Nat) → Nat {
+    let v0 = x + x; let v1 = v0 + v0; let v2 = v1 + v1; let v3 = v2 + v2;
+    let v4 = v3 + v3; let v5 = v4 + v4; let v6 = v5 + v5; let v7 = v6 + v6;
+    let v8 = v7 + v7; let v9 = v8 + v8; let v10 = v9 + v9; let v11 = v10 + v10;
+    v11 + v11
+}
+def long_handles: Nat = by handles("long");
+theorem long_one_handle_per_value(): long_handles = 16 { refl }
+
+// A use under a binder: `b`'s value is shifted past the `λ` once, and both
+// uses there are that one node (the two λs, the sum, `b + y`, `b`, `y`, `a`,
+// and `x` twice).
+fn under(x: Nat) → Nat → Nat { let a = x + x; let b = a + a; λ y => (b + y) + b }
+def under_handles: Nat = by handles("under");
+theorem under_one_handle_per_value(): under_handles = 9 { refl }
+
+// The control: no `let`, the same sum written at both sides, is two
+// subterms (sharing is the `let`'s, not a pass that merges equal terms):
+// the λ, the sum, two `x + x`, and `x` four times.
+fn dup(x: Nat) → Nat { (x + x) + (x + x) }
+def dup_handles: Nat = by handles("dup");
+theorem dup_two_handles(): dup_handles = 8 { refl }
+
+// A value used at a call's arguments, one `let` deep and two: one handle
+// per value (the λ, the call, `a`, `x` twice; then `b` as well).
+fn add2(a: Nat, b: Nat) → Nat { a + b }
+fn one_let(x: Nat) → Nat { let a = add2(x, x); add2(a, a) }
+def one_let_handles: Nat = by handles("one_let");
+theorem one_let_one_handle(): one_let_handles = 5 { refl }
+fn two_lets(x: Nat) → Nat { let a = add2(x, x); let b = add2(a, a); add2(b, b) }
+def two_lets_handles: Nat = by handles("two_lets");
+theorem two_lets_one_handle_each(): two_lets_handles = 6 { refl }

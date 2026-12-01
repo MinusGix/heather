@@ -101,14 +101,14 @@ theorem same_false_of_lt(i, k: Nat, h: i < k): i.same(k) = False {
 theorem Tm::cong_lam({a, b: Tm}, p: a = b): Lam(a) = Lam(b) { rewrite(p, refl) }
 theorem Tm::cong_succ({a, b: Tm}, p: a = b): NSucc(a) = NSucc(b) { rewrite(p, refl) }
 theorem Tm::cong_app({f, g, a, b: Tm}, p: f = g, q: a = b): App(f, a) = App(g, b) {
-    rewrite(p, rewrite(q, refl))
+    rewrite p, q;
 }
 theorem Tm::cong_rec({z, z2, s, s2, n, n2: Tm}, p: z = z2, q: s = s2, r: n = n2):
         NRec(z, s, n) = NRec(z2, s2, n2) {
-    rewrite(p, rewrite(q, rewrite(r, refl)))
+    rewrite p, q, r;
 }
 theorem Tm::cong_pair({a, b, c, d: Tm}, p: a = b, q: c = d): SPair(a, c) = SPair(b, d) {
-    rewrite(p, rewrite(q, refl))
+    rewrite p, q;
 }
 theorem Tm::cong_proj(pr: Proj, {a, b: Tm}, p: a = b): SProj(pr, a) = SProj(pr, b) { rewrite(p, refl) }
 theorem Tm::cong_run(c: Nat, {a, b: Tm}, p: a = b): NRun(c, a) = NRun(c, b) { rewrite(p, refl) }

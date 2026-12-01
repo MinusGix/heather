@@ -117,7 +117,7 @@ theorem PTm::program_reads(tys: Table, n: Nat, body: PTm, h: List<BitVec(64)> â†
     let kept = PDef::bodies_one(n, body, w, src, made, call, still, agree, h, m, guarded, counted, self_checked);
     let lowers = j(lowered, Î» r _ => PTm::LowerHolds(main, w, known, Nil, Nil, 1, 0, r), main.lower_sound(w, known, Nil, Nil, 1, 0));
     let env = src.start(args);
-    let pos: (0 < 1) = omega();
+    let pos: ((0: Nat) < 1) = omega();
     let run = lowers.right(call, still, agree, f, answer, PDef::answers(defs, w, src, made, f, fitsf), env, trivial, io, trivial, trivial, pos);
     let calls = run.right(src.pure_within(spec, counted, src.levels), PTm::within(fitsf, counted, src.levels),
         PDef::ok_reads(defs, w, src, made, f, fitsf, counted, src.levels), fits);

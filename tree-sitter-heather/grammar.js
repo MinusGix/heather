@@ -32,7 +32,7 @@ const PREC = {
 
 // Words that introduce a special form only before their fixed follower
 // (`contextual_identifier` below); elsewhere they are names.
-const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'suffices', 'require', 'move', 'copy'];
+const CONTEXTUAL_WORDS = ['j', 'code', 'calc', 'apply', 'give', 'refl', 'by', 'have', 'with', 'within', 'cases', 'suffices', 'require', 'move', 'copy', 'rewrite'];
 
 module.exports = grammar({
   name: 'heather',
@@ -68,6 +68,7 @@ module.exports = grammar({
     [$.within_expression, $.contextual_identifier],
     [$.suffices_statement, $.contextual_identifier],
     [$.require_statement, $.contextual_identifier],
+    [$.rewrite_statement, $.contextual_identifier],
     [$.apply_expression, $.contextual_identifier],
     [$.j_expression, $.contextual_identifier],
     [$.refl_expression, $.contextual_identifier],
@@ -312,7 +313,7 @@ module.exports = grammar({
     repr_clause: $ => seq(optional('mk'), field('name', $.identifier), ':=', field('value', $._expression)),
 
     block: $ => seq('{',
-      repeat(choice($.let_statement, $.have_statement, $.cases_statement, $.suffices_statement, $.require_statement, $.expression_statement, $.assignment_statement, $.statement_form, $.exit_statement)),
+      repeat(choice($.let_statement, $.have_statement, $.cases_statement, $.rewrite_statement, $.suffices_statement, $.require_statement, $.expression_statement, $.assignment_statement, $.statement_form, $.exit_statement)),
       optional(choice(
         $.goal_combinators,
         seq(choice($.split_statement, field('result', $._expression)), repeat($.on_statement)),
@@ -380,6 +381,12 @@ module.exports = grammar({
     cases_statement: $ => seq(
       'cases', field('hypothesis', $.identifier),
       optional(seq('as', commaSep1($.cases_name))), ';',
+    ),
+    // `rewrite h₁, …, hₙ;`: rewrite the goal along each equation in turn;
+    // the rest of the block proves what is left, and an empty rest closes
+    // it by `refl` (docs/tactics/equation-rewrite-design.md §12).
+    rewrite_statement: $ => seq(
+      'rewrite', commaSep1(field('equation', $._expression)), ';',
     ),
     cases_name: $ => seq(
       field('equation', $.identifier), optional(seq('(', commaSep1(field('field', $.identifier)), ')')),

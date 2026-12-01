@@ -1142,3 +1142,53 @@ additions serve it, and neither is specific to it:
 - **Not here**: values of other types. A string or a list computed by the
   library has no view as one handle; `issues/eval-command-for-closed-terms.md`
   is where a general reader of closed values would go.
+
+## 29. Members written as source: `AsSource` (2026-12-01)
+
+- **`DeclForm::AsSource(text: String)`**: a member of a generator's group
+  that is Heather source rather than a built declaration
+  (`source_decl(name, text)` in `tactic.hthr`). When the group is
+  published, `text` is parsed as module items and each `fn`, `theorem`,
+  `instance`, `inductive` or `record` in it is elaborated as the same item
+  written where the `generate` is, in order, inside the group's one
+  transaction (`HostMut::publish_source`). The `Decl`'s name labels its
+  diagnostics; its parameters, result and body are not read. Decl form 5;
+  the host reads the text front to back (`str_more`, `str_first`,
+  `str_rest`), linear in its length, since `String`'s indexed reader is
+  quadratic and truncates.
+- **Why.** A built member can neither recurse (`Expr` has no fixpoint) nor
+  cite an earlier member of its group (§19, still open as
+  `issues/generate-group-internal-references.md`). A group whose members
+  are a recursive function and its laws (`T::same`, `T::same_self` citing
+  it, `T::same_sound` recursing) needs both. Source goes through the same
+  path a written item does, so recursion is checked by the structural
+  recursion check, later items see earlier ones by name, and the kernel
+  gate is the ordinary one: nothing new is trusted. This is the route
+  `datarepr` already takes for its generated declarations
+  (`DataReprMut::elab_generated`), and generated source's parse cost is
+  negligible (`issues/generated-source-semantic-term-sharing.md`).
+- **What it gives up.** Hygiene: names in the text resolve in the scope of
+  the `generate`, as a macro's would, so the generator writes names its
+  caller can see (`decidable_eq` documents that its caller imports
+  `bool`). And spans: the text's spans index the text, so a refusal is
+  reported at the `generate` and quotes the generated item. A built
+  member is still the right form where the generator has terms in hand
+  (a handle from a view, a `Numeral`), which source cannot spell.
+- **Refusals**: text that does not parse ("its source does not parse"), an
+  item other than the five above ("its source may hold only …"), and any
+  refusal of a generated item, quoted. A refused item rolls back the whole
+  group. Probes: `lib/_tests/std/tactic/derive_tests.hthr` (a recursive
+  `tm_size` and a theorem citing it in one group, and the three refusals).
+- **The customer: `decidable_eq(T)`** (`lib/std/tactic/derive.hthr`,
+  `issues/bool-prop-reflection-kit.md`): `T::same` by structural recursion,
+  field by field `&&`-joined; `same_self` and `same_sound` from each
+  field's own; `same_reflects` (`Reflects(a = b, a.same(b))`, by
+  `reflects_eq_of_same`); `ne_of_same`; `eq_dec`; and the `DecEq<T>` and
+  `Decide<a = b>` instances, whose bit is `a.same(b)`, so `if a = b`
+  computes by `same`. Before writing anything it views each field and
+  refuses a function field, a dependent one, and a named field type with
+  no `same_sound` in scope (naming the type and the generator run that
+  would give it one). Not yet: types with parameters (`Ctors` takes only
+  parameterless ones, §19) and `String`/`Char` fields (no `same` there).
+  Adopted for `BVExpr` (`lib/std/tactic/bv_normalize.hthr`), whose
+  hand-written `same` and 120-line `same_sound` it replaces.

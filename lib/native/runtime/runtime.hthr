@@ -67,6 +67,7 @@ import function_ir_eval;
 import rt_loop;
 import function_ir_levels;
 import rt_lower_defined;
+import rt_while;
 import rt_ptm;
 import rt_file;
 import rt_file_reflect;
@@ -191,7 +192,7 @@ fn Op::judge(self o: Op) → Verdict {
 }
 
 // A term of the function at entry 0 of `sigs`.
-fn Tm::judge(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict {
+fn Tm::judge_in(self t: Tm, sigs: List<Sig>, tys: Table, pass: Bool) → Verdict {
     match t {
         Var(_) => Ok,
         Lit(c, _) => match c {
@@ -202,9 +203,9 @@ fn Tm::judge(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict {
             _ => Refused("a literal that is not a word, a `Bool` or an enum's constructor: byte buffers and lists are not lowered yet"),
         },
         Prim(op, _) => op.judge(),
-        Let(e, body) => e.judge(sigs, tys).and(body.judge(sigs, tys)),
-        If(_, yes, no) => yes.judge(sigs, tys).and(no.judge(sigs, tys)),
-        IfEq(_, yes, no) => yes.judge(sigs, tys).and(no.judge(sigs, tys)),
+        Let(e, body) => e.judge_in(sigs, tys, False).and(body.judge_in(sigs, tys, pass)),
+        If(_, yes, no) => yes.judge_in(sigs, tys, pass).and(no.judge_in(sigs, tys, pass)),
+        IfEq(_, yes, no) => yes.judge_in(sigs, tys, pass).and(no.judge_in(sigs, tys, pass)),
         Make(_, _) => Ok,
         Field(_, _, _) => Ok,
         Call(f, _) => match f {
@@ -217,15 +218,23 @@ fn Tm::judge(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict {
         Fold(_, _, _) => Refused("a `foldl`: loops over buffers are not lowered yet (docs/native/runtime-fn-setups-design.md §16.6)"),
         Case(_, _, _) => Refused("a `match` on a `Nat` that is not a loop's fuel: only a fuel recursion's top `match` is lowered"),
         Byte(_, _, _) => Ok,
-        Pick(_, _, arms, _) => arms.judge(sigs, tys),
+        Pick(_, _, arms, _) => arms.judge_in(sigs, tys, False),
         // A constructor with its fields, and a field of one an arm reads.
         Inject(_, _, _) => Ok,
         Slot(_, _, _) => Ok,
-        // A `while` loop: its state and the context it reads are carried
-        // as words (`Tm::lower_iterate`).
-        Iterate(_, test, body) => test.judge(sigs, tys).and(body.judge(sigs, tys)),
+        // A `while` loop is lowered as the loop node `Tm::nodes` writes it
+        // (docs/language/loop-combinator-design.md §6.9); one still an
+        // `Iterate` is not.
+        Iterate(_, _, _, _, _) => Refused("a loop that is not a loop node: a `Loop::steps` written by hand (fuel with no measure to prove it ends), a loop under a `match` or inside another loop, or one over a state that is not 64-bit words"),
+        // Going round is a loop's pass's last act, never a value.
+        Again(_, _) => match pass { True => Ok, False => Refused("going round a loop outside a loop's pass") },
+        // A loop that answers: its body is a pass.
+        Loop(_, body) => body.judge_in(sigs, tys, True),
     }
 }
+
+// What the default setup lowers (as a value, outside every loop's pass).
+fn Tm::judge(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict { t.judge_in(sigs, tys, False) }
 
 // A loop's pass: calls of itself only in tail position.
 fn Tm::judge_tail(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict {
@@ -245,7 +254,9 @@ fn Tm::judge_tail(self t: Tm, sigs: List<Sig>, tys: Table) → Verdict {
         Pick(i, c, arms, eq) => Pick(i, c, arms, eq).judge(sigs, tys),
         Inject(i, k, args) => Inject(i, k, args).judge(sigs, tys),
         Slot(i, j, of) => Slot(i, j, of).judge(sigs, tys),
-        Iterate(init, test, body) => Iterate(init, test, body).judge(sigs, tys),
+        Iterate(init, test, body, caps, loopn) => Iterate(init, test, body, caps, loopn).judge(sigs, tys),
+        Again(r, args) => Tm::Again(r, args).judge(sigs, tys),
+        Loop(inits, body) => Tm::Loop(inits, body).judge(sigs, tys),
     }
 }
 
@@ -512,18 +523,6 @@ fn World::fixed(self w: World) → (b: Buffers()) → Sig::Sems(w.tys, w.sigs) {
 // a theorem: `retype` along it must compute.
 fn Setup::typed_refl<F>(f: F) → (b: Buffers()) → Itself(F) = Itself(F) { λ _ => refl }
 
-// `x = x` at every file: the pin of a function lent nothing, spelled with
-// no binder.
-theorem Setup::at_every<A>(x: A): (b: Buffers()) → x = x { λ _ => refl }
-
-// The same for a function lent spans: it at each file, spelled with no
-// binder.
-theorem Setup::lent_every<F>(f: F, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs), lent: Nat, ps: List<Ty>, r: Ty,
-    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, lent, ps, r))):
-    (b: Buffers()) → Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b) = Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b) {
-    λ _ => refl
-}
-
 // `Itself(F) = Itself(F)` at no file: `typed` for a table's entry, which
 // is stated before its world is.
 fn Setup::typed_once<F>(f: F) → Itself(F) = Itself(F) { refl }
@@ -539,13 +538,66 @@ fn Setup::lent_callees<F>(f: F, tys: Table, lent: Nat, ps: List<Ty>, r: Ty, type
     λ b => Pair(Ty::lent_at(tys, lent, ps, r, typed, f, b), rest(b))
 }
 
-// A runtime fn's instance, from its reflection: the default setup's code
+// The pin of a runtime fn: it and its reflection's meaning alike at every
+// argument, over every file (docs/language/loop-combinator-design.md §6.5).
+// It is the only pin. Where `f`'s body is the reflection's meaning it is
+// `Setup::alike_every`, which the kernel checks by conversion (the
+// reflection's meaning unfolds to `f`'s body node for node,
+// docs/native/runtime-fn-setups-design.md §4.3). Where `f` calls itself and
+// is its own callee (`Fun::own_callee`), the meaning answers the call of
+// itself with the function, so this is the function's unfolding equation,
+// which a function that `decreases` has at each argument and not as a
+// function.
+fn Setup::Pinned<F>(f: F, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
+    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result))) → Type {
+    (b: Buffers()) → Ty::Alike(w.at(callees, b).tys, rt.params, rt.result,
+        Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b), rt.meaning(w.at(callees, b)))
+}
+
+// The pin of a function whose body is its reflection's meaning: it alike
+// itself at each file's spans, spelled with no binder.
+theorem Setup::alike_every<F>(f: F, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs), lent: Nat, ps: List<Ty>, r: Ty,
+    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, lent, ps, r))):
+    (b: Buffers()) → Ty::Alike(w.at(callees, b).tys, ps, r, Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b),
+        Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b)) {
+    λ b => Ty::alike_refl(w.at(callees, b).tys, ps, r, Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b))
+}
+
+// The pin of a function whose `while`s are loop nodes (`Tm::nodes`,
+// docs/language/loop-combinator-design.md §6.9): alike its body as written
+// (`written`, as a plain function's pin is), whose loops meet the nodes'
+// at `Loop::run` (`ev`, `Tm::agree_of_ev`), and that body with its loops
+// answered by the nodes is the nodes' body (`Tm::nodes_same`, and `eq`, by
+// evaluation).
+theorem Setup::pinned_nodes<F>(f: F, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs), lent: Nat, ps: List<Ty>, r: Ty,
+    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, lent, ps, r)), t, tn: Tm,
+    written: (b: Buffers()) → Ty::Alike(w.at(callees, b).tys, ps, r, Ty::lent_at(w.at(callees, b).tys, lent, ps, r, typed(b), f, b),
+        Ty::curry(w.at(callees, b).tys, r, ps, Nil, trivial, λ env => Ty::cast(w.at(callees, b).tys, t.ty(w.at(callees, b), Ty::bind_onto(ps, Nil)), r,
+            t.sem_with(w.at(callees, b), Tm::loops_written(w.at(callees, b)), Ty::bind_onto(ps, Nil), env)))),
+    ev: (b: Buffers()) → t.WhileEv(w.at(callees, b), Ty::bind_onto(ps, Nil)),
+    eq: (b: Buffers()) → t.nodes(w.at(callees, b), Ty::bind_onto(ps, Nil)) = tn):
+    Setup::Pinned(f, Fun(ps, r, tn, lent), w, callees, typed) {
+    λ b => {
+        let wb = w.at(callees, b);
+        let g = Ty::bind_onto(ps, Nil);
+        let k_nodes = λ (env: Env(wb.tys, g)) => Ty::cast(wb.tys, t.ty(wb, g), r, t.sem_with(wb, Tm::loops_nodes(wb), g, env));
+        let k_written = λ (env: Env(wb.tys, g)) => Ty::cast(wb.tys, t.ty(wb, g), r, t.sem_with(wb, Tm::loops_written(wb), g, env));
+        let k_sem = λ (env: Env(wb.tys, g)) => Ty::cast(wb.tys, t.nodes(wb, g).ty(wb, g), r, Tm::sem(t.nodes(wb, g), wb, g, env));
+        let middle = Ty::alike_sym(wb.tys, ps, r, Ty::curry(wb.tys, r, ps, Nil, trivial, k_nodes), Ty::curry(wb.tys, r, ps, Nil, trivial, k_written),
+            Tm::alike_with(wb, ps, r, t, Tm::loops_nodes(wb), Tm::loops_written(wb), Tm::agree_of_ev(t, wb, g, ev(b))));
+        let last = j(eq(b), λ x _ => Ty::Alike(wb.tys, ps, r, Ty::curry(wb.tys, r, ps, Nil, trivial, k_nodes), Fun(ps, r, x, lent).meaning(wb)),
+            Ty::alike_curry(wb.tys, r, ps, Nil, trivial, k_nodes, k_sem, λ env => sym(Tm::nodes_same(wb, ps, r, t, env))));
+        Ty::alike_trans(wb.tys, ps, r, Ty::lent_at(wb.tys, lent, ps, r, typed(b), f, b), Ty::curry(wb.tys, r, ps, Nil, trivial, k_written),
+            Fun(ps, r, tn, lent).meaning(wb), written(b),
+            Ty::alike_trans(wb.tys, ps, r, Ty::curry(wb.tys, r, ps, Nil, trivial, k_written), Ty::curry(wb.tys, r, ps, Nil, trivial, k_nodes),
+                Fun(ps, r, tn, lent).meaning(wb), middle, last))
+    }
+}
+
+// A runtime fn's agreement, from its reflection: the default setup's code
 // and the agreement `Setup::code_answers` gives at each file, carried to
-// `f` along the pin and to the one code along `static`. At a runtime fn
-// `typed` and `pinned` are both `refl`, which the kernel checks by
-// conversion (the reflection's meaning unfolds to `f`'s body node for node,
-// docs/native/runtime-fn-setups-design.md §4.3), and `ok` and `plain` are
-// evaluation, once, at `w`.
+// `f` along the pin and to the one code along `static`. `ok` and `plain`
+// are evaluation, once, at `w`.
 //
 // The agreement is a theorem of its own, stated as the class states it: a
 // generated instance is checked with `Setup::compile` unfolded at the
@@ -553,15 +605,17 @@ fn Setup::lent_callees<F>(f: F, tys: Table, lent: Nat, ps: List<Ty>, r: Ty, type
 // application whose statement is the field's type letter for letter, where
 // the proof spelled in place would have the kernel compare the reflection's
 // code at two spellings of one world.
-theorem Setup::plain_agrees<F>(f: F, s: Setup, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
+theorem Setup::agrees<F>(f: F, s: Setup, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
     typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result)),
-    pinned: (b: Buffers()) → Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b) = rt.meaning(w.at(callees, b)),
+    pinned: Setup::Pinned(f, rt, w, callees, typed),
     ok: s.checked(rt, w) = True, plain: rt.shape() = Plain):
     (b: Buffers()) → (call: Answers()) → Tm::CallsAgree(w.at(callees, b), call) →
     Ty::AnswersWords(w.at(callees, b).tys, rt.params, rt.result, Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b),
         λ xs => s.code(rt, w).eval_words(call, xs, buffers := b)) {
     λ b call agree =>
-        j(sym(pinned(b)), λ g _ => Ty::AnswersWords(w.at(callees, b).tys, rt.params, rt.result, g, λ xs => s.code(rt, w).eval_words(call, xs, buffers := b)),
+        Ty::answers_words_alike(w.at(callees, b).tys, rt.params, rt.result,
+            Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b), rt.meaning(w.at(callees, b)),
+            λ xs => s.code(rt, w).eval_words(call, xs, buffers := b), pinned(b),
             j(s.static(rt, w, callees(b), b), λ r _ => Ty::AnswersWords(w.at(callees, b).tys, rt.params, rt.result, rt.meaning(w.at(callees, b)),
                     λ xs => Setup::code_of(r).eval_words(call, xs, buffers := b)),
                 Setup::code_answers(s, rt, w.at(callees, b),
@@ -570,10 +624,10 @@ theorem Setup::plain_agrees<F>(f: F, s: Setup, rt: Fun, w: World, callees: (b: B
 
 // The words past the first a plain function's code returns
 // (`Function::eval_also`): the meaning's (`Ty::rest_words`), read off every
-// word (`Ty::answers_words_also`). What `f::agrees_also` cites.
-theorem Setup::plain_agrees_also<F>(f: F, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
+// word (`Ty::answers_words_also`).
+theorem Setup::agrees_also<F>(f: F, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
     typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result)),
-    pinned: (b: Buffers()) → Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b) = rt.meaning(w.at(callees, b)),
+    pinned: Setup::Pinned(f, rt, w, callees, typed),
     ok: Setup::default().checked(rt, w) = True, plain: rt.shape() = Plain):
     (b: Buffers()) → (call: Answers()) → Tm::CallsAgree(w.at(callees, b), call) →
     Ty::AnswersAlso(w.at(callees, b).tys, rt.params, rt.result, Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b),
@@ -581,7 +635,7 @@ theorem Setup::plain_agrees_also<F>(f: F, rt: Fun, w: World, callees: (b: Buffer
     λ b call agree => Ty::answers_words_also(w.at(callees, b).tys, rt.params, rt.result,
         Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b),
         λ xs => Setup::default().code(rt, w).eval_words(call, xs, buffers := b),
-        Setup::plain_agrees(f, Setup::default(), rt, w, callees, typed, pinned, ok, plain, b, call, agree))
+        Setup::agrees(f, Setup::default(), rt, w, callees, typed, pinned, ok, plain, b, call, agree))
 }
 
 // `f` comes after the reflection and the table. Two instances met in a link
@@ -589,12 +643,16 @@ theorem Setup::plain_agrees_also<F>(f: F, rt: Fun, w: World, callees: (b: Buffer
 // by argument before it unfolds either: two different functions are then
 // told apart at their reflections, which are data, and the functions
 // themselves are never compared (issues/runtime-link-compares-functions.md).
+// A function that calls itself and is its own callee is compiled here too:
+// one entry of its table is the function, so a program that links its code
+// gives it levels (`Compile::linked_self`) and answers as it only where
+// defined (`program_linked_where`).
 fn Setup::compile<F>(s: Setup, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs), f: F,
     typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result)),
-    pinned: (b: Buffers()) → Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b) = rt.meaning(w.at(callees, b)),
+    pinned: Setup::Pinned(f, rt, w, callees, typed),
     ok: s.checked(rt, w) = True, plain: rt.shape() = Plain) → Compile<F>(f)
 {
-    Compile(rt, w, callees, typed, s.code(rt, w), Setup::plain_agrees(f, s, rt, w, callees, typed, pinned, ok, plain), Setup::checked_fits(s, rt, w, ok))
+    Compile(rt, w, callees, typed, s.code(rt, w), Setup::agrees(f, s, rt, w, callees, typed, pinned, ok, plain), Setup::checked_fits(s, rt, w, ok))
 }
 
 // A plain function that takes an erased parameter (a proof, an
@@ -612,48 +670,6 @@ fn Setup::of_erased<F, G>(source: G, f: F) → F { f }
 fn Setup::once<X, S>(x: X, k: X → S) → S { k(x) }
 
 fn Setup::either<S>(c: Bool, yes: S, no: S) → S { match c { False => no, True => yes } }
-
-// The pin of a function that calls itself and is its own callee
-// (`Fun::own_callee`): it and its reflection's meaning alike at every
-// argument, over every file. The meaning answers the call of itself with
-// the function, so this is the function's unfolding equation, which a
-// function that `decreases` has at each argument and not as a function.
-fn Setup::Pinned<F>(f: F, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
-    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result))) → Type {
-    (b: Buffers()) → Ty::Alike(w.at(callees, b).tys, rt.params, rt.result,
-        Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b), rt.meaning(w.at(callees, b)))
-}
-
-// `Setup::plain_agrees` from that pin.
-theorem Setup::recursive_agrees<F>(f: F, s: Setup, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs),
-    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result)),
-    pinned: Setup::Pinned(f, rt, w, callees, typed),
-    ok: s.checked(rt, w) = True, plain: rt.shape() = Plain):
-    (b: Buffers()) → (call: Answers()) → Tm::CallsAgree(w.at(callees, b), call) →
-    Ty::AnswersWords(w.at(callees, b).tys, rt.params, rt.result, Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b),
-        λ xs => s.code(rt, w).eval_words(call, xs, buffers := b)) {
-    λ b call agree =>
-        Ty::answers_words_alike(w.at(callees, b).tys, rt.params, rt.result,
-            Ty::lent_at(w.at(callees, b).tys, rt.lent, rt.params, rt.result, typed(b), f, b), rt.meaning(w.at(callees, b)),
-            λ xs => s.code(rt, w).eval_words(call, xs, buffers := b), pinned(b),
-            j(s.static(rt, w, callees(b), b), λ r _ => Ty::AnswersWords(w.at(callees, b).tys, rt.params, rt.result, rt.meaning(w.at(callees, b)),
-                    λ xs => Setup::code_of(r).eval_words(call, xs, buffers := b)),
-                Setup::code_answers(s, rt, w.at(callees, b),
-                    Setup::lowered_over(s, rt, w, callees(b), b, Setup::checked_lowered(s, rt, w, ok)), plain, call, agree)))
-}
-
-// The instance of a function that calls itself, from its reflection as its
-// own callee. Its agreement is `Setup::compile`'s, at any calls that answer
-// its table: one entry of which is the function, so a program that links
-// its code gives it levels (`Compile::linked_self`) and answers as it only
-// where defined (`program_linked_where`).
-fn Setup::compile_recursive<F>(s: Setup, rt: Fun, w: World, callees: (b: Buffers()) → Sig::Sems(w.tys, w.sigs), f: F,
-    typed: (b: Buffers()) → Itself(F) = Itself(Ty::Lent(w.at(callees, b).tys, rt.lent, rt.params, rt.result)),
-    pinned: Setup::Pinned(f, rt, w, callees, typed),
-    ok: s.checked(rt, w) = True, plain: rt.shape() = Plain) → Compile<F>(f)
-{
-    Compile(rt, w, callees, typed, s.code(rt, w), Setup::recursive_agrees(f, s, rt, w, callees, typed, pinned, ok, plain), Setup::checked_fits(s, rt, w, ok))
-}
 
 // A fuel recursion's instance (design §16.11): no pin (the function at an
 // open fuel is stuck on it), but its two equations, `zero` and `step`,
@@ -800,6 +816,28 @@ fn Setup::compile_measured<F>(s: Setup, ks: List<Ty>, w0: Ty, wrest: List<Ty>, r
     Compile(Setup::measured_fun(ks, w0, wrest, res, body, lent), w, callees, typed, s.code(Setup::measured_fun(ks, w0, wrest, res, body, lent), w),
         Setup::measured_agrees(f, s, ks, w0, wrest, res, body, lent, w, callees, typed, shaped, m, bounded, guarded, ok),
         Setup::checked_fits(s, Setup::measured_fun(ks, w0, wrest, res, body, lent), w, ok))
+}
+
+// ---------------------------------------------------------------------------
+// A measured recursion written as a loop node
+// (docs/language/loop-combinator-design.md §6.8): its reflection is the node
+// over its words (`Fun::as_node`), a plain function, and its pin is its
+// unfolding read through the node's rounds (`loop::Loop::rounds_agree_below`).
+
+// What the function owes at a world is `Tm::NodePass` (rt_lower_defined):
+// the node's pass, its going round answered by anything that agrees with
+// the function below the measure, is the function. The generator proves it
+// from the function's own `f::ext` and `f::irrel`.
+
+// The empty environment at a world: what a function's parameters are
+// bound onto, spelled with its world so that its table is known.
+fn Setup::no_env(w: World) → Env(w.tys, []) { trivial }
+
+// A node's measure and its pin, as what its code's definedness takes
+// (`Tm::NodeEnds`): a measured recursion's `f::ends`.
+theorem Setup::node_ends_of(ws: List<Ty>, body: Tm, w: World, h: Ty::Arrows(w.tys, ws, body.ty(w, Ty::bind_onto(ws, Nil))), m: List<BitVec(64)> → Nat,
+    bound: Ty::ForWords(ws, λ (xs: List<BitVec(64)>) => m(xs) <= Tm::passes()), pass: Tm::NodePass(ws, body, w, h, m)): Tm::NodeEnds(w, ws, body) {
+    Exists(m, ⟨bound, Exists(h, pass)⟩)
 }
 
 // What else the generator cites for a measured instance, named here for the
@@ -1408,7 +1446,7 @@ theorem Tm::ok_defines_of(w: World, ok: Tm::Oracle(w)): Tm::OkDefines(w, ok, Tm:
 theorem Setup::defined_of_lowered(f: Fun, w: World, ok: Tm::Oracle(w), r: Option<Function>): Setup::lowers(r).IsTrue() → f.DefinedHolds(w, ok, r) →
     (call: Answers()) → Tm::CallsAgree(w, call) → (defines: Defines()) → Tm::OkDefines(w, ok, defines) →
     (xs: List<BitVec(64)>) → Ty::AdmitsAll(w.tys, f.params, xs) → f.quiet(w).IsTrue() →
-    f.body.calls_ok(w, ok, f.context(), Ty::extend_words(w.tys, f.params, Nil, trivial, xs)).IsTrue() →
+    f.body.calls_ok(w, ok, f.context(), Ty::extend_words(w.tys, f.params, Nil, trivial, xs)).IsTrue() → Tm::Ends(f.body, w, f.context()) →
     Setup::code_of(r).defined(call, defines, xs, buffers := w.spans).IsTrue() {
     match r {
         None => λ never _ => false_elim(never),
@@ -1424,13 +1462,14 @@ theorem Setup::code_defined(rt: Fun, w: World, cs: Sig::Sems(w.tys, w.sigs), spa
     lowered: Setup::default().lowered(rt, w).IsTrue(), plain: rt.shape() = Plain, quiet: rt.quiet(w) = True,
     call: Answers(), agree: Tm::CallsAgree(w.over(cs, spans), call), defines: Defines(), oks: Tm::OkDefines(w.over(cs, spans), ok, defines),
     xs: List<BitVec(64)>, admitted: Ty::AdmitsAll(w.tys, rt.params, xs),
-    calls: rt.body.calls_ok(w.over(cs, spans), ok, rt.context(), Ty::extend_words(w.tys, rt.params, Nil, trivial, xs)).IsTrue()):
+    calls: rt.body.calls_ok(w.over(cs, spans), ok, rt.context(), Ty::extend_words(w.tys, rt.params, Nil, trivial, xs)).IsTrue(),
+    ends: Tm::Ends(rt.body, w.over(cs, spans), rt.context())):
     Setup::default().code(rt, w).defined(call, defines, xs, buffers := spans).IsTrue() {
     let v = w.over(cs, spans);
     let held: rt.DefinedHolds(v, ok, rt.lower_any(v)) = j(sym(plain), λ s _ => rt.DefinedHolds(v, ok, rt.lower_at(v, s)), rt.lower_defined(v, ok));
     let at_w: rt.DefinedHolds(v, ok, rt.lower_any(w)) = j(Fun::lower_any_static(rt, w, cs, spans), λ r _ => rt.DefinedHolds(v, ok, r), held);
     Setup::defined_of_lowered(rt, v, ok, rt.lower_any(w), lowered, at_w, call, agree, defines, oks, xs, admitted,
-        Bool::is_true_of_eq(trans(Fun::quiet_static(rt, w, cs, spans), quiet)), calls)
+        Bool::is_true_of_eq(trans(Fun::quiet_static(rt, w, cs, spans), quiet)), calls, ends)
 }
 
 // The rank of a function that is its own callee, on words: its measure at
@@ -1442,6 +1481,16 @@ fn Compile::rank<F>(f: F, c: Compile<F>(f), measure: Ty::ArrowsTo(c.world.tys, S
 // What a function's calls are read at: the world of its instance at no
 // file, and the environment its words are.
 fn Compile::descent_world<F>(f: F, c: Compile<F>(f)) → World { c.world.at(c.callees, Nil) }
+
+// What a compiled function's loop nodes owe for its code to be defined
+// (`Tm::Ends`): each its measure. A function with no node owes nothing
+// (`Compile::ends_free`); a measured recursion compiled as a node pays it
+// from its pin (`f::ends`).
+fn Compile::LoopsEnd<F>(f: F, c: Compile<F>(f)) → Type { Tm::Ends(c.reflected.body, Compile::descent_world(f, c), c.reflected.context()) }
+
+theorem Compile::ends_free<F>(f: F, c: Compile<F>(f), nodeless: c.reflected.body.nodeless() = True): Compile::LoopsEnd(f, c) {
+    Tm::ends_free(c.reflected.body, Compile::descent_world(f, c), c.reflected.context(), Bool::is_true_of_eq(nodeless))
+}
 
 fn Compile::descent_env<F>(f: F, c: Compile<F>(f), xs: List<BitVec(64)>) → Env(c.world.tys, c.reflected.context()) {
     Ty::extend_words(c.world.tys, c.reflected.params, Nil, trivial, xs)
@@ -1475,6 +1524,7 @@ theorem Compile::ranked_code<F>(f: F, c: Compile<F>(f),
     checked: Setup::default().checked(c.reflected, c.world) = True,
     plain: c.reflected.shape() = Plain,
     quiet: c.reflected.quiet(c.world) = True,
+    ends: Compile::LoopsEnd(f, c),
     sig: Sig::at(c.world.sigs, 1).params = c.reflected.params,
     measure: Ty::ArrowsTo(c.world.tys, Sig::at(c.world.sigs, 1).params, Nat),
     walked: (xs: List<BitVec(64)>) → c.reflected.body.calls_ok(Compile::descent_world(f, c), Compile::descent_oracle(f, c, measure, xs),
@@ -1484,7 +1534,7 @@ theorem Compile::ranked_code<F>(f: F, c: Compile<F>(f),
         let oracle = Compile::descent_oracle(f, c, measure, xs);
         let inner = Setup::code_defined(c.reflected, c.world, c.callees(Nil), Nil, oracle, Setup::checked_lowered(Setup::default(), c.reflected, c.world, checked),
             plain, quiet, call, agree, Tm::defines_of(at, oracle), Tm::ok_defines_of(at, oracle), xs,
-            j(sig, λ ps _ => Ty::AdmitsAll(c.world.tys, ps, xs), admits), walked(xs));
+            j(sig, λ ps _ => Ty::AdmitsAll(c.world.tys, ps, xs), admits), walked(xs), ends);
         j(sym(coded), λ fn_ _ => fn_.defined(call, Tm::defines_of(at, oracle), xs).IsTrue(), inner)
     }
 }
@@ -1638,6 +1688,7 @@ theorem Compile::walked_code<F>(f: F, c: Compile<F>(f),
     checked: Setup::default().checked(c.reflected, c.world) = True,
     plain: c.reflected.shape() = Plain,
     quiet: c.reflected.quiet(c.world) = True,
+    ends: Compile::LoopsEnd(f, c),
     oks: Tm::Tests(c.world.tys, c.world.sigs.tail()), test: Ty::Arrows(c.world.tys, c.reflected.params, Bit),
     walked: (xs: List<BitVec(64)>) → Ty::apply_words(c.world.tys, c.reflected.params, Bit, test, xs).IsTrue() →
         c.reflected.body.calls_ok(Compile::descent_world(f, c), Tm::callees_oracle(Compile::descent_world(f, c), oks),
@@ -1646,7 +1697,7 @@ theorem Compile::walked_code<F>(f: F, c: Compile<F>(f),
         let at = c.world.at(c.callees, Nil);
         let oracle = Tm::callees_oracle(at, oks);
         let inner = Setup::code_defined(c.reflected, c.world, c.callees(Nil), Nil, oracle, Setup::checked_lowered(Setup::default(), c.reflected, c.world, checked),
-            plain, quiet, call, agree, Tm::defines_of(at, oracle), Tm::ok_defines_of(at, oracle), xs, admits, walked(xs, holds));
+            plain, quiet, call, agree, Tm::defines_of(at, oracle), Tm::ok_defines_of(at, oracle), xs, admits, walked(xs, holds), ends);
         j(sym(coded), λ fn_ _ => fn_.defined(call, Tm::defines_of(at, oracle), xs).IsTrue(), inner)
     }
 }
@@ -1658,8 +1709,9 @@ theorem Compile::total_code<F>(f: F, c: Compile<F>(f),
     checked: Setup::default().checked(c.reflected, c.world) = True,
     plain: c.reflected.shape() = Plain,
     quiet: c.reflected.quiet(c.world) = True,
+    ends: Compile::LoopsEnd(f, c),
     all: c.reflected.body.calls_all(c.world.sigs) = True): Compile::DefinedWhere(f, c, Compile::asks_nothing(f, c), Compile::always(f, c)) {
-    Compile::walked_code(f, c, coded, checked, plain, quiet, Compile::asks_nothing(f, c), Compile::always(f, c),
+    Compile::walked_code(f, c, coded, checked, plain, quiet, ends, Compile::asks_nothing(f, c), Compile::always(f, c),
         λ xs _ => c.reflected.body.calls_ok_all(Compile::descent_world(f, c), c.reflected.context(), Compile::descent_env(f, c, xs), all))
 }
 
@@ -1670,8 +1722,9 @@ theorem Compile::test_code<F>(f: F, c: Compile<F>(f),
     checked: Setup::default().checked(c.reflected, c.world) = True,
     plain: c.reflected.shape() = Plain,
     quiet: c.reflected.quiet(c.world) = True,
+    ends: Compile::LoopsEnd(f, c),
     oks: Tm::Tests(c.world.tys, c.world.sigs.tail())): Compile::DefinedWhere(f, c, oks, Compile::test(f, c, oks)) {
-    Compile::walked_code(f, c, coded, checked, plain, quiet, oks, Compile::test(f, c, oks),
+    Compile::walked_code(f, c, coded, checked, plain, quiet, ends, oks, Compile::test(f, c, oks),
         λ xs holds => j(Ty::apply_words_curry(c.world.tys, Bit, c.reflected.params, Nil, trivial,
                 λ (env: Env(c.world.tys, c.reflected.context())) => c.reflected.body.calls_ok(Compile::descent_world(f, c),
                     Tm::callees_oracle(Compile::descent_world(f, c), oks), c.reflected.context(), env), xs),
@@ -1989,7 +2042,9 @@ fn Tm::quote(self t: Tm, q: RtQ) → Expr {
         Pick(i, c, arms, eq) => ap(runtime_at(q.tm, 12), [NatLit(i), NatLit(c), arms.quote(q), q.boolean(eq)]),
         Inject(i, k, args) => ap(runtime_at(q.tm, 13), [NatLit(i), NatLit(k), q.nat_list(args)]),
         Slot(i, j, of) => ap(runtime_at(q.tm, 14), [NatLit(i), NatLit(j), NatLit(of)]),
-        Iterate(init, test, body) => ap(runtime_at(q.tm, 15), [NatLit(init), test.quote(q), body.quote(q)]),
+        Iterate(init, test, body, caps, loopn) => ap(runtime_at(q.tm, 15), [NatLit(init), test.quote(q), body.quote(q), q.nat_list(caps), NatLit(loopn)]),
+        Again(res, args) => ap(runtime_at(q.tm, 16), [Ty::quote(res, q), q.nat_list(args)]),
+        Loop(inits, body) => ap(runtime_at(q.tm, 17), [q.nat_list(inits), body.quote(q)]),
     }
 }
 
@@ -2196,8 +2251,8 @@ record LinkFrame { g: Nat, name: String, table: List<Nat>, pending: List<Nat>, r
 // `f::body` (`rt_reflect_measured`), any other from its body.
 fn runtime_reflect(k: Known, g: Nat, name: String) → Tac<Pair<Fun, List<Nat>>> {
     lookup(name ++ "::body").bind(λ c => match c {
-        Accepted(step) => rt_reflect_measured(4096, k, g, step.id),
-        Refused(_) => rt_reflect_one(4096, k, g),
+        Accepted(step) => rt_reflect_measured(4096, k.owning(name), g, step.id),
+        Refused(_) => rt_reflect_one(4096, k.owning(name), g),
     })
 }
 
@@ -2389,7 +2444,8 @@ fn runtime_held(e: Expr, what: String) → Tac<Expr> {
 // one level (`Compile::linked_self`): such a program answers as its
 // sources only where defined (`program_eval_deepened_where`).
 // `fronts`: each function's such arguments, the first function's first:
-// what a part of the program's tests is stated over.
+// what a part of the program's tests is stated over (a leveled program's,
+// or a flat one's holding a loop node).
 record Linked { program: Expr, srcs: Expr, arities: Expr, sourced: Expr, statement: Expr, root: List<Expr>, adm: Expr, leveled: Bool := False,
     fronts: List<List<Expr>> := [] }
 
@@ -2486,7 +2542,7 @@ fn runtime_linked(q: RtQ, ts: RtTypes, l: Linking, insts: List<Pair<Expr, Expr>>
     let leveled = owns.any_bit(λ o => o);
     match solved {
         True => pure(Linked(program, srcs, arities, Hd(held), Hd(statement), front(insts.len() - 1), adm, leveled := leveled,
-            fronts := match leveled { True => indices.map(front), False => [] })),
+            fronts := indices.map(front))),
         False => runtime_fail("the program's linking does not prove its statement"),
     }
 }
@@ -2903,7 +2959,7 @@ fn runtime_local_types(xs: List<LocalRef>) → Tac<List<Handle>> {
 // its step at `f`, which is what the reflection's meaning unfolds to, its
 // call of itself answered by the function.
 fn runtime_own_instance(name: String, f: GlobalRef, rfun: Fun, setup, world_e, table_e, rt_e: Expr) → Tac<Expr> {
-    let compile <- runtime_global(name_of(Setup::compile_recursive));
+    let compile <- runtime_global(name_of(Setup::compile));
     let pinned_g <- runtime_global(name_of(Setup::Pinned));
     let rfl <- runtime_global("tactic::rfl");
     let typed_refl <- runtime_global(name_of(Setup::typed_refl));
@@ -2949,30 +3005,468 @@ fn runtime_own_instance(name: String, f: GlobalRef, rfun: Fun, setup, world_e, t
     pure(ap(compile, [Blank, setup, rt_e, world_e, table_e, Global(f), typed, pinned, verdict, ap(rfl, [Blank, runtime_at(shapes, 0)])]))
 }
 
+// The measure of a measured recursion compiled as a node, as a function of
+// its words.
+fn runtime_node_measure(name: String, rfun: Fun, q: RtQ, ts: RtTypes, count: Expr, reprs: List<ReprEntry>) → Tac<Expr> {
+    let on_words <- runtime_global(name_of(Ty::on_words));
+    let rec <- runtime_global(name ++ "::rec");
+    let ws = rfun.params;
+    let ws_e = Ty::quotes(ws, q);
+    // The measure, as a function of the words.
+    let zs <- runtime_params(ts.word, ws, None, 0);
+    let mu_z <- runtime_measure_at(rec, runtime_args(count, reprs, ws, runtime_locals(zs)));
+    let m_e <- runtime_held(ap(on_words, [ws_e, runtime_lams(zs, Hd(mu_z))]), "a measure");
+    pure(m_e)
+}
+
+// The node's pass pinned at the world `w_b` (`Tm::NodePass`), from the
+// function's own `f::ext` and `f::irrel`.
+fn runtime_node_pass(name: String, f: GlobalRef, rfun: Fun, q: RtQ, ts: RtTypes, count: Expr, reprs: List<ReprEntry>, body: Tm, w_b: Expr, m_e: Expr)
+    → Tac<Expr> {
+    let pass_g <- runtime_global(name_of(Tm::NodePass));
+    let rfl <- runtime_global("tactic::rfl");
+    let sym_g <- runtime_global(name_of(Setup::eq_sym));
+    let trans_g <- runtime_global(name_of(Setup::eq_trans));
+    let lt_succ <- runtime_global(name_of(Setup::lt_succ));
+    let rec <- runtime_global(name ++ "::rec");
+    let ext <- runtime_global(name ++ "::ext");
+    let irrel <- runtime_global(name ++ "::irrel");
+    let word_list <- runtime_ctors_at(ts.words);
+    let ws = rfun.params;
+    let n = ws.len();
+    let ws_e = Ty::quotes(ws, q);
+    let body_e = Tm::quote(body, q);
+    let list: List<LocalRef> → Expr = λ ys => RtQ::seq(word_list, runtime_embs(reprs, ws, runtime_locals(ys)));
+    let len_refl = ap(rfl, [Blank, NatLit(n)]);
+    let words: List<String> = List::range(n).map(λ i => "x".append(decimal_name(2, i)));
+    // The node's pass at this file, its binders opened off its statement:
+    // the words, the going round `k`, and what `k` agrees with.
+    let s_t <- as_type(ap(pass_g, [ws_e, body_e, w_b, Global(f), m_e])).or_fail("runtime: `" ++ name ++ "`'s pass: ");
+    let names = words.append(["k", "hyp"]);
+    let os <- runtime_open_n(64, s_t, names);
+    let vs = os.fst.take(n);
+    let k_ref = os.fst.nth(n).unwrap_or(LocalRef(0));
+    let hyp = os.fst.nth(n + 1).unwrap_or(LocalRef(0));
+    let types <- runtime_local_types(vs);
+    let mu_v <- runtime_measure_at(rec, runtime_args(count, reprs, ws, runtime_locals(vs)));
+    let n_e = Hd(mu_v);
+    // `g1 = λ y… p => f::rec(N, y…, p)`.
+    let ys1 <- runtime_params_at(types, Some(hyp), 0);
+    let d1 <- runtime_bound_dom(rec, n_e, runtime_locals(ys1));
+    let p1 <- assume(Hd(d1), "p", Some(ys1.rev().head_or(hyp))).or_fail("runtime: a bound proof: ");
+    let g1 = runtime_lams(ys1.append([p1.ref]), ap(rec, Cons(n_e, runtime_locals(ys1).append([Local(p1.ref)]))));
+    // `g2 = λ y… _ => k([y…])`.
+    let ys2 <- runtime_params_at(types, Some(hyp), 0);
+    let d2 <- runtime_bound_dom(rec, n_e, runtime_locals(ys2));
+    let p2 <- assume(Hd(d2), "q", Some(ys2.rev().head_or(hyp))).or_fail("runtime: a bound proof: ");
+    let g2 = runtime_lams(ys2.append([p2.ref]), ap(Local(k_ref), [list(ys2)]));
+    // They agree: `f::irrel` on the left, the hypothesis on the right.
+    let ys3 <- runtime_params_at(types, Some(hyp), 0);
+    let d3 <- runtime_bound_dom(rec, n_e, runtime_locals(ys3));
+    let mu_y <- runtime_measure_of(d3);
+    let p3 <- assume(Hd(d3), "p", Some(ys3.rev().head_or(hyp))).or_fail("runtime: a bound proof: ");
+    let q3 <- assume(Hd(d3), "q", Some(p3.ref)).or_fail("runtime: a bound proof: ");
+    let irr = ap(irrel, Cons(n_e, Cons(Blank, runtime_locals(ys3).append([Local(p3.ref), ap(lt_succ, [Hd(mu_y)])]))));
+    let hy = ap(Local(hyp), [list(ys3), len_refl, Local(p3.ref)]);
+    let hg = runtime_lams(ys3.append([p3.ref, q3.ref]), ap(trans_g, [Blank, Blank, Blank, Blank, irr, ap(sym_g, [Blank, Blank, Blank, hy])]));
+    let lt_n = ap(lt_succ, [n_e]);
+    let pass <- runtime_held(runtime_lams(vs.append([k_ref, hyp]),
+        ap(sym_g, [Blank, Blank, Blank, ap(ext, Cons(n_e, Cons(n_e, Cons(g1, Cons(g2, Cons(hg, runtime_locals(vs).append([lt_n, lt_n])))))))])), "a loop node's pass");
+    pure(pass)
+}
+
+// Whether a program holds a loop node: one of its functions has `f::ends`.
+fn runtime_any_ends(names: List<String>) → Tac<Bool> {
+    match names {
+        Nil => pure(False),
+        Cons(n, rest) => lookup(n ++ "::ends").bind(λ found => match found { Accepted(_) => pure(True), Refused(_) => runtime_any_ends(rest) }),
+    }
+}
+
+// A node's `f::ends` (`Tm::NodeEnds`, what its code's definedness takes):
+// its measure, a word's `toNat` at every argument, and its pass pinned at
+// the world of the empty file, where its program is defined.
+fn runtime_node_ends(name: String, f: GlobalRef, rfun: Fun, q: RtQ, ts: RtTypes, world_e, table_e, count: Expr, reprs: List<ReprEntry>, body: Tm)
+    → Tac<Expr> {
+    let ends_of_g <- runtime_global(name_of(Setup::node_ends_of));
+    let world_at_g <- runtime_global(name_of(World::at));
+    let within_g <- runtime_global(name_of(Tm::word_within));
+    let no_file <- runtime_global(name_of(runtime_w_buffers));
+    let rec <- runtime_global(name ++ "::rec");
+    let ws = rfun.params;
+    let m_e <- runtime_node_measure(name, rfun, q, ts, count, reprs);
+    let w_nil = ap(world_at_g, [world_e, table_e, no_file]);
+    let pass <- runtime_node_pass(name, f, rfun, q, ts, count, reprs, body, w_nil, m_e);
+    let zs <- runtime_params(ts.word, ws, None, 0);
+    let mu_z <- runtime_measure_at(rec, runtime_args(count, reprs, ws, runtime_locals(zs)));
+    let word_z <- runtime_measured_word(mu_z);
+    let bound <- runtime_held(runtime_lams(zs, ap(within_g, [Hd(word_z)])), "a node's measure bound");
+    pure(ap(ends_of_g, [Ty::quotes(ws, q), Tm::quote(body, q), w_nil, Global(f), m_e, bound, pass]))
+}
+
+// A measured recursion reflected as a loop node (`Fun::as_node`): its pin
+// is its unfolding read through the node's rounds. At each file `b` and
+// words `x…`, the meaning is the node's rounds (`Tm::sem_in_loop`), which
+// are the function (`Tm::node_means`), from the node's pass
+// (`Tm::NodePass`) proved from the function's own `f::ext` and
+// `f::irrel` as `Guarded` is (`runtime_measured_instance`), and the measure
+// a word's `toNat`, at most the passes (`Tm::word_within`).
+fn runtime_node_instance(name: String, f: GlobalRef, rfun: Fun, q: RtQ, ts: RtTypes, shapes: List<Expr>, setup, world_e, table_e, typed, rt_e, count: Expr,
+    reprs: List<ReprEntry>, inits: List<Nat>, body: Tm) → Tac<Expr> {
+    let compile <- runtime_global(name_of(Setup::compile));
+    let pinned_g <- runtime_global(name_of(Setup::Pinned));
+    let pass_g <- runtime_global(name_of(Tm::NodePass));
+    let means_g <- runtime_global(name_of(Tm::node_means));
+    let sem_loop_g <- runtime_global(name_of(Tm::sem_in_loop));
+    let no_label_g <- runtime_global(name_of(Tm::no_label));
+    let world_at_g <- runtime_global(name_of(World::at));
+    let within_g <- runtime_global(name_of(Tm::word_within));
+    let extend_g <- runtime_global(name_of(Ty::extend));
+    let rfl <- runtime_global("tactic::rfl");
+    let sym_g <- runtime_global(name_of(Setup::eq_sym));
+    let trans_g <- runtime_global(name_of(Setup::eq_trans));
+    let lt_succ <- runtime_global(name_of(Setup::lt_succ));
+    let on_words <- runtime_global(name_of(Ty::on_words));
+    let rec <- runtime_global(name ++ "::rec");
+    let ext <- runtime_global(name ++ "::ext");
+    let irrel <- runtime_global(name ++ "::irrel");
+    let trivial_h <- resolve("trivial").or_fail("runtime: `trivial`: ");
+    let verdict <- runtime_verdict();
+    let word_list <- runtime_ctors_at(ts.words);
+    let ws = rfun.params;
+    let n = ws.len();
+    let ws_e = Ty::quotes(ws, q);
+    let body_e = Tm::quote(body, q);
+    let list: List<LocalRef> → Expr = λ ys => RtQ::seq(word_list, runtime_embs(reprs, ws, runtime_locals(ys)));
+    let len_refl = ap(rfl, [Blank, NatLit(n)]);
+    let m_e <- runtime_node_measure(name, rfun, q, ts, count, reprs);
+    // The pin's binders, opened off its statement: the file, then the
+    // function's own parameters.
+    let words: List<String> = List::range(n).map(λ i => "x".append(decimal_name(2, i)));
+    let p_t <- as_type(ap(pinned_g, [Blank, Global(f), rt_e, world_e, table_e, typed])).or_fail("runtime: `" ++ name ++ "`'s pin: ");
+    let opened <- runtime_open_n(64, p_t, Cons("b", words));
+    let b = opened.fst.head_or(LocalRef(0));
+    let xs = opened.fst.drop(1);
+    let w_b = ap(world_at_g, [world_e, table_e, Local(b)]);
+    let pass <- runtime_node_pass(name, f, rfun, q, ts, count, reprs, body, w_b, m_e);
+    // The measure at the arguments is a word's `toNat`.
+    let mu_x <- runtime_measure_at(rec, runtime_args(count, reprs, ws, runtime_locals(xs)));
+    let word_x <- runtime_measured_word(mu_x);
+    let no_env <- runtime_global(name_of(Setup::no_env));
+    let env_e = ap(extend_g, [Blank, ws_e, Ty::quotes([], q), ap(no_env, [w_b]), list(xs)]);
+    let sem_loop_e = ap(sem_loop_g, [q.nat_list(inits), body_e, w_b, ap(no_label_g, [Blank]), Ty::quotes(Ty::bind_onto(ws, Nil), q), env_e]);
+    let means_e = ap(means_g, [ws_e, body_e, w_b, Global(f), m_e, pass, list(xs), len_refl, ap(within_g, [Hd(word_x)])]);
+    // The meaning reads the node's value at the function's result code,
+    // which is the node's own: `Ty::cast_self` spells it so, and the pin's
+    // check compares the meaning's cast with it argument by argument (with
+    // the cast left to reduce, the kernel would run the loop's passes).
+    let cast_self_g <- runtime_global(name_of(Ty::cast_self));
+    let sem_g <- runtime_global(name_of(Tm::sem));
+    let node_e = Tm::quote(Tm::Loop(inits, body), q);
+    let sem_e = ap(sem_g, [node_e, w_b, Ty::quotes(Ty::bind_onto(ws, Nil), q), env_e]);
+    let read = ap(sym_g, [Blank, Blank, Blank, ap(cast_self_g, [Blank, Ty::quote(rfun.result, q), sem_e])]);
+    let pinned = runtime_lams(Cons(b, xs), ap(trans_g, [Blank, Blank, Blank, Blank,
+        ap(sym_g, [Blank, Blank, Blank, ap(trans_g, [Blank, Blank, Blank, Blank, sem_loop_e, means_e])]), read]));
+    pure(ap(compile, [Blank, setup, rt_e, world_e, table_e, Global(f), typed, pinned, verdict, ap(rfl, [Blank, runtime_at(shapes, 0)])]))
+}
+
+// ---------------------------------------------------------------------------
+// A function whose `while`s are loop nodes (`Tm::nodes`,
+// docs/language/loop-combinator-design.md §6.9)
+
+// One loop's `Tm::WhileLoop` at the world `w_e`, from the elaborator's
+// declarations for it (`f::loop…::of`, `::measure`, `::count`, `::same`,
+// `::runs`): the function its node computes is the loop's `run`, its
+// measure the loop's, a word's `toNat`; its pass is `Tm::while_pass`, and
+// at the start the function is the written loop by `f::loop…::runs`. Its
+// binders are opened under `under`.
+fn runtime_while_loop(name: String, q: RtQ, ts: RtTypes, w_e: Expr, under: LocalRef, g: List<Ty>, init: Nat, test, body: Tm, caps: List<Nat>, loopn: Nat)
+    → Tac<Expr> {
+    let lname = rt_loop_name(name, loopn);
+    let of_g <- runtime_global(lname ++ "::of");
+    let measure_g <- runtime_global(lname ++ "::measure");
+    let count_g <- runtime_global(lname ++ "::count");
+    let same_g <- runtime_global(lname ++ "::same");
+    let runs_g <- runtime_global(lname ++ "::runs");
+    let run_g <- runtime_global(name_of(loop::Loop::run));
+    let on_words <- runtime_global(name_of(Ty::on_words));
+    let within_g <- runtime_global(name_of(Tm::word_within));
+    let pass_g <- runtime_global(name_of(Tm::NodePass));
+    let state_g <- runtime_global(name_of(Tm::state));
+    let body_g <- runtime_global(name_of(Tm::while_body));
+    let while_pass_g <- runtime_global(name_of(Tm::while_pass));
+    let while_loop_g <- runtime_global(name_of(Tm::while_loop));
+    let cap_word_g <- runtime_global(name_of(Tm::cap_word));
+    let apply_g <- runtime_global(name_of(Tm::while_apply));
+    let holds_g <- runtime_global(name_of(Tm::Holds));
+    let env_of_g <- runtime_global(name_of(Tm::EnvOf));
+    let rfl <- runtime_global("tactic::rfl");
+    let sym_g <- runtime_global(name_of(Setup::eq_sym));
+    let trans_g <- runtime_global(name_of(Setup::eq_trans));
+    let word_list <- runtime_ctors_at(ts.words);
+    let inits = Cons(init, caps);
+    let sg = Tm::state(g, inits);
+    let n = caps.len();
+    let g_e = Ty::quotes(g, q);
+    let test_e = Tm::quote(test, q);
+    let body_e = Tm::quote(body, q);
+    let caps_e = q.nat_list(caps);
+    let sg_e = ap(state_g, [g_e, q.nat_list(inits)]);
+    let nb_e = ap(body_g, [g_e, NatLit(init), test_e, body_e, caps_e]);
+    let first = λ (xs: List<LocalRef>) => Local(xs.head_or(under));
+    let rest = λ (xs: List<LocalRef>) => runtime_locals(xs.drop(1));
+    // The function the node computes: the loop's run at its captures.
+    let xs1 <- runtime_params(ts.word, sg, Some(under), 0);
+    let h_e = runtime_lams(xs1, ap(run_g, [Hd(ts.word), Hd(ts.word), ap(of_g, rest(xs1)), first(xs1)]));
+    // Its measure, and that it is a word's `toNat`.
+    let xs2 <- runtime_params(ts.word, sg, Some(under), 0);
+    let m_e = ap(on_words, [sg_e, runtime_lams(xs2, ap(measure_g, rest(xs2).append([first(xs2)])))]);
+    let xs3 <- runtime_params(ts.word, sg, Some(under), 0);
+    let bound_e = runtime_lams(xs3, ap(within_g, [ap(count_g, rest(xs3).append([first(xs3)]))]));
+    // The pass, its binders opened off its statement: the words, the going
+    // round `k`, and what `k` agrees with.
+    let s_t <- as_type(ap(pass_g, [sg_e, nb_e, w_e, h_e, m_e])).or_fail("runtime: `" ++ lname ++ "`'s pass: ");
+    let names = List::range(n + 1).map(λ i => "x".append(decimal_name(2, i))).append(["k", "hyp"]);
+    let os <- runtime_open_n(64, s_t, names);
+    let vs = os.fst.take(n + 1);
+    let k_ref = os.fst.nth(n + 1).unwrap_or(under);
+    let hyp = os.fst.nth(n + 2).unwrap_or(under);
+    // The next word: `f::loop…::same`'s `Step::turn` goes on with it where
+    // its test holds, which its next state does not read.
+    let same_e = ap(same_g, rest(vs).append([first(vs)]));
+    let same_t <- infer(same_e).or_fail("runtime: `" ++ lname ++ "::same`: ");
+    let turn <- view(same_t).bind(λ v => match v as λ _ => Tac<Pair<Handle, Handle>> {
+        HEq(_, rhs) => view(rhs).bind(λ vr => match vr as λ _ => Tac<Pair<Handle, Handle>> {
+            HGlobal(_, _, targs) => match targs {
+                Cons(go, Cons(next, _)) => pure(Pair(go, next)),
+                _ => runtime_fail("`" ++ lname ++ "::same` is not a `Step::turn`"),
+            },
+            _ => runtime_fail("`" ++ lname ++ "::same` is not a `Step::turn`"),
+        }),
+        _ => runtime_fail("`" ++ lname ++ "::same` is not an equation"),
+    });
+    let bool_t <- infer(Hd(turn.fst)).or_fail("runtime: `" ++ lname ++ "`'s test: ");
+    let bools <- runtime_ctors_at(bool_t);
+    let e <- assume(Equation(Hd(turn.fst), runtime_at(bools, 1)), "e", Some(hyp)).or_fail("runtime: `" ++ lname ++ "`'s test: ");
+    // The next word, held where the words are all bound: the next state where
+    // the test holds, which does not read the proof that it does.
+    let word_here <- infer(ap(Local(k_ref), [RtQ::seq(word_list, runtime_locals(vs))])).or_fail("runtime: `" ++ lname ++ "`'s word: ");
+    let next_hole <- hole(word_here).or_fail("runtime: `" ++ lname ++ "`'s next word: ");
+    let found_next <- defeq(App(Hd(turn.snd), Local(e.ref)), Hd(next_hole));
+    let next_e <- match found_next { True => pure(Hd(next_hole)), False => fail("runtime: `" ++ lname ++ "`'s next state reads its test's proof", [At(App(Hd(turn.snd), Local(e.ref)), Tried("next state", "not a word without the proof"))]) };
+    // The measure and the function again, as the pass's body reads them
+    // (a `Lam` is written where its binders are opened).
+    let xs5 <- runtime_params(ts.word, sg, Some(hyp), 0);
+    let m_in = ap(on_words, [sg_e, runtime_lams(xs5, ap(measure_g, rest(xs5).append([first(xs5)])))]);
+    let xs6 <- runtime_params(ts.word, sg, Some(hyp), 0);
+    let h_in = runtime_lams(xs6, ap(run_g, [Hd(ts.word), Hd(ts.word), ap(of_g, rest(xs6)), first(xs6)]));
+    let pass_e = runtime_lams(os.fst, ap(while_pass_g, [ap(of_g, rest(vs)), first(vs), RtQ::seq(word_list, rest(vs)), Blank, Blank,
+        same_e, next_e, Lam(e.ref, ap(rfl, [Blank, next_e])), Local(k_ref), Blank, m_in, ap(apply_g, [w_e, g_e, NatLit(init), test_e, body_e, caps_e, h_in]),
+        Local(hyp), ap(rfl, [Blank, NatLit(n + 1)]), ap(rfl, [Blank, Blank]), ap(rfl, [Blank, Blank]), ap(rfl, [Blank, Blank])]));
+    // At the start, the function is the written loop.
+    let env <- assume(ap(env_of_g, [w_e, g_e]), "env", Some(under)).or_fail("runtime: `" ++ lname ++ "`'s environment: ");
+    let cw = λ (k: Nat) => ap(cap_word_g, [w_e, g_e, Local(env.ref), NatLit(k)]);
+    let run_e = ap(run_g, [Hd(ts.word), Hd(ts.word), ap(of_g, caps.map(cw)), cw(init)]);
+    let agree_e = Lam(env.ref, ap(trans_g, [Blank, Blank, Blank, Blank, ap(rfl, [Blank, run_e]),
+        ap(sym_g, [Blank, Blank, Blank, ap(runs_g, caps.map(cw).append([cw(init)]))])]));
+    pure(ap(while_loop_g, [w_e, g_e, NatLit(init), test_e, body_e, caps_e, NatLit(loopn), h_e, m_e, bound_e, pass_e, agree_e]))
+}
+
+// One loop over a record's `k` word fields: its `Tm::FieldsLoop`, as
+// `runtime_while_loop` writes a loop over a word, the state the record
+// made of its field words (`Tm::rec_of`) and the start the record the
+// loop's variable holds.
+fn runtime_fields_loop(name: String, q: RtQ, ts: RtTypes, w_e: Expr, under: LocalRef, world: World, g: List<Ty>, init: Nat, test, body: Tm, caps: List<Nat>,
+    loopn: Nat, i: Nat, k: Nat) → Tac<Expr> {
+    let lname = rt_loop_name(name, loopn);
+    let of_g <- runtime_global(lname ++ "::of");
+    let measure_g <- runtime_global(lname ++ "::measure");
+    let count_g <- runtime_global(lname ++ "::count");
+    let same_g <- runtime_global(lname ++ "::same");
+    let runs_g <- runtime_global(lname ++ "::runs");
+    let run_g <- runtime_global(name_of(loop::Loop::run));
+    let on_words <- runtime_global(name_of(Ty::on_words));
+    let within_g <- runtime_global(name_of(Tm::word_within));
+    let pass_g <- runtime_global(name_of(Tm::NodePass));
+    let state_g <- runtime_global(name_of(Tm::fields_state));
+    let body_g <- runtime_global(name_of(Tm::fields_body));
+    let state_pass_g <- runtime_global(name_of(Tm::state_pass));
+    let fields_loop_g <- runtime_global(name_of(Tm::fields_loop));
+    let cap_word_g <- runtime_global(name_of(Tm::cap_word));
+    let apply_g <- runtime_global(name_of(Tm::fields_apply));
+    let rec_of_g <- runtime_global(name_of(Tm::rec_of));
+    let field_words_g <- runtime_global(name_of(Tm::field_words));
+    let var_at_g <- runtime_global(name_of(Tm::var_at));
+    let env_of_g <- runtime_global(name_of(Tm::EnvOf));
+    let rfl <- runtime_global("tactic::rfl");
+    let sym_g <- runtime_global(name_of(Setup::eq_sym));
+    let trans_g <- runtime_global(name_of(Setup::eq_trans));
+    let word_list <- runtime_ctors_at(ts.words);
+    let sg = Tm::fields_state(world, g, init, caps, i, k);
+    let n = caps.len();
+    let g_e = Ty::quotes(g, q);
+    let test_e = Tm::quote(test, q);
+    let body_e = Tm::quote(body, q);
+    let caps_e = q.nat_list(caps);
+    let sg_e = ap(state_g, [w_e, g_e, NatLit(init), caps_e, NatLit(i), NatLit(k)]);
+    let nb_e = ap(body_g, [g_e, NatLit(init), test_e, body_e, caps_e, NatLit(i), NatLit(k)]);
+    // The record of the first `k` words, and the captures after them.
+    let rec = λ (xs: List<LocalRef>) => ap(rec_of_g, [w_e, NatLit(i), RtQ::seq(word_list, runtime_locals(xs.take(k)))]);
+    let rest = λ (xs: List<LocalRef>) => runtime_locals(xs.drop(k));
+    // The function the node computes: the loop's run at its captures.
+    let xs1 <- runtime_params(ts.word, sg, Some(under), 0);
+    let h_e = runtime_lams(xs1, ap(run_g, [Blank, Blank, ap(of_g, rest(xs1)), rec(xs1)]));
+    // Its measure, and that it is a word's `toNat`.
+    let xs2 <- runtime_params(ts.word, sg, Some(under), 0);
+    let m_e = ap(on_words, [sg_e, runtime_lams(xs2, ap(measure_g, rest(xs2).append([rec(xs2)])))]);
+    let xs3 <- runtime_params(ts.word, sg, Some(under), 0);
+    let bound_e = runtime_lams(xs3, ap(within_g, [ap(count_g, rest(xs3).append([rec(xs3)]))]));
+    // The pass, its binders opened off its statement.
+    let s_t <- as_type(ap(pass_g, [sg_e, nb_e, w_e, h_e, m_e])).or_fail("runtime: `" ++ lname ++ "`'s pass: ");
+    let names = List::range(k + n).map(λ p => "x".append(decimal_name(2, p))).append(["k", "hyp"]);
+    let os <- runtime_open_n(64, s_t, names);
+    let vs = os.fst.take(k + n);
+    let k_ref = os.fst.nth(k + n).unwrap_or(under);
+    let hyp = os.fst.nth(k + n + 1).unwrap_or(under);
+    let same_e = ap(same_g, rest(vs).append([rec(vs)]));
+    let same_t <- infer(same_e).or_fail("runtime: `" ++ lname ++ "::same`: ");
+    let turn <- view(same_t).bind(λ v => match v as λ _ => Tac<Pair<Handle, Handle>> {
+        HEq(_, rhs) => view(rhs).bind(λ vr => match vr as λ _ => Tac<Pair<Handle, Handle>> {
+            HGlobal(_, _, targs) => match targs {
+                Cons(go, Cons(next, _)) => pure(Pair(go, next)),
+                _ => runtime_fail("`" ++ lname ++ "::same` is not a `Step::turn`"),
+            },
+            _ => runtime_fail("`" ++ lname ++ "::same` is not a `Step::turn`"),
+        }),
+        _ => runtime_fail("`" ++ lname ++ "::same` is not an equation"),
+    });
+    let bool_t <- infer(Hd(turn.fst)).or_fail("runtime: `" ++ lname ++ "`'s test: ");
+    let bools <- runtime_ctors_at(bool_t);
+    let e <- assume(Equation(Hd(turn.fst), runtime_at(bools, 1)), "e", Some(hyp)).or_fail("runtime: `" ++ lname ++ "`'s test: ");
+    // The next record, held where the words are all bound.
+    let state_here <- infer(ap(Local(k_ref), [RtQ::seq(word_list, runtime_locals(vs))])).or_fail("runtime: `" ++ lname ++ "`'s state: ");
+    let next_hole <- hole(state_here).or_fail("runtime: `" ++ lname ++ "`'s next state: ");
+    let found_next <- defeq(App(Hd(turn.snd), Local(e.ref)), Hd(next_hole));
+    let next_e <- match found_next { True => pure(Hd(next_hole)), False => fail("runtime: `" ++ lname ++ "`'s next state reads its test's proof", [At(App(Hd(turn.snd), Local(e.ref)), Tried("next state", "not a record without the proof"))]) };
+    let xs5 <- runtime_params(ts.word, sg, Some(hyp), 0);
+    let m_in = ap(on_words, [sg_e, runtime_lams(xs5, ap(measure_g, rest(xs5).append([rec(xs5)])))]);
+    let xs6 <- runtime_params(ts.word, sg, Some(hyp), 0);
+    let h_in = runtime_lams(xs6, ap(run_g, [Blank, Blank, ap(of_g, rest(xs6)), rec(xs6)]));
+    let pass_e = runtime_lams(os.fst, ap(state_pass_g, [Blank, ap(of_g, rest(vs)), rec(vs), RtQ::seq(word_list, runtime_locals(vs)), Blank, Blank,
+        same_e, next_e, Lam(e.ref, ap(rfl, [Blank, next_e])), Local(k_ref), Blank,
+        ap(field_words_g, [w_e, NatLit(i), NatLit(k), NatLit(0), next_e, RtQ::seq(word_list, rest(vs))]), m_in,
+        ap(apply_g, [w_e, g_e, NatLit(init), test_e, body_e, caps_e, NatLit(i), NatLit(k), h_in]),
+        Local(hyp), ap(rfl, [Blank, NatLit(k + n)]), ap(rfl, [Blank, Blank]), ap(rfl, [Blank, Blank]), ap(rfl, [Blank, Blank])]));
+    // At the start, the function is the written loop.
+    let env <- assume(ap(env_of_g, [w_e, g_e]), "env", Some(under)).or_fail("runtime: `" ++ lname ++ "`'s environment: ");
+    let cw = λ (c: Nat) => ap(cap_word_g, [w_e, g_e, Local(env.ref), NatLit(c)]);
+    let start = ap(var_at_g, [w_e, g_e, Local(env.ref), NatLit(init)]);
+    let run_e = ap(run_g, [Blank, Blank, ap(of_g, caps.map(cw)), start]);
+    let agree_e = Lam(env.ref, ap(trans_g, [Blank, Blank, Blank, Blank, ap(rfl, [Blank, run_e]),
+        ap(sym_g, [Blank, Blank, Blank, ap(runs_g, caps.map(cw).append([start]))])]));
+    pure(ap(fields_loop_g, [w_e, g_e, NatLit(init), test_e, body_e, caps_e, NatLit(loopn), NatLit(i), NatLit(k), h_e, m_e, bound_e, pass_e, agree_e]))
+}
+
+// A term's loops' evidence at the world `w_e` (`Tm::WhileEv`), along the
+// parts `Tm::nodes` looks into.
+fn runtime_while_ev(name: String, q: RtQ, ts: RtTypes, world: World, w_e: Expr, under: LocalRef, t: Tm, g: List<Ty>) → Tac<Expr> {
+    let trivial_h <- resolve("trivial").or_fail("runtime: `trivial`: ");
+    let both <- runtime_global(name_of(Tm::ev_both));
+    match t {
+        Let(e, body) => runtime_while_ev(name, q, ts, world, w_e, under, e, g).bind(λ ea =>
+            runtime_while_ev(name, q, ts, world, w_e, under, body, Cons(e.ty(world, g), g)).bind(λ eb => pure(ap(both, [Blank, Blank, ea, eb])))),
+        If(_, yes, no) => runtime_while_ev(name, q, ts, world, w_e, under, yes, g).bind(λ ea =>
+            runtime_while_ev(name, q, ts, world, w_e, under, no, g).bind(λ eb => pure(ap(both, [Blank, Blank, ea, eb])))),
+        IfEq(_, yes, no) => runtime_while_ev(name, q, ts, world, w_e, under, yes, g).bind(λ ea =>
+            runtime_while_ev(name, q, ts, world, w_e, under, no, g).bind(λ eb => pure(ap(both, [Blank, Blank, ea, eb])))),
+        Iterate(init, test, body, caps, loopn) => match Tm::while_shape(world, g, init, test, body, caps, loopn) {
+            WhileWord => runtime_while_loop(name, q, ts, w_e, under, g, init, test, body, caps, loopn),
+            WhileFields(i, k) => runtime_fields_loop(name, q, ts, w_e, under, world, g, init, test, body, caps, loopn, i, k),
+            WhileUnfit => pure(Hd(trivial_h)),
+        },
+        _ => pure(Hd(trivial_h)),
+    }
+}
+
+// The loops' evidence at each file, `λ b => …` (`Setup::pinned_nodes`).
+fn runtime_while_ev_fn(name: String, q: RtQ, ts: RtTypes, world: World, world_e, table_e: Expr, written: Tm, g: List<Ty>) → Tac<Expr> {
+    let world_at_g <- runtime_global(name_of(World::at));
+    let no_file <- runtime_global(name_of(runtime_w_buffers));
+    let buf <- infer(no_file).or_fail("runtime: a file: ");
+    let b <- assume(Hd(buf), "b", None).or_fail("runtime: a file: ");
+    let tree <- runtime_while_ev(name, q, ts, world, ap(world_at_g, [world_e, table_e, Local(b.ref)]), b.ref, written, g);
+    pure(Lam(b.ref, tree))
+}
+
+// The pin of a function whose `while`s are nodes (`Setup::pinned_nodes`):
+// its written body alike the function as a plain function's is, its loops'
+// evidence, and its nodes' body by evaluation and by conversion.
+fn runtime_while_pin(name: String, f: GlobalRef, rfun: Fun, q: RtQ, ts: RtTypes, world: World, world_e, table_e, typed: Expr, written: Tm) → Tac<Expr> {
+    let pinned_g <- runtime_global(name_of(Setup::pinned_nodes));
+    let alike_every <- runtime_global(name_of(Setup::alike_every));
+    let world_at_g <- runtime_global(name_of(World::at));
+    let no_file <- runtime_global(name_of(runtime_w_buffers));
+    let rfl <- runtime_global("tactic::rfl");
+    let buf <- infer(no_file).or_fail("runtime: a file: ");
+    let g = Ty::bind_onto(rfun.params, Nil);
+    let ps_e = Ty::quotes(rfun.params, q);
+    let r_e = Ty::quote(rfun.result, q);
+    let t_e = Tm::quote(written, q);
+    let tn_e = Tm::quote(rfun.body, q);
+    let written_e = ap(alike_every, [Blank, Global(f), world_e, table_e, NatLit(rfun.lent), ps_e, r_e, typed]);
+    let ev_fn <- runtime_while_ev_fn(name, q, ts, world, world_e, table_e, written, g);
+    let b2 <- assume(Hd(buf), "b", None).or_fail("runtime: a file: ");
+    let eq_fn = Lam(b2.ref, ap(rfl, [Blank, tn_e]));
+    pure(ap(pinned_g, [Blank, Global(f), world_e, table_e, NatLit(rfun.lent), ps_e, r_e, typed, t_e, tn_e, written_e, ev_fn, eq_fn]))
+}
+
+// Its `f::ends`: its nodes end (`Tm::ends_of_ev`), at the world of the
+// empty file.
+fn runtime_while_ends(name: String, rfun: Fun, q: RtQ, ts: RtTypes, world: World, world_e, table_e: Expr, written: Tm) → Tac<Expr> {
+    let ends_at_g <- runtime_global(name_of(Tm::ends_at));
+    let ends_of_ev_g <- runtime_global(name_of(Tm::ends_of_ev));
+    let world_at_g <- runtime_global(name_of(World::at));
+    let no_file <- runtime_global(name_of(runtime_w_buffers));
+    let rfl <- runtime_global("tactic::rfl");
+    let g = Ty::bind_onto(rfun.params, Nil);
+    let g_e = Ty::quotes(g, q);
+    let t_e = Tm::quote(written, q);
+    let tn_e = Tm::quote(rfun.body, q);
+    let w_nil = ap(world_at_g, [world_e, table_e, no_file]);
+    let ev_fn <- runtime_while_ev_fn(name, q, ts, world, world_e, table_e, written, g);
+    pure(ap(ends_at_g, [t_e, tn_e, w_nil, g_e, ap(rfl, [Blank, tn_e]), ap(ends_of_ev_g, [t_e, w_nil, g_e, ap(ev_fn, [no_file])])]))
+}
+
 // The `Compile(f)` instance, by the reflection's shape. `table_e` is the
 // function's table at each file: its world's own for a function lent
 // nothing, `Setup::lent_callees` for one lent spans.
 // `fe` is the function the code is compiled from: `f`, or its reflection
 // written out (`runtime_erasing`).
-fn runtime_instance(name: String, f: GlobalRef, fe: Expr, rfun: Fun, q: RtQ, ts: RtTypes, setup, world_e, table_e, rt_e, count: Expr, reprs: List<ReprEntry>) → Tac<Expr> {
+fn runtime_instance(name: String, f: GlobalRef, fe: Expr, rfun: Fun, q: RtQ, ts: RtTypes, setup, world_e, table_e, rt_e, count: Expr, reprs: List<ReprEntry>,
+    written: Option<Pair<Tm, World>> := None) → Tac<Expr> {
     let rfl <- runtime_global("tactic::rfl");
     let typed_refl <- runtime_global(name_of(Setup::typed_refl));
     let trivial_h <- resolve("trivial").or_fail("runtime: `trivial`: ");
     let verdict <- runtime_verdict();
     let shapes <- runtime_type_of(name_of(runtime_w_shape)).bind(λ h => runtime_ctors_at(h));
     let typed = ap(typed_refl, [Blank, fe]);
-    let at_every <- runtime_global(name_of(Setup::at_every));
-    let lent_every <- runtime_global(name_of(Setup::lent_every));
+    let alike_every <- runtime_global(name_of(Setup::alike_every));
     match rfun.shape() {
-        Plain => runtime_global(name_of(Setup::compile)).bind(λ compile => {
-            // The pin: the function itself at every file, or it at each
-            // file's spans.
-            let pinned: Expr = match rfun.lent {
-                Zero => ap(at_every, [Blank, fe]),
-                Succ(_) => ap(lent_every, [Blank, Global(f), world_e, table_e, NatLit(rfun.lent), Ty::quotes(rfun.params, q), Ty::quote(rfun.result, q), typed]),
-            };
-            pure(ap(compile, [Blank, setup, rt_e, world_e, table_e, fe, typed, pinned, verdict, ap(rfl, [Blank, runtime_at(shapes, 0)])]))
-        }),
+        Plain => match written {
+          // A function whose `while`s are loop nodes.
+          Some(wr) => runtime_global(name_of(Setup::compile)).bind(λ compile => runtime_while_pin(name, f, rfun, q, ts, wr.snd, world_e, table_e, typed, wr.fst).bind(λ pinned =>
+              pure(ap(compile, [Blank, setup, rt_e, world_e, table_e, Global(f), typed, pinned, verdict, ap(rfl, [Blank, runtime_at(shapes, 0)])])))),
+          None => match rfun.body {
+            // A measured recursion as a loop node (`Fun::as_node`).
+            Loop(inits, body) => runtime_node_instance(name, f, rfun, q, ts, shapes, setup, world_e, table_e, typed, rt_e, count, reprs, inits, body),
+            _ => runtime_global(name_of(Setup::compile)).bind(λ compile => {
+                // The pin: the function itself at every file, or it at each
+                // file's spans.
+                let pinned: Expr = ap(alike_every, [Blank, fe, world_e, table_e, NatLit(rfun.lent), Ty::quotes(rfun.params, q), Ty::quote(rfun.result, q), typed]);
+                pure(ap(compile, [Blank, setup, rt_e, world_e, table_e, fe, typed, pinned, verdict, ap(rfl, [Blank, runtime_at(shapes, 0)])]))
+            }),
+          },
+        },
         Fuel(w0, wrest, zero, succ) => match rfun.body {
             Case(c, _, _) => runtime_fuel_instance(f, q, ts, shapes, setup, world_e, table_e, typed, count, reprs, w0, wrest, rfun.result, c, zero, succ),
             _ => runtime_fail("a fuel recursion whose body is not its fuel's `match`"),
@@ -3931,6 +4425,7 @@ fn runtime_descent(name: String, rfun: Fun, q: RtQ, ts: RtTypes, inst: List<Expr
             let rfl <- runtime_global("tactic::rfl");
             let trivial_h <- resolve("trivial").or_fail("runtime: `trivial`: ");
             let ranked_code <- runtime_global(name_of(Compile::ranked_code));
+            let ends_free <- runtime_global(name_of(Compile::ends_free));
             let world_g <- runtime_global(name_of(Compile::descent_world));
             let oracle_g <- runtime_global(name_of(Compile::descent_oracle));
             let env_g <- runtime_global(name_of(Compile::descent_env));
@@ -3961,7 +4456,7 @@ fn runtime_descent(name: String, rfun: Fun, q: RtQ, ts: RtTypes, inst: List<Expr
                 None => pure(None),
                 Some(body) => {
                     let yes = ap(rfl, [Blank, q.boolean(True)]);
-                    let proof = ap(ranked_code, inst ++ [ap(rfl, [Blank, code_e]), yes, ap(rfl, [Blank, runtime_at(shapes, 0)]), yes,
+                    let proof = ap(ranked_code, inst ++ [ap(rfl, [Blank, code_e]), yes, ap(rfl, [Blank, runtime_at(shapes, 0)]), yes, ap(ends_free, inst ++ [yes]),
                         ap(rfl, [Blank, Ty::quotes(rfun.params, q)]), measure, Lam(xs.ref, body)]);
                     let measure_t <- infer(measure).or_fail("runtime: `" ++ name ++ "`'s measure: ");
                     infer(proof).bind(λ c => match c {
@@ -3998,7 +4493,7 @@ fn runtime_descent(name: String, rfun: Fun, q: RtQ, ts: RtTypes, inst: List<Expr
 // What the assembly names.
 record RtTestG { code_of: Expr, total_code: Expr, test_code: Expr, always: Expr, asks_nothing: Expr, test: Expr, ranked: Expr, tested: Expr, as_test: Expr,
     callee_tests: Expr, other_tests: Expr, within_flat: Expr, within_leveled: Expr, earlier: Expr, arities: Expr, both: Expr, rfl: Expr, trivial: Expr,
-    yes: Expr, plain: Expr, pair: Expr, function_t: Expr, nth: Expr }
+    yes: Expr, plain: Expr, pair: Expr, function_t: Expr, nth: Expr, ends_free: Expr }
 
 fn runtime_test_globals(q: RtQ, ts: RtTypes) → Tac<RtTestG> {
     let code_of <- runtime_global(name_of(Compile::code_of));
@@ -4021,9 +4516,10 @@ fn runtime_test_globals(q: RtQ, ts: RtTypes) → Tac<RtTestG> {
     let trivial_h <- resolve("trivial").or_fail("runtime: `trivial`: ");
     let pair <- runtime_global(name_of(Pair::of));
     let nth <- runtime_global(name_of(List::nth));
+    let ends_free <- runtime_global(name_of(Compile::ends_free));
     let shapes <- runtime_type_of(name_of(runtime_w_shape)).bind(λ h => runtime_ctors_at(h));
     pure(RtTestG(code_of, total_code, test_code, always, asks_nothing, test, ranked, tested, as_test, callee_tests, other_tests, within_flat, within_leveled,
-        earlier, arities, both, rfl, Hd(trivial_h), ap(rfl, [Blank, q.boolean(True)]), ap(rfl, [Blank, runtime_at(shapes, 0)]), pair, Hd(ts.function), nth))
+        earlier, arities, both, rfl, Hd(trivial_h), ap(rfl, [Blank, q.boolean(True)]), ap(rfl, [Blank, runtime_at(shapes, 0)]), pair, Hd(ts.function), nth, ends_free))
 }
 
 // One function's share: `kind` 0 asked nothing, 1 its calls' test, 2 a
@@ -4049,7 +4545,7 @@ fn runtime_oks(g: RtTestG, more: LocalRef, done: List<RtPart>, callees: List<Nat
 
 // `levels` is a local of no scope, which each held test abstracts: a test
 // is a function of the levels wherever it is read (`f::within` is one).
-fn runtime_part(g: RtTestG, front: List<Expr>, links: List<Nat>, own: Bool, name: String, more, levels: LocalRef, root: Option<Pair<Expr, Expr>>, last: Bool,
+fn runtime_part(g: RtTestG, front: List<Expr>, links: List<Nat>, own: Bool, name: String, more, levels: LocalRef, root: Option<Pair<Expr, Expr>>, root_ends: Option<Expr>, last: Bool,
     done: List<RtPart>) → Tac<Option<RtPart>> {
     let inst = front.take(3);
     match own {
@@ -4070,8 +4566,13 @@ fn runtime_part(g: RtTestG, front: List<Expr>, links: List<Nat>, own: Bool, name
                     pure(Some(RtPart(2, t, g.trivial, md.snd, md.fst)))),
             })
         },
-        False => {
-            let facts: List<Expr> = [ap(g.rfl, [g.function_t, ap(g.code_of, inst)]), g.yes, g.plain, g.yes];
+        // What its loop nodes owe (`Compile::LoopsEnd`): a node's measure from
+        // its pin (`f::ends`), or nothing where it has none.
+        False => (match (match last { True => root_ends, False => None }) as λ _ => Tac<Expr> {
+                Some(e) => pure(e),
+                None => lookup(name ++ "::ends").bind(λ found => pure(match found { Accepted(eg) => Global(eg), Refused(_) => ap(g.ends_free, inst ++ [g.yes]) })),
+            }).bind(λ ends_e => {
+            let facts: List<Expr> = [ap(g.rfl, [g.function_t, ap(g.code_of, inst)]), g.yes, g.plain, g.yes, ends_e];
             let callees = links.drop(1);
             let tested: Tac<Option<RtPart>> = match runtime_oks(g, more, done, callees) {
                 None => pure(None),
@@ -4095,20 +4596,20 @@ fn runtime_part(g: RtTestG, front: List<Expr>, links: List<Nat>, own: Bool, name
                     })
                 },
             }
-        },
+        }),
     }
 }
 
 fn runtime_parts(g: RtTestG, fuel: Nat, fronts: List<List<Expr>>, links: List<List<Nat>>, owns: List<Bool>, names: List<String>, more, levels: LocalRef,
-    root: Option<Pair<Expr, Expr>>, done: List<RtPart>) → Tac<Option<List<RtPart>>> {
+    root: Option<Pair<Expr, Expr>>, root_ends: Option<Expr>, done: List<RtPart>) → Tac<Option<List<RtPart>>> {
     match fuel {
         Zero => pure(Some(done)),
         Succ(fu) => {
             let i = done.len();
             runtime_part(g, fronts.nth(i).unwrap_or([]), links.nth(i).unwrap_or([]), owns.nth(i).unwrap_or(False), names.nth(i).unwrap_or(""), more, levels, root,
-                fu.same(0), done).bind(λ r => match r {
+                root_ends, fu.same(0), done).bind(λ r => match r {
                 None => pure(None),
-                Some(p) => runtime_parts(g, fu, fronts, links, owns, names, more, levels, root, done ++ [p]),
+                Some(p) => runtime_parts(g, fu, fronts, links, owns, names, more, levels, root, root_ends, done ++ [p]),
             })
         },
     }
@@ -4145,7 +4646,7 @@ fn runtime_steps(g: RtTestG, steps: List<Expr>) → Tac<Option<Expr>> {
 record RtWithin { within: LocalRef, proof: Expr, decls: List<Decl> }
 
 fn runtime_within(name: String, rfun: Fun, q: RtQ, ts: RtTypes, l: Linking, linked: Linked, root, tys_e, rt_e, code_e: Expr, own_types: List<Handle>,
-    at: List<Expr>, more: LocalRef, words_e, admitted: Expr, own: Bool) → Tac<Option<RtWithin>> {
+    at: List<Expr>, more: LocalRef, words_e, admitted: Expr, own: Bool, root_ends: Option<Expr>) → Tac<Option<RtWithin>> {
     let g <- runtime_test_globals(q, ts);
     let n = linked.fronts.len();
     let inst = linked.root.take(3);
@@ -4159,7 +4660,7 @@ fn runtime_within(name: String, rfun: Fun, q: RtQ, ts: RtTypes, l: Linking, link
             let nat_h <- runtime_type_of(name_of(runtime_w_nat));
             let levels <- assume(Hd(nat_h), "levels", None).or_fail("runtime: a number of levels: ");
             let parts <- runtime_parts(g, n, linked.fronts, l.tables.map(λ t => runtime_links(l.order, t)), l.own_callees(), l.names, more, levels.ref,
-                descent.map(λ d => Pair(d.measure, d.defined)), []);
+                descent.map(λ d => Pair(d.measure, d.defined)), root_ends, []);
             match parts {
                 None => pure(None),
                 Some(ps) => {
@@ -4336,7 +4837,7 @@ fn runtime_params_typed(ts: List<Expr>, under: Option<LocalRef>, i: Nat) → Tac
 record RtErasing { compiled: Expr, ty: Handle, mask: List<Bool> }
 
 fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs: List<Nat>, lents: List<Nat>, l: Linking, reprs: List<ReprEntry>,
-    recs: List<RecShape> := [], own: Bool := False, erasing: Option<RtErasing> := None) → Tac<List<Decl>> {
+    recs: List<RecShape> := [], own: Bool := False, erasing: Option<RtErasing> := None, written: Option<Pair<Tm, World>> := None) → Tac<List<Decl>> {
     // The function the code is compiled from: `f`, or its reflection
     // written out, which its own table lists first.
     let self_e: Expr = match erasing { None => Global(f), Some(e) => e.compiled };
@@ -4387,7 +4888,7 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
     let code_e = ap(code_of, [setup, rt_e, world_e]);
     let built <- match own as λ _ => Tac<Expr> {
         True => runtime_own_instance(name, f, rfun, setup, world_e, table_e, rt_e),
-        False => runtime_instance(name, f, self_e, rfun, q, ts, setup, world_e, table_e, rt_e, count, reprs),
+        False => runtime_instance(name, f, self_e, rfun, q, ts, setup, world_e, table_e, rt_e, count, reprs, written := written),
     };
     let instance_t <- infer(built).or_fail("runtime: `" ++ name ++ "`'s instance: ");
     // Held as a hole solved by it: a loop's instance abstracts locals opened
@@ -4404,9 +4905,26 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
         Decl(AsValue, name ++ "::world", [], Hd(ts.world), world_e),
         Decl(AsTheorem, name ++ "::judged", [], Equation(ap(judge, [rt_e, world_e]), runtime_at(verdicts, 0)),
             ap(rfl, [Blank, runtime_at(verdicts, 0)]))];
+    // A measured recursion compiled as a loop node: its measure and pin,
+    // what its code's definedness takes (`f::ends`).
+    let node_ends <- match own as λ _ => Tac<Option<Expr>> {
+        True => pure(None),
+        False => match written {
+            Some(wr) => runtime_while_ends(name, rfun, q, ts, wr.snd, world_e, table_e, wr.fst).bind(λ e => runtime_held(e, "`" ++ name ++ "`'s loops' ending")).bind(λ e => pure(Some(e))),
+            None => match rfun.body {
+                Loop(_, node_body) => runtime_node_ends(name, f, rfun, q, ts, world_e, table_e, count, reprs, node_body).bind(λ e => pure(Some(e))),
+                _ => pure(None),
+            },
+        },
+    };
+    let ends_decls <- match node_ends as λ _ => Tac<List<Decl>> {
+        None => pure([]),
+        Some(e) => infer(e).or_fail("runtime: `" ++ name ++ "`'s measure, as its code's definedness takes it: ").bind(λ t =>
+            pure([Decl(AsTheorem, name ++ "::ends", [], Hd(t), e)])),
+    };
     let made: List<Decl> = [
         Decl(AsValue, name ++ "::code", [], Hd(ts.function), code_e),
-        Decl(AsInstance("runtime::Compile", [Hd(ft)], [match erasing { None => name, Some(_) => name ++ "::words" }]), name ++ "::compile", [], Hd(instance_t), instance_e)];
+        Decl(AsInstance("runtime::Compile", [Hd(ft)], [match erasing { None => name, Some(_) => name ++ "::words" }]), name ++ "::compile", [], Hd(instance_t), instance_e)].append(ends_decls);
     let own_types <- runtime_own_types(ts.word, reprs, rfun.params, recs);
     let low_word <- runtime_global(name_of(runtime_low));
     let low_bit <- runtime_global(name_of(runtime_bit_low));
@@ -4474,9 +4992,14 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
                 // each argument and not by `refl` (`Setup::Pinned`).
                 True => [],
                 False => match rfun.shape() {
-                    Plain => [Decl(AsTheorem, name ++ "::reflects", runtime_params_of(px.ordered),
-                        Equation(ap(ap(meaning, [rt_e, world_e]), runtime_locals(xs)), f_xs),
-                        ap(rfl, [Blank, f_xs]))],
+                    // A measured recursion as a loop node is its meaning
+                    // through its rounds, which its instance's pin states.
+                    Plain => match (match written { Some(_) => True, None => match rfun.body { Loop(_, _) => True, _ => False } }) {
+                        True => [],
+                        False => [Decl(AsTheorem, name ++ "::reflects", runtime_params_of(px.ordered),
+                            Equation(ap(ap(meaning, [rt_e, world_e]), runtime_locals(xs)), f_xs),
+                            ap(rfl, [Blank, f_xs]))],
+                    },
                     _ => [],
                 },
             };
@@ -4523,7 +5046,7 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
                     // `f::defined_within`, and the agreement with it in
                     // place of the premise, `f::agrees_within`.
                     let within_decls <- runtime_within(name, rfun, q, ts, l, linked, root, tys_e, rt_e, code_e, own_types,
-                        runtime_narrow_args(low, rfun.params, runtime_args(count, reprs, rfun.params, at_ys)), more.ref, words_e, admitted, own).bind(λ r => match r {
+                        runtime_narrow_args(low, rfun.params, runtime_args(count, reprs, rfun.params, at_ys)), more.ref, words_e, admitted, own, node_ends).bind(λ r => match r {
                         None => pure([]),
                         Some(p) => {
                             let evaluated_within = ap(eval_where, [linked.program, linked.arities, ap(admits_of, [linked.adm]), ap(sources, [linked.srcs]),
@@ -4538,6 +5061,32 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
                         },
                     });
                     pure(Some(Cons(where_decl, within_decls)))
+                },
+            };
+            // A program with no recursion that holds a loop node is not
+            // total (an `Until` is defined only where it ends), so its
+            // definedness is stated as a recursion's is, from each
+            // function's part, a node's from its measure (`f::ends`): at
+            // any levels, which a flat program does not read
+            // (`f::defined_within`).
+            let has_node <- match node_ends { Some(_) => pure(True), None => runtime_any_ends(l.names) };
+            let flat_within <- match linked.leveled || !has_node as λ _ => Tac<List<Decl>> {
+                True => pure([]),
+                False => {
+                    let deepened <- runtime_global(name_of(program_deepened));
+                    let defined_g <- runtime_global(name_of(program_defined));
+                    let is_true <- runtime_global(name_of(Bool::IsTrue));
+                    let nat_h <- runtime_type_of(name_of(runtime_w_nat));
+                    let more <- assume(Hd(nat_h), "more", ys.last()).or_fail("runtime: a number of levels: ");
+                    let deep = ap(deepened, [linked.program, Local(more.ref)]);
+                    let defined_t <- as_type(ap(is_true, [ap(defined_g, [deep, root, words_e])])).or_fail("runtime: `" ++ name ++ "`'s definedness: ");
+                    runtime_within(name, rfun, q, ts, l, linked, root, tys_e, rt_e, code_e, own_types,
+                        runtime_narrow_args(low, rfun.params, runtime_args(count, reprs, rfun.params, at_ys)), more.ref, words_e, admitted, own, node_ends).bind(λ r =>
+                        match r {
+                            None => pure([]),
+                            Some(p) => pure(p.decls ++ [
+                                Decl(AsTheorem, name ++ "::defined_within", runtime_params_of(ys.append([more.ref, p.within])), Hd(defined_t), p.proof)]),
+                        })
                 },
             };
             match where_tail {
@@ -4609,7 +5158,7 @@ fn runtime_publish(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, funs:
                     },
                 },
             };
-            pure(head.append(pin).append(made).append(linked_decls).append(tail).append(also).append(at_file))
+            pure(head.append(pin).append(made).append(linked_decls).append(tail).append(also).append(at_file).append(flat_within))
             },
             }
         },
@@ -5676,9 +6225,16 @@ fn runtime_span_publish(name: String, f: GlobalRef, rfun: FFun, measured: Bool, 
     };
     let code_e <- code;
     let instance: Tac<Expr> = match measured {
-        False => runtime_span_ref("runtime_file::FFun::compile").bind(λ compile =>
+        False => runtime_span_ref("runtime_file::FFun::source_alike").bind(λ source_alike =>
+            runtime_span_ref("runtime_file::FFun::pinned_of_eq").bind(λ pinned_of_eq =>
+            runtime_span_ref("runtime_file::FFun::compile").bind(λ compile =>
             pure(ap(compile, [ft_e, rt_e, world_e, reads_e, fsigs_e, writes_e, fe, e.typed,
-                match out { None => ap(every, [ft_e, fe, tys_e, NatLit(lent), params_e, res_e, e.typed]), Some(o) => o.pinned }, verdict]))),
+                match out {
+                    None => ap(source_alike, [ft_e, fe, tys_e, NatLit(lent), params_e, res_e, e.typed]),
+                    // A function written out is pinned as an equation at
+                    // each rest of the file and span, read pointwise.
+                    Some(o) => ap(pinned_of_eq, [ft_e, fe, rt_e, world_e, reads_e, fsigs_e, writes_e, e.typed, o.pinned]),
+                }, verdict]))))),
         True => match out {
             None => runtime_span_measured(name, f, q, ts, e, body_e, rfun.params, rfun.result, lent),
             // A loop written out: the passes its code counts.
@@ -6389,7 +6945,7 @@ fn runtime_recursive_callee(name: String, rfun: Fun, callees: List<Nat>, sigs: L
 }
 
 fn runtime_judged(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, world: World, k: Known, reflected: Pair<Fun, List<Nat>>, lents: List<Nat>,
-    reprs: List<ReprEntry>, recs: List<RecShape>, callee_sigs: List<Sig>) → Tac<List<Decl>> {
+    reprs: List<ReprEntry>, recs: List<RecShape>, callee_sigs: List<Sig>, written: Option<Pair<Tm, World>> := None) → Tac<List<Decl>> {
     match Fun::judge(rfun, world) {
         // A function that `decreases` and whose call of itself is not its
         // last act: its own callee (`Fun::own_callee`), an ordinary
@@ -6425,7 +6981,7 @@ fn runtime_judged(name: String, f: GlobalRef, rfun: Fun, sigs: List<Sig>, world:
         Ok => match Setup::lowers(Fun::lower_any(rfun, world)) {
             False => fail("`" ++ name ++ "`: the default setup's lowering refused it though its judgment accepted it (a gap in `Fun::judge`)", []),
             True => runtime_link(4096, k, [LinkFrame(f.id, name, reflected.snd, reflected.snd.drop(1), None)], Linking([], [], [], [])).bind(λ l =>
-                runtime_publish(name, f, rfun, sigs, reflected.snd, lents, l, reprs, recs := recs)),
+                runtime_publish(name, f, rfun, sigs, reflected.snd, lents, l, reprs, recs := recs, written := written)),
         },
     }
 }
@@ -6595,7 +7151,8 @@ fn runtime_reads(name: String, f: GlobalRef, levels: Nat := 0, stack: Nat := 0) 
     let k = found.fst;
     let reprs = k.reprs;
     let reflected = found.snd.fst;
-    let rfun = reflected.fst;
+    // A measured recursion of words is one loop node (docs/language/loop-combinator-design.md §6.8).
+    let rfun = reflected.fst.as_node();
     let checked <- runtime_check_carriers(k, reprs);
     let recs <- runtime_rec_shapes(k, k.recs);
     let sigs = Cons(rfun.sig(), callee_sigs);
@@ -6611,7 +7168,17 @@ fn runtime_reads(name: String, f: GlobalRef, levels: Nat := 0, stack: Nat := 0) 
         Some(callee) => runtime_recursive_main(name, f, rfun, callee.fst, callee.snd, levels, stack),
         None => match stack {
             Succ(_) => runtime_fail("`" ++ name ++ "`: a stack budget, `stack := b`, is stated of a program that calls a recursion, whose depth is what it bounds"),
-            Zero => runtime_judged(name, f, rfun, sigs, world, k, reflected, lents, reprs, recs, callee_sigs),
+            Zero => {
+                // A plain function's `while`s that fit are loop nodes, its
+                // body as written kept for its pin (`Tm::nodes`).
+                let nodes = rfun.body.nodes(world, Ty::bind_onto(rfun.params, Nil));
+                let as_nodes = match rfun.shape() { Plain => rfun.lent.same(0) && rfun.body.nodeless() && !nodes.same(rfun.body), _ => False };
+                match as_nodes {
+                    True => runtime_judged(name, f, Fun(rfun.params, rfun.result, nodes, rfun.lent), sigs, world, k, reflected, lents, reprs, recs, callee_sigs,
+                        written := Some(Pair(rfun.body, world))),
+                    False => runtime_judged(name, f, rfun, sigs, world, k, reflected, lents, reprs, recs, callee_sigs),
+                }
+            },
         },
       },
     }

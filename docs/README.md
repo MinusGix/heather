@@ -9,8 +9,10 @@ CLAUDE.md says when each one applies.
 
 - `roadmap.md`: the areas, their priority, the milestones.
 - `compilation-vision.md`: the settled principles of native compilation.
-- `proof-patterns.md`: how to write proofs that check cheaply.
-- `proof-tools-primer.md`: concise cheat sheet of Heather's proof constructs and tactics (`rewrite`, `calc`, `have`, `section`, `simp`, `grind`, `omega`, `sets`, etc.).
+- `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
+- `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
+- `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
+- `proof-tools-primer.md`: the older cheat sheet of Heather's proof constructs and tactics.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.
