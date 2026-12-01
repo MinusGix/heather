@@ -39,6 +39,8 @@ Two composable pieces:
 - **[[derive-decide-instances]]** owns deriving `Decide` for proposition
   definitions; this issue covers `Bool`-level equality + `Reflect` bridging.
 - Related: [[bool-from-decidable-prop]], [[class-ops-prop-vs-bool]].
+- Follow-ups: [[reflects-tactic-registration]] (tactics consulting the kit),
+  [[decidable-eq-parameterized-and-text-fields]] (parameterized types, `String`/`Char` fields).
 
 ## Done when
 
