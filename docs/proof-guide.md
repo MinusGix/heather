@@ -77,6 +77,9 @@ Prefer these over hand-written `j` motives:
   conjunctions/records of equations, constructor injectivity/disjointness,
   disequalities, and `False` goals).
   Variants: `by grind_with([lem(x)])`, `by grind_using(["List::append_assoc"], [])`.
+  `by grind_by(names, hints, t)` runs tactic `t` at a lemma premise nothing
+  else proves (e.g. `apply(…, assumption())`); wrap alternatives in
+  `complete(t)` so a proof that still has an unsolved hole is not taken.
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,
