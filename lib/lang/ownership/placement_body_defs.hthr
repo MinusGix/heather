@@ -1,7 +1,8 @@
 // The body's simulation, stated (docs/language/ownership-design.md §3.2):
 // what `place_go`'s code does from a configuration related to level 2's
 // machine, wherever level 2's run of the body is done. Definitions only;
-// `placement_body` proves `BodySim` by induction on `place_go`'s fuel.
+// `placement_body` states and proves `BodySimOk` by induction on
+// `place_go`'s fuel.
 //
 // - **Level 2's continuations.** A body runs with the function's `ret`
 //   (`place_ret0`: the answer) and a `yld`, what follows the join whose arm
@@ -223,18 +224,7 @@ record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y:
     agree: (t: Typed) → t.id < next0 → ¬Mem(t.id, PSlot::ids_of(outs).map(λ (x: Typed) => x.id)) → c2.locals.read(t) = l0.read(t),
 }
 
-// The body's simulation at a fuel: from related states, where level 2's run
-// of the body is done, the body's code is done, its path ending at a
-// `Ret`, a `Jump` or the first shared join's outputs.
-fn BodySim(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, fuel: Nat, b: body::Body) → Type
-{
-    (frames: List<JFrame>) → (e: PEnv) → (next: Nat) → (out: BOut) → place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out) →
-        (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) → hi <= next → EnvAvoids(e, lo, hi) →
-        (y, yld: Yld(tys)) → FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld) → RetsSat(rp, b) → FramesSat(rp, frames) →
-        (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) → (fb: Nat) →
-        Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-            (((reach_exits(b, frames) = True) ∧ RetEnd(tys, strs, sig, tail, rp, inj, m.heap, a, c2)) ∨
-                (((reach_exits(b, frames) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, m.heap, a, c2)) ∨
-                    YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))))
-}
+// The simulation itself (`BodySimOk`) is stated and proved in
+// placement_body.hthr: it also asks that a shared join's fixed outputs be
+// apart from every slot that may yield to them (`SharesOk`; without it the
+// statement is false: a yield's copies could overwrite their own sources).
