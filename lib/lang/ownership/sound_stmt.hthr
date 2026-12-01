@@ -857,23 +857,23 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
                 Exists(vl, ⟨get1, ⟨j(sym(e_eq), λ dv _ => Dyn::Fits(tys, p.strs, vl, dv), ag.proof.right.left), ag1⟩⟩)
             },
         },
-        // views_apart
-        λ e1v e2v m1v m2v eo ne na12 na21 mw =>
+        // real & views_apart
+        inv0.real,
+        λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
             j(sym(ws_view_reg(e1v, m1v)), λ s1r _ => Sel::Apart(tys, p.strs, s1r, Steps::sels(e2v.reg, env_ws(tys, e1))),
                 j(sym(ws_view_reg(e2v, m2v)), λ s2r _ => Sel::Apart(tys, p.strs, Steps::sels(e1v.reg, env_ws(tys, e)), s2r),
-                    inv0.views_apart(e1v, e2v, m1v, m2v, eo, ne,
-                        trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_anc_of_push(s, inv0.wf, CVar(c, KHold(s.nobj, AcOwn)), e2v, m2v))), na12),
-                        trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_anc_of_push(s, inv0.wf, CVar(c, KHold(s.nobj, AcOwn)), e1v, m1v))), na21), mw))),
+                    inv0.views_apart(e1v, e2v, m1v, m2v, r1v, r2v, eo, ne,
+                        trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_real_anc_of_push(s, inv0.wf, inv0.real, CVar(c, KHold(s.nobj, AcOwn)), e2v, m2v))), na12),
+                        trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_real_anc_of_push(s, inv0.wf, inv0.real, CVar(c, KHold(s.nobj, AcOwn)), e1v, m1v))), na21), mw))),
         // children_apart
         λ e1v e2v m1v m2v ep ne w1 w2 =>
             j(sym(ws_view_at(e1v, m1v)), λ s1a _ => Sel::Apart(tys, p.strs, s1a, Steps::sels(e2v.at, env_ws(tys, e1))),
                 j(sym(ws_view_at(e2v, m2v)), λ s2a _ => Sel::Apart(tys, p.strs, Steps::sels(e1v.at, env_ws(tys, e)), s2a),
                     inv0.children_apart(e1v, e2v, m1v, m2v, ep, ne, w1, w2))),
         // arg_stable
-        λ i lta rp nw => {
+        λ i lta nw => {
             let lti: (i < s.na + s.nd) = { omega(lta) };
-            let rp0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(i, lti))), rp);
-            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv0.arg_stable(i, lta, rp0, nw))
+            trans(env_lvl_push_old(tys, e, d, i, j(sym(e_sum), λ k _ => i < k, lti)), inv0.arg_stable(i, lta, nw))
         },
         // plain_write_fits
         λ l o a lt1 rh na lta => match Nat::dec(l, s.na + s.nd) {
@@ -933,6 +933,35 @@ theorem fresh_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act,
              j(sym(wr), λ ss _ => Dyn::Fits(tys, p.strs, Sel::read_at(tys, p.strs, ss, env_lvl(tys, e1, k)), env_lvl(tys, e1, ev.lvl)),
                  j(sym(ek), λ dk _ => Dyn::Fits(tys, p.strs, Sel::read_at(tys, p.strs, Steps::sels(ev.reg, env_ws(tys, e)), dk), env_lvl(tys, e1, ev.lvl)),
                      j(sym(el), λ dl _ => Dyn::Fits(tys, p.strs, Sel::read_at(tys, p.strs, Steps::sels(ev.reg, env_ws(tys, e)), env_lvl(tys, e, k)), dl), hf0.right)))⟩
+        },
+        // write_real, real_uniq, real_view, plain_view_has_none
+        inv0.write_real,
+        inv0.real_uniq,
+        λ l r lt1 rv erf => {
+            let ne: ¬(l = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), rv));
+            let lt0: (l < s.na + s.nd) = { omega(lt1, eq_sum, ne) };
+            let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l, lt0))), rv);
+            let erf0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => cl.v, renv_lvl_push_old(tys, m.env, Cell(Refer(Ref(b_new, Nil)), True), l, j(sym(m_sum), λ k _ => l < k, lt0)))), erf);
+            let ex = inv0.real_view(l, r, lt0, rv0, erf0);
+            let ev = ex.witness;
+            let ro = ex.proof.right.right.right.witness;
+            let bnd_o: (ev.obj < s.nobj) = (inv0.wf.view_ok(ev, ex.proof.left)).right.right.left;
+            let or_eq: (obj_ref1(ev.obj) = Some(ro)) =
+                j(sym(nat_same_ne(ev.obj, s.nobj, λ eo => { omega(bnd_o, eo) })), λ b _ => (match b { True => Some(Ref(b_new, Nil)), False => obj_ref(ev.obj) }) = Some(ro), ex.proof.right.right.right.proof.left);
+            Exists(ev, ⟨ex.proof.left, ⟨ex.proof.right.left, ⟨ex.proof.right.right.left,
+                Exists(ro, ⟨or_eq, trans(ex.proof.right.right.right.proof.right, cong_fn(λ ss => Ref(ro.b, ro.sels ++ ss), sym(ws_view_reg(ev, ex.proof.left))))⟩)⟩⟩⟩)
+        },
+        λ l lt1 rv nr => {
+            let ne: ¬(l = s.na + s.nd) = λ eq => absurd(trans(sym(trans(cong_fn(λ q => s1.role(q), eq), cong_fn(λ (cv: CVar) => cv.role, s1_var_new))), rv));
+            let lt0: (l < s.na + s.nd) = { omega(lt1, eq_sum, ne) };
+            let rv0 = trans(sym(cong_fn(λ (cv: CVar) => cv.role, s1_var_old(l, lt0))), rv);
+            let nr0 = trans(sym(cong_fn(λ (cl: Cell(tys)) => Value::refers(tys, cl.v), renv_lvl_push_old(tys, m.env, Cell(Refer(Ref(b_new, Nil)), True), l, j(sym(m_sum), λ k _ => l < k, lt0)))), nr);
+            let ex = inv0.plain_view_has_none(l, lt0, rv0, nr0);
+            let ev = ex.witness;
+            let bnd_o: (ev.obj < s.nobj) = (inv0.wf.view_ok(ev, ex.proof.left)).right.right.left;
+            let or_eq: (obj_ref1(ev.obj) = None) =
+                j(sym(nat_same_ne(ev.obj, s.nobj, λ eo => { omega(bnd_o, eo) })), λ b _ => (match b { True => Some(Ref(b_new, Nil)), False => obj_ref(ev.obj) }) = None, ex.proof.right.right.right);
+            Exists(ev, ⟨ex.proof.left, ⟨ex.proof.right.left, ⟨ex.proof.right.right.left, or_eq⟩⟩⟩)
         },
     );
     StepOk(m1, runs, refl, Exists(obj_ref1, j(eq_st, λ st0 _ => InvAt(tys, p.strs, h0, act, vs0, ds0, st0, e1, m1, obj_ref1), inv1)))
@@ -1187,16 +1216,13 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
                 }(ag.proof.right.right));
             Exists(vl, ⟨ag.proof.left, ⟨ag.proof.right.left, ag1⟩⟩)
         },
-        λ e1v e2v m1v m2v eo ne na12 na21 mw =>
-            inv.views_apart(e1v, e2v, m1v, m2v, eo, ne,
-                trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_anc_of_views_only(s1, s, refl, s.na + s.nd, e2v))), na12),
-                trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_anc_of_views_only(s1, s, refl, s.na + s.nd, e1v))), na21), mw),
+        inv.real,
+        λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw =>
+            inv.views_apart(e1v, e2v, m1v, m2v, r1v, r2v, eo, ne,
+                trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_real_anc_of_views_only(s1, s, inv.real, inv.real, refl, λ _ _ => refl, s.na + s.nd, e2v))), na12),
+                trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_real_anc_of_views_only(s1, s, inv.real, inv.real, refl, λ _ _ => refl, s.na + s.nd, e1v))), na21), mw),
         inv.children_apart,
-        λ i lta rp nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            let nei = live_ne(i, λ g => absurd(trans(sym(g), rp)));
-            inv.arg_stable(i, lta, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(i, lti, nei))), rp), nw)
-        },
+        inv.arg_stable,
         λ k o a ltk rh na lta => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
             inv.plain_write_fits(k, o, a, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), na, lta)
@@ -1210,6 +1236,16 @@ theorem inv_set_gone(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act
         λ k o a ro ev ltk rh eor mv eo ewr => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
             inv.hold_view_fit(k, o, a, ro, ev, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), eor, mv, eo, ewr)
+        },
+        inv.write_real,
+        inv.real_uniq,
+        λ k r ltk rv erf => {
+            let nek = live_ne(k, λ g => absurd(trans(sym(g), rv)));
+            inv.real_view(k, r, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rv), erf)
+        },
+        λ k ltk rv nr => {
+            let nek = live_ne(k, λ g => absurd(trans(sym(g), rv)));
+            inv.plain_view_has_none(k, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rv), nr)
         },
     )
 }
@@ -1260,6 +1296,7 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
                 trans(value_get_same_bare(tys, strs, m.heap, h1, r, lv.witness, br, trans(heap_obj_kill_other(tys, m.heap, b, r.b, neb), br)), ag.proof.left);
             Exists(ag.witness, ⟨get1, ag.proof.right⟩)
         },
+        inv.real,
         inv.views_apart,
         inv.children_apart,
         inv.arg_stable,
@@ -1267,6 +1304,10 @@ theorem inv_heap_kill(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Ac
         inv.write_view_fit,
         inv.plain_view_no_ref,
         inv.hold_view_fit,
+        inv.write_real,
+        inv.real_uniq,
+        inv.real_view,
+        inv.plain_view_has_none,
     )
 }
 
@@ -1333,6 +1374,40 @@ theorem cst_anc_of_drop_childless(s: CSt, l: Nat, no_ch: (ev: VEnt) → Mem(ev, 
                                 let mp = s.views.mem_filter(pe, λ y => y.lvl.same(ev.par), mpe);
                                 let pl = Nat::same_sound(pe.lvl, ev.par, s.views.mem_filter_holds(pe, λ y => y.lvl.same(ev.par), mpe));
                                 cong_fn(λ xs => xs ++ acc, cst_anc_of_drop_childless(s, l, no_ch, f1, pe, mp, λ eq => ne_par(trans(sym(pl), eq))))
+                            })))
+            },
+        },
+    }
+}
+
+theorem cst_real_anc_of_drop_childless(s: CSt, real: VEnt → Bool, l: Nat, no_ch: (ev: VEnt) → Mem(ev, s.views) → ev.par = l → ev.lvl = l, f: Nat):
+    (ev: VEnt) → Mem(ev, s.views) → ¬(ev.lvl = l) →
+    (s.with_views(s.views.filter(λ z => !z.lvl.same(l))).set(l, KGone)).real_anc_of(real, ev, f) = s.real_anc_of(real, ev, f)
+{
+    let s1 = s.with_views(s.views.filter(λ z => !z.lvl.same(l))).set(l, KGone);
+    match f {
+        Zero => λ _ _ _ => refl,
+        Succ(f1) => λ ev mem ne => match ev.par.same(ev.lvl) as λ b =>
+            (match b { True => Nil, False => Cons(ev.par, ((s1.ents(ev.par)).filter(real)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s1.real_anc_of(real, pe, f1) ++ acc, Nil)) }) =
+            (match b { True => Nil, False => Cons(ev.par, ((s.ents(ev.par)).filter(real)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s.real_anc_of(real, pe, f1) ++ acc, Nil)) })
+        {
+            True => refl,
+            False => {
+                let ne_par: ¬(ev.par = l) = λ eq => ne(no_ch(ev, mem, eq));
+                let ents_eq2: (s1.ents(ev.par) = s.ents(ev.par)) = trans(
+                    list_filter_comm(s.views, λ z => !z.lvl.same(l), λ z => z.lvl.same(ev.par)),
+                    trans(list_filter_cong_mem(s.ents(ev.par), λ z => !z.lvl.same(l), λ _ => True, λ z mz => {
+                        let zl = Nat::same_sound(z.lvl, ev.par, s.views.mem_filter_holds(z, λ y => y.lvl.same(ev.par), mz));
+                        cong_fn(λ b => !b, nat_same_ne(z.lvl, l, λ eq => ne_par(trans(sym(zl), eq))))
+                    }), list_filter_true(s.ents(ev.par))));
+                cong_fn(λ xs => Cons(ev.par, xs),
+                    trans(cong_fn(λ ps => (ps.filter(real)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s1.real_anc_of(real, pe, f1) ++ acc, Nil<Nat>), ents_eq2),
+                        list_foldr_cong((s.ents(ev.par)).filter(real), λ pe acc => s1.real_anc_of(real, pe, f1) ++ acc, λ pe acc => s.real_anc_of(real, pe, f1) ++ acc, Nil<Nat>,
+                            λ pe mpe acc => {
+                                let m_ents = (s.ents(ev.par)).mem_filter(pe, real, mpe);
+                                let mp = s.views.mem_filter(pe, λ y => y.lvl.same(ev.par), m_ents);
+                                let pl = Nat::same_sound(pe.lvl, ev.par, s.views.mem_filter_holds(pe, λ y => y.lvl.same(ev.par), m_ents));
+                                cong_fn(λ xs => xs ++ acc, cst_real_anc_of_drop_childless(s, real, l, no_ch, f1, pe, mp, λ eq => ne_par(trans(sym(pl), eq))))
                             })))
             },
         },
@@ -1653,22 +1728,19 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
                 }(refl, ag.proof.right.right));
             Exists(vl, ⟨ag.proof.left, ⟨ag.proof.right.left, ag1⟩⟩)
         },
-        // views_apart
-        λ e1v e2v m1v m2v eo ne na12 na21 mw => {
+        // real & views_apart
+        inv.real,
+        λ e1v e2v m1v m2v r1v r2v eo ne na12 na21 mw => {
             let p1 = mem_vs1_elim(e1v, m1v);
             let p2 = mem_vs1_elim(e2v, m2v);
-            inv.views_apart(e1v, e2v, p1.left, p2.left, eo, ne,
-                trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_anc_of_drop_childless(s, l, no_ch_mem, s.na + s.nd, e2v, p2.left, p2.right))), na12),
-                trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_anc_of_drop_childless(s, l, no_ch_mem, s.na + s.nd, e1v, p1.left, p1.right))), na21), mw)
+            inv.views_apart(e1v, e2v, p1.left, p2.left, r1v, r2v, eo, ne,
+                trans(cong_fn(λ xs => e1v.lvl.member(xs), sym(cst_real_anc_of_drop_childless(s, inv.real, l, no_ch_mem, s.na + s.nd, e2v, p2.left, p2.right))), na12),
+                trans(cong_fn(λ xs => e2v.lvl.member(xs), sym(cst_real_anc_of_drop_childless(s, inv.real, l, no_ch_mem, s.na + s.nd, e1v, p1.left, p1.right))), na21), mw)
         },
         // children_apart
         λ e1v e2v m1v m2v ep ne w1 w2 => inv.children_apart(e1v, e2v, (mem_vs1_elim(e1v, m1v)).left, (mem_vs1_elim(e2v, m2v)).left, ep, ne, w1, w2),
         // arg_stable
-        λ i lta rp nw => {
-            let lti: (i < s.na + s.nd) = { omega(lta) };
-            let nei = live_ne(i, λ g => absurd(trans(sym(g), rp)));
-            inv.arg_stable(i, lta, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(i, lti, nei))), rp), nw)
-        },
+        inv.arg_stable,
         // plain_write_fits
         λ k o a ltk rh na lta => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
@@ -1687,6 +1759,23 @@ theorem inv_drop_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs
         λ k o a ro ev ltk rh eor m1 eo ewr => {
             let nek = live_ne(k, λ g => absurd(trans(sym(g), rh)));
             inv.hold_view_fit(k, o, a, ro, ev, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rh), eor, (mem_vs1_elim(ev, m1)).left, eo, ewr)
+        },
+        // write_real, real_uniq, real_view, plain_view_has_none
+        λ ev m1 ewr => inv.write_real(ev, (mem_vs1_elim(ev, m1)).left, ewr),
+        λ e1v e2v m1v m2v el r1 r2 => inv.real_uniq(e1v, e2v, (mem_vs1_elim(e1v, m1v)).left, (mem_vs1_elim(e2v, m2v)).left, el, r1, r2),
+        λ k r ltk rv erf => {
+            let nek = live_ne(k, λ g => absurd(trans(sym(g), rv)));
+            let ex = inv.real_view(k, r, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rv), erf);
+            let m_vs1: Mem(ex.witness, vs1) = mem_of_filter(s.views, ex.witness, λ z => !z.lvl.same(l), ex.proof.left,
+                cong_fn(λ b => !b, nat_same_ne(ex.witness.lvl, l, λ eq => nek(trans(sym(ex.proof.right.left), eq)))));
+            Exists(ex.witness, ⟨m_vs1, ex.proof.right⟩)
+        },
+        λ k ltk rv nr => {
+            let nek = live_ne(k, λ g => absurd(trans(sym(g), rv)));
+            let ex = inv.plain_view_has_none(k, ltk, trans(sym(cong_fn(λ (cv: CVar) => cv.role, var_other(k, ltk, nek))), rv), nr);
+            let m_vs1: Mem(ex.witness, vs1) = mem_of_filter(s.views, ex.witness, λ z => !z.lvl.same(l), ex.proof.left,
+                cong_fn(λ b => !b, nat_same_ne(ex.witness.lvl, l, λ eq => nek(trans(sym(ex.proof.right.left), eq)))));
+            Exists(ex.witness, ⟨m_vs1, ex.proof.right⟩)
         },
     )
 }

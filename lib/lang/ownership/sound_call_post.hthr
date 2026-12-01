@@ -1671,31 +1671,188 @@ record CallPostCells(tys: Nat → Type, cx: Ctx(tys),
         v = env_lvl(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)), l),
 }
 
+fn call_post_real(s0: CSt, real0: VEnt → Bool, ev: VEnt) → Bool {
+    match (ev.lvl + 1).leb(s0.na + s0.nd) {
+        True => real0(ev),
+        False => match ev.mode {
+            Writing => True,
+            Reading => match s0.role(ev.par) {
+                KView => match s0.first_real(real0, ev.par) {
+                    Some(h) => ev.obj.same(h.obj) && Steps::same(ev.reg, h.reg ++ ev.at),
+                    None => False,
+                },
+                _ => True,
+            },
+        },
+    }
+}
+
+theorem cst_real_anc_of_old_ents(s0, s3: CSt, wf0: CStWf(s0), real0: VEnt → Bool,
+    ents_eq: (l: Nat) → l < s0.na + s0.nd → s3.ents(l) = s0.ents(l), f: Nat):
+    (ev: VEnt) → Mem(ev, s0.views) → s3.real_anc_of(λ z => call_post_real(s0, real0, z), ev, f) = s0.real_anc_of(real0, ev, f)
+{
+    let real3 = λ (z: VEnt) => call_post_real(s0, real0, z);
+    match f {
+        Zero => λ _ _ => refl,
+        Succ(f1) => λ ev mev => match ep: ev.par.same(ev.lvl) as λ b =>
+            (match b { True => Nil, False => Cons(ev.par, ((s3.ents(ev.par)).filter(real3)).foldr(λ pe acc => s3.real_anc_of(real3, pe, f1) ++ acc, Nil)) }) =
+            (match b { True => Nil, False => Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ pe acc => s0.real_anc_of(real0, pe, f1) ++ acc, Nil)) })
+        {
+            True => refl,
+            False => {
+                let ok = wf0.view_ok(ev, mev);
+                let par_lt: (ev.par < s0.na + s0.nd) = { let h1 = ok.left; let h2 = ok.right.right.right.left; omega(h1, h2) };
+                let fl_eq: ((s3.ents(ev.par)).filter(real3) = (s0.ents(ev.par)).filter(real0)) =
+                    trans(cong_fn(λ ps => ps.filter(real3), ents_eq(ev.par, par_lt)),
+                        list_filter_cong_mem(s0.ents(ev.par), real3, real0, λ z mz => {
+                            let zl = Nat::same_sound(z.lvl, ev.par, s0.views.mem_filter_holds(z, λ y => y.lvl.same(ev.par), mz));
+                            let leb_t: ((z.lvl + 1).leb(s0.na + s0.nd) = True) = Nat::leb_true(z.lvl + 1, s0.na + s0.nd, { omega(par_lt, zl) });
+                            j(sym(leb_t), λ b _ => (match b {
+                                True => real0(z),
+                                False => match z.mode {
+                                    Writing => True,
+                                    Reading => match s0.role(z.par) {
+                                        KView => match s0.first_real(real0, z.par) { Some(h) => z.obj.same(h.obj) && Steps::same(z.reg, h.reg ++ z.at), None => False },
+                                        _ => True,
+                                    },
+                                },
+                            }) = real0(z), refl)
+                        }));
+                cong_fn(λ xs => Cons(ev.par, xs),
+                    trans(cong_fn(λ ps => ps.foldr(λ (pe: VEnt) (acc: List<Nat>) => s3.real_anc_of(real3, pe, f1) ++ acc, Nil<Nat>), fl_eq),
+                        list_foldr_cong((s0.ents(ev.par)).filter(real0), λ pe acc => s3.real_anc_of(real3, pe, f1) ++ acc, λ pe acc => s0.real_anc_of(real0, pe, f1) ++ acc, Nil<Nat>,
+                            λ pe mpe acc => cong_fn(λ xs => xs ++ acc,
+                                cst_real_anc_of_old_ents(s0, s3, wf0, real0, ents_eq, f1, pe,
+                                    s0.views.mem_filter(pe, λ z => z.lvl.same(ev.par), (s0.ents(ev.par)).mem_filter(pe, real0, mpe)))))))
+            },
+        },
+    }
+}
+
+theorem cst_real_anc_of_fuel_stab(s0: CSt, wf0: CStWf(s0), real0: VEnt → Bool, bound: Nat):
+    (ev: VEnt) → Mem(ev, s0.views) → ev.lvl <= bound →
+    (f1, f2: Nat) → ev.lvl < f1 → ev.lvl < f2 → s0.real_anc_of(real0, ev, f1) = s0.real_anc_of(real0, ev, f2)
+{
+    match bound {
+        Zero => λ ev mev le f1 f2 lt1 lt2 => match f1 as λ n1 => ev.lvl < n1 → s0.real_anc_of(real0, ev, n1) = s0.real_anc_of(real0, ev, f2) {
+            Zero => λ no => false_elim({ omega(no) }),
+            Succ(g1) => λ _ => match f2 as λ n2 => ev.lvl < n2 → s0.real_anc_of(real0, ev, Succ(g1)) = s0.real_anc_of(real0, ev, n2) {
+                Zero => λ no => false_elim({ omega(no) }),
+                Succ(g2) => λ _ => {
+                    let par_le = (wf0.view_ok(ev, mev)).right.right.right.left;
+                    let eq0: (ev.par = ev.lvl) = { omega(le, par_le) };
+                    let sm: (ev.par.same(ev.lvl) = True) = j(sym(eq0), λ k _ => k.same(ev.lvl) = True, ev.lvl.same_self());
+                    j(sym(sm), λ b _ => (match b { True => Nil, False => Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ pe acc => s0.real_anc_of(real0, pe, g1) ++ acc, Nil)) }) =
+                        (match b { True => Nil, False => Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ pe acc => s0.real_anc_of(real0, pe, g2) ++ acc, Nil)) }), refl)
+                },
+            }(lt2),
+        }(lt1),
+        Succ(b1) => λ ev mev le f1 f2 lt1 lt2 => match f1 as λ n1 => ev.lvl < n1 → s0.real_anc_of(real0, ev, n1) = s0.real_anc_of(real0, ev, f2) {
+            Zero => λ no => false_elim({ omega(no) }),
+            Succ(g1) => λ _ => match f2 as λ n2 => ev.lvl < n2 → s0.real_anc_of(real0, ev, Succ(g1)) = s0.real_anc_of(real0, ev, n2) {
+                Zero => λ no => false_elim({ omega(no) }),
+                Succ(g2) => λ _ => match ep: ev.par.same(ev.lvl) as λ b => ev.par.same(ev.lvl) = b →
+                    (match b { True => Nil, False => Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ pe acc => s0.real_anc_of(real0, pe, g1) ++ acc, Nil)) }) =
+                    (match b { True => Nil, False => Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ pe acc => s0.real_anc_of(real0, pe, g2) ++ acc, Nil)) })
+                {
+                    True => λ _ => refl,
+                    False => λ ef => {
+                        let par_le = (wf0.view_ok(ev, mev)).right.right.right.left;
+                        let ne_pl: ¬(ev.par = ev.lvl) = λ eq => absurd(trans(sym(ef), j(sym(eq), λ k _ => k.same(ev.lvl) = True, ev.lvl.same_self())));
+                        let lt_pl: (ev.par < ev.lvl) = { omega(par_le, ne_pl) };
+                        cong_fn(λ xs => Cons(ev.par, xs),
+                            list_foldr_cong((s0.ents(ev.par)).filter(real0), λ pe acc => s0.real_anc_of(real0, pe, g1) ++ acc, λ pe acc => s0.real_anc_of(real0, pe, g2) ++ acc, Nil<Nat>,
+                                λ pe mpe acc => {
+                                    let mpe_e = (s0.ents(ev.par)).mem_filter(pe, real0, mpe);
+                                    let mpe_v = s0.views.mem_filter(pe, λ z => z.lvl.same(ev.par), mpe_e);
+                                    let epe_l: (pe.lvl = ev.par) = Nat::same_sound(pe.lvl, ev.par, s0.views.mem_filter_holds(pe, λ z => z.lvl.same(ev.par), mpe_e));
+                                    cong_fn(λ xs => xs ++ acc,
+                                        cst_real_anc_of_fuel_stab(s0, wf0, real0, b1, pe, mpe_v, { omega(epe_l, lt_pl, le) }, g1, g2, { omega(epe_l, lt_pl, lt1) }, { omega(epe_l, lt_pl, lt2) }))
+                                }))
+                    },
+                }(refl),
+            }(lt2),
+        }(lt1),
+    }
+}
+
+theorem cst_real_anc_of_new_eq(s0, s3: CSt, wf0: CStWf(s0), real0: VEnt → Bool,
+    ents_eq: (l: Nat) → l < s0.na + s0.nd → s3.ents(l) = s0.ents(l),
+    h_le: s0.na + s0.nd < s3.na + s3.nd,
+    ev: VEnt, epar: ev.par < s0.na + s0.nd, gel: s0.na + s0.nd <= ev.lvl):
+    s3.real_anc_of(λ z => call_post_real(s0, real0, z), ev, s3.na + s3.nd) =
+        Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s0.real_anc_of(real0, pe, s0.na + s0.nd) ++ acc, Nil))
+{
+    let real3 = λ (z: VEnt) => call_post_real(s0, real0, z);
+    match hf: s3.na + s3.nd as λ n => s3.na + s3.nd = n → s3.real_anc_of(real3, ev, n) =
+        Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s0.real_anc_of(real0, pe, s0.na + s0.nd) ++ acc, Nil))
+    {
+        Zero => λ ez => false_elim({ omega(h_le, ez) }),
+        Succ(f1) => λ es => {
+            let ne_pl: (ev.par.same(ev.lvl) = False) = nat_same_ne(ev.par, ev.lvl, λ eq => { omega(epar, gel, eq) });
+            let fl_eq: ((s3.ents(ev.par)).filter(real3) = (s0.ents(ev.par)).filter(real0)) =
+                trans(cong_fn(λ ps => ps.filter(real3), ents_eq(ev.par, epar)),
+                    list_filter_cong_mem(s0.ents(ev.par), real3, real0, λ z mz => {
+                        let zl = Nat::same_sound(z.lvl, ev.par, s0.views.mem_filter_holds(z, λ y => y.lvl.same(ev.par), mz));
+                        let leb_t: ((z.lvl + 1).leb(s0.na + s0.nd) = True) = Nat::leb_true(z.lvl + 1, s0.na + s0.nd, { omega(epar, zl) });
+                        j(sym(leb_t), λ b _ => (match b {
+                            True => real0(z),
+                            False => match z.mode {
+                                Writing => True,
+                                Reading => match s0.role(z.par) {
+                                    KView => match s0.first_real(real0, z.par) { Some(h) => z.obj.same(h.obj) && Steps::same(z.reg, h.reg ++ z.at), None => False },
+                                    _ => True,
+                                },
+                            },
+                        }) = real0(z), refl)
+                    }));
+            j(sym(ne_pl), λ b _ => (match b { True => Nil, False => Cons(ev.par, ((s3.ents(ev.par)).filter(real3)).foldr(λ pe acc => s3.real_anc_of(real3, pe, f1) ++ acc, Nil)) }) =
+                Cons(ev.par, ((s0.ents(ev.par)).filter(real0)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s0.real_anc_of(real0, pe, s0.na + s0.nd) ++ acc, Nil)),
+                cong_fn(λ xs => Cons(ev.par, xs),
+                    trans(cong_fn(λ ps => ps.foldr(λ (pe: VEnt) (acc: List<Nat>) => s3.real_anc_of(real3, pe, f1) ++ acc, Nil<Nat>), fl_eq),
+                        list_foldr_cong((s0.ents(ev.par)).filter(real0), λ pe acc => s3.real_anc_of(real3, pe, f1) ++ acc, λ pe acc => s0.real_anc_of(real0, pe, s0.na + s0.nd) ++ acc, Nil<Nat>,
+                            λ pe mpe acc => {
+                                let mpe_e = (s0.ents(ev.par)).mem_filter(pe, real0, mpe);
+                                let mpe_v = s0.views.mem_filter(pe, λ z => z.lvl.same(ev.par), mpe_e);
+                                let lt_pe = (wf0.view_ok(pe, mpe_v)).left;
+                                cong_fn(λ xs => xs ++ acc,
+                                    trans(cst_real_anc_of_old_ents(s0, s3, wf0, real0, ents_eq, f1, pe, mpe_v),
+                                        cst_real_anc_of_fuel_stab(s0, wf0, real0, s0.na + s0.nd, pe, mpe_v, { omega(lt_pe) }, f1, s0.na + s0.nd, { omega(lt_pe, h_le, es) }, lt_pe)))
+                            }))))
+        },
+    }(refl)
+}
+
 record CallPostViews(tys: Nat → Type, cx: Ctx(tys),
     h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
     s0, s2, s3: CSt, sig: Sig, xs: List<Var>, n: Nat,
-    e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>, real0: VEnt → Bool,
     nl: checker::Next, ra: List<Residual>,
     ca: CallArgs(tys, cx, h0, act, vs0, ds0, s0, nl.st, e, m, obj_ref, sig.params, xs),
     w_out: List<Dyn(tys)>, a: Answer(tys),
     rs_spec: ResultsSpec(tys, cx.strs, s0, nl.st, s2, sig, xs, sig.results),
     sl_spec: SlotsSpec(s0, s2, s3, sig, xs, sig.written())) {
-    old_view_apart_write_arg: (ev: VEnt) → Mem(ev, s0.views) →
+    old_view_apart_write_arg: (ev: VEnt) → Mem(ev, s0.views) → real0(ev) = True →
         (i: Nat) → (p: Param) → (x: Var) → (l_i: Nat) → (pl_i: Pl) →
         sig.params.nth(i) = Some(p) → xs.nth(i) = Some(x) → s0.lvl(x) = Some(l_i) → p.mode = ByWrite →
         Mem(pl_i, s0.places(l_i, Nil)) → pl_i.obj = ev.obj →
-        ¬(ev.lvl = l_i) → (s0.role(l_i) = KView → l_i.member(s0.anc_of(ev, s0.na + s0.nd)) = False → ev.lvl.member(s0.anc(l_i)) = False) →
+        ¬(ev.lvl = l_i) → (s0.role(l_i) = KView → l_i.member(s0.anc_of(ev, s0.na + s0.nd)) = False →
+            ev.lvl.member(((s0.ents(l_i)).filter(real0)).foldr(λ (pe: VEnt) (acc: List<Nat>) => s0.real_anc_of(real0, pe, s0.na + s0.nd) ++ acc, Nil)) = False) →
         Sel::Apart(tys, cx.strs, Steps::sels(ev.reg, env_ws(tys, e)), Steps::sels(pl_i.at, env_ws(tys, e))),
     place_apart_args: (i1, i2: Nat) → ¬(i1 = i2) → (p1, p2: Param) → (x1, x2: Var) → (l1, l2: Nat) → (pl1, pl2: Pl) →
         sig.params.nth(i1) = Some(p1) → sig.params.nth(i2) = Some(p2) → xs.nth(i1) = Some(x1) → xs.nth(i2) = Some(x2) →
         s0.lvl(x1) = Some(l1) → s0.lvl(x2) = Some(l2) → Mem(pl1, s0.places(l1, Nil)) → Mem(pl2, s0.places(l2, Nil)) →
+        (s0.role(l1) = KView → Exists<VEnt>(λ e0 => Mem(e0, s0.views) ∧ (e0.lvl = l1) ∧ (real0(e0) = True) ∧ (pl1 = Pl(e0.obj, e0.reg ++ Nil)))) →
+        (s0.role(l2) = KView → Exists<VEnt>(λ e0 => Mem(e0, s0.views) ∧ (e0.lvl = l2) ∧ (real0(e0) = True) ∧ (pl2 = Pl(e0.obj, e0.reg ++ Nil)))) →
         pl1.obj = pl2.obj → (p1.mode = ByWrite ∨ p2.mode = ByWrite) →
         Sel::Apart(tys, cx.strs, Steps::sels(pl1.at, env_ws(tys, e)), Steps::sels(pl2.at, env_ws(tys, e))),
     anc_new_eq: (ev: VEnt) → Mem(ev, s3.views) → ev.par < s0.na + s0.nd → s0.na + s0.nd <= ev.lvl →
         s3.anc_of(ev, s3.na + s3.nd) = Cons(ev.par, s0.anc(ev.par)),
-    inv_views_apart: (e1, e2: VEnt) → Mem(e1, s3.views) → Mem(e2, s3.views) → e1.obj = e2.obj → ¬(e1.lvl = e2.lvl) →
-        e1.lvl.member(s3.anc_of(e2, s3.na + s3.nd)) = False →
-        e2.lvl.member(s3.anc_of(e1, s3.na + s3.nd)) = False →
+    inv_views_apart: (e1, e2: VEnt) → Mem(e1, s3.views) → Mem(e2, s3.views) →
+        call_post_real(s0, real0, e1) = True → call_post_real(s0, real0, e2) = True →
+        e1.obj = e2.obj → ¬(e1.lvl = e2.lvl) →
+        e1.lvl.member(s3.real_anc_of(λ z => call_post_real(s0, real0, z), e2, s3.na + s3.nd)) = False →
+        e2.lvl.member(s3.real_anc_of(λ z => call_post_real(s0, real0, z), e1, s3.na + s3.nd)) = False →
         (e1.mode = Writing ∨ e2.mode = Writing) →
         Sel::Apart(tys, cx.strs, Steps::sels(e1.reg, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)))),
             Steps::sels(e2.reg, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n))))),
@@ -1703,7 +1860,7 @@ record CallPostViews(tys: Nat → Type, cx: Ctx(tys),
         e1.mode = Writing → e2.mode = Writing →
         Sel::Apart(tys, cx.strs, Steps::sels(e1.at, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)))),
             Steps::sels(e2.at, env_ws(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n))))),
-    inv_arg_stable: (i: Nat) → i < s3.na → s3.role(i) = KPlain → i.member(s3.wrote) = False →
+    inv_arg_stable: (i: Nat) → i < s3.na → i.member(s3.wrote) = False →
         env_lvl(tys, Env::push_all(tys, e, Dyn::take_n(tys, w_out, n)), i) = ds0.nth(i).unwrap_or(Dyn::none(tys)),
     inv_plain_write_fits: (l, o: Nat) → (a0: Acc) → l < s3.na + s3.nd → s3.role(l) = KHold(o, a0) →
         ¬(a0 = AcOwn) → o < s3.na →

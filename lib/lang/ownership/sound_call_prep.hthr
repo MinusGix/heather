@@ -1479,7 +1479,7 @@ theorem nat_lt_or_gt(a, b: Nat, ne: ¬(a = b)): (a < b) ∨ (b < a) {
 // Helper: unpack where a live referring level `l` lives (`KHold` or `KView`),
 // producing its object `o`, root ref `ro`, `reg` steps, `Pl(o, reg) ∈ s.places(l, Nil)`,
 // and `r = ro.narrow(ws, reg)`.
-record RefPlaceInfo(tys: Nat → Type, s: CSt, e: Env(tys), obj_ref: Nat → Option<Ref>, l: Nat, r: Ref) {
+record RefPlaceInfo(tys: Nat → Type, s: CSt, e: Env(tys), obj_ref: Nat → Option<Ref>, real: VEnt → Bool, l: Nat, r: Ref) {
     obj: Nat,
     ro: Ref,
     reg: List<Step>,
@@ -1489,6 +1489,7 @@ record RefPlaceInfo(tys: Nat → Type, s: CSt, e: Env(tys), obj_ref: Nat → Opt
     pl_mem: Mem(Pl(obj, reg), s.places(l, Nil)),
     reg_lt: (k: Nat) → Mem(k, Steps::lvls(reg)) → k < s.na + s.nd,
     if_view: s.role(l) = KView → Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ ((ev.lvl = l) ∧ ((ev.obj = obj) ∧ (ev.reg = reg)))),
+    if_view_real: s.role(l) = KView → Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.lvl = l) ∧ (ev.obj = obj) ∧ (ev.reg = reg) ∧ (real(ev) = True)),
     if_hold: (o2: Nat) → (a2: Acc) → s.role(l) = KHold(o2, a2) → (obj = o2) ∧ (reg = Nil),
 }
 
@@ -1497,9 +1498,9 @@ theorem inv_refer_place_info(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), 
     inv0: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref),
     l: Nat, r: Ref, lt: l < s.na + s.nd, live: ¬(s.role(l) = KGone),
     er: (renv_lvl(tys, m.env, l)).v = Refer(r)):
-    RefPlaceInfo(tys, s, e, obj_ref, l, r)
+    RefPlaceInfo(tys, s, e, obj_ref, inv0.real, l, r)
 {
-    match erl: s.role(l) as λ rl => s.role(l) = rl → RefPlaceInfo(tys, s, e, obj_ref, l, r) {
+    match erl: s.role(l) as λ rl => s.role(l) = rl → RefPlaceInfo(tys, s, e, obj_ref, inv0.real, l, r) {
         KGone => λ eg => false_elim(live(eg)),
         KPlain => λ ep => {
             have cp = inv0.cell_plain(l, lt, ep);
@@ -1509,7 +1510,7 @@ theorem inv_refer_place_info(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), 
             have ch = inv0.cell_hold(l, o, a, lt, eh);
             match eor: obj_ref(o) as λ ox => obj_ref(o) = ox →
                 (match ox as λ _ => Type { Some(ro) => renv_lvl(tys, m.env, l) = Cell(Refer(ro), match a { AcOwn => True, AcRead => False, AcWrite => False }), None => Exists<Dyn(tys)>(λ vv => renv_lvl(tys, m.env, l) = Cell(Plain(vv), False)) }) →
-                RefPlaceInfo(tys, s, e, obj_ref, l, r)
+                RefPlaceInfo(tys, s, e, obj_ref, inv0.real, l, r)
             {
                 None => λ _ hc => false_elim(absurd(trans(sym(cong_fn(λ (c0: Cell(tys)) => c0.v, hc.proof)), er))),
                 Some(ro) => λ e_sr hc => {
@@ -1523,25 +1524,21 @@ theorem inv_refer_place_info(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), 
                         r_eq := r_nr, pl_mem := pl_m,
                         reg_lt := λ _ no => false_elim(no),
                         if_view := λ ev => false_elim(absurd(trans(sym(eh), ev))),
+                        if_view_real := λ ev => false_elim(absurd(trans(sym(eh), ev))),
                         if_hold := λ o2 _ eh2 => ⟨cong_fn(λ rl => match rl { KHold(x0, _) => x0, _ => 0 }, trans(sym(eh), eh2)), refl⟩,
                     )
                 },
             }(refl, ch)
         },
         KView => λ ev => {
-            have cv = inv0.cell_view(l, lt, ev);
-            have ex_v = (j(er, λ v0 _ => match v0 as λ _ => Type {
-                Plain(_) => (z: VEnt) → Mem(z, s.views) → z.lvl = l → z.mode = Writing → ¬(s.role(z.par) = KGone) → Value::refers(tys, (renv_lvl(tys, m.env, z.par)).v) = False,
-                Refer(rx) => Exists<VEnt>(λ z => Mem(z, s.views) ∧ ((z.lvl = l) ∧ Exists<Ref>(λ ro => (obj_ref(z.obj) = Some(ro)) ∧ (rx = ro.narrow(env_ws(tys, e), z.reg))))) ∧
-                    ((z: VEnt) → Mem(z, s.views) → z.lvl = l → z.mode = Writing → ¬(s.role(z.par) = KGone) →
-                        Exists<Ref>(λ rp => ((renv_lvl(tys, m.env, z.par)).v = Refer(rp)) ∧ (rx = rp.narrow(env_ws(tys, e), z.at)))),
-            }, cv.right)).left;
+            have ex_v = inv0.real_view(l, r, lt, ev, er);
             let ent = ex_v.witness;
             have m_ent: Mem(ent, s.views) = ex_v.proof.left;
             have el_ent: (ent.lvl = l) = ex_v.proof.right.left;
-            let ro = ex_v.proof.right.right.witness;
-            have eor: (obj_ref(ent.obj) = Some(ro)) = ex_v.proof.right.right.proof.left;
-            have r_eq: (r = ro.narrow(env_ws(tys, e), ent.reg)) = ex_v.proof.right.right.proof.right;
+            have r_ent: (inv0.real(ent) = True) = ex_v.proof.right.right.left;
+            let ro = ex_v.proof.right.right.right.witness;
+            have eor: (obj_ref(ent.obj) = Some(ro)) = ex_v.proof.right.right.right.proof.left;
+            have r_eq: (r = ro.narrow(env_ws(tys, e), ent.reg)) = ex_v.proof.right.right.right.proof.right;
             have m_ents: Mem(ent, s.ents(l)) = mem_of_filter(s.views, ent, λ z => z.lvl.same(l), m_ent,
                 j(sym(el_ent), λ q _ => q.same(l) = True, l.same_self()));
             have pl_m: Mem(Pl(ent.obj, ent.reg), s.places(l, Nil)) =
@@ -1554,6 +1551,7 @@ theorem inv_refer_place_info(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), 
                 r_eq := r_eq, pl_mem := pl_m,
                 reg_lt := λ k mk => ((inv0.wf.view_ok(ent, m_ent)).right.right.right.right.left(k, Inl(mk))).left,
                 if_view := λ _ => Exists(ent, ⟨m_ent, ⟨el_ent, ⟨refl, refl⟩⟩⟩),
+                if_view_real := λ _ => Exists(ent, ⟨m_ent, ⟨el_ent, ⟨refl, ⟨refl, r_ent⟩⟩⟩⟩),
                 if_hold := λ _ _ eh => false_elim(absurd(trans(sym(ev), eh))),
             )
         },
@@ -1652,7 +1650,7 @@ theorem call_prep_args(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.str
     have writes_of_changes: ((i: Nat) → (p: Param) → (x: Var) → (r: Ref) →
         ps.nth(i) = Some(p) → xs.nth(i) = Some(x) → vs.nth(i) = Some(Refer(r)) → p.mode.changes() = True →
         (ai: ArgLendInfo(tys, cx, s, nl.st, e, m, obj_ref, p, x, Refer(r))) →
-        (rp: RefPlaceInfo(tys, s, e, obj_ref, ai.lvl, r)) →
+        (rp: RefPlaceInfo(tys, s, e, obj_ref, inv0.real, ai.lvl, r)) →
         obj_writes(s, rp.obj) ∧ ((ev: VEnt) → Mem(ev, s.views) → ev.lvl = ai.lvl → ev.mode = Writing)) =
         λ i p x r _ _ _ hch ai rp => match em: p.mode as λ md => p.mode = md → md.changes() = True →
             obj_writes(s, rp.obj) ∧ ((ev: VEnt) → Mem(ev, s.views) → ev.lvl = ai.lvl → ev.mode = Writing)
@@ -1770,8 +1768,8 @@ theorem call_prep_args(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.str
                                     KView => λ _ => refl, KGone => λ no => absurd(no), KPlain => λ no => absurd(no), KHold(_, _) => λ no => absurd(no),
                                 }(p1.right);
                                 have rel = cst_related_false_anc(s, ai.lvl, ak.lvl, p0.left);
-                                have ev_i = rpi.if_view(rv_i);
-                                have ev_k = rpk.if_view(rv_k);
+                                have ev_i = rpi.if_view_real(rv_i);
+                                have ev_k = rpk.if_view_real(rv_k);
                                 let ei = ev_i.witness;
                                 let ek = ev_k.witness;
                                 have mw: (ei.mode = Writing ∨ ek.mode = Writing) = match hch {
@@ -1779,13 +1777,16 @@ theorem call_prep_args(tys: Nat → Type, cx: Ctx(tys), sl: StrsLaws(tys, cx.str
                                     Inr(ck) => Inr((writes_of_changes(k, pk, xk, q, hpk, hxk, hvk, ck, ak, rpk)).right(ek, ev_k.proof.left, ev_k.proof.right.left)),
                                 };
                                 have ap_e = inv0.views_apart(ei, ek, ev_i.proof.left, ev_k.proof.left,
+                                    ev_i.proof.right.right.right.right, ev_k.proof.right.right.right.right,
                                     trans(ev_i.proof.right.right.left, trans(eq_o, sym(ev_k.proof.right.right.left))),
                                     λ eq => rel.left(trans(sym(ev_i.proof.right.left), trans(eq, ev_k.proof.right.left))),
-                                    j(sym(ev_i.proof.right.left), λ q0 _ => q0.member(s.anc_of(ek, s.na + s.nd)) = False, rel.right.left(ek, ev_k.proof.left, ev_k.proof.right.left)),
-                                    j(sym(ev_k.proof.right.left), λ q0 _ => q0.member(s.anc_of(ei, s.na + s.nd)) = False, rel.right.right(ei, ev_i.proof.left, ev_i.proof.right.left)),
+                                    cst_real_anc_of_false_of_anc_false(s, inv0.real, ek, s.na + s.nd, ei.lvl,
+                                        j(sym(ev_i.proof.right.left), λ q0 _ => q0.member(s.anc_of(ek, s.na + s.nd)) = False, rel.right.left(ek, ev_k.proof.left, ev_k.proof.right.left))),
+                                    cst_real_anc_of_false_of_anc_false(s, inv0.real, ei, s.na + s.nd, ek.lvl,
+                                        j(sym(ev_k.proof.right.left), λ q0 _ => q0.member(s.anc_of(ei, s.na + s.nd)) = False, rel.right.right(ei, ev_i.proof.left, ev_i.proof.right.left))),
                                     mw);
-                                j(ev_i.proof.right.right.right, λ xs0 _ => Sel::Apart(tys, cx.strs, Steps::sels(xs0, env_ws(tys, e)), Steps::sels(rpk.reg, env_ws(tys, e))),
-                                    j(ev_k.proof.right.right.right, λ ys0 _ => Sel::Apart(tys, cx.strs, Steps::sels(ei.reg, env_ws(tys, e)), Steps::sels(ys0, env_ws(tys, e))), ap_e))
+                                j(ev_i.proof.right.right.right.left, λ xs0 _ => Sel::Apart(tys, cx.strs, Steps::sels(xs0, env_ws(tys, e)), Steps::sels(rpk.reg, env_ws(tys, e))),
+                                    j(ev_k.proof.right.right.right.left, λ ys0 _ => Sel::Apart(tys, cx.strs, Steps::sels(ei.reg, env_ws(tys, e)), Steps::sels(ys0, env_ws(tys, e))), ap_e))
                             },
                         }(refl);
                     λ _ => {
