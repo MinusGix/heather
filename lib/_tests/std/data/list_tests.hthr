@@ -98,10 +98,19 @@ theorem open_element_size<A>(x: A): 232 + bytes(x).len() = size16(8, 79) { refl 
 theorem literal_first(): [1, 2, 3] = three() { refl }
 theorem literal_first_hyp(xs: List<Nat>, h: [1, 2] = xs): [1, 2] = xs { h }
 fn vector_still(v: [Nat; 3]) → [Nat; 3] { v }
-// It parses; what is left is the carrier, which a literal left of `++` does
-// not supply yet (list-literal-left-of-append).
-// expect-error: `++` has no meaning here
-theorem literal_left_of_append(): [1] ++ [2] = [1, 2] { refl }
+// A literal left of `++` takes the carrier of the right operand, of the
+// expected type, or of the other endpoint (list-literal-left-of-append).
+theorem literal_left_of_append(x: Nat, ys: List<Nat>): [x] ++ ys = Cons(x, ys) { refl }
+theorem literal_both_sides_anchored(x: Nat): [x] ++ [x] = Cons(x, [x]) { refl }
+theorem literal_left_ascribed(): ([1]: List<Nat>) ++ [2] = [1, 2] { refl }
+// The negative control: with a literal on every side nothing names a
+// container, and `[…]` is checking-only, so the carrier is not guessed.
+// expect-error: Every operand is a collection literal
+theorem literal_left_of_append_unanchored(): [1] ++ [2] = [1, 2] { refl }
+// An element that does not elaborate is reported as itself, not as a
+// missing carrier.
+// expect-error: unbound name `nope`
+theorem literal_element_unbound(ys: List<Nat>): [nope] ++ [1] = ys { refl }
 
 // Deep patterns and nested matches below a `Cons`: the tail binder is a read
 // out of the arm's children tuple, not a subterm of the goal's `Cons(x, rest)`,
