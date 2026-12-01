@@ -1,0 +1,25 @@
+// Probes of a record update checked at another instance of an indexed record
+// (issues/record-invariant-frame-tactic.md): `st with { … }` where the
+// expected invariant's indices moved keeps every field it does not name as
+// `st`'s, checked at the new indices, and a kept field whose type mentions
+// what moved is refused by name. Tests, not library: nothing imports this
+// module (docs/test-value-audit.md §4.5).
+import logic; import nat; import omega;
+
+record Inv(a, b: Nat) {
+    a4: a < 4,
+    b4: b < 4,
+    ab: a <= b + 4,
+    a_fixed: a + 0 = a,
+}
+
+// Only `b` moved: the fields that mention it are given, the rest framed.
+theorem step(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = (b + 1) % 4): Inv(a, bn) {
+    st with { b4 = omega(nb), ab = omega(st.a4) }
+}
+
+// A kept field whose type mentions what moved names itself.
+// expect-error: `with` keeps `ab` from `st`, whose type is `a <= b + 4`, but the record expected here needs `a <= bn + 4`: give `ab` its new value
+theorem forgot(a, b: Nat, st: Inv(a, b), bn: Nat, nb: bn = (b + 1) % 4): Inv(a, bn) {
+    st with { b4 = omega(nb) }
+}

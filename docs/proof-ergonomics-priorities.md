@@ -33,7 +33,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 | Issue | Kind | Freq | Payoff | Effort | Why it matters |
 |---|---|---:|---:|:-:|---|
 | [[grind-splits-and-theories]] | Tactic | 5 | 5 | L | Nelson-Oppen `grind` + `omega`/`ring` + case splits eliminates the human glue between silos. |
-| [[record-invariant-frame-tactic]] | Tactic | 4 | 5 | M | `by frame(old_inv, [bridges…])` closes ~80% of unchanged fields in 20-field indexed invariant preservation lemmas. |
+| [[record-update-closes-moved-fields]] | Tactic | 3 | 3 | M | `with` now frames unchanged invariant fields; what's left is closing the *moved* ones from bridges (`.. := t` / `frame`). |
 | [[list-index-array-theory]] | Tactic | 4 | 5 | M | Select-store/append/map/filter/len + `omega` theory kills the #1 recurring boilerplate sink in compiler/state proofs. |
 | [[theorem-witness-unfolding]] | Language | 3 | 4 | M–L | Use-site `unfolding`/`reveal` removes the forced `theorem` (opaque forever) vs `fn` (leaks everywhere) dilemma. |
 
@@ -52,7 +52,7 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 ## Dependency chain (natural build order)
 
-1. **Inversion & framing leap:** [[reflects-tactic-registration]] → [[invert-monadic-bool-pipelines]] (leverages [[cases-on-hypothesis-tactic]]), followed by [[record-invariant-frame-tactic]].
+1. **Inversion & framing leap:** [[reflects-tactic-registration]] → [[invert-monadic-bool-pipelines]] (leverages [[cases-on-hypothesis-tactic]]), followed by [[record-update-closes-moved-fields]].
 2. **Unified SMT-lite core:** [[grind-splits-and-theories]] (premises now take a caller's tactic, `grind_by`) → [[list-index-array-theory]].
 3. **Polish as it comes up:** Tier 3, plus [[decidable-eq-parameterized-and-text-fields]] when a parameterised type wants `generate decidable_eq`.
 
@@ -62,6 +62,8 @@ and logs live in the linked issue (`issues/README.md`, rule 1).
 
 - 2026-12-01: [[tactic-auto-param-discharge]] was already implemented (`lt: i < n := omega`, named-arguments §9); its failure now reads in the caller's names.
 - 2026-12-01: [[grind-premise-tactic]] (`grind_by(names, hints, t)`, the `Closed` hole test, `complete(t)`).
+
+- 2026-12-01: [[record-invariant-frame-tactic]]: framing needed no tactic — `st with { changed… }` at the next instance of an indexed invariant keeps the rest, and a kept field that no longer fits is named.
 
 ## Updating this sheet
 
