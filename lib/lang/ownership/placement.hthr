@@ -10,7 +10,8 @@
 // record of words reached through a reference (its fields at offsets, in
 // order, packed). No holes, no `Fresh` (the allocator is later), no
 // primitive (a world entry has no code to place), no `WNat` (a number has
-// no layout), no multiply (the bytes level has no such node).
+// no layout). A multiply is FunctionIR's `Apply(Mul, …)`, the low word of
+// the product, as `Width::op` reads it at 64 bits.
 //
 // - **A variable is slots.** A word is one word id. A sequence held by
 //   reference is two: the reference and its length as a word (§17.3: "a
@@ -22,7 +23,9 @@
 //   `Offset`s by the index scaled to the element's size, a window by its
 //   start scaled and takes its length word, a field by its offset. A read
 //   of a word place is a `Load`, a write a `Store`, of the element's size.
-// - **A view is its reference.** Its write-back (`Back`, §23.23) is
+// - **A view is its reference** (and a sequence's length beside it; a
+//   record's layout is fixed, so a view of one is its reference alone, at
+//   the offset the walk narrows to). Its write-back (`Back`, §23.23) is
 //   nothing where the view refers (the run's identity: its writes went
 //   through in place) and a store where it is a word copy. A `Write` of a
 //   sequence would be a typed copy, which the bytes level does not lower:
@@ -403,7 +406,7 @@ fn PEnv::locate(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, next
 // Statements
 
 fn Prim::node(self op: Prim, width, out, a, b: Nat) → Option<Node> {
-    match op { PAdd => Some(Add(width, out, a, b)), PSub => Some(Sub(width, out, a, b)), PMul => None }
+    match op { PAdd => Some(Add(width, out, a, b)), PSub => Some(Sub(width, out, a, b)), PMul => Some(Apply(Mul, width, out, a, b)) }
 }
 
 // What a statement leaves: its code (a region, since a call is one), the
@@ -591,7 +594,10 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
                     None => None,
                     Some(len) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place), word_id(len)])), at.next)),
                 },
-                _ => None,
+                // A record's layout is fixed: its reference alone, at the
+                // narrowed offset, as a record holder's slot is.
+                LRecord(_) => Some(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next)),
+                LNone => None,
             },
         },
         Take(p) => match p.steps {

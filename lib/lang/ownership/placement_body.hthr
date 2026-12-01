@@ -601,7 +601,12 @@ theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Na
                                 })))
                     },
                 },
-                LRecord(_) => absurd(g),
+                LRecord(_) => {
+                    let wk = bs_locate(tys, strs, e, p, next, at, hl);
+                    j(Option::some_inj(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next), o, g), λ x _ => PlaceOk(e, next, x),
+                        PlaceOk(grows := wk.grows, from := bs_from_push(e, next, e, bs_from_self(e, next), PSlot(at.code, [ref_id(at.place)]),
+                            λ t m => match m { Inl(q) => j(sym(q), λ y _ => Okid(e, next, y.id), wk.place), Inr(f) => false_elim(f) })))
+                },
                 LNone => absurd(g),
             },
         },
@@ -2157,7 +2162,8 @@ theorem bs_shape_place(tys: Nat → Type, cx: PCx(tys), sig: Sig, st: Stmt, e: P
                     Some(len) => j(Option::some_inj(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place), word_id(len)])), at.next), o, g), λ x _ => ArgShape(tys, strs, sig, x.env),
                         bs_shape_push(tys, strs, sig, e, a, PSlot(at.code, [ref_id(at.place), word_id(len)]))),
                 },
-                LRecord(_) => absurd(g),
+                LRecord(_) => j(Option::some_inj(SOut(leaf(at.instrs), e.push(PSlot(at.code, [ref_id(at.place)])), at.next), o, g), λ x _ => ArgShape(tys, strs, sig, x.env),
+                    bs_shape_push(tys, strs, sig, e, a, PSlot(at.code, [ref_id(at.place)]))),
                 LNone => absurd(g),
             },
         },

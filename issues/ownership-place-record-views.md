@@ -1,6 +1,6 @@
 ---
 title: "Ownership `place`: place a view of a record as a single reference (remove C2)"
-status: open
+status: closed
 labels: [ownership,placement,codegen]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -26,3 +26,7 @@ has a fixed layout (`LRecord`), so it can be placed as a single reference slot
   include them, retiring restriction `C2`.
 
 Related: [[ownership-end-to-end-slice]], [[ownership-discipline-over-code]].
+
+## Log
+
+- 2026-12-01: Implemented: `place` places a `View` of an `LRecord` as one reference slot at the walk's narrowed offset (`placement.hthr`); stage proof `rec_view_goal` in `placement_leaves.hthr`; fragment widened in `placement_seam.hthr` (C2 now only word views); `place_complete` covers it (`pc_slot_rec`, `pc_root_nonword_rec`); two `LRecord` arms in `placement_body.hthr`. Zero axioms on `ownership_end_to_end` and `place_complete`. Tests: `rec_views_*`, `prod_agree`, `scale_agree` in `placement_tests.hthr`.

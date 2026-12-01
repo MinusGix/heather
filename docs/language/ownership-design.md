@@ -124,7 +124,9 @@ Wherever the total meaning takes a junk fallback (`Dyn::words`, `Dyn::back`/`ove
 `theorem placement_sound(tys, strs, w, prim): PlacementSoundAll(tys, strs, w, prim)` (`placement_top.hthr`)
 is proved with zero axioms, and `ownership_end_to_end` (`placement_sound.hthr`) instantiates
 `placement_seam::end_to_end` with it and `check_sound`: a checked program that `place` answers and
-`Program::lower` lowers meets `EndToEnd` at every site. Its layers:
+`Program::lower` lowers meets `EndToEnd` at every site. `EndToEnd` is stated over the contract with
+the out-of-room stop (§3.3): entered with its room by routine, the code returns the source
+function's answer or stops spent. Its layers:
 
 1. **The stage invariant** `StageRel` (`placement_seam`): the heap injected, every variable's slots
    reading its value lowered at its code (`SlotIs`), the activation's stores writable, ids below the
@@ -180,9 +182,10 @@ variable or literal, and a `Back`'s variable exists.
   matches nothing (`issues/qualified-constructor-pattern-never-matches.md`).
 - C1 (`PlaceComplete`): a checked loop answering a view it made is refused by `place` (its state's
   answers start at zero); the fragment leaves it out (`Func::loop_state_words`).
-- C2 (`PlaceComplete`): a view of a word or a record is checked, but `place` gives a view a
-  sequence's slots only; the fragment asks a view's target be a sequence (placing a record view as one
-  reference would be a `place` extension).
+- C2 (`PlaceComplete`): a view of a word is checked, but `place` gives a view a sequence's slots
+  (reference and length) or a record's (its reference at the narrowed offset, the record's layout
+  being fixed); the fragment asks a view's target be a sequence or a record. A record view was placed
+  as one reference slot (`issues/ownership-place-record-views.md`); a word view has no slot.
 - C3 (`PlaceComplete`): a window's code need not be laid out (`Shape::steps_ok` follows it anyway), so
   a field of a window is checked but has no layout to walk; the fragment follows codes as `place` does
   (`CEnv::walk`, equal to `steps_ok` where both answer), and `Write`/`Back` need their place's target.
@@ -191,6 +194,30 @@ variable or literal, and a `Back`'s variable exists.
 - F4 stays: `place`'s interim code comparisons cannot be retired by `check_sound`, since
   `PlacementSound` holds of every placed program, checked or not, and the run is not stuck at a code
   mismatch (§3, "Run stuck on meaning fallbacks", is not implemented).
+
+### 3.3 Out of room (M1.3, `issues/bytes-level-out-of-room.md`)
+
+The contract has one resource stop (the chronicle's §17.9 design, §17.10 as built). The meaning does
+not learn of room. `Site::Tracks` is entered with `rooms(f) <= i`, a table by routine alone
+(`routine_rooms`), and at every fuel the code performs what the meaning reaches or escapes
+`Site::OutOfRoom`: the run's room by depth (`stop_rooms`) is not there, and the code exits with the
+reserved status 139 (`Site::SpentAt`) in a world whose history is a prefix of one the meaning reaches.
+`Site::TracksAt` (no escape where `room(f, peak(n, …)) <= i`) is its corollary (`Site::tracks_at`).
+
+- **Guards**: a call whose callee can reach the caller (one strongly connected component of the call
+  graph, `program_guards`) tests `24 + rooms(g)` against the room left above the floor before its
+  CALL (`SUB RSP,RBP; CMP RSP,need; JB stop; ADD RSP,RBP`) and jumps to the stop otherwise. The floor
+  is RBP (the model has no data-word load). A program with no cycle has no guard and lowers to the
+  bytes it lowered to before.
+- **The start** (`bytes_level_start`): `Program::lower_started` puts the start code after the
+  program (RBP from the stack pointer and the compiled budget, CALL the entry, exit with its answer)
+  and refuses statically where `rooms(entry) + 8` exceeds the budget; `Site::StartRuns` is the
+  process theorem from `Site::GivenStack`, the one premise about the system.
+- **The lowering's theorem**: `lower_program_tracks` (`LowerProgramSpends`), with
+  `lower_program_tracks_at` the corollary; `placement_seam::EndToEnd` carries the stop.
+- **Gate**: `scripts/bytes-level-compare --gates --deep --start 4096:10 --start 200:10 --start 16:10
+  rsum`: `rsum(10)` exits 55 within its budget, stops spent (139) at 200 bytes, and is refused
+  statically at 16 (it needs 120). `--deep` is a probe translation (FunctionIR's levels erased).
 
 ---
 
@@ -220,9 +247,10 @@ Lessons enforced after the 12-session `sound.hthr` bloat:
 - **M1 — End-to-end First Fragment (words, flat records, sequences of words; no allocation, no holes):**
   1. **Done (M1.1):** `check_sound` over the §3 local invariant, zero axioms (§3.1).
   2. **Done (M1.2):** `placement_sound` and `ownership_end_to_end`, zero axioms; `place_complete` (`PlaceComplete` on the narrowed fragment), zero axioms (§3.2).
-  3. Merge out-of-room stop and bytes-level loop exits (`issues/bytes-level-loop-exits.md`).
+  3. **Done:** the out-of-room stop (§3.3). Next: the bytes level's loop exits
+     (`issues/bytes-level-loop-exits.md`).
 - **M2 — Usable Surface (§2) (in progress):**
   - **Done:** §27 parameter modes (`x: T` read, `move x: T`, `x: &mut T`, `mut x: T`), call-site `move` / `copy`, compositional slicing (`xs[lo..hi]`, `xs[lo..][..len]`), single returned views (`→ &{…} T`, `→ &T`) + `tactic::return_view`, and `owned fn` prefix generator ([owned.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/lang/ownership/owned.hthr)) with dynamic per-function `TypeDesc` schema synthesis (arbitrary `List<T>` and user `record`s), cross-function `Stmt::Call` + `&mut` write-backs, `Origin::OView`, and `decreases` tail-recursive loops (`Body::Jump`) + non-tail recursion (`Stmt::Call(0, ...)`). Three real §27 looping/recursive functions (`count_newlines_loop`, `copy_span` over `&mut List<u8>`, and `sum_down`) run end-to-end by `refl` through `owned fn` → `checker.hthr` → `placement.hthr` → live `bytes_level::run` execution → `Program::lower` to `x86_64_asm::Prog` ([surface_tests.hthr](file:///home/minus/Kairos/Code/heather-ownership/lib/_tests/lang/ownership/surface_tests.hthr)).
-  - **IR/placement friction observed on real programs:** `placement.hthr` does not yet lower `PMul` (`*`) or provide an automatic bytes-level register planner; `List::nth`/`update` take `Nat` so byte-buffer loops unwrap `BitVec::toNat` to preserve `WBits(64)` indices.
+  - **IR/placement friction observed on real programs:** `placement.hthr` now lowers `PMul` (`*`) as FunctionIR's `Apply(Mul, …)` and the bytes level has an automatic register planner (`bytes_level_plan.hthr`, `Program::plan` / `lower_planned`); `List::nth`/`update` take `Nat` so byte-buffer loops unwrap `BitVec::toNat` to preserve `WBits(64)` indices.
   - **Next:** reflect imperative `for`/`while` loops, named dependent return tuples (`issues/named-dependent-return-tuples.md`), solver-default obligations, readable refusal messages, and unifying `TypeDesc`/`Struct` with `Layout`/`Part`.
 - **M3 — Full Shift:** Objects with holes (stored borrows / nested containers), `Fresh` + allocator + reclamation bounds, optimizer on bytes level, port customers (`arena`, `word_map`, lexer, SHA-256) and retire old pipelines.

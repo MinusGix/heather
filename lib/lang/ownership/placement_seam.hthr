@@ -31,10 +31,12 @@
 // - **The composed statement** (`EndToEnd`): `Site::Entering` of the code
 //   `Program::lower` gives for the placed program, with the clause: at
 //   every level-2 input related to the entry's arguments and heap, meeting
-//   `SafeAt`'s premises, at a fuel past the function's measure, the code
-//   returns (`Site::Tracked` at `Done`) with an answer whose words lower
-//   values that read as the source function's (`ReadAll` of `p.w(g, ds)`,
-//   the pin's world) and whose heap injects the level-2 heap after.
+//   `SafeAt`'s premises, at a fuel past the function's measure, entered with
+//   its room by routine, the code returns (`Site::Tracked` at `Done`) with an
+//   answer whose words lower values that read as the source function's
+//   (`ReadAll` of `p.w(g, ds)`, the pin's world) and whose heap injects the
+//   level-2 heap after, or stops spent out of room (§17.9's one resource
+//   stop, `Site::OutOfRoom`).
 //   `end_to_end` states it from `PlacementSound` and `CheckSound`.
 import logic;
 import bool;
@@ -253,28 +255,43 @@ fn prog_checked(tys: Nat → Type, p: verdict::Prog(tys)) → Type {
         ((args: List<Dyn(tys)>) → Dyn::Coded(tys, args, (p.fns(g)).sig.params) → p.pres(g, args) → d.Due(tys, Prog::ctx(tys, p, g, args), p.fns(g))))))
 }
 
-// What the code performs from an entry, at bytes fuel `m`, for every
+// The bytes level's meaning and its deepest chain of calls, as the contract
+// reads them.
+fn placed_meaning(placed: Program, blocks: Blocks) → Nat → x86_64_call_contract::Calls() {
+    λ (n: Nat) (f: Nat) (args: List<x86_64_call_contract::Value>) (heap: x86_64_memory_contract::Heap) (io: Io) => bytes_level::run(placed, blocks, n, f, args, heap, io)
+}
+
+fn placed_peak(placed: Program, blocks: Blocks) → Nat → Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → Nat {
+    λ (n: Nat) (f: Nat) (args: List<x86_64_call_contract::Value>) (heap: x86_64_memory_contract::Heap) (io: Io) => run_peak(placed, blocks, n, f, args, heap, io)
+}
+
+// What the code performs from an entry with its room by routine
+// (`routine_rooms`, a table by routine alone), at bytes fuel `m`, for every
 // level-2 input it stands for: where `m` is one past a fuel at which the
 // function's measure is met, the code returns an answer whose words lower
-// values reading as the source function's and whose heap injects level 2's.
-fn EndClause<M>(tys: Nat → Type, p: verdict::Prog(tys), site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks) →
-    Nat → Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
-    λ m g args hb io s i ret => io.Answerable() →
+// values reading as the source function's and whose heap injects level 2's,
+// or it stops spent where the run's room by depth (`stop_rooms`) is not
+// there (`Site::OutOfRoom`, §17.9).
+fn EndClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks) →
+    Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
+    λ g args hb io s i ret => routine_rooms(placed.routines)(g) <= i → (m: Nat) → io.Answerable() →
         (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (ds: List<Dyn(tys)>) → (inj: Nat → Nat) →
         Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) → Lendable(tys, p.strs, (p.fns(g)).sig.params, h, vs) →
         HeapInjects(tys, p.strs, inj, h, hb) → values_lower(tys, p.strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (p.fns(g)).sig.params, vs) →
         (need: Need(tys)) → p.need(g) = Some(need) → need(g, ds) <= n →
         Exists<level2::Answer(tys)>(λ a => Exists<x86_64_call_contract::Answer>(λ a2 =>
             Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, p.w(g, ds)) ∧
-            (AnswerLowers(tys, p.strs, (p.fns(g)).sig, inj, h, a, a2) ∧ site.Tracked(stack, spans, s, i, ret, io, m, x86_64_call_contract::Done(a2)))))
+            (AnswerLowers(tys, p.strs, (p.fns(g)).sig, inj, h, a, a2) ∧
+                site.Tracked(stack, spans, s, i, ret, io, m, x86_64_call_contract::Done(a2),
+                    site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), g, args, hb, io, i, m)))))
 }
 
-// The composed statement for a placed program's code, at the room table by
-// depth: entered as the contract enters a routine, under one lending.
+// The composed statement for a placed program's code: entered as the
+// contract enters a routine, under one lending, with the floor where the
+// code guards a call (`any_guard`).
 fn EndToEnd<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks) → Type {
-    site.Entering(stack, spans, top, blocks.Lent(spans), depth_rooms(placed.routines),
-        λ (n: Nat) (f: Nat) (args: List<x86_64_call_contract::Value>) (heap: x86_64_memory_contract::Heap) (io: Io) => run_peak(placed, blocks, n, f, args, heap, io),
-        placed.routines.len(), EndClause(tys, p, site, stack, spans, blocks))
+    site.Entering(stack, spans, top, blocks.Lent(spans), any_guard(program_guards(placed.routines)), placed.routines.len(),
+        EndClause(tys, p, placed, site, stack, spans, blocks))
 }
 
 // The composed theorem's type: from `placement_sound` (the seam) and
@@ -348,11 +365,12 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
         let c = pc.right.right(g);
         cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
     };
-    let tracks = lower_program_tracks<M>(placed, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks, depth_rooms(placed.routines),
-        depth_rooms_lawful(placed.routines));
+    let tracks = lower_program_tracks<M>(placed, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
     let site = Site<M>(fetch, data, program, last, origin);
-    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved m roomy answerable n em vs h ds inj ra cod pre lend injh low wr nd hn le => {
-        let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, m, roomy, answerable);
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable n em vs h ds inj ra cod pre lend injh low wr nd
+        hn le => {
+        let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), f, args, heap, io, i, m);
+        let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable);
         let sa = safe_at(tys, p, all, n, f, vs, h, io, ds, ra, cod, pre, lend);
         let needs = j(hn, λ o _ => match o as λ _ => Type {
             Some(k) => k(f, ds) <= n → Exists<level2::Answer(tys)>(λ a => p.run(tys, n, f, vs, h, io) = level2::Done(a)),
@@ -366,10 +384,9 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
         let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, vs, h, io, inj, heap, args, blocks, injh, low, lend.live, wr, ds, ra, cod);
         let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, (funcs_at(fs)(f)).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
         let a2 = ps2.witness;
-        let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, x, bytes_level::run(placed, blocks, x, f, args, heap, io)), t);
-        let t2 = j(ps2.proof.left, λ r _ => site.Tracked(stack, spans, s, i, ret, io, n + 1, r), t1);
-        let t3 = j(sym(em), λ x _ => site.Tracked(stack, spans, s, i, ret, io, x, x86_64_call_contract::Done(a2)), t2);
-        Exists(a, Exists(a2, ⟨done.left, ⟨ps2.proof.right, t3⟩⟩))
+        let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, m, bytes_level::run(placed, blocks, x, f, args, heap, io), esc), t);
+        let t2 = j(ps2.proof.left, λ r _ => site.Tracked(stack, spans, s, i, ret, io, m, r, esc), t1);
+        Exists(a, Exists(a2, ⟨done.left, ⟨ps2.proof.right, t2⟩⟩))
     }
 }
 
@@ -383,10 +400,10 @@ theorem end_to_end(tys: Nat → Type): EndToEndAll(tys) {
 //
 // The fragment's limits as a test of a function's text and codes, apart
 // from ownership: every code a variable takes has a layout; no `Fresh`, no
-// primitive call, no multiply, no arithmetic below 64 bits; no copy of a
+// primitive call, no arithmetic below 64 bits; no copy of a
 // sequence (a read of a whole sequence, or of a sequence part as a value);
 // a call lends a sequence only to read or write, and answers no object made
-// or given back; a view is of a sequence (C2: a view of a word or a record
+// or given back; a view is of a sequence or a record (C2: a view of a word
 // has no slots here); a place steps only through codes laid out for the
 // step, its indices word variables or literals (C3: a window's code need
 // not be laid out); a function the world answers is not placed
@@ -465,7 +482,8 @@ fn Sig::fragment(tys: Nat → Type, strs: Strs(tys), s: Sig) → Bool {
 // A statement in the fragment, and the codes it pushes.
 fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → Option<List<Shape>> {
     match st {
-        Op(op, a, _) => match op { PMul => None, PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+        Op(op, a, _) => match op { PMul => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+            PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
             PSub => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }) },
         Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
         Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
@@ -476,8 +494,9 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             LSeq(_, _, _) => match (SWord(w)).is_wide() { True => Some([SWord(w)]), False => None },
             LRecord(_) => None, LNone => None,
         }),
-        // A view of a sequence: its reference and length (C2).
-        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => None, LNone => None }),
+        // A view of a sequence (its reference and length) or of a record (its
+        // reference); a view of a word has no slots here (C2).
+        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => Some([c]), LNone => None }),
         Take(p) => match p.steps {
             Nil => e.get(p.root).map(λ c => [c]),
             Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),

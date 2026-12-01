@@ -1013,7 +1013,18 @@ theorem pc_st_op(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Na
     Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     λ op => match op {
-        PMul => λ never _ => absurd(never),
+        PMul => match hga: ce.get(a) {
+            None => λ never _ => absurd(never),
+            Some(c) => match hw: c.is_wide() {
+                False => λ never _ => absurd(never),
+                True => λ hf hc => {
+                    let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
+                    ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
+                        j(ec, λ l _ => Exists<SOut>(λ o => ((Op(PMul, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                            pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, PMul, a, b, next, λ w o x y => Exists(Apply(Mul, w, o, x, y), refl), c, hga, hw, hc))⟩
+                },
+            },
+        },
         PAdd => match hga: ce.get(a) {
             None => λ never _ => absurd(never),
             Some(c) => match hw: c.is_wide() {
@@ -1535,6 +1546,34 @@ theorem pc_st_len(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
     }
 }
 
+// A record's code is no word, nor is the root a walk reaches one from.
+theorem pc_rec_nonword(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, hl: Shape::layout(tys, strs, c) = LRecord(fs)): c.word_size() = None {
+    match hz: c.word_size() { None => refl, Some(z) => false_elim(absurd(trans(sym(hl), pc_word_layout(tys, strs, c, z, hz)))) }
+}
+
+theorem pc_root_nonword_rec(tys: Nat → Type, strs: Strs(tys), ce: CEnv, xs: List<Step>, cr, t: Shape, fs: List<Shape>, hw: ce.walk(tys, strs, xs, cr) = Some(t),
+    hl: Shape::layout(tys, strs, t) = LRecord(fs)): cr.word_size() = None
+{
+    match hz: cr.word_size() {
+        None => refl,
+        Some(z) => false_elim((match xs as λ x2 => ce.walk(tys, strs, x2, cr) = Some(t) → False {
+            Nil => λ h => absurd(trans(sym(hl), j(Option::some_inj(cr, t, h), λ c _ => Shape::layout(tys, strs, c) = LNone, pc_word_layout(tys, strs, cr, z, hz)))),
+            Cons(x, rest) => λ h => pc_word_walk_cons(tys, strs, ce, cr, z, hz, t, x, rest, h),
+        })(hw)),
+    }
+}
+
+// A record's slot: its reference alone.
+theorem pc_slot_rec(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape>, hl: Shape::layout(tys, strs, c) = LRecord(fs), id: Nat): SlotOk(tys, strs, PSlot(c, [ref_id(id)])) {
+    let nw = pc_rec_nonword(tys, strs, c, fs, hl);
+    SlotOk(
+        placed := j(sym(nw), λ o _ => (match o as λ _ => Bool { Some(_) => True, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => True, LRecord(_) => True, LNone => False } }) = True,
+            j(sym(hl), λ l _ => (match l as λ _ => Bool { LSeq(_, _, _) => True, LRecord(_) => True, LNone => False }) = True, refl)),
+        kinds := sym(j(sym(nw), λ o _ => (match o as λ _ => List<ValueKind> { Some(_) => [WordKind], None => match Shape::layout(tys, strs, c) {
+                    LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil } }) = [RefKind],
+            j(sym(hl), λ l _ => (match l as λ _ => List<ValueKind> { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil }) = [RefKind], refl))))
+}
+
 theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, md: Mode):
     (Stmt::View(Place(r, xs), md)).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Stmt::View(Place(r, xs), md)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
@@ -1545,7 +1584,30 @@ theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         Some(cr) => match hw: ce.walk(tys, strs, xs, cr) {
             None => λ never => absurd(never),
             Some(t) => match hl: Shape::layout(tys, strs, t) {
-                LRecord(_) => λ never => absurd(never),
+                // A view of a record: its reference alone.
+                LRecord(fs) => λ hf => {
+                    let ec: ([t] = cs) = Option::some_inj([t], cs, hf);
+                    let nw = pc_root_nonword_rec(tys, strs, ce, xs, cr, t, fs, hw, hl);
+                    let lo = pc_locate(tys, strs, sig, e, ce, rel, Place(r, xs), next, cr, t, hr, hw, nw);
+                    ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
+                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                            match h1: e.locate(tys, strs, Place(r, xs), next) {
+                                None => false_elim(absurd(trans(sym(h1), lo.proof.left))),
+                                Some(at) => {
+                                    let ae: (at = lo.witness) = Option::some_inj(at, lo.witness, trans(sym(h1), lo.proof.left));
+                                    let ac: (at.code = t) = trans(cong_fn(λ (x: Walk) => x.code, ae), lo.proof.right.left);
+                                    let al: (Shape::layout(tys, strs, at.code) = LRecord(fs)) = trans(cong_fn(λ (c: Shape) => Shape::layout(tys, strs, c), ac), hl);
+                                    match h2: Shape::layout(tys, strs, at.code) {
+                                        LSeq(_, _, _) => false_elim(absurd(trans(sym(h2), al))),
+                                        LNone => false_elim(absurd(trans(sym(h2), al))),
+                                        LRecord(fs2) => {
+                                            let sl = PSlot(at.code, [ref_id(at.place)]);
+                                            Exists(SOut(leaf(at.instrs), e.push(sl), at.next), ⟨refl, pc_rel_one(tys, strs, sig, e, ce, rel, sl, pc_slot_rec(tys, strs, at.code, fs2, h2, at.place), t, ac)⟩)
+                                        },
+                                    }
+                                },
+                            })⟩
+                },
                 LNone => λ never => absurd(never),
                 LSeq(el, size, wn) => λ hf => {
                     let ec: ([t] = cs) = Option::some_inj([t], cs, hf);
@@ -2248,7 +2310,7 @@ theorem pc_push_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim
         Some(cr) => match hw: ce.walk(tys, strs, xs, cr) {
             None => λ never => absurd(never),
             Some(t) => match Shape::layout(tys, strs, t) {
-                LRecord(_) => λ never => absurd(never),
+                LRecord(_) => λ hf => trans(sym(Option::some_inj([t], cs, hf)), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
                 LNone => λ never => absurd(never),
                 LSeq(_, _, _) => λ hf => trans(sym(Option::some_inj([t], cs, hf)), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
             },
@@ -2316,7 +2378,10 @@ theorem pc_push_eq(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
 {
     (match st as λ s2 => s2.fragment(tys, strs, sigs, prim, ce) = Some(cs) → cs = s2.pushes_by(tys, strs, sigs, λ x => ce.code(x)) {
         Op(op, a, b) => match op {
-            PMul => λ never => absurd(never),
+            PMul => match hga: ce.get(a) {
+                None => λ never => absurd(never),
+                Some(c) => match c.is_wide() { False => λ never => absurd(never), True => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
+            },
             PAdd => match hga: ce.get(a) {
                 None => λ never => absurd(never),
                 Some(c) => match c.is_wide() { False => λ never => absurd(never), True => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
