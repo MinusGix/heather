@@ -681,7 +681,7 @@ fn StageCall(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
     (g: Nat) → (xs: List<Var>) → (n: Nat) → (e: PEnv) → (next: Nat) → (o: SOut) → (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) →
         CallsLower(tys, strs, fns, prim, call, blocks, calls) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
         (match o.code as λ _ => Type {
-            bytes_level::Call(g2, args, rs) => Halts(tys, strs, fns, call, act, Stmt::Call(g, xs, n), m) ∨
+            Call(g2, args, rs) => Halts(tys, strs, fns, call, act, Stmt::Call(g, xs, n), m) ∨
                 Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, Stmt::Call(g, xs, n), m, m2) ∧
                     Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => CallRan(calls, g2, args, rs, c, c2) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, o.env, o.next, inj2, m2, c2)))),
             _ => False,
