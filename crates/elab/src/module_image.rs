@@ -1390,6 +1390,7 @@ fn put_pat(w: &mut Writer, pat: &Pat) {
         Pat::Named { field, pat, span } => {
             w.byte(2); w.string(field); put_pat(w, pat); put_span(w, *span);
         }
+        Pat::Rest { span } => { w.byte(3); put_span(w, *span); }
     }
 }
 
@@ -1400,6 +1401,7 @@ fn get_pat(r: &mut Reader<'_>) -> Result<Pat, ModuleImageDecodeError> {
         2 => Ok(Pat::Named {
             field: r.string()?, pat: Box::new(get_pat(r)?), span: get_span(r)?,
         }),
+        3 => Ok(Pat::Rest { span: get_span(r)? }),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "pattern", tag }),
     })
 }

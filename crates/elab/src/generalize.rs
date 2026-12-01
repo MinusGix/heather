@@ -533,6 +533,7 @@ pub(crate) fn pattern_names<'a>(pat: &'a Pat, out: &mut Vec<&'a str>) {
         Pat::Var { name, .. } => out.push(name),
         Pat::Ctor { args, .. } => args.iter().for_each(|arg| pattern_names(arg, out)),
         Pat::Named { pat, .. } => pattern_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 

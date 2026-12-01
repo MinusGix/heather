@@ -157,6 +157,17 @@ fn projections_and_qualified_names_stay_tight() {
     check("import nat::{le_refl, le_trans};", "import nat::{le_refl, le_trans};");
 }
 
+/// A braced pattern's `..` is padded like any brace content, while a
+/// positional one hugs its parenthesis.
+#[test]
+fn a_rest_in_braces_keeps_the_padding() {
+    check(
+        "fn f(v: P) -> Nat { match v { P { x, ..} => x, P {..} => 0 } }",
+        "fn f(v: P) -> Nat { match v { P { x, .. } => x, P { .. } => 0 } }",
+    );
+    check("fn f(s: S) -> Nat { match s { R(w, ..) => w } }", "fn f(s: S) -> Nat { match s { R(w, ..) => w } }");
+}
+
 /// Inherited from the `tight-negation-spacing` lint, which this replaces.
 #[test]
 fn prefix_negation_is_written_tight() {

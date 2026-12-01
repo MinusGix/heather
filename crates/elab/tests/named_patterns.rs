@@ -148,3 +148,44 @@ fn f(h: Holder) -> Nat { let { item := Some(value := x) } = h; x }
     assert!(refutable.contains("record `let` field is irrefutable"), "{refutable}");
     assert!(refutable.contains("`match` or `if let`"), "{refutable}");
 }
+
+/// The parse-time boundaries of `..` and the braced form
+/// (named-patterns-by-field-design.md §5); the elaboration-time ones are
+/// `// expect-error:` cases in `lib/_tests/lang/record_pattern_tests.hthr`.
+#[test]
+fn braced_patterns_close_with_rest_and_name_every_entry() {
+    let rest_not_last = bad("
+record Pair { fst: Nat, snd: Nat }
+fn f(p: Pair) -> Nat { match p { Pair { .., fst } => fst } }
+");
+    assert!(rest_not_last.contains("`..` ends a braced pattern"), "{rest_not_last}");
+
+    let wildcard = bad("
+record Pair { fst: Nat, snd: Nat }
+fn f(p: Pair) -> Nat { match p { Pair { _, snd } => snd } }
+");
+    assert!(wildcard.contains("write `..` to ignore the rest"), "{wildcard}");
+
+    let let_rest = bad("
+record Pair { fst: Nat, snd: Nat }
+fn f(p: Pair) -> Nat { let { .., fst } = p; fst }
+");
+    assert!(let_rest.contains("`..` ends a `let` pattern"), "{let_rest}");
+}
+
+/// A pun is the written-out field, so the two spellings are one term.
+#[test]
+fn punned_literal_update_and_pattern_are_their_spelled_out_forms() {
+    ok("
+record Pair { fst: Nat, snd: Nat }
+fn lit(fst: Nat, snd: Nat) -> Pair { Pair { fst, snd } }
+fn lit_spelled(fst: Nat, snd: Nat) -> Pair { Pair { fst: fst, snd: snd } }
+theorem lits(a: Nat, b: Nat): lit(a, b) = lit_spelled(a, b) { refl }
+fn upd(p: Pair, snd: Nat) -> Pair { p with { snd } }
+fn upd_spelled(p: Pair, snd: Nat) -> Pair { p with { snd = snd } }
+theorem upds(p: Pair, b: Nat): upd(p, b) = upd_spelled(p, b) { refl }
+fn braced(p: Pair) -> Nat { match p { Pair { snd, .. } => snd } }
+fn named(p: Pair) -> Nat { match p { Pair(snd := snd) => snd } }
+theorem pats(p: Pair): braced(p) = named(p) { refl }
+");
+}
