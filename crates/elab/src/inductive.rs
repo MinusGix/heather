@@ -4493,6 +4493,30 @@ impl Elaborator {
         if matches!(scrut, Term::Var(_)) {
             return None;
         }
+        // Nor a field of an enclosing value (a nested pattern's column, which
+        // the pattern compiler matches as a projection): its siblings and its
+        // parent are spelled by the walk, and the arm's own fields have to
+        // agree with them.
+        if matches!(scrut, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
+            return None;
+        }
+        // And only in a chain: where the scrutinee mentions a field an
+        // enclosing match bound, which is what makes each level's walk
+        // annotations carry the level above. Elsewhere the walk is the
+        // spelling the rest of the library meets the record in, and mixing
+        // in the named one costs conversion δ-steps: a `runtime fn`
+        // generator's link (`rsum_again`,
+        // lib/_tests/native/runtime/runtime_own_callee_tests.hthr) ran out
+        // of its conversion budget when every non-local match took it.
+        let by = |alias: &Alias| (cx.names.len() - alias.depth) as u32;
+        let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrut.clone()) };
+        let chained = cx.aliases.iter().any(|alias| {
+            let (term, _) = alias.at(by(alias));
+            !matches!(term, Term::Var(_)) && wrapped.mentions_local(&term)
+        });
+        if !chained {
+            return None;
+        }
         // Only where the walk's alternative is the exponent: a non-dependent
         // spine's walk is linear, and there a reference costs δ + β per read
         // for nothing (`named_projection`'s gate, the same trade). A closed

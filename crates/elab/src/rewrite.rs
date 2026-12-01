@@ -309,8 +309,8 @@ impl Rewrites<'_> {
             }
         };
         let Some(motive) = motive else {
-            let reversed = goal.mentions_local(rhs)
-                || exposed().is_some_and(|g| g.mentions_local(rhs));
+            let reversed = goal.abstract_local(rhs).is_some()
+                || exposed().is_some_and(|g| g.abstract_local(rhs).is_some());
             let hint = if reversed {
                 format!(
                     "\n  hint: {what} mentions its right side{}; to rewrite right to left, \

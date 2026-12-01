@@ -135,7 +135,7 @@ impl Generalize<'_> {
         let mentions = |p: usize, q: usize| {
             q < p
                 && cx.gamma.entries.get(p).is_some_and(|entry| {
-                    entry.ty.mentions_local(&Term::Var(LocalVar((p - 1 - q) as u32)))
+                    entry.ty.abstract_local(&Term::Var(LocalVar((p - 1 - q) as u32))).is_some()
                 })
         };
         loop {
@@ -244,7 +244,7 @@ impl Generalize<'_> {
         let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrutinee.clone()) };
         let first = (0..m)
             .rev()
-            .find(|&p| wrapped.mentions_local(&Term::Var(LocalVar((m - 1 - p) as u32))))
+            .find(|&p| wrapped.abstract_local(&Term::Var(LocalVar((m - 1 - p) as u32))).is_some())
             .map_or(0, |p| p + 1);
         // A record's type is about the scrutinee where its arguments are,
         // not where a field's type happens to spell it, as the motive reads
@@ -253,9 +253,9 @@ impl Generalize<'_> {
         let contains = |q: usize| {
             cx.gamma.entries.get(q).is_some_and(|entry| {
                 let ty = entry.ty.shift_local((m - q) as u32);
-                ty.mentions_local(scrutinee)
+                ty.abstract_local(scrutinee).is_some()
                     && crate::matching::MotiveSynthesisElab::fold_declarations(self.0, cx, &ty)
-                        .is_none_or(|folded| folded.mentions_local(scrutinee))
+                        .is_none_or(|folded| folded.abstract_local(scrutinee).is_some())
             })
         };
         let named = arm_names(arms);
@@ -330,7 +330,7 @@ impl Generalize<'_> {
                 !machinery(q)
                     && ((named.iter().any(|n| n == &cx.names[q])
                         && eqbind.is_none_or(|h| h != &cx.names[q]))
-                        || expected.mentions_local(&Term::Var(LocalVar((m - 1 - q) as u32))))
+                        || expected.abstract_local(&Term::Var(LocalVar((m - 1 - q) as u32))).is_some())
             })
             .collect();
         // A refined binder's type is only right over the refined binders it
@@ -629,7 +629,7 @@ mod tests {
 /// Whether binder `q`'s type mentions the earlier binder `p`.
 pub(crate) fn mentions_binder(cx: &Cx, q: usize, p: usize) -> bool {
     cx.gamma.entries.get(q).is_some_and(|entry| {
-        entry.ty.mentions_local(&Term::Var(LocalVar((q - 1 - p) as u32)))
+        entry.ty.abstract_local(&Term::Var(LocalVar((q - 1 - p) as u32))).is_some()
     })
 }
 

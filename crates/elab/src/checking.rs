@@ -936,7 +936,7 @@ impl Checking<'_> {
                             for reading in &registered {
                                 if let crate::readings::ReadingKind::Written(q) = reading.kind
                                     && reading.uses.get() == 0
-                                    && !expected.mentions_local(&Term::Var(heather_kernel::term::LocalVar((m - 1 - q) as u32)))
+                                    && expected.abstract_local(&Term::Var(heather_kernel::term::LocalVar((m - 1 - q) as u32))).is_none()
                                 {
                                     unused.push(q);
                                 }
