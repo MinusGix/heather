@@ -1,6 +1,6 @@
 ---
 title: Unfolding equations for a lexicographic measure
-status: open
+status: closed
 labels: [elaboration,termination,proofs]
 area: language
 created: 2026-12-02
@@ -16,3 +16,7 @@ It also unblocks inference: a lexicographic candidate is taken at a shape the pl
 ## Done when
 
 `ack_unfold` exists and a theorem about Ackermann at a symbolic argument cites it; Ackermann with no `decreases` is inferred at `(m, n)`.
+
+## Log
+
+- 2026-12-02: Built (docs/language/recursion/decreases-unfolding-design.md §9; `crates/elab/src/measure_lex.rs`). The lexicographic family was reshaped so the existing body walk (`Respell`) applies: `f#body(c̄, g, x̄, hc)` takes the recursion as one function over bound components, with `f#mono_i` carrying each obligation to them; the decision is one declaration per component (`f#lexcall_i`), and `f#gc(x̄)` names the recursion `f(x̄)` gives its body. Generated: `f#ext` (the walk), `f#lexext_i` (the decision is extensional in the ihs), `f#rel_i` (bound irrelevance per level, nested induction), `f#irr_i` (`f#gc(x̄, ȳ, o) = f(ȳ)`), and `f_unfold` with `f#irr1` at its leaves. Nested self-calls are hoisted into `let`s before lowering (`measure::hoist_nested_calls`), and `Respell::let_of_call` substitutes a leaf's obligation `let` that reads the hoisted variable. Ackermann: `ack_unfold` exists, `ack(1, n) = n + 2` is proved by induction with it, and Ackermann with no `decreases` is inferred at `(m, n)`. Probes in `lib/_tests/std/core/lexicographic_measures_tests.hthr` and `crates/elab/tests/termination_measures.rs`.
