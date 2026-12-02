@@ -1,0 +1,1068 @@
+// Layer 4 of `check_sound`, assembled (docs/language/ownership-design.md §3):
+// a checked body's run is good (`body_sound`, by induction on the body), and
+// so a checked function is safe (`check_sound_of`), given the join's proof
+// (`JoinSoundT`, the invariant after a join).
+//
+// - `Ret`, `Jump`: `ret_sound`, `jump_sound`.
+// - `Yield`: the enclosing join's continuation, at the state itself.
+// - `Do`: `stmt_sound`, then the rest from the statement's state.
+// - `Join`: the taken arm from the state's arm (`CSt::arm`), its yield
+//   continuing with the rest from the join's state (`CSt::meet` of the two
+//   arms' yields, `JoinSoundT` for the invariant there). The meaning the
+//   taken arm owes is `ArmMean`, by whether an arm leaves the function.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_prep;
+import sound_call_spec;
+import sound_call_post;
+import sound_call;
+import sound_defs;
+import sound_ret;
+import sound_jump;
+import sound_meet;
+import sound_mean;
+import sound_static;
+import sound_static_stmt;
+import sound_static_rel;
+import sound_static_meet;
+import sound_static_body;
+import sound_coded;
+import sound_coded_body;
+import sound_mean_body;
+import sound_vd;
+import sound_join_defs;
+import sound_join;
+
+// ---------------------------------------------------------------------------
+// Small facts
+
+theorem bs_bool_false_of(b: Bool, f: b = True → False): b = False {
+    (match b as λ x => b = x → x = False { True => λ e => false_elim(f(e)), False => λ _ => refl })(refl)
+}
+
+theorem bs_not_mem_of_sub(l: Nat, xs, ys: List<Nat>, sub: l.member(xs) = True → l.member(ys) = True, h: l.member(ys) = False): l.member(xs) = False {
+    bs_bool_false_of(l.member(xs), λ hx => absurd(trans(sym(h), sub(hx))))
+}
+
+theorem bs_member_app_false(l: Nat, xs, ys: List<Nat>, hx: l.member(xs) = False, hy: l.member(ys) = False): l.member(xs ++ ys) = False {
+    bs_bool_false_of(l.member(xs ++ ys), λ h => match sm_member_app_true(l, xs, ys, h) {
+        Inl(a) => absurd(trans(sym(hx), a)),
+        Inr(b) => absurd(trans(sym(hy), b)),
+    })
+}
+
+theorem bs_or3_l(a, b, c: Bool, h: a = True): (a || b || c) = True { j(sym(h), λ x _ => (x || b || c) = True, refl) }
+
+theorem bs_or3_m(a, b, c: Bool, h: b = True): (a || b || c) = True {
+    match a as λ x => (x || b || c) = True { True => refl, False => j(sym(h), λ y _ => (False || y || c) = True, refl) }
+}
+
+theorem bs_or3_r(a, b, c: Bool, h: c = True): (a || b || c) = True {
+    match a as λ x => (x || b || c) = True {
+        True => refl,
+        False => match b as λ y => (False || y || c) = True { True => refl, False => j(sym(h), λ z _ => (False || False || z) = True, refl) },
+    }
+}
+
+theorem bs_lt_sum(l, a, b, c, d: Nat, h: l < a + b, hc: c = a, hd: b <= d): l < c + d { omega(h, hc, hd) }
+
+theorem bs_lt_eq(l, a, b, c, d: Nat, h: l < a + b, hc: c = a, hd: d = b): l < c + d { omega(h, hc, hd) }
+
+theorem bs_lt_add(l, a, b: Nat, h: l < a): l < a + b { omega(h) }
+
+theorem bs_same_list_refl(xs: List<Shape>): Shape::same_list(xs, xs) = True {
+    match xs { Nil => refl, Cons(x, xr) => Bool::and_true_of(x.same(x), Shape::same_list(xr, xr), x.same_self(), bs_same_list_refl(xr)) }
+}
+
+theorem bs_same_list_eq(xs: List<Shape>): (ys: List<Shape>) → Shape::same_list(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => match ys as λ y => Shape::same_list((Nil: List<Shape>), y) = True → (Nil: List<Shape>) = y { Nil => λ _ => refl, Cons(_, _) => λ no => absurd(no) },
+        Cons(x, xr) => λ ys => match ys as λ y => Shape::same_list(Cons(x, xr), y) = True → Cons(x, xr) = y {
+            Nil => λ no => absurd(no),
+            Cons(y, yr) => λ h => {
+                have pr = Bool::and_true_parts(x.same(y), Shape::same_list(xr, yr), h);
+                have e1: (x = y) = shape_same_sound(x, y, pr.left);
+                have e2: (xr = yr) = bs_same_list_eq(xr, yr, pr.right);
+                trans(cong_fn(λ q => Cons(q, xr), e1), cong_fn(λ qs => Cons(y, qs), e2))
+            },
+        },
+    }
+}
+
+theorem bs_residual_tail(tys: Nat → Type, rs: List<Residual>, cx: Ctx(tys), e: Env(tys), tail: Type): Residual::All(rs, tys, cx, e, tail) → tail {
+    match rs { Nil => λ h => h, Cons(_, rest) => λ h => bs_residual_tail(tys, rest, cx, e, tail, h.right) }
+}
+
+theorem bs_convoy_true<A>(c: Bool, y, n: A, h: c = True): convoy(c, y, n) = y { j(sym(h), λ b _ => convoy(b, y, n) = y, refl) }
+
+theorem bs_convoy_false<A>(c: Bool, y, n: A, h: c = False): convoy(c, y, n) = n { j(sym(h), λ b _ => convoy(b, y, n) = n, refl) }
+
+// A yield state's atoms unwritten, from each yield.
+theorem bs_yaf_of(sg: Sig, cr: CRes, f: (yd: Yd) → cr.yld = Some(yd) → (k: Nat) → SigAtom(sg, k) → k.member(yd.st.wrote) = False): YieldAtomsFree(sg, cr) {
+    (match cr.yld as λ o => ((yd: Yd) → o = Some(yd) → (k: Nat) → SigAtom(sg, k) → k.member(yd.st.wrote) = False) →
+        match o as λ _ => Type { Some(yd) => (k: Nat) → SigAtom(sg, k) → k.member(yd.st.wrote) = False, None => True }
+    {
+        Some(yd) => λ g => g(yd, refl),
+        None => λ _ => trivial,
+    })(f)
+}
+
+// An atom written at a leaf that yields unwritten: impossible.
+theorem bs_leaf_contra(sg: Sig, k: Nat, ka: SigAtom(sg, k), oy: Option<Yd>,
+    yf: match oy as λ _ => Type { Some(yd) => (k2: Nat) → SigAtom(sg, k2) → k2.member(yd.st.wrote) = False, None => True },
+    lf: match oy as λ _ => Type { Some(yd) => k.member(yd.st.wrote) = True, None => False }): False
+{
+    (match oy as λ o => (match o as λ _ => Type { Some(yd) => (k2: Nat) → SigAtom(sg, k2) → k2.member(yd.st.wrote) = False, None => True }) →
+        (match o as λ _ => Type { Some(yd) => k.member(yd.st.wrote) = True, None => False }) → False
+    {
+        Some(_) => λ a b => absurd(trans(sym(a(k, ka)), b)),
+        None => λ _ b => false_elim(b),
+    })(yf, lf)
+}
+
+// ---------------------------------------------------------------------------
+// The run's outcomes
+
+theorem bs_good_exited(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    st: u64, io2: Io, nu: NeedUnmet(tys, p, me, ds0, fuel)):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, Exited(st, io2))
+{
+    ⟨λ eq => absurd(eq),
+     ⟨match en: p.need(me) as λ on => p.need(me) = on →
+          (match on as λ _ => Type { Some(n) => ¬(n(me, ds0) <= fuel), None => True }) →
+          match on as λ _ => Type { Some(n) => n(me, ds0) <= fuel → Exists<Answer(tys)>(λ a2 => (Exited(st, io2): Ran(tys)) = Done(a2)), None => True }
+      {
+          Some(_) => λ _ hn le => false_elim(hn(le)),
+          None => λ _ _ => trivial,
+      }(refl, nu),
+      ⟨λ a2 eq => absurd(eq),
+       match p.need(me) as λ on => match on as λ _ => Type { Some(_) => True, None => (io3: Io) → (Exited(st, io2): Ran(tys)) = Going(io3) → io3 = io0 } {
+          Some(_) => trivial,
+          None => λ io3 eq => absurd(eq),
+       }⟩⟩⟩
+}
+
+// ---------------------------------------------------------------------------
+// The invariant at an arm's start: `CSt::arm` changes only what is touched
+// and written, which `InvAt` does not read.
+
+theorem bs_inv_arm(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>, inv: InvAt(tys, strs, h0, act, vs0, ds0, s, e, m, obj_ref)):
+    InvAt(tys, strs, h0, act, vs0, ds0, s.arm(), e, m, obj_ref)
+{
+    InvAt(
+        wf := cst_wf_arm(s, inv.wf),
+        e_na := inv.e_na,
+        e_nd := inv.e_nd,
+        m_na := inv.m_na,
+        m_nd := inv.m_nd,
+        act_h0 := inv.act_h0,
+        h_frame := inv.h_frame,
+        h_kept := inv.h_kept,
+        act_apart := inv.act_apart,
+        h_lent_fits := inv.h_lent_fits,
+        coded := inv.coded,
+        real := inv.real,
+        obj_live := inv.obj_live,
+        obj_plain_arg := inv.obj_plain_arg,
+        obj_apart := inv.obj_apart,
+        obj_own_whole := inv.obj_own_whole,
+        cell_plain := inv.cell_plain,
+        cell_hold := inv.cell_hold,
+        cell_view := inv.cell_view,
+        agree_plain := inv.agree_plain,
+        agree_refer := inv.agree_refer,
+        views_apart := inv.views_apart,
+        children_apart := inv.children_apart,
+        plain_write_fits := inv.plain_write_fits,
+        write_view_fit := inv.write_view_fit,
+        plain_view_no_ref := inv.plain_view_no_ref,
+        hold_view_fit := inv.hold_view_fit,
+        write_real := inv.write_real,
+        real_uniq := inv.real_uniq,
+        real_view := inv.real_view,
+        plain_view_has_none := inv.plain_view_has_none,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// What `body_sound` states of a body
+
+// The activation's fixed premises.
+record Glob(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>) {
+    sl: StrsLaws(tys, p.strs),
+    pc: Prog::Coded(tys, p),
+    jsd: JoinSoundT(tys, p.strs),
+    callees: (g2, k: Nat) → k < fuel → SafeAt(tys, p, g2, k),
+    hpm: p.prim(me) = False,
+    hds: ds0.len() = ((p.fns(me)).sig).params.len(),
+}
+
+// What the continuation for a body's yield (`oy`, from the state `s` at
+// `e`, `m`) is owed and gives.
+fn YieldOk(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    s: CSt, e: Env(tys), m: Mach(tys), oy: Option<Yd>, YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    yld: List<Cell(tys)> → Mach(tys) → Ran(tys)) → Type
+{
+    (yd: Yd) → oy = Some(yd) → (eY: Env(tys)) → (mY: Mach(tys)) → (objY: Nat → Option<Ref>) →
+        InvAt(tys, p.strs, h0, act_of(tys, p, me, vs0, h0), vs0, ds0, yd.st, eY, mY, objY) → CodedAll(tys, yd.st, eY) →
+        DynRel(tys, s.na + s.nd, e, m, yd.st, eY, mY) → mY.io = io0 →
+        YM(yd.outs.map(λ x => Env::get(tys, eY, x))) = W → AF(yd.outs.map(λ x => Env::get(tys, eY, x))) →
+        RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, yld(yd.outs.map(λ x => REnv::get(tys, mY.env, x)), mY))
+}
+
+fn BodyOk(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>, b: Body) → Type<1> {
+    (s: CSt) → (cr: CRes) → (e: Env(tys)) → (m: Mach(tys)) → (obj_ref: Nat → Option<Ref>) →
+    b.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s) = VOk(cr) →
+    InvAt(tys, p.strs, h0, act_of(tys, p, me, vs0, h0), vs0, ds0, s, e, m, obj_ref) → StaticOk(tys, p.strs, (p.fns(me)).sig, s) → CodedAll(tys, s, e) →
+    s.na = ((p.fns(me)).sig).params.len() → m.io = io0 →
+    (wo: List<Nat>) → ArgStable(tys, ds0, s, e, wo) → AtomsFree((p.fns(me)).sig, wo) → YieldAtomsFree((p.fns(me)).sig, cr) →
+    (YM: List<Dyn(tys)> → List<Dyn(tys)>) → (W: List<Dyn(tys)>) →
+    b.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W → (b.exits() = True → W = p.w(me, ds0)) →
+    (AF: List<Dyn(tys)> → Type) → cr.owes.Holds(tys, Prog::ctx(tys, p, me, ds0), b, e, AF) →
+    (yld: List<Cell(tys)> → Mach(tys) → Ran(tys)) →
+    YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s, e, m, cr.yld, YM, W, AF, yld) →
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0,
+        b.run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act_of(tys, p, me, vs0, h0), me, m, ret0(tys), yld))
+}
+
+// ---------------------------------------------------------------------------
+// The leaves
+
+theorem bs_ret(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), xs: List<Var>):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, Ret(xs))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    λ s cr e m obj_ref hv inv ok cd hna hio wo ast af yaf YM W hW hex AF hold yld cb => {
+        have pv = body_verdict_ret(tys, p.strs, sigs, p.prim, meas, me, xs, s, cr, hv);
+        have hw: (xs.map(λ x => Env::get(tys, e, x)) = p.w(me, ds0)) = trans(hW, hex(refl));
+        have dok = ret_sound(tys, p, gl.sl, me, vs0, h0, io0, ds0, s, e, m, obj_ref, inv, hio, wo, ast, af, ok.pown, hna, trans(gl.hds, sym(hna)),
+            xs, pv.left, pv.right.left, hw);
+        sj_good_done(tys, p, me, fuel, vs0, h0, io0, ds0, Answer(xs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io), dok)
+    }
+}
+
+theorem bs_jump(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), xs: List<Var>):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, Jump(xs))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    λ s cr e m obj_ref hv inv ok cd hna hio wo ast af yaf YM W hW hex AF hold yld cb => {
+        have pv = body_verdict_jump(tys, p.strs, sigs, p.prim, meas, me, xs, s, cr, hv);
+        let rs = pv.right.right.witness;
+        have hold2: Residual::All(rs, tys, Prog::ctx(tys, p, me, ds0), e, True) =
+            j(pv.right.right.proof.right, λ c _ => c.owes.Holds(tys, Prog::ctx(tys, p, me, ds0), Jump(xs), e, AF), hold);
+        have hw: (p.w(me, xs.map(λ x => Env::get(tys, e, x))) = p.w(me, ds0)) = trans(hW, hex(refl));
+        jump_sound(tys, p, gl.sl, me, fuel, gl.callees, gl.hpm, vs0, h0, io0, ds0, s, e, m, obj_ref, inv, hio, wo, ast, af, ok.pown, ok.ptown,
+            hna, trans(gl.hds, sym(hna)), xs, pv.left, pv.right.left, rs, pv.right.right.proof.left, hold2, hw, yld)
+    }
+}
+
+theorem bs_yield(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), xs: List<Var>):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, Yield(xs))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    λ s cr e m obj_ref hv inv ok cd hna hio wo ast af yaf YM W hW hex AF hold yld cb => {
+        have pv = body_verdict_yield(tys, p.strs, sigs, p.prim, meas, me, xs, s, cr, hv);
+        have hy: (cr.yld = Some(Yd(s, xs))) = cong_fn(λ (c: CRes) => c.yld, pv.right);
+        have dr: DynRel(tys, s.na + s.nd, e, m, s, e, m) = λ l _ _ => ⟨refl, refl⟩;
+        cb(Yd(s, xs), hy, e, m, obj_ref, inv, cd, dr, hio, hW, hold)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A statement
+
+theorem bs_do(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), st: Stmt, rest: Body, ih: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, rest)):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, Do(st, rest))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    let sg = (p.fns(me)).sig;
+    let calls = Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel);
+    let act = act_of(tys, p, me, vs0, h0);
+    let cx = Prog::ctx(tys, p, me, ds0);
+    λ s cr e m obj_ref hv inv ok cd hna hio wo ast af yaf YM W hW hex AF hold yld cb => {
+        have pv = body_verdict_do(tys, p.strs, sigs, p.prim, meas, me, st, rest, s, cr, hv);
+        let nx = pv.right.right.right.witness;
+        have hnx = pv.right.right.right.proof.left;
+        let c0 = pv.right.right.right.proof.right.witness;
+        have hr = pv.right.right.right.proof.right.proof.left;
+        have eqcr = pv.right.right.right.proof.right.proof.right;
+        let e2 = st.eval(Env(tys), tys, p.strs, p.w, e, λ x => x);
+        have h2: Residual::All(nx.rs, tys, cx, e, c0.owes.Holds(tys, cx, rest, e2, AF)) =
+            j(eqcr, λ c _ => c.owes.Holds(tys, cx, Do(st, rest), e, AF), hold);
+        have here: Residual::All(nx.rs, tys, cx, e, True) = residual_all_weaken(tys, nx.rs, cx, e, c0.owes.Holds(tys, cx, rest, e2, AF), True, λ _ => trivial, h2);
+        have holdR: c0.owes.Holds(tys, cx, rest, e2, AF) = bs_residual_tail(tys, nx.rs, cx, e, c0.owes.Holds(tys, cx, rest, e2, AF), h2);
+        have ss = stmt_static(tys, p.strs, sigs, p.prim, meas(me), sg, st, s, nx, ok, pv.left, pv.right.right.left, hnx);
+        have sc = stmt_coded(tys, p, gl.pc, meas(me), st, s, nx, e, ok.wf, cd, pv.left, hnx);
+        have ysr = body_static(tys, p.strs, gl.sl, sigs, p.prim, meas, me, sg, rest, nx.st, c0, hr, ss.left);
+        have step = stmt_sound(tys, p, gl.sl, gl.pc, h0, act, vs0, ds0, s, e, m, me, fuel, gl.callees, st, Exists(obj_ref, inv),
+            pv.left, pv.right.left, pv.right.right.left, nx, hnx, here);
+        let K: Mach(tys) → Ran(tys) = λ m2 => rest.run(tys, p.strs, p.fns, calls, act, me, m2, ret0(tys), yld);
+        match step {
+            StepOk(m2, runs, io_eq, keep, inv2) => {
+                have hna2: (nx.st.na = sg.params.len()) = trans(ss.right.na, hna);
+                have ast2: ArgStable(tys, ds0, nx.st, e2, wo) = λ i lt nw nwo => {
+                    have lt0: (i < s.na) = j(ss.right.na, λ q _ => i < q, lt);
+                    have nws = bs_not_mem_of_sub(i, s.wrote, nx.st.wrote, ss.right.wrote_sub(i), nw);
+                    trans(sc.right(i, bs_lt_add(i, s.na, s.nd, lt0), nw), ast(i, lt0, nws, nwo))
+                };
+                have yaf2: YieldAtomsFree(sg, c0) = j(eqcr, λ c _ => YieldAtomsFree(sg, c), yaf);
+                have hW2: (rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e2, λ rs => rs, YM) = W) =
+                    trans(sym(st.eval_is(List<Dyn(tys)>, tys, p.strs, p.w, e, λ x => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, x, λ rs => rs, YM))), hW);
+                have cb2: YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, nx.st, e2, m2, c0.yld, YM, W, AF, yld) =
+                    λ yd hyd eY mY objY invY cdY drY ioY ymY afY => {
+                        have hyd2: (cr.yld = Some(yd)) = trans(cong_fn(λ (c: CRes) => c.yld, eqcr), hyd);
+                        have rY = (ysr(yd, hyd)).right.left;
+                        have dr: DynRel(tys, s.na + s.nd, e, m, yd.st, eY, mY) = λ l lt nw => {
+                            have nw2 = bs_not_mem_of_sub(l, nx.st.wrote, yd.st.wrote, rY.wrote_sub(l), nw);
+                            have lt2: (l < nx.st.na + nx.st.nd) = bs_lt_sum(l, s.na, s.nd, nx.st.na, nx.st.nd, lt, ss.right.na, ss.right.nd_le);
+                            have ltm: (l < m.env.args.len() + m.env.locs.len()) = bs_lt_eq(l, s.na, s.nd, m.env.args.len(), m.env.locs.len(), lt, inv.m_na, inv.m_nd);
+                            have q = drY(l, lt2, nw);
+                            ⟨trans(q.left, sc.right(l, lt, nw2)), trans(q.right, keep(l, ltm, nw2))⟩
+                        };
+                        cb(yd, hyd2, eY, mY, objY, invY, cdY, dr, ioY, ymY, afY)
+                    };
+                have good: RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, K(m2)) =
+                    ih(nx.st, c0, e2, m2, inv2.witness, hr, inv2.proof, ss.left, sc.left, hna2, trans(io_eq, hio), wo, ast2, af, yaf2,
+                        YM, W, hW2, hex, AF, holdR, yld, cb2);
+                j(sym(runs(K)), λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), good)
+            },
+            StepGoing(runs, nu) =>
+                j(sym(runs(K)), λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), sj_good_going(tys, p, me, fuel, vs0, h0, io0, ds0, m.io, hio, nu)),
+            StepExited(stt, io2, runs, nu) =>
+                j(sym(runs(K)), λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), bs_good_exited(tys, p, me, fuel, vs0, h0, io0, ds0, stt, io2, nu)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A join: its run, meaning and debt by whether an arm leaves
+
+// What runs after a join's arm yields.
+fn bs_after(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, rest: Body, m: Mach(tys),
+    ret: List<Value(tys)> → Mach(tys) → Ran(tys), yld: List<Cell(tys)> → Mach(tys) → Ran(tys)) → List<Cell(tys)> → Mach(tys) → Ran(tys)
+{
+    λ outs m2 => rest.run(tys, strs, fns, call, act, me, Mach(m2.heap, REnv::push_all(tys, m.env, outs), m2.io), ret, yld)
+}
+
+// What the meaning reads after a join's arm yields.
+fn bs_mafter(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, R: Type, rest: Body, e: Env(tys), ret: List<Dyn(tys)> → R, yld: List<Dyn(tys)> → R) → List<Dyn(tys)> → R {
+    λ ds => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, ds), ret, yld)
+}
+
+// What is owed after a join's arm yields.
+fn bs_next(tys: Nat → Type, cx: Ctx(tys), dr: Owes, rest: Body, e: Env(tys), AF: List<Dyn(tys)> → Type) → List<Dyn(tys)> → Type {
+    λ ds => dr.Holds(tys, cx, rest, Env::push_all(tys, e, ds), AF)
+}
+
+theorem bs_join_run(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, t: Test, yes, no, rest: Body, m: Mach(tys),
+    ret: List<Value(tys)> → Mach(tys) → Ran(tys), yld: List<Cell(tys)> → Mach(tys) → Ran(tys), c: Bool, h: t.run(tys, strs, m) = Some(c)):
+    (Join(t, yes, no, rest)).run(tys, strs, fns, call, act, me, m, ret, yld) =
+        (match c as λ _ => Ran(tys) {
+            True => yes.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+            False => no.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+        })
+{
+    j(sym(h), λ o _ => (match o as λ _ => Ran(tys) {
+            None => Stuck,
+            Some(c2) => match c2 as λ _ => Ran(tys) {
+                True => yes.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+                False => no.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+            },
+        }) = (match c as λ _ => Ran(tys) {
+            True => yes.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+            False => no.run(tys, strs, fns, call, act, me, m, ret, bs_after(tys, strs, fns, call, act, me, rest, m, ret, yld)),
+        }), refl)
+}
+
+theorem bs_jm_exit(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, R: Type, t: Test, yes, no, rest: Body, e: Env(tys),
+    ret: List<Dyn(tys)> → R, YM: List<Dyn(tys)> → R, hx: (yes.exits() || no.exits()) = True):
+    (Join(t, yes, no, rest)).mean(R, tys, strs, w, me, e, ret, YM) =
+        convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM)),
+            no.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM)))
+{
+    j(sym(hx), λ x _ => (match x as λ _ => R {
+            False => rest.mean(R, tys, strs, w, me,
+                Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds))),
+                ret, YM),
+            True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM)),
+                no.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM))),
+        }) = convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM)),
+            no.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM))), refl)
+}
+
+theorem bs_jm_noexit(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, R: Type, t: Test, yes, no, rest: Body, e: Env(tys),
+    ret: List<Dyn(tys)> → R, YM: List<Dyn(tys)> → R, hx: (yes.exits() || no.exits()) = False):
+    (Join(t, yes, no, rest)).mean(R, tys, strs, w, me, e, ret, YM) =
+        rest.mean(R, tys, strs, w, me,
+            Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds))),
+            ret, YM)
+{
+    j(sym(hx), λ x _ => (match x as λ _ => R {
+            False => rest.mean(R, tys, strs, w, me,
+                Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds))),
+                ret, YM),
+            True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM)),
+                no.mean(R, tys, strs, w, me, e, ret, bs_mafter(tys, strs, w, me, R, rest, e, ret, YM))),
+        }) = rest.mean(R, tys, strs, w, me,
+            Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds))),
+            ret, YM), refl)
+}
+
+fn bs_holds_join(tys: Nat → Type, cx: Ctx(tys), t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes, AF: List<Dyn(tys)> → Type, x: Bool) → Type {
+    match x as λ _ => Type {
+        False => Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, λ _ => True), dn.Holds(tys, cx, no, e, λ _ => True)) ∧
+            dr.Holds(tys, cx, rest, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e),
+                yes.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, e, λ _ => Nil, λ ds => ds))), AF),
+        True => Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, bs_next(tys, cx, dr, rest, e, AF)), dn.Holds(tys, cx, no, e, bs_next(tys, cx, dr, rest, e, AF))),
+    }
+}
+
+theorem bs_jh(tys: Nat → Type, cx: Ctx(tys), t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes, AF: List<Dyn(tys)> → Type, x: Bool,
+    hx: (yes.exits() || no.exits()) = x, h: (OJoin(dy, dn, dr)).Holds(tys, cx, Join(t, yes, no, rest), e, AF)):
+    bs_holds_join(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, x)
+{
+    j(hx, λ z _ => bs_holds_join(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, z), h)
+}
+
+// What the taken arm `T` owes and is owed of the meaning, and what its
+// yield gives the rest.
+record ArmMean(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, T, rest: Body, e: Env(tys), dT, dR: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type)
+{
+    ym: List<Dyn(tys)> → List<Dyn(tys)>,
+    w: List<Dyn(tys)>,
+    hw: T.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, ym) = w,
+    hex: T.exits() = True → w = p.w(me, ds0),
+    af: List<Dyn(tys)> → Type,
+    hold: dT.Holds(tys, Prog::ctx(tys, p, me, ds0), T, e, af),
+    post: (os: List<Dyn(tys)>) → ym(os) = w → af(os) →
+        (rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, os), λ rs => rs, YM) = W) ∧
+        dR.Holds(tys, Prog::ctx(tys, p, me, ds0), rest, Env::push_all(tys, e, os), AF),
+}
+
+theorem bs_am_yes_exit(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    hx: (yes.exits() || no.exits()) = True, hc: t.bit(tys, e) = True,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hex: (Join(t, yes, no, rest)).exits() = True → W = p.w(me, ds0),
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, yes, rest, e, dy, dr, YM, W, AF)
+{
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let after = bs_mafter(tys, p.strs, p.w, me, List<Dyn(tys)>, rest, e, λ rs => rs, YM);
+    let next = bs_next(tys, cx, dr, rest, e, AF);
+    have m1 = bs_jm_exit(tys, p.strs, p.w, me, List<Dyn(tys)>, t, yes, no, rest, e, λ rs => rs, YM, hx);
+    have hw: (yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after) = W) =
+        trans(sym(bs_convoy_true(t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after), no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after), hc)),
+            trans(sym(m1), hW));
+    have h1: Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, next), dn.Holds(tys, cx, no, e, next)) = bs_jh(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, True, hx, hold);
+    have h2: dy.Holds(tys, cx, yes, e, next) = j(hc, λ b _ => Cases(b, dy.Holds(tys, cx, yes, e, next), dn.Holds(tys, cx, no, e, next)), h1);
+    ArmMean(after, W, hw, λ hy => hex(bs_or3_l(yes.exits(), no.exits(), rest.exits(), hy)), next, h2, λ os hy ha => ⟨hy, ha⟩)
+}
+
+theorem bs_am_no_exit(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    hx: (yes.exits() || no.exits()) = True, hc: t.bit(tys, e) = False,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hex: (Join(t, yes, no, rest)).exits() = True → W = p.w(me, ds0),
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, no, rest, e, dn, dr, YM, W, AF)
+{
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let after = bs_mafter(tys, p.strs, p.w, me, List<Dyn(tys)>, rest, e, λ rs => rs, YM);
+    let next = bs_next(tys, cx, dr, rest, e, AF);
+    have m1 = bs_jm_exit(tys, p.strs, p.w, me, List<Dyn(tys)>, t, yes, no, rest, e, λ rs => rs, YM, hx);
+    have hw: (no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after) = W) =
+        trans(sym(bs_convoy_false(t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after), no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, after), hc)),
+            trans(sym(m1), hW));
+    have h1: Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, next), dn.Holds(tys, cx, no, e, next)) = bs_jh(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, True, hx, hold);
+    have h2: dn.Holds(tys, cx, no, e, next) = j(hc, λ b _ => Cases(b, dy.Holds(tys, cx, yes, e, next), dn.Holds(tys, cx, no, e, next)), h1);
+    ArmMean(after, W, hw, λ hy => hex(bs_or3_m(yes.exits(), no.exits(), rest.exits(), hy)), next, h2, λ os hy ha => ⟨hy, ha⟩)
+}
+
+theorem bs_am_yes_noexit(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    hx: (yes.exits() || no.exits()) = False, hc: t.bit(tys, e) = True,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, yes, rest, e, dy, dr, YM, W, AF)
+{
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let ysN = yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    let nsN = no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    let wT = yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, λ ds => ds);
+    have hyF: (yes.exits() = False) = (mc_or_false(yes.exits(), no.exits(), hx)).left;
+    have m1 = bs_jm_noexit(tys, p.strs, p.w, me, List<Dyn(tys)>, t, yes, no, rest, e, λ rs => rs, YM, hx);
+    have hR: (rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ysN, nsN)), λ rs => rs, YM) = W) = trans(sym(m1), hW);
+    have h1: (Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, λ _ => True), dn.Holds(tys, cx, no, e, λ _ => True)) ∧
+        dr.Holds(tys, cx, rest, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ysN, nsN)), AF)) = bs_jh(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, False, hx, hold);
+    have hy: dy.Holds(tys, cx, yes, e, λ _ => True) = j(hc, λ b _ => Cases(b, dy.Holds(tys, cx, yes, e, λ _ => True), dn.Holds(tys, cx, no, e, λ _ => True)), h1.left);
+    have eqJ: (Body::joined(tys, t.bit(tys, e), ysN, nsN) = wT) =
+        trans(j(sym(hc), λ b _ => Body::joined(tys, b, ysN, nsN) = ysN, joined_true(tys, ysN, nsN)),
+            mean_ret_irrelevant(tys, p.strs, p.w, me, yes, List<Dyn(tys)>, e, λ _ => Nil, λ rs => rs, λ ds => ds, hyF));
+    ArmMean(λ ds => ds, wT, refl, λ hy2 => absurd(trans(sym(hyF), hy2)), λ _ => True, hy, λ os hos _ => {
+        have eqo: (Body::joined(tys, t.bit(tys, e), ysN, nsN) = os) = trans(eqJ, sym(hos));
+        ⟨j(eqo, λ z _ => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, z), λ rs => rs, YM) = W, hR),
+         j(eqo, λ z _ => dr.Holds(tys, cx, rest, Env::push_all(tys, e, z), AF), h1.right)⟩
+    })
+}
+
+theorem bs_am_no_noexit(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    hx: (yes.exits() || no.exits()) = False, hc: t.bit(tys, e) = False,
+    hcodes: Shape::same_list((yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code),
+        (no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code)) = True,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, no, rest, e, dn, dr, YM, W, AF)
+{
+    let cx = Prog::ctx(tys, p, me, ds0);
+    let ysN = yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    let nsN = no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    let wT = no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, λ ds => ds);
+    have hnF: (no.exits() = False) = (mc_or_false(yes.exits(), no.exits(), hx)).right;
+    have m1 = bs_jm_noexit(tys, p.strs, p.w, me, List<Dyn(tys)>, t, yes, no, rest, e, λ rs => rs, YM, hx);
+    have hR: (rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ysN, nsN)), λ rs => rs, YM) = W) = trans(sym(m1), hW);
+    have h1: (Cases(t.bit(tys, e), dy.Holds(tys, cx, yes, e, λ _ => True), dn.Holds(tys, cx, no, e, λ _ => True)) ∧
+        dr.Holds(tys, cx, rest, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ysN, nsN)), AF)) = bs_jh(tys, cx, t, yes, no, rest, e, dy, dn, dr, AF, False, hx, hold);
+    have hn: dn.Holds(tys, cx, no, e, λ _ => True) = j(hc, λ b _ => Cases(b, dy.Holds(tys, cx, yes, e, λ _ => True), dn.Holds(tys, cx, no, e, λ _ => True)), h1.left);
+    have eqJ: (Body::joined(tys, t.bit(tys, e), ysN, nsN) = wT) =
+        trans(j(sym(hc), λ b _ => Body::joined(tys, b, ysN, nsN) = nsN, joined_false(tys, ysN, nsN, hcodes)),
+            mean_ret_irrelevant(tys, p.strs, p.w, me, no, List<Dyn(tys)>, e, λ _ => Nil, λ rs => rs, λ ds => ds, hnF));
+    ArmMean(λ ds => ds, wT, refl, λ hy2 => absurd(trans(sym(hnF), hy2)), λ _ => True, hn, λ os hos _ => {
+        have eqo: (Body::joined(tys, t.bit(tys, e), ysN, nsN) = os) = trans(eqJ, sym(hos));
+        ⟨j(eqo, λ z _ => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, z), λ rs => rs, YM) = W, hR),
+         j(eqo, λ z _ => dr.Holds(tys, cx, rest, Env::push_all(tys, e, z), AF), h1.right)⟩
+    })
+}
+
+// Where neither arm leaves, both yield, at alike codes.
+theorem bs_noexit_codes(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), pc: Prog::Coded(tys, p), me: Nat, sg: Sig,
+    yes, no: Body, s, s1: CSt, cy, cn: CRes, e: Env(tys), ok: StaticOk(tys, p.strs, sg, s), cd: CodedAll(tys, s, e),
+    hy: yes.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s.arm()) = VOk(cy),
+    hn: no.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s.arm()) = VOk(cn),
+    hal: Yd::alike(cy.yld, cn.yld) = True, hj: CSt::joined(s, cy.yld, cn.yld) = Some(s1),
+    hx: (yes.exits() || no.exits()) = False):
+    Shape::same_list((yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code),
+        (no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code)) = True
+{
+    let ysN = yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    let nsN = no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+    have ex = mc_or_false(yes.exits(), no.exits(), hx);
+    have oka = static_arm(tys, p.strs, sg, s, ok);
+    have mcy = body_mean_coded(tys, p, sl, pc, me, sg, yes, s.arm(), cy, e, hy, oka, cd, ex.left);
+    have mcn = body_mean_coded(tys, p, sl, pc, me, sg, no, s.arm(), cn, e, hn, oka, cd, ex.right);
+    let yy = mcy.witness;
+    let yn = mcn.witness;
+    have hj1: (CSt::joined(s, cy.yld, Some(yn)) = Some(s1)) = j(mcn.proof.left, λ o _ => CSt::joined(s, cy.yld, o) = Some(s1), hj);
+    have hj2: (CSt::meet(s, yy, yn) = Some(s1)) = j(mcy.proof.left, λ o _ => CSt::joined(s, o, Some(yn)) = Some(s1), hj1);
+    have ha1: (Yd::alike(cy.yld, Some(yn)) = True) = j(mcn.proof.left, λ o _ => Yd::alike(cy.yld, o) = True, hal);
+    have ha2: (Shape::same_list(yy.codes(), yn.codes()) = True) = j(mcy.proof.left, λ o _ => Yd::alike(o, Some(yn)) = True, ha1);
+    have mp = meet_parts(s, yy, yn, s1, hj2);
+    have ey: (ysN.map(λ (z: Dyn(tys)) => z.code) = yy.codes()) = mcy.proof.right(mp.ly, mp.h_ly);
+    have en: (nsN.map(λ (z: Dyn(tys)) => z.code) = yn.codes()) = mcn.proof.right(mp.ln, mp.h_ln);
+    j(sym(en), λ z _ => Shape::same_list(ysN.map(λ (z2: Dyn(tys)) => z2.code), z) = True, j(sym(ey), λ z _ => Shape::same_list(z, yn.codes()) = True, ha2))
+}
+
+theorem bs_am_yes(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type, hc: t.bit(tys, e) = True,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hex: (Join(t, yes, no, rest)).exits() = True → W = p.w(me, ds0),
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, yes, rest, e, dy, dr, YM, W, AF)
+{
+    (match yes.exits() || no.exits() as λ x => (yes.exits() || no.exits()) = x → ArmMean(tys, p, me, ds0, yes, rest, e, dy, dr, YM, W, AF) {
+        True => λ hx => bs_am_yes_exit(tys, p, me, ds0, t, yes, no, rest, e, dy, dn, dr, YM, W, AF, hx, hc, hW, hex, hold),
+        False => λ hx => bs_am_yes_noexit(tys, p, me, ds0, t, yes, no, rest, e, dy, dn, dr, YM, W, AF, hx, hc, hW, hold),
+    })(refl)
+}
+
+theorem bs_am_no(tys: Nat → Type, p: Prog(tys), me: Nat, ds0: List<Dyn(tys)>, t: Test, yes, no, rest: Body, e: Env(tys), dy, dn, dr: Owes,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type, hc: t.bit(tys, e) = False,
+    hcodes: (yes.exits() || no.exits()) = False →
+        Shape::same_list((yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code),
+            (no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)).map(λ (z: Dyn(tys)) => z.code)) = True,
+    hW: (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ rs => rs, YM) = W,
+    hex: (Join(t, yes, no, rest)).exits() = True → W = p.w(me, ds0),
+    hold: (OJoin(dy, dn, dr)).Holds(tys, Prog::ctx(tys, p, me, ds0), Join(t, yes, no, rest), e, AF)):
+    ArmMean(tys, p, me, ds0, no, rest, e, dn, dr, YM, W, AF)
+{
+    (match yes.exits() || no.exits() as λ x => (yes.exits() || no.exits()) = x → ArmMean(tys, p, me, ds0, no, rest, e, dn, dr, YM, W, AF) {
+        True => λ hx => bs_am_no_exit(tys, p, me, ds0, t, yes, no, rest, e, dy, dn, dr, YM, W, AF, hx, hc, hW, hex, hold),
+        False => λ hx => bs_am_no_noexit(tys, p, me, ds0, t, yes, no, rest, e, dy, dn, dr, YM, W, AF, hx, hc, hcodes(hx), hW, hold),
+    })(refl)
+}
+
+// ---------------------------------------------------------------------------
+// The untaken arm's yield, for the meet
+
+fn bs_po(tk: Bool, a, b: Option<Yd>) → Option<Yd> { match tk { True => a, False => b } }
+
+theorem bs_ys_pick(tys: Nat → Type, strs: Strs(tys), sg: Sig, s: CSt, tk: Bool, a, b: Option<Yd>,
+    fa: YieldStatic(tys, strs, sg, s, a), fb: YieldStatic(tys, strs, sg, s, b)): YieldStatic(tys, strs, sg, s, bs_po(tk, a, b))
+{
+    match tk as λ k => YieldStatic(tys, strs, sg, s, bs_po(k, a, b)) { True => fa, False => fb }
+}
+
+// The untaken arm's yield: its own where it yields, else the taken arm's
+// (the one-armed meet).
+record UPick(tys: Nat → Type, strs: Strs(tys), sg: Sig, s, s1: CSt, tk: Bool, yT: Yd) {
+    yU: Yd,
+    hm: CSt::meet(s, Yd::pick(tk, yT, yU), Yd::pick(tk, yU, yT)) = Some(s1),
+    hal: Shape::same_list((Yd::pick(tk, yT, yU)).codes(), (Yd::pick(tk, yU, yT)).codes()) = True,
+    okU: StaticOk(tys, strs, sg, yU.st),
+    rU: ArmRel(s.arm(), yU.st),
+    npU: yU.st.pending() = False,
+}
+
+theorem bs_pick_u(tys: Nat → Type, strs: Strs(tys), sg: Sig, s, s1: CSt, tk: Bool, oT, oU: Option<Yd>, yT: Yd, hT: oT = Some(yT),
+    stT: StaticOk(tys, strs, sg, yT.st) ∧ ArmRel(s.arm(), yT.st) ∧ (yT.st.pending() = False),
+    fU: YieldStatic(tys, strs, sg, s.arm(), oU),
+    hj: CSt::joined(s, bs_po(tk, oT, oU), bs_po(tk, oU, oT)) = Some(s1),
+    hal: Yd::alike(bs_po(tk, oT, oU), bs_po(tk, oU, oT)) = True):
+    UPick(tys, strs, sg, s, s1, tk, yT)
+{
+    have hj2 = j(hT, λ o _ => CSt::joined(s, bs_po(tk, o, oU), bs_po(tk, oU, o)) = Some(s1), hj);
+    have hal2 = j(hT, λ o _ => Yd::alike(bs_po(tk, o, oU), bs_po(tk, oU, o)) = True, hal);
+    (match oU as λ o => YieldStatic(tys, strs, sg, s.arm(), o) → CSt::joined(s, bs_po(tk, Some(yT), o), bs_po(tk, o, Some(yT))) = Some(s1) →
+        Yd::alike(bs_po(tk, Some(yT), o), bs_po(tk, o, Some(yT))) = True → UPick(tys, strs, sg, s, s1, tk, yT)
+    {
+        None => λ _ h1 _ => (match tk as λ k => CSt::joined(s, bs_po(k, Some(yT), None), bs_po(k, None, Some(yT))) = Some(s1) → UPick(tys, strs, sg, s, s1, k, yT) {
+            True => λ h => UPick(yT, h, bs_same_list_refl(yT.codes()), stT.left, stT.right.left, stT.right.right),
+            False => λ h => UPick(yT, h, bs_same_list_refl(yT.codes()), stT.left, stT.right.left, stT.right.right),
+        })(h1),
+        Some(yU) => λ fu h1 h2 => {
+            have q = fu(yU, refl);
+            (match tk as λ k => CSt::joined(s, bs_po(k, Some(yT), Some(yU)), bs_po(k, Some(yU), Some(yT))) = Some(s1) →
+                Yd::alike(bs_po(k, Some(yT), Some(yU)), bs_po(k, Some(yU), Some(yT))) = True → UPick(tys, strs, sg, s, s1, k, yT)
+            {
+                True => λ h ha => UPick(yU, h, ha, q.left, q.right.left, q.right.right),
+                False => λ h ha => UPick(yU, h, ha, q.left, q.right.left, q.right.right),
+            })(h1, h2)
+        },
+    })(fU, hj2, hal2)
+}
+
+theorem bs_wrote_pick(tk: Bool, sw: List<Nat>, yT, yU: Yd, k: Nat, kw: k.member(yT.st.wrote) = True):
+    k.member(sw ++ (Yd::pick(tk, yT, yU)).st.wrote ++ (Yd::pick(tk, yU, yT)).st.wrote) = True
+{
+    match tk as λ b => k.member(sw ++ (Yd::pick(b, yT, yU)).st.wrote ++ (Yd::pick(b, yU, yT)).st.wrote) = True {
+        True => sm_member_app_r(k, sw, yT.st.wrote ++ yU.st.wrote, sm_member_app_l(k, yT.st.wrote, yU.st.wrote, kw)),
+        False => sm_member_app_r(k, sw, yU.st.wrote ++ yT.st.wrote, sm_member_app_r(k, yU.st.wrote, yT.st.wrote, kw)),
+    }
+}
+
+// The taken arm's outputs have the yes arm's codes.
+theorem bs_codes_pick(tys: Nat → Type, s, s1: CSt, tk: Bool, yT, yU: Yd, eY: Env(tys), cdY: CodedAll(tys, yT.st, eY),
+    hm: CSt::meet(s, Yd::pick(tk, yT, yU), Yd::pick(tk, yU, yT)) = Some(s1),
+    hal: Shape::same_list((Yd::pick(tk, yT, yU)).codes(), (Yd::pick(tk, yU, yT)).codes()) = True):
+    (yT.outs.map(λ x => Env::get(tys, eY, x))).map(λ (z: Dyn(tys)) => z.code) = (Yd::pick(tk, yT, yU)).codes()
+{
+    (match tk as λ k => CSt::meet(s, Yd::pick(k, yT, yU), Yd::pick(k, yU, yT)) = Some(s1) →
+        Shape::same_list((Yd::pick(k, yT, yU)).codes(), (Yd::pick(k, yU, yT)).codes()) = True →
+        (yT.outs.map(λ x => Env::get(tys, eY, x))).map(λ (z: Dyn(tys)) => z.code) = (Yd::pick(k, yT, yU)).codes()
+    {
+        True => λ h _ => {
+            have mp = meet_parts(s, yT, yU, s1, h);
+            yield_codes(tys, yT.st, eY, cdY, yT.outs, mp.ly, mp.h_ly)
+        },
+        False => λ h ha => {
+            have mp = meet_parts(s, yU, yT, s1, h);
+            trans(yield_codes(tys, yT.st, eY, cdY, yT.outs, mp.ln, mp.h_ln), sym(bs_same_list_eq(yU.codes(), yT.codes(), ha)))
+        },
+    })(hm, hal)
+}
+
+// ---------------------------------------------------------------------------
+// The taken arm, then the rest from the join's state
+
+theorem bs_join_arm(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0),
+    s: CSt, e: Env(tys), m: Mach(tys), obj_ref: Nat → Option<Ref>,
+    inv: InvAt(tys, p.strs, h0, act_of(tys, p, me, vs0, h0), vs0, ds0, s, e, m, obj_ref),
+    ok: StaticOk(tys, p.strs, (p.fns(me)).sig, s), cd: CodedAll(tys, s, e),
+    hna: s.na = ((p.fns(me)).sig).params.len(), hio: m.io = io0,
+    wo: List<Nat>, ast: ArgStable(tys, ds0, s, e, wo), af: AtomsFree((p.fns(me)).sig, wo),
+    s1: CSt, c0: CRes, rest: Body,
+    hr: rest.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s1) = VOk(c0),
+    yaf0: YieldAtomsFree((p.fns(me)).sig, c0),
+    tk: Bool, T, U: Body, cT, cU: CRes,
+    hT: T.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s.arm()) = VOk(cT),
+    hU: U.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s.arm()) = VOk(cU),
+    hj: CSt::joined(s, bs_po(tk, cT.yld, cU.yld), bs_po(tk, cU.yld, cT.yld)) = Some(s1),
+    hal: Yd::alike(bs_po(tk, cT.yld, cU.yld), bs_po(tk, cU.yld, cT.yld)) = True,
+    YM: List<Dyn(tys)> → List<Dyn(tys)>, W: List<Dyn(tys)>, AF: List<Dyn(tys)> → Type,
+    am: ArmMean(tys, p, me, ds0, T, rest, e, cT.owes, c0.owes, YM, W, AF),
+    hexR: rest.exits() = True → W = p.w(me, ds0),
+    ihT: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, T),
+    ihR: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, rest),
+    yld: List<Cell(tys)> → Mach(tys) → Ran(tys),
+    cb: YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s, e, m, c0.yld, YM, W, AF, yld)):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0,
+        T.run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act_of(tys, p, me, vs0, h0), me, m, ret0(tys),
+            bs_after(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), act_of(tys, p, me, vs0, h0), me, rest, m, ret0(tys), yld)))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    let sg = (p.fns(me)).sig;
+    let calls = Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel);
+    let act = act_of(tys, p, me, vs0, h0);
+    let AR = bs_after(tys, p.strs, p.fns, calls, act, me, rest, m, ret0(tys), yld);
+    have oka = static_arm(tys, p.strs, sg, s, ok);
+    have fT = body_static(tys, p.strs, gl.sl, sigs, p.prim, meas, me, sg, T, s.arm(), cT, hT, oka);
+    have fU = body_static(tys, p.strs, gl.sl, sigs, p.prim, meas, me, sg, U, s.arm(), cU, hU, oka);
+    have st1 = joined_static(tys, p.strs, sg, s, ok, bs_po(tk, cT.yld, cU.yld), bs_po(tk, cU.yld, cT.yld), s1,
+        bs_ys_pick(tys, p.strs, sg, s.arm(), tk, cT.yld, cU.yld, fT, fU), bs_ys_pick(tys, p.strs, sg, s.arm(), tk, cU.yld, cT.yld, fU, fT), hj);
+    have al0: CSt::Al(s) = ⟨inv.wf.len_a, inv.wf.len_d⟩;
+    have hna1: (s1.na = sg.params.len()) = trans(st1.right.na, hna);
+    // Before the arm: its writes are carried in `wo`.
+    have astA: ArgStable(tys, ds0, s.arm(), e, wo ++ s.wrote) = λ i lt _ nwo => {
+        have pr = sm_member_app_false(i, wo, s.wrote, nwo);
+        ast(i, lt, pr.right, pr.left)
+    };
+    have nsw: ((k: Nat) → SigAtom(sg, k) → k.member(s.wrote) = False) = λ k ka => bs_bool_false_of(k.member(s.wrote), λ kw =>
+        bs_leaf_contra(sg, k, ka, c0.yld, yaf0, body_atom_leaf(tys, p.strs, sigs, p.prim, meas, me, rest, s1, c0, hr, hna1, k, ka, st1.right.wrote_sub(k, kw))));
+    have afA: AtomsFree(sg, wo ++ s.wrote) = λ k ka => bs_member_app_false(k, wo, s.wrote, af(k, ka), nsw(k, ka));
+    have yafT: YieldAtomsFree(sg, cT) = bs_yaf_of(sg, cT, λ yT hyT k ka => bs_bool_false_of(k.member(yT.st.wrote), λ kw => {
+        have up = bs_pick_u(tys, p.strs, sg, s, s1, tk, cT.yld, cU.yld, yT, hyT, fT(yT, hyT), fU, hj, hal);
+        have mp = meet_parts(s, Yd::pick(tk, yT, up.yU), Yd::pick(tk, up.yU, yT), s1, up.hm);
+        have ms = meet_shape(s, al0, Yd::pick(tk, yT, up.yU), Yd::pick(tk, up.yU, yT), s1, mp);
+        have kw1: (k.member(s1.wrote) = True) = j(sym(ms.wrote), λ ws _ => k.member(ws) = True, bs_wrote_pick(tk, s.wrote, yT, up.yU, k, kw));
+        bs_leaf_contra(sg, k, ka, c0.yld, yaf0, body_atom_leaf(tys, p.strs, sigs, p.prim, meas, me, rest, s1, c0, hr, hna1, k, ka, kw1))
+    }));
+    have cbT: YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s.arm(), e, m, cT.yld, am.ym, am.w, am.af, AR) =
+        λ yT hyT eY mY objY invY cdY drY ioY ymY afY => {
+            have stT = fT(yT, hyT);
+            have up = bs_pick_u(tys, p.strs, sg, s, s1, tk, cT.yld, cU.yld, yT, hyT, stT, fU, hj, hal);
+            let yU = up.yU;
+            have ji: JoinIn(tys, p.strs, h0, act, vs0, ds0, sg, s, e, m, obj_ref, tk, yT, yU, eY, mY, objY, s1) =
+                JoinIn(inv, invY, drY, ok, stT.left, up.okU, stT.right.left, up.rU, stT.right.right, up.npU, up.hm, up.hal);
+            have inv1 = gl.jsd(gl.sl, h0, act, vs0, ds0, sg, s, e, m, obj_ref, tk, yT, yU, eY, mY, objY, s1, ji);
+            let outsE = yT.outs.map(λ x => Env::get(tys, eY, x));
+            let outsM = yT.outs.map(λ x => REnv::get(tys, mY.env, x));
+            have pst = am.post(outsE, ymY, afY);
+            have cd1: CodedAll(tys, s1, Env::push_all(tys, e, outsE)) =
+                coded_join(tys, s, Yd::pick(tk, yT, yU), Yd::pick(tk, yU, yT), s1, al0, up.hm, e, cd, outsE,
+                    bs_codes_pick(tys, s, s1, tk, yT, yU, eY, cdY, up.hm, up.hal));
+            have ast1: ArgStable(tys, ds0, s1, Env::push_all(tys, e, outsE), wo) = λ i lt nw nwo => {
+                have lt0: (i < s.na) = j(st1.right.na, λ q _ => i < q, lt);
+                have ltE: (i < e.args.len() + e.locs.len()) = bs_lt_eq(i, s.na, s.nd, e.args.len(), e.locs.len(), bs_lt_add(i, s.na, s.nd, lt0), inv.e_na, inv.e_nd);
+                have nws = bs_not_mem_of_sub(i, s.wrote, s1.wrote, st1.right.wrote_sub(i), nw);
+                trans(env_lvl_push_all_old(tys, outsE, e, i, ltE), ast(i, lt0, nws, nwo))
+            };
+            have cbR: YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s1, Env::push_all(tys, e, outsE), j_mach(tys, m, mY, yT), c0.yld, YM, W, AF, yld) =
+                λ yd hyd eY2 mY2 objY2 invY2 cdY2 drY2 ioY2 ymY2 afY2 => {
+                    have dr: DynRel(tys, s.na + s.nd, e, m, yd.st, eY2, mY2) = λ l lt nw => {
+                        have lt1: (l < s1.na + s1.nd) = bs_lt_sum(l, s.na, s.nd, s1.na, s1.nd, lt, st1.right.na, st1.right.nd_le);
+                        have ltE: (l < e.args.len() + e.locs.len()) = bs_lt_eq(l, s.na, s.nd, e.args.len(), e.locs.len(), lt, inv.e_na, inv.e_nd);
+                        have ltM: (l < m.env.args.len() + m.env.locs.len()) = bs_lt_eq(l, s.na, s.nd, m.env.args.len(), m.env.locs.len(), lt, inv.m_na, inv.m_nd);
+                        have q = drY2(l, lt1, nw);
+                        ⟨trans(q.left, env_lvl_push_all_old(tys, outsE, e, l, ltE)), trans(q.right, renv_lvl_push_all_old(tys, outsM, m.env, l, ltM))⟩
+                    };
+                    cb(yd, hyd, eY2, mY2, objY2, invY2, cdY2, dr, ioY2, ymY2, afY2)
+                };
+            ihR(s1, c0, Env::push_all(tys, e, outsE), j_mach(tys, m, mY, yT), j_obj(s, tk, yT, yU, objY), hr, inv1, st1.left, cd1, hna1, ioY,
+                wo, ast1, af, yaf0, YM, W, pst.left, hexR, AF, pst.right, yld, cbR)
+        };
+    ihT(s.arm(), cT, e, m, obj_ref, hT, bs_inv_arm(tys, p.strs, h0, act, vs0, ds0, s, e, m, obj_ref, inv), oka, cd, hna, hio,
+        wo ++ s.wrote, astA, afA, yafT, am.ym, am.w, am.hw, am.hex, am.af, am.hold, AR, cbT)
+}
+
+theorem bs_join(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), t: Test, yes, no, rest: Body,
+    ihY: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, yes), ihN: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, no),
+    ihR: BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, rest)):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, Join(t, yes, no, rest))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    let sg = (p.fns(me)).sig;
+    let calls = Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel);
+    let act = act_of(tys, p, me, vs0, h0);
+    let cx = Prog::ctx(tys, p, me, ds0);
+    λ s cr e m obj_ref hv inv ok cd hna hio wo ast af yaf YM W hW hex AF hold yld cb => {
+        have jv = body_verdict_join(tys, p.strs, sigs, p.prim, meas, me, t, yes, no, rest, s, cr, hv);
+        have tr = test_sound(tys, p.strs, gl.sl, h0, act, vs0, ds0, s, e, m, obj_ref, inv, t, jv.tok, jv.trs);
+        have yaf0: YieldAtomsFree(sg, jv.c0) = j(jv.eq, λ c _ => YieldAtomsFree(sg, c), yaf);
+        have cb0: YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s, e, m, jv.c0.yld, YM, W, AF, yld) =
+            j(jv.eq, λ c _ => YieldOk(tys, p, me, fuel, vs0, h0, io0, ds0, s, e, m, c.yld, YM, W, AF, yld), cb);
+        have holdJ: (OJoin(jv.cy.owes, jv.cn.owes, jv.c0.owes)).Holds(tys, cx, Join(t, yes, no, rest), e, AF) =
+            j(jv.eq, λ c _ => c.owes.Holds(tys, cx, Join(t, yes, no, rest), e, AF), hold);
+        have hexR: (rest.exits() = True → W = p.w(me, ds0)) = λ h => hex(bs_or3_r(yes.exits(), no.exits(), rest.exits(), h));
+        have er = bs_join_run(tys, p.strs, p.fns, calls, act, me, t, yes, no, rest, m, ret0(tys), yld, t.bit(tys, e), tr);
+        have inner: RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, match t.bit(tys, e) as λ _ => Ran(tys) {
+                True => yes.run(tys, p.strs, p.fns, calls, act, me, m, ret0(tys), bs_after(tys, p.strs, p.fns, calls, act, me, rest, m, ret0(tys), yld)),
+                False => no.run(tys, p.strs, p.fns, calls, act, me, m, ret0(tys), bs_after(tys, p.strs, p.fns, calls, act, me, rest, m, ret0(tys), yld)),
+            }) =
+            (match t.bit(tys, e) as λ c => t.bit(tys, e) = c → RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, match c as λ _ => Ran(tys) {
+                True => yes.run(tys, p.strs, p.fns, calls, act, me, m, ret0(tys), bs_after(tys, p.strs, p.fns, calls, act, me, rest, m, ret0(tys), yld)),
+                False => no.run(tys, p.strs, p.fns, calls, act, me, m, ret0(tys), bs_after(tys, p.strs, p.fns, calls, act, me, rest, m, ret0(tys), yld)),
+            }) {
+                True => λ hc => bs_join_arm(tys, p, me, fuel, vs0, h0, io0, ds0, gl, s, e, m, obj_ref, inv, ok, cd, hna, hio, wo, ast, af,
+                    jv.s1, jv.c0, rest, jv.hr, yaf0, True, yes, no, jv.cy, jv.cn, jv.hy, jv.hn, jv.hj, jv.hal, YM, W, AF,
+                    bs_am_yes(tys, p, me, ds0, t, yes, no, rest, e, jv.cy.owes, jv.cn.owes, jv.c0.owes, YM, W, AF, hc, hW, hex, holdJ),
+                    hexR, ihY, ihR, yld, cb0),
+                False => λ hc => bs_join_arm(tys, p, me, fuel, vs0, h0, io0, ds0, gl, s, e, m, obj_ref, inv, ok, cd, hna, hio, wo, ast, af,
+                    jv.s1, jv.c0, rest, jv.hr, yaf0, False, no, yes, jv.cn, jv.cy, jv.hn, jv.hy, jv.hj, jv.hal, YM, W, AF,
+                    bs_am_no(tys, p, me, ds0, t, yes, no, rest, e, jv.cy.owes, jv.cn.owes, jv.c0.owes, YM, W, AF, hc,
+                        λ hx => bs_noexit_codes(tys, p, gl.sl, gl.pc, me, sg, yes, no, s, jv.s1, jv.cy, jv.cn, e, ok, cd, jv.hy, jv.hn, jv.hal, jv.hj, hx),
+                        hW, hex, holdJ),
+                    hexR, ihN, ihR, yld, cb0),
+            })(refl);
+        j(sym(er), λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), inner)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `body_sound`
+
+theorem bs_go(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    gl: Glob(tys, p, me, fuel, vs0, h0, io0, ds0), b: Body):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, b)
+{
+    match b {
+        Ret(xs) => bs_ret(tys, p, me, fuel, vs0, h0, io0, ds0, gl, xs),
+        Yield(xs) => bs_yield(tys, p, me, fuel, vs0, h0, io0, ds0, gl, xs),
+        Jump(xs) => bs_jump(tys, p, me, fuel, vs0, h0, io0, ds0, gl, xs),
+        Do(st, rest) => bs_do(tys, p, me, fuel, vs0, h0, io0, ds0, gl, st, rest, bs_go(tys, p, me, fuel, vs0, h0, io0, ds0, gl, rest)),
+        Join(t, yes, no, rest) => bs_join(tys, p, me, fuel, vs0, h0, io0, ds0, gl, t, yes, no, rest,
+            bs_go(tys, p, me, fuel, vs0, h0, io0, ds0, gl, yes), bs_go(tys, p, me, fuel, vs0, h0, io0, ds0, gl, no), bs_go(tys, p, me, fuel, vs0, h0, io0, ds0, gl, rest)),
+    }
+}
+
+// A checked body's run is good: from a state the invariant holds at, with
+// the meaning it reads and what it owes along it, given what its yield's
+// continuation does (`YieldOk`).
+theorem body_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), pc: Prog::Coded(tys, p), jsd: JoinSoundT(tys, p.strs), me, fuel: Nat,
+    callees: (g2, k: Nat) → k < fuel → SafeAt(tys, p, g2, k), hpm: p.prim(me) = False,
+    vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>, hds: ds0.len() = ((p.fns(me)).sig).params.len(), b: Body):
+    BodyOk(tys, p, me, fuel, vs0, h0, io0, ds0, b)
+{
+    bs_go(tys, p, me, fuel, vs0, h0, io0, ds0, Glob(sl, pc, jsd, callees, hpm, hds), b)
+}
+
+// ---------------------------------------------------------------------------
+// A function's start
+
+theorem bs_lt_plus0(l, n: Nat, h: l < n + 0): l < n { omega(h) }
+
+theorem bs_lt_of_eq(l, a, b: Nat, h: l < a, eq: b = a): l < b { omega(h, eq) }
+
+theorem bs_start_var(tys: Nat → Type, strs: Strs(tys), sig: Sig, l: Nat, lt: l < sig.params.len(), p: Param, hp: sig.params.nth(l) = Some(p)):
+    (CSt::start(tys, strs, sig)).var(l) = CVar(p.code, match p.mode {
+        ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(l, AcOwn) },
+        ByRead => KHold(l, AcRead),
+        ByWrite => KHold(l, AcWrite),
+    })
+{
+    let s = CSt::start(tys, strs, sig);
+    let leb1 = Nat::leb_true(l + 1, sig.params.len(), { omega(lt) });
+    let pn = cst_params_nth(tys, strs, sig.params, 0, l, p, hp);
+    let zl: (0 + l = l) = { omega };
+    let pn2 = j(zl, λ m _ => (CSt::params(tys, strs, sig.params, 0)).nth(l) = Some(CVar(p.code, match p.mode {
+        ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(m, AcOwn) },
+        ByRead => KHold(m, AcRead),
+        ByWrite => KHold(m, AcWrite),
+    })), pn);
+    j(sym(leb1), λ b _ => (match b { True => (CSt::params(tys, strs, sig.params, 0)).nth(l).unwrap_or(CVar::none()), False => Nil<CVar>.nth(s.na + s.nd - 1 - l).unwrap_or(CVar::none()) }) =
+        CVar(p.code, match p.mode { ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(l, AcOwn) }, ByRead => KHold(l, AcRead), ByWrite => KHold(l, AcWrite) }),
+        cong_fn(λ o => o.unwrap_or(CVar::none()), pn2))
+}
+
+// A level the start holds is its own parameter's, as its mode lends it.
+theorem bs_start_hold(tys: Nat → Type, strs: Strs(tys), sig: Sig, l, o: Nat, a: Acc, lt: l < sig.params.len(), rh: (CSt::start(tys, strs, sig)).role(l) = KHold(o, a)):
+    (o = l) ∧ Exists<Param>(λ p => (sig.params.nth(l) = Some(p)) ∧
+        ((a = AcOwn → (p.mode = ByTake) ∧ (Shape::plain(tys, strs, p.code) = False)) ∧
+         (a = AcRead → p.mode = ByRead) ∧
+         (a = AcWrite → p.mode = ByWrite)))
+{
+    let ep = list_nth_lt(sig.params, l, lt);
+    let p = ep.witness;
+    let vr = cong_fn(λ (cv: CVar) => cv.role, bs_start_var(tys, strs, sig, l, lt, p, ep.proof));
+    let eq_r: ((match p.mode { ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(l, AcOwn) }, ByRead => KHold(l, AcRead), ByWrite => KHold(l, AcWrite) }) = KHold(o, a)) =
+        trans(sym(vr), rh);
+    let info: ((o = l) ∧ ((a = AcOwn → (p.mode = ByTake) ∧ (Shape::plain(tys, strs, p.code) = False)) ∧ (a = AcRead → p.mode = ByRead) ∧ (a = AcWrite → p.mode = ByWrite))) =
+        match em: p.mode as λ md => p.mode = md →
+            (match md { ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(l, AcOwn) }, ByRead => KHold(l, AcRead), ByWrite => KHold(l, AcWrite) }) = KHold(o, a) →
+            (o = l) ∧ ((a = AcOwn → (p.mode = ByTake) ∧ (Shape::plain(tys, strs, p.code) = False)) ∧ (a = AcRead → p.mode = ByRead) ∧ (a = AcWrite → p.mode = ByWrite))
+        {
+            ByTake => λ et => match epl: Shape::plain(tys, strs, p.code) as λ b => Shape::plain(tys, strs, p.code) = b →
+                (match b { True => KPlain, False => KHold(l, AcOwn) }) = KHold(o, a) →
+                (o = l) ∧ ((a = AcOwn → (p.mode = ByTake) ∧ (Shape::plain(tys, strs, p.code) = False)) ∧ (a = AcRead → p.mode = ByRead) ∧ (a = AcWrite → p.mode = ByWrite))
+            {
+                True => λ _ no => absurd(no),
+                False => λ ef eqh => {
+                    let eo: (o = l) = sym(cong_fn(λ r => match r { KHold(x, _) => x, _ => 0 }, eqh));
+                    let ea: (AcOwn = a) = cong_fn(λ r => match r { KHold(_, x) => x, _ => AcOwn }, eqh);
+                    ⟨eo, ⟨λ _ => ⟨et, ef⟩, ⟨λ erd => false_elim(absurd(trans(ea, erd))), λ ewr => false_elim(absurd(trans(ea, ewr)))⟩⟩⟩
+                },
+            }(refl),
+            ByRead => λ er eqh => {
+                let eo: (o = l) = sym(cong_fn(λ r => match r { KHold(x, _) => x, _ => 0 }, eqh));
+                let ea: (AcRead = a) = cong_fn(λ r => match r { KHold(_, x) => x, _ => AcRead }, eqh);
+                ⟨eo, ⟨λ eow => false_elim(absurd(trans(ea, eow))), ⟨λ _ => er, λ ewr => false_elim(absurd(trans(ea, ewr)))⟩⟩⟩
+            },
+            ByWrite => λ ew eqh => {
+                let eo: (o = l) = sym(cong_fn(λ r => match r { KHold(x, _) => x, _ => 0 }, eqh));
+                let ea: (AcWrite = a) = cong_fn(λ r => match r { KHold(_, x) => x, _ => AcWrite }, eqh);
+                ⟨eo, ⟨λ eow => false_elim(absurd(trans(ea, eow))), ⟨λ erd => false_elim(absurd(trans(ea, erd))), λ _ => ew⟩⟩⟩
+            },
+        }(refl, eq_r);
+    ⟨info.left, Exists(p, ⟨ep.proof, info.right⟩)⟩
+}
+
+theorem bs_start_live(tys: Nat → Type, strs: Strs(tys), sig: Sig, l: Nat, lt: l < sig.params.len()): ¬((CSt::start(tys, strs, sig)).role(l) = KGone) {
+    λ rg => {
+        let ep = list_nth_lt(sig.params, l, lt);
+        let p = ep.witness;
+        let eq_r = trans(sym(cong_fn(λ (cv: CVar) => cv.role, bs_start_var(tys, strs, sig, l, lt, p, ep.proof))), rg);
+        match p.mode as λ md => (match md { ByTake => match Shape::plain(tys, strs, p.code) { True => KPlain, False => KHold(l, AcOwn) }, ByRead => KHold(l, AcRead), ByWrite => KHold(l, AcWrite) }) = KGone → False {
+            ByTake => match Shape::plain(tys, strs, p.code) as λ b => (match b { True => KPlain, False => KHold(l, AcOwn) }) = KGone → False { True => λ no => absurd(no), False => λ no => absurd(no) },
+            ByRead => λ no => absurd(no),
+            ByWrite => λ no => absurd(no),
+        }(eq_r)
+    }
+}
+
+theorem bs_start_static(tys: Nat → Type, strs: Strs(tys), sig: Sig, wf: CStWf(CSt::start(tys, strs, sig))): StaticOk(tys, strs, sig, CSt::start(tys, strs, sig)) {
+    StaticOk(
+        wf := wf,
+        read_back := λ ev mem _ => false_elim(mem),
+        pown := λ l o lt rh olt => {
+            have h = bs_start_hold(tys, strs, sig, l, o, AcOwn, bs_lt_plus0(l, sig.params.len(), lt), rh);
+            let q = h.right.witness;
+            have hp: (sig.params.nth(o) = Some(q)) = j(sym(h.left), λ k _ => sig.params.nth(k) = Some(q), h.right.proof.left);
+            Exists(q, ⟨hp, h.right.proof.right.left(refl)⟩)
+        },
+        ptown := λ l o a lt rh olt q hq hm => {
+            have h = bs_start_hold(tys, strs, sig, l, o, a, bs_lt_plus0(l, sig.params.len(), lt), rh);
+            let p0 = h.right.witness;
+            have hp0: (sig.params.nth(o) = Some(p0)) = j(sym(h.left), λ k _ => sig.params.nth(k) = Some(p0), h.right.proof.left);
+            have eqq: (p0 = q) = Option::some_inj(p0, q, trans(sym(hp0), hq));
+            (match a as λ a0 => ((a0 = AcOwn → (p0.mode = ByTake) ∧ (Shape::plain(tys, strs, p0.code) = False)) ∧ (a0 = AcRead → p0.mode = ByRead) ∧ (a0 = AcWrite → p0.mode = ByWrite)) →
+                (Shape::plain(tys, strs, q.code) = False) ∧ (a0 = AcOwn)
+            {
+                AcOwn => λ inf => ⟨j(eqq, λ x _ => Shape::plain(tys, strs, x.code) = False, (inf.left(refl)).right), refl⟩,
+                AcRead => λ inf => absurd(trans(sym(hm), trans(cong_fn(λ (x: Param) => x.mode, sym(eqq)), inf.right.left(refl)))),
+                AcWrite => λ inf => absurd(trans(sym(hm), trans(cong_fn(λ (x: Param) => x.mode, sym(eqq)), inf.right.right(refl)))),
+            })(h.right.proof.right)
+        },
+    )
+}
+
+theorem bs_env_start_lvl(tys: Nat → Type, ds: List<Dyn(tys)>, l: Nat, lt: l < ds.len()): env_lvl(tys, Env::start(tys, ds), l) = ds.nth(l).unwrap_or(Dyn::none(tys)) {
+    let e = Env::start(tys, ds);
+    let leb1 = Nat::leb_true(l + 1, ds.len(), { omega(lt) });
+    cong_fn(λ v => Env::get(tys, e, v), j(sym(leb1), λ b _ => (match b { True => Arg(l), False => Loc(e.args.len() + e.locs.len() - 1 - l) }) = Arg(l), refl))
+}
+
+theorem bs_run_fn(tys: Nat → Type, p: Prog(tys), fuel, g: Nat, vs: List<Value(tys)>, h: Heap(tys), io: Io, hpf: p.prim(g) = False):
+    p.run(tys, fuel, g, vs, h, io) = (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io)
+{
+    j(sym(hpf), λ b _ => (match b as λ _ => Ran(tys) {
+            True => Run::prim(tys, p.strs, p.w, g, vs, h, io),
+            False => (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io),
+        }) = (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io), refl)
+}
+
+theorem bs_yld_none(c0, cr: CRes, h: (match c0.yld as λ _ => Vd { None => VOk(c0), Some(_) => VNo(WOwn) }) = VOk(cr)): (c0.yld = None) ∧ (c0 = cr) {
+    (match c0.yld as λ o => c0.yld = o → (match o as λ _ => Vd { None => VOk(c0), Some(_) => VNo(WOwn) }) = VOk(cr) → (c0.yld = None) ∧ (c0 = cr) {
+        None => λ eo e => ⟨eo, vd_ok_inj(c0, cr, e)⟩,
+        Some(_) => λ _ e => absurd(e),
+    })(refl, h)
+}
+
+theorem bs_vd_owes(v: Vd, d: Owes, h: (match v as λ _ => Option<Owes> { VOk(cr) => Some(cr.owes), VNo(_) => None }) = Some(d)):
+    Exists<CRes>(λ cr => (v = VOk(cr)) ∧ (cr.owes = d))
+{
+    (match v as λ x => (match x as λ _ => Option<Owes> { VOk(cr) => Some(cr.owes), VNo(_) => None }) = Some(d) → Exists<CRes>(λ cr => (x = VOk(cr)) ∧ (cr.owes = d)) {
+        VOk(cr) => λ e => Exists(cr, ⟨refl, Option::some_inj(cr.owes, d, e)⟩),
+        VNo(_) => λ e => absurd(e),
+    })(h)
+}
+
+// A function the pass accepts is safe at every fuel.
+theorem bs_check_fn(tys: Nat → Type, jsd: (strs: Strs(tys)) → JoinSoundT(tys, strs), p: Prog(tys), sl: StrsLaws(tys, p.strs), pin: Prog::Pinned(tys, p),
+    pc: Prog::Coded(tys, p), g, fuel: Nat, callees: (g2, k: Nat) → k < fuel → SafeAt(tys, p, g2, k), hpf: p.prim(g) = False,
+    cr: CRes, hv: (p.fns(g)).verdict(tys, p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g) = VOk(cr),
+    due: (args: List<Dyn(tys)>) → Dyn::Coded(tys, args, (p.fns(g)).sig.params) → p.pres(g, args) → cr.owes.Due(tys, Prog::ctx(tys, p, g, args), p.fns(g))):
+    SafeAt(tys, p, g, fuel)
+{
+    let sigs: Nat → Sig = λ g2 => (p.fns(g2)).sig;
+    let meas: Nat → Bool = λ g2 => p.measured(tys, g2);
+    let sig = (p.fns(g)).sig;
+    let body = (p.fns(g)).body;
+    let st0 = CSt::start(tys, p.strs, sig);
+    have p1 = vd_if_true(Sig::ok(tys, p.strs, sig), body.verdict(tys, p.strs, sigs, p.prim, meas, g, st0).then(λ c => match c.yld { None => VOk(c), Some(_) => VNo(WOwn) }), WOwn, cr, hv);
+    have p2 = vd_then_ok(body.verdict(tys, p.strs, sigs, p.prim, meas, g, st0), λ c => match c.yld { None => VOk(c), Some(_) => VNo(WOwn) }, cr, p1.right);
+    let c0 = p2.witness;
+    have p3 = bs_yld_none(c0, cr, p2.proof.right);
+    safe_at_of_good(tys, p, g, fuel, λ vs h io ds rd cd pre ld => {
+        have invS = inv_start(tys, p.strs, sl, sig, h, io, vs, ds, rd, cd, ld);
+        have hds: (ds.len() = sig.params.len()) = sound_call_spec::dyn_coded_len(tys, ds, sig.params, cd);
+        let m0 = Mach(h, REnv(Cell::args(tys, sig.params, vs), Nil), io);
+        let yld0: List<Cell(tys)> → Mach(tys) → Ran(tys) = λ _ m => Done(Answer(Nil, m.heap, m.io));
+        have cdS: CodedAll(tys, st0, Env::start(tys, ds)) =
+            ⟨hds, ⟨refl, λ l lt => invS.proof.coded(l, lt, bs_start_live(tys, p.strs, sig, l, bs_lt_plus0(l, sig.params.len(), lt)))⟩⟩;
+        have astS: ArgStable(tys, ds, st0, Env::start(tys, ds), Nil) = λ i lt _ _ => bs_env_start_lvl(tys, ds, i, bs_lt_of_eq(i, sig.params.len(), ds.len(), lt, hds));
+        have yafS: YieldAtomsFree(sig, c0) = bs_yaf_of(sig, c0, λ yd hy _ _ => absurd(trans(sym(p3.left), hy)));
+        have cbS: YieldOk(tys, p, g, fuel, vs, h, io, ds, st0, Env::start(tys, ds), m0, c0.yld, λ _ => Nil, p.w(g, ds), λ _ => True, yld0) =
+            λ yd hy _ _ _ _ _ _ _ _ _ => absurd(trans(sym(p3.left), hy));
+        have holdS: c0.owes.Holds(tys, Prog::ctx(tys, p, g, ds), body, Env::start(tys, ds), λ _ => True) =
+            j(sym(p3.right), λ c _ => c.owes.Holds(tys, Prog::ctx(tys, p, g, ds), body, Env::start(tys, ds), λ _ => True), due(ds, cd, pre));
+        have good: RanGood(tys, p, g, fuel, vs, h, io, ds, (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io)) =
+            body_sound(tys, p, sl, pc, jsd(p.strs), g, fuel, callees, hpf, vs, h, io, ds, hds, body,
+                st0, c0, Env::start(tys, ds), m0, invS.witness, p2.proof.left, invS.proof, bs_start_static(tys, p.strs, sig, invS.proof.wf), cdS, refl, refl,
+                Nil, astS, λ k _ => refl, yafS, λ _ => Nil, p.w(g, ds), sym(pin(g, hpf, ds)), λ _ => refl, λ _ => True, holdS, yld0, cbS);
+        j(sym(bs_run_fn(tys, p, fuel, g, vs, h, io, hpf)), λ r _ => RanGood(tys, p, g, fuel, vs, h, io, ds, r), good)
+    })
+}
+
+// `check_sound`, given the join's proof.
+theorem check_sound_of(tys: Nat → Type, jsd: (strs: Strs(tys)) → JoinSoundT(tys, strs)): CheckSound(tys, checker::check(tys)) {
+    λ p sl pin pc g d hc due fuel callees =>
+        (match p.prim(g) as λ b => p.prim(g) = b →
+            (match b as λ _ => Option<Owes> {
+                True => Sig::reads_only(tys, p.strs, (p.fns(g)).sig).then(Some(OEnd)),
+                False => match (p.fns(g)).verdict(tys, p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g) as λ _ => Option<Owes> { VOk(cr) => Some(cr.owes), VNo(_) => None },
+            }) = Some(d) → SafeAt(tys, p, g, fuel)
+        {
+            True => λ hpt h => prim_safe_at(tys, p, sl, pc, g, fuel, hpt, (bool_then_some(Sig::reads_only(tys, p.strs, (p.fns(g)).sig), Some(OEnd), d, h)).left),
+            False => λ hpf h => {
+                have ex = bs_vd_owes((p.fns(g)).verdict(tys, p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g), d, h);
+                bs_check_fn(tys, jsd, p, sl, pin, pc, g, fuel, callees, hpf, ex.witness, ex.proof.left,
+                    λ args c pr => j(sym(ex.proof.right), λ x _ => x.Due(tys, Prog::ctx(tys, p, g, args), p.fns(g)), due(args, c, pr)))
+            },
+        })(refl, hc)
+}
+
+// §26 `check_sound`: the checker is sound.
+theorem check_sound(tys: Nat → Type): CheckSound(tys, checker::check(tys)) { check_sound_of(tys, λ strs => join_sound(tys, strs)) }

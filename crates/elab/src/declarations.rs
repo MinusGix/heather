@@ -1711,6 +1711,46 @@ impl DeclarationsMut<'_> {
                 return err("a member needs a name after `::`", decl.span);
             }
         }
+        if let Some(rv) = &decl.return_view {
+            match rv {
+                heather_syntax::ReturnView::Elided => {
+                    if !decl.params.iter().any(|p| !p.implicit) {
+                        return err(
+                            format!(
+                                "elided returned view `→ &T` on `{}` needs an explicit parameter to borrow from",
+                                decl.name
+                            ),
+                            decl.result.span,
+                        );
+                    }
+                }
+                heather_syntax::ReturnView::Places(places) => {
+                    if places.is_empty() {
+                        return err(
+                            "returned-view region `&{…}` must name at least one parameter or place",
+                            decl.result.span,
+                        );
+                    }
+                    for place in places {
+                        let Some(root) = heather_syntax::place_root(place) else {
+                            return err(
+                                "a returned-view region `&{…}` names a parameter or a place of one (`x`, `x.f`, `x[lo..hi]`)",
+                                place.span,
+                            );
+                        };
+                        if !decl.params.iter().any(|p| p.name == root) {
+                            return err(
+                                format!(
+                                    "returned-view region `&{{…}}` names `{root}`, which is not a parameter of `{}`",
+                                    decl.name
+                                ),
+                                place.span,
+                            );
+                        }
+                    }
+                }
+            }
+        }
         // Reserve the goal prefix *before* anything is elaborated: the
         // telescope and result type are elaborated first and their types end
         // up embedded in the emitted term, so they must live in the same
@@ -2099,6 +2139,7 @@ impl DeclarationsMut<'_> {
                     implicit: true,
                     is_type: true,
                     is_self: false,
+                    mode: Default::default(),
                     skel: None,
                     solver: None,
                     default: None,
@@ -2108,6 +2149,7 @@ impl DeclarationsMut<'_> {
                     implicit: p.implicit,
                     is_type: false,
                     is_self: p.is_self,
+                    mode: p.mode,
                     // The parameter's own domain skeleton — what argument
                     // lambdas are checked against and what suppresses
                     // bare-reference insertion at this argument (§5.3/§6.1).

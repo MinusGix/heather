@@ -1,0 +1,88 @@
+// The invariant after a join (docs/language/ownership-design.md §3): the
+// taken arm's, read through the join's state (`sound_join_defs`), field by
+// field (`sound_join_objs`, `sound_join_views`, `sound_join_apart`), from
+// what the meet gives (`join_cls`) and the static facts of both arms
+// (`meet_static`).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_defs;
+import sound_meet;
+import sound_static;
+import sound_static_meet;
+import sound_join_defs;
+import sound_join_cls;
+import sound_join_objs;
+import sound_join_views;
+import sound_join_apart;
+
+// The state after the join is checked and related to the state before it.
+theorem join_static(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    tk: Bool, yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt,
+    ji: JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1)):
+    StaticOk(tys, strs, sg, s1) ∧ ArmRel(s0, s1)
+{
+    (match tk as λ b => CSt::meet(s0, Yd::pick(b, yT, yU), Yd::pick(b, yU, yT)) = Some(s1) → StaticOk(tys, strs, sg, s1) ∧ ArmRel(s0, s1) {
+        True => λ hm => meet_static(tys, strs, sg, s0, yT, yU, s1, ji.ok0, ji.okT, ji.okU, ji.rT, ji.rU, ji.npT, ji.npU, hm),
+        False => λ hm => meet_static(tys, strs, sg, s0, yU, yT, s1, ji.ok0, ji.okU, ji.okT, ji.rU, ji.rT, ji.npU, ji.npT, hm),
+    })(ji.hm)
+}
+
+theorem join_sound(tys: Nat → Type, strs: Strs(tys)): JoinSoundT(tys, strs) {
+    λ sl h0 act vs0 ds0 sg s0 e m obj_ref0 tk yT yU eT mT objT s1 ji => {
+        have cl = join_cls(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji);
+        have st = join_static(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji);
+        have ok1 = st.left;
+        have rel1 = st.right;
+        InvAt(
+            wf := ok1.wf,
+            e_na := cl.e1_na,
+            e_nd := cl.e1_nd,
+            m_na := cl.m1_na,
+            m_nd := cl.m1_nd,
+            act_h0 := ji.invT.act_h0,
+            h_frame := ji.invT.h_frame,
+            h_kept := ji.invT.h_kept,
+            act_apart := ji.invT.act_apart,
+            h_lent_fits := ji.invT.h_lent_fits,
+            coded := jf_coded(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            real := j_real(s0, tk, yT, yU, ji.invT.real),
+            obj_live := jf_obj_live(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            obj_plain_arg := jf_obj_plain_arg(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            obj_apart := jf_obj_apart(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            obj_own_whole := jf_obj_own_whole(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            cell_plain := jf_cell_plain(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            cell_hold := jf_cell_hold(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            cell_view := jf_cell_view(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            agree_plain := jf_agree_plain(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            agree_refer := jf_agree_refer(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            views_apart := jf_views_apart(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1),
+            children_apart := jf_children_apart(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            plain_write_fits := jf_plain_write_fits(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            write_view_fit := jf_write_view_fit(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            plain_view_no_ref := jf_plain_view_no_ref(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            hold_view_fit := jf_hold_view_fit(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            write_real := jf_write_real(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            real_uniq := jf_real_uniq(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            real_view := jf_real_view(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+            plain_view_has_none := jf_plain_view_has_none(tys, strs, sl, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1, ji, cl, ok1, rel1),
+        )
+    }
+}

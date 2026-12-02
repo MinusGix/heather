@@ -1,0 +1,61 @@
+// `placement_sound` and the end-to-end theorem (lib/lang/ownership/placement_top.hthr,
+// placement_sound.hthr), cited as a client would: every program `place`
+// answers runs on the bytes level as on level 2, and a checked one's code
+// meets `EndToEnd`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import placement;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_scope;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64;
+import function_ir_lower;
+import linux_world;
+import placement_seam;
+import placement_top;
+import placement_sound;
+import omega;
+import list_window;
+import place_complete;
+
+theorem placement_sound_cited(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), prim: Nat → Bool): PlacementSoundAll(tys, strs, w, prim) {
+    placement_top::placement_sound(tys, strs, w, prim)
+}
+
+theorem end_to_end_cited<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
+    pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)), placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    ownership_end_to_end<M>(tys, strs, w, pres, need, prim, reaches, fs, sl, laid, pc, placed, hplace, placement, program, lowered, fetch, data, last, origin, stack, top, spans,
+        blocks)
+}
+
+theorem place_complete_cited(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool): PlaceComplete(tys, strs, prim) {
+    place_complete::place_complete(tys, strs, prim)
+}

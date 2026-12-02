@@ -302,6 +302,9 @@ impl Inference<'_> {
         if let Some(part) = statements::mut_call_part(self.0, cx, e) {
             return part;
         }
+        if let Some(call) = crate::path_calls::PathCalls(self.0).read(cx, e) {
+            return call;
+        }
         let (term, ty, level) = self.elab_infer_written(cx, e, expected)?;
         Ok((self.reduced_decision(cx, e, term), ty, level))
     }
@@ -591,6 +594,15 @@ impl Inference<'_> {
         {
             return self.elab_squash_ind(cx, &args[0], &args[1], &args[2]);
         }
+        if let ExprKind::App { head, args, .. } = &e.kind
+            && args.len() == 1
+            && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::COPY)
+        {
+            return self.elab_infer_written(cx, &args[0], expected);
+        }
+        if crate::path_calls::PathCalls::has_move_arg(e) {
+            return crate::path_calls::PathCalls(self.0).move_call(cx, e, e.span);
+        }
         if let ExprKind::App {
             head,
             args,
@@ -793,6 +805,33 @@ impl Inference<'_> {
                 }
                 false => vec::elab_nth(self.0, cx, recv, idx, e.span),
             },
+            ExprKind::Slice { recv, lo, hi } => {
+                let start = lo
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_else(|| Expr { kind: ExprKind::Num(heather_syntax::Numeral::ZERO), span: e.span });
+                let end = hi.as_deref().cloned().unwrap_or_else(|| Expr {
+                    kind: ExprKind::Dot {
+                        recv: recv.clone(),
+                        name: "len".into(),
+                        tyargs: vec![],
+                        args: Some(vec![]),
+                        named: vec![],
+                    },
+                    span: e.span,
+                });
+                let call = Expr {
+                    kind: ExprKind::Dot {
+                        recv: recv.clone(),
+                        name: "window".into(),
+                        tyargs: vec![],
+                        args: Some(vec![start, end]),
+                        named: vec![],
+                    },
+                    span: e.span,
+                };
+                self.elab_infer_written(cx, &call, expected)
+            }
             ExprKind::Dot {
                 recv,
                 name,
@@ -1703,7 +1742,7 @@ impl Inference<'_> {
             }
             // Rule 2 again, in inference position: a bound `refl` is the
             // binding, and only an unbound one is the form.
-            ExprKind::Refl if self.shadowed(cx, "refl") => self.elab_infer(
+            ExprKind::Refl if self.refl_shadowed(cx) => self.elab_infer(
                 cx,
                 &Expr {
                     kind: ExprKind::Var("refl".to_string()),

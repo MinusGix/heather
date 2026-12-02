@@ -192,6 +192,10 @@
         "named": true
       },
       {
+        "type": "tuple_expression",
+        "named": true
+      },
+      {
         "type": "type_application_expression",
         "named": true
       },
@@ -401,6 +405,10 @@
       "types": [
         {
           "type": "_expression",
+          "named": true
+        },
+        {
+          "type": "lent_argument",
           "named": true
         },
         {
@@ -1985,6 +1993,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "slice_range",
+            "named": true
           }
         ]
       },
@@ -3116,6 +3128,10 @@
           {
             "type": "declaration_type_application",
             "named": true
+          },
+          {
+            "type": "return_tuple",
+            "named": true
           }
         ]
       }
@@ -3130,6 +3146,10 @@
         },
         {
           "type": "requires_clause",
+          "named": true
+        },
+        {
+          "type": "returned_view",
           "named": true
         },
         {
@@ -3798,6 +3818,10 @@
         "types": [
           {
             "type": "_expression",
+            "named": true
+          },
+          {
+            "type": "slice_range",
             "named": true
           }
         ]
@@ -4805,6 +4829,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "slice_range",
+            "named": true
           }
         ]
       },
@@ -5040,6 +5068,32 @@
     }
   },
   {
+    "type": "lent_argument",
+    "named": true,
+    "fields": {
+      "place": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "live_path_mode",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "let_statement",
     "named": true,
     "fields": {
@@ -5133,9 +5187,18 @@
         {
           "type": "destructure_pattern",
           "named": true
+        },
+        {
+          "type": "tuple_pattern",
+          "named": true
         }
       ]
     }
+  },
+  {
+    "type": "live_path_mode",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "match_arm",
@@ -5958,6 +6021,10 @@
       "required": true,
       "types": [
         {
+          "type": "live_path_mode",
+          "named": true
+        },
+        {
           "type": "parameter_name",
           "named": true
         }
@@ -6579,6 +6646,72 @@
     "fields": {}
   },
   {
+    "type": "return_tuple",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "return_tuple_component",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "return_tuple_component",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "returned_view",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "returned_view",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "rewrite_statement",
     "named": true,
     "fields": {
@@ -6667,6 +6800,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "slice_range",
+    "named": true,
+    "fields": {
+      "end": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "start": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -7052,6 +7211,40 @@
         },
         {
           "type": "unfolding_clause",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "_pattern",
+          "named": true
+        },
+        {
+          "type": "named_pattern",
           "named": true
         }
       ]
@@ -8210,6 +8403,10 @@
   },
   {
     "type": "mk",
+    "named": false
+  },
+  {
+    "type": "move",
     "named": false
   },
   {

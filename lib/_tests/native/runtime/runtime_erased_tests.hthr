@@ -1,0 +1,353 @@
+// Probes for erased parameters of a `runtime fn` (issues/runtime-erased-parameters.md,
+// issues/runtime-erased-pure-shadow.md, issues/runtime-record-calls-erased.md):
+// a parameter whose type is a proposition (`∥P∥`) or `Erased<A>` is no word
+// of the code, wherever it stands, and what the generator publishes holds at
+// every value of it. Nothing here is proved by hand: each theorem restates or
+// reads what the generator published. Nothing imports this module.
+import runtime_data;
+import function_ir_eval;
+import function_ir_run;
+import rt_file_loop;
+
+fn w(n: Nat) → BitVec(64) { BitVec::ofNat(n) }
+fn b(n: Nat) → BitVec(8) { BitVec::ofNat(n) }
+
+// ---------------------------------------------------------------------------
+// A laid record's reader and writer taking proofs
+
+laid record Slots { n: u64, heap: [u64; 4] }
+
+// The proof between two words: the code takes the span, its length word,
+// `i` and `k`, and nothing for `inside`.
+runtime fn Slots::get(self s: Slots, i: u64, inside: ∥i.toNat() < 4∥ := bv_omega, k: u64) → u64 {
+    s.heap.at(i) + k
+}
+
+// The proofs last, as a window's are: the element it replaced.
+runtime fn Slots::set(mut self s: Slots, i, x: u64, inside: ∥i.toNat() < 4∥ := bv_omega) → u64 {
+    let old = s.heap.at(i);
+    s.heap := s.heap.put(i, x);
+    old
+}
+
+// `n` 9, the heap `[1, 2, 3, 4]`, little-endian words.
+fn SLOTS() → List<u8> {
+    [b(9), b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(1), b(0), b(0), b(0), b(0), b(0), b(0), b(0),
+     b(2), b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(3), b(0), b(0), b(0), b(0), b(0), b(0), b(0),
+     b(4), b(0), b(0), b(0), b(0), b(0), b(0), b(0)]
+}
+
+// The code takes no word for a proof.
+fn get_code() → (List<u8> → u64 → u64 → u64 → Mutated<List<u8>, u64>) { Slots::get::bytes }
+
+fn set_code() → (List<u8> → u64 → u64 → u64 → Mutated<List<u8>, u64>) { Slots::set::bytes }
+
+// At literal indexes it computes: element 2 is 3, and 3 + 10.
+theorem slots_get_runs(): Slots::get::bytes(SLOTS(), w(40), w(2), w(10)).value = w(13) { refl }
+
+// The store answers the old element and leaves the new one.
+theorem slots_set_runs(): Slots::set::bytes(SLOTS(), w(40), w(1), w(7)).value = w(2) ∧
+    Slots::get::bytes(Slots::set::bytes(SLOTS(), w(40), w(1), w(7)).after, w(40), w(1), w(0)).value = w(7) {
+    ⟨refl, refl⟩
+}
+
+// What it publishes, at an open index and an open proof: the theorem takes
+// the proof where the function does, and the code does not.
+theorem slots_get_held(own: List<u8>, s: Slots, length, i: u64, inside: ∥i.toNat() < 4∥, k: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get(s, i, k, inside := inside) = Slots::get::bytes(own, length, i, k).value {
+    Slots::get::runs_held(own, s, length, i, inside, k, holds).value
+}
+
+theorem slots_set_held(own: List<u8>, s: Slots, length, i, x: u64, inside: ∥i.toNat() < 4∥, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::set(s, i, x, inside := inside).value = Slots::set::bytes(own, length, i, x).value ∧
+    rt_held::Stored::Holds(Slots::stored(), Slots::set::bytes(own, length, i, x).after, length, Slots::set(s, i, x, inside := inside).after) {
+    let ran = Slots::set::runs_held(own, s, length, i, x, inside, holds);
+    ⟨ran.value, ran.holds⟩
+}
+
+// In a checking position: a caller's proof is found where the call is
+// written, from its own test, and the theorem is read at it.
+theorem slots_get_tested(own: List<u8>, s: Slots, length, i: u64, h: i < 4, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get(s, i, 0) = Slots::get::bytes(own, length, i, 0).value {
+    let found: ∥i.toNat() < 4∥ = bv_omega;
+    Slots::get::runs_held(own, s, length, i, found, 0, holds).value
+}
+
+// ---------------------------------------------------------------------------
+// A proof about a record's parameter: its type names an ambient word
+
+laid record Ring(cap: u64) { head: u64, items: [u64; cap.toNat()] }
+
+runtime fn Ring::peek({cap: u64}, self r: Ring(cap), i: u64, inside: ∥i.toNat() < cap.toNat()∥ := bv_omega) → u64 { r.items.at(i) }
+
+theorem ring_peek_runs(): Ring::peek::bytes([b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(5), b(0), b(0), b(0), b(0), b(0), b(0), b(0),
+    b(6), b(0), b(0), b(0), b(0), b(0), b(0), b(0)], w(24), w(2), w(1)).value = w(6) { refl }
+
+theorem ring_peek_held(cap: u64, own: List<u8>, r: Ring(cap), length, i: u64, inside: ∥i.toNat() < cap.toNat()∥,
+    holds: rt_held::Stored::Holds(Ring::stored(cap), own, length, r)):
+    Ring::peek(r, i, cap := cap, inside := inside) = Ring::peek::bytes(own, length, cap, i).value {
+    Ring::peek::runs_held(cap, own, r, length, i, inside, holds).value
+}
+
+// ---------------------------------------------------------------------------
+// Erased data: a generation the meaning reads and the code does not take
+
+// The element, where the generation the caller holds is the record's: the
+// meaning keeps `g`, the code has no word for it.
+runtime fn Slots::get_at(self s: Slots, g: Erased<u64>, i: u64, inside: ∥i.toNat() < 4∥ := bv_omega) → u64 { s.heap.at(i) }
+
+fn get_at_code() → (List<u8> → u64 → u64 → Mutated<List<u8>, u64>) { Slots::get_at::bytes }
+
+theorem slots_get_at_runs(): Slots::get_at::bytes(SLOTS(), w(40), w(3)).value = w(4) { refl }
+
+// At every generation, a neutral one.
+theorem slots_get_at_held(own: List<u8>, s: Slots, length: u64, g: Erased<u64>, i: u64, inside: ∥i.toNat() < 4∥,
+    holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get_at(s, g, i, inside := inside) = Slots::get_at::bytes(own, length, i).value {
+    Slots::get_at::runs_held(own, s, length, g, i, inside, holds).value
+}
+
+// ---------------------------------------------------------------------------
+// Negative controls
+
+// A function that branches on an erased parameter computes with it.
+// expect-error: an erased parameter (`Erased<A>`) used as runtime data
+runtime fn Slots::by_gen(self s: Slots, g: Erased<u64>) → u64 { if g.value < 3 { s.n } else { 0 } }
+
+// One that answers it.
+// expect-error: an erased parameter (`Erased<A>`) used as runtime data
+runtime fn Slots::gen_of(self s: Slots, g: Erased<u64>) → u64 { g.value }
+
+// A call whose proof is missing: no test bounds the index.
+// expect-error: was left to its default
+fn get_untested(s: Slots, i: u64) → u64 { s.get(i, 0) }
+
+// A call of a function of the record whose proof is missing, in a function
+// of the record: no test bounds the index.
+// expect-error: was left to its default
+runtime fn Slots::get_unbounded(self s: Slots, i: u64) → u64 { s.get(i, 0) }
+
+// A loop over an erased parameter waits for the loop combinator.
+// expect-error: a loop that takes an erased parameter
+runtime fn Slots::sum_from(self s: Slots, i, acc: u64, g: Erased<u64>) → u64 decreases (4 - i).toNat() {
+    if h: i < 4 { s.sum_from(i + 1, acc + s.heap.at(i), g) } else { acc }
+}
+
+// ---------------------------------------------------------------------------
+// A function of the record calling one of the record that takes a proof
+// (issues/runtime-record-calls-erased.md): the callee is written out over
+// its record, `T::n::words`, a function of the record and the code's words
+// alone, which the caller's mark names; what the mark owes is
+// `T::n::runs_words`, which takes no proof. The code calls `T::n::bytes`
+// and passes nothing for the proof.
+
+// What the callee publishes beside `runs_held`: its function written out,
+// which is `Slots::get` at every proof (by conversion), and its code's
+// agreement with it.
+fn get_words_code() → (Slots → u64 → u64 → Mutated<Slots, u64>) { Slots::get::words }
+
+theorem slots_get_written(s: Slots, i, k: u64, p: ∥i.toNat() < 4∥): Slots::get::words(s, i, k) = Mutated(s, Slots::get(s, i, k, inside := p)) { refl }
+
+theorem slots_set_written(s: Slots, i, x: u64, p: ∥i.toNat() < 4∥): Slots::set::words(s, i, x) = Slots::set(s, i, x, inside := p) { refl }
+
+theorem slots_get_words_held(own: List<u8>, s: Slots, length, i, k: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get::words(s, i, k).value = Slots::get::bytes(own, length, i, k).value {
+    Slots::get::runs_words(own, s, length, i, k, holds).value
+}
+
+// At literal operands the proof is found from the literals.
+runtime fn Slots::get_first(self s: Slots) → u64 { s.get(0, 0) }
+
+theorem slots_get_first_runs(): Slots::get_first::bytes(SLOTS(), w(40)).value = w(1) { refl }
+
+theorem slots_get_first_held(own: List<u8>, s: Slots, length: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get_first(s) = Slots::get_first::bytes(own, length).value {
+    Slots::get_first::runs_held(own, s, length, holds).value
+}
+
+// In a checking position, at an open index: the proofs are found from the
+// caller's own test, a reader's and a writer's, the second after the first
+// changed nothing.
+runtime fn Slots::bump(mut self s: Slots, i: u64) → u64 {
+    if h: i < 4 {
+        let v = s.get(i, 0);
+        s.set(i, v + 1)
+    } else { 0 }
+}
+
+// Element 2 is 3: the store answers it and leaves 4.
+theorem slots_bump_runs(): Slots::bump::bytes(SLOTS(), w(40), w(2)).value = w(3) ∧
+    Slots::get::bytes(Slots::bump::bytes(SLOTS(), w(40), w(2)).after, w(40), w(2), w(0)).value = w(4) ∧
+    Slots::bump::bytes(SLOTS(), w(40), w(9)) = Mutated(SLOTS(), w(0)) {
+    ⟨refl, ⟨refl, refl⟩⟩
+}
+
+theorem slots_bump_held(own: List<u8>, s: Slots, length, i: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::bump(s, i).value = Slots::bump::bytes(own, length, i).value ∧
+    rt_held::Stored::Holds(Slots::stored(), Slots::bump::bytes(own, length, i).after, length, Slots::bump(s, i).after) {
+    let ran = Slots::bump::runs_held(own, s, length, i, holds);
+    ⟨ran.value, ran.holds⟩
+}
+
+// A caller that takes the proof itself and passes it on is written out in
+// turn, its mark naming the callee's function written out; and its own
+// caller compiles.
+runtime fn Slots::get_on(self s: Slots, i: u64, inside: ∥i.toNat() < 4∥ := bv_omega) → u64 { s.get(i, 10) }
+
+theorem slots_get_on_written(s: Slots, i: u64, p: ∥i.toNat() < 4∥): Slots::get_on::words(s, i) = Mutated(s, Slots::get_on(s, i, inside := p)) { refl }
+
+runtime fn Slots::get_last(self s: Slots) → u64 { s.get_on(3) }
+
+theorem slots_get_last_runs(): Slots::get_last::bytes(SLOTS(), w(40)).value = w(14) { refl }
+
+theorem slots_get_last_held(own: List<u8>, s: Slots, length: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get_last(s) = Slots::get_last::bytes(own, length).value {
+    Slots::get_last::runs_held(own, s, length, holds).value
+}
+
+// An erased datum passed on: the caller holds a generation and hands it
+// over, and neither's code has a word for it.
+runtime fn Slots::get_at_first(self s: Slots, g: Erased<u64>) → u64 { s.get_at(g, 0) }
+
+theorem slots_get_at_first_runs(): Slots::get_at_first::bytes(SLOTS(), w(40)).value = w(1) { refl }
+
+theorem slots_get_at_first_held(own: List<u8>, s: Slots, length: u64, g: Erased<u64>, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::get_at_first(s, g) = Slots::get_at_first::bytes(own, length).value {
+    Slots::get_at_first::runs_held(own, s, length, g, holds).value
+}
+
+// ---------------------------------------------------------------------------
+// A function of words taking a proof (issues/runtime-erased-pure-shadow.md):
+// compiled from its reflection written out, `f::words`, a function of the
+// words alone; what is published of `f` holds at every proof.
+
+runtime fn erased_div(n, d: u64, nonzero: ∥0 < d.toNat()∥ := bv_omega) → u64 { n / d }
+
+// The code's function takes the two words and nothing for the proof.
+fn erased_div_code() → (u64 → u64 → u64) { erased_div::words }
+
+// At literal words the program computes.
+theorem erased_div_runs(): program_eval(erased_div::program, 0, [w(17), w(5)]) = w(3) { refl }
+
+// At open words and an open proof.
+theorem erased_div_agrees(n, d: u64, p: ∥0 < d.toNat()∥): program_eval(erased_div::program, 0, [n, d]) = erased_div(n, d, nonzero := p) {
+    erased_div::agrees(n, d, p)
+}
+
+// The pin, at every proof: the reflection's meaning is the function.
+theorem erased_div_pinned(n, d: u64, p: ∥0 < d.toNat()∥): erased_div::words(n, d) = erased_div(n, d, nonzero := p) {
+    erased_div::reflects(n, d, p)
+}
+
+// An erased datum first, of a type with no layout, beside a word.
+runtime fn erased_pick(g: Erased<List<Nat>>, x: u64) → u64 { x + 1 }
+
+fn erased_pick_code() → (u64 → u64) { erased_pick::words }
+
+theorem erased_pick_agrees(g: Erased<List<Nat>>, x: u64): program_eval(erased_pick::program, 0, [x]) = erased_pick(g, x) { erased_pick::agrees(g, x) }
+
+// Two proofs around a branch: a value bound, a branch on a `Bool`.
+runtime fn erased_clamp(lo: u64, p: ∥lo.toNat() < 100∥, x: u64, q: ∥x.toNat() < 200∥) → u64 {
+    let y = x + lo;
+    if y < 150 { y } else { 150 }
+}
+
+theorem erased_clamp_runs(): program_eval(erased_clamp::program, 0, [w(10), w(20)]) = w(30) ∧ program_eval(erased_clamp::program, 0, [w(90), w(100)]) = w(150) {
+    ⟨refl, refl⟩
+}
+
+theorem erased_clamp_agrees(lo: u64, p: ∥lo.toNat() < 100∥, x: u64, q: ∥x.toNat() < 200∥):
+    program_eval(erased_clamp::program, 0, [lo, x]) = erased_clamp(lo, p, x, q) {
+    erased_clamp::agrees(lo, p, x, q)
+}
+
+// A compiled caller passes a found proof: its code passes no word for it.
+// At a literal divisor the proof is found from the literal.
+runtime fn half_of(n: u64) → u64 { erased_div(n, 2) }
+
+theorem half_of_runs(): program_eval(half_of::program, 1, [w(9)]) = w(4) { refl }
+
+theorem half_of_agrees(n: u64): program_eval(half_of::program, 1, [n]) = half_of(n) { half_of::agrees(n) }
+
+// Its program is it and the callee's function of its words: the caller
+// takes one word, the callee two, and nothing for the proof.
+theorem half_of_table(): half_of::program.len() = 2 ∧ half_of::arities = [1, 2] { ⟨refl, refl⟩ }
+
+// In a checking position: the proof is found from the caller's own test,
+// at an open divisor.
+runtime fn safe_div(n, d: u64) → u64 { if h: 0 < d { erased_div(n, d) } else { 0 } }
+
+theorem safe_div_runs(): program_eval(safe_div::program, 1, [w(17), w(5)]) = w(3) ∧ program_eval(safe_div::program, 1, [w(17), w(0)]) = w(0) {
+    ⟨refl, refl⟩
+}
+
+theorem safe_div_agrees(n, d: u64): program_eval(safe_div::program, 1, [n, d]) = safe_div(n, d) { safe_div::agrees(n, d) }
+
+// A caller that takes a proof itself and passes it on.
+runtime fn erased_div_twice(n, d: u64, nonzero: ∥0 < d.toNat()∥ := bv_omega) → u64 { erased_div(erased_div(n, d), d) }
+
+theorem erased_div_twice_runs(): program_eval(erased_div_twice::program, 1, [w(100), w(3)]) = w(11) { refl }
+
+theorem erased_div_twice_agrees(n, d: u64, p: ∥0 < d.toNat()∥): program_eval(erased_div_twice::program, 1, [n, d]) = erased_div_twice(n, d, nonzero := p) {
+    erased_div_twice::agrees(n, d, p)
+}
+
+// A function of a laid record calling one of words that takes a proof:
+// the call passes the record's field, and no word for the proof.
+runtime fn Slots::halve(self s: Slots) → u64 { erased_div(s.n, 2) }
+
+theorem slots_halve_runs(): Slots::halve::bytes(SLOTS(), w(40)).value = w(4) { refl }
+
+theorem slots_halve_held(own: List<u8>, s: Slots, length: u64, holds: rt_held::Stored::Holds(Slots::stored(), own, length, s)):
+    Slots::halve(s) = Slots::halve::bytes(own, length).value {
+    Slots::halve::runs_held(own, s, length, holds).value
+}
+
+// Negative controls.
+
+// A function of words answering its erased value computes with it.
+// expect-error: an erased parameter (`Erased<A>`) used as runtime data
+runtime fn erased_value(g: Erased<u64>, x: u64) → u64 { g.value + x }
+
+// A call whose proof is missing: nothing bounds the divisor.
+// expect-error: was left to its default
+runtime fn div_untested(n, d: u64) → u64 { erased_div(n, d) }
+
+// A loop that takes a proof waits for the loop combinator.
+// expect-error: it is a loop or a recursion
+runtime fn erased_count(n: u64, p: ∥n.toNat() < 10∥, acc: u64) → u64 decreases n.toNat() {
+    if h: 0 < n { erased_count(n - 1, bv_omega, acc + 1) } else { acc }
+}
+
+// A function over a span taking a proof: written out as a function of a
+// `Bytes(n)` is, its run stated against it at every proof.
+runtime fn List::erased_put(mut self s: List<u8>, n, i: u64, inside: ∥i < n∥ := bv_omega, x: u64) → u64 {
+    s.put_u64_be_within(n, i, x);
+    1
+}
+
+// Its code takes the span, its length word, `i` and `x`.
+fn erased_put_code() → (List<u8> → u64 → u64 → u64 → Mutated<List<u8>, u64>) { List::erased_put::bytes }
+
+// Its program: it and what its store reaches.
+theorem erased_put_program(): List::erased_put::program.len() = 3 { refl }
+
+// At literal bytes: the word stored big-endian from byte 1.
+theorem erased_put_bytes(): List::erased_put::bytes([b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(0)], w(10), w(1), w(258)) =
+    Mutated([b(0), b(0), b(0), b(0), b(0), b(0), b(0), b(1), b(2), b(0)], w(1)) { refl }
+
+// At an open span, open words and an open proof.
+theorem erased_put_runs(span: List<u8>, rest: List<List<u8>>, place, n, i: u64, p: ∥i < n∥, x: u64):
+    program_run(List::erased_put::program, Cons(span, rest), 2, [place, n, i, x]) = FTm::end_of(rest, List::erased_put(span, n, i, x, inside := p)) {
+    List::erased_put::runs_over(span, rest, place, n, i, x, p)
+}
+
+// ---------------------------------------------------------------------------
+// A `Bytes(n)`: a proof in the middle, and an erased datum
+
+runtime fn erased_byte({n: u64}, self s: Bytes(n), g: Erased<u64>, i: u64, inside: ∥i < s.len()∥ := bv_omega, k: u64) → u64 { ↑s.at(i) + k }
+
+// The code takes the span, its length word, `i` and `k`.
+fn erased_byte_code() → (List<u8> → u64 → u64 → u64 → Mutated<List<u8>, u64>) { erased_byte::bytes }
+
+theorem erased_byte_runs(): erased_byte::bytes([b(5), b(6), b(7)], w(3), w(1), w(10)).value = w(16) { refl }

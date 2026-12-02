@@ -302,7 +302,11 @@ Under the default setup such theorems take the windows' disjointness as a
 hypothesis, discharged per program by the laws above; under `nh-ownership`
 the judgment discharges it once (the `Unique` fact,
 `facts-on-demand-design` §7). The line arena avoids the question by writing
-each cell once; a growing vector cannot.
+each cell once; a growing vector cannot. Over typed handles (`arena_handles.hthr`,
+`ownership-design.md` §10.7 "Built") the hypothesis is gone: a window is
+valid by a key into erased claims, two valid windows of different keys are
+apart, and a window used after the reset that ended it has no proof of
+validity, so its use is refused.
 
 **Exhaustion.** `Full` is an answer, not an exit: a function has no exit.
 A Rust caller that receives it lends a larger span and calls again (an
@@ -400,8 +404,19 @@ build settled or changed against the text above:
 ## 6. Several written spans
 
 `rt_file.hthr`'s computations write one span and read others; a call lends
-windows of them (`FTm::Lend`), and two views of one buffer are lowered only
-when the written one is the buffer's only view (`views-of-one-buffer-apart`).
+windows of them (`FTm::Lend`). FunctionIR lowers views of one buffer, any
+of them written, where the path knows them apart, and puts every written
+window back (`views-of-one-buffer-apart`). A `runtime fn` lends a window
+to read of the span the call writes beside the written window
+(`rt-window-of-the-written-span`, 2026-11-25): the reflector emits both as
+views of span 0, the meaning reads the window to read off the span as it
+is at the call, and the function compiler refuses the call where the path
+does not order the windows' bounds (`runtime_span_split_tests.hthr`:
+`shift_at` with `mid` open, `shift_two` at a literal, `shift_gap` ordered
+by a comparison, `shift_over` and `shift_backwards` refused by name).
+Two *written* windows of the written span (`split_at_mut` with both
+halves written) are not said in `rt`: the callee would write two spans,
+and an `FTm` computation writes one (below; `rt-several-written-spans`).
 A program statement lends its first buffers whole
 (`statement-lends-named-buffers`).
 
@@ -410,9 +425,9 @@ together are two windows of one arena. So rung 2 does not wait on two
 written spans. They are wanted when a function is handed two buffers it did
 not allocate and writes both (a `memcpy` between buffers its caller owns,
 ledger row 15; a codec reading one image and writing another). Then the
-meaning threads a list of spans, `put_views` puts back several windows, and
-`Loan::view_written_reads` is stated for a set of windows: the third bullet
-of `views-of-one-buffer-apart`. Four home words per two spans make register
+meaning threads a list of spans. Below it nothing is missing: FunctionIR's
+`put_views` puts back several windows and `Loan::view_windows_reads` is
+stated for any set of them (`views-of-one-buffer-apart`). Four home words per two spans make register
 pressure the first cost (`function-ir-values-in-kept-registers`).
 
 ## 7. The hash map

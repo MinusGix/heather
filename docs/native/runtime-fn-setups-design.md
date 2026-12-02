@@ -262,6 +262,24 @@ A reflector needs (issue `runtime-body-reflection-requests`):
   it, because the pin is proved against `f` by conversion and propositions
   are irrelevant to what `f` returns. Where `f`'s result depends on a proof
   computationally (a `match` on an equality), the reflector refuses.
+
+  *As built (2026-11-24, `issues/runtime-erased-parameters.md`):* a
+  parameter is erased wherever it stands when its type is a proposition
+  (two locals of it convert, so a squash `∥P∥` is one) or `Erased<A>`
+  (data the meaning reads and the code does not carry,
+  `lib/std/core/erased.hthr`). The reflector binds it to no variable, so a
+  use as data is refused by name; a call's erased arguments are dropped at
+  any position. Where the code is the reflection written out (a laid
+  record's function, a `Bytes(n)`'s), the published theorem takes a local
+  for each erased parameter where the function does and the pin is the
+  same conversion at those locals, so it holds at every value of them. A
+  plain function and a span writer that take one are compiled the same
+  way, from the reflection written out (§16.22,
+  `issues/runtime-erased-pure-shadow.md`). A field of a record is erased by the
+  same test, and a proposition is read by its form as well as by
+  irrelevance (an equation, a record of facts): a record of one laid field
+  and erased ones is compiled as its laid field (§16.24,
+  `issues/runtime-record-erased-fields.md`).
 - **Names.** Globals the setup knows are primitives (§7.1) become `Prim`
   nodes. Runtime fns become `Call`s (§9.2). Any other global is a refusal
   ("`Nat::max` is an ordinary fn: mark it `runtime fn`, or the default setup
@@ -2394,3 +2412,204 @@ record, each run and each published statement read at an open span), the
 arena rows of `runtime_ports_tests` (the outcome and the code's two words)
 and `arena_laws_tests` (a caller matching the outcome, and an arm that
 reads a payload `Full` does not carry, refused).
+
+### 16.22 Erased parameters of a plain function and a span writer: compiled written out (built 2026-11-25)
+
+A plain function of words and a span writer that take an erased
+parameter (a proof, an `Erased<A>`, §3.3) were refused: each is compiled
+from the function itself, typed by its own signature (`Setup::compile`'s
+`typed`), and a caller's table lists the callee as a function of its
+words, so neither had room for a parameter the code does not take. They
+are now compiled the way a laid record's function is: from the
+reflection written out.
+
+- **A plain function** (`runtime_erasing`): its reflection is written out
+  as a closed function of the code's words, `f::words :=
+  Setup::of_erased(f, λ xs… => …)`, each node as the meaning reduces to
+  (`RtWriting::value`: an operator's `Op::sem`, a literal's `Tm::lit`, a
+  value bound through `Setup::once`, a branch through `Setup::either`, a
+  convoyed branch through `Tm::convoy`, a record's constructor and
+  projections, an enum's constructor, a call of the table's entry by its
+  global). `instance Compile(f::words)` is the ordinary plain instance at
+  that term, and the world's entry 0 is the term. `f::reflects` states the
+  meaning against `f` at a local for each erased parameter where `f` takes
+  it, by `refl`; `f::agrees` (and `agrees_also`, `agrees_at`) state the
+  program against `f` the same way, each checked by the one conversion of
+  the written-out body against `f`'s (linear in `f`).
+- **A caller** lists `g::words` where `g` published one (`rt_callee`), so
+  the call `g(x, p)` with a found proof reflects as `Call(j, [x])`, and the
+  caller's own pin compares `g(x, p)` with `g::words(x)` (the callee
+  unfolded once per call site). The linker reads `g::words` back to `g`'s
+  tables and instance (`runtime_erased_source`, `runtime_entry_id`), as it
+  reads `T::m::bytes` back to `T::m`.
+- **A span writer** takes the written-out path of a `Bytes(n)`'s function
+  (`runtime_span_publish` with `meant` and `raw`, `f::bytes :=
+  HWorld::of_record(f, …)`, so it needs `import runtime_data;`), and its
+  `f::reflects` and `f::runs_over` are stated against `f` at the erased
+  locals.
+- **A function that takes none publishes exactly what it did**: its mask
+  of erased binders is empty, the theorems' telescopes are
+  `runtime_params_at`'s, and every statement is at `f`.
+
+**Why the shadow failed and this does not.** The shadow tried first,
+`f::erased := f::rt.meaning(world)`, put a meaning where the function
+goes. The instance's pin at a neutral file then compared two meanings at
+`World(…, [])` and `World(…, b)`, argument by argument, failed at the
+file and unfolded both past the conversion budget; linking compared the
+shadow with itself at two worlds the same way and exhausted the
+address-space rail. A written-out term has no world in it: its pin is
+the meaning unfolded once against a λ that names the same globals, the
+conversion an ordinary function's pin already is, and the link meets
+`Global(g::words)` as it meets any callee. No lemma that a function lent
+nothing means the same at every file is needed, since no two meanings
+are compared.
+
+**Not built**, each refused by name: a loop or recursion taking an
+erased parameter (`issues/loops-on-one-combinator.md` round 4); a plain
+function lent a span or taking an enum or a record beside its erased
+parameter, or whose body has a `match` on an enum, a fold or a byte of a
+span (none is written out by `RtWriting` yet). Each is in
+`issues/runtime-erased-written-out-shapes.md`; a function of a laid record
+calling one of the record that takes an erased parameter is §16.23. `compile-x86` states an
+export's agreement at its words, so an export that itself takes an
+erased parameter is not certified yet (its callers are).
+
+Probes: `lib/_tests/native/runtime/runtime_erased_tests.hthr` (a proof
+after the words, an `Erased<List<Nat>>` first, two proofs around a let
+and a branch, each at literal words and open ones; callers finding the
+proof from a literal and from their own test, and one passing its own
+proof on; a record function calling a plain one; a span writer's bytes
+and its run at an open proof; controls: an erased value computed with, a
+missing proof, a loop).
+
+### 16.23 A function of a laid record calling one of the record that takes an erased parameter (built 2026-11-25)
+
+A caller's held meaning names a record callee by its mark,
+`Writer::runs(record, k, λ a ws => T::n(a, ws…))`, and what the mark owes
+is `HWorld::Runs` at every record and every word. With an erased
+parameter there is no proof to hand `T::n` at an arbitrary word, so the
+shape of §16.22's caller was refused one level up. It is taken now the
+same way: the callee is written out, here over its record.
+
+- **The callee** (`runtime_held_words`, `HeldWriting::written`), a
+  function of a laid record that takes an erased parameter, no record
+  parameters and no read span and is not a loop, also publishes
+  `T::n::words(t, xs…)`: its *held* meaning written out as a closed
+  function of the record and the code's words. Each value is bound once
+  (`HWorld::once`); a marked reader's read is the mark's field or element
+  of the record at its operands' words (`Reader::read_at`), a marked
+  writer's store the record with it set (`Writer::set_at`,
+  `Writer::store_at`), a call of another function of the record that
+  function at the record (`HWorld::after`), a branch `HWorld::either` or
+  `Tm::convoy`, anything else as §16.22's `RtWriting::value` writes it.
+  The span's place and length word are written as the word 0, which no
+  held value reads; a body that read them would fail its pin. Beside it,
+  `T::n::runs_words(own, t, length, xs…, holds)` is the same
+  `FFun::held_agrees` as `runs_held` with the pin read against
+  `T::n::words`. `runs_held` is published as before.
+- **A caller** reflects the call with its erased arguments dropped
+  (`rt_held_callee`, `HeldCall::words`); its mark is `λ a ws =>
+  T::n::words(a, ws…)` (`runtime_held_spec`) and what it owes is
+  `T::n::runs_words` (`runtime_held_ran`), which takes no proof. Its code
+  calls `T::n::bytes` as before. Its pin meets `T::n::words(t, w…)` where
+  the body has `T::n(t, w…, p)` and unfolds both once per call site; the
+  fallback that makes each callee a parameter leaves such a callee a
+  global, since its two names meet only by unfolding.
+- **Why not the meaning itself as `T::n::words`.** Its pin against the
+  held meaning at the theorem's span and length word would compare a
+  meaning with a meaning at another span, environment by environment: the
+  wall of §16.22's shadow. The written-out term has no world, environment
+  or span in it.
+- **A function that takes no erased parameter publishes exactly what it
+  did**: the marks lists are the same items, and the writing runs only
+  where the function takes an erased parameter. Where writing out or its
+  pin fails, nothing is added and a caller is refused naming the callee.
+
+Probes: `lib/_tests/native/runtime/runtime_erased_tests.hthr` (`Slots::get_first`
+at literal operands, `Slots::bump` through a reader and a writer under its
+own test, `Slots::get_on` passing its proof on and its own caller,
+`Slots::get_at_first` passing an `Erased` datum on, the callees' `words`
+pinned to them at a neutral proof; control: a missing proof) and the
+ledger's `Arena::port_bump` and `Arena::port_first`
+(`lib/_tests/native/runtime/runtime_ports_tests.hthr`), callers of the
+arena's window `read` and `store`.
+
+### 16.24 A record with erased fields: compiled as its laid field (built 2026-11-25)
+
+The arena with typed handles (`lib/native/runtime/arena_handles.hthr`) is a
+plain record around a laid one: `Heap { arena: Arena, claims:
+Erased<Store<Claim>>, ok: HeapInv(arena, claims.value) }`, and its window
+`Window { base, count: u64, key: Erased<Key> }`. Its functions now compile
+(`issues/runtime-record-erased-fields.md`).
+
+- **Which fields are erased.** The one recognition parameters already
+  have (`rt_erased_param`), read at each field's type: `Erased<A>`, or a
+  proposition. A proposition is a type the kernel finds irrelevant (`∥P∥`),
+  or one by its form (`rt_is_logical_ty`, `rt_reflect.hthr`): an equation,
+  a function type into one (`¬P`), an inductive whose constructors carry
+  only propositions with none of several carrying nothing (a record of
+  facts, `And`, `Or`, logic's `True` and `False`; never `Bool`), the order
+  on `Nat`, or a definition that unfolds to one. So `ok: HeapInv(…)` and a
+  proof parameter `valid: h.Valid(w)` (an equation) need no wrapper; the
+  claims and a key are data and are wrapped. Widening the test is safe
+  because it is untrusted: every statement holds at a local of each erased
+  thing, so a function that computes from one fails its pin. It also
+  turned a parameter of an equation, refused before, into an erased one;
+  a call drops such an argument the same way (`rt_data_kept`).
+- **The reflection** (`rt_held_reflect.hthr`). A record that is not laid,
+  of one constructor, whose fields are one laid record and erased fields
+  (at least one) is read as its laid field (`rt_held_wrapped`): its local
+  `h` stays a local, `h.arena` stands for the record the span holds
+  (`FieldLaid`, read through `Known::laid_local` wherever the walk asks
+  whether a term is the record: a field read, a call's record, a record
+  settled), and a read of an erased field as data is refused by name
+  (`FieldErased`). The fields' types are read as a `match` on `h` binds them
+  (`branches`), since a later field's type mentions an earlier one and such
+  a record has no projection definitions; the laid field's term is that
+  `match` closed (`rt_held_project`), which converts with `h.arena`. A body
+  ending `Mutated(Heap(a′, c′, i′), v)` settles `a′` and never walks the
+  erased fields' new values. A record parameter of 64-bit words and erased
+  fields (`rt_held_unpackable`) is its word fields at consecutive levels
+  (`FieldWord`), its erased ones `FieldErased`.
+- **What is published.** `T::m::runs_held(own, h, length, xs…, holds)`
+  takes the record whole, its record parameters whole and each erased
+  parameter where the function does, and the span holds `h.arena`
+  (`Holds(Arena::stored(), own, length, h.arena)`). The statement is
+  `HWorld::through(T::m(h, …), λ r => r.arena)` (the laid field after,
+  beside the value) for a function answering `Mutated<Heap, R>`, and
+  `unchanged(h.arena, T::m(h, …))` for one that only reads; the code's
+  words after the length word are the word parameters and the record
+  parameters' word fields (`RtOwnArgs.es`).
+- **Why the pin stays one conversion linear in the function.** The kernel
+  unfolds `T::m` once; the projections of its result reduce by ι to the
+  laid record's after and the value; from there it is the comparison the
+  laid record's own function would make (here `Arena::read`'s or
+  `Arena::store`'s mark, written out over the arena, §16.23). The erased
+  fields' terms are dropped by the projection and never compared; nothing
+  on the right has a span, a world or an environment, so no two meanings
+  are compared (the wall of §16.22's shadow). The arena's three compile in
+  about a second each.
+- **A function of a record with no erased field publishes exactly what it
+  did**: the new reading runs only for a record that is not laid, the
+  marks, the code and every statement are built from the same terms
+  (`RtOwnArgs.es` is the word locals there), and `FTm::Sem`, `HWorld`'s
+  meaning and every reflected language are untouched (`HWorld::through` is
+  a projection beside them).
+
+**Not built**, each refused by name or left as an ordinary `fn`: an answer
+carrying an erased field (`Heap::alloc`'s `Grant`, whose window holds its
+key; `Heap::grow`'s `VecHandle`), a caller of a function of such a record
+(a compiled `Heap` method calling `Heap::read`), such a record around a
+laid record that takes parameters, and a loop over one. Filed in
+`issues/runtime-erased-field-answers.md` and
+`issues/runtime-erased-field-callers.md`.
+
+Probes: `lib/_tests/native/runtime/runtime_erased_fields_tests.hthr` (a
+field read, a read and a store through the laid record's functions at a
+record parameter's word, a store that changes an erased field, each at
+literal words and at open records and proofs, one in a checking position;
+controls: an erased field computed with, read off a record parameter or
+branched on, and a record with a field neither laid nor erased) and
+`lib/_tests/native/runtime/arena_handles_tests.hthr` (`Heap::read`,
+`store`, `reset` at literal words and open heaps; the stale window still
+refused).

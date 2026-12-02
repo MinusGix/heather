@@ -170,6 +170,7 @@ fn param(name: &str, ty: Ty, span: Span) -> Param {
         default: None,
         origin: ParamOrigin::Written,
         symbol: None,
+        mode: Default::default(),
         span,
     }
 }
@@ -487,6 +488,7 @@ pub(crate) fn induct(decl: &Decl, self_name: &str, eqs: &[BranchEquation], recur
         tyvars: decl.tyvars.clone(),
         params,
         result,
+        return_view: None,
         decreases: if recursion == Recursion::Measure { decl.decreases.clone() } else { None },
         depth: None,
         unfolding: Vec::new(),

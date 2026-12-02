@@ -1,0 +1,561 @@
+// What a store keeps of the heap (docs/language/ownership-design.md §25.8,
+// §25.9; issues/ownership-end-to-end-slice.md): the fact the Write and Back
+// stages owe `HeapEvolves` (placement_seam.hthr) from.
+//
+// A value's shape as the bytes level sees it is its code and its length
+// (`Alike`). Under `Strs::Laid`, a code that has a layout (or a word) fixes
+// the shape of every part a selection that fits reaches: an element and a
+// field are words (length zero), a window is a sequence of its own laid-out
+// code, as long as its selection says (`WinLaid.win_len`). So a value alike
+// another has every fitting selection fit in the other too, reaching parts
+// alike (`read_alike`, `fit_alike`), and `Sel::locate` reaches them at the
+// same offsets (`locate_alike`), which is all `Ref::lower` reads
+// (`lower_kept`).
+//
+// A put at a non-empty selection list keeps the top code (an `over` keeps its
+// owner's code) and length (`Dyn::in_len`), whatever it writes
+// (`put_alike`): so a store into a laid-out block keeps every value the heap
+// reads alike, and its lowering the same (`evolves_store`). A put at no
+// selection replaces the whole value and may change its length, and is not
+// covered. `evolves_trans` composes two evolutions.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_laid;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+
+// ---------------------------------------------------------------------------
+// Codes whose parts are fixed by the code: a word, or a code with a layout
+
+fn code_word(c: Shape) → Bool { match c { SWord(_) => True, SNamed(_) => False } }
+
+fn Good(tys: Nat → Type, strs: Strs(tys), c: Shape) → Type {
+    match c { SWord(_) => True, SNamed(k) => (Shape::layout(tys, strs, SNamed(k)) = LNone) → False }
+}
+
+theorem good_of(tys: Nat → Type, strs: Strs(tys), c: Shape, lay: (Shape::layout(tys, strs, c) = LNone) → False): Good(tys, strs, c) {
+    (match c as λ c0 => ((Shape::layout(tys, strs, c0) = LNone) → False) → Good(tys, strs, c0) {
+        SWord(_) => λ _ => trivial,
+        SNamed(_) => λ l => l,
+    })(lay)
+}
+
+theorem good_word(tys: Nat → Type, strs: Strs(tys), c: Shape, w: code_word(c) = True): Good(tys, strs, c) {
+    (match c as λ c0 => code_word(c0) = True → Good(tys, strs, c0) { SWord(_) => λ _ => trivial, SNamed(_) => λ e => absurd(e) })(w)
+}
+
+theorem good_seq(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, wc: Option<Shape>, e: Shape::layout(tys, strs, c) = LSeq(el, size, wc)): Good(tys, strs, c) {
+    (match c as λ c0 => Shape::layout(tys, strs, c0) = LSeq(el, size, wc) → Good(tys, strs, c0) {
+        SWord(_) => λ e2 => absurd(e2),
+        SNamed(_) => λ e2 n => absurd(trans(sym(e2), n)),
+    })(e)
+}
+
+theorem good_eq(tys: Nat → Type, strs: Strs(tys), c1, c2: Shape, e: c1 = c2, g: Good(tys, strs, c2)): Good(tys, strs, c1) { j(sym(e), λ c _ => Good(tys, strs, c), g) }
+
+theorem word_of_size(c: Shape, s: Nat, e: c.word_size() = Some(s)): code_word(c) = True {
+    (match c as λ c0 => c0.word_size() = Some(s) → code_word(c0) = True { SWord(_) => λ _ => refl, SNamed(_) => λ e2 => absurd(e2) })(e)
+}
+
+theorem word_of_sized(c: Shape, e: c.word_size().is_some() = True): code_word(c) = True {
+    (match c as λ c0 => c0.word_size().is_some() = True → code_word(c0) = True { SWord(_) => λ _ => refl, SNamed(_) => λ e2 => absurd(e2) })(e)
+}
+
+theorem len_word(tys: Nat → Type, strs: Strs(tys), c: Shape, y: El(tys, c), w: code_word(c) = True): Dyn::len(tys, strs, Dyn(c, y)) = 0 {
+    (match c as λ c0 => (y0: El(tys, c0)) → code_word(c0) = True → Dyn::len(tys, strs, Dyn(c0, y0)) = 0 {
+        SWord(_) => λ _ _ => refl,
+        SNamed(_) => λ _ e => absurd(e),
+    })(y, w)
+}
+
+// ---------------------------------------------------------------------------
+// One selection: a part's code is its owner's code's, its length fixed
+
+// A part's code reads only its owner's code.
+theorem at_code(tys: Nat → Type, strs: Strs(tys), a: Sel, c: Shape, v, u: El(tys, c)):
+    (Dyn::at(tys, strs, a, Dyn(c, u))).code = (Dyn::at(tys, strs, a, Dyn(c, v))).code
+{
+    match Dyn::part(tys, strs, a, c) as λ o => (Dyn::at_in(tys, o, u)).code = (Dyn::at_in(tys, o, v)).code { Some(_) => refl, None => refl }
+}
+
+// Whether a selection fits reads only the length.
+theorem fits_lens(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), c: Shape, a: Sel, v1, v2: El(tys, c),
+    e: Dyn::len(tys, strs, Dyn(c, v1)) = Dyn::len(tys, strs, Dyn(c, v2))): Dyn::fits(tys, strs, a, Dyn(c, v1)) = Dyn::fits(tys, strs, a, Dyn(c, v2))
+{
+    Dyn::in_fits_len(tys, strs, a, Dyn::len_at(tys, strs, c), Dyn::part(tys, strs, a, c), Dyn::part_ok(tys, strs, sl, a, c), v1, v2, e)
+}
+
+fn StepOk(tys: Nat → Type, strs: Strs(tys), a: Sel, c: Shape, v, u: El(tys, c)) → Type {
+    Good(tys, strs, (Dyn::at(tys, strs, a, Dyn(c, v))).code) ∧
+        (Dyn::len(tys, strs, Dyn::at(tys, strs, a, Dyn(c, u))) = Dyn::len(tys, strs, Dyn::at(tys, strs, a, Dyn(c, v))))
+}
+
+// A part that is a word: good, and of length zero either side.
+theorem word_step(tys: Nat → Type, strs: Strs(tys), a: Sel, c: Shape, v, u: El(tys, c), w: code_word((Dyn::at(tys, strs, a, Dyn(c, v))).code) = True):
+    StepOk(tys, strs, a, c, v, u)
+{
+    let av = Dyn::at(tys, strs, a, Dyn(c, v));
+    let au = Dyn::at(tys, strs, a, Dyn(c, u));
+    let wu: (code_word(au.code) = True) = j(sym(at_code(tys, strs, a, c, v, u)), λ c0 _ => code_word(c0) = True, w);
+    ⟨good_word(tys, strs, av.code, w), trans(len_word(tys, strs, au.code, au.val, wu), sym(len_word(tys, strs, av.code, av.val, w)))⟩
+}
+
+fn sel_seq(a: Sel) → Bool { match a { OnSeq(_) => True, OnField(_) => False, OnKey(_) => False, OnVariant(_) => False } }
+
+// A record of words: every part is a word.
+theorem rec_fields_word(tys: Nat → Type, k: Nat, fs0: List<Field(tys, tys(k))>,
+    hb: fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) = True, a: Sel, v: El(tys, SNamed(k))):
+    code_word((Dyn::at_in(tys, Kind::part(tys, k, Record(fs0), a), v)).code) = True
+{
+    match a {
+        OnField(i) => match hn: fs0.nth(i) as λ o =>
+                code_word((Dyn::at_in(tys, match o { Some(f) => Some(Field::part(tys, f)), None => None<Part(tys, SNamed(k))>() }, v)).code) = True {
+            Some(f) => word_of_sized(f.shape, fs0.all_bit_sound(λ (g: Field(tys, tys(k))) => g.shape.word_size().is_some(), hb, f, fs0.nth_mem(i, f, hn))),
+            None => refl,
+        },
+        OnSeq(_) => refl,
+        OnKey(_) => refl,
+        OnVariant(_) => refl,
+    }
+}
+
+theorem kind_rec_word(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k))), fs: List<Shape>, hl: Kind::layout_of(tys, k, kd) = LRecord(fs), a: Sel, v: El(tys, SNamed(k))):
+    code_word((Dyn::at_in(tys, Kind::part(tys, k, kd, a), v)).code) = True
+{
+    (match kd as λ kd0 => Kind::layout_of(tys, k, kd0) = LRecord(fs) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
+        Opaque => λ e => absurd(e),
+        Sequence(q) => match q.elem.word_size() as λ o =>
+                (match o { Some(s) => LSeq(q.elem, s, Seq::win_code(tys, k, q.win)), None => LNone }) = LRecord(fs) →
+                code_word((Dyn::at_in(tys, Kind::part(tys, k, Sequence(q), a), v)).code) = True {
+            None => λ e2 => absurd(e2),
+            Some(_) => λ e2 => absurd(e2),
+        },
+        Record(fs0) => match hb: fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ b =>
+                (match b { True => LRecord(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LRecord(fs) →
+                code_word((Dyn::at_in(tys, Kind::part(tys, k, Record(fs0), a), v)).code) = True {
+            True => λ _ => rec_fields_word(tys, k, fs0, hb, a, v),
+            False => λ e2 => absurd(e2),
+        },
+    })(hl)
+}
+
+// A sequence's part at a selection that is not a sequence's: none, a word.
+theorem seq_other_word(tys: Nat → Type, k: Nat, q: Seq(tys, El(tys, SNamed(k))), a: Sel, ns: sel_seq(a) = False, v: El(tys, SNamed(k))):
+    code_word((Dyn::at_in(tys, Kind::part(tys, k, Sequence(q), a), v)).code) = True
+{
+    (match a as λ a0 => sel_seq(a0) = False → code_word((Dyn::at_in(tys, Kind::part(tys, k, Sequence(q), a0), v)).code) = True {
+        OnSeq(_) => λ e => absurd(e),
+        OnField(_) => λ _ => refl,
+        OnKey(_) => λ _ => refl,
+        OnVariant(_) => λ _ => refl,
+    })(ns)
+}
+
+theorem kind_seq_word(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k))), el: Shape, size: Nat, wc: Option<Shape>,
+    hl: Kind::layout_of(tys, k, kd) = LSeq(el, size, wc), a: Sel, ns: sel_seq(a) = False, v: El(tys, SNamed(k))):
+    code_word((Dyn::at_in(tys, Kind::part(tys, k, kd, a), v)).code) = True
+{
+    (match kd as λ kd0 => Kind::layout_of(tys, k, kd0) = LSeq(el, size, wc) → code_word((Dyn::at_in(tys, Kind::part(tys, k, kd0, a), v)).code) = True {
+        Opaque => λ e => absurd(e),
+        Record(fs0) => match fs0.all_bit(λ (f: Field(tys, tys(k))) => f.shape.word_size().is_some()) as λ b =>
+                (match b { True => LRecord(fs0.map(λ (f: Field(tys, tys(k))) => f.shape)), False => LNone }) = LSeq(el, size, wc) →
+                code_word((Dyn::at_in(tys, Kind::part(tys, k, Record(fs0), a), v)).code) = True {
+            True => λ e2 => absurd(e2),
+            False => λ e2 => absurd(e2),
+        },
+        Sequence(q) => λ _ => seq_other_word(tys, k, q, a, ns, v),
+    })(hl)
+}
+
+// An element of a laid-out sequence is a word.
+theorem elem_step(tys: Nat → Type, strs: Strs(tys), c, el: Shape, size: Nat, sq: SeqLaid(tys, strs, c, el, size), i: Ix, v, u: El(tys, c)):
+    StepOk(tys, strs, OnSeq(SeqOne(i)), c, v, u)
+{
+    word_step(tys, strs, OnSeq(SeqOne(i)), c, v, u, j(sym(sq.elem_code(v, i)), λ c0 _ => code_word(c0) = True, word_of_size(el, size, sq.el_size)))
+}
+
+// A window that fits is of its laid-out code and as long as it says.
+theorem win_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), c, el: Shape, size: Nat, wc: Option<Shape>, ws: WinsLaid(tys, strs, c, el, size, wc),
+    lo, n: Ix, v, u: El(tys, c), le: Dyn::len(tys, strs, Dyn(c, u)) = Dyn::len(tys, strs, Dyn(c, v)), f: Dyn::fits(tys, strs, win_sel(lo, n), Dyn(c, v)) = True):
+    StepOk(tys, strs, OnSeq(SeqRun(lo, n)), c, v, u)
+{
+    (match wc as λ w0 => WinsLaid(tys, strs, c, el, size, w0) → StepOk(tys, strs, OnSeq(SeqRun(lo, n)), c, v, u) {
+        None => λ ws0 => absurd(trans(sym(f), ws0(v, lo, n))),
+        Some(w) => λ wl => {
+            let fu: (Dyn::fits(tys, strs, win_sel(lo, n), Dyn(c, u)) = True) = trans(fits_lens(tys, strs, sl, c, win_sel(lo, n), u, v, le), f);
+            let gw: Good(tys, strs, w) = good_seq(tys, strs, w, el, size, wl.win_layout.witness, wl.win_layout.proof);
+            ⟨good_eq(tys, strs, (Dyn::at(tys, strs, win_sel(lo, n), Dyn(c, v))).code, w, wl.win_code(v, lo, n), gw),
+                trans(wl.win_len(u, lo, n, fu), sym(wl.win_len(v, lo, n, f)))⟩
+        },
+    })(ws)
+}
+
+theorem seq_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), k: Nat, el: Shape, size: Nat, wc: Option<Shape>,
+    hl: Shape::layout(tys, strs, SNamed(k)) = LSeq(el, size, wc), a: Sel, v, u: El(tys, SNamed(k)),
+    le: Dyn::len(tys, strs, Dyn(SNamed(k), u)) = Dyn::len(tys, strs, Dyn(SNamed(k), v)), f: Dyn::fits(tys, strs, a, Dyn(SNamed(k), v)) = True):
+    StepOk(tys, strs, a, SNamed(k), v, u)
+{
+    let sq = laid.left(SNamed(k), el, size, wc, hl);
+    (match a as λ a0 => Dyn::fits(tys, strs, a0, Dyn(SNamed(k), v)) = True → StepOk(tys, strs, a0, SNamed(k), v, u) {
+        OnSeq(s) => match s as λ s0 => Dyn::fits(tys, strs, OnSeq(s0), Dyn(SNamed(k), v)) = True → StepOk(tys, strs, OnSeq(s0), SNamed(k), v, u) {
+            SeqOne(i) => λ _ => elem_step(tys, strs, SNamed(k), el, size, sq.left, i, v, u),
+            SeqRun(lo, n) => λ f2 => win_step(tys, strs, sl, SNamed(k), el, size, wc, sq.right, lo, n, v, u, le, f2),
+        },
+        OnField(i) => λ _ => word_step(tys, strs, OnField(i), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnField(i), refl, v)),
+        OnKey(y) => λ _ => word_step(tys, strs, OnKey(y), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnKey(y), refl, v)),
+        OnVariant(y) => λ _ => word_step(tys, strs, OnVariant(y), SNamed(k), v, u, kind_seq_word(tys, k, strs(k).kind, el, size, wc, hl, OnVariant(y), refl, v)),
+    })(f)
+}
+
+theorem named_step(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), k: Nat,
+    gd: (Shape::layout(tys, strs, SNamed(k)) = LNone) → False, a: Sel, v, u: El(tys, SNamed(k)),
+    le: Dyn::len(tys, strs, Dyn(SNamed(k), u)) = Dyn::len(tys, strs, Dyn(SNamed(k), v)), f: Dyn::fits(tys, strs, a, Dyn(SNamed(k), v)) = True):
+    StepOk(tys, strs, a, SNamed(k), v, u)
+{
+    match hl: Shape::layout(tys, strs, SNamed(k)) as λ _ => StepOk(tys, strs, a, SNamed(k), v, u) {
+        LNone => false_elim(gd(hl)),
+        LSeq(el, size, wc) => seq_step(tys, strs, sl, laid, k, el, size, wc, hl, a, v, u, le, f),
+        LRecord(fs) => word_step(tys, strs, a, SNamed(k), v, u, kind_rec_word(tys, k, strs(k).kind, fs, hl, a, v)),
+    }
+}
+
+theorem step_cv(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), a: Sel, c: Shape, gd: Good(tys, strs, c), v, u: El(tys, c),
+    le: Dyn::len(tys, strs, Dyn(c, u)) = Dyn::len(tys, strs, Dyn(c, v)), f: Dyn::fits(tys, strs, a, Dyn(c, v)) = True): StepOk(tys, strs, a, c, v, u)
+{
+    (match c as λ c0 => Good(tys, strs, c0) → (v0, u0: El(tys, c0)) → Dyn::len(tys, strs, Dyn(c0, u0)) = Dyn::len(tys, strs, Dyn(c0, v0)) →
+            Dyn::fits(tys, strs, a, Dyn(c0, v0)) = True → StepOk(tys, strs, a, c0, v0, u0) {
+        SWord(_) => λ _ _ _ _ f0 => absurd(f0),
+        SNamed(k) => λ g0 v0 u0 l0 f0 => named_step(tys, strs, sl, laid, k, g0, a, v0, u0, l0, f0),
+    })(gd, v, u, le, f)
+}
+
+// ---------------------------------------------------------------------------
+// Two values alike: the same code and length
+
+record Alike(tys: Nat → Type, strs: Strs(tys), d, e: Dyn(tys)) {
+    code: e.code = d.code,
+    len: Dyn::len(tys, strs, e) = Dyn::len(tys, strs, d),
+}
+
+// A value alike `d` is `d`'s code with another value.
+theorem alike_cast(tys: Nat → Type, strs: Strs(tys), d, e: Dyn(tys), al: Alike(tys, strs, d, e)):
+    Exists<El(tys, d.code)>(λ u => (Dyn(d.code, u) = e) ∧ (Dyn::len(tys, strs, Dyn(d.code, u)) = Dyn::len(tys, strs, d)))
+{
+    let eu: (Dyn(d.code, Shape::cast(tys, al.code, e.val)) = e) = Dyn::cast_back(tys, e.code, e.val, d.code, al.code);
+    Exists(Shape::cast(tys, al.code, e.val), ⟨eu, trans(cong_fn(λ (x: Dyn(tys)) => Dyn::len(tys, strs, x), eu), al.len)⟩)
+}
+
+theorem fits_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), a: Sel, d, e: Dyn(tys), al: Alike(tys, strs, d, e)):
+    Dyn::fits(tys, strs, a, e) = Dyn::fits(tys, strs, a, d)
+{
+    let ⟨u, eu, lu⟩ = alike_cast(tys, strs, d, e, al);
+    trans(sym(cong_fn(λ (x: Dyn(tys)) => Dyn::fits(tys, strs, a, x), eu)), fits_lens(tys, strs, sl, d.code, a, u, d.val, lu))
+}
+
+// One selection that fits a good value reaches a good part, alike in a value
+// alike it.
+theorem step_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), a: Sel, d, e: Dyn(tys), gd: Good(tys, strs, d.code),
+    al: Alike(tys, strs, d, e), f: Dyn::fits(tys, strs, a, d) = True):
+    Good(tys, strs, (Dyn::at(tys, strs, a, d)).code) ∧ Alike(tys, strs, Dyn::at(tys, strs, a, d), Dyn::at(tys, strs, a, e))
+{
+    let ⟨u, eu, lu⟩ = alike_cast(tys, strs, d, e, al);
+    let st = step_cv(tys, strs, sl, laid, a, d.code, gd, d.val, u, lu, f);
+    let ae: (Dyn::at(tys, strs, a, Dyn(d.code, u)) = Dyn::at(tys, strs, a, e)) = cong_fn(λ (x: Dyn(tys)) => Dyn::at(tys, strs, a, x), eu);
+    ⟨st.left, Alike(trans(sym(cong_fn(λ (x: Dyn(tys)) => x.code, ae)), at_code(tys, strs, a, d.code, d.val, u)),
+        trans(sym(cong_fn(λ (x: Dyn(tys)) => Dyn::len(tys, strs, x), ae)), st.right))⟩
+}
+
+// ---------------------------------------------------------------------------
+// Selection lists
+
+// A list of selections fits a value alike a good one as it fits that one.
+theorem fit_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), ts: List<Sel>):
+    (d, e: Dyn(tys)) → Good(tys, strs, d.code) → Alike(tys, strs, d, e) → run::Sel::fit(tys, strs, ts, e) = run::Sel::fit(tys, strs, ts, d)
+{
+    match ts {
+        Nil => λ _ _ _ _ => refl,
+        Cons(a, rest) => λ d e gd al => (match Dyn::fits(tys, strs, a, d) as λ bb => Dyn::fits(tys, strs, a, e) = bb → bb = Dyn::fits(tys, strs, a, d) →
+                (Dyn::fits(tys, strs, a, e) && run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, e))) = (bb && run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d))) {
+            False => λ fe _ => cong_fn(λ (x: Bool) => x && run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, e)), fe),
+            True => λ fe hf => {
+                let st = step_alike(tys, strs, sl, laid, a, d, e, gd, al, sym(hf));
+                trans(cong_fn(λ (x: Bool) => x && run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, e)), fe),
+                    fit_alike(tys, strs, sl, laid, rest, Dyn::at(tys, strs, a, d), Dyn::at(tys, strs, a, e), st.left, st.right))
+            },
+        })(fits_alike(tys, strs, sl, a, d, e, al), refl),
+    }
+}
+
+// What a fitting list reads in values alike is alike, and good.
+theorem read_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), ts: List<Sel>):
+    (d, e: Dyn(tys)) → Good(tys, strs, d.code) → Alike(tys, strs, d, e) → run::Sel::fit(tys, strs, ts, d) = True →
+    Good(tys, strs, (Sel::read_at(tys, strs, ts, d)).code) ∧ Alike(tys, strs, Sel::read_at(tys, strs, ts, d), Sel::read_at(tys, strs, ts, e))
+{
+    match ts {
+        Nil => λ d e gd al _ => ⟨gd, al⟩,
+        Cons(a, rest) => λ d e gd al ft => {
+            let pr = Bool::and_true_parts(Dyn::fits(tys, strs, a, d), run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, a, d)), ft);
+            let st = step_alike(tys, strs, sl, laid, a, d, e, gd, al, pr.left);
+            read_alike(tys, strs, sl, laid, rest, Dyn::at(tys, strs, a, d), Dyn::at(tys, strs, a, e), st.left, st.right, pr.right)
+        },
+    }
+}
+
+// Two located parts alike at the same offset, or both not located.
+fn LocAlike(tys: Nat → Type, strs: Strs(tys), o1, o2: Option<Pair<Nat, Dyn(tys)>>) → Type {
+    match o1 { None => o2 = None, Some(p) => Exists<Dyn(tys)>(λ d2 => (o2 = Some(Pair(p.fst, d2))) ∧ Alike(tys, strs, p.snd, d2)) }
+}
+
+// `Sel::locate` in values alike: the same offsets, parts alike.
+theorem locate_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), ts: List<Sel>):
+    (d, e: Dyn(tys)) → (off: Nat) → Good(tys, strs, d.code) → Alike(tys, strs, d, e) → run::Sel::fit(tys, strs, ts, d) = True →
+    LocAlike(tys, strs, Sel::locate(tys, strs, d, ts, off), Sel::locate(tys, strs, e, ts, off))
+{
+    match ts {
+        Nil => λ d e off gd al _ => Exists(e, ⟨refl, al⟩),
+        Cons(s, rest) => λ d e off gd al ft => {
+            let pr = Bool::and_true_parts(Dyn::fits(tys, strs, s, d), run::Sel::fit(tys, strs, rest, Dyn::at(tys, strs, s, d)), ft);
+            let st = step_alike(tys, strs, sl, laid, s, d, e, gd, al, pr.left);
+            let so: (Sel::step_off(tys, strs, e, s) = Sel::step_off(tys, strs, d, s)) = cong_fn(λ (c: Shape) => Sel::step_at(Shape::layout(tys, strs, c), s), al.code);
+            let ge = λ (k: Nat) => Sel::locate(tys, strs, Dyn::at(tys, strs, s, e), rest, off + k);
+            let gd2 = λ (k: Nat) => Sel::locate(tys, strs, Dyn::at(tys, strs, s, d), rest, off + k);
+            let le: (Sel::locate(tys, strs, e, Cons(s, rest), off) = (Sel::step_off(tys, strs, d, s)).and_then(ge)) =
+                trans(locate_cons(tys, strs, e, s, rest, off), cong_fn(λ (o: Option<Nat>) => o.and_then(ge), so));
+            let core: LocAlike(tys, strs, (Sel::step_off(tys, strs, d, s)).and_then(gd2), (Sel::step_off(tys, strs, d, s)).and_then(ge)) =
+                match Sel::step_off(tys, strs, d, s) as λ o => LocAlike(tys, strs, o.and_then(gd2), o.and_then(ge)) {
+                    None => refl,
+                    Some(k) => locate_alike(tys, strs, sl, laid, rest, Dyn::at(tys, strs, s, d), Dyn::at(tys, strs, s, e), off + k, st.left, st.right, pr.right),
+                };
+            j(sym(locate_cons(tys, strs, d, s, rest, off)), λ x _ => LocAlike(tys, strs, x, Sel::locate(tys, strs, e, Cons(s, rest), off)),
+                j(sym(le), λ y _ => LocAlike(tys, strs, (Sel::step_off(tys, strs, d, s)).and_then(gd2), y), core))
+        },
+    }
+}
+
+// A reference's lowering reads only where its selections are located, and
+// that part's code and length.
+theorem lower_kept(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), inj: Nat → Nat, r: level2::Ref, o1, o2: Obj(tys),
+    gd: Good(tys, strs, o1.val.code), al: Alike(tys, strs, o1.val, o2.val), ft: run::Sel::fit(tys, strs, r.sels, o1.val) = True):
+    Ref::lower(tys, strs, inj, r, Some(o2)) = Ref::lower(tys, strs, inj, r, Some(o1))
+{
+    let lay = λ (off: Nat) (c: Shape) (n: Nat) => match Shape::layout(tys, strs, c) as λ _ => Option<List<x86_64_call_contract::Value>> {
+        LSeq(_, _, _) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), off)), x86_64_call_contract::Word(BitVec::ofNat(n))]),
+        LRecord(_) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), off))]),
+        LNone => None,
+    };
+    let body = λ (o: Option<Pair<Nat, Dyn(tys)>>) => match o as λ _ => Option<List<x86_64_call_contract::Value>> {
+        None => None,
+        Some(at) => lay(at.fst, at.snd.code, Dyn::len(tys, strs, at.snd)),
+    };
+    (match Sel::locate(tys, strs, o1.val, r.sels, 0) as λ o => LocAlike(tys, strs, o, Sel::locate(tys, strs, o2.val, r.sels, 0)) →
+            body(Sel::locate(tys, strs, o2.val, r.sels, 0)) = body(o) {
+        None => λ e => cong_fn(body, e),
+        Some(p) => λ ex => {
+            let ⟨d2, e, al2⟩ = ex;
+            trans(cong_fn(body, e), trans(cong_fn(λ (c: Shape) => lay(p.fst, c, Dyn::len(tys, strs, d2)), al2.code),
+                cong_fn(λ (n: Nat) => lay(p.fst, p.snd.code, n), al2.len)))
+        },
+    })(locate_alike(tys, strs, sl, laid, r.sels, o1.val, o2.val, 0, gd, al, ft))
+}
+
+// ---------------------------------------------------------------------------
+// A put keeps its value's code and length
+
+theorem put_alike(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), ss: List<Sel>, x, d, nw: Dyn(tys), ne: (ss = Nil) → False,
+    hput: run::Sel::put(tys, strs, ss, x, d) = Some(nw)): Alike(tys, strs, d, nw)
+{
+    (match ss as λ s0 => ((s0 = Nil) → False) → run::Sel::put(tys, strs, s0, x, d) = Some(nw) → Alike(tys, strs, d, nw) {
+        Nil => λ n _ => false_elim(n(refl)),
+        Cons(a, rest) => λ _ e => {
+            let g = λ (y: Dyn(tys)) => Sel::write_at(tys, strs, rest, λ _ => x, y);
+            let w = Dyn::over(tys, strs, a, g, d);
+            let wl: Alike(tys, strs, d, w) = Alike(refl,
+                Dyn::in_len(tys, strs, a, Dyn::len_at(tys, strs, d.code), Dyn::part(tys, strs, a, d.code), Dyn::part_ok(tys, strs, sl, a, d.code), g, d.val));
+            let eq: (w = nw) = (match run::Sel::fit(tys, strs, Cons(a, rest), d) as λ bb => (match bb as λ _ => Option<Dyn(tys)> { True => Some(w), False => None }) = Some(nw) → w = nw {
+                True => λ e2 => Option::some_inj(w, nw, e2),
+                False => λ e2 => absurd(e2),
+            })(e);
+            j(eq, λ y _ => Alike(tys, strs, d, y), wl)
+        },
+    })(ne, hput)
+}
+
+// A selection list after a non-empty one is not empty.
+theorem append_cons_ne(xs: List<Sel>, y: Sel, ys: List<Sel>): (xs ++ Cons(y, ys) = Nil) → False {
+    match xs { Nil => λ e => absurd(e), Cons(_, _) => λ e => absurd(e) }
+}
+
+// ---------------------------------------------------------------------------
+// The heap
+
+theorem get_fit(tys: Nat → Type, strs: Strs(tys), ts: List<Sel>, d0, d: Dyn(tys), g: run::Sel::get(tys, strs, ts, d0) = Some(d)):
+    (run::Sel::fit(tys, strs, ts, d0) = True) ∧ (Sel::read_at(tys, strs, ts, d0) = d)
+{
+    (match run::Sel::fit(tys, strs, ts, d0) as λ bb => (match bb as λ _ => Option<Dyn(tys)> { True => Some(Sel::read_at(tys, strs, ts, d0)), False => None }) = Some(d) →
+            (bb = True) ∧ (Sel::read_at(tys, strs, ts, d0) = d) {
+        True => λ e => ⟨refl, Option::some_inj(Sel::read_at(tys, strs, ts, d0), d, e)⟩,
+        False => λ e => absurd(e),
+    })(g)
+}
+
+fn val_of(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), ob: Option<Obj(tys)>) → Option<Dyn(tys)> {
+    match ob { Some(o) => Obj::read(tys, strs, h, h.len(), o), None => None }
+}
+
+theorem val_obj(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), c: Nat, o: Obj(tys), e: level2::Heap::obj(tys, h, c) = Some(o), nho: o.holes = Nil):
+    run::Heap::val(tys, strs, h, c) = Some(o.val)
+{
+    trans(cong_fn(λ (ob: Option<Obj(tys)>) => val_of(tys, strs, h, ob), e), read_no_holes(tys, strs, h, h.len(), o, nho))
+}
+
+theorem obj_of_val(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), b: Nat, old: Dyn(tys),
+    nh: (c: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, c) = Some(o) → o.holes = Nil, hold: run::Heap::val(tys, strs, h, b) = Some(old)):
+    Exists<Obj(tys)>(λ o => (level2::Heap::obj(tys, h, b) = Some(o)) ∧ (o.val = old))
+{
+    (match level2::Heap::obj(tys, h, b) as λ ob => level2::Heap::obj(tys, h, b) = ob → val_of(tys, strs, h, ob) = Some(old) →
+            Exists<Obj(tys)>(λ o => (level2::Heap::obj(tys, h, b) = Some(o)) ∧ (o.val = old)) {
+        None => λ _ e => absurd(e),
+        Some(o) => λ eo e => Exists(o, ⟨eo, Option::some_inj(o.val, old, trans(sym(read_no_holes(tys, strs, h, h.len(), o, nh(b, o, eo))), e))⟩),
+    })(refl, hold)
+}
+
+fn store_fn(tys: Nat → Type, d: Dyn(tys)) → Block(tys) → Block(tys) { λ bl => match bl as λ _ => Block(tys) { Live(o3) => Live(Obj(d, o3.holes)), Dead => Dead } }
+
+theorem obj_stored(tys: Nat → Type, h: level2::Heap(tys), b: Nat, o: Obj(tys), live: level2::Heap::obj(tys, h, b) = Some(o), d: Dyn(tys)):
+    level2::Heap::obj(tys, run::Heap::store(tys, h, b, d), b) = Some(Obj(d, o.holes))
+{
+    obj_of_nth(tys, h.update(b, store_fn(tys, d)), b, Live(Obj(d, o.holes)), h.nth_update_here(b, store_fn(tys, d), Live(o), obj_nth(tys, h, b, o, live)))
+}
+
+theorem obj_store_other(tys: Nat → Type, h: level2::Heap(tys), b: Nat, d: Dyn(tys), c: Nat, ne: ¬(c = b)):
+    level2::Heap::obj(tys, run::Heap::store(tys, h, b, d), c) = level2::Heap::obj(tys, h, c)
+{
+    obj_update_other(tys, h, b, store_fn(tys, d), c, ne)
+}
+
+theorem val_store_other(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), nh: (c: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, c) = Some(o) → o.holes = Nil,
+    b: Nat, d: Dyn(tys), c: Nat, ne: ¬(c = b)): run::Heap::val(tys, strs, run::Heap::store(tys, h, b, d), c) = run::Heap::val(tys, strs, h, c)
+{
+    let h2 = run::Heap::store(tys, h, b, d);
+    (match level2::Heap::obj(tys, h, c) as λ ob => level2::Heap::obj(tys, h, c) = ob → level2::Heap::obj(tys, h2, c) = ob →
+            run::Heap::val(tys, strs, h2, c) = run::Heap::val(tys, strs, h, c) {
+        None => λ e1 e2 => trans(cong_fn(λ (ob: Option<Obj(tys)>) => val_of(tys, strs, h2, ob), e2), sym(cong_fn(λ (ob: Option<Obj(tys)>) => val_of(tys, strs, h, ob), e1))),
+        Some(o) => λ e1 e2 => trans(val_obj(tys, strs, h2, c, o, e2, nh(c, o, e1)), sym(val_obj(tys, strs, h, c, o, e1, nh(c, o, e1)))),
+    })(refl, obj_store_other(tys, h, b, d, c, ne))
+}
+
+fn get_of(tys: Nat → Type, strs: Strs(tys), ts: List<Sel>, ov: Option<Dyn(tys)>) → Option<Dyn(tys)> {
+    match ov { Some(d0) => run::Sel::get(tys, strs, ts, d0), None => None }
+}
+
+// What a store keeps of the value one reference reads.
+fn ReadKept(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h, h2: level2::Heap(tys), v: level2::Value(tys), d: Dyn(tys)) → Type {
+    Exists<Dyn(tys)>(λ d2 => (Value::get(tys, strs, h2, v, Nil) = Some(d2)) ∧ ((d2.code = d.code) ∧
+        (value_lower(tys, strs, inj, h2, v) = value_lower(tys, strs, inj, h, v))))
+}
+
+theorem reads_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), inj: Nat → Nat, h: level2::Heap(tys),
+    nh: (c: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, c) = Some(o) → o.holes = Nil,
+    b: Nat, o: Obj(tys), eo: level2::Heap::obj(tys, h, b) = Some(o), nw: Dyn(tys), gd: Good(tys, strs, o.val.code), al: Alike(tys, strs, o.val, nw),
+    v: level2::Value(tys), d: Dyn(tys), g: Value::get(tys, strs, h, v, Nil) = Some(d)): ReadKept(tys, strs, inj, h, run::Heap::store(tys, h, b, nw), v, d)
+{
+    let h2 = run::Heap::store(tys, h, b, nw);
+    (match v as λ v0 => Value::get(tys, strs, h, v0, Nil) = Some(d) → ReadKept(tys, strs, inj, h, h2, v0, d) {
+        Plain(_) => λ g0 => Exists(d, ⟨g0, ⟨refl, refl⟩⟩),
+        Refer(r) => λ g0 => match Nat::dec(r.b, b) {
+            Inr(nb) => {
+                let veq = val_store_other(tys, strs, h, nh, b, nw, r.b, nb);
+                let geq: (Value::get(tys, strs, h2, Refer(r), Nil) = Value::get(tys, strs, h, Refer(r), Nil)) =
+                    cong_fn(λ (ov: Option<Dyn(tys)>) => get_of(tys, strs, r.sels ++ Nil, ov), veq);
+                Exists(d, ⟨trans(geq, g0), ⟨refl, cong_fn(λ (ob: Option<Obj(tys)>) => Ref::lower(tys, strs, inj, r, ob), obj_store_other(tys, h, b, nw, r.b, nb))⟩⟩)
+            },
+            Inl(eb) => {
+                let ob1: (level2::Heap::obj(tys, h, r.b) = Some(o)) = j(sym(eb), λ m _ => level2::Heap::obj(tys, h, m) = Some(o), eo);
+                let ob2: (level2::Heap::obj(tys, h2, r.b) = Some(Obj(nw, o.holes))) =
+                    j(sym(eb), λ m _ => level2::Heap::obj(tys, h2, m) = Some(Obj(nw, o.holes)), obj_stored(tys, h, b, o, eo, nw));
+                let nho: (o.holes = Nil) = nh(b, o, eo);
+                let vr: (run::Heap::val(tys, strs, h, r.b) = Some(o.val)) = val_obj(tys, strs, h, r.b, o, ob1, nho);
+                let vr2: (run::Heap::val(tys, strs, h2, r.b) = Some(nw)) = val_obj(tys, strs, h2, r.b, Obj(nw, o.holes), ob2, nho);
+                let ts = r.sels ++ Nil;
+                let g1: (run::Sel::get(tys, strs, ts, o.val) = Some(d)) = trans(sym(cong_fn(λ (ov: Option<Dyn(tys)>) => get_of(tys, strs, ts, ov), vr)), g0);
+                let gf = get_fit(tys, strs, ts, o.val, d, g1);
+                let fit2: (run::Sel::fit(tys, strs, ts, nw) = True) = trans(fit_alike(tys, strs, sl, laid, ts, o.val, nw, gd, al), gf.left);
+                let get2: (run::Sel::get(tys, strs, ts, nw) = Some(Sel::read_at(tys, strs, ts, nw))) =
+                    cong_fn(λ (bb: Bool) => match bb as λ _ => Option<Dyn(tys)> { True => Some(Sel::read_at(tys, strs, ts, nw)), False => None }, fit2);
+                let ra = read_alike(tys, strs, sl, laid, ts, o.val, nw, gd, al, gf.left);
+                let ft0: (run::Sel::fit(tys, strs, r.sels, o.val) = True) = j(r.sels.append_nil(), λ l _ => run::Sel::fit(tys, strs, l, o.val) = True, gf.left);
+                Exists(Sel::read_at(tys, strs, ts, nw), ⟨trans(cong_fn(λ (ov: Option<Dyn(tys)>) => get_of(tys, strs, ts, ov), vr2), get2),
+                    ⟨trans(ra.right.code, cong_fn(λ (x: Dyn(tys)) => x.code, gf.right)),
+                        trans(cong_fn(λ (ob: Option<Obj(tys)>) => Ref::lower(tys, strs, inj, r, ob), ob2),
+                            trans(lower_kept(tys, strs, sl, laid, inj, r, o, Obj(nw, o.holes), gd, al, ft0),
+                                sym(cong_fn(λ (ob: Option<Obj(tys)>) => Ref::lower(tys, strs, inj, r, ob), ob1))))⟩⟩)
+            },
+        },
+    })(g)
+}
+
+// A store at a non-empty selection list into a laid-out block of a heap
+// with no holes keeps every block live as it was, the injection, and every
+// value the heap reads: its code, and its lowering.
+theorem evolves_store(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), inj: Nat → Nat, h: level2::Heap(tys),
+    nh: (c: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, c) = Some(o) → o.holes = Nil,
+    b: Nat, ss: List<Sel>, x, old, nw: Dyn(tys), hold: run::Heap::val(tys, strs, h, b) = Some(old),
+    lay: (Shape::layout(tys, strs, old.code) = LNone) → False, ne: (ss = Nil) → False, hput: run::Sel::put(tys, strs, ss, x, old) = Some(nw)):
+    HeapEvolves(tys, strs, inj, h, inj, run::Heap::store(tys, h, b, nw))
+{
+    let ⟨o, eo, ov⟩ = obj_of_val(tys, strs, h, b, old, nh, hold);
+    let put2: (run::Sel::put(tys, strs, ss, x, o.val) = Some(nw)) = j(sym(ov), λ y _ => run::Sel::put(tys, strs, ss, x, y) = Some(nw), hput);
+    let al: Alike(tys, strs, o.val, nw) = put_alike(tys, strs, sl, ss, x, o.val, nw, ne, put2);
+    let gd: Good(tys, strs, o.val.code) = good_of(tys, strs, o.val.code, j(sym(ov), λ y _ => (Shape::layout(tys, strs, y.code) = LNone) → False, lay));
+    let h2 = run::Heap::store(tys, h, b, nw);
+    let eb: (level2::Heap::obj(tys, h2, b) = Some(Obj(nw, o.holes))) = obj_stored(tys, h, b, o, eo, nw);
+    HeapEvolves(
+        live := λ c => match Nat::dec(c, b) {
+            Inl(e) => j(sym(e), λ m _ => (level2::Heap::obj(tys, h2, m)).is_some() = (level2::Heap::obj(tys, h, m)).is_some(),
+                trans(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eb), sym(cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eo)))),
+            Inr(n) => cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), obj_store_other(tys, h, b, nw, c, n)),
+        },
+        kept := λ _ _ _ => refl,
+        reads := λ v d g => reads_store(tys, strs, sl, laid, inj, h, nh, b, o, eo, nw, gd, al, v, d, g),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Evolutions compose
+
+theorem some_of_is_some<A>(ob: Option<A>, e: ob.is_some() = True): Exists<A>(λ a => ob = Some(a)) {
+    (match ob as λ o => o.is_some() = True → Exists<A>(λ a => o = Some(a)) { None => λ e2 => absurd(e2), Some(a) => λ _ => Exists(a, refl) })(e)
+}
+
+theorem evolves_trans(tys: Nat → Type, strs: Strs(tys), inj, inj2, inj3: Nat → Nat, h, h2, h3: level2::Heap(tys),
+    e1: HeapEvolves(tys, strs, inj, h, inj2, h2), e2: HeapEvolves(tys, strs, inj2, h2, inj3, h3)): HeapEvolves(tys, strs, inj, h, inj3, h3)
+{
+    HeapEvolves(
+        live := λ c => trans(e2.live(c), e1.live(c)),
+        kept := λ c o eo => {
+            let s2 = some_of_is_some(level2::Heap::obj(tys, h2, c), trans(e1.live(c), cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), eo)));
+            trans(e2.kept(c, s2.witness, s2.proof), e1.kept(c, o, eo))
+        },
+        reads := λ v d g => {
+            let ⟨d2, g2, c2, l2⟩ = e1.reads(v, d, g);
+            let ⟨d3, g3, c3, l3⟩ = e2.reads(v, d2, g2);
+            Exists(d3, ⟨g3, ⟨trans(c3, c2), trans(l3, l2)⟩⟩)
+        },
+    )
+}

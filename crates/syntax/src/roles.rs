@@ -316,6 +316,20 @@ impl<'a> Walk<'a> {
             }
             TyKind::TyCode { .. } => {}
             TyKind::Code { ty, .. } => self.ty(ty),
+            // A written tuple's components; the `&mut` tuple's are the
+            // parameters' own types, walked where they were written, beside
+            // the written answer (its last).
+            TyKind::Tuple { fields, dependent } => {
+                let written = if *dependent { &fields[..] } else { &fields[fields.len() - 1..] };
+                for f in written {
+                    if let Some(ReturnView::Places(ps)) = &f.view {
+                        for p in ps {
+                            self.expr(p);
+                        }
+                    }
+                    self.ty(&f.ty);
+                }
+            }
         }
     }
 
@@ -432,6 +446,11 @@ impl<'a> Walk<'a> {
             ExprKind::Index { recv, idx } => {
                 self.expr(recv);
                 self.expr(idx);
+            }
+            ExprKind::Slice { recv, lo, hi } => {
+                self.expr(recv);
+                if let Some(a) = lo { self.expr(a); }
+                if let Some(b) = hi { self.expr(b); }
             }
             ExprKind::RecordUpdate { base, fields } => {
                 self.expr(base);

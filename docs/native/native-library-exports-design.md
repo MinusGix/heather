@@ -390,13 +390,19 @@ window past the end is shorter). The lowering accepts a lend
   renaming, needs no comparison;
 - a view's `home` is a home the scope holds for its buffer
   (`homes_length`);
-- a written view is of a buffer no other view of the same lend is of
-  (`views_alone`). That it is of a buffer the scope may write is not the
-  lowering's to check: it is what the function needs (`stores`), which its
-  row of marks answers. The machine law is wider (below): two views of one
-  buffer that share no byte may be lent apart, one of them to write, which
-  is `split_at_mut`. The IR's check can grow to it now that a path knows
-  endpoints ordered (`issues/views-of-one-buffer-apart.md`);
+- a written view and another view of its buffer, to read or to write,
+  are known apart (`views_apart`): one's `end` is the other's `start` (one value, as
+  `split_at` makes them), an arm taken on the way says one's end is at most
+  the other's start (`File::at_most`), or the two are constants in order
+  (`File::constants_ordered`). What the check gives is a fact about the
+  values (`ViewsApart`, carried in `Lendable.apart`), which is the machine
+  law's `Viewed.alone` (below): views of one buffer that share no byte
+  are lent at once, any of them to write (`split_at_mut`). Afterwards the
+  buffer reads, byte by byte, what the view covering a byte left there and
+  elsewhere what it held (`Loan::view_windows_reads`, `put_views_at`). That a written view is of a
+  buffer the scope may write is not the lowering's to check: it is what
+  the function needs (`stores`), which its row of marks answers
+  (`issues/views-of-one-buffer-apart.md`);
 - the callee takes no more buffers than there are views
   (`args_lend` against `views_lents`).
 
@@ -419,11 +425,14 @@ the program Rust links over borrowed spans. What the composition does not
 give (which buffers, how many, a window with no function between) is
 `issues/statement-lends-named-buffers.md`.
 
-**The machine laws** (`lib/std/arch/x86_64/x86_64_views.hthr`, built). The
+**The machine laws** (built; since 2026-11-25 one case of the memory
+contract's `Sub`, `docs/native/native-one-compiler-design.md` §2.7: the
+names below are instances kept in `x86_64_memory_tiers.hthr`). The
 callee is owed a `Loan` over the views as spans, and the lender's own loan
 gives it: `Loan::view`, from `Viewed(views, spans)` (each view inside its
 span; a view to write of a span the lender may write; a view to write
-sharing no byte with another view). What the callee stored through the
+sharing no byte with another view), which is a `Sub` (`Viewed::sub`) and
+`Loan::view` is `Loan::sub` at it. What the callee stored through the
 views the lender could have stored through its spans
 (`Stack::wrote_in_view`), so the lender's own post is met. A byte no
 written view covers reads as it did (`Loan::view_outside`), so a span
@@ -436,7 +445,8 @@ anywhere in these: apartness is the lender's `apart` law at offset indices.
 **Steps.**
 
 - **V1. A list's window** (`list_window.hthr`). *Built.*
-- **V2. The loan of views** (`x86_64_views.hthr`). *Built.*
+- **V2. The loan of views** (`x86_64_views.hthr`, now `Sub` in
+  `x86_64_memory_contract.hthr`). *Built.*
 - **V3. False-arm facts**: `Known::Falsity(id)` recorded in a
   conditional's false arm, and `File::at_most(a, b)` beside
   `File::bounded`. *Built.*
@@ -531,13 +541,22 @@ anywhere in these: apartness is the lender's `apart` law at offset indices.
     (`rt_file_lend`, `rt_file_reflect.hthr`): a link of the span's chain
     that is a `put_window` is a call over windows, its callee's leading
     byte lists each a `window` of one of this function's spans (the first
-    of the written span as it is now, the others of spans only read), a
+    of the written span as it is now, the others of any span, the
+    written one as it is now included), a
     bound the word whose `toNat` it is, and the word after a window held
     to the window's bounds so that nothing is bound for it. What it
     refuses says why: a bound that is no word's `toNat`, a length that is
     not the bounds' difference, a part put back elsewhere than its
-    window's start, a window to read of the written span, a first window
-    of a span only read, a span handed whole beside windows. The
+    window's start, a first window of a span only read, a span handed
+    whole beside windows. A window to read of the written span was
+    refused until `rt-window-of-the-written-span`; it is now read off the
+    span as it is at the call (`FTm::lent` always did), and whether it
+    shares a byte with the written window is the function compiler's to
+    decide from the path (`views_apart`), which refuses the call by name
+    where nothing there orders the bounds. A literal bound reuses an
+    equal literal the walk bound before (`RSt::reuse_literal`), so a split
+    at a constant is one variable both windows' bounds and a test share.
+    The
     generator needed nothing: a `runtime fn` that lends publishes its
     program and its statement at every file like any other writer
     (`lib/_tests/native/runtime/runtime_span_lend_tests.hthr`, one of

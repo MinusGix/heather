@@ -1382,7 +1382,7 @@ reads a product of two variables as an atom, so `(a + b) * c` and
 `a * c + b * c` are two unrelated atoms to it. The exchange now has a
 second decider for the argument pairs.
 
-**The request.** `RingEq(goal, facts)` (`tactic.hthr`, request 42; not
+**The request.** `RingEq(goal, facts)` (`tactic.hthr`, request 44; not
 `Ring`, which as a constructor of `Req` shadowed the `Ring` class, so
 `Ring::falling` stopped resolving in every module importing `tactic`) is
 `Arith` with `ring` as the decider: the same `Host::arith_request` reifies

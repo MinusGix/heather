@@ -228,6 +228,32 @@ inductive DeclForm {
 
 record Param { x: LocalRef, implicit: Bool }
 
+// How a declared parameter's argument is accessed, as the declaration wrote
+// it (docs/language/ownership-design.md §2, archive §27.2,
+// docs/language/sequencing-surface-design.md §24): shared read (`x: T`),
+// move (`move x: T`), or exclusive write loan (`x: &mut T`, `mut self x: T`),
+// whose value after the call comes back beside the answer. The type is `T` in
+// every mode, so this is read off the declaration (`Modes`), never its type.
+inductive ParamMode { ByRead, ByMove, ByWrite }
+
+// A declared function's returned-view annotation (`→ &{…} T` or `→ &T`), as
+// `ReturnView` answers it. Parameter indices line up with `Modes`.
+inductive ViewAtom { VLit(n: Nat), VParam(i: Nat) }
+
+inductive ViewStep {
+    VField(name: String),
+    VElem(ix: ViewAtom),
+    VSlice(lo: Option<ViewAtom>, hi: Option<ViewAtom>),
+}
+
+record ViewPlace { root: Nat, steps: List<ViewStep> }
+
+inductive ReturnViewInfo {
+    RVNone,
+    RVElided,
+    RVPlaces(places: List<ViewPlace>),
+}
+
 record Decl { form: DeclForm, name: String, params: List<Param>, result: Expr, body: Expr }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +462,14 @@ inductive Req {
     // or lives below the goal's scope is left out, not refused. Refused with
     // `ring`'s own message.
     RingEq(goal: Handle, facts: List<Expr>),
+    // The modes of a declared global's parameters, one per parameter of its
+    // table in order (type parameters and implicit ones included, as the
+    // `λ`s of its `Body` open), as written: what a judgment over reflected
+    // code reads a parameter's access from. Refused for a global with no
+    // declared parameter table (a constructor, a type).
+    Modes(g: GlobalRef),
+    // The returned-view annotation (`→ &{…} T` or `→ &T`) of a declared global.
+    ReturnView(g: GlobalRef),
 }
 
 // What the solver found (`Sat`).
@@ -492,6 +526,8 @@ fn Resp(r: Req) → Type {
         Closed(_) => Bool,
         Arith(_, _) => Checked<Handle>,
         RingEq(_, _) => Checked<Handle>,
+        Modes(_) => Checked<List<ParamMode>>,
+        ReturnView(_) => Checked<ReturnViewInfo>,
     }
 }
 
@@ -581,6 +617,10 @@ fn holes(e: Expr, n: Nat) → Tac<Checked<List<Handle>>> { ask(Holes(e, n)) }
 
 fn body(g: GlobalRef) → Tac<Checked<Handle>> { ask(Body(g)) }
 
+fn modes(g: GlobalRef) → Tac<Checked<List<ParamMode>>> { ask(Modes(g)) }
+
+fn return_view(g: GlobalRef) → Tac<Checked<ReturnViewInfo>> { ask(ReturnView(g)) }
+
 fn arms(h: Handle) → Tac<Checked<MatchInfo>> { ask(Arms(h)) }
 fn synth(goal: Handle) → Tac<Checked<Handle>> { ask(Synth(goal)) }
 fn spine(h: Handle) → Tac<Checked<SpineInfo>> { ask(Spine(h)) }
@@ -636,6 +676,8 @@ inductive Answer {
     ASpine(c: Checked<SpineInfo>),
     AFields(c: Checked<Projected>),
     ASat(c: Checked<SatVerdict>),
+    AModes(c: Checked<List<ParamMode>>),
+    AReturnView(c: Checked<ReturnViewInfo>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -684,6 +726,8 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Closed(_) => match a { ABool(b) => Fits(b), _ => Mismatch },
         Arith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         RingEq(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        Modes(_) => match a { AModes(c) => Fits(c), _ => Mismatch },
+        ReturnView(_) => match a { AReturnView(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1116,7 +1160,9 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Branches(_, _) => 39,
             Closed(_) => 40,
             Arith(_, _) => 41,
-            RingEq(_, _) => 42,
+            Modes(_) => 42,
+            ReturnView(_) => 43,
+            RingEq(_, _) => 44,
         },
     }
 }
@@ -1173,6 +1219,8 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Constructor(goal) => goal.id,
             Ctors(ty) => ty.id,
             Body(g) => g.id,
+            Modes(g) => g.id,
+            ReturnView(g) => g.id,
             Arms(h) => h.id,
             Synth(goal) => goal.id,
             Arith(goal, _) => goal.id,
@@ -1599,6 +1647,80 @@ fn host_sat_model_next(a: Answer, b: Nat) → Answer {
 }
 
 fn host_sat_refused(why: String) → Answer { ASat(Refused(why)) }
+
+// `Modes`' answer, a parameter at a time: 0 read, 1 move, 2 write (`&mut`).
+fn host_modes() → Answer { AModes(Accepted([])) }
+
+fn host_modes_next(a: Answer, m: Nat) → Answer {
+    let mode = match m { Zero => ByRead, Succ(k) => match k { Zero => ByMove, Succ(_) => ByWrite } };
+    match a {
+        AModes(c) => match c { Accepted(ms) => AModes(Accepted(ms ++ [mode])), Refused(_) => a },
+        _ => a,
+    }
+}
+
+fn host_no_modes(why: String) → Answer { AModes(Refused(why)) }
+
+// `ReturnView`'s answer, one place and step at a time.
+fn host_rv_none() → Answer { AReturnView(Accepted(RVNone)) }
+
+fn host_rv_elided() → Answer { AReturnView(Accepted(RVElided)) }
+
+fn host_rv_places() → Answer { AReturnView(Accepted(RVPlaces([]))) }
+
+fn host_rv_place(a: Answer, root: Nat) → Answer {
+    match a {
+        AReturnView(c) => match c {
+            Accepted(rv) => match rv {
+                RVPlaces(ps) => AReturnView(Accepted(RVPlaces(ps ++ [ViewPlace(root, [])]))),
+                _ => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn rv_add_step(ps: List<ViewPlace>, s: ViewStep) → List<ViewPlace> {
+    match ps {
+        Nil => Nil,
+        Cons(p, rest) => match rest {
+            Nil => [ViewPlace(p.root, p.steps ++ [s])],
+            Cons(_, _) => Cons(p, rv_add_step(rest, s)),
+        },
+    }
+}
+
+fn host_rv_step(a: Answer, s: ViewStep) → Answer {
+    match a {
+        AReturnView(c) => match c {
+            Accepted(rv) => match rv {
+                RVPlaces(ps) => AReturnView(Accepted(RVPlaces(rv_add_step(ps, s)))),
+                _ => a,
+            },
+            Refused(_) => a,
+        },
+        _ => a,
+    }
+}
+
+fn host_rv_field(a: Answer, name: String) → Answer { host_rv_step(a, VField(name)) }
+
+fn rv_atom_of(kind, val: Nat) → ViewAtom {
+    match kind { Zero => VLit(val), Succ(_) => VParam(val) }
+}
+
+fn rv_opt_atom_of(kind, val: Nat) → Option<ViewAtom> {
+    match kind { Zero => None, Succ(k) => Some(rv_atom_of(k, val)) }
+}
+
+fn host_rv_elem(a: Answer, kind, val: Nat) → Answer { host_rv_step(a, VElem(rv_atom_of(kind, val))) }
+
+fn host_rv_slice(a: Answer, lk, lv, hk, hv: Nat) → Answer {
+    host_rv_step(a, VSlice(rv_opt_atom_of(lk, lv), rv_opt_atom_of(hk, hv)))
+}
+
+fn host_no_rv(why: String) → Answer { AReturnView(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

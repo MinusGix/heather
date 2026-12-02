@@ -1649,6 +1649,11 @@ pub(crate) fn mentions_free(e: &Expr, names: &[String], bound: &mut Vec<String>)
         ExprKind::Index { recv, idx } => {
             mentions_free(recv, names, bound) || mentions_free(idx, names, bound)
         }
+        ExprKind::Slice { recv, lo, hi } => {
+            mentions_free(recv, names, bound)
+                || lo.as_ref().is_some_and(|a| mentions_free(a, names, bound))
+                || hi.as_ref().is_some_and(|b| mentions_free(b, names, bound))
+        }
         ExprKind::RecordUpdate { base, fields } => {
             mentions_free(base, names, bound) || fields.iter().any(|f| mentions_free(&f.expr, names, bound))
         }
@@ -1725,6 +1730,7 @@ pub(crate) fn mentions_free_ty(t: &Ty, names: &[String], bound: &mut Vec<String>
         }
         TyKind::Fin(e) => mentions_free(e, names, bound),
         TyKind::Squash(inner) => mentions_free_ty(inner, names, bound),
+        TyKind::Tuple { fields, .. } => fields.iter().any(|f| mentions_free_ty(&f.ty, names, bound)),
         TyKind::Fn {
             binder, dom, cod, ..
         } => {

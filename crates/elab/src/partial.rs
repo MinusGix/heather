@@ -96,6 +96,7 @@ fn param(name: &str, ty: Ty, span: Span) -> Param {
         default: None,
         origin: ParamOrigin::Written,
         symbol: None,
+        mode: Default::default(),
         span,
     }
 }
@@ -440,6 +441,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
         tyvars: decl.tyvars.clone(),
         params: body_params,
         result: if tail_only { cotree_ty(&step_ty, events.clone(), span) } else { cotree_ty(&b, sum, span) },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: decl.unfolding.clone(),
@@ -481,6 +483,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
         tyvars: decl.tyvars.clone(),
         params: decl.params.clone(),
         result,
+        return_view: decl.return_view.clone(),
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -514,6 +517,7 @@ pub(crate) fn lower(decl: &Decl) -> R<Family> {
         tyvars: decl.tyvars.clone(),
         params: decl.params.clone(),
         result: Ty { kind: TyKind::Eq(Box::new(lhs), Box::new(rec)), span },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),

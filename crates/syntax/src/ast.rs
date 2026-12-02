@@ -534,6 +534,10 @@ pub struct Decl {
     pub params: Vec<Param>,
     /// Return type of a `fn`, statement of a `theorem`.
     pub result: Ty,
+    /// `→ &{x} T`, `→ &{line[lo .. hi]} List<u8>`, or `→ &T`: returned-view
+    /// region annotation on a `fn` (§27.3). Pure meaning is still `result`;
+    /// the ownership checker and reflector read this metadata.
+    pub return_view: Option<ReturnView>,
     /// `decreases e` — a `Nat` measure justifying recursion the structural
     /// checker declines (docs/language/recursion/termination-measures-design.md). The body is
     /// then elaborated as strong induction on a bound for `e`, and every
@@ -706,7 +710,40 @@ pub struct Param {
     ///
     /// `None` for every parameter written before this grammar existed.
     pub symbol: Option<String>,
+    /// How the caller's argument is accessed (docs/language/ownership-design.md
+    /// §10.3): owned (`x: T`), a frozen view (`x: &T`) or a live path
+    /// (`x: &mut T`, and `mut self x: T`). Recorded as written, so the
+    /// judgment that reads it (a library's) sees the declaration's intent; the
+    /// type is `T` in every mode.
+    pub mode: ParamMode,
     pub span: Span,
+}
+
+/// Returned-view region annotation on a `fn` (§27.3): `→ &T` (elided, unique
+/// candidate parameter) or `→ &{p1, p2, …} T` (lives inside the named places).
+#[derive(Debug, Clone)]
+pub enum ReturnView {
+    /// `→ &T`
+    Elided,
+    /// `→ &{p1, p2, …} T`
+    Places(Vec<Expr>),
+}
+
+/// A parameter's access mode (docs/language/ownership-design.md §2, archive §27.2,
+/// docs/language/sequencing-surface-design.md §24). Bare `x: T` is a shared read
+/// (loan or register copy), `move x: T` transfers ownership in, and `x: &mut T`
+/// (or `mut self x: T`) is an exclusive write loan whose updated value comes back
+/// beside the answer (`Mutated`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ParamMode {
+    /// `x: T`, and `mut x: T` (read parameter; `mut` allows local rebinding).
+    #[default]
+    Read,
+    /// `move x: T`, and `move mut x: T`: ownership transfers from the caller.
+    Move,
+    /// `x: &mut T` or `mut self x: T`: exclusive write loan, updated value
+    /// returned to the caller's place.
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -809,7 +846,68 @@ pub enum TyKind {
     /// written without one (docs/metaprogramming/value-definitions-design.md §2.2). Only
     /// the parser makes it; there is no surface spelling.
     TypeOf(Box<Expr>),
+    /// `→ (lo: u64, hi: u64, f: &{line[lo .. hi]} List<u8>)` — a **return
+    /// tuple** (issues/named-dependent-return-tuples.md): a `fn`'s result
+    /// written as named components, each in scope in the types after it, or
+    /// as the unnamed shorthand `→ (u64, u64)`. Only a `fn`'s result is one,
+    /// and the parser also writes one for a `fn` with several `&mut`
+    /// parameters (the values after, then the answer). The elaborator lowers
+    /// it to a generated record before anything reads the declaration
+    /// (`crates/elab/src/return_tuples.rs`); no kernel former is involved.
+    ///
+    /// `dependent`: a written tuple's component names are in scope in the
+    /// types after them. The `&mut` tuple's are not: its types are the
+    /// parameters' own, so a name in one means the parameter as it was
+    /// passed, even where a component carries that name.
+    Tuple { fields: Vec<TupleField>, dependent: bool },
 }
+
+/// One component of a [`TyKind::Tuple`]. An unnamed component (the shorthand)
+/// has `name: None` and is named by its position, `_0`, `_1`, …, in the
+/// record it lowers to.
+#[derive(Debug, Clone)]
+pub struct TupleField {
+    pub name: Option<String>,
+    pub ty: Ty,
+    /// `f: &{line[lo .. hi]} List<u8>` — the component's returned-view region
+    /// (§27.3), metadata exactly as [`Decl::return_view`] is: the pure
+    /// meaning is `ty`.
+    pub view: Option<ReturnView>,
+    pub span: Span,
+}
+
+/// The name of a [`TyKind::Tuple`]'s component at `index`: its written name,
+/// or `_index` for the unnamed shorthand.
+pub fn tuple_field_name(field: &TupleField, index: usize) -> String {
+    field.name.clone().unwrap_or_else(|| format!("_{index}"))
+}
+
+/// The answer's component in the return tuple of a `fn` with several `&mut`
+/// parameters, after the parameters' own: `value`, as the `Mutated` record's
+/// is, unless a parameter already has that name.
+pub fn mut_tuple_answer(paths: &[String]) -> String {
+    let mut name = "value".to_string();
+    while paths.contains(&name) {
+        name.push('_');
+    }
+    name
+}
+
+/// Field-name prefix of a projection counted from a record's **end**,
+/// `e.\0end:1` its last field (issues/named-dependent-return-tuples.md). A
+/// call that lends places `&mut` reads the places back this way, since the
+/// parser does not know whether the callee's record also carries its
+/// receiver first: the answer is always last and the places just before it,
+/// in the `Mutated` pair and a flat return tuple alike. Unspellable.
+pub const FROM_END_FIELD_PREFIX: &str = "\0end:";
+
+/// The projection name of the `k`-th field from the end (`k = 1` the last).
+pub fn from_end_field_name(k: usize) -> String {
+    format!("{FROM_END_FIELD_PREFIX}{k}")
+}
+
+/// The record a `fn`'s written return tuple lowers to: `f::Ret`.
+pub const RETURN_TUPLE_SUFFIX: &str = "Ret";
 
 /// One field of a record literal: `unit: 0`. The span is the whole
 /// `name: expr`, so a duplicate or unknown field is reported at the field
@@ -1473,6 +1571,11 @@ pub enum ExprKind {
     /// `[T; n]` in type position, a collection literal in expression position —
     /// are unaffected: `[` is disambiguated by position, never by lookahead.
     Index { recv: Box<Expr>, idx: Box<Expr> },
+    /// `xs[lo .. hi]`, `xs[lo ..]`, `xs[.. hi]`, `xs[..]` — slicing/windowing
+    /// (§27.2). Compositional: `xs[lo..][..len]` takes `len` elements from `lo`.
+    /// Lowers to `.window(lo, hi)` when read and `.put_window(lo, v)` when
+    /// assigned or lent `&mut`.
+    Slice { recv: Box<Expr>, lo: Option<Box<Expr>>, hi: Option<Box<Expr>> },
     /// `D { f: e, … }` or `D<T, …> { f: e, … }` — a record literal
     /// (docs/language/surface-records.md §6). Fields may be written in any order; they
     /// are permuted into declaration order in front of the ordinary tier-0

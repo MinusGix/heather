@@ -363,6 +363,7 @@ fn theorem(decl: &Decl, name: String, lhs: Expr, rhs: Expr, span: Span) -> Decl 
         tyvars: decl.tyvars.clone(),
         params: decl.params.clone(),
         result: Ty { kind: TyKind::Eq(Box::new(lhs), Box::new(rhs)), span },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),

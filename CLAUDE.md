@@ -104,6 +104,10 @@ Useful mechanics:
   `full` enables them for a single run).
 - **PR lane overrides**: `HEATHER_PR_AFFECTED=all` and `HEATHER_PR_NATIVE=all`
   widen `--pr` when diff-based selection is too narrow.
+  `HEATHER_PR_BASE=<ref>` measures the round from that ref instead of
+  `origin/master` (for a round on a long-lived branch: the branch's last
+  verified commit); the branch's own merge is still verified against
+  `origin/master`.
 - **Cloud prebuild**: `scripts/session-start` may be prebuilding in the
   background (`target/session-prebuild.log`), so a first `scripts/test` waiting
   on Cargo's lock is normal (`HEATHER_NO_PREBUILD=1` disables it).

@@ -1,0 +1,1123 @@
+// A join's test, and a path's end (docs/language/ownership-design.md §3.2):
+// `StageTest`, `StageRet` and `StageJump` (placement_seam.hthr).
+//
+// - **A path's end is copies** (`lv_copies`): each destination id set from
+//   its source, a word moved and a reference offset by a zero word; the
+//   destinations distinct and apart from the sources and the zero word, so
+//   every destination reads its source as it was, and every other id is
+//   untouched (`lv_Frame`). A loop's pass is two runs of copies, the
+//   results' then the parameters', then the flag; a `Jump`'s the arguments,
+//   then zero words, then the flag.
+// - **A test is a comparison of two word slots** (`PEnv::cmp`): each
+//   variable's slot holds its value zero-extended to 64 bits (`SlotIs`), so
+//   the 64-bit unsigned comparison of the slots is level 2's at the width
+//   (`BitVec::resize_unsigned_lt_bit`, `resize_eq_bit`). The variable's
+//   slot and its cell are at one level of the environment (`lv_slot_of`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import placement;
+import placement_seam;
+import placement_stages;
+import bytes_memory;
+import bytes_level;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+
+// ---------------------------------------------------------------------------
+// Locals kept apart from some ids
+
+fn lv_ids(ts: List<Typed>) → List<Nat> { ts.map(λ (x: Typed) => x.id) }
+
+// Every id not among `ids` reads alike.
+fn lv_Frame(l, l2: Locals, ids: List<Nat>) → Type { (t: Typed) → ¬Mem(t.id, ids) → l2.read(t) = l.read(t) }
+
+theorem lv_frame_refl(l: Locals, ids: List<Nat>): lv_Frame(l, l, ids) { λ t _ => refl }
+
+theorem lv_frame_trans(l, l2, l3: Locals, ids, ids2, all: List<Nat>, a: lv_Frame(l, l2, ids), b: lv_Frame(l2, l3, ids2),
+    ia: (x: Nat) → Mem(x, ids) → Mem(x, all), ib: (x: Nat) → Mem(x, ids2) → Mem(x, all)): lv_Frame(l, l3, all)
+{
+    λ t n => trans(b(t, λ m => n(ib(t.id, m))), a(t, λ m => n(ia(t.id, m))))
+}
+
+theorem lv_read_values_frame(l, l2: Locals, ids: List<Nat>, fr: lv_Frame(l, l2, ids), ts: List<Typed>):
+    ((t: Typed) → Mem(t, ts) → ¬Mem(t.id, ids)) → read_values(ts, l2) = read_values(ts, l)
+{
+    match ts {
+        Nil => λ _ => refl,
+        Cons(v, rest) => λ b => eq2(λ (x: Option<x86_64_call_contract::Value>) (xs: Option<List<x86_64_call_contract::Value>>) =>
+                x.and_then(λ (y: x86_64_call_contract::Value) => xs.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys)))),
+            fr(v, b(v, Inl(refl))), lv_read_values_frame(l, l2, ids, fr, rest, λ t m2 => b(t, Inr(m2)))),
+    }
+}
+
+fn lv_unword(o: Option<x86_64_call_contract::Value>) → BitVec(64) { match o { Some(v) => match v { Word(w) => w, Ref(_) => BitVec::ofNat(0) }, None => BitVec::ofNat(0) } }
+
+// A word read alike reads the same word.
+theorem lv_word_of(l, l2: Locals, i: Nat, h: l2.read(word_id(i)) = l.read(word_id(i))): l2.word(i) = l.word(i) {
+    cong_fn(lv_unword, h)
+}
+
+theorem lv_read_cons(v: Typed, rest: List<Typed>, l: Locals, h: (read_values(Cons(v, rest), l)).is_some() = True):
+    ((l.read(v)).is_some() = True) ∧ ((read_values(rest, l)).is_some() = True)
+{
+    (match l.read(v) as λ o => (o.and_then(λ (x: x86_64_call_contract::Value) => read_values(rest, l).and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs))))).is_some() = True →
+            (o.is_some() = True) ∧ ((read_values(rest, l)).is_some() = True) {
+        None => λ no => absurd(no),
+        Some(x) => match read_values(rest, l) as λ q => (q.and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs)))).is_some() = True →
+                (True = True) ∧ (q.is_some() = True) {
+            None => λ no => absurd(no),
+            Some(_) => λ _ => ⟨refl, refl⟩,
+        },
+    })(h)
+}
+
+// ---------------------------------------------------------------------------
+// Distinct ids
+
+theorem lv_not_any_mem(x: Nat): (rest: List<Nat>) → rest.any_bit(λ y => y.same(x)) = False → ¬Mem(x, rest) {
+    λ rest h m => {
+        let f = rest.any_bit_refute(λ y => y.same(x), h, x, m);
+        absurd(trans(sym(f), Nat::same_self(x)))
+    }
+}
+
+theorem lv_any_false(x: Nat, rest: List<Nat>): ¬Mem(x, rest) → rest.any_bit(λ y => y.same(x)) = False {
+    match rest {
+        Nil => λ _ => refl,
+        Cons(h, t) => λ n => j(sym(Nat::same_false_of(h, x, λ e => n(Inl(sym(e))))), λ b _ => (b || t.any_bit(λ y => y.same(x))) = False,
+            lv_any_false(x, t, λ m => n(Inr(m)))),
+    }
+}
+
+theorem lv_distinct_cons(x: Nat, rest: List<Nat>, h: Nat::distinct(Cons(x, rest)) = True): (¬Mem(x, rest)) ∧ (Nat::distinct(rest) = True) {
+    (match a: rest.any_bit(λ y => y.same(x)) as λ b => (!b && Nat::distinct(rest)) = True → (¬Mem(x, rest)) ∧ (Nat::distinct(rest) = True) {
+        True => λ no => absurd(no),
+        False => λ d => ⟨lv_not_any_mem(x, rest, a), d⟩,
+    })(h)
+}
+
+theorem lv_distinct_append(xs: List<Nat>): (ys: List<Nat>) → Nat::distinct(xs ++ ys) = True →
+    (Nat::distinct(xs) = True) ∧ ((Nat::distinct(ys) = True) ∧ ((x: Nat) → Mem(x, xs) → ¬Mem(x, ys)))
+{
+    match xs {
+        Nil => λ ys h => ⟨refl, ⟨h, λ x m => false_elim(m)⟩⟩,
+        Cons(a, rest) => λ ys h => {
+            let p = lv_distinct_cons(a, rest ++ ys, h);
+            let q = lv_distinct_append(rest, ys, p.right);
+            let na: ¬Mem(a, rest) = λ m => p.left(rest.mem_append_l(ys, a, m));
+            let hd: (Nat::distinct(Cons(a, rest)) = True) = j(sym(lv_any_false(a, rest, na)), λ b _ => (!b && Nat::distinct(rest)) = True, q.left);
+            ⟨hd, ⟨q.right.left, λ x m => match m {
+                Inl(e) => λ my => p.left(j(e, λ z _ => Mem(z, rest ++ ys), rest.mem_append_r(ys, x, my))),
+                Inr(mr) => q.right.right(x, mr),
+            }⟩⟩
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One id set
+
+theorem lv_frame_set(l: Locals, id: Nat, value: (w: Nat) → BitVec(w)): lv_Frame(l, Locals(Valuation::set(l.words, id, value), l.refs), [id]) {
+    λ t n => (match t.kind as λ kd =>
+            (match kd { WordKind => Some(x86_64_call_contract::Word(Valuation::set(l.words, id, value, 64, t.id))), RefKind => l.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) })
+            = (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))), RefKind => l.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) }) {
+        WordKind => cong_fn(λ (x: BitVec(64)) => Some(x86_64_call_contract::Word(x)), Valuation::set_other(l.words, id, value, 64, t.id, λ e2 => n(Inl(e2)))),
+        RefKind => refl,
+    })
+}
+
+theorem lv_frame_set_ref(l: Locals, id: Nat, loc: x86_64_memory_contract::Loc): lv_Frame(l, l.set_ref(id, loc), [id]) {
+    λ t n => (match t.kind as λ kd =>
+            (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))),
+                RefKind => (match t.id.same(id) { True => Some(loc), False => l.refs(t.id) }).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)) })
+            = (match kd { WordKind => Some(x86_64_call_contract::Word(l.words(64, t.id))), RefKind => l.refs(t.id).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)) }) {
+        WordKind => refl,
+        RefKind => cong_fn(λ (b: Bool) => (match b { True => Some(loc), False => l.refs(t.id) }).map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)),
+            Nat::same_false_of(t.id, id, λ e2 => n(Inl(e2)))),
+    })
+}
+
+theorem lv_loc_zero(loc: x86_64_memory_contract::Loc, k: Nat, z: k = 0): x86_64_memory_contract::Loc(loc.block, loc.offset + k) = loc {
+    let e: (loc.offset + 0 = loc.offset) = { omega };
+    j(sym(z), λ k2 _ => x86_64_memory_contract::Loc(loc.block, loc.offset + k2) = loc, cong_fn(λ (n: Nat) => x86_64_memory_contract::Loc(loc.block, n), e))
+}
+
+// An instruction's step: the id `d` reads what `s` read, every other id
+// untouched.
+record lv_Stepped(blocks: Blocks, i: Instr, c: Config, d, s: Typed) {
+    c1: Config,
+    step: i.step(blocks, c) = Some(c1),
+    read: c1.locals.read(d) = c.locals.read(s),
+    memory: c1.memory = c.memory,
+    io: c1.io = c.io,
+    frame: lv_Frame(c.locals, c1.locals, [d.id]),
+}
+
+theorem lv_copy_one(blocks: Blocks, c: Config, di, si, zero: Nat, dk, sk: ValueKind, same: dk.same(sk) = True, rd: (c.locals.read(Typed(si, sk))).is_some() = True,
+    z: dk = RefKind → c.locals.word(zero).toNat() = 0): lv_Stepped(blocks, copy_into(Typed(di, dk), Typed(si, sk), zero), c, Typed(di, dk), Typed(si, sk))
+{
+    match dk {
+        WordKind => match sk {
+            WordKind => lv_Stepped(
+                c1 := Config(Locals(Valuation::set(c.locals.words, di, λ (w: Nat) => c.locals.words(w, si)), c.locals.refs), c.memory, c.io),
+                step := refl,
+                read := cong_fn(λ (x: BitVec(64)) => Some(x86_64_call_contract::Word(x)), Valuation::set_here(c.locals.words, di, λ (w: Nat) => c.locals.words(w, si), 64)),
+                memory := refl, io := refl,
+                frame := lv_frame_set(c.locals, di, λ (w: Nat) => c.locals.words(w, si))),
+            RefKind => absurd(same),
+        },
+        RefKind => match sk {
+            WordKind => absurd(same),
+            RefKind => match hr: c.locals.refs(si) {
+                None => absurd(rd),
+                Some(loc) => lv_Stepped(
+                    c1 := Config(c.locals.set_ref(di, x86_64_memory_contract::Loc(loc.block, loc.offset + c.locals.word(zero).toNat())), c.memory, c.io),
+                    step := refl,
+                    read := j(sym(Nat::same_self(di)), λ b _ => (match b { True => Some(x86_64_memory_contract::Loc(loc.block, loc.offset + c.locals.word(zero).toNat())), False => c.locals.refs(di) })
+                            .map(λ (lc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(lc)) = Some(x86_64_call_contract::Ref(loc)),
+                        cong_fn(λ (lc: x86_64_memory_contract::Loc) => Some(x86_64_call_contract::Ref(lc)), lv_loc_zero(loc, c.locals.word(zero).toNat(), z(refl)))),
+                    memory := refl, io := refl,
+                    frame := lv_frame_set_ref(c.locals, di, x86_64_memory_contract::Loc(loc.block, loc.offset + c.locals.word(zero).toNat()))),
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Copies
+
+theorem lv_not_single(x, y: Nat, ids: List<Nat>, n: ¬Mem(x, Cons(y, ids))): ¬Mem(x, [y]) {
+    λ m => match m { Inl(e) => n(Inl(e)), Inr(f) => false_elim(f) }
+}
+
+theorem lv_or_true_r(a, b: Bool, h: b = True): (a || b) = True { match a { True => refl, False => h } }
+
+theorem lv_single_in(y: Nat, ids: List<Nat>): (x: Nat) → Mem(x, [y]) → Mem(x, Cons(y, ids)) {
+    λ x m => match m { Inl(e) => Inl(e), Inr(f) => false_elim(f) }
+}
+
+// What copies may assume: the destinations distinct, apart from the
+// sources and the zero word, the zero word zero where a reference is
+// copied, the sources readable.
+record lv_Pre(zero: Nat, dsts, srcs: List<Typed>, c: Config) {
+    distinct: Nat::distinct(lv_ids(dsts)) = True,
+    apart: (s: Typed) → Mem(s, srcs) → ¬Mem(s.id, lv_ids(dsts)),
+    nz: ¬Mem(zero, lv_ids(dsts)),
+    zeroed: dsts.any_bit(λ (t: Typed) => !t.kind.same(WordKind)) = True → c.locals.word(zero).toNat() = 0,
+    readable: (read_values(srcs, c.locals)).is_some() = True,
+}
+
+// What a run of instructions did: the destinations read the sources as
+// they were, the memory and the world unchanged, every other id untouched.
+record lv_Ran(blocks: Blocks, is: List<Instr>, c: Config, dsts, srcs: List<Typed>) {
+    c2: Config,
+    ran: run_instrs(blocks, is, c) = Some(c2),
+    reads: read_values(dsts, c2.locals) = read_values(srcs, c.locals),
+    memory: c2.memory = c.memory,
+    io: c2.io = c.io,
+    frame: lv_Frame(c.locals, c2.locals, lv_ids(dsts)),
+}
+
+theorem lv_copies_step(blocks: Blocks, zero: Nat, d, s: Typed, dr, sr: List<Typed>, rest: List<Instr>, c: Config, hk: d.kind.same(s.kind) = True,
+    pre: lv_Pre(zero, Cons(d, dr), Cons(s, sr), c), ih: (c1: Config) → lv_Pre(zero, dr, sr, c1) → lv_Ran(blocks, rest, c1, dr, sr)):
+    lv_Ran(blocks, Cons(copy_into(d, s, zero), rest), c, Cons(d, dr), Cons(s, sr))
+{
+    let rc = lv_read_cons(s, sr, c.locals, pre.readable);
+    let dist = lv_distinct_cons(d.id, lv_ids(dr), pre.distinct);
+    let st = lv_copy_one(blocks, c, d.id, s.id, zero, d.kind, s.kind, hk, rc.left,
+        λ (e: d.kind = RefKind) => pre.zeroed(j(sym(e), λ k _ => (!k.same(WordKind) || dr.any_bit(λ (t: Typed) => !t.kind.same(WordKind))) = True, refl)));
+    let c1 = st.c1;
+    have srcs_same: (read_values(sr, c1.locals) = read_values(sr, c.locals)) =
+        lv_read_values_frame(c.locals, c1.locals, [d.id], st.frame, sr, λ t m => lv_not_single(t.id, d.id, lv_ids(dr), pre.apart(t, Inr(m))));
+    have zero_same: (c1.locals.word(zero) = c.locals.word(zero)) =
+        lv_word_of(c.locals, c1.locals, zero, st.frame(word_id(zero), lv_not_single(zero, d.id, lv_ids(dr), pre.nz)));
+    let pre1: lv_Pre(zero, dr, sr, c1) = lv_Pre(
+        distinct := dist.right,
+        apart := λ s2 m n => pre.apart(s2, Inr(m), Inr(n)),
+        nz := λ m => pre.nz(Inr(m)),
+        zeroed := λ h => trans(cong_fn(λ (x: BitVec(64)) => x.toNat(), zero_same),
+            pre.zeroed(lv_or_true_r(!d.kind.same(WordKind), dr.any_bit(λ (t: Typed) => !t.kind.same(WordKind)), h))),
+        readable := j(sym(srcs_same), λ o _ => o.is_some() = True, rc.right),
+    );
+    let r = ih(c1, pre1);
+    lv_Ran(
+        c2 := r.c2,
+        ran := trans(cong_fn(λ (o: Option<Config>) => o.and_then(λ (after: Config) => run_instrs(blocks, rest, after)), st.step), r.ran),
+        reads := eq2(λ (x: Option<x86_64_call_contract::Value>) (xs: Option<List<x86_64_call_contract::Value>>) =>
+                x.and_then(λ (y: x86_64_call_contract::Value) => xs.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys)))),
+            trans(r.frame(d, dist.left), st.read), trans(r.reads, srcs_same)),
+        memory := trans(r.memory, st.memory),
+        io := trans(r.io, st.io),
+        frame := lv_frame_trans(c.locals, c1.locals, r.c2.locals, [d.id], lv_ids(dr), Cons(d.id, lv_ids(dr)), st.frame, r.frame,
+            lv_single_in(d.id, lv_ids(dr)), λ x m => Inr(m)),
+    )
+}
+
+theorem lv_copies(blocks: Blocks, zero: Nat, dsts: List<Typed>): (srcs: List<Typed>) → (is: List<Instr>) → copies(dsts, srcs, zero) = Some(is) → (c: Config) →
+    lv_Pre(zero, dsts, srcs, c) → lv_Ran(blocks, is, c, dsts, srcs)
+{
+    match dsts {
+        Nil => λ srcs => match srcs {
+            Nil => λ is hc c pre => j(Option::some_inj(Nil, is, hc), λ i2 _ => lv_Ran(blocks, i2, c, Nil, Nil),
+                lv_Ran(c2 := c, ran := refl, reads := refl, memory := refl, io := refl, frame := lv_frame_refl(c.locals, Nil))),
+            Cons(_, _) => λ is hc => absurd(hc),
+        },
+        Cons(d, dr) => λ srcs => match srcs {
+            Nil => λ is hc => absurd(hc),
+            Cons(s, sr) => λ is hc c pre => (match hk: d.kind.same(s.kind) as λ b =>
+                    (match b { False => None, True => copies(dr, sr, zero).map(λ (rest: List<Instr>) => Cons(copy_into(d, s, zero), rest)) }) = Some(is) →
+                    lv_Ran(blocks, is, c, Cons(d, dr), Cons(s, sr)) {
+                False => λ no => absurd(no),
+                True => match hr: copies(dr, sr, zero) as λ o => o.map(λ (rest: List<Instr>) => Cons(copy_into(d, s, zero), rest)) = Some(is) →
+                        lv_Ran(blocks, is, c, Cons(d, dr), Cons(s, sr)) {
+                    None => λ no => absurd(no),
+                    Some(rest) => λ h2 => j(Option::some_inj(Cons(copy_into(d, s, zero), rest), is, h2), λ i2 _ => lv_Ran(blocks, i2, c, Cons(d, dr), Cons(s, sr)),
+                        lv_copies_step(blocks, zero, d, s, dr, sr, rest, c, hk, pre, λ c1 pre1 => lv_copies(blocks, zero, dr, sr, rest, hr, c1, pre1))),
+                },
+            })(hc),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero words, the zero word, the flag
+
+theorem lv_run_append(blocks: Blocks, xs: List<Instr>): (ys: List<Instr>) → (c: Config) →
+    run_instrs(blocks, xs ++ ys, c) = run_instrs(blocks, xs, c).and_then(λ (m: Config) => run_instrs(blocks, ys, m))
+{
+    match xs {
+        Nil => λ ys c => refl,
+        Cons(x, rest) => λ ys c => (match x.step(blocks, c) as λ o => o.and_then(λ (m: Config) => run_instrs(blocks, rest ++ ys, m)) =
+                o.and_then(λ (m: Config) => run_instrs(blocks, rest, m)).and_then(λ (m: Config) => run_instrs(blocks, ys, m)) {
+            None => refl,
+            Some(m) => lv_run_append(blocks, rest, ys, m),
+        }),
+    }
+}
+
+// Two runs one after the other.
+theorem lv_run_then(blocks: Blocks, xs, ys: List<Instr>, c, c1, c2: Config, a: run_instrs(blocks, xs, c) = Some(c1), b: run_instrs(blocks, ys, c1) = Some(c2)):
+    run_instrs(blocks, xs ++ ys, c) = Some(c2)
+{
+    trans(lv_run_append(blocks, xs, ys, c), trans(cong_fn(λ (o: Option<Config>) => o.and_then(λ (m: Config) => run_instrs(blocks, ys, m)), a), b))
+}
+
+theorem lv_any_of_mem<A>(p: A → Bool, xs: List<A>): (a: A) → Mem(a, xs) → p(a) = True → xs.any_bit(p) = True {
+    match xs {
+        Nil => λ a m => false_elim(m),
+        Cons(h, t) => λ a m pa => match m {
+            Inl(e) => j(sym(j(e, λ z _ => p(z) = True, pa)), λ b _ => (b || t.any_bit(p)) = True, refl),
+            Inr(mt) => lv_or_true_r(p(h), t.any_bit(p), lv_any_of_mem(p, t, a, mt, pa)),
+        },
+    }
+}
+
+theorem lv_any_sub<A>(p: A → Bool, xs, ys: List<A>, sub: (a: A) → Mem(a, ys) → Mem(a, xs), h: ys.any_bit(p) = True): xs.any_bit(p) = True {
+    match ys.any_bit_sound(p, h) { Exists(a, w) => lv_any_of_mem(p, xs, a, sub(a, w.left), w.right) }
+}
+
+// Zero words at word ids, each read as zero.
+record lv_Zeroed(blocks: Blocks, is: List<Instr>, c: Config, ts: List<Typed>) {
+    c2: Config,
+    ran: run_instrs(blocks, is, c) = Some(c2),
+    reads: read_values(ts, c2.locals) = Some(ts.map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))),
+    memory: c2.memory = c.memory,
+    io: c2.io = c.io,
+    frame: lv_Frame(c.locals, c2.locals, lv_ids(ts)),
+}
+
+fn lv_zeroed_at(l: Locals, id: Nat) → Locals { Locals(Valuation::set(l.words, id, λ (w: Nat) => BitVec::ofNat(0)), l.refs) }
+
+theorem lv_zeros(blocks: Blocks, ts: List<Typed>): (zs: List<Instr>) → placement::zeros(ts) = Some(zs) → (c: Config) → Nat::distinct(lv_ids(ts)) = True → lv_Zeroed(blocks, zs, c, ts) {
+    match ts {
+        Nil => λ zs hz c _ => j(Option::some_inj(Nil, zs, hz), λ z2 _ => lv_Zeroed(blocks, z2, c, Nil),
+            lv_Zeroed(c2 := c, ran := refl, reads := refl, memory := refl, io := refl, frame := lv_frame_refl(c.locals, Nil))),
+        Cons(t, rest) => λ zs hz c dist => (match hk: t.kind as λ k => (match k { WordKind => placement::zeros(rest).map(λ (is: List<Instr>) => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None }) = Some(zs) →
+                lv_Zeroed(blocks, zs, c, Cons(t, rest)) {
+            RefKind => λ no => absurd(no),
+            WordKind => match hr: placement::zeros(rest) as λ o => o.map(λ (is: List<Instr>) => Cons(Compute(Const(64, t.id, 0)), is)) = Some(zs) → lv_Zeroed(blocks, zs, c, Cons(t, rest)) {
+                None => λ no => absurd(no),
+                Some(is) => λ h2 => {
+                    let d = lv_distinct_cons(t.id, lv_ids(rest), dist);
+                    let c1 = Config(lv_zeroed_at(c.locals, t.id), c.memory, c.io);
+                    let r = lv_zeros(blocks, rest, is, hr, c1, d.right);
+                    have here: (c1.locals.read(t) = Some(x86_64_call_contract::Word(BitVec::ofNat(0)))) =
+                        j(sym(hk), λ k _ => (match k { WordKind => Some(x86_64_call_contract::Word(c1.locals.words(64, t.id))),
+                                RefKind => c1.locals.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) }) = Some(x86_64_call_contract::Word(BitVec::ofNat(0))),
+                            cong_fn(λ (x: BitVec(64)) => Some(x86_64_call_contract::Word(x)), Valuation::set_here(c.locals.words, t.id, λ (w: Nat) => BitVec::ofNat(0), 64)));
+                    j(Option::some_inj(Cons(Compute(Const(64, t.id, 0)), is), zs, h2), λ z2 _ => lv_Zeroed(blocks, z2, c, Cons(t, rest)), lv_Zeroed(
+                        c2 := r.c2,
+                        ran := r.ran,
+                        reads := eq2(λ (x: Option<x86_64_call_contract::Value>) (xs: Option<List<x86_64_call_contract::Value>>) =>
+                                x.and_then(λ (y: x86_64_call_contract::Value) => xs.and_then(λ (ys: List<x86_64_call_contract::Value>) => Some(Cons(y, ys)))),
+                            trans(r.frame(t, d.left), here), r.reads),
+                        memory := r.memory, io := r.io,
+                        frame := lv_frame_trans(c.locals, c1.locals, r.c2.locals, [t.id], lv_ids(rest), Cons(t.id, lv_ids(rest)),
+                            lv_frame_set(c.locals, t.id, λ (w: Nat) => BitVec::ofNat(0)), r.frame, lv_single_in(t.id, lv_ids(rest)), λ x m => Inr(m)),
+                    ))
+                },
+            },
+        })(hz),
+    }
+}
+
+// The zero word a reference's copy adds.
+record lv_Zf(blocks: Blocks, is: List<Instr>, any: Bool, next: Nat, c: Config) {
+    c0: Config,
+    ran: run_instrs(blocks, is, c) = Some(c0),
+    zeroed: any = True → c0.locals.word(next).toNat() = 0,
+    memory: c0.memory = c.memory,
+    io: c0.io = c.io,
+    frame: lv_Frame(c.locals, c0.locals, [next]),
+}
+
+theorem lv_zero_for(blocks: Blocks, dsts: List<Typed>, next: Nat, c: Config):
+    lv_Zf(blocks, zero_for(dsts, next), dsts.any_bit(λ (t: Typed) => !t.kind.same(WordKind)), next, c)
+{
+    match dsts.any_bit(λ (t: Typed) => !t.kind.same(WordKind)) as λ b => lv_Zf(blocks, match b { True => [Compute(Const(64, next, 0))], False => Nil }, b, next, c) {
+        True => lv_Zf(c0 := Config(lv_zeroed_at(c.locals, next), c.memory, c.io), ran := refl,
+            zeroed := λ _ => trans(cong_fn(λ (x: BitVec(64)) => x.toNat(), Valuation::set_here(c.locals.words, next, λ (w: Nat) => BitVec::ofNat(0), 64)), refl),
+            memory := refl, io := refl, frame := lv_frame_set(c.locals, next, λ (w: Nat) => BitVec::ofNat(0))),
+        False => lv_Zf(c0 := c, ran := refl, zeroed := λ no => absurd(no), memory := refl, io := refl, frame := lv_frame_refl(c.locals, [next])),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A path's end
+
+theorem lv_mem_ids(ts: List<Typed>, t: Typed, m: Mem(t, ts)): Mem(t.id, lv_ids(ts)) { ts.mem_map(t, λ (x: Typed) => x.id, m) }
+
+theorem lv_map_some<A, B>(o: Option<A>, g: A → B, b: B, h: o.map(g) = Some(b)): Exists<A>(λ x => (o = Some(x)) ∧ (g(x) = b)) {
+    (match o as λ q => q.map(g) = Some(b) → Exists<A>(λ x => (q = Some(x)) ∧ (g(x) = b)) {
+        None => λ no => absurd(no),
+        Some(x) => λ h2 => Exists(x, ⟨refl, Option::some_inj(g(x), b, h2)⟩),
+    })(h)
+}
+
+theorem lv_bind_some<A, B>(o: Option<A>, f: A → Option<B>, b: B, h: (match o { None => None, Some(x) => f(x) }) = Some(b)): Exists<A>(λ x => (o = Some(x)) ∧ (f(x) = Some(b))) {
+    (match o as λ q => (match q { None => None, Some(x) => f(x) }) = Some(b) → Exists<A>(λ x => (q = Some(x)) ∧ (f(x) = Some(b))) {
+        None => λ no => absurd(no),
+        Some(x) => λ h2 => Exists(x, ⟨refl, h2⟩),
+    })(h)
+}
+
+// Values a path's end reads: below the next id, each in some slot.
+fn lv_InSlots(e: PEnv, next: Nat, xs: List<Typed>) → Type {
+    (x: Typed) → Mem(x, xs) → (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids)))
+}
+
+theorem lv_in_left(e: PEnv, next: Nat, xs, ys: List<Typed>, h: lv_InSlots(e, next, xs ++ ys)): lv_InSlots(e, next, xs) { λ x m => h(x, xs.mem_append_l(ys, x, m)) }
+
+theorem lv_in_right(e: PEnv, next: Nat, xs, ys: List<Typed>, h: lv_InSlots(e, next, xs ++ ys)): lv_InSlots(e, next, ys) { λ x m => h(x, xs.mem_append_r(ys, x, m)) }
+
+theorem lv_apart_src(t: Leave, e: PEnv, next: Nat, ok: LeaveOk(t, e, next), xs: List<Typed>, hin: lv_InSlots(e, next, xs)): (x: Typed) → Mem(x, xs) → ¬Mem(x.id, t.ids()) {
+    λ x m => {
+        let p = hin(x, m);
+        match p.right { Exists(s, w) => match w { Exists(k, w2) => ok.apart(k, s, w2.left, x, w2.right) } }
+    }
+}
+
+theorem lv_src_frame(l, l2: Locals, next: Nat, fr: lv_Frame(l, l2, [next]), e: PEnv, xs: List<Typed>, hin: lv_InSlots(e, next, xs)): read_values(xs, l2) = read_values(xs, l) {
+    lv_read_values_frame(l, l2, [next], fr, xs, λ t m n => match n {
+        Inl(q) => { let lt = (hin(t, m)).left; omega(lt, q) },
+        Inr(f) => f,
+    })
+}
+
+theorem lv_lt_irrefl(x: Nat, lt: x < x): False { omega(lt) }
+
+// A `Ret`'s leaf, by the leave.
+fn lv_RetGoal(blocks: Blocks, tail: Leave, vals, cur: List<Typed>, c: Config, code: bytes_level::Body) → Type {
+    match code as λ _ => Type {
+        Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
+            TRet(res) => read_values(res, c2.locals) = read_values(vals, c.locals),
+            TLoop(ps, res, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(cur, c.locals)) ∧
+                (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), c2.locals) = read_values(vals, c.locals) })),
+        })))),
+        _ => False,
+    }
+}
+
+fn lv_JumpGoal(blocks: Blocks, tail: Leave, vals: List<Typed>, c: Config, code: bytes_level::Body) → Type {
+    match code as λ _ => Type {
+        Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
+            TRet(_) => False,
+            TLoop(ps, _, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(vals, c.locals)) ∧
+                (read_values(nx.drop(ps.len()), c2.locals) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
+        })))),
+        _ => False,
+    }
+}
+
+// `TRet`: the zero word, then the results' copies.
+theorem lv_ret_tret(blocks: Blocks, res, vals, cur: List<Typed>, e: PEnv, next: Nat, code: bytes_level::Body, hcode: (TRet(res)).ret(vals, cur, next) = Some(code),
+    ok: LeaveOk(TRet(res), e, next), hin: lv_InSlots(e, next, vals ++ cur), c: Config, rv: (read_values(vals, c.locals)).is_some() = True):
+    lv_RetGoal(blocks, TRet(res), vals, cur, c, code)
+{
+    let found = lv_map_some(copies(res, vals, next), λ (is: List<Instr>) => leaf(zero_for(res, next) ++ is), code, hcode);
+    let is = found.witness;
+    let hv = lv_in_left(e, next, vals, cur, hin);
+    let z = lv_zero_for(blocks, res, next, c);
+    have same: (read_values(vals, z.c0.locals) = read_values(vals, c.locals)) = lv_src_frame(c.locals, z.c0.locals, next, z.frame, e, vals, hv);
+    let pre: lv_Pre(next, res, vals, z.c0) = lv_Pre(
+        distinct := ok.distinct,
+        apart := lv_apart_src(TRet(res), e, next, ok, vals, hv),
+        nz := λ m => lv_lt_irrefl(next, ok.below(next, m)),
+        zeroed := z.zeroed,
+        readable := j(sym(same), λ o _ => o.is_some() = True, rv),
+    );
+    let r = lv_copies(blocks, next, res, vals, is, found.proof.left, z.c0, pre);
+    j(found.proof.right, λ cd _ => lv_RetGoal(blocks, TRet(res), vals, cur, c, cd),
+        Exists(r.c2, ⟨lv_run_then(blocks, zero_for(res, next), is, c, z.c0, r.c2, z.ran, r.ran), ⟨trans(r.memory, z.memory), ⟨trans(r.io, z.io), trans(r.reads, same)⟩⟩⟩))
+}
+
+// A loop's ids split: the state's, the parameters' part then the rest.
+record lv_Split(nx: List<Typed>, k, flag: Nat) {
+    take_distinct: Nat::distinct(lv_ids(nx.take(k))) = True,
+    drop_distinct: Nat::distinct(lv_ids(nx.drop(k))) = True,
+    apart: (x: Nat) → Mem(x, lv_ids(nx.take(k))) → ¬Mem(x, lv_ids(nx.drop(k))),
+    in_take: (x: Nat) → Mem(x, lv_ids(nx.take(k))) → Mem(x, lv_ids(nx) ++ [flag]),
+    in_drop: (x: Nat) → Mem(x, lv_ids(nx.drop(k))) → Mem(x, lv_ids(nx) ++ [flag]),
+    flag_take: (t: Typed) → Mem(t, nx.take(k)) → ¬Mem(t.id, [flag]),
+    flag_drop: (t: Typed) → Mem(t, nx.drop(k)) → ¬Mem(t.id, [flag]),
+}
+
+theorem lv_split(nx: List<Typed>, k, flag: Nat, dist: Nat::distinct(lv_ids(nx) ++ [flag]) = True): lv_Split(nx, k, flag) {
+    let da = lv_distinct_append(lv_ids(nx), [flag], dist);
+    let sp: (lv_ids(nx) = lv_ids(nx.take(k)) ++ lv_ids(nx.drop(k))) =
+        trans(cong_fn(λ (l: List<Typed>) => lv_ids(l), sym(nx.take_append_drop(k))), nx.take(k).map_append(nx.drop(k), λ (x: Typed) => x.id));
+    let dtd = lv_distinct_append(lv_ids(nx.take(k)), lv_ids(nx.drop(k)), j(sp, λ l _ => Nat::distinct(l) = True, da.left));
+    let in_t: ((x: Nat) → Mem(x, lv_ids(nx.take(k))) → Mem(x, lv_ids(nx))) = λ x m => j(sym(sp), λ l _ => Mem(x, l), lv_ids(nx.take(k)).mem_append_l(lv_ids(nx.drop(k)), x, m));
+    let in_d: ((x: Nat) → Mem(x, lv_ids(nx.drop(k))) → Mem(x, lv_ids(nx))) = λ x m => j(sym(sp), λ l _ => Mem(x, l), lv_ids(nx.take(k)).mem_append_r(lv_ids(nx.drop(k)), x, m));
+    lv_Split(
+        take_distinct := dtd.left,
+        drop_distinct := dtd.right.left,
+        apart := dtd.right.right,
+        in_take := λ x m => lv_ids(nx).mem_append_l([flag], x, in_t(x, m)),
+        in_drop := λ x m => lv_ids(nx).mem_append_l([flag], x, in_d(x, m)),
+        flag_take := λ t m => da.right.right(t.id, in_t(t.id, lv_mem_ids(nx.take(k), t, m))),
+        flag_drop := λ t m => da.right.right(t.id, in_d(t.id, lv_mem_ids(nx.drop(k), t, m))),
+    )
+}
+
+fn lv_flag_at(l: Locals, flag, v: Nat) → Locals { Locals(Valuation::set(l.words, flag, λ (w: Nat) => BitVec::ofNat(v)), l.refs) }
+
+// A loop's pass at a `Ret`: the zero word, the results' copies, the
+// parameters', the flag one.
+record lv_LoopRan(blocks: Blocks, is: List<Instr>, c: Config, flag: Nat, take, drop: List<Typed>, from_take, from_drop: List<Typed>) {
+    c3: Config,
+    ran: run_instrs(blocks, is, c) = Some(c3),
+    memory: c3.memory = c.memory,
+    io: c3.io = c.io,
+    flagged: c3.locals.word(flag) = BitVec::ofNat(1),
+    took: read_values(take, c3.locals) = read_values(from_take, c.locals),
+    dropped: read_values(drop, c3.locals) = read_values(from_drop, c.locals),
+}
+
+theorem lv_ret_loop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, cur, rvs: List<Typed>, e: PEnv, next: Nat, rs, is: List<Instr>,
+    h1: copies(nx.drop(ps.len()), rvs, next) = Some(rs), h2: copies(nx.take(ps.len()), cur, next) = Some(is), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next),
+    hin_r: lv_InSlots(e, next, rvs), hin_c: lv_InSlots(e, next, cur), c: Config, rr: (read_values(rvs, c.locals)).is_some() = True, rc: (read_values(cur, c.locals)).is_some() = True):
+    lv_LoopRan(blocks, zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))], c, flag, nx.take(ps.len()), nx.drop(ps.len()), cur, rvs)
+{
+    let k = ps.len();
+    let sp = lv_split(nx, k, flag, ok.distinct);
+    let lv = TLoop(ps, res, nx, flag);
+    let ap_r = lv_apart_src(lv, e, next, ok, rvs, hin_r);
+    let ap_c = lv_apart_src(lv, e, next, ok, cur, hin_c);
+    let p = λ (t: Typed) => !t.kind.same(WordKind);
+    let z = lv_zero_for(blocks, nx, next, c);
+    let c0 = z.c0;
+    have r_same: (read_values(rvs, c0.locals) = read_values(rvs, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, rvs, hin_r);
+    have c_same0: (read_values(cur, c0.locals) = read_values(cur, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, cur, hin_c);
+    have nz_d: ¬Mem(next, lv_ids(nx.drop(k))) = λ m => lv_lt_irrefl(next, ok.below(next, sp.in_drop(next, m)));
+    have nz_t: ¬Mem(next, lv_ids(nx.take(k))) = λ m => lv_lt_irrefl(next, ok.below(next, sp.in_take(next, m)));
+    let pre1: lv_Pre(next, nx.drop(k), rvs, c0) = lv_Pre(
+        distinct := sp.drop_distinct,
+        apart := λ s m n => ap_r(s, m, sp.in_drop(s.id, n)),
+        nz := nz_d,
+        zeroed := λ h => z.zeroed(lv_any_sub(p, nx, nx.drop(k), λ a m => nx.mem_drop(a, k, m), h)),
+        readable := j(sym(r_same), λ o _ => o.is_some() = True, rr),
+    );
+    let r1 = lv_copies(blocks, next, nx.drop(k), rvs, rs, h1, c0, pre1);
+    let c1 = r1.c2;
+    have c_same: (read_values(cur, c1.locals) = read_values(cur, c.locals)) =
+        trans(lv_read_values_frame(c0.locals, c1.locals, lv_ids(nx.drop(k)), r1.frame, cur, λ t m n => ap_c(t, m, sp.in_drop(t.id, n))), c_same0);
+    let pre2: lv_Pre(next, nx.take(k), cur, c1) = lv_Pre(
+        distinct := sp.take_distinct,
+        apart := λ s m n => ap_c(s, m, sp.in_take(s.id, n)),
+        nz := nz_t,
+        zeroed := λ h => trans(cong_fn(λ (x: BitVec(64)) => x.toNat(), lv_word_of(c0.locals, c1.locals, next, r1.frame(word_id(next), nz_d))),
+            z.zeroed(lv_any_sub(p, nx, nx.take(k), λ a m => nx.mem_take(a, k, m), h))),
+        readable := j(sym(c_same), λ o _ => o.is_some() = True, rc),
+    );
+    let r2 = lv_copies(blocks, next, nx.take(k), cur, is, h2, c1, pre2);
+    let c2 = r2.c2;
+    let c3 = Config(lv_flag_at(c2.locals, flag, 1), c2.memory, c2.io);
+    let ff = lv_frame_set(c2.locals, flag, λ (w: Nat) => BitVec::ofNat(1));
+    lv_LoopRan(
+        c3 := c3,
+        ran := lv_run_then(blocks, zero_for(nx, next), rs ++ is ++ [Compute(Const(64, flag, 1))], c, c0, c3, z.ran,
+            lv_run_then(blocks, rs, is ++ [Compute(Const(64, flag, 1))], c0, c1, c3, r1.ran, lv_run_then(blocks, is, [Compute(Const(64, flag, 1))], c1, c2, c3, r2.ran, refl))),
+        memory := trans(r2.memory, trans(r1.memory, z.memory)),
+        io := trans(r2.io, trans(r1.io, z.io)),
+        flagged := Valuation::set_here(c2.locals.words, flag, λ (w: Nat) => BitVec::ofNat(1), 64),
+        took := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.take(k), sp.flag_take), trans(r2.reads, c_same)),
+        dropped := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.drop(k), sp.flag_drop),
+            trans(lv_read_values_frame(c1.locals, c2.locals, lv_ids(nx.take(k)), r2.frame, nx.drop(k), λ t m n => sp.apart(t.id, n, lv_mem_ids(nx.drop(k), t, m))),
+                trans(r1.reads, r_same))),
+    )
+}
+
+// A loop's pass at a `Jump`: the zero word, the arguments' copies, zero
+// words for the results' part, the flag zero.
+record lv_JumpRan(blocks: Blocks, is: List<Instr>, c: Config, flag: Nat, take, drop, vals: List<Typed>) {
+    c3: Config,
+    ran: run_instrs(blocks, is, c) = Some(c3),
+    memory: c3.memory = c.memory,
+    io: c3.io = c.io,
+    flagged: c3.locals.word(flag) = BitVec::ofNat(0),
+    took: read_values(take, c3.locals) = read_values(vals, c.locals),
+    dropped: read_values(drop, c3.locals) = Some(drop.map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))),
+}
+
+theorem lv_jump_loop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals: List<Typed>, e: PEnv, next: Nat, is, zs: List<Instr>,
+    h1: copies(nx.take(ps.len()), vals, next) = Some(is), h2: placement::zeros(nx.drop(ps.len())) = Some(zs), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next),
+    hin: lv_InSlots(e, next, vals), c: Config, rv: (read_values(vals, c.locals)).is_some() = True):
+    lv_JumpRan(blocks, zero_for(nx.take(ps.len()), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))], c, flag, nx.take(ps.len()), nx.drop(ps.len()), vals)
+{
+    let k = ps.len();
+    let sp = lv_split(nx, k, flag, ok.distinct);
+    let ap = lv_apart_src(TLoop(ps, res, nx, flag), e, next, ok, vals, hin);
+    let z = lv_zero_for(blocks, nx.take(k), next, c);
+    let c0 = z.c0;
+    have v_same: (read_values(vals, c0.locals) = read_values(vals, c.locals)) = lv_src_frame(c.locals, c0.locals, next, z.frame, e, vals, hin);
+    let pre1: lv_Pre(next, nx.take(k), vals, c0) = lv_Pre(
+        distinct := sp.take_distinct,
+        apart := λ s m n => ap(s, m, sp.in_take(s.id, n)),
+        nz := λ m => lv_lt_irrefl(next, ok.below(next, sp.in_take(next, m))),
+        zeroed := z.zeroed,
+        readable := j(sym(v_same), λ o _ => o.is_some() = True, rv),
+    );
+    let r1 = lv_copies(blocks, next, nx.take(k), vals, is, h1, c0, pre1);
+    let c1 = r1.c2;
+    let r2 = lv_zeros(blocks, nx.drop(k), zs, h2, c1, sp.drop_distinct);
+    let c2 = r2.c2;
+    let c3 = Config(lv_flag_at(c2.locals, flag, 0), c2.memory, c2.io);
+    let ff = lv_frame_set(c2.locals, flag, λ (w: Nat) => BitVec::ofNat(0));
+    lv_JumpRan(
+        c3 := c3,
+        ran := lv_run_then(blocks, zero_for(nx.take(k), next), is ++ zs ++ [Compute(Const(64, flag, 0))], c, c0, c3, z.ran,
+            lv_run_then(blocks, is, zs ++ [Compute(Const(64, flag, 0))], c0, c1, c3, r1.ran, lv_run_then(blocks, zs, [Compute(Const(64, flag, 0))], c1, c2, c3, r2.ran, refl))),
+        memory := trans(r2.memory, trans(r1.memory, z.memory)),
+        io := trans(r2.io, trans(r1.io, z.io)),
+        flagged := Valuation::set_here(c2.locals.words, flag, λ (w: Nat) => BitVec::ofNat(0), 64),
+        took := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.take(k), sp.flag_take),
+            trans(lv_read_values_frame(c1.locals, c2.locals, lv_ids(nx.drop(k)), r2.frame, nx.take(k), λ t m n => sp.apart(t.id, lv_mem_ids(nx.take(k), t, m), n)),
+                trans(r1.reads, v_same))),
+        dropped := trans(lv_read_values_frame(c2.locals, c3.locals, [flag], ff, nx.drop(k), sp.flag_drop), r2.reads),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// `StageRet` and `StageJump`
+
+// The results' part's sources: none where the routine has no results.
+fn lv_rvs(res, vals: List<Typed>) → List<Typed> { match res { Nil => Nil, Cons(_, _) => vals } }
+
+theorem lv_rvs_in(res, vals: List<Typed>, e: PEnv, next: Nat, h: lv_InSlots(e, next, vals)): lv_InSlots(e, next, lv_rvs(res, vals)) {
+    match res { Nil => λ x m => false_elim(m), Cons(_, _) => h }
+}
+
+theorem lv_rvs_read(res, vals: List<Typed>, l: Locals, h: (read_values(vals, l)).is_some() = True): (read_values(lv_rvs(res, vals), l)).is_some() = True {
+    match res { Nil => refl, Cons(_, _) => h }
+}
+
+theorem lv_rvs_goal(res, vals, drop: List<Typed>, l, l2: Locals, h: read_values(drop, l2) = read_values(lv_rvs(res, vals), l)):
+    match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(drop, l2) = read_values(vals, l) }
+{
+    (match res as λ r => read_values(drop, l2) = read_values(lv_rvs(r, vals), l) → (match r as λ _ => Type { Nil => True, Cons(_, _) => read_values(drop, l2) = read_values(vals, l) }) {
+        Nil => λ _ => trivial,
+        Cons(_, _) => λ q => q,
+    })(h)
+}
+
+theorem lv_ret_tloop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals, cur: List<Typed>, e: PEnv, next: Nat, code: bytes_level::Body,
+    hcode: (TLoop(ps, res, nx, flag)).ret(vals, cur, next) = Some(code), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next), hin: lv_InSlots(e, next, vals ++ cur), c: Config,
+    rv: (read_values(vals, c.locals)).is_some() = True, rc: (read_values(cur, c.locals)).is_some() = True): lv_RetGoal(blocks, TLoop(ps, res, nx, flag), vals, cur, c, code)
+{
+    let k = ps.len();
+    let rvs = lv_rvs(res, vals);
+    let b1 = lv_bind_some(copies(nx.drop(k), rvs, next), λ (rs: List<Instr>) => copies(nx.take(k), cur, next).map(λ (is: List<Instr>) =>
+        leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))])), code, hcode);
+    let rs = b1.witness;
+    let b2 = lv_map_some(copies(nx.take(k), cur, next), λ (is: List<Instr>) => leaf(zero_for(nx, next) ++ rs ++ is ++ [Compute(Const(64, flag, 1))]), code, b1.proof.right);
+    let is = b2.witness;
+    let r = lv_ret_loop(blocks, ps, res, nx, flag, cur, rvs, e, next, rs, is, b1.proof.left, b2.proof.left, ok,
+        lv_rvs_in(res, vals, e, next, lv_in_left(e, next, vals, cur, hin)), lv_in_right(e, next, vals, cur, hin), c, lv_rvs_read(res, vals, c.locals, rv), rc);
+    j(b2.proof.right, λ cd _ => lv_RetGoal(blocks, TLoop(ps, res, nx, flag), vals, cur, c, cd),
+        Exists(r.c3, ⟨r.ran, ⟨r.memory, ⟨r.io, ⟨r.flagged, ⟨r.took, lv_rvs_goal(res, vals, nx.drop(k), c.locals, r.c3.locals, r.dropped)⟩⟩⟩⟩⟩))
+}
+
+theorem stage_ret(blocks: Blocks): StageRet(blocks) {
+    λ tail vals cur e next code hcode ok hin c rv rc => (match tail as λ t2 => t2.ret(vals, cur, next) = Some(code) → LeaveOk(t2, e, next) → lv_RetGoal(blocks, t2, vals, cur, c, code) {
+        TRet(res) => λ h o => lv_ret_tret(blocks, res, vals, cur, e, next, code, h, o, hin, c, rv),
+        TLoop(ps, res, nx, flag) => λ h o => lv_ret_tloop(blocks, ps, res, nx, flag, vals, cur, e, next, code, h, o, hin, c, rv, rc),
+    })(hcode, ok)
+}
+
+theorem lv_jump_tloop(blocks: Blocks, ps, res, nx: List<Typed>, flag: Nat, vals: List<Typed>, e: PEnv, next: Nat, code: bytes_level::Body,
+    hcode: (TLoop(ps, res, nx, flag)).jump(vals, next) = Some(code), ok: LeaveOk(TLoop(ps, res, nx, flag), e, next), hin: lv_InSlots(e, next, vals), c: Config,
+    rv: (read_values(vals, c.locals)).is_some() = True): lv_JumpGoal(blocks, TLoop(ps, res, nx, flag), vals, c, code)
+{
+    let k = ps.len();
+    let b1 = lv_bind_some(copies(nx.take(k), vals, next), λ (is: List<Instr>) => placement::zeros(nx.drop(k)).map(λ (zs: List<Instr>) =>
+        leaf(zero_for(nx.take(k), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))])), code, hcode);
+    let is = b1.witness;
+    let b2 = lv_map_some(placement::zeros(nx.drop(k)), λ (zs: List<Instr>) => leaf(zero_for(nx.take(k), next) ++ is ++ zs ++ [Compute(Const(64, flag, 0))]), code, b1.proof.right);
+    let zs = b2.witness;
+    let r = lv_jump_loop(blocks, ps, res, nx, flag, vals, e, next, is, zs, b1.proof.left, b2.proof.left, ok, hin, c, rv);
+    j(b2.proof.right, λ cd _ => lv_JumpGoal(blocks, TLoop(ps, res, nx, flag), vals, c, cd),
+        Exists(r.c3, ⟨r.ran, ⟨r.memory, ⟨r.io, ⟨r.flagged, ⟨r.took, r.dropped⟩⟩⟩⟩⟩))
+}
+
+theorem stage_jump(blocks: Blocks): StageJump(blocks) {
+    λ tail vals e next code hcode ok hin c rv => (match tail as λ t2 => t2.jump(vals, next) = Some(code) → LeaveOk(t2, e, next) → lv_JumpGoal(blocks, t2, vals, c, code) {
+        TRet(_) => λ h o => absurd(h),
+        TLoop(ps, res, nx, flag) => λ h o => lv_jump_tloop(blocks, ps, res, nx, flag, vals, e, next, code, h, o, hin, c, rv),
+    })(hcode, ok)
+}
+
+// ---------------------------------------------------------------------------
+// A variable's slot and its cell, at one level
+
+theorem lv_holds_nth(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, ss: List<PSlot>):
+    (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → (k: Nat) → (s: PSlot) → ss.nth(k) = Some(s) →
+    Exists<Cell(tys)>(λ cl => (cs.nth(k) = Some(cl)) ∧ SlotHolds(tys, strs, inj, h, s, cl, l))
+{
+    match ss {
+        Nil => λ cs hs k s e => absurd(e),
+        Cons(s0, sr) => λ cs => match cs as λ c2 => SlotsHold(tys, strs, inj, h, Cons(s0, sr), c2, l) → (k: Nat) → (s: PSlot) → (Cons(s0, sr)).nth(k) = Some(s) →
+                Exists<Cell(tys)>(λ cl => (c2.nth(k) = Some(cl)) ∧ SlotHolds(tys, strs, inj, h, s, cl, l)) {
+            Nil => λ f => false_elim(f),
+            Cons(c0, cr) => λ hs k => match k as λ k2 => (s: PSlot) → (Cons(s0, sr)).nth(k2) = Some(s) →
+                    Exists<Cell(tys)>(λ cl => ((Cons(c0, cr)).nth(k2) = Some(cl)) ∧ SlotHolds(tys, strs, inj, h, s, cl, l)) {
+                Zero => λ s e => Exists(c0, ⟨refl, j(Option::some_inj(s0, s, e), λ z _ => SlotHolds(tys, strs, inj, h, z, c0, l), hs.left)⟩),
+                Succ(k1) => λ s e => lv_holds_nth(tys, strs, inj, h, l, sr, cr, hs.right, k1, s, e),
+            },
+        },
+    }
+}
+
+// The level a variable is at reads its cell in the environment by level.
+theorem lv_level_cell(tys: Nat → Type, e: PEnv, en: REnv(tys), na: e.na = en.args.len(), lens: e.vars.len() = (en.args ++ en.locs.rev()).len(), v: Var, l: Nat,
+    el: e.level(v) = Some(l), cl: Cell(tys), hn: (en.args ++ en.locs.rev()).nth(l) = Some(cl)): REnv::get(tys, en, v) = cl
+{
+    (match v as λ v2 => e.level(v2) = Some(l) → REnv::get(tys, en, v2) = cl {
+        Arg(i) => match hb: (i + 1).leb(e.na) as λ b => (match b { True => Some(i), False => None }) = Some(l) → REnv::get(tys, en, Arg(i)) = cl {
+            False => λ no => absurd(no),
+            True => λ h => {
+                let il: (i = l) = Option::some_inj(i, l, h);
+                let lt: (i < en.args.len()) = omega(hb, na);
+                let an = List::nth_append_below(en.args, en.locs.rev(), i, lt);
+                let at: (en.args.nth(i) = Some(cl)) = trans(sym(an), j(sym(il), λ x _ => (en.args ++ en.locs.rev()).nth(x) = Some(cl), hn));
+                cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), at)
+            },
+        },
+        Loc(jj) => match hb: (e.na + jj + 1).leb(e.vars.len()) as λ b => (match b { True => Some(e.vars.len() - 1 - jj), False => None }) = Some(l) →
+                REnv::get(tys, en, Loc(jj)) = cl {
+            False => λ no => absurd(no),
+            True => λ h => {
+                let il: (e.vars.len() - 1 - jj = l) = Option::some_inj(e.vars.len() - 1 - jj, l, h);
+                let l2 = trans(lens, trans(List::len_append(en.args, en.locs.rev()), cong_fn(λ (x: Nat) => en.args.len() + x, List::rev_len(en.locs))));
+                let i = en.locs.len() - 1 - jj;
+                let li: (l = i + en.args.len()) = omega(il, l2, hb, na);
+                let at = trans(sym(List::nth_append_r(en.args, en.locs.rev(), i)), j(li, λ x _ => (en.args ++ en.locs.rev()).nth(x) = Some(cl), hn));
+                let ij: (i + jj + 1 = en.locs.len()) = omega(l2, hb, na);
+                let at2: (en.locs.nth(jj) = Some(cl)) = trans(sym(List::nth_rev(en.locs, i, jj, ij)), at);
+                cong_fn(λ (o: Option<Cell(tys)>) => o.unwrap_or(Cell::none(tys)), at2)
+            },
+        },
+    })(el)
+}
+
+// A variable's slot holds its cell, which is live.
+theorem lv_slot_of(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, eg: e.get(v) = Some(s)): SlotIs(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals)
+{
+    let cs = m.env.args ++ m.env.locs.rev();
+    let b = lv_bind_some(e.level(v), λ (l: Nat) => e.vars.nth(l), s, eg);
+    let l = b.witness;
+    let ex = lv_holds_nth(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds, l, s, b.proof.right);
+    let cl = ex.witness;
+    let lens = holds_len(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds);
+    let eqc = lv_level_cell(tys, e, m.env, rel.na, lens, v, l, b.proof.left, cl, ex.proof.left);
+    let live = (rel.good(cl, List::nth_mem(cs, l, cl, ex.proof.left))).left;
+    j(sym(eqc), λ x _ => SlotIs(tys, strs, inj, m.heap, s, x, c.locals), ex.proof.right(live))
+}
+
+// ---------------------------------------------------------------------------
+// A word slot's value
+
+theorem lv_word_ids(s: PSlot, t: Typed, sw: s.word() = Some(t)): (s.ids = [t]) ∧ (t.kind = WordKind) {
+    (match s.ids as λ ids => (match ids { Cons(t0, rest) => match rest { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }, Nil => None }) = Some(t) →
+            (ids = [t]) ∧ (t.kind = WordKind) {
+        Nil => λ no => absurd(no),
+        Cons(t0, rest) => match rest as λ r => (match r { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }) = Some(t) →
+                (Cons(t0, r) = [t]) ∧ (t.kind = WordKind) {
+            Cons(_, _) => λ no => absurd(no),
+            Nil => match hk: t0.kind as λ k => (match k { WordKind => Some(t0), RefKind => None }) = Some(t) → (List::append<Typed>([t0], Nil) = [t]) ∧ (t.kind = WordKind) {
+                RefKind => λ no => absurd(no),
+                WordKind => λ h => {
+                    let et = Option::some_inj(t0, t, h);
+                    ⟨cong_fn(λ (z: Typed) => [z], et), j(et, λ z _ => z.kind = WordKind, hk)⟩
+                },
+            },
+        },
+    })(sw)
+}
+
+fn lv_first_word(o: Option<List<x86_64_call_contract::Value>>) → BitVec(64) {
+    match o { Some(vs) => match vs { Cons(v, _) => match v { Word(w) => w, Ref(_) => BitVec::ofNat(0) }, Nil => BitVec::ofNat(0) }, None => BitVec::ofNat(0) }
+}
+
+fn lv_first_is_word(o: Option<List<x86_64_call_contract::Value>>) → Bool {
+    match o { Some(vs) => match vs { Cons(v, _) => match v { Word(_) => True, Ref(_) => False }, Nil => False }, None => False }
+}
+
+// A reference lowers to a reference first.
+theorem lv_ref_lower_not_word(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, r: level2::Ref, ob: Option<Obj(tys)>): lv_first_is_word(Ref::lower(tys, strs, inj, r, ob)) = False {
+    match ob as λ q => lv_first_is_word(Ref::lower(tys, strs, inj, r, q)) = False {
+        None => refl,
+        Some(o) => match Sel::locate(tys, strs, o.val, r.sels, 0) as λ q => lv_first_is_word(match q {
+                None => None,
+                Some(at) => match Shape::layout(tys, strs, at.snd.code) {
+                    LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                    LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst))]),
+                    LNone => None,
+                },
+            }) = False {
+            None => refl,
+            Some(at) => match Shape::layout(tys, strs, at.snd.code) as λ ly => lv_first_is_word(match ly {
+                    LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                    LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst))]),
+                    LNone => None,
+                }) = False {
+                LSeq(_, _, _) => refl,
+                LRecord(_) => refl,
+                LNone => refl,
+            },
+        },
+    }
+}
+
+// What a word slot's value is: a word of a size, held as its number.
+record lv_WordVal(tys: Nat → Type, d: Dyn(tys), l: Locals, t: Typed) {
+    size: Nat,
+    sized: d.code.word_size() = Some(size),
+    word: l.word(t.id) = BitVec::ofNat(Dyn::index(tys, d)),
+}
+
+theorem lv_word_val(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, cl: Cell(tys), l: Locals, si: SlotIs(tys, strs, inj, h, s, cl, l),
+    t: Typed, sw: s.word() = Some(t), d: Dyn(tys), hv: Value::get(tys, strs, h, cl.v, Nil) = Some(d)): lv_WordVal(tys, d, l, t)
+{
+    let wi = lv_word_ids(s, t, sw);
+    let w = l.word(t.id);
+    have rt: (l.read(t) = Some(x86_64_call_contract::Word(w))) = j(sym(wi.right), λ k _ => (match k as λ _ => Option<x86_64_call_contract::Value> {
+            WordKind => Some(x86_64_call_contract::Word(w)), RefKind => l.refs(t.id).map(λ (loc: x86_64_memory_contract::Loc) => x86_64_call_contract::Ref(loc)) }) = Some(x86_64_call_contract::Word(w)), refl);
+    have rd1: (read_values([t], l) = Some([x86_64_call_contract::Word(w)])) = cong_fn(λ (o: Option<x86_64_call_contract::Value>) =>
+        o.and_then(λ (x: x86_64_call_contract::Value) => read_values(Nil, l).and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs)))), rt);
+    have rd: (read_values(s.ids, l) = Some([x86_64_call_contract::Word(w)])) = j(sym(wi.left), λ ids _ => read_values(ids, l) = Some([x86_64_call_contract::Word(w)]), rd1);
+    have lowered: (value_lower(tys, strs, inj, h, cl.v) = Some([x86_64_call_contract::Word(w)])) = trans(sym(si.reads), rd);
+    (match cl.v as λ v => value_lower(tys, strs, inj, h, v) = Some([x86_64_call_contract::Word(w)]) → Value::get(tys, strs, h, v, Nil) = Some(d) → lv_WordVal(tys, d, l, t) {
+        Refer(r) => λ lw _ => absurd(trans(sym(lv_ref_lower_not_word(tys, strs, inj, r, level2::Heap::obj(tys, h, r.b))), cong_fn(lv_first_is_word, lw))),
+        Plain(d0) => λ lw hv2 => {
+            let ed: (d0 = d) = Option::some_inj(d0, d, hv2);
+            (match hs: d0.code.word_size() as λ o => (match o as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d0)))]), None => None }) =
+                    Some([x86_64_call_contract::Word(w)]) → lv_WordVal(tys, d, l, t) {
+                None => λ no => absurd(no),
+                Some(sz) => λ lw2 => j(ed, λ z _ => lv_WordVal(tys, z, l, t), lv_WordVal(size := sz, sized := hs, word := sym(cong_fn(lv_first_word, lw2)))),
+            })(lw)
+        },
+    })(lowered, hv)
+}
+
+theorem lv_code_of(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, cl: Cell(tys), l: Locals, si: SlotIs(tys, strs, inj, h, s, cl, l),
+    d: Dyn(tys), hv: Value::get(tys, strs, h, cl.v, Nil) = Some(d)): d.code = s.code
+{
+    Option::some_inj(d.code, s.code, trans(sym(cong_fn(λ (o: Option<Dyn(tys)>) => o.map(λ (dd: Dyn(tys)) => dd.code), hv)), si.coded))
+}
+
+// ---------------------------------------------------------------------------
+// Words at a width, compared at 64 bits
+
+theorem lv_bits_le(n, sz: Nat, h: (WBits(n)).size() = Some(sz)): n <= 64 {
+    (match a8: n.same(8) as λ b => (match b as λ _ => Option<Nat> { True => Some(1), False => match n.same(16) { True => Some(2), False => match n.same(32) { True => Some(4),
+            False => match n.same(64) { True => Some(8), False => None } } } }) = Some(sz) → n <= 64 {
+        True => λ _ => { let e = Nat::same_sound(n, 8, a8); omega(e) },
+        False => match a16: n.same(16) as λ b => (match b as λ _ => Option<Nat> { True => Some(2), False => match n.same(32) { True => Some(4),
+                False => match n.same(64) { True => Some(8), False => None } } }) = Some(sz) → n <= 64 {
+            True => λ _ => { let e = Nat::same_sound(n, 16, a16); omega(e) },
+            False => match a32: n.same(32) as λ b => (match b as λ _ => Option<Nat> { True => Some(4), False => match n.same(64) { True => Some(8), False => None } }) = Some(sz) → n <= 64 {
+                True => λ _ => { let e = Nat::same_sound(n, 32, a32); omega(e) },
+                False => match a64: n.same(64) as λ b => (match b as λ _ => Option<Nat> { True => Some(8), False => None }) = Some(sz) → n <= 64 {
+                    True => λ _ => { let e = Nat::same_sound(n, 64, a64); omega(e) },
+                    False => λ no => absurd(no),
+                },
+            },
+        },
+    })(h)
+}
+
+theorem lv_shape_word(c: Shape, sz: Nat, h: c.word_size() = Some(sz)): Exists<Nat>(λ n => (c = SWord(WBits(n))) ∧ (n <= 64)) {
+    (match c as λ c2 => c2.word_size() = Some(sz) → Exists<Nat>(λ n => (c2 = SWord(WBits(n))) ∧ (n <= 64)) {
+        SNamed(_) => λ no => absurd(no),
+        SWord(w) => match w as λ w2 => (SWord(w2)).word_size() = Some(sz) → Exists<Nat>(λ n => (SWord(w2) = SWord(WBits(n))) ∧ (n <= 64)) {
+            WNat => λ no => absurd(no),
+            WBits(n) => λ h2 => Exists(n, ⟨refl, lv_bits_le(n, sz, h2)⟩),
+        },
+    })(h)
+}
+
+// Two words of one width: the comparison `g` of their 64-bit views is
+// level 2's `f` at the width, where `g` of two zero extensions is `f`.
+theorem lv_cmp_words(tys: Nat → Type, n: Nat, x, y: Dyn(tys), hx: x.code = SWord(WBits(n)), hy: y.code = SWord(WBits(n)),
+    f: (w: Width) → shape::Word(w) → shape::Word(w) → Bool, g: BitVec(64) → BitVec(64) → Bool, fg: (a, b: BitVec(n)) → g(a.resize(64), b.resize(64)) = f(WBits(n), a, b)):
+    g(BitVec::ofNat(Dyn::index(tys, x)), BitVec::ofNat(Dyn::index(tys, y))) = Dyn::words(tys, x, y, f)
+{
+    let base = λ (xv: BitVec(n)) (yv: BitVec(n)) => {
+        have bk: (Dyn::back(tys, SWord(WBits(n)), Dyn(SWord(WBits(n)), yv), Width::of_nat(WBits(n), 0)) = yv) =
+            j(sym(Shape::dec_self(SWord(WBits(n)))), λ o _ => (match o as λ _ => BitVec(n) { Inl(e) => Shape::cast(tys, e, yv), Inr(_) => Width::of_nat(WBits(n), 0) }) = yv, refl);
+        let r: (g(xv.resize(64), yv.resize(64)) = Dyn::words(tys, Dyn(SWord(WBits(n)), xv), Dyn(SWord(WBits(n)), yv), f)) =
+            trans(fg(xv, yv), cong_fn(λ (b: BitVec(n)) => f(WBits(n), xv, b), sym(bk)));
+        r
+    };
+    let step_y = λ (xv: BitVec(n)) => j(sym(hy), λ c _ => (yv: El(tys, c)) →
+            g(BitVec::ofNat(Dyn::index(tys, Dyn(SWord(WBits(n)), xv))), BitVec::ofNat(Dyn::index(tys, Dyn(c, yv)))) = Dyn::words(tys, Dyn(SWord(WBits(n)), xv), Dyn(c, yv), f),
+        λ (yv: BitVec(n)) => base(xv, yv))(y.val);
+    j(sym(hx), λ c _ => (xv: El(tys, c)) → g(BitVec::ofNat(Dyn::index(tys, Dyn(c, xv))), BitVec::ofNat(Dyn::index(tys, y))) = Dyn::words(tys, Dyn(c, xv), y, f),
+        step_y)(x.val)
+}
+
+// ---------------------------------------------------------------------------
+// `StageTest`
+
+// `PEnv::cmp` past its two slots, piece by piece.
+fn lv_cmp_k6(ta, tb: Typed, sa, sb: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match sb.code.same(sa.code) { False => None, True => Some(Pair([Compute(op(next, ta.id, tb.id))], swap)) }
+}
+
+fn lv_cmp_k5(ta: Typed, sa, sb: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match sb.word() { None => None, Some(tb) => lv_cmp_k6(ta, tb, sa, sb, op, swap, next) }
+}
+
+fn lv_cmp_k4(sa, sb: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match sa.word() { None => None, Some(ta) => lv_cmp_k5(ta, sa, sb, op, swap, next) }
+}
+
+fn lv_cmp_k3(sa, sb: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match sa.code { SNamed(_) => None, SWord(_) => lv_cmp_k4(sa, sb, op, swap, next) }
+}
+
+fn lv_cmp_k2(e: PEnv, b: Var, sa: PSlot, op: Nat → Nat → Nat → Node, swap: Bool, next: Nat) → Option<Pair<List<Instr>, Bool>> {
+    match e.get(b) { None => None, Some(sb) => lv_cmp_k3(sa, sb, op, swap, next) }
+}
+
+theorem lv_code_some(cc: Shape, k: Option<Pair<List<Instr>, Bool>>, q: Pair<List<Instr>, Bool>, h: (match cc as λ _ => Option<Pair<List<Instr>, Bool>> { SNamed(_) => None, SWord(_) => k }) = Some(q)):
+    k = Some(q)
+{
+    (match cc as λ c2 => (match c2 as λ _ => Option<Pair<List<Instr>, Bool>> { SNamed(_) => None, SWord(_) => k }) = Some(q) → k = Some(q) {
+        SNamed(_) => λ no => absurd(no),
+        SWord(_) => λ h2 => h2,
+    })(h)
+}
+
+theorem lv_bool_some(bb: Bool, p, q: Pair<List<Instr>, Bool>, h: (match bb as λ _ => Option<Pair<List<Instr>, Bool>> { False => None, True => Some(p) }) = Some(q)): (bb = True) ∧ (p = q) {
+    (match bb as λ b2 => (match b2 as λ _ => Option<Pair<List<Instr>, Bool>> { False => None, True => Some(p) }) = Some(q) → (b2 = True) ∧ (p = q) {
+        False => λ no => absurd(no),
+        True => λ h2 => ⟨refl, Option::some_inj(p, q, h2)⟩,
+    })(h)
+}
+
+theorem lv_shape_same(a, b: Shape, h: a.same(b) = True): a = b {
+    (match Shape::dec(a, b) as λ o => (match o { Inl(_) => True, Inr(_) => False }) = True → a = b {
+        Inl(e) => λ _ => e,
+        Inr(_) => λ no => absurd(no),
+    })(h)
+}
+
+// What a comparison `place` emits reads: two word slots of one width
+// holding the two values.
+record lv_Cmp(tys: Nat → Type, c: Config, x, y: Dyn(tys), op: Nat → Nat → Nat → Node, swap: Bool, next: Nat, tested: Pair<List<Instr>, Bool>) {
+    n: Nat,
+    ta: Typed,
+    tb: Typed,
+    le: n <= 64,
+    xc: x.code = SWord(WBits(n)),
+    yc: y.code = SWord(WBits(n)),
+    xw: c.locals.word(ta.id) = BitVec::ofNat(Dyn::index(tys, x)),
+    yw: c.locals.word(tb.id) = BitVec::ofNat(Dyn::index(tys, y)),
+    is: Pair([Compute(op(next, ta.id, tb.id))], swap) = tested,
+}
+
+theorem lv_cmp(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, op: Nat → Nat → Nat → Node, swap: Bool, tested: Pair<List<Instr>, Bool>,
+    hp: e.cmp(a, b, op, swap, next) = Some(tested), x, y: Dyn(tys), hx: Mach::val(tys, strs, m, a) = Some(x), hy: Mach::val(tys, strs, m, b) = Some(y)):
+    lv_Cmp(tys, c, x, y, op, swap, next, tested)
+{
+    let b1 = lv_bind_some<PSlot, Pair<List<Instr>, Bool>>(e.get(a), λ (sa: PSlot) => lv_cmp_k2(e, b, sa, op, swap, next), tested, hp);
+    let sa = b1.witness;
+    let b2 = lv_bind_some<PSlot, Pair<List<Instr>, Bool>>(e.get(b), λ (sb: PSlot) => lv_cmp_k3(sa, sb, op, swap, next), tested, b1.proof.right);
+    let sb = b2.witness;
+    let k4 = lv_code_some(sa.code, lv_cmp_k4(sa, sb, op, swap, next), tested, b2.proof.right);
+    let b3 = lv_bind_some<Typed, Pair<List<Instr>, Bool>>(sa.word(), λ (ta: Typed) => lv_cmp_k5(ta, sa, sb, op, swap, next), tested, k4);
+    let ta = b3.witness;
+    let b4 = lv_bind_some<Typed, Pair<List<Instr>, Bool>>(sb.word(), λ (tb: Typed) => lv_cmp_k6(ta, tb, sa, sb, op, swap, next), tested, b3.proof.right);
+    let tb = b4.witness;
+    let k6 = lv_bool_some(sb.code.same(sa.code), Pair([Compute(op(next, ta.id, tb.id))], swap), tested, b4.proof.right);
+    let s_a = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, b1.proof.left);
+    let s_b = lv_slot_of(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, b2.proof.left);
+    let wa = lv_word_val(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, ta, b3.proof.left, x, hx);
+    let wb = lv_word_val(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, s_b, tb, b4.proof.left, y, hy);
+    let xcode = lv_code_of(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, s_a, x, hx);
+    let ycode = lv_code_of(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, s_b, y, hy);
+    let same = lv_shape_same(sb.code, sa.code, k6.left);
+    let sh = lv_shape_word(x.code, wa.size, wa.sized);
+    lv_Cmp(n := sh.witness, ta := ta, tb := tb, le := sh.proof.right, xc := sh.proof.left,
+        yc := trans(ycode, trans(same, trans(sym(xcode), sh.proof.left))), xw := wa.word, yw := wb.word, is := k6.right)
+}
+
+// What a test concludes, by what `place` emitted.
+fn lv_TestGoal(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat, tested: Pair<List<Instr>, Bool>, bit: Bool) → Type {
+    Exists<Config>(λ c2 => (run_instrs(blocks, tested.fst, c) = Some(c2)) ∧ ((c2.locals.words(1, next).head_bit() = (match tested.snd { False => bit, True => !bit })) ∧
+        (StageRel(tys, strs, inj, blocks, act, e, m, c2, next + 1) ∧ Locals::Agree(c.locals, c2.locals, next))))
+}
+
+fn lv_bit_at(l: Locals, next: Nat, bb: Bool) → Locals { Locals(Valuation::set(l.words, next, bit_value(bb)), l.refs) }
+
+// The one-bit word at `next`: it reads the bit, and the relation holds
+// with `next` passed.
+theorem lv_bit_set(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), bb: Bool):
+    ((lv_bit_at(c.locals, next, bb)).words(1, next).head_bit() = bb) ∧
+        (StageRel(tys, strs, inj, blocks, act, e, m, Config(lv_bit_at(c.locals, next, bb), c.memory, c.io), next + 1) ∧ Locals::Agree(c.locals, lv_bit_at(c.locals, next, bb), next))
+{
+    let l2 = lv_bit_at(c.locals, next, bb);
+    let ag = Locals::agree_set(c.locals, next, bit_value(bb), next, Nat::le_refl(next));
+    let cs = m.env.args ++ m.env.locs.rev();
+    ⟨trans(cong_fn(λ (v: BitVec(1)) => v.head_bit(), trans(Valuation::set_here(c.locals.words, next, bit_value(bb), 1), bit_value_bit(bb))), BitVec::head_bit_ofBool(bb)),
+        ⟨StageRel(
+            injects := rel.injects,
+            na := rel.na,
+            holds := holds_agree(tys, strs, inj, m.heap, c.locals, l2, next, ag, e.vars, rel.below, cs, rel.holds),
+            io := rel.io,
+            writes := rel.writes,
+            below := λ k s e2 t mm => { let x = rel.below(k, s, e2, t, mm); omega(x) },
+            good := rel.good,
+        ), ag⟩⟩
+}
+
+// A comparison's leaf, from the bit its node computes.
+theorem lv_test_leaf(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), node: Node, swap: Bool, bb, bit: Bool,
+    ran: run_instrs(blocks, [Compute(node)], c) = Some(Config(lv_bit_at(c.locals, next, bb), c.memory, c.io)), want: bb = (match swap { False => bit, True => !bit })):
+    lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, Pair([Compute(node)], swap), bit)
+{
+    let p = lv_bit_set(tys, strs, inj, blocks, act, e, m, c, next, rel, bb);
+    Exists(Config(lv_bit_at(c.locals, next, bb), c.memory, c.io), ⟨ran, ⟨trans(p.left, want), p.right⟩⟩)
+}
+
+// Level 2's test, its two values read.
+record lv_Read(tys: Nat → Type, strs: Strs(tys), m: Mach(tys), a, b: Var, f: (w: Width) → shape::Word(w) → shape::Word(w) → Bool, bit: Bool) {
+    x: Dyn(tys),
+    y: Dyn(tys),
+    hx: Mach::val(tys, strs, m, a) = Some(x),
+    hy: Mach::val(tys, strs, m, b) = Some(y),
+    words: Dyn::words(tys, x, y, f) = bit,
+}
+
+theorem lv_read(tys: Nat → Type, strs: Strs(tys), m: Mach(tys), a, b: Var, f: (w: Width) → shape::Word(w) → shape::Word(w) → Bool, bit: Bool,
+    h: (match Mach::val(tys, strs, m, a) { Some(x) => Mach::val(tys, strs, m, b).map(λ (y: Dyn(tys)) => Dyn::words(tys, x, y, f)), None => None }) = Some(bit)):
+    lv_Read(tys, strs, m, a, b, f, bit)
+{
+    let b1 = lv_bind_some<Dyn(tys), Bool>(Mach::val(tys, strs, m, a), λ (x: Dyn(tys)) => Mach::val(tys, strs, m, b).map(λ (y: Dyn(tys)) => Dyn::words(tys, x, y, f)), bit, h);
+    let x = b1.witness;
+    let b2 = lv_map_some(Mach::val(tys, strs, m, b), λ (y: Dyn(tys)) => Dyn::words(tys, x, y, f), bit, b1.proof.right);
+    lv_Read(x := x, y := b2.witness, hx := b1.proof.left, hy := b2.proof.left, words := b2.proof.right)
+}
+
+fn lv_ult(d, x, y: Nat) → Node { UnsignedLessThan(64, d, x, y) }
+
+fn lv_eq(d, x, y: Nat) → Node { Equal(64, d, x, y) }
+
+theorem lv_test_lt(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, tested: Pair<List<Instr>, Bool>, hp: e.cmp(a, b, λ d x y => UnsignedLessThan(64, d, x, y), False, next) = Some(tested),
+    bit: Bool, hb: (TLt(a, b)).run(tys, strs, m) = Some(bit)): lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit)
+{
+    let rd = lv_read(tys, strs, m, a, b, Width::lt, bit, hb);
+    let k = lv_cmp(tys, strs, inj, blocks, act, e, m, c, next, rel, a, b, lv_ult, False, tested, hp, rd.x, rd.y, rd.hx, rd.hy);
+    let bb = c.locals.word(k.ta.id).unsigned_lt_bit(c.locals.word(k.tb.id));
+    let cw = lv_cmp_words(tys, k.n, rd.x, rd.y, k.xc, k.yc, Width::lt, λ (p: BitVec(64)) (q: BitVec(64)) => p.unsigned_lt_bit(q),
+        λ (p: BitVec(k.n)) (q: BitVec(k.n)) => BitVec::resize_unsigned_lt_bit(k.n, 64, k.le, p, q));
+    let want: (bb = bit) = trans(eq2(λ (p: BitVec(64)) (q: BitVec(64)) => p.unsigned_lt_bit(q), k.xw, k.yw), trans(cw, rd.words));
+    j(k.is, λ tt _ => lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tt, bit),
+        lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_ult(next, k.ta.id, k.tb.id), False, bb, bit, refl, want))
+}
+
+theorem lv_test_le(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, tested: Pair<List<Instr>, Bool>, hp: e.cmp(b, a, λ d x y => UnsignedLessThan(64, d, x, y), True, next) = Some(tested),
+    bit: Bool, hb: (TLe(a, b)).run(tys, strs, m) = Some(bit)): lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit)
+{
+    let rd = lv_read(tys, strs, m, a, b, Width::le, bit, hb);
+    let k = lv_cmp(tys, strs, inj, blocks, act, e, m, c, next, rel, b, a, lv_ult, True, tested, hp, rd.y, rd.x, rd.hy, rd.hx);
+    let b0 = BitVec::ofNat(Dyn::index(tys, rd.y), n := 64).unsigned_lt_bit(BitVec::ofNat(Dyn::index(tys, rd.x)));
+    let bb = c.locals.word(k.ta.id).unsigned_lt_bit(c.locals.word(k.tb.id));
+    let cw = lv_cmp_words(tys, k.n, rd.x, rd.y, k.yc, k.xc, Width::le, λ (p: BitVec(64)) (q: BitVec(64)) => !q.unsigned_lt_bit(p),
+        λ (p: BitVec(k.n)) (q: BitVec(k.n)) => cong_fn(λ (z: Bool) => !z, BitVec::resize_unsigned_lt_bit(k.n, 64, k.le, q, p)));
+    let want: (bb = !bit) = trans(eq2(λ (p: BitVec(64)) (q: BitVec(64)) => p.unsigned_lt_bit(q), k.xw, k.yw),
+        trans(sym(Bool::not_not(b0)), cong_fn(λ (z: Bool) => !z, trans(cw, rd.words))));
+    j(k.is, λ tt _ => lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tt, bit),
+        lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_ult(next, k.ta.id, k.tb.id), True, bb, bit, refl, want))
+}
+
+theorem lv_test_eq(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), a, b: Var, tested: Pair<List<Instr>, Bool>, hp: e.cmp(a, b, λ d x y => Equal(64, d, x, y), False, next) = Some(tested),
+    bit: Bool, hb: (TEq(a, b)).run(tys, strs, m) = Some(bit)): lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit)
+{
+    let rd = lv_read(tys, strs, m, a, b, Width::eq, bit, hb);
+    let k = lv_cmp(tys, strs, inj, blocks, act, e, m, c, next, rel, a, b, lv_eq, False, tested, hp, rd.x, rd.y, rd.hx, rd.hy);
+    let bb = c.locals.word(k.ta.id).eq_bit(c.locals.word(k.tb.id));
+    let cw = lv_cmp_words(tys, k.n, rd.x, rd.y, k.xc, k.yc, Width::eq, λ (p: BitVec(64)) (q: BitVec(64)) => p.eq_bit(q),
+        λ (p: BitVec(k.n)) (q: BitVec(k.n)) => BitVec::resize_eq_bit(k.n, 64, k.le, p, q));
+    let want: (bb = bit) = trans(eq2(λ (p: BitVec(64)) (q: BitVec(64)) => p.eq_bit(q), k.xw, k.yw), trans(cw, rd.words));
+    j(k.is, λ tt _ => lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tt, bit),
+        lv_test_leaf(tys, strs, blocks, act, inj, e, m, c, next, rel, lv_eq(next, k.ta.id, k.tb.id), False, bb, bit, refl, want))
+}
+
+theorem stage_test(tys: Nat → Type, strs: Strs(tys), blocks: Blocks): StageTest(tys, strs, blocks) {
+    λ t e next tested hp act inj m c rel bit hb => (match t as λ t2 => t2.place(e, next) = Some(tested) → t2.run(tys, strs, m) = Some(bit) →
+            lv_TestGoal(tys, strs, blocks, act, inj, e, m, c, next, tested, bit) {
+        TLt(a, b) => λ h1 h2 => lv_test_lt(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
+        TLe(a, b) => λ h1 h2 => lv_test_le(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
+        TEq(a, b) => λ h1 h2 => lv_test_eq(tys, strs, blocks, act, inj, e, m, c, next, rel, a, b, tested, h1, bit, h2),
+    })(hp, hb)
+}

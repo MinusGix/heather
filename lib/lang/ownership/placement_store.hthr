@@ -1,0 +1,553 @@
+// The leaf stages that store (docs/language/ownership-design.md §3.2,
+// §25.8, §23.23): `Write` and `Back`, each a `LeafStage`
+// (placement_seam.hthr). A word written whole rebinds the root's slot to
+// the value's, as level 2 sets the root's cell (`rebind_rel`); a word
+// written through a reference is the walk (`locate_runs`) and a `Store` of
+// the put's bytes, which keeps the injection (`injects_store`) and every
+// value's reading (`evolves_store`). A write-back of a view that refers is
+// nothing at either level.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import pair;
+import bitvec;
+import bitvec_nat;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_stages;
+import placement_walk;
+import placement_leaves;
+import placement_store_shape;
+import bytes_memory;
+import bytes_level;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// Lists updated at one place
+
+theorem rev_update<A>(xs: List<A>, f: A → A): (k: Nat) → k < xs.len() → xs.update(k, f).rev() = xs.rev().update(xs.len() - 1 - k, f) {
+    match xs {
+        Nil => λ k lt => false_elim(omega(lt)),
+        Cons(h, t) => λ k => match k {
+            Zero => λ _ => sym(trans(cong_fn(λ (n: Nat) => (t.rev() ++ [h]).update(n, f), (omega(): Succ(t.len()) - 1 - 0 = t.len())),
+                t.rev().update_append_at([h], t.len(), f, t.rev_len()))),
+            Succ(k1) => λ lt => {
+                let ih = rev_update(t, f, k1, omega(lt));
+                let ix: (Succ(t.len()) - 1 - Succ(k1) = t.len() - 1 - k1) = omega();
+                let inside: (t.len() - 1 - k1 < t.rev().len()) = { let rl = t.rev_len(); omega(rl, lt) };
+                trans(cong_fn(λ (l: List<A>) => l ++ [h], ih), sym(trans(cong_fn(λ (n: Nat) => (t.rev() ++ [h]).update(n, f), ix),
+                    t.rev().update_append_inside([h], t.len() - 1 - k1, f, inside))))
+            },
+        },
+    }
+}
+
+theorem nth_update_cases<A>(xs: List<A>, y: A): (i, k: Nat) → (s: A) → xs.update(i, λ _ => y).nth(k) = Some(s) → (xs.nth(k) = Some(s)) ∨ (s = y) {
+    match xs {
+        Nil => λ i k s never => absurd(never),
+        Cons(_, t) => λ i k s => match i {
+            Zero => match k {
+                Zero => λ e => Inr(sym(Option::some_inj(y, s, e))),
+                Succ(_) => λ e => Inl(e),
+            },
+            Succ(i1) => match k {
+                Zero => λ e => Inl(e),
+                Succ(k1) => λ e => nth_update_cases(t, y, i1, k1, s, e),
+            },
+        },
+    }
+}
+
+theorem mem_update<A>(xs: List<A>, y: A): (i: Nat) → (a: A) → Mem(a, xs.update(i, λ _ => y)) → Mem(a, xs) ∨ (a = y) {
+    match xs {
+        Nil => λ i a m => false_elim(m),
+        Cons(_, t) => λ i a => match i {
+            Zero => λ m => match m { Inl(e) => Inr(e), Inr(mt) => Inl(Inr(mt)) },
+            Succ(i1) => λ m => match m {
+                Inl(e) => Inl(Inl(e)),
+                Inr(mt) => match mem_update(t, y, i1, a, mt) { Inl(m2) => Inl(Inr(m2)), Inr(e) => Inr(e) },
+            },
+        },
+    }
+}
+
+theorem holds_update(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, s2: PSlot, c2: Cell(tys), sh: SlotHolds(tys, strs, inj, h, s2, c2, l),
+    ss: List<PSlot>): (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → (i: Nat) →
+    SlotsHold(tys, strs, inj, h, ss.update(i, λ _ => s2), cs.update(i, λ _ => c2), l)
+{
+    match ss {
+        Nil => λ cs => (match cs as λ q => SlotsHold(tys, strs, inj, h, Nil, q, l) → (i: Nat) → SlotsHold(tys, strs, inj, h, Nil, q.update(i, λ _ => c2), l) {
+            Nil => λ _ i => trivial,
+            Cons(_, _) => λ f => false_elim(f),
+        }),
+        Cons(s0, sr) => λ cs => (match cs as λ q => SlotsHold(tys, strs, inj, h, Cons(s0, sr), q, l) → (i: Nat) →
+                SlotsHold(tys, strs, inj, h, (Cons(s0, sr)).update(i, λ _ => s2), q.update(i, λ _ => c2), l) {
+            Nil => λ f => false_elim(f),
+            Cons(_, cr) => λ hs i => match i {
+                Zero => ⟨sh, hs.right⟩,
+                Succ(i1) => ⟨hs.left, holds_update(tys, strs, inj, h, l, s2, c2, sh, sr, cr, hs.right, i1)⟩,
+            },
+        }),
+    }
+}
+
+// The cells after `REnv::set` at a variable with a level: the cells by
+// level, updated there.
+theorem set_cells(tys: Nat → Type, en: REnv(tys), e: PEnv, na: e.na = en.args.len(), lens: e.vars.len() = (en.args ++ en.locs.rev()).len(), x: Var, l: Nat,
+    lv: e.level(x) = Some(l), cell: Cell(tys)):
+    ((REnv::set(tys, en, x, cell)).args.len() = en.args.len()) ∧
+    ((REnv::set(tys, en, x, cell)).args ++ (REnv::set(tys, en, x, cell)).locs.rev() = (en.args ++ en.locs.rev()).update(l, λ _ => cell))
+{
+    let cl = cells_len(tys, en);
+    (match x as λ x2 => e.level(x2) = Some(l) → ((REnv::set(tys, en, x2, cell)).args.len() = en.args.len()) ∧
+            ((REnv::set(tys, en, x2, cell)).args ++ (REnv::set(tys, en, x2, cell)).locs.rev() = (en.args ++ en.locs.rev()).update(l, λ _ => cell)) {
+        Arg(i) => λ g => (match hl: (i + 1).leb(e.na) as λ bb => (match bb as λ _ => Option<Nat> { True => Some(i), False => None }) = Some(l) →
+                ((REnv::set(tys, en, Arg(i), cell)).args.len() = en.args.len()) ∧
+                ((REnv::set(tys, en, Arg(i), cell)).args ++ (REnv::set(tys, en, Arg(i), cell)).locs.rev() = (en.args ++ en.locs.rev()).update(l, λ _ => cell)) {
+            False => λ never => absurd(never),
+            True => λ g2 => {
+                let il = Option::some_inj(i, l, g2);
+                let lt: (i < en.args.len()) = { let q = leb_lt(i, e.na, hl); omega(q, na) };
+                ⟨en.args.len_update(i, λ _ => cell),
+                 j(il, λ k _ => en.args.update(i, λ _ => cell) ++ en.locs.rev() = (en.args ++ en.locs.rev()).update(k, λ _ => cell),
+                    sym(en.args.update_append_inside(en.locs.rev(), i, λ _ => cell, lt)))⟩
+            },
+        })(g),
+        Loc(jj) => λ g => (match hl: (e.na + jj + 1).leb(e.vars.len()) as λ bb => (match bb as λ _ => Option<Nat> { True => Some(e.vars.len() - 1 - jj), False => None }) = Some(l) →
+                ((REnv::set(tys, en, Loc(jj), cell)).args.len() = en.args.len()) ∧
+                ((REnv::set(tys, en, Loc(jj), cell)).args ++ (REnv::set(tys, en, Loc(jj), cell)).locs.rev() = (en.args ++ en.locs.rev()).update(l, λ _ => cell)) {
+            False => λ never => absurd(never),
+            True => λ g2 => {
+                let lq = Option::some_inj(e.vars.len() - 1 - jj, l, g2);
+                let q = leb_lt3(e.na, jj, e.vars.len(), hl);
+                let r = en.locs.len() - 1 - jj;
+                let lr: (l = r + en.args.len()) = { omega(lq, q, lens, cl, na) };
+                let ru = rev_update(en.locs, λ _ => cell, jj, omega(q, lens, cl, na));
+                ⟨refl, trans(cong_fn(λ (ls: List<Cell(tys)>) => en.args ++ ls, ru),
+                    sym(trans(cong_fn(λ (k: Nat) => (en.args ++ en.locs.rev()).update(k, λ _ => cell), lr), en.args.update_append_r(en.locs.rev(), r, λ _ => cell))))⟩
+            },
+        })(g),
+    })(lv)
+}
+
+// A word variable rebound whole: the slot at its level is the value's,
+// and level 2's cell there plain.
+theorem rebind_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), x: Var, l: Nat, lv: e.level(x) = Some(l), sv: PSlot, cell: Cell(tys),
+    sh: SlotHolds(tys, strs, inj, m.heap, sv, cell, c.locals), sb: (t: Typed) → Mem(t, sv.ids) → t.id < next, plain: Value::refers(tys, cell.v) = False):
+    StageRel(tys, strs, inj, blocks, act, e.set(l, sv), Mach(m.heap, REnv::set(tys, m.env, x, cell), m.io), c, next)
+{
+    let cs = m.env.args ++ m.env.locs.rev();
+    let lens: (e.vars.len() = cs.len()) = holds_len(tys, strs, inj, m.heap, c.locals, e.vars, cs, rel.holds);
+    let sc = set_cells(tys, m.env, e, rel.na, lens, x, l, lv, cell);
+    let held = holds_update(tys, strs, inj, m.heap, c.locals, sv, cell, sh, e.vars, cs, rel.holds, l);
+    let live: (value_live(tys, m.heap, cell.v) = True) = (match cell.v as λ v => Value::refers(tys, v) = False → value_live(tys, m.heap, v) = True {
+        Plain(_) => λ _ => refl,
+        Refer(_) => λ never => absurd(never),
+    })(plain);
+    StageRel(
+        injects := rel.injects,
+        na := trans(rel.na, sym(sc.left)),
+        holds := j(sym(sc.right), λ q _ => SlotsHold(tys, strs, inj, m.heap, e.vars.update(l, λ _ => sv), q, c.locals), held),
+        io := rel.io,
+        writes := rel.writes,
+        below := λ k s2 e2 t mm => match nth_update_cases(e.vars, sv, l, k, s2, e2) {
+            Inl(old) => rel.below(k, s2, old, t, mm),
+            Inr(new) => sb(t, j(new, λ q _ => Mem(t, q.ids), mm)),
+        },
+        good := j(sym(sc.right), λ q _ => CellsGood(tys, m.heap, q), λ c2 mm => match mem_update(cs, cell, l, c2, mm) {
+            Inl(old) => rel.good(c2, old),
+            Inr(new) => j(sym(new), λ q _ => (value_live(tys, m.heap, q.v) = True) ∧ (q.own = True → Value::refers(tys, q.v) = False), ⟨live, λ _ => plain⟩),
+        }),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Level 2's write, in pieces
+
+fn wr_put(tys: Nat → Type, m: Mach(tys), r: level2::Ref, k: Mach(tys) → level2::Ran(tys), op: Option<Dyn(tys)>) → level2::Ran(tys) {
+    match op { Some(nw) => k(Mach(run::Heap::store(tys, m.heap, r.b, nw), m.env, m.io)), None => level2::Stuck }
+}
+
+fn wr_val(tys: Nat → Type, strs: Strs(tys), m: Mach(tys), ss: List<Sel>, r: level2::Ref, d: Dyn(tys), k: Mach(tys) → level2::Ran(tys), ov: Option<Dyn(tys)>) → level2::Ran(tys) {
+    match ov { Some(old) => wr_put(tys, m, r, k, Sel::put(tys, strs, r.sels ++ ss, d, old)), None => level2::Stuck }
+}
+
+fn wr_refer(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), ss: List<Sel>, r: level2::Ref, d: Dyn(tys), k: Mach(tys) → level2::Ran(tys)) → level2::Ran(tys) {
+    match act.may(r.b, r.sels ++ ss) { False => level2::Stuck, True => wr_val(tys, strs, m, ss, r, d, k, Heap::val(tys, strs, m.heap, r.b)) }
+}
+
+fn wr_plain(tys: Nat → Type, strs: Strs(tys), m: Mach(tys), root: Var, ss: List<Sel>, d: Dyn(tys), k: Mach(tys) → level2::Ran(tys), own: Bool, old: Dyn(tys)) → level2::Ran(tys) {
+    match Sel::put(tys, strs, ss, d, old) { Some(nw) => k(Mach(m.heap, REnv::set(tys, m.env, root, Cell(Plain(nw), own)), m.io)), None => level2::Stuck }
+}
+
+fn wr_cell(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), root: Var, ss: List<Sel>, d: Dyn(tys), k: Mach(tys) → level2::Ran(tys), v: level2::Value(tys), own: Bool) → level2::Ran(tys) {
+    match v { Plain(old) => wr_plain(tys, strs, m, root, ss, d, k, own, old), Refer(r) => wr_refer(tys, strs, act, m, ss, r, d, k) }
+}
+
+fn wr_after(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), p: body::Place, k: Mach(tys) → level2::Ran(tys), ov: Option<Dyn(tys)>) → level2::Ran(tys) {
+    match ov {
+        None => level2::Stuck,
+        Some(d) => wr_cell(tys, strs, act, m, p.root, Steps::sels(p.steps, Mach::ixs(tys, strs, m)), d, k, (REnv::get(tys, m.env, p.root)).v, (REnv::get(tys, m.env, p.root)).own),
+    }
+}
+
+theorem write_run_is(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), p: body::Place, x: Var, k: Mach(tys) → level2::Ran(tys)):
+    Stmt::write_run(tys, strs, act, m, p, x, k) = wr_after(tys, strs, act, m, p, k, Mach::val(tys, strs, m, x)) { refl }
+
+// A put where the read is stuck is stuck.
+theorem put_none(tys: Nat → Type, strs: Strs(tys), ss: List<Sel>, d, old: Dyn(tys), g: Sel::get(tys, strs, ss, old) = None): Sel::put(tys, strs, ss, d, old) = None {
+    (match Sel::fit(tys, strs, ss, old) as λ b => (match b as λ _ => Option<Dyn(tys)> { True => Some(Sel::read_at(tys, strs, ss, old)), False => None }) = None →
+            (match b as λ _ => Option<Dyn(tys)> { True => Some(Sel::write_at(tys, strs, ss, λ _ => d, old)), False => None }) = None {
+        True => λ never => absurd(never),
+        False => λ _ => refl,
+    })(g)
+}
+
+// Where level 2 cannot read the place, its write is stuck.
+theorem write_stuck(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), p: body::Place, d: Dyn(tys), k: Mach(tys) → level2::Ran(tys),
+    mp: Mach::place(tys, strs, m, p) = None): wr_after(tys, strs, act, m, p, k, Some(d)) = level2::Stuck
+{
+    let ss = Steps::sels(p.steps, Mach::ixs(tys, strs, m));
+    let own = (REnv::get(tys, m.env, p.root)).own;
+    (match (REnv::get(tys, m.env, p.root)).v as λ v => Value::get(tys, strs, m.heap, v, ss) = None → wr_cell(tys, strs, act, m, p.root, ss, d, k, v, own) = level2::Stuck {
+        Plain(old) => λ g => cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                Some(nw) => k(Mach(m.heap, REnv::set(tys, m.env, p.root, Cell(Plain(nw), own)), m.io)), None => level2::Stuck }, put_none(tys, strs, ss, d, old, g)),
+        Refer(r) => λ g => (match act.may(r.b, r.sels ++ ss) as λ bm => (match bm as λ _ => level2::Ran(tys) { False => level2::Stuck, True => wr_val(tys, strs, m, ss, r, d, k, Heap::val(tys, strs, m.heap, r.b)) })
+                = level2::Stuck {
+            False => refl,
+            True => (match Heap::val(tys, strs, m.heap, r.b) as λ ov => (match ov as λ _ => Option<Dyn(tys)> { Some(dv) => Sel::get(tys, strs, r.sels ++ ss, dv), None => None }) = None →
+                    wr_val(tys, strs, m, ss, r, d, k, ov) = level2::Stuck {
+                None => λ _ => refl,
+                Some(old) => λ g2 => cong_fn(λ (q: Option<Dyn(tys)>) => wr_put(tys, m, r, k, q), put_none(tys, strs, r.sels ++ ss, d, old, g2)),
+            })(g),
+        }),
+    })(mp)
+}
+
+// ---------------------------------------------------------------------------
+// The heap after a store: every slot still holds, every cell still live
+
+theorem live_evolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj, h2), v: level2::Value(tys)):
+    value_live(tys, h2, v) = value_live(tys, h, v)
+{
+    match v { Plain(_) => refl, Refer(r) => ev.live(r.b) }
+}
+
+theorem holds_evolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj, h2), l: Locals, ss: List<PSlot>):
+    (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj, h2, ss, cs, l)
+{
+    match ss {
+        Nil => λ cs hs => hs,
+        Cons(s, sr) => λ cs => (match cs as λ q => SlotsHold(tys, strs, inj, h, Cons(s, sr), q, l) → SlotsHold(tys, strs, inj, h2, Cons(s, sr), q, l) {
+            Nil => λ f => f,
+            Cons(c, cr) => λ hs => ⟨λ live2 => {
+                    let is = hs.left(trans(sym(live_evolves(tys, strs, inj, h, h2, ev, c.v)), live2));
+                    let mc = map_code_some(tys, Value::get(tys, strs, h, c.v, Nil), s.code, is.coded);
+                    let ⟨d2, g2, c2, l2⟩ = ev.reads(c.v, mc.witness, mc.proof.left);
+                    SlotIs(reads := trans(is.reads, sym(l2)), lowers := trans(cong_fn(λ (q: Option<List<x86_64_call_contract::Value>>) => q.is_some(), l2), is.lowers),
+                        coded := trans(cong_fn(λ (q: Option<Dyn(tys)>) => q.map(λ (d: Dyn(tys)) => d.code), g2), cong_fn(λ (cd: Shape) => Some(cd), trans(c2, mc.proof.right))))
+                },
+                holds_evolves(tys, strs, inj, h, h2, ev, l, sr, cr, hs.right)⟩,
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A word written whole: the root's slot rebound
+
+// The statement runs as `x`'s write at `p` where `x`'s cell is plain: what
+// `Write` does, and `Back` of a copy.
+fn RunsWrite(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), s0: Stmt, p: body::Place, x: Var) → Type {
+    (act: Act) → (m: Mach(tys)) → (k: Mach(tys) → level2::Ran(tys)) → Value::refers(tys, (REnv::get(tys, m.env, x)).v) = False →
+        s0.run(tys, strs, fns, call, act, m, k) = Stmt::write_run(tys, strs, act, m, p, x, k)
+}
+
+theorem write_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, s0: Stmt, p: body::Place, x: Var,
+    runs: RunsWrite(tys, strs, fns, call, s0, p, x), hs: p.steps = Nil, e: PEnv, next: Nat, sv: PSlot, gv: e.get(x) = Some(sv), tv: Typed, wv: sv.word() = Some(tv),
+    l: Nat, lv: e.level(p.root) = Some(l), sr: PSlot, gr: e.get(p.root) = Some(sr), tr: Typed, wr: sr.word() = Some(tr)):
+    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(Nil), e.set(l, sv), next))
+{
+    λ act inj m c rel => {
+        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
+        let wsx = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, x), c.locals, isx, tv, wv);
+        let isr = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, sr, gr);
+        let wsr = word_slot(tys, strs, inj, m.heap, sr, REnv::get(tys, m.env, p.root), c.locals, isr, tr, wr);
+        let dx = wsx.d;
+        let cellr = REnv::get(tys, m.env, p.root);
+        let newcell: Cell(tys) = Cell(level2::Plain(dx), cellr.own);
+        let m2 = Mach(m.heap, REnv::set(tys, m.env, p.root, newcell), m.io);
+        let va: (Mach::val(tys, strs, m, x) = Some(dx)) = cong_fn(λ (v: level2::Value(tys)) => Value::get(tys, strs, m.heap, v, Nil), wsx.plain);
+        let refx: (Value::refers(tys, (REnv::get(tys, m.env, x)).v) = False) = cong_fn(λ (v: level2::Value(tys)) => Value::refers(tys, v), wsx.plain);
+        let ws = Mach::ixs(tys, strs, m);
+        let steps: Stmt::Steps(tys, strs, fns, call, act, s0, m, m2) = λ k => trans(runs(act, m, k, refx), trans(write_run_is(tys, strs, act, m, p, x, k),
+            trans(cong_fn(λ (q: Option<Dyn(tys)>) => wr_after(tys, strs, act, m, p, k, q), va),
+                trans(cong_fn(λ (v: level2::Value(tys)) => wr_cell(tys, strs, act, m, p.root, Steps::sels(p.steps, ws), dx, k, v, cellr.own), wsr.plain),
+                    cong_fn(λ (st: List<steps::Step>) => wr_plain(tys, strs, m, p.root, Steps::sels(st, ws), dx, k, cellr.own, wsr.d), hs)))));
+        let sh: SlotHolds(tys, strs, inj, m.heap, sv, newcell, c.locals) = λ _ =>
+            SlotIs(reads := trans(isx.reads, cong_fn(λ (v: level2::Value(tys)) => value_lower(tys, strs, inj, m.heap, v), wsx.plain)),
+                lowers := trans(cong_fn(λ (v: level2::Value(tys)) => (value_lower(tys, strs, inj, m.heap, v)).is_some(), sym(wsx.plain)), isx.lowers),
+                coded := trans(cong_fn(λ (v: level2::Value(tys)) => (Value::get(tys, strs, m.heap, v, Nil)).map(λ (d: Dyn(tys)) => d.code), sym(wsx.plain)), isx.coded));
+        let rel2 = rebind_rel(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, l, lv, sv, newcell, sh, slot_below(e, next, rel.below, x, sv, gv), refl);
+        Inr(Exists(m2, ⟨steps, Exists(c, ⟨refl, StepTo(rel := rel2, agree := Locals::agree_refl(c.locals, next), evolves := evolves_refl(tys, strs, inj, m.heap),
+            grows := Nat::le_refl(next))⟩)⟩))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A word written through a reference: the walk, then a `Store`
+
+theorem store_runs(blocks: Blocks, c1: Config, hb: x86_64_memory_contract::Heap, mem: c1.memory = hb, place, val, size, ib, off: Nat,
+    here: c1.locals.refs(place) = Some(x86_64_memory_contract::Loc(ib, off)), wr: blocks.written(ib) = True, np: Heap::NoPointerIn(hb, ib),
+    inside: off + size <= hb.bytes(ib).len(), ylen: (low_bytes(size, c1.locals.word(val))).len() = size):
+    run_instrs(blocks, [bytes_level::Store(size, 64, place, val)], c1) =
+        Some(Config(c1.locals, hb.placed(x86_64_memory_contract::Loc(ib, off), Piece::plain(low_bytes(size, c1.locals.word(val)))), c1.io))
+{
+    let ys = low_bytes(size, c1.locals.word(val));
+    let loc = x86_64_memory_contract::Loc(ib, off);
+    let ct = (shadow_apart(ib, off, ys.len(), hb.shadow, np)).left;
+    let lb: ((off + ys.len()).leb(hb.bytes(ib).len()) = True) = (off + ys.len()).leb_true(hb.bytes(ib).len(), omega(inside, ylen));
+    let fits: (hb.fits(loc, ys.len()) = True) = j(sym(ct), λ x _ => ((off + ys.len()).leb(hb.bytes(ib).len()) && !x) = True, j(sym(lb), λ y _ => (y && !False) = True, refl));
+    let andt: ((blocks.written(ib) && hb.fits(loc, ys.len())) = True) = trans(cong_fn(λ (b: Bool) => b && hb.fits(loc, ys.len()), wr), fits);
+    let pt: (hb.put(blocks.written, loc, Piece::plain(ys)) = Some(hb.placed(loc, Piece::plain(ys)))) =
+        j(sym(andt), λ b _ => (match b as λ _ => Option<x86_64_memory_contract::Heap> { False => None, True => Some(hb.placed(loc, Piece::plain(ys))) }) = Some(hb.placed(loc, Piece::plain(ys))), refl);
+    let pt1: (c1.memory.put(blocks.written, loc, Piece::plain(ys)) = Some(hb.placed(loc, Piece::plain(ys)))) =
+        j(sym(mem), λ x _ => x.put(blocks.written, loc, Piece::plain(ys)) = Some(hb.placed(loc, Piece::plain(ys))), pt);
+    let step: ((bytes_level::Store(size, 64, place, val)).step(blocks, c1) = Some(Config(c1.locals, hb.placed(loc, Piece::plain(ys)), c1.io))) =
+        trans(cong_fn(λ (o: Option<x86_64_memory_contract::Loc>) => o.and_then(λ (lc: x86_64_memory_contract::Loc) =>
+                c1.memory.put(blocks.written, lc, Piece::plain(ys)).and_then(λ (mm: x86_64_memory_contract::Heap) => Some(Config(c1.locals, mm, c1.io)))), here),
+            cong_fn(λ (q: Option<x86_64_memory_contract::Heap>) => q.and_then(λ (mm: x86_64_memory_contract::Heap) => Some(Config(c1.locals, mm, c1.io))), pt1));
+    cong_fn(λ (o: Option<Config>) => o.and_then(λ (after: Config) => run_instrs(blocks, Nil, after)), step)
+}
+
+theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, call: Caller(tys), blocks: Blocks,
+    s0: Stmt, p: body::Place, x: Var, runs: RunsWrite(tys, strs, fns, call, s0, p, x), st0: steps::Step, rest: List<steps::Step>, hs: p.steps = Cons(st0, rest),
+    e: PEnv, next: Nat, sv: PSlot, gv: e.get(x) = Some(sv), tv: Typed, wv: sv.word() = Some(tv), at: Walk, got: e.locate(tys, strs, p, next) = Some(at),
+    size: Nat, sized: at.code.word_size() = Some(size), same: sv.code.same(at.code) = True):
+    LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next))
+{
+    λ act inj m c rel => {
+        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
+        let wsx = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, x), c.locals, isx, tv, wv);
+        let dx = wsx.d;
+        let va: (Mach::val(tys, strs, m, x) = Some(dx)) = cong_fn(λ (v: level2::Value(tys)) => Value::get(tys, strs, m.heap, v, Nil), wsx.plain);
+        let refx: (Value::refers(tys, (REnv::get(tys, m.env, x)).v) = False) = cong_fn(λ (v: level2::Value(tys)) => Value::refers(tys, v), wsx.plain);
+        let ws = Mach::ixs(tys, strs, m);
+        let ss = Steps::sels(p.steps, ws);
+        let cellr = REnv::get(tys, m.env, p.root);
+        let pre = λ (k: Mach(tys) → level2::Ran(tys)) => trans(runs(act, m, k, refx), trans(write_run_is(tys, strs, act, m, p, x, k),
+            cong_fn(λ (q: Option<Dyn(tys)>) => wr_after(tys, strs, act, m, p, k, q), va)));
+        let G = Halts(tys, strs, fns, call, act, s0, m) ∨ Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s0, m, m2) ∧
+            Exists<Config>(λ c2 => (run_instrs(blocks, at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)], c) = Some(c2)) ∧
+                StepTo(tys, strs, blocks, act, inj, m, c, next, e, at.next, inj, m2, c2)));
+        (match hmp: Mach::place(tys, strs, m, p) as λ _ => G {
+            None => Inl(halts_stuck(tys, strs, fns, call, act, s0, m, λ k => trans(pre(k), write_stuck(tys, strs, act, m, p, dx, k, hmp)))),
+            Some(dd) => {
+                let pr = locate_runs(tys, strs, inj, blocks, act, e, m, c, next, rel, laid, p, at, got, dd, hmp);
+                let wa = pr.walk;
+                let rf = pr.rf;
+                let o = pr.o;
+                let ssr = rf.sels ++ ss;
+                let base = λ (k: Mach(tys) → level2::Ran(tys)) => trans(pre(k),
+                    cong_fn(λ (v: level2::Value(tys)) => wr_cell(tys, strs, act, m, p.root, ss, dx, k, v, cellr.own), pr.refer));
+                (match hmay: act.may(rf.b, ssr) as λ _ => G {
+                    False => Inl(halts_stuck(tys, strs, fns, call, act, s0, m, λ k => trans(base(k),
+                        cong_fn(λ (bm: Bool) => match bm as λ _ => level2::Ran(tys) { False => level2::Stuck, True => wr_val(tys, strs, m, ss, rf, dx, k, Heap::val(tys, strs, m.heap, rf.b)) }, hmay)))),
+                    True => {
+                        let inj_o = rel.injects.left(rf.b, o, pr.obj);
+                        let bs = c.memory.bytes(inj(rf.b));
+                        let enc = inj_o.right.left;
+                        let short = inj_o.right.right.right.right;
+                        let np = inj_o.right.right.right.left;
+                        let hval = heap_val(tys, strs, m.heap, rf.b, o, pr.obj, inj_o.left);
+                        let nw = Sel::write_at(tys, strs, ssr, λ _ => dx, o.val);
+                        let hput: (Sel::put(tys, strs, ssr, dx, o.val) = Some(nw)) =
+                            j(sym(wa.fit), λ b _ => (match b as λ _ => Option<Dyn(tys)> { True => Some(nw), False => None }) = Some(nw), refl);
+                        let m2 = Mach(run::Heap::store(tys, m.heap, rf.b, nw), m.env, m.io);
+                        let steps: Stmt::Steps(tys, strs, fns, call, act, s0, m, m2) = λ k => trans(base(k),
+                            trans(cong_fn(λ (bm: Bool) => match bm as λ _ => level2::Ran(tys) { False => level2::Stuck, True => wr_val(tys, strs, m, ss, rf, dx, k, Heap::val(tys, strs, m.heap, rf.b)) }, hmay),
+                                trans(cong_fn(λ (ov: Option<Dyn(tys)>) => wr_val(tys, strs, m, ss, rf, dx, k, ov), hval),
+                                    cong_fn(λ (q: Option<Dyn(tys)>) => wr_put(tys, m, rf, k, q), hput))));
+                        let d = wa.d;
+                        let sized_d: (d.code.word_size() = Some(size)) = trans(cong_fn(λ (cd: Shape) => cd.word_size(), sym(wa.code)), sized);
+                        let xcode: (dx.code = d.code) = trans(wsx.code, trans(Shape::same_eq(sv.code, at.code, same), wa.code));
+                        let pi = put_image(tys, strs, laid, ssr, o.val, bs, enc, short, wa.fit, 0, Pair(wa.off, d), wa.located, size, sized_d, dx, xcode);
+                        let r = pi.witness;
+                        let offr: (wa.off = r) = { let q = pi.proof.left; omega(q) };
+                        let rin = pi.proof.right.left;
+                        let encn = pi.proof.right.right;
+                        let c1 = wa.c1;
+                        let tvlt: (tv.id < next) = slot_below(e, next, rel.below, x, sv, gv, tv, j(sym((word_ids(sv, tv, wv)).left), λ q _ => Mem(tv, q), Inl(refl)));
+                        let wordv: (c1.locals.word(tv.id) = BitVec::ofNat(Dyn::index(tys, dx))) = trans(agree_word(c.locals, c1.locals, next, wa.agree, tv.id, tvlt), wsx.word);
+                        let ys = word_bytes_at(size, Dyn::index(tys, dx));
+                        let rng = Shape::size_range(d.code, size, sized_d);
+                        let ylen: (ys.len() = size) = word_bytes_at_len(size, Dyn::index(tys, dx), rng.right);
+                        let ylen1: ((low_bytes(size, c1.locals.word(tv.id))).len() = size) = trans(cong_fn(λ (y: BitVec(64)) => (low_bytes(size, y)).len(), wordv), ylen);
+                        let wrt = rel.writes(rf.b, ssr, hmay, o, pr.obj);
+                        let srun = store_runs(blocks, c1, c.memory, wa.memory, at.place, tv.id, size, inj(rf.b), wa.off, wa.place, wrt, np, omega(offr, rin), ylen1);
+                        let hb2 = c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), wa.off), Piece::plain(ys));
+                        let c2 = Config(c1.locals, hb2, c1.io);
+                        let srun2: (run_instrs(blocks, [bytes_level::Store(size, 64, at.place, tv.id)], c1) = Some(c2)) =
+                            trans(srun, cong_fn(λ (y: BitVec(64)) => Some(Config(c1.locals, c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), wa.off), Piece::plain(low_bytes(size, y))), c1.io)), wordv));
+                        let run2 = run_then(blocks, at.instrs, [bytes_level::Store(size, 64, at.place, tv.id)], c, c1, c2, wa.run, srun2);
+                        let inj2 = injects_store(tys, strs, inj, m.heap, c.memory, rel.injects, rf.b, o, pr.obj, nw, r, ys, omega(rin, ylen), encn);
+                        let inj3: HeapInjects(tys, strs, inj, run::Heap::store(tys, m.heap, rf.b, nw), hb2) =
+                            j(sym(offr), λ q _ => HeapInjects(tys, strs, inj, run::Heap::store(tys, m.heap, rf.b, nw), c.memory.placed(x86_64_memory_contract::Loc(inj(rf.b), q), Piece::plain(ys))), inj2);
+                        let hsel: (ssr = rf.sels ++ Steps::sels(Cons(st0, rest), ws)) = cong_fn(λ (st: List<steps::Step>) => rf.sels ++ Steps::sels(st, ws), hs);
+                        let ne = λ (z: ssr = Nil) => append_cons_ne(rf.sels, st0.sel(ws), Steps::sels(rest, ws), trans(sym(hsel), z));
+                        let ev = evolves_store(tys, strs, sl, laid, inj, m.heap, λ cc oo ee => (rel.injects.left(cc, oo, ee)).left, rf.b, ssr, dx, o.val, nw, hval,
+                            encode_laid(tys, strs, o.val, bs, enc), ne, hput);
+                        let cs = m.env.args ++ m.env.locs.rev();
+                        let g0 = wa.grows;
+                        let rel2: StageRel(tys, strs, inj, blocks, act, e, m2, c2, at.next) = StageRel(
+                            injects := inj3,
+                            na := rel.na,
+                            holds := holds_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, c1.locals, e.vars, cs,
+                                holds_agree(tys, strs, inj, m.heap, c.locals, c1.locals, next, wa.agree, e.vars, rel.below, cs, rel.holds)),
+                            io := trans(wa.io, rel.io),
+                            writes := λ b ss2 may o2 e2 => {
+                                let s = some_of_is_some(level2::Heap::obj(tys, m.heap, b), trans(sym(ev.live(b)), cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), e2)));
+                                rel.writes(b, ss2, may, s.witness, s.proof)
+                            },
+                            below := λ k s2 e2 t mm => { let q = rel.below(k, s2, e2, t, mm); omega(q, g0) },
+                            good := λ cc mm => { let g = rel.good(cc, mm); ⟨trans(live_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, cc.v), g.left), g.right⟩ },
+                        );
+                        Inr(Exists(m2, ⟨steps, Exists(c2, ⟨run2, StepTo(rel := rel2, agree := wa.agree, evolves := ev, grows := wa.grows)⟩)⟩))
+                    },
+                })
+            },
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `place`'s word write, its tests one by one
+
+fn ww_nil3(e: PEnv, sv: PSlot, l, next: Nat, sr: PSlot) → Option<SOut> { match sr.word() { None => None, Some(_) => Some(SOut(leaf(Nil), e.set(l, sv), next)) } }
+fn ww_nil2(e: PEnv, sv: PSlot, l: Nat, p: body::Place, next: Nat) → Option<SOut> { match e.get(p.root) { None => None, Some(sr) => ww_nil3(e, sv, l, next, sr) } }
+fn ww_nil(e: PEnv, sv: PSlot, p: body::Place, next: Nat) → Option<SOut> { match e.level(p.root) { None => None, Some(l) => ww_nil2(e, sv, l, p, next) } }
+fn ww_cons3(e: PEnv, sv: PSlot, tv: Typed, at: Walk, size: Nat) → Option<SOut> {
+    match sv.code.same(at.code) { False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next)) }
+}
+fn ww_cons2(e: PEnv, sv: PSlot, tv: Typed, at: Walk) → Option<SOut> { match at.code.word_size() { None => None, Some(size) => ww_cons3(e, sv, tv, at, size) } }
+fn ww_cons(tys: Nat → Type, strs: Strs(tys), e: PEnv, sv: PSlot, tv: Typed, p: body::Place, next: Nat) → Option<SOut> {
+    match e.locate(tys, strs, p, next) { None => None, Some(at) => ww_cons2(e, sv, tv, at) }
+}
+
+theorem write_word_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, call: Caller(tys), blocks: Blocks,
+    s0: Stmt, p: body::Place, x: Var, runs: RunsWrite(tys, strs, fns, call, s0, p, x), e: PEnv, next: Nat, sv: PSlot, gv: e.get(x) = Some(sv), o: SOut,
+    hp: e.write_word(tys, strs, p, sv, next) = Some(o)): LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o)
+{
+    let G = LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o);
+    (match wv: sv.word() as λ q => (match q as λ _ => Option<SOut> {
+                None => None,
+                Some(tv) => match p.steps as λ _ => Option<SOut> { Nil => ww_nil(e, sv, p, next), Cons(_, _) => ww_cons(tys, strs, e, sv, tv, p, next) },
+            }) = Some(o) → G {
+        None => λ never => absurd(never),
+        Some(tv) => (match hs: p.steps as λ q => (match q as λ _ => Option<SOut> { Nil => ww_nil(e, sv, p, next), Cons(_, _) => ww_cons(tys, strs, e, sv, tv, p, next) }) = Some(o) → G {
+            Nil => (match lv: e.level(p.root) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(l) => ww_nil2(e, sv, l, p, next) }) = Some(o) → G {
+                None => λ never => absurd(never),
+                Some(l) => (match gr: e.get(p.root) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sr) => ww_nil3(e, sv, l, next, sr) }) = Some(o) → G {
+                    None => λ never => absurd(never),
+                    Some(sr) => (match wr: sr.word() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(_) => Some(SOut(leaf(Nil), e.set(l, sv), next)) }) = Some(o) → G {
+                        None => λ never => absurd(never),
+                        Some(tr) => λ oe => j(Option::some_inj(SOut(leaf(Nil), e.set(l, sv), next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o2),
+                            write_nil_goal(tys, strs, fns, call, blocks, s0, p, x, runs, hs, e, next, sv, gv, tv, wv, l, lv, sr, gr, tr, wr)),
+                    }),
+                }),
+            }),
+            Cons(st0, rest) => (match got: e.locate(tys, strs, p, next) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(at) => ww_cons2(e, sv, tv, at) }) = Some(o) → G {
+                None => λ never => absurd(never),
+                Some(at) => (match hz: at.code.word_size() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(size) => ww_cons3(e, sv, tv, at, size) }) = Some(o) → G {
+                    None => λ never => absurd(never),
+                    Some(size) => (match same: sv.code.same(at.code) as λ q => (match q as λ _ => Option<SOut> {
+                            False => None, True => Some(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next)) }) = Some(o) → G {
+                        False => λ never => absurd(never),
+                        True => λ oe => j(Option::some_inj(SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next), o, oe),
+                            λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o2),
+                            write_cons_goal(tys, strs, sl, laid, fns, call, blocks, s0, p, x, runs, st0, rest, hs, e, next, sv, gv, tv, wv, at, got, size, hz, same)),
+                    }),
+                }),
+            }),
+        }),
+    })(hp)
+}
+
+// ---------------------------------------------------------------------------
+// The stages
+
+theorem stage_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
+    StageWrite(tys, strs, fns, prim, call, blocks)
+{
+    λ p v e next o hp => (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sv) => e.write_word(tys, strs, p, sv, next) }) = Some(o) →
+            LeafGoal(tys, strs, fns, call, blocks, Stmt::Write(p, v), e, next, o) {
+        None => λ never => absurd(never),
+        Some(sv) => λ h2 => write_word_goal(tys, strs, sl, laid, fns, call, blocks, Stmt::Write(p, v), p, v, λ act m k _ => refl, e, next, sv, gv, o, h2),
+    })(hp)
+}
+
+// `Back` of a copy runs as its write; of a view that refers, it is nothing.
+theorem back_runs(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), p: body::Place, x: Var): RunsWrite(tys, strs, fns, call, Stmt::Back(p, x), p, x) {
+    λ act m k pl => (match (REnv::get(tys, m.env, x)).v as λ v => Value::refers(tys, v) = False →
+            (match v as λ _ => level2::Ran(tys) { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) }) = Stmt::write_run(tys, strs, act, m, p, x, k) {
+        Plain(_) => λ _ => refl,
+        Refer(_) => λ never => absurd(never),
+    })(pl)
+}
+
+theorem back_ref_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, p: body::Place, x: Var, e: PEnv, next: Nat,
+    sv: PSlot, gv: e.get(x) = Some(sv), t: Typed, wr: sv.reference() = Some(t)): LeafGoal(tys, strs, fns, call, blocks, Stmt::Back(p, x), e, next, SOut(leaf(Nil), e, next))
+{
+    λ act inj m c rel => {
+        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
+        let rs = ref_slot(tys, strs, inj, m.heap, c.memory, rel.injects, sv, REnv::get(tys, m.env, x), c.locals, isx, t, wr);
+        Inr(Exists(m, ⟨λ k => cong_fn(λ (v: level2::Value(tys)) => match v as λ _ => level2::Ran(tys) { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) }, rs.refer),
+            Exists(c, ⟨refl, step_same(tys, strs, inj, blocks, act, e, m, c, next, rel)⟩)⟩))
+    }
+}
+
+theorem stage_back(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
+    StageBack(tys, strs, fns, prim, call, blocks)
+{
+    λ p v e next o hp => {
+        let G = LeafGoal(tys, strs, fns, call, blocks, Stmt::Back(p, v), e, next, o);
+        (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> {
+                    None => None,
+                    Some(sv) => match sv.word() as λ _ => Option<SOut> {
+                        Some(_) => e.write_word(tys, strs, p, sv, next),
+                        None => match sv.reference() as λ _ => Option<SOut> { Some(_) => Some(SOut(leaf(Nil), e, next)), None => None },
+                    },
+                }) = Some(o) → G {
+            None => λ never => absurd(never),
+            Some(sv) => (match sv.word() as λ q => (match q as λ _ => Option<SOut> {
+                        Some(_) => e.write_word(tys, strs, p, sv, next),
+                        None => match sv.reference() as λ _ => Option<SOut> { Some(_) => Some(SOut(leaf(Nil), e, next)), None => None },
+                    }) = Some(o) → G {
+                Some(_) => λ h2 => write_word_goal(tys, strs, sl, laid, fns, call, blocks, Stmt::Back(p, v), p, v, back_runs(tys, strs, fns, call, p, v), e, next, sv, gv, o, h2),
+                None => (match wr: sv.reference() as λ q => (match q as λ _ => Option<SOut> { Some(_) => Some(SOut(leaf(Nil), e, next)), None => None }) = Some(o) → G {
+                    None => λ never => absurd(never),
+                    Some(t) => λ oe => j(Option::some_inj(SOut(leaf(Nil), e, next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Stmt::Back(p, v), e, next, o2),
+                        back_ref_goal(tys, strs, fns, call, blocks, p, v, e, next, sv, gv, t, wr)),
+                }),
+            }),
+        })(hp)
+    }
+}

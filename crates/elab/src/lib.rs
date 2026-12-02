@@ -140,6 +140,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod access;
 mod module_pass;
+mod return_tuples;
 mod app_unify;
 mod refusals;
 mod inference;
@@ -254,6 +255,7 @@ pub use module_image::{ModuleImageDecodeError, ModuleImageLimits, image_format};
 pub use session::SemanticImage;
 mod slots;
 mod statements;
+mod path_calls;
 
 pub use stats::{ItemTiming, ScopeKind};
 mod surface;
@@ -1076,7 +1078,16 @@ impl statements::StatementElab for Elaborator {
     }
 
     fn infer_mut_call(&self, cx: &Cx, call: &Expr) -> R<(Term, Type, Level)> {
+        // A candidate that lends places too, `x.m(&mut b)` (§24): its lent
+        // arguments are held to the callee's modes and dropped.
+        if path_calls::PathCalls::lends(call) {
+            return path_calls::PathCalls(self).path_call(cx, call, true, call.span);
+        }
         self.scoped_cell(|s| &s.mut_call_site, Some(call.span), || self.elab_infer(cx, call))
+    }
+
+    fn threads_receiver(&self, cx: &Cx, call: &Expr) -> Option<bool> {
+        dispatch::Members(self).threads_receiver(cx, call)
     }
 
     fn read_local(&self, cx: &Cx, name: &str, span: Span) -> R<(Term, Type, Level)> {
@@ -3133,6 +3144,19 @@ impl Elaborator {
             // self-call took the built-in vector-`map` path instead
             // (found writing docs/language/surface-polymorphism.md §9's headline test).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+    }
+
+    /// Whether a written `refl` is a binding rather than the built-in form:
+    /// [`Self::shadowed`], except that a *member*'s base name does not count.
+    /// Inside `theorem X::refl` the bare base name would otherwise be the
+    /// self-reference, and the built-in proof has no qualified spelling to
+    /// escape to; the member's own recursive spelling stays `X::refl`
+    /// (issues/member-named-refl-hides-builtin-refl.md).
+    fn refl_shadowed(&self, cx: &Cx) -> bool {
+        cx.names.iter_inner().any(|n| n == "refl")
+            || cx.aliases.iter_inner().any(|a| a.name == "refl")
+            || self.lookup_global("refl").is_some()
+            || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
     }
 
     // -- names --------------------------------------------------------------

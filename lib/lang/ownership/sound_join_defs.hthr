@@ -1,0 +1,301 @@
+// The state after a join, as the proof builds it (docs/language/ownership-design.md §3).
+//
+// One arm ran (the taken arm, `T`); the other (`U`) has a verdict only. The
+// join's state `s1 = CSt::meet(s0, y, n)` (`y` the yes arm, `n` the no arm,
+// `tk` saying which of them `T` is) holds after it, at the meaning
+// `Env::push_all(e, T's outputs)` and the machine whose heap and world are
+// `T`'s end's and whose cells are the ones before the join with `T`'s
+// yielded cells bound after them (`Body::run`'s `Join`).
+//
+// The invariant there is `T`'s, read through:
+// - a level from before the join is `T`'s level (unwritten by `T`, so its
+//   cell and meaning are the ones before the join, `DynRel`), or plain
+//   (then the state before the join's), or gone;
+// - an output is `T`'s yielded level;
+// - an entry kept from before the join is real where an alike entry is
+//   real in `T`; a written output's entry is real; a read output's real
+//   entry is the one opened from `T`'s real entry on its nearest ancestor
+//   kept by the join (`chosen_par`);
+// - an object is `T`'s, but for an id the join minted for an output, which
+//   is `T`'s object there (`obj_ref_join`).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_defs;
+import sound_meet;
+import sound_static;
+
+// ---------------------------------------------------------------------------
+// The arms
+
+// The yes arm is the taken arm `a` where `tk`, else the other, `b`.
+fn Yd::pick(tk: Bool, a, b: Yd) → Yd { match tk { True => a, False => b } }
+
+// The roles of the levels before the join, after it (before its outputs).
+fn j_roles(s0: CSt, y, n: Yd) → CSt { meet_roles(s0, y, n, y.lvls(), n.lvls()) }
+
+fn j_max2(y, n: Yd) → Nat { Nat::max2(y.st.nobj, n.st.nobj) }
+
+// The outputs, in order.
+fn j_outs(s0: CSt, y, n: Yd) → List<OutR> { outs_list(s0, j_roles(s0, y, n), y, n, y.lvls(), n.lvls(), s0.na + s0.nd, j_max2(y, n)) }
+
+// ---------------------------------------------------------------------------
+// Objects
+
+// What `T` holds at a yielded level, as an object's reference.
+fn j_src(sT: CSt, objT: Nat → Option<Ref>, a: Nat) → Option<Ref> {
+    match sT.role(a) { KHold(o, _) => objT(o), KPlain => None, KView => None, KGone => None }
+}
+
+// The references of the ids the join mints, in order: `T`'s object at the
+// output's yielded level.
+fn j_mint_refs(sT: CSt, objT: Nat → Option<Ref>, os: List<OutR>, lT: List<Nat>) → List<Option<Ref>> {
+    match os {
+        Nil => Nil,
+        Cons(o, rest) => match lT {
+            Nil => Nil,
+            Cons(a, lr) => match o.fresh {
+                True => Cons(j_src(sT, objT, a), j_mint_refs(sT, objT, rest, lr)),
+                False => j_mint_refs(sT, objT, rest, lr),
+            },
+        },
+    }
+}
+
+fn obj_ref_join(objT: Nat → Option<Ref>, max2: Nat, mr: List<Option<Ref>>) → Nat → Option<Ref> {
+    λ o => match max2.leb(o) {
+        True => match mr.nth(o - max2) { Some(r) => r, None => None },
+        False => objT(o),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Real entries
+
+// The parent a read output's real entry, opened from `T`'s real entry `eR`
+// at level `lvl`, is kept with: `eR`'s nearest real ancestor the join keeps
+// as a view, else the first parent the join gave it.
+fn chosen_par(sT: CSt, realT: VEnt → Bool, roles: CSt, base, lvl: Nat, eR: VEnt) → Nat {
+    match (sT.real_anc_of(realT, eR, sT.na + sT.nd)).filter(λ k => (k + 1).leb(base) && (roles.role(k)).same(KView)) {
+        Cons(p, _) => p,
+        Nil => match sT.pre_pars(roles, eR, base, lvl) { Cons(p, _) => p, Nil => lvl },
+    }
+}
+
+// The entry a read output at level `lvl` keeps from `T`'s real entry `eR`.
+fn chosen_ent(sT: CSt, realT: VEnt → Bool, roles: CSt, base, lvl: Nat, eR: VEnt) → VEnt {
+    VEnt(lvl, eR.obj, eR.reg, Reading, chosen_par(sT, realT, roles, base, lvl, eR), eR.at, True)
+}
+
+fn real_join(sT: CSt, realT: VEnt → Bool, roles: CSt, base: Nat, lT: List<Nat>) → VEnt → Bool {
+    λ ev => match (ev.lvl + 1).leb(base) {
+        True => sT.views.any_bit(λ f => f.alike(ev) && realT(f)),
+        False => match ev.mode {
+            Writing => True,
+            Reading => match lT.nth(ev.lvl - base) {
+                None => False,
+                Some(a) => match sT.first_real(realT, a) {
+                    None => False,
+                    Some(eR) => ev.same_all(chosen_ent(sT, realT, roles, base, ev.lvl, eR)),
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The meaning and the machine after the join
+
+fn j_env(tys: Nat → Type, e, eT: Env(tys), yT: Yd) → Env(tys) { Env::push_all(tys, e, yT.outs.map(λ x => Env::get(tys, eT, x))) }
+
+fn j_mach(tys: Nat → Type, m, mT: Mach(tys), yT: Yd) → Mach(tys) {
+    Mach(mT.heap, REnv::push_all(tys, m.env, yT.outs.map(λ x => REnv::get(tys, mT.env, x))), mT.io)
+}
+
+// ---------------------------------------------------------------------------
+// What the join's proof is given
+
+record JoinIn(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    tk: Bool, yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt)
+{
+    inv0: InvAt(tys, strs, h0, act, vs0, ds0, s0, e, m, obj_ref0),
+    invT: InvAt(tys, strs, h0, act, vs0, ds0, yT.st, eT, mT, objT),
+    drT: DynRel(tys, s0.na + s0.nd, e, m, yT.st, eT, mT),
+    ok0: StaticOk(tys, strs, sg, s0),
+    okT: StaticOk(tys, strs, sg, yT.st),
+    okU: StaticOk(tys, strs, sg, yU.st),
+    rT: ArmRel(s0.arm(), yT.st),
+    rU: ArmRel(s0.arm(), yU.st),
+    npT: yT.st.pending() = False,
+    npU: yU.st.pending() = False,
+    hm: CSt::meet(s0, Yd::pick(tk, yT, yU), Yd::pick(tk, yU, yT)) = Some(s1),
+    // The arms yield one list of codes (`Yd::alike`).
+    hal: Shape::same_list((Yd::pick(tk, yT, yU)).codes(), (Yd::pick(tk, yU, yT)).codes()) = True,
+}
+
+// ---------------------------------------------------------------------------
+// The join's pieces, by the taken arm
+
+fn j_y(tk: Bool, yT, yU: Yd) → Yd { Yd::pick(tk, yT, yU) }
+
+fn j_n(tk: Bool, yT, yU: Yd) → Yd { Yd::pick(tk, yU, yT) }
+
+fn j_obj(s0: CSt, tk: Bool, yT, yU: Yd, objT: Nat → Option<Ref>) → Nat → Option<Ref> {
+    obj_ref_join(objT, j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)), j_mint_refs(yT.st, objT, j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU)), yT.lvls()))
+}
+
+fn j_real(s0: CSt, tk: Bool, yT, yU: Yd, realT: VEnt → Bool) → VEnt → Bool {
+    real_join(yT.st, realT, j_roles(s0, j_y(tk, yT, yU), j_n(tk, yT, yU)), s0.na + s0.nd, yT.lvls())
+}
+
+// The id the join mints for its `k`th output (where that output mints one).
+fn j_mint(s0: CSt, tk: Bool, yT, yU: Yd, k: Nat) → Nat {
+    OutR::mints((j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).take(k), j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)))
+}
+
+// A level from before the join that is live after it and not plain: as the
+// taken arm leaves it, which neither arm wrote or yielded, at the cell and
+// meaning both before the join and at the taken arm's end.
+fn OldLive(tys: Nat → Type, s1, sT, sU: CSt, lT, lU: List<Nat>, e1, eT: Env(tys), m1, mT: Mach(tys), l: Nat) → Type {
+    (s1.role(l) = sT.role(l)) ∧ ¬(sT.role(l) = KGone) ∧ ¬(sT.role(l) = KPlain) ∧ (sU.role(l) = sT.role(l)) ∧
+    (l.member(sT.wrote) = False) ∧ (l.member(sU.wrote) = False) ∧ (l.member(lT) = False) ∧ (l.member(lU) = False) ∧
+    (env_lvl(tys, e1, l) = env_lvl(tys, eT, l)) ∧ (renv_lvl(tys, m1.env, l) = renv_lvl(tys, mT.env, l))
+}
+
+// An output's role against an arm's yielded level `x` (`o` the output,
+// `mint` the id it mints where it does, `max2` the first id the join mints).
+fn OutSide(A: CSt, x: Nat, o: OutR, mint, max2: Nat) → Type {
+    match o.cv.role {
+        KGone => True,
+        KPlain => A.role(x) = KPlain,
+        KHold(ob, ac) => match o.fresh {
+            False => (ob < max2) ∧ Exists<Acc>(λ aA => (A.role(x) = KHold(ob, aA)) ∧ (ac.is_own() = aA.is_own()) ∧ ((ac.writes() = True) → aA.writes() = True)),
+            True => (ob = mint) ∧ ((A.role(x) = KPlain) ∨ Exists<Nat>(λ oA => Exists<Acc>(λ aA => (A.role(x) = KHold(oA, aA)) ∧ (A.has_obj_views(oA) = False) ∧
+                (ac.is_own() = aA.is_own()) ∧ ((ac.writes() = True) → aA.writes() = True) ∧ ((o.non_fresh = False) → A.is_fresh_obj(oA) = True)))),
+        },
+        KView => (A.role(x) = KView) ∧ (A.has_children(x) = False),
+    }
+}
+
+// What the proof of each field of the invariant after the join reads of it
+// (`join_cls`). `base` is the level count before the join, `K` the outputs'.
+record JoinCls(tys: Nat → Type, strs: Strs(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>, sg: Sig,
+    s0: CSt, e: Env(tys), m: Mach(tys), obj_ref0: Nat → Option<Ref>,
+    tk: Bool, yT, yU: Yd, eT: Env(tys), mT: Mach(tys), objT: Nat → Option<Ref>, s1: CSt)
+{
+    // Shape.
+    lT_ok: yT.st.lvls(yT.outs) = Some(yT.lvls()),
+    lU_ok: yU.st.lvls(yU.outs) = Some(yU.lvls()),
+    lens_U: yU.lvls().len() = yT.lvls().len(),
+    lens_outs: (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).len() = yT.lvls().len(),
+    na1: s1.na = s0.na,
+    nd1: s1.nd = s0.nd + yT.lvls().len(),
+    naT: yT.st.na = s0.na,
+    naU: yU.st.na = s0.na,
+    ndT: s0.nd <= yT.st.nd,
+    ndU: s0.nd <= yU.st.nd,
+    e1_na: (j_env(tys, e, eT, yT)).args.len() = s1.na,
+    e1_nd: (j_env(tys, e, eT, yT)).locs.len() = s1.nd,
+    m1_na: (j_mach(tys, m, mT, yT)).env.args.len() = s1.na,
+    m1_nd: (j_mach(tys, m, mT, yT)).env.locs.len() = s1.nd,
+    np1: s1.pending() = False,
+    // Every yielded level is a level of its arm.
+    lT_lt: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → a < yT.st.na + yT.st.nd,
+    lU_lt: (k, b: Nat) → yU.lvls().nth(k) = Some(b) → b < yU.st.na + yU.st.nd,
+    // Levels from before the join.
+    old_env: (l: Nat) → l < s0.na + s0.nd → env_lvl(tys, j_env(tys, e, eT, yT), l) = env_lvl(tys, e, l),
+    old_renv: (l: Nat) → l < s0.na + s0.nd → renv_lvl(tys, (j_mach(tys, m, mT, yT)).env, l) = renv_lvl(tys, m.env, l),
+    old_code: (l: Nat) → l < s0.na + s0.nd → ((s1.var(l)).code = (s0.var(l)).code) ∧ ((yT.st.var(l)).code = (s0.var(l)).code),
+    old_cls: (l: Nat) → l < s0.na + s0.nd →
+        ((s0.role(l) = KPlain) ∧ (s1.role(l) = KPlain)) ∨ (s1.role(l) = KGone) ∨
+        OldLive(tys, s1, yT.st, yU.st, yT.lvls(), yU.lvls(), j_env(tys, e, eT, yT), eT, j_mach(tys, m, mT, yT), mT, l),
+    // A plain level after the join was plain before it.
+    plain_old: (l: Nat) → l < s0.na + s0.nd → s1.role(l) = KPlain → s0.role(l) = KPlain,
+    // An old view after the join has the taken arm's entries there, re-flagged.
+    old_ents: (l: Nat) → l < s0.na + s0.nd → s1.role(l) = KView → All2Alike(s1.ents(l), yT.st.ents(l)),
+    // An old level's role after the join is the met roles' (before the outputs).
+    roles_role: (l: Nat) → l < s0.na + s0.nd → s1.role(l) = (j_roles(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).role(l),
+    // Why a view from before the join is gone after it.
+    gone_why: (l: Nat) → l < s0.na + s0.nd → s0.role(l) = KView → s1.role(l) = KGone →
+        (l.member(yT.st.wrote) = True) ∨ (l.member(yU.st.wrote) = True) ∨ (l.member(yT.lvls()) = True) ∨ (l.member(yU.lvls()) = True) ∨
+        (yT.st.role(l) = KGone) ∨ (yU.st.role(l) = KGone),
+    // A yielded view has no children in its arm (whatever the other arm yields).
+    yield_childless_T: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → yT.st.role(a) = KView → yT.st.has_children(a) = False,
+    yield_childless_U: (k, b: Nat) → yU.lvls().nth(k) = Some(b) → yU.st.role(b) = KView → yU.st.has_children(b) = False,
+    // Outputs.
+    out_env: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → env_lvl(tys, j_env(tys, e, eT, yT), s0.na + s0.nd + k) = env_lvl(tys, eT, a),
+    out_renv: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → renv_lvl(tys, (j_mach(tys, m, mT, yT)).env, s0.na + s0.nd + k) = renv_lvl(tys, mT.env, a),
+    out_var: (k: Nat) → (o: OutR) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k) = Some(o) → s1.var(s0.na + s0.nd + k) = o.cv,
+    out_code: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → (s1.var(s0.na + s0.nd + k)).code = (yT.st.var(a)).code,
+    out_T: (k, a: Nat) → (o: OutR) → yT.lvls().nth(k) = Some(a) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k) = Some(o) →
+        OutSide(yT.st, a, o, j_mint(s0, tk, yT, yU, k), j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU))),
+    out_U: (k, b: Nat) → (o: OutR) → yU.lvls().nth(k) = Some(b) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k) = Some(o) →
+        OutSide(yU.st, b, o, j_mint(s0, tk, yT, yU, k), j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU))),
+    // Minted ids: past every arm object, one per minting output, each `T`'s object there.
+    max2_T: yT.st.nobj <= j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)),
+    max2_U: yU.st.nobj <= j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)),
+    mint_ge: (k: Nat) → j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)) <= j_mint(s0, tk, yT, yU, k),
+    mint_inj: (k1, k2: Nat) → (o1, o2: OutR) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k1) = Some(o1) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k2) = Some(o2) →
+        o1.fresh = True → o2.fresh = True → j_mint(s0, tk, yT, yU, k1) = j_mint(s0, tk, yT, yU, k2) → k1 = k2,
+    mint_ref: (k, a: Nat) → (o: OutR) → yT.lvls().nth(k) = Some(a) → (j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k) = Some(o) → o.fresh = True →
+        j_obj(s0, tk, yT, yU, objT)(j_mint(s0, tk, yT, yU, k)) = j_src(yT.st, objT, a),
+    old_ref: (o: Nat) → o < j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)) → j_obj(s0, tk, yT, yU, objT)(o) = objT(o),
+    // A minted id is a minting output's.
+    mint_of: (o: Nat) → j_max2(j_y(tk, yT, yU), j_n(tk, yT, yU)) <= o → o < s1.nobj →
+        Exists<Nat>(λ k => Exists<OutR>(λ ou => ((j_outs(s0, j_y(tk, yT, yU), j_n(tk, yT, yU))).nth(k) = Some(ou)) ∧ (ou.fresh = True) ∧ (o = j_mint(s0, tk, yT, yU, k)))),
+    nf_T: (o: Nat) → o.member(yT.st.non_fresh) = True → o.member(s1.non_fresh) = True,
+    // Entries after the join: kept from before it, or an output's.
+    kept_ent: (ev: VEnt) → Mem(ev, s1.views) → ev.lvl < s0.na + s0.nd →
+        Exists<VEnt>(λ f => Mem(f, yT.st.views) ∧ (f.alike(ev) = True)) ∧ Exists<VEnt>(λ g => Mem(g, yU.st.views) ∧ (g.alike(ev) = True)),
+    // Every taken-arm entry at a kept view is kept, alike.
+    kept_of_T: (f: VEnt) → Mem(f, yT.st.views) → f.lvl < s0.na + s0.nd → s1.role(f.lvl) = KView →
+        Exists<VEnt>(λ ev => Mem(ev, s1.views) ∧ (ev.alike(f) = True)),
+    out_ent_lvl: (ev: VEnt) → Mem(ev, s1.views) → ¬(ev.lvl < s0.na + s0.nd) → ev.lvl < s0.na + s0.nd + yT.lvls().len(),
+    // A written output's entry is the taken arm's at the yielded level, moved.
+    out_write: (k, a: Nat) → (ev: VEnt) → yT.lvls().nth(k) = Some(a) → Mem(ev, s1.views) → ev.lvl = s0.na + s0.nd + k → ev.mode = Writing →
+        Exists<VEnt>(λ f => Mem(f, yT.st.views) ∧ (f.lvl = a) ∧ (f.obj = ev.obj) ∧ (f.reg = ev.reg) ∧ (f.at = ev.at) ∧ (f.par = ev.par) ∧ (f.mode = Writing)) ∧
+        (ev.par < s0.na + s0.nd),
+    // … and the untaken arm's at its yielded level is the same view.
+    out_write_U: (k, b: Nat) → (ev: VEnt) → yU.lvls().nth(k) = Some(b) → Mem(ev, s1.views) → ev.lvl = s0.na + s0.nd + k → ev.mode = Writing →
+        Exists<VEnt>(λ f => Mem(f, yU.st.views) ∧ (f.lvl = b) ∧ (f.obj = ev.obj) ∧ (f.reg = ev.reg) ∧ (f.at = ev.at) ∧ (f.par = ev.par) ∧ (f.mode = Writing)),
+    // A read output keeps each of the taken arm's entries there, opened on
+    // each parent the join gives it.
+    out_read: (k, a: Nat) → (f: VEnt) → (p: Nat) → yT.lvls().nth(k) = Some(a) → s1.role(s0.na + s0.nd + k) = KView →
+        Mem(f, yT.st.views) → f.lvl = a → f.mode = Reading → Mem(p, yT.st.pre_pars(j_roles(s0, j_y(tk, yT, yU), j_n(tk, yT, yU)), f, s0.na + s0.nd, s0.na + s0.nd + k)) →
+        Mem(VEnt(s0.na + s0.nd + k, f.obj, f.reg, Reading, p, f.at, True), s1.views),
+    // A view output's entries are all of one mode, as the taken arm's there.
+    out_mode: (k, a: Nat) → (ev: VEnt) → (f: VEnt) → yT.lvls().nth(k) = Some(a) → Mem(ev, s1.views) → ev.lvl = s0.na + s0.nd + k →
+        Mem(f, yT.st.views) → f.lvl = a → ev.mode = f.mode,
+    // A yielded view's atoms lie before the join and are unwritten in its arm.
+    out_atoms: (k, a: Nat) → yT.lvls().nth(k) = Some(a) → (s1.role(s0.na + s0.nd + k) = KView) → (f: VEnt) → Mem(f, yT.st.views) → f.lvl = a → (x: Nat) →
+        (Mem(x, Steps::lvls(f.reg)) ∨ Mem(x, Steps::lvls(f.at))) → (x < s0.na + s0.nd) ∧ (x.member(yT.st.wrote) = False),
+    // Words at levels the taken arm did not write read alike after the join.
+    ws_eq: (xs: List<Step>) → ((x: Nat) → Mem(x, Steps::lvls(xs)) → (x < s0.na + s0.nd) ∧ (x.member(yT.st.wrote) = False)) →
+        Steps::sels(xs, env_ws(tys, j_env(tys, e, eT, yT))) = Steps::sels(xs, env_ws(tys, eT)),
+}
+
+// What the join's proof gives (`join_sound`): the invariant after the join.
+fn JoinSoundT(tys: Nat → Type, strs: Strs(tys)) → Type {
+    StrsLaws(tys, strs) → (h0: Heap(tys)) → (act: Act) → (vs0: List<Value(tys)>) → (ds0: List<Dyn(tys)>) → (sg: Sig) →
+    (s0: CSt) → (e: Env(tys)) → (m: Mach(tys)) → (obj_ref0: Nat → Option<Ref>) →
+    (tk: Bool) → (yT, yU: Yd) → (eT: Env(tys)) → (mT: Mach(tys)) → (objT: Nat → Option<Ref>) → (s1: CSt) →
+    JoinIn(tys, strs, h0, act, vs0, ds0, sg, s0, e, m, obj_ref0, tk, yT, yU, eT, mT, objT, s1) →
+    InvAt(tys, strs, h0, act, vs0, ds0, s1, j_env(tys, e, eT, yT), j_mach(tys, m, mT, yT), j_obj(s0, tk, yT, yU, objT))
+}

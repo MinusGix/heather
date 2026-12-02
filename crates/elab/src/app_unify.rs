@@ -276,7 +276,7 @@ impl AppUnify<'_> {
                 symbol: sym,
                 fixity,
             } => Operators(self).symbol_needs_a_carrier(cx, sym, *fixity),
-            ExprKind::Refl => !self.shadowed(cx, "refl"),
+            ExprKind::Refl => !self.refl_shadowed(cx),
             ExprKind::Lam { binders, .. } => binders.iter().any(|b| b.ty.is_none()),
             ExprKind::Var(name) => {
                 (name == "rel_derive" && !self.shadowed(cx, name) && Constructors(self).ctor_here(cx, name).is_none())

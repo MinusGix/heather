@@ -1301,9 +1301,10 @@ refusal, at the place.
 
 `x.f.m(a);` and `let p = x.f.m(a);` are candidates of the local `x`
 (§8.2), claimed by the block that declared it exactly as `x.m(a)` is. The
-elaborator decides, as it does there, by the method's type:
+elaborator decides, as it does there, by the method's receiver (its
+written mode since §24.4; by the method's `Mutated` type before):
 
-- `m` returns `Mutated`: `p` is the call's `value`, and `x` is rebound to
+- `m`'s receiver comes back: `p` is the call's `value`, and `x` is rebound to
   `x with { f = call.after }`, built from the record update as written
   (`elaborate_mut_call`). Both read the one call.
 - otherwise it is the ordinary call it was, and `x` is not touched. This is
@@ -1641,3 +1642,244 @@ reading `s[i]` and `s[j]` with no invariant at all; and
   span: such a function's code takes 64-bit words
   (`issues/runtime-repr-narrow-words.md`), so the probes carry the key
   as a `u64`.
+
+## 24. Parameter modes, and `&mut` at a call, as built (2026-11-24)
+
+`issues/ownership-parameter-modes.md`, the surface half of
+`docs/language/ownership-design.md` §10.3. `mut` on a parameter had been a
+parser desugaring the AST did not keep, and a `mut self` method was known
+only by its `Mutated` result. Now a parameter's mode is part of the
+declaration, any parameter may be a live path, and a call lends places.
+Probes: `lib/_tests/std/core/parameter_modes_tests.hthr`; parse-level facts
+and refusals in `crates/syntax/tests/parameter_modes.rs`.
+
+### 24.1 The mode a parameter keeps
+
+`Param::mode` (`crates/syntax/src/ast.rs`) is one of
+
+| Written | Mode | The parameter's type | Meaning |
+|---|---|---|---|
+| `x: T`, `mut x: T` | `Owned` | `T` | the value (`mut` lets the body rebind `x`) |
+| `x: &T` | `View` | `T` | the value, recorded as a frozen view |
+| `x: &mut T`, `mut self x: T`, `self x: &mut T` | `Path` | `T` | the value in; its value after the call back out beside the answer |
+
+`&` is read only at the head of a parameter's annotation, where no type
+starts with it; elsewhere it is still the infix operator, and `(&, …)` a
+designation reference. The mode reaches the elaborator's parameter table
+(`ParamMeta::mode`), the module image and the interface signature (both
+encodings' versions bumped), and a generator: `tactic::modes(g)` (the
+request `Modes`) answers one `ParamMode` (`ByValue`, `FrozenView`,
+`LivePath`) per parameter of `g`'s table, type parameters and implicit ones
+included, so the list lines up with the `λ`s `body(g)` opens. A judgment
+over reflected code reads the declaration's intent there; the type cannot
+tell `x: &T` from `x: T`, by design (§13.2 of the ownership note leans to
+a transparent view).
+
+`mut self x: T` is recorded as `Path`, and `self x: &mut T` (`self: &mut
+T`) is the same declaration: the same body, result and method call. Nothing
+about `mut self` changed: its result, its body's end (§8.2, §19, §22) and
+its calls are built by the code that built them, now run over a list of
+paths that has one entry.
+
+### 24.2 Several live paths
+
+```heather
+fn swap_sum(a: &mut Nat, b: &mut Nat) → Nat {
+    let t = a;
+    a := b;
+    b := t;
+    a + b
+}
+// kernel type: Nat → Nat → swap_sum#ret, a record { a: Nat, b: Nat, value: Nat }
+```
+
+**Several paths come back as one flat return tuple: the values after in
+parameter order, the answer last** (issues/named-dependent-return-tuples.md).
+One path is `Mutated<T, R>`, exactly `mut self`'s, so a function with one
+`&mut` parameter and a `mut self` method have one shape. With several, the
+parser writes the result as the return tuple `(a: A, b: B, value: R)` — the
+components named after the parameters, the answer `value` (`value_` when a
+parameter already has that name) — which the elaborator lowers to a record
+generated beside the function, as it lowers a written one
+(`crates/elab/src/return_tuples.rs`). A proof reads `swap_sum(x, y).b` and
+states `swap_sum(x, y) = (y, x, y + x)`. This replaced the nest
+`Mutated<A, Mutated<B, R>>` (`.value.after`, `Mutated(x, Mutated(y, r))`);
+a statement form's join state, which no proof states, still threads its
+locals in that nest (§5.1).
+
+Each path is `let mut` in the body, and the body ends as a `mut self` body
+does, with the list of paths for the one receiver: `(a, b, value)` at the
+end, per arm of a tail branch where some arm updates one of them (§19.2,
+read over all of them: an arm that rebinds any path's name keeps the branch
+a value), and at a `return` (§22). The method's own call as the body's
+result (§19.3) stays the one-receiver case.
+
+### 24.3 A call lends places: `f(&mut a, &mut b.g)`
+
+`&mut place` is an argument of a call the statement around it surely runs
+(§24.5 says where; first built only where the call was a statement, a
+`let`'s value or a block's end). The parser expands it where the statement
+is read (`imperative::expand_path_call`):
+
+```heather
+let r = swap_sum(&mut p, &mut u.left);
+// let #path = \0pathcall(swap_sum(\0mutarg(p), \0mutarg(u.left)));
+// p := #path.\0end:3;
+// u.left := #path.\0end:2;          (u := u with { left = … }, §20)
+// let r = #path.\0end:1;
+```
+
+The places are read from the result's end (`\0end:k`, the `k`-th field
+from the last), since the answer is last and the places just before it in
+the `Mutated` pair and a flat return tuple alike, whether or not a receiver
+comes back first.
+
+So a lent place follows exactly the rules of `:=`: a `let mut` local or
+`mut` (or `&mut`) parameter of a scope that threads it, through field paths
+and elements (§20, §21), across loops and statement forms, and refused with
+"is not mutable" where it is not. The statement form drops the answer, as a
+`mut self` call's statement does; a block that ends in the call has the
+answer as its value.
+
+The elaborator reads `\0pathcall` (`crates/elab/src/path_calls.rs`): it
+holds each lent argument to the callee's recorded modes (a `&mut` parameter
+exactly where an argument is lent, the receiver of a method call excluded),
+elaborates the call with the markers dropped, and checks its type is the
+`Mutated` pair for one lent place and a record of one more field than the
+places for several. A callee with no recorded table (its own
+recursion, a local function) gets the type check alone. Called with no
+`&mut` at all, a function with live paths is an ordinary call and gives its
+record, as `@Fd::read(fd, n)` does.
+
+**The places of one call are apart** (ownership note §10.3: this static
+meaning gives each parameter a value of its own, which comes back to its
+place). Two places that part at different fields are apart; the same place
+twice, or a place and a part of it, is refused; two that part at an element
+(`&mut u[i], &mut u[j]`) are refused saying that a proof the indices differ
+is what the ownership judgment will ask (`Apart`, §10.6), which is not
+asked yet.
+
+Refusals, each probed: a lent expression that is no place, a named `&mut`
+argument, an immutable or λ-captured place, overlapping places (parse time,
+Rust tests); a `&mut` argument to a parameter that is not `&mut`, a `&mut`
+parameter given a value, a `&mut` where no statement surely runs the call
+(§24.5), and a method call whose receiver is a `&mut` parameter but no
+place (elaboration, `expect-error` probes). At a declaration: `&mut` or `&`
+on an implicit parameter, `mut` beside `&mut` or `&`, a default on `&mut`,
+`&mut` on a theorem, and a `mut self` receiver written after another
+`&mut` parameter (§24.4).
+
+This is notation and bookkeeping. Nothing here checks who else reaches a
+place: that is the judgment over reflected code (vision principle 7), which
+reads the modes this records.
+
+### 24.4 A method call lends places; `mut self` beside `&mut`
+
+`issues/parameter-modes-residue.md`, 2026-11-25. A method's receiver and
+its `&mut` parameters come back together:
+
+```heather
+fn Counter::give(mut self c: Counter, into: &mut Nat, k: Nat) → Nat { … }
+// kernel type: Counter → Nat → Nat → Mutated<Counter, Mutated<Nat, Nat>>
+
+let r = d.give(&mut t, 2);
+// let #path = \0mutcall(d.give(\0mutarg(t), 2));   (claimed: \0mutated)
+//   d := the call's after,  #path := the call's value   (when `give`'s receiver comes back)
+// t := #path.after;
+// let r = #path.value;
+```
+
+- **Whether a dot call rebinds its receiver is the callee's receiver mode**
+  (`Members::threads_receiver`, `crates/elab/src/dispatch/member.rs`): a
+  `mut self` or `self: &mut` receiver, or a `&mut` parameter in the
+  receiver's place (`p.swap_sum(&mut q)` for `fn swap_sum(a, b: &mut Nat)`),
+  comes back; any other does not. It used to be read off a `Mutated` result
+  head, which a function answering a record on purpose has too
+  (`Store::alloc`): such a function, written with a plain `self`, now
+  answers its record at a dot call as at its qualified one, also on a `let
+  mut` local, and a statement of it is refused as discarding its value
+  (`issues/mutated-result-dot-call-diagnostic.md`). The enclosing
+  declaration's own recursion reads its receiver's mode from `SelfRef`,
+  since its table is not registered while its body elaborates; a callee
+  with no table at all (a local function) is read by its result, as before.
+  The loop lifter's generated methods (§23) mark their receiver the live
+  path it is.
+- **A call on a mutable place that lends places is a candidate of that
+  place** (§8.2's `\0mutcall`), so every rule that threads a `mut self`
+  call's receiver threads this one: the declaring block claims it, loops
+  and statement forms carry the receiver. The elaborator binds the
+  receiver to the call's outer `after` and the private `#path` to the rest
+  when the receiver comes back, and `#path` to the whole call when it does
+  not, so the places' rebinding that follows reads `#path` either way. The
+  receiver is a place of the call for apartness: `u.a.g(&mut u.a)` and
+  `u.g(&mut u.a)` are refused, `u.a.g(&mut u.b)` is not. A receiver that
+  comes back but is no place (`p.swap_sum(&mut q)` on an immutable `p`) is
+  refused, naming the plain call.
+- **A `mut self` receiver is written first among the `&mut` parameters**,
+  so its value is the return tuple's first component, the one a method
+  call rebinds it from. The result keeps the one rule of §24.2 (parameter order);
+  writing `self` after another `&mut` parameter is refused at the
+  declaration. Decided over reordering the nest receiver-first, which would
+  have given a declaration whose nest is not its parameter order.
+- **`decreases`**: the self-call rewrite (`measure::MethodCalls`) keeps a
+  claimed self-call that lends places lending them, its receiver among them
+  when it comes back, and reads whether it comes back from the receiver's
+  mode (`Counter::drain`, `Nat::count_into` in the probes).
+
+### 24.5 A call that lends places runs first, wherever it surely runs
+
+`Parser::hoist_path_calls`. A call with `&mut` arguments inside a
+statement's expression is lifted out, inner calls first and left to right,
+into the statements that run it and rebind its places (§24.3), and the
+expression reads its answer by a private name. "Inside" is every position
+the expression surely evaluates: an argument, an operand, a receiver, a
+literal's field, an index, a scrutinee. The statements it serves:
+
+| Written | Is |
+|---|---|
+| `let r = f(&mut a) + 1;` | `let #pathres = f(&mut a); let r = #pathres + 1;` |
+| `let x <- f(&mut a);` | the call, then `let x <- #path.value;` (the answer is bound) |
+| `return f(&mut a);` | the call, then `return #pathres;` (§22; a path returns as it is after) |
+| `x := f(&mut a);` | the call, then the assignment |
+| `True => f(&mut a),` | the arm as a block that runs the call, which a tail branch's arm may (§19.1) |
+| `g(&mut b, f(&mut a));` | `f`'s call, then `g`'s |
+
+- **A place lent this way is read nowhere else in the expression** (refused
+  at parse time): the call now runs before the whole of it, so which value
+  `a` in `a + f(&mut a)` meant would be the order of evaluation's. The
+  call's own arguments are read before it runs whatever the order
+  (`f(&mut a, a)` stands), and two calls lending one place run left to
+  right (`f(&mut a) + f(&mut a)`).
+- **Not lifted**: under a `λ`, in a branch's arm or a block in value
+  position, on the right of `&&`/`||`, or in a type (an `if`'s condition is
+  a proposition). The `&mut` stays, and the elaborator refuses it naming
+  where it may stand; an arm in value position is refused at parse time,
+  since rebinding its place is an assignment there (§19.1).
+- A call that lends places at the top of a statement keeps the expansion
+  of §24.3 exactly, so every term built before is unchanged.
+
+### 24.6 Not built
+
+`issues/parameter-modes-later.md` owns these.
+
+- Two elements of one owner lent at once, which waits for the judgment's
+  `Apart` request.
+- A frozen view at a call, `f(&a)`. It would be notation (a view means the
+  value), but a spelling that says `&` should be held to a `&` parameter,
+  and an argument meets its parameter on several routes of the application
+  elaborator (inference and checking, implicit insertion, named
+  arguments); a `&` read as the bare value on some of them and checked on
+  others is worse than no spelling. Built once a view's region is named
+  (ownership note §10.5), when the argument carries something.
+- A generator publishing a declaration with modes: more than a field on
+  `tactic::Param`. It changes the tactic protocol (the host's
+  `decl_param_*` reads), every generator that builds a `Param` (the
+  `runtime` generator's among them), and a published live path needs its
+  result to be the `Mutated` nest the parser writes for a written one,
+  which the publisher would have to check or build.
+- The method's own call that lends places as a `mut self` body's result
+  (§19.3's tail call): bound and taken apart, which a `runtime fn`'s loop
+  rule does not follow.
+- A statement `f(&mut a);` in a block of another carrier drops the call's
+  answer, as a `mut self` call's statement does (§8.2), rather than binding
+  it as `e;` binds; `let _ <- f(&mut a);` binds it.

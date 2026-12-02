@@ -1,0 +1,396 @@
+// Soundness oracle probes and regression tests for the five `Join` defects
+// found by the executable oracle before proving §26 `check_sound`
+// (lib/lang/ownership/oracle.hthr, issues/ownership-soundness-oracle.md).
+//
+// Part 1: Positive probes where `Owes::due_ok`, `SafeAt::check`, and the
+// refined §26 `local_inv_check` all evaluate clean by `refl` (including a
+// `Join` that yields the same holder `o1 = o2` with a surviving read view).
+// Part 2: Refusal regressions for the five `CSt::meet`/`CSt::out_role` bugs:
+//   1. `KPlain` vs `KHold(_, AcRead)` privilege escalation to `AcOwn`.
+//   2. Duplicate holder yielded in one join arm (`Yield([a, a])`).
+//   3. Parameter object merged into a fresh object id returned as `OFresh`.
+//   4. `KView` yielded while child views of it still exist.
+//   5. Yielded `KView` whose region/place mentions an arm-local atom `>= lo`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import sequences;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import oracle;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// Concrete test environment: `Point`, `List<Point>`, `List<Nat>`
+
+record Point { x: Nat, y: Nat }
+
+fn Point::origin() → Point { Point(0, 0) }
+
+fn Point::same(a, b: Point) → Bool { a.x.same(b.x) && a.y.same(b.y) }
+
+fn list_same<A>(eq: A → A → Bool, xs, ys: List<A>) → Bool {
+    match xs {
+        Nil => match ys { Nil => True, Cons(_, _) => False },
+        Cons(x, xr) => match ys { Nil => False, Cons(y, yr) => eq(x, y) && list_same(eq, xr, yr) },
+    }
+}
+
+fn tys() → Nat → Type { λ k => match k { Zero => Point, Succ(k1) => match k1 { Zero => List<Point>, Succ(k2) => match k2 { Zero => List<Nat>, Succ(_) => True } } } }
+
+fn eq_ty() → EqTy(tys()) {
+    λ k1 k2 => match k1 as λ a => tys()(a) → tys()(k2) → Bool {
+        Zero => match k2 as λ b => tys()(0) → tys()(b) → Bool {
+            Zero => Point::same,
+            Succ(_) => λ _ _ => False,
+        },
+        Succ(a1) => match a1 as λ a => tys()(Succ(a)) → tys()(k2) → Bool {
+            Zero => match k2 as λ b => tys()(1) → tys()(b) → Bool {
+                Zero => λ _ _ => False,
+                Succ(b1) => match b1 as λ b => tys()(1) → tys()(Succ(b)) → Bool {
+                    Zero => λ xs ys => list_same(Point::same, xs, ys),
+                    Succ(_) => λ _ _ => False,
+                },
+            },
+            Succ(a2) => match a2 as λ a => tys()(Succ(Succ(a))) → tys()(k2) → Bool {
+                Zero => match k2 as λ b => tys()(2) → tys()(b) → Bool {
+                    Zero => λ _ _ => False,
+                    Succ(b1) => match b1 as λ b => tys()(2) → tys()(Succ(b)) → Bool {
+                        Zero => λ _ _ => False,
+                        Succ(b2) => match b2 as λ b => tys()(2) → tys()(Succ(Succ(b))) → Bool {
+                            Zero => λ xs ys => list_same(λ (a: Nat) (b: Nat) => a.same(b), xs, ys),
+                            Succ(_) => λ _ _ => False,
+                        },
+                    },
+                },
+                Succ(_) => λ _ _ => k1.same(k2),
+            },
+        },
+    }
+}
+
+fn pt_s() → Shape { SNamed(0) }
+
+fn pts_s() → Shape { SNamed(1) }
+
+fn nx() → Shape { SNamed(2) }
+
+fn nat_s() → Shape { SWord(WNat) }
+
+fn Point::fx() → Field(tys(), Point) { Field(nat_s(), λ (p: Point) => p.x, λ (p: Point) => λ (v: Nat) => Point(v, p.y)) }
+
+fn Point::fy() → Field(tys(), Point) { Field(nat_s(), λ (p: Point) => p.y, λ (p: Point) => λ (v: Nat) => Point(p.x, v)) }
+
+fn strs() → Strs(tys()) {
+    λ k => match k {
+        Zero => Struct(Plain, Some(Point::origin()), Record([Point::fx(), Point::fy()])),
+        Succ(k1) => match k1 {
+            Zero => Struct(Object, None, Sequence(Seq::list(tys(), pt_s(), Point::origin(), Some(Seq::list_win(tys(), pt_s(), pts_s(), λ (l: List<Point>) => l, λ (l: List<Point>) => l))))),
+            Succ(k2) => match k2 {
+                Zero => Struct(Object, None, Sequence(Seq::list(tys(), nat_s(), 0, Some(Seq::list_win(tys(), nat_s(), nx(), λ (l: List<Nat>) => l, λ (l: List<Nat>) => l))))),
+                Succ(_) => Struct(Plain, None, Opaque),
+            },
+        },
+    }
+}
+
+fn sigs_of(fs: List<Func>) → Nat → Sig { λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig }
+
+fn check_fn(fs: List<Func>, g: Nat) → Option<Owes> {
+    check(tys(), strs(), sigs_of(fs), λ _ => False, λ _ => False, g, fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))))
+}
+
+fn whole(r: Var) → Place { Place(r, Nil) }
+
+fn el(r: Var, i: Atom) → Place { Place(r, [SElem(i)]) }
+
+fn win(r: Var, lo, n: Atom) → Place { Place(r, [SWindow(lo, n)]) }
+
+// ---------------------------------------------------------------------------
+// Part 1: Positive oracle & refined §26 local-invariant probes
+
+// Write through a write-view, write back with `Back`, drop, and return.
+fn bump_first() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], [Result(nat_s(), OFresh)]),
+        seq([
+            View(win(Arg(0), Lit(0), Lit(1)), Writing),
+            Write(el(Loc(0), Lit(0)), Arg(1)),
+            Back(win(Arg(0), Lit(0), Lit(1)), Loc(0)),
+            Death(whole(Loc(0))),
+            Read(el(Arg(0), Lit(0))),
+        ], Ret([Loc(0), Arg(0)])))
+}
+
+fn bump_world() → Callees(tys()) { λ g ds => (bump_first()).denote(tys(), strs(), λ _ _ => Nil, g, ds) }
+
+fn bump_args() → List<Dyn(tys())> { [Dyn(nx(), [10, 20, 30]), Dyn(nat_s(), 99)] }
+
+fn bump_vals() → List<Value(tys())> { [Refer(Ref(0, Nil)), Plain(Dyn(nat_s(), 99))] }
+
+fn bump_heap() → Heap(tys()) { [Live(Obj(Dyn(nx(), [10, 20, 30]), Nil))] }
+
+theorem bump_checked_and_safe(io: Io):
+    match check_fn([bump_first()], 0) {
+        Some(ow) => ow.due_ok(tys(), OracleCtx(strs(), eq_ty(), bump_world(), 0, λ _ _ => True, λ _ => None, bump_args()), bump_first()),
+        None => False,
+    } = True
+{ refl }
+
+theorem bump_safe_at_ok(io: Io):
+    SafeAt::check(tys(), strs(), eq_ty(), λ _ => bump_first(), bump_world(), λ _ => False, λ _ => None, 2, 0, bump_vals(), bump_heap(), io, bump_args()) = None
+{ refl }
+
+// Check the refined §26 local invariant right after `Write` through the write-view
+// (while `Loc(0)` is an unbacked write child of `Arg(0)` and `Arg(0)`'s meaning is stale!).
+theorem bump_local_inv_mid_write(io: Io):
+    {
+        let s0 = CSt::start(tys(), strs(), (bump_first()).sig);
+        let e0 = Env::start(tys(), bump_args());
+        let m0 = Mach(bump_heap(), REnv(Cell::args(tys(), (bump_first()).sig.params, bump_vals()), Nil), io);
+        let st1 = View(win(Arg(0), Lit(0), Lit(1)), Writing);
+        let st2 = Write(el(Loc(0), Lit(0)), Arg(1));
+        let e1 = st1.eval(Env(tys()), tys(), strs(), bump_world(), e0, λ x => x);
+        let e2 = st2.eval(Env(tys()), tys(), strs(), bump_world(), e1, λ x => x);
+        let act = Act(Value::lent(tys(), (bump_first()).sig.params, bump_vals()), (bump_heap()).len());
+        match st1.verdict(tys(), strs(), sigs_of([bump_first()]), λ _ => False, False, s0) {
+            Some(n1) => match st2.verdict(tys(), strs(), sigs_of([bump_first()]), λ _ => False, False, n1.st) {
+                Some(n2) => {
+                    let check_m2 = λ (m2: Mach(tys())) => match local_inv_check(tys(), strs(), eq_ty(), n2.st, e2, m2) as λ _ => Ran(tys()) { None => Done(Answer(Nil, m2.heap, m2.io)), Some(_) => Stuck };
+                    let ran = st1.run(tys(), strs(), λ _ => bump_first(), Run::calls(tys(), strs(), λ _ => bump_first(), bump_world(), λ _ => False, 1), act, m0,
+                        λ m1 => st2.run(tys(), strs(), λ _ => bump_first(), Run::calls(tys(), strs(), λ _ => bump_first(), bump_world(), λ _ => False, 1), act, m1, check_m2));
+                    match ran { Done(_) => True, _ => False }
+                },
+                None => False,
+            },
+            None => False,
+        }
+    } = True
+{ refl }
+
+// ---------------------------------------------------------------------------
+// Part 2: Refusal regressions for the 5 `Join` soundness bugs
+
+// Bug 1: `KPlain` vs `KHold(o2, AcRead)` used to escalate to `AcOwn`,
+// allowing writes to a `ByRead` parameter after the join.
+fn bug1_read_escalation() → Func {
+    Func(Sig([Param(nat_s(), ByTake), Param(nx(), ByRead)], Nil),
+        seq([
+            Read(whole(Arg(1))),
+        ], Join(TLt(Arg(0), Arg(0)),
+            Yield([Loc(0)]),
+            Yield([Arg(1)]),
+            seq([Write(el(Loc(0), Lit(0)), Arg(0))], Ret(Nil)))))
+}
+
+theorem bug1_refused(): check_fn([bug1_read_escalation()], 0) = None { refl }
+
+// Bug 2: Yielding the same holder twice (`Yield([Arg(0), Arg(0)])`) created
+// two live `AcOwn` holders pointing to one block (aliasing / UAF).
+fn bug2_duplicate_holder_yield() → Func {
+    Func(Sig([Param(nx(), ByTake), Param(nat_s(), ByTake)], Nil),
+        Join(TLt(Arg(1), Arg(1)),
+            Yield([Arg(0), Arg(0)]),
+            Yield([Arg(0), Arg(0)]),
+            seq([Death(whole(Loc(0))), Read(el(Loc(1), Lit(0)))], Ret(Nil))))
+}
+
+theorem bug2_refused(): check_fn([bug2_duplicate_holder_yield()], 0) = None { refl }
+
+// Bug 3: Merging a `ByTake` parameter with a `KPlain` copy (or another param)
+// used to mint `nobj >= na`, tricking `Ret` into accepting a parameter block as `OFresh`.
+fn bug3_forged_ofresh() → Func {
+    Func(Sig([Param(nat_s(), ByTake), Param(nx(), ByTake)], [Result(nx(), OFresh)]),
+        seq([Read(whole(Arg(1)))],
+        Join(TLt(Arg(0), Arg(0)),
+            Yield([Loc(0)]),
+            Yield([Arg(1)]),
+            Ret([Loc(0)]))))
+}
+
+theorem bug3_refused(): check_fn([bug3_forged_ofresh()], 0) = None { refl }
+
+// Positive control (`o1 = o2` with a surviving read view, as in `checker_tests::poke`):
+// yielding the same holder `Arg(0)` while a live read view exists is sound because
+// `CSt::meets` checks holders against all live views of their object.
+fn join_same_holder_with_view() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], [Result(nat_s(), OFresh)]),
+        seq([View(win(Arg(0), Lit(0), Lit(1)), Reading)],
+        Join(TLt(Arg(1), Arg(1)),
+            seq([Lit(WNat, 5), Write(el(Arg(0), Lit(2)), Loc(0)), Read(el(Loc(1), Lit(0)))], Yield([Loc(0), Arg(0)])),
+            seq([Read(el(Loc(0), Lit(0)))], Yield([Loc(0), Arg(0)])),
+            Ret([Loc(1), Loc(0)]))))
+}
+
+fn join_same_world() → Callees(tys()) { λ g ds => (join_same_holder_with_view()).denote(tys(), strs(), λ _ _ => Nil, g, ds) }
+
+theorem join_same_holder_checked_and_safe(io: Io):
+    match check_fn([join_same_holder_with_view()], 0) {
+        Some(ow) =>
+            ow.due_ok(tys(), OracleCtx(strs(), eq_ty(), join_same_world(), 0, λ _ _ => True, λ _ => None, bump_args()), join_same_holder_with_view()) &&
+            match SafeAt::check(tys(), strs(), eq_ty(), λ _ => join_same_holder_with_view(), join_same_world(), λ _ => False, λ _ => None, 2, 0, bump_vals(), bump_heap(), io, bump_args()) {
+                None => True,
+                Some(_) => False,
+            },
+        None => False,
+    } = True
+{ refl }
+
+// Bug 4: Yielding a `KView` while a child view of it exists broke `anc_of`,
+// allowing a moved write-view to ignore its stranded child read-view.
+fn bug4_yield_view_with_child() → Func {
+    Func(Sig([Param(pt_s(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        seq([
+            View(whole(Arg(0)), Reading),
+            View(Place(Loc(0), [SField(0)]), Reading),
+        ], Join(TLt(Arg(1), Arg(1)),
+            Yield([Loc(1)]),
+            Yield([Loc(1)]),
+            Ret([Arg(0)]))))
+}
+
+theorem bug4_refused(): check_fn([bug4_yield_view_with_child()], 0) = None { refl }
+
+// Bug 5: Yielding a `KView` whose region mentions an arm-local index `>= lo`
+// shifted the view's static region onto `outs` after the join.
+fn bug5_view_dangling_arm_atom() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        Join(TLt(Arg(1), Arg(1)),
+            seq([Lit(WNat, 0), View(el(Arg(0), Var(2)), Reading)], Yield([Loc(0)])),
+            seq([Lit(WNat, 0), View(el(Arg(0), Var(2)), Reading)], Yield([Loc(0)])),
+            Ret([Arg(0)])))
+}
+
+theorem bug5_refused(): check_fn([bug5_view_dangling_arm_atom()], 0) = None { refl }
+
+// Bug 6: Joining `KHold(o1, AcOwn)` with `KHold(o2, AcRead)` via `a1.min(a2)`
+// yielded `KHold(nobj, AcRead)` while the runtime cell still had `own = True`
+// on the `yes` arm, causing `Cell::pass` to move and `Death` the block while
+// the caller thought it was non-owning (`AcRead`).
+fn bug6_own_read_mismatch() → Func {
+    Func(Sig([Param(nat_s(), ByTake), Param(nx(), ByTake), Param(nx(), ByRead)], Nil),
+        Join(TLt(Arg(0), Arg(0)),
+            Yield([Arg(1)]),
+            Yield([Arg(2)]),
+            Ret(Nil)))
+}
+
+theorem bug6_refused(): check_fn([bug6_own_read_mismatch()], 0) = None { refl }
+
+// Bug 7: `VEnt::atoms_below` checked `(a + 1).leb(base)` without checking
+// `!a.member(arm.st.wrote)`. Overwriting plain pre-join `Arg(1)` in an arm
+// and yielding a view indexed by `Arg(1)` let post-join writes discharge
+// apartness against the reverted pre-join value of `Arg(1)`.
+fn bug7_view_written_pre_join_atom() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        Join(TLt(Arg(1), Arg(1)),
+            seq([Lit(WNat, 1), Write(whole(Arg(1)), Loc(0)), View(el(Arg(0), Var(1)), Reading)], Yield([Loc(0)])),
+            seq([View(el(Arg(0), Var(1)), Reading)], Yield([Loc(0)])),
+            Ret([Arg(0)])))
+}
+
+theorem bug7_refused(): check_fn([bug7_view_written_pre_join_atom()], 0) = None { refl }
+
+// Bug 8: `CSt::jump` checked `keeps_place` for `sig.written()` and `r.param()`,
+// but did not check that parameter atoms named in `OView(i, steps)` are passed
+// unchanged in their own parameter positions.
+fn bug8_jump_mutated_oview_atom() → Func {
+    Func(Sig([Param(nx(), ByRead), Param(nat_s(), ByTake)], [Result(nat_s(), OView(0, [SElem(Var(1))]))]),
+        seq([Lit(WNat, 1)], Jump([Arg(0), Loc(0)])))
+}
+
+theorem bug8_refused(): check_fn([bug8_jump_mutated_oview_atom()], 0) = None { refl }
+
+// Bug 9: `CSt::pre_par` picked a killed pre-join intermediate `KView` (`Loc(1)`),
+// truncating `anc_of` after the join so a write to its live `Writing` ancestor
+// `Loc(0)` bypassed `CSt::meets` and overwrote the joined read view.
+fn bug9_killed_intermediate_ancestor() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        seq([
+            View(win(Arg(0), Lit(0), Lit(2)), Writing),
+            View(win(Loc(0), Lit(0), Lit(1)), Reading),
+        ], Join(TLt(Arg(1), Arg(1)),
+            seq([View(el(Loc(0), Lit(0)), Reading)], Yield([Loc(0)])),
+            seq([Death(whole(Loc(0))), View(el(Loc(1), Lit(1)), Reading)], Yield([Loc(0)])),
+            seq([Write(el(Loc(2), Lit(0)), Arg(1)), Back(win(Arg(0), Lit(0), Lit(2)), Loc(2))], Ret([Arg(0)])))))
+}
+
+theorem bug9_refused(): check_fn([bug9_killed_intermediate_ancestor()], 0) = None { refl }
+
+// Bug 10: `CSt::pre_par` collapsed multiple surviving `KView` ancestors of a
+// view derived from a joined reading view into only the first one (`w1`),
+// dropping `w2` so a post-join write to `w2` bypassed `CSt::meets`.
+fn bug10_dropped_second_ancestor() → Func {
+    Func(Sig([Param(nx(), ByWrite), Param(nat_s(), ByTake)], Nil),
+        seq([
+            View(win(Arg(0), Lit(0), Lit(2)), Writing),
+            View(win(Arg(0), Lit(2), Lit(2)), Writing),
+        ], Join(TLt(Arg(1), Arg(1)),
+            seq([View(el(Loc(1), Lit(0)), Reading)], Yield([Loc(0)])),
+            seq([View(el(Loc(0), Lit(0)), Reading)], Yield([Loc(0)])),
+            Join(TLt(Arg(1), Arg(1)),
+                seq([View(whole(Loc(0)), Reading)], Yield([Loc(0)])),
+                seq([Death(whole(Loc(0))), View(el(Loc(1), Lit(1)), Reading)], Yield([Loc(0)])),
+                seq([
+                    Write(el(Loc(2), Lit(0)), Arg(1)),
+                    Back(win(Arg(0), Lit(2), Lit(2)), Loc(2)),
+                    Back(win(Arg(0), Lit(0), Lit(2)), Loc(3)),
+                ], Ret([Arg(0)]))))))
+}
+
+theorem bug10_refused(): check_fn([bug10_dropped_second_ancestor()], 0) = None { refl }
+
+// Bug 11 (found by `sound_join` proof): yielding the same `Writing` view twice
+// from a `Join` arm (`Yield([v, v])`) created two distinct `Writing` view levels
+// with the same region and no ancestor relationship, letting writes to one
+// mutate the other unchecked.
+fn bug11_dup_write_view_yield() → Func {
+    Func(Sig([Param(SNamed(0), ByWrite), Param(SWord(WNat), ByTake)], Nil),
+        seq([View(Place(Arg(0), [SField(0)]), Writing)],
+            Join(TLt(Arg(1), Arg(1)),
+                Yield([Loc(0), Loc(0)]),
+                Yield([Loc(0), Loc(0)]),
+                seq([Lit(WNat, 9), Write(Place(Loc(1), Nil), Loc(0)), Read(Place(Loc(2), Nil))], Ret([Arg(0)])))))
+}
+
+theorem bug11_refused(): check_fn([bug11_dup_write_view_yield()], 0) = None { refl }
+
+// Bug #12: a function body whose own leaf is a `Yield` (no join receives
+// it) was checked, but its run ends with no results (`Func::run`'s `yld`),
+// so `SafeAt`'s `Value::Views` fails for any signature with a result.
+fn bug12_top_yield() → Func { Func(Sig([Param(nat_s(), ByTake)], [Result(nat_s(), OFresh)]), Yield(Nil)) }
+
+fn bug12_world() → Callees(tys()) { λ g ds => (bug12_top_yield()).denote(tys(), strs(), λ _ _ => Nil, g, ds) }
+
+theorem bug12_run_unsafe(io: Io):
+    SafeAt::check(tys(), strs(), eq_ty(), λ _ => bug12_top_yield(), bug12_world(), λ _ => False, λ _ => None, 2, 0, [Plain(Dyn(nat_s(), 1))], Nil, io, [Dyn(nat_s(), 1)]) = Some(FailViews)
+{ refl }
+
+theorem bug12_refused(): check_fn([bug12_top_yield()], 0) = None { refl }
+
+// Bug #13: one arm yields a view that still has a live child while the
+// other yields a gone variable. The output is gone, and so is the view,
+// but its child was kept with its parent gone: the child's ancestry stops
+// there, so it and the view's own parent, an overlapping view to write of
+// the same object, were no longer related (the post-join `views_apart`).
+// A yielded view must be childless whatever the other arm yields.
+fn bug13_view_vs_gone_yield() → Func {
+    Func(Sig([Param(SNamed(1), ByWrite), Param(SNamed(1), ByTake), Param(SWord(WNat), ByTake)], Nil),
+        seq([View(whole(Arg(0)), Writing), View(whole(Loc(0)), Writing), View(whole(Loc(0)), Writing)],
+            Join(TLt(Arg(2), Arg(2)),
+                Yield([Loc(1)]),
+                seq([Take(whole(Arg(1))), Death(whole(Loc(0)))], Yield([Loc(0)])),
+                seq([Death(whole(Loc(1))), Death(whole(Loc(3)))], Ret([Arg(0)])))))
+}
+
+theorem bug13_refused(): check_fn([bug13_view_vs_gone_yield()], 0) = None { refl }

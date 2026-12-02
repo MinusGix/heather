@@ -1,0 +1,2749 @@
+// `StaticOk` and `ArmRel` through a join's meet (`CSt::meet`): the state
+// after a join whose two arms are checked from `s0.arm()` and yield with
+// nothing pending is again statically sound, and related to `s0`
+// (docs/language/ownership-design.md §3).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_spec;
+import sound_call_post;
+import sound_defs;
+import sound_meet;
+import sound_static;
+import sound_ret;
+
+// ---------------------------------------------------------------------------
+// Alike entries
+
+theorem sm_alike_of_eqs(a, c: VEnt, el: a.lvl = c.lvl, eo: a.obj = c.obj, er: a.reg = c.reg, em: a.mode = c.mode, ep: a.par = c.par, ea: a.at = c.at):
+    a.alike(c) = True
+{
+    Bool::and_true_of(
+        a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg) && a.mode.same(c.mode) && a.par.same(c.par),
+        Steps::same(a.at, c.at),
+        Bool::and_true_of(
+            a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg) && a.mode.same(c.mode),
+            a.par.same(c.par),
+            Bool::and_true_of(
+                a.lvl.same(c.lvl) && a.obj.same(c.obj) && Steps::same(a.reg, c.reg),
+                a.mode.same(c.mode),
+                Bool::and_true_of(
+                    a.lvl.same(c.lvl) && a.obj.same(c.obj),
+                    Steps::same(a.reg, c.reg),
+                    Bool::and_true_of(a.lvl.same(c.lvl), a.obj.same(c.obj),
+                        j(el, λ x _ => a.lvl.same(x) = True, a.lvl.same_self()),
+                        j(eo, λ x _ => a.obj.same(x) = True, a.obj.same_self())),
+                    j(er, λ x _ => Steps::same(a.reg, x) = True, steps_same_self(a.reg))),
+                j(em, λ x _ => a.mode.same(x) = True, mode_same_self(a.mode))),
+            j(ep, λ x _ => a.par.same(x) = True, a.par.same_self())),
+        j(ea, λ x _ => Steps::same(a.at, x) = True, steps_same_self(a.at)))
+}
+
+theorem sm_alike_trans(a, b, c: VEnt, h1: a.alike(b) = True, h2: b.alike(c) = True): a.alike(c) = True {
+    have p = vent_alike_parts(a, b, h1);
+    have q = vent_alike_parts(b, c, h2);
+    sm_alike_of_eqs(a, c, trans(p.left, q.left), trans(p.right.left, q.right.left), trans(p.right.right.left, q.right.right.left),
+        trans(p.right.right.right.left, q.right.right.right.left), trans(p.right.right.right.right.left, q.right.right.right.right.left),
+        trans(p.right.right.right.right.right, q.right.right.right.right.right))
+}
+
+theorem sm_alike_sym(a, b: VEnt, h: a.alike(b) = True): b.alike(a) = True {
+    have p = vent_alike_parts(a, b, h);
+    sm_alike_of_eqs(b, a, sym(p.left), sym(p.right.left), sym(p.right.right.left), sym(p.right.right.right.left),
+        sym(p.right.right.right.right.left), sym(p.right.right.right.right.right))
+}
+
+// Re-flagging an entry keeps it alike.
+theorem sm_alike_reflag(e: VEnt, b: Bool): (VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, b)).alike(e) = True {
+    sm_alike_of_eqs(VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, b), e, refl, refl, refl, refl, refl, refl)
+}
+
+// ---------------------------------------------------------------------------
+// `All2Alike`
+
+theorem sm_a2_trans(xs: List<VEnt>): (ys, zs: List<VEnt>) → All2Alike(xs, ys) → All2Alike(ys, zs) → All2Alike(xs, zs) {
+    match xs {
+        Nil => λ ys zs => match ys as λ y => All2Alike(Nil, y) → All2Alike(y, zs) → All2Alike(Nil, zs) {
+            Nil => λ _ h => h,
+            Cons(_, _) => λ no _ => false_elim(no),
+        },
+        Cons(x, xr) => λ ys zs => match ys as λ y => All2Alike(Cons(x, xr), y) → All2Alike(y, zs) → All2Alike(Cons(x, xr), zs) {
+            Nil => λ no _ => false_elim(no),
+            Cons(y, yr) => match zs as λ z => All2Alike(Cons(x, xr), Cons(y, yr)) → All2Alike(Cons(y, yr), z) → All2Alike(Cons(x, xr), z) {
+                Nil => λ _ no => false_elim(no),
+                Cons(z, zr) => λ h1 h2 => ⟨sm_alike_trans(x, y, z, h1.left, h2.left), sm_a2_trans(xr, yr, zr, h1.right, h2.right)⟩,
+            },
+        },
+    }
+}
+
+theorem sm_a2_len(xs: List<VEnt>): (zs: List<VEnt>) → All2Alike(xs, zs) → xs.len() = zs.len() {
+    match xs {
+        Nil => λ zs => match zs as λ z => All2Alike(Nil, z) → (Nil: List<VEnt>).len() = z.len() { Nil => λ _ => refl, Cons(_, _) => λ no => false_elim(no) },
+        Cons(x, xr) => λ zs => match zs as λ z => All2Alike(Cons(x, xr), z) → (Cons(x, xr)).len() = z.len() {
+            Nil => λ no => false_elim(no),
+            Cons(_, zr) => λ h => cong_fn(λ k => Succ(k), sm_a2_len(xr, zr, h.right)),
+        },
+    }
+}
+
+// Two lists alike to one list: each entry of the first has an alike in the second.
+theorem sm_a2_mem(xs: List<VEnt>): (ys, zs: List<VEnt>) → All2Alike(xs, zs) → All2Alike(ys, zs) → (x: VEnt) → Mem(x, xs) →
+    Exists<VEnt>(λ w => Mem(w, ys) ∧ (x.alike(w) = True))
+{
+    match xs {
+        Nil => λ _ _ _ _ _ no => false_elim(no),
+        Cons(x0, xr) => λ ys zs => match ys as λ y => All2Alike(Cons(x0, xr), zs) → All2Alike(y, zs) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                Exists<VEnt>(λ w => Mem(w, y) ∧ (x.alike(w) = True)) {
+            Nil => match zs as λ z => All2Alike(Cons(x0, xr), z) → All2Alike(Nil, z) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                    Exists<VEnt>(λ w => Mem(w, Nil) ∧ (x.alike(w) = True)) {
+                Nil => λ no _ _ _ => false_elim(no),
+                Cons(_, _) => λ _ no _ _ => false_elim(no),
+            },
+            Cons(y0, yr) => match zs as λ z => All2Alike(Cons(x0, xr), z) → All2Alike(Cons(y0, yr), z) → (x: VEnt) → Mem(x, Cons(x0, xr)) →
+                    Exists<VEnt>(λ w => Mem(w, Cons(y0, yr)) ∧ (x.alike(w) = True)) {
+                Nil => λ no _ _ _ => false_elim(no),
+                Cons(z0, zr) => λ h1 h2 x m => match m {
+                    Inl(eq) => Exists(y0, ⟨Inl(refl), j(sym(eq), λ q _ => q.alike(y0) = True,
+                        sm_alike_trans(x0, z0, y0, h1.left, sm_alike_sym(y0, z0, h2.left)))⟩),
+                    Inr(mr) => {
+                        have ex = sm_a2_mem(xr, yr, zr, h1.right, h2.right, x, mr);
+                        Exists(ex.witness, ⟨Inr(ex.proof.left), ex.proof.right⟩)
+                    },
+                },
+            },
+        },
+    }
+}
+
+// `CSt::met_role`'s check on two view variables both alike to one list passes.
+theorem sm_a2_check(xs, ys, zs: List<VEnt>, h1: All2Alike(xs, zs), h2: All2Alike(ys, zs)):
+    (xs.len().same(ys.len()) && xs.all_bit(λ e => ys.any_bit(λ f => e.alike(f)))) = True
+{
+    have el: (xs.len() = ys.len()) = trans(sm_a2_len(xs, zs, h1), sym(sm_a2_len(ys, zs, h2)));
+    Bool::and_true_of(xs.len().same(ys.len()), xs.all_bit(λ e => ys.any_bit(λ f => e.alike(f))),
+        j(el, λ q _ => xs.len().same(q) = True, xs.len().same_self()),
+        list_all_bit_of(xs, λ e => ys.any_bit(λ f => e.alike(f)), λ x m => {
+            have ex = sm_a2_mem(xs, ys, zs, h1, h2, x, m);
+            list_any_bit_of(ys, λ f => x.alike(f), ex.witness, ex.proof.left, ex.proof.right)
+        }))
+}
+
+// ---------------------------------------------------------------------------
+// Roles and accesses compared
+
+theorem sm_acc_same_sound(a, b: Acc, h: a.same(b) = True): a = b {
+    (match a as λ x => x.same(b) = True → x = b {
+        AcRead => match b as λ q => AcRead.same(q) = True → AcRead = q { AcRead => λ _ => refl, AcWrite => λ no => absurd(no), AcOwn => λ no => absurd(no) },
+        AcWrite => match b as λ q => AcWrite.same(q) = True → AcWrite = q { AcRead => λ no => absurd(no), AcWrite => λ _ => refl, AcOwn => λ no => absurd(no) },
+        AcOwn => match b as λ q => AcOwn.same(q) = True → AcOwn = q { AcRead => λ no => absurd(no), AcWrite => λ no => absurd(no), AcOwn => λ _ => refl },
+    })(h)
+}
+
+theorem sm_role_same_sound(a, b: Role, h: a.same(b) = True): a = b {
+    (match a as λ x => x.same(b) = True → x = b {
+        KPlain => match b as λ q => KPlain.same(q) = True → KPlain = q { KPlain => λ _ => refl, KHold(_, _) => λ no => absurd(no), KView => λ no => absurd(no), KGone => λ no => absurd(no) },
+        KHold(o, x) => match b as λ q => (KHold(o, x)).same(q) = True → KHold(o, x) = q {
+            KPlain => λ no => absurd(no),
+            KHold(o2, x2) => λ e => {
+                have ps = Bool::and_true_parts(o.same(o2), x.same(x2), e);
+                have e1 = Nat::same_sound(o, o2, ps.left);
+                have e2 = sm_acc_same_sound(x, x2, ps.right);
+                j(e1, λ q _ => KHold(o, x) = KHold(q, x2), cong_fn(λ z => KHold(o, z), e2))
+            },
+            KView => λ no => absurd(no),
+            KGone => λ no => absurd(no),
+        },
+        KView => match b as λ q => KView.same(q) = True → KView = q { KPlain => λ no => absurd(no), KHold(_, _) => λ no => absurd(no), KView => λ _ => refl, KGone => λ no => absurd(no) },
+        KGone => match b as λ q => KGone.same(q) = True → KGone = q { KPlain => λ no => absurd(no), KHold(_, _) => λ no => absurd(no), KView => λ no => absurd(no), KGone => λ _ => refl },
+    })(h)
+}
+
+theorem sm_role_same_self(a: Role): a.same(a) = True {
+    match a {
+        KPlain => refl,
+        KHold(o, x) => Bool::and_true_of(o.same(o), x.same(x), o.same_self(), x.rank().same_self()),
+        KView => refl,
+        KGone => refl,
+    }
+}
+
+theorem sm_view_ne_gone(h: KView = KGone): False { absurd(h) }
+theorem sm_plain_ne_gone(h: KPlain = KGone): False { absurd(h) }
+theorem sm_hold_ne_gone(o: Nat, a: Acc, h: KHold(o, a) = KGone): False { absurd(h) }
+theorem sm_view_ne_plain(h: KView = KPlain): False { absurd(h) }
+theorem sm_gone_ne_plain(h: KGone = KPlain): False { absurd(h) }
+theorem sm_hold_ne_plain(o: Nat, a: Acc, h: KHold(o, a) = KPlain): False { absurd(h) }
+
+// ---------------------------------------------------------------------------
+// `CSt::met_role`, in layers
+
+fn sm_mr_check(y, n: Yd, l: Nat) → Bool {
+    ((y.st.ents(l)).len().same((n.st.ents(l)).len())) && (y.st.ents(l)).all_bit(λ e => (n.st.ents(l)).any_bit(λ f => e.alike(f)))
+}
+
+fn sm_mr_view(y, n: Yd, l: Nat) → Role { match sm_mr_check(y, n, l) { True => KView, False => KGone } }
+
+fn sm_mr_agree(y, n: Yd, l: Nat, ry: Role) → Role { match ry { KView => sm_mr_view(y, n, l), _ => ry } }
+
+fn sm_mr_live(y, n: Yd, l: Nat, b: Bool) → Role { match b { False => KGone, True => sm_mr_agree(y, n, l, y.st.role(l)) } }
+
+fn sm_mr_cond(y, n: Yd, l: Nat) → Bool { l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote) || l.member(n.st.wrote) }
+
+fn sm_mr_np(y, n: Yd, l: Nat, c: Bool) → Role { match c { True => KGone, False => sm_mr_live(y, n, l, (y.st.role(l)).same(n.st.role(l))) } }
+
+fn sm_mr_body(y, n: Yd, l: Nat, r0: Role) → Role { match r0 { KPlain => KPlain, _ => sm_mr_np(y, n, l, sm_mr_cond(y, n, l)) } }
+
+theorem sm_mr_unfold(s0: CSt, y, n: Yd, l: Nat): CSt::met_role(s0, y, n, l) = sm_mr_body(y, n, l, s0.role(l)) { refl }
+
+theorem sm_or_false(a, b: Bool, h: (a || b) = False): (a = False) ∧ (b = False) {
+    (match a as λ x => (x || b) = False → (x = False) ∧ (b = False) { True => λ no => absurd(no), False => λ hb => ⟨refl, hb⟩ })(h)
+}
+
+theorem sm_or_true(a, b: Bool, h: (a || b) = True): (a = True) ∨ (b = True) {
+    (match a as λ x => (x || b) = True → (x = True) ∨ (b = True) { True => λ _ => Inl(refl), False => λ hb => Inr(hb) })(h)
+}
+
+theorem sm_or_l(a, b: Bool, h: a = True): (a || b) = True { j(sym(h), λ x _ => (x || b) = True, refl) }
+
+theorem sm_or_r(a, b: Bool, h: b = True): (a || b) = True { match a as λ x => (x || b) = True { True => refl, False => h } }
+
+record SmCondF(y, n: Yd, l: Nat) {
+    ly: l.member(y.lvls()) = False,
+    ln: l.member(n.lvls()) = False,
+    wy: l.member(y.st.wrote) = False,
+    wn: l.member(n.st.wrote) = False,
+}
+
+theorem sm_cond_false(y, n: Yd, l: Nat, h: sm_mr_cond(y, n, l) = False): SmCondF(y, n, l) {
+    have p1 = sm_or_false(l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote), l.member(n.st.wrote), h);
+    have p2 = sm_or_false(l.member(y.lvls()) || l.member(n.lvls()), l.member(y.st.wrote), p1.left);
+    have p3 = sm_or_false(l.member(y.lvls()), l.member(n.lvls()), p2.left);
+    SmCondF(ly := p3.left, ln := p3.right, wy := p2.right, wn := p1.right)
+}
+
+fn SmCondT(y, n: Yd, l: Nat) → Type {
+    (l.member(y.lvls()) = True) ∨ (l.member(n.lvls()) = True) ∨ (l.member(y.st.wrote) = True) ∨ (l.member(n.st.wrote) = True)
+}
+
+theorem sm_cond_true(y, n: Yd, l: Nat, h: sm_mr_cond(y, n, l) = True): SmCondT(y, n, l) {
+    match sm_or_true(l.member(y.lvls()) || l.member(n.lvls()) || l.member(y.st.wrote), l.member(n.st.wrote), h) {
+        Inr(w) => Inr(Inr(Inr(w))),
+        Inl(h1) => match sm_or_true(l.member(y.lvls()) || l.member(n.lvls()), l.member(y.st.wrote), h1) {
+            Inr(w) => Inr(Inr(Inl(w))),
+            Inl(h2) => match sm_or_true(l.member(y.lvls()), l.member(n.lvls()), h2) {
+                Inl(w) => Inl(w),
+                Inr(w) => Inr(Inl(w)),
+            },
+        },
+    }
+}
+
+theorem sm_body_np(y, n: Yd, l: Nat, r0: Role, np: ¬(r0 = KPlain)): sm_mr_body(y, n, l, r0) = sm_mr_np(y, n, l, sm_mr_cond(y, n, l)) {
+    (match r0 as λ r => ¬(r = KPlain) → sm_mr_body(y, n, l, r) = sm_mr_np(y, n, l, sm_mr_cond(y, n, l)) {
+        KPlain => λ no => false_elim(no(refl)),
+        KHold(_, _) => λ _ => refl,
+        KView => λ _ => refl,
+        KGone => λ _ => refl,
+    })(np)
+}
+
+theorem sm_agree_ng(y, n: Yd, l: Nat, ry: Role, ng: ¬(sm_mr_agree(y, n, l, ry) = KGone)):
+    (sm_mr_agree(y, n, l, ry) = ry) ∧ (ry = KView → sm_mr_check(y, n, l) = True)
+{
+    (match ry as λ r => ¬(sm_mr_agree(y, n, l, r) = KGone) → (sm_mr_agree(y, n, l, r) = r) ∧ (r = KView → sm_mr_check(y, n, l) = True) {
+        KPlain => λ _ => ⟨refl, λ no => absurd(no)⟩,
+        KHold(_, _) => λ _ => ⟨refl, λ no => absurd(no)⟩,
+        KGone => λ _ => ⟨refl, λ no => absurd(no)⟩,
+        KView => λ ngv => (match ck: sm_mr_check(y, n, l) as λ b => sm_mr_check(y, n, l) = b →
+                ¬((match b { True => KView, False => KGone }) = KGone) → ((match b { True => KView, False => KGone }) = KView) ∧ (KView = KView → sm_mr_check(y, n, l) = True) {
+            True => λ e _ => ⟨refl, λ _ => e⟩,
+            False => λ _ no => false_elim(no(refl)),
+        })(refl, ngv),
+    })(ng)
+}
+
+theorem sm_agree_gone(y, n: Yd, l: Nat, ry: Role, g: sm_mr_agree(y, n, l, ry) = KGone):
+    (ry = KGone) ∨ ((ry = KView) ∧ (sm_mr_check(y, n, l) = False))
+{
+    (match ry as λ r => sm_mr_agree(y, n, l, r) = KGone → (r = KGone) ∨ ((r = KView) ∧ (sm_mr_check(y, n, l) = False)) {
+        KPlain => λ no => absurd(no),
+        KHold(_, _) => λ no => absurd(no),
+        KGone => λ _ => Inl(refl),
+        KView => λ gv => (match ck: sm_mr_check(y, n, l) as λ b => sm_mr_check(y, n, l) = b →
+                (match b { True => KView, False => KGone }) = KGone → (KView = KGone) ∨ ((KView = KView) ∧ (sm_mr_check(y, n, l) = False)) {
+            True => λ _ no => absurd(no),
+            False => λ e _ => Inr(⟨refl, e⟩),
+        })(refl, gv),
+    })(g)
+}
+
+// A level from before the join an arm leaves live: as the yes arm leaves it.
+record SmLive(s0: CSt, y, n: Yd, l: Nat) {
+    np: ¬(s0.role(l) = KPlain),
+    cond: SmCondF(y, n, l),
+    same: y.st.role(l) = n.st.role(l),
+    eq: CSt::met_role(s0, y, n, l) = y.st.role(l),
+    view: y.st.role(l) = KView → sm_mr_check(y, n, l) = True,
+}
+
+theorem sm_mr_live_of(s0: CSt, y, n: Yd, l: Nat, np: ¬(s0.role(l) = KPlain), ng: ¬(CSt::met_role(s0, y, n, l) = KGone)): SmLive(s0, y, n, l) {
+    have e0: (CSt::met_role(s0, y, n, l) = sm_mr_np(y, n, l, sm_mr_cond(y, n, l))) = trans(sm_mr_unfold(s0, y, n, l), sm_body_np(y, n, l, s0.role(l), np));
+    (match c: sm_mr_cond(y, n, l) as λ b => sm_mr_cond(y, n, l) = b → CSt::met_role(s0, y, n, l) = sm_mr_np(y, n, l, b) → SmLive(s0, y, n, l) {
+        True => λ _ e1 => false_elim(ng(e1)),
+        False => λ cf e1 => (match sb: (y.st.role(l)).same(n.st.role(l)) as λ b => (y.st.role(l)).same(n.st.role(l)) = b →
+                CSt::met_role(s0, y, n, l) = sm_mr_live(y, n, l, b) → SmLive(s0, y, n, l) {
+            False => λ _ e2 => false_elim(ng(e2)),
+            True => λ st e2 => {
+                have ng2: ¬(sm_mr_agree(y, n, l, y.st.role(l)) = KGone) = λ g => ng(trans(e2, g));
+                have ag = sm_agree_ng(y, n, l, y.st.role(l), ng2);
+                SmLive(np := np, cond := sm_cond_false(y, n, l, cf), same := sm_role_same_sound(y.st.role(l), n.st.role(l), st),
+                    eq := trans(e2, ag.left), view := ag.right)
+            },
+        })(refl, e1),
+    })(refl, e0)
+}
+
+// Why a level from before the join is gone after it.
+fn SmGoneWhy(y, n: Yd, l: Nat) → Type {
+    (sm_mr_cond(y, n, l) = True) ∨ (((y.st.role(l)).same(n.st.role(l)) = False) ∨ ((y.st.role(l) = KGone) ∨ ((y.st.role(l) = KView) ∧ (sm_mr_check(y, n, l) = False))))
+}
+
+theorem sm_mr_gone_why(s0: CSt, y, n: Yd, l: Nat, np: ¬(s0.role(l) = KPlain), g: CSt::met_role(s0, y, n, l) = KGone): SmGoneWhy(y, n, l) {
+    have e0: (CSt::met_role(s0, y, n, l) = sm_mr_np(y, n, l, sm_mr_cond(y, n, l))) = trans(sm_mr_unfold(s0, y, n, l), sm_body_np(y, n, l, s0.role(l), np));
+    (match c: sm_mr_cond(y, n, l) as λ b => sm_mr_cond(y, n, l) = b → CSt::met_role(s0, y, n, l) = sm_mr_np(y, n, l, b) → SmGoneWhy(y, n, l) {
+        True => λ ct _ => Inl(ct),
+        False => λ _ e1 => (match sb: (y.st.role(l)).same(n.st.role(l)) as λ b => (y.st.role(l)).same(n.st.role(l)) = b →
+                CSt::met_role(s0, y, n, l) = sm_mr_live(y, n, l, b) → SmGoneWhy(y, n, l) {
+            False => λ sf _ => Inr(Inl(sf)),
+            True => λ _ e2 => Inr(Inr(sm_agree_gone(y, n, l, y.st.role(l), trans(sym(e2), g)))),
+        })(refl, e1),
+    })(refl, e0)
+}
+
+theorem sm_mr_plain(s0: CSt, y, n: Yd, l: Nat, p: s0.role(l) = KPlain): CSt::met_role(s0, y, n, l) = KPlain {
+    trans(sm_mr_unfold(s0, y, n, l), j(sym(p), λ r _ => sm_mr_body(y, n, l, r) = KPlain, refl))
+}
+
+// ---------------------------------------------------------------------------
+// Membership in appended lists
+
+theorem sm_member_app_l(l: Nat, xs, ys: List<Nat>, h: l.member(xs) = True): l.member(xs ++ ys) = True {
+    inv_nat_member_of_mem(l, xs ++ ys, list_mem_app_l(l, xs, ys, nat_member_mem(l, xs, h)))
+}
+
+theorem sm_member_app_r(l: Nat, xs, ys: List<Nat>, h: l.member(ys) = True): l.member(xs ++ ys) = True {
+    inv_nat_member_of_mem(l, xs ++ ys, list_mem_app_r(l, xs, ys, nat_member_mem(l, ys, h)))
+}
+
+theorem sm_member_app_false(l: Nat, xs, ys: List<Nat>, h: l.member(xs ++ ys) = False): (l.member(xs) = False) ∧ (l.member(ys) = False) {
+    ⟨(match ex: l.member(xs) as λ b => l.member(xs) = b → b = False { True => λ et => absurd(trans(sym(h), sm_member_app_l(l, xs, ys, et))), False => λ _ => refl })(refl),
+     (match ey: l.member(ys) as λ b => l.member(ys) = b → b = False { True => λ et => absurd(trans(sym(h), sm_member_app_r(l, xs, ys, et))), False => λ _ => refl })(refl)⟩
+}
+
+theorem sm_member_app_true(l: Nat, xs, ys: List<Nat>, h: l.member(xs ++ ys) = True): (l.member(xs) = True) ∨ (l.member(ys) = True) {
+    match list_mem_app_elim(l, xs, ys, nat_member_mem(l, xs ++ ys, h)) {
+        Inl(m) => Inl(inv_nat_member_of_mem(l, xs, m)),
+        Inr(m) => Inr(inv_nat_member_of_mem(l, ys, m)),
+    }
+}
+
+theorem sm_member_nil(l: Nat): l.member(Nil) = False { refl }
+
+// ---------------------------------------------------------------------------
+// The join's context
+
+fn sm_ls(y, n: Yd, ly, ln: List<Nat>) → List<Nat> { y.st.touched ++ n.st.touched ++ ly ++ ln }
+
+record SmCtx(s0: CSt, y, n: Yd, s1: CSt) {
+    wf0: CStWf(s0),
+    wfy: CStWf(y.st),
+    wfn: CStWf(n.st),
+    ry: ArmRel(s0.arm(), y.st),
+    rn: ArmRel(s0.arm(), n.st),
+    npy: y.st.pending() = False,
+    npn: n.st.pending() = False,
+    rby: (ev: VEnt) → Mem(ev, y.st.views) → ev.mode = Reading → ev.back = True,
+    rbn: (ev: VEnt) → Mem(ev, n.st.views) → ev.mode = Reading → ev.back = True,
+    mp: MeetParts(s0, y, n, s1),
+    ms: MeetShape(s0, y, n, s1, mp),
+    osp: OutsSpec(s0, meet_roles(s0, y, n, mp.ly, mp.ln), y, n, mp.ly, mp.ln, s0.na + s0.nd, Nat::max2(y.st.nobj, n.st.nobj), mp.os),
+}
+
+record SmLsF(y, n: Yd, ly, ln: List<Nat>, k: Nat) {
+    ty: k.member(y.st.touched) = False,
+    tn: k.member(n.st.touched) = False,
+    oy: k.member(ly) = False,
+    on: k.member(ln) = False,
+}
+
+theorem sm_ls_false(y, n: Yd, ly, ln: List<Nat>, k: Nat, h: k.member(y.st.touched ++ n.st.touched ++ ly ++ ln) = False): SmLsF(y, n, ly, ln, k) {
+    have p1 = sm_member_app_false(k, y.st.touched, n.st.touched ++ ly ++ ln, h);
+    have p2 = sm_member_app_false(k, n.st.touched, ly ++ ln, p1.right);
+    have p3 = sm_member_app_false(k, ly, ln, p2.right);
+    SmLsF(ty := p1.left, tn := p2.left, oy := p3.left, on := p3.right)
+}
+
+theorem sm_ls_ly(y, n: Yd, ly, ln: List<Nat>, k: Nat, h: k.member(ly) = True): k.member(y.st.touched ++ n.st.touched ++ ly ++ ln) = True {
+    sm_member_app_r(k, y.st.touched, n.st.touched ++ ly ++ ln, sm_member_app_r(k, n.st.touched, ly ++ ln, sm_member_app_l(k, ly, ln, h)))
+}
+
+theorem sm_ls_ln(y, n: Yd, ly, ln: List<Nat>, k: Nat, h: k.member(ln) = True): k.member(y.st.touched ++ n.st.touched ++ ly ++ ln) = True {
+    sm_member_app_r(k, y.st.touched, n.st.touched ++ ly ++ ln, sm_member_app_r(k, n.st.touched, ly ++ ln, sm_member_app_r(k, ly, ln, h)))
+}
+
+theorem sm_ylvls(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): y.lvls() = c.mp.ly {
+    cong_fn(λ (o: Option<List<Nat>>) => match o { Some(ls) => ls, None => Nil<Nat> }, c.mp.h_ly)
+}
+
+theorem sm_nlvls(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): n.lvls() = c.mp.ln {
+    cong_fn(λ (o: Option<List<Nat>>) => match o { Some(ls) => ls, None => Nil<Nat> }, c.mp.h_ln)
+}
+
+theorem sm_role_old(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd):
+    s1.role(k) = match k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }
+{
+    cong_fn(λ (cv: CVar) => cv.role, c.ms.var_old(k, lt))
+}
+
+theorem sm_roles_role(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd):
+    (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).role(k) = s1.role(k)
+{
+    trans(cong_fn(λ (cv: CVar) => cv.role, met_roles_var(s0, y, n, y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln, s0, ⟨c.wf0.len_a, c.wf0.len_d⟩, refl, k, lt)),
+        sym(sm_role_old(s0, y, n, s1, c, k, lt)))
+}
+
+// ---------------------------------------------------------------------------
+// The roles after the join of the levels from before it
+
+theorem sm_post_plain(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, p: s0.role(k) = KPlain): s1.role(k) = KPlain {
+    trans(sm_role_old(s0, y, n, s1, c, k, lt),
+        match k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) as λ b => (match b { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }) = KPlain {
+            True => sm_mr_plain(s0, y, n, k, p),
+            False => p,
+        })
+}
+
+// An arm's role at an old level: `s0`'s or gone.
+theorem sm_arm_sub_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd): (y.st.role(k) = s0.role(k)) ∨ (y.st.role(k) = KGone) {
+    c.ry.role_sub(k, lt)
+}
+
+theorem sm_arm_sub_n(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd): (n.st.role(k) = s0.role(k)) ∨ (n.st.role(k) = KGone) {
+    c.rn.role_sub(k, lt)
+}
+
+// A level from before the join that is neither plain nor gone after it: both
+// arms hold it as `s0` did, and neither yielded it.
+record SmAgree(s0: CSt, y, n: Yd, s1: CSt, ly, ln: List<Nat>, k: Nat) {
+    ey: y.st.role(k) = s1.role(k),
+    en: n.st.role(k) = s1.role(k),
+    e0: s1.role(k) = s0.role(k),
+    nly: k.member(ly) = False,
+    nln: k.member(ln) = False,
+    view: s1.role(k) = KView → sm_mr_check(y, n, k) = True,
+}
+
+theorem sm_post_live(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd,
+    np: ¬(s0.role(k) = KPlain), ng: ¬(s1.role(k) = KGone)): SmAgree(s0, y, n, s1, c.mp.ly, c.mp.ln, k)
+{
+    have ro = sm_role_old(s0, y, n, s1, c, k, lt);
+    (match mb: k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) as λ b => k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) = b →
+            s1.role(k) = (match b { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }) → SmAgree(s0, y, n, s1, c.mp.ly, c.mp.ln, k) {
+        True => λ _ e1 => {
+            have lv = sm_mr_live_of(s0, y, n, k, np, λ g => ng(trans(e1, g)));
+            have ey: (y.st.role(k) = s1.role(k)) = sym(trans(e1, lv.eq));
+            have e0: (s1.role(k) = s0.role(k)) = match sm_arm_sub_y(s0, y, n, s1, c, k, lt) {
+                Inl(q) => trans(sym(ey), q),
+                Inr(q) => false_elim(ng(trans(sym(ey), q))),
+            };
+            SmAgree(ey := ey, en := trans(sym(lv.same), ey), e0 := e0,
+                nly := j(sm_ylvls(s0, y, n, s1, c), λ q _ => k.member(q) = False, lv.cond.ly),
+                nln := j(sm_nlvls(s0, y, n, s1, c), λ q _ => k.member(q) = False, lv.cond.ln),
+                view := λ hv => lv.view(trans(ey, hv)))
+        },
+        False => λ mf e1 => {
+            have lf = sm_ls_false(y, n, c.mp.ly, c.mp.ln, k, mf);
+            have vy: (y.st.var(k) = s0.var(k)) = c.ry.untouched(k, lt, lf.ty);
+            have vn: (n.st.var(k) = s0.var(k)) = c.rn.untouched(k, lt, lf.tn);
+            have ey: (y.st.role(k) = s1.role(k)) = trans(cong_fn(λ (cv: CVar) => cv.role, vy), sym(e1));
+            have en: (n.st.role(k) = s1.role(k)) = trans(cong_fn(λ (cv: CVar) => cv.role, vn), sym(e1));
+            SmAgree(ey := ey, en := en, e0 := e1, nly := lf.oy, nln := lf.on,
+                view := λ hv => sm_a2_check(y.st.ents(k), n.st.ents(k), s0.ents(k),
+                    c.ry.ents_old(k, lt, trans(ey, hv)), c.rn.ents_old(k, lt, trans(en, hv))))
+        },
+    })(refl, ro)
+}
+
+theorem sm_post_np(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, r: Role, e: s0.role(k) = r, np: ¬(r = KPlain)):
+    (s1.role(k) = r) ∨ (s1.role(k) = KGone)
+{
+    have np0: ¬(s0.role(k) = KPlain) = λ q => np(trans(sym(e), q));
+    (match s1.role(k) as λ q => s1.role(k) = q → (q = r) ∨ (q = KGone) {
+        KGone => λ _ => Inr(refl),
+        KPlain => λ e1 => Inl(trans(sym(e1), trans((sm_post_live(s0, y, n, s1, c, k, lt, np0, λ g => sm_plain_ne_gone(trans(sym(e1), g)))).e0, e))),
+        KView => λ e1 => Inl(trans(sym(e1), trans((sm_post_live(s0, y, n, s1, c, k, lt, np0, λ g => sm_view_ne_gone(trans(sym(e1), g)))).e0, e))),
+        KHold(o, a) => λ e1 => Inl(trans(sym(e1), trans((sm_post_live(s0, y, n, s1, c, k, lt, np0, λ g => sm_hold_ne_gone(o, a, trans(sym(e1), g)))).e0, e))),
+    })(refl)
+}
+
+// Every old level's role after the join is `s0`'s or gone.
+theorem sm_post_sub(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd): (s1.role(k) = s0.role(k)) ∨ (s1.role(k) = KGone) {
+    (match s0.role(k) as λ r => s0.role(k) = r → (s1.role(k) = r) ∨ (s1.role(k) = KGone) {
+        KPlain => λ e => Inl(sm_post_plain(s0, y, n, s1, c, k, lt, e)),
+        KGone => λ e => sm_post_np(s0, y, n, s1, c, k, lt, KGone, e, sm_gone_ne_plain),
+        KHold(o, a) => λ e => sm_post_np(s0, y, n, s1, c, k, lt, KHold(o, a), e, λ no => sm_hold_ne_plain(o, a, no)),
+        KView => λ e => sm_post_np(s0, y, n, s1, c, k, lt, KView, e, sm_view_ne_plain),
+    })(refl)
+}
+
+theorem sm_post_plain_inv(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, h: s1.role(k) = KPlain): s0.role(k) = KPlain {
+    match sm_post_sub(s0, y, n, s1, c, k, lt) { Inl(q) => trans(sym(q), h), Inr(q) => false_elim(sm_plain_ne_gone(trans(sym(h), q))) }
+}
+
+theorem sm_post_view_inv(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, h: s1.role(k) = KView): s0.role(k) = KView {
+    match sm_post_sub(s0, y, n, s1, c, k, lt) { Inl(q) => trans(sym(q), h), Inr(q) => false_elim(sm_view_ne_gone(trans(sym(h), q))) }
+}
+
+theorem sm_post_hold_inv(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k, o: Nat, a: Acc, lt: k < s0.na + s0.nd, h: s1.role(k) = KHold(o, a)): s0.role(k) = KHold(o, a) {
+    match sm_post_sub(s0, y, n, s1, c, k, lt) { Inl(q) => trans(sym(q), h), Inr(q) => false_elim(sm_hold_ne_gone(o, a, trans(sym(h), q))) }
+}
+
+theorem sm_agree_view(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, h: s1.role(k) = KView): SmAgree(s0, y, n, s1, c.mp.ly, c.mp.ln, k) {
+    sm_post_live(s0, y, n, s1, c, k, lt, λ p => sm_view_ne_plain(trans(sym(sm_post_view_inv(s0, y, n, s1, c, k, lt, h)), p)), λ g => sm_view_ne_gone(trans(sym(h), g)))
+}
+
+theorem sm_agree_hold(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k, o: Nat, a: Acc, lt: k < s0.na + s0.nd, h: s1.role(k) = KHold(o, a)): SmAgree(s0, y, n, s1, c.mp.ly, c.mp.ln, k) {
+    sm_post_live(s0, y, n, s1, c, k, lt, λ p => sm_hold_ne_plain(o, a, trans(sym(sm_post_hold_inv(s0, y, n, s1, c, k, o, a, lt, h)), p)), λ g => sm_hold_ne_gone(o, a, trans(sym(h), g)))
+}
+
+// A level a view at `s0` and gone after the join: why.
+theorem sm_post_gone(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, v0: s0.role(k) = KView, g: s1.role(k) = KGone): SmGoneWhy(y, n, k) {
+    have ro = sm_role_old(s0, y, n, s1, c, k, lt);
+    (match k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) as λ b =>
+            s1.role(k) = (match b { True => CSt::met_role(s0, y, n, k), False => s0.role(k) }) → SmGoneWhy(y, n, k) {
+        True => λ e1 => sm_mr_gone_why(s0, y, n, k, λ p => sm_view_ne_plain(trans(sym(v0), p)), trans(sym(e1), g)),
+        False => λ e1 => false_elim(sm_view_ne_gone(trans(sym(v0), trans(sym(e1), g)))),
+    })(ro)
+}
+
+// ---------------------------------------------------------------------------
+// The kept entries
+
+fn sm_keep(roles: CSt, n: Yd, e: VEnt) → Bool {
+    (e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }) && n.st.views.any_bit(λ f => e.alike(f))
+}
+
+fn sm_reflag(n: Yd, e: VEnt) → VEnt { VEnt(e.lvl, e.obj, e.reg, e.mode, e.par, e.at, e.back && n.st.views.any_bit(λ f => e.alike(f) && f.back)) }
+
+theorem sm_kept_unfold(roles: CSt, y, n: Yd): CSt::kept(roles, y, n) = (y.st.views.filter(λ e => sm_keep(roles, n, e))).map(λ e => sm_reflag(n, e)) { refl }
+
+// A kept entry, by the yes arm's entry it re-flags and the no arm's alike one.
+record SmKept(s0: CSt, y, n: Yd, s1: CSt, ly, ln: List<Nat>, ev: VEnt) {
+    e: VEnt,
+    f: VEnt,
+    mem_e: Mem(e, y.st.views),
+    mem_f: Mem(f, n.st.views),
+    ef: e.alike(f) = True,
+    lt: e.lvl < s0.na + s0.nd,
+    view: s1.role(e.lvl) = KView,
+    eq: ev = sm_reflag(n, e),
+    kp: sm_keep(meet_roles(s0, y, n, ly, ln), n, e) = True,
+}
+
+theorem sm_view_match(r: Role, h: (match r { KView => True, _ => False }) = True): r = KView {
+    (match r as λ q => (match q { KView => True, _ => False }) = True → q = KView {
+        KView => λ _ => refl, KPlain => λ no => absurd(no), KGone => λ no => absurd(no), KHold(_, _) => λ no => absurd(no),
+    })(h)
+}
+
+theorem sm_view_match_of(r: Role, h: r = KView): (match r { KView => True, _ => False }) = True { j(sym(h), λ q _ => (match q { KView => True, _ => False }) = True, refl) }
+
+theorem sm_roles_base(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).na + (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).nd = s0.na + s0.nd {
+    have rp = met_roles_parts(s0, y, n, y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln, s0);
+    msp_add_eq((meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).na, (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).nd, s0.na, s0.nd, rp.left, rp.right.left)
+}
+
+theorem sm_kept_of(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, CSt::kept(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), y, n))): SmKept(s0, y, n, s1, c.mp.ly, c.mp.ln, ev) {
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    have ex = list_mem_map_inv(λ e => sm_reflag(n, e), ev, y.st.views.filter(λ e => sm_keep(roles, n, e)), m);
+    let e = ex.witness;
+    have mf: Mem(e, y.st.views.filter(λ e2 => sm_keep(roles, n, e2))) = ex.proof.left;
+    have kp: (sm_keep(roles, n, e) = True) = list_mem_filter_pred(y.st.views, λ e2 => sm_keep(roles, n, e2), e, mf);
+    have p1 = Bool::and_true_parts((e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }), n.st.views.any_bit(λ f => e.alike(f)), kp);
+    have p2 = Bool::and_true_parts((e.lvl + 1).leb(roles.na + roles.nd), match roles.role(e.lvl) { KView => True, _ => False }, p1.left);
+    have lt: (e.lvl < s0.na + s0.nd) = j(sm_roles_base(s0, y, n, s1, c), λ q _ => e.lvl < q, cp_lt_of_leb(e.lvl, roles.na + roles.nd, p2.left));
+    have exf = list_any_bit_mem(n.st.views, λ f => e.alike(f), p1.right);
+    SmKept(e := e, f := exf.witness, mem_e := List::mem_filter(y.st.views, e, λ e2 => sm_keep(roles, n, e2), mf), mem_f := exf.proof.left, ef := exf.proof.right,
+        lt := lt, view := trans(sym(sm_roles_role(s0, y, n, s1, c, e.lvl, lt)), sm_view_match(roles.role(e.lvl), p2.right)),
+        eq := sym(ex.proof.right), kp := kp)
+}
+
+// ---------------------------------------------------------------------------
+// `CSt::out_role`, in layers
+
+fn sm_or_gone(n: Yd, ln: Nat, c: Shape, rn: Role) → Option<OutR> {
+    match rn {
+        KView => (!n.st.has_children(ln)).then(Some(OutR(CVar(c, KGone), Nil, False, False))),
+        _ => Some(OutR(CVar(c, KGone), Nil, False, False)),
+    }
+}
+
+fn sm_or_plain(n: Yd, ln, nobj: Nat, c: Shape, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+        KPlain => Some(OutR(CVar(c, KPlain), Nil, False, False)),
+        KHold(o2, a2) => (!n.st.has_obj_views(o2)).then(Some(OutR(CVar(c, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2)))),
+        KView => None,
+    }
+}
+
+fn sm_or_hh_in(y, n: Yd, nobj: Nat, c: Shape, o1: Nat, a1: Acc, o2: Nat, a2: Acc, b: Bool) → Option<OutR> {
+    match b {
+        True => Some(OutR(CVar(c, KHold(o1, a1.min(a2))), Nil, False, False)),
+        False => (!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2)).then(
+            Some(OutR(CVar(c, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2)))),
+    }
+}
+
+fn sm_own_ok(a1, a2: Acc) → Bool { match a1.is_own() { True => a2.is_own(), False => !a2.is_own() } }
+
+fn sm_or_hold(y, n: Yd, nobj: Nat, c: Shape, o1: Nat, a1: Acc, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => Some(OutR(CVar(c, KGone), Nil, False, False)),
+        KPlain => (!y.st.has_obj_views(o1)).then(Some(OutR(CVar(c, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1)))),
+        KHold(o2, a2) => sm_own_ok(a1, a2).then(sm_or_hh_in(y, n, nobj, c, o1, a1, o2, a2, o1.same(o2))),
+        KView => None,
+    }
+}
+
+fn sm_or_vw(e, f: VEnt, lo, base: Nat, c: Shape) → Option<OutR> {
+    (e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at)
+        && (e.par + 1).leb(base)).then(Some(OutR(CVar(c, KView), [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)], False, False)))
+}
+
+fn sm_or_wr(y, n: Yd, ly, ln, lo, base: Nat, c: Shape) → Option<OutR> {
+    match y.st.ents(ly) {
+        Cons(e, Nil) => match n.st.ents(ln) {
+            Cons(f, Nil) => sm_or_vw(e, f, lo, base, c),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn sm_rd_ents(roles, arm: CSt, es: List<VEnt>, base, lo: Nat) → List<VEnt> {
+    es.foldr(λ (e: VEnt) (acc: List<VEnt>) => (arm.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)) ++ acc, Nil)
+}
+
+fn sm_or_vv3(roles: CSt, y, n: Yd, ly, ln, base, lo: Nat, c: Shape, b: Bool) → Option<OutR> {
+    match b {
+        True => Some(OutR(CVar(c, KView), sm_rd_ents(roles, y.st, y.st.ents(ly), base, lo) ++ sm_rd_ents(roles, n.st, n.st.ents(ln), base, lo), False, False)),
+        False => sm_or_wr(y, n, ly, ln, lo, base, c),
+    }
+}
+
+fn sm_rd_all(ey, en: List<VEnt>) → Bool { ey.all_bit(λ e => !e.mode.writes()) && en.all_bit(λ e => !e.mode.writes()) }
+
+fn sm_below_all(y, n: Yd, ey, en: List<VEnt>, base: Nat) → Bool { ey.all_bit(λ e => e.atoms_below(base, y.st.wrote)) && en.all_bit(λ e => e.atoms_below(base, n.st.wrote)) }
+
+fn sm_or_vv(roles: CSt, y, n: Yd, ly, ln, base, lo: Nat, c: Shape) → Option<OutR> {
+    (!y.st.has_children(ly) && !n.st.has_children(ln)).then(
+        sm_below_all(y, n, y.st.ents(ly), n.st.ents(ln), base).then(
+            sm_or_vv3(roles, y, n, ly, ln, base, lo, c, sm_rd_all(y.st.ents(ly), n.st.ents(ln)))))
+}
+
+fn sm_or_view(roles: CSt, y, n: Yd, ly, ln, base, lo: Nat, c: Shape, rn: Role) → Option<OutR> {
+    match rn {
+        KGone => (!y.st.has_children(ly)).then(Some(OutR(CVar(c, KGone), Nil, False, False))),
+        KView => sm_or_vv(roles, y, n, ly, ln, base, lo, c),
+        KPlain => None,
+        KHold(_, _) => None,
+    }
+}
+
+fn sm_or_body(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat, r: Role) → Option<OutR> {
+    match r {
+        KGone => sm_or_gone(n, ln, (y.st.var(ly)).code, n.st.role(ln)),
+        KPlain => sm_or_plain(n, ln, nobj, (y.st.var(ly)).code, n.st.role(ln)),
+        KHold(o1, a1) => sm_or_hold(y, n, nobj, (y.st.var(ly)).code, o1, a1, n.st.role(ln)),
+        KView => sm_or_view(roles, y, n, ly, ln, s0.na + s0.nd, lo, (y.st.var(ly)).code, n.st.role(ln)),
+    }
+}
+
+theorem sm_or_unfold(s0, roles: CSt, y, n: Yd, ly, ln, lo, nobj: Nat):
+    CSt::out_role(s0, roles, y, n, ly, ln, lo, nobj) = sm_or_body(s0, roles, y, n, ly, ln, lo, nobj, y.st.role(ly))
+{ refl }
+
+// ---------------------------------------------------------------------------
+// What a successful `CSt::out_role` is
+
+record OcFlat(o: OutR) { role: (o.cv.role = KGone) ∨ (o.cv.role = KPlain), ents: o.ents = Nil, fresh: o.fresh = False }
+
+record OcMint(o: OutR, nobj: Nat) { acc: Acc, role: o.cv.role = KHold(nobj, acc), ents: o.ents = Nil, fresh: o.fresh = True }
+
+record OcSame(y, n: Yd, a, b: Nat, o: OutR) {
+    o1: Nat,
+    a1: Acc,
+    a2: Acc,
+    ry: y.st.role(a) = KHold(o1, a1),
+    rn: n.st.role(b) = KHold(o1, a2),
+    own: sm_own_ok(a1, a2) = True,
+    role: o.cv.role = KHold(o1, a1.min(a2)),
+    ents: o.ents = Nil,
+    fresh: o.fresh = False,
+}
+
+record OcRead(roles: CSt, y, n: Yd, a, b, base, lo: Nat, o: OutR) {
+    ry: y.st.role(a) = KView,
+    rn: n.st.role(b) = KView,
+    ents: o.ents = sm_rd_ents(roles, y.st, y.st.ents(a), base, lo) ++ sm_rd_ents(roles, n.st, n.st.ents(b), base, lo),
+    role: o.cv.role = KView,
+    fresh: o.fresh = False,
+    below: sm_below_all(y, n, y.st.ents(a), n.st.ents(b), base) = True,
+    rd: sm_rd_all(y.st.ents(a), n.st.ents(b)) = True,
+}
+
+fn sm_vw_ok(e, f: VEnt, base: Nat) → Bool {
+    e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at) && (e.par + 1).leb(base)
+}
+
+record OcWrite(y, n: Yd, a, b, base, lo: Nat, o: OutR) {
+    e: VEnt,
+    f: VEnt,
+    ey: y.st.ents(a) = [e],
+    en: n.st.ents(b) = [f],
+    ry: y.st.role(a) = KView,
+    rn: n.st.role(b) = KView,
+    ok: sm_vw_ok(e, f, base) = True,
+    below: sm_below_all(y, n, y.st.ents(a), n.st.ents(b), base) = True,
+    ents: o.ents = [VEnt(lo, e.obj, e.reg, Writing, e.par, e.at, e.back && f.back)],
+    role: o.cv.role = KView,
+    fresh: o.fresh = False,
+}
+
+fn OcCase(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR) → Type {
+    OcFlat(o) ∨ (OcMint(o, nobj) ∨ (OcSame(y, n, a, b, o) ∨ (OcRead(roles, y, n, a, b, base, lo, o) ∨ OcWrite(y, n, a, b, base, lo, o))))
+}
+
+record OcAll(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR) {
+    case: OcCase(roles, y, n, a, b, base, lo, nobj, o),
+    chy: y.st.role(a) = KView → y.st.has_children(a) = False,
+    chn: n.st.role(b) = KView → n.st.has_children(b) = False,
+}
+
+theorem sm_flat(cd: Shape, r: Role, o: OutR, h: Some(OutR(CVar(cd, r), Nil, False, False)) = Some(o)): (o.cv.role = r) ∧ ((o.ents = Nil) ∧ (o.fresh = False)) {
+    have eq = Option::some_inj(OutR(CVar(cd, r), Nil, False, False), o, h);
+    ⟨cong_fn(λ (z: OutR) => z.cv.role, sym(eq)), ⟨cong_fn(λ (z: OutR) => z.ents, sym(eq)), cong_fn(λ (z: OutR) => z.fresh, sym(eq))⟩⟩
+}
+
+theorem sm_flat_gone(cd: Shape, o: OutR, h: Some(OutR(CVar(cd, KGone), Nil, False, False)) = Some(o)): OcFlat(o) {
+    have p = sm_flat(cd, KGone, o, h);
+    OcFlat(role := Inl(p.left), ents := p.right.left, fresh := p.right.right)
+}
+
+theorem sm_flat_plain(cd: Shape, o: OutR, h: Some(OutR(CVar(cd, KPlain), Nil, False, False)) = Some(o)): OcFlat(o) {
+    have p = sm_flat(cd, KPlain, o, h);
+    OcFlat(role := Inr(p.left), ents := p.right.left, fresh := p.right.right)
+}
+
+theorem sm_mint(cd: Shape, nobj: Nat, acc: Acc, nf: Bool, o: OutR, h: Some(OutR(CVar(cd, KHold(nobj, acc)), Nil, True, nf)) = Some(o)): OcMint(o, nobj) {
+    have eq = Option::some_inj(OutR(CVar(cd, KHold(nobj, acc)), Nil, True, nf), o, h);
+    OcMint(acc := acc, role := cong_fn(λ (z: OutR) => z.cv.role, sym(eq)), ents := cong_fn(λ (z: OutR) => z.ents, sym(eq)), fresh := cong_fn(λ (z: OutR) => z.fresh, sym(eq)))
+}
+
+theorem sm_ne_view_of(r, q: Role, er: r = q, nq: ¬(q = KView)): ¬(r = KView) { λ v => nq(trans(sym(er), v)) }
+
+theorem sm_oc_gone(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, er: y.st.role(a) = KGone,
+    h1: sm_or_gone(n, b, (y.st.var(a)).code, n.st.role(b)) = Some(o)): OcAll(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match n.st.role(b) as λ q => n.st.role(b) = q → sm_or_gone(n, b, cd, q) = Some(o) → OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        KView => λ en h2 => {
+            have t = bool_then_some(!n.st.has_children(b), Some(OutR(CVar(cd, KGone), Nil, False, False)), o, h2);
+            OcAll(case := Inl(sm_flat_gone(cd, o, t.right)), chy := chy, chn := λ _ => bool_not_true(n.st.has_children(b), t.left))
+        },
+        KGone => λ en h2 => OcAll(case := Inl(sm_flat_gone(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+        KPlain => λ en h2 => OcAll(case := Inl(sm_flat_gone(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+        KHold(_, _) => λ en h2 => OcAll(case := Inl(sm_flat_gone(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+    })(refl, h1)
+}
+
+theorem sm_oc_plain(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, er: y.st.role(a) = KPlain,
+    h1: sm_or_plain(n, b, nobj, (y.st.var(a)).code, n.st.role(b)) = Some(o)): OcAll(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match n.st.role(b) as λ q => n.st.role(b) = q → sm_or_plain(n, b, nobj, cd, q) = Some(o) → OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        KView => λ _ h2 => absurd(h2),
+        KGone => λ en h2 => OcAll(case := Inl(sm_flat_gone(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+        KPlain => λ en h2 => OcAll(case := Inl(sm_flat_plain(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+        KHold(o2, a2) => λ en h2 => {
+            have t = bool_then_some(!n.st.has_obj_views(o2), Some(OutR(CVar(cd, KHold(nobj, a2)), Nil, True, !n.st.is_fresh_obj(o2))), o, h2);
+            OcAll(case := Inr(Inl(sm_mint(cd, nobj, a2, !n.st.is_fresh_obj(o2), o, t.right))), chy := chy, chn := λ v => absurd(trans(sym(en), v)))
+        },
+    })(refl, h1)
+}
+
+theorem sm_oc_hh(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, o1: Nat, a1: Acc, o2: Nat, a2: Acc,
+    er: y.st.role(a) = KHold(o1, a1), en: n.st.role(b) = KHold(o2, a2), own: sm_own_ok(a1, a2) = True,
+    h2: sm_or_hh_in(y, n, nobj, (y.st.var(a)).code, o1, a1, o2, a2, o1.same(o2)) = Some(o)): OcCase(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    (match o1.same(o2) as λ q => o1.same(o2) = q → sm_or_hh_in(y, n, nobj, cd, o1, a1, o2, a2, q) = Some(o) → OcCase(roles, y, n, a, b, base, lo, nobj, o) {
+        True => λ st h3 => {
+            have eo = Nat::same_sound(o1, o2, st);
+            have eq = Option::some_inj(OutR(CVar(cd, KHold(o1, a1.min(a2))), Nil, False, False), o, h3);
+            Inr(Inr(Inl(OcSame(o1 := o1, a1 := a1, a2 := a2, ry := er, rn := j(sym(eo), λ q _ => n.st.role(b) = KHold(q, a2), en), own := own,
+                role := cong_fn(λ (z: OutR) => z.cv.role, sym(eq)), ents := cong_fn(λ (z: OutR) => z.ents, sym(eq)), fresh := cong_fn(λ (z: OutR) => z.fresh, sym(eq))))))
+        },
+        False => λ _ h3 => {
+            have t = bool_then_some(!y.st.has_obj_views(o1) && !n.st.has_obj_views(o2),
+                Some(OutR(CVar(cd, KHold(nobj, a1.min(a2))), Nil, True, !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2))), o, h3);
+            Inr(Inl(sm_mint(cd, nobj, a1.min(a2), !y.st.is_fresh_obj(o1) || !n.st.is_fresh_obj(o2), o, t.right)))
+        },
+    })(refl, h2)
+}
+
+theorem sm_oc_hold(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, o1: Nat, a1: Acc, er: y.st.role(a) = KHold(o1, a1),
+    h1: sm_or_hold(y, n, nobj, (y.st.var(a)).code, o1, a1, n.st.role(b)) = Some(o)): OcAll(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ v => absurd(trans(sym(er), v));
+    (match n.st.role(b) as λ q => n.st.role(b) = q → sm_or_hold(y, n, nobj, cd, o1, a1, q) = Some(o) → OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        KView => λ _ h2 => absurd(h2),
+        KGone => λ en h2 => OcAll(case := Inl(sm_flat_gone(cd, o, h2)), chy := chy, chn := λ v => absurd(trans(sym(en), v))),
+        KPlain => λ en h2 => {
+            have t = bool_then_some(!y.st.has_obj_views(o1), Some(OutR(CVar(cd, KHold(nobj, a1)), Nil, True, !y.st.is_fresh_obj(o1))), o, h2);
+            OcAll(case := Inr(Inl(sm_mint(cd, nobj, a1, !y.st.is_fresh_obj(o1), o, t.right))), chy := chy, chn := λ v => absurd(trans(sym(en), v)))
+        },
+        KHold(o2, a2) => λ en h2 => {
+            have t = bool_then_some(sm_own_ok(a1, a2), sm_or_hh_in(y, n, nobj, cd, o1, a1, o2, a2, o1.same(o2)), o, h2);
+            OcAll(case := sm_oc_hh(roles, y, n, a, b, base, lo, nobj, o, o1, a1, o2, a2, er, en, t.left, t.right), chy := chy, chn := λ v => absurd(trans(sym(en), v)))
+        },
+    })(refl, h1)
+}
+
+record SmWr(y, n: Yd, a, b, lo, base: Nat, cd: Shape, o: OutR) {
+    e: VEnt,
+    f: VEnt,
+    ey: y.st.ents(a) = [e],
+    en: n.st.ents(b) = [f],
+    h: sm_or_vw(e, f, lo, base, cd) = Some(o),
+}
+
+theorem sm_wr_of(y, n: Yd, a, b, lo, base: Nat, cd: Shape, o: OutR, h: sm_or_wr(y, n, a, b, lo, base, cd) = Some(o)): SmWr(y, n, a, b, lo, base, cd, o) {
+    (match y.st.ents(a) as λ ys => y.st.ents(a) = ys →
+            (match ys { Cons(e, Nil) => match n.st.ents(b) { Cons(f, Nil) => sm_or_vw(e, f, lo, base, cd), _ => None }, _ => None }) = Some(o) →
+            SmWr(y, n, a, b, lo, base, cd, o) {
+        Nil => λ _ no => absurd(no),
+        Cons(e, er) => match er as λ r2 => y.st.ents(a) = Cons(e, r2) →
+                (match Cons(e, r2) { Cons(e1, Nil) => match n.st.ents(b) { Cons(f, Nil) => sm_or_vw(e1, f, lo, base, cd), _ => None }, _ => None }) = Some(o) →
+                SmWr(y, n, a, b, lo, base, cd, o) {
+            Cons(_, _) => λ _ no => absurd(no),
+            Nil => λ ey h2 => (match n.st.ents(b) as λ ns => n.st.ents(b) = ns →
+                    (match ns { Cons(f, Nil) => sm_or_vw(e, f, lo, base, cd), _ => None }) = Some(o) → SmWr(y, n, a, b, lo, base, cd, o) {
+                Nil => λ _ no => absurd(no),
+                Cons(f, fr) => match fr as λ r3 => n.st.ents(b) = Cons(f, r3) →
+                        (match Cons(f, r3) { Cons(f1, Nil) => sm_or_vw(e, f1, lo, base, cd), _ => None }) = Some(o) → SmWr(y, n, a, b, lo, base, cd, o) {
+                    Cons(_, _) => λ _ no => absurd(no),
+                    Nil => λ en h3 => SmWr(e := e, f := f, ey := ey, en := en, h := h3),
+                },
+            })(refl, h2),
+        },
+    })(refl, h)
+}
+
+theorem sm_oc_vv(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, er: y.st.role(a) = KView, en: n.st.role(b) = KView,
+    h1: sm_or_vv(roles, y, n, a, b, base, lo, (y.st.var(a)).code) = Some(o)): OcAll(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    have t1 = bool_then_some(!y.st.has_children(a) && !n.st.has_children(b),
+        sm_below_all(y, n, y.st.ents(a), n.st.ents(b), base).then(sm_or_vv3(roles, y, n, a, b, base, lo, cd, sm_rd_all(y.st.ents(a), n.st.ents(b)))), o, h1);
+    have ch = Bool::and_true_parts(!y.st.has_children(a), !n.st.has_children(b), t1.left);
+    have t2 = bool_then_some(sm_below_all(y, n, y.st.ents(a), n.st.ents(b), base), sm_or_vv3(roles, y, n, a, b, base, lo, cd, sm_rd_all(y.st.ents(a), n.st.ents(b))), o, t1.right);
+    have chy: (y.st.role(a) = KView → y.st.has_children(a) = False) = λ _ => bool_not_true(y.st.has_children(a), ch.left);
+    have chn: (n.st.role(b) = KView → n.st.has_children(b) = False) = λ _ => bool_not_true(n.st.has_children(b), ch.right);
+    (match sm_rd_all(y.st.ents(a), n.st.ents(b)) as λ q => sm_rd_all(y.st.ents(a), n.st.ents(b)) = q → sm_or_vv3(roles, y, n, a, b, base, lo, cd, q) = Some(o) →
+            OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        True => λ rd h3 => {
+            have eq = Option::some_inj(OutR(CVar(cd, KView), sm_rd_ents(roles, y.st, y.st.ents(a), base, lo) ++ sm_rd_ents(roles, n.st, n.st.ents(b), base, lo), False, False), o, h3);
+            OcAll(case := Inr(Inr(Inr(Inl(OcRead(ry := er, rn := en, ents := cong_fn(λ (z: OutR) => z.ents, sym(eq)), role := cong_fn(λ (z: OutR) => z.cv.role, sym(eq)),
+                fresh := cong_fn(λ (z: OutR) => z.fresh, sym(eq)), below := t2.left, rd := rd))))), chy := chy, chn := chn)
+        },
+        False => λ _ h3 => {
+            have w = sm_wr_of(y, n, a, b, lo, base, cd, o, h3);
+            have t3 = bool_then_some(sm_vw_ok(w.e, w.f, base), Some(OutR(CVar(cd, KView), [VEnt(lo, w.e.obj, w.e.reg, Writing, w.e.par, w.e.at, w.e.back && w.f.back)], False, False)), o, w.h);
+            have eq = Option::some_inj(OutR(CVar(cd, KView), [VEnt(lo, w.e.obj, w.e.reg, Writing, w.e.par, w.e.at, w.e.back && w.f.back)], False, False), o, t3.right);
+            OcAll(case := Inr(Inr(Inr(Inr(OcWrite(e := w.e, f := w.f, ey := w.ey, en := w.en, ry := er, rn := en, ok := t3.left, below := t2.left,
+                ents := cong_fn(λ (z: OutR) => z.ents, sym(eq)), role := cong_fn(λ (z: OutR) => z.cv.role, sym(eq)), fresh := cong_fn(λ (z: OutR) => z.fresh, sym(eq))))))),
+                chy := chy, chn := chn)
+        },
+    })(refl, t2.right)
+}
+
+theorem sm_oc_view(roles: CSt, y, n: Yd, a, b, base, lo, nobj: Nat, o: OutR, er: y.st.role(a) = KView,
+    h1: sm_or_view(roles, y, n, a, b, base, lo, (y.st.var(a)).code, n.st.role(b)) = Some(o)): OcAll(roles, y, n, a, b, base, lo, nobj, o)
+{
+    let cd = (y.st.var(a)).code;
+    (match n.st.role(b) as λ q => n.st.role(b) = q → sm_or_view(roles, y, n, a, b, base, lo, cd, q) = Some(o) → OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        KPlain => λ _ h2 => absurd(h2),
+        KHold(_, _) => λ _ h2 => absurd(h2),
+        KGone => λ en h2 => {
+            have t = bool_then_some(!y.st.has_children(a), Some(OutR(CVar(cd, KGone), Nil, False, False)), o, h2);
+            OcAll(case := Inl(sm_flat_gone(cd, o, t.right)), chy := λ _ => bool_not_true(y.st.has_children(a), t.left), chn := λ v => absurd(trans(sym(en), v)))
+        },
+        KView => λ en h2 => sm_oc_vv(roles, y, n, a, b, base, lo, nobj, o, er, en, h2),
+    })(refl, h1)
+}
+
+// Every successful output, by its case.
+theorem sm_oc(s0, roles: CSt, y, n: Yd, a, b, lo, nobj: Nat, o: OutR, h: CSt::out_role(s0, roles, y, n, a, b, lo, nobj) = Some(o)):
+    OcAll(roles, y, n, a, b, s0.na + s0.nd, lo, nobj, o)
+{
+    let base = s0.na + s0.nd;
+    (match y.st.role(a) as λ r => y.st.role(a) = r → sm_or_body(s0, roles, y, n, a, b, lo, nobj, r) = Some(o) → OcAll(roles, y, n, a, b, base, lo, nobj, o) {
+        KGone => λ er h1 => sm_oc_gone(roles, y, n, a, b, base, lo, nobj, o, er, h1),
+        KPlain => λ er h1 => sm_oc_plain(roles, y, n, a, b, base, lo, nobj, o, er, h1),
+        KHold(o1, a1) => λ er h1 => sm_oc_hold(roles, y, n, a, b, base, lo, nobj, o, o1, a1, er, h1),
+        KView => λ er h1 => sm_oc_view(roles, y, n, a, b, base, lo, nobj, o, er, h1),
+    })(refl, trans(sym(sm_or_unfold(s0, roles, y, n, a, b, lo, nobj)), h))
+}
+
+// ---------------------------------------------------------------------------
+// The outputs' list: object counts and entries
+
+theorem sm_le_refl(n: Nat): n <= n { omega }
+theorem sm_le_succ(n: Nat): n <= n + 1 { omega }
+theorem sm_le_trans(a, b, c: Nat, h1: a <= b, h2: b <= c): a <= c { omega(h1, h2) }
+theorem sm_lt_of_succ_le(a, b: Nat, h: a + 1 <= b): a < b { omega(h) }
+theorem sm_lt_le(a, b, c: Nat, h1: a < b, h2: b <= c): a < c { omega(h1, h2) }
+theorem sm_succ_le_succ(j, k: Nat, h: Succ(j) <= Succ(k)): j <= k { omega(h) }
+theorem sm_zero_le(k: Nat): 0 <= k { omega }
+theorem sm_add_succ(a, k: Nat): a + 1 + k = a + Succ(k) { omega }
+theorem sm_add_zero(a: Nat): a + 0 = a { omega }
+theorem sm_ne_add(a, j, k: Nat, h: ¬(j = k)): ¬(a + j = a + k) { λ e => h({ omega(e) }) }
+theorem sm_succ_ne(j, k: Nat, h: ¬(j = k)): ¬(Succ(j) = Succ(k)) { λ e => h({ omega(e) }) }
+theorem sm_lt_succ_of_lt(j, k: Nat, h: j < k): Succ(j) <= k { omega(h) }
+
+theorem sm_bump_ge(o: OutR, m: Nat): m <= o.bump(m) {
+    match o.fresh as λ b => m <= (match b { True => m + 1, False => m }) { True => sm_le_succ(m), False => sm_le_refl(m) }
+}
+
+theorem sm_bump_fresh(o: OutR, m: Nat, h: o.fresh = True): o.bump(m) = m + 1 {
+    j(sym(h), λ b _ => (match b { True => m + 1, False => m }) = m + 1, refl)
+}
+
+theorem sm_mints_ge(L: List<OutR>): (m, k: Nat) → m <= OutR::mints(L.take(k), m) {
+    match L {
+        Nil => λ m _ => sm_le_refl(m),
+        Cons(o, rest) => λ m k => match k as λ k0 => m <= OutR::mints((Cons(o, rest)).take(k0), m) {
+            Zero => sm_le_refl(m),
+            Succ(k1) => sm_le_trans(m, o.bump(m), OutR::mints(rest.take(k1), o.bump(m)), sm_bump_ge(o, m), sm_mints_ge(rest, o.bump(m), k1)),
+        },
+    }
+}
+
+theorem sm_mints_all_ge(L: List<OutR>): (m: Nat) → m <= OutR::mints(L, m) {
+    match L {
+        Nil => λ m => sm_le_refl(m),
+        Cons(o, rest) => λ m => sm_le_trans(m, o.bump(m), OutR::mints(rest, o.bump(m)), sm_bump_ge(o, m), sm_mints_all_ge(rest, o.bump(m))),
+    }
+}
+
+theorem sm_mints_mono(L: List<OutR>): (m, j, k: Nat) → j <= k → OutR::mints(L.take(j), m) <= OutR::mints(L.take(k), m) {
+    match L {
+        Nil => λ m _ _ _ => sm_le_refl(m),
+        Cons(o, rest) => λ m j k => match j as λ j0 => j0 <= k → OutR::mints((Cons(o, rest)).take(j0), m) <= OutR::mints((Cons(o, rest)).take(k), m) {
+            Zero => λ _ => sm_mints_ge(Cons(o, rest), m, k),
+            Succ(j1) => match k as λ k0 => Succ(j1) <= k0 → OutR::mints((Cons(o, rest)).take(Succ(j1)), m) <= OutR::mints((Cons(o, rest)).take(k0), m) {
+                Zero => λ le => false_elim({ omega(le) }),
+                Succ(k1) => λ le => sm_mints_mono(rest, o.bump(m), j1, k1, sm_succ_le_succ(j1, k1, le)),
+            },
+        },
+    }
+}
+
+theorem sm_mints_le_all(L: List<OutR>): (m, k: Nat) → OutR::mints(L.take(k), m) <= OutR::mints(L, m) {
+    match L {
+        Nil => λ m _ => sm_le_refl(m),
+        Cons(o, rest) => λ m k => match k as λ k0 => OutR::mints((Cons(o, rest)).take(k0), m) <= OutR::mints(Cons(o, rest), m) {
+            Zero => sm_mints_all_ge(Cons(o, rest), m),
+            Succ(k1) => sm_mints_le_all(rest, o.bump(m), k1),
+        },
+    }
+}
+
+theorem sm_mints_step(L: List<OutR>): (m, k: Nat) → (o: OutR) → L.nth(k) = Some(o) → OutR::mints(L.take(Succ(k)), m) = o.bump(OutR::mints(L.take(k), m)) {
+    match L {
+        Nil => λ m k o no => match k as λ k0 => (Nil: List<OutR>).nth(k0) = Some(o) → OutR::mints((Nil: List<OutR>).take(Succ(k0)), m) = o.bump(OutR::mints((Nil: List<OutR>).take(k0), m)) {
+            Zero => λ h => absurd(h), Succ(_) => λ h => absurd(h),
+        }(no),
+        Cons(o0, rest) => λ m k o => match k as λ k0 => (Cons(o0, rest)).nth(k0) = Some(o) →
+                OutR::mints((Cons(o0, rest)).take(Succ(k0)), m) = o.bump(OutR::mints((Cons(o0, rest)).take(k0), m)) {
+            Zero => λ h => {
+                have eq = Option::some_inj(o0, o, h);
+                trans(cong_fn(λ (q: OutR) => OutR::mints(rest.take(0), q.bump(m)), eq),
+                    trans(cong_fn(λ (t: List<OutR>) => OutR::mints(t, o.bump(m)), List::take_zero(rest)), refl))
+            },
+            Succ(k1) => λ h => sm_mints_step(rest, o0.bump(m), k1, o, h),
+        },
+    }
+}
+
+theorem sm_ents_all_mem(L: List<OutR>): (ev: VEnt) → Mem(ev, OutR::ents_all(L)) → Exists<Nat>(λ k => Exists<OutR>(λ o => (L.nth(k) = Some(o)) ∧ Mem(ev, o.ents))) {
+    match L {
+        Nil => λ _ no => false_elim(no),
+        Cons(o, rest) => λ ev m => match list_mem_app_elim(ev, o.ents, OutR::ents_all(rest), m) {
+            Inl(mo) => Exists(0, Exists(o, ⟨refl, mo⟩)),
+            Inr(mr) => {
+                have ex = sm_ents_all_mem(rest, ev, mr);
+                Exists(Succ(ex.witness), Exists(ex.proof.witness, ex.proof.proof))
+            },
+        },
+    }
+}
+
+theorem sm_ents_all_in(L: List<OutR>): (k: Nat) → (o: OutR) → (ev: VEnt) → L.nth(k) = Some(o) → Mem(ev, o.ents) → Mem(ev, OutR::ents_all(L)) {
+    match L {
+        Nil => λ k o ev h _ => match k as λ k0 => (Nil: List<OutR>).nth(k0) = Some(o) → Mem(ev, OutR::ents_all(Nil)) { Zero => λ q => absurd(q), Succ(_) => λ q => absurd(q) }(h),
+        Cons(o0, rest) => λ k o ev => match k as λ k0 => (Cons(o0, rest)).nth(k0) = Some(o) → Mem(ev, o.ents) → Mem(ev, OutR::ents_all(Cons(o0, rest))) {
+            Zero => λ h m => list_mem_app_l(ev, o0.ents, OutR::ents_all(rest), j(sym(Option::some_inj(o0, o, h)), λ q _ => Mem(ev, q.ents), m)),
+            Succ(k1) => λ h m => list_mem_app_r(ev, o0.ents, OutR::ents_all(rest), sm_ents_all_in(rest, k1, o, ev, h, m)),
+        },
+    }
+}
+
+theorem sm_filter_false_all<A>(xs: List<A>, p: A → Bool, nf: (a: A) → Mem(a, xs) → p(a) = False): xs.filter(p) = Nil {
+    match xs {
+        Nil => refl,
+        Cons(h, rest) => j(sym(nf(h, Inl(refl))), λ b _ => (match b { True => Cons(h, rest.filter(p)), False => rest.filter(p) }) = Nil,
+            sm_filter_false_all(rest, p, λ a m => nf(a, Inr(m)))),
+    }
+}
+
+// The output entries at one output's level are that output's.
+theorem sm_ents_all_filter(L: List<OutR>): (lo: Nat) → ((jj: Nat) → (o: OutR) → (e: VEnt) → L.nth(jj) = Some(o) → Mem(e, o.ents) → e.lvl = lo + jj) →
+    (k: Nat) → (o: OutR) → L.nth(k) = Some(o) → (OutR::ents_all(L)).filter(λ e => e.lvl.same(lo + k)) = o.ents
+{
+    match L {
+        Nil => λ lo _ k o h => match k as λ k0 => (Nil: List<OutR>).nth(k0) = Some(o) → (OutR::ents_all(Nil)).filter(λ e => e.lvl.same(lo + k0)) = o.ents {
+            Zero => λ q => absurd(q), Succ(_) => λ q => absurd(q),
+        }(h),
+        Cons(o0, rest) => λ lo hl k o => {
+            have hl_r: ((jj: Nat) → (o2: OutR) → (e: VEnt) → rest.nth(jj) = Some(o2) → Mem(e, o2.ents) → e.lvl = lo + 1 + jj) =
+                λ jj o2 e h2 m2 => trans(hl(Succ(jj), o2, e, h2, m2), sym(sm_add_succ(lo, jj)));
+            match k as λ k0 => (Cons(o0, rest)).nth(k0) = Some(o) → (OutR::ents_all(Cons(o0, rest))).filter(λ e => e.lvl.same(lo + k0)) = o.ents {
+                Zero => λ h => {
+                    have eo = Option::some_inj(o0, o, h);
+                    have f0: (o0.ents.filter(λ e => e.lvl.same(lo + 0)) = o0.ents) = list_filter_true_all(o0.ents, λ e => e.lvl.same(lo + 0), λ e m =>
+                        j(sym(hl(0, o0, e, refl, m)), λ q _ => q.same(lo + 0) = True, (lo + 0).same_self()));
+                    have fr: ((OutR::ents_all(rest)).filter(λ e => e.lvl.same(lo + 0)) = Nil) = sm_filter_false_all(OutR::ents_all(rest), λ e => e.lvl.same(lo + 0), λ e m => {
+                        have ex = sm_ents_all_mem(rest, e, m);
+                        have el = hl_r(ex.witness, ex.proof.witness, e, ex.proof.proof.left, ex.proof.proof.right);
+                        j(sym(el), λ q _ => q.same(lo + 0) = False, nat_same_ne(lo + 1 + ex.witness, lo + 0, { omega }))
+                    });
+                    trans(List::filter_append(o0.ents, OutR::ents_all(rest), λ e => e.lvl.same(lo + 0)),
+                        trans(cong_fn(λ (t: List<VEnt>) => o0.ents.filter(λ e => e.lvl.same(lo + 0)) ++ t, fr),
+                            trans(List::append_nil(o0.ents.filter(λ e => e.lvl.same(lo + 0))), trans(f0, cong_fn(λ (q: OutR) => q.ents, eo)))))
+                },
+                Succ(k1) => λ h => {
+                    have f0: (o0.ents.filter(λ e => e.lvl.same(lo + Succ(k1))) = Nil) = sm_filter_false_all(o0.ents, λ e => e.lvl.same(lo + Succ(k1)), λ e m =>
+                        j(sym(hl(0, o0, e, refl, m)), λ q _ => q.same(lo + Succ(k1)) = False, nat_same_ne(lo + 0, lo + Succ(k1), { omega })));
+                    have ih = sm_ents_all_filter(rest, lo + 1, hl_r, k1, o, h);
+                    have ih2: ((OutR::ents_all(rest)).filter(λ e => e.lvl.same(lo + Succ(k1))) = o.ents) =
+                        j(sm_add_succ(lo, k1), λ q _ => (OutR::ents_all(rest)).filter(λ e => e.lvl.same(q)) = o.ents, ih);
+                    trans(List::filter_append(o0.ents, OutR::ents_all(rest), λ e => e.lvl.same(lo + Succ(k1))),
+                        trans(cong_fn(λ (t: List<VEnt>) => t ++ (OutR::ents_all(rest)).filter(λ e => e.lvl.same(lo + Succ(k1))), f0), ih2))
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One output at a time, in the join's context
+
+fn sm_L(s0: CSt, y, n: Yd, ly, ln: List<Nat>) → List<OutR> {
+    outs_list(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, s0.na + s0.nd, Nat::max2(y.st.nobj, n.st.nobj))
+}
+
+fn sm_N(s0: CSt, y, n: Yd, ly, ln: List<Nat>, k: Nat) → Nat { OutR::mints((sm_L(s0, y, n, ly, ln)).take(k), Nat::max2(y.st.nobj, n.st.nobj)) }
+
+record SmAt(s0: CSt, y, n: Yd, ly, ln: List<Nat>, k: Nat, o: OutR) {
+    a: Nat,
+    b: Nat,
+    ha: ly.nth(k) = Some(a),
+    hb: ln.nth(k) = Some(b),
+    klt: k < ly.len(),
+    lta: a < y.st.na + y.st.nd,
+    ltb: b < n.st.na + n.st.nd,
+    oc: OcAll(meet_roles(s0, y, n, ly, ln), y, n, a, b, s0.na + s0.nd, s0.na + s0.nd + k, sm_N(s0, y, n, ly, ln, k), o),
+}
+
+theorem sm_lvls_lt(s: CSt, xs: List<Var>, ls: List<Nat>, h: s.lvls(xs) = Some(ls), t, l: Nat, hl: ls.nth(t) = Some(l)): l < s.na + s.nd {
+    have ex = rt_lvls_nth(s, xs, ls, h, t, l, hl);
+    cst_lvl_lt(s, ex.witness, l, ex.proof.right)
+}
+
+theorem sm_at(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o)):
+    SmAt(s0, y, n, c.mp.ly, c.mp.ln, k, o)
+{
+    let L = sm_L(s0, y, n, c.mp.ly, c.mp.ln);
+    have klt: (k < c.mp.ly.len()) = j(c.osp.len_l, λ q _ => k < q, list_nth_some_lt(L, k, o, hk));
+    have ex = c.osp.at(k, klt);
+    have q = ex.proof.proof.proof;
+    have eo: (ex.proof.proof.witness = o) = Option::some_inj(ex.proof.proof.witness, o, trans(sym(q.right.right.left), hk));
+    SmAt(a := ex.witness, b := ex.proof.witness, ha := q.left, hb := q.right.left, klt := klt,
+        lta := sm_lvls_lt(y.st, y.outs, c.mp.ly, c.mp.h_ly, k, ex.witness, q.left),
+        ltb := sm_lvls_lt(n.st, n.outs, c.mp.ln, c.mp.h_ln, k, ex.proof.witness, q.right.left),
+        oc := j(eo, λ z _ => OcAll(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), y, n, ex.witness, ex.proof.witness, s0.na + s0.nd, s0.na + s0.nd + k, sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), z),
+            sm_oc(s0, meet_roles(s0, y, n, c.mp.ly, c.mp.ln), y, n, ex.witness, ex.proof.witness, s0.na + s0.nd + k, sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), ex.proof.proof.witness, q.right.right.right)))
+}
+
+theorem sm_out_role(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o)):
+    s1.role(s0.na + s0.nd + k) = o.cv.role
+{
+    cong_fn(λ (cv: CVar) => cv.role, c.ms.var_out(k, o, hk))
+}
+
+theorem sm_s1_top(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s1.na + s1.nd = s0.na + s0.nd + c.mp.ly.len() {
+    have e1 = c.ms.na;
+    have e2 = c.ms.nd;
+    { omega(e1, e2) }
+}
+
+theorem sm_lt_split(l, b, m: Nat, h: l < b + m): (l < b) ∨ ((b <= l) ∧ ((l = b + (l - b)) ∧ (l - b < m))) {
+    match Nat::lt_or_ge(l, b) { Inl(lt) => Inl(lt), Inr(ge) => Inr(⟨{ omega(ge) }, ⟨{ omega(ge) }, { omega(ge, h) }⟩⟩) }
+}
+
+// ---------------------------------------------------------------------------
+// Output entries
+
+record SmRdE(roles, arm: CSt, es: List<VEnt>, base, lo: Nat, ev: VEnt) {
+    e: VEnt,
+    p: Nat,
+    mem_e: Mem(e, es),
+    mem_p: Mem(p, arm.pre_pars(roles, e, base, lo)),
+    eq: ev = VEnt(lo, e.obj, e.reg, Reading, p, e.at, True),
+}
+
+theorem sm_rd_mem(roles, arm: CSt, es: List<VEnt>, base, lo: Nat, ev: VEnt, m: Mem(ev, sm_rd_ents(roles, arm, es, base, lo))): SmRdE(roles, arm, es, base, lo, ev) {
+    have ex = inv_list_foldr_app_mem(es, λ (e: VEnt) => (arm.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True)), ev, m);
+    let e = ex.witness;
+    have ex2 = list_mem_map_inv(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True), ev, arm.pre_pars(roles, e, base, lo), ex.proof.right);
+    SmRdE(e := e, p := ex2.witness, mem_e := ex.proof.left, mem_p := ex2.proof.left, eq := sym(ex2.proof.right))
+}
+
+fn sm_pp(ps: List<Nat>, lo: Nat) → List<Nat> { match ps { Nil => [lo], Cons(_, _) => ps } }
+
+theorem sm_pre_pars_unfold(arm, roles: CSt, e: VEnt, base, lo: Nat):
+    arm.pre_pars(roles, e, base, lo) = sm_pp((arm.anc_of(e, arm.na + arm.nd)).filter(λ k => (k + 1).leb(base) && (roles.role(k)).same(KView)), lo)
+{ refl }
+
+theorem sm_pp_mem(ps: List<Nat>, lo, p: Nat, m: Mem(p, sm_pp(ps, lo))): Mem(p, ps) ∨ (p = lo) {
+    (match ps as λ q => Mem(p, sm_pp(q, lo)) → Mem(p, q) ∨ (p = lo) {
+        Nil => λ m2 => match m2 { Inl(e) => Inr(e), Inr(no) => false_elim(no) },
+        Cons(_, _) => λ m2 => Inl(m2),
+    })(m)
+}
+
+theorem sm_pp_ne(ps: List<Nat>, lo: Nat): Exists<Nat>(λ p => Mem(p, sm_pp(ps, lo))) {
+    match ps as λ q => Exists<Nat>(λ p => Mem(p, sm_pp(q, lo))) {
+        Nil => Exists(lo, Inl(refl)),
+        Cons(h, _) => Exists(h, Inl(refl)),
+    }
+}
+
+theorem sm_pre_pars_mem(arm, roles: CSt, e: VEnt, base, lo, p: Nat, m: Mem(p, arm.pre_pars(roles, e, base, lo))):
+    ((p < base) ∧ (roles.role(p) = KView)) ∨ (p = lo)
+{
+    let F = λ (k: Nat) => (k + 1).leb(base) && (roles.role(k)).same(KView);
+    match sm_pp_mem((arm.anc_of(e, arm.na + arm.nd)).filter(F), lo, p, j(sm_pre_pars_unfold(arm, roles, e, base, lo), λ q _ => Mem(p, q), m)) {
+        Inr(eq) => Inr(eq),
+        Inl(mf) => {
+            have fp = Bool::and_true_parts((p + 1).leb(base), (roles.role(p)).same(KView), list_mem_filter_pred(arm.anc_of(e, arm.na + arm.nd), F, p, mf));
+            Inl(⟨cp_lt_of_leb(p, base, fp.left), sm_role_same_sound(roles.role(p), KView, fp.right)⟩)
+        },
+    }
+}
+
+theorem sm_pre_pars_ne(arm, roles: CSt, e: VEnt, base, lo: Nat): Exists<Nat>(λ p => Mem(p, arm.pre_pars(roles, e, base, lo))) {
+    j(sym(sm_pre_pars_unfold(arm, roles, e, base, lo)), λ q _ => Exists<Nat>(λ p => Mem(p, q)),
+        sm_pp_ne((arm.anc_of(e, arm.na + arm.nd)).filter(λ k => (k + 1).leb(base) && (roles.role(k)).same(KView)), lo))
+}
+
+theorem sm_writes_true(m: Mode, h: m.writes() = True): m = Writing {
+    (match m as λ q => q.writes() = True → q = Writing { Writing => λ _ => refl, Reading => λ no => absurd(no) })(h)
+}
+
+theorem sm_writes_false(m: Mode, h: (!m.writes()) = True): m = Reading {
+    (match m as λ q => (!q.writes()) = True → q = Reading { Reading => λ _ => refl, Writing => λ no => absurd(no) })(h)
+}
+
+record SmVw(e, f: VEnt, base: Nat) {
+    ew: e.mode = Writing,
+    fw: f.mode = Writing,
+    obj: e.obj = f.obj,
+    reg: e.reg = f.reg,
+    par: e.par = f.par,
+    at: e.at = f.at,
+    lt: e.par < base,
+}
+
+theorem sm_vw_parts(e, f: VEnt, base: Nat, h: sm_vw_ok(e, f, base) = True): SmVw(e, f, base) {
+    have p6 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par) && Steps::same(e.at, f.at), (e.par + 1).leb(base), h);
+    have p5 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg) && e.par.same(f.par), Steps::same(e.at, f.at), p6.left);
+    have p4 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj) && Steps::same(e.reg, f.reg), e.par.same(f.par), p5.left);
+    have p3 = Bool::and_true_parts(e.mode.writes() && f.mode.writes() && e.obj.same(f.obj), Steps::same(e.reg, f.reg), p4.left);
+    have p2 = Bool::and_true_parts(e.mode.writes() && f.mode.writes(), e.obj.same(f.obj), p3.left);
+    have p1 = Bool::and_true_parts(e.mode.writes(), f.mode.writes(), p2.left);
+    SmVw(ew := sm_writes_true(e.mode, p1.left), fw := sm_writes_true(f.mode, p1.right), obj := Nat::same_sound(e.obj, f.obj, p2.right),
+        reg := steps_same_sound(e.reg, f.reg, p3.right), par := Nat::same_sound(e.par, f.par, p4.right), at := steps_same_sound(e.at, f.at, p5.right),
+        lt := cp_lt_of_leb(e.par, base, p6.right))
+}
+
+// A member of a variable's entries is an entry at that level.
+theorem sm_ents_mem(s: CSt, l: Nat, e: VEnt, m: Mem(e, s.ents(l))): Mem(e, s.views) ∧ (e.lvl = l) {
+    ⟨List::mem_filter(s.views, e, λ x => x.lvl.same(l), m), Nat::same_sound(e.lvl, l, list_mem_filter_pred(s.views, λ x => x.lvl.same(l), e, m))⟩
+}
+
+theorem sm_ents_of(s: CSt, l: Nat, e: VEnt, m: Mem(e, s.views), el: e.lvl = l): Mem(e, s.ents(l)) {
+    mem_of_filter(s.views, e, λ x => x.lvl.same(l), m, j(el, λ q _ => e.lvl.same(q) = True, e.lvl.same_self()))
+}
+
+// Every entry of the output at position `k` is at its level.
+theorem sm_out_lvl(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o),
+    ev: VEnt, m: Mem(ev, o.ents)): ev.lvl = s0.na + s0.nd + k
+{
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    let lo = s0.na + s0.nd + k;
+    have at = sm_at(s0, y, n, s1, c, k, o, hk);
+    match at.oc.case {
+        Inl(fl) => false_elim(j(fl.ents, λ q _ => Mem(ev, q), m)),
+        Inr(r1) => match r1 {
+            Inl(mi) => false_elim(j(mi.ents, λ q _ => Mem(ev, q), m)),
+            Inr(r2) => match r2 {
+                Inl(sa) => false_elim(j(sa.ents, λ q _ => Mem(ev, q), m)),
+                Inr(r3) => match r3 {
+                    Inl(rd) => {
+                        have m2 = j(rd.ents, λ q _ => Mem(ev, q), m);
+                        match list_mem_app_elim(ev, sm_rd_ents(roles, y.st, y.st.ents(at.a), s0.na + s0.nd, lo), sm_rd_ents(roles, n.st, n.st.ents(at.b), s0.na + s0.nd, lo), m2) {
+                            Inl(my) => cong_fn(λ (v: VEnt) => v.lvl, (sm_rd_mem(roles, y.st, y.st.ents(at.a), s0.na + s0.nd, lo, ev, my)).eq),
+                            Inr(mn) => cong_fn(λ (v: VEnt) => v.lvl, (sm_rd_mem(roles, n.st, n.st.ents(at.b), s0.na + s0.nd, lo, ev, mn)).eq),
+                        }
+                    },
+                    Inr(wr) => {
+                        have m2 = j(wr.ents, λ q _ => Mem(ev, q), m);
+                        match m2 {
+                            Inl(eq) => cong_fn(λ (v: VEnt) => v.lvl, eq),
+                            Inr(no) => false_elim(no),
+                        }
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The entries after the join
+
+fn sm_kept(s0: CSt, y, n: Yd, ly, ln: List<Nat>) → List<VEnt> { CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) }
+
+theorem sm_s1_views(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s1.views = sm_kept(s0, y, n, c.mp.ly, c.mp.ln) ++ OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)) {
+    trans(c.ms.views, cong_fn(λ (t: List<VEnt>) => sm_kept(s0, y, n, c.mp.ly, c.mp.ln) ++ t, c.osp.ents))
+}
+
+theorem sm_s1_ents(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat):
+    s1.ents(l) = (sm_kept(s0, y, n, c.mp.ly, c.mp.ln)).filter(λ e => e.lvl.same(l)) ++ (OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln))).filter(λ e => e.lvl.same(l))
+{
+    trans(cong_fn(λ (vs: List<VEnt>) => vs.filter(λ e => e.lvl.same(l)), sm_s1_views(s0, y, n, s1, c)),
+        List::filter_append(sm_kept(s0, y, n, c.mp.ly, c.mp.ln), OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)), λ e => e.lvl.same(l)))
+}
+
+theorem sm_in_kept(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, sm_kept(s0, y, n, c.mp.ly, c.mp.ln))): Mem(ev, s1.views) {
+    j(sym(sm_s1_views(s0, y, n, s1, c)), λ q _ => Mem(ev, q), list_mem_app_l(ev, sm_kept(s0, y, n, c.mp.ly, c.mp.ln), OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)), m))
+}
+
+theorem sm_in_out(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o),
+    ev: VEnt, m: Mem(ev, o.ents)): Mem(ev, s1.views)
+{
+    j(sym(sm_s1_views(s0, y, n, s1, c)), λ q _ => Mem(ev, q), list_mem_app_r(ev, sm_kept(s0, y, n, c.mp.ly, c.mp.ln), OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)),
+        sm_ents_all_in(sm_L(s0, y, n, c.mp.ly, c.mp.ln), k, o, ev, hk, m)))
+}
+
+fn SmFromOut(s0: CSt, y, n: Yd, ly, ln: List<Nat>, ev: VEnt) → Type {
+    Exists<Nat>(λ k => Exists<OutR>(λ o => ((sm_L(s0, y, n, ly, ln)).nth(k) = Some(o)) ∧ Mem(ev, o.ents)))
+}
+
+theorem sm_s1_mem(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views)): SmKept(s0, y, n, s1, c.mp.ly, c.mp.ln, ev) ∨ SmFromOut(s0, y, n, c.mp.ly, c.mp.ln, ev) {
+    match list_mem_app_elim(ev, sm_kept(s0, y, n, c.mp.ly, c.mp.ln), OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)), j(sm_s1_views(s0, y, n, s1, c), λ q _ => Mem(ev, q), m)) {
+        Inl(mk) => Inl(sm_kept_of(s0, y, n, s1, c, ev, mk)),
+        Inr(mo) => Inr(sm_ents_all_mem(sm_L(s0, y, n, c.mp.ly, c.mp.ln), ev, mo)),
+    }
+}
+
+theorem sm_ge_ne(a, b: Nat, lt: a < b, ge: b <= a): False { omega(lt, ge) }
+theorem sm_ge_add(b, k: Nat): b <= b + k { omega }
+
+theorem sm_kept_lvl(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, sm_kept(s0, y, n, c.mp.ly, c.mp.ln))): ev.lvl < s0.na + s0.nd {
+    have kp = sm_kept_of(s0, y, n, s1, c, ev, m);
+    j(sym(cong_fn(λ (v: VEnt) => v.lvl, kp.eq)), λ q _ => q < s0.na + s0.nd, kp.lt)
+}
+
+theorem sm_kept_filter_hi(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, ge: s0.na + s0.nd <= l):
+    (sm_kept(s0, y, n, c.mp.ly, c.mp.ln)).filter(λ e => e.lvl.same(l)) = Nil
+{
+    sm_filter_false_all(sm_kept(s0, y, n, c.mp.ly, c.mp.ln), λ e => e.lvl.same(l), λ e m =>
+        nat_same_ne(e.lvl, l, λ eq => sm_ge_ne(e.lvl, s0.na + s0.nd, sm_kept_lvl(s0, y, n, s1, c, e, m), j(sym(eq), λ q _ => s0.na + s0.nd <= q, ge))))
+}
+
+theorem sm_out_filter_lo(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd):
+    (OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln))).filter(λ e => e.lvl.same(l)) = Nil
+{
+    sm_filter_false_all(OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln)), λ e => e.lvl.same(l), λ e m => {
+        have ex = sm_ents_all_mem(sm_L(s0, y, n, c.mp.ly, c.mp.ln), e, m);
+        have el = sm_out_lvl(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, e, ex.proof.proof.right);
+        nat_same_ne(e.lvl, l, λ eq => sm_ge_ne(l, s0.na + s0.nd, lt, j(trans(sym(el), eq), λ q _ => s0.na + s0.nd <= q, sm_ge_add(s0.na + s0.nd, ex.witness))))
+    })
+}
+
+// At an old level, the entries after the join are the kept ones.
+theorem sm_s1_ents_lo(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd):
+    s1.ents(l) = (sm_kept(s0, y, n, c.mp.ly, c.mp.ln)).filter(λ e => e.lvl.same(l))
+{
+    trans(sm_s1_ents(s0, y, n, s1, c, l),
+        trans(cong_fn(λ (t: List<VEnt>) => (sm_kept(s0, y, n, c.mp.ly, c.mp.ln)).filter(λ e => e.lvl.same(l)) ++ t, sm_out_filter_lo(s0, y, n, s1, c, l, lt)),
+            List::append_nil((sm_kept(s0, y, n, c.mp.ly, c.mp.ln)).filter(λ e => e.lvl.same(l)))))
+}
+
+// At an output's level, the entries after the join are that output's.
+theorem sm_s1_ents_out(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o)):
+    s1.ents(s0.na + s0.nd + k) = o.ents
+{
+    trans(sm_s1_ents(s0, y, n, s1, c, s0.na + s0.nd + k),
+        trans(cong_fn(λ (t: List<VEnt>) => t ++ (OutR::ents_all(sm_L(s0, y, n, c.mp.ly, c.mp.ln))).filter(λ e => e.lvl.same(s0.na + s0.nd + k)),
+                sm_kept_filter_hi(s0, y, n, s1, c, s0.na + s0.nd + k, sm_ge_add(s0.na + s0.nd, k))),
+            sm_ents_all_filter(sm_L(s0, y, n, c.mp.ly, c.mp.ln), s0.na + s0.nd, λ jj o2 e h2 m2 => sm_out_lvl(s0, y, n, s1, c, jj, o2, h2, e, m2), k, o, hk)))
+}
+
+// An output's read entry, by the arm entry it views through.
+record SmORd(s0, s1, arm: CSt, ev: VEnt) {
+    e: VEnt,
+    mem: Mem(e, arm.views),
+    obj: ev.obj = e.obj,
+    reg: ev.reg = e.reg,
+    at: ev.at = e.at,
+    mode: ev.mode = Reading,
+    back: ev.back = True,
+    below: e.atoms_below(s0.na + s0.nd, arm.wrote) = True,
+    par: ((ev.par < s0.na + s0.nd) ∧ (s1.role(ev.par) = KView)) ∨ (ev.par = ev.lvl),
+}
+
+// An output's write entry, by the two arms' entries it joins.
+record SmOWr(s0: CSt, y, n: Yd, s1: CSt, ly, ln: List<Nat>, k: Nat, ev: VEnt) {
+    a: Nat,
+    b: Nat,
+    ha: ly.nth(k) = Some(a),
+    hb: ln.nth(k) = Some(b),
+    lta: a < y.st.na + y.st.nd,
+    e: VEnt,
+    f: VEnt,
+    mem_e: Mem(e, y.st.views),
+    mem_f: Mem(f, n.st.views),
+    ea: e.lvl = a,
+    fb: f.lvl = b,
+    rya: y.st.role(a) = KView,
+    rnb: n.st.role(b) = KView,
+    chy: y.st.has_children(a) = False,
+    chn: n.st.has_children(b) = False,
+    ew: e.mode = Writing,
+    fw: f.mode = Writing,
+    fpar: f.par = e.par,
+    obj: ev.obj = e.obj,
+    reg: ev.reg = e.reg,
+    at: ev.at = e.at,
+    par: ev.par = e.par,
+    mode: ev.mode = Writing,
+    par_lt: e.par < s0.na + s0.nd,
+    below: e.atoms_below(s0.na + s0.nd, y.st.wrote) = True,
+    single: s1.ents(ev.lvl) = [ev],
+}
+
+record SmOE(s0: CSt, y, n: Yd, s1: CSt, ly, ln: List<Nat>, ev: VEnt) {
+    k: Nat,
+    klt: k < ly.len(),
+    lvl: ev.lvl = s0.na + s0.nd + k,
+    role: s1.role(ev.lvl) = KView,
+    case: SmORd(s0, s1, y.st, ev) ∨ (SmORd(s0, s1, n.st, ev) ∨ SmOWr(s0, y, n, s1, ly, ln, k, ev)),
+}
+
+theorem sm_ord_of(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), arm: CSt, l, k: Nat, ev: VEnt,
+    m: Mem(ev, sm_rd_ents(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), arm, arm.ents(l), s0.na + s0.nd, s0.na + s0.nd + k)),
+    below: (arm.ents(l)).all_bit(λ e => e.atoms_below(s0.na + s0.nd, arm.wrote)) = True): SmORd(s0, s1, arm, ev)
+{
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    let lo = s0.na + s0.nd + k;
+    have r = sm_rd_mem(roles, arm, arm.ents(l), s0.na + s0.nd, lo, ev, m);
+    have eq = r.eq;
+    SmORd(e := r.e, mem := (sm_ents_mem(arm, l, r.e, r.mem_e)).left,
+        obj := cong_fn(λ (v: VEnt) => v.obj, eq), reg := cong_fn(λ (v: VEnt) => v.reg, eq), at := cong_fn(λ (v: VEnt) => v.at, eq),
+        mode := cong_fn(λ (v: VEnt) => v.mode, eq), back := cong_fn(λ (v: VEnt) => v.back, eq),
+        below := list_all_bit_mem(arm.ents(l), λ e => e.atoms_below(s0.na + s0.nd, arm.wrote), below, r.e, r.mem_e),
+        par := match sm_pre_pars_mem(arm, roles, r.e, s0.na + s0.nd, lo, r.p, r.mem_p) {
+            Inl(pv) => Inl(⟨j(sym(cong_fn(λ (v: VEnt) => v.par, eq)), λ q _ => q < s0.na + s0.nd, pv.left),
+                j(sym(cong_fn(λ (v: VEnt) => v.par, eq)), λ q _ => s1.role(q) = KView, trans(sym(sm_roles_role(s0, y, n, s1, c, r.p, pv.left)), pv.right))⟩),
+            Inr(pl) => Inr(trans(cong_fn(λ (v: VEnt) => v.par, eq), trans(pl, sym(cong_fn(λ (v: VEnt) => v.lvl, eq))))),
+        })
+}
+
+theorem sm_oe(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o),
+    ev: VEnt, m: Mem(ev, o.ents)): SmOE(s0, y, n, s1, c.mp.ly, c.mp.ln, ev)
+{
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    let base = s0.na + s0.nd;
+    let lo = s0.na + s0.nd + k;
+    have at = sm_at(s0, y, n, s1, c, k, o, hk);
+    have el: (ev.lvl = lo) = sm_out_lvl(s0, y, n, s1, c, k, o, hk, ev, m);
+    have ro: (s1.role(lo) = o.cv.role) = sm_out_role(s0, y, n, s1, c, k, o, hk);
+    match at.oc.case {
+        Inl(fl) => false_elim(j(fl.ents, λ q _ => Mem(ev, q), m)),
+        Inr(r1) => match r1 {
+            Inl(mi) => false_elim(j(mi.ents, λ q _ => Mem(ev, q), m)),
+            Inr(r2) => match r2 {
+                Inl(sa) => false_elim(j(sa.ents, λ q _ => Mem(ev, q), m)),
+                Inr(r3) => match r3 {
+                    Inl(rd) => {
+                        have m2 = j(rd.ents, λ q _ => Mem(ev, q), m);
+                        have bl = Bool::and_true_parts((y.st.ents(at.a)).all_bit(λ e => e.atoms_below(base, y.st.wrote)), (n.st.ents(at.b)).all_bit(λ e => e.atoms_below(base, n.st.wrote)), rd.below);
+                        SmOE(k := k, klt := at.klt, lvl := el, role := j(sym(el), λ q _ => s1.role(q) = KView, trans(ro, rd.role)),
+                            case := match list_mem_app_elim(ev, sm_rd_ents(roles, y.st, y.st.ents(at.a), base, lo), sm_rd_ents(roles, n.st, n.st.ents(at.b), base, lo), m2) {
+                                Inl(my) => Inl(sm_ord_of(s0, y, n, s1, c, y.st, at.a, k, ev, my, bl.left)),
+                                Inr(mn) => Inr(Inl(sm_ord_of(s0, y, n, s1, c, n.st, at.b, k, ev, mn, bl.right))),
+                            })
+                    },
+                    Inr(wr) => {
+                        have m2 = j(wr.ents, λ q _ => Mem(ev, q), m);
+                        have eq: (ev = VEnt(lo, wr.e.obj, wr.e.reg, Writing, wr.e.par, wr.e.at, wr.e.back && wr.f.back)) = match m2 { Inl(q) => q, Inr(no) => false_elim(no) };
+                        have me: Mem(wr.e, y.st.ents(at.a)) = j(sym(wr.ey), λ q _ => Mem(wr.e, q), Inl(refl));
+                        have mf: Mem(wr.f, n.st.ents(at.b)) = j(sym(wr.en), λ q _ => Mem(wr.f, q), Inl(refl));
+                        have pe = sm_ents_mem(y.st, at.a, wr.e, me);
+                        have pf = sm_ents_mem(n.st, at.b, wr.f, mf);
+                        have vw = sm_vw_parts(wr.e, wr.f, base, wr.ok);
+                        have bl = Bool::and_true_parts((y.st.ents(at.a)).all_bit(λ e => e.atoms_below(base, y.st.wrote)), (n.st.ents(at.b)).all_bit(λ e => e.atoms_below(base, n.st.wrote)), wr.below);
+                        have single: (s1.ents(ev.lvl) = [ev]) = j(sym(el), λ q _ => s1.ents(q) = [ev],
+                            trans(sm_s1_ents_out(s0, y, n, s1, c, k, o, hk), trans(wr.ents, cong_fn(λ (v: VEnt) => [v], sym(eq)))));
+                        SmOE(k := k, klt := at.klt, lvl := el, role := j(sym(el), λ q _ => s1.role(q) = KView, trans(ro, wr.role)),
+                            case := Inr(Inr(SmOWr(a := at.a, b := at.b, ha := at.ha, hb := at.hb, lta := at.lta, e := wr.e, f := wr.f,
+                                mem_e := pe.left, mem_f := pf.left, ea := pe.right, fb := pf.right, rya := wr.ry, rnb := wr.rn,
+                                chy := at.oc.chy(wr.ry), chn := at.oc.chn(wr.rn), ew := vw.ew, fw := vw.fw, fpar := sym(vw.par),
+                                obj := cong_fn(λ (v: VEnt) => v.obj, eq), reg := cong_fn(λ (v: VEnt) => v.reg, eq), at := cong_fn(λ (v: VEnt) => v.at, eq),
+                                par := cong_fn(λ (v: VEnt) => v.par, eq), mode := cong_fn(λ (v: VEnt) => v.mode, eq), par_lt := vw.lt,
+                                below := list_all_bit_mem(y.st.ents(at.a), λ e => e.atoms_below(base, y.st.wrote), bl.left, wr.e, me),
+                                single := single))))
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kept entries at one level
+
+theorem sm_s1_ents_kept(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd):
+    s1.ents(k) = ((y.st.ents(k)).filter(λ e => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, e))).map(λ e => sm_reflag(n, e))
+{
+    let K = λ (e: VEnt) => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, e);
+    let Q = λ (e: VEnt) => e.lvl.same(k);
+    trans(sm_s1_ents_lo(s0, y, n, s1, c, k, lt),
+        trans(List::filter_map(y.st.views.filter(K), λ e => sm_reflag(n, e), Q),
+            cong_fn(λ (t: List<VEnt>) => t.map(λ e => sm_reflag(n, e)), list_filter_comm(y.st.views, K, Q))))
+}
+
+theorem sm_a2_reflag(n: Yd, xs: List<VEnt>): All2Alike(xs.map(λ e => sm_reflag(n, e)), xs) {
+    match xs { Nil => trivial, Cons(x, xr) => ⟨sm_alike_reflag(x, x.back && n.st.views.any_bit(λ f => x.alike(f) && f.back)), sm_a2_reflag(n, xr)⟩ }
+}
+
+theorem sm_lt_leb(a, b: Nat, h: a < b): (a + 1).leb(b) = True { Nat::leb_true(a + 1, b, { omega(h) }) }
+
+// An entry of the yes arm at an old level that is a view after the join is kept.
+theorem sm_keep_true(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, v: s1.role(k) = KView,
+    e: VEnt, m: Mem(e, y.st.ents(k))): sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, e) = True
+{
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    have pe = sm_ents_mem(y.st, k, e, m);
+    have ag = sm_agree_view(s0, y, n, s1, c, k, lt, v);
+    have ck = Bool::and_true_parts((y.st.ents(k)).len().same((n.st.ents(k)).len()), (y.st.ents(k)).all_bit(λ e2 => (n.st.ents(k)).any_bit(λ f => e2.alike(f))), ag.view(v));
+    have anyk = list_all_bit_mem(y.st.ents(k), λ e2 => (n.st.ents(k)).any_bit(λ f => e2.alike(f)), ck.right, e, m);
+    have exf = list_any_bit_mem(n.st.ents(k), λ f => e.alike(f), anyk);
+    have mf = sm_ents_mem(n.st, k, exf.witness, exf.proof.left);
+    have lt2: (e.lvl < roles.na + roles.nd) = j(sym(sm_roles_base(s0, y, n, s1, c)), λ q _ => e.lvl < q, j(sym(pe.right), λ q _ => q < s0.na + s0.nd, lt));
+    have rv: (roles.role(e.lvl) = KView) = j(sym(pe.right), λ q _ => roles.role(q) = KView, trans(sm_roles_role(s0, y, n, s1, c, k, lt), v));
+    Bool::and_true_of((e.lvl + 1).leb(roles.na + roles.nd) && (match roles.role(e.lvl) { KView => True, _ => False }), n.st.views.any_bit(λ f => e.alike(f)),
+        Bool::and_true_of((e.lvl + 1).leb(roles.na + roles.nd), match roles.role(e.lvl) { KView => True, _ => False },
+            sm_lt_leb(e.lvl, roles.na + roles.nd, lt2), sm_view_match_of(roles.role(e.lvl), rv)),
+        list_any_bit_of(n.st.views, λ f => e.alike(f), exf.witness, mf.left, exf.proof.right))
+}
+
+theorem sm_s1_ents_view(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, v: s1.role(k) = KView):
+    s1.ents(k) = (y.st.ents(k)).map(λ e => sm_reflag(n, e))
+{
+    trans(sm_s1_ents_kept(s0, y, n, s1, c, k, lt),
+        cong_fn(λ (t: List<VEnt>) => t.map(λ e => sm_reflag(n, e)),
+            list_filter_true_all(y.st.ents(k), λ e => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, e), λ e m => sm_keep_true(s0, y, n, s1, c, k, lt, v, e, m))))
+}
+
+// ---------------------------------------------------------------------------
+// Bounds
+
+theorem sm_max2_l(a, b: Nat): a <= Nat::max2(a, b) {
+    match eb: a.leb(b) as λ q => a.leb(b) = q → a <= (match q { True => b, False => a }) { True => λ t => Nat::le_of_leb(a, b, t), False => λ _ => sm_le_refl(a) }(refl)
+}
+
+theorem sm_le_of_not_le(a, b: Nat, h: ¬(a <= b)): b <= a { omega(h) }
+
+theorem sm_max2_r(a, b: Nat): b <= Nat::max2(a, b) {
+    match eb: a.leb(b) as λ q => a.leb(b) = q → b <= (match q { True => b, False => a }) {
+        True => λ _ => sm_le_refl(b),
+        False => λ f => sm_le_of_not_le(a, b, Nat::not_le_of_leb(a, b, f)),
+    }(refl)
+}
+
+theorem sm_le_add(a, b: Nat): a <= a + b { omega }
+
+theorem sm_s1_nobj(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s1.nobj = OutR::mints(sm_L(s0, y, n, c.mp.ly, c.mp.ln), Nat::max2(y.st.nobj, n.st.nobj)) {
+    trans(c.ms.nobj, c.osp.nobj_eq)
+}
+
+theorem sm_max2_le_nobj(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): Nat::max2(y.st.nobj, n.st.nobj) <= s1.nobj {
+    j(sym(sm_s1_nobj(s0, y, n, s1, c)), λ q _ => Nat::max2(y.st.nobj, n.st.nobj) <= q, sm_mints_all_ge(sm_L(s0, y, n, c.mp.ly, c.mp.ln), Nat::max2(y.st.nobj, n.st.nobj)))
+}
+
+theorem sm_ynobj_le(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): y.st.nobj <= s1.nobj {
+    sm_le_trans(y.st.nobj, Nat::max2(y.st.nobj, n.st.nobj), s1.nobj, sm_max2_l(y.st.nobj, n.st.nobj), sm_max2_le_nobj(s0, y, n, s1, c))
+}
+
+theorem sm_nnobj_le(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): n.st.nobj <= s1.nobj {
+    sm_le_trans(n.st.nobj, Nat::max2(y.st.nobj, n.st.nobj), s1.nobj, sm_max2_r(y.st.nobj, n.st.nobj), sm_max2_le_nobj(s0, y, n, s1, c))
+}
+
+// A minted id is past both arms' objects …
+theorem sm_N_ge(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat): y.st.nobj <= sm_N(s0, y, n, c.mp.ly, c.mp.ln, k) {
+    sm_le_trans(y.st.nobj, Nat::max2(y.st.nobj, n.st.nobj), sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), sm_max2_l(y.st.nobj, n.st.nobj),
+        sm_mints_ge(sm_L(s0, y, n, c.mp.ly, c.mp.ln), Nat::max2(y.st.nobj, n.st.nobj), k))
+}
+
+// … below the count after the join …
+theorem sm_N_lt(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o), fr: o.fresh = True):
+    sm_N(s0, y, n, c.mp.ly, c.mp.ln, k) < s1.nobj
+{
+    let L = sm_L(s0, y, n, c.mp.ly, c.mp.ln);
+    let m = Nat::max2(y.st.nobj, n.st.nobj);
+    have st: (OutR::mints(L.take(Succ(k)), m) = sm_N(s0, y, n, c.mp.ly, c.mp.ln, k) + 1) = trans(sm_mints_step(L, m, k, o, hk), sm_bump_fresh(o, OutR::mints(L.take(k), m), fr));
+    have le: (OutR::mints(L.take(Succ(k)), m) <= s1.nobj) = j(sym(sm_s1_nobj(s0, y, n, s1, c)), λ q _ => OutR::mints(L.take(Succ(k)), m) <= q, sm_mints_le_all(L, m, Succ(k)));
+    sm_lt_of_succ_le(sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), s1.nobj, j(st, λ q _ => q <= s1.nobj, le))
+}
+
+// … and below every later output's.
+theorem sm_N_mono(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), jj, k: Nat, o: OutR, hj: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(jj) = Some(o), fr: o.fresh = True,
+    lt: jj < k): sm_N(s0, y, n, c.mp.ly, c.mp.ln, jj) < sm_N(s0, y, n, c.mp.ly, c.mp.ln, k)
+{
+    let L = sm_L(s0, y, n, c.mp.ly, c.mp.ln);
+    let m = Nat::max2(y.st.nobj, n.st.nobj);
+    have st: (OutR::mints(L.take(Succ(jj)), m) = sm_N(s0, y, n, c.mp.ly, c.mp.ln, jj) + 1) = trans(sm_mints_step(L, m, jj, o, hj), sm_bump_fresh(o, OutR::mints(L.take(jj), m), fr));
+    have le = sm_mints_mono(L, m, Succ(jj), k, sm_lt_succ_of_lt(jj, k, lt));
+    sm_lt_of_succ_le(sm_N(s0, y, n, c.mp.ly, c.mp.ln, jj), sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), j(st, λ q _ => q <= sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), le))
+}
+
+theorem sm_s0nobj_le(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s0.nobj <= y.st.nobj { c.ry.nobj_le }
+
+theorem sm_na_le_N(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat): s0.na <= sm_N(s0, y, n, c.mp.ly, c.mp.ln, k) {
+    sm_le_trans(s0.na, s0.nobj, sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), c.wf0.na_nobj,
+        sm_le_trans(s0.nobj, y.st.nobj, sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), sm_s0nobj_le(s0, y, n, s1, c), sm_N_ge(s0, y, n, s1, c, k)))
+}
+
+// An old level is a level of each arm.
+theorem sm_lt_arm(s0, s: CSt, r: ArmRel(s0.arm(), s), k: Nat, lt: k < s0.na + s0.nd): k < s.na + s.nd {
+    have e1: (s.na = s0.na) = r.na;
+    have e2: (s0.nd <= s.nd) = r.nd_le;
+    omega(e1, e2, lt)
+}
+
+// ---------------------------------------------------------------------------
+// The levels touched after the join
+
+theorem sm_s1_touched(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)):
+    s1.touched = (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).touched ++ y.st.touched ++ n.st.touched
+{
+    trans(cong_fn(λ (st: CSt) => st.touched, sym(c.mp.eq_s1)), (cst_push_all_parts(c.mp.os.cvs, meet_pre(s0, y, n, c.mp.ly, c.mp.ln, c.mp.os))).right.right.right.right.right.left)
+}
+
+theorem sm_same_true_eq(a, b: Nat, h: a.same(b) = True): a = b { Nat::same_sound(a, b, h) }
+
+theorem sm_mr_touched(s0: CSt, y, n: Yd, ls: List<Nat>): (s: CSt) → (l: Nat) →
+    ((l.member(s.touched) = True) ∨ ((l.member(ls) = True) ∧ (l < s0.na + s0.nd))) → l.member((CSt::met_roles(s, s0, y, n, ls)).touched) = True
+{
+    match ls {
+        Nil => λ s l h => match h { Inl(ht) => ht, Inr(p) => absurd(p.left) },
+        Cons(l0, rest) => λ s l h => match eb: (l0 + 1).leb(s0.na + s0.nd) as λ b => (l0 + 1).leb(s0.na + s0.nd) = b →
+                l.member((match b { True => CSt::met_roles(s.set(l0, CSt::met_role(s0, y, n, l0)), s0, y, n, rest), False => CSt::met_roles(s, s0, y, n, rest) }).touched) = True {
+            True => λ _ => sm_mr_touched(s0, y, n, rest, s.set(l0, CSt::met_role(s0, y, n, l0)), l, match h {
+                Inl(ht) => Inl(sm_or_r(l0.same(l), l.member(s.touched), ht)),
+                Inr(p) => match sm_or_true(l0.same(l), l.member(rest), p.left) {
+                    Inl(st) => Inl(sm_or_l(l0.same(l), l.member(s.touched), st)),
+                    Inr(mr) => Inr(⟨mr, p.right⟩),
+                },
+            }),
+            False => λ ef => sm_mr_touched(s0, y, n, rest, s, l, match h {
+                Inl(ht) => Inl(ht),
+                Inr(p) => match sm_or_true(l0.same(l), l.member(rest), p.left) {
+                    Inl(st) => false_elim(absurd(trans(sym(ef), sm_lt_leb(l0, s0.na + s0.nd, j(sym(sm_same_true_eq(l0, l, st)), λ q _ => q < s0.na + s0.nd, p.right))))),
+                    Inr(mr) => Inr(⟨mr, p.right⟩),
+                },
+            }),
+        }(refl),
+    }
+}
+
+theorem sm_untouched_ls(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, lt: k < s0.na + s0.nd, h: k.member(s1.touched) = False):
+    k.member(y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln) = False
+{
+    let LS = y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln;
+    (match mb: k.member(LS) as λ b => k.member(LS) = b → b = False {
+        False => λ _ => refl,
+        True => λ t => {
+            have mr = sm_mr_touched(s0, y, n, LS, s0, k, Inr(⟨t, lt⟩));
+            have m1: (k.member(s1.touched) = True) = j(sym(sm_s1_touched(s0, y, n, s1, c)), λ q _ => k.member(q) = True,
+                sm_member_app_l(k, (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).touched, y.st.touched ++ n.st.touched, mr));
+            absurd(trans(sym(h), m1))
+        },
+    })(refl)
+}
+
+theorem sm_touched_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(y.st.touched) = True): l.member(s1.touched) = True {
+    j(sym(sm_s1_touched(s0, y, n, s1, c)), λ q _ => l.member(q) = True,
+        sm_member_app_r(l, (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).touched, y.st.touched ++ n.st.touched, sm_member_app_l(l, y.st.touched, n.st.touched, h)))
+}
+
+theorem sm_touched_n(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(n.st.touched) = True): l.member(s1.touched) = True {
+    j(sym(sm_s1_touched(s0, y, n, s1, c)), λ q _ => l.member(q) = True,
+        sm_member_app_r(l, (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).touched, y.st.touched ++ n.st.touched, sm_member_app_r(l, y.st.touched, n.st.touched, h)))
+}
+
+theorem sm_touched_0(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(s0.touched) = True): l.member(s1.touched) = True {
+    j(sym(sm_s1_touched(s0, y, n, s1, c)), λ q _ => l.member(q) = True,
+        sm_member_app_l(l, (meet_roles(s0, y, n, c.mp.ly, c.mp.ln)).touched, y.st.touched ++ n.st.touched,
+            sm_mr_touched(s0, y, n, y.st.touched ++ n.st.touched ++ c.mp.ly ++ c.mp.ln, s0, l, Inl(h))))
+}
+
+// ---------------------------------------------------------------------------
+// Writes after the join
+
+theorem sm_wrote_0(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(s0.wrote) = True): l.member(s1.wrote) = True {
+    j(sym(c.ms.wrote), λ q _ => l.member(q) = True, sm_member_app_l(l, s0.wrote, y.st.wrote ++ n.st.wrote, h))
+}
+
+theorem sm_wrote_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(y.st.wrote) = True): l.member(s1.wrote) = True {
+    j(sym(c.ms.wrote), λ q _ => l.member(q) = True, sm_member_app_r(l, s0.wrote, y.st.wrote ++ n.st.wrote, sm_member_app_l(l, y.st.wrote, n.st.wrote, h)))
+}
+
+theorem sm_wrote_n(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(n.st.wrote) = True): l.member(s1.wrote) = True {
+    j(sym(c.ms.wrote), λ q _ => l.member(q) = True, sm_member_app_r(l, s0.wrote, y.st.wrote ++ n.st.wrote, sm_member_app_r(l, y.st.wrote, n.st.wrote, h)))
+}
+
+fn SmWroteWhere(s0: CSt, y, n: Yd, l: Nat) → Type { (l.member(s0.wrote) = True) ∨ ((l.member(y.st.wrote) = True) ∨ (l.member(n.st.wrote) = True)) }
+
+theorem sm_wrote_split(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(s1.wrote) = True): SmWroteWhere(s0, y, n, l) {
+    have h1: (l.member(s0.wrote ++ y.st.wrote ++ n.st.wrote) = True) = j(c.ms.wrote, λ q _ => l.member(q) = True, h);
+    match sm_member_app_true(l, s0.wrote, y.st.wrote ++ n.st.wrote, h1) {
+        Inl(a) => Inl(a),
+        Inr(b) => Inr(sm_member_app_true(l, y.st.wrote, n.st.wrote, b)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CSt::yield_objs_apart`: no object yielded twice
+
+fn sm_yv(s: CSt, l: Nat, rest, seen: List<Nat>) → Bool {
+    match s.ents(l) {
+        Cons(e, Nil) => match e.mode {
+            Writing => !l.member(rest) && s.yield_objs_apart(rest, seen),
+            Reading => s.yield_objs_apart(rest, seen),
+        },
+        _ => s.yield_objs_apart(rest, seen),
+    }
+}
+
+fn sm_yb(s: CSt, l: Nat, rest, seen: List<Nat>, r: Role) → Bool {
+    match r {
+        KHold(o, _) => !o.member(seen) && s.yield_objs_apart(rest, Cons(o, seen)),
+        KView => sm_yv(s, l, rest, seen),
+        _ => s.yield_objs_apart(rest, seen),
+    }
+}
+
+theorem sm_yoa_unfold(s: CSt, l: Nat, rest, seen: List<Nat>): s.yield_objs_apart(Cons(l, rest), seen) = sm_yb(s, l, rest, seen, s.role(l)) { refl }
+
+theorem sm_yv_rest(s: CSt, l: Nat, rest, seen: List<Nat>, h: sm_yv(s, l, rest, seen) = True): s.yield_objs_apart(rest, seen) = True {
+    (match s.ents(l) as λ es => (match es {
+                Cons(e, Nil) => match e.mode { Writing => !l.member(rest) && s.yield_objs_apart(rest, seen), Reading => s.yield_objs_apart(rest, seen) },
+                _ => s.yield_objs_apart(rest, seen),
+            }) = True → s.yield_objs_apart(rest, seen) = True {
+        Nil => λ h1 => h1,
+        Cons(e, er) => match er as λ er2 => (match Cons(e, er2) {
+                    Cons(e1, Nil) => match e1.mode { Writing => !l.member(rest) && s.yield_objs_apart(rest, seen), Reading => s.yield_objs_apart(rest, seen) },
+                    _ => s.yield_objs_apart(rest, seen),
+                }) = True → s.yield_objs_apart(rest, seen) = True {
+            Cons(_, _) => λ h1 => h1,
+            Nil => match e.mode as λ md => (match md { Writing => !l.member(rest) && s.yield_objs_apart(rest, seen), Reading => s.yield_objs_apart(rest, seen) }) = True →
+                    s.yield_objs_apart(rest, seen) = True {
+                Writing => λ h1 => bool_and_r(!l.member(rest), s.yield_objs_apart(rest, seen), h1),
+                Reading => λ h1 => h1,
+            },
+        },
+    })(h)
+}
+
+record SmYStep(s: CSt, l0: Nat, rest, seen: List<Nat>) {
+    seen2: List<Nat>,
+    h2: s.yield_objs_apart(rest, seen2) = True,
+    sub: (x: Nat) → x.member(seen2) = False → x.member(seen) = False,
+    hold: (o: Nat) → (a: Acc) → s.role(l0) = KHold(o, a) → (o.member(seen) = False) ∧ (o.member(seen2) = True),
+}
+
+theorem sm_hold_obj_inj(o1, o2: Nat, a1, a2: Acc, h: KHold(o1, a1) = KHold(o2, a2)): (o1 = o2) ∧ (a1 = a2) {
+    ⟨cong_fn(λ (r: Role) => match r { KHold(o, _) => o, _ => o1 }, h), cong_fn(λ (r: Role) => match r { KHold(_, a) => a, _ => a1 }, h)⟩
+}
+
+theorem sm_yoa_step(s: CSt, l0: Nat, rest, seen: List<Nat>, h: s.yield_objs_apart(Cons(l0, rest), seen) = True): SmYStep(s, l0, rest, seen) {
+    (match s.role(l0) as λ r => s.role(l0) = r → sm_yb(s, l0, rest, seen, r) = True → SmYStep(s, l0, rest, seen) {
+        KHold(o0, a0) => λ er h1 => {
+            have ps = Bool::and_true_parts(!o0.member(seen), s.yield_objs_apart(rest, Cons(o0, seen)), h1);
+            SmYStep(seen2 := Cons(o0, seen), h2 := ps.right, sub := λ x hx => (sm_or_false(o0.same(x), x.member(seen), hx)).right,
+                hold := λ o a ho => {
+                    have eo = (sm_hold_obj_inj(o0, o, a0, a, trans(sym(er), ho))).left;
+                    ⟨j(eo, λ q _ => q.member(seen) = False, bool_not_true(o0.member(seen), ps.left)),
+                     j(eo, λ q _ => q.member(Cons(o0, seen)) = True, sm_or_l(o0.same(o0), o0.member(seen), o0.same_self()))⟩
+                })
+        },
+        KView => λ er h1 => SmYStep(seen2 := seen, h2 := sm_yv_rest(s, l0, rest, seen, h1), sub := λ x hx => hx, hold := λ o a ho => absurd(trans(sym(er), ho))),
+        KPlain => λ er h1 => SmYStep(seen2 := seen, h2 := h1, sub := λ x hx => hx, hold := λ o a ho => absurd(trans(sym(er), ho))),
+        KGone => λ er h1 => SmYStep(seen2 := seen, h2 := h1, sub := λ x hx => hx, hold := λ o a ho => absurd(trans(sym(er), ho))),
+    })(refl, trans(sym(sm_yoa_unfold(s, l0, rest, seen)), h))
+}
+
+theorem sm_lt_zero_absurd(k: Nat, h: k < 0): False { omega(h) }
+
+fn SmYQ(s: CSt, ls, seen: List<Nat>) → Type {
+    (i, l, o: Nat) → (a: Acc) → ls.nth(i) = Some(l) → s.role(l) = KHold(o, a) →
+        (o.member(seen) = False) ∧ ((jj, l2: Nat) → (a2: Acc) → i < jj → ls.nth(jj) = Some(l2) → s.role(l2) = KHold(o, a2) → False)
+}
+
+theorem sm_yoa(s: CSt, ls: List<Nat>): (seen: List<Nat>) → s.yield_objs_apart(ls, seen) = True → SmYQ(s, ls, seen) {
+    match ls {
+        Nil => λ seen _ i l o a hi _ => match i as λ i0 => (Nil: List<Nat>).nth(i0) = Some(l) → (o.member(seen) = False) ∧ ((jj, l2: Nat) → (a2: Acc) → i0 < jj → (Nil: List<Nat>).nth(jj) = Some(l2) → s.role(l2) = KHold(o, a2) → False) {
+            Zero => λ q => absurd(q), Succ(_) => λ q => absurd(q),
+        }(hi),
+        Cons(l0, rest) => λ seen h => {
+            have st = sm_yoa_step(s, l0, rest, seen, h);
+            have ih = sm_yoa(s, rest, st.seen2, st.h2);
+            λ i l o a hi ro => match i as λ i0 => (Cons(l0, rest)).nth(i0) = Some(l) →
+                    (o.member(seen) = False) ∧ ((jj, l2: Nat) → (a2: Acc) → i0 < jj → (Cons(l0, rest)).nth(jj) = Some(l2) → s.role(l2) = KHold(o, a2) → False) {
+                Zero => λ h0 => {
+                    have el: (l0 = l) = Option::some_inj(l0, l, h0);
+                    have hd = st.hold(o, a, j(sym(el), λ q _ => s.role(q) = KHold(o, a), ro));
+                    ⟨hd.left, λ jj l2 a2 lt hj r2 => match jj as λ j0 => 0 < j0 → (Cons(l0, rest)).nth(j0) = Some(l2) → False {
+                        Zero => λ lt0 _ => sm_lt_zero_absurd(0, lt0),
+                        Succ(j1) => λ _ hj1 => absurd(trans(sym((ih(j1, l2, o, a2, hj1, r2)).left), hd.right)),
+                    }(lt, hj)⟩
+                },
+                Succ(i1) => λ h1 => {
+                    have q = ih(i1, l, o, a, h1, ro);
+                    ⟨st.sub(o, q.left), λ jj l2 a2 lt hj r2 => match jj as λ j0 => Succ(i1) < j0 → (Cons(l0, rest)).nth(j0) = Some(l2) → False {
+                        Zero => λ lt0 _ => sm_lt_zero_absurd(Succ(i1), lt0),
+                        Succ(j1) => λ lt1 hj1 => q.right(j1, l2, a2, msp_lt_of_succ_lt(i1, j1, lt1), hj1, r2),
+                    }(lt, hj)⟩
+                },
+            }(hi)
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Entries after the join, by where they come from
+
+theorem sm_out_not_lo(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, ex: SmFromOut(s0, y, n, c.mp.ly, c.mp.ln, ev), lt: ev.lvl < s0.na + s0.nd): False {
+    have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, ev, ex.proof.proof.right);
+    sm_ge_ne(ev.lvl, s0.na + s0.nd, lt, j(sym(oe.lvl), λ q _ => s0.na + s0.nd <= q, sm_ge_add(s0.na + s0.nd, oe.k)))
+}
+
+theorem sm_kept_alike(s0: CSt, y, n: Yd, s1: CSt, ly, ln: List<Nat>, ev: VEnt, kp: SmKept(s0, y, n, s1, ly, ln, ev)): ev.alike(kp.e) = True {
+    j(sym(kp.eq), λ q _ => q.alike(kp.e) = True, sm_alike_reflag(kp.e, kp.e.back && n.st.views.any_bit(λ f => kp.e.alike(f) && f.back)))
+}
+
+// A write entry after the join is the yes arm's write entry, with its parent
+// from before the join.
+record SmYW(s0: CSt, y: Yd, ev: VEnt) {
+    e: VEnt,
+    mem: Mem(e, y.st.views),
+    ew: e.mode = Writing,
+    obj: ev.obj = e.obj,
+    reg: ev.reg = e.reg,
+    at: ev.at = e.at,
+    par: ev.par = e.par,
+    plt: e.par < s0.na + s0.nd,
+}
+
+theorem sm_lt_trans(a, b, c: Nat, h1: a < b, h2: b < c): a < c { omega(h1, h2) }
+
+theorem sm_yw(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), w: ev.mode = Writing): SmYW(s0, y, ev) {
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inl(kp) => {
+            have eq = kp.eq;
+            have ew: (kp.e.mode = Writing) = trans(sym(cong_fn(λ (v: VEnt) => v.mode, eq)), w);
+            have vo = c.wfy.view_ok(kp.e, kp.mem_e);
+            have wl = vo.right.right.right.right.right(ew);
+            SmYW(e := kp.e, mem := kp.mem_e, ew := ew, obj := cong_fn(λ (v: VEnt) => v.obj, eq), reg := cong_fn(λ (v: VEnt) => v.reg, eq),
+                at := cong_fn(λ (v: VEnt) => v.at, eq), par := cong_fn(λ (v: VEnt) => v.par, eq), plt := sm_lt_trans(kp.e.par, kp.e.lvl, s0.na + s0.nd, wl.right, kp.lt))
+        },
+        Inr(ex) => {
+            have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, ev, ex.proof.proof.right);
+            match oe.case {
+                Inl(rd) => absurd(trans(sym(rd.mode), w)),
+                Inr(r2) => match r2 {
+                    Inl(rd) => absurd(trans(sym(rd.mode), w)),
+                    Inr(wr) => SmYW(e := wr.e, mem := wr.mem_e, ew := wr.ew, obj := wr.obj, reg := wr.reg, at := wr.at, par := wr.par, plt := wr.par_lt),
+                },
+            }
+        },
+    }
+}
+
+// An output held after the join: a minted object, or the object both arms hold.
+record SmOH(s0: CSt, y, n: Yd, ly, ln: List<Nat>, k: Nat, o: OutR, x: Nat) {
+    a: Nat,
+    ha: ly.nth(k) = Some(a),
+    lta: a < y.st.na + y.st.nd,
+    case: ((x = sm_N(s0, y, n, ly, ln, k)) ∧ (o.fresh = True)) ∨
+        Exists<Acc>(λ a1 => Exists<Acc>(λ a2 => (y.st.role(a) = KHold(x, a1)) ∧ ((sm_own_ok(a1, a2) = True) ∧ (o.cv.role = KHold(x, a1.min(a2)))))),
+}
+
+theorem sm_oh(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, o: OutR, hk: (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).nth(k) = Some(o),
+    x: Nat, acc: Acc, h: o.cv.role = KHold(x, acc)): SmOH(s0, y, n, c.mp.ly, c.mp.ln, k, o, x)
+{
+    have at = sm_at(s0, y, n, s1, c, k, o, hk);
+    match at.oc.case {
+        Inl(fl) => match fl.role { Inl(g) => absurd(trans(sym(h), g)), Inr(p) => absurd(trans(sym(h), p)) },
+        Inr(r1) => match r1 {
+            Inl(mi) => SmOH(a := at.a, ha := at.ha, lta := at.lta, case := Inl(⟨sym((sm_hold_obj_inj(sm_N(s0, y, n, c.mp.ly, c.mp.ln, k), x, mi.acc, acc, trans(sym(mi.role), h))).left), mi.fresh⟩)),
+            Inr(r2) => match r2 {
+                Inl(sa) => {
+                    have ex: (sa.o1 = x) = (sm_hold_obj_inj(sa.o1, x, sa.a1.min(sa.a2), acc, trans(sym(sa.role), h))).left;
+                    SmOH(a := at.a, ha := at.ha, lta := at.lta, case := Inr(Exists(sa.a1, Exists(sa.a2,
+                        ⟨j(ex, λ q _ => y.st.role(at.a) = KHold(q, sa.a1), sa.ry), ⟨sa.own, j(ex, λ q _ => o.cv.role = KHold(q, sa.a1.min(sa.a2)), sa.role)⟩⟩))))
+                },
+                Inr(r3) => match r3 {
+                    Inl(rd) => absurd(trans(sym(h), rd.role)),
+                    Inr(wr) => absurd(trans(sym(h), wr.role)),
+                },
+            },
+        },
+    }
+}
+
+theorem sm_pending_of(s: CSt, ev: VEnt, m: Mem(ev, s.views), w: ev.mode = Writing, b: ev.back = False): s.pending() = True {
+    list_any_bit_of(s.views, λ e => e.mode.writes() && !e.back, ev, m,
+        j(sym(w), λ md _ => (md.writes() && !ev.back) = True, j(sym(b), λ bb _ => (Writing.writes() && !bb) = True, refl)))
+}
+
+// ---------------------------------------------------------------------------
+// `ArmRel(s0, s1)`, field by field
+
+theorem sm_ar_nd_le(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s0.nd <= s1.nd {
+    j(sym(c.ms.nd), λ q _ => s0.nd <= q, sm_le_add(s0.nd, c.mp.ly.len()))
+}
+
+theorem sm_ar_nobj_le(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): s0.nobj <= s1.nobj {
+    sm_le_trans(s0.nobj, y.st.nobj, s1.nobj, c.ry.nobj_le, sm_ynobj_le(s0, y, n, s1, c))
+}
+
+theorem sm_ar_nf_sub(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), o: Nat, h: o.member(s0.non_fresh) = True): o.member(s1.non_fresh) = True {
+    j(sym(c.ms.non_fresh), λ q _ => o.member(q) = True, sm_member_app_l(o, s0.non_fresh, y.st.non_fresh ++ n.st.non_fresh ++ c.mp.os.non_fresh, h))
+}
+
+theorem sm_ar_wrote_touched(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, h: l.member(s1.wrote) = True, nw: l.member(s0.wrote) = False):
+    l.member(s1.touched) = True
+{
+    match sm_wrote_split(s0, y, n, s1, c, l, h) {
+        Inl(a) => absurd(trans(sym(nw), a)),
+        Inr(b) => match b {
+            Inl(hy) => sm_touched_y(s0, y, n, s1, c, l, c.ry.wrote_touched(l, hy, refl)),
+            Inr(hn) => sm_touched_n(s0, y, n, s1, c, l, c.rn.wrote_touched(l, hn, refl)),
+        },
+    }
+}
+
+theorem sm_ar_var_code(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd): (s1.var(l)).code = (s0.var(l)).code {
+    cong_fn(λ (cv: CVar) => cv.code, c.ms.var_old(l, lt))
+}
+
+theorem sm_ar_untouched(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd, h: l.member(s1.touched) = False): s1.var(l) = s0.var(l) {
+    have mf = sm_untouched_ls(s0, y, n, s1, c, l, lt, h);
+    trans(c.ms.var_old(l, lt),
+        j(sym(mf), λ b _ => CVar((s0.var(l)).code, match b { True => CSt::met_role(s0, y, n, l), False => s0.role(l) }) = s0.var(l), cvar_eta(s0.var(l))))
+}
+
+theorem sm_ar_ents_old(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd, v: s1.role(l) = KView):
+    All2Alike(s1.ents(l), s0.ents(l))
+{
+    have ag = sm_agree_view(s0, y, n, s1, c, l, lt, v);
+    j(sym(sm_s1_ents_view(s0, y, n, s1, c, l, lt, v)), λ q _ => All2Alike(q, s0.ents(l)),
+        sm_a2_trans((y.st.ents(l)).map(λ e => sm_reflag(n, e)), y.st.ents(l), s0.ents(l), sm_a2_reflag(n, y.st.ents(l)), c.ry.ents_old(l, lt, trans(ag.ey, v))))
+}
+
+theorem sm_ar_views_old(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), lt: ev.lvl < s0.na + s0.nd):
+    Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev.alike(ev0) = True))
+{
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inl(kp) => {
+            have ex = c.ry.views_old(kp.e, kp.mem_e, kp.lt);
+            Exists(ex.witness, ⟨ex.proof.left, sm_alike_trans(ev, kp.e, ex.witness, sm_kept_alike(s0, y, n, s1, c.mp.ly, c.mp.ln, ev, kp), ex.proof.right)⟩)
+        },
+        Inr(ex) => false_elim(sm_out_not_lo(s0, y, n, s1, c, ev, ex, lt)),
+    }
+}
+
+theorem sm_ar_wpar_i(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), w: ev.mode = Writing, plt: ev.par < s0.na + s0.nd):
+    ¬(s0.role(ev.par) = KPlain)
+{
+    have yw = sm_yw(s0, y, n, s1, c, ev, m, w);
+    j(sym(yw.par), λ q _ => ¬(s0.role(q) = KPlain), c.ry.wpar_i(yw.e, yw.mem, yw.ew, yw.plt))
+}
+
+theorem sm_ar_wpar_j(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), w: ev.mode = Writing, plt: ev.par < s0.na + s0.nd,
+    g: s0.role(ev.par) = KGone): Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev0.mode = Writing) ∧ (ev0.par = ev.par))
+{
+    have yw = sm_yw(s0, y, n, s1, c, ev, m, w);
+    have ex = c.ry.wpar_j(yw.e, yw.mem, yw.ew, yw.plt, j(yw.par, λ q _ => s0.role(q) = KGone, g));
+    Exists(ex.witness, ⟨ex.proof.left, ⟨ex.proof.right.left, trans(ex.proof.right.right, sym(yw.par))⟩⟩)
+}
+
+theorem sm_ar_atoms_unwritten(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), lt: ev.lvl < s0.na + s0.nd, a: Nat,
+    ma: Mem(a, Steps::lvls(ev.reg)) ∨ Mem(a, Steps::lvls(ev.at)), wa: a.member(s1.wrote) = True): a.member(s0.wrote) = True
+{
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inr(ex) => false_elim(sm_out_not_lo(s0, y, n, s1, c, ev, ex, lt)),
+        Inl(kp) => {
+            have eq = kp.eq;
+            have er: (ev.reg = kp.e.reg) = cong_fn(λ (v: VEnt) => v.reg, eq);
+            have ea: (ev.at = kp.e.at) = cong_fn(λ (v: VEnt) => v.at, eq);
+            have ma_e: (Mem(a, Steps::lvls(kp.e.reg)) ∨ Mem(a, Steps::lvls(kp.e.at))) = match ma {
+                Inl(q) => Inl(j(er, λ z _ => Mem(a, Steps::lvls(z)), q)),
+                Inr(q) => Inr(j(ea, λ z _ => Mem(a, Steps::lvls(z)), q)),
+            };
+            have pf = vent_alike_parts(kp.e, kp.f, kp.ef);
+            have ma_f: (Mem(a, Steps::lvls(kp.f.reg)) ∨ Mem(a, Steps::lvls(kp.f.at))) = match ma_e {
+                Inl(q) => Inl(j(pf.right.right.left, λ z _ => Mem(a, Steps::lvls(z)), q)),
+                Inr(q) => Inr(j(pf.right.right.right.right.right, λ z _ => Mem(a, Steps::lvls(z)), q)),
+            };
+            match sm_wrote_split(s0, y, n, s1, c, a, wa) {
+                Inl(w0) => w0,
+                Inr(b) => match b {
+                    Inl(wy) => absurd(c.ry.atoms_unwritten(kp.e, kp.mem_e, kp.lt, a, ma_e, wy)),
+                    Inr(wn) => absurd(c.rn.atoms_unwritten(kp.f, kp.mem_f, j(pf.left, λ q _ => q < s0.na + s0.nd, kp.lt), a, ma_f, wn)),
+                },
+            }
+        },
+    }
+}
+
+theorem sm_ar_unbacked_to_par(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev0: VEnt, m0: Mem(ev0, s0.views), w: ev0.mode = Writing, b: ev0.back = False):
+    (ev0.par.member(s1.wrote) = True) ∨ Exists<VEnt>(λ ev => Mem(ev, s1.views) ∧ (ev.alike(ev0) = True) ∧ (ev.back = False))
+{
+    match c.ry.unbacked_to_par(ev0, m0, w, b) {
+        Inl(p) => Inl(sm_wrote_y(s0, y, n, s1, c, ev0.par, p)),
+        Inr(ex) => {
+            have pa = vent_alike_parts(ex.witness, ev0, ex.proof.right.left);
+            absurd(trans(sym(c.npy), sm_pending_of(y.st, ex.witness, ex.proof.left, trans(pa.right.right.right.left, w), ex.proof.right.right)))
+        },
+    }
+}
+
+theorem sm_arm_wrote_new(s0, s: CSt, r: ArmRel(s0.arm(), s), np: s.pending() = False, ev0: VEnt, m0: Mem(ev0, s0.views), w: ev0.mode = Writing,
+    h: ev0.lvl.member(s.wrote) = True): ev0.par.member(s.wrote) = True
+{
+    match r.wrote_new_to_par(ev0, m0, w, refl, h) {
+        Inl(p) => p,
+        Inr(ex) => {
+            have pa = vent_alike_parts(ex.witness, ev0, ex.proof.right.left);
+            absurd(trans(sym(np), sm_pending_of(s, ex.witness, ex.proof.left, trans(pa.right.right.right.left, w), ex.proof.right.right)))
+        },
+    }
+}
+
+theorem sm_ar_wrote_new_to_par(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev0: VEnt, m0: Mem(ev0, s0.views), w: ev0.mode = Writing,
+    nw: ev0.lvl.member(s0.wrote) = False, h: ev0.lvl.member(s1.wrote) = True):
+    (ev0.par.member(s1.wrote) = True) ∨ Exists<VEnt>(λ ev => Mem(ev, s1.views) ∧ (ev.alike(ev0) = True) ∧ (ev.back = False))
+{
+    match sm_wrote_split(s0, y, n, s1, c, ev0.lvl, h) {
+        Inl(a) => absurd(trans(sym(nw), a)),
+        Inr(b) => match b {
+            Inl(hy) => Inl(sm_wrote_y(s0, y, n, s1, c, ev0.par, sm_arm_wrote_new(s0, y.st, c.ry, c.npy, ev0, m0, w, hy))),
+            Inr(hn) => Inl(sm_wrote_n(s0, y, n, s1, c, ev0.par, sm_arm_wrote_new(s0, n.st, c.rn, c.npn, ev0, m0, w, hn))),
+        },
+    }
+}
+
+theorem sm_ar_wrote_live(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd, h: l.member(s1.wrote) = True, nw: l.member(s0.wrote) = False):
+    ¬(s0.role(l) = KGone)
+{
+    match sm_wrote_split(s0, y, n, s1, c, l, h) {
+        Inl(a) => absurd(trans(sym(nw), a)),
+        Inr(b) => match b {
+            Inl(hy) => c.ry.wrote_live(l, lt, hy, refl),
+            Inr(hn) => c.rn.wrote_live(l, lt, hn, refl),
+        },
+    }
+}
+
+theorem sm_ar_wrote_not_read(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev0: VEnt, m0: Mem(ev0, s0.views), r: ev0.mode = Reading,
+    h: ev0.lvl.member(s1.wrote) = True): ev0.lvl.member(s0.wrote) = True
+{
+    match sm_wrote_split(s0, y, n, s1, c, ev0.lvl, h) {
+        Inl(a) => a,
+        Inr(b) => match b {
+            Inl(hy) => absurd(c.ry.wrote_not_read(ev0, m0, r, hy)),
+            Inr(hn) => absurd(c.rn.wrote_not_read(ev0, m0, r, hn)),
+        },
+    }
+}
+
+theorem sm_ar_par_gone_origin(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), plt: ev.par < s0.na + s0.nd, g: s0.role(ev.par) = KGone):
+    Exists<VEnt>(λ c0 => Mem(c0, s0.views) ∧ (c0.par = ev.par))
+{
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inl(kp) => {
+            have ep: (ev.par = kp.e.par) = cong_fn(λ (v: VEnt) => v.par, kp.eq);
+            have ex = c.ry.par_gone_origin(kp.e, kp.mem_e, j(ep, λ q _ => q < s0.na + s0.nd, plt), j(ep, λ q _ => s0.role(q) = KGone, g));
+            Exists(ex.witness, ⟨ex.proof.left, trans(ex.proof.right, sym(ep))⟩)
+        },
+        Inr(ex) => {
+            have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, ev, ex.proof.proof.right);
+            have rd_gone: ((rp: ((ev.par < s0.na + s0.nd) ∧ (s1.role(ev.par) = KView)) ∨ (ev.par = ev.lvl)) → False) = λ rp => match rp {
+                Inl(pv) => sm_view_ne_gone(trans(sym(sm_post_view_inv(s0, y, n, s1, c, ev.par, pv.left, pv.right)), g)),
+                Inr(pl) => sm_ge_ne(ev.par, s0.na + s0.nd, plt, j(sym(trans(pl, oe.lvl)), λ q _ => s0.na + s0.nd <= q, sm_ge_add(s0.na + s0.nd, oe.k))),
+            };
+            match oe.case {
+                Inl(rd) => false_elim(rd_gone(rd.par)),
+                Inr(r2) => match r2 {
+                    Inl(rd) => false_elim(rd_gone(rd.par)),
+                    Inr(wr) => {
+                        have ex2 = c.ry.par_gone_origin(wr.e, wr.mem_e, wr.par_lt, j(wr.par, λ q _ => s0.role(q) = KGone, g));
+                        Exists(ex2.witness, ⟨ex2.proof.left, trans(ex2.proof.right, sym(wr.par))⟩)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A view from before the join with a child, gone after it
+
+theorem sm_has_children(s: CSt, l: Nat, e: VEnt, m: Mem(e, s.views), ep: e.par = l, ne: ¬(e.lvl = l)): s.has_children(l) = True {
+    list_any_bit_of(s.views, λ x => x.par.same(l) && !x.lvl.same(l), e, m,
+        Bool::and_true_of(e.par.same(l), !e.lvl.same(l), j(ep, λ q _ => e.par.same(q) = True, e.par.same_self()), bool_not_false(e.lvl.same(l), nat_same_ne(e.lvl, l, ne))))
+}
+
+// A yielded level that is a view in its arm is childless there.
+theorem sm_childless_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), p: Nat, h: p.member(c.mp.ly) = True, v: y.st.role(p) = KView): y.st.has_children(p) = False {
+    have ex = rt_mem_nth(c.mp.ly, p, nat_member_mem(p, c.mp.ly, h));
+    let t = ex.witness;
+    have tl: (t < (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).len()) = j(sym(c.osp.len_l), λ q _ => t < q, list_nth_some_lt(c.mp.ly, t, p, ex.proof));
+    have exo = list_lt_nth_some(sm_L(s0, y, n, c.mp.ly, c.mp.ln), t, tl);
+    have at = sm_at(s0, y, n, s1, c, t, exo.witness, exo.proof);
+    have ea: (at.a = p) = Option::some_inj(at.a, p, trans(sym(at.ha), ex.proof));
+    j(ea, λ q _ => y.st.has_children(q) = False, at.oc.chy(j(sym(ea), λ q _ => y.st.role(q) = KView, v)))
+}
+
+theorem sm_childless_n(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), p: Nat, h: p.member(c.mp.ln) = True, v: n.st.role(p) = KView): n.st.has_children(p) = False {
+    have ex = rt_mem_nth(c.mp.ln, p, nat_member_mem(p, c.mp.ln, h));
+    let t = ex.witness;
+    have tl0: (t < c.mp.ly.len()) = j(c.osp.len_n, λ q _ => t < q, list_nth_some_lt(c.mp.ln, t, p, ex.proof));
+    have tl: (t < (sm_L(s0, y, n, c.mp.ly, c.mp.ln)).len()) = j(sym(c.osp.len_l), λ q _ => t < q, tl0);
+    have exo = list_lt_nth_some(sm_L(s0, y, n, c.mp.ly, c.mp.ln), t, tl);
+    have at = sm_at(s0, y, n, s1, c, t, exo.witness, exo.proof);
+    have eb: (at.b = p) = Option::some_inj(at.b, p, trans(sym(at.hb), ex.proof));
+    j(eb, λ q _ => n.st.has_children(q) = False, at.oc.chn(j(sym(eb), λ q _ => n.st.role(q) = KView, v)))
+}
+
+// Both arms keep a view `p` from before the join with a child each; if it is
+// gone after the join, an arm wrote it.
+theorem sm_core(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), p: Nat, plt: p < s0.na + s0.nd, v0: s0.role(p) = KView, g: s1.role(p) = KGone,
+    vy: y.st.role(p) = KView, vn: n.st.role(p) = KView,
+    e: VEnt, me: Mem(e, y.st.views), ep: e.par = p, el: ¬(e.lvl = p),
+    f: VEnt, mf: Mem(f, n.st.views), fp: f.par = p, fl: ¬(f.lvl = p)): p.member(s1.wrote) = True
+{
+    have chy = sm_has_children(y.st, p, e, me, ep, el);
+    have chn = sm_has_children(n.st, p, f, mf, fp, fl);
+    have gw: ((sm_mr_cond(y, n, p) = True) ∨ ((((y.st.role(p)).same(n.st.role(p))) = False) ∨ ((y.st.role(p) = KGone) ∨ ((y.st.role(p) = KView) ∧ (sm_mr_check(y, n, p) = False))))) =
+        sm_post_gone(s0, y, n, s1, c, p, plt, v0, g);
+    match gw {
+        Inl(ct0) => {
+          have ct: ((p.member(y.lvls()) = True) ∨ ((p.member(n.lvls()) = True) ∨ ((p.member(y.st.wrote) = True) ∨ (p.member(n.st.wrote) = True)))) = sm_cond_true(y, n, p, ct0);
+          match ct {
+            Inl(hy) => absurd(trans(sym(chy), sm_childless_y(s0, y, n, s1, c, p, j(sm_ylvls(s0, y, n, s1, c), λ q _ => p.member(q) = True, hy), vy))),
+            Inr(c2) => match c2 {
+                Inl(hn) => absurd(trans(sym(chn), sm_childless_n(s0, y, n, s1, c, p, j(sm_nlvls(s0, y, n, s1, c), λ q _ => p.member(q) = True, hn), vn))),
+                Inr(c3) => match c3 {
+                    Inl(wy) => sm_wrote_y(s0, y, n, s1, c, p, wy),
+                    Inr(wn) => sm_wrote_n(s0, y, n, s1, c, p, wn),
+                },
+            },
+          }
+        },
+        Inr(w2) => match w2 {
+            Inl(sf) => absurd(trans(sym(sf), j(sym(vn), λ q _ => (y.st.role(p)).same(q) = True, j(sym(vy), λ q _ => q.same(KView) = True, refl)))),
+            Inr(w3) => match w3 {
+                Inl(yg) => absurd(trans(sym(vy), yg)),
+                Inr(w4) => absurd(trans(sym(w4.right), sm_a2_check(y.st.ents(p), n.st.ents(p), s0.ents(p), c.ry.ents_old(p, plt, vy), c.rn.ents_old(p, plt, vn)))),
+            },
+        },
+    }
+}
+
+theorem sm_ar_par_kept_old(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), cc: VEnt, m: Mem(cc, s1.views), clt: cc.lvl < s0.na + s0.nd, plt: cc.par < s0.na + s0.nd,
+    ne: ¬(cc.par = cc.lvl), v0: s0.role(cc.par) = KView, g: s1.role(cc.par) = KGone): cc.par.member(s1.wrote) = True
+{
+    match sm_s1_mem(s0, y, n, s1, c, cc, m) {
+        Inr(ex) => false_elim(sm_out_not_lo(s0, y, n, s1, c, cc, ex, clt)),
+        Inl(kp) => {
+            let p = cc.par;
+            let e = kp.e;
+            let f = kp.f;
+            have ep: (e.par = p) = sym(cong_fn(λ (v: VEnt) => v.par, kp.eq));
+            have elv: (e.lvl = cc.lvl) = sym(cong_fn(λ (v: VEnt) => v.lvl, kp.eq));
+            have pf = vent_alike_parts(e, f, kp.ef);
+            have fp: (f.par = p) = trans(sym(pf.right.right.right.right.left), ep);
+            have flv: (f.lvl = cc.lvl) = trans(sym(pf.left), elv);
+            have ne_e: ¬(e.lvl = p) = λ q => ne(sym(trans(sym(elv), q)));
+            have ne_f: ¬(f.lvl = p) = λ q => ne(sym(trans(sym(flv), q)));
+            have elt: (e.lvl < s0.na + s0.nd) = kp.lt;
+            have flt: (f.lvl < s0.na + s0.nd) = j(sym(flv), λ q _ => q < s0.na + s0.nd, clt);
+            match sm_arm_sub_y(s0, y, n, s1, c, p, plt) {
+                Inr(yg) => sm_wrote_y(s0, y, n, s1, c, p, j(ep, λ q _ => q.member(y.st.wrote) = True,
+                    c.ry.par_kept_old(e, kp.mem_e, elt, j(sym(ep), λ q _ => q < s0.na + s0.nd, plt), λ q => ne_e(trans(sym(q), ep)),
+                        j(sym(ep), λ q _ => s0.role(q) = KView, v0), j(sym(ep), λ q _ => y.st.role(q) = KGone, yg)))),
+                Inl(ys) => match sm_arm_sub_n(s0, y, n, s1, c, p, plt) {
+                    Inr(ng) => sm_wrote_n(s0, y, n, s1, c, p, j(fp, λ q _ => q.member(n.st.wrote) = True,
+                        c.rn.par_kept_old(f, kp.mem_f, flt, j(sym(fp), λ q _ => q < s0.na + s0.nd, plt), λ q => ne_f(trans(sym(q), fp)),
+                            j(sym(fp), λ q _ => s0.role(q) = KView, v0), j(sym(fp), λ q _ => n.st.role(q) = KGone, ng)))),
+                    Inl(ns) => sm_core(s0, y, n, s1, c, p, plt, v0, g, trans(ys, v0), trans(ns, v0), e, kp.mem_e, ep, ne_e, f, kp.mem_f, fp, ne_f),
+                },
+            }
+        },
+    }
+}
+
+fn SmNewOk(s0: CSt, p: Nat, w: List<Nat>) → Type {
+    (p.member(w) = True) ∨ Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev0.lvl = p) ∧ (ev0.par = p))
+}
+
+// An arm's entry that is its own parent's level has its origin in `s0`.
+theorem sm_arm_self(s0, s: CSt, r: ArmRel(s0.arm(), s), x: VEnt, mx: Mem(x, s.views), p: Nat, xp: x.par = p, plt: p < s0.na + s0.nd, xl: x.lvl = p):
+    Exists<VEnt>(λ ev0 => Mem(ev0, s0.views) ∧ (ev0.lvl = p) ∧ (ev0.par = p))
+{
+    have ex = r.views_old(x, mx, j(sym(xl), λ q _ => q < s0.na + s0.nd, plt));
+    have pa = vent_alike_parts(x, ex.witness, ex.proof.right);
+    Exists(ex.witness, ⟨ex.proof.left, ⟨trans(sym(pa.left), xl), trans(sym(pa.right.right.right.right.left), xp)⟩⟩)
+}
+
+theorem sm_arm_child_new(s0, s: CSt, r: ArmRel(s0.arm(), s), x: VEnt, mx: Mem(x, s.views), p: Nat, xp: x.par = p, plt: p < s0.na + s0.nd,
+    v0: s0.role(p) = KView, ag: s.role(p) = KGone): SmNewOk(s0, p, s.wrote)
+{
+    match Nat::dec(x.lvl, p) {
+        Inl(xl) => Inr(sm_arm_self(s0, s, r, x, mx, p, xp, plt, xl)),
+        Inr(nl) => match r.par_kept_new(x, mx, j(sym(xp), λ q _ => q < s0.na + s0.nd, plt), λ q => nl(trans(sym(q), xp)),
+                j(sym(xp), λ q _ => s0.role(q) = KView, v0), j(sym(xp), λ q _ => s.role(q) = KGone, ag)) {
+            Inl(w) => Inl(j(xp, λ q _ => q.member(s.wrote) = True, w)),
+            Inr(ex) => Inr(Exists(ex.witness, ⟨ex.proof.left, ⟨trans(ex.proof.right.left, xp), trans(ex.proof.right.right, xp)⟩⟩)),
+        },
+    }
+}
+
+theorem sm_newok_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), p: Nat, h: SmNewOk(s0, p, y.st.wrote)): SmNewOk(s0, p, s1.wrote) {
+    match h { Inl(w) => Inl(sm_wrote_y(s0, y, n, s1, c, p, w)), Inr(ex) => Inr(ex) }
+}
+
+theorem sm_newok_n(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), p: Nat, h: SmNewOk(s0, p, n.st.wrote)): SmNewOk(s0, p, s1.wrote) {
+    match h { Inl(w) => Inl(sm_wrote_n(s0, y, n, s1, c, p, w)), Inr(ex) => Inr(ex) }
+}
+
+theorem sm_ar_par_kept_new(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), cc: VEnt, m: Mem(cc, s1.views), plt: cc.par < s0.na + s0.nd,
+    ne: ¬(cc.par = cc.lvl), v0: s0.role(cc.par) = KView, g: s1.role(cc.par) = KGone): SmNewOk(s0, cc.par, s1.wrote)
+{
+    let p = cc.par;
+    match sm_s1_mem(s0, y, n, s1, c, cc, m) {
+        Inl(kp) => Inl(sm_ar_par_kept_old(s0, y, n, s1, c, cc, m, j(sym(cong_fn(λ (v: VEnt) => v.lvl, kp.eq)), λ q _ => q < s0.na + s0.nd, kp.lt), plt, ne, v0, g)),
+        Inr(ex) => {
+            have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, cc, ex.proof.proof.right);
+            have rd_no: ((rp: ((cc.par < s0.na + s0.nd) ∧ (s1.role(cc.par) = KView)) ∨ (cc.par = cc.lvl)) → False) = λ rp => match rp {
+                Inl(pv) => sm_view_ne_gone(trans(sym(pv.right), g)),
+                Inr(pl) => ne(pl),
+            };
+            match oe.case {
+                Inl(rd) => false_elim(rd_no(rd.par)),
+                Inr(r2) => match r2 {
+                    Inl(rd) => false_elim(rd_no(rd.par)),
+                    Inr(wr) => {
+                        have ep: (wr.e.par = p) = sym(wr.par);
+                        have fp: (wr.f.par = p) = trans(wr.fpar, ep);
+                        match sm_arm_sub_y(s0, y, n, s1, c, p, plt) {
+                            Inr(yg) => sm_newok_y(s0, y, n, s1, c, p, sm_arm_child_new(s0, y.st, c.ry, wr.e, wr.mem_e, p, ep, plt, v0, yg)),
+                            Inl(ys) => match sm_arm_sub_n(s0, y, n, s1, c, p, plt) {
+                                Inr(ng) => sm_newok_n(s0, y, n, s1, c, p, sm_arm_child_new(s0, n.st, c.rn, wr.f, wr.mem_f, p, fp, plt, v0, ng)),
+                                Inl(ns) => match Nat::dec(wr.e.lvl, p) {
+                                    Inl(xl) => Inr(sm_arm_self(s0, y.st, c.ry, wr.e, wr.mem_e, p, ep, plt, xl)),
+                                    Inr(nle) => match Nat::dec(wr.f.lvl, p) {
+                                        Inl(xl) => Inr(sm_arm_self(s0, n.st, c.rn, wr.f, wr.mem_f, p, fp, plt, xl)),
+                                        Inr(nlf) => Inl(sm_core(s0, y, n, s1, c, p, plt, v0, g, trans(ys, v0), trans(ns, v0), wr.e, wr.mem_e, ep, nle, wr.f, wr.mem_f, fp, nlf)),
+                                    },
+                                },
+                            },
+                        }
+                    },
+                },
+            }
+        },
+    }
+}
+
+theorem sm_arm_rel(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): ArmRel(s0, s1) {
+    ArmRel(
+        na := c.ms.na,
+        nd_le := sm_ar_nd_le(s0, y, n, s1, c),
+        nobj_le := sm_ar_nobj_le(s0, y, n, s1, c),
+        nf_sub := λ o h => sm_ar_nf_sub(s0, y, n, s1, c, o, h),
+        wrote_sub := λ l h => sm_wrote_0(s0, y, n, s1, c, l, h),
+        touched_sub := λ l h => sm_touched_0(s0, y, n, s1, c, l, h),
+        wrote_touched := λ l h nw => sm_ar_wrote_touched(s0, y, n, s1, c, l, h, nw),
+        var_code := λ l lt => sm_ar_var_code(s0, y, n, s1, c, l, lt),
+        role_sub := λ l lt => sm_post_sub(s0, y, n, s1, c, l, lt),
+        untouched := λ l lt h => sm_ar_untouched(s0, y, n, s1, c, l, lt, h),
+        ents_old := λ l lt v => sm_ar_ents_old(s0, y, n, s1, c, l, lt, v),
+        views_old := λ ev m lt => sm_ar_views_old(s0, y, n, s1, c, ev, m, lt),
+        wpar_i := λ ev m w plt => sm_ar_wpar_i(s0, y, n, s1, c, ev, m, w, plt),
+        wpar_j := λ ev m w plt g => sm_ar_wpar_j(s0, y, n, s1, c, ev, m, w, plt, g),
+        atoms_unwritten := λ ev m lt a ma wa => sm_ar_atoms_unwritten(s0, y, n, s1, c, ev, m, lt, a, ma, wa),
+        unbacked_to_par := λ ev0 m0 w b => sm_ar_unbacked_to_par(s0, y, n, s1, c, ev0, m0, w, b),
+        wrote_new_to_par := λ ev0 m0 w nw h => sm_ar_wrote_new_to_par(s0, y, n, s1, c, ev0, m0, w, nw, h),
+        wrote_live := λ l lt h nw => sm_ar_wrote_live(s0, y, n, s1, c, l, lt, h, nw),
+        wrote_not_read := λ ev0 m0 r h => sm_ar_wrote_not_read(s0, y, n, s1, c, ev0, m0, r, h),
+        par_kept_old := λ cc m clt plt ne v0 g => sm_ar_par_kept_old(s0, y, n, s1, c, cc, m, clt, plt, ne, v0, g),
+        par_kept_new := λ cc m plt ne v0 g => sm_ar_par_kept_new(s0, y, n, s1, c, cc, m, plt, ne, v0, g),
+        par_gone_origin := λ cc m plt g => sm_ar_par_gone_origin(s0, y, n, s1, c, cc, m, plt, g),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// `CStWf(s1)`: entries
+
+fn SmVO(s: CSt, ev: VEnt) → Type {
+    (ev.lvl < s.na + s.nd) ∧
+    (s.role(ev.lvl) = KView) ∧
+    (ev.obj < s.nobj) ∧
+    (ev.par <= ev.lvl) ∧
+    ((a: Nat) → (Mem(a, Steps::lvls(ev.reg)) ∨ Mem(a, Steps::lvls(ev.at))) → (a < s.na + s.nd) ∧ (s.role(a) = KPlain)) ∧
+    (ev.mode = Writing → (s.ents(ev.lvl) = [ev]) ∧ (ev.par < ev.lvl))
+}
+
+theorem sm_lt_top(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd): l < s1.na + s1.nd {
+    j(sym(sm_s1_top(s0, y, n, s1, c)), λ q _ => l < q, sm_lt_le(l, s0.na + s0.nd, s0.na + s0.nd + c.mp.ly.len(), lt, sm_le_add(s0.na + s0.nd, c.mp.ly.len())))
+}
+
+theorem sm_lt_add(b, k, m: Nat, h: k < m): b + k < b + m { omega(h) }
+
+theorem sm_out_top(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, klt: k < c.mp.ly.len()): s0.na + s0.nd + k < s1.na + s1.nd {
+    j(sym(sm_s1_top(s0, y, n, s1, c)), λ q _ => s0.na + s0.nd + k < q, sm_lt_add(s0.na + s0.nd, k, c.mp.ly.len(), klt))
+}
+
+theorem sm_atom_plain_0(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), a: Nat, alt: a < s0.na + s0.nd, p0: s0.role(a) = KPlain):
+    (a < s1.na + s1.nd) ∧ (s1.role(a) = KPlain)
+{
+    ⟨sm_lt_top(s0, y, n, s1, c, a, alt), sm_post_plain(s0, y, n, s1, c, a, alt, p0)⟩
+}
+
+theorem sm_arm_plain(s0, s: CSt, r: ArmRel(s0.arm(), s), a: Nat, alt: a < s0.na + s0.nd, p: s.role(a) = KPlain): s0.role(a) = KPlain {
+    match r.role_sub(a, alt) { Inl(q) => trans(sym(q), p), Inr(q) => absurd(trans(sym(p), q)) }
+}
+
+theorem sm_below_lt(e: VEnt, base: Nat, w: List<Nat>, h: e.atoms_below(base, w) = True, a: Nat, ma: Mem(a, Steps::lvls(e.reg)) ∨ Mem(a, Steps::lvls(e.at))): a < base {
+    have ps = Bool::and_true_parts(Steps::lvls(e.reg).all_bit(λ x => (x + 1).leb(base) && !x.member(w)), Steps::lvls(e.at).all_bit(λ x => (x + 1).leb(base) && !x.member(w)), h);
+    match ma {
+        Inl(m) => cp_lt_of_leb(a, base, bool_and_l((a + 1).leb(base), !a.member(w), list_all_bit_mem(Steps::lvls(e.reg), λ x => (x + 1).leb(base) && !x.member(w), ps.left, a, m))),
+        Inr(m) => cp_lt_of_leb(a, base, bool_and_l((a + 1).leb(base), !a.member(w), list_all_bit_mem(Steps::lvls(e.at), λ x => (x + 1).leb(base) && !x.member(w), ps.right, a, m))),
+    }
+}
+
+// The atoms of an entry viewing through an arm's entry `e` are plain after the join.
+theorem sm_atoms_arm(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), arm: CSt, wfa: CStWf(arm), ra: ArmRel(s0.arm(), arm), e: VEnt, me: Mem(e, arm.views),
+    below: e.atoms_below(s0.na + s0.nd, arm.wrote) = True, ev: VEnt, er: ev.reg = e.reg, ea: ev.at = e.at):
+    (a: Nat) → (Mem(a, Steps::lvls(ev.reg)) ∨ Mem(a, Steps::lvls(ev.at))) → (a < s1.na + s1.nd) ∧ (s1.role(a) = KPlain)
+{
+    λ a ma => {
+        have ma_e: (Mem(a, Steps::lvls(e.reg)) ∨ Mem(a, Steps::lvls(e.at))) = match ma {
+            Inl(q) => Inl(j(er, λ z _ => Mem(a, Steps::lvls(z)), q)),
+            Inr(q) => Inr(j(ea, λ z _ => Mem(a, Steps::lvls(z)), q)),
+        };
+        have alt = sm_below_lt(e, s0.na + s0.nd, arm.wrote, below, a, ma_e);
+        have pa = (wfa.view_ok(e, me)).right.right.right.right.left(a, ma_e);
+        sm_atom_plain_0(s0, y, n, s1, c, a, alt, sm_arm_plain(s0, arm, ra, a, alt, pa.right))
+    }
+}
+
+theorem sm_singleton_keep(n: Yd, roles: CSt, e: VEnt, kp: sm_keep(roles, n, e) = True):
+    (([e]).filter(λ x => sm_keep(roles, n, x))).map(λ x => sm_reflag(n, x)) = [sm_reflag(n, e)]
+{
+    j(sym(kp), λ b _ => (match b { True => Cons(e, (Nil: List<VEnt>)), False => (Nil: List<VEnt>) }).map(λ x => sm_reflag(n, x)) = [sm_reflag(n, e)], refl)
+}
+
+theorem sm_le_of_lt(a, b: Nat, h: a < b): a <= b { omega(h) }
+
+theorem sm_vo_kept(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, kp: SmKept(s0, y, n, s1, c.mp.ly, c.mp.ln, ev)): SmVO(s1, ev) {
+    let e = kp.e;
+    have eq = kp.eq;
+    have el: (ev.lvl = e.lvl) = cong_fn(λ (v: VEnt) => v.lvl, eq);
+    have vo = c.wfy.view_ok(e, kp.mem_e);
+    have ex0 = c.ry.views_old(e, kp.mem_e, kp.lt);
+    have pa0 = vent_alike_parts(e, ex0.witness, ex0.proof.right);
+    have vo0 = c.wf0.view_ok(ex0.witness, ex0.proof.left);
+    ⟨j(sym(el), λ q _ => q < s1.na + s1.nd, sm_lt_top(s0, y, n, s1, c, e.lvl, kp.lt)),
+     ⟨j(sym(el), λ q _ => s1.role(q) = KView, kp.view),
+      ⟨j(sym(cong_fn(λ (v: VEnt) => v.obj, eq)), λ q _ => q < s1.nobj, sm_lt_le(e.obj, y.st.nobj, s1.nobj, vo.right.right.left, sm_ynobj_le(s0, y, n, s1, c))),
+       ⟨j(sym(cong_fn(λ (v: VEnt) => v.par, eq)), λ q _ => q <= ev.lvl, j(sym(el), λ q _ => e.par <= q, vo.right.right.right.left)),
+        ⟨λ a ma => {
+            have ma0: (Mem(a, Steps::lvls(ex0.witness.reg)) ∨ Mem(a, Steps::lvls(ex0.witness.at))) = match ma {
+                Inl(q) => Inl(j(trans(cong_fn(λ (v: VEnt) => v.reg, eq), pa0.right.right.left), λ z _ => Mem(a, Steps::lvls(z)), q)),
+                Inr(q) => Inr(j(trans(cong_fn(λ (v: VEnt) => v.at, eq), pa0.right.right.right.right.right), λ z _ => Mem(a, Steps::lvls(z)), q)),
+            };
+            have pa = vo0.right.right.right.right.left(a, ma0);
+            sm_atom_plain_0(s0, y, n, s1, c, a, pa.left, pa.right)
+        },
+         λ w => {
+            have ew: (e.mode = Writing) = trans(sym(cong_fn(λ (v: VEnt) => v.mode, eq)), w);
+            have wl = vo.right.right.right.right.right(ew);
+            have ents: (s1.ents(e.lvl) = [ev]) = trans(sm_s1_ents_kept(s0, y, n, s1, c, e.lvl, kp.lt),
+                trans(cong_fn(λ (t: List<VEnt>) => (t.filter(λ x => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, x))).map(λ x => sm_reflag(n, x)), wl.left),
+                    trans(sm_singleton_keep(n, meet_roles(s0, y, n, c.mp.ly, c.mp.ln), e, kp.kp), cong_fn(λ (v: VEnt) => [v], sym(eq)))));
+            ⟨j(sym(el), λ q _ => s1.ents(q) = [ev], ents),
+             j(sym(cong_fn(λ (v: VEnt) => v.par, eq)), λ q _ => q < ev.lvl, j(sym(el), λ q _ => e.par < q, wl.right))⟩
+        }⟩⟩⟩⟩⟩
+}
+
+theorem sm_vo_rd(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), arm: CSt, wfa: CStWf(arm), ra: ArmRel(s0.arm(), arm), anobj: arm.nobj <= s1.nobj,
+    ev: VEnt, oe: SmOE(s0, y, n, s1, c.mp.ly, c.mp.ln, ev), rd: SmORd(s0, s1, arm, ev)): SmVO(s1, ev)
+{
+    have vo = wfa.view_ok(rd.e, rd.mem);
+    have lv_ge: (s0.na + s0.nd <= ev.lvl) = j(sym(oe.lvl), λ q _ => s0.na + s0.nd <= q, sm_ge_add(s0.na + s0.nd, oe.k));
+    ⟨j(sym(oe.lvl), λ q _ => q < s1.na + s1.nd, sm_out_top(s0, y, n, s1, c, oe.k, oe.klt)),
+     ⟨oe.role,
+      ⟨j(sym(rd.obj), λ q _ => q < s1.nobj, sm_lt_le(rd.e.obj, arm.nobj, s1.nobj, vo.right.right.left, anobj)),
+       ⟨match rd.par { Inl(pv) => sm_le_of_lt(ev.par, ev.lvl, sm_lt_le(ev.par, s0.na + s0.nd, ev.lvl, pv.left, lv_ge)), Inr(pl) => j(pl, λ q _ => ev.par <= q, sm_le_refl(ev.par)) },
+        ⟨sm_atoms_arm(s0, y, n, s1, c, arm, wfa, ra, rd.e, rd.mem, rd.below, ev, rd.reg, rd.at),
+         λ w => absurd(trans(sym(rd.mode), w))⟩⟩⟩⟩⟩
+}
+
+theorem sm_vo_wr(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, oe: SmOE(s0, y, n, s1, c.mp.ly, c.mp.ln, ev), wr: SmOWr(s0, y, n, s1, c.mp.ly, c.mp.ln, oe.k, ev)): SmVO(s1, ev) {
+    have vo = c.wfy.view_ok(wr.e, wr.mem_e);
+    have lv_ge: (s0.na + s0.nd <= ev.lvl) = j(sym(oe.lvl), λ q _ => s0.na + s0.nd <= q, sm_ge_add(s0.na + s0.nd, oe.k));
+    have plt: (ev.par < ev.lvl) = sm_lt_le(ev.par, s0.na + s0.nd, ev.lvl, j(sym(wr.par), λ q _ => q < s0.na + s0.nd, wr.par_lt), lv_ge);
+    ⟨j(sym(oe.lvl), λ q _ => q < s1.na + s1.nd, sm_out_top(s0, y, n, s1, c, oe.k, oe.klt)),
+     ⟨oe.role,
+      ⟨j(sym(wr.obj), λ q _ => q < s1.nobj, sm_lt_le(wr.e.obj, y.st.nobj, s1.nobj, vo.right.right.left, sm_ynobj_le(s0, y, n, s1, c))),
+       ⟨sm_le_of_lt(ev.par, ev.lvl, plt),
+        ⟨sm_atoms_arm(s0, y, n, s1, c, y.st, c.wfy, c.ry, wr.e, wr.mem_e, wr.below, ev, wr.reg, wr.at),
+         λ _ => ⟨wr.single, plt⟩⟩⟩⟩⟩⟩
+}
+
+theorem sm_view_ok(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views)): SmVO(s1, ev) {
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inl(kp) => sm_vo_kept(s0, y, n, s1, c, ev, kp),
+        Inr(ex) => {
+            have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, ev, ex.proof.proof.right);
+            match oe.case {
+                Inl(rd) => sm_vo_rd(s0, y, n, s1, c, y.st, c.wfy, c.ry, sm_ynobj_le(s0, y, n, s1, c), ev, oe, rd),
+                Inr(r2) => match r2 {
+                    Inl(rd) => sm_vo_rd(s0, y, n, s1, c, n.st, c.wfn, c.rn, sm_nnobj_le(s0, y, n, s1, c), ev, oe, rd),
+                    Inr(wr) => sm_vo_wr(s0, y, n, s1, c, ev, oe, wr),
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CStWf(s1)`: every view has an entry
+
+fn SmHas(s: CSt, l: Nat) → Type { Exists<VEnt>(λ ev => Mem(ev, s.views) ∧ (ev.lvl = l)) }
+
+theorem sm_vh_old(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s0.na + s0.nd, v: s1.role(l) = KView): SmHas(s1, l) {
+    have ag = sm_agree_view(s0, y, n, s1, c, l, lt, v);
+    have ex = c.wfy.view_has(l, sm_lt_arm(s0, y.st, c.ry, l, lt), trans(ag.ey, v));
+    let e = ex.witness;
+    have kp = sm_keep_true(s0, y, n, s1, c, l, lt, v, e, sm_ents_of(y.st, l, e, ex.proof.left, ex.proof.right));
+    have mk: Mem(sm_reflag(n, e), sm_kept(s0, y, n, c.mp.ly, c.mp.ln)) = list_mem_map(λ x => sm_reflag(n, x), e,
+        y.st.views.filter(λ x => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, x)),
+        mem_of_filter(y.st.views, e, λ x => sm_keep(meet_roles(s0, y, n, c.mp.ly, c.mp.ln), n, x), ex.proof.left, kp));
+    Exists(sm_reflag(n, e), ⟨sm_in_kept(s0, y, n, s1, c, sm_reflag(n, e), mk), ex.proof.right⟩)
+}
+
+theorem sm_vh_out(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), k: Nat, klt: k < c.mp.ly.len(), v: s1.role(s0.na + s0.nd + k) = KView):
+    SmHas(s1, s0.na + s0.nd + k)
+{
+    let roles = meet_roles(s0, y, n, c.mp.ly, c.mp.ln);
+    let base = s0.na + s0.nd;
+    let lo = s0.na + s0.nd + k;
+    have exo = list_lt_nth_some(sm_L(s0, y, n, c.mp.ly, c.mp.ln), k, j(sym(c.osp.len_l), λ q _ => k < q, klt));
+    let o = exo.witness;
+    have hk = exo.proof;
+    have rv: (o.cv.role = KView) = trans(sym(sm_out_role(s0, y, n, s1, c, k, o, hk)), v);
+    have at = sm_at(s0, y, n, s1, c, k, o, hk);
+    match at.oc.case {
+        Inl(fl) => match fl.role { Inl(g) => absurd(trans(sym(rv), g)), Inr(p) => absurd(trans(sym(rv), p)) },
+        Inr(r1) => match r1 {
+            Inl(mi) => absurd(trans(sym(rv), mi.role)),
+            Inr(r2) => match r2 {
+                Inl(sa) => absurd(trans(sym(rv), sa.role)),
+                Inr(r3) => match r3 {
+                    Inl(rd) => {
+                        have ex = c.wfy.view_has(at.a, at.lta, rd.ry);
+                        let e = ex.witness;
+                        have me = sm_ents_of(y.st, at.a, e, ex.proof.left, ex.proof.right);
+                        have pp = sm_pre_pars_ne(y.st, roles, e, base, lo);
+                        let ev = VEnt(lo, e.obj, e.reg, Reading, pp.witness, e.at, True);
+                        have m1: Mem(ev, (y.st.pre_pars(roles, e, base, lo)).map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True))) =
+                            list_mem_map(λ p => VEnt(lo, e.obj, e.reg, Reading, p, e.at, True), pp.witness, y.st.pre_pars(roles, e, base, lo), pp.proof);
+                        have m2: Mem(ev, sm_rd_ents(roles, y.st, y.st.ents(at.a), base, lo)) = inv_list_foldr_app_of_mem(y.st.ents(at.a),
+                            λ (x: VEnt) => (y.st.pre_pars(roles, x, base, lo)).map(λ p => VEnt(lo, x.obj, x.reg, Reading, p, x.at, True)), e, ev, m1, me);
+                        have m3: Mem(ev, o.ents) = j(sym(rd.ents), λ q _ => Mem(ev, q),
+                            list_mem_app_l(ev, sm_rd_ents(roles, y.st, y.st.ents(at.a), base, lo), sm_rd_ents(roles, n.st, n.st.ents(at.b), base, lo), m2));
+                        Exists(ev, ⟨sm_in_out(s0, y, n, s1, c, k, o, hk, ev, m3), refl⟩)
+                    },
+                    Inr(wr) => {
+                        let ev = VEnt(lo, wr.e.obj, wr.e.reg, Writing, wr.e.par, wr.e.at, wr.e.back && wr.f.back);
+                        have m3: Mem(ev, o.ents) = j(sym(wr.ents), λ q _ => Mem(ev, q), Inl(refl));
+                        Exists(ev, ⟨sm_in_out(s0, y, n, s1, c, k, o, hk, ev, m3), refl⟩)
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem sm_view_has(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s1.na + s1.nd, v: s1.role(l) = KView): SmHas(s1, l) {
+    match sm_lt_split(l, s0.na + s0.nd, c.mp.ly.len(), j(sm_s1_top(s0, y, n, s1, c), λ q _ => l < q, lt)) {
+        Inl(lo) => sm_vh_old(s0, y, n, s1, c, l, lo, v),
+        Inr(hi) => {
+            have eq: (l = s0.na + s0.nd + (l - (s0.na + s0.nd))) = hi.right.left;
+            j(sym(eq), λ q _ => SmHas(s1, q), sm_vh_out(s0, y, n, s1, c, l - (s0.na + s0.nd), hi.right.right, j(eq, λ q _ => s1.role(q) = KView, v)))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CStWf(s1)`: holders
+
+record SmHOld(s0: CSt, y: Yd, ly: List<Nat>, l, o: Nat, a: Acc) {
+    lt: l < s0.na + s0.nd,
+    lty: l < y.st.na + y.st.nd,
+    ry: y.st.role(l) = KHold(o, a),
+    nly: l.member(ly) = False,
+}
+
+record SmHOut(s0: CSt, y, n: Yd, ly, ln: List<Nat>, l, o: Nat, a: Acc) {
+    k: Nat,
+    ok: OutR,
+    eq: l = s0.na + s0.nd + k,
+    hk: (sm_L(s0, y, n, ly, ln)).nth(k) = Some(ok),
+    role: ok.cv.role = KHold(o, a),
+}
+
+theorem sm_hold_cls(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l: Nat, lt: l < s1.na + s1.nd, o: Nat, a: Acc, h: s1.role(l) = KHold(o, a)):
+    SmHOld(s0, y, c.mp.ly, l, o, a) ∨ SmHOut(s0, y, n, c.mp.ly, c.mp.ln, l, o, a)
+{
+    match sm_lt_split(l, s0.na + s0.nd, c.mp.ly.len(), j(sm_s1_top(s0, y, n, s1, c), λ q _ => l < q, lt)) {
+        Inl(lo) => {
+            have ag = sm_agree_hold(s0, y, n, s1, c, l, o, a, lo, h);
+            Inl(SmHOld(lt := lo, lty := sm_lt_arm(s0, y.st, c.ry, l, lo), ry := trans(ag.ey, h), nly := ag.nly))
+        },
+        Inr(hi) => {
+            let k = l - (s0.na + s0.nd);
+            have eq: (l = s0.na + s0.nd + k) = hi.right.left;
+            have exo = list_lt_nth_some(sm_L(s0, y, n, c.mp.ly, c.mp.ln), k, j(sym(c.osp.len_l), λ q _ => k < q, hi.right.right));
+            Inr(SmHOut(k := k, ok := exo.witness, eq := eq, hk := exo.proof,
+                role := trans(sym(sm_out_role(s0, y, n, s1, c, k, exo.witness, exo.proof)), j(eq, λ q _ => s1.role(q) = KHold(o, a), h))))
+        },
+    }
+}
+
+theorem sm_hb(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l, o: Nat, a: Acc, lt: l < s1.na + s1.nd, h: s1.role(l) = KHold(o, a)): o < s1.nobj {
+    match sm_hold_cls(s0, y, n, s1, c, l, lt, o, a, h) {
+        Inl(ho) => sm_lt_le(o, y.st.nobj, s1.nobj, c.wfy.hold_bound(l, o, a, ho.lty, ho.ry), sm_ynobj_le(s0, y, n, s1, c)),
+        Inr(hu) => {
+            have oh = sm_oh(s0, y, n, s1, c, hu.k, hu.ok, hu.hk, o, a, hu.role);
+            match oh.case {
+                Inl(mi) => j(sym(mi.left), λ q _ => q < s1.nobj, sm_N_lt(s0, y, n, s1, c, hu.k, hu.ok, hu.hk, mi.right)),
+                Inr(ex) => sm_lt_le(o, y.st.nobj, s1.nobj, c.wfy.hold_bound(oh.a, o, ex.witness, oh.lta, ex.proof.proof.left), sm_ynobj_le(s0, y, n, s1, c)),
+            }
+        },
+    }
+}
+
+theorem sm_lt_le_absurd(a, b: Nat, h1: a < b, h2: b <= a): False { omega(h1, h2) }
+
+theorem sm_mem_of_nth_member(ls: List<Nat>, k, a: Nat, h: ls.nth(k) = Some(a)): a.member(ls) = True {
+    inv_nat_member_of_mem(a, ls, list_nth_mem(ls, k, a, h))
+}
+
+theorem sm_hu_on(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l1, l2, o: Nat, a1, a2: Acc,
+    ho: SmHOld(s0, y, c.mp.ly, l1, o, a1), hu: SmHOut(s0, y, n, c.mp.ly, c.mp.ln, l2, o, a2)): False
+{
+    have oh = sm_oh(s0, y, n, s1, c, hu.k, hu.ok, hu.hk, o, a2, hu.role);
+    match oh.case {
+        Inl(mi) => sm_lt_le_absurd(o, y.st.nobj, c.wfy.hold_bound(l1, o, a1, ho.lty, ho.ry), j(sym(mi.left), λ q _ => y.st.nobj <= q, sm_N_ge(s0, y, n, s1, c, hu.k))),
+        Inr(ex) => {
+            have el: (l1 = oh.a) = c.wfy.hold_uniq(l1, oh.a, o, o, a1, ex.witness, ho.lty, oh.lta, ho.ry, ex.proof.proof.left, refl);
+            absurd(trans(sym(ho.nly), j(sym(el), λ q _ => q.member(c.mp.ly) = True, sm_mem_of_nth_member(c.mp.ly, hu.k, oh.a, oh.ha))))
+        },
+    }
+}
+
+theorem sm_hu_nn(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l1, l2, o: Nat, a1, a2: Acc,
+    h1: SmHOut(s0, y, n, c.mp.ly, c.mp.ln, l1, o, a1), h2: SmHOut(s0, y, n, c.mp.ly, c.mp.ln, l2, o, a2), lt: h1.k < h2.k): False
+{
+    have oh1 = sm_oh(s0, y, n, s1, c, h1.k, h1.ok, h1.hk, o, a1, h1.role);
+    have oh2 = sm_oh(s0, y, n, s1, c, h2.k, h2.ok, h2.hk, o, a2, h2.role);
+    match oh1.case {
+        Inl(m1) => match oh2.case {
+            Inl(m2) => {
+                have mono = sm_N_mono(s0, y, n, s1, c, h1.k, h2.k, h1.ok, h1.hk, m1.right, lt);
+                sm_lt_le_absurd(o, o, j(sym(m2.left), λ q _ => o < q, j(sym(m1.left), λ q _ => q < sm_N(s0, y, n, c.mp.ly, c.mp.ln, h2.k), mono)), sm_le_refl(o))
+            },
+            Inr(ex2) => sm_lt_le_absurd(o, y.st.nobj, c.wfy.hold_bound(oh2.a, o, ex2.witness, oh2.lta, ex2.proof.proof.left),
+                j(sym(m1.left), λ q _ => y.st.nobj <= q, sm_N_ge(s0, y, n, s1, c, h1.k))),
+        },
+        Inr(ex1) => match oh2.case {
+            Inl(m2) => sm_lt_le_absurd(o, y.st.nobj, c.wfy.hold_bound(oh1.a, o, ex1.witness, oh1.lta, ex1.proof.proof.left),
+                j(sym(m2.left), λ q _ => y.st.nobj <= q, sm_N_ge(s0, y, n, s1, c, h2.k))),
+            Inr(ex2) => (sm_yoa(y.st, c.mp.ly, Nil, c.mp.ap_y, h1.k, oh1.a, o, ex1.witness, oh1.ha, ex1.proof.proof.left)).right(h2.k, oh2.a, ex2.witness, lt, oh2.ha, ex2.proof.proof.left),
+        },
+    }
+}
+
+theorem sm_lt_of_le_ne(a, b: Nat, h1: b <= a, h2: ¬(a = b)): b < a { omega(h1, h2) }
+
+theorem sm_hold_uniq(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), l1, l2, o1, o2: Nat, a1, a2: Acc,
+    lt1: l1 < s1.na + s1.nd, lt2: l2 < s1.na + s1.nd, h1: s1.role(l1) = KHold(o1, a1), h2: s1.role(l2) = KHold(o2, a2), eo: o1 = o2): l1 = l2
+{
+    have h2o: (s1.role(l2) = KHold(o1, a2)) = j(sym(eo), λ q _ => s1.role(l2) = KHold(q, a2), h2);
+    match sm_hold_cls(s0, y, n, s1, c, l1, lt1, o1, a1, h1) {
+        Inl(ho1) => match sm_hold_cls(s0, y, n, s1, c, l2, lt2, o1, a2, h2o) {
+            Inl(ho2) => c.wfy.hold_uniq(l1, l2, o1, o1, a1, a2, ho1.lty, ho2.lty, ho1.ry, ho2.ry, refl),
+            Inr(hu2) => false_elim(sm_hu_on(s0, y, n, s1, c, l1, l2, o1, a1, a2, ho1, hu2)),
+        },
+        Inr(hu1) => match sm_hold_cls(s0, y, n, s1, c, l2, lt2, o1, a2, h2o) {
+            Inl(ho2) => false_elim(sm_hu_on(s0, y, n, s1, c, l2, l1, o1, a2, a1, ho2, hu1)),
+            Inr(hu2) => match Nat::dec(hu1.k, hu2.k) {
+                Inl(ek) => trans(hu1.eq, trans(cong_fn(λ q => s0.na + s0.nd + q, ek), sym(hu2.eq))),
+                Inr(nk) => match Nat::lt_or_ge(hu1.k, hu2.k) {
+                    Inl(lt) => false_elim(sm_hu_nn(s0, y, n, s1, c, l1, l2, o1, a1, a2, hu1, hu2, lt)),
+                    Inr(ge) => false_elim(sm_hu_nn(s0, y, n, s1, c, l2, l1, o1, a2, a1, hu2, hu1, sm_lt_of_le_ne(hu1.k, hu2.k, ge, nk))),
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `CStWf(s1)`: write entries' parents
+
+fn SmVWP(s: CSt, ev: VEnt) → Type {
+    ((o: Nat) → (a: Acc) → s.role(ev.par) = KHold(o, a) → (ev.obj = o) ∧ (ev.reg = ev.at)) ∧
+    ((ev2: VEnt) → Mem(ev2, s.views) → ev2.lvl = ev.par → (ev.obj = ev2.obj) ∧ (ev.reg = ev2.reg ++ ev.at) ∧ (ev2.mode = Writing))
+}
+
+theorem sm_vwp(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), w: ev.mode = Writing): SmVWP(s1, ev) {
+    have yw = sm_yw(s0, y, n, s1, c, ev, m, w);
+    let e = yw.e;
+    have vw = c.wfy.view_write_par(e, yw.mem, yw.ew);
+    ⟨λ o a hr => {
+        have hr2: (s1.role(e.par) = KHold(o, a)) = j(yw.par, λ q _ => s1.role(q) = KHold(o, a), hr);
+        have ag = sm_agree_hold(s0, y, n, s1, c, e.par, o, a, yw.plt, hr2);
+        have p = vw.left(o, a, trans(ag.ey, hr2));
+        ⟨trans(yw.obj, p.left), trans(yw.reg, trans(p.right, sym(yw.at)))⟩
+     },
+     λ ev2 m2 l2 => {
+        have l2e: (ev2.lvl = e.par) = trans(l2, yw.par);
+        have lt2: (ev2.lvl < s0.na + s0.nd) = j(sym(l2e), λ q _ => q < s0.na + s0.nd, yw.plt);
+        match sm_s1_mem(s0, y, n, s1, c, ev2, m2) {
+            Inr(ex) => false_elim(sm_out_not_lo(s0, y, n, s1, c, ev2, ex, lt2)),
+            Inl(kp) => {
+                have eq2 = kp.eq;
+                have q = vw.right(kp.e, kp.mem_e, trans(sym(cong_fn(λ (v: VEnt) => v.lvl, eq2)), l2e));
+                ⟨trans(yw.obj, trans(q.left, sym(cong_fn(λ (v: VEnt) => v.obj, eq2)))),
+                 ⟨trans(yw.reg, trans(q.right.left, trans(cong_fn(λ (r: List<Step>) => r ++ e.at, sym(cong_fn(λ (v: VEnt) => v.reg, eq2))),
+                    cong_fn(λ (r: List<Step>) => ev2.reg ++ r, sym(yw.at))))),
+                  trans(cong_fn(λ (v: VEnt) => v.mode, eq2), q.right.right)⟩⟩
+            },
+        }
+     }⟩
+}
+
+theorem sm_vwp_np(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), w: ev.mode = Writing): ¬(s1.role(ev.par) = KPlain) {
+    have yw = sm_yw(s0, y, n, s1, c, ev, m, w);
+    have plt: (ev.par < s0.na + s0.nd) = j(sym(yw.par), λ q _ => q < s0.na + s0.nd, yw.plt);
+    λ hp => sm_ar_wpar_i(s0, y, n, s1, c, ev, m, w, plt, sm_post_plain_inv(s0, y, n, s1, c, ev.par, plt, hp))
+}
+
+theorem sm_wf(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1)): CStWf(s1) {
+    have al: ((s1.args.len() = s1.na) ∧ (s1.locs.len() = s1.nd)) = c.ms.al;
+    CStWf(
+        len_a := al.left,
+        len_d := al.right,
+        na_nobj := j(sym(c.ms.na), λ q _ => q <= s1.nobj, sm_le_trans(s0.na, s0.nobj, s1.nobj, c.wf0.na_nobj, sm_ar_nobj_le(s0, y, n, s1, c))),
+        view_ok := λ ev m => sm_view_ok(s0, y, n, s1, c, ev, m),
+        view_has := λ l lt v => sm_view_has(s0, y, n, s1, c, l, lt, v),
+        hold_uniq := λ l1 l2 o1 o2 a1 a2 lt1 lt2 h1 h2 eo => sm_hold_uniq(s0, y, n, s1, c, l1, l2, o1, o2, a1, a2, lt1, lt2, h1, h2, eo),
+        hold_bound := λ l o a lt h => sm_hb(s0, y, n, s1, c, l, o, a, lt, h),
+        view_write_par := λ ev m w => sm_vwp(s0, y, n, s1, c, ev, m, w),
+        view_write_par_not_plain := λ ev m w => sm_vwp_np(s0, y, n, s1, c, ev, m, w),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Read entries are written back
+
+theorem sm_read_back(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), ev: VEnt, m: Mem(ev, s1.views), r: ev.mode = Reading): ev.back = True {
+    match sm_s1_mem(s0, y, n, s1, c, ev, m) {
+        Inl(kp) => {
+            let e = kp.e;
+            have eq = kp.eq;
+            have er: (e.mode = Reading) = trans(sym(cong_fn(λ (v: VEnt) => v.mode, eq)), r);
+            have pf = vent_alike_parts(e, kp.f, kp.ef);
+            have fb = c.rbn(kp.f, kp.mem_f, trans(sym(pf.right.right.right.left), er));
+            have anyb = list_any_bit_of(n.st.views, λ f => e.alike(f) && f.back, kp.f, kp.mem_f, Bool::and_true_of(e.alike(kp.f), kp.f.back, kp.ef, fb));
+            trans(cong_fn(λ (v: VEnt) => v.back, eq), Bool::and_true_of(e.back, n.st.views.any_bit(λ f => e.alike(f) && f.back), c.rby(e, kp.mem_e, er), anyb))
+        },
+        Inr(ex) => {
+            have oe = sm_oe(s0, y, n, s1, c, ex.witness, ex.proof.witness, ex.proof.proof.left, ev, ex.proof.proof.right);
+            match oe.case {
+                Inl(rd) => rd.back,
+                Inr(r2) => match r2 {
+                    Inl(rd) => rd.back,
+                    Inr(wr) => absurd(trans(sym(wr.mode), r)),
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Parameter objects held to own
+
+theorem sm_min_own_l(a1, a2: Acc, h: a1.min(a2) = AcOwn): a1 = AcOwn {
+    (match a1 as λ x => x.min(a2) = AcOwn → x = AcOwn {
+        AcOwn => λ _ => refl,
+        AcRead => match a2 as λ q => AcRead.min(q) = AcOwn → AcRead = AcOwn { AcRead => λ no => absurd(no), AcWrite => λ no => absurd(no), AcOwn => λ no => absurd(no) },
+        AcWrite => match a2 as λ q => AcWrite.min(q) = AcOwn → AcWrite = AcOwn { AcRead => λ no => absurd(no), AcWrite => λ no => absurd(no), AcOwn => λ no => absurd(no) },
+    })(h)
+}
+
+theorem sm_own_ok_own(a2: Acc, h: sm_own_ok(AcOwn, a2) = True): a2 = AcOwn {
+    (match a2 as λ q => sm_own_ok(AcOwn, q) = True → q = AcOwn { AcOwn => λ _ => refl, AcRead => λ no => absurd(no), AcWrite => λ no => absurd(no) })(h)
+}
+
+theorem sm_na_y(s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), o: Nat, h: o < s1.na): o < y.st.na {
+    j(sym(c.ry.na), λ q _ => o < q, j(c.ms.na, λ q _ => o < q, h))
+}
+
+theorem sm_pown(tys: Nat → Type, strs: Strs(tys), sg: Sig, s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), oky: StaticOk(tys, strs, sg, y.st)):
+    ParamOwn(tys, strs, sg, s1)
+{
+    λ l o lt h olt => match sm_hold_cls(s0, y, n, s1, c, l, lt, o, AcOwn, h) {
+        Inl(ho) => oky.pown(l, o, ho.lty, ho.ry, sm_na_y(s0, y, n, s1, c, o, olt)),
+        Inr(hu) => {
+            have oh = sm_oh(s0, y, n, s1, c, hu.k, hu.ok, hu.hk, o, AcOwn, hu.role);
+            match oh.case {
+                Inl(mi) => false_elim(sm_lt_le_absurd(o, s0.na, j(c.ms.na, λ q _ => o < q, olt), j(sym(mi.left), λ q _ => s0.na <= q, sm_na_le_N(s0, y, n, s1, c, hu.k)))),
+                Inr(ex) => {
+                    have am: (ex.witness.min(ex.proof.witness) = AcOwn) = (sm_hold_obj_inj(o, o, ex.witness.min(ex.proof.witness), AcOwn, trans(sym(ex.proof.proof.right.right), hu.role))).right;
+                    have a1o = sm_min_own_l(ex.witness, ex.proof.witness, am);
+                    oky.pown(oh.a, o, oh.lta, j(a1o, λ q _ => y.st.role(oh.a) = KHold(o, q), ex.proof.proof.left), sm_na_y(s0, y, n, s1, c, o, olt))
+                },
+            }
+        },
+    }
+}
+
+theorem sm_ptown(tys: Nat → Type, strs: Strs(tys), sg: Sig, s0: CSt, y, n: Yd, s1: CSt, c: SmCtx(s0, y, n, s1), oky: StaticOk(tys, strs, sg, y.st)):
+    ParamTakeOwn(tys, strs, sg, s1)
+{
+    λ l o a lt h olt q hq bt => match sm_hold_cls(s0, y, n, s1, c, l, lt, o, a, h) {
+        Inl(ho) => oky.ptown(l, o, a, ho.lty, ho.ry, sm_na_y(s0, y, n, s1, c, o, olt), q, hq, bt),
+        Inr(hu) => {
+            have oh = sm_oh(s0, y, n, s1, c, hu.k, hu.ok, hu.hk, o, a, hu.role);
+            match oh.case {
+                Inl(mi) => false_elim(sm_lt_le_absurd(o, s0.na, j(c.ms.na, λ q2 _ => o < q2, olt), j(sym(mi.left), λ q2 _ => s0.na <= q2, sm_na_le_N(s0, y, n, s1, c, hu.k)))),
+                Inr(ex) => {
+                    let a1 = ex.witness;
+                    let a2 = ex.proof.witness;
+                    have pt = oky.ptown(oh.a, o, a1, oh.lta, ex.proof.proof.left, sm_na_y(s0, y, n, s1, c, o, olt), q, hq, bt);
+                    have a2o: (a2 = AcOwn) = sm_own_ok_own(a2, j(pt.right, λ x _ => sm_own_ok(x, a2) = True, ex.proof.proof.right.left));
+                    have am: (a1.min(a2) = a) = (sm_hold_obj_inj(o, o, a1.min(a2), a, trans(sym(ex.proof.proof.right.right), hu.role))).right;
+                    ⟨pt.left, trans(sym(am), j(sym(pt.right), λ x _ => x.min(a2) = AcOwn, j(sym(a2o), λ x _ => AcOwn.min(x) = AcOwn, refl)))⟩
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The join
+
+theorem meet_static(tys: Nat → Type, strs: Strs(tys), sg: Sig, s0: CSt, y, n: Yd, s1: CSt,
+    ok0: StaticOk(tys, strs, sg, s0), oky: StaticOk(tys, strs, sg, y.st), okn: StaticOk(tys, strs, sg, n.st),
+    ry: ArmRel(s0.arm(), y.st), rn: ArmRel(s0.arm(), n.st),
+    npy: y.st.pending() = False, npn: n.st.pending() = False,
+    hm: CSt::meet(s0, y, n) = Some(s1)):
+    StaticOk(tys, strs, sg, s1) ∧ ArmRel(s0, s1)
+{
+    have mp = meet_parts(s0, y, n, s1, hm);
+    have ms = meet_shape(s0, ⟨ok0.wf.len_a, ok0.wf.len_d⟩, y, n, s1, mp);
+    have osp = outs_spec(s0, meet_roles(s0, y, n, mp.ly, mp.ln), y, n, mp.ly, mp.ln, s0.na + s0.nd, Nat::max2(y.st.nobj, n.st.nobj), mp.os, mp.h_outs);
+    have c: SmCtx(s0, y, n, s1) = SmCtx(wf0 := ok0.wf, wfy := oky.wf, wfn := okn.wf, ry := ry, rn := rn, npy := npy, npn := npn,
+        rby := oky.read_back, rbn := okn.read_back, mp := mp, ms := ms, osp := osp);
+    ⟨StaticOk(wf := sm_wf(s0, y, n, s1, c), read_back := λ ev m r => sm_read_back(s0, y, n, s1, c, ev, m, r),
+        pown := sm_pown(tys, strs, sg, s0, y, n, s1, c, oky), ptown := sm_ptown(tys, strs, sg, s0, y, n, s1, c, oky)),
+     sm_arm_rel(s0, y, n, s1, c)⟩
+}

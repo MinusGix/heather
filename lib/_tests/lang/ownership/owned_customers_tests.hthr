@@ -1,0 +1,190 @@
+// Customer kernels written with `owned fn` (docs/language/ownership-design.md
+// §2, §5; lib/lang/ownership/owned.hthr): small real programs in the shape
+// the native customers (lexer, word maps, SHA-256's message schedule) need,
+// each verified end to end — reflected into `body::Func` (its loops lifted
+// as functions of the program), checked by `checker.hthr`, placed by
+// `placement.hthr`, run on `bytes_level::run`, and lowered by
+// `Program::lower` to x86 code at the bytes level's register plan
+// (`Program::plan`, bytes_level_plan.hthr).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// ---------------------------------------------------------------------------
+// 1. A lexer's scanner: where the identifier starting at `start` ends.
+//
+// The loop reads `text` (a read loan, so the lifted loop takes it shared)
+// and carries two words; it stops by moving `i` to the end.
+
+owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    let mut end: u64 = n;
+    while i < n decreases (n - i).toNat() {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if b < 97 {
+            end := i;
+            i := n;
+        } else {
+            if 122 < b {
+                end := i;
+                i := n;
+            } else {
+                i := i + 1;
+            }
+        }
+    }
+    end
+}
+
+fn src1() → List<u8> { [102, 111, 111, 32, 98, 97, 114] }
+
+theorem ident_end_word(): ident_end(src1(), 7, 0) = 3 { refl }
+theorem ident_end_last(): ident_end(src1(), 7, 4) = 7 { refl }
+theorem ident_end_checked(): owned::check_prog_ok(ident_end::schema, ident_end::program, [True, True]) = True { ident_end::checked }
+theorem ident_end_placed(): owned::place_prog_ok(ident_end::schema, ident_end::program) = True { ident_end::placed }
+
+theorem ident_end_runs():
+    runs(ident_end::schema, ident_end::program, λ _ => False, 8, [block(0), word(7), word(7), word(0)], [src1()])
+    = Some(x86_64_call_contract::Answer([word(3)], x86_64_memory_contract::Heap([src1()], Nil, Nil), io0())) { refl }
+
+theorem ident_end_lowers(): lowers(ident_end::schema, ident_end::program) = True { refl }
+
+// A scanner that tries to mark the text as it goes, the text only lent to
+// read: refused in its loop, the write named.
+// expect-error: `owned fn bad_mark` refused: ownership / aliasing check failed: calling `bad_mark::run`: cannot write `p1`: `p1` is borrowed to read
+owned fn bad_mark(mut text: List<u8>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        text[i.toNat()] := 0;
+        i := i + 1;
+    }
+    i
+}
+
+// ---------------------------------------------------------------------------
+// 2. A word-array kernel: `dst[i] += src[i]` over `u32` arrays, in place
+//    (`&mut List<u32>` written through, `List<u32>` read), then a
+//    checksum of the result.
+
+owned fn add_into(dst: &mut List<u32>, src: List<u32>, n: u64) {
+    for i in 0..n {
+        let a = dst.nth(i.toNat()).unwrap_or(0);
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst[i.toNat()] := a + b;
+    }
+}
+
+theorem add_into_val(): add_into([1, 2, 3], [10, 20, 30], 3).after = [11, 22, 33] { refl }
+theorem add_into_checked(): owned::check_prog_ok(add_into::schema, add_into::program, [True, True]) = True { add_into::checked }
+// `place` refuses narrow arithmetic (a `u32` add would leave bits above 32
+// in its 64-bit register): checked, not placed
+// (issues/placement-narrow-word-arithmetic.md).
+theorem add_into_not_placed(): owned::place_prog_ok(add_into::schema, add_into::program) = False { refl }
+
+// The same kernel over `u64` words: placed, run and lowered.
+owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
+    for i in 0..n {
+        let a = dst.nth(i.toNat()).unwrap_or(0);
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst[i.toNat()] := a + b;
+    }
+}
+
+theorem add_into64_val(): add_into64([1, 2, 3], [10, 20, 30], 3).after = [11, 22, 33] { refl }
+theorem add_into64_checked(): owned::check_prog_ok(add_into64::schema, add_into64::program, [True, True]) = True { add_into64::checked }
+theorem add_into64_placed(): owned::place_prog_ok(add_into64::schema, add_into64::program) = True { add_into64::placed }
+theorem add_into64_lowers(): lowers(add_into64::schema, add_into64::program) = True { refl }
+
+// Words in a block are little-endian bytes; the length word counts words.
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+theorem add_into64_runs():
+    runs(add_into64::schema, add_into64::program, λ b => b.same(0), 8, [block(0), word(2), block(1), word(2), word(2)],
+        [le64(1) ++ le64(2), le64(10) ++ le64(20)])
+    = Some(x86_64_call_contract::Answer(Nil,
+        x86_64_memory_contract::Heap([le64(11) ++ le64(22), le64(10) ++ le64(20)], Nil, Nil), io0())) { refl }
+
+// A caller passing one array as both: refused, the alias named.
+// expect-error: `owned fn double_in_place` refused: ownership / aliasing check failed: calling `add_into64`: `p1` is passed twice, and one of them is lent `&mut`
+owned fn double_in_place(a: &mut List<u64>, n: u64) {
+    add_into64(&mut a, a, n);
+}
+
+// Disjoint halves of one array are fine.
+owned fn add_halves(a: &mut List<u64>) {
+    let lo = a[0..2];
+    a[2..4] := lo;
+}
+
+theorem add_halves_val(): add_halves([1, 2, 3, 4]).after = [1, 2, 1, 2] { refl }
+theorem add_halves_checked(): owned::check_ok(add_halves::schema, add_halves::ir) = True { add_halves::checked }
+
+owned fn sum_words(xs: List<u32>, n: u64) → u32 {
+    let mut acc: u32 = 0;
+    for i in 0..n {
+        acc := acc + xs.nth(i.toNat()).unwrap_or(0);
+    }
+    acc
+}
+
+theorem sum_words_val(): sum_words([1, 2, 3], 3) = 6 { refl }
+theorem sum_words_checked(): owned::check_prog_ok(sum_words::schema, sum_words::program, [True, True]) = True { sum_words::checked }
+theorem sum_words_not_placed(): owned::place_prog_ok(sum_words::schema, sum_words::program) = False { refl }
+
+// ---------------------------------------------------------------------------
+// 3. A byte kernel with a conditional in-place write: tabs to spaces.
+
+owned fn untab(buf: &mut List<u8>, n: u64) {
+    for i in 0..n {
+        if buf.nth(i.toNat()).unwrap_or(0) = 9 {
+            buf[i.toNat()] := 32;
+        }
+    }
+}
+
+fn tabbed() → List<u8> { [97, 9, 98, 9] }
+
+theorem untab_val(): untab(tabbed(), 4).after = [97, 32, 98, 32] { refl }
+theorem untab_checked(): owned::check_prog_ok(untab::schema, untab::program, [True, True]) = True { untab::checked }
+theorem untab_placed(): owned::place_prog_ok(untab::schema, untab::program) = True { untab::placed }
+theorem untab_runs():
+    runs(untab::schema, untab::program, λ _ => True, 8, [block(0), word(4), word(4)], [tabbed()])
+    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([[97, 32, 98, 32]], Nil, Nil), io0())) { refl }
+theorem untab_lowers(): lowers(untab::schema, untab::program) = True { refl }

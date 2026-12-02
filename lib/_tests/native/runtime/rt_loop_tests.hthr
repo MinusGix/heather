@@ -189,7 +189,7 @@ fn count_down_wrong_pass() → Tm {
         IfEq(0, Var(2), Let(Lit(Word(64), 1), Let(Prim(Sub(64), [4, 0]), Let(Prim(Sub(64), [4, 5]), Again(Word(64), [1, 0])))))))
 }
 
-// expect-error(kernel): NotConvertible
+// expect-error(mismatch)
 theorem count_down_wrong_node(n, acc: BitVec(64), k: List<BitVec(64)> → BitVec(64),
     agree: (zs: List<BitVec(64)>) → count_down_measure(zs) < n.toNat() → k(zs) = count_down_words(zs)):
     Tm::loop_body(count_down_world(), [Word(64), Word(64)], count_down_wrong_pass(), k, [n, acc]) = count_down(n, acc) {

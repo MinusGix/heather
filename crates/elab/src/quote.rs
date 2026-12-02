@@ -1431,6 +1431,7 @@ fn scan_splices(e: &Expr, menv: &MetaEnv, out: &mut Vec<(String, Span)>) -> R<()
             // hoists like any other (docs/language/surface-fin-indexing-design.md §6).
             TyKind::Fin(len) => scan_splices(len, menv, out),
             TyKind::Squash(inner) => walk_ty(inner, menv, out),
+            TyKind::Tuple { fields, .. } => fields.iter().try_for_each(|f| walk_ty(&f.ty, menv, out)),
             TyKind::Fn { dom, cod, .. } => {
                 walk_ty(dom, menv, out)?;
                 walk_ty(cod, menv, out)
@@ -1521,6 +1522,12 @@ fn scan_splices(e: &Expr, menv: &MetaEnv, out: &mut Vec<(String, Span)>) -> R<()
         ExprKind::Index { recv, idx } => {
             scan_splices(recv, menv, out)?;
             scan_splices(idx, menv, out)
+        }
+        ExprKind::Slice { recv, lo, hi } => {
+            scan_splices(recv, menv, out)?;
+            if let Some(a) = lo { scan_splices(a, menv, out)?; }
+            if let Some(b) = hi { scan_splices(b, menv, out)?; }
+            Ok(())
         }
         ExprKind::RecordUpdate { base, fields } => {
             scan_splices(base, menv, out)?;

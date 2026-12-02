@@ -403,6 +403,11 @@ pub(super) fn for_each_free_slot(e: &Expr, f: &mut impl FnMut(Option<u64>, Span)
             go(recv);
             go(idx);
         }
+        ExprKind::Slice { recv, lo, hi } => {
+            go(recv);
+            if let Some(a) = lo { go(a); }
+            if let Some(b) = hi { go(b); }
+        }
         ExprKind::RecordLit { fields, .. } => fields.iter().for_each(|x| go(&x.expr)),
         ExprKind::RecordUpdate { base, fields } => {
             go(base);
@@ -590,6 +595,11 @@ fn replace_free_slots(e: &mut Expr, style: SlotStyle, next: &mut usize, excluded
             go(recv);
             go(idx);
         }
+        ExprKind::Slice { recv, lo, hi } => {
+            go(recv);
+            if let Some(a) = lo { go(a); }
+            if let Some(b) = hi { go(b); }
+        }
         ExprKind::RecordLit { fields, .. } => fields.iter_mut().for_each(|x| go(&mut x.expr)),
         ExprKind::RecordUpdate { base, fields } => {
             go(base);
@@ -712,6 +722,7 @@ mod count_holes_impl {
             }
             TyKind::Fin(len) => expr(len, n),
             TyKind::Squash(inner) => ty(inner, n),
+            TyKind::Tuple { fields, .. } => for f in fields { ty(&f.ty, n) },
             TyKind::Ctx | TyKind::TyCode { .. } | TyKind::Splice { .. } => {}
             TyKind::Code { ty: t, .. } => ty(t, n),
         }
@@ -778,6 +789,11 @@ mod count_holes_impl {
             ExprKind::Index { recv, idx } => {
                 expr(recv, n);
                 expr(idx, n);
+            }
+            ExprKind::Slice { recv, lo, hi } => {
+                expr(recv, n);
+                if let Some(a) = lo { expr(a, n); }
+                if let Some(b) = hi { expr(b, n); }
             }
             ExprKind::RecordUpdate { base, fields } => {
                 expr(base, n);
@@ -1055,6 +1071,11 @@ pub(super) fn for_each_child(e: &Expr, go: &mut impl FnMut(&Expr)) {
         ExprKind::Index { recv, idx } => {
             go(recv);
             go(idx);
+        }
+        ExprKind::Slice { recv, lo, hi } => {
+            go(recv);
+            if let Some(a) = lo { go(a); }
+            if let Some(b) = hi { go(b); }
         }
         ExprKind::RecordLit { fields, .. } => fields.iter().for_each(|x| go(&x.expr)),
         ExprKind::RecordUpdate { base, fields } => {

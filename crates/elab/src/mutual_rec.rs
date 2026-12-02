@@ -181,6 +181,7 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
             go(len);
         }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_exprs(t, go),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_exprs(&f.ty, go) },
         TyKind::Fn { dom, cod, .. } => {
             ty_exprs(dom, go);
             ty_exprs(cod, go);
@@ -839,6 +840,7 @@ impl MutualRec<'_> {
                 param("#z", g.family_ty(var("#j", span), span), span),
             ],
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -1070,6 +1072,7 @@ fn mot_decl(g: &Group, level: u64) -> Decl {
         tyvars: first.tyvars.clone(),
         params: vec![param("#j", g.members_ty(span), span)],
         result,
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1388,6 +1391,11 @@ impl<'a, 'g> Calls<'a, 'g> {
             ExprKind::Index { recv, idx } => {
                 ExprKind::Index { recv: Box::new(self.expr(recv)), idx: Box::new(self.expr(idx)) }
             }
+            ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+                recv: Box::new(self.expr(recv)),
+                lo: lo.as_ref().map(|a| Box::new(self.expr(a))),
+                hi: hi.as_ref().map(|b| Box::new(self.expr(b))),
+            },
             ExprKind::RecordLit { name, tyargs, fields } => ExprKind::RecordLit {
                 name: name.clone(),
                 tyargs: tyargs.clone(),
@@ -1437,6 +1445,10 @@ impl<'a, 'g> Calls<'a, 'g> {
                 TyKind::Vec { elem: Box::new(self.ty(elem)), len: Box::new(self.expr(len)) }
             }
             TyKind::Squash(x) => TyKind::Squash(Box::new(self.ty(x))),
+            TyKind::Tuple { fields, dependent } => TyKind::Tuple {
+                fields: fields.iter().map(|f| heather_syntax::TupleField { ty: self.ty(&f.ty), ..f.clone() }).collect(),
+                dependent: *dependent,
+            },
             TyKind::Code { ctx, ty } => TyKind::Code { ctx: ctx.clone(), ty: Box::new(self.ty(ty)) },
             TyKind::Fn { binder, implicit, dom, cod } => {
                 let dom = self.ty(dom);
@@ -1647,6 +1659,7 @@ fn param(name: &str, ty: Ty, span: Span) -> Param {
         default: None,
         origin: ParamOrigin::Written,
         symbol: None,
+        mode: Default::default(),
         span,
     }
 }

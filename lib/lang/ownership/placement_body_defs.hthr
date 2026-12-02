@@ -1,0 +1,245 @@
+// The body's simulation, stated (docs/language/ownership-design.md §3.2):
+// what `place_go`'s code does from a configuration related to level 2's
+// machine, wherever level 2's run of the body is done. Definitions only;
+// `placement_body` states and proves `BodySimOk` by induction on
+// `place_go`'s fuel.
+//
+// - **Level 2's continuations.** A body runs with the function's `ret`
+//   (`place_ret0`: the answer) and a `yld`, what follows the join whose arm
+//   it is. `place_go`'s frames stand for the `yld`s: a copied join
+//   (`JCopy(rest, env)`) is level 2's `rest` from the join's environment
+//   (`FramesRel`), placed in the arm where it yields; a shared join
+//   (`JShare`) ends the arm's code, its outputs at one set of ids, and its
+//   `yld` is whatever follows the join (`Y`).
+// - **How a path ends** (`PathEnd`): at a `Ret` (`RetEnd`: the leave's ids
+//   read the answer lowered), at a `Jump` (`JumpEnd`: level 2's call of the
+//   function itself done, the next state its arguments lowered), or at a
+//   shared join's outputs (`YieldEnd`: what follows the join done from
+//   them). A `Ret` or `Jump` is reached only where the body or a copied
+//   frame's `rest` leaves (`reach_exits`).
+// - **What is carried across a path**: the heap's values' lowerings
+//   (`HeapEvolves`), and the locals below the start's next id except the
+//   shared outputs the path writes; a frame's environment is related at
+//   the heap and locals as they are (`EnvRel`), so it is moved along by
+//   these.
+// - **The leave's ids** lie in a range no slot is in (`LeaveIn`,
+//   `EnvAvoids`): the routine fixes them before the body's ids.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import placement;
+import placement_seam;
+import bytes_memory;
+import bytes_level;
+import bytes_level_scope;
+import function_ir;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// The function's own continuation at a `Ret`: its answer.
+fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → level2::Ran(tys) { λ rs m => level2::Done(level2::Answer(rs, m.heap, m.io)) }
+
+fn Yld(tys: Nat → Type) → Type { List<Cell(tys)> → Mach(tys) → level2::Ran(tys) }
+
+// Every stage, and the calls answered alike: what the body's simulation is
+// built from.
+record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks) {
+    op: StageOp(tys, strs, fns, prim, call, blocks),
+    lit: StageLit(tys, strs, fns, prim, call, blocks),
+    read: StageRead(tys, strs, fns, prim, call, blocks),
+    write: StageWrite(tys, strs, fns, prim, call, blocks),
+    back: StageBack(tys, strs, fns, prim, call, blocks),
+    len: StageLen(tys, strs, fns, prim, call, blocks),
+    view: StageView(tys, strs, fns, prim, call, blocks),
+    take: StageTake(tys, strs, fns, prim, call, blocks),
+    death: StageDeath(tys, strs, fns, prim, call, blocks),
+    calling: StageCall(tys, strs, fns, prim, call, calls, blocks),
+    test: StageTest(tys, strs, blocks),
+    ret: StageRet(blocks),
+    jump: StageJump(blocks),
+    lower: CallsLower(tys, strs, fns, prim, call, blocks, calls),
+}
+
+// An environment of slots and one of level 2's, related at a heap and
+// locals: `StageRel`'s part about the variables.
+record EnvRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), e: PEnv, en: REnv(tys), l: Locals, next: Nat) {
+    na: e.na = en.args.len(),
+    holds: SlotsHold(tys, strs, inj, h, e.vars, en.args ++ en.locs.rev(), l),
+    below: e.Below(next),
+    good: CellsGood(tys, h, en.args ++ en.locs.rev()),
+}
+
+// The leave's ids: in `[lo, hi)`, none twice.
+record LeaveIn(t: Leave, lo, hi: Nat) {
+    within: (x: Nat) → Mem(x, t.ids()) → (lo <= x) ∧ (x < hi),
+    distinct: Nat::distinct(t.ids()) = True,
+}
+
+// No slot's id is in `[lo, hi)`.
+fn EnvAvoids(e: PEnv, lo, hi: Nat) → Type { (k: Nat) → (s: PSlot) → e.vars.nth(k) = Some(s) → (t: Typed) → Mem(t, s.ids) → (t.id < lo) ∨ (hi <= t.id) }
+
+// The frames against level 2's `yld`: a shared join's is `Y` (what follows
+// the first shared join, where a path that yields ends); a copied join's
+// runs its `rest` from the join's environment, related as things are now,
+// then yields to the frames outside it.
+fn FramesRel(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, lo, hi: Nat, inj: Nat → Nat, h: level2::Heap(tys), l: Locals, next: Nat,
+    Y: Yld(tys), frames: List<JFrame>, yld: Yld(tys)) → Type
+{
+    match frames {
+        Nil => True,
+        Cons(fr, outer) => match fr {
+            JShare(_, _) => (cs: List<Cell(tys)>) → (m2: Mach(tys)) → Y(cs, m2) = yld(cs, m2),
+            JCopy(rest, env) => Exists<REnv(tys)>(λ en => Exists<Yld(tys)>(λ yld2 => Exists<Nat>(λ nenv =>
+                ((cs: List<Cell(tys)>) → (m2: Mach(tys)) → yld(cs, m2) = run::Body::run(rest, tys, strs, fns, call, act, me, Mach(m2.heap, REnv::push_all(tys, en, cs), m2.io), place_ret0(tys), yld2)) ∧
+                (EnvRel(tys, strs, inj, h, env, en, l, nenv) ∧ ((nenv <= next) ∧ (EnvAvoids(env, lo, hi) ∧
+                    FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, h, l, next, Y, outer, yld2))))))),
+        },
+    }
+}
+
+// The outputs' slots of the first shared join, where a path yields.
+fn first_share(frames: List<JFrame>) → Option<List<PSlot>> {
+    match frames { Nil => None, Cons(fr, outer) => match fr { JShare(_, o) => o, JCopy(_, _) => first_share(outer) } }
+}
+
+// Whether a path can reach a `Ret` or a `Jump`: the body leaves, or the
+// `rest` of a copied join it yields to does.
+fn frames_exit(frames: List<JFrame>) → Bool {
+    match frames { Nil => False, Cons(fr, outer) => match fr { JShare(_, _) => False, JCopy(rest, _) => body_exits(rest) || frames_exit(outer) } }
+}
+
+fn reach_exits(b: body::Body, frames: List<JFrame>) → Bool { body_exits(b) || frames_exit(frames) }
+
+// A property of every `Ret`'s variables, in a body and in its copied
+// frames' `rest`s (the routine's: a loop that keeps its answer in its
+// state answers parameters, `rets_args`).
+fn RetsSat(rp: List<Var> → Type, b: body::Body) → Type {
+    match b {
+        Ret(rs) => rp(rs),
+        Yield(_) => True,
+        Jump(_) => True,
+        Do(_, rest) => RetsSat(rp, rest),
+        Join(_, y, n, rest) => RetsSat(rp, y) ∧ (RetsSat(rp, n) ∧ RetsSat(rp, rest)),
+    }
+}
+
+fn FramesSat(rp: List<Var> → Type, frames: List<JFrame>) → Type {
+    match frames { Nil => True, Cons(fr, outer) => match fr { JShare(_, _) => FramesSat(rp, outer), JCopy(rest, _) => RetsSat(rp, rest) ∧ FramesSat(rp, outer) } }
+}
+
+// What a `Ret` leaves in the leave's ids: the answer's returned values
+// lowered; at a loop's pass, the parameters as the path left them (`args`)
+// and the flag one.
+fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vals, args: List<level2::Value(tys)>, l: Locals) → Type {
+    match tail {
+        TRet(res) => (read_values(res, l) = values_lower(tys, strs, inj, h, sig.returned(tys, vals))) ∧ ((values_lower(tys, strs, inj, h, sig.returned(tys, vals))).is_some() = True),
+        TLoop(ps, res, nx, flag) => (l.word(flag) = BitVec::ofNat(1)) ∧ (((read_values(nx.take(ps.len()), l) = values_lower(tys, strs, inj, h, args)) ∧
+            ((values_lower(tys, strs, inj, h, args)).is_some() = True)) ∧
+            (match res as λ _ => Type { Nil => True, Cons(_, _) => (read_values(nx.drop(ps.len()), l) = values_lower(tys, strs, inj, h, sig.returned(tys, vals))) ∧
+                ((values_lower(tys, strs, inj, h, sig.returned(tys, vals))).is_some() = True) })),
+    }
+}
+
+// A slot's id count, by its code: a word one, a sequence by reference two
+// (the reference and its length), a record one.
+fn code_len(tys: Nat → Type, strs: Strs(tys), c: Shape) → Nat {
+    match c.word_size() { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }
+}
+
+// The arguments at a `Ret`, one per parameter, each lowered to as many
+// values as its parameter's slot has ids: where each lies in the flat
+// lowering (a loop answering its parameters reads them by position).
+fn ArgsLens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), args: List<level2::Value(tys)>) → Type {
+    (args.len() = sig.params.len()) ∧ ((i: Nat) → (v: level2::Value(tys)) → (p: Param) → args.nth(i) = Some(v) → sig.params.nth(i) = Some(p) →
+        Exists<List<x86_64_call_contract::Value>>(λ x => (value_lower(tys, strs, inj, h, v) = Some(x)) ∧ (x.len() = code_len(tys, strs, p.code))))
+}
+
+// A path ending at a `Ret(rs)` in the environment `en`.
+record RetEnd(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config) {
+    rs: List<Var>,
+    en: REnv(tys),
+    vals: a.results = rs.map(λ x => (REnv::get(tys, en, x)).v),
+    sat: rp(rs),
+    inj2: Nat → Nat,
+    evolves: HeapEvolves(tys, strs, inj, h0, inj2, a.heap),
+    injects: HeapInjects(tys, strs, inj2, a.heap, c2.memory),
+    io: c2.io = a.io,
+    coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
+    out: RetOut(tys, strs, sig, tail, inj2, a.heap, a.results, en.args.map(λ (cl: Cell(tys)) => cl.v), c2.locals),
+    shape: ArgsLens(tys, strs, sig, inj2, a.heap, en.args.map(λ (cl: Cell(tys)) => cl.v)),
+}
+
+// What a `Jump` leaves in the next state: its arguments lowered, the
+// results' part zero words, the flag zero.
+fn JumpOut(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>, l: Locals) → Type {
+    match tail {
+        TRet(_) => False,
+        TLoop(ps, _, nx, flag) => (l.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), l) = values_lower(tys, strs, inj, h, vs)) ∧ ((values_lower(tys, strs, inj, h, vs)).is_some() = True) ∧
+            (read_values(nx.drop(ps.len()), l) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
+    }
+}
+
+// A path ending at a `Jump`: level 2's call of the function itself, from
+// arguments it lends as `place`'s next state holds them, and the pass's
+// flag zero.
+record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, me: Nat, tail: Leave, inj: Nat → Nat, h0: level2::Heap(tys),
+    a: level2::Answer(tys), c2: Config)
+{
+    vs: List<level2::Value(tys)>,
+    hj: level2::Heap(tys),
+    ioj: Io,
+    a1: level2::Answer(tys),
+    called: call(me, vs, hj, ioj) = level2::Done(a1),
+    answer: a = level2::Answer(a1.results, a1.heap, a1.io),
+    inj2: Nat → Nat,
+    evolves: HeapEvolves(tys, strs, inj, h0, inj2, hj),
+    injects: HeapInjects(tys, strs, inj2, hj, c2.memory),
+    io: c2.io = ioj,
+    writes: WritesLent(tys, inj2, blocks, (fns(me)).sig.params, vs),
+    fits: ArgsFit(tys, strs, hj, vs),
+    ds: List<Dyn(tys)>,
+    read_all: Value::ReadAll(tys, strs, hj, hj.len(), vs, ds),
+    coded: Dyn::Coded(tys, ds, (fns(me)).sig.params),
+    out: JumpOut(tys, strs, tail, inj2, hj, vs, c2.locals),
+}
+
+// A path ending at the first shared join's outputs: what follows that join
+// is done from the cells yielded, which the outputs' ids read; the locals
+// below the start's next id kept, but for those ids.
+record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y: Yld(tys), inj: Nat → Nat, h0: level2::Heap(tys), l0: Locals, next0: Nat,
+    frames_out: List<JFrame>, next_out: Nat, a: level2::Answer(tys), c2: Config)
+{
+    cs: List<Cell(tys)>,
+    mend: Mach(tys),
+    ran: y(cs, mend) = level2::Done(a),
+    inj2: Nat → Nat,
+    evolves: HeapEvolves(tys, strs, inj, h0, inj2, mend.heap),
+    injects: HeapInjects(tys, strs, inj2, mend.heap, c2.memory),
+    io: c2.io = mend.io,
+    writes: ActWrites(tys, inj2, blocks, act, mend.heap),
+    outs: List<PSlot>,
+    shared: first_share(frames_out) = Some(outs),
+    holds: SlotsHold(tys, strs, inj2, mend.heap, outs, cs, c2.locals),
+    good: CellsGood(tys, mend.heap, cs),
+    below: (k: Nat) → (s: PSlot) → outs.nth(k) = Some(s) → (t: Typed) → Mem(t, s.ids) → t.id < next_out,
+    agree: (t: Typed) → t.id < next0 → ¬Mem(t.id, PSlot::ids_of(outs).map(λ (x: Typed) => x.id)) → c2.locals.read(t) = l0.read(t),
+}
+
+// The simulation itself (`BodySimOk`) is stated and proved in
+// placement_body.hthr: it also asks that a shared join's fixed outputs be
+// apart from every slot that may yield to them (`SharesOk`; without it the
+// statement is false: a yield's copies could overwrite their own sources).

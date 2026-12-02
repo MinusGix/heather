@@ -1148,6 +1148,10 @@ pub(crate) fn rename_ty(m: &Ren, t: &Ty) -> Ty {
         },
         TyKind::Fin(e) => TyKind::Fin(Box::new(rename_expr(m, e))),
         TyKind::Squash(inner) => TyKind::Squash(Box::new(rename_ty(m, inner))),
+        TyKind::Tuple { fields, dependent } => TyKind::Tuple {
+            fields: fields.iter().map(|f| heather_syntax::TupleField { ty: rename_ty(m, &f.ty), ..f.clone() }).collect(),
+            dependent: *dependent,
+        },
         TyKind::Fn {
             binder,
             implicit,
@@ -1316,6 +1320,11 @@ pub(crate) fn rename_expr(m: &Ren, e: &Expr) -> Expr {
         Index { recv, idx } => Index {
             recv: Box::new(rename_expr(m, recv)),
             idx: Box::new(rename_expr(m, idx)),
+        },
+        Slice { recv, lo, hi } => Slice {
+            recv: Box::new(rename_expr(m, recv)),
+            lo: lo.as_ref().map(|a| Box::new(rename_expr(m, a))),
+            hi: hi.as_ref().map(|b| Box::new(rename_expr(m, b))),
         },
         RecordUpdate { base, fields } => RecordUpdate {
             base: Box::new(rename_expr(m, base)),
@@ -1982,6 +1991,7 @@ impl ClassesMut<'_> {
                     default: None,
                     origin: heather_syntax::ParamOrigin::Written,
                     symbol: None,
+                    mode: Default::default(),
                     span: kind.span,
                 }),
             }
@@ -2753,6 +2763,7 @@ impl ClassesMut<'_> {
                                 name,
                                 ty: subst_ty(&sub, &v.ty),
                                 symbol: None,
+                                mode: Default::default(),
                                 default: None,
                                 solver: None,
                                 ..v.clone()
@@ -3003,6 +3014,7 @@ impl Classes<'_> {
                         // advertisement to its users' binders
                         // (issues/class-default-operators.md owns that).
                         symbol: None,
+                        mode: Default::default(),
                         span: p.span,
                     });
                     index.push(var(&name, p.span));
@@ -3054,6 +3066,7 @@ impl Classes<'_> {
                     default: None,
                     origin: heather_syntax::ParamOrigin::Written,
                     symbol: None,
+                    mode: Default::default(),
                     span: p.span,
                 });
                 index.push(var(&name, p.span));
@@ -3614,6 +3627,7 @@ impl ClassesMut<'_> {
                         .chain(m.params.iter().cloned())
                         .collect(),
                     result: m.result.clone(),
+                    return_view: m.return_view.clone(),
                     decreases: m.decreases.clone(),
                     depth: m.depth.clone(),
                     unfolding: m.unfolding.clone(),
@@ -4511,6 +4525,7 @@ impl ClassesMut<'_> {
             tyvars: d.tyvars.clone(),
             params: instance_params(d),
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),

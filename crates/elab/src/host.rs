@@ -544,6 +544,40 @@ pub enum Request {
     /// A closed clause list, given to the SAT solver, and how many
     /// variables' values a model reports.
     Sat(RExpr, u64),
+    /// A declared global's parameter modes, by its reference.
+    Modes(u64),
+    /// A declared global's returned-view annotation (`→ &{…} T` or `→ &T`).
+    ReturnView(u64),
+}
+
+/// One atom in a returned-view place (`tactic::ViewAtom`).
+#[derive(Clone, Debug)]
+pub enum ViewAtomData {
+    Lit(u64),
+    Param(u64),
+}
+
+/// One step in a returned-view place (`tactic::ViewStep`).
+#[derive(Clone, Debug)]
+pub enum ViewStepData {
+    Field(String),
+    Elem(ViewAtomData),
+    Slice(Option<ViewAtomData>, Option<ViewAtomData>),
+}
+
+/// One place in a returned-view annotation (`tactic::ViewPlace`).
+#[derive(Clone, Debug)]
+pub struct ViewPlaceData {
+    pub root: u64,
+    pub steps: Vec<ViewStepData>,
+}
+
+/// A declared global's returned-view annotation (`tactic::ReturnViewInfo`).
+#[derive(Clone, Debug)]
+pub enum ReturnViewData {
+    None,
+    Elided,
+    Places(Vec<ViewPlaceData>),
 }
 
 /// Which of the elaborator's deciders `Arith` and `RingEq` ask
@@ -646,6 +680,10 @@ pub enum Answer {
     /// projection (`Fields`).
     Fields(Result<(u64, Vec<(String, u64)>), String>),
     Sat(Result<SatView, String>),
+    /// A declared global's parameter modes (`Modes`), in its table's order.
+    Modes(Result<Vec<heather_syntax::ParamMode>, String>),
+    /// A declared global's returned-view annotation (`ReturnView`).
+    ReturnView(Result<ReturnViewData, String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -1139,6 +1177,51 @@ impl<B: Values> Interpreted<B> {
                 Ok(out)
             }
             Answer::Sat(Err(why)) => self.call("host_sat_refused", vec![self.string_value(why)?]),
+            Answer::Modes(Ok(modes)) => {
+                let mut out = self.call("host_modes", vec![])?;
+                for m in modes {
+                    let code = match m {
+                        heather_syntax::ParamMode::Read => 0,
+                        heather_syntax::ParamMode::Move => 1,
+                        heather_syntax::ParamMode::Write => 2,
+                    };
+                    out = self.call("host_modes_next", vec![out, self.lit(code)])?;
+                }
+                Ok(out)
+            }
+            Answer::Modes(Err(why)) => self.call("host_no_modes", vec![self.string_value(why)?]),
+            Answer::ReturnView(Ok(ReturnViewData::None)) => self.call("host_rv_none", vec![]),
+            Answer::ReturnView(Ok(ReturnViewData::Elided)) => self.call("host_rv_elided", vec![]),
+            Answer::ReturnView(Ok(ReturnViewData::Places(places))) => {
+                let mut out = self.call("host_rv_places", vec![])?;
+                let opt_atom = |a: &Option<ViewAtomData>| match a {
+                    None => (0u64, 0u64),
+                    Some(ViewAtomData::Lit(n)) => (1u64, *n),
+                    Some(ViewAtomData::Param(i)) => (2u64, *i),
+                };
+                for p in places {
+                    out = self.call("host_rv_place", vec![out, self.lit(p.root)])?;
+                    for step in &p.steps {
+                        out = match step {
+                            ViewStepData::Field(name) => self.call("host_rv_field", vec![out, self.string_value(name)?])?,
+                            ViewStepData::Elem(atom) => {
+                                let (k, v) = match atom {
+                                    ViewAtomData::Lit(n) => (0u64, *n),
+                                    ViewAtomData::Param(i) => (1u64, *i),
+                                };
+                                self.call("host_rv_elem", vec![out, self.lit(k), self.lit(v)])?
+                            }
+                            ViewStepData::Slice(lo, hi) => {
+                                let (lk, lv) = opt_atom(lo);
+                                let (hk, hv) = opt_atom(hi);
+                                self.call("host_rv_slice", vec![out, self.lit(lk), self.lit(lv), self.lit(hk), self.lit(hv)])?
+                            }
+                        };
+                    }
+                }
+                Ok(out)
+            }
+            Answer::ReturnView(Err(why)) => self.call("host_no_rv", vec![self.string_value(why)?]),
         }
     }
 
@@ -1241,7 +1324,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 42) => {
+            kind @ (41 | 44) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1297,6 +1380,8 @@ impl<B: Values> Interpreted<B> {
                 let e = self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?;
                 Ok(Step::Ask(Request::Branches(e, self.nat_of("host_handle", vec![tree])?)))
             }
+            42 => Ok(Step::Ask(Request::Modes(self.nat_of("host_handle", vec![tree])?))),
+            43 => Ok(Step::Ask(Request::ReturnView(self.nat_of("host_handle", vec![tree])?))),
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -2558,6 +2643,8 @@ impl Host<'_> {
                 Request::AsType(e) => Answer::Handle(refusable(self.as_type_request(run, &e))?),
                 Request::Holes(e, n) => Answer::Holes(refusable(self.holes_request(run, &e, n))?),
                 Request::Body(g) => Answer::Handle(refusable(self.body_request(run, g))?),
+                Request::Modes(g) => Answer::Modes(refusable(self.modes_request(run, g))?),
+                Request::ReturnView(g) => Answer::ReturnView(refusable(self.return_view_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
@@ -3010,6 +3097,99 @@ impl Host<'_> {
     /// `Body(g)`: the elaborated value of the definition `g` stands for, at
     /// the root. Only a closed, monomorphic definition with a body has one:
     /// a theorem's proof is discarded once checked and an axiom has none.
+    /// `Modes(g)`: the access mode each parameter of `g`'s table was
+    /// declared with (docs/language/sequencing-surface-design.md §24), type
+    /// parameters and implicit ones included, so the list lines up with the
+    /// `λ`s `Body` opens. Refused for a global with no declared table.
+    fn modes_request(&self, run: &mut Run, g: u64) -> Result<Vec<heather_syntax::ParamMode>, Fault> {
+        let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
+        let GlobalKey::At(abs) = key else {
+            return Err(Fault::Ill("a type or a kernel former declares no parameters".into()));
+        };
+        let name = self.global_name_at(abs as usize).unwrap_or_else(|| "this global".into());
+        let Some(params) = self.names.params_at(abs as u32) else {
+            return Err(Fault::Ill(format!("`{name}` has no declared parameter table")));
+        };
+        Ok(params.iter().map(|p| p.mode).collect())
+    }
+
+    fn return_view_request(&self, run: &mut Run, g: u64) -> Result<ReturnViewData, Fault> {
+        let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
+        let GlobalKey::At(abs) = key else {
+            return Err(Fault::Ill("a type or a kernel former has no return view".into()));
+        };
+        let Some(qname) = self.names.global_name_at(abs as u32) else {
+            return Err(Fault::Ill("this global has no declared name".into()));
+        };
+        let decl = match crate::names::split_qual(qname) {
+            Some((m, base)) => self.names.surface_decl_in(m, base),
+            None => self.names.surface_decl(qname),
+        };
+        let Some(decl) = decl else {
+            return Ok(ReturnViewData::None);
+        };
+        let Some(rv) = &decl.return_view else {
+            return Ok(ReturnViewData::None);
+        };
+        let Some(params) = self.names.params_at(abs as u32) else {
+            return Err(Fault::Ill(format!("`{qname}` has no declared parameter table")));
+        };
+        let param_idx = |name: &str| -> Result<u64, Fault> {
+            params
+                .iter()
+                .position(|p| p.name == name)
+                .map(|i| i as u64)
+                .ok_or_else(|| Fault::Ill(format!("returned view names `{name}`, which is not a parameter of `{qname}`")))
+        };
+        let atom_of = |e: &heather_syntax::Expr| -> Result<ViewAtomData, Fault> {
+            match &e.kind {
+                heather_syntax::ExprKind::Num(n) => n
+                    .as_u64()
+                    .map(ViewAtomData::Lit)
+                    .ok_or_else(|| Fault::Ill("returned-view index literal out of range".into())),
+                heather_syntax::ExprKind::Var(name) => param_idx(name).map(ViewAtomData::Param),
+                _ => Err(Fault::Ill("unsupported index expression in returned-view place".into())),
+            }
+        };
+        fn walk_place(
+            e: &heather_syntax::Expr,
+            param_idx: &dyn Fn(&str) -> Result<u64, Fault>,
+            atom_of: &dyn Fn(&heather_syntax::Expr) -> Result<ViewAtomData, Fault>,
+        ) -> Result<ViewPlaceData, Fault> {
+            match &e.kind {
+                heather_syntax::ExprKind::Var(name) => Ok(ViewPlaceData { root: param_idx(name)?, steps: Vec::new() }),
+                heather_syntax::ExprKind::Dot { recv, name, args: None, .. } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    p.steps.push(ViewStepData::Field(name.clone()));
+                    Ok(p)
+                }
+                heather_syntax::ExprKind::Index { recv, idx, .. } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    p.steps.push(ViewStepData::Elem(atom_of(idx)?));
+                    Ok(p)
+                }
+                heather_syntax::ExprKind::Slice { recv, lo, hi } => {
+                    let mut p = walk_place(recv, param_idx, atom_of)?;
+                    let lo = lo.as_deref().map(atom_of).transpose()?;
+                    let hi = hi.as_deref().map(atom_of).transpose()?;
+                    p.steps.push(ViewStepData::Slice(lo, hi));
+                    Ok(p)
+                }
+                _ => Err(Fault::Ill("unsupported place expression in returned-view annotation".into())),
+            }
+        }
+        match rv {
+            heather_syntax::ReturnView::Elided => Ok(ReturnViewData::Elided),
+            heather_syntax::ReturnView::Places(places) => {
+                let mut out = Vec::with_capacity(places.len());
+                for p in places {
+                    out.push(walk_place(p, &param_idx, &atom_of)?);
+                }
+                Ok(ReturnViewData::Places(out))
+            }
+        }
+    }
+
     fn body_request(&self, run: &mut Run, g: u64) -> Result<u64, Fault> {
         let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
         let GlobalKey::At(abs) = key else {
@@ -5237,8 +5417,9 @@ impl HostMut<'_> {
     /// reported at the `generate` and quotes the generated item, as a
     /// `datarepr`'s generated declarations are reported.
     fn publish_source(&mut self, text: &str, span: Span) -> R<()> {
-        let file = heather_syntax::parse_file(text)
+        let mut file = heather_syntax::parse_file(text)
             .map_err(|e| crate::ElabError::Elab { msg: format!("its source does not parse: {}", e.msg), span })?;
+        crate::return_tuples::expand(&mut file.items)?;
         for item in &file.items {
             let (r, at) = match item {
                 heather_syntax::Item::Decl(d) => (self.elab_decl(d), d.span),
@@ -5609,6 +5790,7 @@ impl HostMut<'_> {
                 default: None,
                 origin: ParamOrigin::Written,
                 symbol: None,
+                mode: Default::default(),
                 span,
             })
             .collect();
@@ -5631,6 +5813,7 @@ impl HostMut<'_> {
             tyvars: Vec::new(),
             params,
             result,
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -5737,6 +5920,7 @@ impl HostMut<'_> {
                 default: None,
                 origin: heather_syntax::ast::ParamOrigin::Written,
                 symbol: None,
+                mode: heather_syntax::ast::ParamMode::Read,
                 span,
             })
             .collect();

@@ -627,6 +627,7 @@ fn param(name: &str, ty: Ty, span: Span) -> Param {
         default: None,
         origin: ParamOrigin::Written,
         symbol: None,
+        mode: Default::default(),
         span,
     }
 }
@@ -643,6 +644,7 @@ fn value_params(decl: &Decl) -> Vec<Param> {
             solver: None,
             default: None,
             symbol: None,
+            mode: Default::default(),
             ..p.clone()
         })
         .collect()
@@ -689,6 +691,7 @@ fn companion(decl: &Decl, name: String, params: Vec<Param>, result: Ty, body: Bl
         tyvars: decl.tyvars.clone(),
         params,
         result,
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1308,6 +1311,7 @@ pub(crate) fn lower_group(
             kind: TyKind::Univ { level: 0 },
             span,
         },
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1429,6 +1433,7 @@ pub(crate) fn lower_group(
         tyvars: first.tyvars.clone(),
         params: vec![param(Z, nat_ty, span)],
         result: grp_at(var(Z, span)),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -1553,7 +1558,10 @@ pub(crate) fn method_calls_as_calls(decl: &Decl, name: &str, tys: &dyn BinderTys
         return Ok(decl.clone());
     };
     let subject_ty = explicit[slot].ty.clone();
-    let mutated = matches!(&decl.result.kind, TyKind::Named { name, .. } if name == heather_syntax::MUTATED_RECORD);
+    // Whether the receiver comes back: its written mode (a `mut self`
+    // method, or a `&mut` parameter in its place), as a dot call reads it
+    // (`Members::threads_receiver`).
+    let mutated = explicit[slot].mode == heather_syntax::ParamMode::Write;
     // The binders a receiver may be typed over: the parameters and every
     // annotated `let`. The body is deshadowed, so one name is one binder.
     let mut scope = scope_of(decl);
@@ -1757,10 +1765,18 @@ impl MethodCalls<'_> {
                     },
                     span,
                 };
+                // A call that lends other places too answers a flat return
+                // tuple, the receiver first, whose rest the statements after
+                // this one read from its end (issues/named-dependent-return-tuples.md).
+                let flat = matches!(&call.kind, ExprKind::App { head, .. }
+                    if matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::PATHCALL));
                 stmts.push(Stmt::Let { name: whole.clone(), ty: None, expr: call, span, opaque: false });
-                stmts.push(Stmt::Let { name: receiver, ty: None, expr: field("after"), span, opaque: false });
+                stmts.push(Stmt::Let {
+                    name: receiver, ty: None, expr: field(&heather_syntax::positional_field_name(0)), span, opaque: false,
+                });
                 if !statement {
-                    stmts.push(Stmt::Let { name, ty: None, expr: field("value"), span, opaque: false });
+                    let rest = if flat { var(&whole, span) } else { field("value") };
+                    stmts.push(Stmt::Let { name, ty: None, expr: rest, span, opaque: false });
                 }
                 continue;
             }
@@ -1802,7 +1818,19 @@ impl MethodCalls<'_> {
         let ExprKind::Dot { recv, .. } = &inner.kind else { return None };
         let ExprKind::Var(receiver) = &recv.kind else { return None };
         let receiver = receiver.clone();
-        Some((receiver, self.call(inner)?))
+        let mut call = self.call(inner)?;
+        // A call that lends places as well (§24) stays a call that lends
+        // them, its receiver among them when it comes back.
+        if crate::path_calls::PathCalls::lends(&call) {
+            if self.mutated && let ExprKind::App { args, .. } = &mut call.kind {
+                let at = self.slot.min(args.len() - 1);
+                let span = args[at].span;
+                args[at] = app(var(heather_syntax::MUTARG, span), vec![args[at].clone()], span);
+            }
+            let span = call.span;
+            call = app(var(heather_syntax::PATHCALL, span), vec![call], span);
+        }
+        Some((receiver, call))
     }
 }
 
@@ -1926,9 +1954,46 @@ impl<'a> Rewrite<'a> {
             return call.clone();
         }
         let (passed, spill) = args.split_at(positions.len());
+        // A recursive call that lends places (§24) is held to the modes the
+        // callee wrote, as any call is (`PathCalls::check_modes`): its call
+        // site becomes the hypothesis, which has no table to read them from.
+        fn lent_at(a: &Expr) -> Option<&Expr> {
+            match &a.kind {
+                ExprKind::App { head, args, .. } if args.len() == 1 => {
+                    matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::MUTARG).then(|| &args[0])
+                }
+                _ => None,
+            }
+        }
+        if passed.iter().any(|a| lent_at(a).is_some()) {
+            for (a, &j) in passed.iter().zip(&positions) {
+                let path = tparams[j].mode == heather_syntax::ParamMode::Write;
+                let name = &tparams[j].name;
+                match (path, lent_at(a).is_some()) {
+                    (true, false) => self.fail(
+                        format!(
+                            "`{tname}` takes `{name}` as `&mut`, so its argument is a place it lends back: \
+                             write `&mut` before it, or call `{tname}` with no `&mut` at all for its \
+                             `Mutated` record"
+                        ),
+                        span,
+                    ),
+                    (false, true) => self.fail(
+                        format!(
+                            "`{tname}`'s parameter `{name}` is not `&mut`, so nothing comes back to the \
+                             place lent it: pass the value, without `&mut`"
+                        ),
+                        span,
+                    ),
+                    _ => {}
+                }
+            }
+        }
+        // The measure reads the value a lent place holds going in.
+        let values: Vec<Expr> = passed.iter().map(|a| lent_at(a).cloned().unwrap_or_else(|| a.clone())).collect();
         // e[ȳ]: the callee's measure with each of *its* parameters replaced by
         // the argument written at that position.
-        let typed = typed_arguments(&positions.iter().map(|&j| &tparams[j]).collect::<Vec<_>>(), passed);
+        let typed = typed_arguments(&positions.iter().map(|&j| &tparams[j]).collect::<Vec<_>>(), &values);
         let map: Vec<(&str, &Expr)> = positions
             .iter()
             .zip(&typed)
@@ -2368,6 +2433,7 @@ impl<'a> Rewrite<'a> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: lt_ty(at_args.clone(), refined.clone(), span),
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -2488,6 +2554,7 @@ impl<'a> Rewrite<'a> {
             tyvars: self.decl.tyvars.clone(),
             params,
             result: unalias_ty(&g.goal, &aliases),
+            return_view: None,
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
@@ -2963,6 +3030,11 @@ impl<'a> Rewrite<'a> {
                 recv: Box::new(self.expr(recv)),
                 idx: Box::new(self.expr(idx)),
             },
+            ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+                recv: Box::new(self.expr(recv)),
+                lo: lo.as_ref().map(|a| Box::new(self.expr(a))),
+                hi: hi.as_ref().map(|b| Box::new(self.expr(b))),
+            },
             ExprKind::RecordUpdate { base, fields } => ExprKind::RecordUpdate {
                 base: Box::new(self.expr(base)),
                 fields: fields
@@ -3364,6 +3436,11 @@ pub(crate) fn subst(e: &Expr, map: &[(&str, &Expr)], bound: &mut Vec<String>) ->
             recv: Box::new(go(recv, bound)),
             idx: Box::new(go(idx, bound)),
         },
+        ExprKind::Slice { recv, lo, hi } => ExprKind::Slice {
+            recv: Box::new(go(recv, bound)),
+            lo: lo.as_ref().map(|a| Box::new(go(a, bound))),
+            hi: hi.as_ref().map(|b| Box::new(go(b, bound))),
+        },
         ExprKind::Eq(a, b) => ExprKind::Eq(Box::new(go(a, bound)), Box::new(go(b, bound))),
         ExprKind::CollectionLit(xs) => {
             ExprKind::CollectionLit(xs.iter().map(|x| go(x, bound)).collect())
@@ -3584,7 +3661,11 @@ pub(crate) fn rebind_marked(stmts: &[Stmt], span: Span, strict: bool) -> Result<
                 let after = part(heather_syntax::MUTATED_AFTER);
                 out.push(plain(&receiver, subst(&update, &[(hole, &after)], &mut Vec::new())));
             }
-            // An unclaimed candidate is an ordinary call.
+            // An unclaimed candidate is an ordinary call; one that lends
+            // places (§24) still lends them.
+            Some((false, call)) if crate::path_calls::PathCalls::lends(call) => {
+                out.push(plain(name, app(var(heather_syntax::PATHCALL, span), vec![call.clone()], span)))
+            }
             Some((false, call)) => out.push(plain(name, call.clone())),
             None => out.push(st.clone()),
         }
@@ -5152,6 +5233,7 @@ pub(crate) fn companions(
         tyvars: decl.tyvars.clone(),
         params: ext_params,
         result: eq_ty(body_at(A, G1, H1), body_at(B, G2, H2), span),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5337,6 +5419,7 @@ pub(crate) fn companions(
             rec_at(var(W, span), var(H2, span)),
             span,
         ),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5382,6 +5465,7 @@ pub(crate) fn companions(
             rhs_source.clone(),
             span,
         ),
+        return_view: None,
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
@@ -5582,6 +5666,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
             default: None,
             origin: ParamOrigin::Written,
             symbol: None,
+            mode: Default::default(),
             span,
         });
         let steps = truth == yes_steps;
@@ -5598,6 +5683,7 @@ pub(crate) fn step_equations(decl: &Decl, name: &str) -> Result<Vec<Lowered>, St
                 tyvars: decl.tyvars.clone(),
                 params,
                 result: eq_ty(lhs.clone(), rhs, span),
+                return_view: None,
                 decreases: None,
                 depth: None,
                 unfolding: Vec::new(),

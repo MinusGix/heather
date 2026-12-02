@@ -473,6 +473,7 @@ impl RecordsMut<'_> {
             solver: None,
             default: None,
             origin: ParamOrigin::Written,
+            mode: heather_syntax::ParamMode::Read,
             symbol: None,
             span,
         });
@@ -511,6 +512,7 @@ impl RecordsMut<'_> {
             decreases: None,
             depth: None,
             unfolding: Vec::new(),
+            return_view: None,
             body: Block { stmts: Vec::new(), result: Box::new(body), ons: Vec::new(), span },
             span,
         })
@@ -582,6 +584,7 @@ fn positive_rule(d: &InductiveDecl, field: &str, fact: &str) -> Decl {
         solver: None,
         default: None,
         origin: ParamOrigin::Written,
+        mode: heather_syntax::ParamMode::Read,
         symbol: None,
         span,
     });
@@ -622,6 +625,7 @@ fn positive_rule(d: &InductiveDecl, field: &str, fact: &str) -> Decl {
         decreases: None,
         depth: None,
         unfolding: Vec::new(),
+        return_view: None,
         body: Block { stmts: Vec::new(), result: Box::new(project(fact)), ons: Vec::new(), span },
         span,
     }

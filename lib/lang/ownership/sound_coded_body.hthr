@@ -1,0 +1,102 @@
+// Every level's meaning has its recorded code, through joins
+// (docs/language/ownership-design.md §3): the outputs bound after a join
+// have the yes arm's codes, which a join's state records (`coded_join`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_call_spec;
+import sound_ret;
+import sound_meet;
+import sound_static;
+
+theorem cj_code_of_lvl(s: CSt, x: Var, a: Nat, h: s.lvl(x) = Some(a)): s.code(x) = (s.var(a)).code {
+    cong_fn(λ o => match o { Some(l) => (s.var(l)).code, None => SWord(WNat) }, h)
+}
+
+theorem cj_lvls_len(s: CSt, xs: List<Var>): (ls: List<Nat>) → s.lvls(xs) = Some(ls) → ls.len() = xs.len() {
+    match xs {
+        Nil => λ ls h => cong_fn(λ (z: List<Nat>) => z.len(), rt_lvls_nil(s, ls, h)),
+        Cons(x, xr) => λ ls h => {
+            have c = rt_lvls_cons(s, x, xr, ls, h);
+            trans(cong_fn(λ (z: List<Nat>) => z.len(), c.proof.proof.right.right),
+                cong_fn(λ k => Succ(k), cj_lvls_len(s, xr, c.proof.witness, c.proof.proof.right.left)))
+        },
+    }
+}
+
+theorem cj_lt_split(l, b, k: Nat, h1: l < b + k, h2: b <= l): l - b < k { omega(h1, h2) }
+theorem cj_eq_split(l, b: Nat, h2: b <= l): b + (l - b) = l { omega(h2) }
+theorem cj_lt_mono(l, a, b: Nat, h: l < a, h2: a = b): l < b { omega(h, h2) }
+theorem cj_sum_eq(a, b, c, d, k: Nat, h1: a = c, h2: b = d + k): a + b = c + d + k { omega(h1, h2) }
+
+// The yes arm's codes are its yielded levels' codes.
+theorem cj_yd_code(y: Yd, ly: List<Nat>, hly: y.st.lvls(y.outs) = Some(ly), k, a: Nat, hk: ly.nth(k) = Some(a)):
+    y.codes().nth(k) = Some((y.st.var(a)).code)
+{
+    have c = rt_lvls_nth(y.st, y.outs, ly, hly, k, a, hk);
+    trans(List::nth_map_some(y.outs, λ x => y.st.code(x), k, c.witness, c.proof.left),
+        cong_fn(λ z => Some(z), cj_code_of_lvl(y.st, c.witness, a, c.proof.right)))
+}
+
+// The meaning after a join, at the outputs of the yes arm's codes.
+theorem coded_join(tys: Nat → Type, s0: CSt, y, n: Yd, s1: CSt, al0: s0.Al(), hm: CSt::meet(s0, y, n) = Some(s1),
+    e: Env(tys), cd: CodedAll(tys, s0, e), ds: List<Dyn(tys)>, hds: ds.map(λ (z: Dyn(tys)) => z.code) = y.codes()):
+    CodedAll(tys, s1, Env::push_all(tys, e, ds))
+{
+    have mp = meet_parts(s0, y, n, s1, hm);
+    have ms = meet_shape(s0, al0, y, n, s1, mp);
+    have pl = env_push_all_lens(tys, ds, e);
+    have len_ds: (ds.len() = mp.ly.len()) = trans(sym(list_map_len_ms(ds, λ (z: Dyn(tys)) => z.code)),
+        trans(cong_fn(λ (cs: List<Shape>) => cs.len(), hds),
+            trans(list_map_len_ms(y.outs, λ x => y.st.code(x)), sym(cj_lvls_len(y.st, y.outs, mp.ly, mp.h_ly)))));
+    have h_na: ((Env::push_all(tys, e, ds)).args.len() = s1.na) =
+        trans(cong_fn(λ (z: List<Dyn(tys)>) => z.len(), pl.left), trans(cd.left, sym(ms.na)));
+    have h_nd: ((Env::push_all(tys, e, ds)).locs.len() = s1.nd) =
+        trans(pl.right, trans(cong_fn(λ q => q + ds.len(), cd.right.left), trans(cong_fn(λ q => s0.nd + q, len_ds), sym(ms.nd))));
+    have base_eq: (e.args.len() + e.locs.len() = s0.na + s0.nd) = msp_add_eq(e.args.len(), e.locs.len(), s0.na, s0.nd, cd.left, cd.right.left);
+    have codes: ((l: Nat) → l < s1.na + s1.nd → (env_lvl(tys, Env::push_all(tys, e, ds), l)).code = (s1.var(l)).code) = λ l lt =>
+        match Nat::lt_or_ge(l, s0.na + s0.nd) {
+            Inl(lo) => {
+                have e_old = env_lvl_push_all_old(tys, ds, e, l, j(sym(base_eq), λ q _ => l < q, lo));
+                have v_old: ((s1.var(l)).code = (s0.var(l)).code) = cong_fn(λ (cv: CVar) => cv.code, ms.var_old(l, lo));
+                trans(cong_fn(λ (d: Dyn(tys)) => d.code, e_old), trans(cd.right.right(l, lo), sym(v_old)))
+            },
+            Inr(hi) => {
+                let k = l - (s0.na + s0.nd);
+                have lt1: (l < s0.na + s0.nd + mp.ly.len()) = j(cj_sum_eq(s1.na, s1.nd, s0.na, s0.nd, mp.ly.len(), ms.na, ms.nd), λ q _ => l < q, lt);
+                have kl: (k < mp.ly.len()) = cj_lt_split(l, s0.na + s0.nd, mp.ly.len(), lt1, hi);
+                have exa = List::nth_present(mp.ly, k, kl);
+                let a = exa.witness;
+                have exd = List::nth_present(ds, k, j(sym(len_ds), λ q _ => k < q, kl));
+                let d = exd.witness;
+                have hl: (l = s0.na + s0.nd + k) = sym(cj_eq_split(l, s0.na + s0.nd, hi));
+                have e_new: (env_lvl(tys, Env::push_all(tys, e, ds), e.args.len() + e.locs.len() + k) = d) = env_lvl_push_all_new(tys, ds, e, k, d, exd.proof);
+                have e_new2: (env_lvl(tys, Env::push_all(tys, e, ds), l) = d) =
+                    j(trans(cong_fn(λ q => q + k, base_eq), sym(hl)), λ q _ => env_lvl(tys, Env::push_all(tys, e, ds), q) = d, e_new);
+                have dc: (Some(d.code) = Some((y.st.var(a)).code)) =
+                    trans(sym(List::nth_map_some(ds, λ (z: Dyn(tys)) => z.code, k, d, exd.proof)),
+                        trans(cong_fn(λ (cs: List<Shape>) => cs.nth(k), hds), cj_yd_code(y, mp.ly, mp.h_ly, k, a, exa.proof)));
+                have co: ((s1.var(s0.na + s0.nd + k)).code = (y.st.var(a)).code) = ms.code_out(k, a, exa.proof);
+                trans(cong_fn(λ (z: Dyn(tys)) => z.code, e_new2),
+                    trans(Option::some_inj(d.code, (y.st.var(a)).code, dc), sym(j(sym(hl), λ q _ => (s1.var(q)).code = (y.st.var(a)).code, co))))
+            },
+        };
+    ⟨h_na, ⟨h_nd, codes⟩⟩
+}

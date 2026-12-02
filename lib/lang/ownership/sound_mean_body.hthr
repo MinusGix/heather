@@ -1,0 +1,128 @@
+// An arm's meaning yields its verdict's codes, whether it runs or not
+// (docs/language/ownership-design.md §3): what lets the join's meaning
+// (`Body::joined`) be the taken arm's outputs when the no arm runs.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_ret;
+import sound_meet;
+import sound_mean;
+import sound_static;
+import sound_static_stmt;
+import sound_static_rel;
+import sound_static_body;
+import sound_coded;
+import sound_coded_body;
+import sound_vd;
+
+// The yielded variables' meanings have the state's codes.
+theorem yield_codes(tys: Nat → Type, s: CSt, e: Env(tys), cd: CodedAll(tys, s, e), xs: List<Var>):
+    (ls: List<Nat>) → s.lvls(xs) = Some(ls) → (xs.map(λ x => Env::get(tys, e, x))).map(λ (z: Dyn(tys)) => z.code) = s.codes(xs)
+{
+    match xs {
+        Nil => λ _ _ => refl,
+        Cons(x, xr) => λ ls h => {
+            have c = rt_lvls_cons(s, x, xr, ls, h);
+            let l = c.witness;
+            have hl: (s.lvl(x) = Some(l)) = c.proof.proof.left;
+            have g: (Env::get(tys, e, x) = env_lvl(tys, e, l)) = sym(env_lvl_of_var(tys, s, e, cd.left, cd.right.left, x, l, hl));
+            have hc: ((Env::get(tys, e, x)).code = s.code(x)) =
+                trans(cong_fn(λ (d: Dyn(tys)) => d.code, g), trans(cd.right.right(l, (cst_lvl_inv(s, x, l, hl)).left), sym(cj_code_of_lvl(s, x, l, hl))));
+            trans(cong_fn(λ q => Cons(q, (xr.map(λ y => Env::get(tys, e, y))).map(λ (z: Dyn(tys)) => z.code)), hc),
+                cong_fn(λ qs => Cons(s.code(x), qs), yield_codes(tys, s, e, cd, xr, c.proof.witness, c.proof.proof.right.left)))
+        },
+    }
+}
+
+fn MeanCoded(tys: Nat → Type, cr: CRes, ds: List<Dyn(tys)>) → Type {
+    Exists<Yd>(λ yd => (cr.yld = Some(yd)) ∧ ((ly: List<Nat>) → yd.st.lvls(yd.outs) = Some(ly) → ds.map(λ (z: Dyn(tys)) => z.code) = yd.codes()))
+}
+
+theorem mc_or_false(a, b: Bool, h: (a || b) = False): (a = False) ∧ (b = False) {
+    match a as λ x => (x || b) = False → (x = False) ∧ (b = False) { True => λ no => absurd(no), False => λ h2 => ⟨refl, h2⟩ }(h)
+}
+
+theorem body_mean_coded(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), pc: Prog::Coded(tys, p), me: Nat, sg: Sig, b: Body):
+    (s: CSt) → (cr: CRes) → (e: Env(tys)) →
+    b.verdict(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, λ g => p.measured(tys, g), me, s) = VOk(cr) →
+    StaticOk(tys, p.strs, sg, s) → CodedAll(tys, s, e) → b.exits() = False →
+    MeanCoded(tys, cr, b.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds))
+{
+    let sigs: Nat → Sig = λ g => (p.fns(g)).sig;
+    let meas: Nat → Bool = λ g => p.measured(tys, g);
+    match b {
+        Ret(_) => λ s cr e hv ok cd no => absurd(no),
+        Jump(_) => λ s cr e hv ok cd no => absurd(no),
+        Yield(xs) => λ s cr e hv ok cd _ => {
+            have pv = body_verdict_yield(tys, p.strs, sigs, p.prim, meas, me, xs, s, cr, hv);
+            have here: MeanCoded(tys, CRes(OEnd, Some(Yd(s, xs))), xs.map(λ x => Env::get(tys, e, x))) =
+                Exists(Yd(s, xs), ⟨refl, λ ly hly => yield_codes(tys, s, e, cd, xs, ly, hly)⟩);
+            j(sym(pv.right), λ c _ => MeanCoded(tys, c, xs.map(λ x => Env::get(tys, e, x))), here)
+        },
+        Do(st, rest) => λ s cr e hv ok cd hx => {
+            have pv = body_verdict_do(tys, p.strs, sigs, p.prim, meas, me, st, rest, s, cr, hv);
+            let nx = pv.right.right.right.witness;
+            have hnx = pv.right.right.right.proof.left;
+            let c0 = pv.right.right.right.proof.right.witness;
+            have hr = pv.right.right.right.proof.right.proof.left;
+            let e2 = st.eval(Env(tys), tys, p.strs, p.w, e, λ x => x);
+            have sc = stmt_coded(tys, p, pc, meas(me), st, s, nx, e, ok.wf, cd, pv.left, hnx);
+            have ss = stmt_static(tys, p.strs, sigs, p.prim, meas(me), sg, st, s, nx, ok, pv.left, pv.right.right.left, hnx);
+            have ih = body_mean_coded(tys, p, sl, pc, me, sg, rest, nx.st, c0, e2, hr, ss.left, sc.left, hx);
+            have em: ((Do(st, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds) = rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e2, λ _ => Nil, λ ds => ds)) =
+                st.eval_is(List<Dyn(tys)>, tys, p.strs, p.w, e, λ x => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, x, λ _ => Nil, λ ds => ds));
+            have ih2: MeanCoded(tys, c0, (Do(st, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)) =
+                j(sym(em), λ q _ => MeanCoded(tys, c0, q), ih);
+            j(sym(pv.right.right.right.proof.right.proof.right), λ c _ => MeanCoded(tys, c, (Do(st, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)), ih2)
+        },
+        Join(t, yes, no, rest) => λ s cr e hv ok cd hx => {
+            have p3 = bool_or3_false(yes.exits(), no.exits(), rest.exits(), hx);
+            have hyn: ((yes.exits() || no.exits()) = False) = j(sym(p3.left), λ bb _ => (bb || no.exits()) = False, p3.right.left);
+            have jv = body_verdict_join(tys, p.strs, sigs, p.prim, meas, me, t, yes, no, rest, s, cr, hv);
+            let ys = yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+            let ns = no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds);
+            let js = Body::joined(tys, t.bit(tys, e), ys, ns);
+            have oka = static_arm(tys, p.strs, sg, s, ok);
+            have my = body_mean_coded(tys, p, sl, pc, me, sg, yes, s.arm(), jv.cy, e, jv.hy, oka, cd, p3.left);
+            have mn = body_mean_coded(tys, p, sl, pc, me, sg, no, s.arm(), jv.cn, e, jv.hn, oka, cd, p3.right.left);
+            let y = my.witness;
+            let n = mn.witness;
+            have fy = body_static(tys, p.strs, sl, sigs, p.prim, meas, me, sg, yes, s.arm(), jv.cy, jv.hy, oka);
+            have fn = body_static(tys, p.strs, sl, sigs, p.prim, meas, me, sg, no, s.arm(), jv.cn, jv.hn, oka);
+            have st1 = joined_static(tys, p.strs, sg, s, ok, jv.cy.yld, jv.cn.yld, jv.s1, fy, fn, jv.hj);
+            have hm: (CSt::meet(s, y, n) = Some(jv.s1)) =
+                j(my.proof.left, λ oy _ => CSt::joined(s, oy, Some(n)) = Some(jv.s1), j(mn.proof.left, λ on _ => CSt::joined(s, jv.cy.yld, on) = Some(jv.s1), jv.hj));
+            have mp = meet_parts(s, y, n, jv.s1, hm);
+            have hds: (js.map(λ (z: Dyn(tys)) => z.code) = y.codes()) = trans(joined_codes(tys, t.bit(tys, e), ys, ns), my.proof.right(mp.ly, mp.h_ly));
+            have cd1 = coded_join(tys, s, y, n, jv.s1, ⟨ok.wf.len_a, ok.wf.len_d⟩, hm, e, cd, js, hds);
+            have ih = body_mean_coded(tys, p, sl, pc, me, sg, rest, jv.s1, jv.c0, Env::push_all(tys, e, js), jv.hr, st1.left, cd1, p3.right.right);
+            let packed = Env::push_all(tys, e, js);
+            have em: ((Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds) = rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, packed, λ _ => Nil, λ ds => ds)) =
+                j(sym(hyn), λ bb _ => (match bb {
+                        False => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, packed, λ _ => Nil, λ ds => ds),
+                        True => convoy(t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, ds), λ _ => Nil, λ ds2 => ds2)),
+                            no.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, Env::push_all(tys, e, ds), λ _ => Nil, λ ds2 => ds2))),
+                    }) = rest.mean(List<Dyn(tys)>, tys, p.strs, p.w, me, packed, λ _ => Nil, λ ds => ds), refl);
+            have ih2: MeanCoded(tys, jv.c0, (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)) =
+                j(sym(em), λ q _ => MeanCoded(tys, jv.c0, q), ih);
+            j(sym(jv.eq), λ c _ => MeanCoded(tys, c, (Join(t, yes, no, rest)).mean(List<Dyn(tys)>, tys, p.strs, p.w, me, e, λ _ => Nil, λ ds => ds)), ih2)
+        },
+    }
+}

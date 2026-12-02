@@ -12,6 +12,7 @@ CLAUDE.md says when each one applies.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
+- `proof-tools-primer.md`: the older cheat sheet of Heather's proof constructs and tactics.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.
@@ -32,7 +33,7 @@ CLAUDE.md says when each one applies.
 | `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide` |
 | `native/` | The compiler: program logic, FunctionIR, one compiler, procedures, exports, layout, `runtime fn` setups, datarepr, the emitted code's benchmarks |
 | `itrees/` | Interaction trees and coinductive itrees |
-| `library/` | Library design: algebra, orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
+| `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |
 | `showcase/` | Checked example programs (`showcases.tsv` lists them) and the prose around them: subtypes, setoids, relational contexts, the calculator |
 | `infrastructure/` | Testing architecture, caches and module images, module DAG builds, `--only`, instrumentation, benchmarking |
 | `surveys/` | Paper and outside-system surveys, and whole-library assessments |

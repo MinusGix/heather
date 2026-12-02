@@ -302,6 +302,7 @@ fn ty(t: &Ty, out: &mut Vec<Finding>) {
         TyKind::TypeOf(_) => {}
         TyKind::Named { args, .. } => args.iter().for_each(|a| ty(a, out)),
         TyKind::Squash(inner) => ty(inner, out),
+        TyKind::Tuple { fields, .. } => for f in fields { ty(&f.ty, out) },
         TyKind::Vec { elem, len } => {
             ty(elem, out);
             expr(len, out);
@@ -364,6 +365,11 @@ fn expr_with_context(e: &Expr, context: ExprContext, out: &mut Vec<Finding>) {
         ExprKind::Eq(a, b) | ExprKind::Index { recv: a, idx: b } => {
             expr(a, out);
             expr(b, out);
+        }
+        ExprKind::Slice { recv, lo, hi } => {
+            expr(recv, out);
+            if let Some(a) = lo { expr(a, out); }
+            if let Some(b) = hi { expr(b, out); }
         }
         ExprKind::RecordUpdate { base, fields } => {
             expr(base, out);
@@ -666,6 +672,7 @@ impl BinderUses {
             TyKind::TypeOf(_) => {}
             TyKind::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             TyKind::Squash(inner) => self.ty(inner),
+            TyKind::Tuple { fields, .. } => for f in fields { self.ty(&f.ty) },
             TyKind::Vec { elem, len } => {
                 self.ty(elem);
                 self.expr(len);
@@ -761,6 +768,11 @@ impl BinderUses {
             ExprKind::Eq(a, b) | ExprKind::Index { recv: a, idx: b } => {
                 self.expr(a);
                 self.expr(b);
+            }
+            ExprKind::Slice { recv, lo, hi } => {
+                self.expr(recv);
+                if let Some(a) = lo { self.expr(a); }
+                if let Some(b) = hi { self.expr(b); }
             }
             ExprKind::RecordUpdate { base, fields } => {
                 self.expr(base);

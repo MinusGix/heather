@@ -199,7 +199,7 @@ fn ty_mentions_any(t: &Ty, vars: &BTreeSet<String>) -> bool {
     }
 }
 
-fn mentions_any(e: &Expr, vars: &BTreeSet<String>) -> bool {
+pub(crate) fn mentions_any(e: &Expr, vars: &BTreeSet<String>) -> bool {
     if vars.is_empty() {
         return false;
     }
@@ -228,6 +228,11 @@ fn mentions_any(e: &Expr, vars: &BTreeSet<String>) -> bool {
         ExprKind::CollectionLit(xs) => xs.iter().any(|x| mentions_any(x, vars)),
         ExprKind::Eq(a, b) | ExprKind::Index { recv: a, idx: b } => {
             mentions_any(a, vars) || mentions_any(b, vars)
+        }
+        ExprKind::Slice { recv, lo, hi } => {
+            mentions_any(recv, vars)
+                || lo.as_ref().is_some_and(|a| mentions_any(a, vars))
+                || hi.as_ref().is_some_and(|b| mentions_any(b, vars))
         }
         ExprKind::TyLit(t) => ty_mentions_any(t, vars),
         ExprKind::Match { scrut, motive, arms, eqbind, .. } => {

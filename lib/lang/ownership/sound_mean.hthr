@@ -1,0 +1,167 @@
+// The meaning side of a join (docs/language/ownership-design.md §3):
+// - a body with no `Ret`/`Jump` reads its results continuation nowhere
+//   (`mean_ret_irrelevant`);
+// - `Body::joined` is the taken arm's outputs: the yes arm's always, the no
+//   arm's where the two arms' codes agree (`joined_true`, `joined_false`),
+//   and its codes are always the yes arm's (`joined_codes`);
+// - every level's meaning has its recorded code (`CodedAll`), so an arm's
+//   meaning yields its verdict's codes (`body_mean_coded`), taken or not.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_inv;
+import sound_stmt;
+import sound_call_spec;
+import sound_call_post;
+import sound_meet;
+
+// ---------------------------------------------------------------------------
+// A body that never leaves reads no results continuation
+
+theorem bool_or3_false(a, b, c: Bool, h: (a || b || c) = False): (a = False) ∧ (b = False) ∧ (c = False) {
+    match a as λ x => (x || b || c) = False → (x = False) ∧ (b = False) ∧ (c = False) {
+        True => λ no => absurd(no),
+        False => λ h1 => match b as λ x => (False || x || c) = False → (False = False) ∧ (x = False) ∧ (c = False) {
+            True => λ no => absurd(no),
+            False => λ h2 => match c as λ x => (False || False || x) = False → (False = False) ∧ (False = False) ∧ (x = False) {
+                True => λ no => absurd(no),
+                False => λ _ => ⟨refl, ⟨refl, refl⟩⟩,
+            }(h2),
+        }(h1),
+    }(h)
+}
+
+theorem mean_ret_irrelevant(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, b: Body):
+    (R: Type) → (e: Env(tys)) → (r1, r2: List<Dyn(tys)> → R) → (y: List<Dyn(tys)> → R) → b.exits() = False →
+    b.mean(R, tys, strs, w, me, e, r1, y) = b.mean(R, tys, strs, w, me, e, r2, y)
+{
+    match b {
+        Ret(_) => λ _ _ _ _ _ no => absurd(no),
+        Jump(_) => λ _ _ _ _ _ no => absurd(no),
+        Yield(_) => λ _ _ _ _ _ _ => refl,
+        Do(s, rest) => λ R e r1 r2 y hx => {
+            let e2 = s.eval(Env(tys), tys, strs, w, e, λ x => x);
+            trans(s.eval_is(R, tys, strs, w, e, λ x => rest.mean(R, tys, strs, w, me, x, r1, y)),
+                trans(mean_ret_irrelevant(tys, strs, w, me, rest, R, e2, r1, r2, y, hx),
+                    sym(s.eval_is(R, tys, strs, w, e, λ x => rest.mean(R, tys, strs, w, me, x, r2, y)))))
+        },
+        Join(t, yes, no, rest) => λ R e r1 r2 y hx => {
+            have p3 = bool_or3_false(yes.exits(), no.exits(), rest.exits(), hx);
+            have hyn: ((yes.exits() || no.exits()) = False) = j(sym(p3.left), λ bb _ => (bb || no.exits()) = False, p3.right.left);
+            let packed = Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds)));
+            j(sym(hyn), λ bb _ => (match bb {
+                    False => rest.mean(R, tys, strs, w, me, packed, r1, y),
+                    True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, r1, λ ds => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, ds), r1, y)), no.mean(R, tys, strs, w, me, e, r1, λ ds => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, ds), r1, y))),
+                }) = (match bb {
+                    False => rest.mean(R, tys, strs, w, me, packed, r2, y),
+                    True => convoy(t.bit(tys, e), yes.mean(R, tys, strs, w, me, e, r2, λ ds => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, ds), r2, y)), no.mean(R, tys, strs, w, me, e, r2, λ ds => rest.mean(R, tys, strs, w, me, Env::push_all(tys, e, ds), r2, y))),
+                }),
+                mean_ret_irrelevant(tys, strs, w, me, rest, R, packed, r1, r2, y, p3.right.right))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `Body::joined`
+
+theorem joined_at1_self(tys: Nat → Type, rest: List<Dyn(tys)>): (d: Dyn(tys)) →
+    Pack::outs1(tys, rest, d, Pack::at1(tys, rest, d, Cons(d, rest))) = Cons(d, rest)
+{
+    match rest {
+        Nil => λ d => cong_fn(λ z => [z], Dyn::back_like(tys, d.code, d, d.val, d.code.same_self())),
+        Cons(d2, r2) => λ d => {
+            have hd: (Dyn(d.code, Dyn::back(tys, d.code, d, d.val)) = d) = Dyn::back_like(tys, d.code, d, d.val, d.code.same_self());
+            trans(cong_fn(λ z => Cons(z, Pack::outs1(tys, r2, d2, Pack::at1(tys, r2, d2, Cons(d2, r2)))), hd),
+                cong_fn(λ zs => Cons(d, zs), joined_at1_self(tys, r2, d2)))
+        },
+    }
+}
+
+theorem joined_true(tys: Nat → Type, ys, ns: List<Dyn(tys)>): Body::joined(tys, True, ys, ns) = ys {
+    match ys {
+        Nil => refl,
+        Cons(d, rest) => joined_at1_self(tys, rest, d),
+    }
+}
+
+theorem shape_same_symm(a, b: Shape, h: a.same(b) = True): b.same(a) = True {
+    j(shape_same_sound(a, b, h), λ q _ => q.same(a) = True, a.same_self())
+}
+
+theorem joined_at1_codes(tys: Nat → Type, rest: List<Dyn(tys)>): (d: Dyn(tys)) → (ns: List<Dyn(tys)>) →
+    Shape::same_list((Cons(d, rest)).map(λ (x: Dyn(tys)) => x.code), ns.map(λ (x: Dyn(tys)) => x.code)) = True →
+    Pack::outs1(tys, rest, d, Pack::at1(tys, rest, d, ns)) = ns
+{
+    match rest {
+        Nil => λ d ns => match ns as λ ns0 => Shape::same_list([d.code], ns0.map(λ (x: Dyn(tys)) => x.code)) = True →
+                Pack::outs1(tys, Nil, d, Pack::at1(tys, Nil, d, ns0)) = ns0 {
+            Nil => λ no => absurd(no),
+            Cons(n0, nr) => match nr as λ nr0 => Shape::same_list([d.code], (Cons(n0, nr0)).map(λ (x: Dyn(tys)) => x.code)) = True →
+                    Pack::outs1(tys, Nil, d, Pack::at1(tys, Nil, d, Cons(n0, nr0))) = Cons(n0, nr0) {
+                Cons(_, _) => λ h => absurd(trans(sym(h), Bool::and_false_r(d.code.same(n0.code)))),
+                Nil => λ h => {
+                    have hs: (d.code.same(n0.code) = True) = (Bool::and_true_parts(d.code.same(n0.code), True, h)).left;
+                    cong_fn(λ z => [z], Dyn::back_like(tys, d.code, n0, d.val, shape_same_symm(d.code, n0.code, hs)))
+                },
+            },
+        },
+        Cons(d2, r2) => λ d ns => match ns as λ ns0 => Shape::same_list((Cons(d, Cons(d2, r2))).map(λ (x: Dyn(tys)) => x.code), ns0.map(λ (x: Dyn(tys)) => x.code)) = True →
+                Pack::outs1(tys, Cons(d2, r2), d, Pack::at1(tys, Cons(d2, r2), d, ns0)) = ns0 {
+            Nil => λ no => absurd(no),
+            Cons(n0, nr) => λ h => {
+                have ps = Bool::and_true_parts(d.code.same(n0.code), Shape::same_list((Cons(d2, r2)).map(λ (x: Dyn(tys)) => x.code), nr.map(λ (x: Dyn(tys)) => x.code)), h);
+                have hd: (Dyn(d.code, Dyn::back(tys, d.code, n0, d.val)) = n0) = Dyn::back_like(tys, d.code, n0, d.val, shape_same_symm(d.code, n0.code, ps.left));
+                trans(cong_fn(λ z => Cons(z, Pack::outs1(tys, r2, d2, Pack::at1(tys, r2, d2, nr))), hd),
+                    cong_fn(λ zs => Cons(n0, zs), joined_at1_codes(tys, r2, d2, nr, ps.right)))
+            },
+        },
+    }
+}
+
+theorem joined_false(tys: Nat → Type, ys, ns: List<Dyn(tys)>,
+    hc: Shape::same_list(ys.map(λ (x: Dyn(tys)) => x.code), ns.map(λ (x: Dyn(tys)) => x.code)) = True):
+    Body::joined(tys, False, ys, ns) = ns
+{
+    match ys as λ ys0 => Shape::same_list(ys0.map(λ (x: Dyn(tys)) => x.code), ns.map(λ (x: Dyn(tys)) => x.code)) = True → Body::joined(tys, False, ys0, ns) = ns {
+        Nil => match ns as λ ns0 => Shape::same_list(Nil, ns0.map(λ (x: Dyn(tys)) => x.code)) = True → Body::joined(tys, False, Nil, ns0) = ns0 {
+            Nil => λ _ => refl,
+            Cons(_, _) => λ no => absurd(no),
+        },
+        Cons(d, rest) => λ h => joined_at1_codes(tys, rest, d, ns, h),
+    }(hc)
+}
+
+theorem joined_at1_code_list(tys: Nat → Type, rest: List<Dyn(tys)>): (d: Dyn(tys)) → (x: Pack(tys, Cons(d, rest))) →
+    (Pack::outs1(tys, rest, d, x)).map(λ (z: Dyn(tys)) => z.code) = (Cons(d, rest)).map(λ (z: Dyn(tys)) => z.code)
+{
+    match rest {
+        Nil => λ d x => refl,
+        Cons(d2, r2) => λ d m => cong_fn(λ cs => Cons(d.code, cs), joined_at1_code_list(tys, r2, d2, m.value)),
+    }
+}
+
+// The joined outputs have the yes arm's codes, whichever arm ran.
+theorem joined_codes(tys: Nat → Type, c: Bool, ys, ns: List<Dyn(tys)>):
+    (Body::joined(tys, c, ys, ns)).map(λ (z: Dyn(tys)) => z.code) = ys.map(λ (z: Dyn(tys)) => z.code)
+{
+    match ys {
+        Nil => refl,
+        Cons(d, rest) => joined_at1_code_list(tys, rest, d, convoy(c, Pack::at(tys, Cons(d, rest), Cons(d, rest)), Pack::at(tys, Cons(d, rest), ns))),
+    }
+}

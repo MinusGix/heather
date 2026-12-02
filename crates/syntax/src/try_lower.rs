@@ -153,6 +153,7 @@ fn ty_children(t: &mut Ty, f: &mut impl FnMut(&mut Expr)) {
         TyKind::Vec { elem, len } => { ty_children(elem,f); f(len); }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_children(t,f),
         TyKind::Fn { dom, cod, .. } => { ty_children(dom,f); ty_children(cod,f); }
+        TyKind::Tuple { fields, .. } => for c in fields { ty_children(&mut c.ty,f); },
         _ => {}
     }
 }
@@ -171,6 +172,7 @@ fn children(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         }
         ExprKind::CollectionLit(xs) => for x in xs { f(x); },
         ExprKind::Eq(a,b) | ExprKind::Index { recv:a, idx:b } => { f(a); f(b); }
+        ExprKind::Slice { recv, lo, hi } => { f(recv); if let Some(a) = lo { f(a); } if let Some(b) = hi { f(b); } }
         ExprKind::TyLit(t) => ty_children(t,f),
         ExprKind::Match { scrut, motive, arms, .. } => {
             f(scrut); if let Some(m) = motive { f(m); } for a in arms { f(&mut a.body); }
@@ -208,6 +210,7 @@ fn ty_visit(t: &Ty, f: &mut impl FnMut(&Expr)) {
         TyKind::Vec { elem, len } => { ty_visit(elem,f); f(len); }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_visit(t,f),
         TyKind::Fn { dom, cod, .. } => { ty_visit(dom,f); ty_visit(cod,f); }
+        TyKind::Tuple { fields, .. } => for c in fields { ty_visit(&c.ty,f); },
         _ => {}
     }
 }
@@ -226,6 +229,7 @@ fn visit(e: &Expr, f: &mut impl FnMut(&Expr)) {
         }
         ExprKind::CollectionLit(xs) => for x in xs { f(x); },
         ExprKind::Eq(a,b) | ExprKind::Index { recv:a, idx:b } => { f(a); f(b); }
+        ExprKind::Slice { recv, lo, hi } => { f(recv); if let Some(a) = lo { f(a); } if let Some(b) = hi { f(b); } }
         ExprKind::TyLit(t) => ty_visit(t,f),
         ExprKind::Match { scrut, motive, arms, .. } => {
             f(scrut); if let Some(m) = motive { f(m); } for a in arms { f(&a.body); }
@@ -364,7 +368,7 @@ impl Lower {
                 let cont = Expr { kind:ExprKind::Match { form,generated,scrut:Box::new(v),eqbind,motive,arms, test },span };
                 self.cps(*scrut,&s,cont)
             }
-            ExprKind::App { .. } | ExprKind::Dot { .. } | ExprKind::Index { .. }
+            ExprKind::App { .. } | ExprKind::Dot { .. } | ExprKind::Index { .. } | ExprKind::Slice { .. }
             | ExprKind::CollectionLit(_) | ExprKind::RecordLit { .. } | ExprKind::TyApp { .. } => {
                 let mut e = e;
                 // Extract expression children in written order, preserving the

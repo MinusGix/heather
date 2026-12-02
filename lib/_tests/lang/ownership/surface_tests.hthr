@@ -1,0 +1,571 @@
+// End-to-end probes of the §27 ownership surface + `owned fn` reflector
+// (docs/language/ownership-design.md §2, lib/lang/ownership/owned.hthr):
+// real Heather source functions using `x: T` (read), `move x: T` (move),
+// `x: &mut T` (write, with omitted `→`), `copy x`, `xs[lo..hi]` /
+// `xs[lo..][..len]` slicing, user-defined records, and `→ &{...} T` returned
+// views — reflected into `body::Func` with a dynamically synthesized per-function
+// `TypeDesc` schema, checked by `checker.hthr`, and lowered by `placement.hthr`.
+//
+// Each `owned fn f(...)` runs the `owned` prefix generator at elaboration time
+// and automatically publishes companion declarations:
+//   - `f::schema : List<TypeDesc>` — dynamically discovered data-layout schema
+//   - `f::ir : body::Func` — the reflected ownership IR
+//   - `f::checked` — a `refl` proof that `checker.hthr` accepted `f`
+//   - `f::placed` — (for functions in the `bytes_level` fragment) a `refl`
+//     proof that `placement.hthr` lowered `f` to concrete byte-level routines
+// A function with loops is published as the program of it and its loops
+// (`f::program : List<body::Func>`, the function first), checked and placed
+// together (`owned::check_prog_ok`, `owned::place_prog_ok`).
+// User code never needs the `*_checked` / `*_placed` theorems below; they are
+// test assertions pinning that `owned` actually emitted those declarations.
+// A refusal names the fault (`checker_diag.hthr`): the variable, place,
+// borrow and call involved, parameters numbered `p1`, `p2`, … .
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_asm;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// 1. Word arithmetic (`u64`): reflected, checked, AND placed into `bytes_level`
+
+owned fn add_u64(a, b: u64) → u64 {
+    a + b
+}
+
+theorem add_u64_val(): add_u64(3, 4) = 7 { refl }
+theorem add_u64_checked(): owned::check_ok(add_u64::schema, add_u64::ir) = True { add_u64::checked }
+theorem add_u64_placed(): owned::place_ok(add_u64::schema, add_u64::ir) = True { add_u64::placed }
+
+// ---------------------------------------------------------------------------
+// 2. Branching (`if`/`Join`) on `u64`: reflected, checked, AND placed
+
+owned fn max_u64(a, b: u64) → u64 {
+    if a.unsigned_lt_bit(b) { b } else { a }
+}
+
+theorem max_u64_val(): max_u64(2, 9) = 9 { refl }
+theorem max_u64_checked(): owned::check_ok(max_u64::schema, max_u64::ir) = True { max_u64::checked }
+theorem max_u64_placed(): owned::place_ok(max_u64::schema, max_u64::ir) = True { max_u64::placed }
+
+// ---------------------------------------------------------------------------
+// 3. Sequences of arbitrary element types (`List<u8>`, `List<u32>`, `List<Nat>`):
+//    no hardcoded type universe — each type is discovered dynamically!
+
+owned fn first_in_slice(xs: List<u8>, lo, hi: Nat) → u8 {
+    let w = xs[lo..hi];
+    w.nth(0).unwrap_or(0)
+}
+
+theorem first_in_slice_val(): first_in_slice([10, 20, 30], 1, 3) = 20 { refl }
+theorem first_in_slice_checked(): owned::check_ok(first_in_slice::schema, first_in_slice::ir) = True { first_in_slice::checked }
+
+// `List<u32>` is never mentioned in `owned.hthr`, yet checks seamlessly!
+owned fn first_u32(xs: List<u32>, lo, hi: Nat) → u32 {
+    xs[lo..hi].nth(0).unwrap_or(0)
+}
+
+theorem first_u32_val(): first_u32([100, 200, 300], 1, 3) = 200 { refl }
+theorem first_u32_checked(): owned::check_ok(first_u32::schema, first_u32::ir) = True { first_u32::checked }
+
+// Overlapping shared reads on the same buffer are allowed.
+owned fn sum_overlapping_reads(xs: List<Nat>) → Nat {
+    let a = xs[0..2];
+    let b = xs[1..3];
+    a.nth(0).unwrap_or(0) + b.nth(0).unwrap_or(0)
+}
+
+theorem sum_overlapping_reads_val(): sum_overlapping_reads([10, 20, 30]) = 30 { refl }
+theorem sum_overlapping_reads_checked(): owned::check_ok(sum_overlapping_reads::schema, sum_overlapping_reads::ir) = True { sum_overlapping_reads::checked }
+
+// ---------------------------------------------------------------------------
+// 4. User-defined records: dynamic schema discovery, field borrows, AND placement!
+
+record Point { x: u64, y: u64 }
+
+// All-word record field read & mutation: checked AND placed into `bytes_level` (`LRecord`)!
+owned fn manhattan(p: Point) → u64 {
+    p.x + p.y
+}
+
+theorem manhattan_val(): manhattan(Point(3, 4)) = 7 { refl }
+theorem manhattan_checked(): owned::check_ok(manhattan::schema, manhattan::ir) = True { manhattan::checked }
+theorem manhattan_placed(): owned::place_ok(manhattan::schema, manhattan::ir) = True { manhattan::placed }
+
+owned fn norm2(p: Point) → u64 {
+    p.x * p.x + p.y * p.y
+}
+
+theorem norm2_val(): norm2(Point(3, 4)) = 25 { refl }
+theorem norm2_checked(): owned::check_ok(norm2::schema, norm2::ir) = True { norm2::checked }
+
+owned fn bump_y(p: &mut Point, dy: u64) {
+    p.y := p.y + dy;
+}
+
+theorem bump_y_val(): bump_y(Point(3, 4), 5).after = Point(3, 9) { refl }
+theorem bump_y_checked(): owned::check_ok(bump_y::schema, bump_y::ir) = True { bump_y::checked }
+theorem bump_y_placed(): owned::place_ok(bump_y::schema, bump_y::ir) = True { bump_y::placed }
+
+// Record of heap buffers: field-level disjointness & field returned views!
+record PairBuf { left: List<Nat>, right: List<Nat> }
+
+owned fn get_left(p: PairBuf) → &{p.left} List<Nat> {
+    p.left
+}
+
+theorem get_left_val(): get_left(PairBuf([1, 2], [3, 4])) = [1, 2] { refl }
+theorem get_left_checked(): owned::check_ok(get_left::schema, get_left::ir) = True { get_left::checked }
+
+// Returning the wrong field for `→ &{p.left}` is refused by `checker.hthr`!
+// expect-error: `owned fn bad_get_left` refused: ownership / aliasing check failed: the result is `p1.right` (a read-only view) but the signature promises the view `p1.left`
+owned fn bad_get_left(p: PairBuf) → &{p.left} List<Nat> {
+    p.right
+}
+
+// Disjoint fields on the same `&mut` record: `p.left[0..2]` vs `p.right[0..2]` passes!
+owned fn copy_left_to_right(p: &mut PairBuf) {
+    let w = p.left[0..2];
+    p.right[0..2] := w;
+}
+
+theorem copy_left_to_right_val(): copy_left_to_right(PairBuf([9, 8], [1, 2, 3])).after = PairBuf([9, 8], [9, 8, 3]) { refl }
+theorem copy_left_to_right_checked(): owned::check_ok(copy_left_to_right::schema, copy_left_to_right::ir) = True { copy_left_to_right::checked }
+
+// Overlapping slices on the SAME field of a `&mut` record: refused by `checker.hthr`!
+// expect-error: `owned fn bad_same_field_overlap` refused: ownership / aliasing check failed: writing `p1.left[1..3]` overlaps the live borrow `p1.left[0..2]`
+owned fn bad_same_field_overlap(p: &mut PairBuf) {
+    let w = p.left[0..2];
+    p.left[1..3] := w;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Returned views (`→ &{…} T`): checked by `checker.hthr` as `Origin::OView`
+
+owned fn head_slice(xs: List<Nat>) → &{xs[0..2]} List<Nat> {
+    xs[0..2]
+}
+
+theorem head_slice_val(): head_slice([10, 20, 30]) = [10, 20] { refl }
+theorem head_slice_checked(): owned::check_ok(head_slice::schema, head_slice::ir) = True { head_slice::checked }
+
+// Compositional double slicing `xs[lo..][..len]` (no off-by-one!) checked as `OView`.
+owned fn slice_by_len(xs: List<Nat>, lo, len: Nat) → &{xs[lo..][..len]} List<Nat> {
+    xs[lo..][..len]
+}
+
+theorem slice_by_len_val(): slice_by_len([10, 20, 30, 40, 50], 1, 3) = [20, 30, 40] { refl }
+theorem slice_by_len_checked(): owned::check_ok(slice_by_len::schema, slice_by_len::ir) = True { slice_by_len::checked }
+
+// Wrong parameter or wrong span in `→ &{…}` is refused by `checker.hthr`!
+// expect-error: `owned fn bad_wrong_param_view` refused: ownership / aliasing check failed: the result is `p2[0..2]` (a read-only view) but the signature promises the view `p1[0..2]`
+owned fn bad_wrong_param_view(a, b: List<Nat>) → &{a[0..2]} List<Nat> { b[0..2] }
+
+// expect-error: `owned fn bad_wrong_span_view` refused: ownership / aliasing check failed: the result is `p1[1..3]` (a read-only view) but the signature promises the view `p1[0..2]`
+owned fn bad_wrong_span_view(xs: List<Nat>) → &{xs[0..2]} List<Nat> { xs[1..3] }
+
+// ---------------------------------------------------------------------------
+// 6. Mutable window writes: cross-buffer, same-buffer disjoint, and overlap refusal
+
+owned fn patch_window(dst: &mut List<Nat>, src: List<Nat>, lo: Nat) {
+    let w = src[0..2];
+    dst[lo..lo + 2] := w;
+}
+
+theorem patch_window_val(): patch_window([1, 2, 3, 4], [9, 8, 7], 1).after = [1, 9, 8, 4] { refl }
+theorem patch_window_checked(): owned::check_ok(patch_window::schema, patch_window::ir) = True { patch_window::checked }
+
+// Disjoint slices on the same `&mut` buffer: `[0..2)` and `[2..4)` are decided apart.
+owned fn copy_disjoint_slices(a: &mut List<Nat>) {
+    let w = a[0..2];
+    a[2..4] := w;
+}
+
+theorem copy_disjoint_slices_val(): copy_disjoint_slices([1, 2, 3, 4]).after = [1, 2, 1, 2] { refl }
+theorem copy_disjoint_slices_checked(): owned::check_ok(copy_disjoint_slices::schema, copy_disjoint_slices::ir) = True { copy_disjoint_slices::checked }
+
+// Overlapping slices on the same `&mut` buffer: `[0..2)` vs `[1..3)` refused by `checker.hthr`!
+// expect-error: `owned fn bad_overlapping_slice_write` refused: ownership / aliasing check failed: writing `p1[1..3]` overlaps the live borrow `p1[0..2]` (a read-only view)
+owned fn bad_overlapping_slice_write(a: &mut List<Nat>) {
+    let w = a[0..2];
+    a[1..3] := w;
+}
+
+// ---------------------------------------------------------------------------
+// 7. `move` parameters, `copy`, move forwarding, and use-after-move refusal
+
+owned fn take_buf(move xs: List<u8>) → List<u8> { xs }
+
+theorem take_buf_checked(): owned::check_ok(take_buf::schema, take_buf::ir) = True { take_buf::checked }
+theorem take_buf_move(): take_buf(move [1, 2]) = [1, 2] { refl }
+theorem take_buf_copy(): take_buf(copy [3]) = [3] { refl }
+
+// Returning a read-only (`x: List<u8>`) buffer as an owned value fails `checker.hthr`.
+// expect-error: `owned fn bad_return_read` refused: ownership / aliasing check failed: the result is `p1` (borrowed to read) but the signature promises an owned value made here: a borrowed parameter cannot be returned as owned
+owned fn bad_return_read(xs: List<u8>) → List<u8> { xs }
+
+// Forwarding a moved buffer through two calls is valid.
+owned fn forward_move(move xs: List<u8>) → List<u8> {
+    let a = take_buf(move xs);
+    take_buf(move a)
+}
+
+theorem forward_move_val(): forward_move(move [4, 5]) = [4, 5] { refl }
+theorem forward_move_checked(): owned::check_ok_with(forward_move::schema, forward_move::callees, forward_move::ir) = True { forward_move::checked }
+
+// Moving the same buffer twice fails `checker.hthr` (`KGone`).
+// expect-error: `owned fn bad_use_after_move` refused: ownership / aliasing check failed: calling `take_buf`: `p1` is used after it was moved
+owned fn bad_use_after_move(move xs: List<u8>) → u8 {
+    let a = take_buf(move xs);
+    let b = take_buf(move xs);
+    a.nth(0).unwrap_or(0) + b.nth(0).unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Cross-function `&mut` calls: disjoint passes, aliasing refused by `checker.hthr`
+
+fn copy_both(a, b: &mut List<Nat>) {
+    a[2..4] := a[0..2];
+    b[2..4] := b[0..2];
+}
+
+owned fn call_copy_both(a, b: &mut List<Nat>) {
+    copy_both(&mut a, &mut b);
+}
+
+theorem call_copy_both_checked(): owned::check_ok_with(call_copy_both::schema, call_copy_both::callees, call_copy_both::ir) = True { call_copy_both::checked }
+
+// Passing `&mut a` alongside a read of `a` (whole buffer or slice) is refused by `checker.hthr`.
+// expect-error: `owned fn bad_mut_and_whole_read` refused: ownership / aliasing check failed: calling `patch_window`: `p1` is passed twice, and one of them is lent `&mut`
+owned fn bad_mut_and_whole_read(a: &mut List<Nat>) {
+    patch_window(&mut a, a, 0);
+}
+
+// expect-error: `owned fn bad_mut_and_read_alias` refused: ownership / aliasing check failed: calling `patch_window`: lending `p1` `&mut` overlaps the live borrow `p1[0..2]`
+owned fn bad_mut_and_read_alias(a: &mut List<Nat>) {
+    patch_window(&mut a, a[0..2], 0);
+}
+
+// ---------------------------------------------------------------------------
+// 9. Surface-level refusals (`return_view` validation + `move` mode enforcement)
+
+// expect-error: returned-view region `&{…}` names `ghost`, which is not a parameter of `bad_view`
+fn bad_view(xs: List<Nat>) → &{ghost} List<Nat> { xs }
+
+// expect-error: elided returned view `→ &T` on `bad_elided` needs an explicit parameter
+fn bad_elided() → &Nat { 0 }
+
+// expect-error: `first_in_slice`'s parameter `xs` is not `move`
+fn bad_move_on_read(xs: List<u8>) → u8 { first_in_slice(move xs, 0, 1) }
+
+fn add_into_buf(dst: &mut List<Nat>, move src: List<Nat>) {
+    dst[0..1] := src[0..1];
+}
+
+// expect-error: `add_into_buf` takes `src` as `move`: write `move …` to transfer ownership, or `copy …` to copy it
+fn bad_missing_move(dst: &mut List<Nat>, src: List<Nat>) {
+    add_into_buf(&mut dst, src);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Real loops & recursion (`decreases`): reflected → checked → placed →
+//     executed on `bytes_level::run` → lowered to `x86_64_asm::Prog`!
+
+// Tail-recursive byte-buffer scan: `decreases` reflects into `Body::Jump` and
+// `placement.hthr` lowers it into a `bytes_level::Loop` over a raw byte block.
+owned fn count_newlines_loop(text: List<u8>, n, i, acc: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if b.eq_bit(10) {
+            count_newlines_loop(text, n, i + 1, acc + 1)
+        } else {
+            count_newlines_loop(text, n, i + 1, acc)
+        }
+    } else {
+        acc
+    }
+}
+
+fn nl_sample() → List<u8> { [97, 10, 98, 10, 10, 99] }
+
+theorem count_newlines_val(): count_newlines_loop(nl_sample(), 6, 0, 0) = 3 { refl }
+theorem count_newlines_checked(): owned::check_ok(count_newlines_loop::schema, count_newlines_loop::ir) = True { count_newlines_loop::checked }
+theorem count_newlines_placed(): owned::place_ok(count_newlines_loop::schema, count_newlines_loop::ir) = True { count_newlines_loop::placed }
+
+// Mutating `&mut List<u8>` loop: reads `src[i]` and writes `dst[i]` in place.
+owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst := dst.update(i.toNat(), λ _ => b);
+        copy_span(&mut dst, src, n, i + 1)
+    } else {
+        i
+    }
+}
+
+theorem copy_span_val(): copy_span([0, 0, 0, 0], [10, 20, 30, 40], 4, 0).after = [10, 20, 30, 40] { refl }
+theorem copy_span_ret(): copy_span([0, 0, 0, 0], [10, 20, 30, 40], 4, 0).value = 4 { refl }
+theorem copy_span_checked(): owned::check_ok(copy_span::schema, copy_span::ir) = True { copy_span::checked }
+theorem copy_span_placed(): owned::place_ok(copy_span::schema, copy_span::ir) = True { copy_span::placed }
+
+// Non-tail recursion (`Stmt::Call(0, ...)`): checked and placed into a recursive
+// `bytes_level` routine.
+owned fn sum_down(n: u64) → u64 decreases n.toNat() {
+    if (0: u64).unsigned_lt_bit(n) {
+        n + sum_down(n - 1)
+    } else {
+        0
+    }
+}
+
+theorem sum_down_val(): sum_down(4) = 10 { refl }
+theorem sum_down_checked(): owned::check_ok(sum_down::schema, sum_down::ir) = True { sum_down::checked }
+theorem sum_down_placed(): owned::place_ok(sum_down::schema, sum_down::ir) = True { sum_down::placed }
+
+// Live `bytes_level::run` execution of the compiler-generated `bytes_level::Program`s!
+fn b_io0() → Io { Io::of(World::piped([])) }
+
+fn b_run(ds: List<owned::TypeDesc>, f: body::Func, wr: Nat → Bool, fuel: Nat,
+         args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_prog(ds, f).unwrap_or(Program(Nil)), Blocks(wr), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), b_io0());
+    match r {
+        Done(a) => Some(a),
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck(_) => None,
+    }
+}
+
+theorem count_newlines_bytes_run():
+    b_run(count_newlines_loop::schema, count_newlines_loop::ir, λ _ => False, 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(6),
+         x86_64_call_contract::Word(6), x86_64_call_contract::Word(0), x86_64_call_contract::Word(0)],
+        [nl_sample()])
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(3)],
+        x86_64_memory_contract::Heap([nl_sample()], Nil, Nil), b_io0())) { refl }
+
+theorem copy_span_bytes_run():
+    b_run(copy_span::schema, copy_span::ir, λ b => b.same(0), 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(4),
+         x86_64_call_contract::Ref(Loc(1, 0)), x86_64_call_contract::Word(4),
+         x86_64_call_contract::Word(4), x86_64_call_contract::Word(0)],
+        [[0, 0, 0, 0], [10, 20, 30, 40]])
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(4)],
+        x86_64_memory_contract::Heap([[10, 20, 30, 40], [10, 20, 30, 40]], Nil, Nil), b_io0())) { refl }
+
+theorem sum_down_bytes_run():
+    b_run(sum_down::schema, sum_down::ir, λ _ => False, 8, [x86_64_call_contract::Word(4)], Nil)
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(10)],
+        x86_64_memory_contract::Heap(Nil, Nil, Nil), b_io0())) { refl }
+
+// Lowering all three compiler-generated `bytes_level::Program`s all the way to
+// concrete `x86_64_asm::Prog` machine code (`Program::lower`, verified by `refl`)!
+fn lower_ok(ds: List<owned::TypeDesc>, f: body::Func, ps: List<function_ir_lower::Place>) → Bool {
+    (owned::place_prog(ds, f).and_then(λ (q: bytes_level::Program) => q.lower(ps))).is_some()
+}
+
+fn sum_down_places() → List<function_ir_lower::Place> {
+    [CallSlots(1), Into(Rcx), Into(Rdx), Into(Rsi), Into(R8), Spilling(8), Into(Rdi), Into(Rax), Into(Rcx), Into(Rax)]
+}
+
+theorem sum_down_lowers_x86(): lower_ok(sum_down::schema, sum_down::ir, sum_down_places()) = True { refl }
+
+fn copy_span_places() → List<function_ir_lower::Place> {
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9),
+     Into(R10),
+     Into(R10), Into(R10), Into(R11), Into(R11), Into(Rax), Into(R10), Into(R11),
+     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
+     Into(R10),
+     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
+     Into(R10), Into(R11)]
+}
+
+theorem copy_span_lowers_x86(): lower_ok(copy_span::schema, copy_span::ir, copy_span_places()) = True { refl }
+
+fn count_newlines_places() → List<function_ir_lower::Place> {
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8),
+     Into(R9),
+     Into(R9), Into(R9), Into(R10), Into(R11),
+     Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
+     Into(R9), Into(R10)]
+}
+
+theorem count_newlines_lowers_x86(): lower_ok(count_newlines_loop::schema, count_newlines_loop::ir, count_newlines_places()) = True { refl }
+
+// The same three programs lowered at the bytes level's own register plan
+// (`Program::plan`, bytes_level_plan.hthr) instead of a hand-written one,
+// and assembled to x86 bytes (`assemble`): no place list written by hand.
+fn planned_bytes(ds: List<owned::TypeDesc>, f: body::Func) → Option<List<BitVec(8)>> {
+    owned::place_prog(ds, f).and_then(λ (q: bytes_level::Program) => q.lower_planned()).map(λ (p: x86_64_asm::Prog) => assemble(no_fills(), p, Nil))
+}
+
+fn planned_nonempty(ds: List<owned::TypeDesc>, f: body::Func) → Option<Bool> { planned_bytes(ds, f).map(λ (bs: List<BitVec(8)>) => !bs.len().same(0)) }
+
+theorem sum_down_planned_x86(): planned_nonempty(sum_down::schema, sum_down::ir) = Some(True) { refl }
+
+theorem copy_span_planned_x86(): planned_nonempty(copy_span::schema, copy_span::ir) = Some(True) { refl }
+
+theorem count_newlines_planned_x86(): planned_nonempty(count_newlines_loop::schema, count_newlines_loop::ir) = Some(True) { refl }
+
+// Negative loop ownership check: writing through a read-only (`xs: List<u8>`)
+// parameter inside a `decreases` loop is refused by `checker.hthr`!
+// expect-error: `owned fn bad_write_in_loop` refused: ownership / aliasing check failed: cannot write `p1[p3]`: `p1` is borrowed to read (declare the parameter `&mut` to change it)
+owned fn bad_write_in_loop(xs: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let ys = xs.update(i.toNat(), λ _ => 0);
+        bad_write_in_loop(ys, n, i + 1)
+    } else {
+        i
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 11. Imperative loops (`while`, `for`, `let mut`): each loop is a function of
+//     the published program (`f::program`), a `Jump` to itself, called by
+//     `f`. Words-only loops arrive as `Loop::steps`; loops reading or writing
+//     buffers as the lifted `f#run`, its buffers `&mut` parameters.
+
+owned fn w_sum(n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        acc := acc + i;
+        i := i + 1;
+    }
+    acc
+}
+
+theorem w_sum_val(): w_sum(5) = 10 { refl }
+theorem w_sum_checked(): owned::check_prog_ok(w_sum::schema, w_sum::program, [True, True]) = True { w_sum::checked }
+theorem w_sum_placed(): owned::place_prog_ok(w_sum::schema, w_sum::program) = True { w_sum::placed }
+
+// A buffer read in the loop, an expression-level `if` inside it.
+owned fn w_count(text: List<u8>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        if text.nth(i.toNat()).unwrap_or(0).eq_bit(10) { acc := acc + 1; }
+        i := i + 1;
+    }
+    acc
+}
+
+theorem w_count_val(): w_count(nl_sample(), 6) = 3 { refl }
+theorem w_count_checked(): owned::check_prog_ok(w_count::schema, w_count::program, [True, True]) = True { w_count::checked }
+theorem w_count_placed(): owned::place_prog_ok(w_count::schema, w_count::program) = True { w_count::placed }
+// The lifted loop is an `owned fn` of its own too.
+theorem w_count_run_checked(): owned::check_ok(w_count::run::schema, w_count::run::ir) = True { w_count::run::checked }
+
+// A `&mut` buffer written in a `while` and in a `for`.
+owned fn w_fill(dst: &mut List<u8>, n: u64) {
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        dst[i.toNat()] := 7;
+        i := i + 1;
+    }
+}
+
+theorem w_fill_val(): w_fill([0, 0, 0], 3).after = [7, 7, 7] { refl }
+theorem w_fill_checked(): owned::check_prog_ok(w_fill::schema, w_fill::program, [True, True]) = True { w_fill::checked }
+theorem w_fill_placed(): owned::place_prog_ok(w_fill::schema, w_fill::program) = True { w_fill::placed }
+
+owned fn f_fill(dst: &mut List<u8>, n: u64) {
+    for i in 0..n {
+        dst := dst.update(i.toNat(), λ _ => 7);
+    }
+}
+
+theorem f_fill_checked(): owned::check_prog_ok(f_fill::schema, f_fill::program, [True, True]) = True { f_fill::checked }
+theorem f_fill_placed(): owned::place_prog_ok(f_fill::schema, f_fill::program) = True { f_fill::placed }
+
+fn p_run(ds: List<owned::TypeDesc>, fs: List<body::Func>, wr: Nat → Bool, fuel: Nat,
+         args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(wr), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), b_io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+theorem w_count_bytes_run():
+    p_run(w_count::schema, w_count::program, λ _ => False, 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(6), x86_64_call_contract::Word(6)], [nl_sample()])
+    = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(3)],
+        x86_64_memory_contract::Heap([nl_sample()], Nil, Nil), b_io0())) { refl }
+
+theorem w_fill_bytes_run():
+    p_run(w_fill::schema, w_fill::program, λ _ => True, 8,
+        [x86_64_call_contract::Ref(Loc(0, 0)), x86_64_call_contract::Word(3), x86_64_call_contract::Word(3)], [[0, 0, 0]])
+    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([[7, 7, 7]], Nil, Nil), b_io0())) { refl }
+
+// Lowered to x86 at the bytes level's register plan (`Program::plan`,
+// bytes_level_plan.hthr): the loop programs too, two routines and a call.
+fn p_lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+theorem w_sum_lowers_x86(): p_lowers(w_sum::schema, w_sum::program) = True { refl }
+theorem w_count_lowers_x86(): p_lowers(w_count::schema, w_count::program) = True { refl }
+theorem w_fill_lowers_x86(): p_lowers(w_fill::schema, w_fill::program) = True { refl }
+theorem f_fill_lowers_x86(): p_lowers(f_fill::schema, f_fill::program) = True { refl }
+
+// A loop writing a buffer it only reads: refused in the loop, named.
+// expect-error: `owned fn bad_loop_write` refused: ownership / aliasing check failed: calling `bad_loop_write::run`: cannot write `p1`: `p1` is borrowed to read
+owned fn bad_loop_write(mut text: List<u8>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        text[i.toNat()] := 0;
+        i := i + 1;
+    }
+    i
+}
+
+// ---------------------------------------------------------------------------
+// 12. Record writes: every field at once (`p.x := p.y; p.y := t`), several
+//     in one update, and word-bounded slices.
+
+owned fn swap_xy(p: &mut Point) {
+    let t = p.x;
+    p.x := p.y;
+    p.y := t;
+}
+
+theorem swap_xy_val(): swap_xy(Point(1, 2)).after = Point(2, 1) { refl }
+theorem swap_xy_checked(): owned::check_ok(swap_xy::schema, swap_xy::ir) = True { swap_xy::checked }
+theorem swap_xy_placed(): owned::place_ok(swap_xy::schema, swap_xy::ir) = True { swap_xy::placed }
+
+record Span { start: u64, len: u64 }
+
+owned fn grow(s: &mut Span, by: u64) {
+    s := s with { start = s.start - by, len = s.len + by + by };
+}
+
+theorem grow_val(): grow(Span(5, 2), 1).after = Span(4, 4) { refl }
+theorem grow_checked(): owned::check_ok(grow::schema, grow::ir) = True { grow::checked }
+theorem grow_placed(): owned::place_ok(grow::schema, grow::ir) = True { grow::placed }
+
+owned fn mid_slice(xs: List<u8>, lo, hi: u64) → u8 {
+    xs[lo.toNat()..hi.toNat()].nth(0).unwrap_or(0)
+}
+
+theorem mid_slice_val(): mid_slice([5, 6, 7], 1, 3) = 6 { refl }
+theorem mid_slice_checked(): owned::check_ok(mid_slice::schema, mid_slice::ir) = True { mid_slice::checked }
+theorem mid_slice_placed(): owned::place_ok(mid_slice::schema, mid_slice::ir) = True { mid_slice::placed }

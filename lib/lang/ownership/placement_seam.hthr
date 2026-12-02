@@ -1,0 +1,825 @@
+// The seam between level 2 and the bytes level, stated
+// (docs/language/ownership-design.md §25, §16 package 6, §15.5;
+// issues/ownership-end-to-end-slice.md). Definitions and types only:
+// nothing is proved over `place` until the statement is ruled on.
+//
+// - **The injection** (`HeapInjects`): a map `inj` from level 2's blocks to the
+//   bytes level's. Each live level-2 block, which has no holes in this
+//   fragment, is at `inj(b)` as its value's bytes, read through its code's
+//   layout (`Dyn::encode`): a sequence's elements one after another at their
+//   size, a record's fields packed in order; every byte there defined, and
+//   no reference there. Live blocks go to distinct blocks. A dead level-2
+//   block constrains nothing (the bytes level has no `dead`: §15.10's code
+//   is later).
+// - **Values lowered** (`value_lower`): a plain word is its word; a
+//   reference is the bytes level's reference to `inj` of its block at the
+//   offset its selections reach, and for a sequence its length beside it,
+//   as `place` lays out a variable's slots.
+// - **`PlacementSound`**: for a program `place` answers, at every fuel `n`,
+//   function, and arguments related under an injection, with the bytes
+//   level allowed to write every block a parameter lent to change reaches:
+//   where level 2's run is done, the bytes level's at `n + 1` is done, its
+//   heap injected under an injection agreeing with `inj` on the blocks that
+//   were live, its words the lowering of level 2's results (results, then
+//   written words; a written sequence is not returned), and the same world;
+//   where level 2's exits, the bytes level's exits alike; where level 2's is
+//   going, the bytes level's history at `n + 1` extends it. One fuel more on
+//   the bytes level is its entry (`program_calls` spends one to enter
+//   a routine, level 2's `Run::of` none). The bytes level may be further on
+//   than level 2 at those fuels, never behind (§25 on fuel), so the going
+//   clause is an extension and not an equality.
+// - **The composed statement** (`EndToEnd`): `Site::Entering` of the code
+//   `Program::lower` gives for the placed program, with the clause: at
+//   every level-2 input related to the entry's arguments and heap, meeting
+//   `SafeAt`'s premises, at a fuel past the function's measure, entered with
+//   its room by routine, the code returns (`Site::Tracked` at `Done`) with an
+//   answer whose words lower values that read as the source function's
+//   (`ReadAll` of `p.w(g, ds)`, the pin's world) and whose heap injects the
+//   level-2 heap after, or stops spent out of room (§17.9's one resource
+//   stop, `Site::OutOfRoom`).
+//   `end_to_end` states it from `PlacementSound` and `CheckSound`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import pair;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import placement;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_scope;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64;
+import function_ir_lower;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// A level-2 value's bytes
+
+// A word's bytes at a size, the first the least significant.
+fn word_bytes_at(size, x: Nat) → List<BitVec(8)> { low_bytes(size, BitVec::ofNat(x)) }
+
+// A sequence's elements from index `i`, `k` of them, each at its size. The
+// index is a 64-bit word, as the bytes level indexes.
+fn Dyn::encode_elems(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size, i, k: Nat) → List<BitVec(8)> {
+    match k {
+        Zero => Nil,
+        Succ(k1) => word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d)))
+            ++ Dyn::encode_elems(tys, strs, d, size, i + 1, k1),
+    }
+}
+
+// A record's fields from field `i` on.
+fn Dyn::encode_fields(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), fs: List<Shape>, i: Nat) → Option<List<BitVec(8)>> {
+    match fs {
+        Nil => Some(Nil),
+        Cons(f, rest) => match f.word_size() {
+            None => None,
+            Some(size) => Dyn::encode_fields(tys, strs, d, rest, i + 1).map(λ more => word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, OnField(i), d))) ++ more),
+        },
+    }
+}
+
+// A value's bytes, by its code's layout; none for a code with no layout.
+fn Dyn::encode(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys)) → Option<List<BitVec(8)>> {
+    match Shape::layout(tys, strs, d.code) {
+        LSeq(_, size, _) => Some(Dyn::encode_elems(tys, strs, d, size, 0, Dyn::len(tys, strs, d))),
+        LRecord(fs) => Dyn::encode_fields(tys, strs, d, fs, 0),
+        LNone => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The injection
+
+// No reference lies in block `c`.
+fn Heap::NoPointerIn(hb: x86_64_memory_contract::Heap, c: Nat) → Type { (e: Pointer) → Mem(e, hb.shadow) → ¬(e.block = c) }
+
+// Level 2's heap in the bytes level's under `inj`: each live block's value's
+// bytes at its image, all defined, no reference among them, fewer than 2^64
+// of them (an offset is a word: §25.8, F5); live blocks to distinct images.
+fn HeapInjects(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap) → Type {
+    ((b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) →
+        (o.holes = Nil) ∧ ((Dyn::encode(tys, strs, o.val) = Some(hb.bytes(inj(b)))) ∧ (((j: Nat) → hb.undefined(inj(b), j) = False) ∧
+            (Heap::NoPointerIn(hb, inj(b)) ∧ (hb.bytes(inj(b)).len() < Nat::pow(2, 64)))))) ∧
+    ((b, c: Nat) → (o, o2: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → level2::Heap::obj(tys, h, c) = Some(o2) → inj(b) = inj(c) → b = c)
+}
+
+// `inj2` agrees with `inj` on the blocks live in `h`.
+fn inj_extends(tys: Nat → Type, inj2, inj: Nat → Nat, h: level2::Heap(tys)) → Type { (b: Nat) → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → inj2(b) = inj(b) }
+
+// Where selections reach in a value: the byte offset, and the value there.
+fn Sel::locate(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), ss: List<Sel>, off: Nat) → Option<Pair<Nat, Dyn(tys)>> {
+    match ss {
+        Nil => Some(Pair(off, d)),
+        Cons(s, rest) => match Shape::layout(tys, strs, d.code) {
+            LSeq(_, size, _) => match s {
+                OnSeq(a) => match a {
+                    SeqOne(i) => Sel::locate(tys, strs, Dyn::at(tys, strs, s, d), rest, off + i.toNat() * size),
+                    SeqRun(lo, _) => Sel::locate(tys, strs, Dyn::at(tys, strs, s, d), rest, off + lo.toNat() * size),
+                },
+                _ => None,
+            },
+            LRecord(fs) => match s {
+                OnField(i) => match fields_offset(fs, i) { None => None, Some(fo) => Sel::locate(tys, strs, Dyn::at(tys, strs, s, d), rest, off + fo) },
+                _ => None,
+            },
+            LNone => None,
+        },
+    }
+}
+
+// A level-2 value as the bytes level's values, as `place` lays a variable
+// out: a word its word; a reference to a sequence the reference and its
+// length; to a record the reference.
+// A reference lowered, from its block's object where it is live.
+fn Ref::lower(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, r: level2::Ref, ob: Option<Obj(tys)>) → Option<List<x86_64_call_contract::Value>> {
+    match ob {
+        None => None,
+        Some(o) => match Sel::locate(tys, strs, o.val, r.sels, 0) {
+            None => None,
+            Some(at) => match Shape::layout(tys, strs, at.snd.code) {
+                LSeq(_, _, _) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                LRecord(_) => Some([x86_64_call_contract::Ref(Loc(inj(r.b), at.fst))]),
+                LNone => None,
+            },
+        },
+    }
+}
+
+fn value_lower(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), v: level2::Value(tys)) → Option<List<x86_64_call_contract::Value>> {
+    match v {
+        Plain(d) => match d.code.word_size() { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))]), None => None },
+        Refer(r) => Ref::lower(tys, strs, inj, r, level2::Heap::obj(tys, h, r.b)),
+    }
+}
+
+fn values_lower(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), vs: List<level2::Value(tys)>) → Option<List<x86_64_call_contract::Value>> {
+    match vs { Nil => Some(Nil), Cons(v, rest) => match value_lower(tys, strs, inj, h, v) { None => None, Some(a) => values_lower(tys, strs, inj, h, rest).map(λ b => a ++ b) } }
+}
+
+// What a routine answers of a level-2 answer: the results, then each
+// written word (a written sequence is the argument itself, not returned).
+fn Sig::returned(tys: Nat → Type, self s: Sig, rs: List<level2::Value(tys)>) → List<level2::Value(tys)> {
+    rs.take(s.results.len()) ++ s.written().zip(rs.drop(s.results.len())).filter(λ (q: Pair<Nat, level2::Value(tys)>) =>
+        s.params.nth(q.fst).map(λ (p: Param) => p.code.word_size().is_some()).unwrap_or(False)).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd)
+}
+
+// Every argument reference reaches a live, bare block at selections that
+// fit it (`Lendable.live`): what level 2 reads through it is defined (G2).
+fn ArgsFit(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), vs: List<level2::Value(tys)>) → Type {
+    (i: Nat) → (r: level2::Ref) → vs.nth(i) = Some(Refer(r)) →
+        Exists<Dyn(tys)>(λ d => (level2::Heap::obj(tys, h, r.b) = Some(Obj(d, Nil))) ∧ (Sel::fit(tys, strs, r.sels, d) = True))
+}
+
+// The bytes level may write every block a parameter lent to change reaches:
+// the one premise left of writability (§25.9). The run is stuck at a store
+// outside what the activation may change (`Act::may`, §23.22), so at the
+// entry this gives `ActWrites` (a block made since the entry is not yet
+// live), and nothing is owed per store.
+fn WritesLent(tys: Nat → Type, inj: Nat → Nat, blocks: Blocks, ps: List<Param>, vs: List<level2::Value(tys)>) → Type {
+    (i: Nat) → (p: Param) → ps.nth(i) = Some(p) → p.mode.changes() = True → (r: level2::Ref) → vs.nth(i) = Some(Refer(r)) → blocks.written(inj(r.b)) = True
+}
+
+// ---------------------------------------------------------------------------
+// `placement_sound`
+
+fn funcs_at(fs: List<Func>) → Nat → Func { λ g => fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))) }
+
+// The answers related: level 2's done answer and the bytes level's, under
+// an injection agreeing with `inj` where `h` was live.
+fn AnswerLowers(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), a2: x86_64_call_contract::Answer) → Type {
+    Exists<Nat → Nat>(λ inj2 => inj_extends(tys, inj2, inj, h) ∧ (HeapInjects(tys, strs, inj2, a.heap, a2.heap) ∧
+        ((values_lower(tys, strs, inj2, a.heap, sig.returned(tys, a.results)) = Some(a2.words)) ∧ (a2.io = a.io))))
+}
+
+// The bytes level's outcome at its fuel against level 2's at its own.
+fn ran_lowers(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), r: level2::Ran(tys), r2: x86_64_call_contract::Ran<x86_64_call_contract::Answer>) → Type {
+    match r {
+        Done(a) => Exists<x86_64_call_contract::Answer>(λ a2 => (r2 = x86_64_call_contract::Done(a2)) ∧ AnswerLowers(tys, strs, sig, inj, h, a, a2)),
+        Exited(st, o) => r2 = x86_64_call_contract::Exited(st, o),
+        Going(o) => Extends(r2.past(), o.past),
+        Stuck => True,
+    }
+}
+
+// `placement_sound`'s type: a placed program's run tracks level 2's, from
+// related inputs, at one fuel more.
+fn PlacementSound(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: Callees(tys), prim: Nat → Bool, placed: Program) → Type {
+    (n, g: Nat) → g < fs.len() → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
+        (args: List<x86_64_call_contract::Value>) → (blocks: Blocks) →
+        HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
+        (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
+        ran_lowers(tys, strs, (funcs_at(fs)(g)).sig, inj, h, Run::of(tys, strs, funcs_at(fs), w, prim, n, g, vs, h, io), bytes_level::run(placed, blocks, n + 1, g, args, hb, io))
+}
+
+// The theorem's statement: `place`'s every answer is placement-sound.
+fn PlacementSoundAll(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), prim: Nat → Bool) → Type {
+    StrsLaws(tys, strs) → Strs::Laid(tys, strs) → (fs: List<Func>) → (placed: Program) → place(tys, strs, prim, fs) = Some(placed) → PlacementSound(tys, strs, fs, w, prim, placed)
+}
+
+// ---------------------------------------------------------------------------
+// The composed statement
+
+// The program whose functions are the list's (each index past it the
+// function with no parameters that answers nothing), its other parts given.
+fn prog_of_list(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type) → verdict::Prog(tys) {
+    verdict::Prog(strs, funcs_at(fs), w, pres, need, prim, reaches)
+}
+
+// The premises of `CheckSound` for every function at once: the program
+// pinned, its primitives answering coded, and every index a function with a
+// body (no primitive: `place` places none), checked, owing what it owes.
+fn prog_checked(tys: Nat → Type, p: verdict::Prog(tys)) → Type {
+    Prog::Pinned(tys, p) ∧ (Prog::Coded(tys, p) ∧ ((g: Nat) → (p.prim(g) = False) ∧ Exists<Owes>(λ d =>
+        (check(tys)(p.strs, λ g2 => (p.fns(g2)).sig, p.prim, λ g2 => p.measured(tys, g2), g, p.fns(g)) = Some(d)) ∧
+        ((args: List<Dyn(tys)>) → Dyn::Coded(tys, args, (p.fns(g)).sig.params) → p.pres(g, args) → d.Due(tys, Prog::ctx(tys, p, g, args), p.fns(g))))))
+}
+
+// The bytes level's meaning and its deepest chain of calls, as the contract
+// reads them.
+fn placed_meaning(placed: Program, blocks: Blocks) → Nat → x86_64_call_contract::Calls() {
+    λ (n: Nat) (f: Nat) (args: List<x86_64_call_contract::Value>) (heap: x86_64_memory_contract::Heap) (io: Io) => bytes_level::run(placed, blocks, n, f, args, heap, io)
+}
+
+fn placed_peak(placed: Program, blocks: Blocks) → Nat → Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → Nat {
+    λ (n: Nat) (f: Nat) (args: List<x86_64_call_contract::Value>) (heap: x86_64_memory_contract::Heap) (io: Io) => run_peak(placed, blocks, n, f, args, heap, io)
+}
+
+// What the code performs from an entry with its room by routine
+// (`routine_rooms`, a table by routine alone), at bytes fuel `m`, for every
+// level-2 input it stands for: where `m` is one past a fuel at which the
+// function's measure is met, the code returns an answer whose words lower
+// values reading as the source function's and whose heap injects level 2's,
+// or it stops spent where the run's room by depth (`stop_rooms`) is not
+// there (`Site::OutOfRoom`, §17.9).
+fn EndClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks) →
+    Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
+    λ g args hb io s i ret => routine_rooms(placed.routines)(g) <= i → (m: Nat) → io.Answerable() →
+        (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (ds: List<Dyn(tys)>) → (inj: Nat → Nat) →
+        Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) → Lendable(tys, p.strs, (p.fns(g)).sig.params, h, vs) →
+        HeapInjects(tys, p.strs, inj, h, hb) → values_lower(tys, p.strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (p.fns(g)).sig.params, vs) →
+        (need: Need(tys)) → p.need(g) = Some(need) → need(g, ds) <= n →
+        Exists<level2::Answer(tys)>(λ a => Exists<x86_64_call_contract::Answer>(λ a2 =>
+            Value::ReadAll(tys, p.strs, a.heap, a.heap.len(), a.results, p.w(g, ds)) ∧
+            (AnswerLowers(tys, p.strs, (p.fns(g)).sig, inj, h, a, a2) ∧
+                site.Tracked(stack, spans, s, i, ret, io, m, x86_64_call_contract::Done(a2),
+                    site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), g, args, hb, io, i, m)))))
+}
+
+// The composed statement for a placed program's code: entered as the
+// contract enters a routine, under one lending, with the floor where the
+// code guards a call (`any_guard`).
+fn EndToEnd<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, blocks: Blocks) → Type {
+    site.Entering(stack, spans, top, blocks.Lent(spans), any_guard(program_guards(placed.routines)), placed.routines.len(),
+        EndClause(tys, p, placed, site, stack, spans, blocks))
+}
+
+// The composed theorem's type: from `placement_sound` (the seam) and
+// `check_sound` (proved on its own branch), for a checked program of
+// measured functions that `place` answers and `Program::lower` lowers, the
+// code meets `EndToEnd` at every site, stack, lending and writable blocks.
+fn EndToEndAll(tys: Nat → Type) → Type<1> {
+    (strs: Strs(tys)) → (w: Callees(tys)) → (pres: Pres(tys)) → (need: Nat → Option<Need(tys)>) → (prim: Nat → Bool) →
+    (reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type) → (fs: List<Func>) →
+    StrsLaws(tys, strs) → Strs::Laid(tys, strs) → PlacementSoundAll(tys, strs, w, prim) → CheckSound(tys, check(tys)) → prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)) →
+    (placed: Program) → place(tys, strs, prim, fs) = Some(placed) →
+    (placement: List<function_ir_lower::Place>) → (program: x86_64_asm::Prog) → placed.lower(placement) = Some(program) →
+    (M: Type) → (fetch: FetchAccess<M>) → (data: ByteReadAccess<M>) → (last: List<BitVec(8)>) → (origin: BitVec(64)) → (stack: Stack<M>(fetch, data)) →
+    (top: Nat) → (spans: Spans) → (blocks: Blocks) →
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+}
+
+// ---------------------------------------------------------------------------
+// The composed theorem
+
+// Every function safe at every fuel below `n`, from each one's safety
+// relative to less fuel: strong induction on the fuel.
+theorem safe_below(tys: Nat → Type, p: verdict::Prog(tys), all: (g: Nat) → Safety(tys, p, g), n: Nat): (g, k: Nat) → k < n → SafeAt(tys, p, g, k) {
+    match n {
+        Zero => λ g k lt => false_elim({ omega }),
+        Succ(m) => λ g k lt => match Nat::dec(k, m) {
+            Inl(e) => all(g, k, λ g2 k2 lt2 => safe_below(tys, p, all, m, g2, k2, { omega })),
+            Inr(ne) => safe_below(tys, p, all, m, g, k, { omega }),
+        },
+    }
+}
+
+theorem safe_at(tys: Nat → Type, p: verdict::Prog(tys), all: (g: Nat) → Safety(tys, p, g), n, g: Nat): SafeAt(tys, p, g, n) {
+    safe_below(tys, p, all, n + 1, g, n, { omega })
+}
+
+// `place` answers one routine per function.
+theorem place_all_len(tys: Nat → Type, cx: PCx(tys), fs: List<Func>): (rs: List<Routine>) → place_all(tys, cx, fs) = Some(rs) → rs.len() = fs.len() {
+    match fs {
+        Nil => λ rs e => cong_fn(λ (l: List<Routine>) => l.len(), sym(Option::some_inj(Nil, rs, e))),
+        Cons(f, rest) => λ rs => (match f.place(tys, cx) as λ o => o.and_then(λ r => place_all(tys, cx, rest).map(λ rs2 => Cons(r, rs2))) = Some(rs) → rs.len() = Succ(rest.len()) {
+            None => λ never => absurd(never),
+            Some(r) => (match ea: place_all(tys, cx, rest) as λ o2 => o2.map(λ rs2 => Cons(r, rs2)) = Some(rs) → rs.len() = Succ(rest.len()) {
+                None => λ never => absurd(never),
+                Some(rs2) => λ e3 => trans(cong_fn(λ (l: List<Routine>) => l.len(), sym(Option::some_inj(Cons(r, rs2), rs, e3))),
+                    cong_fn(λ (k: Nat) => Succ(k), place_all_len(tys, cx, rest, rs2, ea))),
+            }),
+        }),
+    }
+}
+
+theorem place_len(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>, placed: Program, e: place(tys, strs, prim, fs) = Some(placed)): placed.routines.len() = fs.len() {
+    (match ea: place_all(tys, PCx(strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim_or_past(prim, fs.len())), fs) as λ o => o.map(λ rs => Program(rs)) = Some(placed) → placed.routines.len() = fs.len() {
+        None => λ never => absurd(never),
+        Some(rs) => λ e2 => trans(cong_fn(λ (q: Program) => q.routines.len(), sym(Option::some_inj(Program(rs), placed, e2))),
+            place_all_len(tys, PCx(strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim_or_past(prim, fs.len())), fs, rs, ea)),
+    })(e)
+}
+
+// The composed theorem at one site, stack, lending and writable blocks.
+theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pres: Pres(tys), need: Nat → Option<Need(tys)>, prim: Nat → Bool,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type, fs: List<Func>, sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs),
+    psa: PlacementSoundAll(tys, strs, w, prim), cs: CheckSound(tys, check(tys)), pc: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    let p = prog_of_list(tys, strs, fs, w, pres, need, prim, reaches);
+    let all: ((g: Nat) → Safety(tys, p, g)) = λ g => {
+        let c = pc.right.right(g);
+        cs(p, sl, pc.left, pc.right.left, g, c.right.witness, c.right.proof.left, c.right.proof.right)
+    };
+    let tracks = lower_program_tracks<M>(placed, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
+    let site = Site<M>(fetch, data, program, last, origin);
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable n em vs h ds inj ra cod pre lend injh low wr nd
+        hn le => {
+        let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), f, args, heap, io, i, m);
+        let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable);
+        let sa = safe_at(tys, p, all, n, f, vs, h, io, ds, ra, cod, pre, lend);
+        let needs = j(hn, λ o _ => match o as λ _ => Type {
+            Some(k) => k(f, ds) <= n → Exists<level2::Answer(tys)>(λ a => p.run(tys, n, f, vs, h, io) = level2::Done(a)),
+            None => True,
+        }, sa.right.left);
+        let ex = needs(le);
+        let a = ex.witness;
+        let done = sa.right.right.left(a, ex.proof);
+        let lens = place_len(tys, strs, prim, fs, placed, hplace);
+        let glt: (f < fs.len()) = { omega };
+        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, vs, h, io, inj, heap, args, blocks, injh, low, lend.live, wr, ds, ra, cod);
+        let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, (funcs_at(fs)(f)).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
+        let a2 = ps2.witness;
+        let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, m, bytes_level::run(placed, blocks, x, f, args, heap, io), esc), t);
+        let t2 = j(ps2.proof.left, λ r _ => site.Tracked(stack, spans, s, i, ret, io, m, r, esc), t1);
+        Exists(a, Exists(a2, ⟨done.left, ⟨ps2.proof.right, t2⟩⟩))
+    }
+}
+
+theorem end_to_end(tys: Nat → Type): EndToEndAll(tys) {
+    λ strs w pres need prim reaches fs sl laid psa cs pc placed hplace placement program lowered M fetch data last origin stack top spans blocks =>
+        end_to_end_at(tys, strs, w, pres, need, prim, reaches, fs, sl, laid, psa, cs, pc, placed, hplace, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+// ---------------------------------------------------------------------------
+// The fragment, and `place`'s completeness on it (stated, §25.5)
+//
+// The fragment's limits as a test of a function's text and codes, apart
+// from ownership: every code a variable takes has a layout; no `Fresh`, no
+// primitive call, no arithmetic below 64 bits; no copy of a
+// sequence (a read of a whole sequence, or of a sequence part as a value);
+// a call lends a sequence only to read or write, and answers no object made
+// or given back; a view is of a sequence or a record (C2: a view of a word
+// has no slots here); a place steps only through codes laid out for the
+// step, its indices word variables or literals (C3: a window's code need
+// not be laid out); a function the world answers is not placed
+// (`PlaceComplete`'s premise, C4: the checker does not look into it). The
+// codes are followed as `place` follows them (`CEnv::walk`, which is
+// `Shape::steps_ok` where both answer), along each path, what follows a
+// join in each arm.
+
+fn Shape::placeable(tys: Nat → Type, strs: Strs(tys), c: Shape) → Bool {
+    match c.word_size() { Some(_) => True, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => True, LRecord(_) => True, LNone => False } }
+}
+
+fn Shape::is_wide(self c: Shape) → Bool { match c.word_size() { Some(s) => s.same(8), None => False } }
+
+// The codes by level, as `PEnv` holds slots.
+record CEnv { na: Nat, codes: List<Shape> }
+
+fn CEnv::get(self e: CEnv, v: Var) → Option<Shape> {
+    match v {
+        Arg(i) => match (i + 1).leb(e.na) { True => e.codes.nth(i), False => None },
+        Loc(j) => match (e.na + j + 1).leb(e.codes.len()) { True => e.codes.nth(e.codes.len() - 1 - j), False => None },
+    }
+}
+
+fn CEnv::push_all(self e: CEnv, cs: List<Shape>) → CEnv { CEnv(e.na, e.codes ++ cs) }
+
+// An index: a literal, or a variable holding a word (as `PEnv::atom` reads it).
+fn CEnv::ix_ok(self e: CEnv, a: Atom) → Bool {
+    match a {
+        Lit(_) => True,
+        Var(w) => match e.get(match (w + 1).leb(e.na) { True => Arg(w), False => Loc(w - e.na) }) { Some(c) => c.word_size().is_some(), None => False },
+    }
+}
+
+// A place's steps through codes laid out for them, as `PEnv::walk` takes
+// them: the code reached.
+fn CEnv::walk(tys: Nat → Type, strs: Strs(tys), self e: CEnv, xs: List<Step>, c: Shape) → Option<Shape> {
+    match xs {
+        Nil => Some(c),
+        Cons(x, rest) => match x {
+            SElem(a) => match Shape::layout(tys, strs, c) {
+                LSeq(el, _, _) => match e.ix_ok(a) { True => e.walk(tys, strs, rest, el), False => None },
+                LRecord(_) => None,
+                LNone => None,
+            },
+            SWindow(lo, n) => match Shape::layout(tys, strs, c) {
+                LSeq(_, _, win) => match win { Some(wc) => match e.ix_ok(lo) && e.ix_ok(n) { True => e.walk(tys, strs, rest, wc), False => None }, None => None },
+                LRecord(_) => None,
+                LNone => None,
+            },
+            SField(i) => match Shape::layout(tys, strs, c) {
+                LRecord(fs) => match fs.nth(i) { Some(fc) => e.walk(tys, strs, rest, fc), None => None },
+                LSeq(_, _, _) => None,
+                LNone => None,
+            },
+            SKey(_, _) => None,
+            SVariant(_) => None,
+        },
+    }
+}
+
+fn CEnv::target(tys: Nat → Type, strs: Strs(tys), self e: CEnv, p: body::Place) → Option<Shape> { e.get(p.root).and_then(λ c => e.walk(tys, strs, p.steps, c)) }
+
+fn Param::fragment(tys: Nat → Type, strs: Strs(tys), p: Param) → Bool {
+    Shape::placeable(tys, strs, p.code) && match p.code.word_size() { Some(_) => True, None => match p.mode { ByTake => False, ByRead => True, ByWrite => True } }
+}
+
+fn Result::fragment(tys: Nat → Type, strs: Strs(tys), r: Result) → Bool {
+    Shape::placeable(tys, strs, r.code) && match r.code.word_size() { Some(_) => True, None => match r.origin { OView(_, _) => True, OFresh => False, OParam(_) => False } }
+}
+
+fn Sig::fragment(tys: Nat → Type, strs: Strs(tys), s: Sig) → Bool {
+    s.params.all_bit(λ p => Param::fragment(tys, strs, p)) && s.results.all_bit(λ r => Result::fragment(tys, strs, r))
+}
+
+// A statement in the fragment, and the codes it pushes.
+fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → Option<List<Shape>> {
+    match st {
+        Op(op, a, _) => match op { PMul => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+            PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
+            PSub => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }) },
+        Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
+        Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
+        // A sequence written whole would be a typed copy.
+        Stmt::Write(p, v) => e.target(tys, strs, p).and_then(λ _ => e.get(v).and_then(λ c => match c.word_size() { Some(_) => Some(Nil), None => None })),
+        Stmt::Back(p, v) => e.target(tys, strs, p).and_then(λ _ => e.get(v).map(λ _ => Nil)),
+        Stmt::Len(p, w) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) {
+            LSeq(_, _, _) => match (SWord(w)).is_wide() { True => Some([SWord(w)]), False => None },
+            LRecord(_) => None, LNone => None,
+        }),
+        // A view of a sequence (its reference and length) or of a record (its
+        // reference); a view of a word has no slots here (C2).
+        View(p, _) => e.target(tys, strs, p).and_then(λ c => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => Some([c]), LRecord(_) => Some([c]), LNone => None }),
+        Take(p) => match p.steps {
+            Nil => e.get(p.root).map(λ c => [c]),
+            Cons(_, _) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
+        },
+        Stmt::Fresh(_, _, _) => None,
+        Stmt::Call(g, _, _) => match prim(g) || !Sig::fragment(tys, strs, sigs(g)) {
+            True => None,
+            False => Some((sigs(g)).results.map(λ r => r.code) ++ (sigs(g)).written().map(λ i => (sigs(g)).params.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat)))),
+        },
+        Death(_) => Some(Nil),
+    }
+}
+
+record CFrame { rest: body::Body, env: CEnv }
+
+fn fragment_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, frames: List<CFrame>, e: CEnv) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match b {
+            Ret(_) => True,
+            Jump(_) => True,
+            Yield(os) => match frames {
+                Nil => False,
+                Cons(fr, outer) => match os.map(λ x => e.get(x)).all_bit(λ o => o.is_some()) {
+                    False => False,
+                    True => fragment_go(f, fr.rest, tys, strs, sigs, prim, outer, fr.env.push_all(os.map(λ x => e.get(x).unwrap_or(SWord(WNat))))),
+                },
+            },
+            Do(s, rest) => match s.fragment(tys, strs, sigs, prim, e) {
+                None => False,
+                Some(cs) => cs.all_bit(λ c => Shape::placeable(tys, strs, c)) && fragment_go(f, rest, tys, strs, sigs, prim, frames, e.push_all(cs)),
+            },
+            Join(_, yes, no, rest) => fragment_go(f, yes, tys, strs, sigs, prim, Cons(CFrame(rest, e), frames), e)
+                && fragment_go(f, no, tys, strs, sigs, prim, Cons(CFrame(rest, e), frames), e),
+        },
+    }
+}
+
+// A loop carries in its state the answers it does not keep in its
+// parameters, zero to start: those are words (C1: a loop answering a view
+// it made has no reference to start from).
+fn Func::loop_state_words(self fn_: Func) → Bool {
+    !body_jumps(fn_.body) || match rets_args(fn_.body, fn_.sig.results.len()) {
+        Some(o) => match fn_.sig.placed_codes().len().same(fn_.sig.results.len()) {
+            True => match o { Some(_) => True, None => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()) },
+            False => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()),
+        },
+        None => fn_.sig.placed_codes().all_bit(λ c => c.word_size().is_some()),
+    }
+}
+
+fn Func::fragment(self fn_: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool) → Bool {
+    Sig::fragment(tys, strs, fn_.sig) && fn_.loop_state_words() && fragment_go(body_size(fn_.body) + 1, fn_.body, tys, strs, sigs, prim, Nil, CEnv(fn_.sig.params.len(), fn_.sig.params.map(λ p => p.code)))
+}
+
+// `place` is complete on the fragment: every checked function in it, in a
+// program all of whose functions are, is placed. A call in the fragment is
+// to one of the program's functions (`prim_or_past`), and none of them is
+// a primitive (C4: `check` answers a primitive from its signature alone).
+fn PlaceComplete(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool) → Type {
+    (fs: List<Func>) → ((g: Nat) → g < fs.len() → (prim(g) = False) ∧ Exists<Owes>(λ d => check(tys)(strs, λ g2 => (funcs_at(fs)(g2)).sig, prim, λ _ => True, g, funcs_at(fs)(g)) = Some(d)) ∧
+        ((funcs_at(fs)(g)).fragment(tys, strs, λ g2 => (funcs_at(fs)(g2)).sig, prim_or_past(prim, fs.len())) = True)) →
+    Exists<Program>(λ placed => place(tys, strs, prim, fs) = Some(placed))
+}
+
+// ---------------------------------------------------------------------------
+// The stages of `placement_sound` (types only; docs/language/ownership-design.md
+// §3.2)
+//
+// One stage per form `place` emits, each concluding in the bytes level's
+// own claim for that form: a leaf's `run_instrs`, a call's `CallRan`, a
+// branch's bit, a path's end its copies. The invariant between them is
+// `StageRel`: level 2's machine and a bytes-level configuration at an
+// environment of slots. A statement's level-2 step is `Stmt::Steps` (the
+// run hands its continuation one machine, for every continuation), or the
+// statement halts whatever follows (`Halts`), so a stage never mentions
+// what follows it. What a step keeps of the state before it (`StepTo`): the
+// locals below the next id (`Locals::Agree`), and every value's lowering and
+// code (`HeapEvolves`); a join's frames are carried across steps by these.
+//
+// The stages are stated at the program's functions (`fns`), whose
+// signatures `place` reads (`stage_cx`), and at the calls `place` refuses
+// (`prim`: in `placement_sound`, `prim_or_past`).
+
+fn stage_cx(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool) → PCx(tys) { PCx(strs, λ g => (fns(g)).sig, prim) }
+
+// Whether a value is over a live block: a plain one always.
+fn value_live(tys: Nat → Type, h: level2::Heap(tys), v: level2::Value(tys)) → Bool {
+    match v { Plain(_) => True, Refer(r) => (level2::Heap::obj(tys, h, r.b)).is_some() }
+}
+
+// A live cell's slots: they read its value lowered, which is defined (a
+// plain value is a word, a reference reaches a laid-out part: P5), and the
+// slot's code is the code of the value the cell reads (§25.8, F2).
+record SlotIs(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals) {
+    reads: read_values(s.ids, l) = value_lower(tys, strs, inj, h, c.v),
+    lowers: (value_lower(tys, strs, inj, h, c.v)).is_some() = True,
+    coded: (Value::get(tys, strs, h, c.v, Nil)).map(λ (d: Dyn(tys)) => d.code) = Some(s.code),
+}
+
+// A cell referring to a dead block constrains nothing, as a dead block
+// constrains nothing in `HeapInjects` (§25.9, F7).
+fn SlotHolds(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), s: PSlot, c: Cell(tys), l: Locals) → Type {
+    value_live(tys, h, c.v) = True → SlotIs(tys, strs, inj, h, s, c, l)
+}
+
+fn SlotsHold(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), ss: List<PSlot>, cs: List<Cell(tys)>, l: Locals) → Type {
+    match ss {
+        Nil => match cs { Nil => True, Cons(_, _) => False },
+        Cons(s, sr) => match cs { Nil => False, Cons(c, cr) => SlotHolds(tys, strs, inj, h, s, c, l) ∧ SlotsHold(tys, strs, inj, h, sr, cr, l) },
+    }
+}
+
+// Every id of the environment's slots is below `next` (§25.8, F3).
+fn PEnv::Below(self e: PEnv, next: Nat) → Type { (k: Nat) → (s: PSlot) → e.vars.nth(k) = Some(s) → (t: Typed) → Mem(t, s.ids) → t.id < next }
+
+// Every live block the activation may store to (`Act::may`, §23.22) the
+// bytes level may write: a store level 2 makes is one the bytes level may.
+fn ActWrites(tys: Nat → Type, inj: Nat → Nat, blocks: Blocks, act: Act, h: level2::Heap(tys)) → Type {
+    (b: Nat) → (ss: List<Sel>) → act.may(b, ss) = True → (o: Obj(tys)) → level2::Heap::obj(tys, h, b) = Some(o) → blocks.written(inj(b)) = True
+}
+
+// Every cell is over a live block, and owns no reference: `place` takes no
+// object (P2) and makes none, so no death kills a block and nothing a
+// variable refers to dies.
+fn CellsGood(tys: Nat → Type, h: level2::Heap(tys), cs: List<Cell(tys)>) → Type {
+    (c: Cell(tys)) → Mem(c, cs) → (value_live(tys, h, c.v) = True) ∧ (c.own = True → Value::refers(tys, c.v) = False)
+}
+
+// The stage invariant: the heap injected, every variable's slots holding
+// its value at its code (the environment by level: arguments, then locals
+// oldest first), the same world, the activation's stores only where the
+// bytes level may write, every slot's ids below the next id, and every cell
+// live and owning nothing.
+record StageRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat) {
+    injects: HeapInjects(tys, strs, inj, m.heap, c.memory),
+    na: e.na = m.env.args.len(),
+    holds: SlotsHold(tys, strs, inj, m.heap, e.vars, m.env.args ++ m.env.locs.rev(), c.locals),
+    io: c.io = m.io,
+    writes: ActWrites(tys, inj, blocks, act, m.heap),
+    below: e.Below(next),
+    good: CellsGood(tys, m.heap, m.env.args ++ m.env.locs.rev()),
+}
+
+// Locals agreeing below an id: every id a later leaf writes is at or past it.
+fn Locals::Agree(l, l2: Locals, next: Nat) → Type { (t: Typed) → t.id < next → l2.read(t) = l.read(t) }
+
+// The heap after a step, against the heap before: the same blocks live, the
+// injection kept on them, and every value read before read after at the
+// same code and lowered alike (stores keep lengths and codes: `Strs::Laid`).
+record HeapEvolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys)) {
+    live: (b: Nat) → (level2::Heap::obj(tys, h2, b)).is_some() = (level2::Heap::obj(tys, h, b)).is_some(),
+    kept: inj_extends(tys, inj2, inj, h),
+    reads: (v: level2::Value(tys)) → (d: Dyn(tys)) → Value::get(tys, strs, h, v, Nil) = Some(d) →
+        Exists<Dyn(tys)>(λ d2 => (Value::get(tys, strs, h2, v, Nil) = Some(d2)) ∧ ((d2.code = d.code) ∧
+            (value_lower(tys, strs, inj2, h2, v) = value_lower(tys, strs, inj, h, v)))),
+}
+
+// What a step keeps: the relation at the next environment, the locals
+// below the next id, the heap's values' lowerings.
+record StepTo(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, next: Nat,
+    e2: PEnv, next2: Nat, inj2: Nat → Nat, m2: Mach(tys), c2: Config)
+{
+    rel: StageRel(tys, strs, inj2, blocks, act, e2, m2, c2, next2),
+    agree: Locals::Agree(c.locals, c2.locals, next),
+    evolves: HeapEvolves(tys, strs, inj, m.heap, inj2, m2.heap),
+    grows: next <= next2,
+}
+
+// Level 2's statement hands every continuation the machine `m2`.
+fn Stmt::Steps(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, s: Stmt, m, m2: Mach(tys)) → Type {
+    (k: Mach(tys) → level2::Ran(tys)) → s.run(tys, strs, fns, call, act, m, k) = k(m2)
+}
+
+fn ran_done(tys: Nat → Type, r: level2::Ran(tys)) → Bool { match r { Done(_) => True, Exited(_, _) => False, Going(_) => False, Stuck => False } }
+
+// Level 2's statement ends the run, whatever follows, other than done:
+// stuck, or a call that exits or runs out of fuel.
+fn Halts(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, s: Stmt, m: Mach(tys)) → Type {
+    Exists<level2::Ran(tys)>(λ r => ((k: Mach(tys) → level2::Ran(tys)) → s.run(tys, strs, fns, call, act, m, k) = r) ∧ (ran_done(tys, r) = False))
+}
+
+// The answers related (internal to the proof, stronger than
+// `AnswerLowers`): the heap's values evolved, the answer's values coded as
+// the signature says (`Sig::ret_codes`: results, then every written
+// parameter).
+record AnswerRel(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), a2: x86_64_call_contract::Answer) {
+    inj2: Nat → Nat,
+    evolves: HeapEvolves(tys, strs, inj, h, inj2, a.heap),
+    injects: HeapInjects(tys, strs, inj2, a.heap, a2.heap),
+    words: values_lower(tys, strs, inj2, a.heap, sig.returned(tys, a.results)) = Some(a2.words),
+    io: a2.io = a.io,
+    coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
+}
+
+// The calls answered alike (the fuel induction's hypothesis), at every
+// callee `place` places a call to: related arguments and heaps, every block
+// a parameter lent to change reaches writable, a done level-2 call, a done
+// bytes-level call related.
+fn CallsLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks, calls: Calls()) → Type {
+    (g: Nat) → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
+        (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) →
+        WritesLent(tys, inj, blocks, (fns(g)).sig.params, vs) →
+        (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (fns(g)).sig.params) →
+        (a: level2::Answer(tys)) → call(g, vs, h, io) = level2::Done(a) →
+        Exists<x86_64_call_contract::Answer>(λ a2 => (calls(g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧ AnswerRel(tys, strs, (fns(g)).sig, inj, h, a, a2))
+}
+
+// A statement `place` emits as a leaf (every kind but a call): level 2
+// halts there whatever follows, or it steps to a machine the stage names,
+// related to the configuration the leaf's nodes run to (§25.8, F6).
+fn LeafStage(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks, s: Stmt) → Type {
+    (e: PEnv) → (next: Nat) → (o: SOut) → s.place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) →
+        StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
+        (match o.code as λ _ => Type {
+            Leaf(is) => Halts(tys, strs, fns, call, act, s, m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s, m, m2) ∧
+                    Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, o.env, o.next, inj, m2, c2))),
+            _ => False,
+        })
+}
+
+// The leaf stages, by kind.
+fn StageOp(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (op: Prim) → (a, b: Var) → LeafStage(tys, strs, fns, prim, call, blocks, Op(op, a, b))
+}
+fn StageLit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (w: Width) → (n: Nat) → LeafStage(tys, strs, fns, prim, call, blocks, Stmt::Lit(w, n))
+}
+fn StageRead(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → LeafStage(tys, strs, fns, prim, call, blocks, Stmt::Read(p))
+}
+fn StageWrite(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → (v: Var) → LeafStage(tys, strs, fns, prim, call, blocks, Stmt::Write(p, v))
+}
+fn StageBack(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → (v: Var) → LeafStage(tys, strs, fns, prim, call, blocks, Stmt::Back(p, v))
+}
+fn StageLen(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → (w: Width) → LeafStage(tys, strs, fns, prim, call, blocks, Stmt::Len(p, w))
+}
+fn StageView(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → (md: Mode) → LeafStage(tys, strs, fns, prim, call, blocks, View(p, md))
+}
+fn StageTake(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → LeafStage(tys, strs, fns, prim, call, blocks, Take(p))
+}
+fn StageDeath(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks) → Type {
+    (p: body::Place) → LeafStage(tys, strs, fns, prim, call, blocks, Death(p))
+}
+
+// A call: under the calls answered alike, `CallRan` of the call `place`
+// emits, to a configuration related to level 2's step, under an injection
+// agreeing with the one before on the blocks then live.
+fn StageCall(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks) → Type {
+    (g: Nat) → (xs: List<Var>) → (n: Nat) → (e: PEnv) → (next: Nat) → (o: SOut) → (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) →
+        CallsLower(tys, strs, fns, prim, call, blocks, calls) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
+        (match o.code as λ _ => Type {
+            Call(g2, args, rs) => Halts(tys, strs, fns, call, act, Stmt::Call(g, xs, n), m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, Stmt::Call(g, xs, n), m, m2) ∧
+                    Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => CallRan(calls, g2, args, rs, c, c2) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, o.env, o.next, inj2, m2, c2)))),
+            _ => False,
+        })
+}
+
+// A join's test: its leaf runs to a configuration whose bit, swapped as
+// `place` swapped the arms, is level 2's test.
+fn StageTest(tys: Nat → Type, strs: Strs(tys), blocks: Blocks) → Type {
+    (t: body::Test) → (e: PEnv) → (next: Nat) → (tested: Pair<List<Instr>, Bool>) → t.place(e, next) = Some(tested) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) →
+        StageRel(tys, strs, inj, blocks, act, e, m, c, next) → (bit: Bool) → t.run(tys, strs, m) = Some(bit) →
+        Exists<Config>(λ c2 => (run_instrs(blocks, tested.fst, c) = Some(c2)) ∧ ((c2.locals.words(1, next).head_bit() = (match tested.snd { False => bit, True => !bit })) ∧
+            (StageRel(tys, strs, inj, blocks, act, e, m, c2, next + 1) ∧ Locals::Agree(c.locals, c2.locals, next))))
+}
+
+// The ids a path's end writes: the results', or the next state's and the
+// flag.
+fn Leave::ids(self t: Leave) → List<Nat> {
+    match t { TRet(res) => res.map(λ (x: Typed) => x.id), TLoop(_, _, nx, flag) => nx.map(λ (x: Typed) => x.id) ++ [flag] }
+}
+
+// No slot of the environment is among them.
+fn Leave::Apart(self t: Leave, e: PEnv) → Type { (k: Nat) → (s: PSlot) → e.vars.nth(k) = Some(s) → (x: Typed) → Mem(x, s.ids) → ¬Mem(x.id, t.ids()) }
+
+// No id among them twice.
+fn Nat::distinct(xs: List<Nat>) → Bool { match xs { Nil => True, Cons(x, rest) => !rest.any_bit(λ y => y.same(x)) && Nat::distinct(rest) } }
+
+// What a path's end may assume of its leave: its ids apart from the slots,
+// below the next id, and distinct.
+record LeaveOk(t: Leave, e: PEnv, next: Nat) {
+    apart: t.Apart(e),
+    below: (x: Nat) → Mem(x, t.ids()) → x < next,
+    distinct: Nat::distinct(t.ids()) = True,
+}
+
+// A `Ret`'s leaf: the results' ids read the values its slots read; a loop's
+// pass reads, at the next state, the parameters as the path leaves them,
+// then the results where the state carries them, and the flag is one.
+fn StageRet(blocks: Blocks) → Type {
+    (tail: Leave) → (vals, cur: List<Typed>) → (e: PEnv) → (next: Nat) → (code: bytes_level::Body) → tail.ret(vals, cur, next) = Some(code) →
+        LeaveOk(tail, e, next) → ((x: Typed) → Mem(x, vals ++ cur) → (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids)))) →
+        (c: Config) → (read_values(vals, c.locals)).is_some() = True → (read_values(cur, c.locals)).is_some() = True →
+        (match code as λ _ => Type {
+            Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
+                TRet(res) => read_values(res, c2.locals) = read_values(vals, c.locals),
+                TLoop(ps, res, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(1)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(cur, c.locals)) ∧
+                    (match res as λ _ => Type { Nil => True, Cons(_, _) => read_values(nx.drop(ps.len()), c2.locals) = read_values(vals, c.locals) })),
+            })))),
+            _ => False,
+        })
+}
+
+// A `Jump`'s leaf: the next state is its arguments, the results' part zero
+// words, the flag zero.
+fn StageJump(blocks: Blocks) → Type {
+    (tail: Leave) → (vals: List<Typed>) → (e: PEnv) → (next: Nat) → (code: bytes_level::Body) → tail.jump(vals, next) = Some(code) →
+        LeaveOk(tail, e, next) → ((x: Typed) → Mem(x, vals) → (x.id < next) ∧ Exists<PSlot>(λ s => Exists<Nat>(λ k => (e.vars.nth(k) = Some(s)) ∧ Mem(x, s.ids)))) →
+        (c: Config) → (read_values(vals, c.locals)).is_some() = True →
+        (match code as λ _ => Type {
+            Leaf(is) => Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ((c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (match tail as λ _ => Type {
+                TRet(_) => False,
+                TLoop(ps, _, nx, flag) => (c2.locals.word(flag) = BitVec::ofNat(0)) ∧ ((read_values(nx.take(ps.len()), c2.locals) = read_values(vals, c.locals)) ∧
+                    (read_values(nx.drop(ps.len()), c2.locals) = Some(nx.drop(ps.len()).map(λ (_: Typed) => x86_64_call_contract::Word(BitVec::ofNat(0)))))),
+            })))),
+            _ => False,
+        })
+}
