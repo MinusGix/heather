@@ -4,7 +4,8 @@
 //! All six are instances of one generic traversal ([`Mapper`]) that carries
 //! the binder [`Depths`] for the three independent namespaces. The binder
 //! bookkeeping (which field of which node is under which binders) therefore
-//! exists in exactly one place.
+//! exists in exactly one place: the tables of `shape.rs`, from which the
+//! traversal's arms are generated.
 //!
 //! Scoping rules the traversal encodes, which the paper's named notation
 //! leaves implicit:
@@ -61,10 +62,14 @@
 //! rebuilding all of it per β-step is most of the cost of running an
 //! eliminator (issues/subst-rebuilds-unchanged-subterms.md).
 //!
-//! The mechanism is a change counter on the mapper. Each hook calls
-//! [`Mapper::note`] when it returns something other than what it was given;
-//! [`sub_ty`]/[`sub_tm`] (and the motive/branch bundles) compare the counter
-//! before and after a child, and share when it has not moved.
+//! The mechanism is the walk's return type. Every step of the traversal
+//! answers `None` for "unchanged" and `Some(new)` for "changed": a mapper's
+//! hooks ([`Mapper::local_var`], [`Mapper::level`], [`Mapper::tail`], …),
+//! and from them each node's walk ([`map_type_opt`], [`map_term_opt`]),
+//! which rebuilds a node only when a child came back `Some` and otherwise
+//! clones nothing and builds nothing. A count of the changes made
+//! ([`Changes`]) rides along for the callers that compare before and after
+//! (the memo's replay, the verifications).
 //!
 //! Two rules make this safe rather than clever:
 //!
@@ -73,13 +78,12 @@
 //!    equal. Deciding no-ops by comparing terms would reintroduce the very
 //!    walk being avoided, and would hide it: the bench would look fixed while
 //!    `PartialEq` did the traversal.
-//! 2. **Every claimed no-op is verified in debug builds.** `shared_ty`/
-//!    `shared_tm` `debug_assert!` full structural equality, so a hook that
-//!    forgets to `note()` — the one dangerous mistake here — fails the test
-//!    suite (which runs in the dev profile, including the substitution laws
-//!    over generated terms) instead of silently producing a wrong term in
-//!    release. Over-reporting is merely slow, so hooks may be conservative;
-//!    under-reporting is caught.
+//! 2. **A hook cannot change something and say it did not.** The only way
+//!    for a hook to put a new thing in the result is to return it, and the
+//!    traversal counts every `Some` where it receives it ([`note`]): there
+//!    is no separate "I changed something" call for a hook to forget, which
+//!    was the one dangerous mistake of the design this replaces. A hook that
+//!    returns `Some` of an equal thing is merely slow.
 //!
 //! ## Skipping closed subtrees
 //!
@@ -96,19 +100,20 @@
 //! immutable subtree, not a field maintained at construction sites, so no
 //! invariant spreads to the rest of the kernel or to `elab`.
 //!
-//! The safety discipline is rule 2's, extended: a skip claims the whole
-//! traversal is a no-op on that subtree, and **debug builds verify the
-//! claim** by running the real traversal and asserting nothing changed. A
-//! binder count in `bounds.rs` that drifts from this file's dep table fails
-//! the test suite instead of silently producing a wrong term in release —
-//! for the skips the suite takes (`issues/kernel-binder-count-tables.md`).
+//! A skip claims the whole traversal is a no-op on that subtree, and
+//! **debug builds verify the claim** by running the real traversal (the one
+//! walk there is, [`map_type_opt`] / [`map_term_opt`], with no skip taken
+//! under it) and asserting it changed nothing. The binder counts are not a
+//! thing the two files can disagree on: the summary's walk and this file's
+//! are generated from one table (`shape.rs`,
+//! `issues/kernel-binder-count-tables.md`).
 //!
 //! The **global** operations skip on the same terms
 //! (`issues/psi-references-by-level.md`). `ShiftGlobal` and `SubstGlobal`
 //! act on free global *variables* and nothing else, a constant being named
 //! from the start of Ψ, so a subtree with no free variable at or past the
 //! operation's depth is its own image. That bound is kept like the local
-//! one, in the node's head, but it is not a second copy of the dep table:
+//! one, in the node's head, but it is not a second table of binder counts:
 //! it is computed by this file's generic walk under a mapper that only looks
 //! ([`GlobalBound`]). What it prunes is nearly everything those two
 //! operations are applied to outside meta-level code, since a committed
@@ -160,6 +165,7 @@
 use crate::rc::Rc;
 
 use crate::bounds;
+use crate::stats::StatsBatch;
 use crate::rec;
 use crate::few_map::FewMap;
 use crate::level::Level;
@@ -300,6 +306,44 @@ impl NodeMemo {
 // Generic traversal
 // ---------------------------------------------------------------------------
 
+/// How many effective changes a walk has made (§Sharing unchanged
+/// subtrees): what a parent compares before and after a child to learn
+/// whether to share it.
+///
+/// A mapper keeps one and hands it to the traversal ([`Mapper::changes`]);
+/// it has no reason to move it. A hook says "changed" by **returning** the
+/// new thing and "unchanged" by returning `None`, and [`note`] is called by
+/// the traversal where it receives the answer, so there is no call for a
+/// hook to forget.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Changes(u64);
+
+/// Record that the walk changed something. The traversal's, never a
+/// mapper's: see [`Changes`].
+#[inline(always)]
+fn note<M: Mapper>(m: &mut M) {
+    m.changes().0 += 1;
+}
+
+/// A mapped level, as a hook's answer: `None` unless it really moved.
+/// Levels are inline or one shared join, so `==` here is an exact test at
+/// leaf-ish cost — unlike comparing terms, which is the one thing this
+/// design must never do.
+#[inline]
+fn moved(new: Level, old: &Level) -> Option<Level> {
+    (new != *old).then_some(new)
+}
+
+/// What a reference to a global variable becomes, when it does not stay
+/// what it is ([`Mapper::global_ty`], [`Mapper::global_tm`]).
+enum Reference<T> {
+    /// The same reference to another variable, its substitution kept.
+    Var(GlobalVar),
+    /// Something else altogether: the variable's payload, with the
+    /// reference's substitution applied.
+    Payload(T),
+}
+
 trait Mapper {
     /// True for operations acting on the local namespace. Such operations do
     /// not descend into other-local-scope subtrees (see module docs).
@@ -308,8 +352,10 @@ trait Mapper {
     /// Name of the operation, for the change-reporting assertion only.
     const NAME: &'static str;
 
-    /// Record one visited node, batched on the mapper and flushed once in `Drop`.
-    /// No-op for mappers that do not report node counts.
+    /// Record one visited node: a bump of a [`crate::stats::StatsBatch`] the
+    /// mapper holds, which flushes itself and counts nothing while a check
+    /// is deriving a claim again. No-op for mappers that do not report node
+    /// counts.
     #[inline(always)]
     fn count_node(&mut self) {}
 
@@ -340,68 +386,56 @@ trait Mapper {
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     const VERIFY_SKIPS: bool = true;
 
-    /// Count of *effective* changes this mapper has made — see
-    /// §Sharing unchanged subtrees. Every hook below that returns something
-    /// other than what it was given must [`Self::note`] it.
-    fn changes(&mut self) -> &mut u64;
+    /// The count of *effective* changes this walk has made — see §Sharing
+    /// unchanged subtrees. A mapper only stores it: the traversal moves it,
+    /// once for every hook below that answered with something.
+    fn changes(&mut self) -> &mut Changes;
 
-    /// Record that this mapper actually changed something.
-    ///
-    /// Over-reporting is safe (a subtree is rebuilt that could have been
-    /// shared); under-reporting is not, and is what the `debug_assert!` in
-    /// [`shared_ty`]/[`shared_tm`] exists to catch. When in doubt, note.
-    fn note(&mut self) {
-        *self.changes() += 1;
-    }
-
-    /// Report a mapped level, noting a change only if it really moved.
-    /// Levels are inline or one shared join, so `==` here is an
-    /// exact test at leaf-ish cost — unlike comparing terms, which is the one
-    /// thing this design must never do.
-    fn mapped(&mut self, new: Level, old: &Level) -> Level {
-        if new != *old {
-            self.note();
-        }
-        new
-    }
-
-    fn level(&mut self, l: &Level, _at: Depths) -> Level {
-        l.clone()
+    /// What a level becomes, or `None` (the default) when it stays the
+    /// level it is.
+    #[inline(always)]
+    fn level(&mut self, _l: &Level, _at: Depths) -> Option<Level> {
+        None
     }
     /// What a local variable becomes, or `None` (the default) when it stays
-    /// the variable it is. A `Some` is a change and is noted by the caller,
-    /// as [`Self::pre_tm`]'s is. The node is used as it is given, so a
+    /// the variable it is. The node is used as it is given, so a
     /// mapper that hands out one node for one payload at one depth keeps
     /// every occurrence of a variable one node (§Keeping a shared DAG
     /// shared), and a payload that needs no lifting is the caller's own.
     fn local_var(&mut self, _v: LocalVar, _at: Depths) -> Option<Rc<Term>> {
         None
     }
-    /// `U^δ`; `subst` has already been mapped.
-    fn global_ty(&mut self, var: GlobalVar, subst: LocalSubst, _at: Depths) -> Type {
-        Type::GlobalTy { var, subst }
+    /// What the reference `U^δ` becomes, `subst` being δ already mapped:
+    /// `None` (the default) when it stays a reference to `var`.
+    #[inline(always)]
+    fn global_ty(&mut self, _var: GlobalVar, _subst: &LocalSubst, _at: Depths) -> Option<Reference<Type>> {
+        None
     }
-    /// `u^δ`; `subst` has already been mapped.
-    fn global_tm(&mut self, var: GlobalVar, subst: LocalSubst, _at: Depths) -> Term {
-        Term::GlobalTm { var, subst }
+    /// What the reference `u^δ` becomes, as [`Self::global_ty`].
+    #[inline(always)]
+    fn global_tm(&mut self, _var: GlobalVar, _subst: &LocalSubst, _at: Depths) -> Option<Reference<Term>> {
+        None
     }
-    /// Base of a local context; the returned entries are spliced in front of
-    /// the context's own (used by σ replacing `g` with a concrete context).
-    fn ctx_base(&mut self, base: CtxBase, _at: Depths) -> (CtxBase, CtxEntries) {
-        (base, CtxEntries::empty())
+    /// What the base of a local context becomes, or `None` (the default)
+    /// when it stays; the returned entries are spliced in front of the
+    /// context's own (used by σ replacing `g` with a concrete context).
+    #[inline(always)]
+    fn ctx_base(&mut self, _base: CtxBase, _at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        None
     }
-    /// Tail of a local substitution; the returned terms are spliced in front
-    /// of the substitution's own (used by σ expanding `wk^k_g`).
-    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        (tail, Vec::new())
+    /// What the tail of a local substitution becomes, or `None` (the
+    /// default) when it stays; the returned terms are spliced in front of
+    /// the substitution's own (used by σ expanding `wk^k_g`).
+    #[inline(always)]
+    fn tail(&mut self, _tail: SubstTail, _at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        None
     }
 
     /// Replace a whole **term** node, before its children are visited.
     /// `None` — the default — means "descend as usual", which is every
     /// mapper here but [`AbstractLocal`], whose pattern is a *term* rather
     /// than a variable and so cannot be expressed by [`Self::local_var`].
-    /// A `Some` is noted by the caller, so a hook may be written without
-    /// touching the change counter.
+    /// A `Some` is a change, as every hook's is.
     fn pre_tm(&mut self, _t: &Rc<Term>, _at: Depths) -> Option<Term> {
         None
     }
@@ -409,7 +443,7 @@ trait Mapper {
     /// Replace a whole term node by an **existing** node, before its
     /// children are visited: [`Self::pre_tm`] for an answer that must keep
     /// its identity, which `pre_tm`'s `Term` would lose to a fresh
-    /// allocation. Only [`Reshare`] answers it. Noted by the caller.
+    /// allocation. Only [`Reshare`] answers it.
     fn pre_tm_rc(&mut self, _t: &Rc<Term>, _at: Depths) -> Option<Rc<Term>> {
         None
     }
@@ -437,14 +471,14 @@ trait Mapper {
     }
 }
 
+/// A level by the mapper's hook: `None` when it stays.
 #[inline(always)]
 fn map_level_opt<M: Mapper>(l: &Level, m: &mut M, at: Depths) -> Option<Level> {
-    if M::LOCAL_OP {
-        return None;
+    let out = m.level(l, at);
+    if out.is_some() {
+        note(m);
     }
-    let before = *m.changes();
-    let nl = m.level(l, at);
-    (*m.changes() != before).then_some(nl)
+    out
 }
 
 #[inline(always)]
@@ -455,13 +489,7 @@ fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
 /// Map `t`, returning `None` when the subtree is unchanged (copy-on-write:
 /// zero `Rc::clone`, zero temporary `Type`, zero `drop_glue::<Type>`).
 fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>> {
-    #[cfg(debug_assertions)]
-    let count = !crate::checks::rederiving();
-    #[cfg(not(debug_assertions))]
-    let count = true;
-    if count {
-        m.count_node();
-    }
+    m.count_node();
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_ty(t, at) {
         #[cfg(debug_assertions)]
         if M::VERIFY_SKIPS && crate::checks::verify_this_skip() {
@@ -497,7 +525,7 @@ fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>
                 *m.changes() = before;
             }
             if changed {
-                m.note();
+                note(m);
             }
             return out;
         }
@@ -702,19 +730,13 @@ fn sub_tm_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<Term>
 /// [`TmAns::Walk`] means "walk it" ([`sub_tm_walked_opt`]), carrying whether `t`
 /// was shared so `sub_tm_walked_opt` does not re-read its refcount.
 fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
-    #[cfg(debug_assertions)]
-    let count = !crate::checks::rederiving();
-    #[cfg(not(debug_assertions))]
-    let count = true;
-    if count {
-        m.count_node();
-    }
+    m.count_node();
     if let Some(r) = m.pre_tm(t, at) {
-        m.note();
+        note(m);
         return TmAns::Changed(r.into_rc());
     }
     if let Some(r) = m.pre_tm_rc(t, at) {
-        m.note();
+        note(m);
         return TmAns::Changed(r);
     }
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_tm(t, at) {
@@ -735,7 +757,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
         return match m.local_var(v, at) {
             None => TmAns::Unchanged,
             Some(out) => {
-                m.note();
+                note(m);
                 TmAns::Changed(out)
             }
         };
@@ -761,7 +783,7 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
                 *m.changes() = before;
             }
             if changed {
-                m.note();
+                note(m);
             }
             return match out {
                 Some(out) => TmAns::Changed(out),
@@ -1010,7 +1032,7 @@ fn map_term_around<M: Mapper>(t: &Term, m: &mut M, at: Depths, mapped: &mut Mapp
         // [`sub_tm_answered`], which keeps the mapper's node.
         Term::Var(v) => {
             let out = m.local_var(*v, at)?;
-            m.note();
+            note(m);
             Some((*out).clone())
         }
         Term::TmTy(l) => map_level_opt(l, m, at).map(Term::TmTy),
@@ -1049,29 +1071,34 @@ fn map_term<M: Mapper>(t: &Term, m: &mut M, at: Depths) -> Term {
     map_term_opt(t, m, at).unwrap_or_else(|| t.clone())
 }
 
-/// `U^δ`: δ mapped, then the reference itself by the mapper's hook, which
-/// the local operations do not have.
+/// `U^δ`: δ mapped, then the reference itself by the mapper's hook.
 fn global_ty_opt<M: Mapper>(var: GlobalVar, subst: &LocalSubst, m: &mut M, at: Depths) -> Option<Type> {
     let mapped = map_subst_opt(subst, m, at);
-    if M::LOCAL_OP {
-        return mapped.map(|subst| Type::GlobalTy { var, subst });
+    match m.global_ty(var, mapped.as_ref().unwrap_or(subst), at) {
+        None => mapped.map(|subst| Type::GlobalTy { var, subst }),
+        Some(to) => {
+            note(m);
+            Some(match to {
+                Reference::Var(var) => Type::GlobalTy { var, subst: mapped.unwrap_or_else(|| subst.clone()) },
+                Reference::Payload(ty) => ty,
+            })
+        }
     }
-    let before = *m.changes();
-    let subst_changed = mapped.is_some();
-    let out = m.global_ty(var, mapped.unwrap_or_else(|| subst.clone()), at);
-    (subst_changed || *m.changes() != before).then_some(out)
 }
 
 /// `u^δ`, as [`global_ty_opt`].
 fn global_tm_opt<M: Mapper>(var: GlobalVar, subst: &LocalSubst, m: &mut M, at: Depths) -> Option<Term> {
     let mapped = map_subst_opt(subst, m, at);
-    if M::LOCAL_OP {
-        return mapped.map(|subst| Term::GlobalTm { var, subst });
+    match m.global_tm(var, mapped.as_ref().unwrap_or(subst), at) {
+        None => mapped.map(|subst| Term::GlobalTm { var, subst }),
+        Some(to) => {
+            note(m);
+            Some(match to {
+                Reference::Var(var) => Term::GlobalTm { var, subst: mapped.unwrap_or_else(|| subst.clone()) },
+                Reference::Payload(tm) => tm,
+            })
+        }
     }
-    let before = *m.changes();
-    let subst_changed = mapped.is_some();
-    let out = m.global_tm(var, mapped.unwrap_or_else(|| subst.clone()), at);
-    (subst_changed || *m.changes() != before).then_some(out)
 }
 
 /// [`map_motives_opt`] and [`map_branches_opt`] for a caller that wants the
@@ -1089,9 +1116,13 @@ fn map_branches<M: Mapper>(b: &Branches, m: &mut M, at: Depths) -> Branches {
 /// changed; the entries before the first that did are the context's own
 /// spine.
 fn map_ctx_opt<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> Option<LocalCtx> {
-    let before = *m.changes();
-    let (base, spliced) = m.ctx_base(c.base, at);
-    let mut out = (*m.changes() != before || !spliced.is_empty()).then_some(spliced);
+    let (base, mut out) = match m.ctx_base(c.base, at) {
+        Some((base, spliced)) => {
+            note(m);
+            (base, Some(spliced))
+        }
+        None => (c.base, None),
+    };
     for (i, e) in c.entries.iter().enumerate() {
         let ty = sub_ty_opt(&e.ty, m, at);
         let level = map_level_opt(&e.level, m, at);
@@ -1116,17 +1147,15 @@ fn map_ctx<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> LocalCtx {
 /// terms in front of the substitution's own, then each payload. `None` when
 /// nothing changed.
 fn map_subst_opt<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> Option<LocalSubst> {
-    let before = *m.changes();
-    let (tail, mut prefix) = m.tail(s.tail, at);
-    let tail_changed = *m.changes() != before;
-    if !tail_changed && prefix.is_empty() {
-        return sub_tms_opt(&s.terms, m, at).map(|terms| LocalSubst { tail, terms });
-    }
-    prefix.reserve(s.terms.len());
+    let Some((tail, mut terms)) = m.tail(s.tail, at) else {
+        return sub_tms_opt(&s.terms, m, at).map(|terms| LocalSubst { tail: s.tail, terms });
+    };
+    note(m);
+    terms.reserve(s.terms.len());
     for t in &s.terms {
-        prefix.push(sub_tm(t, m, at));
+        terms.push(sub_tm(t, m, at));
     }
-    Some(LocalSubst { tail, terms: prefix })
+    Some(LocalSubst { tail, terms })
 }
 
 fn map_subst<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> LocalSubst {
@@ -1141,8 +1170,8 @@ fn map_subst<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> LocalSubst {
 /// substitution's source grows accordingly (tail length bump).
 struct ShiftLocal {
     by: u32,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     memo: NodeMemo,
 }
@@ -1152,16 +1181,13 @@ impl ShiftLocal {
     /// one is open.
     #[inline]
     fn new(by: u32) -> ShiftLocal {
-        ShiftLocal { by, changes: 0, nodes: 0, depth: 0, memo: ShiftMemoScope::take(Weakening::Up(by)) }
+        ShiftLocal { by, changes: Changes::default(), nodes: StatsBatch::new(crate::stats::local_subst_nodes), depth: 0, memo: ShiftMemoScope::take(Weakening::Up(by)) }
     }
 }
 
 impl Drop for ShiftLocal {
     #[inline]
     fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::local_subst_nodes(self.nodes);
-        }
         if self.memo.persistent {
             ShiftMemoScope::give_back(Weakening::Up(self.by), std::mem::take(&mut self.memo));
         }
@@ -1291,7 +1317,7 @@ impl Mapper for ShiftLocal {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -1309,7 +1335,7 @@ impl Mapper for ShiftLocal {
         bounds::build_shifted_tm(orig, mapped, at.local, self.by)
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1319,16 +1345,14 @@ impl Mapper for ShiftLocal {
         (v.0 >= at.local).then(|| Term::var_rc(v.0 + self.by))
     }
 
-    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        // An empty tail names no variable and records no length: a
-        // weakening leaves it as it is.
-        let t = match tail {
-            SubstTail::Empty => return (tail, Vec::new()),
-            SubstTail::Wk { len, ctx_var } => SubstTail::Wk { len: len + self.by, ctx_var },
-        };
-        // `by` is nonzero here, as for a variable.
-        self.note();
-        (t, Vec::new())
+    fn tail(&mut self, tail: SubstTail, _at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        match tail {
+            // An empty tail names no variable and records no length: a
+            // weakening leaves it as it is.
+            SubstTail::Empty => None,
+            // `by` is nonzero here, as for a variable.
+            SubstTail::Wk { len, ctx_var } => Some((SubstTail::Wk { len: len + self.by, ctx_var }, Vec::new())),
+        }
     }
 
     #[inline(always)]
@@ -1355,8 +1379,8 @@ impl Mapper for ShiftLocal {
 struct UnshiftLocal {
     by: u32,
     failed: bool,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     memo: NodeMemo,
 }
@@ -1366,8 +1390,8 @@ impl UnshiftLocal {
         UnshiftLocal {
             by,
             failed: false,
-            changes: 0,
-            nodes: 0,
+            changes: Changes::default(),
+            nodes: StatsBatch::new(crate::stats::local_subst_nodes),
             depth: 0,
             memo: ShiftMemoScope::take(Weakening::Down(by)),
         }
@@ -1376,9 +1400,6 @@ impl UnshiftLocal {
 
 impl Drop for UnshiftLocal {
     fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::local_subst_nodes(self.nodes);
-        }
         // A failed walk's entries may hold the stand-in, so none is kept:
         // the scope's table for this amount, taken by the walk, goes with
         // them (a refused strengthening is the rare case, and the next walk
@@ -1395,7 +1416,7 @@ impl Mapper for UnshiftLocal {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -1403,7 +1424,7 @@ impl Mapper for UnshiftLocal {
         Some(&mut self.depth)
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1418,17 +1439,17 @@ impl Mapper for UnshiftLocal {
         Some(Term::var_rc(v.0 - self.by))
     }
 
-    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        let t = match tail {
-            SubstTail::Empty => return (tail, Vec::new()),
-            SubstTail::Wk { len, ctx_var } if len >= self.by => SubstTail::Wk { len: len - self.by, ctx_var },
+    fn tail(&mut self, tail: SubstTail, _at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        match tail {
+            SubstTail::Empty => None,
+            SubstTail::Wk { len, ctx_var } if len >= self.by => {
+                Some((SubstTail::Wk { len: len - self.by, ctx_var }, Vec::new()))
+            }
             SubstTail::Wk { .. } => {
                 self.failed = true;
-                return (tail, Vec::new());
+                None
             }
-        };
-        self.note();
-        (t, Vec::new())
+        }
     }
 
     fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
@@ -1442,11 +1463,33 @@ impl Mapper for UnshiftLocal {
     }
 }
 
+/// A context base under a renaming of global variables (`None` from
+/// `rename` for a variable that stays): the [`Mapper::ctx_base`] of a mapper
+/// that only renames.
+fn renamed_base(base: CtxBase, rename: impl FnOnce(GlobalVar) -> Option<GlobalVar>) -> Option<(CtxBase, CtxEntries)> {
+    match base {
+        CtxBase::Nil => None,
+        CtxBase::Var(g) => rename(g).map(|g| (CtxBase::Var(g), CtxEntries::empty())),
+    }
+}
+
+/// A substitution tail under a renaming of global variables, as
+/// [`renamed_base`]: the [`Mapper::tail`] of a mapper that only renames.
+fn renamed_tail(
+    tail: SubstTail,
+    rename: impl FnOnce(GlobalVar) -> Option<GlobalVar>,
+) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+    match tail {
+        SubstTail::Empty => None,
+        SubstTail::Wk { len, ctx_var } => rename(ctx_var).map(|ctx_var| (SubstTail::Wk { len, ctx_var }, Vec::new())),
+    }
+}
+
 /// Weaken the global context by `by` bindings.
 struct ShiftGlobal {
     by: u32,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     memo: NodeMemo,
 }
@@ -1454,28 +1497,17 @@ struct ShiftGlobal {
 impl ShiftGlobal {
     #[inline]
     fn new(by: u32) -> Self {
-        ShiftGlobal { by, changes: 0, nodes: 0, depth: 0, memo: NodeMemo::default() }
+        ShiftGlobal { by, changes: Changes::default(), nodes: StatsBatch::new(crate::stats::shift_global_nodes), depth: 0, memo: NodeMemo::default() }
     }
 
-    fn var(&mut self, v: GlobalVar, at: Depths) -> GlobalVar {
+    /// What a variable becomes, `None` when it stays.
+    fn var(&self, v: GlobalVar, at: Depths) -> Option<GlobalVar> {
         match v.as_index() {
             // `by` is nonzero here, so a free variable is always renumbered.
-            Some(i) if i >= at.global => {
-                self.note();
-                GlobalVar::index(i + self.by)
-            }
+            Some(i) if i >= at.global => Some(GlobalVar::index(i + self.by)),
             // Bound by a binder passed under, or a constant: a constant is
             // named from the start of Ψ, which no weakening moves.
-            _ => v,
-        }
-    }
-}
-
-impl Drop for ShiftGlobal {
-    #[inline]
-    fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::shift_global_nodes(self.nodes);
+            _ => None,
         }
     }
 }
@@ -1486,7 +1518,7 @@ impl Mapper for ShiftGlobal {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -1504,7 +1536,7 @@ impl Mapper for ShiftGlobal {
         bounds::build_global_shifted_tm(orig, mapped, at.global, self.by)
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1522,30 +1554,20 @@ impl Mapper for ShiftGlobal {
         bounds::skip_global_term(t, at.global)
     }
 
-    fn global_ty(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Type {
-        Type::GlobalTy { var: self.var(var, at), subst }
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.var(var, at).map(Reference::Var)
     }
 
-    fn global_tm(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Term {
-        Term::GlobalTm { var: self.var(var, at), subst }
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.var(var, at).map(Reference::Var)
     }
 
-    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> (CtxBase, CtxEntries) {
-        let b = match base {
-            CtxBase::Nil => CtxBase::Nil,
-            CtxBase::Var(g) => CtxBase::Var(self.var(g, at)),
-        };
-        (b, CtxEntries::empty())
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        renamed_base(base, |g| self.var(g, at))
     }
 
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        let t = match tail {
-            SubstTail::Empty => tail,
-            SubstTail::Wk { len, ctx_var } => {
-                SubstTail::Wk { len, ctx_var: self.var(ctx_var, at) }
-            }
-        };
-        (t, Vec::new())
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        renamed_tail(tail, |g| self.var(g, at))
     }
 }
 
@@ -1566,7 +1588,7 @@ impl Mapper for ShiftGlobal {
 struct ReindexGlobal<'a> {
     map: &'a mut dyn FnMut(GlobalRef) -> Option<GlobalRef>,
     failed: bool,
-    changes: u64,
+    changes: Changes,
     /// Shared nodes are moved once, as `shift_global` does: a moved module
     /// image (`ModuleDelta::relocate`) was a tree walk over terms the
     /// elaborator shares as a DAG, which a tier-2 type's `W` encoding
@@ -1576,9 +1598,12 @@ struct ReindexGlobal<'a> {
 }
 
 impl ReindexGlobal<'_> {
-    fn var(&mut self, v: GlobalVar, at: Depths) -> GlobalVar {
+    /// What a reference becomes, `None` when it stays: bound by a binder
+    /// passed under, mapped to itself, or refused by the map (which fails
+    /// the walk).
+    fn var(&mut self, v: GlobalVar, at: Depths) -> Option<GlobalVar> {
         let free = match v.view() {
-            GlobalRef::Var(i) if i < at.global => return v,
+            GlobalRef::Var(i) if i < at.global => return None,
             GlobalRef::Var(i) => GlobalRef::Var(i - at.global),
             c @ GlobalRef::Const(_) => c,
         };
@@ -1588,14 +1613,11 @@ impl ReindexGlobal<'_> {
                     GlobalRef::Var(free) => GlobalVar::index(free + at.global),
                     GlobalRef::Const(p) => GlobalVar::constant(p),
                 };
-                if moved != v {
-                    self.note();
-                }
-                moved
+                (moved != v).then_some(moved)
             }
             None => {
                 self.failed = true;
-                v
+                None
             }
         }
     }
@@ -1605,7 +1627,7 @@ impl Mapper for ReindexGlobal<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "reindex_global";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1613,30 +1635,20 @@ impl Mapper for ReindexGlobal<'_> {
         Some(&mut self.memo)
     }
 
-    fn global_ty(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Type {
-        Type::GlobalTy { var: self.var(var, at), subst }
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.var(var, at).map(Reference::Var)
     }
 
-    fn global_tm(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Term {
-        Term::GlobalTm { var: self.var(var, at), subst }
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.var(var, at).map(Reference::Var)
     }
 
-    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> (CtxBase, CtxEntries) {
-        let b = match base {
-            CtxBase::Nil => CtxBase::Nil,
-            CtxBase::Var(g) => CtxBase::Var(self.var(g, at)),
-        };
-        (b, CtxEntries::empty())
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        renamed_base(base, |g| self.var(g, at))
     }
 
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        let t = match tail {
-            SubstTail::Empty => tail,
-            SubstTail::Wk { len, ctx_var } => {
-                SubstTail::Wk { len, ctx_var: self.var(ctx_var, at) }
-            }
-        };
-        (t, Vec::new())
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        renamed_tail(tail, |g| self.var(g, at))
     }
 }
 
@@ -1644,7 +1656,7 @@ impl GlobalBinding {
     /// [`Type::reindex_global`] over a whole binding: its context, statement
     /// and body share one global scope (the binding's prefix of Ψ).
     pub fn reindex_global(&self, map: &mut dyn FnMut(GlobalRef) -> Option<GlobalRef>) -> Option<GlobalBinding> {
-        let mut m = ReindexGlobal { map, failed: false, changes: 0, memo: NodeMemo::default() };
+        let mut m = ReindexGlobal { map, failed: false, changes: Changes::default(), memo: NodeMemo::default() };
         let at = Depths::default();
         let out = match self {
             GlobalBinding::Ctx => GlobalBinding::Ctx,
@@ -1683,7 +1695,7 @@ pub(crate) fn shift_global_tables(
 /// Weaken the universe context by `by` variables.
 struct ShiftUniv {
     by: u32,
-    changes: u64,
+    changes: Changes,
     memo: NodeMemo,
 }
 
@@ -1691,7 +1703,7 @@ impl Mapper for ShiftUniv {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "shift_univ";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1699,8 +1711,8 @@ impl Mapper for ShiftUniv {
         Some(&mut self.memo)
     }
 
-    fn level(&mut self, l: &Level, at: Depths) -> Level {
-        self.mapped(l.shift(self.by, at.univ), l)
+    fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {
+        moved(l.shift(self.by, at.univ), l)
     }
 }
 
@@ -1712,7 +1724,7 @@ impl Mapper for ShiftUniv {
 /// (innermost = 0), scoped in the source universe context.
 struct SubstUniv<'a> {
     phi: &'a [Level],
-    changes: u64,
+    changes: Changes,
     memo: NodeMemo,
 }
 
@@ -1720,7 +1732,7 @@ impl Mapper for SubstUniv<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "apply_univ";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1728,8 +1740,8 @@ impl Mapper for SubstUniv<'_> {
         Some(&mut self.memo)
     }
 
-    fn level(&mut self, l: &Level, at: Depths) -> Level {
-        self.mapped(l.subst_at(self.phi, at.univ), l)
+    fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {
+        moved(l.subst_at(self.phi, at.univ), l)
     }
 }
 
@@ -1740,7 +1752,7 @@ impl Mapper for SubstUniv<'_> {
 /// *innermost* variable.
 struct InstUniv<'a> {
     phi: &'a [Level],
-    changes: u64,
+    changes: Changes,
     memo: NodeMemo,
 }
 
@@ -1748,7 +1760,7 @@ impl Mapper for InstUniv<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "inst_univ";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1756,8 +1768,8 @@ impl Mapper for InstUniv<'_> {
         Some(&mut self.memo)
     }
 
-    fn level(&mut self, l: &Level, at: Depths) -> Level {
-        self.mapped(l.inst_at(self.phi, at.univ), l)
+    fn level(&mut self, l: &Level, at: Depths) -> Option<Level> {
+        moved(l.inst_at(self.phi, at.univ), l)
     }
 }
 
@@ -1807,7 +1819,7 @@ impl<K: Copy + Eq + std::hash::Hash> Lifted<K> {
             out = sub_tm(&out, &mut ShiftGlobal::new(at.global), Depths::default());
         }
         if at.univ != 0 {
-            out = sub_tm(&out, &mut ShiftUniv { by: at.univ, changes: 0, memo: NodeMemo::default() }, Depths::default());
+            out = sub_tm(&out, &mut ShiftUniv { by: at.univ, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default());
         }
         self.at.insert((which, at), Rc::clone(&out));
         out
@@ -1818,8 +1830,8 @@ impl<K: Copy + Eq + std::hash::Hash> Lifted<K> {
 /// depth-based (payloads are shifted in all three namespaces at insertion).
 struct SubstLocal<'a> {
     delta: &'a LocalSubst,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     lifted: Lifted<usize>,
     memo: NodeMemo,
@@ -1830,20 +1842,11 @@ impl<'a> SubstLocal<'a> {
     fn new(delta: &'a LocalSubst) -> Self {
         SubstLocal {
             delta,
-            changes: 0,
-            nodes: 0,
+            changes: Changes::default(),
+            nodes: StatsBatch::new(crate::stats::local_subst_nodes),
             depth: 0,
             lifted: Lifted::default(),
             memo: NodeMemo::default(),
-        }
-    }
-}
-
-impl Drop for SubstLocal<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::local_subst_nodes(self.nodes);
         }
     }
 }
@@ -1854,7 +1857,7 @@ impl Mapper for SubstLocal<'_> {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -1862,7 +1865,7 @@ impl Mapper for SubstLocal<'_> {
         Some(&mut self.depth)
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -1900,17 +1903,14 @@ impl Mapper for SubstLocal<'_> {
     /// (`term.rs`, [`LocalSubst`]). Against an empty-tailed δ the
     /// composition means nothing, and the length is counted from the binders
     /// passed alone.
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         let t = match tail {
             SubstTail::Wk { ctx_var, .. } => {
                 SubstTail::Wk { len: self.delta.wk_len().unwrap_or(0) + at.local, ctx_var }
             }
             SubstTail::Empty => tail,
         };
-        if t != tail {
-            self.note();
-        }
-        (t, Vec::new())
+        (t != tail).then(|| (t, Vec::new()))
     }
 
     #[inline(always)]
@@ -1940,8 +1940,8 @@ struct InstLocal<'a> {
     /// What the one argument's head says of it, for the heads of the
     /// nodes a single-argument β-instantiation rebuilds.
     arg0: bounds::InstArg,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     lifted: Lifted<usize>,
     memo: NodeMemo,
@@ -1964,20 +1964,11 @@ impl<'a> InstLocal<'a> {
             wk_len,
             by,
             arg0,
-            changes: 0,
-            nodes: 0,
+            changes: Changes::default(),
+            nodes: StatsBatch::new(crate::stats::local_subst_nodes),
             depth: 0,
             lifted: Lifted::default(),
             memo: NodeMemo::default(),
-        }
-    }
-}
-
-impl Drop for InstLocal<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::local_subst_nodes(self.nodes);
         }
     }
 }
@@ -1988,7 +1979,7 @@ impl Mapper for InstLocal<'_> {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -2012,7 +2003,7 @@ impl Mapper for InstLocal<'_> {
         mapped.into_rc()
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2034,17 +2025,14 @@ impl Mapper for InstLocal<'_> {
         (w != v.0).then(|| Term::var_rc(w))
     }
 
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         let t = match tail {
             SubstTail::Wk { ctx_var, .. } => {
                 SubstTail::Wk { len: self.wk_len.unwrap_or(0) + at.local, ctx_var }
             }
             SubstTail::Empty => tail,
         };
-        if t != tail {
-            self.note();
-        }
-        (t, Vec::new())
+        (t != tail).then(|| (t, Vec::new()))
     }
 
     #[inline(always)]
@@ -2083,8 +2071,8 @@ impl Mapper for InstLocal<'_> {
 struct InstTop<'a> {
     payload: &'a Term,
     by: u32,
-    changes: u64,
-    nodes: u64,
+    changes: Changes,
+    nodes: crate::stats::StatsBatch,
     depth: u32,
     /// The payload as a node, made at its first occurrence.
     node: Option<Rc<Term>>,
@@ -2098,21 +2086,12 @@ impl<'a> InstTop<'a> {
         InstTop {
             payload,
             by,
-            changes: 0,
-            nodes: 0,
+            changes: Changes::default(),
+            nodes: StatsBatch::new(crate::stats::local_subst_nodes),
             depth: 0,
             node: None,
             lifted: Lifted::default(),
             memo: NodeMemo::default(),
-        }
-    }
-}
-
-impl Drop for InstTop<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        if self.nodes != 0 {
-            crate::stats::local_subst_nodes(self.nodes);
         }
     }
 }
@@ -2123,7 +2102,7 @@ impl Mapper for InstTop<'_> {
 
     #[inline(always)]
     fn count_node(&mut self) {
-        self.nodes += 1;
+        self.nodes.bump();
     }
 
     #[inline(always)]
@@ -2131,7 +2110,7 @@ impl Mapper for InstTop<'_> {
         Some(&mut self.depth)
     }
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2148,15 +2127,12 @@ impl Mapper for InstTop<'_> {
         (w != v.0).then(|| Term::var_rc(w))
     }
 
-    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+    fn tail(&mut self, tail: SubstTail, _at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         let t = match tail {
             SubstTail::Empty => tail,
             SubstTail::Wk { len, ctx_var } => SubstTail::Wk { len: len - 1 + self.by, ctx_var },
         };
-        if t != tail {
-            self.note();
-        }
-        (t, Vec::new())
+        (t != tail).then(|| (t, Vec::new()))
     }
 
     #[inline(always)]
@@ -2214,7 +2190,7 @@ struct AbstractLocal<'a> {
     select: Option<&'a [u32]>,
     /// Occurrences met, replaced or not — what a selection is numbered by.
     seen: u32,
-    changes: u64,
+    changes: Changes,
     /// The shared-node memo, when nothing is selected: then a node's result
     /// is a function of the node and the depths, and a goal that shares a
     /// subterm is abstracted once per depth, not once per path to it
@@ -2240,7 +2216,7 @@ impl<'a> AbstractLocal<'a> {
             hits: 0,
             select,
             seen: 0,
-            changes: 0,
+            changes: Changes::default(),
             // A selection numbers occurrences by path, so it walks the tree.
             memo: select.is_none().then(NodeMemo::default),
             open_pats,
@@ -2252,7 +2228,7 @@ impl Mapper for AbstractLocal<'_> {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "abstract_local";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2267,13 +2243,10 @@ impl Mapper for AbstractLocal<'_> {
         (v.0 >= at.local).then(|| Term::var_rc(v.0 + 1))
     }
 
-    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+    fn tail(&mut self, tail: SubstTail, _at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         match tail {
-            SubstTail::Empty => (tail, Vec::new()),
-            SubstTail::Wk { len, ctx_var } => {
-                self.note();
-                (SubstTail::Wk { len: len + 1, ctx_var }, Vec::new())
-            }
+            SubstTail::Empty => None,
+            SubstTail::Wk { len, ctx_var } => Some((SubstTail::Wk { len: len + 1, ctx_var }, Vec::new())),
         }
     }
 
@@ -2370,7 +2343,7 @@ fn could_be_weakened(t: &Term, pat: &Term, at: Depths) -> bool {
 /// has, every subtree left is skipped.
 struct OccursLocal<'a> {
     find: AbstractLocal<'a>,
-    changes: u64,
+    changes: Changes,
     /// Never changes anything, so the memo only records which shared nodes
     /// were walked: a second path to one at the same depths stops there.
     memo: NodeMemo,
@@ -2383,7 +2356,7 @@ impl Mapper for OccursLocal<'_> {
     // and the walk changes nothing anywhere, skipped or not.
     const VERIFY_SKIPS: bool = false;
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2410,7 +2383,7 @@ impl Mapper for OccursLocal<'_> {
 /// looks, through [`Mapper::pre_tm`], at the nodes under no binder.
 struct RootTerms {
     out: Vec<Rc<Term>>,
-    changes: u64,
+    changes: Changes,
     /// Never changes anything, so its memo only records which shared nodes
     /// were walked: a second path to one stops there.
     memo: NodeMemo,
@@ -2420,7 +2393,7 @@ impl Mapper for RootTerms {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "root_terms";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2442,14 +2415,14 @@ impl Mapper for RootTerms {
 struct DistinctTerms {
     out: Vec<Rc<Term>>,
     seen: std::collections::HashSet<usize>,
-    changes: u64,
+    changes: Changes,
 }
 
 impl Mapper for DistinctTerms {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "distinct_term_nodes";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2464,7 +2437,7 @@ impl Mapper for DistinctTerms {
 /// Global substitution `σ` (instantiation form, see [`GlobalSubst`]).
 struct SubstGlobal<'a> {
     sigma: &'a GlobalSubst,
-    changes: u64,
+    changes: Changes,
     memo: NodeMemo,
 }
 
@@ -2508,7 +2481,7 @@ impl Mapper for SubstGlobal<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "apply_global";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -2525,16 +2498,12 @@ impl Mapper for SubstGlobal<'_> {
         bounds::skip_global_term(t, at.global)
     }
 
-    fn global_ty(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Type {
+    fn global_ty(&mut self, var: GlobalVar, subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
         match self.resolve(var, at) {
-            Resolved::Bound => Type::GlobalTy { var, subst },
-            Resolved::Renumber(v) => {
-                self.note();
-                Type::GlobalTy { var: v, subst }
-            }
+            Resolved::Bound => None,
+            Resolved::Renumber(v) => Some(Reference::Var(v)),
             Resolved::Payload(GlobalEntry::Ty(t)) => {
-                self.note();
-                t.shift_global(at.global).shift_univ(at.univ).apply_local(&subst)
+                Some(Reference::Payload(t.shift_global(at.global).shift_univ(at.univ).apply_local(subst)))
             }
             Resolved::Payload(_) => panic!(
                 "kernel invariant violated: type-level global variable substituted by a \
@@ -2543,16 +2512,12 @@ impl Mapper for SubstGlobal<'_> {
         }
     }
 
-    fn global_tm(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Term {
+    fn global_tm(&mut self, var: GlobalVar, subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
         match self.resolve(var, at) {
-            Resolved::Bound => Term::GlobalTm { var, subst },
-            Resolved::Renumber(v) => {
-                self.note();
-                Term::GlobalTm { var: v, subst }
-            }
+            Resolved::Bound => None,
+            Resolved::Renumber(v) => Some(Reference::Var(v)),
             Resolved::Payload(GlobalEntry::Tm(t)) => {
-                self.note();
-                t.shift_global(at.global).shift_univ(at.univ).apply_local(&subst)
+                Some(Reference::Payload(t.shift_global(at.global).shift_univ(at.univ).apply_local(subst)))
             }
             Resolved::Payload(_) => panic!(
                 "kernel invariant violated: term-level global variable substituted by a \
@@ -2561,57 +2526,45 @@ impl Mapper for SubstGlobal<'_> {
         }
     }
 
-    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> (CtxBase, CtxEntries) {
-        match base {
-            CtxBase::Nil => (CtxBase::Nil, CtxEntries::empty()),
-            CtxBase::Var(g) => match self.resolve(g, at) {
-                Resolved::Bound => (CtxBase::Var(g), CtxEntries::empty()),
-                Resolved::Renumber(v) => {
-                    self.note();
-                    (CtxBase::Var(v), CtxEntries::empty())
-                }
-                Resolved::Payload(GlobalEntry::Ctx(c)) => {
-                    self.note();
-                    let shifted = c.shift_global(at.global).shift_univ(at.univ);
-                    (shifted.base, shifted.entries)
-                }
-                Resolved::Payload(_) => panic!(
-                    "kernel invariant violated: context variable substituted by a non-context \
-                     payload"
-                ),
-            },
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        let CtxBase::Var(g) = base else { return None };
+        match self.resolve(g, at) {
+            Resolved::Bound => None,
+            Resolved::Renumber(v) => Some((CtxBase::Var(v), CtxEntries::empty())),
+            Resolved::Payload(GlobalEntry::Ctx(c)) => {
+                let shifted = c.shift_global(at.global).shift_univ(at.univ);
+                Some((shifted.base, shifted.entries))
+            }
+            Resolved::Payload(_) => panic!(
+                "kernel invariant violated: context variable substituted by a non-context \
+                 payload"
+            ),
         }
     }
 
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
-        match tail {
-            SubstTail::Wk { len, ctx_var } => match self.resolve(ctx_var, at) {
-                Resolved::Bound => (SubstTail::Wk { len, ctx_var }, Vec::new()),
-                Resolved::Renumber(v) => {
-                    self.note();
-                    (SubstTail::Wk { len, ctx_var: v }, Vec::new())
-                }
-                Resolved::Payload(GlobalEntry::Ctx(c)) => {
-                    self.note();
-                    // wk^k_g becomes the generalized weakening wk^k_{Γ'}: the
-                    // spliced entries of Γ' sit below the k source entries,
-                    // so entry j (outermost = 0) is variable k + m' - 1 - j.
-                    let (base, m_prime) = Self::ctx_payload_shape(c, at);
-                    let new_tail = match base {
-                        CtxBase::Nil => SubstTail::Empty,
-                        CtxBase::Var(g) => SubstTail::Wk { len: len + m_prime, ctx_var: g },
-                    };
-                    let terms = (0..m_prime)
-                        .map(|j| Rc::new(Term::Var(LocalVar(len + m_prime - 1 - j))))
-                        .collect();
-                    (new_tail, terms)
-                }
-                Resolved::Payload(_) => panic!(
-                    "kernel invariant violated: context variable substituted by a non-context \
-                     payload"
-                ),
-            },
-            SubstTail::Empty => (tail, Vec::new()),
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        let SubstTail::Wk { len, ctx_var } = tail else { return None };
+        match self.resolve(ctx_var, at) {
+            Resolved::Bound => None,
+            Resolved::Renumber(v) => Some((SubstTail::Wk { len, ctx_var: v }, Vec::new())),
+            Resolved::Payload(GlobalEntry::Ctx(c)) => {
+                // wk^k_g becomes the generalized weakening wk^k_{Γ'}: the
+                // spliced entries of Γ' sit below the k source entries,
+                // so entry j (outermost = 0) is variable k + m' - 1 - j.
+                let (base, m_prime) = Self::ctx_payload_shape(c, at);
+                let new_tail = match base {
+                    CtxBase::Nil => SubstTail::Empty,
+                    CtxBase::Var(g) => SubstTail::Wk { len: len + m_prime, ctx_var: g },
+                };
+                let terms = (0..m_prime)
+                    .map(|j| Rc::new(Term::Var(LocalVar(len + m_prime - 1 - j))))
+                    .collect();
+                Some((new_tail, terms))
+            }
+            Resolved::Payload(_) => panic!(
+                "kernel invariant violated: context variable substituted by a non-context \
+                 payload"
+            ),
         }
     }
 }
@@ -2625,13 +2578,13 @@ macro_rules! ops {
         impl $ty {
             /// Apply a universe substitution `φ`.
             pub fn apply_univ(&self, phi: &[Level]) -> $ty {
-                $map(self, &mut SubstUniv { phi, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut SubstUniv { phi, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
             }
 
             /// Instantiate the innermost `phi.len()` universe variables
             /// (`phi[0]` innermost), renumbering deeper variables down.
             pub fn inst_univ(&self, phi: &[Level]) -> $ty {
-                $map(self, &mut InstUniv { phi, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut InstUniv { phi, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
             }
 
             /// Apply a local substitution `δ` (`self` scoped in δ's target).
@@ -2641,7 +2594,7 @@ macro_rules! ops {
 
             /// Apply a global substitution `σ`.
             pub fn apply_global(&self, sigma: &GlobalSubst) -> $ty {
-                $map(self, &mut SubstGlobal { sigma, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut SubstGlobal { sigma, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
             }
 
             /// `self[s/x]` weakened past `by` binders: `self` is scoped in
@@ -2712,7 +2665,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftUniv { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut ShiftUniv { by, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
             }
 
             /// Weaken the universe context by `by` variables *between*
@@ -2725,7 +2678,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftUniv { by, changes: 0, memo: NodeMemo::default() }, Depths { univ: cutoff, ..Depths::default() })
+                $map(self, &mut ShiftUniv { by, changes: Changes::default(), memo: NodeMemo::default() }, Depths { univ: cutoff, ..Depths::default() })
             }
 
             /// Weaken the global context by `by` bindings between existing
@@ -2746,7 +2699,7 @@ macro_rules! ops {
             /// and returns indices counted from outside the term; `None` when
             /// the map refused one. See [`ReindexGlobal`].
             pub fn reindex_global(&self, map: &mut dyn FnMut(GlobalRef) -> Option<GlobalRef>) -> Option<$ty> {
-                let mut m = ReindexGlobal { map, failed: false, changes: 0, memo: NodeMemo::default() };
+                let mut m = ReindexGlobal { map, failed: false, changes: Changes::default(), memo: NodeMemo::default() };
                 let out = $map(self, &mut m, Depths::default());
                 (!m.failed).then_some(out)
             }
@@ -2906,7 +2859,7 @@ impl Type {
     /// numbers by), outermost first. A node's subterms follow it. A shared
     /// node is listed, and walked, once: where the traversal first meets it.
     pub fn root_terms(&self) -> Vec<Rc<Term>> {
-        let mut m = RootTerms { out: Vec::new(), changes: 0, memo: NodeMemo::default() };
+        let mut m = RootTerms { out: Vec::new(), changes: Changes::default(), memo: NodeMemo::default() };
         map_type(self, &mut m, Depths::default());
         m.out
     }
@@ -2920,9 +2873,9 @@ impl Type {
     /// (`issues/match-arm-coercion-abstracts-both-types.md`).
     pub fn mentions_local(&self, pat: &Term) -> bool {
         let pats = [(pat.clone(), Term::Var(LocalVar(0)))];
-        let mut m = OccursLocal { find: AbstractLocal::new(&pats, None), changes: 0, memo: NodeMemo::default() };
+        let mut m = OccursLocal { find: AbstractLocal::new(&pats, None), changes: Changes::default(), memo: NodeMemo::default() };
         let _ = map_type(self, &mut m, Depths::default());
-        debug_assert_eq!(m.changes, 0);
+        debug_assert_eq!(m.changes, Changes::default());
         m.find.hits > 0
     }
 
@@ -2940,7 +2893,7 @@ impl Term {
     /// (`issues/elaborated-let-sharing-lost.md`). It walks the term as a
     /// tree, so it is for small terms only.
     pub fn distinct_term_nodes(&self) -> Vec<Rc<Term>> {
-        let mut m = DistinctTerms { out: Vec::new(), seen: Default::default(), changes: 0 };
+        let mut m = DistinctTerms { out: Vec::new(), seen: Default::default(), changes: Changes::default() };
         let _ = map_term(self, &mut m, Depths::default());
         m.out
     }
@@ -2948,11 +2901,11 @@ impl Term {
 
 impl LocalCtx {
     pub fn apply_univ(&self, phi: &[Level]) -> LocalCtx {
-        map_ctx(self, &mut SubstUniv { phi, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_ctx(self, &mut SubstUniv { phi, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
     }
 
     pub fn apply_global(&self, sigma: &GlobalSubst) -> LocalCtx {
-        map_ctx(self, &mut SubstGlobal { sigma, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_ctx(self, &mut SubstGlobal { sigma, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
     }
 
     pub fn shift_global(&self, by: u32) -> LocalCtx {
@@ -2975,7 +2928,7 @@ impl LocalCtx {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_ctx(self, &mut ShiftUniv { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_ctx(self, &mut ShiftUniv { by, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
     }
 }
 
@@ -3008,11 +2961,11 @@ impl LocalSubst {
     }
 
     pub fn apply_univ(&self, phi: &[Level]) -> LocalSubst {
-        map_subst(self, &mut SubstUniv { phi, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut SubstUniv { phi, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
     }
 
     pub fn apply_global(&self, sigma: &GlobalSubst) -> LocalSubst {
-        map_subst(self, &mut SubstGlobal { sigma, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut SubstGlobal { sigma, changes: Changes::default(), memo: NodeMemo::default() }, Depths::default())
     }
 
     pub fn shift_local(&self, by: u32) -> LocalSubst {
@@ -3047,7 +3000,7 @@ impl LocalSubst {
 /// the global binders between it and the node.
 struct GlobalBound {
     bound: u32,
-    changes: u64,
+    changes: Changes,
 }
 
 impl GlobalBound {
@@ -3067,32 +3020,32 @@ impl Mapper for GlobalBound {
     // nothing: there is nothing to verify by walking again.
     const VERIFY_SKIPS: bool = false;
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
-    fn global_ty(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Type {
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
         self.see(var, at);
-        Type::GlobalTy { var, subst }
+        None
     }
 
-    fn global_tm(&mut self, var: GlobalVar, subst: LocalSubst, at: Depths) -> Term {
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
         self.see(var, at);
-        Term::GlobalTm { var, subst }
+        None
     }
 
-    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> (CtxBase, CtxEntries) {
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
         if let CtxBase::Var(g) = base {
             self.see(g, at);
         }
-        (base, CtxEntries::empty())
+        None
     }
 
-    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
         if let SubstTail::Wk { ctx_var, .. } = tail {
             self.see(ctx_var, at);
         }
-        (tail, Vec::new())
+        None
     }
 
     fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
@@ -3108,17 +3061,17 @@ impl Mapper for GlobalBound {
 
 /// One node's walk for [`bounds::global_bound_term`]; call that instead.
 pub(crate) fn free_global_bound_term(t: &Term) -> u32 {
-    let mut m = GlobalBound { bound: 0, changes: 0 };
+    let mut m = GlobalBound { bound: 0, changes: Changes::default() };
     let _ = map_term(t, &mut m, Depths::default());
-    debug_assert_eq!(m.changes, 0);
+    debug_assert_eq!(m.changes, Changes::default());
     m.bound
 }
 
 /// One node's walk for [`bounds::global_bound_type`]; call that instead.
 pub(crate) fn free_global_bound_type(t: &Type) -> u32 {
-    let mut m = GlobalBound { bound: 0, changes: 0 };
+    let mut m = GlobalBound { bound: 0, changes: Changes::default() };
     let _ = map_type(t, &mut m, Depths::default());
-    debug_assert_eq!(m.changes, 0);
+    debug_assert_eq!(m.changes, Changes::default());
     m.bound
 }
 
@@ -3520,7 +3473,7 @@ mod tests {
 /// `t`'s own.
 struct ChildAddrs {
     out: Vec<usize>,
-    changes: u64,
+    changes: Changes,
 }
 
 impl Mapper for ChildAddrs {
@@ -3529,7 +3482,7 @@ impl Mapper for ChildAddrs {
     // A skip here records the child and claims nothing about it.
     const VERIFY_SKIPS: bool = false;
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -3561,7 +3514,7 @@ fn root_key(t: &Rc<Term>) -> Option<RootKey> {
         // restoring: equal leaves are equal wherever they sit.
         Term::Var(_) | Term::Zero | Term::NatLit(_) => return None,
         _ => {
-            let mut m = ChildAddrs { out: Vec::new(), changes: 0 };
+            let mut m = ChildAddrs { out: Vec::new(), changes: Changes::default() };
             drop(map_term(t, &mut m, Depths::default()));
             *m.out.first()?
         }
@@ -3610,7 +3563,7 @@ impl SharedValues {
 /// copies of it too). Memoized, so a held value is walked once.
 struct Reshare<'a> {
     values: &'a SharedValues,
-    changes: u64,
+    changes: Changes,
     memo: NodeMemo,
 }
 
@@ -3621,7 +3574,7 @@ impl Mapper for Reshare<'_> {
     // of them would restore, so it is not one to verify.
     const VERIFY_SKIPS: bool = false;
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -3655,7 +3608,7 @@ pub fn reshare(t: &Rc<Term>, values: &SharedValues) -> Rc<Term> {
     if values.is_empty() {
         return Rc::clone(t);
     }
-    let mut m = Reshare { values, changes: 0, memo: NodeMemo::default() };
+    let mut m = Reshare { values, changes: Changes::default(), memo: NodeMemo::default() };
     sub_tm(t, &mut m, Depths::default())
 }
 
@@ -3676,14 +3629,14 @@ struct RebuildChecked<'a> {
     all: bool,
     replaced: u64,
     seen: u64,
-    changes: u64,
+    changes: Changes,
 }
 
 impl Mapper for RebuildChecked<'_> {
     const LOCAL_OP: bool = false;
     const NAME: &'static str = "rebuild_checked_spellings";
 
-    fn changes(&mut self) -> &mut u64 {
+    fn changes(&mut self) -> &mut Changes {
         &mut self.changes
     }
 
@@ -3787,7 +3740,7 @@ pub(crate) fn rebuild_checked_spellings(
     base: u32,
     all: bool,
 ) -> (Rc<Term>, u64) {
-    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: 0 };
+    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: Changes::default() };
     let out = sub_tm(t, &mut m, Depths::default());
     (out, m.replaced)
 }
@@ -3795,7 +3748,7 @@ pub(crate) fn rebuild_checked_spellings(
 /// How many checked spellings `t` holds, anywhere.
 pub(crate) fn count_checked_spellings(t: &Rc<Term>, all: bool) -> u64 {
     let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: 0 };
+    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: Changes::default() };
     let _ = sub_tm(t, &mut m, Depths::default());
     m.seen
 }
@@ -3807,7 +3760,7 @@ pub(crate) fn rebuild_checked_spellings_ty(
     base: u32,
     all: bool,
 ) -> (Rc<Type>, u64) {
-    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: 0 };
+    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: Changes::default() };
     let out = sub_ty(t, &mut m, Depths::default());
     (out, m.replaced)
 }
@@ -3815,7 +3768,7 @@ pub(crate) fn rebuild_checked_spellings_ty(
 /// [`count_checked_spellings`] over a type.
 pub(crate) fn count_checked_spellings_ty(t: &Rc<Type>, all: bool) -> u64 {
     let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: 0 };
+    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: Changes::default() };
     let _ = sub_ty(t, &mut m, Depths::default());
     m.seen
 }
