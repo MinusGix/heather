@@ -1,0 +1,139 @@
+# `heather compile-owned`: `owned fn` to native code
+
+`heather compile-owned <file.hthr> <function>` takes an `owned fn`
+(`lib/lang/ownership/owned.hthr`, docs/language/ownership-design.md) and
+runs the bytes level's pipeline on it, the same one the library's `refl`
+tests run (`lib/_tests/lang/ownership/owned_customers_tests.hthr`,
+`surface_tests.hthr`). It writes a runnable static Linux ELF, a linkable
+System V `.s` file, or both, and checks a certificate first.
+Code: `crates/cli/src/owned.rs` (the driver: probe, reads, refusals,
+certificate) and `crates/cli/src/owned_image.rs` (the bytes around the
+program: ELF, harnesses, `.s` shim, argument encoding). Tests:
+`crates/cli/tests/native_owned.rs` over `examples/owned-native/kernels.hthr`.
+
+```
+heather compile-owned kernels.hthr ident_end --elf ident_end --arg 'str:foo bar' --arg 7 --arg 0
+./ident_end; echo $?                     # 3
+
+heather compile-owned kernels.hthr untab --report --run --arg 'str:a	b' --arg 3
+# ran: buf = [97, 32, 98]
+
+heather compile-owned kernels.hthr add_into64 --asm add_into64.s
+cc main.c add_into64.s                   # void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t src_len, uint64_t n);
+```
+
+## 1. The pipeline
+
+The function's published declarations are `<name>::schema` and
+`<name>::program`. A function without loops publishes `<name>::ir`, and
+the program is then `[<name>::ir]`. Each stage is the library's:
+
+| Stage | Library | A refusal says |
+|---|---|---|
+| placement | `owned::place_program` | the first construct outside the fragment `place` covers, by `place_why` (§3) |
+| register plan | `Program::plan` (bytes_level_plan.hthr) | the routine the planner gave up on, or a routine taking more than eight words |
+| lowering | `Program::lower` | whether the table of stack room by routine settled |
+| start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
+
+The probe module (`heather_owned_probe`, written by `Defs::probe`) states
+each stage's verdict, the layout, the entry's words and the bytes as
+`List<Nat>`. They are read on the untrusted evaluator
+(`function_ir_source::Reads`), as `heather eval` reads them.
+
+## 2. The certificate
+
+Before anything is written, the kernel checks a certificate module. It
+is written beside the first output as `<stem>_certificate.hthr`, and
+`heather check -L lib/std -L lib -L <source dir>` rechecks it. It states:
+
+- `<p>_placed`: `owned::place_program(schema, program) = Some(<p>_q())`;
+- `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its own plan with the
+  start code for the budget, and without it;
+- `<p>_bytes`: `assemble(no_fills(), program, start)` is the literal
+  written;
+- `<p>_runs`: `lower_started_runs` at those bytes. From the start code,
+  on the stack the system gives, the process meets the program's meaning
+  (`bytes_level::run`) or stops spent (`Site::StartRuns`);
+- `<p>_tracks`: `lower_program_tracks` at the program's bytes. Every
+  routine meets its meaning at its label (`LowerProgramSpends`), which is
+  what a caller of the `.s` entry relies on.
+
+A certificate that reaches an axiom is refused (`refuse_assumptions`, as
+for `compile-x86`). `--no-certify` skips the check and says so on every
+output.
+
+**Not yet composed:** `EndToEnd` (placement_seam.hthr), which connects the
+source function's meaning (level 2, `check_sound`) to the bytes level
+(`placement_sound`). It takes `PlacementSoundAll` and `CheckSound` as
+premises, and both are still proved elsewhere. The certificate states the
+placement equation `end_to_end_at` would be instantiated at, so wiring it
+is one more theorem once those premises are discharged
+(issues/compile-owned-end-to-end-certificate.md).
+
+## 3. Placement refusals: `place_why`
+
+`lib/lang/ownership/place_why.hthr` walks the program the way
+placement_seam's `Func::fragment` does: the fragment `place` is complete
+on (§25.5). It answers the first function, and the parameter, result or
+statement in it, that is outside, with the reason: a `Nat` word or literal,
+a whole-sequence copy, a `move`d sequence, a fresh
+allocation, a place not laid out, and so on. It is a diagnosis and nothing
+is proved of it. A program it finds nothing wrong with that `place` still
+refuses is reported as a gap. `lib/_tests/lang/ownership/place_why_tests.hthr`
+pins its answers next to `place`'s verdicts.
+
+## 4. The calling convention and what is outside the proof
+
+The entry follows the bytes level's convention:
+
+- Its first six words go in RDI, RSI, RDX, RCX, R8 and R9. A seventh and
+  eighth go on the stack just above its return address, as System V
+  passes them; the entry loads them into R10 and R11 itself.
+- Its answers come back in RAX, RDX, RCX, …
+- RBP must hold the stack's floor. A guarded call (one inside a cycle)
+  compares the stack pointer against RBP before spending stack. With too
+  little room it exits the process with `spent_status()` (139). That is a
+  real `exit(139)`, which a parent can tell from a SIGSEGV because it is
+  an exit code and not a signal.
+- A sequence parameter is two words: its first element's address and its
+  element count. A record parameter is its address, with fields packed in
+  order. A word parameter is itself.
+- At most eight words. A lifted loop takes its function's words and its
+  own, so a function that uses all eight cannot have a loop
+  (issues/owned-lifted-loop-words-past-eight.md).
+
+Everything around the certified bytes is plain Rust, outside the proof:
+
+- **ELF** (`--elf`): one R+X segment for the code and one RW segment for
+  the argument buffers (16-byte aligned), plus `PT_GNU_STACK`. With the
+  default harness, an unverified prelude pushes words 8 and 7, loads the
+  first six and jumps to the certified start code. That establishes the
+  start theorem's `stack.Passed(args, …)` premise. The start code sets the
+  floor, calls the entry, and exits with the first answer word.
+- **`--report`**: the start code is replaced with an unverified harness.
+  It sets the same floor and makes the same call, then writes the answer
+  words (eight bytes each, little-endian) and every `&mut` buffer to
+  stdout, and exits with the first answer word. `--run` runs the ELF and
+  reads the report back by parameter name.
+- **`.s`** (`--asm`): a System V function. It saves RBP, RBX and R12–R15,
+  pushes the caller's seventh and eighth words again above the entry's
+  return address, sets the floor `--stack` bytes below the stack pointer,
+  and calls the entry. The file states the C declaration; at most two
+  answer words (RAX, RDX).
+
+`--stack` (default 1 MiB) is both the static check's budget
+(`routine_rooms(entry) + 8 <= budget`, refused otherwise) and where the
+floor goes. The start theorem's one premise about the system is that
+these bytes below the entry's stack pointer are the process's to write.
+For the ELF that is Linux's main-thread stack (8 MiB by default). For the
+`.s` it is the calling thread's stack.
+
+## 5. Arguments (`--arg`, one per source parameter)
+
+| Parameter | Value |
+|---|---|
+| word | `7`, `0x2a` |
+| sequence | its elements at its width, `1,2,3` or `[1, 2, 3]`; `str:<text>` (bytes); `hex:<digits>`; `zeros:<count>` |
+| record | its fields, `5,2` |
+
+A sequence's length word is its element count, passed automatically.
