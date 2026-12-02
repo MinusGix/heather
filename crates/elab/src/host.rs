@@ -527,6 +527,9 @@ pub enum Request {
     /// A goal's handle, to be proved by `omega` with the facts the terms
     /// prove beside the goal's locals ([`Host::arith_request`]).
     Arith(u64, Vec<RExpr>),
+    /// An equation's handle, to be proved by `ring` combining those of the
+    /// facts that are equations at its carrier ([`Host::arith_request`]).
+    RingEq(u64, Vec<RExpr>),
     /// A handle with a local of the goal's context abstracted out of it.
     Abstract(u64, RExpr),
     /// A type handle with a local of the goal's context bound in front.
@@ -541,6 +544,23 @@ pub enum Request {
     /// A closed clause list, given to the SAT solver, and how many
     /// variables' values a model reports.
     Sat(RExpr, u64),
+}
+
+/// Which of the elaborator's deciders `Arith` and `RingEq` ask
+/// ([`Host::arith_request`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decider {
+    Omega,
+    Ring,
+}
+
+impl Decider {
+    fn request(self) -> &'static str {
+        match self {
+            Decider::Omega => "Arith",
+            Decider::Ring => "RingEq",
+        }
+    }
 }
 
 /// The solver's verdict, as `Sat` answers it (`tactic::SatVerdict`): a
@@ -1221,14 +1241,15 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            41 => {
+            kind @ (41 | 42) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
                 for i in 0..count {
                     facts.push(self.expr(self.call("host_proof", vec![tree, self.lit(i)])?, &mut budget)?);
                 }
-                Ok(Step::Ask(Request::Arith(self.nat_of("host_handle", vec![tree])?, facts)))
+                let goal = self.nat_of("host_handle", vec![tree])?;
+                Ok(Step::Ask(if kind == 41 { Request::Arith(goal, facts) } else { Request::RingEq(goal, facts) }))
             }
             40 => {
                 let mut budget = READ_BUDGET;
@@ -2539,7 +2560,8 @@ impl Host<'_> {
                 Request::Body(g) => Answer::Handle(refusable(self.body_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
-                Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, span))?),
+                Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
+                Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -3894,8 +3916,13 @@ impl Host<'_> {
     /// so a tactic may offer every equation it holds. A goal with an
     /// unsolved hole is refused (`omega` decides a closed statement);
     /// `omega`'s refusal is the answer's.
-    fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], span: Span) -> Result<u64, Fault> {
-        let unsolved = || Fault::Ill("`Arith` needs a goal that mentions no unsolved hole".into());
+    ///
+    /// `RingEq(goal, facts)` is the same request with `ring` as the decider
+    /// (grind's second theory, docs/tactics/grind-design.md §17.1): the
+    /// facts kept are the equations at the goal's carrier, passed as
+    /// `ring(h, …)`'s arguments, since `ring` reads no local of its own.
+    fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], decider: Decider, span: Span) -> Result<u64, Fault> {
+        let unsolved = || Fault::Ill(format!("`{}` needs a goal that mentions no unsolved hole", decider.request()));
         let (at, ty, level) = match run.held(h)? {
             (s, Held::Type(t, l)) => (s, run.committed_ty(&t).ok_or_else(unsolved)?, l),
             (_, Held::Term(..)) => return Err(Fault::Ill(format!("handle {h} stands for a term, not a type"))),
@@ -3903,6 +3930,7 @@ impl Host<'_> {
         let cx = run.cx(at)?;
         let mut inner = cx.clone();
         let mut values = Vec::new();
+        let mut names = Vec::new();
         for (i, fact) in facts.iter().enumerate() {
             let Ok(s) = run.scope_of(fact) else { continue };
             if !run.encloses(s, at) {
@@ -3912,15 +3940,29 @@ impl Host<'_> {
             let reified = self.reify(run, fact, at).ok().and_then(|r| Some((run.committed_tm(&r.term)?, run.committed_ty(&r.ty)?, r.level)));
             run.restore(mark);
             let Some((term, fty, flevel)) = reified else { continue };
-            if crate::omega_cert::integral_sides(self, &cx, &fty).is_none() {
+            let fits = match decider {
+                Decider::Omega => crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
+                Decider::Ring => crate::ring::fact_fits(self, &cx, &ty, &fty),
+            };
+            if !fits {
                 continue;
             }
             let value = crate::statements::LetValue::new(Rc::new(term), fty, flevel);
-            inner.aliases.push(Rc::new(value.alias(format!("__arith_fact_{i}"), cx.names.len(), None)));
+            let name = format!("__arith_fact_{i}");
+            inner.aliases.push(Rc::new(value.alias(name.clone(), cx.names.len(), None)));
+            names.push(Expr { kind: heather_syntax::ExprKind::Var(name), span });
             values.push(value);
         }
-        let omega = Expr { kind: heather_syntax::ExprKind::Var("omega".into()), span };
-        match self.elab_check(&inner, &omega, &ty, &level) {
+        let var = |name: &str| Expr { kind: heather_syntax::ExprKind::Var(name.into()), span };
+        let call = match decider {
+            Decider::Omega => var("omega"),
+            Decider::Ring if names.is_empty() => var("ring"),
+            Decider::Ring => Expr {
+                kind: heather_syntax::ExprKind::App { head: Box::new(var("ring")), args: names, named: Vec::new(), explicit: false, goal_oriented: false },
+                span,
+            },
+        };
+        match self.elab_check(&inner, &call, &ty, &level) {
             Ok(t) => {
                 let t = crate::statements::LetValue::discard_around(self.0, &inner, values, t, &ty, &level);
                 Ok(run.issue(at, Held::Term(t, ty, level)))
