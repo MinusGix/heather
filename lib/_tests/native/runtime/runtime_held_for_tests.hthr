@@ -165,6 +165,19 @@ fn nat_sum(n: Nat) → Nat {
 
 theorem nat_sum_4(): nat_sum(4) = 6 { refl }
 
+// A `break` out of a count over words: the loop is lifted as `f::run`, whose
+// `break` answers the state as it stands (sequencing-surface-design §5.3).
+fn first_big(v: [u32; 4]) → u64 {
+    let mut at: u64 = 4;
+    for i in 0..4 {
+        if 9 < v[i] { at := i; break; }
+    }
+    at
+}
+
+theorem first_big_found(): first_big([1, 20, 30, 2]) = 1 { refl }
+theorem first_big_none(): first_big([1, 2, 3, 4]) = 4 { refl }
+
 // ---------------------------------------------------------------------------
 // What is refused, each by its reason.
 
@@ -172,12 +185,11 @@ theorem nat_sum_4(): nat_sum(4) = 6 { refl }
 // expect-error: `at`'s `inside` was left to its default
 fn loose(v: [u32; 4], i: u64) → u32 { v[i] }
 
-// An exit from a loop over words is not built yet.
-// expect-error: a `for` over words has no `break`, `continue` or `return` yet
-fn first_big(v: [u32; 4]) → u64 {
-    let mut at: u64 = 4;
+// A `return` from inside a loop over words is not built yet.
+// expect-error: a `for` over words has no `return` yet
+fn first_big_at(v: [u32; 4]) → u64 {
     for i in 0..4 {
-        if 9 < v[i] { at := i; break; }
+        if 9 < v[i] { return i; }
     }
-    at
+    4
 }

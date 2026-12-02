@@ -129,7 +129,7 @@ theorem port_sum_over({n: u64}, s: Bytes(n)):
 }
 
 // `memchr`: leave the loop where the byte is found.
-// expect-error: has no `break`, `continue` or `return` yet
+// expect-error: a `for` over words has no `return` yet
 runtime fn Bytes::port_find({n: u64}, self s: Bytes(n), b: u8) → u64 {
     for i in 0..s.len() {
         if s[i] = b { return i; }
