@@ -241,7 +241,17 @@ struct NodeMemo {
     tables: Option<Box<NodeTables>>,
 }
 
-type Kept<T> = (Rc<T>, Rc<T>, bool);
+/// Memoized image of a shared input node: `None` when the traversal left the
+/// node unchanged (returning a clone of the caller-borrowed input), or
+/// `Some(out)` when it rebuilt one. Every mapper with a `NodeMemo` borrows its
+/// input for the whole call, so the input pointer stays live without keeping a
+/// second `Rc` in the table.
+type Kept<T> = Option<Rc<T>>;
+
+const _: () = {
+    assert!(std::mem::size_of::<Kept<Term>>() == 8);
+    assert!(std::mem::size_of::<Kept<Type>>() == 8);
+};
 
 #[derive(Default)]
 struct NodeTables {
@@ -467,8 +477,11 @@ fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
     let key = (Rc::as_ptr(t) as usize, at);
     let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
     if shared {
-        if let Some((_, out, changed)) = m.memo().and_then(|memo| memo.ty(&key)) {
-            let (out, changed) = (Rc::clone(out), *changed);
+        if let Some(kept) = m.memo().and_then(|memo| memo.ty(&key)) {
+            let (out, changed) = match kept {
+                Some(out) => (Rc::clone(out), true),
+                None => (Rc::clone(t), false),
+            };
             crate::stats::subst_memo_hits(1);
             #[cfg(debug_assertions)]
             if crate::checks::verify_this_skip() {
@@ -494,7 +507,7 @@ fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
     let out = if changed { m.build_ty(t, mapped, at) } else { shared_ty::<M>(t, mapped) };
     if shared {
         if let Some(memo) = m.memo() {
-            memo.keep_type(key, (Rc::clone(t), Rc::clone(&out), changed));
+            memo.keep_type(key, changed.then(|| Rc::clone(&out)));
         }
     }
     out
@@ -635,8 +648,11 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
     // As in `sub_ty`.
     let shared = Rc::strong_count(t) > 1 && m.memo().is_some();
     if shared {
-        if let Some((_, out, changed)) = m.memo().and_then(|memo| memo.term(&key)) {
-            let (out, changed) = (Rc::clone(out), *changed);
+        if let Some(kept) = m.memo().and_then(|memo| memo.term(&key)) {
+            let (out, changed) = match kept {
+                Some(out) => (Rc::clone(out), true),
+                None => (Rc::clone(t), false),
+            };
             crate::stats::subst_memo_hits(1);
             #[cfg(debug_assertions)]
             if crate::checks::verify_this_skip() {
@@ -675,7 +691,7 @@ fn sub_tm_settled<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, mapped: Term, 
     let out = if changed { m.build_tm(t, mapped, at) } else { shared_tm::<M>(t, mapped) };
     if shared {
         if let Some(memo) = m.memo() {
-            memo.keep_term((Rc::as_ptr(t) as usize, at), (Rc::clone(t), Rc::clone(&out), changed));
+            memo.keep_term((Rc::as_ptr(t) as usize, at), changed.then(|| Rc::clone(&out)));
         }
     }
     out
@@ -2026,6 +2042,173 @@ impl Mapper for SubstLocal<'_> {
     }
 }
 
+/// `t.apply_local(&LocalSubst::id(ctx).shift_local(by).extended(a0)...extended(a_{k-1}))`
+/// without constructing `LocalSubst::id(ctx)` (`Term::var_rcs_descending`).
+///
+/// `args` is ordered outermost-first (`args[0]` replaces variable `k - 1`,
+/// `args[k - 1]` replaces variable `0`), matching [`LocalSubst::terms`].
+/// For single-argument β-instantiation (`args.len() == 1 && by == 0`), rebuilt
+/// nodes pre-populate their [`crate::rc::Head`] non-atomically.
+struct InstLocal<'a> {
+    args: &'a [Rc<Term>],
+    wk_len: Option<u32>,
+    by: u32,
+    arg0_use: Option<bounds::LocalUse>,
+    arg0_global: Option<u32>,
+    changes: u64,
+    nodes: u64,
+    depth: u32,
+    lifted: Lifted<usize>,
+    memo: NodeMemo,
+}
+
+impl<'a> InstLocal<'a> {
+    #[inline]
+    fn new(ctx: CtxShape, by: u32, args: &'a [Rc<Term>]) -> Self {
+        let wk_len = match ctx.base {
+            CtxBase::Nil => None,
+            CtxBase::Var(_) => Some(ctx.len + by),
+        };
+        let (arg0_use, arg0_global) = if args.len() == 1 && by == 0 {
+            (bounds::term_known_use(&args[0]), Rc::head(&args[0]).global())
+        } else {
+            (None, None)
+        };
+        InstLocal {
+            args,
+            wk_len,
+            by,
+            arg0_use,
+            arg0_global,
+            changes: 0,
+            nodes: 0,
+            depth: 0,
+            lifted: Lifted::default(),
+            memo: NodeMemo::default(),
+        }
+    }
+}
+
+impl Drop for InstLocal<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes != 0 {
+            crate::stats::local_subst_nodes(self.nodes);
+        }
+    }
+}
+
+impl Mapper for InstLocal<'_> {
+    const LOCAL_OP: bool = true;
+    const NAME: &'static str = "inst_local";
+
+    #[inline(always)]
+    fn count_node(&mut self) {
+        self.nodes += 1;
+    }
+
+    #[inline(always)]
+    fn sub_depth(&mut self) -> Option<&mut u32> {
+        Some(&mut self.depth)
+    }
+
+    #[inline]
+    fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
+        if self.args.len() == 1 && self.by == 0 {
+            if let Some(u) = bounds::type_known_use(orig)
+                && let Some((nu, occurs)) = bounds::inst_local_use_single(u, at.local, self.arg0_use)
+            {
+                let global = if !occurs {
+                    Rc::head(orig).global()
+                } else if at.global == 0 {
+                    Rc::head(orig).global().zip(self.arg0_global).map(|(a, b)| a.max(b))
+                } else {
+                    None
+                };
+                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses)), global);
+                return Rc::new_with_head(mapped, head);
+            }
+        }
+        Rc::new(mapped)
+    }
+
+    #[inline]
+    fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
+        debug_assert!(!matches!(mapped, Term::Var(_)));
+        if self.args.len() == 1 && self.by == 0 {
+            if let Some(u) = bounds::term_known_use(orig)
+                && let Some((nu, occurs)) = bounds::inst_local_use_single(u, at.local, self.arg0_use)
+            {
+                let global = if !occurs {
+                    Rc::head(orig).global()
+                } else if at.global == 0 {
+                    Rc::head(orig).global().zip(self.arg0_global).map(|(a, b)| a.max(b))
+                } else {
+                    None
+                };
+                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses)), global);
+                return Rc::new_with_head(mapped, head);
+            }
+        }
+        mapped.into_rc()
+    }
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn local_var(&mut self, v: LocalVar, at: Depths) -> Option<Rc<Term>> {
+        if v.0 < at.local {
+            return None;
+        }
+        let i = (v.0 - at.local) as usize;
+        let k = self.args.len();
+        if i < k {
+            let payload = &self.args[k - 1 - i];
+            if let Term::Var(w) = **payload {
+                let w = w.0 + at.local;
+                return (w != v.0).then(|| Term::var_rc(w));
+            }
+            return Some(self.lifted.at(i, at, payload));
+        }
+        let w = v.0 - (k as u32) + self.by;
+        (w != v.0).then(|| Term::var_rc(w))
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+        let t = match tail {
+            SubstTail::Wk { ctx_var, .. } => {
+                SubstTail::Wk { len: self.wk_len.unwrap_or(0) + at.local, ctx_var }
+            }
+            SubstTail::Empty => tail,
+        };
+        if t != tail {
+            self.note();
+        }
+        (t, Vec::new())
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if self.by == self.args.len() as u32 {
+            bounds::skip_type_window(t, at.local, self.by)
+        } else {
+            bounds::skip_type(t, at.local)
+        }
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if self.by == self.args.len() as u32 {
+            bounds::skip_term_window(t, at.local, self.by)
+        } else {
+            bounds::skip_term(t, at.local)
+        }
+    }
+
+    fn memo(&mut self) -> Option<&mut NodeMemo> {
+        Some(&mut self.memo)
+    }
+}
+
 /// `t[s/x]` read `by` binders further out: `t` is scoped in `Γ, x`, the
 /// payload `s` in `Γ, Δ` with `|Δ| = by`, and so is the result — `x` becomes
 /// `s` and every variable of `Γ` is weakened past `Δ`. It is
@@ -2702,6 +2885,62 @@ pub(crate) fn shift_local_ty_rc(ty: &Rc<Type>, by: u32) -> Rc<Type> {
         return Rc::clone(ty);
     }
     sub_ty(ty, &mut ShiftLocal::new(by), Depths::default())
+}
+
+/// Weaken an `Rc<Term>` by `by` local entries, preserving node identity when
+/// untouched and populating the shifted root's [`Head`].
+pub(crate) fn shift_local_tm_rc(tm: &Rc<Term>, by: u32) -> Rc<Term> {
+    if by == 0 || bounds::skip_term(tm, 0) {
+        return Rc::clone(tm);
+    }
+    sub_tm(tm, &mut ShiftLocal::new(by), Depths::default())
+}
+
+/// Apply a local substitution `δ` to an `Rc<Type>`, preserving node identity
+/// when untouched at the root.
+pub(crate) fn apply_local_ty_rc(ty: &Rc<Type>, delta: &LocalSubst) -> Rc<Type> {
+    if bounds::skip_type(ty, 0) {
+        return Rc::clone(ty);
+    }
+    sub_ty(ty, &mut SubstLocal::new(delta), Depths::default())
+}
+
+/// `ty.apply_local(&LocalSubst::id(ctx).shift_local(by).extended(args...))` on
+/// an `Rc<Type>`, preserving node identity when untouched at the root and
+/// avoiding constructing `LocalSubst::id(ctx)`.
+pub(crate) fn inst_local_ty_rc(
+    ty: &Rc<Type>,
+    ctx: impl Into<CtxShape>,
+    by: u32,
+    args: &[Rc<Term>],
+) -> Rc<Type> {
+    debug_assert!(!args.is_empty());
+    let mut m = InstLocal::new(ctx.into(), by, args);
+    sub_ty(ty, &mut m, Depths::default())
+}
+
+/// Owned-`Type` counterpart of [`inst_local_ty_rc`].
+pub(crate) fn inst_local_ty(
+    ty: &Type,
+    ctx: impl Into<CtxShape>,
+    by: u32,
+    args: &[Rc<Term>],
+) -> Type {
+    debug_assert!(!args.is_empty());
+    let mut m = InstLocal::new(ctx.into(), by, args);
+    map_type(ty, &mut m, Depths::default())
+}
+
+/// Owned-`Term` counterpart of [`inst_local_ty_rc`].
+pub(crate) fn inst_local_tm(
+    tm: &Term,
+    ctx: impl Into<CtxShape>,
+    by: u32,
+    args: &[Rc<Term>],
+) -> Term {
+    debug_assert!(!args.is_empty());
+    let mut m = InstLocal::new(ctx.into(), by, args);
+    map_term(tm, &mut m, Depths::default())
 }
 
 impl Type {

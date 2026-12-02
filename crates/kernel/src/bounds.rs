@@ -172,7 +172,7 @@ fn keep<T>(t: &Rc<T>, u: LocalUse) {
 
 /// A term whose use is read off the node itself: a variable, or a form
 /// with no local variable under it (`box`ed code is another local scope).
-#[inline]
+#[inline(always)]
 fn term_leaf(t: &Term) -> Option<LocalUse> {
     match t {
         Term::Var(v) => Some(LocalUse {
@@ -194,7 +194,7 @@ fn term_leaf(t: &Term) -> Option<LocalUse> {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn type_leaf(t: &Type) -> Option<LocalUse> {
     match t {
         Type::Nat
@@ -210,15 +210,23 @@ fn type_leaf(t: &Type) -> Option<LocalUse> {
 
 /// A term's use when it takes no walk: a node already answered, or a leaf.
 /// Checking the node's head first keeps hits on cache line 0 (offset 16)
-/// without loading the `Term` discriminant on cache line 1 (offset 32).
+/// without loading the `Term` discriminant past it (offset 32).
 #[inline(always)]
 fn term_known(t: &Rc<Term>) -> Option<LocalUse> {
-    known(t).or_else(|| term_leaf(t))
+    if let Some(u) = known(t) {
+        Some(u)
+    } else {
+        term_leaf(t)
+    }
 }
 
 #[inline(always)]
 fn type_known(t: &Rc<Type>) -> Option<LocalUse> {
-    known(t).or_else(|| type_leaf(t))
+    if let Some(u) = known(t) {
+        Some(u)
+    } else {
+        type_leaf(t)
+    }
 }
 
 #[inline(always)]
@@ -229,6 +237,78 @@ pub(crate) fn term_known_use(t: &Rc<Term>) -> Option<LocalUse> {
 #[inline(always)]
 pub(crate) fn type_known_use(t: &Rc<Type>) -> Option<LocalUse> {
     type_known(t)
+}
+
+/// Exact [`LocalUse`] of a subtree after single-variable instantiation
+/// `t[arg / cutoff]` (`by == 0`, so variables `> cutoff` shift down by 1).
+/// Returns `None` when the result cannot be determined exactly from `u` and
+/// `arg` alone (e.g. `u.bound > USES_BITS`, where a shifted-down index could
+/// enter the bitmask range).
+#[inline]
+pub(crate) fn inst_local_use_single(
+    u: LocalUse,
+    cutoff: u32,
+    arg: Option<LocalUse>,
+) -> Option<(LocalUse, bool)> {
+    if u.bound > USES_BITS || cutoff >= USES_BITS {
+        return None;
+    }
+    let occurs = (u.uses & (1u64 << cutoff)) != 0;
+    let low_mask = (1u64 << cutoff) - 1;
+    let low = u.uses & low_mask;
+    let high = (u.uses >> (cutoff + 1)) << cutoff;
+    let rest_uses = (low | high) & crate::rc::USES;
+    let rest_bound = if rest_uses == 0 {
+        0
+    } else {
+        64 - rest_uses.leading_zeros()
+    };
+    if !occurs {
+        return Some((
+            LocalUse { bound: rest_bound, has_wk: u.has_wk, uses: rest_uses },
+            false,
+        ));
+    }
+    let p = arg?;
+    let p_uses = (p.uses << cutoff) & crate::rc::USES;
+    let p_bound = if p.bound == 0 { 0 } else { p.bound.saturating_add(cutoff) };
+    Some((
+        LocalUse {
+            bound: rest_bound.max(p_bound),
+            has_wk: u.has_wk || p.has_wk,
+            uses: rest_uses | p_uses,
+        },
+        true,
+    ))
+}
+
+/// Whether a subtree is untouched by replacing only the `k` local variables
+/// `[cutoff, cutoff + k)` (without moving variables above `cutoff + k`, i.e.
+/// `by == k`) and having no weakening tail.
+#[inline]
+pub(crate) fn skip_type_window(t: &Rc<Type>, cutoff: u32, k: u32) -> bool {
+    let u = type_local_use(t);
+    if !u.touched_at(cutoff) {
+        return true;
+    }
+    if u.has_wk || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
+        return false;
+    }
+    let mask = ((1u64 << k) - 1) << cutoff;
+    (u.uses & mask) == 0
+}
+
+#[inline]
+pub(crate) fn skip_term_window(t: &Rc<Term>, cutoff: u32, k: u32) -> bool {
+    let u = term_local_use(t);
+    if !u.touched_at(cutoff) {
+        return true;
+    }
+    if u.has_wk || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
+        return false;
+    }
+    let mask = ((1u64 << k) - 1) << cutoff;
+    (u.uses & mask) == 0
 }
 
 /// Exact [`LocalUse`] of a subtree after `shift_local_above(by, cutoff)`:

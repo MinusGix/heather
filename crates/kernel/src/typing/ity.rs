@@ -39,7 +39,7 @@
 use crate::rc::Rc;
 
 use crate::level::Level;
-use crate::term::{LocalCtx, LocalSubst, Term, Type};
+use crate::term::{LocalCtx, Term, Type};
 
 /// Which component of a former a description selects.
 ///
@@ -198,7 +198,7 @@ impl SndOf {
     pub(crate) fn at(&self, gamma: &LocalCtx, a: Rc<Term>) -> ITy {
         match self {
             SndOf::Syn(u) => {
-                ITy::Owned(u.apply_local(&LocalSubst::id(gamma).extended(a)))
+                ITy::Syn(crate::subst::inst_local_ty_rc(u, gamma, 0, std::slice::from_ref(&a)))
             }
             SndOf::Sel(of, at_depth) => {
                 ITy::Sel { of: Rc::clone(of), sel: Sel::Snd(a), at_depth: *at_depth }

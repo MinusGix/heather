@@ -40,6 +40,7 @@ use std::sync::Arc;
 
 pub struct Rc<T>(Arc<Node<T>>);
 
+#[repr(C)]
 struct Node<T> {
     head: Head,
     value: T,
@@ -53,6 +54,7 @@ impl<T: Clone> Clone for Node<T> {
 }
 
 /// What has been computed about a node. Read and written by `bounds.rs`.
+#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Head {
     /// The mask of used indices in the low [`USES_BITS`] bits, the flags
@@ -61,6 +63,12 @@ pub(crate) struct Head {
     bound: AtomicU32,
     global: AtomicU32,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<Head>() == 16);
+    assert!(std::mem::offset_of!(Node<u64>, head) == 0);
+    assert!(std::mem::offset_of!(Node<u64>, value) == 16);
+};
 
 /// How many indices a head's mask of used indices covers.
 pub(crate) const USES_BITS: u32 = 60;

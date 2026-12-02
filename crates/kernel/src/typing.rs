@@ -2109,7 +2109,7 @@ impl Tc {
                 // A description is formed in a scope and read in that scope
                 // or a longer one.
                 let Some(by) = depth.checked_sub(*at) else { return Err(TypeError::HeadMismatch) };
-                Ok(Rc::new(ty.shift_local(by)))
+                Ok(crate::subst::shift_local_ty_rc(ty, by))
             }
             ITy::Sel { of, sel, at_depth } => {
                 crate::stats::ity_materialized(1);
@@ -2129,16 +2129,16 @@ impl Tc {
                 .map_err(|_| TypeError::OutOfFuel)?;
                 let picked = match (&w, sel) {
                     (Type::Sigma { fst, .. }, Sel::Fst) => Rc::clone(fst),
-                    (Type::Sigma { snd, .. }, Sel::Snd(a)) => Rc::new(
-                        snd.apply_local(&LocalSubst::id(&gamma).extended(Rc::clone(a))),
-                    ),
+                    (Type::Sigma { snd, .. }, Sel::Snd(a)) => {
+                        crate::subst::inst_local_ty_rc(snd, &gamma, 0, std::slice::from_ref(a))
+                    }
                     (Type::Sum { lhs, .. }, Sel::Lhs) => Rc::clone(lhs),
                     (Type::Sum { rhs, .. }, Sel::Rhs) => Rc::clone(rhs),
                     (Type::Pi { dom, .. }, Sel::Dom) => Rc::clone(dom),
                     (Type::Pi { cod, .. }, Sel::Cod) => Rc::clone(cod),
-                    (Type::Pi { cod, .. }, Sel::App(a)) => Rc::new(
-                        cod.apply_local(&LocalSubst::id(&gamma).extended(Rc::clone(a))),
-                    ),
+                    (Type::Pi { cod, .. }, Sel::App(a)) => {
+                        crate::subst::inst_local_ty_rc(cod, &gamma, 0, std::slice::from_ref(a))
+                    }
                     // The rule that formed the description had already
                     // viewed `of` and found the former, so this is the two
                     // engines disagreeing, which is a mismatch.
@@ -3213,6 +3213,22 @@ impl Tc {
             };
             return Ok((ITy::Syn(self.weakened(&e.ty, x.0 + 1)), e.level.clone()));
         }
+        if let Term::GlobalTm { var, subst } = &**t {
+            let GlobalBinding::Tm { ctx, layer, ty, level, .. } = lookup(&env.psi, *var)? else {
+                return Err(TypeError::WrongGlobalBinding(*var));
+            };
+            if *layer > env.layer {
+                return Err(TypeError::LayerMismatch);
+            }
+            let level = level.clone();
+            crate::stats::global_ref_rescopes(1);
+            let sig = env.cache.sig(*var, ctx, Some(ty));
+            let Some(ty) = sig.ty.as_ref() else {
+                return Err(TypeError::WrongGlobalBinding(*var));
+            };
+            self.subst_ck(env, subst, &sig.ctx)?;
+            return Ok((ITy::Syn(crate::subst::apply_local_ty_rc(ty, subst)), level));
+        }
         let (ty, l) = self.tm_infer_inner(env, t)?;
         Ok((ITy::Owned(ty), l))
     }
@@ -3441,13 +3457,14 @@ impl Tc {
             head = fun;
         }
         let (mut ty, mut level) = self.tm_infer(env, head)?;
-        let mut pending: Option<(Rc<Type>, LocalSubst)> = None;
+        let mut pending: Option<(Rc<Type>, Vec<Rc<Term>>)> = None;
         for &(node, arg) in spine.iter().rev() {
             if self.mode.spellings().is_none() {
                 let pi = match &pending {
                     Some((base, _)) => Some(Rc::clone(base)),
-                    None => match ty.as_syn() {
-                        Some(pi @ Type::Pi { .. }) => Some(Rc::new(pi.clone())),
+                    None => match &ty {
+                        ITy::Syn(rc) if matches!(&**rc, Type::Pi { .. }) => Some(Rc::clone(rc)),
+                        ITy::Owned(pi @ Type::Pi { .. }) => Some(Rc::new(pi.clone())),
                         _ => None,
                     },
                 };
@@ -3455,25 +3472,29 @@ impl Tc {
                     && let Type::Pi { dom_level, cod_level, dom, cod } = &*pi
                 {
                     match &pending {
-                        Some((_, delta)) => self.tm_check_rc(env, arg, &Rc::new(dom.apply_local(delta)), dom_level)?,
+                        Some((_, args)) => {
+                            let dom_at = crate::subst::inst_local_ty_rc(dom, &env.gamma, 0, args);
+                            self.tm_check_rc(env, arg, &dom_at, dom_level)?;
+                        }
                         None => self.tm_check_rc(env, arg, dom, dom_level)?,
                     }
-                    let delta = match pending.take() {
-                        Some((_, delta)) => delta,
-                        None => LocalSubst::id(&env.gamma),
+                    let mut args = match pending.take() {
+                        Some((_, args)) => args,
+                        None => Vec::with_capacity(spine.len()),
                     };
-                    pending = Some((Rc::clone(cod), delta.extended(Rc::clone(arg))));
+                    args.push(Rc::clone(arg));
+                    pending = Some((Rc::clone(cod), args));
                     level = cod_level.clone();
                     continue;
                 }
             }
-            if let Some((base, delta)) = pending.take() {
-                ty = ITy::Owned(base.apply_local(&delta));
+            if let Some((base, args)) = pending.take() {
+                ty = ITy::Syn(crate::subst::inst_local_ty_rc(&base, &env.gamma, 0, &args));
             }
             (ty, level) = self.app_at_node(env, node, ty, arg)?;
         }
-        if let Some((base, delta)) = pending {
-            ty = ITy::Owned(base.apply_local(&delta));
+        if let Some((base, args)) = pending {
+            ty = ITy::Syn(crate::subst::inst_local_ty_rc(&base, &env.gamma, 0, &args));
         }
         Ok((ty, level))
     }
@@ -3494,8 +3515,8 @@ impl Tc {
                 );
             }
             self.tm_check_rc(env, arg, dom, dom_level)?;
-            let ty = cod.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(arg)));
-            return Ok((ITy::Owned(ty), cod_level.clone()));
+            let ty = crate::subst::inst_local_ty_rc(cod, &env.gamma, 0, std::slice::from_ref(arg));
+            return Ok((ITy::Syn(ty), cod_level.clone()));
         }
         let form = self.view_v(env, &fun_ty)?;
         self.record(env, t, &form);
@@ -3507,12 +3528,18 @@ impl Tc {
         // is syntax and the result is too — which keeps that mode
         // rewriter-only on `app@`.
         let ty = match cod {
-            ITy::Syn(cod) => ITy::Owned(
-                cod.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(arg))),
-            ),
-            ITy::Owned(cod) => ITy::Owned(
-                cod.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(arg))),
-            ),
+            ITy::Syn(cod) => ITy::Syn(crate::subst::inst_local_ty_rc(
+                &cod,
+                &env.gamma,
+                0,
+                std::slice::from_ref(arg),
+            )),
+            ITy::Owned(cod) => ITy::Owned(crate::subst::inst_local_ty(
+                &cod,
+                &env.gamma,
+                0,
+                std::slice::from_ref(arg),
+            )),
             ITy::Sel { .. } | ITy::At { .. } => ITy::Sel {
                 of: Rc::new(fun_ty),
                 sel: Sel::App(Rc::clone(arg)),
@@ -3906,24 +3933,25 @@ impl Tc {
                 let e_y = env.push_entry(Rc::clone(ty), ty_level.clone());
                 let p_ty = Type::Id {
                     level: ty_level.clone(),
-                    ty: Rc::new(ty.shift_local(1)),
-                    lhs: Rc::new(lhs.shift_local(1)),
-                    rhs: Rc::new(Term::Var(LocalVar(0))),
+                    ty: crate::subst::shift_local_ty_rc(ty, 1),
+                    lhs: crate::subst::shift_local_tm_rc(lhs, 1),
+                    rhs: Term::var_rc(0),
                 };
                 let e_yp = e_y.push_entry(Rc::new(p_ty), ty_level.clone());
                 self.ty_check(&e_yp, motive, motive_level)?;
                 // c : M[a/y, refl^l(S; a)/p].
-                let refl_a = Term::Refl {
+                let refl_a = Rc::new(Term::Refl {
                     level: ty_level.clone(),
                     ty: Rc::clone(ty),
                     tm: Rc::clone(lhs),
-                };
-                let case_ty = motive.apply_local(
-                    &LocalSubst::id(&env.gamma)
-                        .extended(Rc::clone(lhs))
-                        .extended(Rc::new(refl_a)),
+                });
+                let case_ty = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    0,
+                    &[Rc::clone(lhs), refl_a],
                 );
-                self.tm_check_ty(env, case, &case_ty, motive_level)?;
+                self.tm_check_rc(env, case, &case_ty, motive_level)?;
                 self.tm_check_rc(env, rhs, ty, ty_level)?;
                 let id_ty = Type::Id {
                     level: ty_level.clone(),
@@ -3933,10 +3961,11 @@ impl Tc {
                 };
                 self.tm_check_ty(env, proof, &id_ty, ty_level)?;
                 Ok((
-                    motive.apply_local(
-                        &LocalSubst::id(&env.gamma)
-                            .extended(Rc::clone(rhs))
-                            .extended(Rc::clone(proof)),
+                    crate::subst::inst_local_ty(
+                        motive,
+                        &env.gamma,
+                        0,
+                        &[Rc::clone(rhs), Rc::clone(proof)],
                     ),
                     motive_level.clone(),
                 ))
@@ -3980,7 +4009,7 @@ impl Tc {
                 self.ty_check(&e_x, motive, level)?;
                 self.tm_check_ty(env, scrut, &sempty, scrut_level)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     level.clone(),
                 ))
             }
@@ -3997,26 +4026,32 @@ impl Tc {
                 self.ty_check(&e_z, motive, dst_level)?;
 
                 let e_x = env.push_entry(Rc::clone(src_ty), src_level.clone());
-                let witness = Rc::new(Term::Var(LocalVar(0)));
+                let witness = Term::var_rc(0);
                 let packed = Rc::new(Term::Squash {
                     level: src_level.clone(),
-                    ty: Rc::new(src_ty.shift_local(1)),
+                    ty: crate::subst::shift_local_ty_rc(src_ty, 1),
                     tm: witness,
                 });
-                let case_inner = motive.apply_local(
-                    &LocalSubst::id(&env.gamma).shift_local(1).extended(packed),
+                let case_inner = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    1,
+                    std::slice::from_ref(&packed),
                 );
                 let case_ty = Type::Squash {
                     level: dst_level.clone(),
-                    ty: Rc::new(case_inner),
+                    ty: case_inner,
                 };
                 self.tm_check_ty(&e_x, case, &case_ty, dst_level)?;
                 self.tm_check_ty(env, scrut, &squash_src, src_level)?;
-                let result_inner = motive.apply_local(
-                    &LocalSubst::id(&env.gamma).extended(Rc::clone(scrut)),
+                let result_inner = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    0,
+                    std::slice::from_ref(scrut),
                 );
                 Ok((
-                    Type::Squash { level: dst_level.clone(), ty: Rc::new(result_inner) },
+                    Type::Squash { level: dst_level.clone(), ty: result_inner },
                     dst_level.clone(),
                 ))
             }
@@ -4043,9 +4078,13 @@ impl Tc {
                 self.ty_check(&e, snd_ty, snd_level)?;
                 self.tm_check_rc(env, fst, fst_ty, fst_level)?;
                 // b : T[a/x].
-                let snd_at = snd_ty
-                    .apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(fst)));
-                self.tm_check_ty(env, snd, &snd_at, snd_level)?;
+                let snd_at = crate::subst::inst_local_ty_rc(
+                    snd_ty,
+                    &env.gamma,
+                    0,
+                    std::slice::from_ref(fst),
+                );
+                self.tm_check_rc(env, snd, &snd_at, snd_level)?;
                 Ok((
                     Type::Sigma {
                         fst_level: fst_level.clone(),
@@ -4098,16 +4137,20 @@ impl Tc {
                     &sigma,
                     &Level::max(fst_level.clone(), snd_level.clone()),
                 )?;
-                let fst_p = Term::Fst {
+                let fst_p = Rc::new(Term::Fst {
                     fst_level: fst_level.clone(),
                     snd_level: snd_level.clone(),
                     fst_ty: Rc::clone(fst_ty),
                     snd_ty: Rc::clone(snd_ty),
                     pair: Rc::clone(pair),
-                };
+                });
                 Ok((
-                    snd_ty
-                        .apply_local(&LocalSubst::id(&env.gamma).extended(Rc::new(fst_p))),
+                    crate::subst::inst_local_ty(
+                        snd_ty,
+                        &env.gamma,
+                        0,
+                        std::slice::from_ref(&fst_p),
+                    ),
                     snd_level.clone(),
                 ))
             }
@@ -4187,7 +4230,7 @@ impl Tc {
                 self.ty_check(&e_x, motive, level)?;
                 self.tm_check_ty(env, scrut, &empty, scrut_level)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     level.clone(),
                 ))
             }
@@ -4259,29 +4302,41 @@ impl Tc {
                 self.ty_check(&e_z, motive, motive_level)?;
                 // c_l : M[inl x/z] scoped in (Γ, x : A).
                 let e_x = env.push_entry(Rc::clone(lhs), lhs_level.clone());
-                let inl_x = Term::Inl {
+                let lhs1 = crate::subst::shift_local_ty_rc(lhs, 1);
+                let rhs1 = crate::subst::shift_local_ty_rc(rhs, 1);
+                let inl_x = Rc::new(Term::Inl {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
-                    lhs: Rc::new(lhs.shift_local(1)),
-                    rhs: Rc::new(rhs.shift_local(1)),
-                    val: Rc::new(Term::Var(LocalVar(0))),
-                };
-                let left_ty = motive.inst_top(1, &inl_x);
-                self.tm_check_ty(&e_x, case_l, &left_ty, motive_level)?;
+                    lhs: Rc::clone(&lhs1),
+                    rhs: Rc::clone(&rhs1),
+                    val: Term::var_rc(0),
+                });
+                let left_ty = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    1,
+                    std::slice::from_ref(&inl_x),
+                );
+                self.tm_check_rc(&e_x, case_l, &left_ty, motive_level)?;
                 // c_r : M[inr y/z] scoped in (Γ, y : B).
                 let e_y = env.push_entry(Rc::clone(rhs), rhs_level.clone());
-                let inr_y = Term::Inr {
+                let inr_y = Rc::new(Term::Inr {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
-                    lhs: Rc::new(lhs.shift_local(1)),
-                    rhs: Rc::new(rhs.shift_local(1)),
-                    val: Rc::new(Term::Var(LocalVar(0))),
-                };
-                let right_ty = motive.inst_top(1, &inr_y);
-                self.tm_check_ty(&e_y, case_r, &right_ty, motive_level)?;
+                    lhs: lhs1,
+                    rhs: rhs1,
+                    val: Term::var_rc(0),
+                });
+                let right_ty = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    1,
+                    std::slice::from_ref(&inr_y),
+                );
+                self.tm_check_rc(&e_y, case_r, &right_ty, motive_level)?;
                 self.tm_check_ty(env, scrut, &sum, &lmax)?;
                 Ok((
-                    motive.inst_top(0, scrut),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     motive_level.clone(),
                 ))
             }
@@ -4305,12 +4360,16 @@ impl Tc {
                     pos: Rc::clone(pos_ty),
                 };
                 // f : Π(y : T[a/x]). W (W weakened under y).
-                let pos_at = pos_ty
-                    .apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(label)));
+                let pos_at = crate::subst::inst_local_ty_rc(
+                    pos_ty,
+                    &env.gamma,
+                    0,
+                    std::slice::from_ref(label),
+                );
                 let f_ty = Type::Pi {
                     dom_level: pos_level.clone(),
                     cod_level: lmax.clone(),
-                    dom: Rc::new(pos_at),
+                    dom: pos_at,
                     cod: Rc::new(w.shift_local(1)),
                 };
                 self.tm_check_ty(
@@ -4362,22 +4421,25 @@ impl Tc {
                 let f_level = Level::max(pos_level.clone(), lmax.clone());
                 let e_af = e_a.push_entry(Rc::new(f_ty), f_level);
                 // f y in (Γ, a, f, y : T[a/x]): f = Var 1, y = Var 0.
-                let f_y = Term::App {
-                    fun: Rc::new(Term::Var(LocalVar(1))),
+                let f_y = Rc::new(Term::App {
+                    fun: Term::var_rc(1),
                     dom_level: pos_level.clone(),
                     cod_level: lmax.clone(),
-                    dom: Rc::new(pos.shift_local(2)),
+                    dom: crate::subst::shift_local_ty_rc(pos, 2),
                     cod: Rc::new(w.shift_local(4)),
-                    arg: Rc::new(Term::Var(LocalVar(0))),
-                };
-                let ih_cod = motive.apply_local(
-                    &LocalSubst::id(&env.gamma).shift_local(3).extended(Rc::new(f_y)),
+                    arg: Term::var_rc(0),
+                });
+                let ih_cod = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    3,
+                    std::slice::from_ref(&f_y),
                 );
                 let ih_ty = Type::Pi {
                     dom_level: pos_level.clone(),
                     cod_level: motive_level.clone(),
-                    dom: Rc::new(pos.shift_local(1)),
-                    cod: Rc::new(ih_cod),
+                    dom: crate::subst::shift_local_ty_rc(pos, 1),
+                    cod: ih_cod,
                 };
                 let ih_level = Level::max(pos_level.clone(), motive_level.clone());
                 let e_step = e_af.push_entry(Rc::new(ih_ty), ih_level);
@@ -4391,18 +4453,20 @@ impl Tc {
                     pos_level: pos_level.clone(),
                     shape_ty: s2,
                     pos_ty: p2,
-                    label: Rc::new(Term::Var(LocalVar(1))),
-                    children: Rc::new(Term::Var(LocalVar(0))),
+                    label: Term::var_rc(1),
+                    children: Term::var_rc(0),
                 };
-                let step_ty = motive.apply_local(
-                    &LocalSubst::id(&env.gamma)
-                        .shift_local(3)
-                        .extended(Rc::new(sup_af.shift_local(1))),
+                let sup_af_1 = Rc::new(sup_af.shift_local(1));
+                let step_ty = crate::subst::inst_local_ty_rc(
+                    motive,
+                    &env.gamma,
+                    3,
+                    std::slice::from_ref(&sup_af_1),
                 );
-                self.tm_check_ty(&e_step, step, &step_ty, motive_level)?;
+                self.tm_check_rc(&e_step, step, &step_ty, motive_level)?;
                 self.tm_check_ty(env, scrut, &w, &lmax)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     motive_level.clone(),
                 ))
             }
@@ -4421,8 +4485,12 @@ impl Tc {
                     shape: Rc::clone(shape),
                     arity: Rc::clone(arity),
                 };
-                let arity_at =
-                    arity.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(label)));
+                let arity_at = crate::subst::inst_local_tm(
+                    arity,
+                    &env.gamma,
+                    0,
+                    std::slice::from_ref(label),
+                );
                 let cs_ty = Type::Vec {
                     level: level.clone(),
                     elem: Rc::new(wf.clone()),
@@ -4464,7 +4532,7 @@ impl Tc {
                 self.tm_check_ty(&e_step, step, &step_ty, motive_level)?;
                 self.tm_check_ty(env, scrut, &wf, level)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     motive_level.clone(),
                 ))
             }
@@ -4583,7 +4651,7 @@ impl Tc {
                 )?;
                 self.tm_check_rc(env, arg, dom, dom_level)?;
                 Ok((
-                    cod.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(arg))),
+                    crate::subst::inst_local_ty(cod, &env.gamma, 0, std::slice::from_ref(arg)),
                     cod_level.clone(),
                 ))
             }
@@ -4718,13 +4786,16 @@ impl Tc {
                     layer: Layer::Code,
                     level: code_level.clone(),
                 });
-                let box_u = Term::BoxTy(Rc::new(gty(0, &ctx.shift_global(1))));
-                let body_ty = motive
-                    .shift_global(1)
-                    .apply_local(&LocalSubst::id(&e_u.gamma).extended(Rc::new(box_u)));
+                let box_u = Rc::new(Term::BoxTy(Rc::new(gty(0, &ctx.shift_global(1)))));
+                let body_ty = crate::subst::inst_local_ty(
+                    &motive.shift_global(1),
+                    &e_u.gamma,
+                    0,
+                    std::slice::from_ref(&box_u),
+                );
                 self.tm_check_ty(&e_u, body, &body_ty, motive_level)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     motive_level.clone(),
                 ))
             }
@@ -4750,13 +4821,16 @@ impl Tc {
                     level: code_level.clone(),
                     body: None,
                 });
-                let box_u = Term::BoxTm(Rc::new(gtm(0, &ctx.shift_global(1))));
-                let body_ty = motive
-                    .shift_global(1)
-                    .apply_local(&LocalSubst::id(&e_u.gamma).extended(Rc::new(box_u)));
+                let box_u = Rc::new(Term::BoxTm(Rc::new(gtm(0, &ctx.shift_global(1)))));
+                let body_ty = crate::subst::inst_local_ty(
+                    &motive.shift_global(1),
+                    &e_u.gamma,
+                    0,
+                    std::slice::from_ref(&box_u),
+                );
                 self.tm_check_ty(&e_u, body, &body_ty, motive_level)?;
                 Ok((
-                    motive.apply_local(&LocalSubst::id(&env.gamma).extended(Rc::clone(scrut))),
+                    crate::subst::inst_local_ty(motive, &env.gamma, 0, std::slice::from_ref(scrut)),
                     motive_level.clone(),
                 ))
             }
