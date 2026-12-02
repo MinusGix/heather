@@ -643,16 +643,6 @@ fn lex_text(xs: &[Expr], ys: &[Expr]) -> String {
     format!("{x} < {y} ∨ ({x} <= {y} ∧ {})", lex_text(&xs[1..], &ys[1..]))
 }
 
-/// The closer a lexicographic obligation defaults to: `LEX_CLOSER(d)` at an
-/// order with `d` components after the first tries `Inl(closer)`, then
-/// `Inr(And(closer, LEX_CLOSER(d - 1)))`; at `d = 0` it is [`CLOSER`]
-/// (`Checking`'s arm for it).
-pub(crate) const LEX_CLOSER: &str = "__measure_closer_lex";
-
-fn lex_closer(depth: usize, span: Span) -> Expr {
-    app(var(LEX_CLOSER, span), vec![Expr { kind: ExprKind::Num((depth as u64).into()), span }], span)
-}
-
 /// The name of the `i`th (from 1) recursion of a lexicographic measure:
 /// `f#rec` for the first, as a one-component measure names its only one.
 pub(crate) fn lex_rec_name(name: &str, i: usize) -> String {
@@ -2255,8 +2245,6 @@ impl<'a> Rewrite<'a> {
                 kind: ExprKind::Hole(Some(hole.clone())),
                 span,
             }
-        } else if let Some(xs) = lex_components(self.measure) {
-            lex_closer(xs.len() - 1, span)
         } else {
             Expr {
                 kind: ExprKind::Var(CLOSER.into()),

@@ -353,11 +353,11 @@ It is raised, numbered, lifted, refined through the enclosing `match`es and
 transported back exactly as a `Nat` obligation is (§2–§3): only the order
 type differs (`lt_ty` builds the disjunction when both sides are tuples;
 the transport's motive spells it as the type application `Or<…>` so the
-refinement substitutes into it). The default closer is a marker,
-`LEX_CLOSER(d)`, that tries `Inl(closer)` and then
-`Inr(And(closer, LEX_CLOSER(d - 1)))` (`Checking`); its last refusal is the
-diagnosis, and the message states the whole order. A hand discharge picks
-its side: `on ?dec1 := Inl(Nat::lt_succ_self(k));`.
+refinement substitutes into it). The default closer is the `Nat`
+measure's own, since `omega` proves propositional goals over linear
+relations (docs/tactics/omega-measure-reduction-design.md §29; until then
+a marker tried each side in turn); the message states the whole order. A
+hand discharge picks its side: `on ?dec1 := Inl(Nat::lt_succ_self(k));`.
 
 **The decision**, `f#lexcall_i`, decides `aᵢ[ȳ] < cᵢ` with `Nat::le_dec` —
 which computes, so closed arguments evaluate (`ack(2, 3) = 9` is `refl`) —
