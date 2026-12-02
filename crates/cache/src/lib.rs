@@ -297,6 +297,15 @@ impl Cache {
             .collect()
     }
 
+    /// Fork a fresh per-request handle sharing the same backing verdict store
+    /// and shared world-prefix table, with an isolated [`PrefixState`].
+    pub fn fork(&self) -> Cache {
+        Cache {
+            shared: Arc::clone(&self.shared),
+            local: Mutex::new(PrefixState::default()),
+        }
+    }
+
     /// Start a new elaboration against this cache.
     pub fn begin_run(&self) {
         let mut local = self.local.lock().unwrap();

@@ -956,10 +956,14 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                             heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
                                 in_flight += 1;
                                 let tx = tx.clone();
-                                scope.spawn(move || {
-                                    let done = prepared.execute(collect_timings);
-                                    let _ = tx.send(done);
-                                });
+                                std::thread::Builder::new()
+                                    .name("module-worker".into())
+                                    .stack_size(16 * 1024 * 1024)
+                                    .spawn_scoped(scope, move || {
+                                        let done = prepared.execute(collect_timings);
+                                        let _ = tx.send(done);
+                                    })
+                                    .expect("spawn module worker");
                             }
                         }
                     }

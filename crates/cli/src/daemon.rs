@@ -11,8 +11,8 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use heather_cache::Cache;
@@ -260,22 +260,26 @@ fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
 }
 
 /// Long-lived resident checking state shared by `heather daemon` and `heather watch`.
+///
+/// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
+/// run in parallel over shared immutable prelude state, `Arc<Cache>` stores,
+/// and snapshot-merged `HotCache`s.
 pub struct ResidentState {
     prelude_image: Arc<SemanticImage>,
     prelude_len: usize,
-    prelude_hashes: Option<Arc<Vec<Option<Hash>>>>,
-    scan_cache: loader::ResidentScanCache,
+    prelude_hashes: Mutex<Option<Arc<Vec<Option<Hash>>>>>,
+    scan_cache: Mutex<loader::ResidentScanCache>,
     /// Per canonical `cache_dir`: open verdict store + `(mtime, len)` of
     /// `entries-v1.tsv` at last open/save so external edits/deletions reload cleanly.
-    caches: HashMap<PathBuf, (Arc<Cache>, FileStamp)>,
+    caches: Mutex<HashMap<PathBuf, (Arc<Cache>, FileStamp)>>,
     in_process_cache: Arc<Cache>,
     /// Per cache scope (`Some(canonical_cache_dir)` for `--cache`, `None` for
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
-    hot_by_scope: HashMap<Option<PathBuf>, HotCache>,
+    hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
     started_at: Instant,
-    requests: u64,
-    total_hot_hits: u64,
+    requests: AtomicU64,
+    total_hot_hits: AtomicU64,
     stamp: String,
 }
 
@@ -287,30 +291,34 @@ impl ResidentState {
         Ok(Self {
             prelude_image,
             prelude_len,
-            prelude_hashes: None,
-            scan_cache: loader::ResidentScanCache::default(),
-            caches: HashMap::new(),
+            prelude_hashes: Mutex::new(None),
+            scan_cache: Mutex::new(loader::ResidentScanCache::default()),
+            caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
-            hot_by_scope: HashMap::new(),
+            hot_by_scope: Mutex::new(HashMap::new()),
             started_at: Instant::now(),
-            requests: 0,
-            total_hot_hits: 0,
+            requests: AtomicU64::new(0),
+            total_hot_hits: AtomicU64::new(0),
             stamp: binary_stamp(),
         })
     }
 
     pub fn status_line(&self) -> String {
         let uptime = self.started_at.elapsed().as_secs();
-        let hot_mods: usize = self.hot_by_scope.values().map(HotCache::len).sum();
-        let prev_deltas: usize = self.hot_by_scope.values().map(HotCache::previous_len).sum();
+        let (hot_mods, prev_deltas) = {
+            let scopes = self.hot_by_scope.lock().unwrap();
+            let mods: usize = scopes.values().map(HotCache::len).sum();
+            let prev: usize = scopes.values().map(HotCache::previous_len).sum();
+            (mods, prev)
+        };
         format!(
             "running (pid {}, uptime {}s, requests {}, hot modules {}, previous deltas {}, total hot hits {}, semantics {})",
             std::process::id(),
             uptime,
-            self.requests,
+            self.requests.load(Ordering::Relaxed),
             hot_mods,
             prev_deltas,
-            self.total_hot_hits,
+            self.total_hot_hits.load(Ordering::Relaxed),
             SemanticsIdentity::current().short(),
         )
     }
@@ -318,13 +326,13 @@ impl ResidentState {
     /// Run one `heather check` request against the resident state.
     /// Returns `(exit_code, stdout, stderr, watched_files)`.
     pub fn run_check(
-        &mut self,
+        &self,
         cwd: &Path,
         args: &[String],
         stdout_color: bool,
         stderr_color: bool,
     ) -> (u8, String, String, Vec<PathBuf>) {
-        self.requests += 1;
+        self.requests.fetch_add(1, Ordering::Relaxed);
         let mut out = String::new();
         let mut err = String::new();
         let mut watched = Vec::new();
@@ -365,32 +373,37 @@ impl ResidentState {
         });
         let entries_path = cache_dir.join("entries-v1.tsv");
         let cache = cache_scope.as_ref().map(|key| {
+            let mut caches = self.caches.lock().unwrap();
             let cur_stamp = file_stamp(&entries_path);
-            let reuse = self
-                .caches
+            let reuse = caches
                 .get(key)
                 .is_some_and(|(_, saved_stamp)| *saved_stamp == cur_stamp);
-            if reuse {
-                Arc::clone(&self.caches[key].0)
+            let base = if reuse {
+                Arc::clone(&caches[key].0)
             } else {
                 // Store missing, newly created, or modified externally: reload
                 // and drop any hot entries tied to this cache directory.
-                self.hot_by_scope.remove(&Some(key.clone()));
+                self.hot_by_scope.lock().unwrap().remove(&Some(key.clone()));
                 let (c, rejected) = Cache::open(cache_dir.clone());
                 if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
                     let _ = writeln!(err, "{msg}");
                 }
                 let arc = Arc::new(c);
                 let stamp_now = file_stamp(&entries_path);
-                self.caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
+                caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
                 arc
-            }
+            };
+            Arc::new(base.fork())
         });
-        let own = (!opts.cache).then(|| Arc::clone(&self.in_process_cache));
-        if self.hot_by_scope.len() > 16 && !self.hot_by_scope.contains_key(&cache_scope) {
-            self.hot_by_scope.clear();
-        }
-        let hot = self.hot_by_scope.entry(cache_scope.clone()).or_default();
+        let own = (!opts.cache).then(|| Arc::new(self.in_process_cache.fork()));
+        let mut hot = {
+            let mut scopes = self.hot_by_scope.lock().unwrap();
+            if scopes.len() > 16 && !scopes.contains_key(&cache_scope) {
+                scopes.clear();
+            }
+            scopes.entry(cache_scope.clone()).or_default().clone()
+        };
+        let mut hot_dirty = false;
 
         let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
         let mut failed = false;
@@ -408,11 +421,14 @@ impl ResidentState {
                 }
             };
             let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
-            let graph = match loader::load_graph_cached(&root_refs, &search, &mut self.scan_cache) {
-                Ok(g) => g,
-                Err(e) => {
-                    let _ = writeln!(err, "{}: {}", color::error_label(stderr_color), e.msg);
-                    return (2, out, err, watched);
+            let graph = {
+                let mut scan = self.scan_cache.lock().unwrap();
+                match loader::load_graph_cached(&root_refs, &search, &mut scan) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        let _ = writeln!(err, "{}: {}", color::error_label(stderr_color), e.msg);
+                        return (2, out, err, watched);
+                    }
                 }
             };
             let modules = &graph.graph.modules;
@@ -438,8 +454,9 @@ impl ResidentState {
                     map
                 });
 
+            let base_hashes = self.prelude_hashes.lock().unwrap().clone();
             let mut semantic = SemanticSession::new(opts.cache.then(|| cache_dir.clone()))
-                .with_base(Arc::clone(&self.prelude_image), self.prelude_len, self.prelude_hashes.clone())
+                .with_base(Arc::clone(&self.prelude_image), self.prelude_len, base_hashes)
                 .retain_hot()
                 .with_freshness(opts.images)
                 .with_only(only);
@@ -585,7 +602,7 @@ impl ResidentState {
                         &src_hashes[i],
                         opts.review,
                         opts.meaning_check,
-                        hot,
+                        &mut hot,
                     ) {
                         let blocked = semantic.blocked_by_import(&modules[i].name);
                         outcomes[i] = Some((outcome, blocked));
@@ -708,7 +725,7 @@ impl ResidentState {
                                     lint_profiles[i],
                                     Some(&imports[i]),
                                     Some(&src_hashes[i]),
-                                    Some(hot),
+                                    Some(&mut hot),
                                     worker_kw,
                                 ) {
                                     heather_cli::semantic::ParallelPlan::Done(outcome) => {
@@ -735,7 +752,7 @@ impl ResidentState {
                                             lint_profiles[i],
                                             Some(&imports[i]),
                                             Some(&src_hashes[i]),
-                                            Some(hot),
+                                            Some(&mut hot),
                                         );
                                         let blocked = semantic.blocked_by_import(&modules[i].name);
                                         outcomes[i] = Some((outcome, blocked));
@@ -756,10 +773,14 @@ impl ResidentState {
                                     heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
                                         in_flight += 1;
                                         let tx = tx.clone();
-                                        scope.spawn(move || {
-                                            let done = prepared.execute(collect_timings);
-                                            let _ = tx.send(done);
-                                        });
+                                        std::thread::Builder::new()
+                                            .name("module-worker".into())
+                                            .stack_size(16 * 1024 * 1024)
+                                            .spawn_scoped(scope, move || {
+                                                let done = prepared.execute(collect_timings);
+                                                let _ = tx.send(done);
+                                            })
+                                            .expect("spawn module worker");
                                     }
                                 }
                             }
@@ -799,7 +820,7 @@ impl ResidentState {
                             lint_profiles[i],
                             Some(&imports[i]),
                             Some(&src_hashes[i]),
-                            Some(hot),
+                            Some(&mut hot),
                         );
                         let blocked = semantic.blocked_by_import(&m.name);
                         outcomes[i] = Some((outcome, blocked));
@@ -811,13 +832,18 @@ impl ResidentState {
                         }
                     }
                 }
-                if self.prelude_hashes.is_none() {
-                    self.prelude_hashes = semantic.base_hashes();
+                {
+                    let mut ph = self.prelude_hashes.lock().unwrap();
+                    if ph.is_none() {
+                        *ph = semantic.base_hashes();
+                    }
                 }
-                semantic.export_hot(hot, opts.review, opts.meaning_check);
+                semantic.export_hot(&mut hot, opts.review, opts.meaning_check);
+                hot_dirty = true;
                 elab_opt = Some(elab);
             }
-            self.total_hot_hits += semantic.hot_hits() as u64;
+            self.total_hot_hits
+                .fetch_add(semantic.hot_hits() as u64, Ordering::Relaxed);
 
             if root_ok && opts.only.is_some() {
                 let unmet = semantic.only_unmet();
@@ -881,7 +907,12 @@ impl ResidentState {
                 let _ = writeln!(err, "timings: could not write: {e}");
             }
         }
+        if hot_dirty {
+            let mut scopes = self.hot_by_scope.lock().unwrap();
+            scopes.entry(cache_scope.clone()).or_default().merge_from(hot);
+        }
         if let Some(c) = &cache {
+            let mut caches = self.caches.lock().unwrap();
             if let Err(e) = c.save() {
                 let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
             } else if let Some(key) = &cache_scope {
@@ -889,13 +920,14 @@ impl ResidentState {
                 let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.clone());
                 let stamp_now = file_stamp(&entries_path);
                 if canonical != *key {
-                    if let Some((arc, _)) = self.caches.remove(key) {
-                        self.caches.insert(canonical.clone(), (arc, stamp_now));
+                    if let Some((arc, _)) = caches.remove(key) {
+                        caches.insert(canonical.clone(), (arc, stamp_now));
                     }
-                    if let Some(h) = self.hot_by_scope.remove(&Some(key.clone())) {
-                        self.hot_by_scope.insert(Some(canonical), h);
+                    let mut scopes = self.hot_by_scope.lock().unwrap();
+                    if let Some(h) = scopes.remove(&Some(key.clone())) {
+                        scopes.entry(Some(canonical)).or_default().merge_from(h);
                     }
-                } else if let Some((_, saved)) = self.caches.get_mut(key) {
+                } else if let Some((_, saved)) = caches.get_mut(key) {
                     *saved = stamp_now;
                 }
             }
@@ -1151,8 +1183,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let mut state = match ResidentState::new() {
-        Ok(s) => s,
+    let state = match ResidentState::new() {
+        Ok(s) => Arc::new(s),
         Err(msg) => {
             eprintln!("{}: {msg}", color::internal_error_label(stderr_color));
             return ExitCode::from(2);
@@ -1179,6 +1211,13 @@ fn serve_unix(args: &[String]) -> ExitCode {
         eprintln!("heather daemon listening on {}", socket_path.display());
     }
 
+    // Bounded concurrent client worker tracking (serves parallel clients such
+    // as `tests/library.rs`'s 4 folder workers concurrently on shared RAM state).
+    let max_workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(2, 8);
+    let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
+
     // Zero-latency idle watchdog: main thread blocks directly in `accept()`;
     // watchdog sleeps 10s at a time and sends REQ_STOP if idle past timeout.
     let last_activity = Arc::new(Mutex::new(Instant::now()));
@@ -1186,6 +1225,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
     if idle_secs > 0 {
         let last = Arc::clone(&last_activity);
         let stop_flag = Arc::clone(&shutting_down);
+        let workers_watch = Arc::clone(&workers);
         let sock = socket_path.clone();
         let timeout = Duration::from_secs(idle_secs);
         std::thread::spawn(move || {
@@ -1194,8 +1234,9 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 if stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
+                let active = *workers_watch.0.lock().unwrap();
                 let elapsed = last.lock().unwrap().elapsed();
-                if elapsed >= timeout {
+                if active == 0 && elapsed >= timeout {
                     if let Ok(mut stream) = UnixStream::connect(&sock) {
                         let _ = stream.write_all(MAGIC);
                         let _ = stream.write_all(&[REQ_STOP]);
@@ -1258,12 +1299,56 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     shutting_down.store(true, Ordering::Relaxed);
                     break;
                 }
-                let (code, stdout, stderr, _) =
-                    state.run_check(Path::new(&cwd_str), &req_args, colors[0] != 0, colors[1] != 0);
-                *last_activity.lock().unwrap() = Instant::now();
-                let _ = write_response(&mut stream, code, &stdout, &stderr);
+                {
+                    let (lock, cvar) = &*workers;
+                    let mut active = lock.lock().unwrap();
+                    while *active >= max_workers {
+                        active = cvar.wait(active).unwrap();
+                    }
+                    *active += 1;
+                }
+                let state = Arc::clone(&state);
+                let last_activity = Arc::clone(&last_activity);
+                let workers_thread = Arc::clone(&workers);
+                let spawned = std::thread::Builder::new()
+                    .name("daemon-worker".into())
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || {
+                        struct ActiveGuard(Arc<(Mutex<usize>, Condvar)>);
+                        impl Drop for ActiveGuard {
+                            fn drop(&mut self) {
+                                let (lock, cvar) = &*self.0;
+                                let mut active = lock.lock().unwrap();
+                                *active -= 1;
+                                cvar.notify_all();
+                            }
+                        }
+                        let _active = ActiveGuard(workers_thread);
+                        let (code, stdout, stderr, _) = state.run_check(
+                            Path::new(&cwd_str),
+                            &req_args,
+                            colors[0] != 0,
+                            colors[1] != 0,
+                        );
+                        *last_activity.lock().unwrap() = Instant::now();
+                        let _ = write_response(&mut stream, code, &stdout, &stderr);
+                    });
+                if spawned.is_err() {
+                    let (lock, cvar) = &*workers;
+                    let mut active = lock.lock().unwrap();
+                    *active -= 1;
+                    cvar.notify_all();
+                }
             }
             _ => {}
+        }
+    }
+    // Wait for any in-flight check responses to flush before exiting.
+    {
+        let (lock, cvar) = &*workers;
+        let mut active = lock.lock().unwrap();
+        while *active > 0 {
+            active = cvar.wait(active).unwrap();
         }
     }
     ExitCode::SUCCESS
@@ -1545,7 +1630,7 @@ pub fn run_watch(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut state = match ResidentState::new() {
+    let state = match ResidentState::new() {
         Ok(s) => s,
         Err(msg) => {
             eprintln!("{}: {msg}", color::internal_error_label(stderr_color));

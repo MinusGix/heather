@@ -295,6 +295,7 @@ fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
 
 /// Bounded in-RAM cache of checked modules and previous-version deltas shared
 /// across requests in a resident daemon or `heather watch` loop.
+#[derive(Clone)]
 pub struct HotCache {
     modules: HashMap<HotKey, HotModule>,
     previous: HashMap<(String, Vec<[u8; 32]>), (HotPrevious, u64)>,
@@ -315,9 +316,55 @@ impl HotCache {
             modules: HashMap::new(),
             previous: HashMap::new(),
             tick: 0,
-            max_modules: 512,
+            max_modules: 1024,
             max_previous: 256,
         }
+    }
+
+    /// Merge entries produced by a concurrent request's local `HotCache`
+    /// snapshot back into the shared cache, preserving lazily-hydrated fields.
+    pub fn merge_from(&mut self, other: HotCache) {
+        for (hot_key, incoming) in other.modules {
+            self.tick += 1;
+            let tick = self.tick;
+            if let Some(existing) = self.modules.get_mut(&hot_key) {
+                existing.last_used = tick;
+                existing.verified_in_process |= incoming.verified_in_process;
+                if incoming.hmi_stamp.is_some() {
+                    existing.hmi_stamp = incoming.hmi_stamp;
+                }
+                if existing.content.is_none() && incoming.content.is_some() {
+                    existing.content = incoming.content;
+                }
+                if existing.registry.is_none() && incoming.registry.is_some() {
+                    existing.registry = incoming.registry;
+                }
+                if existing.digest.is_none() && incoming.digest.is_some() {
+                    existing.digest = incoming.digest;
+                }
+                if existing.hashes.is_none() && incoming.hashes.is_some() {
+                    existing.hashes = incoming.hashes;
+                }
+                if existing.delta.is_none() && incoming.delta.is_some() {
+                    existing.delta = incoming.delta;
+                }
+                if existing.state.is_none() && incoming.state.is_some() {
+                    existing.state = incoming.state;
+                }
+                if existing.world_record.is_none() && incoming.world_record.is_some() {
+                    existing.world_record = incoming.world_record;
+                }
+            } else {
+                let mut entry = incoming;
+                entry.last_used = tick;
+                self.modules.insert(hot_key, entry);
+            }
+        }
+        for (key, (prev, _)) in other.previous {
+            self.tick += 1;
+            self.previous.insert(key, (prev, self.tick));
+        }
+        self.evict_if_needed();
     }
 
     pub fn len(&self) -> usize {

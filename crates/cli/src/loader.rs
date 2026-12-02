@@ -182,6 +182,7 @@ pub fn load_many(roots: &[&Path], search: &[PathBuf]) -> Result<Vec<Module>, Loa
 }
 
 /// [`load_many`]'s modules with the import edges between them.
+#[derive(Clone)]
 pub struct Graph {
     /// In [`load_many`]'s order.
     pub modules: Vec<Module>,
@@ -210,12 +211,13 @@ struct CachedSource {
 }
 
 struct ResidentGraph {
-    graph: CachedGraph,
+    graph: std::sync::Arc<CachedGraph>,
     dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     scans: Vec<(Vec<String>, Vec<String>)>,
 }
 
 /// [`Graph`] paired with each module's precomputed source SHA-256.
+#[derive(Clone)]
 pub struct CachedGraph {
     pub graph: Graph,
     pub src_hashes: Vec<[u8; 32]>,
@@ -229,11 +231,11 @@ fn dir_mtime(dir: &Path) -> Option<std::time::SystemTime> {
 /// and file bytes against the cached graph; if only file bodies changed (no
 /// import or written-path changes), updates `src` and `src_hash` in place in
 /// sub-millisecond time without re-walking search directories.
-pub fn load_graph_cached<'a>(
+pub fn load_graph_cached(
     roots: &[&Path],
     search: &[PathBuf],
-    resident: &'a mut ResidentScanCache,
-) -> Result<&'a CachedGraph, LoadError> {
+    resident: &mut ResidentScanCache,
+) -> Result<std::sync::Arc<CachedGraph>, LoadError> {
     let key: (Vec<PathBuf>, Vec<PathBuf>) =
         (roots.iter().map(|p| p.to_path_buf()).collect(), search.to_vec());
 
@@ -267,16 +269,19 @@ pub fn load_graph_cached<'a>(
                 }
             }
             if valid {
-                for (i, new_src, h) in updates {
-                    entry.graph.graph.modules[i].src = new_src;
-                    entry.graph.src_hashes[i] = h;
+                if !updates.is_empty() {
+                    let g = std::sync::Arc::make_mut(&mut entry.graph);
+                    for (i, new_src, h) in updates {
+                        g.graph.modules[i].src = new_src;
+                        g.src_hashes[i] = h;
+                    }
                 }
                 reuse = true;
             }
         }
     }
     if reuse {
-        return Ok(&resident.graphs.get(&key).expect("validated").graph);
+        return Ok(std::sync::Arc::clone(&resident.graphs.get(&key).expect("validated").graph));
     }
 
     let none = HashMap::new();
@@ -316,15 +321,15 @@ pub fn load_graph_cached<'a>(
     }
     let dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)> =
         watched_dirs.into_iter().map(|d| (d.clone(), dir_mtime(&d))).collect();
-    let cached = CachedGraph {
+    let cached = std::sync::Arc::new(CachedGraph {
         graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports },
         src_hashes: w.src_hashes,
-    };
+    });
     if resident.graphs.len() >= 64 {
         resident.graphs.clear();
     }
-    resident.graphs.insert(key.clone(), ResidentGraph { graph: cached, dir_mtimes, scans });
-    Ok(&resident.graphs.get(&key).expect("inserted").graph)
+    resident.graphs.insert(key, ResidentGraph { graph: std::sync::Arc::clone(&cached), dir_mtimes, scans });
+    Ok(cached)
 }
 
 /// [`load_many`], keeping the import graph.

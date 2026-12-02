@@ -229,3 +229,62 @@ fn check_uses_daemon_by_default_and_no_daemon_opts_out() {
     let s2 = String::from_utf8_lossy(&run2.stdout);
     assert!(s2.contains("(1 resident)"), "expected resident hit on default check: {s2}");
 }
+
+#[test]
+fn daemon_serves_concurrent_clients_safely() {
+    let env = TestEnv::new("concurrent");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let cache_str = cache.display().to_string();
+
+    std::fs::write(
+        env.dir.join("shared_base.hthr"),
+        "fn base_val(n: Nat) -> Nat { Succ(n) }\n",
+    )
+    .unwrap();
+    for i in 0..4 {
+        std::fs::write(
+            env.dir.join(format!("leaf_{i}.hthr")),
+            format!(
+                "import shared_base;\ntheorem leaf_{i}_ok(): shared_base::base_val({i}) = {} {{ refl }}\n",
+                i + 1
+            ),
+        )
+        .unwrap();
+    }
+
+    // Warm the daemon with shared_base once, then launch 4 concurrent check clients.
+    let w = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "shared_base.hthr"]);
+    assert_eq!(w.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&w.stderr));
+
+    for wave in 0..2 {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|i| {
+                    let dir = &env.dir;
+                    let sock = &sock;
+                    let cache_str = &cache_str;
+                    scope.spawn(move || {
+                        let file = format!("leaf_{i}.hthr");
+                        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+                            .current_dir(dir)
+                            .args(["check", "--daemon", "--socket", sock, "--cache-dir", cache_str, &file])
+                            .output()
+                            .expect("run concurrent heather check");
+                        (i, out)
+                    })
+                })
+                .collect();
+            for h in handles {
+                let (i, out) = h.join().unwrap();
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(0), "wave {wave} leaf_{i} stderr: {stderr}");
+                assert!(stdout.contains(&format!("leaf_{i}.hthr: ok")), "wave {wave} leaf_{i} stdout: {stdout}");
+                if wave == 1 {
+                    assert!(stdout.contains("(2 resident)"), "wave 1 leaf_{i} expected 2 resident hits: {stdout}");
+                }
+            }
+        });
+    }
+}
