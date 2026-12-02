@@ -289,3 +289,106 @@ fn a_wrong_step_is_refused_by_the_kernel_not_the_measure() {
     ));
     assert!(!msg.is_empty());
 }
+
+// -- inferred measures (issues/measure-inference.md, design §8) ----------------
+
+/// Euclid with no `decreases`: neither the structural lowering nor recursion
+/// at the top accepts `gcd(Succ(k), mod(a, Succ(k)))`, so the measure search
+/// runs, `a` is refused and `b` is taken. The `on` names the inferred
+/// measure's obligation exactly as it would a written one's.
+#[test]
+fn gcd_needs_no_written_measure() {
+    ok(r#"
+        fn gcd(a, b: Nat) -> Nat {
+            match b {
+                Zero => a,
+                Succ(k) => gcd(Succ(k), nat::Nat::mod(a, Succ(k))),
+            }
+            on ?dec1 := nat::Nat::mod_lt(a, Succ(k));
+        }
+        theorem gcd_12_8(): gcd(12, 8) = 4 { refl }
+        theorem gcd_zero(a: Nat): gcd(a, 0) = a { refl }
+    "#);
+}
+
+/// `merge` with no `decreases`: neither length alone decreases at both
+/// calls, their sum does. The planner calls this shape misplaced (the
+/// `match ys` sits under a branch on `xs`, which the calls change), so the
+/// measure is taken only with its `merge_unfold`, which the theorem cites
+/// at a symbolic argument.
+#[test]
+fn merge_is_found_at_the_sum_of_its_lengths() {
+    ok(&format!(
+        "{}\n\
+         theorem merge_demo(): merge([1, 4], [2, 3]) = [1, 2, 3, 4] {{ refl }}\n\
+         theorem merge_nil(ys: List<Nat>): merge(Nil, ys) = ys {{ merge_unfold(Nil, ys) }}",
+        MERGE.replace(" decreases xs.len() + ys.len()", "")
+    ));
+}
+
+/// A loop counting up to a bound: no parameter decreases, their distance
+/// does (`n - i`, from the `if`'s evidence). A call outside any `match` is
+/// the structural lowering's other refusal ("not structurally guarded").
+#[test]
+fn a_count_up_to_a_bound_is_found_at_the_distance() {
+    ok(r#"import bool;
+        fn up(i: Nat, n: Nat, acc: Nat) -> Nat {
+            if h: i < n { up(i + 1, n, acc + 1) } else { acc }
+        }
+        theorem up_demo(): up(2, 7, 0) = 5 { refl }
+    "#);
+}
+
+#[test]
+fn with_no_measure_the_refusal_lists_what_was_tried() {
+    let msg = elab_err(
+        r#"
+        fn bad(n: Nat, m: Nat) -> Nat {
+            match n { Zero => 0, Succ(k) => bad(Succ(Succ(k)), m) }
+        }
+        "#,
+    );
+    // The structural refusal leads; the search's account follows it.
+    assert!(msg.starts_with("recursive call to `bad` must descend"), "{msg}");
+    assert!(msg.contains("no termination measure was found either"), "{msg}");
+    assert!(msg.contains("`n` (`Succ(Succ(k)) < Succ(k)` was not proved)"), "{msg}");
+    assert!(msg.contains("`m` (`m < m` was not proved)"), "{msg}");
+    assert!(msg.contains("`n + m`"), "{msg}");
+}
+
+/// A measure under which the misplaced shape gets no `f_unfold` (a call in
+/// a callee position) is not taken: the refusal stays, naming why.
+#[test]
+fn a_misplaced_shape_takes_no_measure_without_its_unfolding() {
+    let msg = elab_err(
+        r#"
+        fn mz(xs, ys: List<Nat>) -> List<Nat> {
+            match xs {
+                Nil => ys,
+                Cons(x, xt) => match ys {
+                    Nil => Cons(x, xt),
+                    Cons(y, yt) => match nat::Nat::le_dec(x, y) {
+                        Inl(_) => Cons(x, mz(xt, Cons(y, yt))),
+                        Inr(_) => Cons(y, (λ (u: Nat) => mz(Cons(x, xt), yt))(0)),
+                    },
+                },
+            }
+        }
+        "#,
+    );
+    assert!(msg.contains("`xs.len() + ys.len()` (it gave `mz` no unfolding equation"), "{msg}");
+}
+
+#[test]
+fn without_omega_the_search_says_what_to_import() {
+    let mut e = base();
+    let err = e
+        .elab_module_source(
+            "m",
+            &format!("import logic;\nimport nat;\nimport list;\n{}", MERGE.replace(" decreases xs.len() + ys.len()", "")),
+        )
+        .expect_err("no measure is searched for without `omega`");
+    let msg = format!("{err}");
+    assert!(msg.contains("no termination measure was searched for"), "{msg}");
+    assert!(msg.contains("import omega;"), "{msg}");
+}

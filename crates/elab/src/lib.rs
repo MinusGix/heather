@@ -225,6 +225,7 @@ mod literals;
 pub use lint::{Lint, LintProfile};
 mod matching;
 mod measure;
+mod measure_inference;
 mod branch_equations;
 mod function_induction;
 mod meaning;
