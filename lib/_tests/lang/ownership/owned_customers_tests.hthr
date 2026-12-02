@@ -88,7 +88,7 @@ theorem ident_end_lowers(): lowers(ident_end::schema, ident_end::program) = True
 
 // A scanner that tries to mark the text as it goes, the text only lent to
 // read: refused in its loop, the write named.
-// expect-error: `owned fn bad_mark` refused: ownership / aliasing check failed: calling `bad_mark::run`: cannot write `p1`: `p1` is borrowed to read
+// expect-error: `owned fn bad_mark` refused: ownership / aliasing check failed: calling `bad_mark::run`: cannot write `text`: `text` is borrowed to read
 owned fn bad_mark(mut text: List<u8>, n: u64) → u64 {
     let mut i: u64 = 0;
     while i < n decreases (n - i).toNat() {
@@ -153,7 +153,7 @@ theorem add_into64_runs():
         x86_64_memory_contract::Heap([le64(11) ++ le64(22), le64(10) ++ le64(20)], Nil, Nil), io0())) { refl }
 
 // A caller passing one array as both: refused, the alias named.
-// expect-error: `owned fn double_in_place` refused: ownership / aliasing check failed: calling `add_into64`: `p1` is passed twice, and one of them is lent `&mut`
+// expect-error: `owned fn double_in_place` refused: ownership / aliasing check failed: calling `add_into64`: `a` is passed twice, and one of them is lent `&mut`
 owned fn double_in_place(a: &mut List<u64>, n: u64) {
     add_into64(&mut a, a, n);
 }

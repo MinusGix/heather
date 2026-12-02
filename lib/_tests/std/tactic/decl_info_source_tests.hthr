@@ -1,0 +1,213 @@
+// Probes of what the tactic host reads off a declaration besides its type:
+// its parameters' names (`ParamNames`, issues/tactic-parameter-names.md),
+// the components and views of the tuple it returns (`ReturnTuple`,
+// issues/return-tuple-follow-ups.md item 1), and a β-redex in its body left
+// uncontracted (`Redex`, issues/owned-reflector-let-sharing.md). The
+// declarations here are probed again from `decl_info_import_tests`, where
+// they come from this module's image, and where the refusals are (a module
+// imported must check whole). Tests, not library: nothing outside lib/_tests
+// imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list; import option; import char; import string; import tactic; import bitvec;
+
+// ---------------------------------------------------------------------------
+// Rendering what the host answers, to compare with what was written.
+
+fn digit(d: Nat) → String {
+    match d.leb(4) {
+        True => match d.leb(1) {
+            True => match d.same(0) { True => "0", False => "1" },
+            False => match d.same(2) { True => "2", False => match d.same(3) { True => "3", False => "4" } },
+        },
+        False => match d.leb(6) { True => match d.same(5) { True => "5", False => "6" }, False => match d.leb(7) { True => "7", False => match d.same(8) { True => "8", False => "9" } } },
+    }
+}
+
+fn num_go(fuel, n: Nat, acc: String) → String {
+    match fuel {
+        Zero => acc,
+        Succ(f) => match n.leb(9) { True => digit(n) ++ acc, False => num_go(f, n / 10, digit(n % 10) ++ acc) },
+    }
+}
+
+fn num(n: Nat) → String { num_go(24, n, "") }
+
+fn joined(sep: String, xs: List<String>) → String {
+    match xs {
+        Nil => "",
+        Cons(x, rest) => match rest { Nil => x, Cons(_, _) => x ++ sep ++ joined(sep, rest) },
+    }
+}
+
+// An atom: a literal as itself, a name of the frame as `#i`.
+fn atom_str(a: ViewAtom) → String { match a { VLit(n) => num(n), VParam(i) => "#" ++ num(i) } }
+
+fn bound_str(a: Option<ViewAtom>) → String { match a { None => "", Some(x) => atom_str(x) } }
+
+fn step_str(s: ViewStep) → String {
+    match s {
+        VField(n) => "." ++ n,
+        VElem(ix) => "[" ++ atom_str(ix) ++ "]",
+        VSlice(lo, hi) => "[" ++ bound_str(lo) ++ ".." ++ bound_str(hi) ++ "]",
+    }
+}
+
+fn place_str(p: ViewPlace) → String { "#" ++ num(p.root) ++ joined("", p.steps.map(step_str)) }
+
+fn view_str(rv: ReturnViewInfo) → String {
+    match rv {
+        RVNone => "-",
+        RVElided => "&",
+        RVPlaces(ps) => "&{" ++ joined(", ", ps.map(place_str)) ++ "}",
+    }
+}
+
+fn component_str(c: TupleComponent) → String { c.name ++ ": " ++ view_str(c.view) }
+
+fn same_str(a, b: String) → Bool { match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False } }
+
+// `True`, where `got` is `want`; a failure naming both otherwise.
+fn agree(what, got, want: String) → Tac<Expr> {
+    match same_str(got, want) {
+        True => resolve("trivial").or_fail("").bind(λ t => exact(Hd(t))),
+        False => fail(what ++ ": got `" ++ got ++ "`, want `" ++ want ++ "`", []),
+    }
+}
+
+// `name`'s parameters, by name, as one string.
+fn names_are(name, want: String) → Tac<Expr> {
+    let g <- lookup(name).or_fail("lookup: ");
+    let ns <- param_names(g).or_fail("param_names: ");
+    agree("parameter names of `" ++ name ++ "`", joined(", ", ns), want)
+}
+
+// The tuple `name` returns, a component at a time, as one string.
+fn tuple_is(name, want: String) → Tac<Expr> {
+    let g <- lookup(name).or_fail("lookup: ");
+    let cs <- return_tuple(g).or_fail("return_tuple: ");
+    agree("components of `" ++ name ++ "`", joined("; ", cs.map(component_str)), want)
+}
+
+// `name`'s whole returned view, as one string.
+fn view_is(name, want: String) → Tac<Expr> {
+    let g <- lookup(name).or_fail("lookup: ");
+    let rv <- return_view(g).or_fail("return_view: ");
+    agree("returned view of `" ++ name ++ "`", view_str(rv), want)
+}
+
+// ---------------------------------------------------------------------------
+// Parameter names: type parameters, implicit ones and modes all listed in
+// `Modes`' order, by the names written.
+
+fn pick<A>(move xs: List<A>, {n: Nat}, d: A, mut k: Nat) → A {
+    k := k + n;
+    match xs { Nil => d, Cons(x, _) => x }
+}
+theorem pick_names(): True { by names_are("pick", "A, xs, n, d, k") }
+
+fn Nat::twice(self x: Nat) → Nat { x + x }
+theorem twice_names(): True { by names_are("Nat::twice", "x") }
+
+// A lifted loop names its parameters after what it captures (`k`) and the
+// local it carries (`t`), as the source wrote them, then the element.
+fn sum_by(xs: List<Nat>, k: Nat) → Nat {
+    let mut t: Nat = 0;
+    for x in xs {
+        t := t + x * k;
+    }
+    t
+}
+theorem sum_by_lit(): sum_by([1, 2, 3], 2) = 12 { refl }
+theorem sum_by_step_names(): True { by names_are("sum_by::step", "k, t, x") }
+
+// ---------------------------------------------------------------------------
+// A returned tuple's components and their views. Names number in the
+// call's frame: the parameters, then the components (`line` is `#0`, `k`
+// `#1`, `lo` `#2`, `hi` `#3`).
+
+fn field(line: List<Nat>, k: Nat) → (lo: Nat, hi: Nat, f: &{line[lo..hi]} List<Nat>) {
+    (k, k + 2, line.drop(k).take(2))
+}
+theorem field_lit(): field([5, 6, 7, 8], 1).f = [6, 7] { refl }
+theorem field_tuple(): True { by tuple_is("field", "lo: -; hi: -; f: &{#0[#2..#3]}") }
+// The result as a whole is no view: its components are.
+theorem field_whole(): True { by view_is("field", "-") }
+
+// A view reading a parameter and a literal, an elided one, and a field.
+record Pair { a: List<Nat>, b: List<Nat> }
+
+fn sides(p: Pair, xs: List<Nat>) → (first: &{p.a} List<Nat>, rest: &{xs[1..]} List<Nat>, n: Nat) {
+    (p.a, xs.drop(1), 0)
+}
+theorem sides_tuple(): True { by tuple_is("sides", "first: &{#0.a}; rest: &{#1[1..]}; n: -") }
+
+// An elided view, `&T`: the component borrows from the one parameter it can.
+fn whole(line: List<Nat>) → (n: Nat, all: &List<Nat>) { (line.len(), line) }
+theorem whole_tuple(): True { by tuple_is("whole", "n: -; all: &") }
+
+// A component named like a parameter: read after it, the name is the
+// component (`k` is `#2` in `w`'s view, the parameter `k` `#1`).
+fn shadow(line: List<Nat>, k: Nat) → (k: Nat, w: &{line[k..]} List<Nat>) { (k + 1, line.drop(k + 1)) }
+theorem shadow_tuple(): True { by tuple_is("shadow", "k: -; w: &{#0[#2..]}") }
+
+// Several `&mut` parameters come back as a flat tuple: its components are
+// the values after, then the answer, none a view.
+fn bump_two(a: &mut Nat, b: &mut Nat) → Nat {
+    a := a + 1;
+    b := b + 1;
+    a + b
+}
+theorem bump_two_tuple(): True { by tuple_is("bump_two", "a: -; b: -; value: -") }
+
+// A plain function returns no tuple (`decl_info_import_tests` asks).
+fn plain(n: Nat) → Nat { n }
+
+// ---------------------------------------------------------------------------
+// A β-redex in a body, left as it stands: its value, and the λ whose body
+// reads the bound local.
+
+// The first `λ` the body opens: the parameter's.
+fn opened_body(name: String) → Tac<Handle> {
+    let g <- lookup(name).or_fail("lookup: ");
+    let bd <- body(g).or_fail("body: ");
+    let o <- open(bd, "x").or_fail("open: ");
+    pure(o.body)
+}
+
+// What `redex` answers at `name`'s body, rendered: the value, and the body
+// under the bound local, each as the head `View` shows.
+fn head_str(h: Head) → String {
+    match h {
+        HGlobal(_, n, args) => n ++ "/" ++ num(args.len()),
+        HLocal(_, args) => "local/" ++ num(args.len()),
+        HLit(n) => num(n),
+        HLam(_) => "λ",
+        _ => "?",
+    }
+}
+
+fn redex_is(name, want: String) → Tac<Expr> {
+    let b <- opened_body(name);
+    let r <- redex(b).or_fail("redex: ");
+    let vv <- view(r.value);
+    let o <- open(r.body, "y").or_fail("open λ: ");
+    let bv <- view(o.body);
+    agree("redex of `" ++ name ++ "`", head_str(vv) ++ " | " ++ head_str(bv), want)
+}
+
+fn applied(x: Nat) → Nat { (λ (y: Nat) => y * y)(x + 1) }
+theorem applied_lit(): applied(2) = 9 { refl }
+theorem applied_redex(): True { by redex_is("applied", "add/2 | mul/2") }
+
+// `View` shows the same term as its contractum.
+fn view_head(name: String) → Tac<Expr> {
+    let b <- opened_body(name);
+    let v <- view(b);
+    agree("view of `" ++ name ++ "`", head_str(v), "mul/2")
+}
+theorem applied_view(): True { by view_head("applied") }
+
+// A block's `let` is an alias, not a binder (docs/language/let-and-blocks-design.md
+// §4.4): its value is spliced at each use and shared as one node, so it
+// leaves no redex for `Redex` to show (issues/owned-reflector-let-sharing.md;
+// `decl_info_import_tests` asks).
+fn aliased(x: Nat) → Nat { let a = x + 1; a * a }

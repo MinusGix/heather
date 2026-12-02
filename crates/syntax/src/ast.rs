@@ -727,6 +727,14 @@ pub enum ReturnView {
     Elided,
     /// `→ &{p1, p2, …} T`
     Places(Vec<Expr>),
+    /// Never parsed: what the return-tuple lowering leaves on a `fn` whose
+    /// result `→ (lo: N, hi: N, f: &{line[lo .. hi]} L)` it replaced by the
+    /// generated record (`crates/elab/src/return_tuples.rs`). The result as
+    /// a whole is no view; each component is, or not, as written: one entry
+    /// per component in order, its name ([`tuple_field_name`]) and its
+    /// [`TupleField::view`]. A component's place may read the parameters and
+    /// the components before it.
+    Components(Vec<(String, Option<ReturnView>)>),
 }
 
 /// A parameter's access mode (docs/language/ownership-design.md §2, archive §27.2,

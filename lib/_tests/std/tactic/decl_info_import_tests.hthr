@@ -1,0 +1,47 @@
+// `ParamNames`, `ReturnTuple` and `Redex` at declarations of another module
+// (`decl_info_source_tests`): under `--cache` that module is replayed from
+// its image, so the names, the components' views and the body's redex are
+// read back from it (`module_image`'s `ReturnView::Components`, the
+// parameter table's names). Tests, not library.
+import logic; import bool; import nat; import list; import option; import char; import string; import tactic; import decl_info_source_tests;
+
+theorem pick_names_imported(): True { by names_are("pick", "A, xs, n, d, k") }
+theorem sum_by_step_names_imported(): True { by names_are("sum_by::step", "k, t, x") }
+
+theorem field_tuple_imported(): True { by tuple_is("field", "lo: -; hi: -; f: &{#0[#2..#3]}") }
+theorem sides_tuple_imported(): True { by tuple_is("sides", "first: &{#0.a}; rest: &{#1[1..]}; n: -") }
+theorem shadow_tuple_imported(): True { by tuple_is("shadow", "k: -; w: &{#0[#2..]}") }
+theorem bump_two_tuple_imported(): True { by tuple_is("bump_two", "a: -; b: -; value: -") }
+theorem field_whole_imported(): True { by view_is("field", "-") }
+
+theorem applied_redex_imported(): True { by redex_is("applied", "add/2 | mul/2") }
+
+// Negative control: the image keeps the names as written.
+// expect-error: parameter names of `pick`: got `A, xs, n, d, k`, want `A, xs, d, k`
+theorem pick_names_wrong(): True { by names_are("pick", "A, xs, d, k") }
+
+// ---------------------------------------------------------------------------
+// Refusals.
+
+// `ParamNames` is refused where `Modes` is: a type declares no parameter table.
+// expect-error: param_names: a type or a kernel former declares no parameters
+theorem type_names(): True { by names_are("Nat", "") }
+
+// A plain function returns no tuple.
+// expect-error: return_tuple: `decl_info_source_tests::plain` returns no tuple
+theorem plain_tuple(): True { by tuple_is("plain", "") }
+
+// A component's view names something that is neither a parameter nor a
+// component before it: the declaration is refused.
+// expect-error: component `f`'s returned view names `hi`, which is no parameter of `late` or a component before it
+fn late(line: List<Nat>) → (f: &{line[0..hi]} List<Nat>, hi: Nat) { (line, 0) }
+
+// A call is no redex, and neither is a block's `let`, an alias.
+// expect-error: redex: it is no application of a λ
+theorem plain_redex(): True { by redex_is("plain", "") }
+// expect-error: redex: it is no application of a λ
+theorem aliased_redex(): True { by redex_is("aliased", "") }
+
+// An elided view needs an explicit parameter to borrow from, as `→ &T` does.
+// expect-error: component `all`'s elided view `&T` on `nothing_to_borrow` needs an explicit parameter to borrow from
+fn nothing_to_borrow() → (n: Nat, all: &List<Nat>) { (0, Nil) }

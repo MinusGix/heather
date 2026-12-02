@@ -1825,6 +1825,9 @@ impl DeclarationsMut<'_> {
                         );
                     }
                 }
+                heather_syntax::ReturnView::Components(components) => {
+                    crate::return_tuples::check_component_views(decl, components)?;
+                }
                 heather_syntax::ReturnView::Places(places) => {
                     if places.is_empty() {
                         return err(

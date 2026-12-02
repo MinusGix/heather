@@ -33,8 +33,8 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x29";
-const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x23";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2a";
+const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x24";
 
 /// The two encodings' versions, image then interface: what a module cache
 /// key covers, so a bump of either is a clean miss for every reader rather
@@ -1367,6 +1367,10 @@ fn put_return_view(w: &mut Writer, view: Option<&heather_syntax::ReturnView>) {
     w.option(view, |w, rv| match rv {
         heather_syntax::ReturnView::Elided => w.byte(0),
         heather_syntax::ReturnView::Places(ps) => { w.byte(1); w.vec(ps, put_expr); }
+        heather_syntax::ReturnView::Components(cs) => {
+            w.byte(2);
+            w.vec(cs, |w, (name, view)| { w.string(name); put_return_view(w, view.as_ref()); });
+        }
     });
 }
 
@@ -1374,6 +1378,7 @@ fn get_return_view(r: &mut Reader<'_>) -> Result<Option<heather_syntax::ReturnVi
     r.option(|r| match r.byte()? {
         0 => Ok(heather_syntax::ReturnView::Elided),
         1 => Ok(heather_syntax::ReturnView::Places(r.vec(get_expr)?)),
+        2 => Ok(heather_syntax::ReturnView::Components(r.vec(|r| Ok((r.string()?, get_return_view(r)?)))?)),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "return view", tag }),
     })
 }
@@ -3356,5 +3361,32 @@ fn twice_zero(f: Z -> Z) -> Z { twice(Z0, f) }
             target.replay_module_delta(&decoded, &identity),
             Err(crate::ModuleReplayError::MetadataConflict(_))
         ));
+    }
+
+    /// A return tuple's components' views, which its lowering leaves on the
+    /// declaration (`ReturnView::Components`), come back from the image as
+    /// written: the tactic host's `ReturnTuple` reads them off an imported
+    /// declaration.
+    #[test]
+    fn a_return_tuples_component_views_survive_the_image() {
+        let src = "fn field(line: List<Nat>, k: Nat) → (lo: Nat, hi: Nat, f: &{line[lo..hi]} List<Nat>) { (k, k, line) }";
+        let mut file = heather_syntax::parse_file(src).unwrap();
+        crate::return_tuples::expand(&mut file.items).unwrap();
+        let decl = file.items.iter().find_map(|i| match i { heather_syntax::Item::Decl(d) if d.name == "field" => Some(d), _ => None }).unwrap();
+        let mut w = Writer::default();
+        put_decl(&mut w, decl);
+        let mut r = Reader::new(&w.bytes, ModuleImageLimits::default()).unwrap();
+        let back = get_decl(&mut r).unwrap();
+        r.finish().unwrap();
+        let Some(heather_syntax::ReturnView::Components(cs)) = &back.return_view else {
+            panic!("the components' views are lost: {:?}", back.return_view)
+        };
+        let names: Vec<&str> = cs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["lo", "hi", "f"]);
+        assert!(cs[0].1.is_none() && cs[1].1.is_none());
+        let Some(heather_syntax::ReturnView::Places(ps)) = &cs[2].1 else { panic!("`f`'s view is lost: {:?}", cs[2].1) };
+        assert!(matches!(&ps[..], [p] if matches!(&p.kind, ExprKind::Slice { lo: Some(_), hi: Some(_), .. })));
+        // The result is the generated record, not the tuple.
+        assert!(!matches!(back.result.kind, TyKind::Tuple { .. }));
     }
 }
