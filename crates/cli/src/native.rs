@@ -4,12 +4,14 @@
 //! certificate is checked before any output is published; the platform ABI
 //! around the code is outside the proof.
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use heather_elab::{Elaborator, LintProfile};
-use heather_cli::{loader, semantic::SemanticSession};
+use heather_cache::module_image::ImageFreshness;
+use heather_elab::{Elaborator, LintProfile, SemanticImage};
+use heather_cli::{loader, semantic::{SemanticSession, SessionSnapshot}};
 
 mod allocator;
 mod answers;
@@ -22,8 +24,351 @@ mod support;
 use support::SUPPORT;
 mod verified;
 
+/// An immutable, `Send + Sync` snapshot of an `Elaborator` + `SemanticSession`
+/// after loading an ordered prefix of `(module_name, sha256(src))` modules.
+pub(crate) struct NativeWorldSnapshot {
+    pub(crate) cache_scope: Option<PathBuf>,
+    pub(crate) freshness: ImageFreshness,
+    pub(crate) modules: Vec<(String, [u8; 32])>,
+    pub(crate) image: Arc<SemanticImage>,
+    pub(crate) session: SessionSnapshot,
+}
+
+/// Two-tier bounded LRU cache of resident native module-world prefix snapshots
+/// shared across concurrent `compile-x86`, `reflect`, and `write-elf` requests
+/// in the daemon.
+///
+/// Keeping shared base prefixes (`SUPPORT`, `WRITE_ELF_IMPORTS`) in their own
+/// pinned tier prevents leaf modules from evicting the ~100–140 module base
+/// worlds while capping total RAM to at most 2 base + 3 full snapshots.
+#[derive(Default)]
+pub(crate) struct NativeWorldCache {
+    bases: Vec<Arc<NativeWorldSnapshot>>,
+    fulls: Vec<Arc<NativeWorldSnapshot>>,
+}
+
+impl NativeWorldCache {
+    const MAX_BASE_SNAPSHOTS: usize = 2;
+    const MAX_FULL_SNAPSHOTS: usize = 3;
+
+    fn matches(
+        s: &NativeWorldSnapshot,
+        cache_scope: &Option<PathBuf>,
+        freshness: ImageFreshness,
+        wanted: &[(String, [u8; 32])],
+    ) -> bool {
+        &s.cache_scope == cache_scope
+            && s.freshness == freshness
+            && s.modules.len() <= wanted.len()
+            && s.modules.as_slice() == &wanted[..s.modules.len()]
+    }
+
+    pub(crate) fn find_longest_prefix(
+        &mut self,
+        cache_scope: &Option<PathBuf>,
+        freshness: ImageFreshness,
+        wanted: &[(String, [u8; 32])],
+    ) -> Option<(usize, Arc<NativeWorldSnapshot>)> {
+        let best_full = self
+            .fulls
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| Self::matches(s, cache_scope, freshness, wanted))
+            .max_by_key(|(_, s)| s.modules.len())
+            .map(|(i, s)| (i, s.modules.len()));
+        let best_base = self
+            .bases
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| Self::matches(s, cache_scope, freshness, wanted))
+            .max_by_key(|(_, s)| s.modules.len())
+            .map(|(i, s)| (i, s.modules.len()));
+
+        match (best_full, best_base) {
+            (Some((fi, flen)), Some((_, blen))) if flen >= blen => {
+                let moved = self.fulls.remove(fi);
+                let snap = Arc::clone(&moved);
+                self.fulls.push(moved);
+                Some((flen, snap))
+            }
+            (Some((fi, flen)), None) => {
+                let moved = self.fulls.remove(fi);
+                let snap = Arc::clone(&moved);
+                self.fulls.push(moved);
+                Some((flen, snap))
+            }
+            (_, Some((bi, blen))) => {
+                let moved = self.bases.remove(bi);
+                let snap = Arc::clone(&moved);
+                self.bases.push(moved);
+                Some((blen, snap))
+            }
+            (None, None) => None,
+        }
+    }
+
+    fn insert_into(tier: &mut Vec<Arc<NativeWorldSnapshot>>, cap: usize, snap: NativeWorldSnapshot) {
+        if let Some(pos) = tier.iter().position(|s| {
+            s.cache_scope == snap.cache_scope
+                && s.freshness == snap.freshness
+                && s.modules == snap.modules
+        }) {
+            tier.remove(pos);
+        }
+        while tier.len() >= cap {
+            tier.remove(0);
+        }
+        tier.push(Arc::new(snap));
+    }
+
+    pub(crate) fn insert_base(&mut self, snap: NativeWorldSnapshot) {
+        Self::insert_into(&mut self.bases, Self::MAX_BASE_SNAPSHOTS, snap);
+    }
+
+    pub(crate) fn insert_full(&mut self, snap: NativeWorldSnapshot) {
+        Self::insert_into(&mut self.fulls, Self::MAX_FULL_SNAPSHOTS, snap);
+    }
+
+    pub(crate) fn invalidate_scope(&mut self, cache_scope: &Option<PathBuf>) {
+        self.bases.retain(|s| &s.cache_scope != cache_scope);
+        self.fulls.retain(|s| &s.cache_scope != cache_scope);
+    }
+}
+
+/// Callbacks and shared resident state supplied by `daemon.rs` when serving
+/// `compile-x86` or `write-elf` inside the resident daemon.
+pub(crate) struct NativeDaemonCtx<'a> {
+    pub(crate) prelude_image: &'a Arc<SemanticImage>,
+    pub(crate) scan_cache: &'a Mutex<loader::ResidentScanCache>,
+    pub(crate) worlds: &'a Mutex<NativeWorldCache>,
+    pub(crate) base_lock: &'a Mutex<()>,
+    pub(crate) open_cache: &'a dyn Fn(&Path, &mut dyn std::io::Write) -> (PathBuf, Arc<heather_cache::Cache>),
+    pub(crate) save_cache: &'a dyn Fn(&Path, &Path, &heather_cache::Cache, &mut dyn std::io::Write),
+    pub(crate) in_process_cache: &'a heather_cache::Cache,
+}
+
+pub(crate) fn resolve_in(cwd: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    }
+}
+
+fn bundled_hashes() -> &'static [[u8; 32]] {
+    static HASHES: std::sync::OnceLock<Vec<[u8; 32]>> = std::sync::OnceLock::new();
+    HASHES.get_or_init(|| {
+        SUPPORT
+            .iter()
+            .map(|&(_, _, src)| heather_cache::sha256::sha256(src.as_bytes()))
+            .collect()
+    })
+}
+
+/// Load `modules` (with precomputed `(name, sha256)` keys) into `(elab, session)`
+/// using the daemon's `NativeWorldCache` when running resident, taking a
+/// single-flight lock around the shared `0..base_len` prefix (`SUPPORT` or
+/// `WRITE_ELF_IMPORTS`) and saving snapshots at `base_len` and `modules.len()`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn load_prefix_and_modules(
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    cache_dir: Option<&Path>,
+    cache_scope: &Option<PathBuf>,
+    freshness: ImageFreshness,
+    kernel_workers: Option<usize>,
+    gate: Arc<dyn heather_elab::gate::KernelGate>,
+    modules: &[(loader::Module, LintProfile, bool)],
+    keys: &[(String, [u8; 32])],
+    base_len: usize,
+    err: &mut dyn std::io::Write,
+) -> Result<(Elaborator, SemanticSession), String> {
+    let width = kernel_workers
+        .or_else(heather_elab::kernel_workers_from_env)
+        .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS);
+
+    let make_fresh = |d: Option<&NativeDaemonCtx<'_>>| -> Result<(Elaborator, SemanticSession), String> {
+        let mut elab = match d {
+            Some(ctx) => ctx.prelude_image.elaborator(),
+            None => Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?,
+        };
+        elab.set_kernel_workers(width);
+        elab.set_gate(Arc::clone(&gate));
+        let session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
+        Ok((elab, session))
+    };
+
+    let restore = |snap: &NativeWorldSnapshot| -> (Elaborator, SemanticSession) {
+        let mut elab = snap.image.elaborator();
+        elab.set_kernel_workers(width);
+        elab.set_gate(Arc::clone(&gate));
+        let session = SemanticSession::from_snapshot(
+            &snap.session,
+            cache_dir.map(Path::to_path_buf),
+            freshness,
+        );
+        (elab, session)
+    };
+
+    let check_range = |elab: &mut Elaborator,
+                       session: &mut SemanticSession,
+                       range: std::ops::Range<usize>,
+                       err: &mut dyn std::io::Write|
+     -> Result<(), String> {
+        for idx in range {
+            let (module, profile, is_bundled) = &modules[idx];
+            if *is_bundled {
+                check_module_to(elab, session, module, *profile, err)?;
+            } else {
+                check_file_to(elab, session, module, *profile, err)?;
+            }
+        }
+        Ok(())
+    };
+
+    let Some(d) = daemon else {
+        let (mut elab, mut session) = make_fresh(None)?;
+        check_range(&mut elab, &mut session, 0..modules.len(), err)?;
+        return Ok((elab, session));
+    };
+
+    let mut best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
+    let mut prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
+
+    // Single-flight build for the shared base prefix (`SUPPORT` or `WRITE_ELF_IMPORTS`)
+    // so concurrent cold requests don't duplicate decoding 97–140 library modules.
+    if prefix_len < base_len {
+        let _guard = d.base_lock.lock().unwrap();
+        best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
+        prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
+        if prefix_len < base_len {
+            let (mut elab, mut session) = match &best {
+                Some((_, snap)) => restore(snap),
+                None => make_fresh(Some(d))?,
+            };
+            check_range(&mut elab, &mut session, prefix_len..base_len, err)?;
+            let base_snap = NativeWorldSnapshot {
+                cache_scope: cache_scope.clone(),
+                freshness,
+                modules: keys[..base_len].to_vec(),
+                image: Arc::new(elab.semantic_image()),
+                session: session.snapshot(),
+            };
+            d.worlds.lock().unwrap().insert_base(base_snap);
+            drop(_guard);
+            // Continue from `base_len..modules.len()` directly on `(elab, session)`.
+            if base_len < modules.len() {
+                check_range(&mut elab, &mut session, base_len..modules.len(), err)?;
+                let full_snap = NativeWorldSnapshot {
+                    cache_scope: cache_scope.clone(),
+                    freshness,
+                    modules: keys.to_vec(),
+                    image: Arc::new(elab.semantic_image()),
+                    session: session.snapshot(),
+                };
+                d.worlds.lock().unwrap().insert_full(full_snap);
+            }
+            return Ok((elab, session));
+        }
+    }
+
+    let (mut elab, mut session) = match &best {
+        Some((_, snap)) => restore(snap),
+        None => make_fresh(Some(d))?,
+    };
+    if prefix_len < modules.len() {
+        check_range(&mut elab, &mut session, prefix_len..modules.len(), err)?;
+        let full_snap = NativeWorldSnapshot {
+            cache_scope: cache_scope.clone(),
+            freshness,
+            modules: keys.to_vec(),
+            image: Arc::new(elab.semantic_image()),
+            session: session.snapshot(),
+        };
+        d.worlds.lock().unwrap().insert_full(full_snap);
+    }
+    Ok((elab, session))
+}
+
 pub fn run(args: &[String]) -> ExitCode {
-    report(compile(args, false))
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    report_to(compile_in(&cwd, args, false, None, &mut stdout, &mut stderr), &mut stderr)
+}
+
+pub(crate) fn run_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> (u8, String, String) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = match compile_in(cwd, args, false, Some(daemon), &mut out, &mut err) {
+        Ok(()) => 0,
+        Err(error) => {
+            if error.starts_with("error: ") {
+                let _ = writeln!(err, "{error}");
+            } else {
+                let _ = writeln!(err, "error: {error}");
+            }
+            1
+        }
+    };
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+pub(crate) fn reflect_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> (u8, String, String) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = match compile_in(cwd, args, true, Some(daemon), &mut out, &mut err) {
+        Ok(()) => 0,
+        Err(error) => {
+            if error.starts_with("error: ") {
+                let _ = writeln!(err, "{error}");
+            } else {
+                let _ = writeln!(err, "error: {error}");
+            }
+            1
+        }
+    };
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
+}
+
+pub(crate) fn write_elf_in_daemon(
+    cwd: &Path,
+    args: &[String],
+    daemon: &NativeDaemonCtx<'_>,
+) -> (u8, String, String) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = match elf::write_in(cwd, args, Some(daemon), &mut out, &mut err) {
+        Ok(()) => 0,
+        Err(error) => {
+            if error.starts_with("error: ") {
+                let _ = writeln!(err, "{error}");
+            } else {
+                let _ = writeln!(err, "error: {error}");
+            }
+            1
+        }
+    };
+    (
+        code,
+        String::from_utf8_lossy(&out).into_owned(),
+        String::from_utf8_lossy(&err).into_owned(),
+    )
 }
 
 /// `reflect`: a word function's FunctionIR program and the theorem that it
@@ -31,7 +376,10 @@ pub fn run(args: &[String]) -> ExitCode {
 /// is written; no code. A builder tool names the program to call the
 /// function (`native_build`'s `call`, issues/native-build-reflected-helpers.md).
 pub fn reflect(args: &[String]) -> ExitCode {
-    report(compile(args, true))
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    report_to(compile_in(&cwd, args, true, None, &mut stdout, &mut stderr), &mut stderr)
 }
 
 /// `warm-native`: check the modules `compile-x86` would check for the given
@@ -210,19 +558,27 @@ pub fn linked_exports(args: &[String]) -> ExitCode {
 
 /// `write-elf` (`native/elf.rs`).
 pub fn write_elf(args: &[String]) -> ExitCode {
-    report(elf::write(args))
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    report_to(elf::write_in(&cwd, args, None, &mut stdout, &mut stderr), &mut stderr)
 }
 
 fn report(result: Result<(), String>) -> ExitCode {
+    let mut stderr = std::io::stderr();
+    report_to(result, &mut stderr)
+}
+
+fn report_to(result: Result<(), String>, err: &mut dyn std::io::Write) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         // A diagnostic with its file's snippet (`check_file`) is headed already.
         Err(error) if error.starts_with("error: ") => {
-            eprintln!("{error}");
+            let _ = writeln!(err, "{error}");
             ExitCode::from(1)
         }
         Err(error) => {
-            eprintln!("error: {error}");
+            let _ = writeln!(err, "error: {error}");
             ExitCode::from(1)
         }
     }
@@ -244,7 +600,14 @@ fn symbol_ok(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn compile(args: &[String], program_only: bool) -> Result<(), String> {
+fn compile_in(
+    cwd: &Path,
+    args: &[String],
+    program_only: bool,
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut output = None;
     let mut cache = None;
@@ -269,11 +632,14 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
     // stale test lanes pass it, so the native tests replay what the library
     // gate replayed into the same store).
     let mut freshness = heather_cache::module_image::ImageFreshness::Exact;
-    let mut search = vec![PathBuf::from("lib/std"), PathBuf::from("lib")];
+    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--accept-stale-images" => freshness = heather_cache::module_image::ImageFreshness::AcceptStale,
+            "--no-daemon" | "--daemon" => {}
+            "--socket" => { let _ = args.next(); }
+            _ if arg.starts_with("--socket=") => {}
             "--entry" => {
                 let value = args.next().ok_or("--entry needs a function, as `<module>::<function>`")?;
                 match value.split_once("::") {
@@ -287,7 +653,7 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
                 symbol = Some(value.clone());
             }
             "-o" | "-L" | "--cache-dir" | "--item-timings" | "--timings" => {
-                let value = PathBuf::from(args.next().ok_or_else(|| format!("{arg} needs a path"))?);
+                let value = resolve_in(cwd, Path::new(args.next().ok_or_else(|| format!("{arg} needs a path"))?));
                 match arg.as_str() {
                     "-o" => output = Some(value),
                     "-L" => { if !search.contains(&value) { search.push(value); } }
@@ -326,7 +692,7 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
         return Err("--entry and --symbol are compile-x86's: a reflected program is named whole".into());
     }
     if program_only && explain != verified::Explain::No { return Err("--explain-optimizer is compile-x86's: a reflected program is not optimized".into()); }
-    let source = Path::new(positional[0]);
+    let source = resolve_in(cwd, Path::new(positional[0]));
     // The function as its module names it: a name, or a method's path
     // (`List::raise_letters`). Its symbol is the label, and names the
     // certificate's declarations: the one `--symbol` gives, or the one the
@@ -363,103 +729,114 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
     // A program may import the bundled proof library by its bundled names,
     // which need not be files on the search path.
     let bundled: Vec<&str> = SUPPORT.iter().map(|(name, _, _)| *name).collect();
-    let sources = loader::load_providing(source, &search, &bundled).map_err(|e| e.msg)?;
+    let (sources, source_hashes) = match daemon {
+        Some(d) => {
+            let mut scan = d.scan_cache.lock().unwrap();
+            loader::load_providing_cached(&source, &search, &bundled, Some(&mut scan)).map_err(|e| e.msg)?
+        }
+        None => loader::load_providing_cached(&source, &search, &bundled, None).map_err(|e| e.msg)?,
+    };
     let root_name = sources.last().ok_or("empty source closure")?.name.clone();
-    let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
-    // The deferred kernel gate (`docs/kernel/parallel-kernel-gate-design.md`). Set
-    // after the prelude, which is milliseconds and is checked serially; every
-    // module from here on joins before it is accepted, and the certificate —
-    // thousands of independent generated theorems — is the point.
-    elab.set_kernel_workers(
-        kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+
+    // Open or fork the verdict store before loading modules so resident
+    // requests reuse the daemon's parsed store and shared Merkle worlds.
+    let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&cache, daemon) {
+        (Some(dir), Some(d)) => {
+            let (scope, store) = (d.open_cache)(dir, err);
+            (Some(scope), Some(store))
+        }
+        (Some(dir), None) => {
+            let (store, rejected) = heather_cache::Cache::open(dir.clone());
+            if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+                let _ = writeln!(err, "{msg}");
+            }
+            (None, Some(Arc::new(store)))
+        }
+        (None, _) => (None, None),
+    };
+    let gate: Arc<dyn heather_elab::gate::KernelGate> = match (&verdicts, daemon) {
+        (Some(store), _) => Arc::clone(store) as Arc<dyn heather_elab::gate::KernelGate>,
+        (None, Some(d)) => Arc::new(d.in_process_cache.fork()),
+        (None, None) => Arc::new(heather_cache::Cache::in_process()),
+    };
+
+    // What the reads answered on an earlier compile over this store, kept
+    // beside its images (`answers.rs`): keyed by this build, the sources
+    // below and the text of every module a read stands on.
+    let answers = answers::Answers::new(
+        cache.as_deref(),
+        SUPPORT.iter().map(|&(name, _, src)| (name, src)).chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
     );
-    // Observation only: the collector changes no judgment, no fuel, and no
-    // cache entry, and stays off unless `--item-timings` names a file. Turning
-    // it on here rather than at the certificate separates a module actually
-    // elaborated (a cache miss, or the root source) from the generated
-    // certificate by the `module` column.
-    if let Some(path) = &timings {
+
+    // Validate any source modules that shadow bundled names up front, and
+    // build the ordered `(module, lint_profile, is_bundled)` list + keys.
+    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+    let bundled_mods = bundled_modules();
+    let b_hashes = bundled_hashes();
+    let mut to_load: Vec<(loader::Module, LintProfile, bool)> = Vec::with_capacity(bundled_mods.len() + sources.len());
+    let mut keys: Vec<(String, [u8; 32])> = Vec::with_capacity(bundled_mods.len() + sources.len());
+    for (m, &h) in bundled_mods.into_iter().zip(b_hashes.iter()) {
+        let profile = bundled_profile(&m);
+        keys.push((m.name.clone(), h));
+        to_load.push((m, profile, true));
+    }
+    let base_len = to_load.len();
+    for (module, &h) in sources.iter().zip(source_hashes.iter()) {
+        if let Some((_, _, bundled_src)) = SUPPORT.iter().find(|(name, _, _)| *name == module.name) {
+            if module.src != *bundled_src {
+                return Err(format!("source module `{}` differs from the compiler's bundled proof library", module.name));
+            }
+        } else {
+            let profile = module.lint_profile_with(stdlib_dir.as_deref());
+            keys.push((module.name.clone(), h));
+            to_load.push((module.clone(), profile, false));
+        }
+    }
+
+    let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
+        // Local `--timings` path: enable instrumentation before loading modules
+        // so module replay phases (`image_decode_ns`, `image_recheck_ns`) are attributed.
+        let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
+        elab.set_kernel_workers(
+            kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+        );
         elab.enable_item_timings();
-        // Live from here: a build killed at the CPU rail leaves the rows of
-        // every scope that closed and, beside them, the ones still open.
         heather_elab::stats::live_table(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        // The same opt-in also turns on the value-machine counters (the
-        // TSV's last four columns) and, under the `value-metrics` feature,
-        // the typing seam's conversion-miss sampler with its item column
-        // (issues/conv-miss-sampler-item-attribution.md), written beside
-        // the table. Without the feature the report is empty and no file
-        // is written.
-        //
-        // Not with a worker pool, though: the collector is an `Rc` this
-        // elaborator owns and the profiled checker entry points want, so
-        // having one pins the kernel gate to this thread
-        // (`docs/kernel/parallel-kernel-gate-design.md` §4). Asking for both used to
-        // mean silently getting neither — the serial gate, wearing the
-        // parallel flag — so the flag wins and the four value-machine columns
-        // go empty, out loud.
         if elab.kernel_workers() == 1 {
             elab.enable_value_metrics();
         } else {
-            eprintln!(
+            let _ = writeln!(
+                err,
                 "--kernel-workers {}: value-machine columns off (the collector is per-elaborator)",
                 elab.kernel_workers(),
             );
         }
-    }
-    // The run row these commands never wrote: `heather check` has opened a
-    // `Run` scope since the layer landed, so the two native commands reported
-    // per-declaration and per-module rows with nothing to total them against
-    // (`issues/perf-instrumentation-consolidation.md`, 2026-09-11).
-    let run_scope = timings
-        .as_ref()
-        .map(|_| heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
-    // `--cache-dir` names both halves of the cache `heather check --cache`
-    // keeps under one directory: the semantic image store the session reads,
-    // and the declaration-verdict store (docs/infrastructure/cache-v1-design.md §6) that
-    // vouches for a replayed image's stored definitions. Until 2026-09-17
-    // only the first half was wired here, so every build re-kernel-checked
-    // all of the bundled proof library's bindings before it looked at the
-    // user's function — ~25 s of a debug-profile build, and ~150 of the
-    // suite's ~220 CPU-s across the four native integration binaries.
-    //
-    // Since 2026-09-23 the gate stays on for the user's sources and the
-    // generated certificate too (it was sealed to `NoGate` before them). The
-    // generator and the elaborator still run on every build — only the
-    // kernel's re-check of a term it already accepted is skipped, and the
-    // key is the elaborated term with its dependencies' interfaces
-    // (docs/infrastructure/cache-v1-design.md §5), so any change to what the generator or
-    // elaborator emits is a new key and a real check, and a changed kernel
-    // discards the store.
-    let verdicts = cache.as_ref().map(|dir| {
-        let (store, rejected) = heather_cache::Cache::open(dir.clone());
-        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-            eprintln!("{msg}");
-        }
-        Arc::new(store)
-    });
-    // Without a directory, the verdicts of this process alone
-    // (`Cache::in_process`): a module loaded into a second world is not
-    // checked a second time.
-    let gate = verdicts.clone().unwrap_or_else(|| Arc::new(heather_cache::Cache::in_process()));
-    elab.set_gate(gate as Arc<dyn heather_elab::gate::KernelGate>);
-    // What the reads answered on an earlier compile over this store, kept
-    // beside its images (`answers.rs`): keyed by this build, the sources
-    // below and the text of every module a read stands on.
-    let answers = answers::Answers::new(cache.as_deref(),
-        SUPPORT.iter().map(|&(name, _, src)| (name, src)).chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))));
-    let mut session = SemanticSession::new(cache).with_freshness(freshness);
-    for module in bundled_modules() {
-        check_module(&mut elab, &mut session, &module)?;
-    }
-    for module in &sources {
-        if let Some((_, _, bundled)) = SUPPORT.iter().find(|(name, _, _)| *name == module.name) {
-            if module.src != *bundled {
-                return Err(format!("source module `{}` differs from the compiler's bundled proof library", module.name));
+        let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
+        elab.set_gate(Arc::clone(&gate));
+        let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+        for (module, profile, is_bundled) in &to_load {
+            if *is_bundled {
+                check_module_to(&mut elab, &mut session, module, *profile, err)?;
+            } else {
+                check_file_to(&mut elab, &mut session, module, *profile, err)?;
             }
-        } else {
-            check_file(&mut elab, &mut session, module)?;
         }
-    }
+        (elab, session, run_scope)
+    } else {
+        let (elab, session) = load_prefix_and_modules(
+            daemon,
+            cache.as_deref(),
+            &cache_scope,
+            freshness,
+            kernel_workers,
+            Arc::clone(&gate),
+            &to_load,
+            &keys,
+            base_len,
+            err,
+        )?;
+        (elab, session, None)
+    };
     let prefix = format!("{symbol}_native");
     let source_name = format!("{root_name}::{function}");
     if program_only {
@@ -482,15 +859,26 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
         }
         write_new(&unchecked, text.as_bytes())?;
-        let checked = check_file(&mut elab, &mut session, &loader::Module { name: module, path: unchecked.clone(), src: text.clone() });
+        let checked = check_file_to(
+            &mut elab,
+            &mut session,
+            &loader::Module { name: module, path: unchecked.clone(), src: text.clone() },
+            LintProfile::Default,
+            err,
+        );
         drop(run_scope);
-        if let Some(store) = verdicts && let Err(err) = store.save() {
-            eprintln!("cache: could not write verdicts: {err}");
+        if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+            match (daemon, &cache_scope) {
+                (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+                _ => if let Err(e) = store.save() {
+                    let _ = writeln!(err, "cache: could not write verdicts: {e}");
+                },
+            }
         }
         checked?;
         write_new(&output, text.as_bytes())?;
         std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
-        println!("{}: `{symbol}` as a FunctionIR program of {} functions, its agreement checked", output.display(), program.functions.len());
+        let _ = writeln!(out, "{}: `{symbol}` as a FunctionIR program of {} functions, its agreement checked", output.display(), program.functions.len());
         return Ok(());
     }
     // A function runs only when it is marked: `runtime fn f` publishes its
@@ -559,7 +947,7 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
     // A program in the fragment that the lowering then refuses is a defect
     // of the lowering or its planner, never a reason to certify it another
     // way.
-    let compiled = verified::compile(&elab, &answers, &prefix, &format!("{prefix}_certificate"), &shape, explain)
+    let compiled = verified::compile(&elab, &answers, &prefix, &format!("{prefix}_certificate"), &shape, explain, out)
         .map_err(|why| format!("verified lowering: {why}"))?;
     let signature = heather_cli::linked::Signature { kinds, stack: compiled.room, results: match (&shape.sret, &shape.rest) {
         (Some((more, _)), _) => more + 1,
@@ -567,7 +955,7 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
         (None, None) => 1,
     } };
     let proof = compiled.text;
-    eprintln!("checking the lowering, source agreement, bytes and return certificate in {}", unchecked.display());
+    let _ = writeln!(err, "checking the lowering, source agreement, bytes and return certificate in {}", unchecked.display());
     let certificate_module = format!("{prefix}_certificate");
     // The certificate is a module like any other, and goes through the
     // session like one: a repeated build at the same compiler and sources
@@ -582,17 +970,26 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
         std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     }
     write_new(&unchecked, proof.as_bytes())?;
-    let checked = check_file(&mut elab, &mut session, &loader::Module {
-        name: certificate_module.clone(),
-        path: unchecked.clone(),
-        src: proof.clone(),
-    });
+    let checked = check_file_to(
+        &mut elab,
+        &mut session,
+        &loader::Module {
+            name: certificate_module.clone(),
+            path: unchecked.clone(),
+            src: proof.clone(),
+        },
+        LintProfile::Default,
+        err,
+    );
     drop(run_scope);
     // Written whether or not the certificate was accepted: every entry is a
     // declaration the kernel did accept.
-    if let Some(store) = verdicts {
-        if let Err(err) = store.save() {
-            eprintln!("cache: could not write verdicts: {err}");
+    if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+        match (daemon, &cache_scope) {
+            (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+            _ => if let Err(e) = store.save() {
+                let _ = writeln!(err, "cache: could not write verdicts: {e}");
+            },
         }
     }
     // A refused certificate is the case worth attributing, so the table is
@@ -606,7 +1003,7 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
         if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
             let beside = path.with_extension("conv-miss.txt");
             std::fs::write(&beside, report).map_err(|e| format!("{}: {e}", beside.display()))?;
-            eprintln!("conversion-miss report in {}", beside.display());
+            let _ = writeln!(err, "conversion-miss report in {}", beside.display());
         }
     }
     checked?;
@@ -614,9 +1011,9 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
     // The answers the certificate stands on, now that it has checked: a
     // read that went into a refused one is never remembered.
     let (remembered, evaluated) = answers.counts();
-    eprintln!("reads: {remembered} answered from the store, {evaluated} evaluated");
-    if let Err(err) = answers.save() {
-        eprintln!("cache: could not write the reads' answers: {err}");
+    let _ = writeln!(err, "reads: {remembered} answered from the store, {evaluated} evaluated");
+    if let Err(e) = answers.save() {
+        let _ = writeln!(err, "cache: could not write the reads' answers: {e}");
     }
     write_new(&certificate, proof.as_bytes())?;
     std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
@@ -627,9 +1024,9 @@ fn compile(args: &[String], program_only: bool) -> Result<(), String> {
         exported.push((entry.symbol.clone(), signature, *at));
     }
     write_new(&output, program_assembly(&exported, &compiled.bytes).as_bytes())?;
-    println!("{}: {} certified program bytes, `{symbol}` at offset {}, its RET included", output.display(), compiled.bytes.len(), compiled.entry);
-    for (entry, _, at) in &exported[1..] { println!("  `{entry}`, a function of the same program, at offset {at}"); }
-    println!("certificate: {}", certificate.display());
+    let _ = writeln!(out, "{}: {} certified program bytes, `{symbol}` at offset {}, its RET included", output.display(), compiled.bytes.len(), compiled.entry);
+    for (entry, _, at) in &exported[1..] { let _ = writeln!(out, "  `{entry}`, a function of the same program, at offset {at}"); }
+    let _ = writeln!(out, "certificate: {}", certificate.display());
     Ok(())
 }
 
@@ -675,8 +1072,19 @@ fn bundled_profile(module: &loader::Module) -> LintProfile {
 }
 
 fn check_module(elab: &mut Elaborator, session: &mut SemanticSession, module: &loader::Module) -> Result<(), String> {
-    let outcome = session.check(elab, module, bundled_profile(module));
-    for notice in outcome.notices { eprintln!("{notice}"); }
+    let mut stderr = std::io::stderr();
+    check_module_to(elab, session, module, bundled_profile(module), &mut stderr)
+}
+
+fn check_module_to(
+    elab: &mut Elaborator,
+    session: &mut SemanticSession,
+    module: &loader::Module,
+    profile: LintProfile,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    let outcome = session.check(elab, module, profile);
+    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
     if outcome.errors.is_empty() { Ok(()) } else {
         Err(outcome.errors.iter().map(|e| e.render(&module.src)).collect::<Vec<_>>().join("\n"))
     }
@@ -685,8 +1093,19 @@ fn check_module(elab: &mut Elaborator, session: &mut SemanticSession, module: &l
 /// [`check_module`] for a module that is a file on disk: its diagnostics
 /// name the file, with the offending line quoted.
 pub(crate) fn check_file(elab: &mut Elaborator, session: &mut SemanticSession, module: &loader::Module) -> Result<(), String> {
-    let outcome = session.check(elab, module, module.lint_profile());
-    for notice in outcome.notices { eprintln!("{notice}"); }
+    let mut stderr = std::io::stderr();
+    check_file_to(elab, session, module, module.lint_profile(), &mut stderr)
+}
+
+pub(crate) fn check_file_to(
+    elab: &mut Elaborator,
+    session: &mut SemanticSession,
+    module: &loader::Module,
+    profile: LintProfile,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
+    let outcome = session.check(elab, module, profile);
+    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
     if outcome.errors.is_empty() { Ok(()) } else {
         let file = module.path.display().to_string();
         Err(outcome.errors.iter().map(|e| e.render_snippet(&module.src, &file)).collect::<Vec<_>>().join("\n"))

@@ -102,15 +102,28 @@ pub fn load(root: &Path, search: &[PathBuf]) -> Result<Vec<Module>, LoadError> {
 /// copy would otherwise stand in for files the program's author can't tell
 /// apart.
 pub fn load_providing(root: &Path, search: &[PathBuf], provided: &[&str]) -> Result<Vec<Module>, LoadError> {
+    let (modules, _) = load_providing_cached(root, search, provided, None)?;
+    Ok(modules)
+}
+
+/// [`load_providing`], optionally backed by a [`ResidentScanCache`] and
+/// returning each module's SHA-256 source hash alongside the modules.
+pub fn load_providing_cached(
+    root: &Path,
+    search: &[PathBuf],
+    provided: &[&str],
+    resident: Option<&mut ResidentScanCache>,
+) -> Result<(Vec<Module>, Vec<[u8; 32]>), LoadError> {
+    let none = HashMap::new();
     let mut w = Walk {
         search,
         below_files: None,
         below_dirs: Vec::new(),
-        overlays: &HashMap::new(),
+        overlays: &none,
         provided,
         done: HashMap::new(),
         scan_cache: HashMap::new(),
-        resident: None,
+        resident,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
@@ -120,7 +133,60 @@ pub fn load_providing(root: &Path, search: &[PathBuf], provided: &[&str]) -> Res
         common: None,
     };
     w.visit(root)?;
-    Ok(w.out)
+    let hashes = if w.src_hashes.len() == w.out.len() {
+        w.src_hashes
+    } else {
+        w.out.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect()
+    };
+    Ok((w.out, hashes))
+}
+
+/// Load the modules named by `extra` (and their closures) FIRST, then `root`
+/// (and any remaining modules in its closure), returning `(modules, src_hashes,
+/// extra_prefix_len)`. Because `extra` is independent of `root`, every caller
+/// sharing `extra` (e.g. `write-elf`'s `WRITE_ELF_IMPORTS`) gets an identical
+/// prefix `0..extra_prefix_len` that a resident snapshot cache can share.
+pub fn load_extra_then_cached(
+    root: &Path,
+    search: &[PathBuf],
+    extra: &[&str],
+    resident: Option<&mut ResidentScanCache>,
+) -> Result<(Vec<Module>, Vec<[u8; 32]>, usize), LoadError> {
+    let from = root
+        .canonicalize()
+        .map_err(|e| LoadError::at(format!("cannot read `{}`: {e}", root.display()), root))?;
+    let none = HashMap::new();
+    let mut w = Walk {
+        search,
+        below_files: None,
+        below_dirs: Vec::new(),
+        overlays: &none,
+        provided: &[],
+        done: HashMap::new(),
+        scan_cache: HashMap::new(),
+        resident,
+        stack: Vec::new(),
+        out: Vec::new(),
+        imports: Vec::new(),
+        raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
+        by_name: HashMap::new(),
+        common: None,
+    };
+    for module in extra {
+        match w.resolve(module, &from) {
+            Ok(path) => w.visit(&path)?,
+            Err(Unresolved::Missing(e) | Unresolved::Refused(e)) => return Err(e),
+        }
+    }
+    let extra_len = w.out.len();
+    w.visit(&from)?;
+    let hashes = if w.src_hashes.len() == w.out.len() {
+        w.src_hashes
+    } else {
+        w.out.iter().map(|m| heather_cache::sha256::sha256(m.src.as_bytes())).collect()
+    };
+    Ok((w.out, hashes, extra_len))
 }
 
 /// Load `root`'s closure, then the modules named by `extra` (resolved as

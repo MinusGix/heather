@@ -718,11 +718,14 @@ fn reflected_word_program_is_current() {
     let root = showcase::repo_root();
     let dir = scratch("reflect");
     let output = dir.join("native_tool_words_program.hthr");
-    let result = Command::new(env!("CARGO_BIN_EXE_heather"))
-        .current_dir(&root)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
+    cmd.current_dir(&root)
         .args(["reflect", "lib/native/native_tool_words.hthr", "raise_letter", "-o"]).arg(&output)
-        .arg("--cache-dir").arg(showcase::cli_check_images())
-        .output().unwrap();
+        .arg("--cache-dir").arg(showcase::cli_check_images());
+    if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
+        cmd.arg("--accept-stale-images");
+    }
+    let result = cmd.output().unwrap();
     assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
     assert!(!output.with_extension("unchecked.hthr").exists(), "no unchecked module is left");
     let written = std::fs::read_to_string(&output).unwrap();
