@@ -50,7 +50,7 @@ impl Projections<'_> {
     pub(crate) fn declaring_classes(&self, name: &str) -> Vec<(String, Rc<traits::ClassInfo>)> {
         let owners = self.traits.classes_declaring(name);
         if owners.iter().all(|(key, info)| self.key_of(&info.name).as_deref() == Some(key.as_str())) {
-            return owners;
+            return owners.to_vec();
         }
         let reached: std::collections::HashSet<String> = self
             .traits
@@ -59,10 +59,11 @@ impl Projections<'_> {
             .flat_map(|(_, info)| info.ancestors.iter().filter_map(|a| self.key_of(&a.name)).collect::<Vec<_>>())
             .collect();
         owners
-            .into_iter()
+            .iter()
             .filter(|(key, info)| {
                 self.key_of(&info.name).as_deref() == Some(key.as_str()) || reached.contains(key)
             })
+            .cloned()
             .collect()
     }
 

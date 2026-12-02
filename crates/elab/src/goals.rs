@@ -10,9 +10,9 @@ use heather_kernel::rc::Rc;
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
-use heather_kernel::subst::{GlobalEntry, GlobalSubst};
+use heather_kernel::subst::{GlobalEntry, GlobalSubst, global_var_bound_tm};
 use heather_kernel::term::{
-    CtxBase, GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, Term, Type,
+    CtxBase, GlobalBinding, GlobalCtx, GlobalRef, GlobalVar, LocalCtx, LocalSubst, Term, Type,
 };
 use heather_syntax::Span;
 
@@ -98,6 +98,25 @@ struct Transparent {
     psi_cx: LocalCtx,
     psi_ty: Rc<Type>,
     psi_body: Rc<Term>,
+}
+
+/// A transparent goal slot captured in committed-Ψ coordinates so a memoized
+/// tactic proof can re-allocate the same named atom list in another attempt.
+#[derive(Clone)]
+pub(crate) struct CapturedSlot {
+    names: crate::spine::Binders,
+    psi_cx: LocalCtx,
+    psi_ty: Type,
+    level: Level,
+    psi_body: Term,
+}
+
+/// A tactic proof term whose only `GlobalRef::Var` references (if any) are
+/// `0..slots.len()` pointing into [`Self::slots`].
+#[derive(Clone)]
+pub(crate) struct CapturedProof {
+    term: Term,
+    slots: Vec<CapturedSlot>,
 }
 
 /// Where [`GoalArena::allocate_transparent`] put a value.
@@ -579,6 +598,78 @@ impl GoalArena {
         });
         self.delta_world.borrow_mut().take();
         Named::Slot(self.reference(k, &cx.gamma))
+    }
+
+    /// Capture `term` in committed-Ψ coordinates if every `GlobalRef::Var` it
+    /// mentions is a `GoalState::Transparent` slot of this arena. Returns
+    /// `None` if `term` references any non-transparent goal.
+    pub(crate) fn capture_transparent(&self, term: &Term) -> Option<CapturedProof> {
+        if global_var_bound_tm(&Rc::new(term.clone())) == 0 {
+            return Some(CapturedProof { term: term.clone(), slots: Vec::new() });
+        }
+        let goals = self.entries.borrow();
+        let mut slot_indices: Vec<usize> = Vec::new();
+        let remapped = term.reindex_global(&mut |r| match r {
+            GlobalRef::Const(_) => Some(r),
+            GlobalRef::Var(i) => {
+                if i >= self.base {
+                    return None;
+                }
+                let k = (self.base - 1 - i) as usize;
+                goals.get(k)?.state.transparent()?;
+                let pos = match slot_indices.iter().position(|&old_k| old_k == k) {
+                    Some(p) => p,
+                    None => {
+                        let p = slot_indices.len();
+                        slot_indices.push(k);
+                        p
+                    }
+                };
+                Some(GlobalRef::Var(pos as u32))
+            }
+        })?;
+        let slots = slot_indices
+            .into_iter()
+            .map(|k| {
+                let g = &goals[k];
+                let named = g.state.transparent().expect("transparent checked above");
+                CapturedSlot {
+                    names: g.cx.names.clone(),
+                    psi_cx: named.psi_cx.clone(),
+                    psi_ty: (*named.psi_ty).clone(),
+                    level: g.level.clone(),
+                    psi_body: (*named.psi_body).clone(),
+                }
+            })
+            .collect();
+        Some(CapturedProof { term: remapped, slots })
+    }
+
+    /// Replay a [`CapturedProof`] into this arena, re-allocating its
+    /// transparent slots (or inlining them when the arena is frozen/inline).
+    /// Returns `Err(())` only if slot allocation requested a declaration restart.
+    pub(crate) fn replay_transparent(&self, captured: &CapturedProof) -> Result<Term, ()> {
+        if captured.slots.is_empty() {
+            return Ok(captured.term.clone());
+        }
+        let mut entries = Vec::with_capacity(captured.slots.len());
+        for slot in &captured.slots {
+            let mut slot_cx = Cx::empty();
+            slot_cx.gamma = slot.psi_cx.shift_global(self.base);
+            slot_cx.names = slot.names.clone();
+            let ty = slot.psi_ty.shift_global(self.base);
+            let val = slot.psi_body.shift_global(self.base);
+            let replacement = match self.allocate_transparent(&slot_cx, ty, slot.level.clone(), val.clone()) {
+                Named::Slot(t) => t,
+                Named::Inline => val,
+                Named::Restart => return Err(()),
+            };
+            entries.push(GlobalEntry::Tm(Rc::new(replacement)));
+        }
+        // `GlobalSubst::entries` is outermost-first (`entries[n - 1 - pos]`
+        // answers `GlobalRef::Var(pos)`).
+        entries.reverse();
+        Ok(captured.term.apply_global(&GlobalSubst { entries }))
     }
 
     /// A restart has been requested: this attempt is discarded whatever it

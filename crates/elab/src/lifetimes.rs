@@ -657,6 +657,39 @@ pub(crate) struct Memos {
     /// Keyed as [`Memos::scope_memo`] is, and by the length. Nothing here is
     /// semantic.
     pub(crate) collection_memo: RefCell<Vec<CollectionMemo>>,
+    /// Canonical `"module::Name"` -> committed absolute Ψ position, cached for
+    /// repeated `named_args` probes during reflection and tactics. Only `Some`
+    /// positions are stored, and cleared on any Ψ rollback.
+    pub(crate) canon_abs: RefCell<crate::layered::NameMap<String, usize>>,
+    /// Successful `bv_omega` and `omega` proofs cached by context and goal so
+    /// repeated elaborations of a `decreases` / `runtime fn` body (and repeated
+    /// inner obligations inside `bv_omega`) reuse the already-constructed proof
+    /// term (still kernel-checked through `allocate_proved`). Cleared on any Ψ
+    /// rollback.
+    pub(crate) omega_memo: RefCell<Vec<OmegaMemoEntry>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OmegaMemoKind {
+    BvOmega,
+    Omega { diseq_split: bool },
+}
+
+#[derive(Clone)]
+pub(crate) struct OmegaMemoEntry {
+    pub(crate) kind: OmegaMemoKind,
+    pub(crate) anchor: heather_kernel::term::GlobalMark,
+    pub(crate) consts: usize,
+    pub(crate) sealed_len: usize,
+    pub(crate) withheld: Option<Rc<heather_kernel::term::Withheld>>,
+    pub(crate) gamma: LocalCtx,
+    pub(crate) names: Vec<String>,
+    pub(crate) aliases: Vec<(usize, Rc<Term>, Type, Level)>,
+    pub(crate) expected: Type,
+    pub(crate) level: Level,
+    pub(crate) proof: crate::goals::CapturedProof,
+    pub(crate) deps: Vec<String>,
+    pub(crate) reports: Vec<OmegaReport>,
 }
 
 /// One [`Memos::collection_memo`] entry: the dictionary's two fields read
@@ -712,12 +745,18 @@ impl Memos {
             scope_memo,
             // As `scope_memo`.
             collection_memo,
+            // Holds committed Ψ positions by canonical name.
+            canon_abs,
+            // Holds tactic proofs keyed by committed Ψ.
+            omega_memo,
         } = self;
         scope_memo.borrow_mut().clear();
         collection_memo.borrow_mut().clear();
         result_only_memo.borrow_mut().clear();
         named_type_memo.borrow_mut().clear();
         type_names.borrow_mut().clear();
+        canon_abs.borrow_mut().clear();
+        omega_memo.borrow_mut().clear();
     }
 }
 

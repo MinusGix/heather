@@ -1635,12 +1635,80 @@ impl Reifier<'_> {
         if self.elab.key_of("morphism::OrderedRingHom::zero_law").is_none() {
             return edges;
         }
-        let Some(carrier) = self.elab.spell_type_clean(self.cx, &self.ty) else {
+        let Some(hom_tag) = self.elab.types.inductive("morphism::OrderedRingHom").map(|i| i.tag) else {
             return edges;
         };
         let names = &self.cx.names;
+        // Pre-filter locals before calling `shift_local` or elaborating
+        // `OrderedRingHom::zero_law`: almost all locals in scope are carrier
+        // values, functions, or relation hypotheses, none of which can have
+        // type `OrderedRingHom<A, K>`.
+        let mut candidates = Vec::new();
+        for pos in (0..names.len()).rev() {
+            let name = &names[pos];
+            if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let raw_ty = &self.cx.gamma.entries[pos].ty;
+            let may_be_hom = match raw_ty.as_ref() {
+                Type::Sigma { .. } => self.elab.tag_of(raw_ty).is_none_or(|i| i.tag == hom_tag),
+                Type::El { tm, .. } => {
+                    if let Some(ind) = self.elab.tag_of(raw_ty) {
+                        ind.tag == hom_tag
+                    } else if let Some((crate::gendefs::GenDef::TyCodeFn(tag), _)) = self.elab.gen_app_of(tm) {
+                        tag == hom_tag
+                    } else if let Term::GlobalTm { var, .. } = &**tm
+                        && let Some(crate::gendefs::GenDef::TyCode(tag)) = self.elab.gen_def_of(*var)
+                    {
+                        tag == hom_tag
+                    } else {
+                        // A spine headed by a local variable (or projections off
+                        // one, like `K.lt(a, b)`) is permanently neutral and
+                        // cannot reduce to `OrderedRingHom`.
+                        let mut head = tm.as_ref();
+                        loop {
+                            head = match head {
+                                Term::App { fun, .. }
+                                | Term::AppAt { fun, .. }
+                                | Term::UApp { fun, .. }
+                                | Term::CtxApp { fun, .. }
+                                | Term::TyApp { fun, .. } => fun,
+                                Term::Fst { pair, .. }
+                                | Term::FstAt { pair }
+                                | Term::Snd { pair, .. }
+                                | Term::SndAt { pair } => pair,
+                                _ => break,
+                            };
+                        }
+                        if matches!(head, Term::Var(_)) {
+                            false
+                        } else {
+                            let (_, shifted_ty, _) = self.elab.local(self.cx, pos);
+                            match self.elab.goal_oracle().bounded(64).whnf_type(&self.cx.gamma, &shifted_ty) {
+                                Ok(w @ Type::Sigma { .. }) => self.elab.tag_of(&w).is_none_or(|i| i.tag == hom_tag),
+                                Ok(_) => false,
+                                Err(_) => true,
+                            }
+                        }
+                    }
+                }
+                _ => false,
+            };
+            if may_be_hom {
+                candidates.push(pos);
+            }
+        }
+        if candidates.is_empty() {
+            return edges;
+        }
+        let Some(carrier) = self.elab.spell_type_clean(self.cx, &self.ty) else {
+            return edges;
+        };
         let mut sources: Vec<String> = Vec::new();
         for pos in 0..names.len() {
+            if !matches!(self.cx.gamma.entries[pos].ty.as_ref(), Type::Pi { .. }) {
+                continue;
+            }
             let (_, ty, _) = self.elab.local(self.cx, pos);
             if let Type::Pi { dom, cod, .. } = &ty
                 && **cod == self.ty.shift_local(1)
@@ -1653,12 +1721,8 @@ impl Reifier<'_> {
         if sources.is_empty() {
             return edges;
         }
-        for pos in (0..names.len()).rev() {
+        for pos in candidates {
             let name = &names[pos];
-            let (_, ty, _) = self.elab.local(self.cx, pos);
-            if matches!(ty, Type::Pi { .. }) || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                continue;
-            }
             for source in &sources {
                 let written = format!("morphism::OrderedRingHom::zero_law<{source}, {carrier}>({name})");
                 let Some((_, ty, _)) = parse_expr(&written)
