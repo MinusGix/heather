@@ -238,9 +238,12 @@ record Diseq { proof: Expr, name: String, lhs: Handle, rhs: Handle, sides: Node2
 // `by` is the caller's premise tactic (`grind_by`), run at a premise
 // nothing else proves (§11.6); it travels with the laws because every
 // premise is proved where they are. `theory` is the references of the
-// carriers `omega` decides (`Nat`, `Int`), empty where `omega` is not
-// loaded, which turns the theory exchange off (§17).
-record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef, by: Option<Tac<Expr>>, theory: List<Nat> }
+// carriers the theory exchange works at (`Nat`, `Int`), empty where neither
+// `omega` nor `ring` is loaded, which turns the exchange off (§17); `omega`
+// says whether `omega` is loaded; `ring` is the references of the products
+// (`Nat::mul`, `Int::mul`) where `ring` is loaded, empty where it is not
+// (§17.1).
+record GrindLaws { trans: GlobalRef, sym: GlobalRef, cong: GlobalRef, congr: GlobalRef, congr_fun: GlobalRef, rfl: GlobalRef, defn: GlobalRef, fals: GlobalRef, false_elim: GlobalRef, exfalso: GlobalRef, succ_inj: GlobalRef, congr_dep: GlobalRef, by: Option<Tac<Expr>>, theory: List<Nat>, omega: Bool, ring: List<Nat> }
 
 // What constructors and disequalities have given (docs/tactics/grind-design.md §14):
 // the laws a proof cites, `Succ`'s reference, the goal a disjointness proves (under the binders the
@@ -1878,21 +1881,34 @@ fn law(name: String) → Tac<GlobalRef> { lookup(name).or_fail("grind: `" ++ nam
 
 fn ref_ids(c: Checked<GlobalRef>) → List<Nat> { match c { Accepted(r) => [r.id], Refused(_) => [] } }
 
-// The carriers `omega` decides, by the references `View` names them with,
-// where `omega`'s certificate library is loaded (the `Arith` request needs
-// it); none where it is not.
-fn theory_carriers() → Tac<List<Nat>> {
-    lookup("omega::nat_le_of_not_not_le").bind(λ o => match o {
+// Which deciders the theory exchange has (§17, §17.1): `omega` where its
+// certificate library is loaded (the `Arith` request needs it), `ring`
+// where its is (`RingEq` needs it), as the products a pair must mention to
+// be asked of it; and the carriers they are asked at, by the references
+// `View` names them with, none where neither is loaded.
+record Theories { carriers: List<Nat>, omega: Bool, ring: List<Nat> }
+
+fn loaded(c: Checked<GlobalRef>) → Bool { match c { Accepted(_) => True, Refused(_) => False } }
+
+fn ring_products(r: Checked<GlobalRef>) → Tac<List<Nat>> {
+    match r {
         Refused(_) => pure([]),
-        Accepted(_) => lookup("Nat").bind(λ n => lookup("Int").bind(λ i => pure(ref_ids(n) ++ ref_ids(i)))),
-    })
+        Accepted(_) => lookup("Nat::mul").bind(λ n => lookup("Int::mul").bind(λ i => pure(ref_ids(n) ++ ref_ids(i)))),
+    }
+}
+
+fn theory_carriers() → Tac<Theories> {
+    lookup("omega::nat_le_of_not_not_le").bind(λ o => lookup("ring::RingExpr::sound").bind(λ r => match loaded(o).or(loaded(r)) {
+        False => pure(Theories([], False, [])),
+        True => lookup("Nat").bind(λ n => lookup("Int").bind(λ i => ring_products(r).bind(λ ps => pure(Theories(ref_ids(n) ++ ref_ids(i), loaded(o), ps))))),
+    }))
 }
 
 fn grind_laws(by: Option<Tac<Expr>>) → Tac<GrindLaws> {
     law("trans").bind(λ t => law("sym").bind(λ s => law("cong").bind(λ c =>
     law("grind::congr").bind(λ cr => law("grind::congr_fun").bind(λ cf => law("tactic::rfl").bind(λ r => law("grind::defn").bind(λ d =>
     law("False").bind(λ f => law("grind::elim_false").bind(λ fe => law("grind::exfalso").bind(λ ex => law("grind::succ_inj").bind(λ si =>
-    law("grind::congr_dep").bind(λ cd => theory_carriers().bind(λ th => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by, th)))))))))))))))
+    law("grind::congr_dep").bind(λ cd => theory_carriers().bind(λ th => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by, th.carriers, th.omega, th.ring)))))))))))))))
 }
 
 // The names of the facts a path cites, by the same explanation the proof is.
@@ -1957,8 +1973,11 @@ fn say_used(fs: Facts, used0: List<String>, found: List<String>) → Tac<True> {
     let cited = fs.offered.filter(λ n => name_in(used, n));
     let needed = fs.offered.filter(λ n => name_in(used, n).not().and(name_in(found, n)));
     let unused = fs.offered.filter(λ n => name_in(used, n).not().and(name_in(found, n).not()));
-    let locals = used.filter(λ n => name_in(fs.offered, n).not().and(chars_same(n.chars, "omega".chars).not()));
-    let theory: String = match name_in(used, "omega") { True => ", and omega", False => "" };
+    let locals = used.filter(λ n => name_in(fs.offered, n).not().and(chars_same(n.chars, "omega".chars).not()).and(chars_same(n.chars, "ring".chars).not()));
+    let theory: String = match name_in(used, "omega") {
+        True => match name_in(used, "ring") { True => ", and omega and ring", False => ", and omega" },
+        False => match name_in(used, "ring") { True => ", and ring", False => "" },
+    };
     let hints: String = match cited { Nil => "none of the hints", Cons(_, _) => names_line(cited) };
     let rest: String = match locals { Nil => "", Cons(_, _) => ", and the locals " ++ names_line(locals) };
     let lurk: String = match needed { Nil => "", Cons(_, _) => "; not cited, but needed to find it: " ++ names_line(needed) };
@@ -2423,9 +2442,9 @@ fn read_relation_sides(l: GrindLaws, g: Graph, ls: List<LocalInfo>) → Tac<Grap
 // The statement `ty` by `omega`, over the goal's locals and the graph's
 // equations; `None` where `omega` is not loaded or does not prove it.
 fn by_omega(l: GrindLaws, g: Graph, ty: Handle) → Tac<Option<Expr>> {
-    match l.theory {
-        Nil => pure(None),
-        Cons(_, _) => theory_facts(l, g).bind(λ es => arith_at(ty, es).bind(λ c => match c {
+    match l.omega {
+        False => pure(None),
+        True => theory_facts(l, g).bind(λ es => arith_at(ty, es).bind(λ c => match c {
             Refused(_) => pure(None),
             Accepted(h) => pure(Some(Hd(h))),
         })),
@@ -2582,9 +2601,9 @@ fn by_tactic(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
 // `j < xs.update(i, f).len()`) is matched in the next round, and the waiting
 // instance, tried again, finds its equation among those `omega` is handed.
 fn by_omega_premise(l: GrindLaws, fs: Facts, ty: Handle) → Tac<Premised> {
-    match l.theory {
-        Nil => pure(Premised(fs, None, [], [])),
-        Cons(_, _) => read_relation(l, fs.g, ty).bind(λ g2 => on_closed(closed(with_graph(fs, g2)), λ f2 =>
+    match l.omega {
+        False => pure(Premised(fs, None, [], [])),
+        True => read_relation(l, fs.g, ty).bind(λ g2 => on_closed(closed(with_graph(fs, g2)), λ f2 =>
             by_omega(l, f2.g, ty).bind(λ om => match om {
                 Some(pf) => pure(Premised(f2, Some(pf), ["omega"], [])),
                 None => pure(Premised(f2, None, [], [])),
@@ -2921,8 +2940,14 @@ fn spelled(l: GrindLaws, fs: Facts, sp: SpellState) → Tac<SpellOut> {
 // pairs already asked (by node), and how many edges `omega` has given.
 // `read` says whether the relations among the locals and the goal have been
 // read into the graph yet: only once the graph is stuck, so a run that
-// closes without `omega` pays nothing for it.
-record ThState { left: Nat, tried: List<Node2>, joined: Nat, read: Bool }
+// closes without `omega` pays nothing for it. `ring` counts the pairs asked
+// of `ring` and the edges it gave (§17.1).
+record ThState { left: Nat, tried: List<Node2>, joined: Nat, read: Bool, ring: RingAsked }
+
+// How many argument pairs `ring` was asked, and how many it proved.
+record RingAsked { asked: Nat, gave: Nat }
+
+fn ring_plus(a: RingAsked, b: RingAsked) → RingAsked { RingAsked(a.asked + b.asked, a.gave + b.gave) }
 
 // How many theory passes a run may make, and how many argument pairs a pass
 // looks at.
@@ -2930,7 +2955,7 @@ fn grind_theory_passes() → Nat { 2 }
 
 fn grind_theory_pairs() → Nat { 24 }
 
-fn th_start() → ThState { ThState(grind_theory_passes(), [], 0, False) }
+fn th_start() → ThState { ThState(grind_theory_passes(), [], 0, False, RingAsked(0, 0)) }
 
 fn arg_of(g: Graph, n: Nat) → Option<Nat> { match app_parts(g, n) { Some(p) => Some(p.b), None => None } }
 
@@ -2965,25 +2990,82 @@ fn theory_pairs(g: Graph, tried: List<Node2>) → List<Node2> {
     concat_map(map_values(uses_index(g)), λ ns => group_pairs(g, ns, tried))
 }
 
-record Exchanged { fs: Facts, tried: List<Node2>, added: Nat }
+record Exchanged { fs: Facts, tried: List<Node2>, added: Nat, ring: RingAsked }
 
-// Ask `omega` for each pair's equation, with the graph's equations `es`,
-// at most `left` pairs; each proved is an edge.
-fn exchange(l: GrindLaws, fs: Facts, es: List<Expr>, ps: List<Node2>, tried: List<Node2>, left: Nat, added: Nat) → Tac<Exchanged> {
+// A pair's equation `ty`, with the graph's equations `es`: by `omega`, and
+// where `omega` is not loaded or did not prove it, by `ring` where `ring`
+// is loaded and a side mentions a product (§17.1). The proof, the
+// decider's name, and whether `ring` was asked.
+record PairProof { proof: Option<Handle>, by: String, ring: RingAsked }
+
+// How deep `mentions_product` looks: `a * c + b * c` has its products'
+// heads four applications down.
+fn grind_product_depth() → Nat { 6 }
+
+// Does node `n`'s term mention one of the products `ps` within `fuel`
+// applications? A side with no product is linear, and what `ring` would
+// prove of it `omega` already did.
+fn mentions_product(ps: List<Nat>, g: Graph, n: Nat, fuel: Nat) → Bool {
+    match fuel {
+        Zero => False,
+        Succ(f) => match g.eg.node(n) {
+            None => False,
+            Some(nd) => match nd.op {
+                GAtomOp(k) => match g.atoms.nth(k) {
+                    None => False,
+                    Some(ae) => match ae.key { KGlobal(id) => nat_in(ps, id), _ => False },
+                },
+                GAppOp => match nd.kids {
+                    Nil => False,
+                    Cons(x, rest) => match rest {
+                        Nil => mentions_product(ps, g, x, f),
+                        Cons(y, _) => mentions_product(ps, g, x, f).or(mentions_product(ps, g, y, f)),
+                    },
+                },
+                GDepOp(_) => False,
+            },
+        },
+    }
+}
+
+fn pair_by_ring(l: GrindLaws, g: Graph, p: Node2, ty: Handle, es: List<Expr>) → Tac<PairProof> {
+    match mentions_product(l.ring, g, p.a, grind_product_depth()).or(mentions_product(l.ring, g, p.b, grind_product_depth())) {
+        False => pure(PairProof(None, "", RingAsked(0, 0))),
+        True => ring_at(ty, es).bind(λ r => match r {
+            Refused(_) => pure(PairProof(None, "", RingAsked(1, 0))),
+            Accepted(h) => pure(PairProof(Some(h), "ring", RingAsked(1, 1))),
+        }),
+    }
+}
+
+fn pair_by(l: GrindLaws, g: Graph, p: Node2, ty: Handle, es: List<Expr>) → Tac<PairProof> {
+    match l.omega {
+        False => pair_by_ring(l, g, p, ty, es),
+        True => arith_at(ty, es).bind(λ r => match r {
+            Refused(_) => pair_by_ring(l, g, p, ty, es),
+            Accepted(h) => pure(PairProof(Some(h), "omega", RingAsked(0, 0))),
+        }),
+    }
+}
+
+// Ask for each pair's equation (`pair_by`), with the graph's equations
+// `es`, at most `left` pairs; each proved is an edge named after its
+// decider.
+fn exchange(l: GrindLaws, fs: Facts, es: List<Expr>, ps: List<Node2>, tried: List<Node2>, left: Nat, added: Nat, ra: RingAsked) → Tac<Exchanged> {
     match left {
-        Zero => pure(Exchanged(fs, tried, added)),
+        Zero => pure(Exchanged(fs, tried, added, ra)),
         Succ(lf) => match ps {
-            Nil => pure(Exchanged(fs, tried, added)),
+            Nil => pure(Exchanged(fs, tried, added, ra)),
             Cons(p, rest) => shared(fs.g, λ g => match g.eg.same_class(p.a, p.b).or(node2_in(tried, p.a, p.b)) {
-                True => exchange(l, fs, es, rest, tried, left, added),
+                True => exchange(l, fs, es, rest, tried, left, added, ra),
                 False => arith_node(l.theory, g, p.a).bind(λ ar => match ar {
-                    False => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
+                    False => exchange(l, fs, es, rest, Cons(p, tried), lf, added, ra),
                     True => as_type(Equation(expr_at(g, p.a), expr_at(g, p.b))).bind(λ c => match c {
-                        Refused(_) => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
-                        Accepted(ty) => arith_at(ty, es).bind(λ r => match r {
-                            Refused(_) => exchange(l, fs, es, rest, Cons(p, tried), lf, added),
-                            Accepted(h) => exchange(l, with_graph(fs, Graph(g.eg.union(p.a, p.b, Fact(Hd(h), "omega", [], provs(g, [p.a, p.b]))), g.info, g.atoms)),
-                                es, rest, Cons(p, tried), lf, added + 1),
+                        Refused(_) => exchange(l, fs, es, rest, Cons(p, tried), lf, added, ra),
+                        Accepted(ty) => pair_by(l, g, p, ty, es).bind(λ pp => match pp.proof {
+                            None => exchange(l, fs, es, rest, Cons(p, tried), lf, added, ring_plus(ra, pp.ring)),
+                            Some(h) => exchange(l, with_graph(fs, Graph(g.eg.union(p.a, p.b, Fact(Hd(h), pp.by, [], provs(g, [p.a, p.b]))), g.info, g.atoms)),
+                                es, rest, Cons(p, tried), lf, added + 1, ring_plus(ra, pp.ring)),
                         }),
                     }),
                 }),
@@ -3003,21 +3085,42 @@ fn theory_read(l: GrindLaws, fs: Facts, gt: GoalAt, th: ThState) → Tac<Facts> 
     }
 }
 
+// The goal by `omega` with the graph's equations `es`, where it is loaded.
+fn goal_by_omega(l: GrindLaws, ty: Handle, es: List<Expr>) → Tac<Option<Handle>> {
+    match l.omega {
+        False => pure(None),
+        True => arith_at(ty, es).bind(λ c => match c { Accepted(h) => pure(Some(h)), Refused(_) => pure(None) }),
+    }
+}
+
 // One theory pass over a closed, stuck graph: the goal by `omega` with the
 // graph's equations, else the argument pairs' equations as edges.
 fn theory_pass(l: GrindLaws, fs0: Facts, gt: GoalAt, th: ThState) → Tac<TheoryOut> {
-    theory_read(l, fs0, gt, th).bind(λ fs => theory_facts(l, fs.g).bind(λ es => arith_at(gt.target, es).bind(λ c => match c {
-        Accepted(h) => pure(TheoryOut(Some(Hd(h)), Exchanged(fs, th.tried, 0))),
-        Refused(_) => exchange(l, fs, es, theory_pairs(fs.g, th.tried), th.tried, grind_theory_pairs(), 0).bind(λ ex => pure(TheoryOut(None, ex))),
+    theory_read(l, fs0, gt, th).bind(λ fs => theory_facts(l, fs.g).bind(λ es => goal_by_omega(l, gt.target, es).bind(λ c => match c {
+        Some(h) => pure(TheoryOut(Some(Hd(h)), Exchanged(fs, th.tried, 0, RingAsked(0, 0)))),
+        None => exchange(l, fs, es, theory_pairs(fs.g, th.tried), th.tried, grind_theory_pairs(), 0, RingAsked(0, 0)).bind(λ ex => pure(TheoryOut(None, ex))),
     })))
 }
 
-// The failure's line for the exchange: what `omega` gave.
-fn th_noted(fs: Facts, th: ThState) → Facts {
-    facts_note(fs, match th.joined {
-        Zero => Tried("omega", "proved neither the goal nor an equation between two classes' arguments (" ++ counted(th.tried.len(), "pair", "pairs") ++ " looked at), with the graph's equations"),
-        Succ(_) => Tried("omega", "gave " ++ counted(th.joined, "equation", "equations") ++ " between classes (" ++ counted(th.tried.len(), "pair", "pairs") ++ " looked at), and then not the goal"),
-    })
+// The failure's lines for the exchange: what `omega` gave, and what `ring`
+// gave of the pairs `omega` did not prove (§17.1).
+fn th_noted(l: GrindLaws, fs: Facts, th: ThState) → Facts {
+    let looked: String = counted(th.tried.len(), "pair", "pairs") ++ " looked at";
+    let by_omega: Facts = match l.omega {
+        False => fs,
+        True => facts_note(fs, match th.joined.sub(th.ring.gave) {
+            Zero => Tried("omega", "proved neither the goal nor an equation between two classes' arguments (" ++ looked ++ "), with the graph's equations"),
+            Succ(_) => Tried("omega", "gave " ++ counted(th.joined.sub(th.ring.gave), "equation", "equations") ++ " between classes (" ++ looked ++ "), and then not the goal"),
+        }),
+    };
+    let asked: String = match l.omega { True => " asked: those with a product omega did not prove", False => " with a product asked" };
+    match l.ring {
+        Nil => by_omega,
+        Cons(_, _) => facts_note(by_omega, match th.ring.gave {
+            Zero => Tried("ring", "proved no identity between two classes' arguments (" ++ counted(th.ring.asked, "pair", "pairs") ++ asked ++ "), with the graph's equations"),
+            Succ(_) => Tried("ring", "gave " ++ counted(th.ring.gave, "identity", "identities") ++ " between classes (" ++ counted(th.ring.asked, "pair", "pairs") ++ asked ++ "), and then not the goal"),
+        }),
+    }
 }
 
 // Close the graph; prove `l = r` from it, or instantiate the lemmas once
@@ -3035,7 +3138,7 @@ fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: Gri
             let theory_or_stuck = λ (at: Facts) (why: String) (spells2: Nat) (sp2: SpellState) => match l.theory {
                 Nil => stuck(at.g, at, gt, why),
                 Cons(_, _) => match th.left {
-                    Zero => stuck(at.g, th_noted(at, th), gt, why),
+                    Zero => stuck(at.g, th_noted(l, at, th), gt, why),
                     Succ(tl) => theory_pass(l, at, gt, th).bind(λ to => match to.proof {
                         Some(pf) => finish_with(report, at, ["omega"], [], pf),
                         None => match to.ex.added {
@@ -3043,12 +3146,12 @@ fn saturate(fuel: Nat, rounds: Nat, spells: Nat, done: Nat, report: Bool, l: Gri
                             // be terms a lemma's pattern meets.
                             Zero => match to.ex.fs.lemmas {
                                 Cons(_, _) => match to.ex.fs.g.info.len().same(at.g.info.len()) {
-                                    False => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined, True)),
-                                    True => stuck(to.ex.fs.g, th_noted(to.ex.fs, ThState(tl, to.ex.tried, th.joined, True)), gt, why),
+                                    False => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined, True, ring_plus(th.ring, to.ex.ring))),
+                                    True => stuck(to.ex.fs.g, th_noted(l, to.ex.fs, ThState(tl, to.ex.tried, th.joined, True, ring_plus(th.ring, to.ex.ring))), gt, why),
                                 },
-                                Nil => stuck(to.ex.fs.g, th_noted(to.ex.fs, ThState(tl, to.ex.tried, th.joined, True)), gt, why),
+                                Nil => stuck(to.ex.fs.g, th_noted(l, to.ex.fs, ThState(tl, to.ex.tried, th.joined, True, ring_plus(th.ring, to.ex.ring))), gt, why),
                             },
-                            Succ(_) => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined + to.ex.added, True)),
+                            Succ(_) => saturate(f, rounds, spells2, done, report, l, to.ex.fs, gt, sp2, ThState(tl, to.ex.tried, th.joined + to.ex.added, True, ring_plus(th.ring, to.ex.ring))),
                         },
                     }),
                 },

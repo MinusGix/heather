@@ -1363,10 +1363,7 @@ noise.
 
 **Not done.**
 
-- `ring` as a theory: a commutative-ring identity between two classes
-  (`(a + b) * c` and `a * c + b * c`) is `ring`'s, and the same exchange
-  would carry it; it needs a host request like `Arith` for `ring`
-  ([grind-ring-theory](../../issues/grind-ring-theory.md)).
+- `ring` as a theory: done in §17.1.
 - Pairs are chosen by congruence relevance only. An equation a lemma's
   pattern needs (a pattern's `0` against the graph's `x - x`) is not asked:
   that would be `omega` proposing equalities among all carrier classes,
@@ -1375,3 +1372,93 @@ noise.
   than 32 carrier equations hands the first 32 by class order.
 - The edge's `uses` is empty: `grind_report` names `omega`, not the graph
   facts `omega`'s proof leaned on.
+
+### 17.1 `ring` beside `omega` (2026-12-02)
+
+Issue: [grind-ring-theory](../../issues/grind-ring-theory.md). A
+commutative-ring identity between two classes' arguments
+(`f((a + b) * c) = f(a * c + b * c)`) is `ring`'s, not `omega`'s: `omega`
+reads a product of two variables as an atom, so `(a + b) * c` and
+`a * c + b * c` are two unrelated atoms to it. The exchange now has a
+second decider for the argument pairs.
+
+**The request.** `RingEq(goal, facts)` (`tactic.hthr`, request 42; not
+`Ring`, which as a constructor of `Req` shadowed the `Ring` class, so
+`Ring::falling` stopped resolving in every module importing `tactic`) is
+`Arith` with `ring` as the decider: the same `Host::arith_request` reifies
+the facts in the goal's scope and leaves out those below it or with an open
+hole, then keeps the ones that are equations at the goal's own carrier
+(`ring::fact_fits`; `ring(h, …)` refuses a hypothesis at another carrier,
+and reads no order), and elaborates `ring(__arith_fact_i, …)` (or bare
+`ring`) at the goal. `ring` reads no local of its own, so the facts are its
+whole context: grind hands it the graph's carrier equations, the same list
+`omega` gets (`theory_facts`), and `ring` combines those it needs with
+polynomial multipliers. Refused with `ring`'s message.
+
+**Which pairs.** `ring` is asked only in the pair half of a theory pass
+(`exchange`, through `pair_by`), and only for a pair that
+
+1. `omega` was asked and did not prove (or `omega` is not loaded);
+2. is at a carrier (`Nat`, `Int`: the pair must be `Infer`-able and
+   `View` to one, as before);
+3. has a side that mentions a product: `Nat::mul` or `Int::mul` as an atom
+   within six applications of the side's node (`mentions_product`, read off
+   the graph with no request). A side with no product is linear, and what
+   `ring` would prove of it `omega` already did;
+4. and only where `ring`'s certificate library is loaded
+   (`ring::RingExpr::sound`, looked up with `omega`'s at law time).
+
+The exchange is on where either decider is loaded (`GrindLaws.theory` is
+the carriers then); the goal question and a lemma's premise stay `omega`'s
+alone (`l.omega`). A proof is an edge named `ring`, so `grind_report` says
+"and ring" (or "and omega and ring").
+
+**Probes** (`lib/_tests/std/tactic/grind_ring_tests.hthr`):
+`distrib_cong` (the issue's goal), `int_square_cong`
+(`(a - b) * (a + b)` against `a * a - b * b` at `Int`), `graph_to_ring`
+(`x = a + b` reaches `ring` as a graph equation: `f(x * c) =
+f(a * c + b * c)`), `omega_and_ring` (one argument of `g` joined by each),
+`distrib_cong_report`; controls `not_identity` (`f((a + b) * c) =
+f(a * c + b)` stays apart, the failure carrying the exchange's `ring`
+line) and `linear_not_asked` (a pair `omega` proves and pairs with no
+product: `ring` asked none). In `grind_theory_tests`, which does not
+import `ring`, `distrib_without_ring` stays apart with `omega`'s line.
+
+**Failure.** Where `ring` is loaded, a stuck report has a second exchange
+line beside `omega`'s: "ring: proved no identity between two classes'
+arguments (k pairs asked: those with a product omega did not prove), with
+the graph's equations", or "gave n identities between classes (…), and
+then not the goal". `omega`'s line counts only the edges `omega` gave.
+
+**Cost, by shape.** Every run, closing ones too, pays one more `Lookup`
+at law time (three where `ring` is loaded: its products' references). A stuck run asks `ring` at most
+once per pair the filter lets through, so never more `RingEq` requests than
+`Arith` pair requests: at most `grind_theory_pairs()` (24) a pass and two
+passes. A stuck run whose argument pairs are all linear asks `ring` nothing:
+`grind_tests`, imported beside `ring`, makes no `RingEq` request in any of
+its 21 failing probes, and their refusals read as before apart from the
+`ring` line. Where `ring` is asked, a refused fact-free question is a small
+fraction of an `omega` question on the same pair; with facts it is a
+multiplier search whose size grows with the facts that share monomials
+with the pair's difference (capped by `ring`'s own candidate bound), and
+was the costly case: without the product filter, a two-place goal with
+seven carrier equations sent `ring` every pair `omega` refused (about fifty
+over two passes, each several `omega` questions' worth); with it, those
+with a product, about a quarter of them. On `grind_ring_tests` as a whole
+the `RingEq` requests (refused and proved) cost less than a fifth of the
+`Arith` ones.
+
+**Not done.**
+
+- The goal is not asked of `ring`, only argument pairs: a stuck goal that is
+  itself a ring identity over the graph's equations (`x * c = a * c + b * c`
+  from `x = a + b`) is `ring(h)`'s directly, and asking it there would add a
+  question to every stuck run at an equation goal.
+- A lemma's premise is not asked of `ring` (§11.2's rungs stay `omega`'s).
+- The product filter reads the pair's own nodes, not their classes: a pair
+  `(x, y)` whose classes hold the products only through locals
+  (`x = (a + b) * c`, `y = a * c + b * c`) is not asked.
+- Carriers are `omega`'s (`Nat`, `Int`). `ring` also proves `=` at a class
+  carrier (`BitVec`, through `CommRingOfInt`); a pair there is looked at and
+  not asked.
+
