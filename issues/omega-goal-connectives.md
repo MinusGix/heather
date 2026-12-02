@@ -1,6 +1,6 @@
 ---
 title: omega refuses a goal that is a disjunction, an implication or an equivalence of relations
-status: open
+status: closed
 labels: [omega,tactics,proofs]
 area: tactics
 created: 2026-12-02
@@ -28,3 +28,18 @@ nothing further, so `h: x < y ∨ x = y ∨ y < x` was read one level only, and
 Wanted: Lean's treatment — `∨`, `∧`, `¬`, `→`, `↔` of the relations omega
 reads, in the goal and in facts, by case analysis on decidable atoms, with the
 case splits bounded.
+
+## Log
+
+- 2026-12-02: Landed on branch `worktree-agent-aee25db687c67bafb`
+  (docs/tactics/omega-measure-reduction-design.md §29). Goals: `∨` by assuming
+  a deciding disjunct false (its excluded middle spelled from its sides:
+  `omega::nat_le_em` and siblings, `guard_em`, `em_and/em_or/em_not`), a
+  compound disjunct distributed/reassociated first, bounded at 16 clauses;
+  `↔` as two implications; `→` and `¬` of a connective introduce the domain;
+  `True` is `trivial`. Facts: `¬(P ∨ Q)`, `¬(P ∧ Q)`, `¬¬P`, `P → Q` split,
+  and a connective branch splits further (binders named by a hash of the split
+  fact, at most 4 deep). Probes and controls:
+  `lib/_tests/std/tactic/omega_connectives_tests.hthr`. Not read: a disjunct
+  with no decision this frontend writes (`xs = ys` at `List`), quantifiers,
+  `↔` facts, dependent arrows — no follow-on filed; none was asked for.
