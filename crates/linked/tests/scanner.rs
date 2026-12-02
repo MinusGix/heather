@@ -1218,8 +1218,22 @@ fn the_scanners_run_stops_where_the_lexer_stops() {
             for source in [line, changed.as_str()] {
                 refused += usize::from(!assert_run_by_the_scanner(source, &what));
                 let whole = lex_while(source, |_| true);
-                assert_eq!(plain(&whole), plain(&lex_while_scanned(scanner::token, source, |_| true)), "{what}: {source:?}");
-                for stop in 0..whole.len() {
+                let whole_ours = lex_while_scanned(scanner::token, source, |_| true);
+                if whole.len() != whole_ours.len()
+                    || !whole.iter().zip(&whole_ours).all(|(a, b)| a.kind == b.kind && a.span == b.span)
+                {
+                    assert_eq!(plain(&whole), plain(&whole_ours), "{what}: {source:?}");
+                }
+                // Check every stop position on ordinary lines; on multi-thousand-token
+                // generated data lines (e.g. bitblast arrays), check the first 32,
+                // last 16, and a uniform stride across the middle so the test stays
+                // O(L) instead of O(L^2) on 6,000-token lines.
+                let n = whole.len();
+                let stride = if n > 64 { (n / 32).max(1) } else { 1 };
+                for stop in 0..n {
+                    if n > 64 && stop >= 32 && stop + 16 < n && stop % stride != 0 {
+                        continue;
+                    }
                     let mut asked = 0;
                     let theirs = lex_while(source, |_| {
                         asked += 1;
@@ -1230,8 +1244,12 @@ fn the_scanners_run_stops_where_the_lexer_stops() {
                         asked += 1;
                         asked <= stop
                     });
-                    assert_eq!(plain(&theirs), plain(&ours), "{what}: {source:?} stopped at token {stop}");
-                    if stop + 1 < whole.len() {
+                    if theirs.len() != ours.len()
+                        || !theirs.iter().zip(&ours).all(|(a, b)| a.kind == b.kind && a.span == b.span)
+                    {
+                        assert_eq!(plain(&theirs), plain(&ours), "{what}: {source:?} stopped at token {stop}");
+                    }
+                    if stop + 1 < n {
                         let at = whole[stop].span.start;
                         assert_eq!(theirs.last().map(|tok| (tok.span.start, tok.span.end)), Some((at, at)), "{what}: {source:?} stopped at token {stop}");
                     }

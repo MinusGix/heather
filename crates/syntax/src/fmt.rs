@@ -15,7 +15,7 @@
 //! is normalized except for the spacing that needs [`crate::roles`].
 
 use crate::lexer::{lex, Tok, TokKind};
-use crate::parse_file;
+use crate::parser::parse_tokens;
 use crate::roles::{token_roles, TokenRole};
 use std::collections::HashMap;
 
@@ -42,7 +42,7 @@ pub fn format_source(src: &str) -> String {
         // byte level is exactly the kind of edit this module exists to avoid.
         return src.to_string();
     };
-    let roles = token_role_map(src, &toks);
+    let roles = token_role_map(&toks);
     let mut out = String::with_capacity(src.len());
 
     // Leading trivia: keep it, minus trailing blanks on each line.
@@ -128,8 +128,8 @@ fn clean_multiline(trivia: &str) -> String {
 /// The roles no [`TokKind`] determines, or `None` when the file does not parse —
 /// every `<` and `-` then falls to [`Gap::Keep`] rather than being guessed at,
 /// so an unparseable file is still formatted everywhere else.
-fn token_role_map(src: &str, toks: &[Tok]) -> Option<HashMap<usize, TokenRole>> {
-    let file = parse_file(src).ok()?;
+fn token_role_map(toks: &[Tok]) -> Option<HashMap<usize, TokenRole>> {
+    let file = parse_tokens(toks.to_vec()).ok()?;
     Some(token_roles(toks, &file))
 }
 

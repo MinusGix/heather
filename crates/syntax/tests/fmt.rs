@@ -10,6 +10,7 @@
 use heather_syntax::fmt::format_source;
 use heather_syntax::lexer::{lex, TokKind};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -37,6 +38,20 @@ fn corpus() -> Vec<PathBuf> {
     files
 }
 
+fn formatted_corpus() -> &'static [(PathBuf, String, String)] {
+    static FORMATTED: OnceLock<Vec<(PathBuf, String, String)>> = OnceLock::new();
+    FORMATTED.get_or_init(|| {
+        corpus()
+            .into_iter()
+            .map(|path| {
+                let src = std::fs::read_to_string(&path).unwrap();
+                let out = format_source(&src);
+                (path, src, out)
+            })
+            .collect()
+    })
+}
+
 fn kinds(src: &str) -> Vec<TokKind> {
     lex(src).expect("lexes").into_iter().map(|t| t.kind).collect()
 }
@@ -54,12 +69,10 @@ fn line_splits(src: &str) -> Vec<bool> {
 
 #[test]
 fn formatting_preserves_the_token_stream() {
-    for path in corpus() {
-        let src = std::fs::read_to_string(&path).unwrap();
-        let out = format_source(&src);
+    for (path, src, out) in formatted_corpus() {
         assert_eq!(
-            kinds(&out),
-            kinds(&src),
+            kinds(out),
+            kinds(src),
             "{}: formatting changed the token stream",
             path.display()
         );
@@ -68,12 +81,10 @@ fn formatting_preserves_the_token_stream() {
 
 #[test]
 fn formatting_moves_no_line_break() {
-    for path in corpus() {
-        let src = std::fs::read_to_string(&path).unwrap();
-        let out = format_source(&src);
+    for (path, src, out) in formatted_corpus() {
         assert_eq!(
-            line_splits(&out),
-            line_splits(&src),
+            line_splits(out),
+            line_splits(src),
             "{}: formatting moved a line break",
             path.display()
         );
@@ -82,10 +93,8 @@ fn formatting_moves_no_line_break() {
 
 #[test]
 fn formatting_is_idempotent() {
-    for path in corpus() {
-        let src = std::fs::read_to_string(&path).unwrap();
-        let once = format_source(&src);
-        assert_eq!(format_source(&once), once, "{}: formatting is not stable", path.display());
+    for (path, _, once) in formatted_corpus() {
+        assert_eq!(format_source(once), *once, "{}: formatting is not stable", path.display());
     }
 }
 
@@ -96,11 +105,10 @@ fn formatting_changes_only_whitespace() {
     fn squeeze(s: &str) -> String {
         s.chars().filter(|c| !c.is_whitespace()).collect()
     }
-    for path in corpus() {
-        let src = std::fs::read_to_string(&path).unwrap();
+    for (path, src, out) in formatted_corpus() {
         assert_eq!(
-            squeeze(&format_source(&src)),
-            squeeze(&src),
+            squeeze(out),
+            squeeze(src),
             "{}: formatting changed more than whitespace",
             path.display()
         );
