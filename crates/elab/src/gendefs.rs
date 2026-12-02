@@ -329,11 +329,6 @@ struct Holes<'a> {
     /// subject is scoped under.
     el: &'a Elaborator,
     g: u32,
-    /// The subject's context base and length, for [`strengthened_ty`]: a hole
-    /// hit `md` binders inside the subject is scoped `md` deeper than the
-    /// reference that will carry it.
-    base: CtxBase,
-    outer: u32,
     /// The definition's whole telescope, and how much of it is type
     /// parameters — the template spells parameter `i` as `Var(total - 1 - i)`
     /// at its own base depth.
@@ -517,7 +512,7 @@ impl Holes<'_> {
             && let Some(i) = self.hole(*v, md)
             && i < self.np
         {
-            let Some(here) = strengthened_ty(subject, self.base, self.outer, md) else {
+            let Some(here) = strengthened_ty(subject, md) else {
                 return self.stop("hole", "escapes-binder");
             };
             let Some(code) = crate::code::code_of(&here) else {
@@ -677,7 +672,7 @@ impl Holes<'_> {
         if let Term::Var(LocalVar(v)) = template
             && let Some(i) = self.hole(*v, md)
         {
-            let Some(here) = strengthened_tm(subject, self.base, self.outer, md) else {
+            let Some(here) = strengthened_tm(subject, md) else {
                 return self.stop("hole", "escapes-binder");
             };
             let here = Rc::new(here);
@@ -884,40 +879,24 @@ impl Holes<'_> {
     }
 }
 
-/// `t`, scoped in a context of `m + d` binders, as it is scoped in the first
-/// `m` alone; `None` when it mentions any of the innermost `d`.
+/// `t`, scoped `d` binders inside the subject, as it is scoped outside
+/// them (a hole hit `md` binders inside the subject is scoped `md` deeper
+/// than the reference that will carry it); `None` when it mentions any of
+/// the innermost `d`.
 ///
-/// [`crate::unification::strengthen_ty`]'s trick, keyed by the context's
-/// *length* rather than the context itself: the emission walk that produced
-/// `d` crosses binders without carrying their types, and the substitution
-/// only ever reads the length and the base.
-fn strengthened_ty(t: &Type, base: CtxBase, m: u32, d: u32) -> Option<Type> {
-    if d == 0 {
-        return Some(t.clone());
-    }
-    let s = t.apply_local(&drop_innermost(base, m, d));
-    (s.shift_local(d) == *t).then_some(s)
+/// The kernel's inverse shift, which keeps the strengthened copies of one
+/// node one node across a declaration's calls (`ShiftMemoScope`). A
+/// substitution dropping the `d` binders, checked by shifting back, built a
+/// fresh copy of the hole's whole subject per instance match, so a chain of
+/// `∃` matches whose predicates mention the previous witness doubled per
+/// level (issues/exists-chain-projection-types-copied.md).
+fn strengthened_ty(t: &Type, d: u32) -> Option<Type> {
+    t.unshift_local(d)
 }
 
 /// [`strengthened_ty`] for a term.
-fn strengthened_tm(t: &Term, base: CtxBase, m: u32, d: u32) -> Option<Term> {
-    if d == 0 {
-        return Some(t.clone());
-    }
-    let s = t.apply_local(&drop_innermost(base, m, d));
-    (s.shift_local(d) == *t).then_some(s)
-}
-
-fn drop_innermost(base: CtxBase, m: u32, d: u32) -> LocalSubst {
-    let tail = match base {
-        CtxBase::Nil => SubstTail::Empty,
-        CtxBase::Var(g) => SubstTail::Wk { len: m, ctx_var: g },
-    };
-    let terms = (0..m)
-        .map(|k| Rc::new(Term::Var(LocalVar(m - 1 - k))))
-        .chain((0..d).map(|_| Rc::new(Term::Zero)))
-        .collect();
-    LocalSubst { tail, terms }
+fn strengthened_tm(t: &Term, d: u32) -> Option<Term> {
+    t.unshift_local(d)
 }
 
 /// The identity substitution of `cx` extended by `d` binders — the
@@ -3176,8 +3155,6 @@ impl GeneratedDefs<'_> {
         let mut holes = Holes {
             el: self,
             g,
-            base: cx.gamma.base,
-            outer: cx.gamma.entries.len() as u32 + d,
             total: arity as u32,
             np: np as u32,
             types: vec![None; np],
@@ -3224,8 +3201,6 @@ impl GeneratedDefs<'_> {
         let mut proof = Holes {
             el: self,
             g,
-            base: cx.gamma.base,
-            outer: cx.gamma.entries.len() as u32 + d,
             total: 0,
             np: 0,
             types: Vec::new(),

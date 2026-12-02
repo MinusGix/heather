@@ -1900,6 +1900,10 @@ impl DeclarationsMut<'_> {
         // `def`'s value is its type's source too, and is left alone the same
         // way.
         let spliced = crate::context::SplicedValues::enter();
+        // Every local shift in the body by one amount shares one memo, so a
+        // value shifted again inside a larger shifted value is the node the
+        // first shift built (issues/exists-chain-projection-types-copied.md).
+        let shifts = heather_kernel::subst::ShiftMemoScope::enter();
         *self.attempt.telescope.borrow_mut() = cx.names.clone();
         // The graph records what the checked proof/body references, not names
         // appearing only in its public statement (issues/axiom-provenance.md).
@@ -1966,6 +1970,7 @@ impl DeclarationsMut<'_> {
             Some(spliced.reshare(body))
         };
         drop(spliced);
+        drop(shifts);
         // A capacity restart discards this attempt: none of it is gated.
         if self.attempt.goal_arena.restart_requested() {
             return err("internal: restarting declaration for goal capacity", decl.span);
