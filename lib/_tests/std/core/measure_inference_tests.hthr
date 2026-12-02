@@ -1,0 +1,70 @@
+// Probes of inferred termination measures (issues/measure-inference.md,
+// docs/language/recursion/termination-measures-design.md §8): recursions
+// with no `decreases`, which neither the structural lowering nor recursion
+// at the top accepts. Tests, not library: nothing outside lib/_tests imports
+// this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list; import omega; import int;
+
+// Euclid: `b` is found; the `on` discharges the inferred measure's
+// obligation as it would a written one's.
+fn gcd(a, b: Nat) → Nat {
+    match b {
+        Zero => a,
+        Succ(k) => gcd(Succ(k), Nat::mod(a, Succ(k))),
+    }
+    on ?dec1 := Nat::mod_lt(a, Succ(k));
+}
+theorem gcd_12_8(): gcd(12, 8) = 4 { refl }
+theorem gcd_zero(a: Nat): gcd(a, 0) = a { refl }
+
+// Neither length decreases at both calls; their sum does.
+fn merge(xs, ys: List<Nat>) → List<Nat> {
+    match xs {
+        Nil => ys,
+        Cons(x, xt) => match ys {
+            Nil => Cons(x, xt),
+            Cons(y, yt) => if x <= y { Cons(x, merge(xt, Cons(y, yt))) } else { Cons(y, merge(Cons(x, xt), yt)) },
+        },
+    }
+}
+theorem merge_demo(): merge([1, 4], [2, 3]) = [1, 2, 3, 4] { refl }
+// The unfolding equation, at a symbolic argument.
+theorem merge_nil(ys: List<Nat>): merge(Nil, ys) = ys { merge_unfold(Nil, ys) }
+
+// Counting up to a bound: the distance `n - i` is found from the test.
+fn up(i, n, acc: Nat) → Nat {
+    if h: i < n { up(i + 1, n, acc + 1) } else { acc }
+}
+theorem up_demo(): up(2, 7, 0) = 5 { refl }
+
+// The parser shape: a call on a suffix a callee returned, decreasing by
+// that callee's lemma.
+fn drop_eq(t: Nat, ts: List<Nat>) → List<Nat> {
+    match ts {
+        Nil => Nil,
+        Cons(h, rest) => match Nat::eq_dec(t, h) { Inl(_) => drop_eq(t, rest), Inr(_) => Cons(h, rest) },
+    }
+}
+theorem drop_eq_le(t: Nat, ts: List<Nat>): drop_eq(t, ts).len() <= ts.len() {
+    match ts {
+        Nil => trivial,
+        Cons(h, rest) => match Nat::eq_dec(t, h) {
+            Inl(_) => Nat::le_succ_r(drop_eq(t, rest).len(), rest.len(), drop_eq_le(t, rest)),
+            Inr(_) => Nat::le_refl(Succ(rest.len())),
+        },
+    }
+}
+fn runs(ts: List<Nat>) → Nat {
+    match ts {
+        Nil => 0,
+        Cons(t, rest) => Succ(runs(drop_eq(t, rest))),
+    }
+    on ?dec1 := drop_eq_le(t, rest);
+}
+theorem runs_demo(): runs([1, 1, 2, 3, 3, 3]) = 3 { refl }
+
+// Negative control: no candidate decreases, and the refusal lists them.
+// expect-error: no termination measure was found either
+fn grows(n, m: Nat) → Nat {
+    match n { Zero => 0, Succ(k) => grows(Succ(Succ(k)), m) }
+}

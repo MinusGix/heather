@@ -13,7 +13,7 @@ use heather_syntax::{Decl, DeclKind, Expr, ExprKind, InstanceDecl, MatchForm, Sp
 
 use crate::{
     Elaborator, IMPLICIT_MARK_REFUSED, PendingDecl, R, TopAttempt, application, base_name, branch_equations, function_induction, datarepr,
-    emission_walk, err, gate, inductive, loops, meaning, measure, names, partial, pool, recursion,
+    emission_walk, err, gate, inductive, loops, meaning, measure, measure_inference, names, partial, pool, recursion,
     recursion_at_top_hoisted, sealing, statements, stats,
 };
 use crate::application::{ParamMeta, has_implicit_mark, skel_of_ty};
@@ -616,7 +616,84 @@ impl DeclarationsMut<'_> {
                 return MeaningMut(self).check_recursion_meaning(decl);
             }
         }
-        Err(error)
+        match self.infer_measure(decl, misplaced.is_some()) {
+            Ok(()) => Ok(()),
+            Err(note) => Err(match error {
+                ElabError::Elab { msg, span } if !note.is_empty() => ElabError::Elab { msg: format!("{msg}\n{note}"), span },
+                other => other,
+            }),
+        }
+    }
+
+    /// Try `decl` under each measure [`measure_inference::candidates`]
+    /// proposes, as if it had been declared `decreases` with it
+    /// (docs/language/recursion/termination-measures-design.md §8). The first
+    /// that elaborates is the declaration; each refused attempt is rolled back
+    /// with everything it raised. `Err` carries the note the original refusal
+    /// gains: the measures tried and why each was refused, or what to import
+    /// for the search to run at all (empty where there was nothing to try).
+    ///
+    /// Where the planner found the recursive `match` misplaced, a measure is
+    /// taken only with its `f_unfold`: §7 of the design refuses those shapes
+    /// rather than lower them by a measure nobody could reason about at a
+    /// symbolic argument, and an equation answers exactly that.
+    fn infer_measure(&mut self, decl: &Decl, needs_unfold: bool) -> Result<(), String> {
+        let candidates = measure_inference::candidates(decl);
+        if candidates.is_empty() || decl.is_meta {
+            return Err(String::new());
+        }
+        let available = ["nat::Nat::le_trans", "omega::nat_le_of_not_not_le", "int::Int::negsucc_lt_ofnat"]
+            .iter()
+            .all(|n| matches!(NameLookup(self).resolve_declared(n), NameRes::Found(_)));
+        if !available {
+            return Err(format!(
+                "(no termination measure was searched for, such as `{}`: the search discharges its \
+                 obligations with `omega`, so it needs `import nat; import int; import omega;`. Or \
+                 declare one yourself with `decreases`)",
+                candidates[0]
+            ));
+        }
+        let mut refused = Vec::new();
+        for text in &candidates {
+            let Ok(measure) = measure_inference::parse(text, decl.span) else { continue };
+            let mut by_measure = decl.clone();
+            by_measure.decreases = Some(measure);
+            let warn_mark = self.pass.warnings.borrow().len();
+            let unfold_refusals = self.pass.unfold_refusals.borrow().clone();
+            // Gated inline, as recursion at the top's fallback is: at a wider
+            // pool a kernel refusal would fail the module's join instead of
+            // this attempt.
+            let width = self.pass.kernel_pool.swap_width(1);
+            let unfold = measure::unfold_name(&decl.name);
+            let r = self.session_transaction(|me| {
+                DeclarationsMut(me).elab_measure_decl(&by_measure)?;
+                match me.pass.unfold_refusals.borrow().get(&unfold) {
+                    Some(why) if needs_unfold => err(
+                        format!(
+                            "it gave `{}` no unfolding equation, which a recursion of this shape needs: {why}",
+                            decl.name
+                        ),
+                        decl.span,
+                    ),
+                    _ => Ok(()),
+                }
+            });
+            self.pass.kernel_pool.swap_width(width);
+            match r {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    self.pass.warnings.borrow_mut().truncate(warn_mark);
+                    *self.pass.unfold_refusals.borrow_mut() = unfold_refusals;
+                    refused.push(measure_inference::why_refused(text, &e.to_string()));
+                }
+            }
+        }
+        Err(format!(
+            "(no termination measure was found either. Tried: {}. Declare one with `decreases` and \
+             discharge what it owes with `on ?decN := …;`, \
+             docs/language/recursion/termination-measures-design.md)",
+            refused.join("; ")
+        ))
     }
 
     /// One attempt at recursion at the top on `dec`: elaborated and gated

@@ -2079,7 +2079,7 @@ fn range_parts(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// Is `t` a fixed-width word, `u64` or `BitVec(w)`?
-fn is_word_ty(t: &Ty) -> bool {
+pub(crate) fn is_word_ty(t: &Ty) -> bool {
     match &t.kind {
         TyKind::Named { name, args } => {
             let base = name.rsplit("::").next().unwrap_or(name);
