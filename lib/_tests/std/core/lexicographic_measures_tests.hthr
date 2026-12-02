@@ -17,6 +17,27 @@ fn ack(m, n: Nat) → Nat decreases (m, n) {
 }
 theorem ack_2_3(): ack(2, 3) = 9 { refl }
 
+// Its unfolding equation, at a symbolic argument: `ack(1, n) = n + 2` by
+// induction on `n`.
+theorem ack_one(n: Nat): ack(1, n) = n + 2 {
+    match n {
+        Zero => ack_unfold(1, 0),
+        Succ(j, ih) => trans(ack_unfold(1, Succ(j)), trans(ack_unfold(0, ack(1, j)), Nat::cong(λ x => x + 1, ih))),
+    }
+}
+
+// Inferred: Ackermann again with no `decreases`, found at `(m, n)`.
+fn ack_inferred(m, n: Nat) → Nat {
+    match m {
+        Zero => n + 1,
+        Succ(k) => match n {
+            Zero => ack_inferred(k, 1),
+            Succ(j) => ack_inferred(k, ack_inferred(Succ(k), j)),
+        },
+    }
+}
+theorem ack_inferred_agrees(): ack_inferred(1, 2) = ack(1, 2) { refl }
+
 // A pair of lists, swapped at each step: their total length decreases only
 // with the first's, so the first component alone is not enough.
 fn interleave<A>(xs, ys: List<A>) → List<A> decreases (xs.len() + ys.len(), xs.len()) {
@@ -26,6 +47,9 @@ fn interleave<A>(xs, ys: List<A>) → List<A> decreases (xs.len() + ys.len(), xs
     }
 }
 theorem interleave_demo(): interleave<Nat>([1, 2, 3], [4, 5]) = [1, 4, 2, 5, 3] { refl }
+theorem interleave_cons<A>(x: A, xs, ys: List<A>): interleave(Cons(x, xs), ys) = Cons(x, interleave(ys, xs)) {
+    interleave_unfold(Cons(x, xs), ys)
+}
 
 // Inferred: neither parameter decreases at both calls, the pair does.
 fn countdown(m, n: Nat) → Nat {

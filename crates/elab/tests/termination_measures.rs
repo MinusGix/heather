@@ -488,12 +488,45 @@ fn each_component_must_be_a_nat() {
     assert!(msg.contains("`Nat` is expected"), "{msg}");
 }
 
+/// `ack_unfold` (decreases-unfolding design §9): Ackermann's equation, cited
+/// at a symbolic argument to prove `ack(1, n) = n + 2` by induction. The
+/// nested call is hoisted into a `let` before lowering, which the equation's
+/// right-hand side keeps.
 #[test]
-fn a_lexicographic_function_has_no_unfolding_equation_yet() {
-    let msg = elab_err(&format!(
-        "{ACK}\ntheorem u(m, n: Nat): ack(m, n) = ack(m, n) {{ let e = ack_unfold(m, n); refl }}"
+fn ackermann_unfolds_at_a_symbolic_argument() {
+    ok(&format!(
+        "{ACK}\n\
+         theorem ack_zero(n: Nat): ack(0, n) = n + 1 {{ ack_unfold(0, n) }}\n\
+         theorem ack_one(n: Nat): ack(1, n) = n + 2 {{\n\
+             match n {{\n\
+                 Zero => ack_unfold(1, 0),\n\
+                 Succ(j, ih) => trans(ack_unfold(1, Succ(j)), trans(ack_unfold(0, ack(1, j)), Nat::cong(λ x => x + 1, ih))),\n\
+             }}\n\
+         }}"
     ));
-    assert!(msg.contains("lexicographic measure, whose unfolding equations are not generated yet"), "{msg}");
+}
+
+#[test]
+fn three_components_and_a_type_parameter_unfold() {
+    ok(r#"
+        fn g(a, b, c: Nat) -> Nat decreases (a, b, c) {
+            match a {
+                Zero => c,
+                Succ(a1) => match b {
+                    Zero => g(a1, 3, 3),
+                    Succ(b1) => match c { Zero => g(Succ(a1), b1, 7), Succ(c1) => 1 + g(Succ(a1), Succ(b1), c1) },
+                },
+            }
+        }
+        theorem g_zero(b, c: Nat): g(0, b, c) = c { g_unfold(0, b, c) }
+
+        fn interleave<A>(xs, ys: List<A>) -> List<A> decreases (xs.len() + ys.len(), xs.len()) {
+            match xs { Nil => ys, Cons(x, rest) => Cons(x, interleave(ys, rest)) }
+        }
+        theorem il_cons<A>(x: A, xs, ys: List<A>): interleave(Cons(x, xs), ys) = Cons(x, interleave(ys, xs)) {
+            interleave_unfold(Cons(x, xs), ys)
+        }
+    "#);
 }
 
 #[test]
@@ -519,11 +552,14 @@ fn a_lexicographic_measure_is_inferred() {
     "#);
 }
 
-/// Ackermann's shape is one the planner calls misplaced, which takes an
-/// inferred measure only with its `f_unfold`; a lexicographic one has none
-/// yet, and the refusal says so at `(m, n)`.
+/// Ackermann with no `decreases`: its shape is one the planner calls
+/// misplaced, which takes an inferred measure only with its `f_unfold`, and a
+/// lexicographic measure now has one, so `(m, n)` is taken.
 #[test]
-fn an_inferred_lexicographic_measure_waits_on_its_unfolding_where_the_shape_needs_one() {
-    let msg = elab_err(&ACK.replace(" decreases (m, n)", ""));
-    assert!(msg.contains("`(m, n)` (it gave `ack` no unfolding equation"), "{msg}");
+fn ackermann_is_inferred_at_a_lexicographic_pair() {
+    ok(&format!(
+        "{}\ntheorem ack_2_3(): ack(2, 3) = 9 {{ refl }}\n\
+         theorem ack_zero(n: Nat): ack(0, n) = n + 1 {{ ack_unfold(0, n) }}",
+        ACK.replace(" decreases (m, n)", "")
+    ));
 }

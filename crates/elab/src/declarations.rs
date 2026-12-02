@@ -1104,6 +1104,14 @@ impl DeclarationsMut<'_> {
         // A member's self-call may be written as a method call on its
         // receiver; every route below reads the call it desugars to.
         let decl = &measure::method_calls_as_calls(decl, base_name(&decl.name), self.0)?;
+        // A lexicographic recursion's nested calls are bound first (§9).
+        let hoisted;
+        let decl = if measure::lex_components(&measure).is_some() {
+            hoisted = measure::hoist_nested_calls(decl, base_name(&decl.name));
+            &hoisted
+        } else {
+            decl
+        };
         // A `depth ν` clause and its discharges (`on ?depthN := …`) are
         // lowered on their own, after the family (`elab_depth_bound`): the
         // recursion itself is the measure's alone.
