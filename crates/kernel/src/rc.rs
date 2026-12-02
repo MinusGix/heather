@@ -38,6 +38,8 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
+use crate::bounds::{LocalUse, Prepopulate};
+
 pub struct Rc<T>(Arc<Node<T>>);
 
 #[repr(C)]
@@ -77,9 +79,9 @@ pub(crate) const USES: u64 = (1 << USES_BITS) - 1;
 /// Set when any variable at or above [`USES_BITS`] occurred in the subtree
 /// (even under binders), meaning [`USES`] may have lost bits past the mask
 /// width. When clear, `bound <= USES_BITS` and `USES` is exact.
-const USES_INEXACT: u64 = 1 << 59;
+pub(crate) const USES_INEXACT: u64 = 1 << 59;
 const LOCAL: u64 = 1 << 60;
-const HAS_WK: u64 = 1 << 61;
+pub(crate) const HAS_WK: u64 = 1 << 61;
 const GLOBAL: u64 = 1 << 62;
 
 /// A property of a node's value that a client of the kernel has established
@@ -104,17 +106,17 @@ impl Mark {
 impl Head {
     /// Build a head with optional local-use and optional global-bound metadata
     /// already known, using plain non-atomic initialization.
+    ///
+    /// A head written here is believed without a walk, so only `bounds.rs`
+    /// can make one: the [`Prepopulate`] token has no constructor outside it,
+    /// and its builders are the ones debug builds check against the walk.
     #[inline]
-    pub(crate) fn with_parts(local: Option<(u32, bool, u64, bool)>, global: Option<u32>) -> Head {
+    pub(crate) fn with_parts(local: Option<LocalUse>, global: Option<u32>, _: Prepopulate) -> Head {
         let mut state = 0u64;
         let bound = match local {
-            Some((b, has_wk, uses, inexact)) => {
-                debug_assert!(uses & !USES == 0);
-                state |= LOCAL
-                    | if has_wk { HAS_WK } else { 0 }
-                    | if inexact { USES_INEXACT } else { 0 }
-                    | (uses & USES);
-                b
+            Some(u) => {
+                state |= LOCAL | u.head_word();
+                u.bound
             }
             None => 0,
         };
@@ -132,37 +134,22 @@ impl Head {
         }
     }
 
-    /// The node's local use, if it has been computed: its bound, whether a
-    /// weakening tail shows, its mask of used indices, and whether any index
-    /// in the subtree exceeded [`USES_BITS`].
+    /// The node's local use, if it has been computed.
     #[inline(always)]
-    pub(crate) fn local(&self) -> Option<(u32, bool, u64, bool)> {
+    pub(crate) fn local(&self) -> Option<LocalUse> {
         let state = self.state.load(Ordering::Acquire);
         if state & LOCAL == 0 {
             return None;
         }
-        Some((
-            self.bound.load(Ordering::Relaxed),
-            state & HAS_WK != 0,
-            state & USES,
-            state & USES_INEXACT != 0,
-        ))
+        Some(LocalUse::from_head(self.bound.load(Ordering::Relaxed), state))
     }
 
     /// The flag goes last and is released, with the mask in the same write,
-    /// so a reader that sees it sees the bound written before it. `uses`
-    /// names indices below [`USES_BITS`] only.
+    /// so a reader that sees it sees the bound written before it.
     #[inline]
-    pub(crate) fn set_local(&self, bound: u32, has_wk: bool, uses: u64, inexact: bool) {
-        debug_assert!(uses & !USES == 0);
-        self.bound.store(bound, Ordering::Relaxed);
-        self.state.fetch_or(
-            LOCAL
-                | if has_wk { HAS_WK } else { 0 }
-                | if inexact { USES_INEXACT } else { 0 }
-                | (uses & USES),
-            Ordering::Release,
-        );
+    pub(crate) fn set_local(&self, used: LocalUse) {
+        self.bound.store(used.bound, Ordering::Relaxed);
+        self.state.fetch_or(LOCAL | used.head_word(), Ordering::Release);
     }
 
     #[inline]
@@ -212,6 +199,7 @@ impl<T> Rc<T> {
         Rc(Arc::new(Node { head: Head::default(), value }))
     }
 
+    /// A node whose head is already filled ([`Head::with_parts`]).
     #[inline]
     pub(crate) fn new_with_head(value: T, head: Head) -> Rc<T> {
         Rc(Arc::new(Node { head, value }))
@@ -378,24 +366,24 @@ mod tests {
     fn a_changed_value_has_an_empty_head() {
         // Unshared: changed in place, at the same address.
         let mut a = Rc::new(3u32);
-        Rc::head(&a).set_local(7, true, 5, false);
+        Rc::head(&a).set_local(LocalUse::for_test(7, true, 5, false));
         Rc::head(&a).set_global(2);
         let at = Rc::as_ptr(&a);
         *Rc::make_mut(&mut a) = 4;
         assert_eq!(Rc::as_ptr(&a), at);
         assert_eq!(Rc::head(&a).local(), None);
         assert_eq!(Rc::head(&a).global(), None);
-        Rc::head(&a).set_local(1, false, 1, false);
+        Rc::head(&a).set_local(LocalUse::for_test(1, false, 1, false));
         *Rc::get_mut(&mut a).expect("unshared") = 5;
         assert_eq!(Rc::head(&a).local(), None);
 
         // Shared: the copy is a new node and the original keeps its head.
-        Rc::head(&a).set_local(7, true, 5, false);
+        Rc::head(&a).set_local(LocalUse::for_test(7, true, 5, false));
         let b = Rc::clone(&a);
         let mut c = Rc::clone(&a);
         *Rc::make_mut(&mut c) = 6;
         assert!(!Rc::ptr_eq(&b, &c));
-        assert_eq!(Rc::head(&b).local(), Some((7, true, 5, false)));
+        assert_eq!(Rc::head(&b).local(), Some(LocalUse::for_test(7, true, 5, false)));
         assert_eq!(Rc::head(&c).local(), None);
         assert_eq!((*b, *c), (5, 6));
     }
@@ -408,21 +396,21 @@ mod tests {
         Rc::head(&a).set_global(9);
         assert_eq!(Rc::head(&a).local(), None);
         assert_eq!(Rc::head(&a).global(), Some(9));
-        Rc::head(&a).set_local(0, false, 0, false);
-        assert_eq!(Rc::head(&a).local(), Some((0, false, 0, false)));
+        Rc::head(&a).set_local(LocalUse::for_test(0, false, 0, false));
+        assert_eq!(Rc::head(&a).local(), Some(LocalUse::for_test(0, false, 0, false)));
         assert_eq!(Rc::head(&a).global(), Some(9));
         // Every bit of each part, with the others beside it.
         let b = Rc::new(());
-        Rc::head(&b).set_local(u32::MAX, false, USES, true);
-        assert_eq!(Rc::head(&b).local(), Some((u32::MAX, false, USES, true)));
+        Rc::head(&b).set_local(LocalUse::for_test(u32::MAX, false, USES, true));
+        assert_eq!(Rc::head(&b).local(), Some(LocalUse::for_test(u32::MAX, false, USES, true)));
         assert_eq!(Rc::head(&b).global(), None);
         assert!(!Rc::marked(&b, Mark::DECODED));
         Rc::head(&b).set_global(u32::MAX);
-        assert_eq!(Rc::head(&b).local(), Some((u32::MAX, false, USES, true)));
+        assert_eq!(Rc::head(&b).local(), Some(LocalUse::for_test(u32::MAX, false, USES, true)));
         assert_eq!(Rc::head(&b).global(), Some(u32::MAX));
         let c = Rc::new(());
-        Rc::head(&c).set_local(0, true, 0, false);
-        assert_eq!(Rc::head(&c).local(), Some((0, true, 0, false)));
+        Rc::head(&c).set_local(LocalUse::for_test(0, true, 0, false));
+        assert_eq!(Rc::head(&c).local(), Some(LocalUse::for_test(0, true, 0, false)));
         assert_eq!(Rc::head(&c).global(), None);
     }
 
@@ -435,17 +423,17 @@ mod tests {
         // A mark is not one of the kernel's answers, nor they a mark.
         assert_eq!(Rc::head(&a).local(), None);
         assert_eq!(Rc::head(&a).global(), None);
-        Rc::head(&a).set_local(7, true, 5, false);
+        Rc::head(&a).set_local(LocalUse::for_test(7, true, 5, false));
         Rc::head(&a).set_global(2);
         assert!(Rc::marked(&a, Mark::DECODED));
-        assert_eq!(Rc::head(&a).local(), Some((7, true, 5, false)));
+        assert_eq!(Rc::head(&a).local(), Some(LocalUse::for_test(7, true, 5, false)));
         let shared = Rc::clone(&a);
         assert!(Rc::marked(&shared, Mark::DECODED));
         *Rc::make_mut(&mut a) = 4;
         assert!(!Rc::marked(&a, Mark::DECODED));
         assert!(Rc::marked(&shared, Mark::DECODED));
         let b = Rc::new(0u32);
-        Rc::head(&b).set_local(0, true, 0, false);
+        Rc::head(&b).set_local(LocalUse::for_test(0, true, 0, false));
         Rc::head(&b).set_global(0);
         assert!(!Rc::marked(&b, Mark::DECODED));
     }

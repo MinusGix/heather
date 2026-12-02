@@ -4,7 +4,7 @@ status: closed
 labels: [kernel,code-health]
 area: kernel
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-02
 ---
 
 How many universe, global and local binders each of the 65 code-recursor
@@ -39,3 +39,4 @@ tables; this is the build-time half). Found by [[kernel-comment-audit]].
 ## Log
 
 - 2026-11-16: fixed. rec::BRANCH_DEPTHS holds each branch's (univs, globals, locals) in BRANCH_NAMES order; subst.rs's map_branches and bounds.rs's branches_use read it instead of restating it, and rec's branch_depths_match_the_telescopes asserts it equals branch_specs' telescope sizes, branch by branch (a one-off edit of tm_corec's local count fails it). The three tables agreed before the change. bounds.rs still restates the non-branch binder counts of map_type/map_term; those stay covered by the debug re-verification at every skip.
+- 2026-12-02: the non-branch counts are no longer restated either. crates/kernel/src/shape.rs holds one table per syntax type (each variant's children and the binders each sits under); subst.rs's map_type_opt/map_term_opt and bounds.rs's compute_type/compute_term_ref are both generated from it, so a variant's binder counts are written once. map_type/map_term delegate to the _opt traversals, so there is one traversal per type. rec::BRANCH_DEPTHS stays the branches' table.

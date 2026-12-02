@@ -25,7 +25,7 @@ owned fn w_sum(n: u64) → u64 {
     acc
 }
 
-// A `u32` sum in its loop (function 1): narrow arithmetic.
+// A `u32` sum in its loop (function 1): narrow arithmetic, settled.
 owned fn sum_words(xs: List<u32>, n: u64) → u32 {
     let mut acc: u32 = 0;
     for i in 0..n {
@@ -43,10 +43,8 @@ owned fn take_buf(move xs: List<u8>) → List<u8> { xs }
 theorem w_sum_placed(): owned::place_prog_ok(w_sum::schema, w_sum::program) = True { refl }
 theorem w_sum_why(): why(w_sum::schema, w_sum::program) = [] { refl }
 
-theorem sum_words_not_placed(): owned::place_prog_ok(sum_words::schema, sum_words::program) = False { refl }
-// Function 1 (the loop), kind 4 (a statement), its second, fault 1 (narrow
-// arithmetic) at 32 bits.
-theorem sum_words_why(): why(sum_words::schema, sum_words::program) = [1, 4, 1, 1, 32] { refl }
+theorem sum_words_placed(): owned::place_prog_ok(sum_words::schema, sum_words::program) = True { refl }
+theorem sum_words_why(): why(sum_words::schema, sum_words::program) = [] { refl }
 
 theorem first_at_not_placed(): owned::place_prog_ok(first_at::schema, [first_at::ir]) = False { refl }
 // Function 0, kind 1 (a parameter), the second, a `Nat` (1).

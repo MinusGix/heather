@@ -113,7 +113,7 @@ fn fresh<'v>(arena: &'v ValueArena<'v>, gamma: &LocalCtx, k: u32) -> (LocalCtx, 
     let mut args = Vec::with_capacity(k as usize);
     for j in 0..k {
         g.entries.push(CtxEntry { ty: Rc::new(Type::Nat), level: Level::Zero });
-        args.push(arena.tm(TmClo::val(arena.val(Val::var(arena, n + j)))));
+        args.push(arena.tm(TmClo::val(arena.val(Val::var(arena, heather_kernel::term::LocalLevel(n + j))))));
     }
     (g, args)
 }
@@ -1156,7 +1156,7 @@ impl<'a, 'v> Agree<'a, 'v> {
             // concrete entries is a *depth* into the abstract prefix `g`.
             (Head::Var(lvl), Term::Var(LocalVar(i))) => {
                 let n = gamma.entries.len() as u32;
-                match n.checked_sub(1 + *i) {
+                match LocalVar(*i).to_level(n) {
                     Some(expect) if expect == *lvl => ok(),
                     _ => bad("local variable level"),
                 }

@@ -516,7 +516,7 @@ fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u
             let Some(why) = place_why(rest, names) else {
                 return format!("{head}: placement (`owned::place_program`) refused it, though every function of its program is in the fragment `place` covers: a gap of `place` or of `place_why` (lib/lang/ownership/place_why.hthr)");
             };
-            format!("{head}: placement (`owned::place_program`) refused it: {why}\n  (placement keeps the bytes level's fragment: 64-bit word arithmetic, fixed-width words, sequences and records of words lent to read or write, views of parameters; docs/language/ownership-design.md §25)")
+            format!("{head}: placement (`owned::place_program`) refused it: {why}\n  (placement keeps the bytes level's fragment: fixed-width words and their arithmetic, sequences and records of words lent to read or write, views of parameters; docs/language/ownership-design.md §25)")
         }
         [2, _, arities @ ..] if arities.iter().any(|&n| n > image::MAX_WORDS as u64) => {
             let (wide, words) = arities.iter().enumerate().find(|(_, n)| **n > image::MAX_WORDS as u64).unwrap();
@@ -562,7 +562,7 @@ fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
         2 => format!("in {at}, result {} {}", a + 1, if b == 1 { "has a type with no layout at the bytes level" } else { "is a sequence or record made or moved out: only a view of a parameter is answered" }),
         3 => format!("in {at}, a loop carries a sequence or record in its state"),
         4 => format!("in {at}, statement {} {}", a + 1, match b {
-            1 => format!("is {} arithmetic: placement keeps 64-bit words only (a narrower result would leave bits above its width in its register; issues/placement-narrow-word-arithmetic.md)", width(c)),
+            1 => format!("is {} arithmetic: a word of no fixed width has no register; use a fixed-width word", width(c)),
             2 => "is a `Nat` literal: a word of no fixed width has no register".into(),
             3 => "reads a whole sequence or record (a copy)".into(),
             4 => "writes a whole sequence or record (a copy)".into(),
@@ -620,8 +620,8 @@ mod tests {
     #[test]
     fn placement_refusals_name_the_construct() {
         let names = Some(vec!["xs".to_string(), "n".to_string()]);
-        let said = refusal("sum_words", &[1, 1, 4, 1, 1, 32], &names, 4096);
-        assert!(said.contains("its function 1: a loop or a callee, statement 2 is 32-bit arithmetic"), "{said}");
+        let said = refusal("f", &[1, 1, 4, 1, 1, 0], &names, 4096);
+        assert!(said.contains("its function 1: a loop or a callee, statement 2 is `Nat` arithmetic"), "{said}");
         let said = refusal("f", &[1, 0, 1, 1, 1, 0], &names, 4096);
         assert!(said.contains("parameter `n` is a `Nat`"), "{said}");
         let said = refusal("axpy", &[2, 0, 8, 9], &names, 4096);

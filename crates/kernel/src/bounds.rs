@@ -36,10 +36,12 @@
 //! construction site has to do with it. So no constructor in this crate or
 //! in `elab` maintains anything, which is what storing the bound *at
 //! construction* would have asked of every one of them, and the whole
-//! trusted surface is this file's arithmetic (whose binder counts must
-//! mirror `subst.rs`'s dep table, the one drift hazard, see below and
-//! `issues/kernel-binder-count-tables.md`) and the
-//! pointer's rule that a value reached mutably has its head emptied first.
+//! trusted surface is this file's arithmetic and the pointer's rule that a
+//! value reached mutably has its head emptied first. The binder counts are
+//! not this file's: the walk below is generated from the table
+//! `subst.rs`'s traversal is generated from (`shape.rs`,
+//! `issues/kernel-binder-count-tables.md`), so the two cannot count a
+//! node's binders differently.
 //!
 //! The first question about a node walks whatever of its subtree has no
 //! answer yet, and leaves an answer in every node it passes; after that the
@@ -62,8 +64,8 @@
 //! builds by running the real traversal and asserting it was a no-op
 //! (`sub_ty`/`sub_tm` in subst.rs), and the test suite runs in the dev
 //! profile — including the substitution laws over generated terms
-//! covering every variant. A binder count here that drifts from the
-//! traversal's dep table fails those tests on any skip they take.
+//! covering every variant. The heads this file fills without a walk
+//! (§Heads filled without a walk) are checked on the same occasions.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
@@ -74,7 +76,15 @@ use crate::rec;
 use crate::term::{Branches, IWfSig, LocalSubst, MSig, Motives, SubstTail, Term, Type};
 
 /// What a subtree exposes to local-namespace operations, relative to its
-/// own root. See the module docs for the two components.
+/// own root. See the module docs for the two components that decide scope,
+/// `bound` and `has_wk`.
+///
+/// The third component, the mask of used indices, is exact only up to a
+/// width, so it is not a field a reader can pick up: it is asked for through
+/// [`LocalUse::exact_uses`], which answers only when the mask is the whole
+/// truth, or through [`LocalUse::approx_uses_hint`], whose name says what
+/// its answer is worth. A consumer that decides what a traversal may leave
+/// out, or what an evaluation may not force, takes the first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocalUse {
     pub bound: u32,
@@ -82,11 +92,11 @@ pub(crate) struct LocalUse {
     /// Bit `i` set when the free index `i` occurs, for `i` below
     /// [`USES_BITS`] (larger indices are counted by `bound` alone). Exact
     /// whenever `inexact` is `false`.
-    pub uses: u64,
+    uses: u64,
     /// True when any variable at or above [`USES_BITS`] occurred in the
     /// subtree (even under binders), so `uses` may have lost bits past the
     /// mask width. When `false`, `bound <= USES_BITS` and `uses` is exact.
-    pub inexact: bool,
+    inexact: bool,
 }
 
 impl LocalUse {
@@ -96,6 +106,17 @@ impl LocalUse {
         uses: 0,
         inexact: false,
     };
+
+    /// The use of `Var(i)`.
+    #[inline(always)]
+    fn var(i: u32) -> LocalUse {
+        LocalUse {
+            bound: i.saturating_add(1),
+            has_wk: false,
+            uses: var_bit(i),
+            inexact: i >= USES_BITS,
+        }
+    }
 
     fn join(self, o: LocalUse) -> LocalUse {
         LocalUse {
@@ -121,7 +142,81 @@ impl LocalUse {
     pub fn touched_at(self, d: u32) -> bool {
         self.bound > d || self.has_wk
     }
+
+    /// The free indices of the subtree as a mask (bit `i` for index `i`),
+    /// when the mask names **every** one of them: `None` when an index at or
+    /// past [`USES_BITS`] occurred anywhere under the node, since a bit may
+    /// then have been lost. With `Some(m)`, a clear bit `i < USES_BITS` is a
+    /// proof that index `i` does not occur, and `bound <= USES_BITS`.
+    ///
+    /// The one way to read the mask where a wrong "unused" would be a wrong
+    /// term or a wrong verdict (a skipped substitution, an argument not
+    /// forced).
+    #[inline(always)]
+    pub fn exact_uses(&self) -> Option<u64> {
+        if self.inexact { None } else { Some(self.uses) }
+    }
+
+    /// The mask whether or not it is exact: a set bit is an index that
+    /// occurs, a clear bit proves **nothing**. **Heuristic only**: for a
+    /// reader whose wrong answer costs time and never a result
+    /// (`eval/probe.rs`'s choice of how to run a fold). Anything else takes
+    /// [`Self::exact_uses`].
+    #[inline(always)]
+    pub fn approx_uses_hint(&self) -> u64 {
+        self.uses
+    }
+
+    /// The mask and flags as [`crate::rc::Head`] keeps them in its state
+    /// word. For the head alone: the word is its layout, not a mask to read.
+    #[inline(always)]
+    pub(crate) fn head_word(self) -> u64 {
+        debug_assert!(self.uses & !crate::rc::USES == 0);
+        (self.uses & crate::rc::USES)
+            | if self.has_wk { crate::rc::HAS_WK } else { 0 }
+            | if self.inexact { crate::rc::USES_INEXACT } else { 0 }
+    }
+
+    /// [`Self::head_word`]'s inverse, with the bound the head keeps beside
+    /// the word. Other bits of the word are the head's own.
+    #[inline(always)]
+    pub(crate) fn from_head(bound: u32, word: u64) -> LocalUse {
+        LocalUse {
+            bound,
+            has_wk: word & crate::rc::HAS_WK != 0,
+            uses: word & crate::rc::USES,
+            inexact: word & crate::rc::USES_INEXACT != 0,
+        }
+    }
+
+    /// A use spelled out, for tests of the head's packing and of this
+    /// file's arithmetic.
+    #[cfg(test)]
+    pub(crate) fn for_test(bound: u32, has_wk: bool, uses: u64, inexact: bool) -> LocalUse {
+        LocalUse { bound, has_wk, uses, inexact }
+    }
+
+    /// Whether a use written into a head without a walk says what the walk
+    /// says. Not `==`: both may be right and differ, since a mask is exact
+    /// or not by how it was computed (a shifted node's is exact where a walk
+    /// that meets an index past the mask under a binder gives up). The scope
+    /// components must be equal; an exact mask must hold every bit of the
+    /// other, so two exact masks are equal.
+    #[cfg(debug_assertions)]
+    fn agrees_with(self, walked: LocalUse) -> bool {
+        self.bound == walked.bound
+            && self.has_wk == walked.has_wk
+            && (self.inexact || walked.uses & !self.uses == 0)
+            && (walked.inexact || self.uses & !walked.uses == 0)
+    }
 }
+
+/// The right to fill a node's head without walking the node
+/// ([`crate::rc::Head::with_parts`]). Made here and nowhere else, so every
+/// pre-populated head comes from one of this file's builders
+/// ([`var_leaf`], [`build_shifted_ty`], [`build_inst_ty`], …), whose
+/// arithmetic debug builds check against the walk.
+pub(crate) struct Prepopulate(());
 
 /// The walk that computes an answer, and what it needs beside the nodes:
 /// its native depth, and the suffix joins of long item arrays.
@@ -166,14 +261,12 @@ const WINDOW_BITS: u32 = 6;
 /// What a node's head holds, as a [`LocalUse`].
 #[inline(always)]
 fn known<T>(t: &Rc<T>) -> Option<LocalUse> {
-    Rc::head(t)
-        .local()
-        .map(|(bound, has_wk, uses, inexact)| LocalUse { bound, has_wk, uses, inexact })
+    Rc::head(t).local()
 }
 
 #[inline]
 fn keep<T>(t: &Rc<T>, u: LocalUse) {
-    Rc::head(t).set_local(u.bound, u.has_wk, u.uses, u.inexact);
+    Rc::head(t).set_local(u);
 }
 
 /// A term whose use is read off the node itself: a variable, or a form
@@ -181,12 +274,7 @@ fn keep<T>(t: &Rc<T>, u: LocalUse) {
 #[inline(always)]
 fn term_leaf(t: &Term) -> Option<LocalUse> {
     match t {
-        Term::Var(v) => Some(LocalUse {
-            bound: v.0.saturating_add(1),
-            has_wk: false,
-            uses: var_bit(v.0),
-            inexact: v.0 >= USES_BITS,
-        }),
+        Term::Var(v) => Some(LocalUse::var(v.0)),
         Term::TmNat
         | Term::TmTy(_)
         | Term::TmUnit { .. }
@@ -236,34 +324,21 @@ fn type_known(t: &Rc<Type>) -> Option<LocalUse> {
     }
 }
 
-#[inline(always)]
-pub(crate) fn term_known_use(t: &Rc<Term>) -> Option<LocalUse> {
-    term_known(t)
-}
-
-#[inline(always)]
-pub(crate) fn type_known_use(t: &Rc<Type>) -> Option<LocalUse> {
-    type_known(t)
-}
-
 /// Exact [`LocalUse`] of a subtree after single-variable instantiation
-/// `t[arg / cutoff]` (`by == 0`, so variables `> cutoff` shift down by 1).
-/// Returns `None` when the result cannot be determined exactly from `u` and
-/// `arg` alone (e.g. `u.inexact`, where a variable at or above `USES_BITS`
-/// could have dropped out of `u.uses`).
+/// `t[arg / cutoff]` (`by == 0`, so variables `> cutoff` shift down by 1),
+/// and whether `cutoff` occurred. Returns `None` when the result cannot be
+/// determined exactly from `u` and `arg` alone (a mask that is not exact,
+/// where a variable at or above `USES_BITS` could have dropped out of it).
 #[inline]
-pub(crate) fn inst_local_use_single(
-    u: LocalUse,
-    cutoff: u32,
-    arg: Option<LocalUse>,
-) -> Option<(LocalUse, bool)> {
-    if u.inexact || cutoff >= USES_BITS {
+fn inst_local_use_single(u: LocalUse, cutoff: u32, arg: Option<LocalUse>) -> Option<(LocalUse, bool)> {
+    if cutoff >= USES_BITS {
         return None;
     }
-    let occurs = (u.uses & (1u64 << cutoff)) != 0;
+    let uses = u.exact_uses()?;
+    let occurs = (uses & (1u64 << cutoff)) != 0;
     let low_mask = (1u64 << cutoff) - 1;
-    let low = u.uses & low_mask;
-    let high = (u.uses >> (cutoff + 1)) << cutoff;
+    let low = uses & low_mask;
+    let high = (uses >> (cutoff + 1)) << cutoff;
     let rest_uses = (low | high) & crate::rc::USES;
     let rest_bound = if rest_uses == 0 {
         0
@@ -277,10 +352,7 @@ pub(crate) fn inst_local_use_single(
         ));
     }
     let p = arg?;
-    if p.inexact {
-        return None;
-    }
-    let p_uses = (p.uses << cutoff) & crate::rc::USES;
+    let p_uses = (p.exact_uses()? << cutoff) & crate::rc::USES;
     let p_bound = if p.bound == 0 { 0 } else { p.bound.saturating_add(cutoff) };
     let bound = rest_bound.max(p_bound);
     Some((
@@ -294,40 +366,39 @@ pub(crate) fn inst_local_use_single(
     ))
 }
 
-/// Whether a subtree is untouched by replacing only the `k` local variables
-/// `[cutoff, cutoff + k)` (without moving variables above `cutoff + k`, i.e.
-/// `by == k`) and having no weakening tail.
-#[inline]
-pub(crate) fn skip_type_window(t: &Rc<Type>, cutoff: u32, k: u32) -> bool {
-    let u = type_local_use(t);
+/// Whether a subtree with use `u` is untouched by replacing only the `k`
+/// local variables `[cutoff, cutoff + k)` (without moving variables above
+/// `cutoff + k`, i.e. `by == k`) and having no weakening tail. A skip on the
+/// mask, so only on an exact one.
+#[inline(always)]
+fn window_untouched(u: LocalUse, cutoff: u32, k: u32) -> bool {
     if !u.touched_at(cutoff) {
         return true;
     }
-    if u.has_wk || u.inexact || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
+    if u.has_wk || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
         return false;
     }
+    let Some(uses) = u.exact_uses() else { return false };
     let mask = ((1u64 << k) - 1) << cutoff;
-    (u.uses & mask) == 0
+    (uses & mask) == 0
+}
+
+/// [`window_untouched`] of a type's use.
+#[inline]
+pub(crate) fn skip_type_window(t: &Rc<Type>, cutoff: u32, k: u32) -> bool {
+    window_untouched(type_local_use(t), cutoff, k)
 }
 
 #[inline]
 pub(crate) fn skip_term_window(t: &Rc<Term>, cutoff: u32, k: u32) -> bool {
-    let u = term_local_use(t);
-    if !u.touched_at(cutoff) {
-        return true;
-    }
-    if u.has_wk || u.inexact || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
-        return false;
-    }
-    let mask = ((1u64 << k) - 1) << cutoff;
-    (u.uses & mask) == 0
+    window_untouched(term_local_use(t), cutoff, k)
 }
 
 /// Exact [`LocalUse`] of a subtree after `shift_local_above(by, cutoff)`:
 /// variables below `cutoff` stay put, variables at or above move up by `by`,
 /// and `has_wk` is unchanged.
 #[inline]
-pub(crate) fn shift_local_use(u: LocalUse, cutoff: u32, by: u32) -> LocalUse {
+fn shift_local_use(u: LocalUse, cutoff: u32, by: u32) -> LocalUse {
     let bound = if u.bound > cutoff {
         u.bound.saturating_add(by)
     } else {
@@ -347,6 +418,201 @@ pub(crate) fn shift_local_use(u: LocalUse, cutoff: u32, by: u32) -> LocalUse {
         low | high
     };
     LocalUse { bound, has_wk: u.has_wk, uses, inexact }
+}
+
+// ---------------------------------------------------------------------------
+// Heads filled without a walk
+// ---------------------------------------------------------------------------
+//
+// A traversal that rebuilds a node knows the node it started from, and for a
+// few operations the new node's summary is arithmetic on the old one's. The
+// builders below write that into the new node's head as it is allocated: no
+// later walk, no atomic write. They are the only way to do so
+// ([`Prepopulate`]), and each is checked: where debug builds re-derive the
+// kernel's claims (`checks::verify_this_skip`, every time under
+// `scripts/test --long` and in the substitution laws), a head built here is
+// compared with what walking the new node gives.
+
+/// What a debug build asks of a node one of the builders made: that its
+/// head says what [`type_ref_local_use`] and the global walk say.
+#[cfg(debug_assertions)]
+fn check_built_type(node: &Rc<Type>, by: &str) {
+    if !crate::checks::verify_this_skip() {
+        return;
+    }
+    let head = Rc::head(node);
+    if let Some(kept) = head.local() {
+        assert!(
+            kept.agrees_with(type_ref_local_use(node)),
+            "{by} filled a type's head with a local use its walk does not give \
+             (term output suppressed: see CLAUDE.md)"
+        );
+    }
+    if let Some(kept) = head.global() {
+        assert!(
+            kept == crate::subst::free_global_bound_type(node),
+            "{by} filled a type's head with a global bound its walk does not give \
+             (term output suppressed: see CLAUDE.md)"
+        );
+    }
+}
+
+/// [`check_built_type`] for a term.
+#[cfg(debug_assertions)]
+fn check_built_term(node: &Rc<Term>, by: &str) {
+    if !crate::checks::verify_this_skip() {
+        return;
+    }
+    let head = Rc::head(node);
+    if let Some(kept) = head.local() {
+        assert!(
+            kept.agrees_with(term_ref_local_use(node)),
+            "{by} filled a term's head with a local use its walk does not give \
+             (term output suppressed: see CLAUDE.md)"
+        );
+    }
+    if let Some(kept) = head.global() {
+        assert!(
+            kept == crate::subst::free_global_bound_term(node),
+            "{by} filled a term's head with a global bound its walk does not give \
+             (term output suppressed: see CLAUDE.md)"
+        );
+    }
+}
+
+#[inline(always)]
+fn built_type(mapped: Type, local: Option<LocalUse>, global: Option<u32>, _by: &str) -> Rc<Type> {
+    if local.is_none() && global.is_none() {
+        return Rc::new(mapped);
+    }
+    let node = Rc::new_with_head(mapped, crate::rc::Head::with_parts(local, global, Prepopulate(())));
+    #[cfg(debug_assertions)]
+    check_built_type(&node, _by);
+    node
+}
+
+#[inline(always)]
+fn built_term(mapped: Term, local: Option<LocalUse>, global: Option<u32>, _by: &str) -> Rc<Term> {
+    debug_assert!(!matches!(mapped, Term::Var(_)), "a variable is a shared leaf (Term::var_rc)");
+    if local.is_none() && global.is_none() {
+        return Rc::new(mapped);
+    }
+    let node = Rc::new_with_head(mapped, crate::rc::Head::with_parts(local, global, Prepopulate(())));
+    #[cfg(debug_assertions)]
+    check_built_term(&node, _by);
+    node
+}
+
+/// A fresh `Var(i)` leaf with its head filled: a variable's use and its
+/// global bound are read off the index. For [`Term::var_rc`]'s tables.
+#[inline]
+pub(crate) fn var_leaf(i: u32) -> Rc<Term> {
+    Rc::new_with_head(
+        Term::Var(crate::term::LocalVar(i)),
+        crate::rc::Head::with_parts(Some(LocalUse::var(i)), Some(0), Prepopulate(())),
+    )
+}
+
+/// The node `shift_local_above(by, cutoff)` built from `orig`, whose head
+/// is `orig`'s moved the same way: its local use shifted
+/// ([`shift_local_use`]) and its global bound kept, each where `orig` had
+/// an answer.
+#[inline]
+pub(crate) fn build_shifted_ty(orig: &Rc<Type>, mapped: Type, cutoff: u32, by: u32) -> Rc<Type> {
+    let local = type_known(orig).map(|u| shift_local_use(u, cutoff, by));
+    built_type(mapped, local, Rc::head(orig).global(), "shift_local")
+}
+
+/// [`build_shifted_ty`] for a term.
+#[inline]
+pub(crate) fn build_shifted_tm(orig: &Rc<Term>, mapped: Term, cutoff: u32, by: u32) -> Rc<Term> {
+    let local = term_known(orig).map(|u| shift_local_use(u, cutoff, by));
+    built_term(mapped, local, Rc::head(orig).global(), "shift_local")
+}
+
+/// A global bound after `shift_global_above(by, cutoff)`: a subtree with a
+/// free variable at or past the cutoff has its largest one moved.
+#[inline(always)]
+fn shift_global_bound(bound: u32, cutoff: u32, by: u32) -> u32 {
+    if bound > cutoff { bound.saturating_add(by) } else { bound }
+}
+
+/// The node `shift_global_above(by, cutoff)` built from `orig`: the local
+/// use is `orig`'s (a global weakening moves no local variable and no tail's
+/// length), the global bound `orig`'s moved.
+#[inline]
+pub(crate) fn build_global_shifted_ty(orig: &Rc<Type>, mapped: Type, cutoff: u32, by: u32) -> Rc<Type> {
+    let global = Rc::head(orig).global().map(|g| shift_global_bound(g, cutoff, by));
+    built_type(mapped, Rc::head(orig).local(), global, "shift_global")
+}
+
+/// [`build_global_shifted_ty`] for a term.
+#[inline]
+pub(crate) fn build_global_shifted_tm(orig: &Rc<Term>, mapped: Term, cutoff: u32, by: u32) -> Rc<Term> {
+    let global = Rc::head(orig).global().map(|g| shift_global_bound(g, cutoff, by));
+    built_term(mapped, Rc::head(orig).local(), global, "shift_global")
+}
+
+/// What is known of the one argument of a single-variable instantiation
+/// when it starts: all [`build_inst_ty`] reads of it.
+#[derive(Clone, Copy)]
+pub(crate) struct InstArg {
+    used: Option<LocalUse>,
+    global: Option<u32>,
+}
+
+impl InstArg {
+    /// Nothing known: every node is built with an empty head.
+    pub(crate) const UNKNOWN: InstArg = InstArg { used: None, global: None };
+
+    /// What `arg`'s node already says of it. No walk: an argument whose
+    /// head is empty stays unknown.
+    #[inline]
+    pub(crate) fn of(arg: &Rc<Term>) -> InstArg {
+        InstArg { used: term_known(arg), global: Rc::head(arg).global() }
+    }
+}
+
+/// The head of a node rebuilt by `orig[arg / cutoff]`, the variables past
+/// `cutoff` moving down by one, with `orig` reached under `global_depth`
+/// global binders: `None` when it is not arithmetic on what is known.
+#[inline(always)]
+fn inst_head(
+    orig_local: Option<LocalUse>,
+    orig_global: Option<u32>,
+    cutoff: u32,
+    global_depth: u32,
+    arg: &InstArg,
+) -> Option<(LocalUse, Option<u32>)> {
+    let (used, occurs) = inst_local_use_single(orig_local?, cutoff, arg.used)?;
+    let global = if !occurs {
+        orig_global
+    } else if global_depth == 0 {
+        orig_global.zip(arg.global).map(|(a, b)| a.max(b))
+    } else {
+        None
+    };
+    Some((used, global))
+}
+
+/// The node a single-variable instantiation built from `orig` (see
+/// [`inst_head`]), its head filled when `orig`'s and the argument's say
+/// enough.
+#[inline]
+pub(crate) fn build_inst_ty(orig: &Rc<Type>, mapped: Type, cutoff: u32, global_depth: u32, arg: &InstArg) -> Rc<Type> {
+    match inst_head(type_known(orig), Rc::head(orig).global(), cutoff, global_depth, arg) {
+        Some((used, global)) => built_type(mapped, Some(used), global, "inst_local"),
+        None => Rc::new(mapped),
+    }
+}
+
+/// [`build_inst_ty`] for a term.
+#[inline]
+pub(crate) fn build_inst_tm(orig: &Rc<Term>, mapped: Term, cutoff: u32, global_depth: u32, arg: &InstArg) -> Rc<Term> {
+    match inst_head(term_known(orig), Rc::head(orig).global(), cutoff, global_depth, arg) {
+        Some((used, global)) => built_term(mapped, Some(used), global, "inst_local"),
+        None => mapped.into_rc(),
+    }
 }
 
 impl Walk {
@@ -529,21 +795,32 @@ pub(crate) fn term_ref_local_use(t: &Term) -> LocalUse {
 }
 
 /// Number of innermost local binders that `u` does not mention (`u32::MAX` if
-/// locally closed; `0` if a weakening tail is present or `Var(0)` occurs; at
-/// most [`USES_BITS`] when free variables exist at or above [`USES_BITS`]).
+/// locally closed; `0` if a weakening tail is present or `Var(0)` occurs, or
+/// when the mask of used indices is not exact, where nothing is known of
+/// any one index).
 #[inline]
 pub(crate) fn unused_innermost(u: LocalUse) -> u32 {
-    if u.has_wk || u.inexact {
+    if u.has_wk {
         return 0;
     }
+    let Some(uses) = u.exact_uses() else { return 0 };
     if u.bound == 0 {
         return u32::MAX;
     }
-    if u.uses != 0 {
-        u.uses.trailing_zeros()
+    if uses != 0 {
+        uses.trailing_zeros()
     } else {
         USES_BITS
     }
+}
+
+/// Whether `u` proves that the free index `i` does not occur: an exact mask
+/// with bit `i` clear. `false` is "may occur", which is what a reader that
+/// would otherwise leave something undone has to assume
+/// (`eval/withheld.rs`).
+#[inline]
+pub(crate) fn provably_unused(u: LocalUse, i: u32) -> bool {
+    i < USES_BITS && u.exact_uses().is_some_and(|uses| uses & (1u64 << i) == 0)
 }
 
 /// Whether a type is locally closed: no free local variable and no
@@ -576,10 +853,13 @@ pub(crate) fn iwf_sig_locally_closed(sig: &IWfSig) -> bool {
 
 /// Whether evaluating `t` reads none of its innermost `n` (below
 /// [`USES_BITS`]) local variables: no free index below `n` occurs. A wrong
-/// answer costs time, never a verdict (`eval/probe.rs`, the one reader).
+/// answer costs time, never a verdict (`eval/probe.rs`, the one reader),
+/// which is why this may read the mask as a hint
+/// ([`LocalUse::approx_uses_hint`]): past the mask's width an index that
+/// occurs can be missing from it.
 pub(crate) fn ignores_innermost(t: &Rc<Term>, n: u32) -> bool {
     debug_assert!(n < USES_BITS);
-    term_local_use(t).uses & (var_bit(n) - 1) == 0
+    term_local_use(t).approx_uses_hint() & (var_bit(n) - 1) == 0
 }
 
 /// Should a local-namespace operation at binder depth `d` skip this
@@ -594,24 +874,91 @@ pub(crate) fn skip_type(t: &Rc<Type>, d: u32) -> bool {
     !type_local_use(t).touched_at(d)
 }
 
+/// One child of a row's contribution to its node's use. The kinds are
+/// `shape.rs`'s: a child in the node's own local scope is read from outside
+/// the local binders its row puts it under, and a level, plain data or a
+/// child of another local scope (`box T [δ] = box T`) contributes nothing.
+/// The counts are the row's, the ones `subst.rs`'s traversal descends by.
+macro_rules! use_child {
+    (ty; $f:ident, $w:ident) => {
+        $w.type_use($f)
+    };
+    (ty[$u:expr, $g:expr, $l:expr]; $f:ident, $w:ident) => {
+        $w.type_use($f).under($l)
+    };
+    (tm; $f:ident, $w:ident) => {
+        $w.term_use($f)
+    };
+    (tm[$u:expr, $g:expr, $l:expr]; $f:ident, $w:ident) => {
+        $w.term_use($f).under($l)
+    };
+    (spine; $f:ident, $w:ident) => {
+        $w.term_use($f)
+    };
+    (opt_ty; $f:ident, $w:ident) => {
+        $w.opt_type_use($f)
+    };
+    (iwf_sig; $f:ident, $w:ident) => {
+        $w.iwf_sig_use($f)
+    };
+    (m_sig; $f:ident, $w:ident) => {
+        $w.m_sig_use($f)
+    };
+    (motives; $f:ident, $w:ident) => {
+        $w.motives_use($f)
+    };
+    (branches; $f:ident, $w:ident) => {
+        $w.branches_use($f)
+    };
+    // lv, lv_under, levels, copy, other_ty, other_tm, other_ctx.
+    ($k:ident $([$($d:tt)*])?; $f:ident, $w:ident) => {{
+        let _ = $f;
+        LocalUse::CLOSED
+    }};
+}
+
+/// A node's use: the arms a walk spells itself, then the join of each
+/// row's children.
+macro_rules! use_match {
+    ($Enum:ident, $t:expr, $w:ident, { $($special:tt)* } @shape
+        $($V:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? })*) => {
+        match $t {
+            $($special)*
+            $($Enum::$V { $($f),* } => {
+                LocalUse::CLOSED $(.join(use_child!($k $([$($d)*])?; $f, $w)))*
+            })*
+        }
+    };
+}
+
+/// A bundle's use: the join of its one row's children.
+macro_rules! use_struct {
+    ($s:expr, $w:ident @shape $S:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? }) => {{
+        let $S { $($f),* } = $s;
+        LocalUse::CLOSED $(.join(use_child!($k $([$($d)*])?; $f, $w)))*
+    }};
+}
+
 impl Walk {
-    /// An `IWf` signature: `arity` and `out` under `x : S`, `child` under
-    /// `x, i`.
     fn iwf_sig_use(&mut self, sig: &IWfSig) -> LocalUse {
-        self.type_use(&sig.idx)
-            .join(self.type_use(&sig.shape))
-            .join(self.term_use(&sig.arity).under(1))
-            .join(self.term_use(&sig.out).under(1))
-            .join(self.term_use(&sig.child).under(2))
+        crate::shape::iwf_sig_shape!(use_struct! { sig, self })
     }
 
-    /// An `M` signature: `shape` under `i`, `pos` under `i, s`, `next` under
-    /// `i, s, p`.
     fn m_sig_use(&mut self, sig: &MSig) -> LocalUse {
-        self.type_use(&sig.idx)
-            .join(self.type_use(&sig.shape).under(1))
-            .join(self.type_use(&sig.pos).under(2))
-            .join(self.term_use(&sig.next).under(3))
+        crate::shape::m_sig_shape!(use_struct! { sig, self })
+    }
+
+    fn motives_use(&mut self, m: &Motives) -> LocalUse {
+        crate::shape::motives_shape!(use_struct! { m, self })
+    }
+
+    /// The branches' local binders are the local column of the one table
+    /// the traversal reads too, `rec::BRANCH_DEPTHS`.
+    fn branches_use(&mut self, b: &Branches) -> LocalUse {
+        rec::branch_terms(b)
+            .into_iter()
+            .zip(rec::BRANCH_DEPTHS)
+            .fold(LocalUse::CLOSED, |u, (t, (_, _, local))| u.join(self.term_use(t).under(local)))
     }
 
     /// A weakening tail is rewritten by every local operation, an empty
@@ -628,45 +975,18 @@ impl Walk {
         )
     }
 
-    // The binder counts below (the `.under(k)` arguments) are the LOCAL column
-    // of subst.rs's traversal — `dep(_, _, k)` in map_type/map_term/map_motives
-    // — and must stay identical to it; the branches' come from the one table
-    // both read, `rec::BRANCH_DEPTHS`. Other-context children
-    // (everything subst.rs routes through other_ty/other_tm/other_ctx) are
-    // omitted entirely, matching `LOCAL_OP` scoping.
+    // No binder count is written below: a child's is its row's in
+    // `shape.rs`, which is where `subst.rs`'s traversal reads it, and a
+    // child of another local scope (everything that traversal keeps from the
+    // local operations) contributes nothing by its kind. What is spelled
+    // here is what has no row: the leaves, the forms with one child and no
+    // binder, the references, and a vector literal's window.
 
     fn compute_type(&mut self, t: &Type) -> LocalUse {
-        match t {
-            Type::Nat
-            | Type::Ty(_)
-            | Type::Unit { .. }
-            | Type::Empty { .. }
-            | Type::SEmpty { .. }
-            | Type::CodeTy { .. }
-            | Type::CodeTm { .. } => LocalUse::CLOSED,
-            Type::Pi { dom, cod, .. } => self.type_use(dom).join(self.type_use(cod).under(1)),
-            Type::UPi { body, .. } => self.type_use(body),
-            Type::El { tm, .. } => self.term_use(tm),
-            Type::Id { ty, lhs, rhs, .. } | Type::SEq { ty, lhs, rhs, .. } => self
-                .type_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.term_use(rhs)),
-            Type::Squash { ty, .. } => self.type_use(ty),
-            Type::Sigma { fst, snd, .. } => self.type_use(fst).join(self.type_use(snd).under(1)),
-            Type::Sum { lhs, rhs, .. } => self.type_use(lhs).join(self.type_use(rhs)),
-            Type::Vec { elem, len, .. } => self.type_use(elem).join(self.term_use(len)),
-            Type::Fin { len } => self.term_use(len),
-            Type::Wf { shape, arity, .. } => {
-                self.type_use(shape).join(self.term_use(arity).under(1))
-            }
-            Type::W { shape, pos, .. } => self.type_use(shape).join(self.type_use(pos).under(1)),
-            Type::DVec { len, fam, .. } => self.term_use(len).join(self.type_use(fam).under(1)),
-            Type::IWf { sig, index } => self.iwf_sig_use(sig).join(self.term_use(index)),
-            Type::M { sig, index } => self.m_sig_use(sig).join(self.term_use(index)),
+        crate::shape::type_shape!(use_match! { Type, t, self, {
+            Type::Nat | Type::Ty(_) => LocalUse::CLOSED,
             Type::GlobalTy { subst, .. } => self.subst_use(subst),
-            Type::CtxPi { body, .. } => self.type_use(body),
-            Type::TyPi { body, .. } => self.type_use(body),
-        }
+        } })
     }
 
     fn compute_term(&mut self, t: &Rc<Term>) -> LocalUse {
@@ -674,131 +994,14 @@ impl Walk {
     }
 
     fn compute_term_ref(&mut self, t: &Term) -> LocalUse {
-        match t {
-            Term::Var(v) => LocalUse {
-                bound: v.0.saturating_add(1),
-                has_wk: false,
-                uses: var_bit(v.0),
-                inexact: v.0 >= USES_BITS,
-            },
-            Term::TmNat
-            | Term::TmTy(_)
-            | Term::TmUnit { .. }
-            | Term::TmEmpty { .. }
-            | Term::TmSEmpty { .. }
-            | Term::Zero
-            | Term::NatLit(_)
-            | Term::Triv { .. }
-            | Term::BoxTy(_)
-            | Term::BoxTm(_) => LocalUse::CLOSED,
-            Term::TmPi { dom, cod, .. } => self.term_use(dom).join(self.term_use(cod).under(1)),
-            Term::TmId { ty, lhs, rhs, .. } | Term::TmSEq { ty, lhs, rhs, .. } => self
-                .term_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.term_use(rhs)),
-            Term::TmSquash { ty, .. } => self.term_use(ty),
-            Term::TmSigma { fst, snd, .. } => self.term_use(fst).join(self.term_use(snd).under(1)),
-            Term::TmSum { lhs, rhs, .. } => self.term_use(lhs).join(self.term_use(rhs)),
-            Term::TmW { shape, pos, .. } => self.term_use(shape).join(self.term_use(pos).under(1)),
-            Term::TmVec { elem, len, .. } => self.term_use(elem).join(self.term_use(len)),
-            Term::TmFin { len } => self.term_use(len),
-            Term::TmWf { shape, arity, .. } => {
-                self.term_use(shape).join(self.term_use(arity).under(1))
+        crate::shape::term_shape!(use_match! { Term, t, self, {
+            Term::Var(v) => LocalUse::var(v.0),
+            // `box`ed code is another local scope.
+            Term::TmNat | Term::TmTy(_) | Term::Zero | Term::NatLit(_) | Term::BoxTy(_) | Term::BoxTm(_) => {
+                LocalUse::CLOSED
             }
-            Term::TmDVec { len, fam, .. } => self.term_use(len).join(self.term_use(fam).under(1)),
-            Term::TmIWf { idx, shape, arity, out, child, index, .. } => self
-                .term_use(idx)
-                .join(self.term_use(shape))
-                .join(self.term_use(arity).under(1))
-                .join(self.term_use(out).under(1))
-                .join(self.term_use(child).under(2))
-                .join(self.term_use(index)),
-            Term::TmM { idx, shape, pos, next, index, .. } => self
-                .term_use(idx)
-                .join(self.term_use(shape).under(1))
-                .join(self.term_use(pos).under(2))
-                .join(self.term_use(next).under(3))
-                .join(self.term_use(index)),
             Term::Succ(t) => self.term_use(t),
-            Term::ElimNat {
-                motive,
-                base,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(motive)
-                .under(1)
-                .join(self.term_use(base))
-                .join(self.term_use(step).under(2))
-                .join(self.term_use(scrut)),
-            Term::Refl { ty, tm, .. } | Term::SRefl { ty, tm, .. } => {
-                self.type_use(ty).join(self.term_use(tm))
-            }
-            Term::Squash { ty, tm, .. } => self.type_use(ty).join(self.term_use(tm)),
-            Term::J {
-                ty,
-                lhs,
-                motive,
-                case,
-                rhs,
-                proof,
-                ..
-            } => self
-                .type_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.type_use(motive).under(2))
-                .join(self.term_use(case))
-                .join(self.term_use(rhs))
-                .join(self.term_use(proof)),
-            Term::ElimSEmpty { motive, scrut, .. } | Term::ElimEmpty { motive, scrut, .. } => {
-                self.type_use(motive).under(1).join(self.term_use(scrut))
-            }
-            Term::ElimSquash { src_ty, motive, case, scrut, .. } => self
-                .type_use(src_ty)
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(case).under(1))
-                .join(self.term_use(scrut)),
-            Term::UnsquashEmpty { scrut, .. } => self.term_use(scrut),
-            Term::Pair {
-                fst_ty,
-                snd_ty,
-                fst,
-                snd,
-                ..
-            } => self
-                .type_use(fst_ty)
-                .join(self.type_use(snd_ty).under(1))
-                .join(self.term_use(fst))
-                .join(self.term_use(snd)),
-            Term::Fst {
-                fst_ty,
-                snd_ty,
-                pair,
-                ..
-            }
-            | Term::Snd {
-                fst_ty,
-                snd_ty,
-                pair,
-                ..
-            } => self
-                .type_use(fst_ty)
-                .join(self.type_use(snd_ty).under(1))
-                .join(self.term_use(pair)),
-            Term::Inl { lhs, rhs, val, .. } | Term::Inr { lhs, rhs, val, .. } => self
-                .type_use(lhs)
-                .join(self.type_use(rhs))
-                .join(self.term_use(val)),
-            // The checked spellings: one annotation, no binder under it.
-            Term::PairAt { ty, fst, snd } => self
-                .opt_type_use(ty)
-                .join(self.term_use(fst))
-                .join(self.term_use(snd)),
-            Term::VecLit { elem, zero, one, .. } => self
-                .type_use(elem)
-                .join(self.term_use(zero))
-                .join(self.term_use(one)),
+            Term::GlobalTm { subst, .. } => self.subst_use(subst),
             // A loop, not a fold of joins: the node exists to be shallow.
             // A window past the array's start is an unfolded tail, met once
             // per element as a value comparison walks the vector, so it is
@@ -806,154 +1009,7 @@ impl Walk {
             Term::VecItems { elem, items, from, .. } => {
                 self.type_use(elem).join(self.window_use(items, *from))
             }
-            Term::InlAt { ty, val: t } | Term::InrAt { ty, val: t } => {
-                self.opt_type_use(ty).join(self.term_use(t))
-            }
-            Term::FstAt { pair: t } | Term::SndAt { pair: t } => self.term_use(t),
-            Term::AppAt { fun, arg } => self.term_use(fun).join(self.term_use(arg)),
-            Term::Case {
-                lhs,
-                rhs,
-                motive,
-                case_l,
-                case_r,
-                scrut,
-                ..
-            } => self
-                .type_use(lhs)
-                .join(self.type_use(rhs))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(case_l).under(1))
-                .join(self.term_use(case_r).under(1))
-                .join(self.term_use(scrut)),
-            Term::Sup {
-                shape_ty,
-                pos_ty,
-                label,
-                children,
-                ..
-            } => self
-                .type_use(shape_ty)
-                .join(self.type_use(pos_ty).under(1))
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimW {
-                shape,
-                pos,
-                motive,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.type_use(pos).under(1))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(scrut)),
-            Term::Supf {
-                shape,
-                arity,
-                label,
-                children,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.term_use(arity).under(1))
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimWf {
-                shape,
-                arity,
-                motive,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.term_use(arity).under(1))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(scrut)),
-            Term::Supi { sig, label, children } => self
-                .iwf_sig_use(sig)
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimIWf { sig, motive, step, index, scrut, .. } => self
-                .iwf_sig_use(sig)
-                .join(self.type_use(motive).under(2))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(index))
-                .join(self.term_use(scrut)),
-            Term::Corec { sig, carrier, step, index, seed, .. } => self
-                .m_sig_use(sig)
-                .join(self.type_use(carrier).under(1))
-                .join(self.term_use(step).under(2))
-                .join(self.term_use(index))
-                .join(self.term_use(seed)),
-            Term::Out { sig, index, scrut } => self
-                .m_sig_use(sig)
-                .join(self.term_use(index))
-                .join(self.term_use(scrut)),
-            Term::Lam { dom, body, .. } => self.type_use(dom).join(self.term_use(body).under(1)),
-            Term::App {
-                fun, dom, cod, arg, ..
-            } => self
-                .term_use(fun)
-                .join(self.type_use(dom))
-                .join(self.type_use(cod).under(1))
-                .join(self.term_use(arg)),
-            Term::ULam { body, .. } => self.term_use(body),
-            Term::UApp { fun, .. } => self.term_use(fun),
-            Term::GlobalTm { subst, .. } => self.subst_use(subst),
-            Term::CtxLam { body, .. } => self.term_use(body),
-            Term::CtxApp { fun, .. } => self.term_use(fun),
-            Term::TyLam { body, .. } => self.term_use(body),
-            Term::TyApp { fun, .. } => self.term_use(fun),
-            Term::LetBoxTy {
-                motive,
-                body,
-                scrut,
-                ..
-            }
-            | Term::LetBoxTm {
-                motive,
-                body,
-                scrut,
-                ..
-            } => self
-                .type_use(motive)
-                .under(1)
-                .join(self.term_use(body))
-                .join(self.term_use(scrut)),
-            Term::ElimCodeTy {
-                motives,
-                branches,
-                scrut,
-                ..
-            }
-            | Term::ElimCodeTm {
-                motives,
-                branches,
-                scrut,
-                ..
-            } => self
-                .motives_use(motives)
-                .join(self.branches_use(branches))
-                .join(self.term_use(scrut)),
-        }
-    }
-
-    fn motives_use(&mut self, m: &Motives) -> LocalUse {
-        self.type_use(&m.ty_motive)
-            .under(1)
-            .join(self.type_use(&m.tm_motive).under(1))
-    }
-
-    fn branches_use(&mut self, b: &Branches) -> LocalUse {
-        rec::branch_terms(b)
-            .into_iter()
-            .zip(rec::BRANCH_DEPTHS)
-            .fold(LocalUse::CLOSED, |u, (t, (_, _, local))| u.join(self.term_use(t).under(local)))
+        } })
     }
 }
 
@@ -1384,5 +1440,56 @@ mod tests {
         let unshifted = shifted.unshift_local(2).expect("unshift inverse");
         assert_eq!(unshifted, *inner);
         assert_eq!(unshifted.shift_local(2), shifted);
+    }
+
+    /// The mask is read as a proof only where it is one.
+    #[test]
+    fn an_inexact_mask_proves_nothing() {
+        let exact = term_local_use(&rt(Term::Succ(v(2))));
+        assert_eq!(exact.exact_uses(), Some(1 << 2));
+        assert!(provably_unused(exact, 0) && !provably_unused(exact, 2));
+        assert_eq!(unused_innermost(exact), 2);
+        // `Var(USES_BITS)` is past the mask: no bit for it, and none trusted.
+        let wide = term_local_use(&rt(Term::Succ(v(USES_BITS))));
+        assert_eq!(wide.exact_uses(), None);
+        assert_eq!(wide.approx_uses_hint(), 0);
+        assert!(!provably_unused(wide, 0));
+        assert!(!provably_unused(wide, USES_BITS));
+        assert_eq!(unused_innermost(wide), 0);
+        assert_eq!(inst_local_use_single(wide, 0, None), None);
+        // An exact mask says nothing of an index past its width either.
+        assert!(!provably_unused(exact, USES_BITS));
+    }
+
+    /// A head filled by a builder says what walking the node says, with
+    /// every such head checked as it is made.
+    #[test]
+    fn a_built_head_is_the_walks_answer() {
+        crate::checks::set_skip_verification(crate::checks::SkipVerification::Full);
+        let lam = |body| {
+            Rc::new(Term::Lam { dom_level: Level::Zero, cod_level: Level::Zero, dom: Rc::new(Type::Nat), body })
+        };
+        // `λ. ⟨x1, x(USES_BITS - 2)⟩`-shaped bodies around the mask's edge.
+        for i in [0, 1, 5, USES_BITS - 3, USES_BITS - 2, USES_BITS - 1, USES_BITS, USES_BITS + 4] {
+            let t = lam(rt(Term::AppAt { fun: v(1), arg: rt(Term::Succ(v(i))) }));
+            let walked = term_local_use(&t);
+            for by in [1, 2, 7, USES_BITS] {
+                let shifted = crate::subst::shift_local_tm_rc(&t, by);
+                let kept = known(&shifted).expect("a shifted node's head is filled");
+                assert!(kept.agrees_with(Walk::new().compute_term_ref(&shifted)), "shift {i} by {by}");
+                assert_eq!(kept.bound, if walked.bound == 0 { 0 } else { walked.bound + by });
+            }
+            let arg = rt(Term::Succ(v(3)));
+            let _ = term_local_use(&arg);
+            let _ = global_bound_term(&arg);
+            let _ = global_bound_term(&t);
+            let inst = crate::subst::inst_local_tm(&t, crate::term::CtxShape { base: crate::term::CtxBase::Nil, len: 0 }, 0, &[arg]);
+            assert!(known(&Rc::new(inst.clone())).is_none());
+            if let Term::Lam { body, .. } = &inst {
+                if let Some(kept) = known(body) {
+                    assert!(kept.agrees_with(Walk::new().compute_term_ref(body)), "inst {i}");
+                }
+            }
+        }
     }
 }

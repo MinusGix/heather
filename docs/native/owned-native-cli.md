@@ -75,8 +75,8 @@ is one more theorem once those premises are discharged
 `lib/lang/ownership/place_why.hthr` walks the program the way
 placement_seam's `Func::fragment` does: the fragment `place` is complete
 on (§25.5). It answers the first function, and the parameter, result or
-statement in it, that is outside, with the reason: a `Nat` word, a
-narrow arithmetic op, a whole-sequence copy, a `move`d sequence, a fresh
+statement in it, that is outside, with the reason: a `Nat` word or literal,
+a whole-sequence copy, a `move`d sequence, a fresh
 allocation, a place not laid out, and so on. It is a diagnosis and nothing
 is proved of it. A program it finds nothing wrong with that `place` still
 refuses is reported as a gap. `lib/_tests/lang/ownership/place_why_tests.hthr`

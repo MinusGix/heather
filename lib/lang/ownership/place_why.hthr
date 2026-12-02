@@ -22,7 +22,7 @@
 // - kind 3: a loop whose state carries a sequence or record.
 // - kind 4, statement `a` (counted from 0 in the function's body, every
 //   arm's in order): `b` the statement's fault, `c` its detail:
-//   1 arithmetic below 64 bits (`c` = the width, 0 for `Nat`),
+//   1 arithmetic on a `Nat` word (`c` = 0; a narrow word's is settled),
 //   2 a `Nat` literal, 3 a read of a whole sequence or record (a copy),
 //   4 a write of a whole sequence or record, 5 a length into a narrow
 //   word (`c` = the width), 6 a view of a word, 7 a take of a part that is

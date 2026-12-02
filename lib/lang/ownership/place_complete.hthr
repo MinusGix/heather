@@ -945,14 +945,23 @@ theorem pc_wide(c: Shape, hw: c.is_wide() = True): Exists<Width>(λ w => (c = SW
 
 theorem pc_no_wnat(c: Shape, z: Nat, sized: c.word_size() = Some(z), e: SWord(WNat) = c): False { absurd(trans(cong_fn(λ (x: Shape) => x.word_size(), e), sized)) }
 
+// A code with a word size: a word of a width with that size.
+theorem pc_sized(c: Shape, z: Nat, sized: c.word_size() = Some(z)): Exists<Width>(λ w => (c = SWord(w)) ∧ (w.size() = Some(z))) {
+    (match c as λ c2 => c2.word_size() = Some(z) → Exists<Width>(λ w => (c2 = SWord(w)) ∧ (w.size() = Some(z))) {
+        SNamed(_) => λ never => absurd(never),
+        SWord(w) => λ h => Exists(w, ⟨refl, h⟩),
+    })(sized)
+}
+
+// An operation on two words of one code, of any size: placed, the 64-bit
+// node settled to the width (`PEnv::op`).
 theorem pc_op_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), op: Prim, a, b: Var, next: Nat,
-    opn: (w, o, x, y: Nat) → Exists<Node>(λ nd => op.node(w, o, x, y) = Some(nd)), c: Shape, hga: ce.get(a) = Some(c), hw: c.is_wide() = True,
+    c: Shape, z: Nat, hga: ce.get(a) = Some(c), csz: c.word_size() = Some(z),
     hc: (Op(op, a, b)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True):
     Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([c])))
 {
-    let wd = pc_wide(c, hw);
+    let wd = pc_sized(c, z, csz);
     let cw: (c = SWord(wd.witness)) = wd.proof.left;
-    let csz: (c.word_size() = Some(8)) = trans(cong_fn(λ (x: Shape) => x.word_size(), cw), wd.proof.right);
     let parts = Bool::and_true_parts(ce.code(a).is_word(), ce.code(b).same(ce.code(a)), hc);
     let cb: (ce.code(b) = c) = trans(pc_same(ce.code(b), ce.code(a), parts.right), pc_code_of(ce, a, c, hga));
     match h1: e.get(a) {
@@ -961,40 +970,31 @@ theorem pc_op_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
             let fa = pc_slot_of(tys, strs, sig, e, ce, rel, a, sa, h1);
             let sac: (sa.code = c) = Option::some_inj(sa.code, c, trans(sym(fa.left), hga));
             match h2: e.get(b) {
-                None => false_elim(pc_no_wnat(c, 8, csz, trans(sym(cong_fn(λ (o: Option<Shape>) => o.unwrap_or(SWord(WNat)), pc_none_of(tys, strs, sig, e, ce, rel, b, h2))), cb))),
+                None => false_elim(pc_no_wnat(c, z, csz, trans(sym(cong_fn(λ (o: Option<Shape>) => o.unwrap_or(SWord(WNat)), pc_none_of(tys, strs, sig, e, ce, rel, b, h2))), cb))),
                 Some(sb) => {
                     let fb = pc_slot_of(tys, strs, sig, e, ce, rel, b, sb, h2);
                     let sbc: (sb.code = c) = trans(sym(pc_code_of(ce, b, sb.code, fb.left)), cb);
-                    let wa = pc_word_of(tys, strs, sa, fa.right, 8, trans(cong_fn(λ (x: Shape) => x.word_size(), sac), csz));
-                    let wb = pc_word_of(tys, strs, sb, fb.right, 8, trans(cong_fn(λ (x: Shape) => x.word_size(), sbc), csz));
+                    let wa = pc_word_of(tys, strs, sa, fa.right, z, trans(cong_fn(λ (x: Shape) => x.word_size(), sac), csz));
+                    let wb = pc_word_of(tys, strs, sb, fb.right, z, trans(cong_fn(λ (x: Shape) => x.word_size(), sbc), csz));
                     match h3: sa.code {
                         SNamed(k) => false_elim(absurd(trans(sym(h3), trans(sac, cw)))),
                         SWord(w) => {
                             let wc: (SWord(w) = c) = trans(sym(h3), sac);
-                            let ws8: ((SWord(w)).word_size() = Some(8)) = trans(cong_fn(λ (x: Shape) => x.word_size(), wc), csz);
-                            match h4: sa.word() {
-                                None => false_elim(absurd(trans(sym(h4), wa.proof))),
-                                Some(ta) => match h5: sb.word() {
-                                    None => false_elim(absurd(trans(sym(h5), wb.proof))),
-                                    Some(tb) => match h6: sb.code.same(SWord(w)) {
-                                        False => false_elim(absurd(trans(sym(h6), j(sym(trans(sbc, sym(wc))), λ x _ => x.same(SWord(w)) = True, Shape::same_self(SWord(w)))))),
-                                        True => {
-                                            let nd = opn(w.bits(), next, ta.id, tb.id);
-                                            match h7: op.node(w.bits(), next, ta.id, tb.id) {
-                                                None => false_elim(absurd(trans(sym(h7), nd.proof))),
-                                                Some(n) => match h8: w.size() {
-                                                    None => false_elim(absurd(trans(sym(h8), ws8))),
-                                                    Some(size) => match h9: size.same(8) {
-                                                        False => false_elim(absurd(trans(sym(h9), j(Option::some_inj(size, 8, trans(sym(h8), ws8)), λ x _ => size.same(x) = True, Nat::same_self(size))))),
-                                                        True => {
-                                                            let sl = PSlot(SWord(w), [word_id(next)]);
-                                                            let r1 = pc_rel_push(tys, strs, sig, e, ce, rel, [sl], ⟨pc_word_slot_ok(tys, strs, SWord(w), 8, ws8, next), trivial⟩);
-                                                            Exists(SOut(leaf([Compute(n)]), e.push(sl), next + 1), ⟨refl,
-                                                                j(wc, λ x _ => EnvRel(tys, strs, sig, e.push(sl), ce.push_all([x])), r1)⟩)
-                                                        },
-                                                    },
-                                                },
-                                            }
+                            let wsz: ((SWord(w)).word_size() = Some(z)) = trans(cong_fn(λ (x: Shape) => x.word_size(), wc), csz);
+                            match h8: w.size() {
+                                None => false_elim(absurd(trans(sym(h8), wsz))),
+                                Some(_) => match h4: sa.word() {
+                                    None => false_elim(absurd(trans(sym(h4), wa.proof))),
+                                    Some(ta) => match h5: sb.word() {
+                                        None => false_elim(absurd(trans(sym(h5), wb.proof))),
+                                        Some(tb) => match h6: sb.code.same(SWord(w)) {
+                                            False => false_elim(absurd(trans(sym(h6), j(sym(trans(sbc, sym(wc))), λ x _ => x.same(SWord(w)) = True, Shape::same_self(SWord(w)))))),
+                                            True => {
+                                                let sl = PSlot(SWord(w), [word_id(settled(w.bits(), next, next + 1))]);
+                                                let r1 = pc_rel_push(tys, strs, sig, e, ce, rel, [sl], ⟨pc_word_slot_ok(tys, strs, SWord(w), z, wsz, settled(w.bits(), next, next + 1)), trivial⟩);
+                                                Exists(op_out(e, w, op.node64(next, ta.id, tb.id), next), ⟨refl,
+                                                    j(wc, λ x _ => EnvRel(tys, strs, sig, e.push(sl), ce.push_all([x])), r1)⟩)
+                                            },
                                         },
                                     },
                                 },
@@ -1012,41 +1012,15 @@ theorem pc_st_op(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Na
     (cs = (Op(op, a, b)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
     Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
-    λ op => match op {
-        PMul => match hga: ce.get(a) {
+    λ op => match hga: ce.get(a) {
+        None => λ never _ => absurd(never),
+        Some(c) => match hz: c.word_size() {
             None => λ never _ => absurd(never),
-            Some(c) => match hw: c.is_wide() {
-                False => λ never _ => absurd(never),
-                True => λ hf hc => {
-                    let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
-                    ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Op(PMul, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                            pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, PMul, a, b, next, λ w o x y => Exists(Apply(Mul, w, o, x, y), refl), c, hga, hw, hc))⟩
-                },
-            },
-        },
-        PAdd => match hga: ce.get(a) {
-            None => λ never _ => absurd(never),
-            Some(c) => match hw: c.is_wide() {
-                False => λ never _ => absurd(never),
-                True => λ hf hc => {
-                    let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
-                    ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Op(PAdd, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                            pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, PAdd, a, b, next, λ w o x y => Exists(Add(w, o, x, y), refl), c, hga, hw, hc))⟩
-                },
-            },
-        },
-        PSub => match hga: ce.get(a) {
-            None => λ never _ => absurd(never),
-            Some(c) => match hw: c.is_wide() {
-                False => λ never _ => absurd(never),
-                True => λ hf hc => {
-                    let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
-                    ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Op(PSub, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                            pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, PSub, a, b, next, λ w o x y => Exists(Sub(w, o, x, y), refl), c, hga, hw, hc))⟩
-                },
+            Some(z) => λ hf hc => {
+                let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
+                ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
+                    j(ec, λ l _ => Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, op, a, b, next, c, z, hga, hz, hc))⟩
             },
         },
     }
@@ -2377,19 +2351,9 @@ theorem pc_push_eq(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     cs = st.pushes_by(tys, strs, sigs, λ x => ce.code(x))
 {
     (match st as λ s2 => s2.fragment(tys, strs, sigs, prim, ce) = Some(cs) → cs = s2.pushes_by(tys, strs, sigs, λ x => ce.code(x)) {
-        Op(op, a, b) => match op {
-            PMul => match hga: ce.get(a) {
-                None => λ never => absurd(never),
-                Some(c) => match c.is_wide() { False => λ never => absurd(never), True => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
-            },
-            PAdd => match hga: ce.get(a) {
-                None => λ never => absurd(never),
-                Some(c) => match c.is_wide() { False => λ never => absurd(never), True => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
-            },
-            PSub => match hga: ce.get(a) {
-                None => λ never => absurd(never),
-                Some(c) => match c.is_wide() { False => λ never => absurd(never), True => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
-            },
+        Op(_, a, _) => match hga: ce.get(a) {
+            None => λ never => absurd(never),
+            Some(c) => match c.word_size() { None => λ never => absurd(never), Some(_) => λ f => trans(sym(Option::some_inj([c], cs, f)), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))) },
         },
         Stmt::Lit(w, n) => match w.size() { None => λ never => absurd(never), Some(_) => λ f => sym(Option::some_inj([SWord(w)], cs, f)) },
         Stmt::Read(p) => λ f => pc_push_read(tys, strs, sigs, prim, ce, cs, p.root, p.steps, f),

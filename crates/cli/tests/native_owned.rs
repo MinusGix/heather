@@ -85,12 +85,15 @@ fn owned_kernels_exit_with_their_answers() {
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 5] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 7] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
         ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
         ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
+        // Narrow arithmetic wraps at its width and is zero above it.
+        ("sum_words", &["4294967295,2,7", "3"], 1, 1, vec![8], vec![]),
+        ("sum_words", &["100,200", "1"], 1, 1, vec![100], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -217,7 +220,7 @@ fn owned_kernels_refusals_name_their_reason() {
     let out_path = dir.join("out");
     let out = out_path.to_str().unwrap();
     let cases: [(&str, Vec<&str>, &[&str]); 7] = [
-        ("sum_words", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "its function 1: a loop or a callee, statement 2 is 32-bit arithmetic"]),
+        ("byte_at", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
         ("axpy", vec!["--asm", out], &["its function 1: a loop or a callee takes 9 words", "at most eight"]),
         ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
         ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
