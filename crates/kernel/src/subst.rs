@@ -1408,6 +1408,114 @@ struct ShiftLocal {
     memo: NodeMemo,
 }
 
+impl ShiftLocal {
+    /// A shift by `by`, with the memo [`ShiftMemoScope`] kept for it when
+    /// one is open.
+    fn new(by: u32) -> ShiftLocal {
+        ShiftLocal { by, changes: 0, memo: ShiftMemoScope::take(Weakening::Up(by)) }
+    }
+}
+
+impl Drop for ShiftLocal {
+    fn drop(&mut self) {
+        ShiftMemoScope::give_back(Weakening::Up(self.by), std::mem::take(&mut self.memo));
+    }
+}
+
+/// Which renumbering a [`ShiftMemoScope`] table is for: a local shift by
+/// the amount ([`ShiftLocal`]) or its inverse ([`UnshiftLocal`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weakening {
+    Up(u32),
+    Down(u32),
+}
+
+thread_local! {
+    /// The open [`ShiftMemoScope`]s on this thread, innermost last: per
+    /// renumbering, the memo the calls in that scope have built so far.
+    static SHIFT_MEMOS: std::cell::RefCell<Vec<Vec<(Weakening, NodeMemo)>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// While open, every local shift on this thread by the same amount shares
+/// one shared-node memo (§Keeping a shared DAG shared, across calls), and so
+/// does every [`Term::unshift_local`] by the same amount.
+///
+/// The per-call memo makes one shift of a shared value its shared size,
+/// but a second call shifting a value that *contains* the first call's
+/// input rebuilds that input again: a fresh copy, which shares nothing with
+/// the first call's result. A chain whose every link holds the previous
+/// link twice, once as written and once under a binder (an `∃` projection's
+/// predicate mentions the previous witness, as its receiver does:
+/// `issues/exists-chain-projection-types-copied.md`), then doubles per link
+/// as a DAG. With the memo kept across calls, the shift of a node already
+/// shifted by the same amount at the same depths is the node built the first
+/// time, and the copies are one node again.
+///
+/// Sound for the per-call memo's reason: a shift's result on a subtree is a
+/// function of the subtree, the amount and the depths alone, and each entry
+/// keeps its key's node alive, so an address cannot be reused while the
+/// scope holds it. What the scope costs is that keep-alive: the entries live
+/// until it closes (a table past [`SHIFT_MEMO_CAP`] entries is not kept),
+/// so the elaborator opens one per declaration body. A scope changes which
+/// nodes a result is built from, never its syntax.
+pub struct ShiftMemoScope(());
+
+/// The most shared-node entries one renumbering's memo keeps between calls:
+/// a bound on what a scope retains, far above what a chain that needs the
+/// memo records.
+const SHIFT_MEMO_CAP: usize = 1 << 18;
+
+impl ShiftMemoScope {
+    pub fn enter() -> ShiftMemoScope {
+        SHIFT_MEMOS.with(|s| s.borrow_mut().push(Vec::new()));
+        ShiftMemoScope(())
+    }
+
+    fn take(op: Weakening) -> NodeMemo {
+        SHIFT_MEMOS.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(frame) = s.last_mut() else { return NodeMemo::default() };
+            match frame.iter().position(|(at, _)| *at == op) {
+                Some(i) => frame.swap_remove(i).1,
+                None => NodeMemo::default(),
+            }
+        })
+    }
+
+    /// The memo a call leaves behind, kept for the next one. A call nested
+    /// inside another of the same renumbering took an empty memo, and the
+    /// smaller of the two tables is dropped.
+    fn give_back(op: Weakening, memo: NodeMemo) {
+        let size = |m: &NodeMemo| m.tables.as_ref().map_or(0, |t| t.terms.len() + t.types.len());
+        if memo.tables.is_none() || size(&memo) > SHIFT_MEMO_CAP {
+            return;
+        }
+        // `try_with`: a call run while the thread's locals are torn down
+        // has nowhere to give its memo back to.
+        let _ = SHIFT_MEMOS.try_with(|s| {
+            let Ok(mut s) = s.try_borrow_mut() else { return };
+            let Some(frame) = s.last_mut() else { return };
+            match frame.iter_mut().find(|(at, _)| *at == op) {
+                Some((_, kept)) => {
+                    if size(&memo) > size(kept) {
+                        *kept = memo;
+                    }
+                }
+                None => frame.push((op, memo)),
+            }
+        });
+    }
+}
+
+impl Drop for ShiftMemoScope {
+    fn drop(&mut self) {
+        let frame = SHIFT_MEMOS.with(|s| s.borrow_mut().pop());
+        // Dropped outside the borrow: an entry's drop may free a term whose
+        // own drop shifts nothing, but keep the table out of the cell anyway.
+        drop(frame);
+    }
+}
+
 impl Mapper for ShiftLocal {
     const LOCAL_OP: bool = true;
     const NAME: &'static str = "shift_local";
@@ -1431,6 +1539,80 @@ impl Mapper for ShiftLocal {
             SubstTail::Wk { len, ctx_var } => SubstTail::Wk { len: len + self.by, ctx_var },
         };
         // `by` is nonzero here, as for a variable.
+        self.note();
+        (t, Vec::new())
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        bounds::skip_type(t, at.local)
+    }
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        bounds::skip_term(t, at.local)
+    }
+    fn memo(&mut self) -> Option<&mut NodeMemo> {
+        Some(&mut self.memo)
+    }
+}
+
+/// [`ShiftLocal`]'s inverse: strengthen past `by` locals at the traversal
+/// depth, which nothing may mention. A free variable `v` past them becomes
+/// `v - by`, a tail's length drops by `by`, and a variable among them (or a
+/// tail shorter than `by`) is a failure, recorded in `failed` with `Zero`
+/// standing in for the variable so the walk can finish. Each case undoes
+/// [`ShiftLocal`]'s, so where it does not fail, shifting the result by `by`
+/// gives the input back, and that result is the only one that does
+/// (a shift is injective).
+struct UnshiftLocal {
+    by: u32,
+    failed: bool,
+    changes: u64,
+    memo: NodeMemo,
+}
+
+impl UnshiftLocal {
+    fn new(by: u32) -> UnshiftLocal {
+        UnshiftLocal { by, failed: false, changes: 0, memo: ShiftMemoScope::take(Weakening::Down(by)) }
+    }
+}
+
+impl Drop for UnshiftLocal {
+    fn drop(&mut self) {
+        // A failed walk's entries may hold the stand-in, so none is kept.
+        if !self.failed {
+            ShiftMemoScope::give_back(Weakening::Down(self.by), std::mem::take(&mut self.memo));
+        }
+    }
+}
+
+impl Mapper for UnshiftLocal {
+    const LOCAL_OP: bool = true;
+    const NAME: &'static str = "unshift_local";
+    const COUNT_NODES: Option<fn(u64)> = Some(crate::stats::local_subst_nodes);
+
+    fn changes(&mut self) -> &mut u64 {
+        &mut self.changes
+    }
+
+    fn local_var(&mut self, v: LocalVar, at: Depths) -> Option<Rc<Term>> {
+        if v.0 < at.local {
+            return None;
+        }
+        if v.0 - at.local < self.by {
+            self.failed = true;
+            return Some(Rc::new(Term::Zero));
+        }
+        Some(Term::var_rc(v.0 - self.by))
+    }
+
+    fn tail(&mut self, tail: SubstTail, _at: Depths) -> (SubstTail, Vec<Rc<Term>>) {
+        let t = match tail {
+            SubstTail::Empty => return (tail, Vec::new()),
+            SubstTail::Wk { len, ctx_var } if len >= self.by => SubstTail::Wk { len: len - self.by, ctx_var },
+            SubstTail::Wk { .. } => {
+                self.failed = true;
+                return (tail, Vec::new());
+            }
+        };
         self.note();
         (t, Vec::new())
     }
@@ -1770,7 +1952,7 @@ impl<K: Copy + Eq + std::hash::Hash> Lifted<K> {
         }
         let mut out = Rc::clone(payload);
         if at.local != 0 {
-            out = sub_tm(&out, &mut ShiftLocal { by: at.local, changes: 0, memo: NodeMemo::default() }, Depths::default());
+            out = sub_tm(&out, &mut ShiftLocal::new(at.local), Depths::default());
         }
         if at.global != 0 {
             out = sub_tm(&out, &mut ShiftGlobal { by: at.global, changes: 0, memo: NodeMemo::default() }, Depths::default());
@@ -2420,7 +2602,7 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+                $map(self, &mut ShiftLocal::new(by), Depths::default())
             }
 
             /// Weaken the local context by `by` entries between existing
@@ -2431,7 +2613,20 @@ macro_rules! ops {
                 if by == 0 {
                     return self.clone(); // see §Shifting by zero
                 }
-                $map(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths { local: cutoff, ..Depths::default() })
+                $map(self, &mut ShiftLocal::new(by), Depths { local: cutoff, ..Depths::default() })
+            }
+
+            /// [`Self::shift_local`]'s inverse: `self` scoped in `Γ, Δ` with
+            /// `|Δ| = by`, as it is scoped in `Γ` — `None` when it mentions
+            /// `Δ`. `Some(s)` exactly when `s.shift_local(by) == *self`.
+            pub fn unshift_local(&self, by: u32) -> Option<$ty> {
+                if by == 0 {
+                    return Some(self.clone()); // see §Shifting by zero
+                }
+                let mut m = UnshiftLocal::new(by);
+                let out = $map(self, &mut m, Depths::default());
+                debug_assert!(m.failed || out.shift_local(by) == *self, "unshift_local is not shift_local's inverse");
+                (!m.failed).then_some(out)
             }
 
             /// Weaken the global context by `by` bindings.
@@ -2689,7 +2884,7 @@ impl LocalSubst {
         if by == 0 {
             return self.clone(); // see §Shifting by zero
         }
-        map_subst(self, &mut ShiftLocal { by, changes: 0, memo: NodeMemo::default() }, Depths::default())
+        map_subst(self, &mut ShiftLocal::new(by), Depths::default())
     }
 
     pub fn shift_global(&self, by: u32) -> LocalSubst {
@@ -3503,3 +3698,4 @@ pub fn local_bound(t: &Rc<Term>) -> u32 {
 pub fn local_bound_ty(t: &Rc<Type>) -> u32 {
     bounds::type_captures(t)
 }
+
