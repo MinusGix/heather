@@ -229,3 +229,66 @@ A `match` is the recursion when a self-call in its arms passes, at the
 scrutinized parameter's position, anything but that parameter, so a branch
 on a parameter passed along unchanged is not one. Theorems are not
 planned: their meaning is their statement, which the kernel checks.
+
+## 8. A measure nobody wrote: inference (2026-12-02)
+
+`issues/measure-inference.md`. A `fn` or `theorem` with no `decreases`
+whose self-call the structural lowering refuses, and which recursion at
+the top cannot take either, is not refused yet: it is tried as if it had
+been declared `decreases m` for each candidate `m`, in order, and the first
+that elaborates is the declaration (`DeclarationsMut::infer_measure`, beside
+`elab_at_top_on_refusal` in `crates/elab/src/declarations.rs`; the
+candidates in `crates/elab/src/measure_inference.rs`).
+
+**Candidates**, read off the explicit parameters' written types, at most
+sixteen:
+
+1. each parameter alone: a `Nat` itself, a `List`'s `len()`, a word's
+   `toNat()`;
+2. the distance between two of one kind, both ways round: `n - i`,
+   `(n - i).toNat()` — a loop counting up to a bound, as most of the
+   library's written measures are;
+3. the sum of two: `xs.len() + ys.len()` — `merge`.
+
+There is no lexicographic candidate: `decreases` takes one `Nat`, and a
+lexicographic pair whose second component is unbounded has no `Nat`
+flattening (the mutual-recursion rank of
+`docs/language/recursion/mutual-recursion-design.md` §4 is bounded, which is
+why it flattens). That waits on a `decreases` over a well-founded order
+(`issues/well-founded-order-combinators.md`).
+
+**Nothing is trusted.** A candidate is a guess the ordinary `decreases`
+route checks call by call, with its ordinary closers (`omega`, `bv_omega`,
+local evidence, an `on ?decN` the body wrote), and the kernel re-checks.
+Every attempt that fails is rolled back with its warnings and unfolding
+refusals, and gated inline (pool width one), as recursion at the top's
+fallback is, so a kernel refusal fails the attempt rather than the module's
+join. Any measure that checks defines the same function, since every call
+terminates under it; which one wins changes only how the function unfolds.
+
+**Where it runs.** Only on what would otherwise be refused, so nothing
+accepted before is lowered differently, and an explicit `decreases` costs
+nothing extra. A `match` the planner calls misplaced (§7) takes a measure
+only together with its `f_unfold`: §7 refuses those shapes rather than give
+a function nobody can reason about at a symbolic argument, and an equation
+answers that. Without `nat`, `int` and `omega` in scope the search does not
+run and the refusal says what to import.
+
+**The refusal** keeps the structural one first and adds the search's
+account: each measure tried and the obligation it could not prove (or why
+else it was refused), e.g.
+
+```
+(no termination measure was found either. Tried: `n` (`Succ(Succ(k)) < Succ(k)`
+was not proved); `m` (`m < m` was not proved); … Declare one with `decreases` …)
+```
+
+**Cost.** Each failed candidate is a whole declaration elaborated and rolled
+back, so a refusal now costs up to sixteen attempts; an accepted inferred
+declaration costs the attempts before its measure. A written `decreases`
+skips all of it, which is why the library keeps its own.
+
+`crates/elab/tests/termination_measures.rs` (the "inferred measures"
+section) pins `gcd` (with its `on ?dec1`), `merge` and `merge_unfold`, a
+count-up loop, the listed refusal, a misplaced shape refused for want of its
+unfolding, and the missing-import note.

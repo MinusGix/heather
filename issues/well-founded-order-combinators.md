@@ -5,7 +5,7 @@ labels: [stdlib,mathematics,order,termination]
 area: mathematics
 milestone: [math-order-fixpoints]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-02
 ---
 
 Area 2 of the 2026-11-10 ranking.
@@ -34,3 +34,7 @@ the combinator.
 
 - **[[termination-measures]]** owns how `decreases` is elaborated.
   Assumed here: only that it can accept a library well-founded relation.
+
+## Log
+
+- 2026-12-02: [[measure-inference]] (2026-12-02) infers single, distance and sum measures but no lexicographic one: `decreases` takes one `Nat`. A `decreases` over a lexicographic order from this library is what would let the search add `(a, b)` candidates (Ackermann's shape).

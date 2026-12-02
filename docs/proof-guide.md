@@ -48,6 +48,11 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   duplicated into every use. Use for reused proofs instead of `let`.
 - **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`
   discharged at block end with `on ?hole := e;` (used for `decreases` and `calc` steps).
+- **Termination measures are inferred** when the structural lowering refuses a
+  self-call: a `Nat` parameter, a `List`'s `len()`, a word's `toNat()`, the
+  distance or sum of two are tried (with `omega` imported), so `gcd`, `merge`
+  and count-up loops need no `decreases`. Write `decreases` for anything else,
+  or to skip the search (docs/language/recursion/termination-measures-design.md §8).
 - **`calc` chains:** work over `=`, `<=`, and setoid `≈` (`:= refl` bridges
   definitional steps; `cong(p)` synthesizes its context inside a step):
   ```heather
