@@ -4,7 +4,7 @@ status: open
 labels: [ownership,placement,proofs]
 area: heather-in-heather
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 milestone: [nh-ownership]
 ---
 
@@ -23,3 +23,7 @@ spec or a small "an `SOut` pushes slots over ids below `next`" lemma per
 leaf stage, next to the stage in `placement_leaves.hthr`), and have
 `PlaceOk`/`ArgShape` consume the stages' own lemmas instead of re-casing
 `place`, so a new arm in `place` is proved in one place.
+
+## Log
+
+- 2026-12-02: The `Op` arm no longer re-cases `place`: `Stmt::place`'s `Op` calls `PEnv::op`, and `bs_place_ok` and `bs_shape_place` both take one lemma, `bs_op_binds` (`OpBinds`: the slot pushed, its id at or past `next`, the next id past it), so a change inside `PEnv::op` (here, narrow settling) is proved once. The other arms still re-case; the same shape (a per-statement `…Binds` record next to its placement helper) is the path for them.
