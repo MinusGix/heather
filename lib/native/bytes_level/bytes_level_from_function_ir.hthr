@@ -391,58 +391,84 @@ fn translate_nodes(s: Scope, nodes: List<Node>, next: Nat, reads: List<Nat>) →
 // both leave the counter as it is, so the leaf where the passes ran out
 // moves nothing and its branch jumps straight past the loop.
 //
-// The exit test is sunk into the pass: where the body ends at a branch both
-// of whose arms set the exit bit by a constant (FunctionIR's conditional
-// whose outputs carry it), the test goes into each arm, where its value is
-// known, and the arm ends at the leaf it picks.
+// The exit test is sunk into the pass (`sink_exit`): where the body ends at
+// a branch, with nodes after it, both of whose arms decide the exit bit by
+// constants (FunctionIR's conditional whose outputs carry a flag the bit
+// compares), the nodes after it and the test go into each arm, where the
+// bit's value is known, and the arm ends at the leaf it picks.
 
-// How a leaf's last binding of `id` binds it: not at all (`None`), by a
-// constant (`Some(Some(bit))`, the bit its value sets) or otherwise
-// (`Some(None)`).
-fn binding_of_id(instrs: List<Instr>, id: Nat, found: Option<Option<Bool>>) → Option<Option<Bool>> {
-    match instrs {
-        Nil => found,
-        Cons(instr, rest) => binding_of_id(rest, id, match instr {
-            Compute(node) => match node_output(node).id.same(id) {
-                False => found,
-                True => match node { Const(_, _, value) => Some(Some(!value.same(0))), _ => Some(None) },
+// What the constants a region's last part leaves are, as far as its nodes
+// decide them: an id known to hold a value (`Some`), or known to be bound
+// otherwise (`None`). A leaf's constants, copies and equalities of known
+// words are known; anything but a leaf or a sequence forgets everything.
+fn lookup_known(env: List<Pair<Nat, Option<Nat>>>, id: Nat) → Option<Nat> {
+    match env { Nil => None, Cons(e, rest) => match e.fst.same(id) { True => e.snd, False => lookup_known(rest, id) } }
+}
+
+fn known_step(env: List<Pair<Nat, Option<Nat>>>, instr: Instr) → List<Pair<Nat, Option<Nat>>> {
+    match instr {
+        Compute(node) => Cons(Pair(node_output(node).id, match node {
+            Const(_, _, value) => Some(value),
+            Move(_, _, source) => lookup_known(env, source),
+            Equal(_, _, left, right) => match lookup_known(env, left) {
+                None => None,
+                Some(x) => match lookup_known(env, right) { None => None, Some(y) => match x.same(y) { True => Some(1), False => Some(0) } },
             },
-            _ => found,
-        }),
+            _ => None,
+        }), env),
+        Load(_, _, output, _) => Cons(Pair(output, None), env),
+        LoadRef(output, _) => Cons(Pair(output, None), env),
+        Offset(output, _, _) => Cons(Pair(output, None), env),
+        _ => env,
     }
 }
 
-// How a region's last part binds `id`: a sequence's rest, or its first
-// part where the rest does not; anything but a leaf or a sequence, as
-// unknown.
-fn Body::binding_of(self b: Body, id: Nat) → Option<Option<Bool>> {
+fn known_after(instrs: List<Instr>, env: List<Pair<Nat, Option<Nat>>>) → List<Pair<Nat, Option<Nat>>> {
+    match instrs { Nil => env, Cons(instr, rest) => known_after(rest, known_step(env, instr)) }
+}
+
+fn Body::known(self b: Body, env: List<Pair<Nat, Option<Nat>>>) → List<Pair<Nat, Option<Nat>>> {
+    match b { Leaf(instrs) => known_after(instrs, env), Seq(first, rest) => rest.known(first.known(env)), _ => [] }
+}
+
+// The exit bit after a region and then the nodes `tail`, where they decide
+// it.
+fn decides_after(b: Body, tail: List<Instr>, id: Nat) → Option<Bool> {
+    match lookup_known(known_after(tail, b.known([])), id) { None => None, Some(v) => Some(!v.same(0)) }
+}
+
+fn decided_after(b: Body, tail: List<Instr>, id: Nat) → Bool { match decides_after(b, tail, id) { None => False, Some(_) => True } }
+
+// The pass's body followed by the nodes `tail`, in pass position: the
+// last leaf of a sequence joins the tail; a branch both of whose arms decide
+// the exit bit with the tail after them takes the tail and the exit's test
+// into each arm, where the arm ends at the leaf the bit picks (`leave` where
+// it is set, `again` where it is clear), unless the tail decides it alone;
+// otherwise the tail and then the exit's test. The nodes that decided the bit stay: nothing reads them, and
+// the placement folds them (bytes_level_compare).
+fn sink_after(b: Body, tail: List<Instr>, exit: Nat, leave, again: Body) → Body {
     match b {
-        Leaf(instrs) => binding_of_id(instrs, id, None),
-        Seq(first, rest) => match rest.binding_of(id) { None => first.binding_of(id), Some(x) => Some(x) },
-        _ => Some(None),
+        Seq(first, rest) => match rest {
+            Leaf(more) => sink_after(first, more ++ tail, exit, leave, again),
+            _ => Seq(first, sink_after(rest, tail, exit, leave, again)),
+        },
+        Branch(condition, yes, no) => match decides_after(b, tail, exit) {
+            // The tail decides it alone: it stays after the join.
+            Some(set) => seq_bodies(seq_bodies(b, Leaf(tail)), match set { True => leave, False => again }),
+            None => match decided_after(yes, tail, exit) && decided_after(no, tail, exit) {
+                True => Branch(condition, sink_after(yes, tail, exit, leave, again), sink_after(no, tail, exit, leave, again)),
+                False => seq_bodies(seq_bodies(b, Leaf(tail)), Branch(exit, leave, again)),
+            },
+        },
+        Leaf(instrs) => match decides_after(Leaf(instrs), tail, exit) {
+            None => Seq(Leaf(instrs ++ tail), Branch(exit, leave, again)),
+            Some(set) => match set { True => Seq(Leaf(instrs ++ tail), leave), False => Seq(Leaf(instrs ++ tail), again) },
+        },
+        _ => seq_bodies(seq_bodies(b, Leaf(tail)), Branch(exit, leave, again)),
     }
 }
 
-fn Body::decides(self b: Body, id: Nat) → Option<Bool> { match b.binding_of(id) { None => None, Some(x) => x } }
-
-fn decided(b: Body, exit: Nat) → Bool { match b.decides(exit) { None => False, Some(_) => True } }
-
-// The pass's body in pass position, ending at `leave` where the exit bit
-// is set and `again` where it is clear. The constant stays: nothing reads
-// it, and the old placement folds it (bytes_level_compare).
-fn sink_exit(b: Body, exit: Nat, leave, again: Body) → Body {
-    match b {
-        Seq(first, rest) => Seq(first, sink_exit(rest, exit, leave, again)),
-        Branch(condition, yes, no) => match decided(yes, exit) && decided(no, exit) {
-            True => Branch(condition, sink_exit(yes, exit, leave, again), sink_exit(no, exit, leave, again)),
-            False => Seq(b, Branch(exit, leave, again)),
-        },
-        _ => match b.decides(exit) {
-            None => Seq(b, Branch(exit, leave, again)),
-            Some(set) => match set { True => Seq(b, leave), False => Seq(b, again) },
-        },
-    }
-}
+fn sink_exit(b: Body, exit: Nat, leave, again: Body) → Body { sink_after(b, [], exit, leave, again) }
 
 // The copies of the inputs to the outputs, word by word; a reference by an
 // offset of zero.
@@ -478,11 +504,9 @@ fn Scope::runs_once(self s: Scope, bound: Nat) → Bool {
     match known_value(s.known, bound) { None => False, Some(v) => match v { Zero => False, Succ(_) => True } }
 }
 
-fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
-    exhausted, t: Nat, reads: List<Nat>) → Body {
-    let pass_scope = Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []);
-    let out_scope = s.with_refs(ref_ids_of(s, inputs, outputs));
-    let read = mem_nat(exhausted, reads);
+// The pass: the head's test of the counter, the leaf where the passes ran
+// out, then the body with the exit sunk into it.
+fn counted_pass(pass_scope: Scope, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next: List<Nat>, read: Bool, t: Nat) → Body {
     let state = pass_scope.typed_all(parameters);
     let later = pass_scope.typed_all(next);
     let ran_out = match read {
@@ -494,9 +518,18 @@ fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, 
         False => Leave(later ++ [word_id(count)]),
     };
     let again = Seq(Leaf([Compute(Const(64, t + 5, 18446744073709551615)), Compute(Add(64, t + 4, count, t + 5))]), Again(later ++ [word_id(t + 4)]));
-    let tree = Seq(Leaf([Compute(Const(64, t + 3, 0)), Compute(Equal(64, t + 2, count, t + 3))]),
-        Branch(t + 2, ran_out, sink_exit(pass, exit, exited, again)));
-    let lp = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], state ++ [word_id(count)], tree, out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
+    Seq(Leaf([Compute(Const(64, t + 3, 0)), Compute(Equal(64, t + 2, count, t + 3))]), Branch(t + 2, ran_out, sink_exit(pass, exit, exited, again)))
+}
+
+fn pass_scope_of(s: Scope, inputs, parameters, next: List<Nat>) → Scope { Scope([], ref_ids_of(s, inputs, parameters) ++ ref_ids_of(s, inputs, next), []) }
+
+fn bounded_loop(s: Scope, inputs: List<Nat>, bound: Nat, parameters: List<Nat>, count: Nat, pass: Body, exit: Nat, next, outputs: List<Nat>,
+    exhausted, t: Nat, reads: List<Nat>) → Body {
+    let pass_scope = pass_scope_of(s, inputs, parameters, next);
+    let out_scope = s.with_refs(ref_ids_of(s, inputs, outputs));
+    let read = mem_nat(exhausted, reads);
+    let lp = bytes_level::Loop(s.typed_all(inputs) ++ [word_id(bound)], pass_scope.typed_all(parameters) ++ [word_id(count)],
+        counted_pass(pass_scope, parameters, count, pass, exit, next, read, t), out_scope.typed_all(outputs) ++ [word_id(t + 9)]);
     match read { True => Seq(lp, Leaf([Compute(Const(64, t + 10, 1)), Compute(Equal(64, exhausted, t + 9, t + 10))])), False => lp }
 }
 

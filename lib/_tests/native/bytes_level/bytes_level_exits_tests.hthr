@@ -1,0 +1,178 @@
+// Probes of the bytes level's leaves (issues/bytes-level-loop-exits.md): a
+// loop's pass is a tree whose every path ends at a leaf that goes on
+// (`Again`, the next state) or leaves (`Leave`, the loop's outputs), so a
+// loop needs no flag word and its code no test at the pass's end.
+//
+// - The meaning, by evaluation: a loop whose test is at its head and whose
+//   leaf that leaves computes nothing; a loop with two leaves that leave
+//   with different values, one made in its arm; fuel spent at each turn.
+// - Controls: a leaf in straight position is stuck and invalid; a pass
+//   with a path that ends without a leaf, or a leaf of the wrong count, is
+//   invalid.
+// - The lowering, by evaluation on the guard probes' machine (`mach_run`):
+//   the head's test jumps straight to the loop's end where the leaf that
+//   leaves moves nothing, the leaf that goes on is the one jump back, and
+//   the code is shorter than the same loop in the form with one test at
+//   the pass's end (`exit_tested`).
+import bytes_level::{run};
+import bytes_memory;
+import bytes_level_lower;
+import bytes_level_routines;
+import bytes_level_guard_tests;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_lower;
+import linux_world;
+import x86_64;
+import x86_64_asm;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn exits_blocks() → Blocks { Blocks(λ (b: Nat) => False) }
+
+fn exits_io() → Io { Io::of(World::piped([[BitVec::ofNat(104)]])) }
+
+fn exits_run(p: Program, fuel: Nat, args: List<Nat>) → Ran<Answer> {
+    run(p, exits_blocks(), fuel, 0, args.map(λ (a: Nat) => Word(BitVec::ofNat(a))), Heap([], [], []), exits_io())
+}
+
+fn exits_answer(o: Ran<Answer>) → Option<Nat> {
+    match o {
+        Done(a) => match a.words { Nil => None, Cons(v, _) => match v { Word(w) => Some(w.toNat()), Ref(_) => None } },
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck(_) => None,
+    }
+}
+
+fn exits_going(o: Ran<Answer>) → Bool { match o { Done(_) => False, Exited(_, _) => False, Going(_) => True, Stuck(_) => False } }
+
+fn exits_stuck(o: Ran<Answer>) → Bool { match o { Done(_) => False, Exited(_, _) => False, Going(_) => False, Stuck(_) => True } }
+
+fn exits_into(registers: List<Gpr>) → List<Place> { registers.map(λ (r: Gpr) => Into(r)) }
+
+// ---------------------------------------------------------------------------
+// While nonzero, count down: the test at the head, the leaf that leaves the
+// state as it is.
+
+fn down_head() → Routine {
+    Routine([word_id(0)],
+        Loop([word_id(0)], [word_id(1)],
+            Seq(Leaf([Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 1, 4))]),
+                Branch(5, Leave([word_id(1)]), Seq(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2))]), Again([word_id(3)])))),
+            [word_id(6)]),
+        [word_id(6)])
+}
+
+fn down_head_program() → Program { Program([down_head()]) }
+
+theorem down_head_valid(): down_head_program().valid() = True { refl }
+
+// From three: three turns back, each spending one, and the call's one. At
+// fuel three the run is going,
+theorem down_head_going(): exits_going(exits_run(down_head_program(), 3, [3])) = True { refl }
+
+// and at four it is done with zero.
+theorem down_head_done(): exits_answer(exits_run(down_head_program(), 4, [3])) = Some(0) { refl }
+
+// From zero no pass turns: the call's fuel is enough.
+theorem down_head_zero(): exits_answer(exits_run(down_head_program(), 1, [0])) = Some(0) { refl }
+
+// ---------------------------------------------------------------------------
+// Two leaves that leave: the sum of `x, x - 1, …, 1` while it stays below
+// ten, else 99, a word made in the arm that leaves with it.
+
+fn capped() → Routine {
+    Routine([word_id(0)],
+        Seq(Leaf([Compute(Const(64, 1, 0))]),
+            Loop([word_id(0), word_id(1)], [word_id(2), word_id(3)],
+                Seq(Leaf([Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 2, 4))]),
+                    Branch(5, Leave([word_id(2), word_id(3)]),
+                        Seq(Leaf([Compute(Add(64, 6, 3, 2)), Compute(Const(64, 7, 10)), Compute(UnsignedLessThan(64, 8, 6, 7))]),
+                            Branch(8,
+                                Seq(Leaf([Compute(Const(64, 9, 1)), Compute(Sub(64, 10, 2, 9))]), Again([word_id(10), word_id(6)])),
+                                Seq(Leaf([Compute(Const(64, 11, 99))]), Leave([word_id(2), word_id(11)])))))),
+                [word_id(12), word_id(13)])),
+        [word_id(13)])
+}
+
+fn capped_program() → Program { Program([capped()]) }
+
+theorem capped_valid(): capped_program().valid() = True { refl }
+
+// 3 + 2 + 1 = 6 stays below ten: the leaf at the head leaves with it.
+theorem capped_small(): exits_answer(exits_run(capped_program(), 10, [3])) = Some(6) { refl }
+
+// 5 + 4 + 3 = 12 does not: the other leaf leaves with 99.
+theorem capped_big(): exits_answer(exits_run(capped_program(), 10, [5])) = Some(99) { refl }
+
+// ---------------------------------------------------------------------------
+// Controls
+
+// A leaf in straight position has no meaning, and validity refuses it.
+fn straight_leaf() → Program { Program([Routine([word_id(0)], Again([word_id(0)]), [word_id(0)])]) }
+
+theorem straight_leaf_stuck(): exits_stuck(exits_run(straight_leaf(), 4, [1])) = True { refl }
+
+theorem straight_leaf_invalid(): straight_leaf().valid() = False { refl }
+
+// A pass with a path that ends without a leaf.
+fn leafless() → Program {
+    Program([Routine([word_id(0)], Loop([word_id(0)], [word_id(1)], Leaf([Compute(Const(64, 2, 1))]), [word_id(3)]), [word_id(3)])])
+}
+
+theorem leafless_invalid(): leafless().valid() = False { refl }
+
+theorem leafless_stuck(): exits_stuck(exits_run(leafless(), 4, [1])) = True { refl }
+
+// A leaf whose values are not the state's count.
+fn short_leaf() → Program {
+    Program([Routine([word_id(0)], Loop([word_id(0)], [word_id(1)], Leave([]), [word_id(3)]), [word_id(3)])])
+}
+
+theorem short_leaf_invalid(): short_leaf().valid() = False { refl }
+
+// ---------------------------------------------------------------------------
+// The lowering, by evaluation
+
+// The state in RCX; the head's comparison folded into its test, the step's
+// one in RAX and its difference in RCX.
+fn down_head_places() → List<Place> { exits_into([Rcx]) ++ [Folded, Folded, Into(Rax), Into(Rcx)] }
+
+theorem down_head_lowers(): lowers_guarded(down_head_program(), down_head_places()) = True { refl }
+
+// Run from 3 on the machine: it returns zero.
+theorem down_head_runs(): halt_returned(run_lowered(down_head_program(), down_head_places(), 0, [3], 64)) = Some(0) { refl }
+
+theorem down_head_runs_zero(): halt_returned(run_lowered(down_head_program(), down_head_places(), 0, [0], 64)) = Some(0) { refl }
+
+// The same loop with one test at the pass's end (`exit_tested`): the
+// count down by one, then the test of whether it reached zero.
+fn down_tail() → Routine {
+    Routine([word_id(0)],
+        Loop([word_id(0)], [word_id(1)],
+            exit_tested(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), 5, [word_id(3)]),
+            [word_id(6)]),
+        [word_id(6)])
+}
+
+fn down_tail_places() → List<Place> { exits_into([Rcx, Rax, Rcx]) ++ [Folded, Folded] }
+
+theorem down_tail_runs(): halt_returned(run_lowered(Program([down_tail()]), down_tail_places(), 0, [3], 64)) = Some(0) { refl }
+
+// The code's bytes: in both, the leaf that leaves moves nothing, so its
+// branch is the jump out to the loop's end, and the leaf that goes on is
+// the one jump back; the form with one test at the pass's end is the
+// instance and costs the same.
+fn code_size(p: Program, placement: List<Place>) → Nat {
+    match p.lower(placement) { None => 0, Some(program) => assemble(no_fills(), program, []).len() }
+}
+
+theorem down_head_size(): code_size(down_head_program(), down_head_places()) = 31 { refl }
+
+theorem down_tail_size(): code_size(Program([down_tail()]), down_tail_places()) = 31 { refl }

@@ -120,14 +120,16 @@ fn Body::fresh(self body: Body, used: List<Nat>) → Option<List<Nat>> {
             Some(after_yes) => match no.fresh(used) { None => None, Some(after_no) => Some(after_yes ++ after_no) },
         },
         Call(_, _, results) => fresh_ids(used, typed_ids(results)),
-        Loop(_, parameters, inner, _, _, outputs) => match fresh_ids([], typed_ids(parameters)) {
+        Loop(_, parameters, inner, outputs) => match fresh_ids([], typed_ids(parameters)) {
             None => None,
             Some(start) => match inner.fresh(start) { None => None, Some(inside) => fresh_ids(used ++ inside, typed_ids(outputs)) },
         },
         // A system call binds its result word.
         Sys(call) => fresh_id(used, call.result()),
-        // An exit binds nothing.
+        // An exit binds nothing, nor does a pass's leaf.
         Exit(_) => Some(used),
+        Again(_) => Some(used),
+        Leave(_) => Some(used),
     }
 }
 

@@ -140,9 +140,11 @@ theorem Body::fits_more(self body: Body, rooms: Nat → Nat, bound, avail, more:
         Seq(first, rest) => λ f => ⟨first.fits_more(rooms, bound, avail, more, le, f.left), rest.fits_more(rooms, bound, avail, more, le, f.right)⟩,
         Branch(_, yes, no) => λ f => ⟨yes.fits_more(rooms, bound, avail, more, le, f.left), no.fits_more(rooms, bound, avail, more, le, f.right)⟩,
         Call(callee, _, _) => λ f below => { let fit = f(below); omega },
-        Loop(_, _, inner, _, _, _) => λ f => inner.fits_more(rooms, bound, avail, more, le, f),
+        Loop(_, _, inner, _) => λ f => inner.fits_more(rooms, bound, avail, more, le, f),
         Sys(_) => λ f => f,
         Exit(_) => λ f => f,
+        Again(_) => λ f => f,
+        Leave(_) => λ f => f,
     }
 }
 
@@ -178,9 +180,11 @@ theorem Body::fits_by_more(self body: Body, guards: List<Nat>, rooms: Nat → Na
             True => λ f => f,
             False => λ f => { let fit: (rooms(callee) + 24 <= avail) = f; omega },
         },
-        Loop(_, _, inner, _, _, _) => λ f => inner.fits_by_more(guards, rooms, bound, avail, more, le, f),
+        Loop(_, _, inner, _) => λ f => inner.fits_by_more(guards, rooms, bound, avail, more, le, f),
         Sys(_) => λ f => f,
         Exit(_) => λ f => f,
+        Again(_) => λ f => f,
+        Leave(_) => λ f => f,
     }
 }
 
@@ -226,9 +230,11 @@ theorem Body::callee_fits(self body: Body, rooms: Nat → Nat, bound: Nat): body
             no.fits_more(rooms, bound, no.callee_room(rooms), yes.callee_room(rooms).max(no.callee_room(rooms)),
                 yes.callee_room(rooms).le_max_r(no.callee_room(rooms)), no.callee_fits(rooms, bound))⟩,
         Call(callee, _, _) => λ _ => (rooms(callee) + 24).le_refl(),
-        Loop(_, _, inner, _, _, _) => inner.callee_fits(rooms, bound),
+        Loop(_, _, inner, _) => inner.callee_fits(rooms, bound),
         Sys(_) => trivial,
         Exit(_) => trivial,
+        Again(_) => trivial,
+        Leave(_) => trivial,
     }
 }
 
@@ -251,9 +257,11 @@ theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls
                 no.callee_room_calls(rooms, later), yes.callee_room(rooms).le_max_r(no.callee_room(rooms))),
         })(refl, c),
         Call(callee, _, _) => λ _ => { let x = rooms(callee); let enough: (24 <= x + 24) = { omega }; enough },
-        Loop(_, _, inner, _, _, _) => λ c => inner.callee_room_calls(rooms, c),
+        Loop(_, _, inner, _) => λ c => inner.callee_room_calls(rooms, c),
         Sys(_) => λ never => false_elim(never),
         Exit(_) => λ never => false_elim(never),
+        Again(_) => λ never => false_elim(never),
+        Leave(_) => λ never => false_elim(never),
     }
 }
 
@@ -291,9 +299,11 @@ fn Body::callees(self body: Body) → List<Nat> {
         Seq(first, rest) => first.callees() ++ rest.callees(),
         Branch(_, yes, no) => yes.callees() ++ no.callees(),
         Call(callee, _, _) => [callee],
-        Loop(_, _, inner, _, _, _) => inner.callees(),
+        Loop(_, _, inner, _) => inner.callees(),
         Sys(_) => [],
         Exit(_) => [],
+        Again(_) => [],
+        Leave(_) => [],
     }
 }
 
@@ -346,9 +356,11 @@ fn Body::stop_room(self body: Body, guards: List<Nat>, rooms: Nat → Nat) → N
         Seq(first, rest) => first.stop_room(guards, rooms).max(rest.stop_room(guards, rooms)),
         Branch(_, yes, no) => yes.stop_room(guards, rooms).max(no.stop_room(guards, rooms)),
         Call(callee, _, _) => match among(guards, callee) { True => 0, False => rooms(callee) + 24 },
-        Loop(_, _, inner, _, _, _) => inner.stop_room(guards, rooms),
+        Loop(_, _, inner, _) => inner.stop_room(guards, rooms),
         Sys(_) => 0,
         Exit(_) => 0,
+        Again(_) => 0,
+        Leave(_) => 0,
     }
 }
 
@@ -2267,9 +2279,11 @@ theorem Body::stop_fits(self body: Body, guards: List<Nat>, rooms: Nat → Nat, 
             True => trivial,
             False => (rooms(callee) + 24).le_refl(),
         },
-        Loop(_, _, inner, _, _, _) => inner.stop_fits(guards, rooms, bound),
+        Loop(_, _, inner, _) => inner.stop_fits(guards, rooms, bound),
         Sys(_) => trivial,
         Exit(_) => trivial,
+        Again(_) => trivial,
+        Leave(_) => trivial,
     }
 }
 

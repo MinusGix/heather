@@ -362,8 +362,7 @@ theorem exits(): exited(go(Program([Routine([], Seq(Leaf([Compute(Const(64, 0, 3
 fn countdown() → Routine {
     Routine([word_id(0)],
         Loop([word_id(0)], [word_id(1)],
-            Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), 5, [word_id(3)],
-            [word_id(6)]),
+            exit_tested(Leaf([Compute(Const(64, 2, 1)), Compute(Sub(64, 3, 1, 2)), Compute(Const(64, 4, 0)), Compute(Equal(64, 5, 3, 4))]), 5, [word_id(3)]), [word_id(6)]),
         [word_id(6)])
 }
 
