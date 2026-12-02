@@ -3000,7 +3000,7 @@ impl Host<'_> {
             return Err(Fault::Ill(format!("`{name}` is not a term")));
         };
         let Some(body) = body else {
-            return Err(Fault::Ill(format!("`{name}` has no body to read: a theorem's proof is not kept, and an axiom has none")));
+            return Err(Fault::Ill(format!("`{name}` has no body to read: {}", no_body_why(&world, abs))));
         };
         if !ctx.entries.is_empty() || matches!(**ty, Type::UPi { .. }) {
             return Err(Fault::Ill(format!("`{name}` is universe-polymorphic or context-dependent, and its body is not read yet")));
@@ -3043,7 +3043,7 @@ impl Host<'_> {
             return Err(Fault::Ill(format!("`{name}` is not a term")));
         };
         let Some(body) = body else {
-            return Err(Fault::Ill(format!("`{name}` has no body to unfold: a theorem's proof is not kept, and an axiom has none")));
+            return Err(Fault::Ill(format!("`{name}` has no body to unfold: {}", no_body_why(&world, abs))));
         };
         if !ctx.entries.is_empty() || matches!(**gty, Type::UPi { .. }) {
             return Err(Fault::Ill(format!("`{name}` is universe-polymorphic or context-dependent, and its body is not read yet")));
@@ -5934,4 +5934,21 @@ fn strengthened_by(t: &Term, by: u32) -> Option<Term> {
         cur = s;
     }
     Some(cur)
+}
+
+/// Why the global at `abs` has no body for `Body`/`Unfold` to read. A
+/// theorem whose statement carries data keeps its proof sealed, but it is
+/// opened only where an elimination is stuck on a call of the theorem
+/// (docs/kernel/theorem-witness-unfolding-design.md §3, §6): a tactic
+/// reaches it by asking `whnf` of that elimination (`t(a).fst`, a `match`
+/// on `t(a)`), which opens it as the kernel does and records it. Handing
+/// out the proof itself would let a tactic put it where the call stands,
+/// which is not convertible to the call, and copy the proof's spelling
+/// into a declaration that no edit of the proof would re-elaborate.
+fn no_body_why(world: &GlobalCtx, abs: usize) -> &'static str {
+    if world.sealed_kept(abs).is_some() {
+        "a theorem's proof is opened only where an elimination is stuck on its call: ask `whnf` of that elimination (its projection or `match`)"
+    } else {
+        "a theorem's proof is not kept, and an axiom has none"
+    }
 }
