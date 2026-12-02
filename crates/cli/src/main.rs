@@ -832,6 +832,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
 
         let max_module_workers: usize = if opts.deny_axioms
             || report_metrics
+            || opts.timings.is_some()
             || opts.only.is_some()
             || modules.len() <= 1
             || opts.kernel_workers == Some(1)

@@ -122,6 +122,13 @@ pub(crate) fn rederive<T>(claim: Claim, derive: impl FnOnce() -> T) -> T {
     crate::stats::unobserved(derive)
 }
 
+/// Whether this thread is currently inside a [`rederive`] check.
+#[cfg(debug_assertions)]
+#[inline]
+pub(crate) fn rederiving() -> bool {
+    AGAIN.with(|w| w.get()) != NOT_AGAIN
+}
+
 /// Whether this thread is walking a skipped subtree again
 /// ([`Claim::Skip`]): a traversal that can verify its skips takes none
 /// while it is.

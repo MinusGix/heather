@@ -110,6 +110,7 @@ fn has_process_scoped_env() -> bool {
         "HEATHER_RELOCATION_DEBUG",
         "HEATHER_MERKLE_SHARE",
         "HEATHER_MODULE_WORKERS",
+        "HEATHER_TIMINGS",
     ];
     VARS.iter().any(|k| std::env::var_os(k).is_some())
 }
@@ -221,7 +222,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push(a.clone());
         i += 1;
     }
-    if no_daemon || !has_files || (!explicit_daemon && has_process_scoped_env()) {
+    if no_daemon
+        || !has_files
+        || (!explicit_daemon && (has_timings || has_process_scoped_env()))
+    {
         return None;
     }
     // Forward client env overrides that `parse_check_args_in` would otherwise
@@ -231,7 +235,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push("--cache-dir".to_string());
         forwarded.push(dir.display().to_string());
     }
-    if !has_kernel_workers && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS") && !kw.is_empty() {
+    if !has_kernel_workers
+        && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
+        && kw.parse::<usize>().is_ok_and(|n| n > 0)
+    {
         forwarded.push("--kernel-workers".to_string());
         forwarded.push(kw);
     }
@@ -375,18 +382,30 @@ impl ResidentState {
         let cache = cache_scope.as_ref().map(|key| {
             let mut caches = self.caches.lock().unwrap();
             let cur_stamp = file_stamp(&entries_path);
+            let saved_stamp = caches.get(key).and_then(|(_, s)| *s);
             let reuse = caches
                 .get(key)
-                .is_some_and(|(_, saved_stamp)| *saved_stamp == cur_stamp);
+                .is_some_and(|(_, saved)| *saved == cur_stamp);
             let base = if reuse {
                 Arc::clone(&caches[key].0)
             } else {
-                // Store missing, newly created, or modified externally: reload
-                // and drop any hot entries tied to this cache directory.
-                self.hot_by_scope.lock().unwrap().remove(&Some(key.clone()));
                 let (c, rejected) = Cache::open(cache_dir.clone());
                 if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
                     let _ = writeln!(err, "{msg}");
+                }
+                // Drop resident hot entries only when the store disappeared,
+                // shrank/reset, or was rejected (corrupt/incompatible). An
+                // external local run (e.g. `--timings` / `--only`) that merely
+                // updated timestamps or appended entries leaves resident
+                // modules valid.
+                let invalidated = rejected.is_some()
+                    || match (saved_stamp, cur_stamp) {
+                        (_, None) => true,
+                        (Some((_, old_len)), Some((_, new_len))) => new_len < old_len,
+                        (None, Some(_)) => false,
+                    };
+                if invalidated {
+                    self.hot_by_scope.lock().unwrap().remove(&Some(key.clone()));
                 }
                 let arc = Arc::new(c);
                 let stamp_now = file_stamp(&entries_path);

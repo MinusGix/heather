@@ -216,7 +216,7 @@ fn binder<'v>(arena: &'v ValueArena<'v>, c: &'v TmClo<'v>, pending: u32, work: &
             (pending..used.bound).all(|i| {
                 // Past the mask an index is counted by the bound alone, so
                 // it is read as used.
-                if i < crate::rc::USES_BITS && used.uses & (1u64 << i) == 0 {
+                if !used.inexact && i < crate::rc::USES_BITS && used.uses & (1u64 << i) == 0 {
                     return true;
                 }
                 match env.lookup(arena, i - pending) {

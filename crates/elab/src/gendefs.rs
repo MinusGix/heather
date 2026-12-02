@@ -1036,6 +1036,7 @@ struct Instances {
     by_ptr: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
     by_shape: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
     held: usize,
+    ptr_held: usize,
 }
 
 #[inline]
@@ -1078,10 +1079,10 @@ impl Instances {
     }
 
     fn remember_ptr(&mut self, entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
-        if self.held >= Self::BOUND {
+        if self.ptr_held >= Self::BOUND {
             return;
         }
-        self.held += 1;
+        self.ptr_held += 1;
         let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
         self.by_ptr
             .entry(ptr_key)
@@ -1094,6 +1095,7 @@ impl Instances {
             self.by_ptr.clear();
             self.by_shape.clear();
             self.held = 0;
+            self.ptr_held = 0;
         }
         self.held += 1;
         let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));

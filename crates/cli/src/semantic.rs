@@ -1821,12 +1821,30 @@ impl SemanticSession {
             expectations: self.expectations,
         };
         if self.images_usable
-            && let Some(entry) = hot.modules.get(&hot_key)
-            && let Some((path, expected)) = &entry.hmi_stamp
-            && file_stamp(path) != *expected
+            && let Some(entry) = hot.modules.get_mut(&hot_key)
+            && let Some((path, expected)) = entry.hmi_stamp.clone()
         {
-            hot.modules.remove(&hot_key);
-            return None;
+            let cur = file_stamp(&path);
+            if cur != expected {
+                // Another reader's LRU `set_modified` touch changes mtime without
+                // changing length or content; re-verify the header checksum and
+                // content hash before evicting the resident entry.
+                let same_len = matches!((expected, cur), (Some((_, a)), Some((_, b))) if a == b);
+                let still_valid = same_len
+                    && entry.content.is_some()
+                    && self.images.as_ref().is_some_and(|imgs| {
+                        imgs.peek_vouched(key, module.src.len())
+                            .ok()
+                            .flatten()
+                            .is_some_and(|v| Some(v.content) == entry.content)
+                    });
+                if still_valid {
+                    entry.hmi_stamp = Some((path.clone(), file_stamp(&path)));
+                } else {
+                    hot.modules.remove(&hot_key);
+                    return None;
+                }
+            }
         }
         let entry = hot.modules.get_mut(&hot_key)?;
         if !self.images_usable && !entry.verified_in_process {
@@ -1909,10 +1927,11 @@ impl SemanticSession {
         if vouched.refusals > 0 && !self.expectations {
             return None;
         }
-        let replay = self.replay_key_for(&canon.order, &vouched.content, vouched.opened_deps_count)?;
-        if !gate.admits_replay(&replay) {
-            return None;
-        }
+        let admitted = stats::timed(stats::Timer::ImageRecheck, || {
+            let replay = self.replay_key_for(&canon.order, &vouched.content, vouched.opened_deps_count)?;
+            gate.admits_replay(&replay).then_some(())
+        });
+        admitted?;
         self.hits += 1;
         self.done.insert(
             module.name.clone(),
