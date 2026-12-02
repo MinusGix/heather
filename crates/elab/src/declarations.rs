@@ -1104,10 +1104,23 @@ impl DeclarationsMut<'_> {
         // A member's self-call may be written as a method call on its
         // receiver; every route below reads the call it desugars to.
         let decl = &measure::method_calls_as_calls(decl, base_name(&decl.name), self.0)?;
+        // A lexicographic recursion's nested calls are bound first (§9).
+        let hoisted;
+        let decl = if measure::lex_components(&measure).is_some() {
+            hoisted = measure::hoist_nested_calls(decl, base_name(&decl.name));
+            &hoisted
+        } else {
+            decl
+        };
         // A `depth ν` clause and its discharges (`on ?depthN := …`) are
         // lowered on their own, after the family (`elab_depth_bound`): the
         // recursion itself is the measure's alone.
         let (plain, depth) = measure::split_depth(decl);
+        if let Some((nu, _)) = &depth
+            && measure::lex_components(&measure).is_some()
+        {
+            return err("a `depth` bound beside a lexicographic measure is not built yet", nu.span);
+        }
         let decl = &plain;
         // The wrapper spells `nat::Nat::Lt`, `nat::Nat::le_trans` and `nat::Nat::lt_succ_self`;
         // the default closer spells `omega`'s certificates, which name the
@@ -1395,6 +1408,13 @@ impl DeclarationsMut<'_> {
             }
             let measure = d.decreases.clone().expect("a measure declaration");
             measure::check_shape(d, &measure)?;
+            if measure::lex_components(&measure).is_some() {
+                return err(
+                    "a lexicographic measure on a mutual recursion is not built yet: each member's measure is one `Nat` \
+                     (docs/language/recursion/termination-measures-design.md §9)",
+                    measure.span,
+                );
+            }
             gm.push(measure::GroupMember {
                 decl: d,
                 self_name: base_name(&d.name).to_string(),
@@ -1497,9 +1517,13 @@ impl DeclarationsMut<'_> {
         self.attempt.prepare();
         self.attempt.goal_arena.configure(count_holes(decl), 0);
         self.refresh_delta_psi();
+        // A lexicographic measure is a `Nat` per component (§9).
+        let parts: Vec<&Expr> = match measure::lex_components(measure) {
+            Some(xs) => xs.iter().collect(),
+            None => vec![measure],
+        };
         let r = Declarations(self).decl_head_cx(decl).map(|cx| {
-            self.elab_check(&cx, measure, &Type::Nat, &Level::Zero)
-                .map(|_| ())
+            parts.iter().try_for_each(|part| self.elab_check(&cx, part, &Type::Nat, &Level::Zero).map(|_| ()))
                 .map_err(|error| match error {
                     ElabError::Elab { msg, span } => ElabError::Elab {
                         msg: format!("a `decreases` measure is a `Nat`: {msg}"),

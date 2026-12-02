@@ -241,21 +241,20 @@ that elaborates is the declaration (`DeclarationsMut::infer_measure`, beside
 candidates in `crates/elab/src/measure_inference.rs`).
 
 **Candidates**, read off the explicit parameters' written types, at most
-sixteen:
+twenty-four:
 
 1. each parameter alone: a `Nat` itself, a `List`'s `len()`, a word's
    `toNat()`;
 2. the distance between two of one kind, both ways round: `n - i`,
    `(n - i).toNat()` — a loop counting up to a bound, as most of the
    library's written measures are;
-3. the sum of two: `xs.len() + ys.len()` — `merge`.
+3. the sum of two: `xs.len() + ys.len()` — `merge`;
+4. two of them lexicographically, both ways round: `(m, n)` — §9.
 
-There is no lexicographic candidate: `decreases` takes one `Nat`, and a
-lexicographic pair whose second component is unbounded has no `Nat`
-flattening (the mutual-recursion rank of
-`docs/language/recursion/mutual-recursion-design.md` §4 is bounded, which is
-why it flattens). That waits on a `decreases` over a well-founded order
-(`issues/well-founded-order-combinators.md`).
+At a shape the planner calls misplaced — Ackermann's, an inner `match`
+under an outer one whose parameter the calls change — a candidate is taken
+only with its `f_unfold`, which a lexicographic measure has (§9), so
+Ackermann with no `decreases` is inferred at `(m, n)`.
 
 **Nothing is trusted.** A candidate is a guess the ordinary `decreases`
 route checks call by call, with its ordinary closers (`omega`, `bv_omega`,
@@ -284,7 +283,7 @@ was not proved); `m` (`m < m` was not proved); … Declare one with `decreases` 
 ```
 
 **Cost.** Each failed candidate is a whole declaration elaborated and rolled
-back, so a refusal now costs up to sixteen attempts; an accepted inferred
+back, so a refusal now costs up to twenty-four attempts; an accepted inferred
 declaration costs the attempts before its measure. A written `decreases`
 skips all of it, which is why the library keeps its own.
 
@@ -292,3 +291,95 @@ skips all of it, which is why the library keeps its own.
 section) pins `gcd` (with its `on ?dec1`), `merge` and `merge_unfold`, a
 count-up loop, the listed refusal, a misplaced shape refused for want of its
 unfolding, and the missing-import note.
+
+## 9. Lexicographic measures: `decreases (a, b, …)` (2026-12-02)
+
+`issues/lexicographic-measures.md`. A measure may be a tuple of `Nat`s,
+ordered lexicographically: each recursive call keeps the components before
+some `i` from growing and decreases the `i`th. Ackermann:
+
+```
+fn ack(m, n: Nat) -> Nat decreases (m, n) {
+    match m {
+        Zero => n + 1,
+        Succ(k) => match n { Zero => ack(k, 1), Succ(j) => ack(k, ack(Succ(k), j)) },
+    }
+}
+```
+
+A lexicographic pair with an unbounded second component has no `Nat`
+flattening (the mutual-recursion rank of
+`docs/language/recursion/mutual-recursion-design.md` §4 flattens because it is
+bounded), so this is not a `Nat` measure in disguise but one bound per
+component, nested — §1's strong induction once per component
+(`crates/elab/src/measure_lex.rs`, `Lex::family`):
+
+```
+f#body(c̄, g : (ȳ) → Lex(a(ȳ), c̄) → T(ȳ), x̄, hc : a(x̄) <= c̄) : T
+  = body[ f(ȳ) ↦ g(ȳ, f#mono1(a(ȳ), a(x̄), c̄, obligation, hc)) ]
+f#lexcall_i(k̄, īh, c̄, h̄, ȳ, l₁ … l_{i-1}, o, d) : T(ȳ)     -- the decision at component i
+f#rec_i(k₁, ih₁, …, k_{i-1}, ih_{i-1}, z) : (x̄) → a₁ < Succ k₁ → … → aᵢ < z → T
+  = match z { Zero => …absurd…,
+              Succ(kᵢ, ihᵢ) => λ x̄ h̄ => f#rec_{i+1}(…, kᵢ, ihᵢ, Succ(a_{i+1}), x̄, h̄, lt_succ_self(a_{i+1})) }
+  -- the last level's arm: f#body(ā(x̄), λ ȳ o => f#lexcall_1(k̄, īh, ā(x̄), h̄, ȳ, o, le_dec(…)), x̄, le_refl…)
+f#gc(x̄, ȳ, o) = f#lexcall_1(the bounds f(x̄) reduces to, …)
+f(x̄) = f#rec(Succ(a₁), x̄, lt_succ_self(a₁))
+```
+
+`ihᵢ` is `f` at any argument whose first `i - 1` components are within
+their bounds (`aⱼ[ȳ] <= kⱼ`) and whose `i`th is below `kᵢ`. The hypotheses
+are stated with `<=` for the earlier components, not `=`, which is what
+makes them transitive down the nesting.
+
+`f#body` takes the recursion as **one function** `g` of the arguments and
+the obligation, over bound components `c̄` that the arguments' components
+are within (`hc`), as §1's `f#body` takes `ih` over the bound `k` with
+`h`. That shape is what the unfolding companions need
+(docs/language/recursion/decreases-unfolding-design.md §9): `g`'s type
+mentions only `c̄`, so the walk that proves them can re-match on a
+parameter and generalize `hc` with it. `f#mono_i` carries an obligation
+from the caller's components to `c̄`: `Lex(p̄, q̄)` and `q̄ <= c̄` give
+`Lex(p̄, c̄)`.
+
+**The obligation** of each call is the order itself, with `<=` where the
+textbook order has `=` (the same order: a non-strict step that is not
+strict is an equality):
+
+```
+a₁[ȳ] < a₁ ∨ (a₁[ȳ] <= a₁ ∧ (a₂[ȳ] < a₂ ∨ (… ∧ aₙ[ȳ] < aₙ)))
+```
+
+It is raised, numbered, lifted, refined through the enclosing `match`es and
+transported back exactly as a `Nat` obligation is (§2–§3): only the order
+type differs (`lt_ty` builds the disjunction when both sides are tuples;
+the transport's motive spells it as the type application `Or<…>` so the
+refinement substitutes into it). The default closer is the `Nat`
+measure's own, since `omega` proves propositional goals over linear
+relations (docs/tactics/omega-measure-reduction-design.md §29; until then
+a marker tried each side in turn); the message states the whole order. A
+hand discharge picks its side: `on ?dec1 := Inl(Nat::lt_succ_self(k));`.
+
+**The decision**, `f#lexcall_i`, decides `aᵢ[ȳ] < cᵢ` with `Nat::le_dec` —
+which computes, so closed arguments evaluate (`ack(2, 3) = 9` is `refl`) —
+and calls `ihᵢ` where it says yes; where it says no it takes the `<=` of
+component `i` from the obligation's right side and decides at `i + 1`. One
+declaration per component, each taking the decision as an argument, so
+that the companions prove things about it by a case split on a variable.
+
+**Nested calls.** A self-call whose argument holds one
+(`ack(k, ack(Succ(k), j))`) is rewritten first, before any lowering
+(`measure::hoist_nested_calls`), to bind that argument by a `let`:
+`{ let __dec_nest1: Nat = ack(Succ(k), j); ack(k, __dec_nest1) }`. The
+outer call's obligation then names a variable, which a lifted obligation
+quantifies, rather than the inner call's rewriting, whose own obligation
+transports are stated about the unrefined measure. `f_unfold`'s right-hand
+side keeps the `let`.
+
+**Not built.** A lexicographic measure on a mutual group, or beside
+`depth`, is refused as not built.
+
+`crates/elab/tests/termination_measures.rs` ("lexicographic measures") and
+`lib/_tests/std/core/lexicographic_measures_tests.hthr` pin Ackermann
+(computed, unfolded, `ack(1, n) = n + 2` by induction, and inferred),
+three components, list lengths under a type parameter, a theorem, a hand
+discharge, the refusal, the mutual refusal, and an inferred pair.

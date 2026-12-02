@@ -48,6 +48,10 @@ use heather_syntax::{
 
 use crate::{R, err};
 
+#[path = "measure_lex.rs"]
+mod lex;
+pub(crate) use lex::hoist_nested_calls;
+
 /// The obligations a wrapped body owes, one per recursive call in source
 /// order: the call's span, the hole's name, the obligation rendered for a
 /// diagnostic, and — for a group site the rank rule explains —
@@ -590,10 +594,62 @@ fn of_expr(e: Expr) -> Ty {
     }
 }
 
-/// `nat::Nat::Lt(a, b)` as a type.
+/// `nat::Nat::Lt(a, b)` as a type; for two lexicographic measures of one
+/// length ([`lex_components`]), their lexicographic order ([`lex_ty`]).
 fn lt_ty(a: Expr, b: Expr, span: Span) -> Ty {
+    if let (Some(xs), Some(ys)) = (lex_components(&a), lex_components(&b))
+        && xs.len() == ys.len()
+    {
+        return lex_ty(xs, ys, span);
+    }
     of_expr(app(var("nat::Nat::Lt", span), vec![a, b], span))
 }
+
+/// The components of a lexicographic measure, `decreases (a, b, …)`: a
+/// tuple of two or more `Nat`s (docs/language/recursion/termination-measures-design.md §9).
+pub(crate) fn lex_components(m: &Expr) -> Option<&[Expr]> {
+    match &m.kind {
+        ExprKind::App { head, args, named, .. }
+            if named.is_empty()
+                && args.len() >= 2
+                && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::ANON_CTOR_ONLY) =>
+        {
+            Some(args)
+        }
+        _ => None,
+    }
+}
+
+/// `x₁ < y₁ ∨ (x₁ <= y₁ ∧ (x₂ < y₂ ∨ (… ∧ xₙ < yₙ)))`: the lexicographic
+/// order, with `<=` where the textbook order has `=` — the same order (a
+/// non-strict step that is not strict is an equality), and the one each
+/// bound's hypothesis is stated at (§9).
+fn lex_ty(xs: &[Expr], ys: &[Expr], span: Span) -> Ty {
+    let lt = of_expr(app(var("nat::Nat::Lt", span), vec![xs[0].clone(), ys[0].clone()], span));
+    if xs.len() == 1 {
+        return lt;
+    }
+    let le = of_expr(app(var("nat::Nat::Le", span), vec![xs[0].clone(), ys[0].clone()], span));
+    let named = |name: &str, args: Vec<Ty>| Ty { kind: TyKind::Named { name: name.into(), args }, span };
+    named("Or", vec![lt, named("And", vec![le, lex_ty(&xs[1..], &ys[1..], span)])])
+}
+
+/// The lexicographic order as a diagnostic spells it.
+fn lex_text(xs: &[Expr], ys: &[Expr]) -> String {
+    let (x, y) = (crate::traits::render_expr(&xs[0]), crate::traits::render_expr(&ys[0]));
+    if xs.len() == 1 {
+        return format!("{x} < {y}");
+    }
+    format!("{x} < {y} ∨ ({x} <= {y} ∧ {})", lex_text(&xs[1..], &ys[1..]))
+}
+
+/// The name of the `i`th (from 1) recursion of a lexicographic measure:
+/// `f#rec` for the first, as a one-component measure names its only one.
+pub(crate) fn lex_rec_name(name: &str, i: usize) -> String {
+    if i == 1 { rec_name(name) } else { format!("{}{i}", rec_name(name)) }
+}
+
+
 
 pub(crate) fn arrow(binder: Option<String>, dom: Ty, cod: Ty, span: Span) -> Ty {
     Ty {
@@ -844,6 +900,10 @@ pub(crate) fn lower(
         .flat_map(|o| o.obligations.sites.iter().map(|(_, h, ..)| h.as_str()))
         .collect();
     let body_ons = remaining_ons(&decl.body.ons, &moved);
+    if let Some(xs) = lex_components(measure) {
+        let body = Block { stmts, result: Box::new(result), ons: body_ons, span: decl.body.span };
+        return Ok(Family { auto_candidates, obligations, decls: lex::Lex::new(decl, xs).family(body, Obligations { sites }) });
+    }
 
     // `f#body(__dec_k, __dec_ih, x̄, __dec_h) -> T`, the `Succ` arm.
     let ih_ty = pi_over(
@@ -2046,6 +2106,17 @@ impl<'a> Rewrite<'a> {
             },
             span,
         };
+        // A lexicographic measure: `f#body` takes the recursion as one
+        // function of the arguments and the obligation (§9).
+        if let Some(xs) = lex_components(self.measure) {
+            let lx = lex::Lex::new(self.decl, xs);
+            let cs: Vec<Expr> = (1..=xs.len()).map(|i| var(&lex::c(i))).collect();
+            let ps = lex_components(&at_args).expect("a lexicographic measure at the arguments").to_vec();
+            let mut all: Vec<Expr> = passed.to_vec();
+            all.push(lx.mono_call(&ps, xs, &cs, acc, var(lex::HC)));
+            all.extend(spill.iter().cloned());
+            return app(var(lex::G), all);
+        }
         // Succ(e[ȳ]) <= e, e <= k  ⊢  Succ(e[ȳ]) <= k, which is `e[ȳ] < k`;
         // `h : e < Succ k` *is* `e <= k` by reduction.
         let proof = app(
@@ -2131,11 +2202,14 @@ impl<'a> Rewrite<'a> {
                 if c.strict { "<" } else { "<=" },
                 crate::traits::render_expr(raw)
             ),
-            None => format!(
-                "{} < {}",
-                crate::traits::render_expr(at_args),
-                crate::traits::render_expr(&refined)
-            ),
+            None => match (lex_components(at_args), lex_components(&refined)) {
+                (Some(xs), Some(ys)) if xs.len() == ys.len() => lex_text(xs, ys),
+                _ => format!(
+                    "{} < {}",
+                    crate::traits::render_expr(at_args),
+                    crate::traits::render_expr(&refined)
+                ),
+            },
         };
         let hint = clean.as_ref().and_then(|(c, ..)| c.hint.clone());
         let on = self
@@ -2274,7 +2348,16 @@ impl<'a> Rewrite<'a> {
                             span,
                         })
                         .collect(),
-                    body: Box::new(lt(arg_y, at_y)),
+                    // A lexicographic order is `Or<…>`, spelled as a type
+                    // application so that `subst` (which does not enter a
+                    // type literal) refines it with the rest (§9).
+                    body: Box::new(match lt_ty(arg_y.clone(), at_y.clone(), span) {
+                        Ty { kind: TyKind::Named { name, args }, .. } => Expr {
+                            kind: ExprKind::TyApp { head: Box::new(var(&name)), args },
+                            span,
+                        },
+                        _ => lt(arg_y, at_y),
+                    }),
                 },
                 span,
             };
@@ -3907,6 +3990,22 @@ impl Respell<'_> {
         if let Some((rewritten, _)) = &self.anchors {
             return self.inferable(self.sigma_apply_ext(&self.instantiate(rewritten, hyp, false), ext), ext);
         }
+        // A lexicographic body is `f#body(x̄, g)` (§9): `g1` for `f#ext`, and
+        // the recursion `f(x̄)` gives it, `f#gc(x̄)`, for `f_unfold`.
+        if let Some(xs) = lex_components(self.rw.measure) {
+            let n = xs.len();
+            let (mut args, g) = match self.mode {
+                Mode::Ext => ((1..=n).map(|i| var(&lex::ca(i), span)).collect::<Vec<_>>(), var(G1, span)),
+                Mode::Unfold => (
+                    lex_components(&self.measure_at(ext)).expect("lexicographic").to_vec(),
+                    app(self.cref(&lex::gc_name(&self.decl.name)), self.args(ext), span),
+                ),
+            };
+            args.push(g);
+            args.extend(self.args(ext));
+            args.push(hyp.clone());
+            return app(self.cref(&body_name(&self.decl.name)), args, span);
+        }
         let mut args = match self.mode {
             Mode::Ext => vec![var(A, span), var(G1, span)],
             Mode::Unfold => vec![succ(self.measure_at(ext), span)],
@@ -3932,6 +4031,15 @@ impl Respell<'_> {
             };
             return self.inferable(at, ext);
         }
+        if let Some(xs) = lex_components(self.rw.measure)
+            && self.mode == Mode::Ext
+        {
+            let mut args: Vec<Expr> = (1..=xs.len()).map(|i| var(&lex::cb(i), span)).collect();
+            args.push(var(G2, span));
+            args.extend(self.args(ext));
+            args.push(hyp.clone());
+            return app(self.cref(&body_name(&self.decl.name)), args, span);
+        }
         match self.mode {
             Mode::Ext => {
                 let mut args = vec![var(B, span), var(G2, span)];
@@ -3950,6 +4058,26 @@ impl Respell<'_> {
     /// and `b, g2, h2` on the right.
     fn instantiate(&self, rewritten: &Expr, hyp: &Expr, right: bool) -> Expr {
         let span = self.span;
+        if let Some(xs) = lex_components(self.rw.measure) {
+            let n = xs.len();
+            let (cs, g): (Vec<Expr>, Expr) = match self.mode {
+                Mode::Ext if right => ((1..=n).map(|i| var(&lex::cb(i), span)).collect(), var(G2, span)),
+                Mode::Ext => ((1..=n).map(|i| var(&lex::ca(i), span)).collect(), var(G1, span)),
+                Mode::Unfold => (
+                    xs.to_vec(),
+                    app(
+                        self.cref(&lex::gc_name(&self.decl.name)),
+                        self.rw.params.iter().map(|p| var(&p.name, span)).collect(),
+                        span,
+                    ),
+                ),
+            };
+            let names: Vec<String> = (1..=n).map(lex::c).collect();
+            let mut map: Vec<(&str, &Expr)> = names.iter().map(String::as_str).zip(&cs).collect();
+            map.push((lex::G, &g));
+            map.push((lex::HC, hyp));
+            return subst(rewritten, &map, &mut Vec::new());
+        }
         let (k, ih) = match self.mode {
             Mode::Ext if right => (var(B, span), var(G2, span)),
             Mode::Ext => (var(A, span), var(G1, span)),
@@ -3991,6 +4119,19 @@ impl Respell<'_> {
     /// The generalized bound hypotheses at measure `m`, in `hyps` order.
     fn hyp_binders(&self, m: &Expr) -> Vec<(&'static str, Ty)> {
         let span = self.span;
+        // A lexicographic body's hypothesis: its components within `c̄` (§9).
+        if let Some(xs) = lex_components(self.rw.measure) {
+            let lx = lex::Lex::new(self.decl, xs);
+            let ms = lex_components(m).expect("lexicographic").to_vec();
+            let n = xs.len();
+            return match self.mode {
+                Mode::Ext => vec![
+                    (H1, lx.conj_ty(&ms, &(1..=n).map(|i| var(&lex::ca(i), span)).collect::<Vec<_>>())),
+                    (H2, lx.conj_ty(&ms, &(1..=n).map(|i| var(&lex::cb(i), span)).collect::<Vec<_>>())),
+                ],
+                Mode::Unfold => vec![(P, lx.conj_ty(&ms, &ms))],
+            };
+        }
         match self.mode {
             Mode::Ext => vec![
                 (H1, lt_ty(m.clone(), succ(var(A, span), span), span)),
@@ -4123,9 +4264,39 @@ impl Respell<'_> {
         let te = self.walk(expr, At::Argument)?;
         let binder = self.rw.let_binder(name, ty, expr, opaque);
         self.rw.scope.push(binder);
+        let mark = self.lets.len();
         let tr = self.walk(rest, at);
         self.rw.scope.pop();
-        let tr = tr?;
+        let mut tr = tr?;
+        // The leaves below bound their obligations by `let`s the arm places
+        // around its whole proof, outside this `let`: one that reads `name`
+        // (an outer call's obligation over a hoisted inner call, §9 of the
+        // measures design) is substituted in place instead, `let` being
+        // transparent.
+        let below = self.lets.split_off(mark);
+        let mut inlined: Vec<(String, Expr)> = Vec::new();
+        for st in below {
+            let Stmt::Let { name: n, expr: v, .. } = &st else {
+                self.lets.push(st);
+                continue;
+            };
+            let reads = mentions(v, name) || inlined.iter().any(|(m, _)| mentions(v, m));
+            if !reads {
+                self.lets.push(st);
+                continue;
+            }
+            let map: Vec<(&str, &Expr)> = inlined.iter().map(|(m, x)| (m.as_str(), x)).collect();
+            let v = subst(v, &map, &mut Vec::new());
+            inlined.push((n.clone(), v));
+        }
+        if !inlined.is_empty() {
+            let map: Vec<(&str, &Expr)> = inlined.iter().map(|(m, x)| (m.as_str(), x)).collect();
+            tr = Triple {
+                lhs: subst(&tr.lhs, &map, &mut Vec::new()),
+                rhs: subst(&tr.rhs, &map, &mut Vec::new()),
+                proof: subst(&tr.proof, &map, &mut Vec::new()),
+            };
+        }
         let bind = |value: Expr, body: Expr| Expr {
             kind: ExprKind::Block(Box::new(Block {
                 stmts: vec![Stmt::Let { name: name.to_string(), ty: ty.clone(), expr: value, span, opaque: false }],
@@ -4970,6 +5141,59 @@ impl Respell<'_> {
             opaque: false,
         });
         let ys: Vec<Expr> = args.iter().map(|a| self.sigma_apply(a)).collect();
+        // A lexicographic leaf: `g1(ȳ, o) = g2(ȳ, o)` by `hg`, or
+        // `f#gc(x̄, ȳ, o) = f(ȳ)` by `f#irr1` (§9).
+        if let Some(xs) = lex_components(self.rw.measure) {
+            let lx = lex::Lex::new(self.decl, xs);
+            let n = xs.len();
+            let ps = lex_components(&at_args).expect("lexicographic").to_vec();
+            let ms = lex_components(&m).expect("lexicographic").to_vec();
+            let mono = |cs: Vec<Expr>, hyp: Expr| lx.mono_call(&ps, &ms, &cs, var(&name, span), hyp);
+            return Ok(match self.mode {
+                Mode::Ext => {
+                    let q1 = mono((1..=n).map(|i| var(&lex::ca(i), span)).collect(), self.hyps[0].clone());
+                    let q2 = mono((1..=n).map(|i| var(&lex::cb(i), span)).collect(), self.hyps[1].clone());
+                    let with = |q: &Expr| { let mut v = ys.clone(); v.push(q.clone()); v };
+                    let mut p = ys.clone();
+                    p.push(q1.clone());
+                    p.push(q2.clone());
+                    Triple {
+                        lhs: app(var(G1, span), with(&q1), span),
+                        rhs: app(var(G2, span), with(&q2), span),
+                        proof: app(var(HG, span), p, span),
+                    }
+                }
+                Mode::Unfold => {
+                    let o = mono(ms.clone(), self.hyps[0].clone());
+                    let mut yo = ys.clone();
+                    yo.push(o.clone());
+                    let xa = self.args(None);
+                    let mut gc_args = xa.clone();
+                    gc_args.extend(yo);
+                    let map: Vec<(&str, &Expr)> = self.rw.params.iter().map(|p| p.name.as_str()).zip(&ys).collect();
+                    let a1_y = subst(&xs[0], &map, &mut Vec::new());
+                    let a1_x = self.refine_ext(&xs[0], None);
+                    let mut irr_args = xa;
+                    irr_args.extend(ys.iter().cloned());
+                    irr_args.push(o);
+                    irr_args.push(app(var("nat::Nat::le_dec", span), vec![succ(a1_y, span), a1_x], span));
+                    Triple {
+                        lhs: app(self.cref(&lex::gc_name(&self.decl.name)), gc_args, span),
+                        rhs: Expr {
+                            kind: ExprKind::App {
+                                head: Box::new(self.cref(&self.decl.name)),
+                                args: ys,
+                                named: Vec::new(),
+                                explicit,
+                                goal_oriented: false,
+                            },
+                            span,
+                        },
+                        proof: app(self.cref(&lex::irr_name(&self.decl.name, 1)), irr_args, span),
+                    }
+                }
+            });
+        }
         let trans = |bound: Expr, hyp: Expr| {
             app(
                 var("nat::Nat::le_trans", span),
@@ -5057,6 +5281,7 @@ pub(crate) fn companions(
     if decl.kind != DeclKind::Fn {
         return Err("a `theorem`, whose value nothing rewrites with".into());
     }
+
     // §4: every obligation is lifted, and a body that discharges its goals by
     // statement rather than by name keeps them where they were written.
     if !liftable(decl) {
@@ -5136,6 +5361,8 @@ pub(crate) fn companions(
         decl,
         source: &source,
         sigma: Vec::new(),
+        // A lexicographic body has no bound hypotheses (§9); the walk's
+        // slot is a placeholder nothing reads.
         hyps: vec![var(H1, span), var(H2, span)],
         lets: Vec::new(),
         fresh: 0,
@@ -5156,6 +5383,62 @@ pub(crate) fn companions(
         ons: companion_ons.clone(),
         span: decl.body.span,
     };
+    // A lexicographic measure: `f#ext` over the one recursion `f#body`
+    // takes, the bounds' irrelevance level by level, and `f_unfold` with
+    // `f#irr1` at its leaves (§9).
+    if let Some(xs) = lex_components(measure) {
+        let mut unfold = Respell {
+            rw: fresh(),
+            mode: Mode::Unfold,
+            decl,
+            source: &rhs_source,
+            sigma: Vec::new(),
+            hyps: vec![lex::Lex::new(decl, xs).refl_conj(xs)],
+            lets: Vec::new(),
+            fresh: 0,
+            span,
+            anchors: None,
+            let_env: Vec::new(),
+        };
+        let unfold_proof = unfold.walk(&source, At::Anchor)?;
+        let unfold_sites = std::mem::take(&mut unfold.rw.sites);
+        let unfold_decl = Decl {
+            kind: DeclKind::Theorem,
+            is_meta: false,
+            is_evidence: false,
+            is_interface: false,
+            partial: None,
+            value: false,
+            elaborates: None,
+            name: unfold_name(&decl.name),
+            tyvars: decl.tyvars.clone(),
+            params: decl.params.clone(),
+            result: eq_ty(
+                apply(
+                    companion_ref(decl, &decl.name, span),
+                    decl.params.iter().map(|p| var(&p.name, span)).collect(),
+                ),
+                rhs_source.clone(),
+                span,
+            ),
+            return_view: None,
+            decreases: None,
+            depth: None,
+            unfolding: Vec::new(),
+            body: Block {
+                stmts: std::mem::take(&mut unfold.lets),
+                result: Box::new(unfold_proof.proof),
+                ons: companion_ons,
+                span: decl.body.span,
+            },
+            span: decl.span,
+        };
+        let lx = lex::Lex::new(decl, xs);
+        let mut out = vec![Lowered { decl: lx.ext(ext_body), obligations: Obligations { sites: ext_sites } }];
+        out.extend(lx.lemmas());
+        out.push(Lowered { decl: unfold_decl, obligations: Obligations { sites: unfold_sites } });
+        return Ok(out);
+    }
     let ih_ty = |k: &str| {
         pi_over(
             &params,
