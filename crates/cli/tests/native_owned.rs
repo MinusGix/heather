@@ -1,0 +1,236 @@
+//! `heather compile-owned`: `owned fn` kernels (examples/owned-native/kernels.hthr)
+//! placed, planned and lowered by the bytes level, their certificates
+//! kernel-checked, and the code run natively: as static ELFs entered
+//! through the certified start code (their answers the exit status), as
+//! ELFs whose `--report` harness writes the buffers they wrote, and as `.s`
+//! files a C program links and calls with its own buffers against C
+//! references (docs/native/owned-native-cli.md).
+#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const KERNELS: &str = "examples/owned-native/kernels.hthr";
+
+fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
+
+fn scratch(name: &str) -> PathBuf {
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = root().join(format!("target/native-owned-{name}-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn compile_owned(function: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["compile-owned", KERNELS, function]).args(args)
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+        .output().unwrap()
+}
+
+fn compiled(function: &str, args: &[&str]) -> String {
+    let out = compile_owned(function, args);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    stdout
+}
+
+/// An ELF's run: its exit status (`None` where a signal ended it) and stdout.
+fn run(binary: &Path) -> (Option<i32>, Vec<u8>) {
+    let out = Command::new(binary).output().unwrap();
+    (out.status.code(), out.stdout)
+}
+
+fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
+    bytes.chunks(width).map(|c| c.iter().rev().fold(0, |acc, &b| acc << 8 | b as u64)).collect()
+}
+
+// Entered through the certified start code, each kernel exits with its
+// answer's low byte; the certificate it was checked against is written
+// beside it, states what the run relies on, and rechecks on its own.
+#[test]
+fn owned_kernels_exit_with_their_answers() {
+    let dir = scratch("exit");
+    let cases: [(&str, &[&str], i32); 5] = [
+        ("ident_end", &["str:foo bar", "7", "0"], 3),
+        ("ident_end", &["str:foo bar", "7", "4"], 7),
+        ("ident_end", &["str:lexer", "5", "0"], 5),
+        ("w_sum", &["10"], 45),
+        ("sum_down", &["100"], (5050 % 256) as i32),
+    ];
+    for (i, (function, args, status)) in cases.iter().enumerate() {
+        let elf = dir.join(format!("{function}_{i}"));
+        let mut flags = vec!["--elf", elf.to_str().unwrap()];
+        for a in *args { flags.extend(["--arg", a]); }
+        let stdout = compiled(function, &flags);
+        assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
+        assert_eq!(run(&elf).0, Some(*status), "{function} {args:?}");
+    }
+    let certificate = std::fs::read_to_string(dir.join("ident_end_0_certificate.hthr")).unwrap();
+    for claim in ["theorem kernels_ident_end_placed(): owned::place_program(", "theorem kernels_ident_end_lowered(): ",
+        ".lower_started(kernels_ident_end_ps(), 0, kernels_ident_end_budget())", "theorem kernels_ident_end_bytes(): assemble(no_fills(), ",
+        ".StartRuns(stack, spans, blocks.Lent(spans)", "lower_started_runs<M>(", "LowerProgramSpends<M>(", "lower_program_tracks<M>("] {
+        assert!(certificate.contains(claim), "missing {claim}:\n{certificate}");
+    }
+    let recheck = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
+        .args(["check", "-L", "lib/std", "-L", "lib", "-L", "examples/owned-native"]).arg(dir.join("ident_end_0_certificate.hthr"))
+        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"]).output().unwrap();
+    assert!(recheck.status.success(), "{}", String::from_utf8_lossy(&recheck.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The `--report` harness writes the answer words, then each buffer the
+// kernel may write, as it left them: tabs made spaces, words added in
+// place (wrapping at 64 bits), a span copied from an offset, and an
+// eight-word entry whose last two words are passed on the stack.
+#[test]
+fn owned_kernels_write_their_buffers_in_place() {
+    let dir = scratch("report");
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 5] = [
+        ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
+        ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
+        ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
+        ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
+        ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
+    ];
+    for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
+        let elf = dir.join(format!("{function}_{i}"));
+        let mut flags = vec!["--report", "--elf", elf.to_str().unwrap()];
+        for a in *args { flags.extend(["--arg", a]); }
+        compiled(function, &flags);
+        let (status, stdout) = run(&elf);
+        assert_eq!(stdout.len(), 8 * results + buffer.len() * width, "{function} {args:?}: {stdout:?}");
+        let (words, written) = stdout.split_at(8 * results);
+        assert_eq!(&le_words(words, 8), answer, "{function} {args:?}");
+        assert_eq!(&le_words(written, *width), buffer, "{function} {args:?}");
+        assert_eq!(status, Some(answer.first().map_or(0, |&a| (a % 256) as i32)), "{function} {args:?}");
+    }
+    // `--run` reads the same report back by name.
+    let stdout = compiled("add_into64", &["--report", "--run", "--arg", "5,6", "--arg", "1,1", "--arg", "2"]);
+    assert!(stdout.contains("ran: dst = [6, 7]"), "{stdout}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A recursion's guarded calls stop at the floor: with too little stack
+// for its depth the process exits with the reserved status (an exit, not
+// a fault), and with enough it answers.
+#[test]
+fn owned_kernels_stop_spent_when_the_stack_runs_out() {
+    let dir = scratch("spent");
+    let short = dir.join("short");
+    compiled("sum_down", &["--stack", "65536", "--arg", "1000000", "--elf", short.to_str().unwrap()]);
+    assert_eq!(run(&short).0, Some(139));
+    let deep = dir.join("deep");
+    compiled("sum_down", &["--report", "--arg", "10000", "--elf", deep.to_str().unwrap()]);
+    let (status, stdout) = run(&deep);
+    assert_eq!(le_words(&stdout, 8), [50_005_000], "status {status:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The `.s` files, linked into a C program and called with its own
+// buffers: each kernel against a C reference over edge cases and a
+// pseudo-random sweep, an eight-word call among them.
+#[test]
+fn owned_kernels_link_from_c() {
+    let dir = scratch("link");
+    let mut objects = Vec::new();
+    for (function, declaration) in [
+        ("ident_end", "uint64_t ident_end(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t start);"),
+        ("untab", "void untab(uint8_t *buf, uint64_t buf_len, uint64_t n);"),
+        ("add_into64", "void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t src_len, uint64_t n);"),
+        ("sum_down", "uint64_t sum_down(uint64_t n);"),
+        ("copy_span", "uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);"),
+        ("axpy_at", "void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);"),
+    ] {
+        let assembly = dir.join(format!("{function}.s"));
+        let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
+        assert!(stdout.contains(declaration), "{function}: {stdout}");
+        let text = std::fs::read_to_string(&assembly).unwrap();
+        assert!(text.contains(&format!("# C: {declaration}")) && text.contains("_certificate.hthr; the System V shim around them is outside the proof"), "{text}");
+        objects.push(assembly);
+    }
+    let driver = dir.join("main.c");
+    std::fs::write(&driver, r#"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+uint64_t ident_end(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t start);
+void untab(uint8_t *buf, uint64_t buf_len, uint64_t n);
+void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t src_len, uint64_t n);
+uint64_t sum_down(uint64_t n);
+uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);
+void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);
+
+static uint64_t state = 1;
+static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 11; }
+
+static uint64_t ident_end_ref(const uint8_t *t, uint64_t n, uint64_t i) {
+    for (; i < n; ++i) if (t[i] < 97 || t[i] > 122) return i;
+    return n;
+}
+
+int main(void) {
+    uint8_t text[64], a[64], b[64];
+    uint64_t w[16], v[16], z[16], ref[16];
+    for (unsigned round = 0; round < 2000; ++round) {
+        uint64_t n = next() % 64, start = next() % 70;
+        for (unsigned i = 0; i < 64; ++i) text[i] = next() % 4 ? 97 + next() % 26 : (uint8_t)next();
+        if (ident_end(text, 64, n, start) != ident_end_ref(text, n, start)) { printf("ident_end %u\n", round); return 1; }
+
+        for (unsigned i = 0; i < 64; ++i) a[i] = b[i] = next() % 3 ? (uint8_t)next() : 9;
+        untab(a, 64, n);
+        for (unsigned i = 0; i < 64; ++i) if (a[i] != (i < n && b[i] == 9 ? 32 : b[i])) { printf("untab %u\n", round); return 2; }
+
+        uint64_t m = next() % 17;
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next() << (next() % 20); v[i] = next() << (next() % 20); }
+        add_into64(w, 16, v, 16, m);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < m ? ref[i] + v[i] : ref[i])) { printf("add_into64 %u\n", round); return 3; }
+
+        uint64_t s = next() % 64, e = next() % 65;
+        for (unsigned i = 0; i < 64; ++i) { a[i] = b[i] = (uint8_t)next(); text[i] = (uint8_t)next(); }
+        uint64_t stopped = copy_span(a, 64, text, 64, e, s);
+        if (stopped != (s < e ? e : s)) { printf("copy_span answer %u\n", round); return 4; }
+        for (unsigned i = 0; i < 64; ++i) if (a[i] != (i >= s && i < e ? text[i] : b[i])) { printf("copy_span %u\n", round); return 5; }
+
+        uint64_t k = next() % 16, scale = next();
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
+        axpy_at(w, 16, v, 16, z, 16, scale, k);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i == k ? scale * v[i] + z[i] : ref[i])) { printf("axpy_at %u\n", round); return 6; }
+    }
+    for (uint64_t n = 0; n < 3000; n += 7) if (sum_down(n) != n * (n + 1) / 2) { printf("sum_down %lu\n", (unsigned long)n); return 7; }
+    puts("owned kernels agree with C");
+    return 0;
+}
+"#).unwrap();
+    let binary = dir.join("main");
+    let linked = Command::new("cc").args(["-std=c11", "-O1", "-Wall", "-Wextra", "-Werror"]).arg(&driver).args(&objects).arg("-o").arg(&binary)
+        .output().unwrap();
+    assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+    let out = Command::new(&binary).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Each refusal names its stage and its reason, and writes nothing.
+#[test]
+fn owned_kernels_refusals_name_their_reason() {
+    let dir = scratch("refused");
+    let out_path = dir.join("out");
+    let out = out_path.to_str().unwrap();
+    let cases: [(&str, Vec<&str>, &[&str]); 7] = [
+        ("sum_words", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "its function 1: a loop or a callee, statement 2 is 32-bit arithmetic"]),
+        ("axpy", vec!["--asm", out], &["its function 1: a loop or a callee takes 9 words", "at most eight"]),
+        ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
+        ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
+        ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
+        ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
+        ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
+    ];
+    for (function, args, reasons) in cases {
+        let result = compile_owned(function, &args);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "{function} {args:?} compiled");
+        for reason in reasons { assert!(stderr.contains(reason), "{function} {args:?}: missing `{reason}` in:\n{stderr}"); }
+        assert!(!out_path.exists() && !dir.join("out_certificate.hthr").exists(), "{function}: wrote an output");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

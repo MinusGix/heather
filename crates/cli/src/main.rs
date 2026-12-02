@@ -55,6 +55,7 @@ mod eval;
 mod fmt;
 mod limits;
 mod native;
+mod owned;
 mod sat;
 
 /// Where the standard library lives when nobody says otherwise
@@ -212,6 +213,7 @@ fn run(args: Vec<String>) -> ExitCode {
         Some((cmd, rest)) if cmd == "reflect" => native::reflect(rest),
         Some((cmd, rest)) if cmd == "warm-native" => native::warm(rest),
         Some((cmd, rest)) if cmd == "write-elf" => native::write_elf(rest),
+        Some((cmd, rest)) if cmd == "compile-owned" => owned::run(rest),
         Some((cmd, rest)) if cmd == "linked-exports" => native::linked_exports(rest),
         _ => usage(),
     }
@@ -229,6 +231,7 @@ pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon 
                      \x20      heather reflect <file.hthr> <function> -o <output.hthr> [-L <dir>]... [--cache-dir <dir>] [--kernel-workers <n>]\n\
                      \x20      heather warm-native <file.hthr>... (--cache-dir <dir> [--through <module> | --unbuilt] | --list) [-L <dir>]... [--kernel-workers <n>]\n\
                      \x20      heather write-elf <file.hthr> [<program>] -o <output> [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--world <dir>]\n\
+                     \x20      heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]\n\
                      \x20      heather linked-exports <generated dir> [--check | --rows]\n\
                      \n\
                      \x20      Every command also takes --limits <dev | off | memory=<size>,cpu=<seconds>,core=<size>> (or HEATHER_LIMITS):\n\

@@ -1,0 +1,634 @@
+//! `heather compile-owned <file.hthr> <function>`: an `owned fn`
+//! (lib/lang/ownership/owned.hthr) compiled to native code by the bytes
+//! level, and written as a static Linux ELF (`--elf`) or a System V
+//! assembly file (`--asm`) (docs/native/owned-native-cli.md).
+//!
+//! The pipeline is the library's, run on the function's published
+//! `<name>::schema` and `<name>::program` (or `[<name>::ir]` for a function
+//! with no loops): `owned::place_program` (placement), `Program::plan` (the
+//! register plan), and `Program::lower_started` (the lowering, its static
+//! room check against the stack budget, and the start code). Each stage's
+//! refusal is reported with what refused and why: placement's by the first
+//! construct outside its fragment (`place_why`, an untrusted diagnosis),
+//! the plan's by routine, the lowering's and the start's by their checks.
+//!
+//! The bytes are read on the untrusted evaluator (as `heather eval` reads,
+//! `function_ir_source::Reads`), then stated in a certificate module the
+//! kernel checks before anything is written: that the function places to a
+//! program `q`, that `q.lower_started(q.plan(), 0, budget)` is the program
+//! and start code whose assembly is the literal bytes written, and, at
+//! them, the lowering's theorems: `lower_started_runs` (the whole process
+//! from the start code meets the program's meaning or stops spent,
+//! `StartRuns`) and `lower_program_tracks` (every routine meets its meaning
+//! at its label, `LowerProgramSpends`, which is what the `.s` file's callers
+//! rely on). The composed `EndToEnd` (placement_seam.hthr) still takes
+//! `PlacementSoundAll` and `CheckSound` as premises; the certificate states
+//! the placement equation it would be instantiated at.
+//! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
+//! What the ELF's headers, argument prelude and `--report` harness and the
+//! `.s` file's System V shim do is outside the proof (`heather_cli::owned_image`).
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use heather_cache::module_image::ImageFreshness;
+use heather_cli::owned_image::{self as image, Arg, Harness, Layout, Lowered, Mode, Param};
+use heather_cli::{loader, semantic::SemanticSession};
+use heather_elab::{function_ir_source, Elaborator};
+
+/// The modules the probe and the certificate import besides the file's own.
+const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
+    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "function_ir_lower", "x86_64_asm", "x86_64_asm_runs", "x86_64_fetch",
+    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
+const PROBE: &str = "heather_owned_probe";
+/// The start code's stack budget unless `--stack` names one: room for the
+/// entry's frames, its calls and their guards.
+const DEFAULT_BUDGET: u64 = 1 << 20;
+
+const USAGE: &str = "usage: heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]";
+
+pub fn run(args: &[String]) -> ExitCode {
+    match compile(args) {
+        Ok(code) => code,
+        Err(error) if error.starts_with("error: ") || error.starts_with("usage: ") => {
+            eprintln!("{error}");
+            ExitCode::from(if error.starts_with("usage: ") { 2 } else { 1 })
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+struct Options {
+    source: PathBuf,
+    function: String,
+    elf: Option<PathBuf>,
+    asm: Option<PathBuf>,
+    symbol: Option<String>,
+    budget: u64,
+    args: Vec<String>,
+    harness: Harness,
+    run: bool,
+    certify: bool,
+    search: Vec<PathBuf>,
+    cache: Option<PathBuf>,
+    freshness: ImageFreshness,
+    kernel_workers: Option<usize>,
+}
+
+fn options(args: &[String]) -> Result<Options, String> {
+    let mut positional = Vec::new();
+    let mut o = Options {
+        source: PathBuf::new(), function: String::new(), elf: None, asm: None, symbol: None, budget: DEFAULT_BUDGET, args: Vec::new(),
+        harness: Harness::Start, run: false, certify: true, search: vec![PathBuf::from("lib/std"), PathBuf::from("lib")], cache: None,
+        freshness: ImageFreshness::Exact, kernel_workers: None,
+    };
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value\n{USAGE}"));
+        match arg.as_str() {
+            "--elf" => o.elf = Some(PathBuf::from(value()?)),
+            "--asm" | "-o" => o.asm = Some(PathBuf::from(value()?)),
+            "--symbol" => o.symbol = Some(value()?),
+            "--stack" => o.budget = value()?.parse().ok().filter(|&n: &u64| n >= 8).ok_or("--stack needs a number of bytes, at least 8")?,
+            "--arg" => o.args.push(value()?),
+            "--report" => o.harness = Harness::Report,
+            "--run" => o.run = true,
+            "--no-certify" => o.certify = false,
+            "--cache" => { o.cache.get_or_insert_with(heather_cache::default_dir); }
+            "--accept-stale-images" => o.freshness = ImageFreshness::AcceptStale,
+            "-L" => { let dir = PathBuf::from(value()?); if !o.search.contains(&dir) { o.search.push(dir); } }
+            "--cache-dir" => o.cache = Some(PathBuf::from(value()?)),
+            "--kernel-workers" => o.kernel_workers = Some(value()?.parse().ok().filter(|&n: &usize| n > 0).ok_or("--kernel-workers needs a positive integer")?),
+            _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`\n{USAGE}")),
+            _ => positional.push(arg.clone()),
+        }
+    }
+    let [source, function] = &positional[..] else { return Err(USAGE.into()) };
+    o.source = PathBuf::from(source);
+    o.function = function.clone();
+    if !function.split("::").all(|part| !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')) {
+        return Err(format!("`{function}` is not a function's name"));
+    }
+    if (!o.args.is_empty() || o.harness == Harness::Report) && o.elf.is_none() && !o.run {
+        return Err("--arg and --report are for the ELF: name it with --elf (or --run it)".into());
+    }
+    Ok(o)
+}
+
+fn compile(args: &[String]) -> Result<ExitCode, String> {
+    let o = options(args)?;
+    let sources = loader::load_with(&o.source, &o.search, IMPORTS).map_err(|e| e.msg)?;
+    let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
+    let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
+
+    let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
+    elab.set_kernel_workers(o.kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS));
+    let verdicts = o.cache.as_ref().map(|dir| {
+        let (store, rejected) = heather_cache::Cache::open(dir.clone());
+        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) { eprintln!("{msg}"); }
+        Arc::new(store)
+    });
+    let gate = verdicts.clone().unwrap_or_else(|| Arc::new(heather_cache::Cache::in_process()));
+    elab.set_gate(gate as Arc<dyn heather_elab::gate::KernelGate>);
+    let mut session = SemanticSession::new(o.cache.clone()).with_freshness(o.freshness);
+    let checked = sources.iter().try_for_each(|module| crate::native::check_file(&mut elab, &mut session, module));
+    let save = |verdicts: &Option<Arc<heather_cache::Cache>>| if let Some(store) = verdicts && let Err(err) = store.save() {
+        eprintln!("cache: could not write verdicts: {err}");
+    };
+    if checked.is_err() { save(&verdicts); }
+    checked?;
+
+    // The function's published program: `<name>::program` where it has
+    // loops, else its one function. Each is asked for by elaborating a
+    // module that names it, on a fork, so a name the file does not publish
+    // is a resolution error there and nothing here.
+    let f = format!("{}::{}", root.name, o.function);
+    let names_it = |ty: &str, term: &str| {
+        let mut fork = elab.fork();
+        fork.elab_module_source("heather_owned_exists", &format!("import {};\nimport owned;\nfn e() → {ty} {{ {term} }}\n", root.name)).is_ok()
+    };
+    if !names_it("List<owned::TypeDesc>", &format!("{f}::schema")) {
+        return Err(format!("`{}` is not an `owned fn` of `{}`: there is no `{f}::schema` (an `owned fn` the ownership check refused publishes nothing; `heather check` names why)",
+            o.function, root.name));
+    }
+    let program = if names_it("List<body::Func>", &format!("{f}::program")) { format!("{f}::program") } else { format!("[{f}::ir]") };
+    let defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget };
+
+    let probe = defs.probe();
+    elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
+    let names = source_params(&root.src, o.function.rsplit("::").next().unwrap());
+    let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
+    let (lowered, params, results) = function_ir_source::with_reads(&elab, |reads| -> Result<_, String> {
+        let stage = read(reads, "oc_stage")?;
+        if stage.first() != Some(&0) {
+            return Err(refusal(&o.function, &stage, &names, o.budget));
+        }
+        let layout = read(reads, "oc_layout")?;
+        let kinds = read(reads, "oc_kinds")?;
+        let shapes = read(reads, "oc_params")?;
+        let bytes = read(reads, "oc_bytes")?;
+        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)
+    })?;
+    let signature = image::signature(&o.function, &params, &results);
+    let routines = lowered.labels.len();
+    println!("`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
+        o.function, root.name, if routines == 1 { "" } else { "s" }, lowered.program_len, lowered.start().len(), o.budget);
+    println!("signature: {signature}");
+
+    // What the outputs need, settled before anything is written: the `.s`
+    // file's symbol and C declaration, the ELF's arguments.
+    let symbol = o.symbol.clone().unwrap_or_else(|| o.function.replace("::", "_"));
+    let asm = match &o.asm {
+        None => None,
+        Some(path) => {
+            if !symbol.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(format!("`{symbol}` is not a symbol: name one with --symbol"));
+            }
+            let declaration = image::c_declaration(&symbol, &params, &results)
+                .ok_or_else(|| format!("`{}` answers more than two words, which System V returns in memory: the `.s` shim does not say that", o.function))?;
+            Some((path, &symbol, declaration))
+        }
+    };
+    let elf_args = if o.elf.is_some() || o.run {
+        if o.args.len() != params.len() {
+            return Err(format!("`{}` takes {} argument{} ({signature}): --arg gave {}", o.function, params.len(),
+                if params.len() == 1 { "" } else { "s" }, o.args.len()));
+        }
+        Some(params.iter().zip(&o.args).map(|(p, a)| image::parse_arg(p, a)).collect::<Result<Vec<Arg>, String>>()?)
+    } else {
+        None
+    };
+
+    // The certificate, checked before anything is written.
+    let prefix = format!("{}_{}", root.name, o.function.replace("::", "_"));
+    let recheck = o.search.iter().map(|d| format!("-L {} ", d.display())).collect::<String>()
+        + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
+    let certificate_text = defs.certificate(&prefix, &lowered.bytes, &signature, &recheck);
+    // Beside the first output, named so `heather check -L <the source's
+    // directory>` rechecks it: a module's name is its file's stem.
+    let certificate_path = o.elf.as_ref().or(o.asm.as_ref()).map(|out| {
+        let stem: String = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+            .chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+        let stem = if stem.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { stem } else { format!("_{stem}") };
+        out.with_file_name(format!("{stem}_certificate.hthr"))
+    });
+    if o.certify {
+        let module = format!("{prefix}_certificate");
+        let unchecked = certificate_path.clone().map(|p| p.with_extension("unchecked")).unwrap_or_else(|| PathBuf::from("<certificate>"));
+        let accepted = elab.elab_module_source(&module, &certificate_text);
+        save(&verdicts);
+        if let Err(e) = accepted {
+            if let Some(path) = certificate_path.as_ref() { let _ = std::fs::write(path.with_extension("unchecked"), &certificate_text); }
+            return Err(format!("the kernel refused the certificate for `{f}` (nothing was written; the unchecked certificate is {}):\n{}",
+                unchecked.display(), e.render(&certificate_text)));
+        }
+        crate::native::refuse_assumptions(&elab, &module, &unchecked)?;
+        if let Some(path) = &certificate_path {
+            std::fs::write(path, &certificate_text).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("certificate: {} (kernel-checked: placed, lowered with its start, the bytes, `StartRuns` and `LowerProgramSpends` at them)", path.display());
+        } else {
+            println!("certificate: kernel-checked (placed, lowered with its start, the bytes, `StartRuns` and `LowerProgramSpends` at them); name an output to keep it");
+        }
+    } else {
+        save(&verdicts);
+        println!("certificate: not checked (--no-certify): the bytes are the untrusted evaluator's reading of the lowering");
+    }
+
+    if let Some((path, symbol, declaration)) = asm {
+        let about = vec![
+            format!("Heather `owned fn` {f}, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower)."),
+            match (&certificate_path, o.certify) {
+                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.", cert.display()),
+                _ => "The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".to_string(),
+            },
+            format!("signature: {signature}"),
+            format!("C: {declaration}"),
+            format!("stack: the shim sets the floor {} bytes below the stack pointer; a guarded call with no room left exits the process with status {}.",
+                o.budget, SPENT_STATUS),
+        ];
+        let text = image::assembly(symbol, &lowered, &about);
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("wrote {} (`{symbol}`: {declaration})", path.display());
+    }
+
+    let built = if let Some(args) = elf_args {
+        let data = image::lay_data(&args);
+        let words = image::entry_words(&params, &args, &data);
+        let written = image::written_buffers(&params, &args, &data);
+        let (code, entry) = image::elf_code(&lowered, &words, &written, o.harness);
+        let file = image::elf_file(&code, entry, &data.bytes);
+        let path = match &o.elf {
+            Some(path) => path.clone(),
+            None => std::env::temp_dir().join(format!("heather-owned-{}-{}", std::process::id(), symbol)),
+        };
+        write_executable(&path, &file)?;
+        if o.elf.is_some() {
+            println!("wrote {} (static ELF: {}; arguments {})", path.display(), match o.harness {
+                Harness::Start => "the certified start code, entered through an unverified prelude that loads the arguments",
+                Harness::Report => "an unverified --report harness around the certified program",
+            }, if o.args.is_empty() { "none".to_string() } else { o.args.join(" ") });
+        }
+        Some((path, args))
+    } else {
+        None
+    };
+
+    if o.run {
+        let (path, args) = built.unwrap();
+        let output = std::process::Command::new(&path).output().map_err(|e| format!("running {}: {e}", path.display()))?;
+        if o.elf.is_none() { let _ = std::fs::remove_file(&path); }
+        let status = output.status.code();
+        if status == Some(SPENT_STATUS as i32) {
+            println!("ran: out of stack room (status {SPENT_STATUS}): a guarded call found less than its need above the floor (raise --stack)");
+        }
+        match o.harness {
+            Harness::Start => println!("ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string())),
+            Harness::Report if status != Some(SPENT_STATUS as i32) => {
+                let (words, buffers) = image::read_report(&output.stdout, results_words(&lowered), &params, &args)?;
+                println!("ran: answer {words:?}");
+                for (name, values) in buffers { println!("ran: {name} = {values:?}"); }
+                println!("ran: exit status {}", status.map_or("none (killed by a signal)".to_string(), |s| s.to_string()));
+            }
+            Harness::Report => {}
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn results_words(lowered: &Lowered) -> usize { lowered.results.len() }
+
+/// `spent_status()` (x86_64_call_contract): the stop's exit status.
+const SPENT_STATUS: u8 = 139;
+
+fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::remove_file(path);
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The definitions the probe and the certificate share.
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64 }
+
+impl Defs<'_> {
+    fn head(&self, p: &str) -> String {
+        let mut text = format!("import {};\n", self.root);
+        for module in IMPORTS { text.push_str(&format!("import {module};\n")); }
+        let Defs { schema, program, budget, .. } = self;
+        text.push_str(&format!("\n\
+fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
+fn {p}_fs() → List<body::Func> {{ {program} }}\n\
+fn {p}_budget() → Nat {{ {budget} }}\n\
+fn {p}_q() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).unwrap_or(bytes_level::Program(Nil)) }}\n\
+fn {p}_ps() → List<function_ir_lower::Place> {{ {p}_q().plan().unwrap_or(Nil) }}\n\
+fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}\n"));
+        text
+    }
+
+    /// The reads: each stage's verdict, then the lowering's shape, the
+    /// entry's words, the source's parameters and the bytes.
+    fn probe(&self) -> String {
+        let mut text = self.head("oc");
+        text.push_str(r#"
+fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
+
+// The first routine the plan refuses.
+fn oc_plan_fail(rs: List<bytes_level::Routine>, bound, k: Nat) → List<Nat> {
+    match rs { Nil => Nil, Cons(r, rest) => match r.plan(bound) { None => [k], Some(_) => oc_plan_fail(rest, bound, k + 1) } }
+}
+
+fn oc_arities(rs: List<bytes_level::Routine>) → List<Nat> { rs.map(λ (r: bytes_level::Routine) => r.parameters.len()) }
+
+// 0 where every stage answers; 1 placement refused (and why), 2 the plan
+// (the routine, then every routine's words in), 3 the lowering (and whether its rooms settled), 4 the
+// start (the room it needs, whether its call lands, whether the code has
+// no holes).
+fn oc_stage() → List<Nat> {
+    match owned::place_program(oc_ds(), oc_fs()) {
+        None => Cons(1, place_why(owned::schema_tys(), owned::schema_strs(oc_ds()), λ _ => False, oc_fs())),
+        Some(q) => match q.plan() {
+            None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), 0) ++ oc_arities(q.routines)),
+            Some(ps) => match q.lower(ps) {
+                None => [3, oc_bool(rooms_settled(q.routines, program_guards(q.routines), routine_rooms(q.routines)))],
+                Some(prog) => match start_fits(q, prog, 0, oc_budget()) {
+                    False => [4, routine_rooms(q.routines)(0) + 8, oc_bool(start_lands(prog, 0, oc_budget())), oc_bool(prog.no_holes())],
+                    True => [0],
+                },
+            },
+        },
+    }
+}
+
+fn oc_labels(p: Prog, k, n: Nat) → List<Nat> { match n { Zero => Nil, Succ(m) => Cons(asm_labels(p)(k + 1), oc_labels(p, k + 1, m)) } }
+
+fn oc_layout() → List<Nat> {
+    [oc_q().routines.len(), prog_len(oc_started().program), oc_bool(any_guard(program_guards(oc_q().routines))), routine_rooms(oc_q().routines)(0)]
+        ++ oc_labels(oc_started().program, 0, oc_q().routines.len())
+}
+
+fn oc_kind(t: bytes_level::Typed) → Nat { match t.kind { WordKind => 0, RefKind => 1 } }
+
+fn oc_kinds() → List<Nat> {
+    match oc_q().routines.nth(0) {
+        None => Nil,
+        Some(r) => Cons(r.parameters.len(), r.parameters.map(oc_kind)) ++ Cons(r.results.len(), r.results.map(oc_kind)),
+    }
+}
+
+fn oc_sizes(cs: List<Shape>) → List<Nat> { match cs { Nil => Nil, Cons(c, rest) => Cons(c.word_size().unwrap_or(0), oc_sizes(rest)) } }
+
+// A code: `[0, size]` a word, `[1, size]` a sequence of words, `[2, n,
+// sizes…]` a record, `[3]` none here.
+fn oc_code(c: Shape) → List<Nat> {
+    match c.word_size() {
+        Some(s) => [0, s],
+        None => match Shape::layout(owned::schema_tys(), owned::schema_strs(oc_ds()), c) {
+            LSeq(_, s, _) => [1, s],
+            LRecord(fs) => Cons(2, Cons(fs.len(), oc_sizes(fs))),
+            LNone => [3],
+        },
+    }
+}
+
+fn oc_mode(m: body::PMode) → Nat { match m { ByTake => 0, ByRead => 1, ByWrite => 2 } }
+
+fn oc_param_codes(ps: List<body::Param>) → List<Nat> { match ps { Nil => Nil, Cons(p, rest) => Cons(oc_mode(p.mode), oc_code(p.code)) ++ oc_param_codes(rest) } }
+
+fn oc_result_codes(rs: List<body::Result>) → List<Nat> { match rs { Nil => Nil, Cons(r, rest) => oc_code(r.code) ++ oc_result_codes(rest) } }
+
+fn oc_params() → List<Nat> {
+    match oc_fs().nth(0) {
+        None => Nil,
+        Some(f) => Cons(f.sig.params.len(), oc_param_codes(f.sig.params)) ++ Cons(f.sig.results.len(), oc_result_codes(f.sig.results)),
+    }
+}
+
+fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_started().start).map(λ (b: BitVec(8)) => b.toNat()) }
+"#);
+        text
+    }
+
+    /// The certificate: what the bytes are, and the lowering's theorems at
+    /// them.
+    fn certificate(&self, p: &str, bytes: &[u8], signature: &str, recheck: &str) -> String {
+        let budget = self.budget;
+        let mut text = format!("// Certificate for `owned fn` {signature}, written by `heather compile-owned`\n\
+// (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
+//\n\
+// - `{p}_placed`: the function's program places to `{p}_q()` (owned::place_program).\n\
+// - `{p}_lowered`: `{p}_q()` lowers at its register plan with its start code for a\n\
+//   stack budget of {budget} bytes (`Program::lower_started`), and `{p}_lowers` without it.\n\
+// - `{p}_bytes`: the program's and the start code's bytes are the literal written.\n\
+// - `{p}_runs`: the whole process from the start code meets the program's meaning or\n\
+//   stops spent (`lower_started_runs`, `Site::StartRuns`).\n\
+// - `{p}_tracks`: every routine meets its meaning at its label (`lower_program_tracks`,\n\
+//   `LowerProgramSpends`): what a caller of the `.s` file's entry relies on.\n\
+//\n\
+// Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
+// the `.s` file's System V shim, and the composed `EndToEnd` (placement_seam.hthr),\n\
+// which takes `PlacementSoundAll` and `CheckSound` as premises at `{p}_placed`.\n\
+//\n\
+// Recheck: heather check {recheck} <this file>\n");
+        text.push_str(&self.head(p));
+        let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+        text.push_str(&format!(r#"
+theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}
+theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{ refl }}
+theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_started().program) {{ refl }}
+theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{literal}] {{ refl }}
+
+theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    spans: Spans, blocks: Blocks):
+    Site<M>(fetch, data, {p}_started().program, {p}_started().start ++ last, origin).StartRuns(stack, spans, blocks.Lent(spans),
+        stop_rooms({p}_q().routines), program_peak({p}_q(), blocks), {p}_q().routines.len(), program_meaning({p}_q(), blocks), 0, {p}_budget()) {{
+    lower_started_runs<M>({p}_q(), {p}_ps(), 0, {p}_budget(), {p}_started(), {p}_lowered(), fetch, data, last, origin, stack, spans, blocks)
+}}
+
+theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks): LowerProgramSpends<M>({p}_q(), {p}_started().program, fetch, data, last, origin, stack, top, spans, blocks) {{
+    lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
+}}
+"#));
+        text
+    }
+}
+
+/// The lowering's reads, put together and held to each other: the entry's
+/// words must be its source parameters' layouts, in order.
+fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
+    -> Result<(Lowered, Vec<Param>, Vec<Layout>), String> {
+    let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
+    let [routines, program_len, _guarded, _room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
+    if labels.len() != routines as usize || routines == 0 { return Err(defect("labels")); }
+    let bytes = bytes.into_iter().map(|b| u8::try_from(b).map_err(|_| defect("bytes"))).collect::<Result<Vec<u8>, _>>()?;
+    let mut k = kinds.iter().copied();
+    let take_kinds = |k: &mut dyn Iterator<Item = u64>| -> Option<Vec<bool>> {
+        let n = k.next()?;
+        (0..n).map(|_| k.next().map(|v| v == 1)).collect()
+    };
+    let parameters = take_kinds(&mut k).ok_or_else(|| defect("entry"))?;
+    let results = take_kinds(&mut k).ok_or_else(|| defect("entry"))?;
+
+    let mut s = shapes.iter().copied();
+    let code = |s: &mut dyn Iterator<Item = u64>| -> Result<Layout, String> {
+        let size = |v: u64| u8::try_from(v).map_err(|_| defect("parameters"));
+        match s.next() {
+            Some(0) => Ok(Layout::Word(size(s.next().ok_or_else(|| defect("parameters"))?)?)),
+            Some(1) => Ok(Layout::Seq(size(s.next().ok_or_else(|| defect("parameters"))?)?)),
+            Some(2) => {
+                let n = s.next().ok_or_else(|| defect("parameters"))?;
+                Ok(Layout::Record((0..n).map(|_| s.next().ok_or_else(|| defect("parameters")).and_then(size)).collect::<Result<_, _>>()?))
+            }
+            _ => Err(defect("parameters")),
+        }
+    };
+    let count = s.next().ok_or_else(|| defect("parameters"))?;
+    let mut params = Vec::new();
+    for i in 0..count as usize {
+        let mode = match s.next() { Some(0) => Mode::Take, Some(1) => Mode::Read, Some(2) => Mode::Write, _ => return Err(defect("parameters")) };
+        let layout = code(&mut s)?;
+        let name = names.as_ref().and_then(|ns| ns.get(i).cloned()).unwrap_or_else(|| format!("p{}", i + 1));
+        params.push(Param { name, layout, mode });
+    }
+    let count = s.next().ok_or_else(|| defect("results"))?;
+    let result_layouts = (0..count).map(|_| code(&mut s)).collect::<Result<Vec<_>, _>>()?;
+    let flat: Vec<bool> = params.iter().flat_map(|p| p.layout.kinds().iter().copied()).collect();
+    if flat != parameters {
+        return Err(format!("the placed entry takes {} words, which are not its source's parameters' (a defect of `compile-owned` or of placement)", parameters.len()));
+    }
+    if parameters.len() > image::MAX_WORDS {
+        return Err(format!("the entry takes {} words: the bytes level passes at most eight", parameters.len()));
+    }
+    let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
+    let program_len = program_len as usize;
+    if program_len > bytes.len() || labels[0] >= program_len.max(1) { return Err(defect("layout")); }
+    Ok((Lowered { bytes, program_len, labels, parameters, results, budget }, params, result_layouts))
+}
+
+/// A stage's refusal, said.
+fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u64) -> String {
+    let head = format!("`owned fn {function}` cannot be compiled to native code");
+    match stage {
+        [1, rest @ ..] => {
+            let Some(why) = place_why(rest, names) else {
+                return format!("{head}: placement (`owned::place_program`) refused it, though every function of its program is in the fragment `place` covers: a gap of `place` or of `place_why` (lib/lang/ownership/place_why.hthr)");
+            };
+            format!("{head}: placement (`owned::place_program`) refused it: {why}\n  (placement keeps the bytes level's fragment: 64-bit word arithmetic, fixed-width words, sequences and records of words lent to read or write, views of parameters; docs/language/ownership-design.md §25)")
+        }
+        [2, _, arities @ ..] if arities.iter().any(|&n| n > image::MAX_WORDS as u64) => {
+            let (wide, words) = arities.iter().enumerate().find(|(_, n)| **n > image::MAX_WORDS as u64).unwrap();
+            format!("{head}: {} takes {words} words, and the bytes level passes at most eight (six in System V's argument registers, two on the stack); {}",
+                routine_name(wide as u64), if wide == 0 { "pass fewer parameters (a sequence is two words: its address and length)" } else {
+                    "a loop takes the function's words and its own, so the function must leave it room: pass fewer parameters (a sequence is two words), or carry less state through the loop" })
+        }
+        [2, routine, ..] => format!("{head}: the register plan (`Program::plan`, bytes_level_plan.hthr) found no registers for {} (routine {routine}); the planner is untrusted and partial: a plan it cannot find is a gap in it, not in the lowering",
+            routine_name(*routine)),
+        [2] => format!("{head}: the register plan (`Program::plan`) refused it"),
+        [3, settled, ..] => if *settled == 0 {
+            format!("{head}: the lowering (`Program::lower`) refused it: its table of stack room by routine does not settle")
+        } else {
+            format!("{head}: the lowering (`Program::lower`) refused the register plan (a plan `Program::plan` should not give: a defect of the planner)")
+        },
+        [4, need, lands, holes, ..] => if *need > budget {
+            format!("{head}: the entry needs {need} bytes of stack (its frames, calls and return address) and the budget is {budget}: raise --stack to at least {need}")
+        } else {
+            format!("{head}: the start code does not fit (its call lands: {}, the code has no holes: {})", *lands == 1, *holes == 1)
+        },
+        _ => format!("{head}: the pipeline's verdict did not read back (a defect of `compile-owned`)"),
+    }
+}
+
+fn routine_name(k: u64) -> String { if k == 0 { "the function itself".into() } else { format!("its function {k}: a loop or a callee") } }
+
+/// `place_why`'s answer (lib/lang/ownership/place_why.hthr), said.
+fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
+    let [function, kind, a, b, c] = why[..] else { return None };
+    let at = routine_name(function);
+    let param = |i: u64| match (function, names.as_ref().and_then(|ns| ns.get(i as usize))) {
+        (0, Some(name)) => format!("parameter `{name}`"),
+        _ => format!("parameter {}", i + 1),
+    };
+    let width = |w: u64| if w == 0 { "`Nat`".to_string() } else { format!("{w}-bit") };
+    Some(match kind {
+        1 => format!("in {at}, {} {}", param(a), match b {
+            1 => "is a `Nat`: a word of no fixed width has no register; use `u64`",
+            2 => "is a word of a width other than 8, 16, 32 or 64 bits",
+            3 => "has a type with no layout at the bytes level (only sequences of fixed-width words and records of them)",
+            _ => "is a sequence or record taken by `move`: only lending (read or `&mut`) is placed",
+        }),
+        2 => format!("in {at}, result {} {}", a + 1, if b == 1 { "has a type with no layout at the bytes level" } else { "is a sequence or record made or moved out: only a view of a parameter is answered" }),
+        3 => format!("in {at}, a loop carries a sequence or record in its state"),
+        4 => format!("in {at}, statement {} {}", a + 1, match b {
+            1 => format!("is {} arithmetic: placement keeps 64-bit words only (a narrower result would leave bits above its width in its register; issues/placement-narrow-word-arithmetic.md)", width(c)),
+            2 => "is a `Nat` literal: a word of no fixed width has no register".into(),
+            3 => "reads a whole sequence or record (a copy)".into(),
+            4 => "writes a whole sequence or record (a copy)".into(),
+            5 => format!("takes a length as a {} word: lengths are 64-bit", width(c)),
+            6 => "takes a view of a word".into(),
+            7 => "takes a part that is not a word".into(),
+            8 => "makes a fresh sequence (an allocation)".into(),
+            9 => format!("calls {}, a primitive or a function outside the fragment", routine_name(c)),
+            10 => "steps through a place that is not laid out (an index that is not a word variable, or a part its type does not have)".into(),
+            11 => format!("makes a value with no layout at the bytes level{}", if c == 0 { " (a `Nat`)" } else { "" }),
+            _ => "is outside the fragment".into(),
+        }),
+        _ => format!("in {at}, its body has a shape the walk does not follow"),
+    })
+}
+
+/// The parameters' names, as the source spells them, best effort: the
+/// text between `owned fn <name>(` and its closing parenthesis, split at
+/// top-level commas.
+fn source_params(src: &str, name: &str) -> Option<Vec<String>> {
+    let needle = format!("owned fn {name}(");
+    let at = src.match_indices(&needle).map(|(i, _)| i).find(|&i| i == 0 || src.as_bytes()[i - 1] == b'\n' || src.as_bytes()[i - 1] == b' ')? + needle.len();
+    let mut depth = 0i32;
+    let mut pieces = vec![String::new()];
+    for c in src[at..].chars() {
+        match c {
+            '(' | '[' | '<' | '{' => depth += 1,
+            ')' if depth == 0 => break,
+            ')' | ']' | '>' | '}' => depth -= 1,
+            ',' if depth == 0 => { pieces.push(String::new()); continue; }
+            _ => {}
+        }
+        pieces.last_mut().unwrap().push(c);
+    }
+    let names: Vec<String> = pieces.iter().map(|piece| {
+        let piece = piece.trim();
+        let piece = piece.strip_prefix("move ").or_else(|| piece.strip_prefix("mut ")).unwrap_or(piece);
+        piece.split(':').next().unwrap_or("").trim().to_string()
+    }).collect();
+    (!names.iter().any(|n| n.is_empty() || !n.chars().all(|c| c.is_alphanumeric() || c == '_'))).then_some(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameter_names_are_read_off_the_source() {
+        let src = "owned fn ident_end(text: List<u8>, n, start: u64) → u64 {\n}\nowned fn f(dst: &mut List<u64>, move xs: Map<u8, u8>) {}\n";
+        assert_eq!(source_params(src, "ident_end"), Some(vec!["text".into(), "n".into(), "start".into()]));
+        assert_eq!(source_params(src, "f"), Some(vec!["dst".into(), "xs".into()]));
+        assert_eq!(source_params(src, "end"), None);
+    }
+
+    #[test]
+    fn placement_refusals_name_the_construct() {
+        let names = Some(vec!["xs".to_string(), "n".to_string()]);
+        let said = refusal("sum_words", &[1, 1, 4, 1, 1, 32], &names, 4096);
+        assert!(said.contains("its function 1: a loop or a callee, statement 2 is 32-bit arithmetic"), "{said}");
+        let said = refusal("f", &[1, 0, 1, 1, 1, 0], &names, 4096);
+        assert!(said.contains("parameter `n` is a `Nat`"), "{said}");
+        let said = refusal("axpy", &[2, 0, 8, 9], &names, 4096);
+        assert!(said.contains("its function 1: a loop or a callee takes 9 words"), "{said}");
+        let said = refusal("f", &[2, 1, 3, 4], &names, 4096);
+        assert!(said.contains("found no registers for its function 1"), "{said}");
+        let said = refusal("f", &[4, 9000, 1, 1], &names, 4096);
+        assert!(said.contains("raise --stack to at least 9000"), "{said}");
+    }
+}
