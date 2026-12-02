@@ -326,6 +326,7 @@ struct HotModule {
     warnings: Vec<Warning>,
     expected_refusals: usize,
     last_used: u64,
+    state_used: u64,
 }
 
 fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
@@ -335,12 +336,18 @@ fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
 
 /// Bounded in-RAM cache of checked modules and previous-version deltas shared
 /// across requests in a resident daemon or `heather watch` loop.
+///
+/// Cumulative [`SemanticImage`] worlds (`HotModule::state`) are capped much
+/// more tightly (`max_states`) than lightweight per-module metadata/deltas
+/// (`max_modules`), so sweeping hundreds of modules keeps 100% resident
+/// whole-module hits without pinning hundreds of multi-hundred-MiB worlds.
 #[derive(Clone)]
 pub struct HotCache {
     modules: HashMap<HotKey, HotModule>,
     previous: HashMap<(String, Vec<[u8; 32]>), (HotPrevious, u64)>,
     tick: u64,
     max_modules: usize,
+    max_states: usize,
     max_previous: usize,
 }
 
@@ -357,18 +364,19 @@ impl HotCache {
             previous: HashMap::new(),
             tick: 0,
             max_modules: 1024,
-            max_previous: 256,
+            max_states: 4,
+            max_previous: 64,
         }
     }
 
     /// Merge entries produced by a concurrent request's local `HotCache`
-    /// snapshot back into the shared cache, preserving lazily-hydrated fields.
+    /// snapshot back into the shared cache, preserving lazily-hydrated fields
+    /// and true recency without scrambling LRU order on untouched entries.
     pub fn merge_from(&mut self, other: HotCache) {
+        self.tick = self.tick.max(other.tick);
         for (hot_key, incoming) in other.modules {
-            self.tick += 1;
-            let tick = self.tick;
             if let Some(existing) = self.modules.get_mut(&hot_key) {
-                existing.last_used = tick;
+                existing.last_used = existing.last_used.max(incoming.last_used);
                 existing.verified_in_process |= incoming.verified_in_process;
                 if incoming.hmi_stamp.is_some() {
                     existing.hmi_stamp = incoming.hmi_stamp;
@@ -390,25 +398,38 @@ impl HotCache {
                 }
                 if existing.state.is_none() && incoming.state.is_some() {
                     existing.state = incoming.state;
+                    existing.state_used = existing.state_used.max(incoming.state_used);
+                } else if existing.state.is_some() {
+                    existing.state_used = existing.state_used.max(incoming.state_used);
                 }
                 if existing.world_record.is_none() && incoming.world_record.is_some() {
                     existing.world_record = incoming.world_record;
                 }
             } else {
-                let mut entry = incoming;
-                entry.last_used = tick;
-                self.modules.insert(hot_key, entry);
+                self.modules.insert(hot_key, incoming);
             }
         }
-        for (key, (prev, _)) in other.previous {
-            self.tick += 1;
-            self.previous.insert(key, (prev, self.tick));
+        for (key, (prev, t)) in other.previous {
+            match self.previous.get_mut(&key) {
+                Some((existing, et)) if t >= *et => {
+                    *existing = prev;
+                    *et = t;
+                }
+                Some(_) => {}
+                None => {
+                    self.previous.insert(key, (prev, t));
+                }
+            }
         }
         self.evict_if_needed();
     }
 
     pub fn len(&self) -> usize {
         self.modules.len()
+    }
+
+    pub fn states_len(&self) -> usize {
+        self.modules.values().filter(|v| v.state.is_some()).count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -439,6 +460,22 @@ impl HotCache {
             let drop_n = self.modules.len() - (self.max_modules * 3 / 4);
             for (_, k) in order.into_iter().take(drop_n) {
                 self.modules.remove(&k);
+            }
+        }
+        let state_count = self.modules.values().filter(|v| v.state.is_some()).count();
+        if state_count > self.max_states {
+            let mut order: Vec<(u64, HotKey)> = self
+                .modules
+                .iter()
+                .filter(|(_, v)| v.state.is_some())
+                .map(|(k, v)| (v.state_used, *k))
+                .collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            let drop_n = state_count - self.max_states;
+            for (_, k) in order.into_iter().take(drop_n) {
+                if let Some(m) = self.modules.get_mut(&k) {
+                    m.state = None;
+                }
             }
         }
         if self.previous.len() > self.max_previous {
@@ -663,8 +700,14 @@ impl SemanticSession {
 
     /// Export all checked modules from this session into a resident [`HotCache`],
     /// merging lazily-hydrated worlds, deltas, registries, and hashes.
+    ///
+    /// Iterates in ascending canonical dependency depth so deeper worlds (the
+    /// spine parents of edited/checked roots) receive higher recency ticks and
+    /// survive `HotCache::max_states` eviction ahead of shallow ancestors.
     pub fn export_hot(&self, hot: &mut HotCache, review_lints: bool, meaning_check: bool) {
-        for (name, f) in &self.done {
+        let mut ordered: Vec<(&String, &Finished)> = self.done.iter().collect();
+        ordered.sort_by(|(na, a), (nb, b)| a.canon.order.len().cmp(&b.canon.order.len()).then_with(|| na.cmp(nb)));
+        for (name, f) in ordered {
             if f.failed {
                 continue;
             }
@@ -706,13 +749,17 @@ impl SemanticSession {
                 if existing.delta.is_none() && f.delta.is_some() {
                     existing.delta = f.delta.clone();
                 }
-                if existing.state.is_none() && f.state.is_some() {
-                    existing.state = f.state.clone();
+                if f.state.is_some() {
+                    if existing.state.is_none() {
+                        existing.state = f.state.clone();
+                    }
+                    existing.state_used = tick;
                 }
                 if existing.world_record.is_none() && f.world_record.is_some() {
                     existing.world_record = f.world_record.clone();
                 }
             } else {
+                let state_used = if f.state.is_some() { tick } else { 0 };
                 hot.modules.insert(
                     hot_key,
                     HotModule {
@@ -732,6 +779,7 @@ impl SemanticSession {
                         warnings: f.warnings.clone(),
                         expected_refusals: f.expected_refusals,
                         last_used: tick,
+                        state_used,
                     },
                 );
             }
@@ -1928,6 +1976,9 @@ impl SemanticSession {
         }
         hot.tick += 1;
         entry.last_used = hot.tick;
+        if entry.state.is_some() {
+            entry.state_used = hot.tick;
+        }
         let digest = OnceLock::new();
         if let Some(d) = entry.digest {
             let _ = digest.set(d);
@@ -3636,5 +3687,80 @@ impl BuildPlan {
     /// The modules `i` imports, as indices.
     pub fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports[i].iter().map(|d| self.at[d])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_hot_module(state: Option<Arc<SemanticImage>>, tick: u64) -> HotModule {
+        HotModule {
+            len: 1,
+            identity: [0u8; 32],
+            content: None,
+            opened_deps_count: 0,
+            dep_keys: None,
+            verified_in_process: true,
+            hmi_stamp: None,
+            registry: None,
+            digest: None,
+            hashes: None,
+            delta: None,
+            state: state.clone(),
+            world_record: None,
+            warnings: Vec::new(),
+            expected_refusals: 0,
+            last_used: tick,
+            state_used: if state.is_some() { tick } else { 0 },
+        }
+    }
+
+    #[test]
+    fn hot_cache_caps_retained_worlds_without_evicting_module_entries() {
+        let elab = Elaborator::with_prelude().expect("prelude");
+        let img = Arc::new(elab.semantic_image());
+        let mut cache = HotCache::new();
+        let total = cache.max_states + 6;
+        let mut keys = Vec::new();
+        for i in 0..total {
+            let key = ModuleCacheKey::for_source(
+                &format!("m{i}"),
+                &format!("fn f{i}() -> Nat {{ {i} }}"),
+                &ModuleDependencyIdentity::new(Vec::new()),
+                LintProfile::default(),
+            );
+            let hk = HotKey {
+                key,
+                review_lints: false,
+                meaning_check: false,
+                expectations: false,
+            };
+            keys.push(hk);
+            cache.tick = (i + 1) as u64;
+            cache.modules.insert(hk, dummy_hot_module(Some(Arc::clone(&img)), cache.tick));
+        }
+        cache.evict_if_needed();
+        // Every lightweight module entry remains resident for whole-module hits.
+        assert_eq!(cache.len(), total);
+        // Cumulative SemanticImage worlds are strictly capped at max_states.
+        assert_eq!(cache.states_len(), cache.max_states);
+        // Oldest worlds were dropped; newest worlds survived.
+        for k in &keys[..6] {
+            assert!(cache.modules[k].state.is_none());
+        }
+        for k in &keys[6..] {
+            assert!(cache.modules[k].state.is_some());
+        }
+
+        // Merging an older snapshot back must not resurrect evicted worlds past
+        // max_states or scramble recency of newer entries.
+        let mut stale_other = HotCache::new();
+        stale_other.tick = 1;
+        stale_other.modules.insert(keys[0], dummy_hot_module(Some(Arc::clone(&img)), 1));
+        cache.merge_from(stale_other);
+        assert_eq!(cache.states_len(), cache.max_states);
+        assert!(cache.modules[&keys[0]].state.is_none());
+        assert!(cache.modules[keys.last().unwrap()].state.is_some());
     }
 }

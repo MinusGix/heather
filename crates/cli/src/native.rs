@@ -38,9 +38,10 @@ pub(crate) struct NativeWorldSnapshot {
 /// shared across concurrent `compile-x86`, `reflect`, and `write-elf` requests
 /// in the daemon.
 ///
-/// Keeping shared base prefixes (`SUPPORT`, `WRITE_ELF_IMPORTS`) in their own
-/// pinned tier prevents leaf modules from evicting the ~100–140 module base
-/// worlds while capping total RAM to at most 2 base + 3 full snapshots.
+/// Keeping shared base and dependency-closure prefixes (`SUPPORT`,
+/// `WRITE_ELF_IMPORTS`, `SUPPORT + runtime`, `SUPPORT + runtime_file`) in their
+/// own pinned tier prevents leaf modules from evicting shared ~100–140 module
+/// worlds while capping total RAM to at most 4 base + 2 full snapshots.
 #[derive(Default)]
 pub(crate) struct NativeWorldCache {
     bases: Vec<Arc<NativeWorldSnapshot>>,
@@ -48,8 +49,8 @@ pub(crate) struct NativeWorldCache {
 }
 
 impl NativeWorldCache {
-    const MAX_BASE_SNAPSHOTS: usize = 2;
-    const MAX_FULL_SNAPSHOTS: usize = 3;
+    const MAX_BASE_SNAPSHOTS: usize = 4;
+    const MAX_FULL_SNAPSHOTS: usize = 2;
 
     fn matches(
         s: &NativeWorldSnapshot,
@@ -233,10 +234,11 @@ pub(crate) fn load_prefix_and_modules(
 
     let mut best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
     let mut prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
+    let deps_len = modules.len().saturating_sub(1);
 
-    // Single-flight build for the shared base prefix (`SUPPORT` or `WRITE_ELF_IMPORTS`)
-    // so concurrent cold requests don't duplicate decoding 97–140 library modules.
-    if prefix_len < base_len {
+    let (mut elab, mut session) = if prefix_len < base_len {
+        // Single-flight build for the shared base prefix (`SUPPORT` or `WRITE_ELF_IMPORTS`)
+        // so concurrent cold requests don't duplicate decoding 97–140 library modules.
         let _guard = d.base_lock.lock().unwrap();
         best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
         prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
@@ -254,27 +256,37 @@ pub(crate) fn load_prefix_and_modules(
                 session: session.snapshot(),
             };
             d.worlds.lock().unwrap().insert_base(base_snap);
-            drop(_guard);
-            // Continue from `base_len..modules.len()` directly on `(elab, session)`.
-            if base_len < modules.len() {
-                check_range(&mut elab, &mut session, base_len..modules.len(), err)?;
-                let full_snap = NativeWorldSnapshot {
-                    cache_scope: cache_scope.clone(),
-                    freshness,
-                    modules: keys.to_vec(),
-                    image: Arc::new(elab.semantic_image()),
-                    session: session.snapshot(),
-                };
-                d.worlds.lock().unwrap().insert_full(full_snap);
+            prefix_len = base_len;
+            (elab, session)
+        } else {
+            match &best {
+                Some((_, snap)) => restore(snap),
+                None => make_fresh(Some(d))?,
             }
-            return Ok((elab, session));
         }
+    } else {
+        match &best {
+            Some((_, snap)) => restore(snap),
+            None => make_fresh(Some(d))?,
+        }
+    };
+
+    // Cache the leaf module's shared dependency closure (`0..modules.len() - 1`,
+    // e.g. `SUPPORT + runtime` across all `examples/x86-native/*.hthr` files)
+    // in the base tier so sibling files skip re-loading ~17 runtime modules.
+    if deps_len > base_len && prefix_len < deps_len {
+        check_range(&mut elab, &mut session, prefix_len..deps_len, err)?;
+        let deps_snap = NativeWorldSnapshot {
+            cache_scope: cache_scope.clone(),
+            freshness,
+            modules: keys[..deps_len].to_vec(),
+            image: Arc::new(elab.semantic_image()),
+            session: session.snapshot(),
+        };
+        d.worlds.lock().unwrap().insert_base(deps_snap);
+        prefix_len = deps_len;
     }
 
-    let (mut elab, mut session) = match &best {
-        Some((_, snap)) => restore(snap),
-        None => make_fresh(Some(d))?,
-    };
     if prefix_len < modules.len() {
         check_range(&mut elab, &mut session, prefix_len..modules.len(), err)?;
         let full_snap = NativeWorldSnapshot {
