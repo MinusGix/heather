@@ -89,6 +89,15 @@ theorem simp_twice(r, q: Regex): Alt(r.simplify(), q.simplify()) ≈ Alt(r, q) {
     }
 }
 
+// A split on a test the goal's arguments are stuck on hands each arm the
+// relation with only that test's match computed, not `≈` unfolded to its
+// definition, so `rel_cong` still reads the arm's goal as `≈`
+// (issues/case-split-unfolds-the-goals-relation.md).
+fn guarded(a, b: Regex, n: Nat) → Regex { match n.leb(3) { True => Alt(a, b), False => Seq(a, b) } }
+theorem guarded_cong(a, a2, b: Regex, n: Nat, h: a ≈ a2): guarded(a, b, n) ≈ guarded(a2, b, n) {
+    match t: n.leb(3) { True => rel_cong(h), False => rel_cong(h) }
+}
+
 // A constructor with no registered compatibility is not a context: the
 // refusal names what is missing.
 inductive Shape { Dot, Join(l: Shape, r: Shape) }

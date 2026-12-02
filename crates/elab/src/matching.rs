@@ -715,15 +715,20 @@ fn motive_of(
     if let Some(motive) = abstract_scrut(expected, scrutinee, &rewrap) {
         return motive;
     }
-    let Some(exposed) = expose(elab, cx, expected, span) else {
-        return expected.shift_local(1);
-    };
-    let exposed = if fold { elab.fold_declarations(cx, &exposed).unwrap_or(exposed) } else { exposed };
     // Every rung past the first reads the goal reduced, where the scrutinee
     // can be spelled in more ways than the abstraction reaches: a motive
     // that rewrote some and missed others is refused here, where the arms
     // are still checked against the goal, rather than by the kernel (§4.6).
     let well_formed = |motive: &Type| elab.motive_well_formed(cx, motive, scrutinee_type, scrutinee_level);
+    if let Some(motive) = abstract_in_arguments(elab, cx, expected, scrutinee, scrutinee_type, scrutinee_level, span) {
+        if well_formed(&motive) {
+            return motive;
+        }
+    }
+    let Some(exposed) = expose(elab, cx, expected, span) else {
+        return expected.shift_local(1);
+    };
+    let exposed = if fold { elab.fold_declarations(cx, &exposed).unwrap_or(exposed) } else { exposed };
     if let Some(motive) = abstract_stuck(
         elab,
         cx,
@@ -747,6 +752,87 @@ fn motive_of(
         }
     }
     expected.shift_local(1)
+}
+
+/// The rung before the goal is reduced at its head
+/// (`docs/elaborator/goal-motive-synthesis-design.md` §4.3,
+/// `issues/case-split-unfolds-the-goals-relation.md`): a goal that is a
+/// definition applied to arguments, `Seq(a, b).deriv_simp(c) ≈
+/// Seq(a, b).deriv(c)`, whose arguments are stuck on the scrutinee keeps
+/// its head as written. Each argument is reduced on its own; one stuck on
+/// the scrutinee is replaced by its reduct and the scrutinee abstracted
+/// there, the others stay as written. The arms then get `R(…, …)` with
+/// only the match computed, which a tactic reading the goal as a relation
+/// (`simp_only`, `rewrite` along `R`, `rel_cong`) still meets; reducing the
+/// head first would have handed them the relation's definition.
+///
+/// `None` when the goal is not such an application or no argument is
+/// stuck on the scrutinee: the head's own body is then what the later
+/// rungs read.
+fn abstract_in_arguments(
+    elab: &impl MotiveSynthesisElab,
+    cx: &Cx,
+    expected: &Type,
+    scrutinee: &Term,
+    scrutinee_type: &Type,
+    scrutinee_level: &Level,
+    span: Span,
+) -> Option<Type> {
+    let Type::El { level, tm } = expected else { return None };
+    let (head, args) = crate::spelling::app_spine(tm);
+    let named = match head {
+        Term::GlobalTm { .. } => true,
+        Term::UApp { fun, .. } => matches!(&**fun, Term::GlobalTm { .. }),
+        _ => false,
+    };
+    if !named || args.is_empty() {
+        return None;
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn arguments(
+        elab: &impl MotiveSynthesisElab,
+        cx: &Cx,
+        t: &Term,
+        scrutinee: &Term,
+        scrutinee_type: &Type,
+        scrutinee_level: &Level,
+        span: Span,
+        hits: &mut Vec<Term>,
+        budget: &mut u32,
+    ) -> Term {
+        let mut out = t.clone();
+        if let Term::App { fun, arg, .. } | Term::AppAt { fun, arg } = &mut out {
+            *fun = Rc::new(arguments(elab, cx, fun, scrutinee, scrutinee_type, scrutinee_level, span, hits, budget));
+            if let Some(reduced) = elab.read_motive_term(cx, arg, span) {
+                let mut candidates = Vec::new();
+                stuck_scrutinees(&reduced, &mut candidates, budget);
+                candidates.dedup();
+                let found: Vec<Term> = candidates
+                    .into_iter()
+                    .filter(|candidate| {
+                        candidate == scrutinee
+                            || elab.motive_candidate_converts(cx, candidate, scrutinee, scrutinee_type, scrutinee_level)
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    *arg = reduced;
+                    for hit in found {
+                        if !hits.contains(&hit) {
+                            hits.push(hit);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    let mut hits = Vec::new();
+    let mut budget = STUCK_CANDIDATES;
+    let read = arguments(elab, cx, tm, scrutinee, scrutinee_type, scrutinee_level, span, &mut hits, &mut budget);
+    if hits.is_empty() {
+        return None;
+    }
+    Type::El { level: level.clone(), tm: Rc::new(read) }.abstract_local_any(&with_scrutinee(hits, scrutinee))
 }
 
 /// How many type formers the last rung reads below: `Π w. (P → Q) × (Q → P)`
