@@ -97,7 +97,9 @@ pub(crate) enum Claim {
 
 /// Run `derive`, which derives again what the kernel already acted on, with
 /// nothing of it showing: no check nested inside it, no counter moved
-/// ([`crate::stats::unobserved`]), and for [`Claim::Skip`] no skip taken.
+/// ([`crate::stats::unobserved`], which also stops the bumps a traversal
+/// batches in its own state, [`crate::stats::StatsBatch`]), and for
+/// [`Claim::Skip`] no skip taken.
 ///
 /// A check that checks inside itself costs the paths of what it checks, not
 /// the nodes, and costs them on the native stack: a skipped child verified
@@ -120,13 +122,6 @@ pub(crate) fn rederive<T>(claim: Claim, derive: impl FnOnce() -> T) -> T {
     };
     let _restore = Restore(AGAIN.with(|w| w.replace(kind)));
     crate::stats::unobserved(derive)
-}
-
-/// Whether this thread is currently inside a [`rederive`] check.
-#[cfg(debug_assertions)]
-#[inline]
-pub(crate) fn rederiving() -> bool {
-    AGAIN.with(|w| w.get()) != NOT_AGAIN
 }
 
 /// Whether this thread is walking a skipped subtree again

@@ -54,7 +54,8 @@ reach x86):
 Probes: `lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr`.
 Related: [[function-ir-values-in-kept-registers]], [[planner-branch-output-from-call]]
 (the FunctionIR planner's counterparts), [[bytes-level-translation]] (item 5's
-entry 6, the refusal report).
+entry 6, the refusal report), [[owned-lifted-loop-words-past-eight]] (a
+routine of nine words, which no plan can take).
 
 ## Log
 

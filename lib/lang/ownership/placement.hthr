@@ -11,7 +11,8 @@
 // order, packed). No holes, no `Fresh` (the allocator is later), no
 // primitive (a world entry has no code to place), no `WNat` (a number has
 // no layout). A multiply is FunctionIR's `Apply(Mul, …)`, the low word of
-// the product, as `Width::op` reads it at 64 bits.
+// the product, as `Width::op` reads it at 64 bits (and, settled, at a
+// narrower width).
 //
 // - **A variable is slots.** A word is one word id. A sequence held by
 //   reference is two: the reference and its length as a word (§17.3: "a
@@ -46,7 +47,11 @@
 //   above them (`MOVZX`), a literal is a 64-bit constant, so a test on two
 //   narrow words is the unsigned comparison of their 64-bit views, which the
 //   lowering can test (it holds a loaded byte as a word, not at 8 bits).
-//   Narrow arithmetic, which would leave bits above the width, is refused.
+//   Narrow arithmetic keeps it so: the 64-bit node on the operands' 64-bit
+//   views is right in its low bits (`BitVec::resize_add`, `_sub`, `_mul`),
+//   and is settled (`settle`): read at the width, then zero-extended back,
+//   two `Resize` nodes, which the lowering holds in place
+//   (issues/placement-narrow-word-arithmetic.md).
 // - **A join both of whose arms yield is the bytes level's branch**: each
 //   arm copies its outputs into one set of ids (fixed by the first `Yield`
 //   placed), and what follows is placed once after the branch, so `k` joins
@@ -405,9 +410,20 @@ fn PEnv::locate(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, next
 // ---------------------------------------------------------------------------
 // Statements
 
-fn Prim::node(self op: Prim, width, out, a, b: Nat) → Option<Node> {
-    match op { PAdd => Some(Add(width, out, a, b)), PSub => Some(Sub(width, out, a, b)), PMul => Some(Apply(Mul, width, out, a, b)) }
+// An operation's 64-bit node.
+fn Prim::node64(self op: Prim, out, a, b: Nat) → Node {
+    match op { PAdd => Add(64, out, a, b), PSub => Sub(64, out, a, b), PMul => Apply(Mul, 64, out, a, b) }
 }
+
+// A word of `bits` bits from the 64-bit word at `src`, its ids from
+// `next`: the word itself at 64 bits; else its low bits read at the width
+// and zero-extended back, so it is zero above the width as a load leaves
+// it. `settled` is the id that holds it.
+fn settle(bits, src, next: Nat) → List<Instr> {
+    match bits.same(64) { True => Nil, False => [Compute(Resize(64, bits, next, src)), Compute(Resize(bits, 64, next + 1, next))] }
+}
+
+fn settled(bits, src, next: Nat) → Nat { match bits.same(64) { True => src, False => next + 1 } }
 
 // What a statement leaves: its code (a region, since a call is one), the
 // environment after, the next id.
@@ -416,6 +432,31 @@ record SOut { code: bytes_level::Body, env: PEnv, next: Nat }
 record PCx(tys: Nat → Type) { strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool }
 
 fn leaf(instrs: List<Instr>) → bytes_level::Body { Leaf(instrs) }
+
+// A word operation's code and slot: the 64-bit node at `next`, then
+// settled to the word's width (`settle`).
+fn op_out(e: PEnv, w: Width, nd: Node, next: Nat) → SOut {
+    SOut(leaf(Cons(Compute(nd), settle(w.bits(), next, next + 1))), e.push(PSlot(SWord(w), [word_id(settled(w.bits(), next, next + 1))])), settled(w.bits(), next, next + 1) + 1)
+}
+
+// An operation on two word slots of one code with a size.
+fn PEnv::op(self e: PEnv, op: Prim, sa, sb: PSlot, next: Nat) → Option<SOut> {
+    match sa.code {
+        SNamed(_) => None,
+        SWord(w) => match w.size() {
+            None => None,
+            Some(_) => match sa.word() {
+                None => None,
+                Some(ta) => match sb.word() {
+                    None => None,
+                    // Interim (§25.8, F4): goes when the run is stuck at a code mismatch.
+                    // Level 2 reads the second at the first's code.
+                    Some(tb) => match sb.code.same(sa.code) { False => None, True => Some(op_out(e, w, op.node64(next, ta.id, tb.id), next)) },
+                },
+            },
+        },
+    }
+}
 
 // A call's arguments, by the callee's parameters: a word its id, a sequence
 // lent to read or write its two slots; a taken object is refused.
@@ -533,35 +574,7 @@ fn PEnv::write_word(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, 
 fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Nat) → Option<SOut> {
     let strs = cx.strs;
     match st {
-        Op(op, a, b) => match e.get(a) {
-            None => None,
-            Some(sa) => match e.get(b) {
-                None => None,
-                Some(sb) => match sa.code {
-                    SNamed(_) => None,
-                    SWord(w) => match sa.word() {
-                        None => None,
-                        Some(ta) => match sb.word() {
-                            None => None,
-                            // Interim (§25.8, F4): goes when the run is stuck at a code mismatch.
-                            // Level 2 reads the second at the first's code.
-                            Some(tb) => match !sb.code.same(sa.code) { True => None, False => match op.node(w.bits(), next, ta.id, tb.id) {
-                                None => None,
-                                Some(nd) => match w.size() {
-                                    // Narrow arithmetic would leave a word not
-                                    // zero above its width: refused here.
-                                    Some(size) => match size.same(8) {
-                                        False => None,
-                                        True => Some(SOut(leaf([Compute(nd)]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),
-                                    },
-                                    None => None,
-                                },
-                            } },
-                        },
-                    },
-                },
-            },
-        },
+        Op(op, a, b) => match e.get(a) { None => None, Some(sa) => match e.get(b) { None => None, Some(sb) => e.op(op, sa, sb, next) } },
         Stmt::Lit(w, n) => match w.size() {
             None => None,
             Some(_) => Some(SOut(leaf([Compute(Const(64, next, n % Nat::pow(2, w.bits())))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),

@@ -42,7 +42,7 @@ use crate::rec;
 use crate::subst::{GlobalEntry, GlobalSubst};
 use crate::term::{
     iwf_children_ty, iwf_motive_scrut_ty, iwf_step_telescope, m_out_ty, m_step_ty, wf_step_telescope, CtxShape,
-    IWfSig, MSig, GlobalVar, LocalCtx, LocalVar, Term, Type,
+    IWfSig, MSig, GlobalVar, LocalCtx, LocalLevel, LocalVar, Term, Type,
 };
 use crate::value::{
     self, shift::Outer, Elim, Head, PiAnn, SigAnn, SumAnn, TmClo, TyClo, VMSig, VNeTy, VNeutral,
@@ -184,7 +184,7 @@ mod tests {
 
         // An identity environment has no spine to differ in: built twice,
         // by its length or by pushing each variable, it is one environment.
-        let pushed = value::Env::empty().push(&arena, arena.var(0));
+        let pushed = value::Env::empty().push(&arena, arena.var(LocalLevel(0)));
         let id = TyC { clo: arena.ty(TyClo::new(pushed, body())), home: 2, sat: 3 };
         let again = TyC { clo: arena.ty(TyClo::new(value::Env::identity(1), body())), home: 2, sat: 3 };
         assert!(Values::ty_eq_fast(&id, &again));
@@ -198,7 +198,7 @@ mod tests {
 
         // The term side takes the same shortcut.
         let t = || Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(0)))));
-        let rho = value::Env::empty().push(&arena, arena.var(0));
+        let rho = value::Env::empty().push(&arena, arena.var(LocalLevel(0)));
         let ta = TmC { clo: arena.tm(TmClo::syn(rho, t())), home: 2, sat: 3 };
         let tb = TmC { clo: arena.tm(TmClo::syn(rho, t())), home: 2, sat: 3 };
         assert!(tm_identity(&arena, &ta, &tb));
@@ -267,8 +267,8 @@ mod tests {
         let arena = ValueArena::new();
         let z = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let same_z = arena.tm(TmClo::val(arena.val(Val::Zero)));
-        let x = arena.var(0);
-        let y = arena.var(1);
+        let x = arena.var(LocalLevel(0));
+        let y = arena.var(LocalLevel(1));
         let rho = |outer, inner| value::Env::empty().push(&arena, outer).push(&arena, inner);
         let body = Rc::new(Term::AppAt {
             fun: Rc::new(Term::Var(LocalVar(3))),
@@ -294,8 +294,8 @@ mod tests {
     #[test]
     fn suspended_identity_ignores_spine_length_past_the_used_captures() {
         let arena = ValueArena::new();
-        let x = arena.var(0);
-        let y = arena.var(1);
+        let x = arena.var(LocalLevel(0));
+        let y = arena.var(LocalLevel(1));
         let short = value::Env::empty().push(&arena, x);
         let long = value::Env::empty().push(&arena, y).push(&arena, x);
         let mk = |env, body: &Rc<Term>| TmC { clo: arena.tm(TmClo::syn(env, Rc::clone(body))), home: 1, sat: 2 };
@@ -355,8 +355,8 @@ mod tests {
         }
         // Captures in a motive still count *outside* its one pending binder.
         let ty = Rc::new(Type::El { level: Level::Zero, tm: Rc::new(Term::Var(LocalVar(1))) });
-        let m1 = arena.ty(TyClo::new(rho.push(&arena, arena.var(0)), Rc::clone(&ty)));
-        let m2 = arena.ty(TyClo::new(rho.push(&arena, arena.var(1)), ty));
+        let m1 = arena.ty(TyClo::new(rho.push(&arena, arena.var(LocalLevel(0))), Rc::clone(&ty)));
+        let m2 = arena.ty(TyClo::new(rho.push(&arena, arena.var(LocalLevel(1))), ty));
         assert!(!ty_clo_identity(&arena, m1, m2, 1, &mut 64));
         let shifted = rho.with_gshift(1);
         let t = Rc::new(Term::GlobalTm { var: GlobalVar::index(0), subst: crate::term::LocalSubst::id(&gamma) });
@@ -519,7 +519,7 @@ fn extend_vars<'v>(
     to: u32,
 ) -> value::Env<'v> {
     for l in from..to {
-        env = env.push(arena, arena.var(l));
+        env = env.push(arena, arena.var(LocalLevel(l)));
     }
     env
 }
@@ -1588,7 +1588,7 @@ impl<'v> Dom<'v> for Values {
 
     fn local(env: &Env<'v>, x: LocalVar) -> TmC<'v> {
         let n = glen(env);
-        let v = match n.checked_sub(1 + x.0) {
+        let v = match x.to_level(n) {
             Some(level) => Val::var(env.arena, level),
             None => Val::base_var(env.arena, x.0 - n),
         };
@@ -1885,7 +1885,7 @@ impl<'v> Dom<'v> for Values {
                 dom: open_ty(outer, dom, 0),
                 cod: open_ty(outer, cod, 1),
             }),
-            arg: inner.arena.var(glen(outer)),
+            arg: inner.arena.var(LocalLevel::fresh(glen(outer))),
         };
         let (a, b) = (*a, *b);
         let (x, y) = run(cv, inner, |ev| {
@@ -2012,9 +2012,9 @@ impl<'v> Dom<'v> for Values {
             wf_step_telescope(&gamma, level, motive_level, &sbody, &abody, &mbody);
         let l = glen(env);
         let senv = &senv.with_gshift(0);
-        let e1 = senv.push(env.arena, env.arena.var(l));
-        let e2 = e1.push(env.arena, env.arena.var(l + 1));
-        let e3 = e2.push(env.arena, env.arena.var(l + 2));
+        let e1 = senv.push(env.arena, env.arena.var(LocalLevel::fresh(l)));
+        let e2 = e1.push(env.arena, env.arena.var(LocalLevel::fresh(l + 1)));
+        let e3 = e2.push(env.arena, env.arena.var(LocalLevel::fresh(l + 2)));
         Ok((
             TyC { clo: env.arena.ty(TyClo::new(e1, Rc::new(cs))), home: l + 1, sat: l + 1 },
             TyC { clo: env.arena.ty(TyClo::new(e2, Rc::new(ih))), home: l + 2, sat: l + 2 },
@@ -2043,9 +2043,9 @@ impl<'v> Dom<'v> for Values {
         let (cs, ih, step) = iwf_step_telescope(&sig, motive_level, &mbody);
         let l = glen(env);
         let senv = &senv.with_gshift(0);
-        let e1 = senv.push(env.arena, env.arena.var(l));
-        let e2 = e1.push(env.arena, env.arena.var(l + 1));
-        let e3 = e2.push(env.arena, env.arena.var(l + 2));
+        let e1 = senv.push(env.arena, env.arena.var(LocalLevel::fresh(l)));
+        let e2 = e1.push(env.arena, env.arena.var(LocalLevel::fresh(l + 1)));
+        let e3 = e2.push(env.arena, env.arena.var(LocalLevel::fresh(l + 2)));
         Ok((
             TyC { clo: env.arena.ty(TyClo::new(e1, Rc::new(mot))), home: l + 1, sat: l + 1 },
             TyC { clo: env.arena.ty(TyClo::new(e1, Rc::new(cs))), home: l + 1, sat: l + 1 },
@@ -2082,8 +2082,8 @@ impl<'v> Dom<'v> for Values {
         }
         let ty = m_step_ty(&sig, carrier_level, &amb_ty(cenv, cbody)).shift_local(1);
         let l = glen(env);
-        let e1 = senv.with_gshift(0).push(env.arena, env.arena.var(l));
-        let e2 = e1.push(env.arena, env.arena.var(l + 1));
+        let e1 = senv.with_gshift(0).push(env.arena, env.arena.var(LocalLevel::fresh(l)));
+        let e2 = e1.push(env.arena, env.arena.var(LocalLevel::fresh(l + 1)));
         Ok(TyC { clo: env.arena.ty(TyClo::new(e2, Rc::new(ty))), home: l + 2, sat: l + 2 })
     }
 
@@ -2277,7 +2277,7 @@ fn rec_env<'v>(rec: &RecEnv<'v>, env: &Env<'v>) -> value::Env<'v> {
     );
     let base = glen(env) - tl;
     for i in 0..tl {
-        e = e.push(env.arena, env.arena.var(base + i));
+        e = e.push(env.arena, env.arena.var(LocalLevel(base + i)));
     }
     e
 }
@@ -2290,7 +2290,12 @@ fn view_neutral<'a, 'v>(env: &Env<'v>, n: &'a VNeutral<'v>) -> TmView<'a, 'v, Va
             // A concrete local's identity is its **level**; the arms want the
             // index the syntax domain would have shown, and `var_type` reads
             // Γ by the same index.
-            Head::Var(lvl) => TmView::Var(LocalVar(glen(env) - 1 - lvl)),
+            // A level Γ does not hold (a probe's reserved variable) has no
+            // index; it reads as one past every context, which `var_type`
+            // misses.
+            Head::Var(lvl) => {
+                TmView::Var(lvl.to_index(glen(env)).unwrap_or(LocalVar(u32::MAX)))
+            }
             // A variable of the abstract prefix: past the concrete entries,
             // so `var_type` misses — which is what the syntax domain does
             // with the same variable.
@@ -2566,7 +2571,7 @@ pub(crate) fn select_ity<'v>(
         // Unevaluated: a component that does not mention the binder never
         // asks for it, and one that does shares the spine below it.
         Sel::Snd(a) | Sel::App(a) => Some(env.arena.subject(a, at_depth)),
-        Sel::Cod => Some(env.arena.var(at_depth.saturating_sub(1))),
+        Sel::Cod => Some(env.arena.var(LocalLevel(at_depth.saturating_sub(1)))),
         _ => None,
     };
     run(cv, env, |ev| {

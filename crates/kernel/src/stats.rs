@@ -13,7 +13,9 @@
 //!    change no answer.
 //! 2. **Every bump is a one-liner**, and every counter is declared, bumped and
 //!    rendered through the one macro below, so the set is auditable by reading
-//!    the list.
+//!    the list. A bump made per node of a traversal goes through a
+//!    [`StatsBatch`], which is the same one-liner and reaches the counter
+//!    once.
 //!
 //! Always compiled, never feature-gated: the build that ships is the build
 //! that was measured. The expensive samplers — the `Tc::conv_ty` miss table,
@@ -108,9 +110,20 @@ macro_rules! counters {
         /// which hits are sampled (a thread-local stride, `crate::checks`)
         /// would move the counts. Still inert: the counters are restored,
         /// never read by a judgment.
+        ///
+        /// A bump batched outside the cells ([`StatsBatch`]) is dropped
+        /// where it is made while `f` runs, since restoring the cells could
+        /// not take it back once its batch flushed.
         #[cfg(debug_assertions)]
         pub(crate) fn unobserved<T>(f: impl FnOnce() -> T) -> T {
+            struct Observe(bool);
+            impl Drop for Observe {
+                fn drop(&mut self) {
+                    UNOBSERVED.with(|u| u.set(self.0));
+                }
+            }
             let saved = snapshot();
+            let _observe = Observe(UNOBSERVED.with(|u| u.replace(true)));
             let out = f();
             CELLS.with(|c| { $(c.$name.set(saved.$name);)* $(c.$peak.set(saved.$peak);)* });
             out
@@ -273,6 +286,66 @@ counters! {
     arena_peak_bytes,
 }
 
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Whether this thread is inside [`unobserved`].
+    static UNOBSERVED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// One counter's bumps, kept beside a hot loop and added to the counter
+/// once, when the batch is dropped: a traversal that visits millions of
+/// nodes holds one of these in its state instead of touching a thread-local
+/// per node.
+///
+/// A batch outlives the calls that bump it, which is the trap it exists to
+/// close. A debug build's self-checks derive again what the kernel already
+/// acted on, *through the same traversal state*, and must leave every
+/// counter as a release build would ([`unobserved`],
+/// `crate::checks::rederive`); restoring the cells afterwards does nothing
+/// for a bump still sitting in a batch. So [`StatsBatch::bump`] itself
+/// counts nothing inside [`unobserved`], which every re-derivation runs
+/// under, and a counter batched this way cannot leak a check's own walk
+/// whatever its owner does (`deep_terms::
+/// verifying_every_skip_is_flat_shared_and_uncounted`).
+///
+/// Inert like the counters: nothing reads a batch but its own flush.
+pub(crate) struct StatsBatch {
+    pending: u64,
+    counter: fn(u64),
+}
+
+impl StatsBatch {
+    /// An empty batch for `counter`, one of this module's bump functions
+    /// (`stats::local_subst_nodes`).
+    #[inline(always)]
+    pub(crate) fn new(counter: fn(u64)) -> StatsBatch {
+        StatsBatch { pending: 0, counter }
+    }
+
+    /// Count one, unless this thread is inside [`unobserved`]: every
+    /// re-derivation of the kernel's self-checks is
+    /// (`crate::checks::rederive` runs its closure under it), so a batch
+    /// needs no second question to stay out of one. Release builds have no
+    /// self-checks and no test here.
+    #[inline(always)]
+    pub(crate) fn bump(&mut self) {
+        #[cfg(debug_assertions)]
+        if UNOBSERVED.with(|u| u.get()) {
+            return;
+        }
+        self.pending += 1;
+    }
+}
+
+impl Drop for StatsBatch {
+    #[inline]
+    fn drop(&mut self) {
+        if self.pending != 0 {
+            (self.counter)(self.pending);
+        }
+    }
+}
+
 /// How often each global was read by the evaluator on this thread, by its
 /// place in Ψ, while a profile is on: which definitions an evaluation
 /// spends its references in (`HEATHER_READ_PROFILE`, a compile's reads).
@@ -307,4 +380,36 @@ pub fn profile_take() -> Vec<(usize, u64)> {
     let mut counts: Vec<(usize, u64)> = PROFILE.with(|p| p.borrow().iter().copied().enumerate().filter(|(_, n)| *n > 0).collect());
     counts.sort_by(|a, b| b.1.cmp(&a.1));
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A batch reaches its counter once, when it is dropped, and what a
+    /// self-check's re-derivation bumps through it never does, although the
+    /// batch outlives the re-derivation.
+    #[test]
+    fn a_batch_counts_nothing_of_a_rederivation() {
+        let before = snapshot().local_subst_nodes;
+        let mut batch = StatsBatch::new(local_subst_nodes);
+        batch.bump();
+        batch.bump();
+        assert_eq!(snapshot().local_subst_nodes, before, "nothing reaches the counter before the flush");
+        #[cfg(debug_assertions)]
+        for claim in [crate::checks::Claim::Skip, crate::checks::Claim::Kept] {
+            crate::checks::rederive(claim, || {
+                batch.bump();
+                // Nested, as a check met inside a check is.
+                unobserved(|| batch.bump());
+                batch.bump();
+            });
+        }
+        batch.bump();
+        drop(batch);
+        assert_eq!(snapshot().local_subst_nodes, before + 3);
+        // An empty batch flushes nothing.
+        drop(StatsBatch::new(shift_global_nodes));
+        assert_eq!(snapshot().local_subst_nodes, before + 3);
+    }
 }

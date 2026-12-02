@@ -1,0 +1,591 @@
+//! The files `heather compile-owned` writes around an `owned fn`'s lowered
+//! program (`crates/cli/src/owned.rs` reads the program; this module only
+//! lays bytes out): a static Linux x86-64 ELF and a System V assembly file,
+//! and the arguments a written ELF starts with.
+//!
+//! What is certified and what is not (docs/native/owned-native-cli.md):
+//!
+//! - **Certified**: the program's bytes, and in the ELF's default harness
+//!   the start code after them, are `Program::lower_started`'s (the
+//!   certificate states the literal by `refl`, and `lower_started_runs` /
+//!   `lower_program_tracks` at those bytes).
+//! - **Outside the proof**, written here: the ELF's headers and its data
+//!   segment; the prelude that loads the arguments into the entry's
+//!   registers before the verified start code (the start theorem's premise
+//!   `stack.Passed(args, …)` is what it establishes); the `--report`
+//!   harness, which replaces the start code with a call that writes the
+//!   answer words and the written buffers to stdout; and the `.s` file's
+//!   System V shim (callee-saved registers, the stack's seventh and eighth
+//!   words into R10/R11, the floor in RBP).
+//!
+//! The entry's calling convention is the bytes level's
+//! (`bytes_level_plan`'s `Routine::plan`, `function_ir_lower_calls`'
+//! `stack_registers`): its first six words in System V's argument registers
+//! (RDI, RSI, RDX, RCX, R8, R9), a seventh and eighth on the stack just
+//! above its return address, as System V passes them (the entry loads them
+//! into R10 and R11 itself), its answers in
+//! `result_registers()` (RAX, RDX, RCX, RSI, RDI, R8, R9, R10, R11), the
+//! stack's floor in RBP (`floor_register()`), which a guarded call compares
+//! against before it spends stack. A sequence parameter is two words (its
+//! first element's address and its element count), a record one (its
+//! address); a word is itself.
+use std::fmt::Write as _;
+
+/// `argument_registers()`, by x86 register number: the entry's first six
+/// words. Its seventh and eighth are on the stack above its return address.
+pub const ARGUMENT_REGISTERS: [u8; 6] = [7, 6, 2, 1, 8, 9];
+/// The most words an entry takes (`parameter_registers()`: the six and R10, R11).
+pub const MAX_WORDS: usize = 8;
+/// `result_registers()`, by x86 register number.
+pub const RESULT_REGISTERS: [u8; 9] = [0, 2, 1, 6, 7, 8, 9, 10, 11];
+const REGISTER_NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+
+/// Where the written ELF's code is mapped, and its data.
+pub const TEXT_ADDRESS: u64 = 0x40_0000;
+pub const DATA_ADDRESS: u64 = 0x1000_0000;
+const PAGE: u64 = 0x1000;
+
+/// How a source parameter or result is laid out at the bytes level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// A word of this many bytes.
+    Word(u8),
+    /// A sequence of words of this many bytes each: an address and a count.
+    Seq(u8),
+    /// A record of words of these sizes, packed in order: an address.
+    Record(Vec<u8>),
+}
+
+impl Layout {
+    /// The entry's words this takes: `true` for a reference.
+    pub fn kinds(&self) -> &'static [bool] {
+        match self { Layout::Word(_) => &[false], Layout::Seq(_) => &[true, false], Layout::Record(_) => &[true] }
+    }
+
+    fn c_word(bytes: u8) -> &'static str {
+        match bytes { 1 => "uint8_t", 2 => "uint16_t", 4 => "uint32_t", _ => "uint64_t" }
+    }
+
+    fn rust_word(bytes: u8) -> &'static str {
+        match bytes { 1 => "u8", 2 => "u16", 4 => "u32", _ => "u64" }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode { Take, Read, Write }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Param { pub name: String, pub layout: Layout, pub mode: Mode }
+
+/// What `owned.rs` read off the lowering.
+#[derive(Clone, Debug)]
+pub struct Lowered {
+    /// The program's bytes, then the start code's (`Started.start`).
+    pub bytes: Vec<u8>,
+    /// Where the start code begins (`prog_len(program)`).
+    pub program_len: usize,
+    /// Each routine's label, by routine (routine 0 the entry).
+    pub labels: Vec<usize>,
+    /// The entry's words, `true` for a reference; and its answers'.
+    pub parameters: Vec<bool>,
+    pub results: Vec<bool>,
+    /// The stack budget the start code was lowered for.
+    pub budget: u64,
+}
+
+impl Lowered {
+    pub fn program(&self) -> &[u8] { &self.bytes[..self.program_len] }
+    pub fn start(&self) -> &[u8] { &self.bytes[self.program_len..] }
+    pub fn entry(&self) -> usize { self.labels[0] }
+}
+
+/// One argument of a written ELF: a word, or a buffer the data segment holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arg {
+    Word(u64),
+    /// A sequence's bytes and its element count, or a record's bytes.
+    Buffer { bytes: Vec<u8>, count: u64 },
+}
+
+/// `--arg`'s value for `param`: a word is a number (`7`, `0x2a`); a
+/// sequence is its elements at its own width (`1,2,3` or `[1, 2, 3]`),
+/// `str:<text>` (its bytes, a byte sequence's only), `hex:<digits>` (bytes,
+/// little-endian within an element), or `zeros:<count>`; a record is its
+/// fields (`5,2`).
+pub fn parse_arg(param: &Param, text: &str) -> Result<Arg, String> {
+    let name = &param.name;
+    match &param.layout {
+        Layout::Word(bytes) => {
+            let value = number(text).ok_or_else(|| format!("`{name}` is a word: `--arg {text}` is not a number"))?;
+            fits(value, *bytes).then_some(Arg::Word(value))
+                .ok_or_else(|| format!("`{name}` is a {}-bit word: {value} does not fit", *bytes as u32 * 8))
+        }
+        Layout::Seq(elem) => {
+            let elem = *elem as usize;
+            let bytes = if let Some(s) = text.strip_prefix("str:") {
+                if elem != 1 { return Err(format!("`{name}` is a sequence of {}-bit words: `str:` gives bytes", elem * 8)); }
+                s.as_bytes().to_vec()
+            } else if let Some(h) = text.strip_prefix("hex:") {
+                let digits: Vec<char> = h.chars().filter(|c| !c.is_whitespace()).collect();
+                if digits.len() % 2 != 0 { return Err(format!("`{name}`: `hex:` needs an even number of digits")); }
+                let bytes = digits.chunks(2).map(|p| u8::from_str_radix(&p.iter().collect::<String>(), 16))
+                    .collect::<Result<Vec<u8>, _>>().map_err(|_| format!("`{name}`: `{h}` is not hexadecimal"))?;
+                if bytes.len() % elem != 0 { return Err(format!("`{name}`: {} bytes is not a whole number of {}-byte elements", bytes.len(), elem)); }
+                bytes
+            } else if let Some(n) = text.strip_prefix("zeros:") {
+                let n = number(n).ok_or_else(|| format!("`{name}`: `zeros:{n}` needs a count"))?;
+                vec![0; n as usize * elem]
+            } else {
+                let mut bytes = Vec::new();
+                for item in list_items(text) {
+                    let value = number(item).ok_or_else(|| format!("`{name}`: `{item}` is not a number"))?;
+                    if !fits(value, elem as u8) { return Err(format!("`{name}`: {value} does not fit a {}-bit element", elem * 8)); }
+                    bytes.extend_from_slice(&value.to_le_bytes()[..elem]);
+                }
+                bytes
+            };
+            let count = (bytes.len() / elem) as u64;
+            Ok(Arg::Buffer { bytes, count })
+        }
+        Layout::Record(fields) => {
+            let items = list_items(text);
+            if items.len() != fields.len() {
+                return Err(format!("`{name}` is a record of {} fields: `--arg {text}` gives {}", fields.len(), items.len()));
+            }
+            let mut bytes = Vec::new();
+            for (item, &size) in items.iter().zip(fields) {
+                let value = number(item).ok_or_else(|| format!("`{name}`: `{item}` is not a number"))?;
+                if !fits(value, size) { return Err(format!("`{name}`: {value} does not fit a {}-bit field", size as u32 * 8)); }
+                bytes.extend_from_slice(&value.to_le_bytes()[..size as usize]);
+            }
+            Ok(Arg::Buffer { bytes, count: 1 })
+        }
+    }
+}
+
+fn list_items(text: &str) -> Vec<&str> {
+    let inner = text.trim().trim_start_matches('[').trim_end_matches(']').trim();
+    if inner.is_empty() { Vec::new() } else { inner.split(',').map(str::trim).collect() }
+}
+
+fn number(text: &str) -> Option<u64> {
+    let t = text.trim().replace('_', "");
+    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => t.parse().ok(),
+    }
+}
+
+fn fits(value: u64, bytes: u8) -> bool { bytes >= 8 || value >> (bytes as u32 * 8) == 0 }
+
+/// The data segment: each buffer at a 16-byte boundary, and its address.
+pub struct Data { pub bytes: Vec<u8>, pub at: Vec<Option<u64>> }
+
+pub fn lay_data(args: &[Arg]) -> Data {
+    let mut bytes = Vec::new();
+    let mut at = Vec::new();
+    for arg in args {
+        match arg {
+            Arg::Word(_) => at.push(None),
+            Arg::Buffer { bytes: b, .. } => {
+                while bytes.len() % 16 != 0 { bytes.push(0); }
+                at.push(Some(DATA_ADDRESS + bytes.len() as u64));
+                bytes.extend_from_slice(b);
+            }
+        }
+    }
+    Data { bytes, at }
+}
+
+/// The entry's words for `args`: a word as itself, a sequence as its
+/// address and count, a record as its address.
+pub fn entry_words(params: &[Param], args: &[Arg], data: &Data) -> Vec<u64> {
+    let mut words = Vec::new();
+    for ((param, arg), at) in params.iter().zip(args).zip(&data.at) {
+        match (arg, &param.layout) {
+            (Arg::Word(w), _) => words.push(*w),
+            (Arg::Buffer { count, .. }, Layout::Seq(_)) => { words.push(at.unwrap()); words.push(*count); }
+            (Arg::Buffer { .. }, _) => words.push(at.unwrap()),
+        }
+    }
+    words
+}
+
+// ---------------------------------------------------------------------------
+// A few instructions, encoded
+
+fn mov_imm(code: &mut Vec<u8>, reg: u8, imm: u64) {
+    code.extend_from_slice(&[0x48 | (reg >> 3), 0xb8 + (reg & 7)]);
+    code.extend_from_slice(&imm.to_le_bytes());
+}
+
+fn push(code: &mut Vec<u8>, reg: u8) {
+    if reg >= 8 { code.push(0x41); }
+    code.push(0x50 + (reg & 7));
+}
+
+/// `MOV dst, src` between two of the first eight registers.
+fn mov_rr(code: &mut Vec<u8>, dst: u8, src: u8) { code.extend_from_slice(&[0x48, 0x89, 0xc0 | (src << 3) | dst]); }
+
+fn rel32(code: &mut Vec<u8>, opcode: u8, at_target: usize) {
+    let next = code.len() + 5;
+    code.push(opcode);
+    code.extend_from_slice(&((at_target as i64 - next as i64) as i32).to_le_bytes());
+}
+
+const SYSCALL: [u8; 2] = [0x0f, 0x05];
+
+/// The floor, as the start code sets it: `RBP = RSP - budget`.
+fn floor(code: &mut Vec<u8>, budget: u64) {
+    mov_imm(code, 0, budget);
+    mov_rr(code, 5, 4);
+    code.extend_from_slice(&[0x48, 0x29, 0xc5]);
+}
+
+/// The entry's words as a call passes them: past the sixth pushed, the
+/// last first, so the seventh is just above the return address the call
+/// pushes; the first six in the argument registers.
+fn load_words(code: &mut Vec<u8>, words: &[u64]) {
+    for &word in words.iter().skip(ARGUMENT_REGISTERS.len()).rev() {
+        mov_imm(code, 0, word);
+        push(code, 0);
+    }
+    for (&word, &reg) in words.iter().zip(&ARGUMENT_REGISTERS) { mov_imm(code, reg, word); }
+}
+
+fn write_out(code: &mut Vec<u8>, at: Option<u64>, len: u64) {
+    match at { Some(at) => mov_imm(code, 6, at), None => mov_rr(code, 6, 4) }
+    mov_imm(code, 2, len);
+    mov_imm(code, 0, 1);
+    mov_imm(code, 7, 1);
+    code.extend_from_slice(&SYSCALL);
+}
+
+/// How the written ELF runs the entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Harness {
+    /// The verified start code (`Program::lower_started`): the floor, the
+    /// call, and the exit with the first answer word. An unverified prelude
+    /// before it loads the arguments.
+    Start,
+    /// An unverified harness instead of the start code: the same floor and
+    /// call, then the answer words (eight bytes each, little-endian) and
+    /// every buffer the entry may write, in parameter order, to stdout,
+    /// and the exit with the first answer word (0 where there is none).
+    Report,
+}
+
+/// The ELF's code and where it is entered.
+pub fn elf_code(lowered: &Lowered, words: &[u64], written: &[(u64, u64)], harness: Harness) -> (Vec<u8>, usize) {
+    let mut code = Vec::new();
+    match harness {
+        Harness::Start => {
+            load_words(&mut code, words);
+            let jump_at = code.len();
+            // The prelude jumps over the program to the start code.
+            let start = jump_at + 5 + lowered.program_len;
+            rel32(&mut code, 0xe9, start);
+            code.extend_from_slice(&lowered.bytes);
+            (code, 0)
+        }
+        Harness::Report => {
+            floor(&mut code, lowered.budget);
+            load_words(&mut code, words);
+            let call_at = code.len();
+            rel32(&mut code, 0xe8, 0);
+            let results = lowered.results.len();
+            if results == 0 { mov_imm(&mut code, 3, 0) } else { mov_rr(&mut code, 3, 0) }
+            for &reg in RESULT_REGISTERS[..results].iter().rev() { push(&mut code, reg); }
+            if results > 0 { write_out(&mut code, None, 8 * results as u64); }
+            for &(at, len) in written { write_out(&mut code, Some(at), len); }
+            mov_rr(&mut code, 7, 3);
+            mov_imm(&mut code, 0, 60);
+            code.extend_from_slice(&SYSCALL);
+            while code.len() % 16 != 0 { code.push(0xcc); }
+            let program_at = code.len();
+            let target = (program_at + lowered.entry()) as i64 - (call_at as i64 + 5);
+            code[call_at + 1..call_at + 5].copy_from_slice(&(target as i32).to_le_bytes());
+            code.extend_from_slice(lowered.program());
+            (code, 0)
+        }
+    }
+}
+
+/// A static ELF of `code` entered at `entry`, with `data` in a writable
+/// segment of its own.
+pub fn elf_file(code: &[u8], entry: usize, data: &[u8]) -> Vec<u8> {
+    let phnum: u16 = if data.is_empty() { 2 } else { 3 };
+    let header = 64 + 56 * phnum as usize;
+    let code_at = header.next_multiple_of(16);
+    let text_len = (code_at + code.len()) as u64;
+    let data_at = text_len.next_multiple_of(PAGE);
+    let mut f = Vec::new();
+    f.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    f.extend_from_slice(&2u16.to_le_bytes()); // ET_EXEC
+    f.extend_from_slice(&0x3eu16.to_le_bytes()); // x86-64
+    f.extend_from_slice(&1u32.to_le_bytes());
+    f.extend_from_slice(&(TEXT_ADDRESS + (code_at + entry) as u64).to_le_bytes());
+    f.extend_from_slice(&64u64.to_le_bytes());
+    f.extend_from_slice(&0u64.to_le_bytes());
+    f.extend_from_slice(&0u32.to_le_bytes());
+    for half in [64u16, 56, phnum, 64, 0, 0] { f.extend_from_slice(&half.to_le_bytes()); }
+    let mut phdr = |kind: u32, flags: u32, offset: u64, address: u64, size: u64, align: u64| {
+        f.extend_from_slice(&kind.to_le_bytes());
+        f.extend_from_slice(&flags.to_le_bytes());
+        for word in [offset, address, address, size, size, align] { f.extend_from_slice(&word.to_le_bytes()); }
+    };
+    phdr(1, 5, 0, TEXT_ADDRESS, text_len, PAGE);
+    if !data.is_empty() { phdr(1, 6, data_at, DATA_ADDRESS, data.len() as u64, PAGE); }
+    // PT_GNU_STACK: a stack nothing executes.
+    phdr(0x6474_e551, 6, 0, 0, 0, 16);
+    f.resize(code_at, 0);
+    f.extend_from_slice(code);
+    if !data.is_empty() {
+        f.resize(data_at as usize, 0);
+        f.extend_from_slice(data);
+    }
+    f
+}
+
+/// The buffers `--report` writes: each parameter the entry may write, its
+/// address and length in bytes.
+pub fn written_buffers(params: &[Param], args: &[Arg], data: &Data) -> Vec<(u64, u64)> {
+    params.iter().zip(args).zip(&data.at).filter_map(|((param, arg), at)| match (param.mode, arg) {
+        (Mode::Write, Arg::Buffer { bytes, .. }) => Some((at.unwrap(), bytes.len() as u64)),
+        _ => None,
+    }).collect()
+}
+
+/// A `--report` run's stdout, read back: the answer words, then each
+/// written buffer as its elements, by name.
+pub fn read_report(out: &[u8], results: usize, params: &[Param], args: &[Arg]) -> Result<(Vec<u64>, Vec<(String, Vec<u64>)>), String> {
+    let mut at = 0;
+    let mut take = |n: usize| -> Result<&[u8], String> {
+        let piece = out.get(at..at + n).ok_or_else(|| format!("the report ended after {} bytes", out.len()))?;
+        at += n;
+        Ok(piece)
+    };
+    let words = (0..results).map(|_| take(8).map(|b| u64::from_le_bytes(b.try_into().unwrap()))).collect::<Result<Vec<_>, _>>()?;
+    let mut buffers = Vec::new();
+    for (param, arg) in params.iter().zip(args) {
+        if let (Mode::Write, Arg::Buffer { bytes, .. }) = (param.mode, arg) {
+            let piece = take(bytes.len())?;
+            let values = match &param.layout {
+                Layout::Seq(elem) => piece.chunks(*elem as usize).map(le).collect(),
+                Layout::Record(fields) => {
+                    let mut from = 0;
+                    fields.iter().map(|&s| { let v = le(&piece[from..from + s as usize]); from += s as usize; v }).collect()
+                }
+                Layout::Word(_) => Vec::new(),
+            };
+            buffers.push((param.name.clone(), values));
+        }
+    }
+    if at != out.len() { return Err(format!("the report has {} bytes past what it should", out.len() - at)); }
+    Ok((words, buffers))
+}
+
+fn le(bytes: &[u8]) -> u64 { bytes.iter().rev().fold(0, |acc, &b| acc << 8 | b as u64) }
+
+// ---------------------------------------------------------------------------
+// The signature, said for a reader
+
+/// The source's signature, Rust-like: `ident_end(text: &[u8], n: u64, start: u64) -> u64`.
+pub fn signature(name: &str, params: &[Param], results: &[Layout]) -> String {
+    let ps: Vec<String> = params.iter().map(|p| {
+        let ty = match &p.layout {
+            Layout::Word(b) => Layout::rust_word(*b).to_string(),
+            Layout::Seq(e) => format!("[{}]", Layout::rust_word(*e)),
+            Layout::Record(fs) => format!("{{{}}}", fs.iter().map(|&f| Layout::rust_word(f)).collect::<Vec<_>>().join(", ")),
+        };
+        let by = match (p.mode, &p.layout) {
+            (_, Layout::Word(_)) => "",
+            (Mode::Write, _) => "&mut ",
+            (Mode::Read, _) => "&",
+            (Mode::Take, _) => "move ",
+        };
+        format!("{}: {by}{ty}", p.name)
+    }).collect();
+    let rs: Vec<String> = results.iter().map(|r| match r {
+        Layout::Word(b) => Layout::rust_word(*b).to_string(),
+        Layout::Seq(e) => format!("&[{}]", Layout::rust_word(*e)),
+        Layout::Record(_) => "&{record}".to_string(),
+    }).collect();
+    let answer = match rs.len() { 0 => String::new(), 1 => format!(" -> {}", rs[0]), _ => format!(" -> ({})", rs.join(", ")) };
+    format!("{name}({}){answer}", ps.join(", "))
+}
+
+/// The C declaration the `.s` file's symbol answers to, where System V
+/// can say it: at most eight words in, at most two out.
+pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Option<String> {
+    let mut ps = Vec::new();
+    for p in params {
+        match &p.layout {
+            Layout::Word(b) => ps.push(format!("{} {}", Layout::c_word(*b), p.name)),
+            Layout::Seq(e) => {
+                let constness = if p.mode == Mode::Write { "" } else { "const " };
+                ps.push(format!("{constness}{} *{}", Layout::c_word(*e), p.name));
+                ps.push(format!("uint64_t {}_len", p.name));
+            }
+            Layout::Record(_) => ps.push(format!("{}void *{}", if p.mode == Mode::Write { "" } else { "const " }, p.name)),
+        }
+    }
+    let words: usize = results.iter().map(|r| r.kinds().len()).sum();
+    let answer = match (results, words) {
+        (_, 0) => "void".to_string(),
+        ([Layout::Word(b)], 1) => Layout::c_word(*b).to_string(),
+        (_, 1) => "void *".to_string(),
+        (_, 2) => format!("struct {symbol}_answer {{ uint64_t first, second; }}"),
+        _ => return None,
+    };
+    Some(format!("{answer} {symbol}({});", if ps.is_empty() { "void".to_string() } else { ps.join(", ") }))
+}
+
+// ---------------------------------------------------------------------------
+// The assembly file
+
+/// The program as a System V function `symbol`: a shim (outside the proof)
+/// that keeps the callee-saved registers, passes a seventh and eighth word
+/// on again above the entry's return address (the caller's are above the
+/// saved registers), sets the floor `budget` bytes below the stack pointer,
+/// and calls the entry; then the program's certified bytes,
+/// the entry's label among them. The answers are left where the entry
+/// leaves them: RAX and RDX are System V's first two.
+pub fn assembly(symbol: &str, lowered: &Lowered, about: &[String]) -> String {
+    let mut out = String::new();
+    for line in about { writeln!(out, "# {line}").unwrap(); }
+    out.push_str("\t.intel_syntax noprefix\n\t.text\n");
+    writeln!(out, "\t.globl {symbol}\n\t.type {symbol}, @function\n\t.p2align 4\n{symbol}:").unwrap();
+    for reg in [5, 3, 12, 13, 14, 15] { writeln!(out, "\tpush {}", REGISTER_NAMES[reg]).unwrap(); }
+    // Six saved registers and the return address are below the caller's
+    // seventh word: the last word first, each push moving the rest up.
+    let stacked = lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len());
+    for _ in 0..stacked { writeln!(out, "\tpush qword ptr [rsp + {}]", 48 + 8 * stacked).unwrap(); }
+    writeln!(out, "\tmovabs rax, {}\n\tmov rbp, rsp\n\tsub rbp, rax", lowered.budget).unwrap();
+    writeln!(out, "\tcall .L{symbol}_entry").unwrap();
+    if stacked > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked).unwrap(); }
+    for reg in [15, 14, 13, 12, 3, 5] { writeln!(out, "\tpop {}", REGISTER_NAMES[reg]).unwrap(); }
+    out.push_str("\tret\n");
+    writeln!(out, "\t.p2align 4\n.L{symbol}_program:").unwrap();
+    let (before, from_entry) = lowered.program().split_at(lowered.entry());
+    let bytes = |out: &mut String, piece: &[u8]| for line in piece.chunks(16) {
+        writeln!(out, "\t.byte {}", line.iter().map(|b| format!("0x{b:02x}")).collect::<Vec<_>>().join(", ")).unwrap();
+    };
+    bytes(&mut out, before);
+    writeln!(out, ".L{symbol}_entry:").unwrap();
+    bytes(&mut out, from_entry);
+    writeln!(out, "\t.size {symbol}, .-{symbol}").unwrap();
+    out.push_str("\t.att_syntax prefix\n\t.section .note.GNU-stack,\"\",@progbits\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seq(name: &str, elem: u8, mode: Mode) -> Param { Param { name: name.into(), layout: Layout::Seq(elem), mode } }
+    fn word(name: &str) -> Param { Param { name: name.into(), layout: Layout::Word(8), mode: Mode::Read } }
+
+    #[test]
+    fn arguments_read_at_their_parameters_layout() {
+        assert_eq!(parse_arg(&word("n"), "0x2a"), Ok(Arg::Word(42)));
+        assert!(parse_arg(&Param { name: "b".into(), layout: Layout::Word(1), mode: Mode::Read }, "256").unwrap_err().contains("8-bit"));
+        assert_eq!(parse_arg(&seq("t", 1, Mode::Read), "str:ab"), Ok(Arg::Buffer { bytes: vec![97, 98], count: 2 }));
+        assert_eq!(parse_arg(&seq("w", 8, Mode::Write), "[1, 2]"),
+            Ok(Arg::Buffer { bytes: [1u64.to_le_bytes(), 2u64.to_le_bytes()].concat(), count: 2 }));
+        assert_eq!(parse_arg(&seq("w", 2, Mode::Write), "zeros:3"), Ok(Arg::Buffer { bytes: vec![0; 6], count: 3 }));
+        assert_eq!(parse_arg(&seq("w", 1, Mode::Write), "[]"), Ok(Arg::Buffer { bytes: vec![], count: 0 }));
+        assert!(parse_arg(&seq("w", 8, Mode::Read), "str:x").is_err());
+        assert!(parse_arg(&seq("w", 2, Mode::Read), "hex:010203").unwrap_err().contains("whole number"));
+        let rec = Param { name: "p".into(), layout: Layout::Record(vec![8, 4]), mode: Mode::Write };
+        assert_eq!(parse_arg(&rec, "5,6"), Ok(Arg::Buffer { bytes: vec![5, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0], count: 1 }));
+        assert!(parse_arg(&rec, "5").unwrap_err().contains("2 fields"));
+    }
+
+    #[test]
+    fn buffers_are_aligned_and_passed_with_their_counts() {
+        let params = [seq("a", 1, Mode::Read), word("n"), seq("b", 8, Mode::Write)];
+        let args = [Arg::Buffer { bytes: vec![1, 2, 3], count: 3 }, Arg::Word(9), Arg::Buffer { bytes: vec![0; 16], count: 2 }];
+        let data = lay_data(&args);
+        assert_eq!(data.at, [Some(DATA_ADDRESS), None, Some(DATA_ADDRESS + 16)]);
+        assert_eq!(entry_words(&params, &args, &data), [DATA_ADDRESS, 3, 9, DATA_ADDRESS + 16, 2]);
+        assert_eq!(written_buffers(&params, &args, &data), [(DATA_ADDRESS + 16, 16)]);
+    }
+
+    #[test]
+    fn a_report_reads_back_by_name() {
+        let params = [seq("dst", 8, Mode::Write), word("n")];
+        let args = [Arg::Buffer { bytes: vec![0; 16], count: 2 }, Arg::Word(2)];
+        let mut out = 7u64.to_le_bytes().to_vec();
+        out.extend_from_slice(&11u64.to_le_bytes());
+        out.extend_from_slice(&22u64.to_le_bytes());
+        assert_eq!(read_report(&out, 1, &params, &args), Ok((vec![7], vec![("dst".to_string(), vec![11, 22])])));
+        assert!(read_report(&out[..20], 1, &params, &args).is_err());
+    }
+
+    // The prelude's jump lands on the start code, wherever the program ends;
+    // the report harness's call lands on the entry's label; words past the
+    // sixth are pushed, the last first.
+    #[test]
+    fn the_harnesses_land_where_they_should() {
+        let lowered = Lowered { bytes: (0..40).collect(), program_len: 30, labels: vec![12], parameters: vec![false, false], results: vec![false], budget: 4096 };
+        let (code, entry) = elf_code(&lowered, &[1, 2], &[], Harness::Start);
+        assert_eq!(entry, 0);
+        let jump = 20;
+        assert_eq!(code[jump], 0xe9);
+        let rel = i32::from_le_bytes(code[jump + 1..jump + 5].try_into().unwrap()) as usize;
+        assert_eq!(&code[jump + 5 + rel..], lowered.start());
+        let (code, _) = elf_code(&lowered, &[1, 2], &[(DATA_ADDRESS, 4)], Harness::Report);
+        let call = code.iter().position(|&b| b == 0xe8).unwrap();
+        let rel = i32::from_le_bytes(code[call + 1..call + 5].try_into().unwrap()) as usize;
+        let program_at = code.len() - lowered.program_len;
+        assert_eq!(call + 5 + rel, program_at + 12);
+        let (code, _) = elf_code(&lowered, &[1, 2, 3, 4, 5, 6, 7, 8], &[], Harness::Start);
+        let mut pushed = Vec::new();
+        mov_imm(&mut pushed, 0, 8);
+        push(&mut pushed, 0);
+        mov_imm(&mut pushed, 0, 7);
+        push(&mut pushed, 0);
+        mov_imm(&mut pushed, 7, 1);
+        assert_eq!(&code[..pushed.len()], &pushed[..]);
+    }
+
+    #[test]
+    fn the_elf_header_names_its_entry_and_segments() {
+        let file = elf_file(&[0xc3], 0, &[1, 2, 3]);
+        assert_eq!(&file[..4], b"\x7fELF");
+        let entry = u64::from_le_bytes(file[24..32].try_into().unwrap());
+        assert_eq!(file[(entry - TEXT_ADDRESS) as usize], 0xc3);
+        assert_eq!(u16::from_le_bytes(file[56..58].try_into().unwrap()), 3);
+        assert_eq!(&file[file.len() - 3..], &[1, 2, 3]);
+        assert_eq!((file.len() - 3) % PAGE as usize, 0);
+    }
+
+    #[test]
+    fn the_shim_loads_the_stack_words_only_when_there_are_any() {
+        let mut lowered = Lowered { bytes: vec![0x90, 0xc3], program_len: 2, labels: vec![1], parameters: vec![false; 6], results: vec![false], budget: 4096 };
+        let text = assembly("f", &lowered, &["about".into()]);
+        assert!(!text.contains("push qword") && !text.contains("add rsp"), "{text}");
+        assert!(text.contains(".Lf_program:\n\t.byte 0x90\n.Lf_entry:\n\t.byte 0xc3"), "{text}");
+        lowered.labels = vec![0];
+        let text = assembly("f", &lowered, &[]);
+        assert_eq!(text.matches(".Lf_entry:").count(), 1, "{text}");
+        // The eighth (at +64 past six saves and the return address) first,
+        // then the seventh, which that push moved to +64.
+        lowered.parameters = vec![false; 8];
+        let text = assembly("f", &lowered, &[]);
+        assert_eq!(text.matches("\tpush qword ptr [rsp + 64]\n").count(), 2, "{text}");
+        assert!(text.contains("\tadd rsp, 16\n"), "{text}");
+        lowered.parameters = vec![false; 7];
+        let text = assembly("f", &lowered, &[]);
+        assert!(text.contains("\tpush qword ptr [rsp + 56]\n") && text.contains("\tadd rsp, 8\n"), "{text}");
+    }
+
+    #[test]
+    fn signatures_are_said_for_a_reader_and_for_c() {
+        let params = [seq("text", 1, Mode::Read), word("n"), seq("dst", 8, Mode::Write)];
+        assert_eq!(signature("f", &params, &[Layout::Word(8)]), "f(text: &[u8], n: u64, dst: &mut [u64]) -> u64");
+        assert_eq!(c_declaration("f", &params, &[]).as_deref(),
+            Some("void f(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t *dst, uint64_t dst_len);"));
+    }
+}

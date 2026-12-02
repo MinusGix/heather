@@ -482,9 +482,8 @@ fn Sig::fragment(tys: Nat → Type, strs: Strs(tys), s: Sig) → Bool {
 // A statement in the fragment, and the codes it pushes.
 fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → Option<List<Shape>> {
     match st {
-        Op(op, a, _) => match op { PMul => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
-            PAdd => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }),
-            PSub => e.get(a).and_then(λ c => match c.is_wide() { True => Some([c]), False => None }) },
+        // An operation on words of any size: a narrow one is settled.
+        Op(_, a, _) => e.get(a).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         Stmt::Lit(w, _) => w.size().map(λ _ => [SWord(w)]),
         Stmt::Read(p) => e.target(tys, strs, p).and_then(λ c => match c.word_size() { Some(_) => Some([c]), None => None }),
         // A sequence written whole would be a typed copy.

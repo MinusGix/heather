@@ -22,6 +22,7 @@ pub mod expect;
 // so the gate reads the generator the script runs.
 pub mod linked;
 pub mod loader;
+pub mod owned_image;
 pub mod semantic;
 // The showcase manifest is here for the same reason the loader is: four
 // consumers each carried their own copy of "which showcase, over which `-L`
