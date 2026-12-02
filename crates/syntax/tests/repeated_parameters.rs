@@ -61,12 +61,14 @@ fn a_repeated_name_is_refused_at_the_second_binder() {
         &format!("`x_pos` is already an earlier solver parameter {tail}"),
         0,
     );
-    // A section's own head, and a record's value parameters, are signatures too.
+    // A section's own head is a signature too. (A `record`'s or `instance`'s
+    // value parameters are refused by the elaborator, "duplicate value
+    // parameter" / "duplicate value binder": value_parameters.rs,
+    // value_generic_instances.rs.)
     refused(
         "section(x: Nat, x: Nat) {\nfn f() -> Nat { x }\n}\n",
         &format!("`x` is already an earlier parameter {tail}"),
     );
-    refused("record R(n: Nat, n: Nat) { v: Nat }", &format!("`n` is already an earlier parameter {tail}"));
 }
 
 /// Negative controls: distinct names, a name reused by a *different*
@@ -76,5 +78,4 @@ fn distinct_names_still_parse() {
     parses("fn f(x: Nat, y: Nat) -> Nat { x }\nfn g(x: Nat) -> Nat { x }");
     parses("fn f({n: Nat}, m: Nat) -> Nat { n }");
     parses("fn f(x: Pos<Nat>, y: Pos<Nat>) -> Nat { x }");
-    parses("record R(n: Nat, m: Nat) { v: Nat }");
 }

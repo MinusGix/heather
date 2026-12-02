@@ -3185,7 +3185,6 @@ impl Parser {
                 });
             }
             for (n, nsp, symbol, is_self) in names {
-                check_fresh_param(&params, &n, nsp)?;
                 params.push(Param {
                     name: n,
                     ty: ty.clone(),
