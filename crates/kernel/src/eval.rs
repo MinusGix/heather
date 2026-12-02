@@ -202,14 +202,16 @@ enum Work<'v> {
     /// Force a 0-binder sub-structure.
     Force(&'v TmClo<'v>),
     /// Apply a closure to its pending binders' values.
-    Apply(&'v TmClo<'v>, Vec<&'v TmClo<'v>>),
+    Apply(&'v TmClo<'v>, Box<[&'v TmClo<'v>]>),
     /// [`Work::Apply`] at 1, 2, or 3 binders — covers every β rule without
-    /// allocating a `Vec`.
+    /// allocating a slice.
     Apply1(&'v TmClo<'v>, &'v TmClo<'v>),
     Apply2(&'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>),
     Apply3(&'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>, &'v TmClo<'v>),
-    /// Eliminate a weak head value.
-    Elim(&'v Val<'v>, Elim<'v>),
+    /// Eliminate a weak head value with an arena-stored elimination (zero clone).
+    ElimRef(&'v Val<'v>, &'v Elim<'v>),
+    /// Eliminate a weak head value with the top elimination on `Eval::owned_elims`.
+    ElimOwned(&'v Val<'v>),
 }
 
 /// What [`Eval::fire_instantiate`] substitutes into a binder's body.
@@ -228,10 +230,9 @@ pub(crate) enum Frame<'v> {
     /// An elimination that already has a region cell (a glued unfolding's,
     /// an eliminator's own recursion).
     Elim(&'v Elim<'v>),
-    /// An elimination made for this frame alone. Held by value rather than
-    /// given a region cell: the frame is popped long before the query ends,
-    /// and a cell would keep it until then.
-    Owned(Elim<'v>),
+    /// An elimination pushed onto `Eval::owned_elims` for this frame alone.
+    /// Kept in a side-stack so `Frame` stays 24 bytes instead of 80 bytes.
+    Owned,
     /// A successor program waiting for the value its fold produced at the
     /// run's tail. A run there is merged into one program rather than left
     /// as the next fragment of a chain, so that `add`-shaped folds over
@@ -257,6 +258,11 @@ pub(crate) enum Frame<'v> {
         app: &'v Elim<'v>,
     },
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<Frame<'_>>() <= 24);
+    assert!(std::mem::size_of::<Work<'_>>() <= 40);
+};
 
 /// An evaluation run: the shared fuel budget, the δ-environment, and the
 /// **base** of the ambient local context.
@@ -285,6 +291,9 @@ pub struct Eval<'a, 'v> {
     /// evaluation it asks for, many a query, and each one's first frame
     /// would otherwise be an allocation of its own.
     frames: Vec<Frame<'v>>,
+    /// Side-stack holding owned eliminations for [`Frame::Owned`] and
+    /// [`Work::ElimOwned`], borrowed from and returned to [`ValueArena`].
+    owned_elims: Vec<Elim<'v>>,
     /// Native frames already standing under this machine: one per live
     /// re-entry of [`Eval::drive`], plus whatever the caller reserved with
     /// [`Eval::reserve_depth`]. Bounded by
@@ -314,10 +323,19 @@ pub struct Eval<'a, 'v> {
 
 impl Drop for Eval<'_, '_> {
     fn drop(&mut self) {
-        crate::stats::eval_steps(self.steps);
-        crate::stats::eval_delta_steps(self.delta_steps);
-        crate::stats::eval_drives(self.drives);
-        self.arena.return_frames(std::mem::take(&mut self.frames));
+        if self.steps != 0 {
+            crate::stats::eval_steps(self.steps);
+        }
+        if self.delta_steps != 0 {
+            crate::stats::eval_delta_steps(self.delta_steps);
+        }
+        if self.drives != 0 {
+            crate::stats::eval_drives(self.drives);
+        }
+        self.arena.return_stacks(
+            std::mem::take(&mut self.frames),
+            std::mem::take(&mut self.owned_elims),
+        );
     }
 }
 
@@ -343,12 +361,14 @@ impl<'a, 'v> Eval<'a, 'v> {
         base: CtxBase,
         arena: &'v ValueArena<'v>,
     ) -> Eval<'a, 'v> {
+        let (frames, owned_elims) = arena.lend_stacks();
         Eval {
             fuel,
             defs,
             base,
             arena,
-            frames: arena.lend_frames(),
+            frames,
+            owned_elims,
             depth: 0,
             transparent: false,
             steps: 0,
@@ -464,15 +484,29 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// A head that is a bound variable, the commonest way a value nests, is
     /// the exception's exception: it is forced on this loop with the
     /// elimination waiting on the heap ([`Eval::await_bound`], §9).
+    #[inline]
+    fn push_owned_frame(&mut self, e: Elim<'v>) {
+        self.owned_elims.push(e);
+        self.frames.push(Frame::Owned);
+    }
+
+    #[inline]
+    fn elim_owned(&mut self, head: &'v Val<'v>, e: Elim<'v>) -> Work<'v> {
+        self.owned_elims.push(e);
+        Work::ElimOwned(head)
+    }
+
     fn drive(&mut self, start: Work<'v>) -> Res<&'v Val<'v>> {
         let floor = self.frames.len();
-        self.drive_above(start, floor)
+        let elim_floor = self.owned_elims.len();
+        self.drive_above(start, floor, elim_floor)
     }
 
     /// [`Eval::drive`] with the frames above `floor` already its own.
-    fn drive_above(&mut self, start: Work<'v>, floor: usize) -> Res<&'v Val<'v>> {
+    fn drive_above(&mut self, start: Work<'v>, floor: usize, elim_floor: usize) -> Res<&'v Val<'v>> {
         if self.depth >= NATIVE_DEPTH_LIMIT {
             self.frames.truncate(floor);
+            self.owned_elims.truncate(elim_floor);
             return Err(OutOfFuel);
         }
         self.depth += 1;
@@ -480,8 +514,12 @@ impl<'a, 'v> Eval<'a, 'v> {
         let out = self.drive_from(start, floor);
         self.depth -= 1;
         // An error unwinds whatever this drive had pending; a thunk that
-        // never reached its frame keeps no memo (design §6).
-        self.frames.truncate(floor);
+        // never reached its frame keeps no memo (design §6). On `Ok`,
+        // `drive_from` already returned with `frames.len() == floor`.
+        if out.is_err() {
+            self.frames.truncate(floor);
+            self.owned_elims.truncate(elim_floor);
+        }
         out
     }
 
@@ -498,18 +536,40 @@ impl<'a, 'v> Eval<'a, 'v> {
             let next = match work {
                 Work::Eval(t, env) => self.step_eval(&t, &env),
                 Work::EvalRef(t, env) => self.step_eval(t, &env),
-                Work::Elim(head, e) => self.step_elim(head, e),
-                Work::Apply1(c, arg) => Ok(self.step_apply(c, &[arg])),
+                Work::ElimRef(head, e) => self.step_elim_ref(head, e),
+                Work::ElimOwned(head) => {
+                    let e = self.owned_elims.pop().expect("ElimOwned pairs with owned_elims");
+                    self.step_elim(head, e)
+                }
+                Work::Apply1(c, arg) => Ok(match c {
+                    TmClo::Syn { env, body, .. } => Work::EvalRef(body, env.push(self.arena, arg)),
+                    _ => Work::Force(c),
+                }),
                 Work::Apply2(c, a, b) => Ok(self.step_apply(c, &[a, b])),
                 Work::Apply3(c, a, b, d) => Ok(self.step_apply(c, &[a, b, d])),
                 Work::Apply(c, args) => Ok(self.step_apply(c, &args)),
-                Work::Force(c) => Ok(self.step_force(c)),
+                Work::Force(c) => Ok(
+                    if self.arena.sealed_glue(c).is_none()
+                        && let Some(v) = self.arena.memo_tm(c)
+                    {
+                        Work::Val(v)
+                    } else {
+                        self.step_force(c)
+                    },
+                ),
                 Work::Val(v) => {
                     if self.frames.len() == floor {
                         return Ok(v);
                     }
                     match self.frames.pop() {
                         None => return Ok(v),
+                        Some(Frame::Memo(c)) => {
+                            self.arena.cache_tm(c, &v);
+                            self.arena.cache_closed(c, v);
+                            Ok(Work::Val(v))
+                        }
+                        Some(Frame::Elim(e)) => Ok(Work::ElimRef(v, e)),
+                        Some(Frame::Owned) => Ok(Work::ElimOwned(v)),
                         Some(frame) => self.step_return(frame, v),
                     }
                 }
@@ -563,20 +623,19 @@ impl<'a, 'v> Eval<'a, 'v> {
     #[inline(never)]
     fn step_return(&mut self, frame: Frame<'v>, v: &'v Val<'v>) -> Res<Work<'v>> {
         Ok(match frame {
-            // A thunk records its value only on success.
             Frame::Memo(c) => {
                 self.arena.cache_tm(c, &v);
                 self.arena.cache_closed(c, v);
                 Work::Val(v)
             }
-            Frame::Elim(e) => Work::Elim(v, e.clone()),
-            Frame::Owned(e) => Work::Elim(v, e),
+            Frame::Elim(e) => Work::ElimRef(v, e),
+            Frame::Owned => Work::ElimOwned(v),
             Frame::SyncArg { head, app } => {
                 let Elim::App { ann, .. } = &*app else {
                     unreachable!("SyncArg stores an application")
                 };
                 let app = Elim::App { ann: ann.clone(), arg: self.vclo(v) };
-                Work::Elim(head, app)
+                self.elim_owned(head, app)
             }
             Frame::NatRunTail { program, glued } => match &*v {
                 Val::NatRun { program: inner, tail } => {
@@ -646,7 +705,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             [a] => Work::Apply1(c, *a),
             [a, b] => Work::Apply2(c, *a, *b),
             [a, b, d] => Work::Apply3(c, *a, *b, *d),
-            _ => Work::Apply(c, args.to_vec()),
+            _ => Work::Apply(c, args.into()),
         };
         self.drive(w)
     }
@@ -1322,10 +1381,12 @@ impl<'a, 'v> Eval<'a, 'v> {
         // stack ([`Eval::await_bound`]), so the drive's floor is taken
         // before it.
         let floor = self.frames.len();
+        let elim_floor = self.owned_elims.len();
         let w = match self.step_eval(t, env) {
             Ok(w) => w,
             Err(e) => {
                 self.frames.truncate(floor);
+                self.owned_elims.truncate(elim_floor);
                 return Err(e);
             }
         };
@@ -1334,7 +1395,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         {
             return Ok(v);
         }
-        self.drive_above(w, floor)
+        self.drive_above(w, floor, elim_floor)
     }
 
     /// The pair a projection eliminates. When it is an application of a
@@ -1388,33 +1449,119 @@ impl<'a, 'v> Eval<'a, 'v> {
                 Lookup::Base(d) => Val::base_var(self.arena, d),
             },
             // -- eliminations: the head here, the eliminator out of line --
-            Term::App { fun, .. }
-            | Term::AppAt { fun, .. }
-            | Term::UApp { fun, .. }
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+                let f = match self.await_or_cached_bound(fun, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(fun, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if let Val::Lam { body, .. } = f {
+                    self.spend()?;
+                    let arg = self.arena.tm(TmClo::syn(*env, Rc::clone(arg)));
+                    return Ok(Work::Apply1(*body, arg));
+                }
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(f, e));
+            }
+            Term::UApp { fun, .. }
             | Term::CtxApp { fun, .. }
             | Term::TyApp { fun, .. } => {
-                if let Some(w) = self.await_bound(fun, t, env) {
-                    return Ok(w);
-                }
-                let f = self.eval_tm(fun, env)?;
-                return Ok(Work::Elim(f, self.elim_of(t, env)));
+                let f = match self.await_or_cached_bound(fun, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(fun, env)?,
+                    Err(w) => return Ok(w),
+                };
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(f, e));
             }
-            Term::Fst { pair, .. }
-            | Term::Snd { pair, .. }
-            | Term::FstAt { pair }
-            | Term::SndAt { pair } => {
-                if let Some(w) = self.await_bound(pair, t, env) {
-                    return Ok(w);
+            Term::Fst { pair, .. } | Term::FstAt { pair } => {
+                let p = match self.await_or_cached_bound(pair, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_projected(pair, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if let Val::Pair { fst, .. } = p {
+                    self.spend()?;
+                    return Ok(Work::Force(*fst));
                 }
-                let p = self.eval_projected(pair, env)?;
-                return Ok(Work::Elim(p, self.elim_of(t, env)));
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(p, e));
             }
-            Term::ElimNat { scrut, .. }
-            | Term::ElimEmpty { scrut, .. }
+            Term::Snd { pair, .. } | Term::SndAt { pair } => {
+                let p = match self.await_or_cached_bound(pair, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_projected(pair, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if let Val::Pair { snd, .. } = p {
+                    self.spend()?;
+                    return Ok(Work::Force(*snd));
+                }
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(p, e));
+            }
+            Term::Case { scrut, case_l, case_r, .. } => {
+                let s = match self.await_or_cached_bound(scrut, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(scrut, env)?,
+                    Err(w) => return Ok(w),
+                };
+                match s {
+                    Val::Inl { val, .. } => {
+                        self.spend()?;
+                        return Ok(Work::Eval(Rc::clone(case_l), env.push(self.arena, *val)));
+                    }
+                    Val::Inr { val, .. } => {
+                        self.spend()?;
+                        return Ok(Work::Eval(Rc::clone(case_r), env.push(self.arena, *val)));
+                    }
+                    _ => {
+                        let e = self.elim_of(t, env);
+                        return Ok(self.elim_owned(s, e));
+                    }
+                }
+            }
+            Term::ElimNat { scrut, base, .. } => {
+                let s = match self.await_or_cached_bound(scrut, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(scrut, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if matches!(s, Val::Zero) {
+                    self.spend()?;
+                    return Ok(Work::Eval(Rc::clone(base), *env));
+                }
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(s, e));
+            }
+            Term::ElimSquash { scrut, case, .. } => {
+                let s = match self.await_or_cached_bound(scrut, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(scrut, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if let Val::Squash { tm, .. } = s {
+                    self.spend()?;
+                    return Ok(Work::Eval(Rc::clone(case), env.push(self.arena, *tm)));
+                }
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(s, e));
+            }
+            Term::UnsquashEmpty { scrut, .. } => {
+                let s = match self.await_or_cached_bound(scrut, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(scrut, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if let Val::Squash { tm, .. } = s {
+                    self.spend()?;
+                    return Ok(Work::Force(*tm));
+                }
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(s, e));
+            }
+            Term::ElimEmpty { scrut, .. }
             | Term::ElimSEmpty { scrut, .. }
-            | Term::ElimSquash { scrut, .. }
-            | Term::UnsquashEmpty { scrut, .. }
-            | Term::Case { scrut, .. }
             | Term::ElimW { scrut, .. }
             | Term::ElimWf { scrut, .. }
             | Term::ElimIWf { scrut, .. }
@@ -1422,18 +1569,26 @@ impl<'a, 'v> Eval<'a, 'v> {
             | Term::LetBoxTy { scrut, .. }
             | Term::LetBoxTm { scrut, .. }
             | Term::ElimCodeTy { scrut, .. } => {
-                if let Some(w) = self.await_bound(scrut, t, env) {
-                    return Ok(w);
-                }
-                let s = self.eval_tm(scrut, env)?;
-                return Ok(Work::Elim(s, self.elim_of(t, env)));
+                let s = match self.await_or_cached_bound(scrut, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(scrut, env)?,
+                    Err(w) => return Ok(w),
+                };
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(s, e));
             }
-            Term::J { proof, .. } => {
-                if let Some(w) = self.await_bound(proof, t, env) {
-                    return Ok(w);
+            Term::J { proof, case, .. } => {
+                let p = match self.await_or_cached_bound(proof, t, env) {
+                    Ok(Some(v)) => v,
+                    Ok(None) => self.eval_tm(proof, env)?,
+                    Err(w) => return Ok(w),
+                };
+                if matches!(p, Val::Refl { .. }) {
+                    self.spend()?;
+                    return Ok(Work::Eval(Rc::clone(case), *env));
                 }
-                let p = self.eval_tm(proof, env)?;
-                return Ok(Work::Elim(p, self.elim_of(t, env)));
+                let e = self.elim_of(t, env);
+                return Ok(self.elim_owned(p, e));
             }
             Term::ElimCodeTm { .. } => return self.step_elim_code_tm(t, env),
             Term::VecLit { .. } => return self.step_vec_lit(t, env),
@@ -1465,12 +1620,26 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// `NATIVE_DEPTH_LIMIT` links; waiting on the heap, its depth is the frame stack's. A head
     /// that is any other term still recurses natively, where its depth is
     /// the syntax's.
-    fn await_bound(&mut self, head: &Rc<Term>, t: &Term, env: &Env<'v>) -> Option<Work<'v>> {
-        let Term::Var(x) = &**head else { return None };
-        let Lookup::Bound(c) = env.lookup(self.arena, x.0) else { return None };
-        let e = self.elim_of(t, env);
-        self.frames.push(Frame::Owned(e));
-        Some(Work::Force(c))
+    fn await_or_cached_bound(
+        &mut self,
+        head: &Rc<Term>,
+        t: &Term,
+        env: &Env<'v>,
+    ) -> Result<Option<&'v Val<'v>>, Work<'v>> {
+        let Term::Var(x) = &**head else { return Ok(None) };
+        match env.lookup(self.arena, x.0) {
+            Lookup::Base(d) => Ok(Some(self.arena.val(Val::base_var(self.arena, d)))),
+            Lookup::Bound(c) => {
+                if self.arena.sealed_glue(c).is_none()
+                    && let Some(v) = self.arena.memo_tm(c)
+                {
+                    return Ok(Some(v));
+                }
+                let e = self.elim_of(t, env);
+                self.push_owned_frame(e);
+                Err(Work::Force(c))
+            }
+        }
     }
 
     /// The former a constructor's written type unfolds to
@@ -2067,7 +2236,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                     // See `elim^Typ` above.
                     env: env.with_gshift(0),
                 };
-                return Ok(Work::Elim(s, e));
+                return Ok(self.elim_owned(s, e));
             }
             _ => unreachable!("step_elim_code_tm is given elim^Trm"),
         }
@@ -2155,7 +2324,55 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// Apply one elimination to a weak head value: fire its β, or extend the
     /// neutral's spine (and, when the neutral is glued, its unfolding).
     pub fn elim(&mut self, head: &'v Val<'v>, e: Elim<'v>) -> Res<&'v Val<'v>> {
-        self.drive(Work::Elim(head, e))
+        let floor = self.frames.len();
+        let elim_floor = self.owned_elims.len();
+        self.owned_elims.push(e);
+        self.drive_above(Work::ElimOwned(head), floor, elim_floor)
+    }
+
+    /// Fast-path [`Eval::step_elim`] for an arena-stored elimination without
+    /// cloning `e` on the common β rules.
+    #[inline(never)]
+    fn step_elim_ref(&mut self, head: &'v Val<'v>, e: &'v Elim<'v>) -> Res<Work<'v>> {
+        match (head, e) {
+            (Val::Lam { body, .. }, Elim::App { arg, .. }) => {
+                self.spend()?;
+                Ok(Work::Apply1(*body, *arg))
+            }
+            (Val::Pair { fst, .. }, Elim::Fst { .. }) => {
+                self.spend()?;
+                Ok(Work::Force(*fst))
+            }
+            (Val::Pair { snd, .. }, Elim::Snd { .. }) => {
+                self.spend()?;
+                Ok(Work::Force(*snd))
+            }
+            (Val::Inl { val, .. }, Elim::Case { case_l, .. }) => {
+                self.spend()?;
+                Ok(Work::Apply1(*case_l, *val))
+            }
+            (Val::Inr { val, .. }, Elim::Case { case_r, .. }) => {
+                self.spend()?;
+                Ok(Work::Apply1(*case_r, *val))
+            }
+            (Val::Zero, Elim::ElimNat { base, .. }) => {
+                self.spend()?;
+                Ok(Work::Force(*base))
+            }
+            (Val::Refl { .. }, Elim::J { case, .. }) => {
+                self.spend()?;
+                Ok(Work::Force(*case))
+            }
+            (Val::Squash { tm, .. }, Elim::ElimSquash { case, .. }) => {
+                self.spend()?;
+                Ok(Work::Apply1(*case, *tm))
+            }
+            (Val::Squash { tm, .. }, Elim::UnsquashEmpty { .. }) => {
+                self.spend()?;
+                Ok(Work::Force(*tm))
+            }
+            _ => self.step_elim(head, e.clone()),
+        }
     }
 
     /// One step of [`Eval::elim`]; see [`Eval::drive`].
@@ -2233,9 +2450,9 @@ impl<'a, 'v> Eval<'a, 'v> {
                 self.spend()?;
                 if !self.transparent {
                     let counter = self.force_counter(unfold)?;
-                    return Ok(Work::Elim(counter, e));
+                    return Ok(self.elim_owned(counter, e));
                 }
-                self.frames.push(Frame::Owned(e));
+                self.push_owned_frame(e);
                 return Ok(Work::Force(unfold));
             }
         }
@@ -2247,7 +2464,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         if self.transparent && !e.is_application() {
             if let Some(unfold) = n.unfold {
                 self.spend()?;
-                self.frames.push(Frame::Owned(e));
+                self.push_owned_frame(e);
                 return Ok(Work::Force(unfold));
             }
         }
@@ -2334,7 +2551,8 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let pair = Val::bit_run_unpack(
                     self.arena, level, ty, *width, *bits, tail_len, tail,
                 );
-                Ok(Work::Elim(self.arena.val(pair), e.clone()))
+                let v = self.arena.val(pair);
+                Ok(self.elim_owned(v, e))
             }
             (Val::Pair { fst, .. }, Elim::Fst { .. }) => {
                 self.spend()?;
@@ -2680,7 +2898,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let right = self.nat_residual(cancelled.right, right_tail);
                 let folded = self.arena.tm(TmClo::elim(left, *elim));
                 let app = Elim::App { ann: ann.clone(), arg: right };
-                self.frames.push(Frame::Owned(app));
+                self.push_owned_frame(app);
                 return Ok(Work::Force(folded));
             }
         }
@@ -2693,7 +2911,7 @@ impl<'a, 'v> Eval<'a, 'v> {
         let Elim::ElimNat { step, .. } = &**elim else {
             unreachable!("NatSync stores a Nat eliminator")
         };
-        self.frames.push(Frame::Owned(e));
+        self.push_owned_frame(e);
         self.spend()?;
         Ok(Work::Apply2(*step, pred, ih))
     }

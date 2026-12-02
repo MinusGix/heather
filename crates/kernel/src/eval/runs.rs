@@ -108,7 +108,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             (fold_at_tail, tail, Some(Rc::clone(program)))
         } else {
             let (_, rest) = ContextProgram::uncons(program);
-            let inner = self.drive(Work::Apply(*step, vec![tail, fold_at_tail]))?;
+            let inner = self.drive(Work::Apply2(*step, tail, fold_at_tail))?;
             (self.vclo(inner), self.vclo(self.arena.val(Val::Succ(tail))), rest)
         };
         let Some(count) = count else {

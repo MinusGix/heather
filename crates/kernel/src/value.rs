@@ -438,9 +438,10 @@ pub struct ValueArena<'v> {
     subjects: RefCell<FewMap<(usize, u32), (Rc<Term>, &'v TmClo<'v>)>>,
     /// The two eliminations [`ValueArena::subject`] pends, made once.
     projections: [Cell<Option<&'v Elim<'v>>>; 2],
-    /// An evaluation run's emptied continuation stack, between runs
-    /// ([`ValueArena::lend_frames`]).
-    frames: RefCell<Vec<crate::eval::Frame<'v>>>,
+    /// An evaluation run's emptied continuation and owned-elimination stacks,
+    /// kept in one `RefCell` so `Eval::new` / `Drop` pay a single borrow
+    /// ([`ValueArena::lend_stacks`]).
+    stacks: RefCell<(Vec<crate::eval::Frame<'v>>, Vec<Elim<'v>>)>,
     tally: Tally,
     envs: Region<EnvNode<'v>>,
     /// The forced values themselves (`issues/value-cache-memo-in-arena.md`):
@@ -900,20 +901,38 @@ impl<'v> ValueArena<'v> {
         self.shared_apps.borrow_mut().insert(key, value);
     }
 
-    /// The continuation stack for one evaluation run: the one the last run
-    /// handed back, with its capacity, or an empty one while another run
-    /// holds it (a run made inside a run).
-    pub(crate) fn lend_frames(&self) -> Vec<crate::eval::Frame<'v>> {
-        std::mem::take(&mut *self.frames.borrow_mut())
+    /// The continuation and owned-elimination stacks for one evaluation run:
+    /// the ones the last run handed back, with their capacities, or empty ones
+    /// while another run holds them (a run made inside a run).
+    #[inline]
+    pub(crate) fn lend_stacks(&self) -> (Vec<crate::eval::Frame<'v>>, Vec<Elim<'v>>) {
+        std::mem::take(&mut *self.stacks.borrow_mut())
     }
 
-    /// A finished run's stack. Whatever a failed run left on it is dropped
-    /// here; the larger of this and the one already kept is kept.
-    pub(crate) fn return_frames(&self, mut frames: Vec<crate::eval::Frame<'v>>) {
-        frames.clear();
-        let mut kept = self.frames.borrow_mut();
-        if frames.capacity() > kept.capacity() {
-            *kept = frames;
+    /// A finished run's stacks. Whatever a failed run left on them is dropped
+    /// here; for each stack, the larger capacity of this and the one already
+    /// kept is retained.
+    #[inline]
+    pub(crate) fn return_stacks(
+        &self,
+        mut frames: Vec<crate::eval::Frame<'v>>,
+        mut elims: Vec<Elim<'v>>,
+    ) {
+        if !frames.is_empty() {
+            frames.clear();
+        }
+        if !elims.is_empty() {
+            elims.clear();
+        }
+        if frames.capacity() == 0 && elims.capacity() == 0 {
+            return;
+        }
+        let mut kept = self.stacks.borrow_mut();
+        if frames.capacity() > kept.0.capacity() {
+            kept.0 = frames;
+        }
+        if elims.capacity() > kept.1.capacity() {
+            kept.1 = elims;
         }
     }
 
@@ -937,7 +956,7 @@ impl<'v> ValueArena<'v> {
             vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
-            frames: RefCell::new(Vec::new()),
+            stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
             envs: Region::new(),
             vals: Region::new(),
@@ -973,7 +992,7 @@ impl<'v> ValueArena<'v> {
                 vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
-            frames: RefCell::new(Vec::new()),
+            stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
             envs: Region::new(),
                 vals: Region::new(),
