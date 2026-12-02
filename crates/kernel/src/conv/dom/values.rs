@@ -511,6 +511,19 @@ fn weaken_tm_clo<'v>(
 /// This is the one place the two numbers are spent, and it is total by
 /// construction: `k` args are supplied for levels `home .. home + k`, which
 /// are exactly the levels [`Env<'v>::push_entry`] assigned.
+#[inline]
+fn extend_vars<'v>(
+    arena: &'v ValueArena<'v>,
+    mut env: value::Env<'v>,
+    from: u32,
+    to: u32,
+) -> value::Env<'v> {
+    for l in from..to {
+        env = env.push(arena, arena.var(l));
+    }
+    env
+}
+
 fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
     let want = glen(env) + pending;
     let mut clo = c.clo;
@@ -521,8 +534,12 @@ fn open_ty<'v>(env: &Env<'v>, c: &TyC<'v>, pending: u32) -> &'v TyClo<'v> {
     }
     let stop = sat.saturating_sub(pending).min(glen(env));
     if stop > c.home {
-        let args: Vec<&'v TmClo<'v>> = (c.home..stop).map(|l| env.arena.var(l)).collect();
-        clo = apply_ty_clo(env.arena, clo, &args);
+        if let TyClo::Syn { env: cenv, body, .. } = clo {
+            clo = env.arena.ty(TyClo::new(
+                extend_vars(env.arena, *cenv, c.home, stop),
+                Rc::clone(body),
+            ));
+        }
     }
     clo
 }
@@ -537,8 +554,12 @@ fn open_tm<'v>(env: &Env<'v>, c: &TmC<'v>, pending: u32) -> &'v TmClo<'v> {
     }
     let stop = sat.saturating_sub(pending).min(glen(env));
     if stop > c.home {
-        let args: Vec<&'v TmClo<'v>> = (c.home..stop).map(|l| env.arena.var(l)).collect();
-        clo = apply_tm_clo(env.arena, clo, &args);
+        if let TmClo::Syn { env: cenv, body, .. } = clo {
+            clo = env.arena.tm(TmClo::syn(
+                extend_vars(env.arena, *cenv, c.home, stop),
+                Rc::clone(body),
+            ));
+        }
     }
     clo
 }
@@ -781,8 +802,19 @@ impl<'v> Dom<'v> for Values {
 
     fn whnf_ty(cv: &mut Conv<'v, Self>, env: &Env<'v>, t: &TyC<'v>) -> R<&'v VTy<'v>> {
         let c = open_ty(env, t, 0);
+        if let Some(v) = env.arena.memo_ty(c)
+            && !matches!(
+                v,
+                VTy::Neutral(VNeTy::El { .. })
+                    | VTy::Vec { .. }
+                    | VTy::Fin { .. }
+                    | VTy::DVec { .. }
+            )
+        {
+            return Ok(v);
+        }
         run(cv, env, |ev| {
-            let v = ev.force_ty(&c)?;
+            let v = ev.force_ty(c)?;
             ev.delta_whnf_ty(v)
         })
     }
@@ -797,8 +829,14 @@ impl<'v> Dom<'v> for Values {
 
     fn whnf_tm(cv: &mut Conv<'v, Self>, env: &Env<'v>, t: &TmC<'v>) -> R<&'v Val<'v>> {
         let c = open_tm(env, t, 0);
+        if env.arena.sealed_glue(c).is_none()
+            && let Some(v) = env.arena.memo_tm(c)
+            && !matches!(v, Val::Neutral(n) if n.unfold.is_some())
+        {
+            return Ok(v);
+        }
         run(cv, env, |ev| {
-            let v = ev.force(&c)?;
+            let v = ev.force(c)?;
             ev.delta_whnf(v)
         })
     }
@@ -807,16 +845,33 @@ impl<'v> Dom<'v> for Values {
     /// neutral and its unfolding is a thunk nobody has pulled.
     fn whnf_ty_opaque(cv: &mut Conv<'v, Self>, env: &Env<'v>, t: &TyC<'v>) -> R<&'v VTy<'v>> {
         let c = open_ty(env, t, 0);
-        run(cv, env, |ev| ev.force_ty(&c))
+        if let Some(v) = env.arena.memo_ty(c) {
+            return Ok(v);
+        }
+        run(cv, env, |ev| ev.force_ty(c))
     }
 
     fn whnf_tm_opaque(cv: &mut Conv<'v, Self>, env: &Env<'v>, t: &TmC<'v>) -> R<&'v Val<'v>> {
         let c = open_tm(env, t, 0);
-        run(cv, env, |ev| ev.force(&c))
+        if env.arena.sealed_glue(c).is_none()
+            && let Some(v) = env.arena.memo_tm(c)
+        {
+            return Ok(v);
+        }
+        run(cv, env, |ev| ev.force(c))
     }
 
     fn delta_ty(cv: &mut Conv<'v, Self>, env: &Env<'v>, w: &&'v VTy<'v>) -> R<&'v VTy<'v>> {
         let w = *w;
+        if !matches!(
+            w,
+            VTy::Neutral(VNeTy::El { .. })
+                | VTy::Vec { .. }
+                | VTy::Fin { .. }
+                | VTy::DVec { .. }
+        ) {
+            return Ok(w);
+        }
         run(cv, env, |ev| ev.delta_step_ty(w))
     }
 
@@ -842,11 +897,17 @@ impl<'v> Dom<'v> for Values {
 
     fn delta_tm(cv: &mut Conv<'v, Self>, env: &Env<'v>, w: &&'v Val<'v>) -> R<&'v Val<'v>> {
         let w = *w;
+        if !matches!(w, Val::Neutral(n) if n.unfold.is_some()) {
+            return Ok(w);
+        }
         run(cv, env, |ev| ev.delta_step(w))
     }
 
     fn delta_tm_ahead(cv: &mut Conv<'v, Self>, env: &Env<'v>, w: &&'v Val<'v>) -> R<&'v Val<'v>> {
         let w = *w;
+        if !matches!(w, Val::Neutral(n) if n.unfold.is_some()) {
+            return Ok(w);
+        }
         run(cv, env, |ev| ev.delta_step_transparent(w))
     }
 

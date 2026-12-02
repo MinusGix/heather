@@ -375,10 +375,12 @@ pub struct ValueArena<'v> {
     /// ([`ValueArena::memo_closed`]); kept, like a closure's own memo, for
     /// the query, and alive by the same argument as `transducers`' keys.
     closed_values: RefCell<PtrMap<CloId, &'v Val<'v>>>,
+    closed_any: Cell<bool>,
     /// The former a closed type annotation unfolds to, by the annotation's
     /// syntax ([`ValueArena::memo_former`]). The entry holds the syntax, so
     /// the address it is keyed on stays that annotation's.
     closed_formers: RefCell<PtrMap<(usize, u32, u32), (Rc<Type>, &'v VTy<'v>)>>,
+    former_any: Cell<bool>,
     /// Whether each element type satisfies the bit criterion, and with what
     /// injections (`docs/kernel/native-bitvector-values-design.md` §3.1), by the
     /// element closure's identity. Decided once per type, beside the fold
@@ -438,9 +440,10 @@ pub struct ValueArena<'v> {
     subjects: RefCell<FewMap<(usize, u32), (Rc<Term>, &'v TmClo<'v>)>>,
     /// The two eliminations [`ValueArena::subject`] pends, made once.
     projections: [Cell<Option<&'v Elim<'v>>>; 2],
-    /// An evaluation run's emptied continuation stack, between runs
-    /// ([`ValueArena::lend_frames`]).
-    frames: RefCell<Vec<crate::eval::Frame<'v>>>,
+    /// An evaluation run's emptied continuation and owned-elimination stacks,
+    /// kept in one `RefCell` so `Eval::new` / `Drop` pay a single borrow
+    /// ([`ValueArena::lend_stacks`]).
+    stacks: RefCell<(Vec<crate::eval::Frame<'v>>, Vec<Elim<'v>>)>,
     tally: Tally,
     envs: Region<EnvNode<'v>>,
     /// The forced values themselves (`issues/value-cache-memo-in-arena.md`):
@@ -471,11 +474,21 @@ impl<T> Region<T> {
         Region(std::cell::OnceCell::new())
     }
 
-    #[inline]
+    #[inline(always)]
     #[allow(clippy::mut_from_ref)]
     fn alloc(&self, tally: &Tally, value: T) -> &mut T {
         tally.0.set(tally.0.get() + std::mem::size_of::<T>());
-        self.0.get_or_init(Arena::new).alloc(value)
+        let arena = match self.0.get() {
+            Some(a) => a,
+            None => self.init(),
+        };
+        arena.alloc(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn init(&self) -> &Arena<T> {
+        self.0.get_or_init(Arena::new)
     }
 
     /// How many values it holds.
@@ -890,20 +903,38 @@ impl<'v> ValueArena<'v> {
         self.shared_apps.borrow_mut().insert(key, value);
     }
 
-    /// The continuation stack for one evaluation run: the one the last run
-    /// handed back, with its capacity, or an empty one while another run
-    /// holds it (a run made inside a run).
-    pub(crate) fn lend_frames(&self) -> Vec<crate::eval::Frame<'v>> {
-        std::mem::take(&mut *self.frames.borrow_mut())
+    /// The continuation and owned-elimination stacks for one evaluation run:
+    /// the ones the last run handed back, with their capacities, or empty ones
+    /// while another run holds them (a run made inside a run).
+    #[inline]
+    pub(crate) fn lend_stacks(&self) -> (Vec<crate::eval::Frame<'v>>, Vec<Elim<'v>>) {
+        std::mem::take(&mut *self.stacks.borrow_mut())
     }
 
-    /// A finished run's stack. Whatever a failed run left on it is dropped
-    /// here; the larger of this and the one already kept is kept.
-    pub(crate) fn return_frames(&self, mut frames: Vec<crate::eval::Frame<'v>>) {
-        frames.clear();
-        let mut kept = self.frames.borrow_mut();
-        if frames.capacity() > kept.capacity() {
-            *kept = frames;
+    /// A finished run's stacks. Whatever a failed run left on them is dropped
+    /// here; for each stack, the larger capacity of this and the one already
+    /// kept is retained.
+    #[inline]
+    pub(crate) fn return_stacks(
+        &self,
+        mut frames: Vec<crate::eval::Frame<'v>>,
+        mut elims: Vec<Elim<'v>>,
+    ) {
+        if !frames.is_empty() {
+            frames.clear();
+        }
+        if !elims.is_empty() {
+            elims.clear();
+        }
+        if frames.capacity() == 0 && elims.capacity() == 0 {
+            return;
+        }
+        let mut kept = self.stacks.borrow_mut();
+        if frames.capacity() > kept.0.capacity() {
+            kept.0 = frames;
+        }
+        if elims.capacity() > kept.1.capacity() {
+            kept.1 = elims;
         }
     }
 
@@ -916,7 +947,9 @@ impl<'v> ValueArena<'v> {
             fold_classes: RefCell::new(PtrMap::default()),
             probe_depth: Cell::new(0),
             closed_values: RefCell::new(PtrMap::default()),
+            closed_any: Cell::new(false),
             closed_formers: RefCell::new(PtrMap::default()),
+            former_any: Cell::new(false),
             bit_types: RefCell::new(PtrMap::default()),
             bit_tys: Region::new(),
             transducers: RefCell::new(PtrMap::default()),
@@ -927,7 +960,7 @@ impl<'v> ValueArena<'v> {
             vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
-            frames: RefCell::new(Vec::new()),
+            stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
             envs: Region::new(),
             vals: Region::new(),
@@ -952,7 +985,9 @@ impl<'v> ValueArena<'v> {
                 fold_classes: RefCell::new(PtrMap::default()),
                 probe_depth: Cell::new(0),
                 closed_values: RefCell::new(PtrMap::default()),
+                closed_any: Cell::new(false),
                 closed_formers: RefCell::new(PtrMap::default()),
+                former_any: Cell::new(false),
                 bit_types: RefCell::new(PtrMap::default()),
                 bit_tys: Region::new(),
                 transducers: RefCell::new(PtrMap::default()),
@@ -963,7 +998,7 @@ impl<'v> ValueArena<'v> {
                 vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
-            frames: RefCell::new(Vec::new()),
+            stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
             envs: Region::new(),
                 vals: Region::new(),
@@ -982,6 +1017,7 @@ impl<'v> ValueArena<'v> {
         }
     }
 
+    #[inline]
     pub fn tm(&'v self, value: TmClo<'v>) -> &'v TmClo<'v> {
         #[cfg(feature = "value-metrics")]
         if let Some(m) = self.metrics {
@@ -1032,7 +1068,20 @@ impl<'v> ValueArena<'v> {
     /// cost `k²` eliminations to describe, per query
     /// (`issues/projection-description-quadratic.md`).
     pub(crate) fn subject(&'v self, t: &Rc<Term>, depth: u32) -> &'v TmClo<'v> {
+        if let Term::Var(v) = &**t {
+            if v.0 < depth {
+                return self.var(depth - 1 - v.0);
+            }
+        }
         let key = |t: &Rc<Term>| (Rc::as_ptr(t) as usize, depth);
+        if !matches!(&**t, Term::FstAt { .. } | Term::SndAt { .. }) {
+            if let Some((_, c)) = self.subjects.borrow().get(&key(t)) {
+                return *c;
+            }
+            let c = self.tm(TmClo::syn(Env::identity(depth), Rc::clone(t)));
+            self.subjects.borrow_mut().insert(key(t), (Rc::clone(t), c));
+            return c;
+        }
         // Down the projections to a node the query has met, or to their
         // head; a loop, since a spine is as long as its author made it.
         // The projections passed are few, so they wait in an array and only
@@ -1053,6 +1102,9 @@ impl<'v> ValueArena<'v> {
                     }
                     passed += 1;
                     at = pair;
+                }
+                Term::Var(v) if v.0 < depth => {
+                    break self.var(depth - 1 - v.0);
                 }
                 _ => {
                     let c = self.tm(TmClo::syn(Env::identity(depth), Rc::clone(at)));
@@ -1092,26 +1144,31 @@ impl<'v> ValueArena<'v> {
         self.tally.0.get()
     }
 
+    #[inline]
     pub fn val(&'v self, value: Val<'v>) -> &'v Val<'v> {
         self.vals.alloc(&self.tally, value)
     }
 
     /// A neutral's head, spine and glue, born in this region.
+    #[inline]
     pub fn neutral(&'v self, value: VNeutral<'v>) -> &'v VNeutral<'v> {
         self.neutrals.alloc(&self.tally, value)
     }
 
     /// An elimination that is not a spine node — a frame's, a glued
     /// unfolding's, an induction hypothesis's — born in this region.
+    #[inline]
     pub fn elim_cell(&'v self, value: Elim<'v>) -> &'v Elim<'v> {
         self.elim_cells.alloc(&self.tally, value)
     }
 
     /// A type value, born in this region.
+    #[inline]
     pub fn vty(&'v self, value: VTy<'v>) -> &'v VTy<'v> {
         self.vtys.alloc(&self.tally, value)
     }
 
+    #[inline]
     pub fn ty(&'v self, value: TyClo<'v>) -> &'v TyClo<'v> {
         #[cfg(feature = "value-metrics")]
         if let Some(m) = self.metrics {
@@ -1138,6 +1195,7 @@ impl<'v> ValueArena<'v> {
     /// Extend a neutral elimination spine in constant time. Spine nodes live
     /// in the query region, so sharing a prefix needs neither a `Vec` copy nor
     /// reference-count bookkeeping.
+    #[inline]
     pub fn elim(&'v self, prev: ElimSpine<'v>, elim: Elim<'v>) -> ElimSpine<'v> {
         ElimSpine(Some(self.elims.alloc(&self.tally, ElimNode { elim, prev: prev.0 })))
     }
@@ -1232,13 +1290,22 @@ impl<'v> ValueArena<'v> {
     /// `ofNat(0x89)` — is recomputed at every unfolding, the closure being
     /// allocated afresh over each call's arguments. A bare variable is never
     /// closed, and is skipped before the footprint is asked.
+    #[inline]
     pub fn memo_closed(&self, clo: &'v TmClo<'v>) -> Option<&'v Val<'v>> {
+        if !self.closed_any.get() {
+            return None;
+        }
         let key = Self::closed_key(clo)?;
         self.closed_values.borrow().get(&key).copied()
     }
 
+    #[inline]
     pub fn cache_closed(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
+        if !matches!(clo, TmClo::Syn { .. }) {
+            return;
+        }
         if let Some(key) = Self::closed_key(clo) {
+            self.closed_any.set(true);
             self.closed_values.borrow_mut().entry(key).or_insert(value);
         }
     }
@@ -1252,13 +1319,19 @@ impl<'v> ValueArena<'v> {
     /// at every constructor a computation builds. The same argument as
     /// [`ValueArena::memo_closed`]: a closed type denotes one former
     /// wherever it is read.
+    #[inline]
     pub(crate) fn memo_former(&self, ty: &Rc<Type>, env: &Env<'v>) -> Option<&'v VTy<'v>> {
+        if !self.former_any.get() {
+            return None;
+        }
         let key = Self::former_key(ty, env)?;
         self.closed_formers.borrow().get(&key).map(|(_, former)| *former)
     }
 
+    #[inline]
     pub(crate) fn cache_former(&self, ty: &Rc<Type>, env: &Env<'v>, former: &'v VTy<'v>) {
         if let Some(key) = Self::former_key(ty, env) {
+            self.former_any.set(true);
             self.closed_formers.borrow_mut().entry(key).or_insert_with(|| (Rc::clone(ty), former));
         }
     }
@@ -1274,7 +1347,24 @@ impl<'v> ValueArena<'v> {
 
     fn closed_key(clo: &TmClo<'v>) -> Option<CloId> {
         match clo {
-            TmClo::Syn { body, .. } if !matches!(&**body, Term::Var(_)) => clo.closed_ident(0),
+            TmClo::Syn { body, .. }
+                if !matches!(
+                    &**body,
+                    Term::Var(_)
+                        | Term::Zero
+                        | Term::NatLit(_)
+                        | Term::Triv { .. }
+                        | Term::TmNat
+                        | Term::TmTy(_)
+                        | Term::TmUnit { .. }
+                        | Term::TmEmpty { .. }
+                        | Term::TmSEmpty { .. }
+                        | Term::BoxTy(_)
+                        | Term::BoxTm(_)
+                ) =>
+            {
+                clo.closed_ident(0)
+            }
             _ => None,
         }
     }

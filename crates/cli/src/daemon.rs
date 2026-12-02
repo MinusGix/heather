@@ -1,0 +1,1675 @@
+//! Resident check server (`heather daemon`), thin client (`heather check --daemon`),
+//! and interactive watch loop (`heather watch`).
+//!
+//! Keeps the elaborated prelude, parsed import/hash scan cache, verdict stores,
+//! and in-RAM [`HotCache`] (canonical worlds, deltas, hashes, and previous-version
+//! deltas) resident across edits so repeated checks skip process double-`exec`,
+//! prelude elaboration, `.hmi` disk I/O, and dependency replays.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use heather_cache::Cache;
+use heather_cache::merkle::Hash;
+use heather_cache::module_image::SemanticsIdentity;
+use heather_elab::{Elaborator, SemanticImage, stats};
+
+use heather_cli::semantic::{HotCache, SemanticSession};
+use heather_cli::{expect, loader};
+
+use crate::{Opts, color, parse_check_args_in, roots_for_path, search_for_path};
+
+const MAGIC: &[u8; 5] = b"HTHD\x01";
+const REQ_CHECK: u8 = 1;
+const REQ_STATUS: u8 = 2;
+const REQ_STOP: u8 = 3;
+const EXIT_STALE_BINARY: u8 = 254;
+const DEFAULT_IDLE_SECS: u64 = 1800;
+
+/// Default Unix socket path for `heather daemon` / `heather check`.
+/// Scoped by a short hash of the binary path so debug test binaries and
+/// installed/release binaries run independent daemons without stepping on each
+/// other, while rebuilding the same binary in place reuses its socket and
+/// triggers automatic restart.
+pub fn default_socket_path() -> PathBuf {
+    if let Ok(path) = std::env::var("HEATHER_DAEMON_SOCKET")
+        && !path.is_empty()
+    {
+        return PathBuf::from(path);
+    }
+    let tag = match std::env::current_exe() {
+        Ok(exe) => {
+            let hash = heather_cache::sha256::sha256(exe.to_string_lossy().as_bytes());
+            format!("{:02x}{:02x}{:02x}{:02x}", hash[0], hash[1], hash[2], hash[3])
+        }
+        Err(_) => "default".to_string(),
+    };
+    let name = format!("heather-daemon-{tag}.sock");
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join(name);
+    }
+    PathBuf::from("/tmp").join(name)
+}
+
+/// Identifies this exact compiler binary so the client auto-restarts a daemon
+/// left running from an older build.
+fn binary_stamp() -> String {
+    let sem = SemanticsIdentity::current().short();
+    let exe = std::env::current_exe().ok();
+    let (path_str, len, mtime) = match exe {
+        Some(p) => {
+            let meta = std::fs::metadata(&p).ok();
+            let len = meta.as_ref().map_or(0, |m| m.len());
+            let mtime = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0u128, |d| d.as_nanos());
+            (p.display().to_string(), len, mtime)
+        }
+        None => (String::new(), 0, 0),
+    };
+    format!("{sem}:{len}:{mtime}:{path_str}")
+}
+
+fn env_is_truthy(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
+}
+
+fn env_disables_daemon() -> bool {
+    if env_is_truthy("HEATHER_NO_DAEMON") {
+        return true;
+    }
+    if let Ok(v) = std::env::var("HEATHER_DAEMON")
+        && (v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"))
+    {
+        return true;
+    }
+    false
+}
+
+/// Process-scoped env vars that configure the binary itself (limits, lexer,
+/// debug self-checks, metrics, relocation audit, custom worker/timings env):
+/// when any of these are set, `heather check` runs locally so the exact
+/// process environment takes effect.
+fn has_process_scoped_env() -> bool {
+    const VARS: &[&str] = &[
+        "HEATHER_LIMITS",
+        "HEATHER_LEXER",
+        "HEATHER_LEXER_REPORT",
+        "HEATHER_KERNEL_SELF_CHECKS",
+        "HEATHER_VALUE_METRICS",
+        "HEATHER_RELOCATION_AUDIT",
+        "HEATHER_RELOCATION_DEBUG",
+        "HEATHER_MERKLE_SHARE",
+        "HEATHER_MODULE_WORKERS",
+    ];
+    VARS.iter().any(|k| std::env::var_os(k).is_some())
+}
+
+/// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so
+/// `heather check` (defaulting to the resident daemon), `heather daemon status`,
+/// and `heather daemon stop` never pay Linux's double-`exec()` startup cost.
+pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
+    let (cmd, rest) = args.split_first()?;
+    if cmd == "daemon" {
+        let (sub, sub_rest) = rest.split_first()?;
+        if sub == "status" {
+            return Some(client_status(sub_rest));
+        }
+        if sub == "stop" {
+            return Some(client_stop(sub_rest));
+        }
+        return None;
+    }
+    if cmd != "check" {
+        return None;
+    }
+    let mut explicit_daemon = false;
+    let mut no_daemon = env_disables_daemon();
+    let mut socket: Option<PathBuf> = None;
+    let mut has_cache = false;
+    let mut has_cache_dir = false;
+    let mut has_kernel_workers = false;
+    let mut has_timings = false;
+    let mut has_files = false;
+    let mut forwarded = Vec::with_capacity(rest.len());
+    let mut i = 0;
+    while i < rest.len() {
+        let a = &rest[i];
+        if a == "--daemon" {
+            explicit_daemon = true;
+            no_daemon = false;
+            i += 1;
+            continue;
+        }
+        if a == "--no-daemon" {
+            no_daemon = true;
+            i += 1;
+            continue;
+        }
+        if a == "-h" || a == "--help" {
+            return None;
+        }
+        if let Some(s) = a.strip_prefix("--socket=") {
+            socket = Some(PathBuf::from(s));
+            i += 1;
+            continue;
+        }
+        if a == "--socket" {
+            if let Some(next) = rest.get(i + 1) {
+                socket = Some(PathBuf::from(next));
+                i += 2;
+                continue;
+            }
+            eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
+            return Some(ExitCode::from(2));
+        }
+        // Process-scoped flags (resource limits, batch build planner) run locally.
+        if a == "--limits"
+            || a.starts_with("--limits=")
+            || a == "--build-jobs"
+            || a.starts_with("--build-jobs=")
+            || a == "--build-only"
+            || a == "--build-first"
+            || a == "--build-times"
+            || a == "--unbuilt"
+            || a == "--build-worker"
+        {
+            return None;
+        }
+        if a == "--cache" || a == "--accept-stale-images" {
+            has_cache = true;
+        } else if a == "--cache-dir" || a.starts_with("--cache-dir=") {
+            has_cache = true;
+            has_cache_dir = true;
+        } else if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
+            has_kernel_workers = true;
+        } else if a == "--timings"
+            || a.starts_with("--timings=")
+            || a == "--item-timings"
+            || a.starts_with("--item-timings=")
+        {
+            has_timings = true;
+        }
+        // Track whether any positional file/dir argument was given; options with
+        // a separate value argument skip their value from positional detection.
+        let takes_next = matches!(
+            a.as_str(),
+            "-L" | "--cache-dir" | "--kernel-workers" | "--world" | "--only" | "--timings" | "--item-timings"
+        );
+        if takes_next {
+            forwarded.push(a.clone());
+            if let Some(next) = rest.get(i + 1) {
+                forwarded.push(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if !a.starts_with('-') {
+            has_files = true;
+        }
+        forwarded.push(a.clone());
+        i += 1;
+    }
+    if no_daemon || !has_files || (!explicit_daemon && has_process_scoped_env()) {
+        return None;
+    }
+    // Forward client env overrides that `parse_check_args_in` would otherwise
+    // read from the daemon's own environment.
+    if has_cache && !has_cache_dir && std::env::var_os("HEATHER_CACHE_DIR").is_some() {
+        let dir = heather_cache::default_dir();
+        forwarded.push("--cache-dir".to_string());
+        forwarded.push(dir.display().to_string());
+    }
+    if !has_kernel_workers && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS") && !kw.is_empty() {
+        forwarded.push("--kernel-workers".to_string());
+        forwarded.push(kw);
+    }
+    if !has_timings && let Ok(t) = std::env::var("HEATHER_TIMINGS") && !t.is_empty() {
+        forwarded.push("--timings".to_string());
+        forwarded.push(t);
+    }
+    let sock = socket.unwrap_or_else(default_socket_path);
+    client_check(&sock, &forwarded, explicit_daemon)
+}
+
+fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
+    let mut socket = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(s) = a.strip_prefix("--socket=") {
+            socket = Some(PathBuf::from(s));
+        } else if a == "--socket" {
+            let next = it.next().ok_or("`--socket` needs a path")?;
+            socket = Some(PathBuf::from(next));
+        } else {
+            return Err(format!("unknown option `{a}`"));
+        }
+    }
+    Ok(socket.unwrap_or_else(default_socket_path))
+}
+
+/// Long-lived resident checking state shared by `heather daemon` and `heather watch`.
+///
+/// Thread-safe (`Sync`): concurrent `heather check` clients in `heather daemon`
+/// run in parallel over shared immutable prelude state, `Arc<Cache>` stores,
+/// and snapshot-merged `HotCache`s.
+pub struct ResidentState {
+    prelude_image: Arc<SemanticImage>,
+    prelude_len: usize,
+    prelude_hashes: Mutex<Option<Arc<Vec<Option<Hash>>>>>,
+    scan_cache: Mutex<loader::ResidentScanCache>,
+    /// Per canonical `cache_dir`: open verdict store + `(mtime, len)` of
+    /// `entries-v1.tsv` at last open/save so external edits/deletions reload cleanly.
+    caches: Mutex<HashMap<PathBuf, (Arc<Cache>, FileStamp)>>,
+    in_process_cache: Arc<Cache>,
+    /// Per cache scope (`Some(canonical_cache_dir)` for `--cache`, `None` for
+    /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
+    /// into their own store and never borrow from another cache directory.
+    hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    started_at: Instant,
+    requests: AtomicU64,
+    total_hot_hits: AtomicU64,
+    stamp: String,
+}
+
+impl ResidentState {
+    pub fn new() -> Result<Self, String> {
+        let elab = Elaborator::with_prelude().map_err(|e| format!("the prelude failed to check: {e}"))?;
+        let prelude_len = elab.psi().bindings.len();
+        let prelude_image = Arc::new(elab.semantic_image());
+        Ok(Self {
+            prelude_image,
+            prelude_len,
+            prelude_hashes: Mutex::new(None),
+            scan_cache: Mutex::new(loader::ResidentScanCache::default()),
+            caches: Mutex::new(HashMap::new()),
+            in_process_cache: Arc::new(Cache::in_process()),
+            hot_by_scope: Mutex::new(HashMap::new()),
+            started_at: Instant::now(),
+            requests: AtomicU64::new(0),
+            total_hot_hits: AtomicU64::new(0),
+            stamp: binary_stamp(),
+        })
+    }
+
+    pub fn status_line(&self) -> String {
+        let uptime = self.started_at.elapsed().as_secs();
+        let (hot_mods, prev_deltas) = {
+            let scopes = self.hot_by_scope.lock().unwrap();
+            let mods: usize = scopes.values().map(HotCache::len).sum();
+            let prev: usize = scopes.values().map(HotCache::previous_len).sum();
+            (mods, prev)
+        };
+        format!(
+            "running (pid {}, uptime {}s, requests {}, hot modules {}, previous deltas {}, total hot hits {}, semantics {})",
+            std::process::id(),
+            uptime,
+            self.requests.load(Ordering::Relaxed),
+            hot_mods,
+            prev_deltas,
+            self.total_hot_hits.load(Ordering::Relaxed),
+            SemanticsIdentity::current().short(),
+        )
+    }
+
+    /// Run one `heather check` request against the resident state.
+    /// Returns `(exit_code, stdout, stderr, watched_files)`.
+    pub fn run_check(
+        &self,
+        cwd: &Path,
+        args: &[String],
+        stdout_color: bool,
+        stderr_color: bool,
+    ) -> (u8, String, String, Vec<PathBuf>) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let mut out = String::new();
+        let mut err = String::new();
+        let mut watched = Vec::new();
+        let (opts, files) = match parse_check_args_in(args, cwd) {
+            Ok((opts, files)) if !files.is_empty() => (opts, files),
+            Ok(_) => {
+                let _ = writeln!(err, "{}", crate::USAGE);
+                return (2, out, err, watched);
+            }
+            Err(msg) => {
+                let _ = writeln!(err, "{}: {msg}", color::error_label(stderr_color));
+                let _ = writeln!(err, "{}", crate::USAGE);
+                return (2, out, err, watched);
+            }
+        };
+        if opts.timings.is_some() {
+            stats::enable();
+        }
+        if let Some(stats::Dest::File(path)) = &opts.timings {
+            let resolved = resolve_in(cwd, path);
+            if let Err(e) = stats::live_table(&resolved) {
+                let _ = writeln!(err, "timings: could not write: {e}");
+            }
+        }
+        let run_label = opts
+            .only
+            .as_ref()
+            .map(|names| format!("only={}", names.join(",")))
+            .unwrap_or_default();
+        let run_scope = opts
+            .timings
+            .as_ref()
+            .map(|_| stats::scope(stats::ScopeKind::Run, "", &run_label));
+
+        let cache_dir = resolve_in(cwd, &opts.cache_dir);
+        let cache_scope: Option<PathBuf> = opts.cache.then(|| {
+            cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.clone())
+        });
+        let entries_path = cache_dir.join("entries-v1.tsv");
+        let cache = cache_scope.as_ref().map(|key| {
+            let mut caches = self.caches.lock().unwrap();
+            let cur_stamp = file_stamp(&entries_path);
+            let reuse = caches
+                .get(key)
+                .is_some_and(|(_, saved_stamp)| *saved_stamp == cur_stamp);
+            let base = if reuse {
+                Arc::clone(&caches[key].0)
+            } else {
+                // Store missing, newly created, or modified externally: reload
+                // and drop any hot entries tied to this cache directory.
+                self.hot_by_scope.lock().unwrap().remove(&Some(key.clone()));
+                let (c, rejected) = Cache::open(cache_dir.clone());
+                if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+                    let _ = writeln!(err, "{msg}");
+                }
+                let arc = Arc::new(c);
+                let stamp_now = file_stamp(&entries_path);
+                caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
+                arc
+            };
+            Arc::new(base.fork())
+        });
+        let own = (!opts.cache).then(|| Arc::new(self.in_process_cache.fork()));
+        let mut hot = {
+            let mut scopes = self.hot_by_scope.lock().unwrap();
+            if scopes.len() > 16 && !scopes.contains_key(&cache_scope) {
+                scopes.clear();
+            }
+            scopes.entry(cache_scope.clone()).or_default().clone()
+        };
+        let mut hot_dirty = false;
+
+        let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+        let mut failed = false;
+
+        for path in &files {
+            let before = cache.as_ref().map(|c| c.counts());
+
+            let root_path = resolve_in(cwd, Path::new(path));
+            let search = search_for_path(&root_path, &opts.search);
+            let roots = match roots_for_path(&root_path, &search) {
+                Ok(roots) => roots,
+                Err(msg) => {
+                    let _ = writeln!(err, "{}: {msg}", color::error_label(stderr_color));
+                    return (2, out, err, watched);
+                }
+            };
+            let root_refs = roots.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+            let graph = {
+                let mut scan = self.scan_cache.lock().unwrap();
+                match loader::load_graph_cached(&root_refs, &search, &mut scan) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        let _ = writeln!(err, "{}: {}", color::error_label(stderr_color), e.msg);
+                        return (2, out, err, watched);
+                    }
+                }
+            };
+            let modules = &graph.graph.modules;
+            let raw_imports = &graph.graph.raw_imports;
+            let src_hashes = &graph.src_hashes;
+            for m in modules {
+                watched.push(m.path.clone());
+            }
+
+            let mut root_ok = true;
+            let only: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> = opts
+                .only
+                .iter()
+                .flatten()
+                .map(|spec| match spec.split_once("::") {
+                    Some((module, name)) if modules.iter().any(|m| m.name == module) => {
+                        (module.to_string(), name.to_string())
+                    }
+                    _ => (modules.last().map(|m| m.name.clone()).unwrap_or_default(), spec.clone()),
+                })
+                .fold(Default::default(), |mut map, (module, name)| {
+                    map.entry(module).or_default().insert(name);
+                    map
+                });
+
+            let base_hashes = self.prelude_hashes.lock().unwrap().clone();
+            let mut semantic = SemanticSession::new(opts.cache.then(|| cache_dir.clone()))
+                .with_base(Arc::clone(&self.prelude_image), self.prelude_len, base_hashes)
+                .retain_hot()
+                .with_freshness(opts.images)
+                .with_only(only);
+            if !opts.deny_axioms {
+                semantic = semantic.without_process_world();
+            }
+            if opts.expectations {
+                semantic = semantic.with_expectations();
+            }
+
+            let mut forced_items = 0;
+            let mut refusals_matched = 0;
+
+            let lint_profiles: Vec<heather_elab::LintProfile> =
+                modules.iter().map(|m| m.lint_profile_with(stdlib_dir.as_deref())).collect();
+            let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
+            let imports: Vec<Vec<String>> = modules
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let mut imps: Vec<String> = raw_imports[i]
+                        .iter()
+                        .filter(|d| modules[i..].iter().all(|later| later.name != **d))
+                        .cloned()
+                        .collect();
+                    let common = heather_elab::COMMON_MODULE;
+                    if common_at.is_some_and(|c| c < i)
+                        && m.name != common
+                        && !imps.iter().any(|d| d == common)
+                    {
+                        imps.push(common.to_string());
+                    }
+                    imps
+                })
+                .collect();
+            let position: HashMap<&str, usize> =
+                modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+
+            let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
+                for notice in &outcome.notices {
+                    let _ = writeln!(err, "{notice}");
+                }
+                forced_items += outcome.forced_items;
+                if blocked {
+                    root_ok = false;
+                    failed = true;
+                    return;
+                }
+                let mut hint = None;
+                let errs = if outcome.expected_refusals > 0 {
+                    refusals_matched += outcome.expected_refusals;
+                    outcome.errors
+                } else if opts.expectations {
+                    let verdict = expect::judge(&m.src, outcome.errors);
+                    refusals_matched += verdict.matched;
+                    verdict.errors
+                } else {
+                    let n = expect::count(&m.src);
+                    if n > 0 && !outcome.errors.is_empty() {
+                        hint = Some(n);
+                    }
+                    outcome.errors
+                };
+                let warns = outcome.warnings;
+                if !warns.is_empty() {
+                    let shown = display_path_in(&m.path, &root_path, path);
+                    for w in &warns {
+                        let _ = write!(
+                            err,
+                            "{}",
+                            color::diagnostic(
+                                &w.render_snippet(&m.src, &shown),
+                                color::Severity::Warning,
+                                stderr_color,
+                            )
+                        );
+                        let _ = writeln!(err);
+                    }
+                    let n = warns.len();
+                    let count = format!("{n} warning{}", if n == 1 { "" } else { "s" });
+                    let _ = writeln!(err, "{shown}: {}", color::warning_count(&count, stderr_color));
+                }
+                if errs.is_empty() {
+                    return;
+                }
+                root_ok = false;
+                failed = true;
+                let shown = display_path_in(&m.path, &root_path, path);
+                let mut distinct: Vec<(String, usize)> = Vec::new();
+                for e in &errs {
+                    let text = e.render_snippet(&m.src, &shown);
+                    match distinct.iter_mut().find(|(t, _)| *t == text) {
+                        Some((_, k)) => *k += 1,
+                        None => distinct.push((text, 1)),
+                    }
+                }
+                for (i, (text, k)) in distinct.iter().enumerate() {
+                    if i > 0 {
+                        let _ = writeln!(err);
+                    }
+                    let _ = write!(err, "{}", color::diagnostic(text, color::Severity::Error, stderr_color));
+                    if *k > 1 {
+                        let _ = writeln!(
+                            err,
+                            "  = this error was reported {k} times at this span, once per declaration elaborating it"
+                        );
+                    }
+                }
+                let n = distinct.len();
+                let count = format!("{n} error{}", if n == 1 { "" } else { "s" });
+                let _ = writeln!(err, "\n{shown}: {}", color::error_count(&count, stderr_color));
+                if let Some(n) = hint {
+                    let _ = writeln!(
+                        err,
+                        "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
+                        if n == 1 { "" } else { "s" },
+                    );
+                }
+            };
+
+            // Fast zero-elaborator resident sweep: resolve every module already
+            // hot in RAM (in topological order) without even instantiating the
+            // prelude `Elaborator` or spawning a thread pool.
+            let n = modules.len();
+            let mut outcomes: Vec<Option<(heather_cli::semantic::ModuleOutcome, bool)>> =
+                (0..n).map(|_| None).collect();
+            let mut done_flags = vec![false; n];
+            let mut total_done = 0usize;
+            let mut next_emit = 0usize;
+
+            if !opts.deny_axioms && opts.only.is_none() {
+                for i in 0..n {
+                    let deps_done = imports[i]
+                        .iter()
+                        .all(|d| position.get(d.as_str()).is_none_or(|&j| done_flags[j]));
+                    if !deps_done {
+                        continue;
+                    }
+                    if let Some(outcome) = semantic.try_resident_fast(
+                        &modules[i],
+                        lint_profiles[i],
+                        &imports[i],
+                        &src_hashes[i],
+                        opts.review,
+                        opts.meaning_check,
+                        &mut hot,
+                    ) {
+                        let blocked = semantic.blocked_by_import(&modules[i].name);
+                        outcomes[i] = Some((outcome, blocked));
+                        done_flags[i] = true;
+                        total_done += 1;
+                        while next_emit < n && outcomes[next_emit].is_some() {
+                            let (o, blk) = outcomes[next_emit].take().unwrap();
+                            emit_outcome(&modules[next_emit], o, blk);
+                            next_emit += 1;
+                        }
+                    }
+                }
+            }
+
+            let mut elab_opt: Option<Elaborator> = None;
+            if total_done < n || opts.deny_axioms {
+                let mut elab = self.prelude_image.elaborator();
+                elab.set_review_lints(opts.review);
+                elab.set_meaning_check(opts.meaning_check);
+                elab.set_kernel_workers(
+                    opts.kernel_workers
+                        .or_else(heather_elab::kernel_workers_from_env)
+                        .unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+                );
+                if let Some(c) = &own {
+                    c.begin_run();
+                    elab.set_gate(Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>);
+                }
+                if let Some(c) = &cache {
+                    c.begin_run();
+                    let store = Arc::clone(c) as Arc<dyn heather_elab::gate::KernelGate>;
+                    let gate: Arc<dyn heather_elab::gate::KernelGate> = match &opts.only {
+                        Some(names) => Arc::new(heather_elab::gate::Except::new(
+                            store,
+                            names.iter().map(|n| n.rsplit("::").next().unwrap_or(n).to_string()).collect(),
+                        )),
+                        None => store,
+                    };
+                    elab.set_gate(gate);
+                }
+
+                let missing_names: HashSet<&str> = (0..n)
+                    .filter(|&i| !done_flags[i])
+                    .map(|i| modules[i].name.as_str())
+                    .collect();
+                semantic.set_hot_previous(hot.previous_for(&missing_names));
+
+                let remaining_count = n - total_done;
+                let max_module_workers: usize = if opts.deny_axioms
+                    || opts.only.is_some()
+                    || remaining_count <= 1
+                    || opts.kernel_workers == Some(1)
+                {
+                    1
+                } else {
+                    std::env::var("HEATHER_MODULE_WORKERS")
+                        .ok()
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .map(|n| n.max(1))
+                        .unwrap_or_else(|| {
+                            std::thread::available_parallelism()
+                                .map_or(1, |n| n.get())
+                                .min(8)
+                        })
+                };
+
+                if max_module_workers > 1 {
+                    let total_budget = elab.kernel_workers().max(1);
+                    let mut remaining_deps = vec![0usize; n];
+                    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+                    for i in 0..n {
+                        if done_flags[i] {
+                            continue;
+                        }
+                        for d in &imports[i] {
+                            if let Some(&j) = position.get(d.as_str())
+                                && j != i
+                                && !done_flags[j]
+                            {
+                                remaining_deps[i] += 1;
+                                dependents[j].push(i);
+                            }
+                        }
+                    }
+                    let mut chain = vec![0usize; n];
+                    for i in (0..n).rev() {
+                        if done_flags[i] {
+                            continue;
+                        }
+                        chain[i] = modules[i].src.len()
+                            + dependents[i].iter().map(|&d| chain[d]).max().unwrap_or(0);
+                    }
+                    let mut ready_queue: Vec<usize> = (0..n)
+                        .filter(|&i| !done_flags[i] && remaining_deps[i] == 0)
+                        .collect();
+                    let mut in_flight = 0usize;
+                    let collect_timings = heather_elab::stats::collecting();
+
+                    std::thread::scope(|scope| {
+                        let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+                        while total_done < n {
+                            while in_flight < max_module_workers && !ready_queue.is_empty() {
+                                let pick_pos = if ready_queue.len() >= 2 {
+                                    ready_queue
+                                        .iter()
+                                        .enumerate()
+                                        .max_by_key(|&(_, &i)| (chain[i], std::cmp::Reverse(i)))
+                                        .map(|(pos, _)| pos)
+                                        .unwrap_or(0)
+                                } else {
+                                    0
+                                };
+                                let i = ready_queue.swap_remove(pick_pos);
+                                let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
+                                let worker_kw = (total_budget / wave).max(1);
+                                match semantic.prepare_parallel_resident(
+                                    &mut elab,
+                                    i,
+                                    &modules[i],
+                                    lint_profiles[i],
+                                    Some(&imports[i]),
+                                    Some(&src_hashes[i]),
+                                    Some(&mut hot),
+                                    worker_kw,
+                                ) {
+                                    heather_cli::semantic::ParallelPlan::Done(outcome) => {
+                                        let blocked = semantic.blocked_by_import(&modules[i].name);
+                                        outcomes[i] = Some((outcome, blocked));
+                                        done_flags[i] = true;
+                                        total_done += 1;
+                                        for &d in &dependents[i] {
+                                            remaining_deps[d] -= 1;
+                                            if remaining_deps[d] == 0 {
+                                                ready_queue.push(d);
+                                            }
+                                        }
+                                        while next_emit < n && outcomes[next_emit].is_some() {
+                                            let (o, blk) = outcomes[next_emit].take().unwrap();
+                                            emit_outcome(&modules[next_emit], o, blk);
+                                            next_emit += 1;
+                                        }
+                                    }
+                                    heather_cli::semantic::ParallelPlan::Serial => {
+                                        let outcome = semantic.check_resident(
+                                            &mut elab,
+                                            &modules[i],
+                                            lint_profiles[i],
+                                            Some(&imports[i]),
+                                            Some(&src_hashes[i]),
+                                            Some(&mut hot),
+                                        );
+                                        let blocked = semantic.blocked_by_import(&modules[i].name);
+                                        outcomes[i] = Some((outcome, blocked));
+                                        done_flags[i] = true;
+                                        total_done += 1;
+                                        for &d in &dependents[i] {
+                                            remaining_deps[d] -= 1;
+                                            if remaining_deps[d] == 0 {
+                                                ready_queue.push(d);
+                                            }
+                                        }
+                                        while next_emit < n && outcomes[next_emit].is_some() {
+                                            let (o, blk) = outcomes[next_emit].take().unwrap();
+                                            emit_outcome(&modules[next_emit], o, blk);
+                                            next_emit += 1;
+                                        }
+                                    }
+                                    heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
+                                        in_flight += 1;
+                                        let tx = tx.clone();
+                                        std::thread::Builder::new()
+                                            .name("module-worker".into())
+                                            .stack_size(16 * 1024 * 1024)
+                                            .spawn_scoped(scope, move || {
+                                                let done = prepared.execute(collect_timings);
+                                                let _ = tx.send(done);
+                                            })
+                                            .expect("spawn module worker");
+                                    }
+                                }
+                            }
+                            if total_done == n || in_flight == 0 {
+                                break;
+                            }
+                            let done = rx.recv().expect("module worker finished");
+                            in_flight -= 1;
+                            let idx = done.index;
+                            let outcome = semantic.commit_parallel(done);
+                            let blocked = semantic.blocked_by_import(&modules[idx].name);
+                            outcomes[idx] = Some((outcome, blocked));
+                            done_flags[idx] = true;
+                            total_done += 1;
+                            for &d in &dependents[idx] {
+                                remaining_deps[d] -= 1;
+                                if remaining_deps[d] == 0 {
+                                    ready_queue.push(d);
+                                }
+                            }
+                            while next_emit < n && outcomes[next_emit].is_some() {
+                                let (o, blk) = outcomes[next_emit].take().unwrap();
+                                emit_outcome(&modules[next_emit], o, blk);
+                                next_emit += 1;
+                            }
+                        }
+                    });
+                } else {
+                    for i in 0..n {
+                        if done_flags[i] {
+                            continue;
+                        }
+                        let m = &modules[i];
+                        let outcome = semantic.check_resident(
+                            &mut elab,
+                            m,
+                            lint_profiles[i],
+                            Some(&imports[i]),
+                            Some(&src_hashes[i]),
+                            Some(&mut hot),
+                        );
+                        let blocked = semantic.blocked_by_import(&m.name);
+                        outcomes[i] = Some((outcome, blocked));
+                        done_flags[i] = true;
+                        while next_emit < n && outcomes[next_emit].is_some() {
+                            let (o, blk) = outcomes[next_emit].take().unwrap();
+                            emit_outcome(&modules[next_emit], o, blk);
+                            next_emit += 1;
+                        }
+                    }
+                }
+                {
+                    let mut ph = self.prelude_hashes.lock().unwrap();
+                    if ph.is_none() {
+                        *ph = semantic.base_hashes();
+                    }
+                }
+                semantic.export_hot(&mut hot, opts.review, opts.meaning_check);
+                hot_dirty = true;
+                elab_opt = Some(elab);
+            }
+            self.total_hot_hits
+                .fetch_add(semantic.hot_hits() as u64, Ordering::Relaxed);
+
+            if root_ok && opts.only.is_some() {
+                let unmet = semantic.only_unmet();
+                if !unmet.is_empty() {
+                    root_ok = false;
+                    failed = true;
+                    let _ = writeln!(
+                        err,
+                        "{}: --only named {} that no module of the closure declares",
+                        color::error_label(stderr_color),
+                        unmet.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", "),
+                    );
+                }
+            }
+            if root_ok && opts.deny_axioms
+                && let Some(elab) = &elab_opt
+            {
+                let violations = elab.axiom_violations();
+                if !violations.is_empty() {
+                    root_ok = false;
+                    failed = true;
+                    for report in violations {
+                        let names = report
+                            .axioms
+                            .iter()
+                            .map(|a| a.axiom.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let _ = writeln!(
+                            err,
+                            "{}: `{}` depends on forbidden axiom{} {names}",
+                            color::error_label(stderr_color),
+                            report.target,
+                            if report.axioms.len() == 1 { "" } else { "s" },
+                        );
+                    }
+                }
+            }
+
+            write_summary_line(
+                &mut out,
+                path,
+                &opts,
+                root_ok,
+                forced_items,
+                refusals_matched,
+                &semantic,
+                cache.as_ref(),
+                before,
+                stdout_color,
+            );
+        }
+
+        drop(run_scope);
+        if let Some(dest) = &opts.timings {
+            let resolved_dest = match dest {
+                stats::Dest::File(p) => stats::Dest::File(resolve_in(cwd, p)),
+                stats::Dest::Stderr => stats::Dest::Stderr,
+            };
+            if let Err(e) = stats::dump(&resolved_dest, &stats::take_rows()) {
+                let _ = writeln!(err, "timings: could not write: {e}");
+            }
+        }
+        if hot_dirty {
+            let mut scopes = self.hot_by_scope.lock().unwrap();
+            scopes.entry(cache_scope.clone()).or_default().merge_from(hot);
+        }
+        if let Some(c) = &cache {
+            let mut caches = self.caches.lock().unwrap();
+            if let Err(e) = c.save() {
+                let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
+            } else if let Some(key) = &cache_scope {
+                // Re-key canonical cache_dir if `save()` just created it on disk.
+                let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.clone());
+                let stamp_now = file_stamp(&entries_path);
+                if canonical != *key {
+                    if let Some((arc, _)) = caches.remove(key) {
+                        caches.insert(canonical.clone(), (arc, stamp_now));
+                    }
+                    let mut scopes = self.hot_by_scope.lock().unwrap();
+                    if let Some(h) = scopes.remove(&Some(key.clone())) {
+                        scopes.entry(Some(canonical)).or_default().merge_from(h);
+                    }
+                } else if let Some((_, saved)) = caches.get_mut(key) {
+                    *saved = stamp_now;
+                }
+            }
+        }
+        watched.sort();
+        watched.dedup();
+        (if failed { 1 } else { 0 }, out, err, watched)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_summary_line(
+    out: &mut String,
+    path: &str,
+    opts: &Opts,
+    root_ok: bool,
+    forced_items: usize,
+    refusals_matched: usize,
+    semantic: &SemanticSession,
+    cache: Option<&Arc<Cache>>,
+    before: Option<heather_cache::Counts>,
+    stdout_color: bool,
+) {
+    let refusals = match refusals_matched {
+        0 => String::new(),
+        n => format!(", {n} expected refusal{} matched", if n == 1 { "" } else { "s" }),
+    };
+    if root_ok && opts.only.is_some() {
+        let _ = writeln!(
+            out,
+            "{path}: {} (only) — {} declaration{} elaborated for --only, {} replayed{refusals}",
+            color::success("ok", stdout_color),
+            forced_items,
+            if forced_items == 1 { "" } else { "s" },
+            semantic.replayed_items(),
+        );
+    } else if root_ok {
+        match (cache, before) {
+            (Some(c), Some(before)) => {
+                let n = c.counts().since(&before);
+                let relocated = match semantic.relocated() {
+                    0 => String::new(),
+                    k => format!(" ({k} moved onto a changed dependency world)"),
+                };
+                let relocated = match n.replay_hits {
+                    0 => relocated,
+                    k => format!("{relocated} ({k} vouched for whole)"),
+                };
+                let relocated = match semantic.hot_hits() {
+                    0 => relocated,
+                    k => format!("{relocated} ({k} resident)"),
+                };
+                let _ = writeln!(
+                    out,
+                    "{path}: {} (cache) — {} declaration{} kernel-checked, {} accepted \
+                     from cache, {} semantic module{} replayed{relocated}, {} declaration{} \
+                     replayed after an edit{refusals}",
+                    color::success("ok", stdout_color),
+                    n.checked,
+                    if n.checked == 1 { "" } else { "s" },
+                    n.hits,
+                    semantic.hits(),
+                    if semantic.hits() == 1 { "" } else { "s" },
+                    semantic.replayed_items(),
+                    if semantic.replayed_items() == 1 { "" } else { "s" },
+                );
+            }
+            _ if refusals_matched > 0 => {
+                let _ = writeln!(
+                    out,
+                    "{path}: {} — {}",
+                    color::success("ok", stdout_color),
+                    &refusals[2..],
+                );
+            }
+            _ => {
+                let _ = writeln!(out, "{path}: {}", color::success("ok", stdout_color));
+            }
+        }
+    }
+}
+
+fn resolve_in(cwd: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd.join(path)
+    }
+}
+
+fn display_path_in(module_path: &Path, root_path: &Path, root_arg: &str) -> String {
+    match root_path.canonicalize() {
+        Ok(c) if c == module_path => root_arg.to_string(),
+        Ok(c) if c.is_dir() => match module_path.strip_prefix(&c) {
+            Ok(rel) => Path::new(root_arg).join(rel).display().to_string(),
+            Err(_) => module_path.display().to_string(),
+        },
+        _ => module_path.display().to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wire framing (length-prefixed binary over Unix domain sockets)
+// ---------------------------------------------------------------------------
+
+fn write_u32(w: &mut impl Write, v: u32) -> std::io::Result<()> {
+    w.write_all(&v.to_le_bytes())
+}
+
+fn read_u32(r: &mut impl Read) -> std::io::Result<u32> {
+    let mut b = [0u8; 4];
+    r.read_exact(&mut b)?;
+    Ok(u32::from_le_bytes(b))
+}
+
+fn write_bytes(w: &mut impl Write, b: &[u8]) -> std::io::Result<()> {
+    write_u32(w, b.len() as u32)?;
+    w.write_all(b)
+}
+
+fn read_bytes(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
+    let len = read_u32(r)? as usize;
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)?;
+    Ok(buf)
+}
+
+fn write_str(w: &mut impl Write, s: &str) -> std::io::Result<()> {
+    write_bytes(w, s.as_bytes())
+}
+
+fn read_str(r: &mut impl Read) -> std::io::Result<String> {
+    let bytes = read_bytes(r)?;
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn write_response(w: &mut impl Write, code: u8, stdout: &str, stderr: &str) -> std::io::Result<()> {
+    w.write_all(MAGIC)?;
+    w.write_all(&[code])?;
+    write_str(w, stdout)?;
+    write_str(w, stderr)?;
+    w.flush()
+}
+
+fn read_response(r: &mut impl Read) -> std::io::Result<(u8, String, String)> {
+    let mut magic = [0u8; 5];
+    r.read_exact(&mut magic)?;
+    if &magic != MAGIC {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid daemon response magic",
+        ));
+    }
+    let mut code = [0u8; 1];
+    r.read_exact(&mut code)?;
+    let stdout = read_str(r)?;
+    let stderr = read_str(r)?;
+    Ok((code[0], stdout, stderr))
+}
+
+// ---------------------------------------------------------------------------
+// `heather daemon` server + client (Unix domain sockets)
+// ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+struct SocketGuard(PathBuf);
+
+#[cfg(unix)]
+impl Drop for SocketGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Entry point for `heather daemon [--socket <path>] [--idle-secs <n>] [status | stop]`.
+pub fn run_daemon(args: &[String]) -> ExitCode {
+    if let Some((sub, rest)) = args.split_first() {
+        if sub == "status" {
+            return client_status(rest);
+        }
+        if sub == "stop" {
+            return client_stop(rest);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("daemon: Unix domain sockets are required for `heather daemon`");
+        ExitCode::from(2)
+    }
+    #[cfg(unix)]
+    serve_unix(args)
+}
+
+#[cfg(unix)]
+fn serve_unix(args: &[String]) -> ExitCode {
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    let stderr_color = color::stderr_enabled();
+    let mut socket: Option<PathBuf> = None;
+    let mut idle_secs: u64 = DEFAULT_IDLE_SECS;
+    let mut quiet = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(s) = a.strip_prefix("--socket=") {
+            socket = Some(PathBuf::from(s));
+        } else if a == "--socket" {
+            let Some(next) = it.next() else {
+                eprintln!("{}: `--socket` needs a path", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            };
+            socket = Some(PathBuf::from(next));
+        } else if let Some(s) = a.strip_prefix("--idle-secs=") {
+            match s.parse::<u64>() {
+                Ok(n) => idle_secs = n,
+                Err(_) => {
+                    eprintln!("{}: `--idle-secs` needs an integer", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+            }
+        } else if a == "--idle-secs" {
+            match it.next().and_then(|s| s.parse::<u64>().ok()) {
+                Some(n) => idle_secs = n,
+                None => {
+                    eprintln!("{}: `--idle-secs` needs an integer", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+            }
+        } else if a == "--quiet" {
+            quiet = true;
+        } else {
+            eprintln!("{}: unknown option `{a}`", color::error_label(stderr_color));
+            return ExitCode::from(2);
+        }
+    }
+    let socket_path = socket.unwrap_or_else(default_socket_path);
+    if socket_path.exists() {
+        if UnixStream::connect(&socket_path).is_ok() {
+            if !quiet {
+                eprintln!(
+                    "{}: daemon is already running at {}",
+                    color::error_label(stderr_color),
+                    socket_path.display()
+                );
+            }
+            return ExitCode::from(if quiet { 0 } else { 2 });
+        }
+        let _ = std::fs::remove_file(&socket_path);
+    }
+    if let Some(parent) = socket_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let state = match ResidentState::new() {
+        Ok(s) => Arc::new(s),
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::internal_error_label(stderr_color));
+            return ExitCode::from(2);
+        }
+    };
+
+    let listener = match UnixListener::bind(&socket_path) {
+        Ok(l) => l,
+        Err(e) if quiet && e.kind() == std::io::ErrorKind::AddrInUse && UnixStream::connect(&socket_path).is_ok() => {
+            // Another concurrent auto-spawned daemon bound the socket first.
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!(
+                "{}: cannot bind {}: {e}",
+                color::error_label(stderr_color),
+                socket_path.display()
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let _guard = SocketGuard(socket_path.clone());
+    if !quiet {
+        eprintln!("heather daemon listening on {}", socket_path.display());
+    }
+
+    // Bounded concurrent client worker tracking (serves parallel clients such
+    // as `tests/library.rs`'s 4 folder workers concurrently on shared RAM state).
+    let max_workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(2, 8);
+    let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
+
+    // Zero-latency idle watchdog: main thread blocks directly in `accept()`;
+    // watchdog sleeps 10s at a time and sends REQ_STOP if idle past timeout.
+    let last_activity = Arc::new(Mutex::new(Instant::now()));
+    let shutting_down = Arc::new(AtomicBool::new(false));
+    if idle_secs > 0 {
+        let last = Arc::clone(&last_activity);
+        let stop_flag = Arc::clone(&shutting_down);
+        let workers_watch = Arc::clone(&workers);
+        let sock = socket_path.clone();
+        let timeout = Duration::from_secs(idle_secs);
+        std::thread::spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(10));
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let active = *workers_watch.0.lock().unwrap();
+                let elapsed = last.lock().unwrap().elapsed();
+                if active == 0 && elapsed >= timeout {
+                    if let Ok(mut stream) = UnixStream::connect(&sock) {
+                        let _ = stream.write_all(MAGIC);
+                        let _ = stream.write_all(&[REQ_STOP]);
+                        let _ = stream.flush();
+                    }
+                    break;
+                }
+            }
+        });
+    }
+
+    for incoming in listener.incoming() {
+        let mut stream = match incoming {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        *last_activity.lock().unwrap() = Instant::now();
+        let mut magic = [0u8; 5];
+        if stream.read_exact(&mut magic).is_err() || &magic != MAGIC {
+            continue;
+        }
+        let mut kind = [0u8; 1];
+        if stream.read_exact(&mut kind).is_err() {
+            continue;
+        }
+        match kind[0] {
+            REQ_STATUS => {
+                let line = format!("{}\n", state.status_line());
+                let _ = write_response(&mut stream, 0, &line, "");
+            }
+            REQ_STOP => {
+                let _ = write_response(&mut stream, 0, "stopped\n", "");
+                shutting_down.store(true, Ordering::Relaxed);
+                break;
+            }
+            REQ_CHECK => {
+                let Ok(client_stamp) = read_str(&mut stream) else { continue };
+                let Ok(cwd_str) = read_str(&mut stream) else { continue };
+                let mut colors = [0u8; 2];
+                if stream.read_exact(&mut colors).is_err() {
+                    continue;
+                }
+                let Ok(argc) = read_u32(&mut stream) else { continue };
+                let mut req_args = Vec::with_capacity(argc as usize);
+                let mut ok = true;
+                for _ in 0..argc {
+                    match read_str(&mut stream) {
+                        Ok(a) => req_args.push(a),
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
+                    continue;
+                }
+                if client_stamp != state.stamp {
+                    let _ = write_response(&mut stream, EXIT_STALE_BINARY, "", "");
+                    shutting_down.store(true, Ordering::Relaxed);
+                    break;
+                }
+                {
+                    let (lock, cvar) = &*workers;
+                    let mut active = lock.lock().unwrap();
+                    while *active >= max_workers {
+                        active = cvar.wait(active).unwrap();
+                    }
+                    *active += 1;
+                }
+                let state = Arc::clone(&state);
+                let last_activity = Arc::clone(&last_activity);
+                let workers_thread = Arc::clone(&workers);
+                let spawned = std::thread::Builder::new()
+                    .name("daemon-worker".into())
+                    .stack_size(16 * 1024 * 1024)
+                    .spawn(move || {
+                        struct ActiveGuard(Arc<(Mutex<usize>, Condvar)>);
+                        impl Drop for ActiveGuard {
+                            fn drop(&mut self) {
+                                let (lock, cvar) = &*self.0;
+                                let mut active = lock.lock().unwrap();
+                                *active -= 1;
+                                cvar.notify_all();
+                            }
+                        }
+                        let _active = ActiveGuard(workers_thread);
+                        let (code, stdout, stderr, _) = state.run_check(
+                            Path::new(&cwd_str),
+                            &req_args,
+                            colors[0] != 0,
+                            colors[1] != 0,
+                        );
+                        *last_activity.lock().unwrap() = Instant::now();
+                        let _ = write_response(&mut stream, code, &stdout, &stderr);
+                    });
+                if spawned.is_err() {
+                    let (lock, cvar) = &*workers;
+                    let mut active = lock.lock().unwrap();
+                    *active -= 1;
+                    cvar.notify_all();
+                }
+            }
+            _ => {}
+        }
+    }
+    // Wait for any in-flight check responses to flush before exiting.
+    {
+        let (lock, cvar) = &*workers;
+        let mut active = lock.lock().unwrap();
+        while *active > 0 {
+            active = cvar.wait(active).unwrap();
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(unix)]
+fn spawn_background_daemon(socket: &Path) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate heather binary: {e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("daemon")
+        .arg("--quiet")
+        .arg("--socket")
+        .arg(socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn().map_err(|e| format!("cannot start heather daemon: {e}"))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn connect_or_spawn(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
+    use std::os::unix::net::UnixStream;
+    if let Ok(stream) = UnixStream::connect(socket) {
+        return Ok(stream);
+    }
+    spawn_background_daemon(socket)?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(stream) = UnixStream::connect(socket) {
+            return Ok(stream);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("timed out waiting for heather daemon on {}", socket.display()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+fn send_check_request(
+    stream: &mut std::os::unix::net::UnixStream,
+    stamp: &str,
+    cwd: &str,
+    stdout_color: bool,
+    stderr_color: bool,
+    args: &[String],
+) -> std::io::Result<(u8, String, String)> {
+    let mut buf = Vec::with_capacity(256);
+    buf.extend_from_slice(MAGIC);
+    buf.push(REQ_CHECK);
+    write_str(&mut buf, stamp)?;
+    write_str(&mut buf, cwd)?;
+    buf.push(u8::from(stdout_color));
+    buf.push(u8::from(stderr_color));
+    write_u32(&mut buf, args.len() as u32)?;
+    for a in args {
+        write_str(&mut buf, a)?;
+    }
+    stream.write_all(&buf)?;
+    stream.flush()?;
+    read_response(stream)
+}
+
+fn client_check(socket: &Path, args: &[String], explicit: bool) -> Option<ExitCode> {
+    #[cfg(not(unix))]
+    {
+        let _ = (socket, args);
+        if explicit {
+            eprintln!("daemon: Unix domain sockets are required for `--daemon`");
+            Some(ExitCode::from(2))
+        } else {
+            None
+        }
+    }
+    #[cfg(unix)]
+    {
+        let stdout_color = color::stdout_enabled();
+        let stderr_color = color::stderr_enabled();
+        let cwd = match std::env::current_dir() {
+            Ok(d) => d.display().to_string(),
+            Err(e) => {
+                if explicit {
+                    eprintln!("{}: cannot read current directory: {e}", color::error_label(stderr_color));
+                    return Some(ExitCode::from(2));
+                }
+                return None;
+            }
+        };
+        let stamp = binary_stamp();
+        for attempt in 0..2 {
+            let mut stream = match connect_or_spawn(socket) {
+                Ok(s) => s,
+                Err(msg) => {
+                    if explicit {
+                        eprintln!("{}: {msg}", color::error_label(stderr_color));
+                        return Some(ExitCode::from(2));
+                    }
+                    // Implicit default daemon could not bind/connect (e.g. restricted sandbox):
+                    // fall back transparently to local in-process check.
+                    return None;
+                }
+            };
+            match send_check_request(&mut stream, &stamp, &cwd, stdout_color, stderr_color, args) {
+                Ok((EXIT_STALE_BINARY, _, _)) if attempt == 0 => {
+                    // Old daemon noticed binary mismatch and is exiting; wait briefly for socket unlink.
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while socket.exists() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    continue;
+                }
+                Ok((code, out, err)) => {
+                    if !out.is_empty() {
+                        let _ = std::io::stdout().write_all(out.as_bytes());
+                        let _ = std::io::stdout().flush();
+                    }
+                    if !err.is_empty() {
+                        let _ = std::io::stderr().write_all(err.as_bytes());
+                        let _ = std::io::stderr().flush();
+                    }
+                    return Some(ExitCode::from(code));
+                }
+                Err(_) if attempt == 0 => {
+                    // Daemon died mid-connect; retry once and auto-spawn.
+                    let _ = std::fs::remove_file(socket);
+                    continue;
+                }
+                Err(e) => {
+                    if explicit {
+                        eprintln!("{}: daemon communication failed: {e}", color::error_label(stderr_color));
+                        return Some(ExitCode::from(2));
+                    }
+                    return None;
+                }
+            }
+        }
+        if explicit { Some(ExitCode::from(2)) } else { None }
+    }
+}
+
+fn client_status(args: &[String]) -> ExitCode {
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("daemon: Unix domain sockets are required");
+        ExitCode::from(2)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::UnixStream;
+        let stderr_color = color::stderr_enabled();
+        let socket = match parse_socket_opt(args) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        };
+        let mut stream = match UnixStream::connect(&socket) {
+            Ok(s) => s,
+            Err(_) => {
+                println!("not running ({})", socket.display());
+                return ExitCode::from(1);
+            }
+        };
+        if stream.write_all(MAGIC).is_err()
+            || stream.write_all(&[REQ_STATUS]).is_err()
+            || stream.flush().is_err()
+        {
+            println!("not running ({})", socket.display());
+            return ExitCode::from(1);
+        }
+        match read_response(&mut stream) {
+            Ok((code, out, err)) => {
+                print!("{out}");
+                eprint!("{err}");
+                ExitCode::from(code)
+            }
+            Err(_) => {
+                println!("not running ({})", socket.display());
+                ExitCode::from(1)
+            }
+        }
+    }
+}
+
+fn client_stop(args: &[String]) -> ExitCode {
+    #[cfg(not(unix))]
+    {
+        let _ = args;
+        eprintln!("daemon: Unix domain sockets are required");
+        ExitCode::from(2)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::net::UnixStream;
+        let stderr_color = color::stderr_enabled();
+        let socket = match parse_socket_opt(args) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("{}: {msg}", color::error_label(stderr_color));
+                return ExitCode::from(2);
+            }
+        };
+        let mut stream = match UnixStream::connect(&socket) {
+            Ok(s) => s,
+            Err(_) => {
+                println!("not running ({})", socket.display());
+                return ExitCode::SUCCESS;
+            }
+        };
+        let _ = stream.write_all(MAGIC);
+        let _ = stream.write_all(&[REQ_STOP]);
+        let _ = stream.flush();
+        match read_response(&mut stream) {
+            Ok((code, out, err)) => {
+                print!("{out}");
+                eprint!("{err}");
+                ExitCode::from(code)
+            }
+            Err(_) => ExitCode::SUCCESS,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `heather watch` — in-process resident watch loop
+// ---------------------------------------------------------------------------
+
+type FileStamp = Option<(SystemTime, u64)>;
+
+fn file_stamp(path: &Path) -> FileStamp {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?;
+    Some((mtime, meta.len()))
+}
+
+pub fn run_watch(args: &[String]) -> ExitCode {
+    let stdout_color = color::stdout_enabled();
+    let stderr_color = color::stderr_enabled();
+    let mut interval_ms: u64 = 100;
+    let mut check_args = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if let Some(s) = a.strip_prefix("--interval-ms=") {
+            match s.parse::<u64>() {
+                Ok(n) if n > 0 => interval_ms = n,
+                _ => {
+                    eprintln!("{}: `--interval-ms` needs a positive integer", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if a == "--interval-ms" {
+            match args.get(i + 1).and_then(|s| s.parse::<u64>().ok()) {
+                Some(n) if n > 0 => {
+                    interval_ms = n;
+                    i += 2;
+                    continue;
+                }
+                _ => {
+                    eprintln!("{}: `--interval-ms` needs a positive integer", color::error_label(stderr_color));
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        check_args.push(a.clone());
+        i += 1;
+    }
+
+    let cwd = match std::env::current_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{}: cannot read current directory: {e}", color::error_label(stderr_color));
+            return ExitCode::from(2);
+        }
+    };
+    let state = match ResidentState::new() {
+        Ok(s) => s,
+        Err(msg) => {
+            eprintln!("{}: {msg}", color::internal_error_label(stderr_color));
+            return ExitCode::from(2);
+        }
+    };
+
+    let mut stamps: HashMap<PathBuf, FileStamp> = HashMap::new();
+    let poll = Duration::from_millis(interval_ms);
+    loop {
+        let t0 = Instant::now();
+        let (code, out, err, watched) = state.run_check(&cwd, &check_args, stdout_color, stderr_color);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        if !out.is_empty() {
+            print!("{out}");
+        }
+        if !err.is_empty() {
+            eprint!("{err}");
+        }
+        if code == 2 && watched.is_empty() {
+            return ExitCode::from(2);
+        }
+        eprintln!(
+            "[watch] finished in {elapsed_ms:.1} ms — watching {} file{} (Ctrl-C to stop)",
+            watched.len(),
+            if watched.len() == 1 { "" } else { "s" }
+        );
+        stamps.clear();
+        for p in watched {
+            stamps.insert(p.clone(), file_stamp(&p));
+        }
+        loop {
+            std::thread::sleep(poll);
+            let changed = stamps.iter().any(|(p, prev)| file_stamp(p) != *prev);
+            if changed {
+                // Brief debounce so atomic editor save-and-rename settles.
+                std::thread::sleep(Duration::from_millis(20));
+                break;
+            }
+        }
+    }
+}

@@ -2036,6 +2036,11 @@ impl Elaborator {
         self.policy.gate = Some(gate);
     }
 
+    /// The installed kernel gate oracle, if any.
+    pub fn gate(&self) -> Option<Arc<dyn gate::KernelGate>> {
+        self.policy.gate.clone()
+    }
+
     /// How many kernel worker threads a module's proof obligations are checked
     /// on (`docs/kernel/parallel-kernel-gate-design.md`).
     ///
@@ -2260,6 +2265,10 @@ impl Elaborator {
         self.policy.review_lints = on;
     }
 
+    pub fn review_lints(&self) -> bool {
+        self.policy.review_lints
+    }
+
     /// Check every structurally recursive `fn` against its source and refuse
     /// one whose compiled definition does not unfold to it (`meaning.rs`,
     /// issues/recursion-meaning-check.md). Off by default, where review mode
@@ -2267,6 +2276,10 @@ impl Elaborator {
     /// check --meaning-check` sets it.
     pub fn set_meaning_check(&mut self, on: bool) {
         self.policy.meaning_check = on;
+    }
+
+    pub fn meaning_check(&self) -> bool {
+        self.policy.meaning_check
     }
 
     /// Keep every theorem's proof from here on, for an exporter

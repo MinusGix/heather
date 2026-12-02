@@ -284,6 +284,14 @@ impl Store {
         self.dirty || self.used.is_some_and(|used| now.saturating_sub(used) >= REFRESH_SECS)
     }
 
+    /// Record that the store's dirty entries and timestamp have been flushed to
+    /// disk so a long-lived resident process does not rewrite the same file on
+    /// subsequent read-only requests.
+    pub fn mark_saved(&mut self, now: u64) {
+        self.dirty = false;
+        self.used = Some(now);
+    }
+
     /// Write the file at the current time. See [`Store::save_at`].
     pub fn save(&self, kernel_semantics: &str) -> std::io::Result<()> {
         self.save_at(kernel_semantics, now_secs())

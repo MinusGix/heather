@@ -304,7 +304,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                         None
                     } else {
                         let zero = self.vclo(self.arena.val(Val::Zero));
-                        let v = self.drive(Work::Apply(step, vec![zero, base]))?;
+                        let v = self.drive(Work::Apply2(step, zero, base))?;
                         let v = self.delta_whnf(v)?;
                         let Some(d) = self.read_datum(&v, NEST_LIMIT)? else {
                             return Ok(None);
@@ -803,10 +803,10 @@ impl<'a, 'v> Eval<'a, 'v> {
     fn transduce_apply(&mut self, step: &'v TmClo<'v>, args: &[&'v TmClo<'v>]) -> Res<&'v Val<'v>> {
         let ih = self.probe_var(slot::IH);
         let k = self.probe_var(slot::K);
-        let mut v = self.drive(Work::Apply(step, vec![k, ih]))?;
+        let mut v = self.drive(Work::Apply2(step, k, ih))?;
         for arg in args {
             let app = self.dummy_app(arg);
-            v = self.drive(Work::Elim(v, app))?;
+            v = self.elim(v, app)?;
         }
         self.delta_whnf(v)
     }
@@ -1342,7 +1342,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             self.frames.push(super::Frame::Elim(*app));
         }
         self.spend()?;
-        Ok(Work::Apply(step, vec![pred, ih]))
+        Ok(Work::Apply2(step, pred, ih))
     }
 
     /// Run the machine over the word (design §4.3): `width` bits taken off

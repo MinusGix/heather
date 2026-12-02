@@ -149,7 +149,7 @@ impl<'a, 'v> Eval<'a, 'v> {
     #[inline(never)]
     fn probe_apply(&mut self, step: &'v TmClo<'v>, k: &'v TmClo<'v>) -> Res<&'v Val<'v>> {
         let ih = self.probe_var(slot::IH);
-        let v = self.drive(Work::Apply(step, vec![k, ih]))?;
+        let v = self.drive(Work::Apply2(step, k, ih))?;
         self.delta_whnf(v)
     }
 
@@ -186,7 +186,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             }),
             arg,
         };
-        let value = self.drive(Work::Elim(fun, app))?;
+        let value = self.elim(fun, app)?;
         let value = self.delta_whnf(value)?;
         let (inc, tail) = self.strip_successors(value)?;
         let Val::Neutral(n) = &*tail else { return Ok(FoldClass::Opaque) };

@@ -87,7 +87,7 @@ impl GateItem<'_> {
 ///
 /// Both methods take `&self`: a gate is shared (`Rc`) and outlives any one
 /// elaborator, so mutable state belongs behind a `Cell`/`RefCell` of its own.
-pub trait KernelGate {
+pub trait KernelGate: Send + Sync {
     /// May the kernel gate be skipped for `item`, against the global context
     /// `psi` it would be checked in? `false` is always safe.
     fn admits(&self, psi: &GlobalCtx, item: &GateItem<'_>) -> bool;
@@ -156,6 +156,12 @@ pub trait KernelGate {
     /// [`Self::admits_statement`]; the same rule as [`Self::accepted`] holds
     /// for `unsealed`.
     fn statement_accepted(&self, _psi: &GlobalCtx, _binding: &heather_kernel::term::GlobalBinding, _unsealed: &[usize]) {}
+
+    /// Return a worker-local view of this gate that shares the underlying
+    /// verdict store and counters while keeping per-Ψ hashing state isolated.
+    fn fork_for_worker(&self) -> Option<Arc<dyn KernelGate>> {
+        None
+    }
 }
 
 /// A gate that never admits anything: the identity, useful as a control.
@@ -212,5 +218,10 @@ impl KernelGate for Except {
 
     fn statement_accepted(&self, psi: &GlobalCtx, binding: &heather_kernel::term::GlobalBinding, unsealed: &[usize]) {
         self.inner.statement_accepted(psi, binding, unsealed);
+    }
+
+    fn fork_for_worker(&self) -> Option<Arc<dyn KernelGate>> {
+        let inner = self.inner.fork_for_worker()?;
+        Some(Arc::new(Except { inner, names: self.names.clone() }))
     }
 }

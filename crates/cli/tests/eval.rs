@@ -1,9 +1,12 @@
 //! `heather eval`: a closed term's value printed, by type, and labelled as
 //! an evaluation (`crates/cli/src/eval.rs`). Each case is a subprocess over
-//! one small module, without a cache, so what it reads is what this build
-//! elaborates.
+//! one small module, sharing a private per-test-run cache populated once by
+//! this build so what it reads is always what this build elaborates without
+//! re-elaborating the seven stdlib imports on every case.
 
+use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 
 const SOURCE: &str = "import bool; import nat; import list; import option; import char; import string; import bitvec;\n\
     record Point { x: Nat, y: Nat }\n\
@@ -15,6 +18,39 @@ const SOURCE: &str = "import bool; import nat; import list; import option; impor
     fn first_positive(xs: List<Nat>) → Option<Nat> { match xs { Nil => None, Cons(x, rest) => match x { Zero => first_positive(rest), Succ(_) => Some(x) } } }\n\
     theorem square_of(n: Nat): ∃ m: Nat, m = n * n { Exists(n * n, refl) }\n\
     fn witnessed_squares(n: Nat) → List<Nat> { match n { Zero => [], Succ(k) => witnessed_squares(k) ++ [square_of(n).witness] } }\n";
+
+struct EvalFixture {
+    probe: PathBuf,
+    cache: PathBuf,
+}
+
+fn fixture() -> &'static EvalFixture {
+    static FIXTURE: OnceLock<EvalFixture> = OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("heather-eval-{}", std::process::id()));
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let probe = dir.join("eval_probe.hthr");
+        std::fs::write(&probe, SOURCE).unwrap();
+        // Warm this build's private cache once so subsequent subprocesses
+        // replay the module closure instead of cold-checking 7 stdlib modules.
+        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .arg("eval")
+            .arg(&probe)
+            .arg("0")
+            .arg("--cache-dir")
+            .arg(&cache)
+            .output()
+            .expect("warm eval fixture cache");
+        assert!(
+            out.status.success(),
+            "eval fixture warm-up failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        EvalFixture { probe, cache }
+    })
+}
 
 /// `heather eval` over [`SOURCE`] with `args` after the file: the exit
 /// code, stdout and stderr.
@@ -28,20 +64,18 @@ fn eval_reading(tag: &str, args: &[&str], reads: Option<&str>) -> (Option<i32>, 
 }
 
 /// [`eval`] with the environment variables `envs` set.
-fn eval_with<'a>(tag: &str, args: &[&str], envs: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Option<i32>, String, String) {
-    let dir = std::env::temp_dir().join(format!("heather-eval-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("eval_probe.hthr");
-    std::fs::write(&path, SOURCE).unwrap();
+fn eval_with<'a>(_tag: &str, args: &[&str], envs: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Option<i32>, String, String) {
+    let fx = fixture();
     let result = Command::new(env!("CARGO_BIN_EXE_heather"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .arg("eval")
-        .arg(&path)
+        .arg(&fx.probe)
         .args(args)
+        .arg("--cache-dir")
+        .arg(&fx.cache)
         .envs(envs)
         .output()
         .expect("run heather");
-    std::fs::remove_dir_all(dir).unwrap();
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     (result.status.code(), text(&result.stdout), text(&result.stderr))
 }

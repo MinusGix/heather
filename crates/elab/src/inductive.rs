@@ -29,7 +29,7 @@ use heather_kernel::rc::{Mark, Rc};
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
-use heather_kernel::term::{LocalCtx, LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{LocalSubst, LocalVar, Term, Type};
 use heather_syntax::{Arm, ClassRef, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
 
 use crate::names::{NameKind, Scope, qkey};
@@ -654,47 +654,218 @@ pub(crate) fn split_width(name: &str) -> Option<(&str, heather_numeral::Numeral)
     Some((family, width.parse::<u64>().ok().map(heather_numeral::Numeral::from_u64)?))
 }
 
+#[inline]
+fn is_code_former(t: &Term) -> bool {
+    matches!(
+        t,
+        Term::TmNat
+            | Term::TmTy(_)
+            | Term::TmPi { .. }
+            | Term::TmId { .. }
+            | Term::TmSigma { .. }
+            | Term::TmUnit { .. }
+            | Term::TmEmpty { .. }
+            | Term::TmSum { .. }
+            | Term::TmW { .. }
+            | Term::TmVec { .. }
+            | Term::TmFin { .. }
+            | Term::TmWf { .. }
+            | Term::TmM { .. }
+            | Term::TmDVec { .. }
+            | Term::TmIWf { .. }
+            | Term::TmSEq { .. }
+    )
+}
+
+/// One head decode step for `Type::El { tm, .. }`, matching `reduce.rs`'s
+/// `step_type_frame` for the 16 canonical code formers directly without
+/// constructing `LocalCtx`/`Frames` or looping (every output is non-`El`).
+fn decode_one_step(tm: &Term) -> Option<Type> {
+    Some(match tm {
+        Term::TmNat => Type::Nat,
+        Term::TmTy(l) => Type::Ty(l.clone()),
+        Term::TmPi {
+            dom_level,
+            cod_level,
+            dom,
+            cod,
+        } => Type::Pi {
+            dom_level: dom_level.clone(),
+            cod_level: cod_level.clone(),
+            dom: Rc::new(Type::El {
+                level: dom_level.clone(),
+                tm: Rc::clone(dom),
+            }),
+            cod: Rc::new(Type::El {
+                level: cod_level.clone(),
+                tm: Rc::clone(cod),
+            }),
+        },
+        Term::TmId {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::Id {
+            level: l.clone(),
+            ty: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(ty),
+            }),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSigma {
+            fst_level,
+            snd_level,
+            fst,
+            snd,
+        } => Type::Sigma {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst: Rc::new(Type::El {
+                level: fst_level.clone(),
+                tm: Rc::clone(fst),
+            }),
+            snd: Rc::new(Type::El {
+                level: snd_level.clone(),
+                tm: Rc::clone(snd),
+            }),
+        },
+        Term::TmUnit { level } => Type::Unit {
+            level: level.clone(),
+        },
+        Term::TmEmpty { level } => Type::Empty {
+            level: level.clone(),
+        },
+        Term::TmSEq {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::SEq {
+            level: l.clone(),
+            ty: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(ty),
+            }),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSum {
+            lhs_level,
+            rhs_level,
+            lhs,
+            rhs,
+        } => Type::Sum {
+            lhs_level: lhs_level.clone(),
+            rhs_level: rhs_level.clone(),
+            lhs: Rc::new(Type::El {
+                level: lhs_level.clone(),
+                tm: Rc::clone(lhs),
+            }),
+            rhs: Rc::new(Type::El {
+                level: rhs_level.clone(),
+                tm: Rc::clone(rhs),
+            }),
+        },
+        Term::TmW {
+            shape_level,
+            pos_level,
+            shape,
+            pos,
+        } => Type::W {
+            shape_level: shape_level.clone(),
+            pos_level: pos_level.clone(),
+            shape: Rc::new(Type::El {
+                level: shape_level.clone(),
+                tm: Rc::clone(shape),
+            }),
+            pos: Rc::new(Type::El {
+                level: pos_level.clone(),
+                tm: Rc::clone(pos),
+            }),
+        },
+        Term::TmVec {
+            level: l,
+            elem,
+            len,
+        } => Type::Vec {
+            level: l.clone(),
+            elem: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(elem),
+            }),
+            len: Rc::clone(len),
+        },
+        Term::TmFin { len } => Type::Fin {
+            len: Rc::clone(len),
+        },
+        Term::TmWf {
+            level: l,
+            shape,
+            arity,
+        } => Type::Wf {
+            level: l.clone(),
+            shape: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(shape),
+            }),
+            arity: Rc::clone(arity),
+        },
+        Term::TmDVec {
+            level: l,
+            len,
+            fam,
+        } => Type::DVec {
+            level: l.clone(),
+            len: Rc::clone(len),
+            fam: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(fam),
+            }),
+        },
+        Term::TmIWf {
+            level: l,
+            idx_level,
+            idx,
+            shape,
+            arity,
+            out,
+            child,
+            index,
+        } => Type::IWf {
+            sig: Rc::new(heather_kernel::term::iwf_sig_of_code(
+                l, idx_level, idx, shape, arity, out, child,
+            )),
+            index: Rc::clone(index),
+        },
+        Term::TmM {
+            level: l,
+            pos_level,
+            idx_level,
+            idx,
+            shape,
+            pos,
+            next,
+            index,
+        } => Type::M {
+            sig: Rc::new(heather_kernel::term::m_sig_of_code(
+                l, pos_level, idx_level, idx, shape, pos, next,
+            )),
+            index: Rc::clone(index),
+        },
+        _ => return None,
+    })
+}
+
 pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
-    fn is_code_former(t: &Term) -> bool {
-        matches!(
-            t,
-            Term::TmNat
-                | Term::TmTy(_)
-                | Term::TmPi { .. }
-                | Term::TmId { .. }
-                | Term::TmSigma { .. }
-                | Term::TmUnit { .. }
-                | Term::TmEmpty { .. }
-                | Term::TmSum { .. }
-                | Term::TmW { .. }
-                | Term::TmVec { .. }
-                | Term::TmFin { .. }
-                | Term::TmWf { .. }
-                | Term::TmM { .. }
-                | Term::TmDVec { .. }
-                | Term::TmIWf { .. }
-                | Term::TmSEq { .. }
-        )
+    if let Type::El { tm, .. } = t
+        && let Some(next) = decode_one_step(tm)
+    {
+        return Cow::Owned(next);
     }
-    // Asked of every node `decode_deep` walks, and nearly none is one.
-    if !matches!(t, Type::El { tm, .. } if is_code_former(tm)) {
-        return Cow::Borrowed(t);
-    }
-    let empty = LocalCtx::nil();
-    let mut cur = Cow::Borrowed(t);
-    loop {
-        let next = match &*cur {
-            Type::El { tm, .. } if is_code_former(tm) => {
-                match heather_kernel::reduce::step_type(&cur, &empty) {
-                    Ok(Some(next)) => next,
-                    Ok(None) | Err(_) => break,
-                }
-            }
-            _ => break,
-        };
-        cur = Cow::Owned(next);
-    }
-    cur
+    Cow::Borrowed(t)
 }
 
 /// [`decoded`] pushed through every **type** component: the fully inline
@@ -724,26 +895,310 @@ pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
 /// dags whose components earlier annotations already asked about. `None`
 /// is a function of the type alone (`decoded` steps in the empty context
 /// and reads no declaration), so a component that answered it is marked
-/// ([`Mark::DECODED`], in the node's head) and not walked again. A
-/// component that did change is not marked and is decoded again at its
-/// next emission, as before: what is saved is the walk of everything
-/// around it.
+/// ([`Mark::DECODED`], in the node's head) and not walked again. Code
+/// formers (`is_code_former(tm)`) are decoded directly in a single pass
+/// without allocating intermediate `Type::El` wrappers and memoized by
+/// `Rc<Term>` pointer per call and in a bounded per-thread cache.
+type DecodeMemo =
+    std::collections::HashMap<usize, Option<Rc<Type>>, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+type CodeDecodeMemo =
+    std::collections::HashMap<usize, Rc<Type>, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+
+/// Bounded per-thread cache of direct 1-pass `decode_code_term` for shared
+/// code-former `Rc<Term>` nodes. None of the 16 canonical code formers reads
+/// the enclosing `El` level, scope, or Ψ, so the deeply decoded `Rc<Type>`
+/// (marked [`Mark::DECODED`]) is a pure function of the code `Rc<Term>`.
+struct DecodeCodeCache {
+    entries: std::collections::HashMap<
+        usize,
+        (Rc<Term>, Rc<Type>),
+        std::hash::BuildHasherDefault<crate::layered::WordHasher>,
+    >,
+}
+
+impl DecodeCodeCache {
+    const BOUND: usize = 1 << 9;
+
+    fn new() -> Self {
+        Self {
+            entries: Default::default(),
+        }
+    }
+
+    fn get(&self, key: usize) -> Option<Rc<Type>> {
+        self.entries.get(&key).map(|(_, v)| Rc::clone(v))
+    }
+
+    fn insert(&mut self, key: usize, tm: &Rc<Term>, out: &Rc<Type>) {
+        if self.entries.len() >= Self::BOUND {
+            self.entries.clear();
+        }
+        self.entries.insert(key, (Rc::clone(tm), Rc::clone(out)));
+    }
+}
+
+thread_local! {
+    static DECODE_CODE_CACHE: std::cell::RefCell<DecodeCodeCache> =
+        std::cell::RefCell::new(DecodeCodeCache::new());
+}
+
 pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
-    let head = decoded(t);
-    let changed_head = matches!(head, Cow::Owned(_));
-    let or = |orig: &Rc<Type>, new: Option<Type>| match new {
-        Some(t) => Rc::new(t),
-        None => Rc::clone(orig),
-    };
-    let rebuilt = match &*head {
+    let mut memo: Option<DecodeMemo> = None;
+    let mut code_memo: Option<CodeDecodeMemo> = None;
+    decode_deep_inner(t, &mut memo, &mut code_memo)
+}
+
+/// Deeply decode `El(level, tm)` directly into a [`Mark::DECODED`] `Rc<Type>`
+/// without allocating an intermediate `Type::El` wrapper when `tm` is a code
+/// former.
+pub(crate) fn decode_code_deep(level: &Level, tm: &Rc<Term>) -> Rc<Type> {
+    if is_code_former(tm) {
+        let mut memo: Option<DecodeMemo> = None;
+        let mut code_memo: Option<CodeDecodeMemo> = None;
+        return decode_code_former_rc(tm, &mut memo, &mut code_memo);
+    }
+    let rc = Rc::new(Type::El {
+        level: level.clone(),
+        tm: Rc::clone(tm),
+    });
+    Rc::mark(&rc, Mark::DECODED);
+    rc
+}
+
+/// Direct 1-pass deep decode of a canonical code former `tm` (`is_code_former(tm)`).
+/// Avoids allocating intermediate `Type::El` wrappers for recursive code children
+/// while matching `decoded` + `decode_deep_inner` exactly on every former.
+fn decode_code_term(
+    tm: &Term,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Type {
+    match tm {
+        Term::TmNat => Type::Nat,
+        Term::TmTy(l) => Type::Ty(l.clone()),
+        Term::TmUnit { level } => Type::Unit {
+            level: level.clone(),
+        },
+        Term::TmEmpty { level } => Type::Empty {
+            level: level.clone(),
+        },
+        Term::TmFin { len } => Type::Fin {
+            len: Rc::clone(len),
+        },
+        Term::TmPi {
+            dom_level,
+            cod_level,
+            dom,
+            cod,
+        } => Type::Pi {
+            dom_level: dom_level.clone(),
+            cod_level: cod_level.clone(),
+            dom: decode_code_child(dom_level, dom, memo, code_memo),
+            cod: decode_code_child(cod_level, cod, memo, code_memo),
+        },
+        Term::TmSigma {
+            fst_level,
+            snd_level,
+            fst,
+            snd,
+        } => Type::Sigma {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst: decode_code_child(fst_level, fst, memo, code_memo),
+            snd: decode_code_child(snd_level, snd, memo, code_memo),
+        },
+        Term::TmSum {
+            lhs_level,
+            rhs_level,
+            lhs,
+            rhs,
+        } => Type::Sum {
+            lhs_level: lhs_level.clone(),
+            rhs_level: rhs_level.clone(),
+            lhs: decode_code_child(lhs_level, lhs, memo, code_memo),
+            rhs: decode_code_child(rhs_level, rhs, memo, code_memo),
+        },
+        Term::TmVec {
+            level: l,
+            elem,
+            len,
+        } => Type::Vec {
+            level: l.clone(),
+            elem: decode_code_child(l, elem, memo, code_memo),
+            len: Rc::clone(len),
+        },
+        Term::TmWf {
+            level: l,
+            shape,
+            arity,
+        } => Type::Wf {
+            level: l.clone(),
+            shape: decode_code_child(l, shape, memo, code_memo),
+            arity: match decode_arity_deep(arity, memo, code_memo) {
+                Some(a) => Rc::new(a),
+                None => Rc::clone(arity),
+            },
+        },
+        Term::TmId {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::Id {
+            level: l.clone(),
+            ty: decode_code_child(l, ty, memo, code_memo),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSEq {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::SEq {
+            level: l.clone(),
+            ty: decode_code_child(l, ty, memo, code_memo),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        // `decode_deep_inner` does not descend into W/DVec/IWf/M components,
+        // so these decode one level only, keeping their child `El` wrappers.
+        Term::TmW {
+            shape_level,
+            pos_level,
+            shape,
+            pos,
+        } => Type::W {
+            shape_level: shape_level.clone(),
+            pos_level: pos_level.clone(),
+            shape: Rc::new(Type::El {
+                level: shape_level.clone(),
+                tm: Rc::clone(shape),
+            }),
+            pos: Rc::new(Type::El {
+                level: pos_level.clone(),
+                tm: Rc::clone(pos),
+            }),
+        },
+        Term::TmDVec {
+            level: l,
+            len,
+            fam,
+        } => Type::DVec {
+            level: l.clone(),
+            len: Rc::clone(len),
+            fam: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(fam),
+            }),
+        },
+        Term::TmIWf {
+            level: l,
+            idx_level,
+            idx,
+            shape,
+            arity,
+            out,
+            child,
+            index,
+        } => Type::IWf {
+            sig: Rc::new(heather_kernel::term::iwf_sig_of_code(
+                l, idx_level, idx, shape, arity, out, child,
+            )),
+            index: Rc::clone(index),
+        },
+        Term::TmM {
+            level: l,
+            pos_level,
+            idx_level,
+            idx,
+            shape,
+            pos,
+            next,
+            index,
+        } => Type::M {
+            sig: Rc::new(heather_kernel::term::m_sig_of_code(
+                l, pos_level, idx_level, idx, shape, pos, next,
+            )),
+            index: Rc::clone(index),
+        },
+        _ => unreachable!("decode_code_term called on non-code term"),
+    }
+}
+
+#[inline]
+fn decode_code_child(
+    level: &Level,
+    tm: &Rc<Term>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Rc<Type> {
+    if is_code_former(tm) {
+        return decode_code_former_rc(tm, memo, code_memo);
+    }
+    let rc = Rc::new(Type::El {
+        level: level.clone(),
+        tm: Rc::clone(tm),
+    });
+    Rc::mark(&rc, Mark::DECODED);
+    rc
+}
+
+fn decode_code_former_rc(
+    tm: &Rc<Term>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Rc<Type> {
+    let shared = Rc::strong_count(tm) > 1;
+    let key = Rc::as_ptr(tm) as usize;
+    if shared {
+        if let Some(m) = code_memo.as_ref()
+            && let Some(hit) = m.get(&key)
+        {
+            return Rc::clone(hit);
+        }
+        if let Some(hit) = DECODE_CODE_CACHE.with(|c| c.borrow().get(key)) {
+            if let Some(m) = code_memo.as_mut() {
+                m.insert(key, Rc::clone(&hit));
+            }
+            return hit;
+        }
+    }
+    let rc = Rc::new(decode_code_term(tm, memo, code_memo));
+    Rc::mark(&rc, Mark::DECODED);
+    if shared {
+        code_memo
+            .get_or_insert_with(CodeDecodeMemo::default)
+            .insert(key, Rc::clone(&rc));
+        DECODE_CODE_CACHE.with(|c| c.borrow_mut().insert(key, tm, &rc));
+    }
+    rc
+}
+
+fn decode_deep_inner(
+    t: &Type,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Type> {
+    if let Type::El { tm, .. } = t
+        && is_code_former(tm)
+    {
+        if Rc::strong_count(tm) > 1 {
+            let rc = decode_code_former_rc(tm, memo, code_memo);
+            return Some((*rc).clone());
+        }
+        return Some(decode_code_term(tm, memo, code_memo));
+    }
+    let or = |orig: &Rc<Type>, new: Option<Rc<Type>>| new.unwrap_or_else(|| Rc::clone(orig));
+    match t {
         Type::Pi {
             dom_level,
             cod_level,
             dom,
             cod,
         } => {
-            let nd = decode_deep_rc(dom);
-            let nc = decode_deep_rc(cod);
+            let nd = decode_deep_rc(dom, memo, code_memo);
+            let nc = decode_deep_rc(cod, memo, code_memo);
             (nd.is_some() || nc.is_some()).then(|| Type::Pi {
                 dom_level: dom_level.clone(),
                 cod_level: cod_level.clone(),
@@ -757,8 +1212,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             fst,
             snd,
         } => {
-            let nf = decode_deep_rc(fst);
-            let ns = decode_deep_rc(snd);
+            let nf = decode_deep_rc(fst, memo, code_memo);
+            let ns = decode_deep_rc(snd, memo, code_memo);
             (nf.is_some() || ns.is_some()).then(|| Type::Sigma {
                 fst_level: fst_level.clone(),
                 snd_level: snd_level.clone(),
@@ -772,8 +1227,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             lhs,
             rhs,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
+            let nl = decode_deep_rc(lhs, memo, code_memo);
+            let nr = decode_deep_rc(rhs, memo, code_memo);
             (nl.is_some() || nr.is_some()).then(|| Type::Sum {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
@@ -781,9 +1236,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
                 rhs: or(rhs, nr),
             })
         }
-        Type::Vec { level, elem, len } => decode_deep_rc(elem).map(|ne| Type::Vec {
+        Type::Vec { level, elem, len } => decode_deep_rc(elem, memo, code_memo).map(|ne| Type::Vec {
             level: level.clone(),
-            elem: Rc::new(ne),
+            elem: ne,
             len: Rc::clone(len),
         }),
         Type::Wf {
@@ -791,13 +1246,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             shape,
             arity,
         } => {
-            // The arity goes with the shape: its constant case tree's `Case`
-            // annotations are the shape's own components, and a respell
-            // downstream (`respell_ty_deep`'s `Wf` arm) treats the two as one
-            // spelling, so a decoded shape over literal-spelled annotations
-            // would be the very mismatch that arm exists to avoid.
-            let ns = decode_deep_rc(shape);
-            let na = decode_arity_deep(arity);
+            let ns = decode_deep_rc(shape, memo, code_memo);
+            let na = decode_arity_deep(arity, memo, code_memo);
             (ns.is_some() || na.is_some()).then(|| Type::Wf {
                 level: level.clone(),
                 shape: or(shape, ns),
@@ -812,9 +1262,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::Id {
+        } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::Id {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
@@ -823,42 +1273,70 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::SEq {
+        } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::SEq {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
-        Type::Squash { level, ty } => decode_deep_rc(ty).map(|nt| Type::Squash {
+        Type::Squash { level, ty } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::Squash {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
         }),
         _ => None,
-    };
-    match (rebuilt, changed_head) {
-        (Some(t), _) => Some(t),
-        (None, true) => Some(head.into_owned()),
-        (None, false) => None,
     }
 }
 
-/// [`decode_deep`] of a shared component, answered from its mark when it
-/// has one.
-fn decode_deep_rc(t: &Rc<Type>) -> Option<Type> {
+/// [`decode_deep`] of a shared component, answered from its mark or per-call
+/// DAG memo when already visited; newly decoded outputs are marked
+/// [`Mark::DECODED`] immediately since [`decode_deep`] is idempotent.
+fn decode_deep_rc(
+    t: &Rc<Type>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Rc<Type>> {
     if Rc::marked(t, Mark::DECODED) {
         return None;
     }
-    let new = decode_deep(t);
-    if new.is_none() {
-        Rc::mark(t, Mark::DECODED);
+    if let Type::El { tm, .. } = &**t
+        && is_code_former(tm)
+    {
+        return Some(decode_code_former_rc(tm, memo, code_memo));
     }
-    new
+    let shared = Rc::strong_count(t) > 1;
+    let key = Rc::as_ptr(t) as usize;
+    if shared
+        && let Some(m) = memo.as_ref()
+        && let Some(hit) = m.get(&key)
+    {
+        return hit.as_ref().map(Rc::clone);
+    }
+    let out = match decode_deep_inner(t, memo, code_memo) {
+        None => {
+            Rc::mark(t, Mark::DECODED);
+            None
+        }
+        Some(ty) => {
+            let rc = Rc::new(ty);
+            Rc::mark(&rc, Mark::DECODED);
+            Some(rc)
+        }
+    };
+    if shared {
+        memo.get_or_insert_with(DecodeMemo::default)
+            .insert(key, out.as_ref().map(Rc::clone));
+    }
+    out
 }
 
 /// [`decode_deep`] over the `Case` annotations of a `Wf` arity's constant
 /// case tree (the form `lower_arity` writes); any other term is left as it
 /// is. `None` when nothing changed.
-fn decode_arity_deep(t: &Term) -> Option<Term> {
+fn decode_arity_deep(
+    t: &Term,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Term> {
     match t {
         Term::Case {
             lhs_level,
@@ -871,10 +1349,10 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
             case_r,
             scrut,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
-            let cl = decode_arity_deep(case_l);
-            let cr = decode_arity_deep(case_r);
+            let nl = decode_deep_rc(lhs, memo, code_memo);
+            let nr = decode_deep_rc(rhs, memo, code_memo);
+            let cl = decode_arity_deep(case_l, memo, code_memo);
+            let cr = decode_arity_deep(case_r, memo, code_memo);
             if nl.is_none() && nr.is_none() && cl.is_none() && cr.is_none() {
                 return None;
             }
@@ -882,15 +1360,15 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
                 motive_level: motive_level.clone(),
-                lhs: nl.map_or_else(|| Rc::clone(lhs), Rc::new),
-                rhs: nr.map_or_else(|| Rc::clone(rhs), Rc::new),
+                lhs: nl.unwrap_or_else(|| Rc::clone(lhs)),
+                rhs: nr.unwrap_or_else(|| Rc::clone(rhs)),
                 motive: Rc::clone(motive),
                 case_l: cl.map_or_else(|| Rc::clone(case_l), Rc::new),
                 case_r: cr.map_or_else(|| Rc::clone(case_r), Rc::new),
                 scrut: Rc::clone(scrut),
             })
         }
-        Term::Succ(p) => decode_arity_deep(p).map(|np| Term::Succ(Rc::new(np))),
+        Term::Succ(p) => decode_arity_deep(p, memo, code_memo).map(|np| Term::Succ(Rc::new(np))),
         _ => None,
     }
 }

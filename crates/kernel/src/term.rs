@@ -457,7 +457,20 @@ pub enum Type {
 /// that long, and a bound keeps a thread's table small.
 const INTERNED_LOCAL_VARS: u32 = 4096;
 
+/// Fast fixed-size prefix of interned local variables: no `RefCell` borrow, no
+/// `Vec` indirection, no growth check on the 99.9% path (`i < 64`).
+const FAST_LOCAL_VARS: usize = 64;
+
 thread_local! {
+    static FAST_VAR_LEAVES: [Rc<Term>; FAST_LOCAL_VARS] = std::array::from_fn(|i| {
+        let idx = i as u32;
+        let uses = if idx < crate::rc::USES_BITS { 1u64 << idx } else { 0 };
+        Rc::new_with_head(
+            Term::Var(LocalVar(idx)),
+            crate::rc::Head::with_parts(Some((idx + 1, false, uses)), Some(0)),
+        )
+    });
+
     /// This thread's shared `Var(i)` leaves, grown on demand up to
     /// [`INTERNED_LOCAL_VARS`]. Per thread so that the kernel workers do not
     /// contend on one refcount per index; a leaf is an ordinary `Rc` and may
@@ -472,9 +485,23 @@ impl Term {
     /// identity is only ever read by memos that already key on the scope
     /// (typing), answer leaves before their table (bounds), or skip leaves
     /// (substitution, `subst.rs` §Keeping a shared DAG shared).
+    #[inline]
     pub fn var_rc(i: u32) -> Rc<Term> {
+        if (i as usize) < FAST_LOCAL_VARS {
+            return FAST_VAR_LEAVES.with(|leaves| Rc::clone(&leaves[i as usize]));
+        }
+        Self::var_rc_slow(i)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn var_rc_slow(i: u32) -> Rc<Term> {
         if i >= INTERNED_LOCAL_VARS {
-            return Rc::new(Term::Var(LocalVar(i)));
+            let uses = if i < crate::rc::USES_BITS { 1u64 << i } else { 0 };
+            return Rc::new_with_head(
+                Term::Var(LocalVar(i)),
+                crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses)), Some(0)),
+            );
         }
         LOCAL_VAR_LEAVES.with(|leaves| {
             let mut leaves = leaves.borrow_mut();
@@ -486,6 +513,11 @@ impl Term {
     /// `[Var(m - 1), …, Var(0)]`: the payloads of `id(Γ)` for `|Γ| = m`,
     /// one table borrow for all of them.
     pub fn var_rcs_descending(m: u32) -> Vec<Rc<Term>> {
+        if (m as usize) <= FAST_LOCAL_VARS {
+            return FAST_VAR_LEAVES.with(|leaves| {
+                leaves[..m as usize].iter().rev().cloned().collect()
+            });
+        }
         if m > INTERNED_LOCAL_VARS {
             return (0..m).map(|j| Term::var_rc(m - 1 - j)).collect();
         }
@@ -502,7 +534,13 @@ impl Term {
             // Grow geometrically, so a context deepening one binder at a time
             // does not come back here per binder.
             let want = len.max(have * 2).max(64).min(INTERNED_LOCAL_VARS);
-            leaves.extend((have..want).map(|i| Rc::new(Term::Var(LocalVar(i)))));
+            leaves.extend((have..want).map(|i| {
+                let uses = if i < crate::rc::USES_BITS { 1u64 << i } else { 0 };
+                Rc::new_with_head(
+                    Term::Var(LocalVar(i)),
+                    crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses)), Some(0)),
+                )
+            }));
         }
     }
 

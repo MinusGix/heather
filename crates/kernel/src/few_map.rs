@@ -26,31 +26,35 @@ pub(crate) const FEW: usize = 4;
 
 pub(crate) struct FewMap<K, V> {
     few: [Option<(K, V)>; FEW],
-    many: PtrMap<K, V>,
+    few_len: u8,
+    many: Option<Box<PtrMap<K, V>>>,
 }
 
 impl<K, V> Default for FewMap<K, V> {
+    #[inline]
     fn default() -> FewMap<K, V> {
-        FewMap { few: [const { None }; FEW], many: PtrMap::default() }
+        FewMap { few: [const { None }; FEW], few_len: 0, many: None }
     }
 }
 
 impl<K: Copy + Eq + std::hash::Hash, V> FewMap<K, V> {
     #[inline]
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
-        for slot in &self.few {
-            match slot {
-                Some((k, v)) if k == key => return Some(v),
-                Some(_) => {}
-                None => return None,
-            }
-        }
-        if self.many.is_empty() {
+        let n = self.few_len as usize;
+        if n == 0 {
             return None;
         }
-        self.many.get(key)
+        for slot in &self.few[..n] {
+            if let Some((k, v)) = slot
+                && k == key
+            {
+                return Some(v);
+            }
+        }
+        self.many.as_deref()?.get(key)
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.get(key).is_some()
@@ -59,21 +63,28 @@ impl<K: Copy + Eq + std::hash::Hash, V> FewMap<K, V> {
     /// Bind `key` to `value`, returning what it was bound to.
     #[inline]
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
-        for slot in &mut self.few {
-            match slot {
-                Some((k, v)) if *k == key => return Some(std::mem::replace(v, value)),
-                Some(_) => {}
-                None => {
-                    *slot = Some((key, value));
-                    return None;
-                }
+        let n = self.few_len as usize;
+        for slot in &mut self.few[..n] {
+            if let Some((k, v)) = slot
+                && *k == key
+            {
+                return Some(std::mem::replace(v, value));
             }
         }
-        self.many.insert(key, value)
+        if n < FEW {
+            self.few[n] = Some((key, value));
+            self.few_len = (n + 1) as u8;
+            return None;
+        }
+        self.many
+            .get_or_insert_with(|| {
+                Box::new(PtrMap::with_capacity_and_hasher(16, Default::default()))
+            })
+            .insert(key, value)
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.few.iter().flatten().count() + self.many.len()
+        self.few_len as usize + self.many.as_deref().map_or(0, |m| m.len())
     }
 }
 
@@ -111,13 +122,13 @@ mod tests {
             assert_eq!(few.insert(k, k), None);
             assert_eq!(few.insert(k, k + 10), Some(k));
         }
-        assert!(few.many.is_empty());
+        assert!(few.many.is_none());
         assert_eq!(few.get(&FEW), None);
         assert_eq!(few.insert(FEW, 0), None);
-        assert_eq!(few.many.len(), 1);
+        assert_eq!(few.many.as_deref().map_or(0, |m| m.len()), 1);
         // A key in the array is rebound there, not shadowed in the table.
         assert_eq!(few.insert(0, 7), Some(10));
-        assert_eq!(few.many.len(), 1);
+        assert_eq!(few.many.as_deref().map_or(0, |m| m.len()), 1);
         assert_eq!(few.get(&0), Some(&7));
     }
 

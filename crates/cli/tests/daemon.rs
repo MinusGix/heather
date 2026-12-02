@@ -1,0 +1,290 @@
+//! End-to-end integration tests for the resident check daemon (`heather daemon`
+//! and `heather check --daemon`).
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct TestEnv {
+    dir: PathBuf,
+    sock: PathBuf,
+}
+
+impl TestEnv {
+    fn new(tag: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "heather-daemon-test-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let sock = dir.join("heather.sock");
+        Self { dir, sock }
+    }
+
+    fn run(&self, cwd: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_heather"))
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("run heather")
+    }
+
+    fn sock_str(&self) -> String {
+        self.sock.display().to_string()
+    }
+}
+
+impl Drop for TestEnv {
+    fn drop(&mut self) {
+        let _ = Command::new(env!("CARGO_BIN_EXE_heather"))
+            .args(["daemon", "stop", "--socket", &self.sock_str()])
+            .output();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn daemon_lifecycle_warm_hits_edits_and_dependency_invalidation() {
+    let env = TestEnv::new("lifecycle");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let cache_str = cache.display().to_string();
+
+    // 1. Before auto-start, `daemon status` reports not running (exit 1).
+    let st0 = env.run(&env.dir, &["daemon", "status", "--socket", &sock]);
+    assert_eq!(st0.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&st0.stdout).contains("not running"),
+        "stdout: {}",
+        String::from_utf8_lossy(&st0.stdout)
+    );
+
+    // 2. Write a two-module workspace: base.hthr + top.hthr.
+    let base_path = env.dir.join("base.hthr");
+    let top_path = env.dir.join("top.hthr");
+    std::fs::write(
+        &base_path,
+        "inductive MyBool { tt, ff }\nfn flip(b: MyBool) -> MyBool { match b { tt => ff, ff => tt } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &top_path,
+        "import base;\ntheorem flip_tt(): flip(tt) = ff { refl }\ntheorem flip_ff(): flip(ff) = tt { refl }\n",
+    )
+    .unwrap();
+
+    // 3. First `check --daemon --cache-dir` auto-spawns the daemon and checks cleanly.
+    let out1 = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(out1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out1.stderr));
+    let s1 = String::from_utf8_lossy(&out1.stdout);
+    assert!(s1.contains("top.hthr: ok (cache)"), "{s1}");
+
+    // 4. Second check hits the resident HotCache for both modules.
+    let out2 = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(out2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out2.stderr));
+    let s2 = String::from_utf8_lossy(&out2.stdout);
+    assert!(s2.contains("2 semantic modules replayed") && s2.contains("(2 resident)"), "{s2}");
+
+    // 5. Sub-millisecond edit introducing a type error must immediately fail (exit 1).
+    std::fs::write(
+        &top_path,
+        "import base;\ntheorem flip_tt(): flip(tt) = tt { refl }\n",
+    )
+    .unwrap();
+    let out_err = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(out_err.status.code(), Some(1));
+    assert!(out_err.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&out_err.stdout));
+    let err_txt = String::from_utf8_lossy(&out_err.stderr);
+    assert!(err_txt.contains("error:"), "{err_txt}");
+
+    // 6. Fix the error and add a new lemma: should recover and slice-replay unchanged declarations.
+    std::fs::write(
+        &top_path,
+        "import base;\ntheorem flip_tt(): flip(tt) = ff { refl }\ntheorem flip_ff(): flip(ff) = tt { refl }\ntheorem flip_twice(): flip(flip(tt)) = tt { refl }\n",
+    )
+    .unwrap();
+    let out_fix = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(out_fix.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out_fix.stderr));
+    let s_fix = String::from_utf8_lossy(&out_fix.stdout);
+    assert!(s_fix.contains("top.hthr: ok (cache)"), "{s_fix}");
+
+    // 7. Mutate dependency `base.hthr` to break `top.hthr`; daemon must invalidate and refuse.
+    std::fs::write(
+        &base_path,
+        "inductive MyBool { tt, ff }\nfn flip(b: MyBool) -> MyBool { match b { tt => tt, ff => ff } }\n",
+    )
+    .unwrap();
+    let out_dep_err = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(out_dep_err.status.code(), Some(1));
+    let dep_err_txt = String::from_utf8_lossy(&out_dep_err.stderr);
+    assert!(dep_err_txt.contains("top.hthr") && dep_err_txt.contains("NotConvertible"), "{dep_err_txt}");
+
+    // Restore `base.hthr`.
+    std::fs::write(
+        &base_path,
+        "inductive MyBool { tt, ff }\nfn flip(b: MyBool) -> MyBool { match b { tt => ff, ff => tt } }\n",
+    )
+    .unwrap();
+
+    // 8. Add a new module `extra.hthr` and import it from `top.hthr`:
+    //    verifies ResidentScanCache detects directory mtime + import graph changes.
+    std::fs::write(&env.dir.join("extra.hthr"), "inductive Unit2 { mk }\n").unwrap();
+    std::fs::write(
+        &top_path,
+        "import base;\nimport extra;\ntheorem unit_refl(): mk = mk { refl }\ntheorem flip_tt(): flip(tt) = ff { refl }\n",
+    )
+    .unwrap();
+    let out_new_imp = env.run(
+        &env.dir,
+        &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "top.hthr"],
+    );
+    assert_eq!(
+        out_new_imp.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out_new_imp.stderr)
+    );
+
+    // 9. Cacheless `--daemon` run (no `--cache`) must report bare `ok`, not `(cache)`.
+    let out_cl = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "top.hthr"]);
+    assert_eq!(out_cl.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out_cl.stderr));
+    assert_eq!(String::from_utf8_lossy(&out_cl.stdout), "top.hthr: ok\n");
+
+    // 10. Status reports running; stop shuts daemon down and removes the socket.
+    let st1 = env.run(&env.dir, &["daemon", "status", "--socket", &sock]);
+    assert_eq!(st1.status.code(), Some(0));
+    let st1_out = String::from_utf8_lossy(&st1.stdout);
+    assert!(st1_out.contains("running (pid"), "{st1_out}");
+
+    let stop = env.run(&env.dir, &["daemon", "stop", "--socket", &sock]);
+    assert_eq!(stop.status.code(), Some(0));
+    // Give the daemon a brief moment to unlink its socket on drop.
+    for _ in 0..50 {
+        if !env.sock.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!env.sock.exists(), "socket should be removed on stop");
+}
+
+#[test]
+fn check_uses_daemon_by_default_and_no_daemon_opts_out() {
+    let env = TestEnv::new("default");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let cache_str = cache.display().to_string();
+    let file = env.dir.join("solo.hthr");
+    std::fs::write(&file, "theorem id_nat(n: Nat): n = n { refl }\n").unwrap();
+
+    // 1. `--no-daemon` must run locally without spawning a daemon on the socket.
+    let no_d = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--no-daemon", "solo.hthr"])
+        .output()
+        .expect("run heather --no-daemon");
+    assert_eq!(no_d.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&no_d.stderr));
+    assert!(!env.sock.exists(), "--no-daemon must not start a daemon");
+
+    // 2. Plain `heather check` (no `--daemon` flag) auto-spawns the daemon by default.
+    let run1 = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--cache-dir", &cache_str, "solo.hthr"])
+        .output()
+        .expect("run default heather check");
+    assert_eq!(run1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&run1.stderr));
+    assert!(env.sock.exists(), "default `heather check` should start the daemon");
+
+    // 3. Second plain `heather check` hits the resident daemon cache.
+    let run2 = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--cache-dir", &cache_str, "solo.hthr"])
+        .output()
+        .expect("run second default heather check");
+    assert_eq!(run2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&run2.stderr));
+    let s2 = String::from_utf8_lossy(&run2.stdout);
+    assert!(s2.contains("(1 resident)"), "expected resident hit on default check: {s2}");
+}
+
+#[test]
+fn daemon_serves_concurrent_clients_safely() {
+    let env = TestEnv::new("concurrent");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let cache_str = cache.display().to_string();
+
+    std::fs::write(
+        env.dir.join("shared_base.hthr"),
+        "fn base_val(n: Nat) -> Nat { Succ(n) }\n",
+    )
+    .unwrap();
+    for i in 0..4 {
+        std::fs::write(
+            env.dir.join(format!("leaf_{i}.hthr")),
+            format!(
+                "import shared_base;\ntheorem leaf_{i}_ok(): shared_base::base_val({i}) = {} {{ refl }}\n",
+                i + 1
+            ),
+        )
+        .unwrap();
+    }
+
+    // Warm the daemon with shared_base once, then launch 4 concurrent check clients.
+    let w = env.run(&env.dir, &["check", "--daemon", "--socket", &sock, "--cache-dir", &cache_str, "shared_base.hthr"]);
+    assert_eq!(w.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&w.stderr));
+
+    for wave in 0..2 {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|i| {
+                    let dir = &env.dir;
+                    let sock = &sock;
+                    let cache_str = &cache_str;
+                    scope.spawn(move || {
+                        let file = format!("leaf_{i}.hthr");
+                        let out = Command::new(env!("CARGO_BIN_EXE_heather"))
+                            .current_dir(dir)
+                            .args(["check", "--daemon", "--socket", sock, "--cache-dir", cache_str, &file])
+                            .output()
+                            .expect("run concurrent heather check");
+                        (i, out)
+                    })
+                })
+                .collect();
+            for h in handles {
+                let (i, out) = h.join().unwrap();
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(out.status.code(), Some(0), "wave {wave} leaf_{i} stderr: {stderr}");
+                assert!(stdout.contains(&format!("leaf_{i}.hthr: ok")), "wave {wave} leaf_{i} stdout: {stdout}");
+                if wave == 1 {
+                    assert!(stdout.contains("(2 resident)"), "wave 1 leaf_{i} expected 2 resident hits: {stdout}");
+                }
+            }
+        });
+    }
+}

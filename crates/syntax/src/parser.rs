@@ -209,18 +209,128 @@ pub fn leading_imports(src: &str) -> Vec<ImportItem> {
 /// to drop. Read from the tokens, so a comment or a string never names one,
 /// and a source that does not lex names the paths before the point it stops.
 pub fn written_paths(src: &str) -> Vec<String> {
-    let toks = crate::lexer::lex_while(src, |_| true);
+    // Zero-allocation single-pass byte state machine matching the lexer's
+    // comments, string/char literals, `.` / `::` boundaries, and chained
+    // qualified identifiers without allocating any `Tok`s or `String`s except
+    // the deduplicated first segments returned.
+    let bytes = src.as_bytes();
+    let len = bytes.len();
     let mut out: Vec<String> = Vec::new();
-    for (i, tok) in toks.iter().enumerate() {
-        let TokKind::Ident(text) = &tok.kind else { continue };
-        let Some((head, _)) = text.split_once("::") else { continue };
-        if i > 0 && matches!(toks[i - 1].kind, TokKind::ColonColon | TokKind::Dot) {
+    let mut i = 0;
+    let mut prev_dot_or_cc = false;
+    while i < len {
+        let c = bytes[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
             continue;
         }
-        if !head.starts_with(|c: char| c.is_ascii_lowercase()) || out.iter().any(|m| m == head) {
+        // Line comment `// ... \n` — invisible to the token stream.
+        if c == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            match bytes[i..].iter().position(|&b| b == b'\n') {
+                Some(nl) => i += nl + 1,
+                None => break,
+            }
             continue;
         }
-        out.push(head.to_string());
+        // Byte string / byte char literal: `b"..."` or `b'...'`.
+        if c == b'b' && i + 1 < len && (bytes[i + 1] == b'"' || bytes[i + 1] == b'\'') {
+            let quote = bytes[i + 1];
+            i += 2;
+            while i < len {
+                let b = bytes[i];
+                if b == b'\\' {
+                    i = (i + 2).min(len);
+                } else if b == quote {
+                    i += 1;
+                    break;
+                } else if b == b'\n' {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            prev_dot_or_cc = false;
+            continue;
+        }
+        // String or char literal: `"..."` or `'...'`.
+        if c == b'"' || c == b'\'' {
+            let quote = c;
+            i += 1;
+            while i < len {
+                let b = bytes[i];
+                if b == b'\\' {
+                    i = (i + 2).min(len);
+                } else if b == quote {
+                    i += 1;
+                    break;
+                } else if b == b'\n' {
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            prev_dot_or_cc = false;
+            continue;
+        }
+        // `.` (but not `..`, which is `TokKind::DotDot`).
+        if c == b'.' {
+            if i + 1 < len && bytes[i + 1] == b'.' {
+                i += 2;
+                prev_dot_or_cc = false;
+            } else {
+                i += 1;
+                prev_dot_or_cc = true;
+            }
+            continue;
+        }
+        // Standalone `::`.
+        if c == b':' && i + 1 < len && bytes[i + 1] == b':' {
+            i += 2;
+            prev_dot_or_cc = true;
+            continue;
+        }
+        // Named hole `?ident` (consumed as one token without joining `::`).
+        if c == b'?' && i + 1 < len && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_') {
+            i += 2;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            prev_dot_or_cc = false;
+            continue;
+        }
+        // Identifier or `::`-joined qualified identifier.
+        if c.is_ascii_alphabetic() || c == b'_' {
+            let head_start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let head_end = i;
+            let mut qualified = false;
+            while i + 2 < len
+                && bytes[i] == b':'
+                && bytes[i + 1] == b':'
+                && (bytes[i + 2].is_ascii_alphabetic() || bytes[i + 2] == b'_')
+            {
+                qualified = true;
+                i += 3;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+            }
+            if qualified && !prev_dot_or_cc && bytes[head_start].is_ascii_lowercase() {
+                let head = &src[head_start..head_end];
+                if !out.iter().any(|m| m == head) {
+                    out.push(head.to_string());
+                }
+            }
+            prev_dot_or_cc = false;
+            continue;
+        }
+        // Any other byte / UTF-8 sequence.
+        i += 1;
+        prev_dot_or_cc = false;
     }
     out
 }
