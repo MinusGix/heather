@@ -63,7 +63,7 @@
 use crate::rc::Rc;
 
 use crate::level::Level;
-use crate::term::Type;
+use crate::term::{LocalLevel, Type};
 use crate::value::algebra::{add_increments, AffineTree, FoldClass, Increment, Path, Proj};
 use crate::value::program::ContextProgram;
 use crate::value::{Elim, Env, Head, PiAnn, TmClo, TyClo, Val};
@@ -129,10 +129,10 @@ impl<'a, 'v> Eval<'a, 'v> {
     }
 
     /// The level of `slot` in the running probe's block.
-    pub(super) fn probe_level(&self, slot: u32) -> u32 {
+    pub(super) fn probe_level(&self, slot: u32) -> LocalLevel {
         let depth = self.arena.probe_depth();
         debug_assert!(depth > 0 && slot < slot::BLOCK, "probe variable outside a probe");
-        u32::MAX - 8 - depth.saturating_sub(1) * slot::BLOCK - slot
+        LocalLevel(u32::MAX - 8 - depth.saturating_sub(1) * slot::BLOCK - slot)
     }
 
     /// The running probe's variable at `slot`.
