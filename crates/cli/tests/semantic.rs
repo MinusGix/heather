@@ -636,9 +636,7 @@ const JUDGED: &str = "import origin;\nfn before() -> Nat { origin::value() }\n\n
 /// One judging pass over `root/judged.hthr` and its import: the client's
 /// outcome, the session's relocation count and the Ψ it left.
 fn judging(root: &std::path::Path, cache: Option<&std::path::Path>, freshness: ImageFreshness) -> (heather_cli::semantic::ModuleOutcome, usize, heather_kernel::term::GlobalCtx) {
-    // The library is on the path for a client that imports `bool`.
-    let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
-    let modules = heather_cli::loader::load(&root.join("judged.hthr"), &[lib]).unwrap_or_else(|e| panic!("{}", e.msg));
+    let modules = heather_cli::loader::load(&root.join("judged.hthr"), &[]).unwrap_or_else(|e| panic!("{}", e.msg));
     let mut e = Elaborator::with_prelude().unwrap();
     let mut session = SemanticSession::new(cache.map(|c| c.to_path_buf())).with_freshness(freshness).with_expectations();
     let mut last = None;
@@ -700,6 +698,12 @@ fn a_refusal_that_reads_differently_over_moved_declarations_is_judged_on_a_whole
     let noted = "import origin;\nimport bool;\nfn tally(b: Bool, n: Nat) -> Nat { if b { origin::value() } else { match n { Zero => 0, Succ(m) => tally(b, m) } } }\n\n// expect-error: no branch equation `tally::True`\ntheorem tally_true(n: Nat): tally(True, n) = 7 { tally::True(True, n) }\n";
     let root = temp("refusing-noted");
     std::fs::create_dir_all(&root).unwrap();
+    // Copy `logic.hthr` and `bool.hthr` directly so `judged.hthr` imports the
+    // real stdlib `bool` without putting `lib/` (and `common.hthr`) on the path.
+    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std/core");
+    for name in ["logic.hthr", "bool.hthr"] {
+        std::fs::copy(core.join(name), root.join(name)).unwrap();
+    }
     let cache = root.join("cache");
     std::fs::write(root.join("origin.hthr"), ORIGIN).unwrap();
     std::fs::write(root.join("judged.hthr"), noted).unwrap();

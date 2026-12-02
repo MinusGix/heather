@@ -149,6 +149,10 @@ pub fn class_ty(name: String, args: Vec<Ty>, index: Vec<Expr>, span: Span) -> Ty
 
 pub fn parse_file(src: &str) -> Result<File, ParseError> {
     let toks = lex(src).map_err(|e| ParseError { msg: e.msg, span: e.span })?;
+    parse_tokens(toks)
+}
+
+pub(crate) fn parse_tokens(toks: Vec<Tok>) -> Result<File, ParseError> {
     let mut p = Parser::over(toks);
     let mut items = Vec::new();
     // Imports come first, all of them (docs/language/modules-design.md §3.1). The

@@ -1087,7 +1087,13 @@ spelled_kinds!(spelled_tok_kinds);
 /// read from those bytes alone. `Err(Some(_))` is a value this lexer
 /// refuses, its refusal where it stands in the source; `Err(None)` is
 /// bytes that are not one token of that kind to this lexer.
-fn scanned_token(src: &str, start: usize, end: usize, code: u64) -> Result<TokKind, Option<LexError>> {
+fn scanned_token(
+    src: &str,
+    start: usize,
+    end: usize,
+    code: u64,
+    alone: &mut Vec<Tok>,
+) -> Result<TokKind, Option<LexError>> {
     // `>` and `>>` are told apart by what stands before them, which a span
     // alone does not hold, and neither has a value: the scanner's kind
     // stands.
@@ -1097,8 +1103,18 @@ fn scanned_token(src: &str, start: usize, end: usize, code: u64) -> Result<TokKi
     if code == scan_code(&TokKind::Shr) {
         return Ok(TokKind::Shr);
     }
-    let mut alone = Vec::with_capacity(2);
-    if let Err(error) = lex_into_rust(&src[start..end], &mut alone, |_| true) {
+    let slice = &src[start..end];
+    // Fixed-spelling punctuation and operators carry no value and match their
+    // table entry byte for byte, skipping a full Rust lexer invocation per
+    // token while still verifying the scanner's span and kind exactly.
+    if let Some((sk, len)) = ScanKind::spelled_at(slice.as_bytes())
+        && len == slice.len()
+        && sk.code() == code
+    {
+        return Ok(sk.spelled_tok());
+    }
+    alone.clear();
+    if let Err(error) = lex_into_rust(slice, alone, |_| true) {
         let span = Span { start: error.span.start + start, end: error.span.end + start };
         return Err((span.end <= end).then_some(LexError { msg: error.msg, span }));
     }
@@ -1107,7 +1123,7 @@ fn scanned_token(src: &str, start: usize, end: usize, code: u64) -> Result<TokKi
     if !(whole && scan_code(&tok.kind) == code) {
         return Err(None);
     }
-    Ok(tok.kind.clone())
+    Ok(alone.swap_remove(0).kind)
 }
 
 /// [`lex_into`] by a scanner, and whether the answer is the scanner's:
@@ -1117,6 +1133,7 @@ fn lex_into_scanned(scan: Scan, src: &str, toks: &mut Vec<Tok>, mut keep: impl F
     let bytes = src.as_bytes();
     let base = toks.len();
     let (mut at, mut previous) = (0, 0);
+    let mut alone = Vec::with_capacity(2);
     while at < bytes.len() {
         let start = at;
         let cut = match scan(bytes, start, previous) {
@@ -1124,7 +1141,7 @@ fn lex_into_scanned(scan: Scan, src: &str, toks: &mut Vec<Tok>, mut keep: impl F
                 if code == SCAN_SPACE || code == SCAN_COMMENT {
                     Ok((code, end, None))
                 } else {
-                    scanned_token(src, start, end, code).map(|kind| (code, end, Some(kind)))
+                    scanned_token(src, start, end, code, &mut alone).map(|kind| (code, end, Some(kind)))
                 }
             }
             Ok(_) => Err(None),

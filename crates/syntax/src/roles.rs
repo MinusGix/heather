@@ -50,11 +50,14 @@ pub fn token_roles(toks: &[Tok], file: &File) -> std::collections::HashMap<usize
         // `designation [<tyvars>] [fixity] SYMBOL at CARRIER := OP`: the symbol
         // is whatever sits immediately before the `at` keyword. Reading it off
         // the token stream avoids a span the AST does not carry.
-        let at = toks.iter().position(|t| {
-            t.span.start >= d.span.start
-                && t.span.end <= d.span.end
-                && matches!(&t.kind, TokKind::Ident(i) if i == "at")
-        });
+        let lo = toks.partition_point(|t| t.span.start < d.span.start);
+        let at = toks[lo..]
+            .iter()
+            .take_while(|t| t.span.start < d.span.end)
+            .position(|t| {
+                t.span.end <= d.span.end && matches!(&t.kind, TokKind::Ident(i) if i == "at")
+            })
+            .map(|off| lo + off);
         if let Some(i) = at.filter(|i| *i > 0) {
             map.insert(toks[i - 1].span.start, TokenRole::OperatorName);
         }
@@ -127,12 +130,12 @@ impl<'a> Walk<'a> {
     /// type argument can begin with `<`, the opener is always the nearest `<`
     /// to the left of the first argument.
     fn lt_in(&self, from: usize, before: usize) -> Option<usize> {
-        self.toks
+        let lo = self.toks.partition_point(|t| t.span.start < from);
+        let hi = lo + self.toks[lo..].partition_point(|t| t.span.start < before);
+        self.toks[lo..hi]
             .iter()
             .rev()
-            .find(|t| {
-                matches!(t.kind, TokKind::Lt) && t.span.start >= from && t.span.start < before
-            })
+            .find(|t| matches!(t.kind, TokKind::Lt))
             .map(|t| t.span.start)
     }
 
@@ -141,9 +144,10 @@ impl<'a> Walk<'a> {
     /// the next `>`: taking the last `Gt` in the node's region instead walks
     /// past the list into the declaration body.
     fn gt_after(&self, from: usize) -> Option<usize> {
-        self.toks
+        let lo = self.toks.partition_point(|t| t.span.start < from);
+        self.toks[lo..]
             .iter()
-            .find(|t| matches!(t.kind, TokKind::Gt) && t.span.start >= from)
+            .find(|t| matches!(t.kind, TokKind::Gt))
             .map(|t| t.span.start)
     }
 
@@ -152,10 +156,9 @@ impl<'a> Walk<'a> {
     /// `l`, since only closing parentheses can precede it there, while a
     /// parenthesised `r` may open with a negation of its own (`a - (-b)`).
     fn minus_between(&mut self, l: Span, r: Span) {
-        let at = self.toks.iter().find(|t| {
-            matches!(t.kind, TokKind::Minus) && t.span.start >= l.end && t.span.start < r.start
-        });
-        if let Some(t) = at {
+        let lo = self.toks.partition_point(|t| t.span.start < l.end);
+        let hi = lo + self.toks[lo..].partition_point(|t| t.span.start < r.start);
+        if let Some(t) = self.toks[lo..hi].iter().find(|t| matches!(t.kind, TokKind::Minus)) {
             self.infix_minus.push(t.span.start);
         }
     }
@@ -178,10 +181,11 @@ impl<'a> Walk<'a> {
             self.unlocated.push((site, region));
             return;
         };
-        let Some(mut i) = self.toks.iter().position(|t| t.span.start >= first.start) else {
+        let mut i = self.toks.partition_point(|t| t.span.start < first.start);
+        if i >= self.toks.len() {
             self.unlocated.push((site, region));
             return;
-        };
+        }
         while i < self.toks.len() {
             let t = &self.toks[i];
             match &t.kind {
@@ -211,10 +215,11 @@ impl<'a> Walk<'a> {
     /// The `<` directly after a declaration's name, if its parameters are
     /// written in angle brackets.
     fn lt_after_name(&self, region: Span, name: &str) -> Option<usize> {
-        let i = self.toks.iter().position(|t| {
-            t.span.start >= region.start && matches!(&t.kind, TokKind::Ident(n) if n == name)
-        })?;
-        let t = self.toks.get(i + 1)?;
+        let lo = self.toks.partition_point(|t| t.span.start < region.start);
+        let off = self.toks[lo..]
+            .iter()
+            .position(|t| matches!(&t.kind, TokKind::Ident(n) if n == name))?;
+        let t = self.toks.get(lo + off + 1)?;
         matches!(t.kind, TokKind::Lt).then_some(t.span.start)
     }
 
@@ -224,31 +229,28 @@ impl<'a> Walk<'a> {
     /// closes the list — unless a parameter carries a kind (`class
     /// C<A: Type<1>>`), whose own lists end before `inner_end`.
     fn list_bare(&mut self, site: &'static str, region: Span, name: &str, inner_end: usize) {
-        let after_name = self
-            .toks
+        let lo = self.toks.partition_point(|t| t.span.start < region.start);
+        let Some(name_off) = self.toks[lo..]
             .iter()
-            .find(|t| {
-                t.span.start >= region.start
-                    && matches!(&t.kind, TokKind::Ident(i) if i == name)
-            })
-            .map(|t| t.span.end);
-        let Some(after_name) = after_name else {
+            .position(|t| matches!(&t.kind, TokKind::Ident(i) if i == name))
+        else {
             self.unlocated.push((site, region));
             return;
         };
-        let open = self
-            .toks
+        let after_name_idx = lo + name_off + 1;
+        let Some(open_off) = self.toks[after_name_idx..]
             .iter()
-            .find(|t| matches!(t.kind, TokKind::Lt) && t.span.start >= after_name)
-            .map(|t| t.span.start);
-        let Some(open) = open else {
+            .position(|t| matches!(t.kind, TokKind::Lt))
+        else {
             self.unlocated.push((site, region));
             return;
         };
-        match self
-            .toks
+        let open_idx = after_name_idx + open_off;
+        let open = self.toks[open_idx].span.start;
+        let close_lo = (open_idx + 1).max(self.toks.partition_point(|t| t.span.start < inner_end));
+        match self.toks[close_lo..]
             .iter()
-            .find(|t| matches!(t.kind, TokKind::Gt) && t.span.start > open && t.span.start >= inner_end)
+            .find(|t| matches!(t.kind, TokKind::Gt))
             .map(|t| t.span.start)
         {
             Some(close) => self.sites.push((site, Delims { open, close })),
@@ -260,15 +262,16 @@ impl<'a> Walk<'a> {
     /// (`parser::pos_carrier`): the AST keeps only the carrier `A`, so the
     /// list `Pos<…>` wrote around it is found from the tokens that hug it.
     fn pos_wrapper(&mut self, t: &Ty) {
-        let Some(at) = self.toks.iter().position(|k| k.span.start == t.span.start) else { return };
+        let at = self.toks.partition_point(|k| k.span.start < t.span.start);
         if at < 2
+            || self.toks.get(at).is_none_or(|k| k.span.start != t.span.start)
             || !matches!(self.toks[at - 1].kind, TokKind::Lt)
             || !matches!(&self.toks[at - 2].kind, TokKind::Ident(i) if i == "Pos")
         {
             return;
         }
-        let after = self.toks.iter().find(|k| k.span.start >= t.span.end);
-        if let Some(close) = after.filter(|k| matches!(k.kind, TokKind::Gt)) {
+        let after_idx = at + self.toks[at..].partition_point(|k| k.span.start < t.span.end);
+        if let Some(close) = self.toks.get(after_idx).filter(|k| matches!(k.kind, TokKind::Gt)) {
             self.sites.push(("ty-pos-sugar", Delims { open: self.toks[at - 1].span.start, close: close.span.start }));
         }
     }
@@ -565,10 +568,10 @@ impl<'a> Walk<'a> {
                     // angle brackets, whose own `Type<n>` list nests inside
                     // the outer one. Those are the leading value parameters
                     // with no `(` between the opener and them.
-                    let paren = self
-                        .toks
+                    let lo = self.toks.partition_point(|t| t.span.start <= open);
+                    let paren = self.toks[lo..]
                         .iter()
-                        .find(|t| t.span.start > open && matches!(t.kind, TokKind::LParen | TokKind::LBrace))
+                        .find(|t| matches!(t.kind, TokKind::LParen | TokKind::LBrace))
                         .map_or(usize::MAX, |t| t.span.start);
                     let inner_end = i
                         .valparams

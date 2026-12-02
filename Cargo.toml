@@ -63,3 +63,8 @@ opt-level = 3
 # here rather than elaborating, and was the full lane's longest test.
 [profile.dev.package.heather-export]
 opt-level = 3
+
+# Thin FFI wrapper around the linked x86 scanner/crypto `.s` exports; small to
+# compile and called millions of times by `crates/linked/tests/scanner.rs`.
+[profile.dev.package.heather-linked]
+opt-level = 3
