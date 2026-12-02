@@ -5,6 +5,10 @@
 //! decoding shares that input while deliberately having a different failure
 //! contract: it declines instead of turning exhaustion into an error.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
 use heather_kernel::rc::Rc;
 
 use heather_kernel::conv::{self, ConvError};
@@ -12,12 +16,382 @@ use heather_kernel::eval;
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::reduce::{self, Defs, OutOfFuel};
-use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, Term, Type};
+use heather_kernel::subst::{global_var_bound_tm, global_var_bound_ty, unused_innermost_tm, unused_innermost_ty};
+use heather_kernel::term::{
+    CtxBase, GlobalBinding, GlobalCtx, GlobalMark, GlobalRef, GlobalVar, LocalCtx, SealedProof,
+    SealedProofs, Term, Type, Withheld,
+};
 use heather_kernel::value::{Head, VTy, Val, ValueArena};
 
 use crate::readback::Readback;
 use crate::refold::{refolded_fire, refolded_fire_nat};
 use crate::spelling;
+
+// ---------------------------------------------------------------------------
+// Bounded semantic memo for `whnf_type`, `nat_value`, and `whnf_term_spelling`
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn write(&mut self, _bytes: &[u8]) {}
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = i;
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type BucketMap<V> = HashMap<u64, Vec<V>, BuildHasherDefault<IdentityHasher>>;
+
+#[inline]
+fn mix(h: u64, x: u64) -> u64 {
+    (h ^ x).wrapping_mul(0x517c_c1b7_2722_0a95).rotate_left(17)
+}
+
+fn hash_global_var(h: u64, v: GlobalVar) -> u64 {
+    match v.view() {
+        GlobalRef::Const(i) => mix(h, (i as u64) | (1u64 << 32)),
+        GlobalRef::Var(i) => mix(h, i as u64),
+    }
+}
+
+/// Bounded structural fingerprint of a `Term`. Two structurally equal terms
+/// always produce the same hash; recursion stops after `budget` nodes so a
+/// large DAG never walks exponentially.
+fn hash_term_bounded(t: &Term, h: u64, budget: &mut u32) -> u64 {
+    if *budget == 0 {
+        return h;
+    }
+    *budget -= 1;
+    let tag = std::mem::discriminant(t);
+    let mut h = mix(h, {
+        let mut s = crate::layered::WordHasher::default();
+        std::hash::Hash::hash(&tag, &mut s);
+        s.finish()
+    });
+    match t {
+        Term::Var(v) => mix(h, v.0 as u64),
+        Term::GlobalTm { var, subst } => {
+            h = hash_global_var(h, *var);
+            h = mix(h, subst.terms.len() as u64);
+            for arg in subst.terms.iter().take(4) {
+                h = hash_term_bounded(arg, h, budget);
+            }
+            h
+        }
+        Term::Zero => h,
+        Term::NatLit(n) => {
+            if let Some(v) = n.as_u64() {
+                mix(h, v)
+            } else {
+                mix(h, 0x9e37_79b9_7f4a_7c15)
+            }
+        }
+        Term::Succ(inner) => hash_term_bounded(inner, h, budget),
+        Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+            h = hash_term_bounded(fun, h, budget);
+            hash_term_bounded(arg, h, budget)
+        }
+        Term::Fst { pair, .. }
+        | Term::FstAt { pair }
+        | Term::Snd { pair, .. }
+        | Term::SndAt { pair } => hash_term_bounded(pair, h, budget),
+        Term::Pair { fst, snd, .. } | Term::PairAt { fst, snd, .. } => {
+            h = hash_term_bounded(fst, h, budget);
+            hash_term_bounded(snd, h, budget)
+        }
+        Term::Inl { val, .. } | Term::Inr { val, .. } => hash_term_bounded(val, h, budget),
+        Term::Lam { body, .. } => hash_term_bounded(body, h, budget),
+        Term::ElimNat { scrut, .. } | Term::Case { scrut, .. } => {
+            hash_term_bounded(scrut, h, budget)
+        }
+        Term::Supf { label, children, .. } => {
+            h = hash_term_bounded(label, h, budget);
+            hash_term_bounded(children, h, budget)
+        }
+        Term::UApp { fun, .. } => hash_term_bounded(fun, h, budget),
+        Term::CtxApp { fun, .. } => hash_term_bounded(fun, h, budget),
+        Term::TyApp { fun, arg, .. } => {
+            h = hash_term_bounded(fun, h, budget);
+            hash_type_bounded(arg, h, budget)
+        }
+        Term::VecLit { width, bits, .. } => mix(mix(h, *width as u64), *bits),
+        _ => h,
+    }
+}
+
+fn hash_type_bounded(t: &Type, h: u64, budget: &mut u32) -> u64 {
+    if *budget == 0 {
+        return h;
+    }
+    *budget -= 1;
+    let tag = std::mem::discriminant(t);
+    let h = mix(h, {
+        let mut s = crate::layered::WordHasher::default();
+        std::hash::Hash::hash(&tag, &mut s);
+        s.finish()
+    });
+    match t {
+        Type::El { tm, .. } => hash_term_bounded(tm, h, budget),
+        Type::Vec { elem, len, .. } => {
+            let h = hash_term_bounded(len, h, budget);
+            hash_type_bounded(elem, h, budget)
+        }
+        Type::DVec { len, fam, .. } => {
+            let h = hash_term_bounded(len, h, budget);
+            hash_type_bounded(fam, h, budget)
+        }
+        Type::Fin { len } => hash_term_bounded(len, h, budget),
+        Type::Pi { dom, cod, .. } => {
+            let h = hash_type_bounded(dom, h, budget);
+            hash_type_bounded(cod, h, budget)
+        }
+        Type::Sigma { fst, snd, .. } => {
+            let h = hash_type_bounded(fst, h, budget);
+            hash_type_bounded(snd, h, budget)
+        }
+        Type::Id { lhs, rhs, .. } => {
+            let h = hash_term_bounded(lhs, h, budget);
+            hash_term_bounded(rhs, h, budget)
+        }
+        _ => h,
+    }
+}
+
+fn option_rc_ptr_eq<T>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+fn sealed_last_entry(sealed: &SealedProofs) -> Option<(usize, Rc<SealedProof>)> {
+    sealed.iter().last().map(|(i, p)| (i, Rc::clone(p)))
+}
+
+fn sealed_same_fast(
+    sealed: &SealedProofs,
+    expected_len: usize,
+    expected_last: &Option<(usize, Rc<SealedProof>)>,
+) -> bool {
+    if sealed.len() != expected_len {
+        return false;
+    }
+    match expected_last {
+        None => true,
+        Some((at, proof)) => sealed.get(*at).is_some_and(|p| Rc::ptr_eq(p, proof)),
+    }
+}
+
+fn sealed_same_full(a: &SealedProofs, b: &SealedProofs) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b.iter())
+            .all(|((i1, p1), (i2, p2))| i1 == i2 && Rc::ptr_eq(p1, p2))
+}
+
+struct WhnfTyEntry {
+    ty: Rc<Type>,
+    gamma_len: u32,
+    fuel: u64,
+    result: Result<Type, OutOfFuel>,
+}
+
+struct NatValEntry {
+    term: Rc<Term>,
+    gamma_len: u32,
+    steps: u64,
+    result: Result<Option<u64>, ()>,
+}
+
+struct WhnfTmEntry {
+    term: Rc<Term>,
+    gamma_len: u32,
+    fuel: u64,
+    declined: u64,
+    result: Result<Term, OutOfFuel>,
+}
+
+#[derive(Default)]
+struct MemoTables {
+    whnf_ty: BucketMap<WhnfTyEntry>,
+    whnf_ty_count: usize,
+    nat_val: BucketMap<NatValEntry>,
+    nat_val_count: usize,
+    whnf_tm: BucketMap<WhnfTmEntry>,
+    whnf_tm_count: usize,
+}
+
+/// Epoch for entries mentioning only committed constants (`global_var_bound == 0`).
+/// Survives dynamic goal-meta additions/removals and monotonic `Σ` commits, as
+/// long as `bindings[0..consts]`, `sealed`, and `withheld` agree.
+struct ConstEpoch {
+    anchor: GlobalMark,
+    consts: usize,
+    last_seen: GlobalMark,
+    last_seen_len: usize,
+    sealed: SealedProofs,
+    sealed_len: usize,
+    sealed_last: Option<(usize, Rc<SealedProof>)>,
+    withheld: Option<Rc<Withheld>>,
+    tables: MemoTables,
+}
+
+impl ConstEpoch {
+    fn new(world: &GlobalCtx) -> Self {
+        let mark = world.bindings.mark();
+        let sealed_len = world.sealed.len();
+        let sealed_last = sealed_last_entry(&world.sealed);
+        Self {
+            anchor: mark.clone(),
+            consts: world.consts(),
+            last_seen: mark,
+            last_seen_len: world.bindings.len(),
+            sealed: world.sealed.clone(),
+            sealed_len,
+            sealed_last,
+            withheld: world.withheld.clone(),
+            tables: MemoTables::default(),
+        }
+    }
+
+    fn sync(&mut self, world: &GlobalCtx) {
+        let withheld_ok = option_rc_ptr_eq(&self.withheld, &world.withheld);
+        let sealed_fast_ok = sealed_same_fast(&world.sealed, self.sealed_len, &self.sealed_last);
+        if withheld_ok
+            && sealed_fast_ok
+            && world.consts() == self.consts
+            && world.bindings.len() == self.last_seen_len
+            && world.bindings.common_shared_prefix(&self.last_seen) == self.last_seen_len
+        {
+            return;
+        }
+        if withheld_ok
+            && sealed_fast_ok
+            && world.consts() >= self.consts
+            && world.bindings.common_shared_prefix(&self.anchor) >= self.consts
+            && sealed_same_full(&world.sealed, &self.sealed)
+        {
+            let mark = world.bindings.mark();
+            self.last_seen_len = world.bindings.len();
+            if world.consts() > self.consts {
+                self.consts = world.consts();
+                self.anchor = mark.clone();
+            }
+            self.last_seen = mark;
+            return;
+        }
+        *self = Self::new(world);
+    }
+}
+
+/// Epoch for entries mentioning dynamic goal metas (`global_var_bound > 0`):
+/// valid only for the exact same `GlobalCtx`.
+struct ExactEpoch {
+    mark: GlobalMark,
+    len: usize,
+    consts: usize,
+    sealed_len: usize,
+    sealed_last: Option<(usize, Rc<SealedProof>)>,
+    withheld: Option<Rc<Withheld>>,
+    tables: MemoTables,
+}
+
+impl ExactEpoch {
+    fn new(world: &GlobalCtx) -> Self {
+        let sealed_len = world.sealed.len();
+        let sealed_last = sealed_last_entry(&world.sealed);
+        Self {
+            mark: world.bindings.mark(),
+            len: world.bindings.len(),
+            consts: world.consts(),
+            sealed_len,
+            sealed_last,
+            withheld: world.withheld.clone(),
+            tables: MemoTables::default(),
+        }
+    }
+
+    fn sync(&mut self, world: &GlobalCtx) {
+        if option_rc_ptr_eq(&self.withheld, &world.withheld)
+            && sealed_same_fast(&world.sealed, self.sealed_len, &self.sealed_last)
+            && world.consts() == self.consts
+            && world.bindings.len() == self.len
+            && world.bindings.common_shared_prefix(&self.mark) == self.len
+        {
+            return;
+        }
+        *self = Self::new(world);
+    }
+}
+
+const MAX_CONST_WHNF_TY: usize = 4096;
+const MAX_CONST_NAT_VAL: usize = 4096;
+const MAX_CONST_WHNF_TM: usize = 2048;
+const MAX_EXACT_WHNF_TY: usize = 2048;
+const MAX_EXACT_NAT_VAL: usize = 1024;
+const MAX_EXACT_WHNF_TM: usize = 1024;
+
+#[derive(Default)]
+struct OracleMemo {
+    const_epoch: Option<ConstEpoch>,
+    exact_epoch: Option<ExactEpoch>,
+}
+
+impl OracleMemo {
+    fn tables_for(&mut self, world: &GlobalCtx, const_only: bool) -> &mut MemoTables {
+        if const_only {
+            if let Some(ep) = &mut self.const_epoch {
+                ep.sync(world);
+            } else {
+                self.const_epoch = Some(ConstEpoch::new(world));
+            }
+            &mut self.const_epoch.as_mut().expect("const epoch initialized").tables
+        } else {
+            if let Some(ep) = &mut self.exact_epoch {
+                ep.sync(world);
+            } else {
+                self.exact_epoch = Some(ExactEpoch::new(world));
+            }
+            &mut self.exact_epoch.as_mut().expect("exact epoch initialized").tables
+        }
+    }
+}
+
+thread_local! {
+    static ORACLE_MEMO: RefCell<OracleMemo> = RefCell::new(OracleMemo::default());
+}
+
+#[inline]
+fn gamma_key_ty(gamma: &LocalCtx, ty: &Type) -> Option<u32> {
+    if !matches!(gamma.base, CtxBase::Nil) {
+        return None;
+    }
+    if unused_innermost_ty(ty) == u32::MAX {
+        Some(u32::MAX)
+    } else {
+        Some(gamma.entries.len() as u32)
+    }
+}
+
+#[inline]
+fn gamma_key_tm(gamma: &LocalCtx, tm: &Term) -> Option<u32> {
+    if !matches!(gamma.base, CtxBase::Nil) {
+        return None;
+    }
+    if unused_innermost_tm(tm) == u32::MAX {
+        Some(u32::MAX)
+    } else {
+        Some(gamma.entries.len() as u32)
+    }
+}
 
 /// Steps the small-step reducer may spend on the *spelling* of a head the
 /// value machine has already found stuck. See [`SemanticOracle::whnf_type`]:
@@ -106,6 +480,17 @@ impl SemanticOracle {
     /// spelling" is checked against the reducer in debug builds
     /// ([`crate::readback::verify`]).
     pub(crate) fn whnf_type(&self, gamma: &LocalCtx, ty: &Type) -> Result<Type, OutOfFuel> {
+        match ty {
+            Type::El { tm, .. } if !matches!(&**tm, Term::Var(_)) => {}
+            Type::Vec { .. } | Type::DVec { .. } | Type::Fin { .. } => {}
+            _ => {
+                if crate::stats::collecting() {
+                    let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
+                    return Ok(ty.clone());
+                }
+                return Ok(ty.clone());
+            }
+        }
         // The elaborator's own head-shape probes are a phase of elaboration
         // and not of the gate (`docs/infrastructure/instrumentation-design.md` §5): nothing
         // inside a `stats::time_kernel` bracket reaches here, so this column
@@ -114,44 +499,104 @@ impl SemanticOracle {
         let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
         let defs = Defs::transparent(&self.world);
         if type_head_may_compute(ty) {
-            let arena = ValueArena::new();
-            let probe = eval::whnf_value_ty(&arena, &Rc::new(ty.clone()), gamma, defs, self.fuel);
-            let stuck = match probe.as_deref() {
-                Ok(VTy::Neutral(_)) => true,
-                // A `Vec`/`Fin` at a non-canonical length is a former the
-                // input already shows; the reducer could only respell the
-                // length. (Reached through an `El`, the decode is the point.)
-                Ok(VTy::Vec { .. } | VTy::Fin { .. }) => {
-                    matches!(ty, Type::Vec { .. } | Type::Fin { .. })
+            let ty_rc = Rc::new(ty.clone());
+            let gkey = gamma_key_ty(gamma, ty);
+            let const_only = global_var_bound_ty(&ty_rc) == 0;
+            let hash = if let Some(glen) = gkey {
+                let mut budget = 48u32;
+                let h = hash_type_bounded(ty, mix(glen as u64, self.fuel), &mut budget);
+                let hit = ORACLE_MEMO.with(|cell| {
+                    let Ok(mut memo) = cell.try_borrow_mut() else {
+                        return None;
+                    };
+                    let tables = memo.tables_for(&self.world, const_only);
+                    let bucket = tables.whnf_ty.get(&h)?;
+                    bucket
+                        .iter()
+                        .find(|e| e.gamma_len == glen && e.fuel == self.fuel && *e.ty == *ty)
+                        .map(|e| e.result.clone())
+                });
+                if let Some(res) = hit {
+                    return res;
                 }
-                // A former with no sub-structure *is* its own readback, and it
-                // is the shape of a decidable proposition that computed:
-                // `Le(3, dot(row, atoms))` to `Unit`. The reducer would redo
-                // the computation by substitution to spell four bytes.
-                Ok(VTy::Nat) => return Ok(Type::Nat),
-                Ok(VTy::Ty(l)) => return Ok(Type::Ty(l.clone())),
-                Ok(VTy::Unit { level }) => return Ok(Type::Unit { level: level.clone() }),
-                Ok(VTy::Empty { level }) => return Ok(Type::Empty { level: level.clone() }),
-                Ok(VTy::SEmpty { level }) => return Ok(Type::SEmpty { level: level.clone() }),
-                Err(OutOfFuel) => return Err(OutOfFuel),
-                // A former with sub-structure: read its top layer off the
-                // value (`readback.rs`), its children the syntax the machine
-                // has not evaluated — the reducer's spelling, without
-                // redoing the computation by substitution to reach it.
-                Ok(former) => match Readback::new(gamma).in_world(&self.world).head(former) {
-                    Some(read) => {
-                        #[cfg(debug_assertions)]
-                        crate::readback::verify(ty, gamma, defs, self.fuel, || Readback::new(gamma).head(former));
-                        return Ok(read);
-                    }
-                    None => false,
-                },
+                Some((glen, h))
+            } else {
+                None
             };
-            if stuck {
-                let budget = self.fuel.min(STUCK_SPELLING_STEPS);
-                return Ok(reduce::whnf_type_delta(ty, gamma, defs, budget)
-                    .unwrap_or_else(|OutOfFuel| ty.clone()));
+
+            let res = self.whnf_type_compute(&ty_rc, ty, gamma, defs);
+
+            if let Some((glen, h)) = hash {
+                let cap = if const_only { MAX_CONST_WHNF_TY } else { MAX_EXACT_WHNF_TY };
+                ORACLE_MEMO.with(|cell| {
+                    let Ok(mut memo) = cell.try_borrow_mut() else {
+                        return;
+                    };
+                    let tables = memo.tables_for(&self.world, const_only);
+                    if tables.whnf_ty_count >= cap {
+                        tables.whnf_ty.clear();
+                        tables.whnf_ty_count = 0;
+                    }
+                    tables.whnf_ty.entry(h).or_default().push(WhnfTyEntry {
+                        ty: ty_rc,
+                        gamma_len: glen,
+                        fuel: self.fuel,
+                        result: res.clone(),
+                    });
+                    tables.whnf_ty_count += 1;
+                });
             }
+            return res;
+        }
+        reduce::whnf_type_delta(ty, gamma, defs, self.fuel)
+    }
+
+    fn whnf_type_compute(
+        &self,
+        ty_rc: &Rc<Type>,
+        ty: &Type,
+        gamma: &LocalCtx,
+        defs: Defs<'_>,
+    ) -> Result<Type, OutOfFuel> {
+        let arena = ValueArena::new();
+        let probe = eval::whnf_value_ty(&arena, ty_rc, gamma, defs, self.fuel);
+        let stuck = match probe.as_deref() {
+            Ok(VTy::Neutral(_)) => true,
+            // A `Vec`/`Fin` at a non-canonical length is a former the
+            // input already shows; the reducer could only respell the
+            // length. (Reached through an `El`, the decode is the point.)
+            Ok(VTy::Vec { .. } | VTy::Fin { .. }) => {
+                matches!(ty, Type::Vec { .. } | Type::Fin { .. })
+            }
+            // A former with no sub-structure *is* its own readback, and it
+            // is the shape of a decidable proposition that computed:
+            // `Le(3, dot(row, atoms))` to `Unit`. The reducer would redo
+            // the computation by substitution to spell four bytes.
+            Ok(VTy::Nat) => return Ok(Type::Nat),
+            Ok(VTy::Ty(l)) => return Ok(Type::Ty(l.clone())),
+            Ok(VTy::Unit { level }) => return Ok(Type::Unit { level: level.clone() }),
+            Ok(VTy::Empty { level }) => return Ok(Type::Empty { level: level.clone() }),
+            Ok(VTy::SEmpty { level }) => return Ok(Type::SEmpty { level: level.clone() }),
+            Err(OutOfFuel) => return Err(OutOfFuel),
+            // A former with sub-structure: read its top layer off the
+            // value (`readback.rs`), its children the syntax the machine
+            // has not evaluated — the reducer's spelling, without
+            // redoing the computation by substitution to reach it.
+            Ok(former) => match Readback::new(gamma).in_world(&self.world).head(former) {
+                Some(read) => {
+                    #[cfg(debug_assertions)]
+                    crate::readback::verify(ty, gamma, defs, self.fuel, || {
+                        Readback::new(gamma).head(former)
+                    });
+                    return Ok(read);
+                }
+                None => false,
+            },
+        };
+        if stuck {
+            let budget = self.fuel.min(STUCK_SPELLING_STEPS);
+            return Ok(reduce::whnf_type_delta(ty, gamma, defs, budget)
+                .unwrap_or_else(|OutOfFuel| ty.clone()));
         }
         reduce::whnf_type_delta(ty, gamma, defs, self.fuel)
     }
@@ -182,44 +627,114 @@ impl SemanticOracle {
         let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
         let defs = Defs::transparent(&self.world);
         if term_head_may_compute(term) {
-            let arena = ValueArena::new();
-            let probe = eval::whnf_value(&arena, &Rc::new(term.clone()), gamma, defs, self.fuel);
-            let stuck = match probe.as_deref() {
-                Ok(Val::Neutral(_)) => true,
-                Ok(Val::Zero) => return Ok(Term::Zero),
-                Ok(Val::Triv { level }) => return Ok(Term::Triv { level: level.clone() }),
-                Ok(Val::TmNat) => return Ok(Term::TmNat),
-                Ok(Val::TmTy(l)) => return Ok(Term::TmTy(l.clone())),
-                Ok(Val::TmUnit { level }) => return Ok(Term::TmUnit { level: level.clone() }),
-                Ok(Val::TmEmpty { level }) => return Ok(Term::TmEmpty { level: level.clone() }),
-                Ok(Val::TmSEmpty { level }) => return Ok(Term::TmSEmpty { level: level.clone() }),
-                Err(OutOfFuel) => return Err(OutOfFuel),
-                // A constructor with fields: read its top layer off the
-                // value, as `whnf_type` reads a former's. A reduct through a
-                // family's transports (`J` along a stored-children equation,
-                // docs/kernel/iwf-infinitary-design.md §7) is a constructor whose
-                // fields the reducer would reach only by copying those
-                // transports' motives at every step
-                // (issues/elab-whnf-family-transport-cost.md).
-                Ok(canonical) => match Readback::new(gamma).in_world(&self.world).term_head(canonical) {
-                    Some(read) => {
-                        #[cfg(debug_assertions)]
-                        crate::readback::verify_term(term, gamma, defs, self.fuel, || Readback::new(gamma).term_head(canonical));
-                        return Ok(read);
-                    }
-                    None => false,
-                },
+            let tm_rc = Rc::new(term.clone());
+            let gkey = gamma_key_tm(gamma, term);
+            let const_only = global_var_bound_tm(&tm_rc) == 0;
+            let hash = if let Some(glen) = gkey {
+                let mut budget = 48u32;
+                let h = hash_term_bounded(
+                    term,
+                    mix(mix(glen as u64, self.fuel), declined),
+                    &mut budget,
+                );
+                let hit = ORACLE_MEMO.with(|cell| {
+                    let Ok(mut memo) = cell.try_borrow_mut() else {
+                        return None;
+                    };
+                    let tables = memo.tables_for(&self.world, const_only);
+                    let bucket = tables.whnf_tm.get(&h)?;
+                    bucket
+                        .iter()
+                        .find(|e| {
+                            e.gamma_len == glen
+                                && e.fuel == self.fuel
+                                && e.declined == declined
+                                && *e.term == *term
+                        })
+                        .map(|e| e.result.clone())
+                });
+                if let Some(res) = hit {
+                    return res;
+                }
+                Some((glen, h))
+            } else {
+                None
             };
-            if stuck {
-                let budget = self.fuel.min(STUCK_SPELLING_STEPS);
-                return Ok(reduce::whnf_term_delta(term, gamma, defs, budget)
-                    .unwrap_or_else(|OutOfFuel| term.clone()));
+
+            let res = self.whnf_term_compute(&tm_rc, term, gamma, defs, declined);
+
+            if let Some((glen, h)) = hash {
+                let cap = if const_only { MAX_CONST_WHNF_TM } else { MAX_EXACT_WHNF_TM };
+                ORACLE_MEMO.with(|cell| {
+                    let Ok(mut memo) = cell.try_borrow_mut() else {
+                        return;
+                    };
+                    let tables = memo.tables_for(&self.world, const_only);
+                    if tables.whnf_tm_count >= cap {
+                        tables.whnf_tm.clear();
+                        tables.whnf_tm_count = 0;
+                    }
+                    tables.whnf_tm.entry(h).or_default().push(WhnfTmEntry {
+                        term: tm_rc,
+                        gamma_len: glen,
+                        fuel: self.fuel,
+                        declined,
+                        result: res.clone(),
+                    });
+                    tables.whnf_tm_count += 1;
+                });
             }
-            // A canonical head the readback declined: the reducer spells
-            // it, within what this caller gave it.
-            return reduce::whnf_term_delta(term, gamma, defs, declined);
+            return res;
         }
         reduce::whnf_term_delta(term, gamma, defs, self.fuel)
+    }
+
+    fn whnf_term_compute(
+        &self,
+        tm_rc: &Rc<Term>,
+        term: &Term,
+        gamma: &LocalCtx,
+        defs: Defs<'_>,
+        declined: u64,
+    ) -> Result<Term, OutOfFuel> {
+        let arena = ValueArena::new();
+        let probe = eval::whnf_value(&arena, tm_rc, gamma, defs, self.fuel);
+        let stuck = match probe.as_deref() {
+            Ok(Val::Neutral(_)) => true,
+            Ok(Val::Zero) => return Ok(Term::Zero),
+            Ok(Val::Triv { level }) => return Ok(Term::Triv { level: level.clone() }),
+            Ok(Val::TmNat) => return Ok(Term::TmNat),
+            Ok(Val::TmTy(l)) => return Ok(Term::TmTy(l.clone())),
+            Ok(Val::TmUnit { level }) => return Ok(Term::TmUnit { level: level.clone() }),
+            Ok(Val::TmEmpty { level }) => return Ok(Term::TmEmpty { level: level.clone() }),
+            Ok(Val::TmSEmpty { level }) => return Ok(Term::TmSEmpty { level: level.clone() }),
+            Err(OutOfFuel) => return Err(OutOfFuel),
+            // A constructor with fields: read its top layer off the
+            // value, as `whnf_type` reads a former's. A reduct through a
+            // family's transports (`J` along a stored-children equation,
+            // docs/kernel/iwf-infinitary-design.md §7) is a constructor whose
+            // fields the reducer would reach only by copying those
+            // transports' motives at every step
+            // (issues/elab-whnf-family-transport-cost.md).
+            Ok(canonical) => match Readback::new(gamma).in_world(&self.world).term_head(canonical) {
+                Some(read) => {
+                    #[cfg(debug_assertions)]
+                    crate::readback::verify_term(term, gamma, defs, self.fuel, || {
+                        Readback::new(gamma).term_head(canonical)
+                    });
+                    return Ok(read);
+                }
+                None => false,
+            },
+        };
+        if stuck {
+            let budget = self.fuel.min(STUCK_SPELLING_STEPS);
+            return Ok(reduce::whnf_term_delta(term, gamma, defs, budget)
+                .unwrap_or_else(|OutOfFuel| term.clone()));
+        }
+        // A canonical head the readback declined: the reducer spells
+        // it, within what this caller gave it.
+        reduce::whnf_term_delta(term, gamma, defs, declined)
     }
 
     /// The global `term`'s weak head is stuck eliminating: its whnf is a
@@ -262,18 +777,66 @@ impl SemanticOracle {
     /// The number a natural-number term computes to within `steps` of
     /// δ-transparent evaluation ([`eval::nat_value`]); `None` for a stuck
     /// term, a value past `u64`, or a budget spent.
+    /// The number a natural-number term computes to within `steps` of
+    /// δ-transparent evaluation ([`eval::nat_value`]); `None` for a stuck
+    /// term, a value past `u64`, or a budget spent.
     pub(crate) fn nat_value(&self, gamma: &LocalCtx, term: &Rc<Term>, steps: u64) -> Option<u64> {
-        let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
-        let defs = Defs::transparent(&self.world);
-        eval::nat_value(term, gamma, defs, self.fuel.min(steps)).ok().flatten()
+        self.nat_value_within(gamma, term, steps).ok().flatten()
     }
 
     /// [`Self::nat_value`], telling a term that computed to something other
     /// than a numeral (`Ok(None)`) from one the budget stopped (`Err(())`).
     pub(crate) fn nat_value_within(&self, gamma: &LocalCtx, term: &Rc<Term>, steps: u64) -> Result<Option<u64>, ()> {
         let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
+        let eff_steps = self.fuel.min(steps);
+        let gkey = gamma_key_tm(gamma, term);
+        let const_only = global_var_bound_tm(term) == 0;
+        let hash = if let Some(glen) = gkey {
+            let mut budget = 48u32;
+            let h = hash_term_bounded(term, mix(glen as u64, eff_steps), &mut budget);
+            let hit = ORACLE_MEMO.with(|cell| {
+                let Ok(mut memo) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let tables = memo.tables_for(&self.world, const_only);
+                let bucket = tables.nat_val.get(&h)?;
+                bucket
+                    .iter()
+                    .find(|e| e.gamma_len == glen && e.steps == eff_steps && *e.term == **term)
+                    .map(|e| e.result)
+            });
+            if let Some(res) = hit {
+                return res;
+            }
+            Some((glen, h))
+        } else {
+            None
+        };
+
         let defs = Defs::transparent(&self.world);
-        eval::nat_value(term, gamma, defs, self.fuel.min(steps)).map_err(|_| ())
+        let res = eval::nat_value(term, gamma, defs, eff_steps).map_err(|_| ());
+
+        if let Some((glen, h)) = hash {
+            let cap = if const_only { MAX_CONST_NAT_VAL } else { MAX_EXACT_NAT_VAL };
+            ORACLE_MEMO.with(|cell| {
+                let Ok(mut memo) = cell.try_borrow_mut() else {
+                    return;
+                };
+                let tables = memo.tables_for(&self.world, const_only);
+                if tables.nat_val_count >= cap {
+                    tables.nat_val.clear();
+                    tables.nat_val_count = 0;
+                }
+                tables.nat_val.entry(h).or_default().push(NatValEntry {
+                    term: Rc::clone(term),
+                    gamma_len: glen,
+                    steps: eff_steps,
+                    result: res,
+                });
+                tables.nat_val_count += 1;
+            });
+        }
+        res
     }
 
     /// This oracle with its fuel capped at `steps`, for a speculative
@@ -833,5 +1396,31 @@ mod tests {
             }
         }
         assert!(short > 0 && enough > 0, "both sides of the machine's threshold are exercised");
+    }
+
+    #[test]
+    fn oracle_memo_invalidates_across_distinct_worlds_with_same_constant_count() {
+        let mk_world = |val: Term| {
+            let mut w = GlobalCtx::default();
+            w.commit(GlobalBinding::Tm {
+                ctx: LocalCtx::nil(),
+                layer: Layer::Code,
+                ty: Rc::new(Type::Nat),
+                level: Level::Zero,
+                body: Some(Rc::new(val)),
+            });
+            w
+        };
+        let c0 = Rc::new(Term::GlobalTm {
+            var: GlobalVar::constant(0),
+            subst: LocalSubst::id(&LocalCtx::nil()),
+        });
+        let w1 = mk_world(Term::NatLit(7u64.into()));
+        let w2 = mk_world(Term::NatLit(42u64.into()));
+        let o1 = SemanticOracle::in_world(w1, FUEL);
+        let o2 = SemanticOracle::in_world(w2, FUEL);
+        assert_eq!(o1.nat_value(&LocalCtx::nil(), &c0, 64), Some(7));
+        assert_eq!(o1.nat_value(&LocalCtx::nil(), &c0, 64), Some(7));
+        assert_eq!(o2.nat_value(&LocalCtx::nil(), &c0, 64), Some(42));
     }
 }

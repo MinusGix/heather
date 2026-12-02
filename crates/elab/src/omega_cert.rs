@@ -288,10 +288,45 @@ fn reconstruction_lemmas(source: &str) -> Vec<&'static str> {
         "omega::cut_dvd_one",
         "omega::cut_resolve",
     ];
+    // Single-pass scan over `source` for `omega::…(` and `int::Int::…(` calls,
+    // preserving `CANDIDATES`'s canonical order with zero per-lemma allocations.
+    let mut seen = [false; CANDIDATES.len()];
+    let bytes = source.as_bytes();
+    let mut pos = 0;
+    while pos < bytes.len() {
+        let rest = &source[pos..];
+        let next_omega = rest.find("omega::");
+        let next_int = rest.find("int::Int::");
+        let rel = match (next_omega, next_int) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => break,
+        };
+        let start = pos + rel;
+        let tail = &source[start..];
+        let prefix_len = if tail.starts_with("omega::") { 7 } else { 10 };
+        let mut end = start + prefix_len;
+        while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+            end += 1;
+        }
+        if end < bytes.len() && bytes[end] == b'(' {
+            let ident = &source[start..end];
+            for (idx, &cand) in CANDIDATES.iter().enumerate() {
+                if !seen[idx] && cand == ident {
+                    seen[idx] = true;
+                    break;
+                }
+            }
+            pos = end + 1;
+        } else {
+            pos = start + prefix_len;
+        }
+    }
     CANDIDATES
         .iter()
-        .copied()
-        .filter(|lemma| source.contains(&format!("{lemma}(")))
+        .enumerate()
+        .filter_map(|(idx, &lemma)| seen[idx].then_some(lemma))
         .collect()
 }
 
@@ -482,13 +517,12 @@ struct BoundProof {
 }
 
 pub(crate) fn named_args<'a>(elab: &Elaborator, t: &'a Term, wanted: &str) -> Option<Vec<&'a Rc<Term>>> {
-    let mut args = Vec::new();
     let mut head = t;
-    while let Some((fun, arg)) = crate::spelling::app_of(head) {
-        args.push(arg);
+    let mut depth = 0usize;
+    while let Some((fun, _)) = crate::spelling::app_of(head) {
+        depth += 1;
         head = fun;
     }
-    args.reverse();
     let Term::GlobalTm {
         var,
         subst: LocalSubst { terms, .. },
@@ -499,7 +533,25 @@ pub(crate) fn named_args<'a>(elab: &Elaborator, t: &'a Term, wanted: &str) -> Op
     if !terms.is_empty() {
         return None;
     }
-    (elab.global_abs_of(*var)? == elab.global_abs(wanted)?).then_some(args)
+    let abs = elab.global_abs_of(*var)?;
+    let want_abs = if let Some(&cached) = elab.memos.canon_abs.borrow().get(wanted) {
+        cached
+    } else {
+        let resolved = elab.global_abs(wanted)?;
+        elab.memos.canon_abs.borrow_mut().insert(wanted.to_string(), resolved);
+        resolved
+    };
+    if abs != want_abs {
+        return None;
+    }
+    let mut args = Vec::with_capacity(depth);
+    let mut cur = t;
+    while let Some((fun, arg)) = crate::spelling::app_of(cur) {
+        args.push(arg);
+        cur = fun;
+    }
+    args.reverse();
+    Some(args)
 }
 
 fn relation_args<'a>(elab: &Elaborator, ty: &'a Type) -> Option<(&'a Rc<Term>, &'a Rc<Term>)> {

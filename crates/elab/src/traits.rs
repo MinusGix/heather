@@ -197,8 +197,20 @@ pub(crate) struct Traits {
     /// [`Classes::kinded_class_ty`] off every other named type.
     kinded: HashSet<String>,
     classes: HashMap<String, Rc<ClassInfo>>,
+    /// Derived index: member name -> sorted `(class_key, ClassInfo)` for every
+    /// class that directly declares that member (`owner.is_none()`).
+    classes_by_member: crate::layered::NameMap<String, Vec<(String, Rc<ClassInfo>)>>,
     instances: HashMap<InstKey, InstanceInfo>,
+    /// Derived index: `class_key` -> `(head_key, global, parameterized, index)`
+    /// kept sorted by `(global, parameterized, index)`.
+    instances_by_class: crate::layered::NameMap<String, Vec<(String, String, bool, String)>>,
     designations: HashMap<DesigKey, DesignationInfo>,
+    /// Derived index: `op` -> `(carrier_key, fixity, symbol)`, sorted by
+    /// `(fixity as u8, symbol)`.
+    designations_by_op: crate::layered::NameMap<String, Vec<(String, OpFixity, String)>>,
+    /// Derived index: `symbol` -> `(fixity, carrier_written, op)`, sorted by
+    /// `(carrier_written, op)`.
+    designations_by_sym: crate::layered::NameMap<String, Vec<(OpFixity, String, String)>>,
     derived: Vec<DerivedInst>,
     /// Evidence rules by the qualified key of their conclusion's relation
     /// (`nat::Nat::Lt`), each list in canonical (global-name) order
@@ -233,7 +245,19 @@ impl Traits {
         if info.kinds.iter().any(Option::is_some) {
             self.kinded.insert(info.name.clone());
         }
-        self.classes.insert(key, Rc::new(info));
+        let info = Rc::new(info);
+        for (field, owner) in info.fields.iter().zip(&info.owner) {
+            if owner.is_none()
+                && let Some(name) = &field.name
+            {
+                let entry = self.classes_by_member.entry(name.clone()).or_default();
+                let at = entry.partition_point(|(k, _)| k.as_str() < key.as_str());
+                if entry.get(at).is_none_or(|(k, _)| k != &key) {
+                    entry.insert(at, (key.clone(), Rc::clone(&info)));
+                }
+            }
+        }
+        self.classes.insert(key, info);
     }
 
     /// Could `name` (qualified or not) name a class with a kinded parameter?
@@ -261,19 +285,8 @@ impl Traits {
         self.classes.iter()
     }
 
-    pub(crate) fn classes_declaring(&self, name: &str) -> Vec<(String, Rc<ClassInfo>)> {
-        let mut out: Vec<_> =
-            self.classes
-                .iter()
-                .filter(|(_, info)| {
-                    info.fields.iter().zip(&info.owner).any(|(field, owner)| {
-                        field.name.as_deref() == Some(name) && owner.is_none()
-                    })
-                })
-                .map(|(key, info)| (key.clone(), Rc::clone(info)))
-                .collect();
-        out.sort_by(|left, right| left.0.cmp(&right.0));
-        out
+    pub(crate) fn classes_declaring(&self, name: &str) -> &[(String, Rc<ClassInfo>)] {
+        self.classes_by_member.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn instance(&self, key: &InstKey) -> Option<&InstanceInfo> {
@@ -311,6 +324,12 @@ impl Traits {
 
     pub(crate) fn commit_instance(&mut self, key: InstKey, info: InstanceInfo) {
         debug_assert!(!self.instances.contains_key(&key));
+        let list = self.instances_by_class.entry(key.0.clone()).or_default();
+        let item = (key.1.clone(), info.global.clone(), info.parameterized, info.index.clone());
+        let at = list.partition_point(|(_, g, p, i)| {
+            (g.as_str(), *p, i.as_str()) < (item.1.as_str(), item.2, item.3.as_str())
+        });
+        list.insert(at, item);
         self.instances.insert(key, info);
     }
 
@@ -327,21 +346,27 @@ impl Traits {
         class_key: &str,
         prefer: Option<&str>,
     ) -> Vec<(String, bool, String)> {
-        let mut out: Vec<_> = self
-            .instances
-            .iter()
-            .filter(|((class, _, _), _)| class == class_key)
-            .map(|((_, head, _), info)| {
-                (
-                    prefer.is_none_or(|p| p != head),
-                    info.global.clone(),
-                    info.parameterized,
-                    info.index.clone(),
-                )
-            })
-            .collect();
-        out.sort();
-        out.into_iter().map(|(_, g, p, i)| (g, p, i)).collect()
+        let Some(list) = self.instances_by_class.get(class_key) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(list.len());
+        if let Some(p) = prefer {
+            for (head, g, param, idx) in list {
+                if head == p {
+                    out.push((g.clone(), *param, idx.clone()));
+                }
+            }
+            for (head, g, param, idx) in list {
+                if head != p {
+                    out.push((g.clone(), *param, idx.clone()));
+                }
+            }
+        } else {
+            for (_, g, param, idx) in list {
+                out.push((g.clone(), *param, idx.clone()));
+            }
+        }
+        out
     }
 
     /// Every instance of a class: its head key and its index spelling, in
@@ -413,6 +438,19 @@ impl Traits {
 
     pub(crate) fn commit_designation(&mut self, key: DesigKey, info: DesignationInfo) {
         debug_assert!(!self.designations.contains_key(&key));
+        let (fixity, ref symbol, ref carrier_key) = key;
+        let by_op = self.designations_by_op.entry(info.op.clone()).or_default();
+        let at_op = by_op.partition_point(|(_, f, s)| {
+            (*f as u8, s.as_str()) < (fixity as u8, symbol.as_str())
+        });
+        by_op.insert(at_op, (carrier_key.clone(), fixity, symbol.clone()));
+
+        let by_sym = self.designations_by_sym.entry(symbol.clone()).or_default();
+        let at_sym = by_sym.partition_point(|(_, c, o)| {
+            (c.as_str(), o.as_str()) < (info.carrier.as_str(), info.op.as_str())
+        });
+        by_sym.insert(at_sym, (fixity, info.carrier.clone(), info.op.clone()));
+
         self.designations.insert(key, info);
     }
 
@@ -428,11 +466,9 @@ impl Traits {
     }
 
     pub(crate) fn has_designation_for(&self, fixity: OpFixity, symbol: &str) -> bool {
-        self.designations
-            .keys()
-            .any(|(registered_fixity, registered, _)| {
-                *registered_fixity == fixity && registered == symbol
-            })
+        self.designations_by_sym
+            .get(symbol)
+            .is_some_and(|entries| entries.iter().any(|(f, _, _)| *f == fixity))
     }
 
     pub(crate) fn designations_at(&self, carrier_key: &str) -> Vec<(String, String)> {
@@ -453,27 +489,25 @@ impl Traits {
     /// a resolved operation back as its symbol has to find exactly one of
     /// (issues/diagnostic-operator-resugaring.md).
     pub(crate) fn symbols_designating(&self, op: &str, carrier_key: &str) -> Vec<(OpFixity, String)> {
-        let mut out: Vec<_> = self
-            .designations
+        let Some(entries) = self.designations_by_op.get(op) else {
+            return Vec::new();
+        };
+        entries
             .iter()
-            .filter(|((_, _, carrier), info)| carrier == carrier_key && info.op == op)
-            .map(|((fixity, symbol, _), _)| (*fixity, symbol.clone()))
-            .collect();
-        out.sort_by(|a, b| (a.0 as u8, &a.1).cmp(&(b.0 as u8, &b.1)));
-        out
+            .filter(|(carrier, _, _)| carrier == carrier_key)
+            .map(|(_, fixity, symbol)| (*fixity, symbol.clone()))
+            .collect()
     }
 
     pub(crate) fn designations_for(&self, fixity: OpFixity, symbol: &str) -> Vec<(String, String)> {
-        let mut out: Vec<_> = self
-            .designations
+        let Some(entries) = self.designations_by_sym.get(symbol) else {
+            return Vec::new();
+        };
+        entries
             .iter()
-            .filter(|((registered_fixity, registered, _), _)| {
-                *registered_fixity == fixity && registered == symbol
-            })
-            .map(|(_, info)| (info.carrier.clone(), info.op.clone()))
-            .collect();
-        out.sort();
-        out
+            .filter(|(f, _, _)| *f == fixity)
+            .map(|(_, carrier, op)| (carrier.clone(), op.clone()))
+            .collect()
     }
 
     pub(crate) fn derived(&self) -> &[DerivedInst] {

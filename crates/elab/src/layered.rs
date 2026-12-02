@@ -87,22 +87,27 @@ impl Hasher for WordHasher {
         }
     }
 
+    #[inline(always)]
     fn write_u8(&mut self, i: u8) {
         self.add(u64::from(i));
     }
 
+    #[inline(always)]
     fn write_u32(&mut self, i: u32) {
         self.add(u64::from(i));
     }
 
+    #[inline(always)]
     fn write_u64(&mut self, i: u64) {
         self.add(i);
     }
 
+    #[inline(always)]
     fn write_usize(&mut self, i: usize) {
         self.add(i as u64);
     }
 
+    #[inline(always)]
     fn finish(&self) -> u64 {
         self.0
     }
@@ -166,10 +171,12 @@ impl Hasher for PreHashed {
         unreachable!("index maps are keyed by u64 only")
     }
 
+    #[inline(always)]
     fn write_u64(&mut self, i: u64) {
         self.0 = i;
     }
 
+    #[inline(always)]
     fn finish(&self) -> u64 {
         self.0
     }
