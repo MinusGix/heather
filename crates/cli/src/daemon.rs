@@ -32,19 +32,31 @@ const REQ_STOP: u8 = 3;
 const EXIT_STALE_BINARY: u8 = 254;
 const DEFAULT_IDLE_SECS: u64 = 1800;
 
-/// Default Unix socket path for `heather daemon` / `heather check --daemon`.
+/// Default Unix socket path for `heather daemon` / `heather check`.
+/// Scoped by a short hash of the binary path so debug test binaries and
+/// installed/release binaries run independent daemons without stepping on each
+/// other, while rebuilding the same binary in place reuses its socket and
+/// triggers automatic restart.
 pub fn default_socket_path() -> PathBuf {
     if let Ok(path) = std::env::var("HEATHER_DAEMON_SOCKET")
         && !path.is_empty()
     {
         return PathBuf::from(path);
     }
+    let tag = match std::env::current_exe() {
+        Ok(exe) => {
+            let hash = heather_cache::sha256::sha256(exe.to_string_lossy().as_bytes());
+            format!("{:02x}{:02x}{:02x}{:02x}", hash[0], hash[1], hash[2], hash[3])
+        }
+        Err(_) => "default".to_string(),
+    };
+    let name = format!("heather-daemon-{tag}.sock");
     if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
         && !dir.is_empty()
     {
-        return PathBuf::from(dir).join("heather-daemon.sock");
+        return PathBuf::from(dir).join(name);
     }
-    PathBuf::from("/tmp/heather-daemon.sock")
+    PathBuf::from("/tmp").join(name)
 }
 
 /// Identifies this exact compiler binary so the client auto-restarts a daemon
@@ -67,9 +79,44 @@ fn binary_stamp() -> String {
     format!("{sem}:{len}:{mtime}:{path_str}")
 }
 
+fn env_is_truthy(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| !v.is_empty() && v != "0" && v != "false")
+}
+
+fn env_disables_daemon() -> bool {
+    if env_is_truthy("HEATHER_NO_DAEMON") {
+        return true;
+    }
+    if let Ok(v) = std::env::var("HEATHER_DAEMON")
+        && (v == "0" || v.eq_ignore_ascii_case("false") || v.eq_ignore_ascii_case("off"))
+    {
+        return true;
+    }
+    false
+}
+
+/// Process-scoped env vars that configure the binary itself (limits, lexer,
+/// debug self-checks, metrics, relocation audit, custom worker/timings env):
+/// when any of these are set, `heather check` runs locally so the exact
+/// process environment takes effect.
+fn has_process_scoped_env() -> bool {
+    const VARS: &[&str] = &[
+        "HEATHER_LIMITS",
+        "HEATHER_LEXER",
+        "HEATHER_LEXER_REPORT",
+        "HEATHER_KERNEL_SELF_CHECKS",
+        "HEATHER_VALUE_METRICS",
+        "HEATHER_RELOCATION_AUDIT",
+        "HEATHER_RELOCATION_DEBUG",
+        "HEATHER_MERKLE_SHARE",
+        "HEATHER_MODULE_WORKERS",
+    ];
+    VARS.iter().any(|k| std::env::var_os(k).is_some())
+}
+
 /// Fast client entry point invoked in `main()` BEFORE `one_malloc_arena()` so
-/// `heather check --daemon`, `heather daemon status`, and `heather daemon stop`
-/// never pay Linux's double-`exec()` startup cost.
+/// `heather check` (defaulting to the resident daemon), `heather daemon status`,
+/// and `heather daemon stop` never pay Linux's double-`exec()` startup cost.
 pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
     let (cmd, rest) = args.split_first()?;
     if cmd == "daemon" {
@@ -85,16 +132,31 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
     if cmd != "check" {
         return None;
     }
-    let mut use_daemon = false;
+    let mut explicit_daemon = false;
+    let mut no_daemon = env_disables_daemon();
     let mut socket: Option<PathBuf> = None;
+    let mut has_cache = false;
+    let mut has_cache_dir = false;
+    let mut has_kernel_workers = false;
+    let mut has_timings = false;
+    let mut has_files = false;
     let mut forwarded = Vec::with_capacity(rest.len());
     let mut i = 0;
     while i < rest.len() {
         let a = &rest[i];
         if a == "--daemon" {
-            use_daemon = true;
+            explicit_daemon = true;
+            no_daemon = false;
             i += 1;
             continue;
+        }
+        if a == "--no-daemon" {
+            no_daemon = true;
+            i += 1;
+            continue;
+        }
+        if a == "-h" || a == "--help" {
+            return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {
             socket = Some(PathBuf::from(s));
@@ -110,22 +172,75 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
         }
-        // Let batch build-planner commands run locally.
-        if a == "--build-jobs"
+        // Process-scoped flags (resource limits, batch build planner) run locally.
+        if a == "--limits"
+            || a.starts_with("--limits=")
+            || a == "--build-jobs"
             || a.starts_with("--build-jobs=")
+            || a == "--build-only"
+            || a == "--build-first"
+            || a == "--build-times"
             || a == "--unbuilt"
             || a == "--build-worker"
         {
             return None;
         }
+        if a == "--cache" || a == "--accept-stale-images" {
+            has_cache = true;
+        } else if a == "--cache-dir" || a.starts_with("--cache-dir=") {
+            has_cache = true;
+            has_cache_dir = true;
+        } else if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
+            has_kernel_workers = true;
+        } else if a == "--timings"
+            || a.starts_with("--timings=")
+            || a == "--item-timings"
+            || a.starts_with("--item-timings=")
+        {
+            has_timings = true;
+        }
+        // Track whether any positional file/dir argument was given; options with
+        // a separate value argument skip their value from positional detection.
+        let takes_next = matches!(
+            a.as_str(),
+            "-L" | "--cache-dir" | "--kernel-workers" | "--world" | "--only" | "--timings" | "--item-timings"
+        );
+        if takes_next {
+            forwarded.push(a.clone());
+            if let Some(next) = rest.get(i + 1) {
+                forwarded.push(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if !a.starts_with('-') {
+            has_files = true;
+        }
         forwarded.push(a.clone());
         i += 1;
     }
-    if !use_daemon {
+    if no_daemon || !has_files || (!explicit_daemon && has_process_scoped_env()) {
         return None;
     }
+    // Forward client env overrides that `parse_check_args_in` would otherwise
+    // read from the daemon's own environment.
+    if has_cache && !has_cache_dir && std::env::var_os("HEATHER_CACHE_DIR").is_some() {
+        let dir = heather_cache::default_dir();
+        forwarded.push("--cache-dir".to_string());
+        forwarded.push(dir.display().to_string());
+    }
+    if !has_kernel_workers && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS") && !kw.is_empty() {
+        forwarded.push("--kernel-workers".to_string());
+        forwarded.push(kw);
+    }
+    if !has_timings && let Ok(t) = std::env::var("HEATHER_TIMINGS") && !t.is_empty() {
+        forwarded.push("--timings".to_string());
+        forwarded.push(t);
+    }
     let sock = socket.unwrap_or_else(default_socket_path);
-    Some(client_check(&sock, &forwarded))
+    client_check(&sock, &forwarded, explicit_daemon)
 }
 
 fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
@@ -150,9 +265,14 @@ pub struct ResidentState {
     prelude_len: usize,
     prelude_hashes: Option<Arc<Vec<Option<Hash>>>>,
     scan_cache: loader::ResidentScanCache,
-    caches: HashMap<PathBuf, Arc<Cache>>,
+    /// Per canonical `cache_dir`: open verdict store + `(mtime, len)` of
+    /// `entries-v1.tsv` at last open/save so external edits/deletions reload cleanly.
+    caches: HashMap<PathBuf, (Arc<Cache>, FileStamp)>,
     in_process_cache: Arc<Cache>,
-    hot: HotCache,
+    /// Per cache scope (`Some(canonical_cache_dir)` for `--cache`, `None` for
+    /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
+    /// into their own store and never borrow from another cache directory.
+    hot_by_scope: HashMap<Option<PathBuf>, HotCache>,
     started_at: Instant,
     requests: u64,
     total_hot_hits: u64,
@@ -171,7 +291,7 @@ impl ResidentState {
             scan_cache: loader::ResidentScanCache::default(),
             caches: HashMap::new(),
             in_process_cache: Arc::new(Cache::in_process()),
-            hot: HotCache::new(),
+            hot_by_scope: HashMap::new(),
             started_at: Instant::now(),
             requests: 0,
             total_hot_hits: 0,
@@ -181,13 +301,15 @@ impl ResidentState {
 
     pub fn status_line(&self) -> String {
         let uptime = self.started_at.elapsed().as_secs();
+        let hot_mods: usize = self.hot_by_scope.values().map(HotCache::len).sum();
+        let prev_deltas: usize = self.hot_by_scope.values().map(HotCache::previous_len).sum();
         format!(
             "running (pid {}, uptime {}s, requests {}, hot modules {}, previous deltas {}, total hot hits {}, semantics {})",
             std::process::id(),
             uptime,
             self.requests,
-            self.hot.len(),
-            self.hot.previous_len(),
+            hot_mods,
+            prev_deltas,
             self.total_hot_hits,
             SemanticsIdentity::current().short(),
         )
@@ -238,21 +360,37 @@ impl ResidentState {
             .map(|_| stats::scope(stats::ScopeKind::Run, "", &run_label));
 
         let cache_dir = resolve_in(cwd, &opts.cache_dir);
-        let cache = opts.cache.then(|| {
-            let key = cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.clone());
-            if let Some(existing) = self.caches.get(&key) {
-                Arc::clone(existing)
+        let cache_scope: Option<PathBuf> = opts.cache.then(|| {
+            cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.clone())
+        });
+        let entries_path = cache_dir.join("entries-v1.tsv");
+        let cache = cache_scope.as_ref().map(|key| {
+            let cur_stamp = file_stamp(&entries_path);
+            let reuse = self
+                .caches
+                .get(key)
+                .is_some_and(|(_, saved_stamp)| *saved_stamp == cur_stamp);
+            if reuse {
+                Arc::clone(&self.caches[key].0)
             } else {
+                // Store missing, newly created, or modified externally: reload
+                // and drop any hot entries tied to this cache directory.
+                self.hot_by_scope.remove(&Some(key.clone()));
                 let (c, rejected) = Cache::open(cache_dir.clone());
                 if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
                     let _ = writeln!(err, "{msg}");
                 }
                 let arc = Arc::new(c);
-                self.caches.insert(key, Arc::clone(&arc));
+                let stamp_now = file_stamp(&entries_path);
+                self.caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
                 arc
             }
         });
         let own = (!opts.cache).then(|| Arc::clone(&self.in_process_cache));
+        if self.hot_by_scope.len() > 16 && !self.hot_by_scope.contains_key(&cache_scope) {
+            self.hot_by_scope.clear();
+        }
+        let hot = self.hot_by_scope.entry(cache_scope.clone()).or_default();
 
         let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
         let mut failed = false;
@@ -447,7 +585,7 @@ impl ResidentState {
                         &src_hashes[i],
                         opts.review,
                         opts.meaning_check,
-                        &mut self.hot,
+                        hot,
                     ) {
                         let blocked = semantic.blocked_by_import(&modules[i].name);
                         outcomes[i] = Some((outcome, blocked));
@@ -493,7 +631,7 @@ impl ResidentState {
                     .filter(|&i| !done_flags[i])
                     .map(|i| modules[i].name.as_str())
                     .collect();
-                semantic.set_hot_previous(self.hot.previous_for(&missing_names));
+                semantic.set_hot_previous(hot.previous_for(&missing_names));
 
                 let remaining_count = n - total_done;
                 let max_module_workers: usize = if opts.deny_axioms
@@ -570,7 +708,7 @@ impl ResidentState {
                                     lint_profiles[i],
                                     Some(&imports[i]),
                                     Some(&src_hashes[i]),
-                                    Some(&mut self.hot),
+                                    Some(hot),
                                     worker_kw,
                                 ) {
                                     heather_cli::semantic::ParallelPlan::Done(outcome) => {
@@ -597,7 +735,7 @@ impl ResidentState {
                                             lint_profiles[i],
                                             Some(&imports[i]),
                                             Some(&src_hashes[i]),
-                                            Some(&mut self.hot),
+                                            Some(hot),
                                         );
                                         let blocked = semantic.blocked_by_import(&modules[i].name);
                                         outcomes[i] = Some((outcome, blocked));
@@ -661,7 +799,7 @@ impl ResidentState {
                             lint_profiles[i],
                             Some(&imports[i]),
                             Some(&src_hashes[i]),
-                            Some(&mut self.hot),
+                            Some(hot),
                         );
                         let blocked = semantic.blocked_by_import(&m.name);
                         outcomes[i] = Some((outcome, blocked));
@@ -676,7 +814,7 @@ impl ResidentState {
                 if self.prelude_hashes.is_none() {
                     self.prelude_hashes = semantic.base_hashes();
                 }
-                semantic.export_hot(&mut self.hot, opts.review, opts.meaning_check);
+                semantic.export_hot(hot, opts.review, opts.meaning_check);
                 elab_opt = Some(elab);
             }
             self.total_hot_hits += semantic.hot_hits() as u64;
@@ -743,10 +881,24 @@ impl ResidentState {
                 let _ = writeln!(err, "timings: could not write: {e}");
             }
         }
-        if let Some(c) = &cache
-            && let Err(e) = c.save()
-        {
-            let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
+        if let Some(c) = &cache {
+            if let Err(e) = c.save() {
+                let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
+            } else if let Some(key) = &cache_scope {
+                // Re-key canonical cache_dir if `save()` just created it on disk.
+                let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.clone());
+                let stamp_now = file_stamp(&entries_path);
+                if canonical != *key {
+                    if let Some((arc, _)) = self.caches.remove(key) {
+                        self.caches.insert(canonical.clone(), (arc, stamp_now));
+                    }
+                    if let Some(h) = self.hot_by_scope.remove(&Some(key.clone())) {
+                        self.hot_by_scope.insert(Some(canonical), h);
+                    }
+                } else if let Some((_, saved)) = self.caches.get_mut(key) {
+                    *saved = stamp_now;
+                }
+            }
         }
         watched.sort();
         watched.dedup();
@@ -1009,6 +1161,10 @@ fn serve_unix(args: &[String]) -> ExitCode {
 
     let listener = match UnixListener::bind(&socket_path) {
         Ok(l) => l,
+        Err(e) if quiet && e.kind() == std::io::ErrorKind::AddrInUse && UnixStream::connect(&socket_path).is_ok() => {
+            // Another concurrent auto-spawned daemon bound the socket first.
+            return ExitCode::SUCCESS;
+        }
         Err(e) => {
             eprintln!(
                 "{}: cannot bind {}: {e}",
@@ -1172,12 +1328,16 @@ fn send_check_request(
     read_response(stream)
 }
 
-fn client_check(socket: &Path, args: &[String]) -> ExitCode {
+fn client_check(socket: &Path, args: &[String], explicit: bool) -> Option<ExitCode> {
     #[cfg(not(unix))]
     {
         let _ = (socket, args);
-        eprintln!("daemon: Unix domain sockets are required for `--daemon`");
-        ExitCode::from(2)
+        if explicit {
+            eprintln!("daemon: Unix domain sockets are required for `--daemon`");
+            Some(ExitCode::from(2))
+        } else {
+            None
+        }
     }
     #[cfg(unix)]
     {
@@ -1186,8 +1346,11 @@ fn client_check(socket: &Path, args: &[String]) -> ExitCode {
         let cwd = match std::env::current_dir() {
             Ok(d) => d.display().to_string(),
             Err(e) => {
-                eprintln!("{}: cannot read current directory: {e}", color::error_label(stderr_color));
-                return ExitCode::from(2);
+                if explicit {
+                    eprintln!("{}: cannot read current directory: {e}", color::error_label(stderr_color));
+                    return Some(ExitCode::from(2));
+                }
+                return None;
             }
         };
         let stamp = binary_stamp();
@@ -1195,8 +1358,13 @@ fn client_check(socket: &Path, args: &[String]) -> ExitCode {
             let mut stream = match connect_or_spawn(socket) {
                 Ok(s) => s,
                 Err(msg) => {
-                    eprintln!("{}: {msg}", color::error_label(stderr_color));
-                    return ExitCode::from(2);
+                    if explicit {
+                        eprintln!("{}: {msg}", color::error_label(stderr_color));
+                        return Some(ExitCode::from(2));
+                    }
+                    // Implicit default daemon could not bind/connect (e.g. restricted sandbox):
+                    // fall back transparently to local in-process check.
+                    return None;
                 }
             };
             match send_check_request(&mut stream, &stamp, &cwd, stdout_color, stderr_color, args) {
@@ -1217,7 +1385,7 @@ fn client_check(socket: &Path, args: &[String]) -> ExitCode {
                         let _ = std::io::stderr().write_all(err.as_bytes());
                         let _ = std::io::stderr().flush();
                     }
-                    return ExitCode::from(code);
+                    return Some(ExitCode::from(code));
                 }
                 Err(_) if attempt == 0 => {
                     // Daemon died mid-connect; retry once and auto-spawn.
@@ -1225,12 +1393,15 @@ fn client_check(socket: &Path, args: &[String]) -> ExitCode {
                     continue;
                 }
                 Err(e) => {
-                    eprintln!("{}: daemon communication failed: {e}", color::error_label(stderr_color));
-                    return ExitCode::from(2);
+                    if explicit {
+                        eprintln!("{}: daemon communication failed: {e}", color::error_label(stderr_color));
+                        return Some(ExitCode::from(2));
+                    }
+                    return None;
                 }
             }
         }
-        ExitCode::from(2)
+        if explicit { Some(ExitCode::from(2)) } else { None }
     }
 }
 

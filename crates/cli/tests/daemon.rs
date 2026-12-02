@@ -188,3 +188,44 @@ fn daemon_lifecycle_warm_hits_edits_and_dependency_invalidation() {
     }
     assert!(!env.sock.exists(), "socket should be removed on stop");
 }
+
+#[test]
+fn check_uses_daemon_by_default_and_no_daemon_opts_out() {
+    let env = TestEnv::new("default");
+    let sock = env.sock_str();
+    let cache = env.dir.join("cache");
+    let cache_str = cache.display().to_string();
+    let file = env.dir.join("solo.hthr");
+    std::fs::write(&file, "theorem id_nat(n: Nat): n = n { refl }\n").unwrap();
+
+    // 1. `--no-daemon` must run locally without spawning a daemon on the socket.
+    let no_d = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--no-daemon", "solo.hthr"])
+        .output()
+        .expect("run heather --no-daemon");
+    assert_eq!(no_d.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&no_d.stderr));
+    assert!(!env.sock.exists(), "--no-daemon must not start a daemon");
+
+    // 2. Plain `heather check` (no `--daemon` flag) auto-spawns the daemon by default.
+    let run1 = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--cache-dir", &cache_str, "solo.hthr"])
+        .output()
+        .expect("run default heather check");
+    assert_eq!(run1.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&run1.stderr));
+    assert!(env.sock.exists(), "default `heather check` should start the daemon");
+
+    // 3. Second plain `heather check` hits the resident daemon cache.
+    let run2 = Command::new(env!("CARGO_BIN_EXE_heather"))
+        .current_dir(&env.dir)
+        .env("HEATHER_DAEMON_SOCKET", &sock)
+        .args(["check", "--cache-dir", &cache_str, "solo.hthr"])
+        .output()
+        .expect("run second default heather check");
+    assert_eq!(run2.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&run2.stderr));
+    let s2 = String::from_utf8_lossy(&run2.stdout);
+    assert!(s2.contains("(1 resident)"), "expected resident hit on default check: {s2}");
+}

@@ -226,22 +226,22 @@ fn a_module_that_fails_to_build_leaves_the_check_to_report_it() {
 #[test]
 fn a_replay_that_passed_is_vouched_for_whole_next_time() {
     let root = library("vouched", LIB);
-    let first = check(&root, &["lib/c"]);
+    let first = check(&root, &["--no-daemon", "lib/c"]);
     assert!(!first.contains("vouched"), "{first}");
-    let second = check(&root, &["lib/c"]);
+    let second = check(&root, &["--no-daemon", "lib/c"]);
     assert_eq!(replayed(&second), 3);
     assert!(second.contains("0 declarations kernel-checked"), "{second}");
     // All 3 modules are already vouched for whole from publication (skipping
     // `world_before` and the moved replay altogether), so the second and third
     // runs ask about zero declarations.
-    let third = check(&root, &["lib/c"]);
+    let third = check(&root, &["--no-daemon", "lib/c"]);
     assert!(third.contains("0 declarations kernel-checked"), "{third}");
     assert!(third.contains("(3 vouched for whole)"), "{third}");
     // Nothing is asked about one declaration at a time.
     assert_eq!(accepted(&third), 0, "{second}{third}");
     // An edit to `base` changes its image and every world above it.
     std::fs::write(root.join("lib/b/base.hthr"), "inductive Base { One, Two, Three }\nfn base_one() → Base { One }\n").unwrap();
-    let edited = check(&root, &["lib/c"]);
+    let edited = check(&root, &["--no-daemon", "lib/c"]);
     assert!(edited.contains("(1 vouched for whole)"), "only `colour` is unchanged: {edited}");
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -217,7 +217,7 @@ fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
-pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--daemon [--socket <path>]] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
+pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
                      \x20      heather daemon [--socket <path>] [--idle-secs <n>] | status [--socket <path>] | stop [--socket <path>]\n\
                      \x20      heather watch [-L <dir>]... [--cache] [--cache-dir <dir>] [--review] [--meaning-check] [--expectations] [--deny-axioms] [--interval-ms <n>] <file-or-dir>...\n\
                      \x20      heather obligations [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file.hthr>...\n\
@@ -364,7 +364,7 @@ pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, 
             opts.search.push(p);
             continue;
         }
-        if a == "--daemon" {
+        if a == "--daemon" || a == "--no-daemon" {
             continue;
         }
         if let Some(rest) = a.strip_prefix("--socket") {

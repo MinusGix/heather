@@ -274,6 +274,9 @@ struct HotModule {
     opened_deps_count: usize,
     dep_keys: Option<Vec<ModuleCacheKey>>,
     verified_in_process: bool,
+    /// When cached from a disk `--cache-dir`, the `.hmi` path and `(mtime, len)`
+    /// at export time so external deletion or corruption invalidates the RAM hit.
+    hmi_stamp: Option<(PathBuf, Option<(std::time::SystemTime, u64)>)>,
     registry: Option<Arc<RegistryPart>>,
     digest: Option<Option<Hash>>,
     hashes: Option<Arc<Vec<Option<Hash>>>>,
@@ -283,6 +286,11 @@ struct HotModule {
     warnings: Vec<Warning>,
     expected_refusals: usize,
     last_used: u64,
+}
+
+fn file_stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 /// Bounded in-RAM cache of checked modules and previous-version deltas shared
@@ -557,9 +565,17 @@ impl SemanticSession {
                 f.canon.order.iter().map(|m| self.done[m].key).collect::<Vec<_>>()
             });
             let digest = f.digest.get().copied();
+            let hmi_stamp = self.images.as_ref().map(|imgs| {
+                let p = imgs.path(f.key);
+                let st = file_stamp(&p);
+                (p, st)
+            });
             if let Some(existing) = hot.modules.get_mut(&hot_key) {
                 existing.last_used = tick;
                 existing.verified_in_process |= f.verified_in_process;
+                if hmi_stamp.is_some() {
+                    existing.hmi_stamp = hmi_stamp;
+                }
                 if existing.content.is_none() && f.content.is_some() {
                     existing.content = f.content;
                 }
@@ -591,6 +607,7 @@ impl SemanticSession {
                         opened_deps_count: f.opened_deps_count,
                         dep_keys,
                         verified_in_process: f.verified_in_process,
+                        hmi_stamp,
                         registry: f.registry.clone(),
                         digest,
                         hashes: f.hashes.clone(),
@@ -1756,6 +1773,14 @@ impl SemanticSession {
             meaning_check,
             expectations: self.expectations,
         };
+        if self.images_usable
+            && let Some(entry) = hot.modules.get(&hot_key)
+            && let Some((path, expected)) = &entry.hmi_stamp
+            && file_stamp(path) != *expected
+        {
+            hot.modules.remove(&hot_key);
+            return None;
+        }
         let entry = hot.modules.get_mut(&hot_key)?;
         if !self.images_usable && !entry.verified_in_process {
             return None;
