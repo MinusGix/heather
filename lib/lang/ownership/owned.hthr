@@ -2235,17 +2235,56 @@ fn remember(rv: ReflectedVal, key: String) → ReflectedVal {
     ReflectedVal(e2, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes)
 }
 
+// Terms built of literals, word-valued locals, and calls over them: they
+// move and write no buffer, so reflecting one twice is reflecting nothing
+// more than once.
+fn plain_terms(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => match hs {
+            Nil => pure(True),
+            Cons(h, rest) => {
+                let v <- view(h);
+                let here <- match v as λ _ => Tac<Bool> {
+                    HLit(_) => pure(True),
+                    HLocal(_, Nil) => infer(Hd(h)).bind(λ ct => match ct as λ _ => Tac<Bool> {
+                        Refused(_) => pure(False),
+                        Accepted(th) => intern_ty(8, e.tbl, th).bind(λ oi => pure(match oi {
+                            Some(it) => shape_is_plain(it.tbl, it.shape),
+                            None => False,
+                        })),
+                    }),
+                    HGlobal(_, _, args) => plain_terms(f, e, args),
+                    _ => pure(False),
+                };
+                match here { True => plain_terms(f, e, rest), False => pure(False) }
+            },
+        },
+    }
+}
+
 // An element read already reflected is read again from where it was
 // bound: the surface's `let`s arrive substituted, so `let b = text[i]` read
 // three times is three reads of one term. Keyed by the term's text, which
 // spells the list's own value (after a write to it, the read is of
-// another term), so a reuse is of the same value.
-fn memo_read(e: REnv, h: Handle, k: REnv → Tac<ReflectedVal>) → Tac<ReflectedVal> {
-    let key0 <- render(h);
-    let key = "rd:" ++ key0;
-    match find_memo(e.memo, key) {
-        Some(m) => pure(memo_val(e, m)),
-        None => k(e).bind(λ rv => pure(remember(rv, key))),
+// another term), so a reuse is of the same value — when the list is a
+// local and the index plain (`plain_terms`). A list that is itself a call
+// (`take_buf(move xs).nth(0)`, twice) is reflected each time: sharing it
+// would drop the second call and its move.
+fn memo_read(e: REnv, h: Handle, xh: Handle, ih: Handle, k: REnv → Tac<ReflectedVal>) → Tac<ReflectedVal> {
+    let xv <- view(xh);
+    let pi <- plain_terms(16, e, [ih]);
+    let shareable = match xv { HLocal(_, Nil) => pi, _ => False };
+    match shareable {
+        False => k(e),
+        True => {
+            let key0 <- render(h);
+            let key = "rd:" ++ key0;
+            match find_memo(e.memo, key) {
+                Some(m) => pure(memo_val(e, m)),
+                None => k(e).bind(λ rv => pure(remember(rv, key))),
+            }
+        },
     }
 }
 
@@ -2736,7 +2775,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                             },
                                             False => match str_same(bn, "at") {
                                                 True => match args {
-                                                    Cons(xh, Cons(ih, _)) => memo_read(e, h, λ e => {
+                                                    Cons(xh, Cons(ih, _)) => memo_read(e, h, xh, ih, λ e => {
                                                         let rx <- reflect_expr(f, e, xh);
                                                         let rix <- reflect_index(go, rx.env, ih);
                                                         let ct <- infer(Hd(h));
@@ -2797,7 +2836,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
                                                                     HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
                                                                         True => match oargs {
-                                                                            Cons(xh, Cons(ih, Nil)) => memo_read(e, h, λ e => {
+                                                                            Cons(xh, Cons(ih, Nil)) => memo_read(e, h, xh, ih, λ e => {
                                                                                 let rx <- reflect_expr(f, e, xh);
                                                                                 let rix <- reflect_index(go, rx.env, ih);
                                                                                 let ct <- infer(Hd(h));
