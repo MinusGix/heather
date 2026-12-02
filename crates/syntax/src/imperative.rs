@@ -682,10 +682,18 @@ fn lower_in_env(mut b: Block, outer: &[String], next: &mut usize) -> R<(Block, V
                              a loop only reassigns locals or `return`s");
                     }
                     let is_while = matches!(&iter.kind, ExprKind::App { head, .. } if matches!(&head.kind, ExprKind::Var(n) if n == WHILE));
-                    if is_while && has_exit(body) {
+                    // A measured `while` may `break` or `continue` (its lifted
+                    // function answers the state, or goes round); a `return`
+                    // would answer the function's result from inside it.
+                    if is_while && body_returns(body) {
                         return fail(span,
-                            "`break`, `continue` and `return` in a `while` are not built yet (§5.3): end the \
-                             loop through its condition");
+                            "`return` in a `while` is not built yet (§5.3): `break` out of the loop, then \
+                             return after it");
+                    }
+                    if carrier_while(iter).is_some() && has_exit(body) {
+                        return fail(span,
+                            "`break` and `continue` in a `while` with no `decreases` are not built yet (§5.3): \
+                             end the loop through its condition");
                     }
                     let mut inner = env.clone();
                     for v in &vars {

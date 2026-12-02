@@ -1,0 +1,232 @@
+// `owned fn` loops and tests written as a scanner or a buffer kernel writes
+// them (docs/language/ownership-design.md §2, §5; lib/lang/ownership/owned.hthr):
+// conditions of several comparisons (`&&`, `||`, `!`, a `Bool` helper),
+// `break` and `continue` out of a `while` or a counted `for`, and `for x in
+// xs` over a list. Each is verified end to end: reflected into `body::Func`
+// (its loops lifted as functions of the program), checked by
+// `checker.hthr`, placed by `placement.hthr`, run on `bytes_level::run`,
+// and lowered at the bytes level's register plan.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// The words a run answers, its memory as it was.
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, λ _ => False, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// `foo bar_9`
+fn src() → List<u8> { [102, 111, 111, 32, 98, 97, 114, 95, 57] }
+
+// ---------------------------------------------------------------------------
+// 1. A scanner's loop test of several comparisons: `&&` in a `while`.
+
+owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    while i < n && 97 <= text.nth(i.toNat()).unwrap_or(0) && text.nth(i.toNat()).unwrap_or(0) <= 122 decreases (n - i).toNat() {
+        i := i + 1;
+    }
+    i
+}
+
+theorem ident_end_word(): ident_end(src(), 9, 0) = 3 { refl }
+theorem ident_end_none(): ident_end(src(), 9, 3) = 3 { refl }
+theorem ident_end_checked(): owned::check_prog_ok(ident_end::schema, ident_end::program, [True, True]) = True { ident_end::checked }
+theorem ident_end_placed(): owned::place_prog_ok(ident_end::schema, ident_end::program) = True { ident_end::placed }
+theorem ident_end_runs(): answers(ident_end::schema, ident_end::program, [block(0), word(9), word(9), word(4)], [src()]) = Some([word(7)]) { refl }
+theorem ident_end_lowers(): lowers(ident_end::schema, ident_end::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. The same scanner leaving through `break`, its test a `Bool` helper
+//    under `!` (read through the helper's definition).
+
+fn is_lower(b: u8) → Bool { 97 <= b && b <= 122 }
+
+owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    while i < n decreases (n - i).toNat() {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if !is_lower(b) { break; }
+        i := i + 1;
+    }
+    i
+}
+
+theorem ident_end_brk_word(): ident_end_brk(src(), 9, 0) = 3 { refl }
+theorem ident_end_brk_tail(): ident_end_brk(src(), 9, 4) = 7 { refl }
+theorem ident_end_brk_checked(): owned::check_prog_ok(ident_end_brk::schema, ident_end_brk::program, [True, True]) = True { ident_end_brk::checked }
+theorem ident_end_brk_placed(): owned::place_prog_ok(ident_end_brk::schema, ident_end_brk::program) = True { ident_end_brk::placed }
+theorem ident_end_brk_runs(): answers(ident_end_brk::schema, ident_end_brk::program, [block(0), word(9), word(9), word(4)], [src()]) = Some([word(7)]) { refl }
+theorem ident_end_brk_lowers(): lowers(ident_end_brk::schema, ident_end_brk::program) = True { refl }
+
+// `||` under `!`, and `continue`, in a counted `for`: count the separators
+// (a space or an underscore).
+owned fn count_seps(text: List<u8>, n: u64) → u64 {
+    let mut k: u64 = 0;
+    for i in 0..n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if !((b = 32) || (b = 95)) { continue; }
+        k := k + 1;
+    }
+    k
+}
+
+theorem count_seps_val(): count_seps(src(), 9) = 2 { refl }
+theorem count_seps_checked(): owned::check_prog_ok(count_seps::schema, count_seps::program, [True, True]) = True { count_seps::checked }
+theorem count_seps_placed(): owned::place_prog_ok(count_seps::schema, count_seps::program) = True { count_seps::placed }
+theorem count_seps_runs(): answers(count_seps::schema, count_seps::program, [block(0), word(9), word(9)], [src()]) = Some([word(2)]) { refl }
+theorem count_seps_lowers(): lowers(count_seps::schema, count_seps::program) = True { refl }
+
+// `break` out of a counted `for` under `&&`: where the first digit is (`n`
+// if none). The state a `break` answers is the words as they stand there.
+owned fn first_digit(text: List<u8>, n: u64) → u64 {
+    let mut at: u64 = n;
+    for i in 0..n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if 48 <= b && b <= 57 { at := i; break; }
+    }
+    at
+}
+
+theorem first_digit_val(): first_digit(src(), 9) = 8 { refl }
+theorem first_digit_none(): first_digit(src(), 8) = 8 { refl }
+theorem first_digit_checked(): owned::check_prog_ok(first_digit::schema, first_digit::program, [True, True]) = True { first_digit::checked }
+theorem first_digit_placed(): owned::place_prog_ok(first_digit::schema, first_digit::program) = True { first_digit::placed }
+theorem first_digit_runs(): answers(first_digit::schema, first_digit::program, [block(0), word(9), word(9)], [src()]) = Some([word(8)]) { refl }
+theorem first_digit_lowers(): lowers(first_digit::schema, first_digit::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 3. `for x in xs` over a read-lent list: a loop function over an added
+//    index word, `x` read as `xs[i]`, its test `i < xs.len()`.
+
+// A checksum of 64-bit words.
+owned fn sum64(xs: List<u64>) → u64 {
+    let mut acc: u64 = 0;
+    for x in xs {
+        acc := acc + x;
+    }
+    acc
+}
+
+// Words in a block are little-endian bytes; the length word counts words.
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+theorem sum64_val(): sum64([1, 2, 3]) = 6 { refl }
+theorem sum64_checked(): owned::check_prog_ok(sum64::schema, sum64::program, [True, True]) = True { sum64::checked }
+theorem sum64_placed(): owned::place_prog_ok(sum64::schema, sum64::program) = True { sum64::placed }
+theorem sum64_runs(): answers(sum64::schema, sum64::program, [block(0), word(3)], [le64(1) ++ le64(2) ++ le64(3)]) = Some([word(6)]) { refl }
+theorem sum64_lowers(): lowers(sum64::schema, sum64::program) = True { refl }
+
+// Over bytes, with a test in the body and two locals: the count of spaces
+// and of everything else, answered as their difference.
+owned fn count_spaces(text: List<u8>) → u64 {
+    let mut k: u64 = 0;
+    let mut other: u64 = 0;
+    for b in text {
+        if b = 32 { k := k + 1; } else { other := other + 1; }
+    }
+    other - k
+}
+
+theorem count_spaces_val(): count_spaces(src()) = 7 { refl }
+theorem count_spaces_checked(): owned::check_prog_ok(count_spaces::schema, count_spaces::program, [True, True]) = True { count_spaces::checked }
+theorem count_spaces_placed(): owned::place_prog_ok(count_spaces::schema, count_spaces::program) = True { count_spaces::placed }
+theorem count_spaces_runs(): answers(count_spaces::schema, count_spaces::program, [block(0), word(9)], [src()]) = Some([word(7)]) { refl }
+theorem count_spaces_lowers(): lowers(count_spaces::schema, count_spaces::program) = True { refl }
+
+// A scanner over a list, leaving at the first byte that is not lower-case:
+// `break` in a `for` over a list.
+owned fn lower_prefix(text: List<u8>) → u64 {
+    let mut k: u64 = 0;
+    for b in text {
+        if !is_lower(b) { break; }
+        k := k + 1;
+    }
+    k
+}
+
+theorem lower_prefix_val(): lower_prefix(src()) = 3 { refl }
+theorem lower_prefix_checked(): owned::check_prog_ok(lower_prefix::schema, lower_prefix::program, [True, True]) = True { lower_prefix::checked }
+theorem lower_prefix_placed(): owned::place_prog_ok(lower_prefix::schema, lower_prefix::program) = True { lower_prefix::placed }
+theorem lower_prefix_runs(): answers(lower_prefix::schema, lower_prefix::program, [block(0), word(9)], [src()]) = Some([word(3)]) { refl }
+theorem lower_prefix_lowers(): lowers(lower_prefix::schema, lower_prefix::program) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 4. What is refused, each by its reason.
+
+// (A `return` from inside a `while` is refused by the parser, which a
+// file's expectations cannot catch: crates/syntax/tests/imperative_statements.rs.)
+
+// A `return` from inside a `for` over a list is not reflected yet: `break`,
+// then return after the loop.
+// expect-error: a `return` from inside a `for` over a list is not reflected yet
+owned fn first_space(text: List<u8>) → u64 {
+    let mut k: u64 = 0;
+    for b in text {
+        if b = 32 { return k; }
+        k := k + 1;
+    }
+    k
+}
+
+// A test is of words: a `Bool` the reflector cannot read through to
+// comparisons (here a list's emptiness) is refused, the test named.
+fn is_empty(xs: List<u8>) → Bool { match xs { Nil => True, Cons(_, _) => False } }
+
+// expect-error: unsupported `Bool` test `is_empty`
+owned fn empty_or(xs: List<u8>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n && !is_empty(xs) decreases (n - i).toNat() {
+        i := i + 1;
+    }
+    i
+}
+
+// A loop over a list it only reads may not write it: refused in its loop,
+// the write named.
+// expect-error: cannot write
+owned fn bad_zero(mut text: List<u8>) → u64 {
+    let mut k: u64 = 0;
+    for b in text {
+        text[k.toNat()] := b;
+        k := k + 1;
+    }
+    k
+}

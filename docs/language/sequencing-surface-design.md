@@ -527,8 +527,13 @@ the fuel, returning `Fuelled<S> { Finished(s: S), Exhausted(s: S) }`. The
 or `break`. It is required, so running out of fuel is never silent. Proofs
 after the loop get `¬c` only on the `Finished` path, which is honest.
 
-`break`, `continue` and `return` inside a `while` thread the same `ForStep`
-through `f::run`'s result.
+`break` and `continue` inside a measured `while` (built 2026-12-02) are
+leaves of `f::run`'s body, lowered in tail position as a `for`'s are:
+`continue` is the loop's own call and `break` answers the state as it
+stands, so `f::run` still returns the state (no `ForStep`; in the loop
+combinator, `Done` of it). `return` inside a `while` would thread a
+`ForStep` through `f::run`'s result and is not built yet (refused at parse
+time, as is any exit from a `while` with no measure).
 
 ### 5.4 Names
 
@@ -1077,8 +1082,8 @@ and `List::for_in` (both in `lib/std/data/list.hthr`). What departs from
    decrease the measure is refused at its obligation. The message still
    suggests `on ?dec1 := …`, which a `while` cannot yet name (no loop
    labels).
-6. **Not built yet:** `break`/`continue`/`return` in a `while` (refused at
-   parse time), the fuelled form, a `while` inside a `decreases` function
+6. **Not built yet:** `return` in a `while` (refused at parse time;
+   `break`/`continue` built 2026-12-02, §5.3), the fuelled form, a `while` inside a `decreases` function
    or holding a `for` (the generated `f#run` is a `decreases` function, and
    loops in those are refused), and labels.
 
@@ -1414,7 +1419,10 @@ lifted, so it does not search for them again either
 
 ### 21.3 Not built
 
-- `break`, `continue` and `return` in a loop over words (refused by name).
+- `return` in a loop over words (refused by name). A `break` or `continue`
+  (built 2026-12-02) lifts the loop as a plain `f#run` (§5.3) rather than
+  writing it as `Loop::steps`, whose pass cannot leave early; over a
+  `mut self` receiver they are refused.
 - A loop over words whose state is the receiver and other locals: it is
   lifted as a plain `f#run` returning the state, which a `runtime fn`
   does not compile. (Built for one other local, §23.)

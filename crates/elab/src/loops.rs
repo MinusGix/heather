@@ -909,6 +909,14 @@ impl Lift<'_> {
     fn lift_while(&mut self, e: &Expr, scope: &[Local], cond: &Expr, measure: &Expr, invariant: Option<&Expr>) -> R<(Expr, Shape, Option<Expr>)> {
         let (_, x, body, vars) = loop_parts(e).expect("a loop");
         let span = e.span;
+        // A body that `break`s or `continue`s ends in a tree of
+        // `\0next`/`\0brk` leaves (the parser's tail lowering; it refuses a
+        // `return`): each `\0next` goes round, each `\0brk` answers the
+        // state as it stands there.
+        let exits = has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK]);
+        if has_leaf(&body.result, &[heather_syntax::RET]) {
+            return err("`return` in a `while` is not built yet (§5.3): `break` out of the loop, then return after it", span);
+        }
         let typed = self.typed(scope);
         let ty_of = |n: &str| typed.iter().rev().find(|b| b.name == n);
         let mut state_tys = Vec::new();
@@ -982,6 +990,7 @@ impl Lift<'_> {
         // words is the library's `Loop::steps` over `Mutated<span, S>`,
         // written where it stands (`Lift::lift_steps` with the receiver).
         if !self.free
+            && !exits
             && facts.is_empty()
             && measured_word(measure).is_some()
             && captures.iter().all(|(_, t)| is_u64(t))
@@ -999,13 +1008,17 @@ impl Lift<'_> {
             }
         }
         if let Some((r, Some(k))) = self.receiver_in(&vars) {
+            if exits {
+                return err("`break` and `continue` in a `while` over a `mut self` receiver are not built yet: end the \
+                            loop through its condition", span);
+            }
             return self.lift_while_method(span, body, captures, r, (vars[k], state_tys[k].clone()), cond, measure, facts, explicit);
         }
         // Outside a prefix generator, a `while` is the loop combinator
         // (docs/language/loop-combinator-design.md §5). A `runtime fn`'s
         // loops are lifted until its reflector reads the combinator.
         if self.free {
-            return self.lift_while_loop(span, body, captures, &vars, &state_tys, cond, measure, facts, explicit);
+            return self.lift_while_loop(span, body, captures, &vars, &state_tys, cond, measure, facts, explicit, exits);
         }
         // In a `runtime fn`, a loop over words is the library's
         // `Loop::steps` where it stands, which the reflector reads as one
@@ -1014,7 +1027,7 @@ impl Lift<'_> {
         // and a word's measure. The rest stay lifted for now
         // (docs/language/loop-combinator-design.md §6.2).
         let words_only = state_tys.iter().all(is_u64) && captures.iter().all(|(_, t)| is_u64(t)) && self.solver_params().is_empty();
-        if words_only && facts.is_empty() && self.receiver_in(&vars).is_none() && measured_word(measure).is_some() {
+        if words_only && !exits && facts.is_empty() && self.receiver_in(&vars).is_none() && measured_word(measure).is_some() {
             let names: Vec<String> = vars.iter().map(|v| v.to_string()).collect();
             let at: Vec<Expr> = vars.iter().map(|v| var(v, span)).collect();
             let word = measured_word(measure).expect("a word's measure").clone();
@@ -1049,7 +1062,16 @@ impl Lift<'_> {
         let end = again.result.span;
         // The self-call by its base name: a member recurses under it, and a
         // qualified one is not yet in scope while the member is checked.
-        *again.result = call(var(base_name(&run), end), args(end), end);
+        // With exits, each `\0next` leaf is that call and each `\0brk` the
+        // state there (the leaves name the locals as they stand).
+        if exits {
+            let result = std::mem::replace(&mut *again.result, var("", end));
+            *again.result = leaves(result, &|m, _, at| {
+                if m == heather_syntax::NEXT { call(var(base_name(&run), at), args(at), at) } else { state_of(at) }
+            });
+        } else {
+            *again.result = call(var(base_name(&run), end), args(end), end);
+        }
         let telescope: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
         crate::alpha::ssa(&mut again, &telescope);
         let next = std::mem::replace(&mut *again.result, var("", end));
@@ -1116,6 +1138,7 @@ impl Lift<'_> {
         measure: &Expr,
         facts: Vec<Param>,
         explicit: usize,
+        exits: bool,
     ) -> R<(Expr, Shape, Option<Expr>)> {
         let (step, state, step_designed, state_designed) = self.names("step");
         // The state's value parameters: the captures its fields' types name.
@@ -1231,7 +1254,7 @@ impl Lift<'_> {
                 head: Box::new(var("Lower", end)),
                 args: vec![],
                 named: vec![
-                    heather_syntax::NamedArg { name: "next".into(), name_span: end, expr: next, span: end },
+                    heather_syntax::NamedArg { name: "next".into(), name_span: end, expr: next.clone(), span: end },
                     heather_syntax::NamedArg { name: "less".into(), name_span: end, expr: less, span: end },
                 ],
                 explicit: false,
@@ -1239,7 +1262,16 @@ impl Lift<'_> {
             },
             span: end,
         };
-        *again.result = call(var("Again", end), vec![lower], end);
+        // With exits, each `\0next` leaf goes round and each `\0brk` is
+        // `Done` at the state there, its facts found as a round's are.
+        if exits {
+            let result = std::mem::replace(&mut *again.result, var("", end));
+            *again.result = leaves(result, &|m, _, at| {
+                if m == heather_syntax::NEXT { call(var("Again", at), vec![lower.clone()], at) } else { call(var("Done", at), vec![next.clone()], at) }
+            });
+        } else {
+            *again.result = call(var("Again", end), vec![lower], end);
+        }
         let done = || call(var("Done", span), vec![var("__loop_s", span)], span);
         let tested = self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span);
         // `Pass<S, S>(measure, #s)`.
@@ -2299,9 +2331,13 @@ impl Lift<'_> {
     fn lift_counted(&mut self, e: &Expr, scope: &[Local], lo: Expr, hi: Expr, word: Ty) -> R<(Expr, Shape, Option<Expr>)> {
         let (_, x, body, vars) = loop_parts(e).expect("a loop");
         let span = e.span;
-        if has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK, heather_syntax::RET]) {
-            return err("a `for` over words has no `break`, `continue` or `return` yet", span);
+        // A `break` or `continue` ends the body in a tree of `\0next`/`\0brk`
+        // leaves (the parser's tail lowering): lifted as `f#run`, each
+        // `\0next` goes round and each `\0brk` answers the state there.
+        if has_leaf(&body.result, &[heather_syntax::RET]) {
+            return err("a `for` over words has no `return` yet: `break` out of it, then return after the loop", span);
         }
+        let exits = has_leaf(&body.result, &[heather_syntax::NEXT, heather_syntax::BRK]);
         let typed = self.typed(scope);
         let ty_of = |n: &str| typed.iter().rev().find(|b| b.name == n);
         let mut state_tys = Vec::new();
@@ -2354,6 +2390,7 @@ impl Lift<'_> {
         let span_receiver = self.span_receiver(&vars);
         let words: Vec<usize> = (0..vars.len()).filter(|&k| span_receiver.as_ref().is_none_or(|r| vars[k] != r.name)).collect();
         if !self.free
+            && !exits
             && free.is_empty()
             && (span_receiver.is_some() || self.receiver_in(&vars).is_none())
             && is_u64(&word)
@@ -2391,6 +2428,9 @@ impl Lift<'_> {
         // The receiver of a `mut self` method among the state, with at most
         // one other local beside it.
         let receiver = self.receiver_in(&vars);
+        if exits && receiver.is_some() {
+            return err("`break` and `continue` in a `for` over a `mut self` receiver are not built yet", span);
+        }
         let named = match &receiver {
             Some((r, _)) => named_first(&mut captures, &r.ty),
             None => 0,
@@ -2415,7 +2455,7 @@ impl Lift<'_> {
         let end = again.result.span;
         let next = op("+", vec![i.clone(), num(1, end)], end);
         let capture_args = |at: Span| -> Vec<Expr> { captures.iter().map(|(n, _)| var(n, at)).collect() };
-        let (result, recur, done, mut entry, shape) = match &receiver {
+        let (result, mut recur, done, mut entry, shape) = match &receiver {
             Some((r, other)) => {
                 // The receiver first, after only the captures its type names.
                 params.extend(captures[..named].iter().map(|(n, t)| param(n, t.clone(), span)));
@@ -2477,7 +2517,6 @@ impl Lift<'_> {
                 (state_ty.clone(), recur, state_of(span), call(var(&run, span), first, span), Shape::of(single))
             }
         };
-        *again.result = recur;
         // The facts after the count: found where the loop starts, and passed
         // on at each round, by name where they do not read the receiver,
         // otherwise found again (its length, which its type fixes) by a
@@ -2504,8 +2543,14 @@ impl Lift<'_> {
         }
         if !facts.is_empty() {
             params.extend(facts.iter().cloned());
-            add_args(&mut again.result, passed);
+            add_args(&mut recur, passed);
             add_args(&mut entry, facts.iter().map(|f| found_at_entry(f, span)).collect());
+        }
+        if exits {
+            let result = std::mem::replace(&mut *again.result, var("", end));
+            *again.result = leaves(result, &|m, _, _| if m == heather_syntax::NEXT { recur.clone() } else { done.clone() });
+        } else {
+            *again.result = recur;
         }
         // `if i < hi { body; again } else { done }`, spelled as the parser
         // spells an `if` whose branches do not name its evidence: a match on

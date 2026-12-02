@@ -625,6 +625,10 @@ fn decided(e: Expr) -> Expr {
             ExprKind::Var(n) => n == "Not" && args.len() == 1 && matches!(args[0].kind, ExprKind::Eq(..)),
             _ => false,
         },
+        // A parenthesised `(a = b)`: the `=` rung is looser than `&&`/`||`,
+        // so an equation among their operands is written in parentheses,
+        // and is decided as `≠` is.
+        ExprKind::Eq(..) => true,
         _ => false,
     };
     if !relation {
@@ -6925,6 +6929,9 @@ impl Parser {
         let start = self.bump().span;
         let inner = self.prefix()?;
         let span = start.join(inner.span);
+        // `!(a = b)`, `!(a < b)`: `!` negates a `Bool`, so a relation under
+        // it is read as its decision, as an operand of `&&` is.
+        let inner = if symbol == "!" { decided(inner) } else { inner };
         Ok(op_call(symbol, OpFixity::Prefix, vec![inner], span))
     }
 

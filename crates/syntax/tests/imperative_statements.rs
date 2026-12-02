@@ -144,20 +144,29 @@ fn an_early_exit_leaves_only_the_loop_markers() {
 }
 
 #[test]
-fn a_while_names_its_measure_and_does_not_exit_yet() {
+fn a_while_names_its_measure_and_does_not_return_yet() {
     for (src, says) in [
         // With no measure, the loop is its carrier's (§18); one that assigns
         // nothing could only stop at once or never.
         ("fn f(n: Nat) -> P { while 1 <= n { } r(n) }", "its condition can never change"),
-        // Early exit threads `ForStep` through `f::run` (§5.3), not built yet.
-        ("fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { break } m := m - 1 } m }",
-         "in a `while` are not built yet"),
+        // A `return` from inside a `while` is not built yet (§5.3); a
+        // `break` or `continue` is (below).
+        ("fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { return 0 } m := m - 1 } m }",
+         "`return` in a `while` is not built yet"),
+        // Nor an exit from a carrier loop (no measure).
+        ("fn f(n: Nat) -> P { let mut m = n; while 1 <= m { if c { break } m := m - 1 } r(m) }",
+         "with no `decreases` are not built yet"),
         // Like a `for`, a `while` that assigns nothing computes nothing.
         ("fn f(n: Nat) -> Nat { while 1 <= n decreases n { } n }", "computes nothing"),
     ] {
         let error = parse_file(src).unwrap_err();
         assert!(error.msg.contains(says), "{src}: {}", error.msg);
     }
+    // A measured `while` may `break` and `continue`: its body is lowered in
+    // tail form, its leaves the loop markers the elaborator reads.
+    let src = "fn f(n: Nat) -> Nat { let mut m = n; while 1 <= m decreases m { if c { break } m := m - 1 } m }";
+    let parsed = format!("{:?}", parse_file(src).unwrap_or_else(|e| panic!("{src}: {}", e.msg)));
+    assert!(parsed.contains("\\0brk") && parsed.contains("\\0next"), "{parsed}");
     // `while` stays a name where it is not a statement.
     parse_file("fn f(while: Nat) -> Nat { while }").unwrap_or_else(|e| panic!("{}", e.msg));
 }

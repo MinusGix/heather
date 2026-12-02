@@ -455,9 +455,19 @@ fn pmode_of(tbl: List<TypeEntry>, sh: Shape, m: tactic::ParamMode) → PMode {
 record BLocal { id: Option<Nat>, shape: Shape }
 
 // What the reflector has emitted so far, newest first: a statement, or an
-// expression-level `if` (a `Join` whose arms `Yield` one value each, which
-// `rest` then reads as a fresh local).
-inductive Item { IStmt(s: Stmt), IJoin(t: Test, yes: Body, no: Body) }
+// expression-level `if`: a body ending in a `Join` whose arms `Yield` the
+// values (a test of several comparisons nests joins in its arms), which the
+// rest then reads as fresh locals. The rest is put after that last `Join`.
+inductive Item { IStmt(s: Stmt), IJoin(b: Body) }
+
+// `b` with `r` as the rest of the `Join` it ends in.
+fn Body::with_rest(self b: Body, r: Body) → Body {
+    match b {
+        Do(st, more) => Do(st, more.with_rest(r)),
+        Join(t, y, n, _) => Join(t, y, n, r),
+        _ => b,
+    }
+}
 
 // The body that runs `items` (program order) and then `last`.
 fn build(items: List<Item>, last: Body) → Body {
@@ -465,7 +475,7 @@ fn build(items: List<Item>, last: Body) → Body {
         Nil => last,
         Cons(it, rest) => match it {
             IStmt(st) => Do(st, build(rest, last)),
-            IJoin(t, y, n) => Join(t, y, n, build(rest, last)),
+            IJoin(b) => b.with_rest(build(rest, last)),
         },
     }
 }
@@ -559,6 +569,12 @@ fn REnv::push(self e: REnv, sh: Shape) → REnv {
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
 
 fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
+
+// `emit`, the value bound to the source local `id` (a `for` step's element).
+fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
+    let e1 = e.item(IStmt(st));
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.memo, e1.alias)
+}
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
     REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias)
@@ -1527,7 +1543,13 @@ fn two_arms(h: Handle) → Tac<TwoArms> {
                 let yes_first = str_same(base_name(a1.ctor), "True") || str_same(base_name(a1.ctor), "Inl");
                 pure(match yes_first { True => TwoArms(h1, h2, mi.path), False => TwoArms(h2, h1, mi.path) })
             },
-            _ => fail("`owned`: only `Bool`/`Decidable` `if`/`match` branches are reflected yet", []),
+            _ => match mi.arms.any_bit(λ (a: ArmInfo) => str_same(base_name(a.ctor), "Return")) {
+                // A `for` whose body may `return` is read by its `ForStep`
+                // after the loop (`match l { Return(r) => r, _ => rest }`).
+                True => fail("`owned`: a `return` from inside a `for` over a list is not reflected yet: `break` out of it, then return after the loop", []),
+                False => fail("`owned`: a `match` on `" ++ (mi.arms.map(λ (a: ArmInfo) => base_name(a.ctor))).nth(0).unwrap_or("?")
+                    ++ "`, … is not reflected (only a `Bool` or `Decidable` test is: an `if` of word comparisons)", []),
+            },
         },
     }
 }
@@ -1556,10 +1578,52 @@ fn as_self_call_args(oih: Option<Nat>, n_args: Nat, h: Handle) → Tac<Option<Li
 //   then the `&mut` parameters' values);
 // - `RLoop(multi)`: a lifted loop's state (`f#State(v̄)`, or the one local),
 //   answered as its words (results) and then its buffers (written back).
-inductive RetConv { RSurface(n_writes: Nat, has_res: Bool, wparams: List<Nat>), RLoop(multi: Bool) }
+// - `RFold(exits, multi, nc, ns)`: a `for` step's answer over a list (§5.2):
+//   the next state (or, with `exits`, `ForStep::Next`/`Break` of one), which
+//   goes round with the index one on, or answers as `RLoop`'s state does.
+//   The loop takes `nc` captures, the list, `ns` state words or buffers,
+//   and the index.
+inductive RetConv {
+    RSurface(n_writes: Nat, has_res: Bool, wparams: List<Nat>),
+    RLoop(multi: Bool),
+    RFold(exits: Bool, multi: Bool, nc: Nat, ns: Nat),
+}
 
-// `state`: for a lifted loop, the parameters its state is, in state order.
-record ReflectedBody { body: Body, callees: List<Unit>, tbl: List<TypeEntry>, state: List<Nat>, splain: List<Bool> }
+fn u64_s() → Shape { SWord(WBits(64)) }
+
+// A `for` step's leaf: whether it goes round, and the state.
+record FoldLeaf { again: Bool, state: Handle }
+
+fn last_of(xs: List<Handle>) → Option<Handle> { match xs.rev() { Cons(x, _) => Some(x), Nil => None } }
+
+fn fold_leaf(exits: Bool, h: Handle) → Tac<FoldLeaf> {
+    match exits {
+        False => pure(FoldLeaf(True, h)),
+        True => {
+            let v <- view(h);
+            let named = match v as λ _ => Option<String> { HCtor(_, _, cn, _) => Some(cn), HGlobal(_, gn, _) => Some(gn), _ => None };
+            let args = match v as λ _ => List<Handle> { HCtor(_, _, _, xs) => xs, HGlobal(_, _, xs) => xs, _ => Nil };
+            match named.map(base_name) {
+                Some(bn) => match last_of(args) {
+                    Some(st) => match str_same(bn, "Next") {
+                        True => pure(FoldLeaf(True, st)),
+                        False => match str_same(bn, "Break") {
+                            True => pure(FoldLeaf(False, st)),
+                            False => fail("`owned`: a `return` from inside a `for` over a list is not reflected yet: `break` out, then return after the loop", []),
+                        },
+                    },
+                    None => fail("`owned`: a `for` step answers no state here", []),
+                },
+                None => fail("`owned`: a `for` step's answer is not a `ForStep` here", []),
+            }
+        },
+    }
+}
+
+// `state`: for a lifted loop, the parameters its state is, in state order
+// (none where a leaf answers another value, a `break`'s). `outs`: for an
+// arm that `Yield`s, the codes of what it yields.
+record ReflectedBody { body: Body, callees: List<Unit>, tbl: List<TypeEntry>, state: List<Nat>, splain: List<Bool>, outs: List<Shape> }
 
 fn ctor_fields(h: Handle) → Tac<List<Handle>> {
     let cw <- whnf(h);
@@ -1637,6 +1701,23 @@ fn reflect_rets(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, hs: List<Han
     }
 }
 
+// A loop's answer at a leaf: its words (results) then its buffers, which are
+// the parameters written in place.
+fn loop_answer(rm: ReflectedMany) → Tac<ReflectedBody> {
+    let pl = rm.shapes.map(λ sh => shape_is_plain(rm.env.tbl, sh));
+    let outs = pick_by(rm.vars, pl, True) ++ pick_by(rm.vars, pl, False);
+    let body = rm.env.close(Ret(outs));
+    match all_some(rm.vars.map(arg_index)) {
+        Some(ixs) => pure(ReflectedBody(body, rm.env.callees, rm.env.tbl, ixs, pl, Nil)),
+        // A `break` answers the words as they stand there; a buffer is still
+        // the parameter written in place.
+        None => match all_some(pick_by(rm.vars, pl, False).map(arg_index)) {
+            Some(_) => pure(ReflectedBody(body, rm.env.callees, rm.env.tbl, Nil, pl, Nil)),
+            None => fail("`owned`: a loop answers a buffer that is not its parameter", []),
+        },
+    }
+}
+
 fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetConv, h: Handle) → Tac<ReflectedBody> {
     match conv {
         RSurface(n_writes, has_res, wparams) => {
@@ -1646,25 +1727,214 @@ fn reflect_leaf(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, conv: RetCon
             match oj_mut {
                 Some(jargs) => {
                     let rm <- reflect_list(go, e, jargs);
-                    pure(ReflectedBody(rm.env.close(Jump(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil))
+                    pure(ReflectedBody(rm.env.close(Jump(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil, Nil))
                 },
                 None => {
                     let ret_hs = match has_res { True => Cons(peeled.inner, peeled.written), False => peeled.written };
                     let targets: List<Option<Nat>> = (match has_res as λ _ => List<Option<Nat>> { True => [None], False => Nil }) ++ wparams.map(λ i => Some(i));
                     let rm <- reflect_rets(go, e, ret_hs, targets);
-                    pure(ReflectedBody(rm.env.close(Ret(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil))
+                    pure(ReflectedBody(rm.env.close(Ret(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil, Nil))
                 },
             }
         },
         RLoop(multi) => {
             let vals <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(h), False => pure([h]) };
             let rm <- reflect_list(go, e, vals);
-            match all_some(rm.vars.map(arg_index)) {
-                None => fail("`owned`: a lifted loop answers a state that is not its parameters", []),
-                Some(ixs) => {
-                    let pl = rm.shapes.map(λ sh => shape_is_plain(rm.env.tbl, sh));
-                    let outs = pick_by(rm.vars, pl, True) ++ pick_by(rm.vars, pl, False);
-                    pure(ReflectedBody(rm.env.close(Ret(outs)), rm.env.callees, rm.env.tbl, ixs, pl))
+            loop_answer(rm)
+        },
+        RFold(exits, multi, nc, ns) => {
+            let lf <- fold_leaf(exits, h);
+            let vals <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(lf.state), False => pure([lf.state]) };
+            let rm <- reflect_list(go, e, vals);
+            match lf.again {
+                False => loop_answer(rm),
+                True => {
+                    // The index one on, then round again.
+                    let e3 = rm.env.emit(Stmt::Lit(WBits(64), 1), u64_s()).emit(Stmt::Op(PAdd, Arg(nc + 1 + ns), Loc(0)), u64_s());
+                    let jargs = nat_range(nc + 1).map(λ k => Arg(k)) ++ rm.vars.map(λ v => v.shift(2)) ++ [Loc(0)];
+                    pure(ReflectedBody(e3.close(Jump(jargs)), e3.callees, e3.tbl, Nil, Nil, Nil))
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests of several comparisons: `&&`, `||` and `!` (on bits, on the
+// propositions a `decide_bit` decides, or in a `Bool` function's body, read
+// through its definition) as `Join`s nested in the arms, short-circuiting:
+// `a && b` tests `b` under `a`'s yes arm, `a || b` under its no arm, and
+// `!a` swaps the arms. Each arm is reflected where the tests that reach it
+// leave the environment (an arm two paths reach is reflected on each).
+
+inductive CondH { CBit(h: Handle), CProp(h: Handle) }
+
+inductive Conn {
+    KLeaf,
+    KConst(b: Bool),
+    KNot(a: CondH),
+    KAnd(a: CondH, b: CondH),
+    KOr(a: CondH, b: CondH),
+    KIte(s: Handle, yes: Handle, no: Handle),
+}
+
+fn chars_prefix(a, b: List<Char>) → Bool {
+    match a {
+        Nil => True,
+        Cons(x, xr) => match b { Nil => False, Cons(y, yr) => x.code.same(y.code) && chars_prefix(xr, yr) },
+    }
+}
+
+fn str_ends(s, suf: String) → Bool { chars_prefix(rev_acc(suf.chars, Nil), rev_acc(s.chars, Nil)) }
+
+// The bits `reflect_cond` reads as one comparison.
+fn is_cmp_bit(bn: String) → Bool {
+    str_same(bn, "unsigned_lt_bit") || str_same(bn, "lt_bit") || str_same(bn, "unsigned_le_bit") || str_same(bn, "leb")
+        || str_same(bn, "eq_bit") || str_same(bn, "same")
+}
+
+fn conn_of_prop(p: Handle) → Tac<Conn> {
+    let v <- view(p);
+    match v {
+        HGlobal(_, gn, args) => match args.rev() {
+            Cons(b, Cons(a, _)) => match str_same(base_name(gn), "And") {
+                True => pure(KAnd(CProp(a), CProp(b))),
+                False => match str_same(base_name(gn), "Or") { True => pure(KOr(CProp(a), CProp(b))), False => pure(KLeaf) },
+            },
+            _ => pure(KLeaf),
+        },
+        _ => pure(KLeaf),
+    }
+}
+
+fn bool_conn(gn: String, args: List<Handle>) → Option<Conn> {
+    match args {
+        Cons(a, Nil) => match str_ends(gn, "Bool::not") { True => Some(KNot(CBit(a))), False => None },
+        Cons(a, Cons(b, Nil)) => match str_ends(gn, "Bool::and") {
+            True => Some(KAnd(CBit(a), CBit(b))),
+            False => match str_ends(gn, "Bool::or") { True => Some(KOr(CBit(a), CBit(b))), False => None },
+        },
+        _ => None,
+    }
+}
+
+// How a test is built. Another function's `Bool` (`is_ident(b)`) is read
+// through its definition (`unfold`, `fuel` deep).
+fn conn_of(fuel: Nat, c: CondH) → Tac<Conn> {
+    match c {
+        CProp(p) => conn_of_prop(p),
+        CBit(h) => {
+            let v <- view(h);
+            match v {
+                HCtor(_, _, cn, _) => match str_same(base_name(cn), "True") {
+                    True => pure(KConst(True)),
+                    False => match str_same(base_name(cn), "False") { True => pure(KConst(False)), False => pure(KLeaf) },
+                },
+                HMatch(sc) => {
+                    let ta <- two_arms(h);
+                    pure(KIte(sc, ta.yes, ta.no))
+                },
+                HGlobal(_, gn, args) => {
+                    let bn = base_name(gn);
+                    match str_same(bn, "decide_bit") || str_same(bn, "decide") {
+                        True => match args { Cons(p, _) => conn_of_prop(p), Nil => pure(KLeaf) },
+                        False => match is_cmp_bit(bn) {
+                            True => pure(KLeaf),
+                            False => match bool_conn(gn, args) {
+                                Some(k) => pure(k),
+                                None => match fuel {
+                                    Zero => pure(KLeaf),
+                                    Succ(f) => {
+                                        let cu <- unfold(h);
+                                        match cu { Accepted(h2) => conn_of(f, CBit(h2)), Refused(_) => pure(KLeaf) }
+                                    },
+                                },
+                            },
+                        },
+                    }
+                },
+                _ => pure(KLeaf),
+            }
+        },
+    }
+}
+
+// The `rest` of a join whose arms both leave the function: never run (the
+// meaning reads it only from a `Yield`, placement copies it only into one),
+// and checked in the state before the join, so any leaf the arms reach
+// that reads only arguments does, or else the smaller arm. (The no arm
+// itself, as before, doubled the program at every nested test.)
+fn vars_args(xs: List<Var>) → Bool { xs.all_bit(λ v => match v { Arg(_) => True, Loc(_) => False }) }
+
+fn arg_leaf(b: Body) → Option<Body> {
+    match b {
+        Ret(xs) => match vars_args(xs) { True => Some(b), False => None },
+        Jump(xs) => match vars_args(xs) { True => Some(b), False => None },
+        Yield(_) => None,
+        Do(_, more) => arg_leaf(more),
+        Join(_, y, n, _) => match arg_leaf(y) { Some(l) => Some(l), None => arg_leaf(n) },
+    }
+}
+
+fn body_len(b: Body) → Nat {
+    match b { Ret(_) => 1, Yield(_) => 1, Jump(_) => 1, Do(_, more) => 1 + body_len(more), Join(_, y, n, r) => 1 + body_len(y) + body_len(n) + body_len(r) }
+}
+
+fn exit_rest(y, n: Body) → Body {
+    match arg_leaf(n) {
+        Some(l) => l,
+        None => match arg_leaf(y) {
+            Some(l) => l,
+            None => match body_len(y).leb(body_len(n)) { True => y, False => n },
+        },
+    }
+}
+
+// A branch reflected: its body (the environment's statements, the tests',
+// and the joins), what its arms leave, and `spine`, the environment after
+// the first test's operands, where its outermost `Join` stands (none where
+// the test is a constant).
+record Branched { rb: ReflectedBody, spine: Option<REnv> }
+
+// Reflect `if c { arm(True) } else { arm(False) }` from `e`. `rest` is each
+// `Join`'s rest (`None`: the no arm's body, for arms that leave the
+// function); `arm(yes, env)` reflects an arm from `env`, its statements
+// none yet.
+fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, c: CondH, rest: Option<Body>, arm: Bool → REnv → Tac<ReflectedBody>) → Tac<Branched> {
+    match fuel {
+        Zero => fail("`owned`: a test nests too deeply", []),
+        Succ(f) => {
+            let nested = λ (env: REnv) (c2: CondH) (k: Bool → REnv → Tac<ReflectedBody>) =>
+                reflect_branch(go, f, env, c2, rest, k).bind(λ (r: Branched) => pure(r.rb));
+            let kd <- conn_of(4, c);
+            match kd {
+                KConst(b) => {
+                    let r <- arm(b, e.with_items(Nil));
+                    pure(Branched(ReflectedBody(e.close(r.body), r.callees, r.tbl, r.state, r.splain, r.outs), None))
+                },
+                KNot(a) => reflect_branch(go, f, e, a, rest, λ b env => arm(!b, env)),
+                KAnd(a, b) => reflect_branch(go, f, e, a, rest, λ yes env => match yes {
+                    True => nested(env, b, arm),
+                    False => arm(False, env),
+                }),
+                KOr(a, b) => reflect_branch(go, f, e, a, rest, λ yes env => match yes {
+                    True => arm(True, env),
+                    False => nested(env, b, arm),
+                }),
+                KIte(sc, y, n) => reflect_branch(go, f, e, CBit(sc), rest, λ yes env =>
+                    nested(env, CBit(match yes { True => y, False => n }), arm)),
+                KLeaf => {
+                    let rt <- match c as λ _ => Tac<ReflectedTest> {
+                        CBit(h) => reflect_cond(go, e, h),
+                        CProp(p) => reflect_cond_prop(go, e, p),
+                    };
+                    let y <- arm(True, rt.env.with_items(Nil));
+                    let n <- arm(False, rt.env.with_items(Nil).with_callees(y.callees).with_tbl(y.tbl));
+                    let st = match y.state { Nil => n.state, Cons(_, _) => y.state };
+                    let sp = match y.splain { Nil => n.splain, Cons(_, _) => y.splain };
+                    let os = match y.outs { Nil => n.outs, Cons(_, _) => y.outs };
+                    let r = match rest { Some(r0) => r0, None => exit_rest(y.body, n.body) };
+                    pure(Branched(ReflectedBody(rt.env.close(Join(rt.test, y.body, n.body, r)), n.callees, n.tbl, st, sp, os), Some(rt.env)))
                 },
             }
         },
@@ -1680,23 +1950,17 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
             let v <- view(h);
             match v {
                 HMatch(scrut) => {
-                    let rt <- reflect_cond(go, e, scrut);
                     let ta <- two_arms(h);
-                    let base1 = rt.env.with_items(Nil);
-                    let yes <- reflect_body_with(go, f, base1, conv, ta.yes);
-                    let base2 = rt.env.with_items(Nil).with_callees(yes.callees).with_tbl(yes.tbl);
-                    let no <- reflect_body_with(go, f, base2, conv, ta.no);
-                    let joined = Join(rt.test, yes.body, no.body, no.body);
-                    let st = match yes.state { Nil => no.state, Cons(_, _) => yes.state };
-                    let sp = match yes.splain { Nil => no.splain, Cons(_, _) => yes.splain };
-                    pure(ReflectedBody(rt.env.close(joined), no.callees, no.tbl, st, sp))
+                    let br <- reflect_branch(go, 32, e, CBit(scrut), None,
+                        λ yes env => reflect_body_with(go, f, env, conv, match yes { True => ta.yes, False => ta.no }));
+                    pure(br.rb)
                 },
                 _ => {
                     let oj_direct <- as_self_call_args(e.ih, e.args.len(), h);
                     match oj_direct {
                         Some(jargs) => {
                             let rm <- reflect_list(go, e, jargs);
-                            pure(ReflectedBody(rm.env.close(Jump(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil))
+                            pure(ReflectedBody(rm.env.close(Jump(rm.vars)), rm.env.callees, rm.env.tbl, Nil, Nil, Nil))
                         },
                         None => reflect_leaf(go, e, conv, h),
                     }
@@ -1971,6 +2235,59 @@ fn remember(rv: ReflectedVal, key: String) → ReflectedVal {
     ReflectedVal(e2, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes)
 }
 
+// Terms built of literals, word-valued locals, and calls over them: they
+// move and write no buffer, so reflecting one twice is reflecting nothing
+// more than once.
+fn plain_terms(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(f) => match hs {
+            Nil => pure(True),
+            Cons(h, rest) => {
+                let v <- view(h);
+                let here <- match v as λ _ => Tac<Bool> {
+                    HLit(_) => pure(True),
+                    HLocal(_, Nil) => infer(Hd(h)).bind(λ ct => match ct as λ _ => Tac<Bool> {
+                        Refused(_) => pure(False),
+                        Accepted(th) => intern_ty(8, e.tbl, th).bind(λ oi => pure(match oi {
+                            Some(it) => shape_is_plain(it.tbl, it.shape),
+                            None => False,
+                        })),
+                    }),
+                    HGlobal(_, _, args) => plain_terms(f, e, args),
+                    _ => pure(False),
+                };
+                match here { True => plain_terms(f, e, rest), False => pure(False) }
+            },
+        },
+    }
+}
+
+// An element read already reflected is read again from where it was
+// bound: the surface's `let`s arrive substituted, so `let b = text[i]` read
+// three times is three reads of one term. Keyed by the term's text, which
+// spells the list's own value (after a write to it, the read is of
+// another term), so a reuse is of the same value — when the list is a
+// local and the index plain (`plain_terms`). A list that is itself a call
+// (`take_buf(move xs).nth(0)`, twice) is reflected each time: sharing it
+// would drop the second call and its move.
+fn memo_read(e: REnv, h: Handle, xh: Handle, ih: Handle, k: REnv → Tac<ReflectedVal>) → Tac<ReflectedVal> {
+    let xv <- view(xh);
+    let pi <- plain_terms(16, e, [ih]);
+    let shareable = match xv { HLocal(_, Nil) => pi, _ => False };
+    match shareable {
+        False => k(e),
+        True => {
+            let key0 <- render(h);
+            let key = "rd:" ++ key0;
+            match find_memo(e.memo, key) {
+                Some(m) => pure(memo_val(e, m)),
+                None => k(e).bind(λ rv => pure(remember(rv, key))),
+            }
+        },
+    }
+}
+
 // A call of a lifted loop: the loop reflected as a callee, then called.
 fn reflect_lifted_call(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, g: GlobalRef, gn: String, args: List<Handle>, h: Handle) → Tac<ReflectedVal> {
     let key <- render(h);
@@ -2040,21 +2357,22 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
                                         Cons(bit_h, Cons(again_h, Cons(_, Nil))) => {
-                                            let rt <- reflect_cond(go, lenv, bit_h);
                                             let ca <- open(again_h, "_");
                                             match ca {
                                                 Refused(why) => fail("`owned`: loop pass: " ++ why, []),
                                                 Accepted(oa) => {
                                                     let nexts <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(oa.body), False => pure([oa.body]) };
-                                                    let ry <- reflect_list(go, rt.env.with_items(Nil), nexts);
                                                     let capv = arg_vars_from(0, nc);
-                                                    let yes_b = ry.env.close(Jump(capv ++ ry.vars));
-                                                    let no_b = Ret(svars);
-                                                    let lbody = rt.env.with_callees(ry.env.callees).with_tbl(ry.env.tbl).close(Join(rt.test, yes_b, no_b, no_b));
+                                                    let br <- reflect_branch(go, 32, lenv, CBit(bit_h), None, λ yes env => match yes {
+                                                        True => reflect_list(go, env, nexts).bind(λ ry =>
+                                                            pure(ReflectedBody(ry.env.close(Jump(capv ++ ry.vars)), ry.env.callees, ry.env.tbl, Nil, Nil, Nil))),
+                                                        False => pure(ReflectedBody(Ret(svars), env.callees, env.tbl, Nil, Nil, Nil)),
+                                                    });
+                                                    let lbody = br.rb.body;
                                                     let sig = Sig(caps.map(λ c => body::Param(c.local.shape, ByTake)) ++ shs.map(λ sh => body::Param(sh, ByTake)),
                                                         shs.map(λ sh => Result(sh, OFresh)));
-                                                    let cs1 = ry.env.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), "its loop over words"));
-                                                    let e1 = e.with_callees(cs1).with_tbl(ry.env.tbl);
+                                                    let cs1 = br.rb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), "its loop over words"));
+                                                    let e1 = e.with_callees(cs1).with_tbl(br.rb.tbl);
                                                     let inits <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(init_h), False => pure([init_h]) };
                                                     let ri <- reflect_list(go, e1, inits);
                                                     let cout = emit_call(ri.env, idx, sig, caps.map(λ c => c.var) ++ ri.vars);
@@ -2073,6 +2391,123 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
             },
           },
         },
+    }
+}
+
+// A `for x in xs` over a list (§5.2), as the elaborator writes it:
+// `xs.foldl(λ s x => f#step(c̄, s, x), init)`, or where the body exits,
+// `xs.for_in(…).state(init)`.
+record FoldCall { call: Handle, xs: Handle, lam: Handle, init: Handle, exits: Bool }
+
+fn fold_call(h: Handle, bn: String, args: List<Handle>) → Tac<Option<FoldCall>> {
+    match str_same(bn, "foldl") {
+        True => match args {
+            Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(FoldCall(h, xh, lh, ih, False))),
+            _ => pure(None),
+        },
+        False => match str_same(bn, "state") {
+            True => match args {
+                Cons(inner, Cons(_, Nil)) => {
+                    let iv <- view(inner);
+                    match iv {
+                        HGlobal(_, ign, iargs) => match str_same(base_name(ign), "for_in") {
+                            True => match iargs {
+                                Cons(xh, Cons(lh, Cons(ih, Nil))) => pure(Some(FoldCall(inner, xh, lh, ih, True))),
+                                _ => pure(None),
+                            },
+                            False => pure(None),
+                        },
+                        _ => pure(None),
+                    }
+                },
+                _ => pure(None),
+            },
+            False => pure(None),
+        },
+    }
+}
+
+// The loop of a `for x in xs`: a function of the program taking the step's
+// captures, the list (read), the state (words, and buffers written in
+// place) and an index word added last. Its body tests `i < xs.len()`,
+// reads `x` as `xs[i]`, and runs the step's own body there (its parameters
+// the loop's), each leaf going round with `i + 1` (`RFold`); at the end, or
+// at a `break`, it answers the state.
+//
+// A second read of the loop's state (`.k`, then `.other`) reuses the call:
+// keyed by the step, its captures, the list and the start (not the step's
+// λ, whose binders open afresh at each read).
+fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, fc: FoldCall) → Tac<ReflectedVal> {
+    let o1 <- open(fc.lam, "s").or_fail("`owned`: a `for` step: ");
+    let o2 <- open(o1.body, "x").or_fail("`owned`: a `for` step: ");
+    let sv <- view(o2.body);
+    match sv {
+        HGlobal(step_g, step_n, sargs) => {
+            let nc = sargs.len() - 2;
+            let key0 <- render_all(64, sargs.take(nc) ++ [fc.xs, fc.init]);
+            let key = "for:" ++ step_n ++ "(" ++ key0 ++ ")";
+            match find_memo(e.memo, key) {
+                Some(m) => pure(memo_val(e, m)),
+                None => {
+                    let ms <- modes(step_g).or_fail("`owned`: a `for` step's modes: ");
+                    let bh <- tactic::body(step_g).or_fail("`owned`: a `for` step's body: ");
+                    let ofn <- open_params(ms, bh, Nil, Nil, e.tbl);
+                    let txs <- infer(Hd(fc.xs)).or_fail("`owned`: a `for`'s list: ");
+                    let oxs <- intern_ty(8, ofn.tbl, txs);
+                    let ost <- match oxs as λ _ => Tac<Option<Interned>> { Some(ix) => intern_ty(8, ix.tbl, o1.local.ty), None => pure(None) };
+                    match oxs {
+                        None => fail("`owned`: a `for` over a list of an unsupported type", []),
+                        Some(ix) => match ost {
+                            None => fail("`owned`: a `for` whose state has an unsupported type", []),
+                            Some(si) => match ofn.args.nth(nc) {
+                                None => fail("`owned`: a `for` step without its state", []),
+                                Some(st_local) => match ofn.args.nth(nc + 1) {
+                                    None => fail("`owned`: a `for` step without its element", []),
+                                    Some(el_local) => {
+                                        let tbl = si.tbl;
+                                        let ore = record_fields_of(tbl, si.shape);
+                                        let multi = match ore { Some(re) => !count_code(re.ctor_name.chars, 35).same(0), None => False };
+                                        let shs: List<Shape> = match ore {
+                                            Some(re) => match multi { True => match re.desc { DRecord(_, fs) => fs, _ => [si.shape] }, False => [si.shape] },
+                                            None => [si.shape],
+                                        };
+                                        let ns = shs.len();
+                                        let svars = nat_range(ns).map(λ k => Arg(nc + 1 + k));
+                                        let st_args: List<BLocal> = match multi { True => shs.map(λ sh => BLocal(None, sh)), False => [st_local] };
+                                        let alias: List<Alias> = match multi {
+                                            True => match st_local.id { Some(sid) => [Alias(sid, svars, shs)], None => Nil },
+                                            False => Nil,
+                                        };
+                                        let i_ix = nc + 1 + ns;
+                                        let largs = ofn.args.take(nc) ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
+                                        let idx = 1 + e.callees.len();
+                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias);
+                                        let e1 = lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s());
+                                        let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
+                                        let e2 = e1.with_items(Nil).emit_as(rd, el_local.shape, el_local.id.unwrap_or(0));
+                                        let yb <- reflect_body_with(go, fuel, e2, RFold(fc.exits, multi, nc, ns), ofn.body);
+                                        let pl = shs.map(λ sh => shape_is_plain(yb.tbl, sh));
+                                        let done = Ret(pick_by(svars, pl, True) ++ pick_by(svars, pl, False));
+                                        let lbody = e1.with_callees(yb.callees).with_tbl(yb.tbl).close(Join(TLt(Arg(i_ix), Loc(0)), yb.body, done, done));
+                                        let ps = ofn.params.take(nc) ++ [body::Param(ix.shape, ByRead)]
+                                            ++ shs.map(λ sh => body::Param(sh, match shape_is_plain(yb.tbl, sh) { True => ByTake, False => ByWrite }))
+                                            ++ [body::Param(u64_s(), ByTake)];
+                                        let sig = Sig(ps, pick_by(shs, pl, True).map(λ sh => Result(sh, OFresh)));
+                                        let cs1 = yb.callees.update(idx - 1, λ _ => Unit(sig, Some(lbody), hash_to_colons(step_n.chars)));
+                                        let inits <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(fc.init), False => pure([fc.init]) };
+                                        let ra <- reflect_list(go, e.with_callees(cs1).with_tbl(yb.tbl), sargs.take(nc) ++ [fc.xs] ++ inits);
+                                        let e3 = ra.env.emit(Stmt::Lit(WBits(64), 0), u64_s());
+                                        let co = emit_call(e3, idx, sig, ra.vars.map(λ v => v.shift(1)) ++ [Loc(0)]);
+                                        pure(remember(rv_parts(co.env, si.shape, loop_parts(pl, co.results, co.written), shs), key))
+                                    },
+                                },
+                            },
+                        },
+                    }
+                },
+            }
+        },
+        _ => fail("`owned`: a `for` over a list whose step is not a function of its own", []),
     }
 }
 
@@ -2139,6 +2574,16 @@ fn leaf_index(fuel: Nat, h: Handle, path: List<Nat>) → Tac<Nat> {
     }
 }
 
+// After an expression-level branch reflected from `e` (its statements none
+// yet): `e`'s statements, the branch, and the values it yields as fresh
+// locals of codes `shs`.
+fn joined_after(e: REnv, br: Branched, shs: List<Shape>) → Tac<REnv> {
+    match br.spine {
+        None => fail("`owned`: an `if` whose test is always true or always false", []),
+        Some(sp) => pure(sp.with_items(e.stmts).with_callees(br.rb.callees).with_tbl(br.rb.tbl).item(IJoin(br.rb.body)).push_shapes(shs)),
+    }
+}
+
 // An `if` that assigns several locals: one `Join` whose arms `Yield` every
 // local it assigns, each read (`(match …).value.after`) from the locals it
 // bound; a later read of another of them reuses the join.
@@ -2156,18 +2601,17 @@ fn reflect_if_tuple(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handl
             }
         },
         None => {
-            let rt <- reflect_cond(go, e, scrut);
-            let ry <- reflect_list(go, rt.env.with_items(Nil), ys);
-            let yb = ry.env.close(Yield(ry.vars));
-            let rn <- reflect_list(go, rt.env.with_items(Nil).with_callees(ry.env.callees).with_tbl(ry.env.tbl), ns);
-            let nb = rn.env.close(Yield(rn.vars));
-            let e2 = rt.env.with_callees(rn.env.callees).with_tbl(rn.env.tbl).item(IJoin(rt.test, yb, nb)).push_shapes(ry.shapes);
-            let k = ry.vars.len();
-            let nl = e2.locs.len();
+            let k = ys.len();
             let vs = nat_range(k).map(λ j => Loc(k - 1 - j));
-            let e3 = e2.with_memo(Cons(MemoEnt("if:" ++ key, vs.map(λ v => avar_of(v, nl)), ry.shapes, nat_s()), e2.memo));
+            let br <- reflect_branch(go, 32, e.with_items(Nil), CBit(scrut), Some(Yield(vs)), λ yes env =>
+                reflect_list(go, env, match yes { True => ys, False => ns }).bind(λ r =>
+                    pure(ReflectedBody(r.env.close(Yield(r.vars)), r.env.callees, r.env.tbl, Nil, Nil, r.shapes))));
+            let shs = br.rb.outs;
+            let e2 <- joined_after(e, br, shs);
+            let nl = e2.locs.len();
+            let e3 = e2.with_memo(Cons(MemoEnt("if:" ++ key, vs.map(λ v => avar_of(v, nl)), shs, nat_s()), e2.memo));
             match vs.nth(ix) {
-                Some(v) => pure(rv_plain(e3, v, ry.shapes.nth(ix).unwrap_or(nat_s()))),
+                Some(v) => pure(rv_plain(e3, v, shs.nth(ix).unwrap_or(nat_s()))),
                 None => fail("`owned`: an `if`'s value out of range", []),
             }
         },
@@ -2175,15 +2619,14 @@ fn reflect_if_tuple(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handl
 }
 
 fn reflect_if_value(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, scrut: Handle, ta: TwoArms) → Tac<ReflectedVal> {
-    let rt <- reflect_cond(go, e, scrut);
     let yes_h <- select_path(ta.yes, ta.path);
     let no_h <- select_path(ta.no, ta.path);
-    let ry <- go(rt.env.with_items(Nil), yes_h);
-    let yb = ry.env.close(Yield([ry.var]));
-    let rn <- go(rt.env.with_items(Nil).with_callees(ry.env.callees).with_tbl(ry.env.tbl), no_h);
-    let nb = rn.env.close(Yield([rn.var]));
-    let e2 = rt.env.with_callees(rn.env.callees).with_tbl(rn.env.tbl).item(IJoin(rt.test, yb, nb)).push(ry.shape);
-    pure(rv_plain(e2, Loc(0), ry.shape))
+    let br <- reflect_branch(go, 32, e.with_items(Nil), CBit(scrut), Some(Yield([Loc(0)])), λ yes env =>
+        go(env, match yes { True => yes_h, False => no_h }).bind(λ r =>
+            pure(ReflectedBody(r.env.close(Yield([r.var])), r.env.callees, r.env.tbl, Nil, Nil, [r.shape]))));
+    let sh = br.rb.outs.nth(0).unwrap_or(nat_s());
+    let e2 <- joined_after(e, br, [sh]);
+    pure(rv_plain(e2, Loc(0), sh))
 }
 
 // An expression-level `if` (a word chosen by a test): a `Join` whose arms
@@ -2270,7 +2713,10 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                 },
                 HGlobal(callee_g, gn, args) => {
                     let bn = base_name(gn);
-                    match is_lifted_loop_name(gn) {
+                    let ofold <- fold_call(h, bn, args);
+                    match ofold {
+                    Some(fc) => reflect_fold(go, f, e, fc),
+                    None => match is_lifted_loop_name(gn) {
                       True => reflect_lifted_call(go, f, e, callee_g, gn, args, h),
                       False => match str_same(bn, "steps") {
                       True => reflect_steps_call(go, e, h, args),
@@ -2329,7 +2775,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                             },
                                             False => match str_same(bn, "at") {
                                                 True => match args {
-                                                    Cons(xh, Cons(ih, _)) => {
+                                                    Cons(xh, Cons(ih, _)) => memo_read(e, h, xh, ih, λ e => {
                                                         let rx <- reflect_expr(f, e, xh);
                                                         let rix <- reflect_index(go, rx.env, ih);
                                                         let ct <- infer(Hd(h));
@@ -2348,7 +2794,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 }
                                                             },
                                                         }
-                                                    },
+                                                    }),
                                                     _ => fail("`owned`: `at` expects at least 2 arguments", []),
                                                 },
                                                 False => match str_same(bn, "put") {
@@ -2390,7 +2836,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
                                                                     HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
                                                                         True => match oargs {
-                                                                            Cons(xh, Cons(ih, Nil)) => {
+                                                                            Cons(xh, Cons(ih, Nil)) => memo_read(e, h, xh, ih, λ e => {
                                                                                 let rx <- reflect_expr(f, e, xh);
                                                                                 let rix <- reflect_index(go, rx.env, ih);
                                                                                 let ct <- infer(Hd(h));
@@ -2409,7 +2855,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                                         }
                                                                                     },
                                                                                 }
-                                                                            },
+                                                                            }),
                                                                             _ => fail("`owned`: `nth` expects 2 arguments", []),
                                                                         },
                                                                         False => fail("`owned`: unsupported `unwrap_or` head `" ++ oname ++ "`", []),
@@ -2440,6 +2886,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                         },
                       },
                       },
+                    },
                     }
                 },
                 _ => fail("`owned`: unsupported expression form in body", []),
