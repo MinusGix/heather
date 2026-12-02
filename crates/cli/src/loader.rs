@@ -105,14 +105,17 @@ pub fn load_providing(root: &Path, search: &[PathBuf], provided: &[&str]) -> Res
     let mut w = Walk {
         search,
         below_files: None,
+        below_dirs: Vec::new(),
         overlays: &HashMap::new(),
         provided,
         done: HashMap::new(),
         scan_cache: HashMap::new(),
+        resident: None,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
         raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
     };
@@ -190,6 +193,140 @@ pub struct Graph {
     pub raw_imports: Vec<Vec<String>>,
 }
 
+/// Persistent in-memory cache of scanned source files and resolved import
+/// graphs for a resident check server: avoids re-walking search directories,
+/// re-running `leading_imports`/`written_paths`, and re-hashing unchanged files.
+#[derive(Default)]
+pub struct ResidentScanCache {
+    files: HashMap<PathBuf, CachedSource>,
+    graphs: HashMap<(Vec<PathBuf>, Vec<PathBuf>), ResidentGraph>,
+}
+
+struct CachedSource {
+    src: String,
+    src_hash: [u8; 32],
+    leading: Vec<String>,
+    written: Vec<String>,
+}
+
+struct ResidentGraph {
+    graph: CachedGraph,
+    dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+    scans: Vec<(Vec<String>, Vec<String>)>,
+}
+
+/// [`Graph`] paired with each module's precomputed source SHA-256.
+pub struct CachedGraph {
+    pub graph: Graph,
+    pub src_hashes: Vec<[u8; 32]>,
+}
+
+fn dir_mtime(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir).ok()?.modified().ok()
+}
+
+/// [`load_graph`] backed by a [`ResidentScanCache`]: validates directory mtimes
+/// and file bytes against the cached graph; if only file bodies changed (no
+/// import or written-path changes), updates `src` and `src_hash` in place in
+/// sub-millisecond time without re-walking search directories.
+pub fn load_graph_cached<'a>(
+    roots: &[&Path],
+    search: &[PathBuf],
+    resident: &'a mut ResidentScanCache,
+) -> Result<&'a CachedGraph, LoadError> {
+    let key: (Vec<PathBuf>, Vec<PathBuf>) =
+        (roots.iter().map(|p| p.to_path_buf()).collect(), search.to_vec());
+
+    let mut reuse = false;
+    if let Some(entry) = resident.graphs.get_mut(&key) {
+        let dirs_ok = entry.dir_mtimes.iter().all(|(d, m)| dir_mtime(d) == *m);
+        if dirs_ok {
+            let mut valid = true;
+            let mut updates: Vec<(usize, String, [u8; 32])> = Vec::new();
+            for (i, m) in entry.graph.graph.modules.iter().enumerate() {
+                let Ok(new_src) = std::fs::read_to_string(&m.path) else {
+                    valid = false;
+                    break;
+                };
+                if new_src != m.src {
+                    let l: Vec<String> = heather_syntax::leading_imports(&new_src)
+                        .into_iter()
+                        .map(|imp| imp.module)
+                        .collect();
+                    let w = heather_syntax::written_paths(&new_src);
+                    if l != entry.scans[i].0 || w != entry.scans[i].1 {
+                        valid = false;
+                        break;
+                    }
+                    let h = heather_cache::sha256::sha256(new_src.as_bytes());
+                    resident.files.insert(
+                        m.path.clone(),
+                        CachedSource { src: new_src.clone(), src_hash: h, leading: l, written: w },
+                    );
+                    updates.push((i, new_src, h));
+                }
+            }
+            if valid {
+                for (i, new_src, h) in updates {
+                    entry.graph.graph.modules[i].src = new_src;
+                    entry.graph.src_hashes[i] = h;
+                }
+                reuse = true;
+            }
+        }
+    }
+    if reuse {
+        return Ok(&resident.graphs.get(&key).expect("validated").graph);
+    }
+
+    let none = HashMap::new();
+    let mut w = Walk {
+        search,
+        below_files: None,
+        below_dirs: Vec::new(),
+        overlays: &none,
+        provided: &[],
+        done: HashMap::new(),
+        scan_cache: HashMap::new(),
+        resident: Some(resident),
+        stack: Vec::new(),
+        out: Vec::new(),
+        imports: Vec::new(),
+        raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
+        by_name: HashMap::new(),
+        common: None,
+    };
+    for root in roots {
+        w.visit(root)?;
+    }
+    let at: HashMap<&str, usize> = w.out.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
+    let imports = w.imports.iter().map(|names| names.iter().map(|n| at[n.as_str()]).collect()).collect();
+    let scans: Vec<(Vec<String>, Vec<String>)> = w
+        .out
+        .iter()
+        .map(|m| w.scan_cache.get(&m.path).cloned().unwrap_or_default())
+        .collect();
+    let mut watched_dirs: std::collections::BTreeSet<PathBuf> = search.iter().cloned().collect();
+    watched_dirs.extend(w.below_dirs);
+    for m in &w.out {
+        if let Some(parent) = m.path.parent() {
+            watched_dirs.insert(parent.to_path_buf());
+        }
+    }
+    let dir_mtimes: Vec<(PathBuf, Option<std::time::SystemTime>)> =
+        watched_dirs.into_iter().map(|d| (d.clone(), dir_mtime(&d))).collect();
+    let cached = CachedGraph {
+        graph: Graph { modules: w.out, imports, raw_imports: w.raw_imports },
+        src_hashes: w.src_hashes,
+    };
+    if resident.graphs.len() >= 64 {
+        resident.graphs.clear();
+    }
+    resident.graphs.insert(key.clone(), ResidentGraph { graph: cached, dir_mtimes, scans });
+    Ok(&resident.graphs.get(&key).expect("inserted").graph)
+}
+
 /// [`load_many`], keeping the import graph.
 pub fn load_graph(roots: &[&Path], search: &[PathBuf]) -> Result<Graph, LoadError> {
     let none = HashMap::new();
@@ -207,14 +344,17 @@ fn load_many_inner<'a>(
     let mut w = Walk {
         search,
         below_files: None,
+        below_dirs: Vec::new(),
         overlays,
         provided: &[],
         done: HashMap::new(),
         scan_cache: HashMap::new(),
+        resident: None,
         stack: Vec::new(),
         out: Vec::new(),
         imports: Vec::new(),
         raw_imports: Vec::new(),
+        src_hashes: Vec::new(),
         by_name: HashMap::new(),
         common: None,
     };
@@ -230,6 +370,8 @@ struct Walk<'a> {
     /// once on first miss so resolving non-module written paths is O(1)
     /// without per-directory `stat()` syscalls.
     below_files: Option<HashMap<String, Vec<PathBuf>>>,
+    /// Directories enumerated by [`files_below`], recorded for resident mtime checks.
+    below_dirs: Vec<PathBuf>,
     /// Canonical path → editor buffer. At present the public editor API
     /// overlays one root; keeping it a map makes recursive visits unambiguous.
     overlays: &'a HashMap<PathBuf, String>,
@@ -241,6 +383,8 @@ struct Walk<'a> {
     /// Canonical path → cached `(leading_imports, written_paths)` so `reaches`
     /// never re-reads or re-scans a file already read.
     scan_cache: HashMap<PathBuf, (Vec<String>, Vec<String>)>,
+    /// Optional cross-run resident source/scan cache.
+    resident: Option<&'a mut ResidentScanCache>,
     /// The DFS path, for the cycle report.
     stack: Vec<(PathBuf, String)>,
     out: Vec<Module>,
@@ -248,6 +392,8 @@ struct Walk<'a> {
     imports: Vec<Vec<String>>,
     /// Per module of `out`, the raw scanned leading imports + written paths.
     raw_imports: Vec<Vec<String>>,
+    /// Per module of `out`, precomputed SHA-256 when backed by `resident`.
+    src_hashes: Vec<[u8; 32]>,
     /// Module name → the file that claimed it. Two files with one stem are an
     /// error: names are how imports refer to each other, so a duplicate makes
     /// every reference to it ambiguous in a way qualification cannot fix.
@@ -301,8 +447,31 @@ impl Walk<'_> {
         // nothing of a module's bodies (`heather_syntax::leading_imports`). A
         // source that does not parse is fed on with the imports it opens with,
         // and the elaborator reports what is wrong with it, with a snippet.
-        let (leading, written_all) = if let Some(cached) = self.scan_cache.get(&canon) {
-            cached.clone()
+        let (leading, written_all, src_hash) = if let Some(res) = self.resident.as_deref_mut() {
+            if let Some(cached) = res.files.get(&canon)
+                && cached.src == src
+            {
+                let l = cached.leading.clone();
+                let w = cached.written.clone();
+                let h = cached.src_hash;
+                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                (l, w, h)
+            } else {
+                let l: Vec<String> = heather_syntax::leading_imports(&src)
+                    .into_iter()
+                    .map(|i| i.module)
+                    .collect();
+                let w = heather_syntax::written_paths(&src);
+                let h = heather_cache::sha256::sha256(src.as_bytes());
+                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                res.files.insert(
+                    canon.clone(),
+                    CachedSource { src: src.clone(), src_hash: h, leading: l.clone(), written: w.clone() },
+                );
+                (l, w, h)
+            }
+        } else if let Some(cached) = self.scan_cache.get(&canon) {
+            (cached.0.clone(), cached.1.clone(), [0u8; 32])
         } else {
             let l: Vec<String> = heather_syntax::leading_imports(&src)
                 .into_iter()
@@ -310,7 +479,7 @@ impl Walk<'_> {
                 .collect();
             let w = heather_syntax::written_paths(&src);
             self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-            (l, w)
+            (l, w, [0u8; 32])
         };
         let mut raw_imports: Vec<String> = leading
             .iter()
@@ -366,6 +535,7 @@ impl Walk<'_> {
         self.out.push(Module { name, path: canon, src });
         self.imports.push(imports.into_iter().map(|(_, dep)| self.done[&dep.canonicalize().expect("visited")].clone()).collect());
         self.raw_imports.push(raw_imports);
+        self.src_hashes.push(src_hash);
         Ok(())
     }
 
@@ -398,13 +568,30 @@ impl Walk<'_> {
                         Err(_) => continue,
                     },
                 };
-                let l: Vec<String> = heather_syntax::leading_imports(&src)
-                    .into_iter()
-                    .map(|i| i.module)
-                    .collect();
-                let w = heather_syntax::written_paths(&src);
-                self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
-                (l, w)
+                if let Some(res) = self.resident.as_deref_mut()
+                    && let Some(cached) = res.files.get(&canon)
+                    && cached.src == src
+                {
+                    let l = cached.leading.clone();
+                    let w = cached.written.clone();
+                    self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                    (l, w)
+                } else {
+                    let l: Vec<String> = heather_syntax::leading_imports(&src)
+                        .into_iter()
+                        .map(|i| i.module)
+                        .collect();
+                    let w = heather_syntax::written_paths(&src);
+                    if let Some(res) = self.resident.as_deref_mut() {
+                        let h = heather_cache::sha256::sha256(src.as_bytes());
+                        res.files.insert(
+                            canon.clone(),
+                            CachedSource { src, src_hash: h, leading: l.clone(), written: w.clone() },
+                        );
+                    }
+                    self.scan_cache.insert(canon.clone(), (l.clone(), w.clone()));
+                    (l, w)
+                }
             };
             let name = module_name(&canon).unwrap_or_default();
             for dep in leading.into_iter().chain(written_all.into_iter().filter(|m| *m != name)) {
@@ -430,21 +617,26 @@ impl Walk<'_> {
                     let mut inner = Walk {
                         search: self.search,
                         below_files: self.below_files.take(),
+                        below_dirs: std::mem::take(&mut self.below_dirs),
                         overlays: self.overlays,
                         provided: self.provided,
                         done: HashMap::new(),
                         scan_cache: std::mem::take(&mut self.scan_cache),
+                        resident: self.resident.take(),
                         stack: Vec::new(),
                         out: Vec::new(),
                         imports: Vec::new(),
                         raw_imports: Vec::new(),
+                        src_hashes: Vec::new(),
                         by_name: HashMap::new(),
                         // Inside the prelude's own closure nothing imports it.
                         common: Some(None),
                     };
                     let res = inner.visit(&path);
                     self.below_files = inner.below_files;
+                    self.below_dirs = inner.below_dirs;
                     self.scan_cache = inner.scan_cache;
+                    self.resident = inner.resident;
                     res?;
                     Some((path, inner.out.into_iter().map(|m| m.name).collect()))
                 }
@@ -475,7 +667,9 @@ impl Walk<'_> {
             self.search.iter().map(|d| d.join(&file)).filter(|p| p.is_file()).collect();
         if hits.is_empty() {
             if self.below_files.is_none() {
-                self.below_files = Some(files_below(self.search).map_err(Unresolved::Refused)?);
+                let (idx, dirs) = files_below(self.search).map_err(Unresolved::Refused)?;
+                self.below_files = Some(idx);
+                self.below_dirs = dirs;
             }
             if let Some(found) = self.below_files.as_ref().and_then(|m| m.get(module)) {
                 hits = found.clone();
@@ -527,10 +721,11 @@ enum Unresolved {
 /// already answered in the upper tier) and hidden ones: a dot-directory is a
 /// tool's (`.git`, a cache, a worktree checkout holding a second copy of the
 /// whole library), never a module family.
-fn files_below(search: &[PathBuf]) -> Result<HashMap<String, Vec<PathBuf>>, LoadError> {
+fn files_below(search: &[PathBuf]) -> Result<(HashMap<String, Vec<PathBuf>>, Vec<PathBuf>), LoadError> {
     let canonical = |d: &Path| d.canonicalize().unwrap_or_else(|_| d.to_path_buf());
     let mut seen: std::collections::HashSet<PathBuf> = search.iter().map(|d| canonical(d)).collect();
     let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
     for root in search {
         let (mut pending, _) = read_dir_entries(root)?;
         pending.reverse();
@@ -538,6 +733,7 @@ fn files_below(search: &[PathBuf]) -> Result<HashMap<String, Vec<PathBuf>>, Load
             let include = seen.insert(canonical(&dir));
             let (children, files) = read_dir_entries(&dir)?;
             if include {
+                dirs.push(dir);
                 for file in files {
                     if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
                         index.entry(stem.to_string()).or_default().push(file);
@@ -547,7 +743,7 @@ fn files_below(search: &[PathBuf]) -> Result<HashMap<String, Vec<PathBuf>>, Load
             pending.extend(children.into_iter().rev());
         }
     }
-    Ok(index)
+    Ok((index, dirs))
 }
 
 fn read_dir_entries(dir: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), LoadError> {

@@ -141,13 +141,24 @@ pub const REPLAY_ENTRY: &str = "<replay>";
 struct Shared {
     store: Store,
     counts: Counts,
+    /// Cross-run and cross-worker cache of pure (assumption-free) Ψ interface-hash
+    /// prefixes, keyed by `GlobalMark`. Lets resident edits and parallel workers
+    /// recover thousands of dependency binding hashes in O(chunks) via `Rc::ptr_eq`
+    /// instead of re-walking the Merkle DAG from binding 0.
+    worlds: Vec<(heather_kernel::term::GlobalMark, Arc<Vec<Option<Hash>>>)>,
 }
+
+/// How many shared assumption-free Ψ prefixes `Shared::worlds` retains.
+const SHARED_WORLDS: usize = 16;
 
 #[derive(Default)]
 struct PrefixState {
     /// Interface hash per Ψ binding, in binding order. `None` is a poisoned
     /// binding (`merkle::Prefix`).
     prefix: Vec<Option<Hash>>,
+    /// True once `assumption()` has recorded an assumption-domain hash in `prefix`;
+    /// such worlds are never published to `Shared::worlds`.
+    has_assumptions: bool,
     /// The interface hash computed for the item currently at the gate, and the
     /// index it will land at. Lets `sync` reuse it instead of re-rendering the
     /// binding a third time.
@@ -227,6 +238,7 @@ impl Cache {
             shared: Arc::new(Mutex::new(Shared {
                 store,
                 counts: Counts::default(),
+                worlds: Vec::new(),
             })),
             local: Mutex::new(PrefixState::default()),
         }
@@ -244,7 +256,7 @@ impl Cache {
     /// section is due a fresh last-used stamp (`store::REFRESH_SECS`): other
     /// kernels sharing the store evict by that stamp.
     pub fn save(&self) -> std::io::Result<()> {
-        let shared = self.shared.lock().unwrap();
+        let mut shared = self.shared.lock().unwrap();
         if shared.store.dir.as_os_str().is_empty() {
             // `Cache::in_process`: there is no directory to write to.
             return Ok(());
@@ -252,6 +264,7 @@ impl Cache {
         let now = store::now_secs();
         if shared.store.wants_save(now) {
             shared.store.save_at(KERNEL_SEMANTICS, now)?;
+            shared.store.mark_saved(now);
         }
         Ok(())
     }
@@ -288,6 +301,7 @@ impl Cache {
     pub fn begin_run(&self) {
         let mut local = self.local.lock().unwrap();
         local.prefix.clear();
+        local.has_assumptions = false;
         local.pending = None;
         local.statement = None;
         local.mark = None;
@@ -311,7 +325,7 @@ impl PrefixState {
     /// so this absorbs whatever it finds rather than assuming. That is also
     /// what makes the cache's view of Ψ correct for a caller that pushes
     /// bindings of its own.
-    fn sync(&mut self, psi: &GlobalCtx) {
+    fn sync(&mut self, psi: &GlobalCtx, shared: &Mutex<Shared>) {
         // Keep the hashes of the bindings this Ψ shares with the one the
         // prefix was built along, and only those: hashing against a stale
         // prefix would produce keys that mean nothing. Until 2026-10-29 a
@@ -354,6 +368,32 @@ impl PrefixState {
                 }
             }
         }
+        // If we still need to hash a chunk of bindings (e.g. a fresh worker
+        // or a resident edit after `begin_run`), check the shared cross-run /
+        // cross-worker assumption-free world table first.
+        let target_len = psi.bindings.len().min(psi.consts());
+        if common + 16 <= target_len {
+            let shared_hit = {
+                let guard = shared.lock().unwrap();
+                guard
+                    .worlds
+                    .iter()
+                    .filter_map(|(mark, prefix)| {
+                        let c = psi.bindings.common_prefix(mark).min(prefix.len());
+                        (c > common).then(|| (c, mark.clone(), Arc::clone(prefix)))
+                    })
+                    .max_by_key(|(c, _, _)| *c)
+            };
+            if let Some((c, mark, prefix)) = shared_hit {
+                self.prefix = prefix[..c].to_vec();
+                self.mark = Some(mark);
+                self.has_assumptions = false;
+                self.pending = None;
+                self.statement = None;
+                self.open.split_off(&(c + 1));
+                common = c;
+            }
+        }
         if common < self.prefix.len() {
             self.prefix.truncate(common);
             self.pending = None;
@@ -362,6 +402,7 @@ impl PrefixState {
             // Ψ's declaration.
             self.open.split_off(&(common + 1));
         }
+        let hashed_start = self.prefix.len();
         while self.prefix.len() < psi.bindings.len() {
             let i = self.prefix.len();
             let h = match (self.pending.take(), self.statement.take()) {
@@ -378,16 +419,41 @@ impl PrefixState {
         }
         self.pending = None;
         self.statement = None;
-        self.mark = Some(psi.bindings.mark());
+        let mark = psi.bindings.mark();
+        let newly_hashed = self.prefix.len().saturating_sub(hashed_start);
+        if !self.has_assumptions
+            && newly_hashed >= 16
+            && psi.consts() == psi.bindings.len()
+        {
+            let snap = Arc::new(self.prefix.clone());
+            let mut guard = shared.lock().unwrap();
+            // Replace any existing entry that is a strict prefix of this world,
+            // or that this world extends along the same chunks.
+            if let Some(pos) = guard.worlds.iter().position(|(m, p)| {
+                p.len() <= snap.len() && psi.bindings.common_prefix(m) == p.len()
+            }) {
+                guard.worlds.remove(pos);
+            }
+            guard.worlds.push((mark.clone(), snap));
+            if guard.worlds.len() > SHARED_WORLDS {
+                guard.worlds.remove(0);
+            }
+        }
+        self.mark = Some(mark);
     }
 
     /// The statement key of `binding` about to land at `psi.bindings.len()`,
     /// remembering its interface hash for `sync`. `None` when unhashable.
-    fn statement_key(&mut self, psi: &GlobalCtx, binding: &heather_kernel::term::GlobalBinding) -> Option<(Hash, Hash)> {
+    fn statement_key(
+        &mut self,
+        psi: &GlobalCtx,
+        binding: &heather_kernel::term::GlobalBinding,
+        shared: &Mutex<Shared>,
+    ) -> Option<(Hash, Hash)> {
         if !is_signature(psi) {
             return None;
         }
-        self.sync(psi);
+        self.sync(psi, shared);
         let at = self.prefix.len();
         let iface = match &self.statement {
             Some((idx, b, h)) if *idx == at && b == binding => *h,
@@ -404,7 +470,12 @@ impl PrefixState {
     /// Interface hash and check key for the item at the gate, or `None` if
     /// either is unhashable (§3.1: fail closed, never cache). Also reports
     /// whether a fresh hash computation occurred (`true` on miss).
-    fn identify(&mut self, psi: &GlobalCtx, item: &GateItem<'_>) -> (bool, Option<(Hash, Hash)>) {
+    fn identify(
+        &mut self,
+        psi: &GlobalCtx,
+        item: &GateItem<'_>,
+        shared: &Mutex<Shared>,
+    ) -> (bool, Option<(Hash, Hash)>) {
         if !is_signature(psi) {
             return (false, None);
         }
@@ -420,7 +491,7 @@ impl PrefixState {
                 qs.retain(|q| !q.lands_in_psi);
             }
         }
-        self.sync(psi);
+        self.sync(psi, shared);
         heather_elab::stats::count(heather_elab::stats::Counter::CacheHashes);
         let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::CacheHash);
         let binding = item.binding();
@@ -474,7 +545,7 @@ impl PrefixState {
 impl KernelGate for Cache {
     fn admits(&self, psi: &GlobalCtx, item: &GateItem<'_>) -> bool {
         let mut local = self.local.lock().unwrap();
-        let (hashed, answer) = local.identify(psi, item);
+        let (hashed, answer) = local.identify(psi, item, &self.shared);
         let mut shared = self.shared.lock().unwrap();
         if hashed {
             shared.counts.hashed += 1;
@@ -498,7 +569,7 @@ impl KernelGate for Cache {
     fn accepted(&self, psi: &GlobalCtx, item: &GateItem<'_>, unsealed: &[usize]) {
         let mut local = self.local.lock().unwrap();
         if unsealed.is_empty() {
-            let (hashed, answer) = local.identify(psi, item);
+            let (hashed, answer) = local.identify(psi, item, &self.shared);
             let stmt_key = if let Some((iface, _)) = answer
                 && item.opaque
                 && item.lands_in_psi
@@ -522,7 +593,7 @@ impl KernelGate for Cache {
                 }
             }
         } else {
-            let (hashed, _) = local.identify(psi, item);
+            let (hashed, _) = local.identify(psi, item, &self.shared);
             local.close(psi, item);
             drop(local);
             if hashed {
@@ -554,7 +625,7 @@ impl KernelGate for Cache {
     }
 
     fn admits_statement(&self, psi: &GlobalCtx, binding: &heather_kernel::term::GlobalBinding) -> bool {
-        let key = self.local.lock().unwrap().statement_key(psi, binding).map(|(_, k)| k);
+        let key = self.local.lock().unwrap().statement_key(psi, binding, &self.shared).map(|(_, k)| k);
         let mut shared = self.shared.lock().unwrap();
         let hit = key.is_some_and(|k| shared.store.contains(&k));
         if hit {
@@ -569,7 +640,7 @@ impl KernelGate for Cache {
         if !unsealed.is_empty() {
             return;
         }
-        let pair = self.local.lock().unwrap().statement_key(psi, binding);
+        let pair = self.local.lock().unwrap().statement_key(psi, binding, &self.shared);
         if let Some((iface, key)) = pair {
             self.shared.lock().unwrap().store.insert(key, iface, STATEMENT_ENTRY);
         }
@@ -583,7 +654,8 @@ impl KernelGate for Cache {
     ) {
         {
             let mut local = self.local.lock().unwrap();
-            local.sync(psi);
+            local.sync(psi, &self.shared);
+            local.has_assumptions = true;
             let at = local.prefix.len();
             let hash = merkle::assumption_interface_hash(&local.prefix, binding);
             local.pending = Some((at, hash));
@@ -595,6 +667,7 @@ impl KernelGate for Cache {
         let snap = self.local.lock().unwrap();
         let forked = PrefixState {
             prefix: snap.prefix.clone(),
+            has_assumptions: snap.has_assumptions,
             pending: None,
             statement: None,
             mark: snap.mark.clone(),

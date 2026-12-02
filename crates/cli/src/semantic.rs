@@ -132,7 +132,7 @@ struct WorldModule {
     /// Its registry contribution; `None` for the bindings that were in Ψ
     /// before the session's first module (the prelude), which stand in the
     /// registry digest by their content hashes alone.
-    registry: Option<RegistryPart>,
+    registry: Option<Arc<RegistryPart>>,
     /// The digest of [`Self::registry`]'s projection, once taken. `None`
     /// inside when it could not be (an unhashable binding).
     digest: OnceLock<Option<Hash>>,
@@ -212,31 +212,150 @@ struct Finished {
     identity: [u8; 32],
     key: ModuleCacheKey,
     source_len: usize,
-    registry: Option<RegistryPart>,
+    registry: Option<Arc<RegistryPart>>,
     /// The digest of [`Self::registry`]'s projection, position-independent,
     /// once taken.
     digest: OnceLock<Option<Hash>>,
     /// Content hash per binding, once taken; position-independent.
-    hashes: Option<Rc<Vec<Option<Hash>>>>,
+    hashes: Option<Arc<Vec<Option<Hash>>>>,
     /// Its delta over its canonical world, when held; otherwise the store
     /// has it under [`Self::key`].
-    delta: Option<Rc<ModuleDelta>>,
+    delta: Option<Arc<ModuleDelta>>,
     /// The SHA-256 of the stored bytes `delta` was decoded from, when it was
     /// (`replay_key`).
     content: Option<[u8; 32]>,
+    /// Number of dependency theorem proofs opened by this module.
+    opened_deps_count: usize,
+    /// True when checked without consulting an external disk cache.
+    verified_in_process: bool,
+    /// World record computed or loaded for this module, kept for in-RAM
+    /// previous-image reuse in resident mode.
+    world_record: Option<Arc<WorldRecord>>,
+    /// Warnings & expected refusals retained for `export_hot` when `retain_hot` is set.
+    warnings: Vec<Warning>,
+    expected_refusals: usize,
     /// The module and the lints it was checked under, while its delta may
     /// still be needed: what elaborates it again when the store has lost
     /// its image ([`SemanticSession::rebuild`]). Dropped with the delta.
     source: Option<(Rc<Module>, LintProfile)>,
     /// The canonical world after it, once built.
-    state: Option<SemanticImage>,
+    state: Option<Arc<SemanticImage>>,
 }
 
 /// The prelude's world: what every canonical world starts from.
 struct Base {
-    image: SemanticImage,
+    image: Arc<SemanticImage>,
     len: usize,
-    hashes: Option<Rc<Vec<Option<Hash>>>>,
+    hashes: Option<Arc<Vec<Option<Hash>>>>,
+}
+
+/// Key for an in-RAM resident module cache hit.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct HotKey {
+    key: ModuleCacheKey,
+    review_lints: bool,
+    meaning_check: bool,
+    expectations: bool,
+}
+
+/// Previous-version delta kept in RAM for sub-millisecond declaration-slice
+/// replay after an edit (avoids reading & decoding the module's `.hmi`).
+#[derive(Clone)]
+pub struct HotPrevious {
+    pub delta: Arc<ModuleDelta>,
+    pub world: Option<Arc<WorldRecord>>,
+}
+
+#[derive(Clone)]
+struct HotModule {
+    len: usize,
+    identity: [u8; 32],
+    content: Option<[u8; 32]>,
+    opened_deps_count: usize,
+    dep_keys: Option<Vec<ModuleCacheKey>>,
+    verified_in_process: bool,
+    registry: Option<Arc<RegistryPart>>,
+    digest: Option<Option<Hash>>,
+    hashes: Option<Arc<Vec<Option<Hash>>>>,
+    delta: Option<Arc<ModuleDelta>>,
+    state: Option<Arc<SemanticImage>>,
+    world_record: Option<Arc<WorldRecord>>,
+    warnings: Vec<Warning>,
+    expected_refusals: usize,
+    last_used: u64,
+}
+
+/// Bounded in-RAM cache of checked modules and previous-version deltas shared
+/// across requests in a resident daemon or `heather watch` loop.
+pub struct HotCache {
+    modules: HashMap<HotKey, HotModule>,
+    previous: HashMap<(String, Vec<[u8; 32]>), (HotPrevious, u64)>,
+    tick: u64,
+    max_modules: usize,
+    max_previous: usize,
+}
+
+impl Default for HotCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HotCache {
+    pub fn new() -> Self {
+        Self {
+            modules: HashMap::new(),
+            previous: HashMap::new(),
+            tick: 0,
+            max_modules: 512,
+            max_previous: 256,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.modules.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.modules.is_empty()
+    }
+
+    pub fn previous_len(&self) -> usize {
+        self.previous.len()
+    }
+
+    pub fn previous_snapshot(&self) -> HashMap<(String, Vec<[u8; 32]>), HotPrevious> {
+        self.previous.iter().map(|(k, (v, _))| (k.clone(), v.clone())).collect()
+    }
+
+    pub fn previous_for(&self, modules: &HashSet<&str>) -> HashMap<(String, Vec<[u8; 32]>), HotPrevious> {
+        self.previous
+            .iter()
+            .filter(|((name, _), _)| modules.contains(name.as_str()))
+            .map(|(k, (v, _))| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    fn evict_if_needed(&mut self) {
+        if self.modules.len() > self.max_modules {
+            let mut order: Vec<(u64, HotKey)> =
+                self.modules.iter().map(|(k, v)| (v.last_used, *k)).collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            let drop_n = self.modules.len() - (self.max_modules * 3 / 4);
+            for (_, k) in order.into_iter().take(drop_n) {
+                self.modules.remove(&k);
+            }
+        }
+        if self.previous.len() > self.max_previous {
+            let mut order: Vec<(u64, (String, Vec<[u8; 32]>))> =
+                self.previous.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            let drop_n = self.previous.len() - (self.max_previous * 3 / 4);
+            for (_, k) in order.into_iter().take(drop_n) {
+                self.previous.remove(&k);
+            }
+        }
+    }
 }
 
 /// State for one checked closure.
@@ -245,6 +364,7 @@ pub struct SemanticSession {
     images_usable: bool,
     freshness: ImageFreshness,
     hits: usize,
+    hot_hits: usize,
     stale_hits: usize,
     relocated: usize,
     replayed_items: usize,
@@ -254,6 +374,11 @@ pub struct SemanticSession {
     /// worlds modules are checked in, which saves moving each module into
     /// one more world.
     process_world: bool,
+    /// When true (resident daemon / watch mode), finished modules keep their
+    /// worlds, deltas, registries, hashes, and warnings until `export_hot`.
+    retain_hot: bool,
+    /// In-RAM previous-version deltas supplied by a resident `HotCache`.
+    hot_previous: HashMap<(String, Vec<[u8; 32]>), HotPrevious>,
     /// The modules in the caller's elaborator, in order, with their Ψ ranges.
     process: Vec<(String, Range<usize>)>,
     base: Option<Base>,
@@ -276,6 +401,8 @@ pub struct SemanticSession {
     /// The image the last [`Self::check_in`] replayed, for the module's
     /// [`Finished`].
     hit: Option<Hit>,
+    /// World record captured by the last [`Self::check_in`] for `export_hot`.
+    last_world_record: Option<Arc<WorldRecord>>,
     /// The rest of the load, once the caller has said what it is
     /// ([`Self::expect_load`]): what each module still to be checked will
     /// need of the finished ones (`docs/infrastructure/module-dag-design.md` §8).
@@ -350,10 +477,13 @@ impl SemanticSession {
             images,
             freshness: ImageFreshness::Exact,
             hits: 0,
+            hot_hits: 0,
             stale_hits: 0,
             relocated: 0,
             replayed_items: 0,
             process_world: true,
+            retain_hot: false,
+            hot_previous: HashMap::new(),
             process: Vec::new(),
             base: None,
             done: HashMap::new(),
@@ -362,8 +492,132 @@ impl SemanticSession {
             only_met: BTreeSet::new(),
             expectations: false,
             hit: None,
+            last_world_record: None,
             load: None,
         }
+    }
+
+    /// Seed the prelude's world directly from a resident snapshot so each
+    /// request skips cloning/rehashing the prelude.
+    pub fn with_base(
+        mut self,
+        image: Arc<SemanticImage>,
+        len: usize,
+        hashes: Option<Arc<Vec<Option<Hash>>>>,
+    ) -> Self {
+        self.base = Some(Base { image, len, hashes });
+        self
+    }
+
+    /// Cached prelude binding hashes, if computed during this session.
+    pub fn base_hashes(&self) -> Option<Arc<Vec<Option<Hash>>>> {
+        self.base.as_ref().and_then(|b| b.hashes.clone())
+    }
+
+    /// Retain finished modules' worlds, deltas, registries, hashes, and
+    /// warnings so [`Self::export_hot`] can save them to a resident [`HotCache`].
+    pub fn retain_hot(mut self) -> Self {
+        self.retain_hot = true;
+        self
+    }
+
+    /// Supply in-RAM previous-version deltas from a resident [`HotCache`],
+    /// avoiding disk `.hmi` reads on declaration-slice replay after an edit.
+    pub fn with_hot_previous(mut self, previous: HashMap<(String, Vec<[u8; 32]>), HotPrevious>) -> Self {
+        self.hot_previous = previous;
+        self
+    }
+
+    pub fn set_hot_previous(&mut self, previous: HashMap<(String, Vec<[u8; 32]>), HotPrevious>) {
+        self.hot_previous = previous;
+    }
+
+    /// Modules served directly from an in-RAM [`HotCache`], counted in
+    /// [`Self::hits`] too.
+    pub fn hot_hits(&self) -> usize {
+        self.hot_hits
+    }
+
+    /// Export all checked modules from this session into a resident [`HotCache`],
+    /// merging lazily-hydrated worlds, deltas, registries, and hashes.
+    pub fn export_hot(&self, hot: &mut HotCache, review_lints: bool, meaning_check: bool) {
+        for (name, f) in &self.done {
+            if f.failed {
+                continue;
+            }
+            hot.tick += 1;
+            let tick = hot.tick;
+            let hot_key = HotKey {
+                key: f.key,
+                review_lints,
+                meaning_check,
+                expectations: self.expectations,
+            };
+            let dep_keys = (f.opened_deps_count > 0).then(|| {
+                f.canon.order.iter().map(|m| self.done[m].key).collect::<Vec<_>>()
+            });
+            let digest = f.digest.get().copied();
+            if let Some(existing) = hot.modules.get_mut(&hot_key) {
+                existing.last_used = tick;
+                existing.verified_in_process |= f.verified_in_process;
+                if existing.content.is_none() && f.content.is_some() {
+                    existing.content = f.content;
+                }
+                if existing.registry.is_none() && f.registry.is_some() {
+                    existing.registry = f.registry.clone();
+                }
+                if existing.digest.is_none() && digest.is_some() {
+                    existing.digest = digest;
+                }
+                if existing.hashes.is_none() && f.hashes.is_some() {
+                    existing.hashes = f.hashes.clone();
+                }
+                if existing.delta.is_none() && f.delta.is_some() {
+                    existing.delta = f.delta.clone();
+                }
+                if existing.state.is_none() && f.state.is_some() {
+                    existing.state = f.state.clone();
+                }
+                if existing.world_record.is_none() && f.world_record.is_some() {
+                    existing.world_record = f.world_record.clone();
+                }
+            } else {
+                hot.modules.insert(
+                    hot_key,
+                    HotModule {
+                        len: f.len,
+                        identity: f.identity,
+                        content: f.content,
+                        opened_deps_count: f.opened_deps_count,
+                        dep_keys,
+                        verified_in_process: f.verified_in_process,
+                        registry: f.registry.clone(),
+                        digest,
+                        hashes: f.hashes.clone(),
+                        delta: f.delta.clone(),
+                        state: f.state.clone(),
+                        world_record: f.world_record.clone(),
+                        warnings: f.warnings.clone(),
+                        expected_refusals: f.expected_refusals,
+                        last_used: tick,
+                    },
+                );
+            }
+            if let Some(delta) = &f.delta {
+                let dep_ids: Vec<[u8; 32]> = f.canon.order.iter().map(|m| self.done[m].identity).collect();
+                hot.previous.insert(
+                    (name.clone(), dep_ids),
+                    (
+                        HotPrevious {
+                            delta: Arc::clone(delta),
+                            world: f.world_record.clone(),
+                        },
+                        tick,
+                    ),
+                );
+            }
+        }
+        hot.evict_if_needed();
     }
 
     /// The modules the caller will check, each with its written imports, so
@@ -428,6 +682,9 @@ impl SemanticSession {
     /// dropped. The store keeps every image, so a delta dropped here could
     /// be decoded again; the counts make sure it never has to be.
     fn finished_with(&mut self, name: &str) {
+        if self.retain_hot {
+            return;
+        }
         let Some(load) = self.load.as_mut() else { return };
         let Some((imports, closure)) = load.pending.remove(name) else { return };
         let mut drop_state = Vec::new();
@@ -583,9 +840,88 @@ impl SemanticSession {
         lint_profile: LintProfile,
         known_imports: Option<&[String]>,
     ) -> ModuleOutcome {
-        let outcome = self.check_held(elab, module, lint_profile, known_imports);
+        let outcome = self.check_held(elab, module, lint_profile, known_imports, None, None);
         self.finished_with(&module.name);
         outcome
+    }
+
+    /// Resident-daemon/watch variant of [`Self::check_with_imports`]: reuses a
+    /// precomputed source SHA-256 and checks an in-RAM [`HotCache`] before
+    /// touching disk or elaborating.
+    pub fn check_resident(
+        &mut self,
+        elab: &mut Elaborator,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
+        src_hash: Option<&[u8; 32]>,
+        hot: Option<&mut HotCache>,
+    ) -> ModuleOutcome {
+        let outcome = self.check_held(elab, module, lint_profile, known_imports, src_hash, hot);
+        self.finished_with(&module.name);
+        outcome
+    }
+
+    /// Fast resident-only probe: tries to resolve `module` purely from
+    /// [`HotCache`] without constructing an `Elaborator`. Returns `Some(outcome)`
+    /// on a hot hit (or failed dependency), or `None` when a real `Elaborator`
+    /// is needed (cache miss or disk-only check).
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_resident_fast(
+        &mut self,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: &[String],
+        src_hash: &[u8; 32],
+        review_lints: bool,
+        meaning_check: bool,
+        hot: &mut HotCache,
+    ) -> Option<ModuleOutcome> {
+        if self.process_world || !self.only.is_empty() {
+            return None;
+        }
+        let mut imports: Vec<String> = known_imports
+            .iter()
+            .filter(|m| self.done.contains_key(*m))
+            .cloned()
+            .collect();
+        imports.sort();
+        imports.dedup();
+        let canon = self.canon_of(&imports);
+        let source_len = module.src.len();
+        if let Some(failed) = canon.order.iter().find(|m| self.done[*m].failed).cloned() {
+            self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+            return Some(ModuleOutcome {
+                errors: vec![ElabError::Elab {
+                    msg: format!(
+                        "module `{}` is not checked: its import closure holds `{failed}`, which did not check",
+                        module.name
+                    ),
+                    span: heather_syntax::Span { start: 0, end: 0 },
+                }],
+                warnings: Vec::new(),
+                replayed: false,
+                replayed_items: 0,
+                forced_items: 0,
+                expected_refusals: 0,
+                notices: Vec::new(),
+            });
+        }
+        let dependencies =
+            ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
+        let key = ModuleCacheKey::for_source_hash(&module.name, src_hash, &dependencies, lint_profile);
+        let outcome = self.try_hot_hit_flags(
+            review_lints,
+            meaning_check,
+            module,
+            lint_profile,
+            key,
+            &imports,
+            &canon,
+            hot,
+        )?;
+        self.finished_with(&module.name);
+        Some(outcome)
     }
 
     fn check_held(
@@ -594,6 +930,8 @@ impl SemanticSession {
         module: &Module,
         lint_profile: LintProfile,
         known_imports: Option<&[String]>,
+        src_hash: Option<&[u8; 32]>,
+        hot: Option<&mut HotCache>,
     ) -> ModuleOutcome {
         // One module scope, so the dump has a per-module row whose total covers
         // the declarations inside it plus the module-level work — parse,
@@ -604,7 +942,7 @@ impl SemanticSession {
         // elaborated under are the ones it is keyed by.
         elab.set_lint_profile(lint_profile);
         if self.base.is_none() {
-            self.base = Some(Base { image: elab.semantic_image(), len: elab.psi().bindings.len(), hashes: None });
+            self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
         let mut imports: Vec<String> = match known_imports {
             Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
@@ -638,10 +976,22 @@ impl SemanticSession {
         }
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
-        let key = ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile);
+        let key = match src_hash {
+            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &dependencies, lint_profile),
+            None => ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile),
+        };
         let in_place = self.process_world
             && self.process.len() == canon.order.len()
             && self.process.iter().zip(canon.order.iter()).all(|((n, _), m)| n == m);
+
+        // Resident in-RAM hit: zero disk I/O, zero AST decode, zero prelude/world rebuild.
+        if !self.process_world && !self.only.contains_key(&module.name) {
+            if let Some(hot) = hot
+                && let Some(outcome) = self.try_hot_hit(elab, module, lint_profile, key, &imports, &canon, hot)
+            {
+                return outcome;
+            }
+        }
 
         // A hit moved straight into the caller's world: the canonical world
         // under the module is needed only to elaborate it.
@@ -685,10 +1035,12 @@ impl SemanticSession {
             return outcome;
         };
         let hit = self.hit.take();
+        let world_record = self.last_world_record.take();
         debug_assert!(
             hit.as_ref().is_none_or(|hit| hit.identity == ModuleImageCache::interface_hash(&delta)),
             "a replayed image's identity is not its delta's projection"
         );
+        let opened_deps_count = delta.opened_dependencies_count();
         let finished = Finished {
             imports,
             canon,
@@ -697,13 +1049,18 @@ impl SemanticSession {
             identity: hit.as_ref().map_or_else(|| ModuleImageCache::interface_hash(&delta), |hit| hit.identity),
             key,
             source_len,
-            registry: Some(delta.registry_part()),
+            registry: Some(Arc::new(delta.registry_part())),
             digest: OnceLock::new(),
             hashes: None,
-            delta: Some(Rc::new(delta)),
+            delta: Some(Arc::new(delta)),
             content: hit.map(|hit| hit.content),
+            opened_deps_count,
+            verified_in_process: !self.images_usable,
+            world_record,
+            warnings: if self.retain_hot { outcome.warnings.clone() } else { Vec::new() },
+            expected_refusals: outcome.expected_refusals,
             source: Some((Rc::new(module.clone()), lint_profile)),
-            state,
+            state: state.map(Arc::new),
         };
         self.done.insert(module.name.clone(), finished);
         if self.process_world {
@@ -738,6 +1095,24 @@ impl SemanticSession {
         known_imports: Option<&[String]>,
         worker_kernel_workers: usize,
     ) -> ParallelPlan {
+        self.prepare_parallel_resident(elab, index, module, lint_profile, known_imports, None, None, worker_kernel_workers)
+    }
+
+    /// Resident-daemon/watch variant of [`Self::prepare_parallel`]: checks
+    /// [`HotCache`] first and attaches any in-RAM [`HotPrevious`] delta to the
+    /// spawned [`PreparedModule`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_parallel_resident(
+        &mut self,
+        elab: &mut Elaborator,
+        index: usize,
+        module: &Module,
+        lint_profile: LintProfile,
+        known_imports: Option<&[String]>,
+        src_hash: Option<&[u8; 32]>,
+        hot: Option<&mut HotCache>,
+        worker_kernel_workers: usize,
+    ) -> ParallelPlan {
         if self.process_world
             || !self.only.is_empty()
             || (self.images_usable
@@ -749,7 +1124,7 @@ impl SemanticSession {
         }
         elab.set_lint_profile(lint_profile);
         if self.base.is_none() {
-            self.base = Some(Base { image: elab.semantic_image(), len: elab.psi().bindings.len(), hashes: None });
+            self.base = Some(Base { image: Arc::new(elab.semantic_image()), len: elab.psi().bindings.len(), hashes: None });
         }
         let mut imports: Vec<String> = match known_imports {
             Some(imps) => imps.iter().filter(|m| self.done.contains_key(*m)).cloned().collect(),
@@ -784,7 +1159,16 @@ impl SemanticSession {
         }
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
-        let key = ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile);
+        let key = match src_hash {
+            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &dependencies, lint_profile),
+            None => ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile),
+        };
+        if let Some(hot) = hot
+            && let Some(outcome) = self.try_hot_hit(elab, module, lint_profile, key, &imports, &canon, hot)
+        {
+            self.finished_with(&module.name);
+            return ParallelPlan::Done(outcome);
+        }
         if self.images_usable {
             if let Some(outcome) = self.try_vouched_hit(elab, module, lint_profile, key, &imports, &canon) {
                 self.finished_with(&module.name);
@@ -820,6 +1204,10 @@ impl SemanticSession {
         } else {
             None
         };
+        let hot_previous = self
+            .hot_previous
+            .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
+            .cloned();
         ParallelPlan::Spawn(Box::new(PreparedModule {
             index,
             module: module.clone(),
@@ -841,6 +1229,7 @@ impl SemanticSession {
             image,
             images: self.images_usable.then(|| self.images.as_ref().expect("usable cache").clone()),
             world_view,
+            hot_previous,
         }))
     }
 
@@ -863,6 +1252,7 @@ impl SemanticSession {
             .hit
             .as_ref()
             .map_or_else(|| ModuleImageCache::interface_hash(&delta), |hit| hit.identity);
+        let opened_deps_count = delta.opened_dependencies_count();
         let finished = Finished {
             imports: done.imports,
             canon,
@@ -871,13 +1261,18 @@ impl SemanticSession {
             identity,
             key: done.key,
             source_len,
-            registry: Some(delta.registry_part()),
+            registry: Some(Arc::new(delta.registry_part())),
             digest: OnceLock::new(),
             hashes: None,
-            delta: Some(Rc::new(delta)),
+            delta: Some(Arc::new(delta)),
             content: done.hit.map(|hit| hit.content),
+            opened_deps_count,
+            verified_in_process: !self.images_usable,
+            world_record: done.world_record.map(Arc::new),
+            warnings: if self.retain_hot { done.outcome.warnings.clone() } else { Vec::new() },
+            expected_refusals: done.outcome.expected_refusals,
             source: Some((Rc::new(done.module.clone()), done.lint_profile)),
-            state: done.state,
+            state: done.state.map(Arc::new),
         };
         self.done.insert(done.module.name.clone(), finished);
         self.finished_with(&done.module.name);
@@ -971,7 +1366,7 @@ impl SemanticSession {
             if let Some((delta, content)) = slot.into_inner().unwrap()
                 && let Some(f) = self.done.get_mut(&name)
             {
-                f.delta = Some(Rc::new(delta));
+                f.delta = Some(Arc::new(delta));
                 f.content = Some(content);
             }
         }
@@ -983,7 +1378,7 @@ impl SemanticSession {
     fn world_before(&mut self, template: &Elaborator, canon: &Canon) -> Result<Elaborator, String> {
         self.prefetch_deltas(canon);
         let image = match canon.spine {
-            0 => self.base.as_ref().expect("base").image.clone(),
+            0 => Arc::clone(&self.base.as_ref().expect("base").image),
             k => self.state_of(template, &canon.order[k - 1].clone())?,
         };
         let mut world = template.fork_over(&image);
@@ -995,15 +1390,15 @@ impl SemanticSession {
     }
 
     /// The canonical world after `name`, built once.
-    fn state_of(&mut self, template: &Elaborator, name: &str) -> Result<SemanticImage, String> {
+    fn state_of(&mut self, template: &Elaborator, name: &str) -> Result<Arc<SemanticImage>, String> {
         if let Some(state) = &self.done[name].state {
-            return Ok(state.clone());
+            return Ok(Arc::clone(state));
         }
         let canon = self.done[name].canon.clone();
         let mut world = self.world_before(template, &canon)?;
         self.load_into(&mut world, name, &canon.order)?;
-        let state = world.semantic_image();
-        self.done.get_mut(name).expect("finished").state = Some(state.clone());
+        let state = Arc::new(world.semantic_image());
+        self.done.get_mut(name).expect("finished").state = Some(Arc::clone(&state));
         Ok(state)
     }
 
@@ -1015,15 +1410,24 @@ impl SemanticSession {
         &mut self,
         template: &Elaborator,
         name: &str,
-    ) -> Result<(Rc<ModuleDelta>, Option<[u8; 32]>), String> {
+    ) -> Result<(Arc<ModuleDelta>, Option<[u8; 32]>), String> {
         let f = &self.done[name];
         if let Some(delta) = &f.delta {
-            return Ok((Rc::clone(delta), f.content));
+            return Ok((Arc::clone(delta), f.content));
         }
         let images = self.images.as_ref().ok_or("no image store holds it")?;
         let psi = placeholder(self.world_len(&f.canon.order));
         match stats::timed(stats::Timer::ImageDecode, || images.load(f.key, psi, f.source_len, self.freshness)) {
-            Ok(Some(loaded)) => Ok((Rc::new(loaded.delta), Some(loaded.content))),
+            Ok(Some(loaded)) => {
+                let delta = Arc::new(loaded.delta);
+                if self.retain_hot
+                    && let Some(f) = self.done.get_mut(name)
+                {
+                    f.delta = Some(Arc::clone(&delta));
+                    f.content = Some(loaded.content);
+                }
+                Ok((delta, Some(loaded.content)))
+            }
             Ok(None) => self.rebuild(template, name),
             Err(e) => Err(format!("the image of `{name}` is unusable: {e}")),
         }
@@ -1041,7 +1445,7 @@ impl SemanticSession {
     /// out with the identity its dependents were keyed by; anything else is
     /// reported, never used. The session's own counts and pending hit are
     /// the caller's module's, so they are put back as they were.
-    fn rebuild(&mut self, template: &Elaborator, name: &str) -> Result<(Rc<ModuleDelta>, Option<[u8; 32]>), String> {
+    fn rebuild(&mut self, template: &Elaborator, name: &str) -> Result<(Arc<ModuleDelta>, Option<[u8; 32]>), String> {
         let gone = format!("the image of `{name}` is gone from the store");
         let f = &self.done[name];
         let Some((module, lint_profile)) = f.source.clone() else { return Err(gone) };
@@ -1063,7 +1467,7 @@ impl SemanticSession {
         if rebuilt != identity {
             return Err(format!("{gone}, and elaborating it again gave another interface"));
         }
-        Ok((Rc::new(delta), hit.map(|hit| hit.content)))
+        Ok((Arc::new(delta), hit.map(|hit| hit.content)))
     }
 
     /// Move `name`'s canonical delta into `world`, whose modules are
@@ -1269,6 +1673,7 @@ impl SemanticSession {
         // copy, and a later elaboration that needs this module's canonical
         // world decodes it again, or elaborates it again if the store has
         // lost it by then.
+        let opened_deps_count = loaded.delta.opened_dependencies_count();
         self.done.insert(
             module.name.clone(),
             Finished {
@@ -1279,11 +1684,16 @@ impl SemanticSession {
                 identity: loaded.interface_hash,
                 key,
                 source_len: module.src.len(),
-                registry: Some(loaded.delta.registry_part()),
+                registry: Some(Arc::new(loaded.delta.registry_part())),
                 digest: OnceLock::new(),
                 hashes: None,
                 delta: None,
                 content: None,
+                opened_deps_count,
+                verified_in_process: false,
+                world_record: loaded.world.map(Arc::new),
+                warnings: if self.retain_hot { loaded.warnings.clone() } else { Vec::new() },
+                expected_refusals: loaded.refusals,
                 source: Some((Rc::new(module.clone()), lint_profile)),
                 state: None,
             },
@@ -1298,6 +1708,108 @@ impl SemanticSession {
             forced_items: 0,
             expected_refusals: loaded.refusals,
             notices,
+        })
+    }
+
+    /// Fast in-RAM hit from a resident [`HotCache`]: zero disk I/O, zero `.hmi`
+    /// header reads, and zero AST decoding; hydrates `self.done` with any
+    /// cached canonical `state`, `delta`, `registry`, `hashes`, and `digest`
+    /// so downstream edited modules rebuild their world straight from RAM.
+    #[allow(clippy::too_many_arguments)]
+    fn try_hot_hit(
+        &mut self,
+        elab: &Elaborator,
+        module: &Module,
+        lint_profile: LintProfile,
+        key: ModuleCacheKey,
+        imports: &[String],
+        canon: &Canon,
+        hot: &mut HotCache,
+    ) -> Option<ModuleOutcome> {
+        self.try_hot_hit_flags(
+            elab.review_lints(),
+            elab.meaning_check(),
+            module,
+            lint_profile,
+            key,
+            imports,
+            canon,
+            hot,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_hot_hit_flags(
+        &mut self,
+        review_lints: bool,
+        meaning_check: bool,
+        module: &Module,
+        lint_profile: LintProfile,
+        key: ModuleCacheKey,
+        imports: &[String],
+        canon: &Canon,
+        hot: &mut HotCache,
+    ) -> Option<ModuleOutcome> {
+        let hot_key = HotKey {
+            key,
+            review_lints,
+            meaning_check,
+            expectations: self.expectations,
+        };
+        let entry = hot.modules.get_mut(&hot_key)?;
+        if !self.images_usable && !entry.verified_in_process {
+            return None;
+        }
+        if entry.opened_deps_count > 0 {
+            let expected = entry.dep_keys.as_deref()?;
+            if expected.len() != canon.order.len()
+                || !expected.iter().zip(canon.order.iter()).all(|(k, m)| *k == self.done[m].key)
+            {
+                return None;
+            }
+        }
+        hot.tick += 1;
+        entry.last_used = hot.tick;
+        let digest = OnceLock::new();
+        if let Some(d) = entry.digest {
+            let _ = digest.set(d);
+        }
+        let warnings = entry.warnings.clone();
+        let expected_refusals = entry.expected_refusals;
+        self.hits += 1;
+        self.hot_hits += 1;
+        self.done.insert(
+            module.name.clone(),
+            Finished {
+                imports: imports.to_vec(),
+                canon: canon.clone(),
+                failed: false,
+                len: entry.len,
+                identity: entry.identity,
+                key,
+                source_len: module.src.len(),
+                registry: entry.registry.clone(),
+                digest,
+                hashes: entry.hashes.clone(),
+                delta: entry.delta.clone(),
+                content: entry.content,
+                opened_deps_count: entry.opened_deps_count,
+                verified_in_process: entry.verified_in_process,
+                world_record: entry.world_record.clone(),
+                warnings: if self.retain_hot { warnings.clone() } else { Vec::new() },
+                expected_refusals,
+                source: Some((Rc::new(module.clone()), lint_profile)),
+                state: entry.state.clone(),
+            },
+        );
+        Some(ModuleOutcome {
+            errors: Vec::new(),
+            warnings,
+            replayed: true,
+            replayed_items: 0,
+            forced_items: 0,
+            expected_refusals,
+            notices: Vec::new(),
         })
     }
 
@@ -1345,6 +1857,11 @@ impl SemanticSession {
                 hashes: None,
                 delta: None,
                 content: Some(vouched.content),
+                opened_deps_count: vouched.opened_deps_count,
+                verified_in_process: false,
+                world_record: None,
+                warnings: if self.retain_hot { vouched.warnings.clone() } else { Vec::new() },
+                expected_refusals: vouched.refusals,
                 source: Some((Rc::new(module.clone()), lint_profile)),
                 state: None,
             },
@@ -1400,14 +1917,37 @@ impl SemanticSession {
         let start = elab.psi().bindings.len();
         let mut notices = Vec::new();
         self.hit = None;
+        self.last_world_record = None;
         if !self.images_usable {
-            let checked = elab.check_module_delta(&module.name, &module.src, dependencies);
+            let hot_prev = self
+                .hot_previous
+                .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
+                .and_then(|hp| hp.delta.over_prefix(elab.psi().clone()));
+            let checked = match &hot_prev {
+                Some(prev) => elab
+                    .check_module_delta_from(&module.name, &module.src, dependencies, prev)
+                    .map(|(delta, report)| (delta, report.replayed)),
+                None => elab
+                    .check_module_delta(&module.name, &module.src, dependencies)
+                    .map(|delta| (delta, 0)),
+            };
             elab.take_omega_reports();
             return match checked {
-                Ok(delta) => (
-                    ModuleOutcome { errors: Vec::new(), warnings: elab.take_warnings(), replayed: false, replayed_items: 0, forced_items: 0, expected_refusals: 0, notices },
-                    Some(delta),
-                ),
+                Ok((delta, replayed_items)) => {
+                    self.replayed_items += replayed_items;
+                    (
+                        ModuleOutcome {
+                            errors: Vec::new(),
+                            warnings: elab.take_warnings(),
+                            replayed: false,
+                            replayed_items,
+                            forced_items: 0,
+                            expected_refusals: 0,
+                            notices,
+                        },
+                        Some(delta),
+                    )
+                }
                 Err(errors) => (
                     ModuleOutcome { errors, warnings: elab.take_warnings(), replayed: false, replayed_items: 0, forced_items: 0, expected_refusals: 0, notices },
                     None,
@@ -1454,6 +1994,7 @@ impl SemanticSession {
                             }
                             self.hits += 1;
                             self.hit = Some(Hit { content: loaded.content, identity: loaded.interface_hash });
+                            self.last_world_record = loaded.world.map(Arc::new);
                             self.note_stale(&module.name, loaded.stale, &mut notices);
                             return (
                                 ModuleOutcome {
@@ -1592,26 +2133,37 @@ impl SemanticSession {
         // Its decode is a decode: the previous image is the module's own,
         // often the largest in the closure, and the dashboard reads the
         // column (`issues/semantic-replay-phase-attribution.md`).
-        let previous = match stats::timed(stats::Timer::ImageDecode, || {
-            images.load_previous(&module.name, &dependencies, elab.psi().clone(), self.freshness)
-        }) {
-            Ok(previous) => previous,
-            Err(error) => {
-                notices.push(CacheNotice {
-                    module: module.name.clone(),
-                    kind: CacheNoticeKind::PreviousUnusable,
-                    error: error.to_string(),
-                });
-                None
-            }
+        let hot_prev = self
+            .hot_previous
+            .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
+            .and_then(|hp| {
+                hp.delta
+                    .over_prefix(elab.psi().clone())
+                    .map(|delta| (delta, hp.world.clone()))
+            });
+        let previous: Option<(ModuleDelta, Option<Arc<WorldRecord>>)> = match hot_prev {
+            Some(prev) => Some(prev),
+            None => match stats::timed(stats::Timer::ImageDecode, || {
+                images.load_previous(&module.name, &dependencies, elab.psi().clone(), self.freshness)
+            }) {
+                Ok(previous) => previous.map(|p| (p.delta, p.world.map(Arc::new))),
+                Err(error) => {
+                    notices.push(CacheNotice {
+                        module: module.name.clone(),
+                        kind: CacheNoticeKind::PreviousUnusable,
+                        error: error.to_string(),
+                    });
+                    None
+                }
+            },
         };
         // What the elaboration looks up by name beyond what the source
         // spells goes into the world record; declarations reproduced from the
         // previous image looked up what that image's record says they did.
         heather_elab::record_name_lookups();
         let checked = match &previous {
-            Some(previous) => elab
-                .check_module_delta_from(&module.name, &module.src, dependencies, &previous.delta)
+            Some((prev_delta, _)) => elab
+                .check_module_delta_from(&module.name, &module.src, dependencies, prev_delta)
                 .map(|(delta, report)| (delta, report.replayed)),
             None => elab
                 .check_module_delta(&module.name, &module.src, dependencies)
@@ -1619,13 +2171,18 @@ impl SemanticSession {
         };
         let looked_up = heather_elab::take_name_lookups().unwrap_or_default();
         let lookups = match &previous {
-            Some(previous) => previous.world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>()),
+            Some((_, prev_world)) => prev_world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>()),
             None => Some(BTreeSet::new()),
         }
         .map(|mut lookups| {
             lookups.extend(looked_up);
-            let identifiers = source_identifiers(&module.src);
-            lookups.into_iter().filter(|l| !identifiers.contains(l)).collect::<Vec<_>>()
+            match &view {
+                Some(v) => lookups.into_iter().filter(|l| !v.identifiers.contains(l)).collect::<Vec<_>>(),
+                None => {
+                    let identifiers = source_identifiers(&module.src);
+                    lookups.into_iter().filter(|l| !identifiers.contains(l)).collect::<Vec<_>>()
+                }
+            }
         });
         let (delta, replayed_items) = match checked {
             Ok(checked) => {
@@ -1691,6 +2248,7 @@ impl SemanticSession {
                 });
             }
         }
+        self.last_world_record = record.map(Arc::new);
         (ModuleOutcome { errors: Vec::new(), warnings, replayed: false, replayed_items, forced_items: 0, expected_refusals: 0, notices }, Some(delta))
     }
 
@@ -1837,6 +2395,7 @@ impl SemanticSession {
                 error: error.to_string(),
             });
         }
+        self.last_world_record = record.map(Arc::new);
         let outcome = ModuleOutcome {
             errors: Vec::new(),
             warnings,
@@ -1858,12 +2417,12 @@ impl SemanticSession {
         let base = self.base.as_mut().expect("base");
         let base_len = base.len;
         let base_hashes = match &base.hashes {
-            Some(h) => Rc::clone(h),
+            Some(h) => Arc::clone(h),
             None => {
                 let mut merkle = Vec::with_capacity(base_len);
                 hash_bindings(elab, psi, 0..base_len, &mut merkle);
-                let h = Rc::new(merkle);
-                base.hashes = Some(Rc::clone(&h));
+                let h = Arc::new(merkle);
+                base.hashes = Some(Arc::clone(&h));
                 h
             }
         };
@@ -1878,7 +2437,7 @@ impl SemanticSession {
             if self.done[m].registry.is_none()
                 && let Ok((delta, _)) = self.canonical_delta(elab, m)
             {
-                let reg = delta.registry_part();
+                let reg = Arc::new(delta.registry_part());
                 if let Some(f) = self.done.get_mut(m) {
                     f.registry = Some(reg);
                 }
@@ -1888,10 +2447,14 @@ impl SemanticSession {
                 Some(h) => merkle.extend(h.iter().copied()),
                 None => {
                     hash_bindings(elab, psi, at..at + f.len, &mut merkle);
-                    f.hashes = Some(Rc::new(merkle[at..].to_vec()));
+                    f.hashes = Some(Arc::new(merkle[at..].to_vec()));
                 }
             }
-            let wm = WorldModule::new(m.clone(), at..at + f.len, f.registry.clone().or_else(|| Some(RegistryPart::unknown())));
+            let wm = WorldModule::new(
+                m.clone(),
+                at..at + f.len,
+                f.registry.clone().or_else(|| Some(Arc::new(RegistryPart::unknown()))),
+            );
             if let Some(d) = f.digest.get() {
                 let _ = wm.digest.set(*d);
             }
@@ -2049,9 +2612,10 @@ impl SemanticSession {
         mut notices: Vec<CacheNotice>,
     ) -> (ModuleOutcome, Option<ModuleDelta>) {
         let images = self.images.as_ref().expect("usable images have a cache");
-        let previous = stats::timed(stats::Timer::ImageDecode, || {
-            images.load_previous(&module.name, &dependencies, elab.psi().clone(), self.freshness)
-        });
+        let hot_prev = self
+            .hot_previous
+            .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
+            .and_then(|hp| hp.delta.over_prefix(elab.psi().clone()));
         let refused = |notices: Vec<CacheNotice>| {
             (
                 ModuleOutcome {
@@ -2073,19 +2637,24 @@ impl SemanticSession {
                 None,
             )
         };
-        let previous = match previous {
-            Ok(Some(previous)) => previous,
-            Ok(None) => return refused(notices),
-            Err(error) => {
-                notices.push(CacheNotice {
-                    module: module.name.clone(),
-                    kind: CacheNoticeKind::PreviousUnusable,
-                    error: error.to_string(),
-                });
-                return refused(notices);
-            }
+        let previous = match hot_prev {
+            Some(delta) => delta,
+            None => match stats::timed(stats::Timer::ImageDecode, || {
+                images.load_previous(&module.name, &dependencies, elab.psi().clone(), self.freshness)
+            }) {
+                Ok(Some(previous)) => previous.delta,
+                Ok(None) => return refused(notices),
+                Err(error) => {
+                    notices.push(CacheNotice {
+                        module: module.name.clone(),
+                        kind: CacheNoticeKind::PreviousUnusable,
+                        error: error.to_string(),
+                    });
+                    return refused(notices);
+                }
+            },
         };
-        match elab.check_module_delta_only(&module.name, &module.src, dependencies, &previous.delta, force) {
+        match elab.check_module_delta_only(&module.name, &module.src, dependencies, &previous, force) {
             Ok((delta, report, met)) => {
                 elab.take_omega_reports();
                 self.replayed_items += report.replayed;
@@ -2137,6 +2706,11 @@ impl Finished {
             hashes: None,
             delta: None,
             content: None,
+            opened_deps_count: 0,
+            verified_in_process: false,
+            world_record: None,
+            warnings: Vec::new(),
+            expected_refusals: 0,
             source: None,
             state: None,
         }
@@ -2203,6 +2777,7 @@ pub struct PreparedModule {
     image: SemanticImage,
     images: Option<ModuleImageCache>,
     world_view: Option<(Vec<WorldModule>, Vec<Option<Hash>>)>,
+    hot_previous: Option<HotPrevious>,
 }
 
 /// Result returned from a worker thread to [`SemanticSession::commit_parallel`].
@@ -2218,6 +2793,7 @@ pub struct CompletedModule {
     delta: Option<ModuleDelta>,
     state: Option<SemanticImage>,
     hit: Option<Hit>,
+    world_record: Option<WorldRecord>,
     was_hit: bool,
     replayed_items: usize,
     stats: stats::ThreadStats,
@@ -2269,7 +2845,7 @@ impl PreparedModule {
     /// Execute this module check on the current (worker) thread.
     pub fn execute(self, collect_timings: bool) -> CompletedModule {
         let mark = stats::collect_worker_start(collect_timings);
-        let (outcome, delta, state, hit, was_hit, replayed_items) = {
+        let (outcome, delta, state, hit, world_record, was_hit, replayed_items) = {
             let _module = stats::scope(stats::ScopeKind::Module, &self.module.name, "");
             let mut elab = self.image.elaborator();
             elab.set_review_lints(self.review_lints);
@@ -2321,6 +2897,7 @@ impl PreparedModule {
                                         Some(loaded.delta),
                                         state,
                                         Some(Hit { content: loaded.content, identity: loaded.interface_hash }),
+                                        loaded.world,
                                         true,
                                         0,
                                     ));
@@ -2355,32 +2932,40 @@ impl PreparedModule {
                     let view = self.world_view.as_ref().and_then(|(w, m)| {
                         stats::timed(stats::Timer::ImageRelocate, || observe_world(w, m, &elab, &self.module))
                     });
-                    let previous = match stats::timed(stats::Timer::ImageDecode, || {
-                        images.load_previous(
-                            &self.module.name,
-                            &self.dependencies,
-                            elab.psi().clone(),
-                            ImageFreshness::Exact,
-                        )
-                    }) {
-                        Ok(previous) => previous,
-                        Err(error) => {
-                            notices.push(CacheNotice {
-                                module: self.module.name.clone(),
-                                kind: CacheNoticeKind::PreviousUnusable,
-                                error: error.to_string(),
-                            });
-                            None
-                        }
+                    let hot_prev = self.hot_previous.as_ref().and_then(|hp| {
+                        hp.delta
+                            .over_prefix(elab.psi().clone())
+                            .map(|delta| (delta, hp.world.clone()))
+                    });
+                    let previous: Option<(ModuleDelta, Option<Arc<WorldRecord>>)> = match hot_prev {
+                        Some(prev) => Some(prev),
+                        None => match stats::timed(stats::Timer::ImageDecode, || {
+                            images.load_previous(
+                                &self.module.name,
+                                &self.dependencies,
+                                elab.psi().clone(),
+                                ImageFreshness::Exact,
+                            )
+                        }) {
+                            Ok(previous) => previous.map(|p| (p.delta, p.world.map(Arc::new))),
+                            Err(error) => {
+                                notices.push(CacheNotice {
+                                    module: self.module.name.clone(),
+                                    kind: CacheNoticeKind::PreviousUnusable,
+                                    error: error.to_string(),
+                                });
+                                None
+                            }
+                        },
                     };
                     heather_elab::record_name_lookups();
                     let checked = match &previous {
-                        Some(previous) => elab
+                        Some((prev_delta, _)) => elab
                             .check_module_delta_from(
                                 &self.module.name,
                                 &self.module.src,
                                 self.dependencies.clone(),
-                                &previous.delta,
+                                prev_delta,
                             )
                             .map(|(delta, report)| (delta, report.replayed)),
                         None => elab
@@ -2389,13 +2974,20 @@ impl PreparedModule {
                     };
                     let looked_up = heather_elab::take_name_lookups().unwrap_or_default();
                     let lookups = match &previous {
-                        Some(previous) => previous.world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>()),
+                        Some((_, prev_world)) => {
+                            prev_world.as_ref().map(|w| w.lookups.iter().cloned().collect::<BTreeSet<_>>())
+                        }
                         None => Some(BTreeSet::new()),
                     }
                     .map(|mut lookups| {
                         lookups.extend(looked_up);
-                        let identifiers = source_identifiers(&self.module.src);
-                        lookups.into_iter().filter(|l| !identifiers.contains(l)).collect::<Vec<_>>()
+                        match &view {
+                            Some(v) => lookups.into_iter().filter(|l| !v.identifiers.contains(l)).collect::<Vec<_>>(),
+                            None => {
+                                let identifiers = source_identifiers(&self.module.src);
+                                lookups.into_iter().filter(|l| !identifiers.contains(l)).collect::<Vec<_>>()
+                            }
+                        }
                     });
                     match checked {
                         Ok((delta, replayed_items)) => {
@@ -2452,6 +3044,7 @@ impl PreparedModule {
                                 Some(delta),
                                 state,
                                 hit,
+                                record,
                                 false,
                                 replayed_items,
                             )
@@ -2469,16 +3062,33 @@ impl PreparedModule {
                             None,
                             None,
                             None,
+                            None,
                             false,
                             0,
                         ),
                     }
                 }
             } else {
-                let checked = elab.check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone());
+                let hot_prev = self
+                    .hot_previous
+                    .as_ref()
+                    .and_then(|hp| hp.delta.over_prefix(elab.psi().clone()));
+                let checked = match &hot_prev {
+                    Some(prev_delta) => elab
+                        .check_module_delta_from(
+                            &self.module.name,
+                            &self.module.src,
+                            self.dependencies.clone(),
+                            prev_delta,
+                        )
+                        .map(|(delta, report)| (delta, report.replayed)),
+                    None => elab
+                        .check_module_delta(&self.module.name, &self.module.src, self.dependencies.clone())
+                        .map(|delta| (delta, 0)),
+                };
                 elab.take_omega_reports();
                 match checked {
-                    Ok(delta) => {
+                    Ok((delta, replayed_items)) => {
                         let warnings = elab.take_warnings();
                         let state = Some(elab.semantic_image());
                         (
@@ -2486,7 +3096,7 @@ impl PreparedModule {
                                 errors: Vec::new(),
                                 warnings,
                                 replayed: false,
-                                replayed_items: 0,
+                                replayed_items,
                                 forced_items: 0,
                                 expected_refusals: 0,
                                 notices,
@@ -2494,8 +3104,9 @@ impl PreparedModule {
                             Some(delta),
                             state,
                             None,
+                            None,
                             false,
-                            0,
+                            replayed_items,
                         )
                     }
                     Err(errors) => (
@@ -2508,6 +3119,7 @@ impl PreparedModule {
                             expected_refusals: 0,
                             notices,
                         },
+                        None,
                         None,
                         None,
                         None,
@@ -2530,6 +3142,7 @@ impl PreparedModule {
             delta,
             state,
             hit,
+            world_record,
             was_hit,
             replayed_items,
             stats: worker_stats,
@@ -2738,7 +3351,7 @@ fn world_record(
 }
 
 impl WorldModule {
-    fn new(name: String, range: Range<usize>, registry: Option<RegistryPart>) -> Self {
+    fn new(name: String, range: Range<usize>, registry: Option<Arc<RegistryPart>>) -> Self {
         Self { name, range, registry, digest: OnceLock::new(), index: OnceLock::new() }
     }
 

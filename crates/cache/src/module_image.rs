@@ -102,7 +102,7 @@ pub enum ImageFreshness {
     AcceptStale,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleCacheKey([u8; 32]);
 
 impl ModuleCacheKey {
@@ -124,11 +124,22 @@ impl ModuleCacheKey {
         dependencies: &ModuleDependencyIdentity,
         lint_profile: LintProfile,
     ) -> Self {
+        Self::for_source_hash(module, &sha256(source.as_bytes()), dependencies, lint_profile)
+    }
+
+    /// [`Self::for_source`] when the caller already holds the SHA-256 of the
+    /// source bytes (e.g. a resident server whose file cache verified the bytes).
+    pub fn for_source_hash(
+        module: &str,
+        source_hash: &[u8; 32],
+        dependencies: &ModuleDependencyIdentity,
+        lint_profile: LintProfile,
+    ) -> Self {
         let mut h = Sha256::new();
         h.update(DOMAIN_KEY);
         h.update(&heather_elab::image_format());
         put_bytes(&mut h, module.as_bytes());
-        h.update(&sha256(source.as_bytes()));
+        h.update(source_hash);
         h.update(&[match lint_profile {
             LintProfile::Default => 0,
             LintProfile::Stdlib => 1,
