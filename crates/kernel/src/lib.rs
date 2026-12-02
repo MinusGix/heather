@@ -19,6 +19,7 @@ mod premises;
 mod recording;
 pub mod rec;
 pub mod reduce;
+mod shape;
 pub mod stats;
 pub mod subst;
 mod syntax_eq;

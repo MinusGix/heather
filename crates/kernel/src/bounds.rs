@@ -36,10 +36,12 @@
 //! construction site has to do with it. So no constructor in this crate or
 //! in `elab` maintains anything, which is what storing the bound *at
 //! construction* would have asked of every one of them, and the whole
-//! trusted surface is this file's arithmetic (whose binder counts must
-//! mirror `subst.rs`'s dep table, the one drift hazard, see below and
-//! `issues/kernel-binder-count-tables.md`) and the
-//! pointer's rule that a value reached mutably has its head emptied first.
+//! trusted surface is this file's arithmetic and the pointer's rule that a
+//! value reached mutably has its head emptied first. The binder counts are
+//! not this file's: the walk below is generated from the table
+//! `subst.rs`'s traversal is generated from (`shape.rs`,
+//! `issues/kernel-binder-count-tables.md`), so the two cannot count a
+//! node's binders differently.
 //!
 //! The first question about a node walks whatever of its subtree has no
 //! answer yet, and leaves an answer in every node it passes; after that the
@@ -62,8 +64,8 @@
 //! builds by running the real traversal and asserting it was a no-op
 //! (`sub_ty`/`sub_tm` in subst.rs), and the test suite runs in the dev
 //! profile — including the substitution laws over generated terms
-//! covering every variant. A binder count here that drifts from the
-//! traversal's dep table fails those tests on any skip they take.
+//! covering every variant. The heads this file fills without a walk
+//! (§Heads filled without a walk) are checked on the same occasions.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
@@ -872,24 +874,91 @@ pub(crate) fn skip_type(t: &Rc<Type>, d: u32) -> bool {
     !type_local_use(t).touched_at(d)
 }
 
+/// One child of a row's contribution to its node's use. The kinds are
+/// `shape.rs`'s: a child in the node's own local scope is read from outside
+/// the local binders its row puts it under, and a level, plain data or a
+/// child of another local scope (`box T [δ] = box T`) contributes nothing.
+/// The counts are the row's, the ones `subst.rs`'s traversal descends by.
+macro_rules! use_child {
+    (ty; $f:ident, $w:ident) => {
+        $w.type_use($f)
+    };
+    (ty[$u:expr, $g:expr, $l:expr]; $f:ident, $w:ident) => {
+        $w.type_use($f).under($l)
+    };
+    (tm; $f:ident, $w:ident) => {
+        $w.term_use($f)
+    };
+    (tm[$u:expr, $g:expr, $l:expr]; $f:ident, $w:ident) => {
+        $w.term_use($f).under($l)
+    };
+    (spine; $f:ident, $w:ident) => {
+        $w.term_use($f)
+    };
+    (opt_ty; $f:ident, $w:ident) => {
+        $w.opt_type_use($f)
+    };
+    (iwf_sig; $f:ident, $w:ident) => {
+        $w.iwf_sig_use($f)
+    };
+    (m_sig; $f:ident, $w:ident) => {
+        $w.m_sig_use($f)
+    };
+    (motives; $f:ident, $w:ident) => {
+        $w.motives_use($f)
+    };
+    (branches; $f:ident, $w:ident) => {
+        $w.branches_use($f)
+    };
+    // lv, lv_under, levels, copy, other_ty, other_tm, other_ctx.
+    ($k:ident $([$($d:tt)*])?; $f:ident, $w:ident) => {{
+        let _ = $f;
+        LocalUse::CLOSED
+    }};
+}
+
+/// A node's use: the arms a walk spells itself, then the join of each
+/// row's children.
+macro_rules! use_match {
+    ($Enum:ident, $t:expr, $w:ident, { $($special:tt)* } @shape
+        $($V:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? })*) => {
+        match $t {
+            $($special)*
+            $($Enum::$V { $($f),* } => {
+                LocalUse::CLOSED $(.join(use_child!($k $([$($d)*])?; $f, $w)))*
+            })*
+        }
+    };
+}
+
+/// A bundle's use: the join of its one row's children.
+macro_rules! use_struct {
+    ($s:expr, $w:ident @shape $S:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? }) => {{
+        let $S { $($f),* } = $s;
+        LocalUse::CLOSED $(.join(use_child!($k $([$($d)*])?; $f, $w)))*
+    }};
+}
+
 impl Walk {
-    /// An `IWf` signature: `arity` and `out` under `x : S`, `child` under
-    /// `x, i`.
     fn iwf_sig_use(&mut self, sig: &IWfSig) -> LocalUse {
-        self.type_use(&sig.idx)
-            .join(self.type_use(&sig.shape))
-            .join(self.term_use(&sig.arity).under(1))
-            .join(self.term_use(&sig.out).under(1))
-            .join(self.term_use(&sig.child).under(2))
+        crate::shape::iwf_sig_shape!(use_struct! { sig, self })
     }
 
-    /// An `M` signature: `shape` under `i`, `pos` under `i, s`, `next` under
-    /// `i, s, p`.
     fn m_sig_use(&mut self, sig: &MSig) -> LocalUse {
-        self.type_use(&sig.idx)
-            .join(self.type_use(&sig.shape).under(1))
-            .join(self.type_use(&sig.pos).under(2))
-            .join(self.term_use(&sig.next).under(3))
+        crate::shape::m_sig_shape!(use_struct! { sig, self })
+    }
+
+    fn motives_use(&mut self, m: &Motives) -> LocalUse {
+        crate::shape::motives_shape!(use_struct! { m, self })
+    }
+
+    /// The branches' local binders are the local column of the one table
+    /// the traversal reads too, `rec::BRANCH_DEPTHS`.
+    fn branches_use(&mut self, b: &Branches) -> LocalUse {
+        rec::branch_terms(b)
+            .into_iter()
+            .zip(rec::BRANCH_DEPTHS)
+            .fold(LocalUse::CLOSED, |u, (t, (_, _, local))| u.join(self.term_use(t).under(local)))
     }
 
     /// A weakening tail is rewritten by every local operation, an empty
@@ -906,45 +975,18 @@ impl Walk {
         )
     }
 
-    // The binder counts below (the `.under(k)` arguments) are the LOCAL column
-    // of subst.rs's traversal — `dep(_, _, k)` in map_type/map_term/map_motives
-    // — and must stay identical to it; the branches' come from the one table
-    // both read, `rec::BRANCH_DEPTHS`. Other-context children
-    // (everything subst.rs routes through other_ty/other_tm/other_ctx) are
-    // omitted entirely, matching `LOCAL_OP` scoping.
+    // No binder count is written below: a child's is its row's in
+    // `shape.rs`, which is where `subst.rs`'s traversal reads it, and a
+    // child of another local scope (everything that traversal keeps from the
+    // local operations) contributes nothing by its kind. What is spelled
+    // here is what has no row: the leaves, the forms with one child and no
+    // binder, the references, and a vector literal's window.
 
     fn compute_type(&mut self, t: &Type) -> LocalUse {
-        match t {
-            Type::Nat
-            | Type::Ty(_)
-            | Type::Unit { .. }
-            | Type::Empty { .. }
-            | Type::SEmpty { .. }
-            | Type::CodeTy { .. }
-            | Type::CodeTm { .. } => LocalUse::CLOSED,
-            Type::Pi { dom, cod, .. } => self.type_use(dom).join(self.type_use(cod).under(1)),
-            Type::UPi { body, .. } => self.type_use(body),
-            Type::El { tm, .. } => self.term_use(tm),
-            Type::Id { ty, lhs, rhs, .. } | Type::SEq { ty, lhs, rhs, .. } => self
-                .type_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.term_use(rhs)),
-            Type::Squash { ty, .. } => self.type_use(ty),
-            Type::Sigma { fst, snd, .. } => self.type_use(fst).join(self.type_use(snd).under(1)),
-            Type::Sum { lhs, rhs, .. } => self.type_use(lhs).join(self.type_use(rhs)),
-            Type::Vec { elem, len, .. } => self.type_use(elem).join(self.term_use(len)),
-            Type::Fin { len } => self.term_use(len),
-            Type::Wf { shape, arity, .. } => {
-                self.type_use(shape).join(self.term_use(arity).under(1))
-            }
-            Type::W { shape, pos, .. } => self.type_use(shape).join(self.type_use(pos).under(1)),
-            Type::DVec { len, fam, .. } => self.term_use(len).join(self.type_use(fam).under(1)),
-            Type::IWf { sig, index } => self.iwf_sig_use(sig).join(self.term_use(index)),
-            Type::M { sig, index } => self.m_sig_use(sig).join(self.term_use(index)),
+        crate::shape::type_shape!(use_match! { Type, t, self, {
+            Type::Nat | Type::Ty(_) => LocalUse::CLOSED,
             Type::GlobalTy { subst, .. } => self.subst_use(subst),
-            Type::CtxPi { body, .. } => self.type_use(body),
-            Type::TyPi { body, .. } => self.type_use(body),
-        }
+        } })
     }
 
     fn compute_term(&mut self, t: &Rc<Term>) -> LocalUse {
@@ -952,126 +994,14 @@ impl Walk {
     }
 
     fn compute_term_ref(&mut self, t: &Term) -> LocalUse {
-        match t {
+        crate::shape::term_shape!(use_match! { Term, t, self, {
             Term::Var(v) => LocalUse::var(v.0),
-            Term::TmNat
-            | Term::TmTy(_)
-            | Term::TmUnit { .. }
-            | Term::TmEmpty { .. }
-            | Term::TmSEmpty { .. }
-            | Term::Zero
-            | Term::NatLit(_)
-            | Term::Triv { .. }
-            | Term::BoxTy(_)
-            | Term::BoxTm(_) => LocalUse::CLOSED,
-            Term::TmPi { dom, cod, .. } => self.term_use(dom).join(self.term_use(cod).under(1)),
-            Term::TmId { ty, lhs, rhs, .. } | Term::TmSEq { ty, lhs, rhs, .. } => self
-                .term_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.term_use(rhs)),
-            Term::TmSquash { ty, .. } => self.term_use(ty),
-            Term::TmSigma { fst, snd, .. } => self.term_use(fst).join(self.term_use(snd).under(1)),
-            Term::TmSum { lhs, rhs, .. } => self.term_use(lhs).join(self.term_use(rhs)),
-            Term::TmW { shape, pos, .. } => self.term_use(shape).join(self.term_use(pos).under(1)),
-            Term::TmVec { elem, len, .. } => self.term_use(elem).join(self.term_use(len)),
-            Term::TmFin { len } => self.term_use(len),
-            Term::TmWf { shape, arity, .. } => {
-                self.term_use(shape).join(self.term_use(arity).under(1))
+            // `box`ed code is another local scope.
+            Term::TmNat | Term::TmTy(_) | Term::Zero | Term::NatLit(_) | Term::BoxTy(_) | Term::BoxTm(_) => {
+                LocalUse::CLOSED
             }
-            Term::TmDVec { len, fam, .. } => self.term_use(len).join(self.term_use(fam).under(1)),
-            Term::TmIWf { idx, shape, arity, out, child, index, .. } => self
-                .term_use(idx)
-                .join(self.term_use(shape))
-                .join(self.term_use(arity).under(1))
-                .join(self.term_use(out).under(1))
-                .join(self.term_use(child).under(2))
-                .join(self.term_use(index)),
-            Term::TmM { idx, shape, pos, next, index, .. } => self
-                .term_use(idx)
-                .join(self.term_use(shape).under(1))
-                .join(self.term_use(pos).under(2))
-                .join(self.term_use(next).under(3))
-                .join(self.term_use(index)),
             Term::Succ(t) => self.term_use(t),
-            Term::ElimNat {
-                motive,
-                base,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(motive)
-                .under(1)
-                .join(self.term_use(base))
-                .join(self.term_use(step).under(2))
-                .join(self.term_use(scrut)),
-            Term::Refl { ty, tm, .. } | Term::SRefl { ty, tm, .. } => {
-                self.type_use(ty).join(self.term_use(tm))
-            }
-            Term::Squash { ty, tm, .. } => self.type_use(ty).join(self.term_use(tm)),
-            Term::J {
-                ty,
-                lhs,
-                motive,
-                case,
-                rhs,
-                proof,
-                ..
-            } => self
-                .type_use(ty)
-                .join(self.term_use(lhs))
-                .join(self.type_use(motive).under(2))
-                .join(self.term_use(case))
-                .join(self.term_use(rhs))
-                .join(self.term_use(proof)),
-            Term::ElimSEmpty { motive, scrut, .. } | Term::ElimEmpty { motive, scrut, .. } => {
-                self.type_use(motive).under(1).join(self.term_use(scrut))
-            }
-            Term::ElimSquash { src_ty, motive, case, scrut, .. } => self
-                .type_use(src_ty)
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(case).under(1))
-                .join(self.term_use(scrut)),
-            Term::UnsquashEmpty { scrut, .. } => self.term_use(scrut),
-            Term::Pair {
-                fst_ty,
-                snd_ty,
-                fst,
-                snd,
-                ..
-            } => self
-                .type_use(fst_ty)
-                .join(self.type_use(snd_ty).under(1))
-                .join(self.term_use(fst))
-                .join(self.term_use(snd)),
-            Term::Fst {
-                fst_ty,
-                snd_ty,
-                pair,
-                ..
-            }
-            | Term::Snd {
-                fst_ty,
-                snd_ty,
-                pair,
-                ..
-            } => self
-                .type_use(fst_ty)
-                .join(self.type_use(snd_ty).under(1))
-                .join(self.term_use(pair)),
-            Term::Inl { lhs, rhs, val, .. } | Term::Inr { lhs, rhs, val, .. } => self
-                .type_use(lhs)
-                .join(self.type_use(rhs))
-                .join(self.term_use(val)),
-            // The checked spellings: one annotation, no binder under it.
-            Term::PairAt { ty, fst, snd } => self
-                .opt_type_use(ty)
-                .join(self.term_use(fst))
-                .join(self.term_use(snd)),
-            Term::VecLit { elem, zero, one, .. } => self
-                .type_use(elem)
-                .join(self.term_use(zero))
-                .join(self.term_use(one)),
+            Term::GlobalTm { subst, .. } => self.subst_use(subst),
             // A loop, not a fold of joins: the node exists to be shallow.
             // A window past the array's start is an unfolded tail, met once
             // per element as a value comparison walks the vector, so it is
@@ -1079,154 +1009,7 @@ impl Walk {
             Term::VecItems { elem, items, from, .. } => {
                 self.type_use(elem).join(self.window_use(items, *from))
             }
-            Term::InlAt { ty, val: t } | Term::InrAt { ty, val: t } => {
-                self.opt_type_use(ty).join(self.term_use(t))
-            }
-            Term::FstAt { pair: t } | Term::SndAt { pair: t } => self.term_use(t),
-            Term::AppAt { fun, arg } => self.term_use(fun).join(self.term_use(arg)),
-            Term::Case {
-                lhs,
-                rhs,
-                motive,
-                case_l,
-                case_r,
-                scrut,
-                ..
-            } => self
-                .type_use(lhs)
-                .join(self.type_use(rhs))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(case_l).under(1))
-                .join(self.term_use(case_r).under(1))
-                .join(self.term_use(scrut)),
-            Term::Sup {
-                shape_ty,
-                pos_ty,
-                label,
-                children,
-                ..
-            } => self
-                .type_use(shape_ty)
-                .join(self.type_use(pos_ty).under(1))
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimW {
-                shape,
-                pos,
-                motive,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.type_use(pos).under(1))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(scrut)),
-            Term::Supf {
-                shape,
-                arity,
-                label,
-                children,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.term_use(arity).under(1))
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimWf {
-                shape,
-                arity,
-                motive,
-                step,
-                scrut,
-                ..
-            } => self
-                .type_use(shape)
-                .join(self.term_use(arity).under(1))
-                .join(self.type_use(motive).under(1))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(scrut)),
-            Term::Supi { sig, label, children } => self
-                .iwf_sig_use(sig)
-                .join(self.term_use(label))
-                .join(self.term_use(children)),
-            Term::ElimIWf { sig, motive, step, index, scrut, .. } => self
-                .iwf_sig_use(sig)
-                .join(self.type_use(motive).under(2))
-                .join(self.term_use(step).under(3))
-                .join(self.term_use(index))
-                .join(self.term_use(scrut)),
-            Term::Corec { sig, carrier, step, index, seed, .. } => self
-                .m_sig_use(sig)
-                .join(self.type_use(carrier).under(1))
-                .join(self.term_use(step).under(2))
-                .join(self.term_use(index))
-                .join(self.term_use(seed)),
-            Term::Out { sig, index, scrut } => self
-                .m_sig_use(sig)
-                .join(self.term_use(index))
-                .join(self.term_use(scrut)),
-            Term::Lam { dom, body, .. } => self.type_use(dom).join(self.term_use(body).under(1)),
-            Term::App {
-                fun, dom, cod, arg, ..
-            } => self
-                .term_use(fun)
-                .join(self.type_use(dom))
-                .join(self.type_use(cod).under(1))
-                .join(self.term_use(arg)),
-            Term::ULam { body, .. } => self.term_use(body),
-            Term::UApp { fun, .. } => self.term_use(fun),
-            Term::GlobalTm { subst, .. } => self.subst_use(subst),
-            Term::CtxLam { body, .. } => self.term_use(body),
-            Term::CtxApp { fun, .. } => self.term_use(fun),
-            Term::TyLam { body, .. } => self.term_use(body),
-            Term::TyApp { fun, .. } => self.term_use(fun),
-            Term::LetBoxTy {
-                motive,
-                body,
-                scrut,
-                ..
-            }
-            | Term::LetBoxTm {
-                motive,
-                body,
-                scrut,
-                ..
-            } => self
-                .type_use(motive)
-                .under(1)
-                .join(self.term_use(body))
-                .join(self.term_use(scrut)),
-            Term::ElimCodeTy {
-                motives,
-                branches,
-                scrut,
-                ..
-            }
-            | Term::ElimCodeTm {
-                motives,
-                branches,
-                scrut,
-                ..
-            } => self
-                .motives_use(motives)
-                .join(self.branches_use(branches))
-                .join(self.term_use(scrut)),
-        }
-    }
-
-    fn motives_use(&mut self, m: &Motives) -> LocalUse {
-        self.type_use(&m.ty_motive)
-            .under(1)
-            .join(self.type_use(&m.tm_motive).under(1))
-    }
-
-    fn branches_use(&mut self, b: &Branches) -> LocalUse {
-        rec::branch_terms(b)
-            .into_iter()
-            .zip(rec::BRANCH_DEPTHS)
-            .fold(LocalUse::CLOSED, |u, (t, (_, _, local))| u.join(self.term_use(t).under(local)))
+        } })
     }
 }
 

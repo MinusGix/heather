@@ -437,29 +437,6 @@ trait Mapper {
     }
 }
 
-/// Reuse `orig` for a subtree the traversal did not change.
-///
-/// `mapped` is dropped: its children are `Rc` clones of `orig`'s, so building
-/// it allocated nothing and dropping it is a handful of refcount decrements.
-/// What is saved is the allocation *and* the eventual deep drop of a fresh
-/// copy of the whole subtree.
-///
-/// The `debug_assert!` is the load-bearing part of the design: it verifies
-/// every claimed no-op by full structural equality, in the profile the tests
-/// run in. So an under-reported change — the one dangerous mistake a mapper
-/// hook can make — fails the suite (the substitution laws included)
-/// rather than silently producing a wrong term in release.
-fn shared_tm<M: Mapper>(orig: &Rc<Term>, mapped: Term) -> Rc<Term> {
-    debug_assert!(
-        mapped == **orig,
-        "{} reported no change but the term differs — a Mapper hook is missing a \
-         `note()` (term output suppressed: see CLAUDE.md)",
-        M::NAME
-    );
-    drop(mapped);
-    Rc::clone(orig)
-}
-
 #[inline(always)]
 fn map_level_opt<M: Mapper>(l: &Level, m: &mut M, at: Depths) -> Option<Level> {
     if M::LOCAL_OP {
@@ -489,9 +466,9 @@ fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>
         #[cfg(debug_assertions)]
         if M::VERIFY_SKIPS && crate::checks::verify_this_skip() {
             let before = *m.changes();
-            let mapped = crate::checks::rederive(crate::checks::Claim::Skip, || map_type(t, m, at));
+            let mapped = crate::checks::rederive(crate::checks::Claim::Skip, || map_type_opt(t, m, at));
             assert!(
-                *m.changes() == before && mapped == **t,
+                *m.changes() == before && mapped.is_none(),
                 "{} skipped a subtree it would have changed — bounds.rs disagrees with the \
                  traversal (term output suppressed: see CLAUDE.md)",
                 M::NAME
@@ -541,78 +518,131 @@ fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>
     out
 }
 
-/// An `IWf` signature (`docs/kernel/iwf-former-design.md` §1.2): `arity` and
-/// `out` under `x : S`, `child` under `x, i`. Shared when nothing in it
-/// changed, as [`sub_ty`]/[`sub_tm`] share a node.
+// ---------------------------------------------------------------------------
+// The traversal, generated from the shape tables
+// ---------------------------------------------------------------------------
+//
+// `shape.rs` says, once, which child of which node sits under which binders.
+// The macros below turn its rows into the copy-on-write walk: each child is
+// mapped at the node's depths plus its row's binders, and the node is
+// rebuilt only when a child came back changed. `bounds.rs` reads the same
+// rows for the summary this walk skips on, so the two cannot count a binder
+// differently.
+
+/// A field no walk maps (`copy` in the tables): never changed.
+#[inline(always)]
+fn cow_same<T>(_: &T) -> Option<T> {
+    None
+}
+
+/// One child of a row, mapped: `None` when it is unchanged. The kinds are
+/// `shape.rs`'s.
+macro_rules! cow_child {
+    (lv; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        map_level_opt($f, $m, $at)
+    };
+    (lv_under[$u:expr]; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        map_level_opt($f, $m, $at + dep($u, 0, 0))
+    };
+    (levels; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        map_levels_opt($f, $m, $at)
+    };
+    (ty; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_ty_opt($f, $m, $at)
+    };
+    (ty[$u:expr, $g:expr, $l:expr]; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_ty_opt($f, $m, $at + dep($u, $g, $l))
+    };
+    (tm; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_tm_opt($f, $m, $at)
+    };
+    (tm[$u:expr, $g:expr, $l:expr]; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_tm_opt($f, $m, $at + dep($u, $g, $l))
+    };
+    (spine; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        spine_tm_opt($f, $m, $at, $pre)
+    };
+    (opt_ty; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        match $f {
+            Some(t) => sub_ty_opt(t, $m, $at).map(Some),
+            None => None,
+        }
+    };
+    (other_ty; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        other_ty_opt($f, $m, $at)
+    };
+    (other_tm; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        other_tm_opt($f, $m, $at)
+    };
+    (other_ctx; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        other_ctx_opt($f, $m, $at)
+    };
+    (iwf_sig; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_iwf_sig_opt($f, $m, $at)
+    };
+    (m_sig; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_m_sig_opt($f, $m, $at)
+    };
+    (motives; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_motives_opt($f, $m, $at)
+    };
+    (branches; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        sub_branches_opt($f, $m, $at)
+    };
+    (copy; $f:ident, $m:ident, $at:ident, $pre:ident) => {
+        cow_same($f)
+    };
+}
+
+/// A row's fields mapped in order, and the node rebuilt around them when
+/// one changed: `None` otherwise, with nothing cloned and nothing built.
+/// Each field name is rebound to `(original, mapped)` once every field has
+/// been mapped, so a binder count may read an earlier field.
+macro_rules! cow_fields {
+    ([$($ctor:tt)+], $m:ident, $at:ident, $pre:ident; $($f:ident : $k:ident $([$($d:tt)*])?),*) => {{
+        let ($($f,)*) = ($(($f, cow_child!($k $([$($d)*])?; $f, $m, $at, $pre)),)*);
+        if $($f.1.is_none())&&* {
+            None
+        } else {
+            Some($($ctor)+ { $($f: $f.1.unwrap_or_else(|| Clone::clone($f.0))),* })
+        }
+    }};
+}
+
+/// The walk of an enum's node: the arms a walk spells itself, then one arm
+/// per row of the table.
+macro_rules! cow_match {
+    ($Enum:ident, $t:expr, $m:ident, $at:ident, $pre:ident, { $($special:tt)* } @shape
+        $($V:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? })*) => {
+        match $t {
+            $($special)*
+            $($Enum::$V { $($f),* } => {
+                cow_fields!([$Enum::$V], $m, $at, $pre; $($f : $k $([$($d)*])?),*)
+            })*
+        }
+    };
+}
+
+/// The walk of a bundle that is a struct: its one row.
+macro_rules! cow_struct {
+    ($s:expr, $m:ident, $at:ident @shape $S:ident { $($f:ident : $k:ident $([$($d:tt)*])?),* $(,)? }) => {{
+        let $S { $($f),* } = $s;
+        cow_fields!([$S], $m, $at, no_spine_child; $($f : $k $([$($d)*])?),*)
+    }};
+}
+
+/// An `IWf` signature, shared when nothing in it changed, as
+/// [`sub_ty`]/[`sub_tm`] share a node.
 fn sub_iwf_sig_opt<M: Mapper>(sig: &Rc<IWfSig>, m: &mut M, at: Depths) -> Option<Rc<IWfSig>> {
-    let level = map_level_opt(&sig.level, m, at);
-    let idx_level = map_level_opt(&sig.idx_level, m, at);
-    let idx = sub_ty_opt(&sig.idx, m, at);
-    let shape = sub_ty_opt(&sig.shape, m, at);
-    let arity = sub_tm_opt(&sig.arity, m, at + dep(0, 0, 1));
-    let out = sub_tm_opt(&sig.out, m, at + dep(0, 0, 1));
-    let child = sub_tm_opt(&sig.child, m, at + dep(0, 0, 2));
-    if level.is_none()
-        && idx_level.is_none()
-        && idx.is_none()
-        && shape.is_none()
-        && arity.is_none()
-        && out.is_none()
-        && child.is_none()
-    {
-        return None;
-    }
-    Some(Rc::new(IWfSig {
-        level: level.unwrap_or_else(|| sig.level.clone()),
-        idx_level: idx_level.unwrap_or_else(|| sig.idx_level.clone()),
-        idx: idx.unwrap_or_else(|| Rc::clone(&sig.idx)),
-        shape: shape.unwrap_or_else(|| Rc::clone(&sig.shape)),
-        arity: arity.unwrap_or_else(|| Rc::clone(&sig.arity)),
-        out: out.unwrap_or_else(|| Rc::clone(&sig.out)),
-        child: child.unwrap_or_else(|| Rc::clone(&sig.child)),
-    }))
+    let mapped: Option<IWfSig> = crate::shape::iwf_sig_shape!(cow_struct! { &**sig, m, at });
+    mapped.map(Rc::new)
 }
 
-#[inline(always)]
-fn sub_iwf_sig<M: Mapper>(sig: &Rc<IWfSig>, m: &mut M, at: Depths) -> Rc<IWfSig> {
-    sub_iwf_sig_opt(sig, m, at).unwrap_or_else(|| Rc::clone(sig))
-}
-
-/// An `M` signature (`docs/kernel/kernel-coinduction-design.md` §1.1): `shape`
-/// under `i`, `pos` under `i, s`, `next` under `i, s, p`. Shared when nothing
-/// in it changed, as [`sub_iwf_sig`].
+/// An `M` signature, shared when nothing in it changed, as
+/// [`sub_iwf_sig_opt`].
 fn sub_m_sig_opt<M: Mapper>(sig: &Rc<MSig>, m: &mut M, at: Depths) -> Option<Rc<MSig>> {
-    let level = map_level_opt(&sig.level, m, at);
-    let pos_level = map_level_opt(&sig.pos_level, m, at);
-    let idx_level = map_level_opt(&sig.idx_level, m, at);
-    let idx = sub_ty_opt(&sig.idx, m, at);
-    let shape = sub_ty_opt(&sig.shape, m, at + dep(0, 0, 1));
-    let pos = sub_ty_opt(&sig.pos, m, at + dep(0, 0, 2));
-    let next = sub_tm_opt(&sig.next, m, at + dep(0, 0, 3));
-    if level.is_none()
-        && pos_level.is_none()
-        && idx_level.is_none()
-        && idx.is_none()
-        && shape.is_none()
-        && pos.is_none()
-        && next.is_none()
-    {
-        return None;
-    }
-    Some(Rc::new(MSig {
-        level: level.unwrap_or_else(|| sig.level.clone()),
-        pos_level: pos_level.unwrap_or_else(|| sig.pos_level.clone()),
-        idx_level: idx_level.unwrap_or_else(|| sig.idx_level.clone()),
-        idx: idx.unwrap_or_else(|| Rc::clone(&sig.idx)),
-        shape: shape.unwrap_or_else(|| Rc::clone(&sig.shape)),
-        pos: pos.unwrap_or_else(|| Rc::clone(&sig.pos)),
-        next: next.unwrap_or_else(|| Rc::clone(&sig.next)),
-    }))
-}
-
-#[inline(always)]
-fn sub_m_sig<M: Mapper>(sig: &Rc<MSig>, m: &mut M, at: Depths) -> Rc<MSig> {
-    sub_m_sig_opt(sig, m, at).unwrap_or_else(|| Rc::clone(sig))
+    let mapped: Option<MSig> = crate::shape::m_sig_shape!(cow_struct! { &**sig, m, at });
+    mapped.map(Rc::new)
 }
 
 thread_local! {
@@ -691,9 +721,9 @@ fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
         #[cfg(debug_assertions)]
         if M::VERIFY_SKIPS && crate::checks::verify_this_skip() {
             let before = *m.changes();
-            let mapped = crate::checks::rederive(crate::checks::Claim::Skip, || map_term(t, m, at));
+            let mapped = crate::checks::rederive(crate::checks::Claim::Skip, || map_term_opt(t, m, at));
             assert!(
-                *m.changes() == before && mapped == **t,
+                *m.changes() == before && mapped.is_none(),
                 "{} skipped a subtree it would have changed — bounds.rs disagrees with the \
                  traversal (term output suppressed: see CLAUDE.md)",
                 M::NAME
@@ -761,23 +791,10 @@ fn sub_tm_walked_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, shared: boo
     out
 }
 
-/// The node `mapped` built for `t`: `t` itself when nothing changed, and
-/// the memo's entry for a node that was shared (`strong_count > 1`) before
-/// the walk.
-fn sub_tm_settled<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths, mapped: Term, changed: bool, shared: bool) -> Rc<Term> {
-    let out = if changed { m.build_tm(t, mapped, at) } else { shared_tm::<M>(t, mapped) };
-    if shared {
-        if let Some(memo) = m.memo() {
-            memo.keep_term((Rc::as_ptr(t) as usize, at), t, changed.then(|| Rc::clone(&out)));
-        }
-    }
-    out
-}
-
 /// A deep data spine mapped by a loop (docs/kernel/deep-term-walks-design.md):
 /// down [`crate::term::spine_child`] while each node needs walking, the
 /// bottom by an ordinary [`sub_tm_opt`] at depth zero, then back up rebuilding
-/// each node around its mapped child ([`map_spine_node`]). Every node gets
+/// each node around its mapped child ([`map_term_around`]). Every node gets
 /// exactly [`sub_tm_opt`]'s treatment — its answers on the way down, the
 /// change test and memo on the way up — so the result is the recursion's;
 /// only the order in which siblings are visited differs, and no mapper's
@@ -819,1366 +836,291 @@ fn sub_tm_spine_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc
     let shared: Vec<bool> = path.iter().map(|node| Rc::strong_count(node) > 2).collect();
     for (node, shared) in path.iter().zip(shared).rev() {
         let child = crate::term::spine_child(node).expect("a spine form");
-        acc_changed = acc_changed || !Rc::ptr_eq(&acc, child);
-        let before = *m.changes();
-        let mapped = map_spine_node(node, m, at, acc);
-        let changed = acc_changed || *m.changes() != before;
-        acc = sub_tm_settled(node, m, at, mapped, changed, shared);
-        acc_changed = changed;
+        let mut mapped_child = Some((child, acc_changed.then_some(acc)));
+        let mapped = map_term_around(node, m, at, &mut mapped_child);
+        // Not a debug assertion: a child mapped and not taken would be a
+        // child silently left as it was.
+        assert!(
+            mapped_child.is_none(),
+            "kernel invariant violated: term::spine_child named a child that shape.rs does not \
+             mark `spine`"
+        );
+        let out = mapped.map(|tm| m.build_tm(node, tm, at));
+        if shared {
+            if let Some(memo) = m.memo() {
+                memo.keep_term((Rc::as_ptr(node) as usize, at), node, out.as_ref().map(Rc::clone));
+            }
+        }
+        acc_changed = out.is_some();
+        acc = out.unwrap_or_else(|| Rc::clone(node));
     }
     set_sub_depth(m, depth);
     acc_changed.then_some(acc)
 }
 
-/// [`map_term`]'s arm for a spine form, with the spine child already
-/// mapped to `child`.
-fn map_spine_node<M: Mapper>(t: &Term, m: &mut M, at: Depths, child: Rc<Term>) -> Term {
-    let on_spine = |c: &Rc<Term>| crate::term::spine_child(t).is_some_and(|s| Rc::ptr_eq(s, c));
-    let mut child = Some(child);
-    let mut sub = |c: &Rc<Term>, m: &mut M| -> Rc<Term> {
-        if on_spine(c) && child.is_some() {
-            child.take().expect("checked")
-        } else {
-            sub_tm(c, m, at)
+/// The one spine child of a node that [`sub_tm_spine_opt`] has mapped
+/// already, and what it became (`None` for unchanged): taken by the first
+/// `spine` field of the node's row that is that child.
+type MappedChild<'a> = Option<(&'a Rc<Term>, Option<Rc<Term>>)>;
+
+/// A `spine` child (`shape.rs`): [`sub_tm_opt`], unless the spine loop has
+/// mapped this one already.
+#[inline(always)]
+fn spine_tm_opt<M: Mapper>(c: &Rc<Term>, m: &mut M, at: Depths, mapped: &mut MappedChild<'_>) -> Option<Rc<Term>> {
+    if let Some((child, _)) = mapped {
+        if Rc::ptr_eq(child, c) {
+            return mapped.take().and_then(|(_, out)| out);
         }
-    };
-    match t {
-        Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => {
-            let (fst_level, snd_level) = (m.level(fst_level, at), m.level(snd_level, at));
-            let (fst_ty, snd_ty) = (sub_ty(fst_ty, m, at), sub_ty(snd_ty, m, at + dep(0, 0, 1)));
-            let fst = sub(fst, m);
-            let snd = sub(snd, m);
-            Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd }
-        }
-        Term::PairAt { ty, fst, snd } => {
-            let ty = ty.as_ref().map(|t| sub_ty(t, m, at));
-            let fst = sub(fst, m);
-            let snd = sub(snd, m);
-            Term::PairAt { ty, fst, snd }
-        }
-        Term::InlAt { ty, val } => Term::InlAt { ty: ty.as_ref().map(|t| sub_ty(t, m, at)), val: sub(val, m) },
-        Term::InrAt { ty, val } => Term::InrAt { ty: ty.as_ref().map(|t| sub_ty(t, m, at)), val: sub(val, m) },
-        Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => Term::Inl {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-            val: sub(val, m),
-        },
-        Term::Inr { lhs_level, rhs_level, lhs, rhs, val } => Term::Inr {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-            val: sub(val, m),
-        },
-        Term::Supf { level, shape, arity, label, children } => {
-            let level = m.level(level, at);
-            let shape = sub_ty(shape, m, at);
-            let arity = sub_tm(arity, m, at + dep(0, 0, 1));
-            let label = sub(label, m);
-            let children = sub(children, m);
-            Term::Supf { level, shape, arity, label, children }
-        }
-        Term::Supi { sig, label, children } => {
-            let sig = sub_iwf_sig(sig, m, at);
-            let label = sub(label, m);
-            let children = sub(children, m);
-            Term::Supi { sig, label, children }
-        }
-        Term::Succ(n) => Term::Succ(sub(n, m)),
-        Term::AppAt { fun, arg } => {
-            let fun = sub(fun, m);
-            let arg = sub(arg, m);
-            Term::AppAt { fun, arg }
-        }
-        Term::App { fun, dom_level, cod_level, dom, cod, arg } => {
-            let fun = sub(fun, m);
-            let (dom_level, cod_level) = (m.level(dom_level, at), m.level(cod_level, at));
-            let (dom, cod) = (sub_ty(dom, m, at), sub_ty(cod, m, at + dep(0, 0, 1)));
-            let arg = sub(arg, m);
-            Term::App { fun, dom_level, cod_level, dom, cod, arg }
-        }
-        _ => unreachable!("map_spine_node is given a spine form"),
     }
+    sub_tm_opt(c, m, at)
 }
 
-/// The motive/branch bundles of the code recursors, shared on the same rule.
-/// Worth their own functions rather than being inlined: `Branches` is 65
-/// terms under 65 telescopes, so sharing it unchanged is the single largest
-/// saving in the traversal.
-fn sub_motives<M: Mapper>(mo: &Rc<Motives>, m: &mut M, at: Depths) -> Rc<Motives> {
-    let before = *m.changes();
-    let mapped = map_motives(mo, m, at);
-    if *m.changes() == before {
-        debug_assert!(mapped == **mo, "{} reported no change but the motives differ", M::NAME);
-        drop(mapped);
-        Rc::clone(mo)
-    } else {
-        Rc::new(mapped)
-    }
+/// The motive bundle of the code recursors, shared when nothing in it
+/// changed.
+fn sub_motives_opt<M: Mapper>(mo: &Rc<Motives>, m: &mut M, at: Depths) -> Option<Rc<Motives>> {
+    map_motives_opt(mo, m, at).map(Rc::new)
 }
 
-fn sub_branches<M: Mapper>(b: &Rc<Branches>, m: &mut M, at: Depths) -> Rc<Branches> {
-    let before = *m.changes();
-    let mapped = map_branches(b, m, at);
-    if *m.changes() == before {
-        debug_assert!(mapped == **b, "{} reported no change but the branches differ", M::NAME);
-        drop(mapped);
-        Rc::clone(b)
-    } else {
-        Rc::new(mapped)
+fn map_motives_opt<M: Mapper>(mo: &Motives, m: &mut M, at: Depths) -> Option<Motives> {
+    crate::shape::motives_shape!(cow_struct! { mo, m, at })
+}
+
+/// The branch bundle of the code recursors, shared when nothing in it
+/// changed. Worth sharing above all: `Branches` is 66 terms under 66
+/// telescopes, the single largest saving in the traversal.
+fn sub_branches_opt<M: Mapper>(b: &Rc<Branches>, m: &mut M, at: Depths) -> Option<Rc<Branches>> {
+    map_branches_opt(b, m, at).map(Rc::new)
+}
+
+/// Branch telescopes (ch. 04), each under the binders [`rec::BRANCH_DEPTHS`]
+/// gives it: the table `bounds.rs` reads too, checked against the telescopes
+/// themselves by `rec`'s tests.
+fn map_branches_opt<M: Mapper>(b: &Branches, m: &mut M, at: Depths) -> Option<Branches> {
+    let terms = rec::branch_terms(b);
+    let mut mapped: [Option<Rc<Term>>; rec::BRANCH_DEPTHS.len()] = std::array::from_fn(|i| {
+        let (univ, global, local) = rec::BRANCH_DEPTHS[i];
+        sub_tm_opt(terms[i], m, at + dep(univ, global, local))
+    });
+    if mapped.iter().all(Option::is_none) {
+        return None;
     }
+    Some(rec::branches_from(std::array::from_fn(|i| {
+        mapped[i].take().unwrap_or_else(|| Rc::clone(terms[i]))
+    })))
 }
 
 /// A type/term/context living in a *different* local context than the
 /// traversal point (boxed code, contextual-type components, context
 /// arguments, letbox/recursor annotations). Local operations leave these
 /// untouched; other operations descend with the local depth reset (unused).
-fn other_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
+#[inline(always)]
+fn other_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>> {
     if M::LOCAL_OP {
-        Rc::clone(t)
+        None
     } else {
-        sub_ty(t, m, Depths { local: 0, ..at })
+        sub_ty_opt(t, m, Depths { local: 0, ..at })
     }
 }
 
-fn other_tm<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Rc<Term> {
+#[inline(always)]
+fn other_tm_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<Term>> {
     if M::LOCAL_OP {
-        Rc::clone(t)
+        None
     } else {
-        sub_tm(t, m, Depths { local: 0, ..at })
+        sub_tm_opt(t, m, Depths { local: 0, ..at })
     }
 }
 
-fn other_ctx<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> LocalCtx {
+#[inline(always)]
+fn other_ctx_opt<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> Option<LocalCtx> {
     if M::LOCAL_OP {
-        c.clone()
+        None
     } else {
-        map_ctx(c, m, Depths { local: 0, ..at })
+        map_ctx_opt(c, m, Depths { local: 0, ..at })
     }
 }
 
-/// Copy-on-write [`map_type`]: returns `None` when no field changed, avoiding
-/// child `Rc::clone`s, `Level::clone`s, temporary `Type` construction, and
-/// `drop_glue::<Type>`.
+/// A list of levels (`UApp`'s arguments): `None` when none moved.
+fn map_levels_opt<M: Mapper>(levels: &[Level], m: &mut M, at: Depths) -> Option<Vec<Level>> {
+    for (i, l) in levels.iter().enumerate() {
+        if let Some(nl) = map_level_opt(l, m, at) {
+            let mut out = Vec::with_capacity(levels.len());
+            out.extend_from_slice(&levels[..i]);
+            out.push(nl);
+            for rest in &levels[i + 1..] {
+                out.push(map_level_opt(rest, m, at).unwrap_or_else(|| rest.clone()));
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// A list of terms in one scope (a substitution's payloads, a vector
+/// literal's live elements): `None` when none changed, and nothing is
+/// allocated before the first that did.
+fn sub_tms_opt<M: Mapper>(ts: &[Rc<Term>], m: &mut M, at: Depths) -> Option<Vec<Rc<Term>>> {
+    for (i, t) in ts.iter().enumerate() {
+        if let Some(nt) = sub_tm_opt(t, m, at) {
+            let mut out = Vec::with_capacity(ts.len());
+            out.extend_from_slice(&ts[..i]);
+            out.push(nt);
+            for rest in &ts[i + 1..] {
+                out.push(sub_tm(rest, m, at));
+            }
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// The traversal of one type node, copy-on-write: `None` when no field
+/// changed, with no child `Rc::clone`, no `Level::clone`, no temporary
+/// `Type` and no `drop_glue::<Type>`. **The** walk of a type: every
+/// operation in this file, the skip verification and the memo verification
+/// included, is this function under some mapper, so there is no second
+/// spelling of a type's children for it to drift from. Its arms past the
+/// leaves and the reference are `shape.rs`'s rows.
 fn map_type_opt<M: Mapper>(t: &Type, m: &mut M, at: Depths) -> Option<Type> {
-    match t {
+    crate::shape::type_shape!(cow_match! { Type, t, m, at, no_spine_child, {
         Type::Nat => None,
-        Type::Pi { dom_level, cod_level, dom, cod } => {
-            let dl = map_level_opt(dom_level, m, at);
-            let cl = map_level_opt(cod_level, m, at);
-            let d = sub_ty_opt(dom, m, at);
-            let c = sub_ty_opt(cod, m, at + dep(0, 0, 1));
-            if dl.is_none() && cl.is_none() && d.is_none() && c.is_none() {
-                return None;
-            }
-            Some(Type::Pi {
-                dom_level: dl.unwrap_or_else(|| dom_level.clone()),
-                cod_level: cl.unwrap_or_else(|| cod_level.clone()),
-                dom: d.unwrap_or_else(|| Rc::clone(dom)),
-                cod: c.unwrap_or_else(|| Rc::clone(cod)),
-            })
-        }
         Type::Ty(l) => map_level_opt(l, m, at).map(Type::Ty),
-        Type::UPi { num_vars, level, body } => {
-            let at1 = at + dep(*num_vars, 0, 0);
-            let lv = map_level_opt(level, m, at1);
-            let b = sub_ty_opt(body, m, at1);
-            if lv.is_none() && b.is_none() {
-                return None;
-            }
-            Some(Type::UPi {
-                num_vars: *num_vars,
-                level: lv.unwrap_or_else(|| level.clone()),
-                body: b.unwrap_or_else(|| Rc::clone(body)),
-            })
-        }
-        Type::El { level, tm } => {
-            let lv = map_level_opt(level, m, at);
-            let x = sub_tm_opt(tm, m, at);
-            if lv.is_none() && x.is_none() {
-                return None;
-            }
-            Some(Type::El {
-                level: lv.unwrap_or_else(|| level.clone()),
-                tm: x.unwrap_or_else(|| Rc::clone(tm)),
-            })
-        }
-        Type::Id { level, ty, lhs, rhs } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let l = sub_tm_opt(lhs, m, at);
-            let r = sub_tm_opt(rhs, m, at);
-            if lv.is_none() && y.is_none() && l.is_none() && r.is_none() {
-                return None;
-            }
-            Some(Type::Id {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-            })
-        }
-        Type::SEq { level, ty, lhs, rhs } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let l = sub_tm_opt(lhs, m, at);
-            let r = sub_tm_opt(rhs, m, at);
-            if lv.is_none() && y.is_none() && l.is_none() && r.is_none() {
-                return None;
-            }
-            Some(Type::SEq {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-            })
-        }
-        Type::SEmpty { level } => map_level_opt(level, m, at).map(|level| Type::SEmpty { level }),
-        Type::Squash { level, ty } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            if lv.is_none() && y.is_none() {
-                return None;
-            }
-            Some(Type::Squash {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-            })
-        }
-        Type::Sigma { fst_level, snd_level, fst, snd } => {
-            let fl = map_level_opt(fst_level, m, at);
-            let sl = map_level_opt(snd_level, m, at);
-            let f = sub_ty_opt(fst, m, at);
-            let s = sub_ty_opt(snd, m, at + dep(0, 0, 1));
-            if fl.is_none() && sl.is_none() && f.is_none() && s.is_none() {
-                return None;
-            }
-            Some(Type::Sigma {
-                fst_level: fl.unwrap_or_else(|| fst_level.clone()),
-                snd_level: sl.unwrap_or_else(|| snd_level.clone()),
-                fst: f.unwrap_or_else(|| Rc::clone(fst)),
-                snd: s.unwrap_or_else(|| Rc::clone(snd)),
-            })
-        }
-        Type::Unit { level } => map_level_opt(level, m, at).map(|level| Type::Unit { level }),
-        Type::Empty { level } => map_level_opt(level, m, at).map(|level| Type::Empty { level }),
-        Type::Sum { lhs_level, rhs_level, lhs, rhs } => {
-            let ll = map_level_opt(lhs_level, m, at);
-            let rl = map_level_opt(rhs_level, m, at);
-            let l = sub_ty_opt(lhs, m, at);
-            let r = sub_ty_opt(rhs, m, at);
-            if ll.is_none() && rl.is_none() && l.is_none() && r.is_none() {
-                return None;
-            }
-            Some(Type::Sum {
-                lhs_level: ll.unwrap_or_else(|| lhs_level.clone()),
-                rhs_level: rl.unwrap_or_else(|| rhs_level.clone()),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-            })
-        }
-        Type::Vec { level, elem, len } => {
-            let lv = map_level_opt(level, m, at);
-            let e = sub_ty_opt(elem, m, at);
-            let n = sub_tm_opt(len, m, at);
-            if lv.is_none() && e.is_none() && n.is_none() {
-                return None;
-            }
-            Some(Type::Vec {
-                level: lv.unwrap_or_else(|| level.clone()),
-                elem: e.unwrap_or_else(|| Rc::clone(elem)),
-                len: n.unwrap_or_else(|| Rc::clone(len)),
-            })
-        }
-        Type::Fin { len } => sub_tm_opt(len, m, at).map(|len| Type::Fin { len }),
-        Type::Wf { level, shape, arity } => {
-            let lv = map_level_opt(level, m, at);
-            let s = sub_ty_opt(shape, m, at);
-            let a = sub_tm_opt(arity, m, at + dep(0, 0, 1));
-            if lv.is_none() && s.is_none() && a.is_none() {
-                return None;
-            }
-            Some(Type::Wf {
-                level: lv.unwrap_or_else(|| level.clone()),
-                shape: s.unwrap_or_else(|| Rc::clone(shape)),
-                arity: a.unwrap_or_else(|| Rc::clone(arity)),
-            })
-        }
-        Type::W { shape_level, pos_level, shape, pos } => {
-            let sl = map_level_opt(shape_level, m, at);
-            let pl = map_level_opt(pos_level, m, at);
-            let s = sub_ty_opt(shape, m, at);
-            let p = sub_ty_opt(pos, m, at + dep(0, 0, 1));
-            if sl.is_none() && pl.is_none() && s.is_none() && p.is_none() {
-                return None;
-            }
-            Some(Type::W {
-                shape_level: sl.unwrap_or_else(|| shape_level.clone()),
-                pos_level: pl.unwrap_or_else(|| pos_level.clone()),
-                shape: s.unwrap_or_else(|| Rc::clone(shape)),
-                pos: p.unwrap_or_else(|| Rc::clone(pos)),
-            })
-        }
-        Type::DVec { level, len, fam } => {
-            let lv = map_level_opt(level, m, at);
-            let n = sub_tm_opt(len, m, at);
-            let f = sub_ty_opt(fam, m, at + dep(0, 0, 1));
-            if lv.is_none() && n.is_none() && f.is_none() {
-                return None;
-            }
-            Some(Type::DVec {
-                level: lv.unwrap_or_else(|| level.clone()),
-                len: n.unwrap_or_else(|| Rc::clone(len)),
-                fam: f.unwrap_or_else(|| Rc::clone(fam)),
-            })
-        }
-        Type::IWf { sig, index } => {
-            let s = sub_iwf_sig_opt(sig, m, at);
-            let i = sub_tm_opt(index, m, at);
-            if s.is_none() && i.is_none() {
-                return None;
-            }
-            Some(Type::IWf {
-                sig: s.unwrap_or_else(|| Rc::clone(sig)),
-                index: i.unwrap_or_else(|| Rc::clone(index)),
-            })
-        }
-        Type::M { sig, index } => {
-            let s = sub_m_sig_opt(sig, m, at);
-            let i = sub_tm_opt(index, m, at);
-            if s.is_none() && i.is_none() {
-                return None;
-            }
-            Some(Type::M {
-                sig: s.unwrap_or_else(|| Rc::clone(sig)),
-                index: i.unwrap_or_else(|| Rc::clone(index)),
-            })
-        }
-        Type::GlobalTy { var, subst } if M::LOCAL_OP => {
-            map_subst_opt(subst, m, at).map(|subst| Type::GlobalTy { var: *var, subst })
-        }
-        Type::CtxPi { level, body } => {
-            let lv = map_level_opt(level, m, at);
-            let b = sub_ty_opt(body, m, at + dep(0, 1, 0));
-            if lv.is_none() && b.is_none() {
-                return None;
-            }
-            Some(Type::CtxPi {
-                level: lv.unwrap_or_else(|| level.clone()),
-                body: b.unwrap_or_else(|| Rc::clone(body)),
-            })
-        }
-        Type::GlobalTy { .. }
-        | Type::TyPi { .. }
-        | Type::CodeTy { .. }
-        | Type::CodeTm { .. } => {
-            let before = *m.changes();
-            let mapped = map_type(t, m, at);
-            (*m.changes() != before).then_some(mapped)
-        }
-    }
+        Type::GlobalTy { var, subst } => global_ty_opt(*var, subst, m, at),
+    } })
 }
 
+/// [`map_type_opt`] for a caller that holds the type by value and wants one
+/// back: a copy of the root when nothing changed (its children shared).
 fn map_type<M: Mapper>(t: &Type, m: &mut M, at: Depths) -> Type {
-    match t {
-        Type::Nat => Type::Nat,
-        Type::Pi { dom_level, cod_level, dom, cod } => Type::Pi {
-            dom_level: m.level(dom_level, at),
-            cod_level: m.level(cod_level, at),
-            dom: sub_ty(dom, m, at),
-            cod: sub_ty(cod, m, at + dep(0, 0, 1)),
-        },
-        Type::Ty(l) => Type::Ty(m.level(l, at)),
-        Type::UPi { num_vars, level, body } => Type::UPi {
-            num_vars: *num_vars,
-            level: m.level(level, at + dep(*num_vars, 0, 0)),
-            body: sub_ty(body, m, at + dep(*num_vars, 0, 0)),
-        },
-        Type::El { level, tm } => Type::El {
-            level: m.level(level, at),
-            tm: sub_tm(tm, m, at),
-        },
-        Type::Id { level, ty, lhs, rhs } => Type::Id {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-            lhs: sub_tm(lhs, m, at),
-            rhs: sub_tm(rhs, m, at),
-        },
-        Type::SEq { level, ty, lhs, rhs } => Type::SEq {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-            lhs: sub_tm(lhs, m, at),
-            rhs: sub_tm(rhs, m, at),
-        },
-        Type::SEmpty { level } => Type::SEmpty { level: m.level(level, at) },
-        Type::Squash { level, ty } => Type::Squash {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-        },
-        Type::Sigma { fst_level, snd_level, fst, snd } => Type::Sigma {
-            fst_level: m.level(fst_level, at),
-            snd_level: m.level(snd_level, at),
-            fst: sub_ty(fst, m, at),
-            snd: sub_ty(snd, m, at + dep(0, 0, 1)),
-        },
-        Type::Unit { level } => Type::Unit { level: m.level(level, at) },
-        Type::Empty { level } => Type::Empty { level: m.level(level, at) },
-        Type::Sum { lhs_level, rhs_level, lhs, rhs } => Type::Sum {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-        },
-        // Vec/Fin (extension): the length is a *term* in Γ, so it takes the
-        // same depth as the element type — no binder anywhere.
-        Type::Vec { level, elem, len } => Type::Vec {
-            level: m.level(level, at),
-            elem: sub_ty(elem, m, at),
-            len: sub_tm(len, m, at),
-        },
-        Type::Fin { len } => Type::Fin { len: sub_tm(len, m, at) },
-        // Wf: `arity` is a term under the shape binder `x : S`.
-        Type::Wf { level, shape, arity } => Type::Wf {
-            level: m.level(level, at),
-            shape: sub_ty(shape, m, at),
-            arity: sub_tm(arity, m, at + dep(0, 0, 1)),
-        },
-        Type::W { shape_level, pos_level, shape, pos } => Type::W {
-            shape_level: m.level(shape_level, at),
-            pos_level: m.level(pos_level, at),
-            shape: sub_ty(shape, m, at),
-            pos: sub_ty(pos, m, at + dep(0, 0, 1)),
-        },
-        // DVec: the family is a type under `i : Fin len`.
-        Type::DVec { level, len, fam } => Type::DVec {
-            level: m.level(level, at),
-            len: sub_tm(len, m, at),
-            fam: sub_ty(fam, m, at + dep(0, 0, 1)),
-        },
-        // IWf: `arity` and `out` under `x : S`, `child` under `x, i`.
-        Type::IWf { sig, index } => Type::IWf { sig: sub_iwf_sig(sig, m, at), index: sub_tm(index, m, at) },
-        // M: `shape` under `i`, `pos` under `i, s`, `next` under `i, s, p`.
-        Type::M { sig, index } => Type::M { sig: sub_m_sig(sig, m, at), index: sub_tm(index, m, at) },
-        Type::GlobalTy { var, subst } => {
-            let subst = map_subst(subst, m, at);
-            m.global_ty(*var, subst, at)
-        }
-        Type::CtxPi { level, body } => Type::CtxPi {
-            level: m.level(level, at),
-            body: sub_ty(body, m, at + dep(0, 1, 0)),
-        },
-        Type::TyPi { ctx, arg_level, body_level, body } => Type::TyPi {
-            ctx: other_ctx(ctx, m, at),
-            arg_level: m.level(arg_level, at),
-            body_level: m.level(body_level, at),
-            body: sub_ty(body, m, at + dep(0, 1, 0)),
-        },
-        Type::CodeTy { ctx, level } => Type::CodeTy {
-            ctx: other_ctx(ctx, m, at),
-            level: m.level(level, at),
-        },
-        Type::CodeTm { ctx, ty, level } => Type::CodeTm {
-            ctx: other_ctx(ctx, m, at),
-            ty: other_ty(ty, m, at),
-            level: m.level(level, at),
-        },
-    }
+    map_type_opt(t, m, at).unwrap_or_else(|| t.clone())
 }
 
-/// Copy-on-write [`map_term`] for the hot term formers: returns `None` when no
-/// field changed, avoiding child `Rc::clone`s, `Level::clone`s, temporary
-/// `Term` construction, and `drop_glue::<Term>`.
+/// The traversal of one term node, copy-on-write, as [`map_type_opt`] is of
+/// a type node: **the** walk of a term.
 fn map_term_opt<M: Mapper>(t: &Term, m: &mut M, at: Depths) -> Option<Term> {
-    match t {
-        Term::TmNat | Term::Zero | Term::NatLit(_) => None,
-        Term::TmTy(l) => map_level_opt(l, m, at).map(Term::TmTy),
-        Term::TmUnit { level } => map_level_opt(level, m, at).map(|level| Term::TmUnit { level }),
-        Term::TmEmpty { level } => map_level_opt(level, m, at).map(|level| Term::TmEmpty { level }),
-        Term::TmSEmpty { level } => {
-            map_level_opt(level, m, at).map(|level| Term::TmSEmpty { level })
-        }
-        Term::Triv { level } => map_level_opt(level, m, at).map(|level| Term::Triv { level }),
-        Term::Succ(inner) => sub_tm_opt(inner, m, at).map(Term::Succ),
-        Term::FstAt { pair } => sub_tm_opt(pair, m, at).map(|pair| Term::FstAt { pair }),
-        Term::SndAt { pair } => sub_tm_opt(pair, m, at).map(|pair| Term::SndAt { pair }),
-        Term::AppAt { fun, arg } => {
-            let f = sub_tm_opt(fun, m, at);
-            let a = sub_tm_opt(arg, m, at);
-            if f.is_none() && a.is_none() {
-                return None;
-            }
-            Some(Term::AppAt {
-                fun: f.unwrap_or_else(|| Rc::clone(fun)),
-                arg: a.unwrap_or_else(|| Rc::clone(arg)),
-            })
-        }
-        Term::PairAt { ty, fst, snd } => {
-            let y = ty.as_ref().and_then(|t| sub_ty_opt(t, m, at));
-            let f = sub_tm_opt(fst, m, at);
-            let s = sub_tm_opt(snd, m, at);
-            if y.is_none() && f.is_none() && s.is_none() {
-                return None;
-            }
-            Some(Term::PairAt {
-                ty: match (ty, y) {
-                    (_, Some(ny)) => Some(ny),
-                    (Some(oy), None) => Some(Rc::clone(oy)),
-                    (None, None) => None,
-                },
-                fst: f.unwrap_or_else(|| Rc::clone(fst)),
-                snd: s.unwrap_or_else(|| Rc::clone(snd)),
-            })
-        }
-        Term::InlAt { ty, val } => {
-            let y = ty.as_ref().and_then(|t| sub_ty_opt(t, m, at));
-            let v = sub_tm_opt(val, m, at);
-            if y.is_none() && v.is_none() {
-                return None;
-            }
-            Some(Term::InlAt {
-                ty: match (ty, y) {
-                    (_, Some(ny)) => Some(ny),
-                    (Some(oy), None) => Some(Rc::clone(oy)),
-                    (None, None) => None,
-                },
-                val: v.unwrap_or_else(|| Rc::clone(val)),
-            })
-        }
-        Term::InrAt { ty, val } => {
-            let y = ty.as_ref().and_then(|t| sub_ty_opt(t, m, at));
-            let v = sub_tm_opt(val, m, at);
-            if y.is_none() && v.is_none() {
-                return None;
-            }
-            Some(Term::InrAt {
-                ty: match (ty, y) {
-                    (_, Some(ny)) => Some(ny),
-                    (Some(oy), None) => Some(Rc::clone(oy)),
-                    (None, None) => None,
-                },
-                val: v.unwrap_or_else(|| Rc::clone(val)),
-            })
-        }
-        Term::Lam { dom_level, cod_level, dom, body } => {
-            let dl = map_level_opt(dom_level, m, at);
-            let cl = map_level_opt(cod_level, m, at);
-            let d = sub_ty_opt(dom, m, at);
-            let b = sub_tm_opt(body, m, at + dep(0, 0, 1));
-            if dl.is_none() && cl.is_none() && d.is_none() && b.is_none() {
-                return None;
-            }
-            Some(Term::Lam {
-                dom_level: dl.unwrap_or_else(|| dom_level.clone()),
-                cod_level: cl.unwrap_or_else(|| cod_level.clone()),
-                dom: d.unwrap_or_else(|| Rc::clone(dom)),
-                body: b.unwrap_or_else(|| Rc::clone(body)),
-            })
-        }
-        Term::App { fun, dom_level, cod_level, dom, cod, arg } => {
-            let f = sub_tm_opt(fun, m, at);
-            let dl = map_level_opt(dom_level, m, at);
-            let cl = map_level_opt(cod_level, m, at);
-            let d = sub_ty_opt(dom, m, at);
-            let c = sub_ty_opt(cod, m, at + dep(0, 0, 1));
-            let a = sub_tm_opt(arg, m, at);
-            if f.is_none() && dl.is_none() && cl.is_none() && d.is_none() && c.is_none() && a.is_none() {
-                return None;
-            }
-            Some(Term::App {
-                fun: f.unwrap_or_else(|| Rc::clone(fun)),
-                dom_level: dl.unwrap_or_else(|| dom_level.clone()),
-                cod_level: cl.unwrap_or_else(|| cod_level.clone()),
-                dom: d.unwrap_or_else(|| Rc::clone(dom)),
-                cod: c.unwrap_or_else(|| Rc::clone(cod)),
-                arg: a.unwrap_or_else(|| Rc::clone(arg)),
-            })
-        }
-        Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => {
-            let fl = map_level_opt(fst_level, m, at);
-            let sl = map_level_opt(snd_level, m, at);
-            let ft = sub_ty_opt(fst_ty, m, at);
-            let st = sub_ty_opt(snd_ty, m, at + dep(0, 0, 1));
-            let f = sub_tm_opt(fst, m, at);
-            let s = sub_tm_opt(snd, m, at);
-            if fl.is_none() && sl.is_none() && ft.is_none() && st.is_none() && f.is_none() && s.is_none() {
-                return None;
-            }
-            Some(Term::Pair {
-                fst_level: fl.unwrap_or_else(|| fst_level.clone()),
-                snd_level: sl.unwrap_or_else(|| snd_level.clone()),
-                fst_ty: ft.unwrap_or_else(|| Rc::clone(fst_ty)),
-                snd_ty: st.unwrap_or_else(|| Rc::clone(snd_ty)),
-                fst: f.unwrap_or_else(|| Rc::clone(fst)),
-                snd: s.unwrap_or_else(|| Rc::clone(snd)),
-            })
-        }
-        Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair } => {
-            let fl = map_level_opt(fst_level, m, at);
-            let sl = map_level_opt(snd_level, m, at);
-            let ft = sub_ty_opt(fst_ty, m, at);
-            let st = sub_ty_opt(snd_ty, m, at + dep(0, 0, 1));
-            let p = sub_tm_opt(pair, m, at);
-            if fl.is_none() && sl.is_none() && ft.is_none() && st.is_none() && p.is_none() {
-                return None;
-            }
-            Some(Term::Fst {
-                fst_level: fl.unwrap_or_else(|| fst_level.clone()),
-                snd_level: sl.unwrap_or_else(|| snd_level.clone()),
-                fst_ty: ft.unwrap_or_else(|| Rc::clone(fst_ty)),
-                snd_ty: st.unwrap_or_else(|| Rc::clone(snd_ty)),
-                pair: p.unwrap_or_else(|| Rc::clone(pair)),
-            })
-        }
-        Term::Snd { fst_level, snd_level, fst_ty, snd_ty, pair } => {
-            let fl = map_level_opt(fst_level, m, at);
-            let sl = map_level_opt(snd_level, m, at);
-            let ft = sub_ty_opt(fst_ty, m, at);
-            let st = sub_ty_opt(snd_ty, m, at + dep(0, 0, 1));
-            let p = sub_tm_opt(pair, m, at);
-            if fl.is_none() && sl.is_none() && ft.is_none() && st.is_none() && p.is_none() {
-                return None;
-            }
-            Some(Term::Snd {
-                fst_level: fl.unwrap_or_else(|| fst_level.clone()),
-                snd_level: sl.unwrap_or_else(|| snd_level.clone()),
-                fst_ty: ft.unwrap_or_else(|| Rc::clone(fst_ty)),
-                snd_ty: st.unwrap_or_else(|| Rc::clone(snd_ty)),
-                pair: p.unwrap_or_else(|| Rc::clone(pair)),
-            })
-        }
-        Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => {
-            let ll = map_level_opt(lhs_level, m, at);
-            let rl = map_level_opt(rhs_level, m, at);
-            let l = sub_ty_opt(lhs, m, at);
-            let r = sub_ty_opt(rhs, m, at);
-            let v = sub_tm_opt(val, m, at);
-            if ll.is_none() && rl.is_none() && l.is_none() && r.is_none() && v.is_none() {
-                return None;
-            }
-            Some(Term::Inl {
-                lhs_level: ll.unwrap_or_else(|| lhs_level.clone()),
-                rhs_level: rl.unwrap_or_else(|| rhs_level.clone()),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-                val: v.unwrap_or_else(|| Rc::clone(val)),
-            })
-        }
-        Term::Inr { lhs_level, rhs_level, lhs, rhs, val } => {
-            let ll = map_level_opt(lhs_level, m, at);
-            let rl = map_level_opt(rhs_level, m, at);
-            let l = sub_ty_opt(lhs, m, at);
-            let r = sub_ty_opt(rhs, m, at);
-            let v = sub_tm_opt(val, m, at);
-            if ll.is_none() && rl.is_none() && l.is_none() && r.is_none() && v.is_none() {
-                return None;
-            }
-            Some(Term::Inr {
-                lhs_level: ll.unwrap_or_else(|| lhs_level.clone()),
-                rhs_level: rl.unwrap_or_else(|| rhs_level.clone()),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-                val: v.unwrap_or_else(|| Rc::clone(val)),
-            })
-        }
-        Term::Refl { level, ty, tm } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let x = sub_tm_opt(tm, m, at);
-            if lv.is_none() && y.is_none() && x.is_none() {
-                return None;
-            }
-            Some(Term::Refl {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                tm: x.unwrap_or_else(|| Rc::clone(tm)),
-            })
-        }
-        Term::SRefl { level, ty, tm } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let x = sub_tm_opt(tm, m, at);
-            if lv.is_none() && y.is_none() && x.is_none() {
-                return None;
-            }
-            Some(Term::SRefl {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                tm: x.unwrap_or_else(|| Rc::clone(tm)),
-            })
-        }
-        Term::Squash { level, ty, tm } => {
-            let lv = map_level_opt(level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let x = sub_tm_opt(tm, m, at);
-            if lv.is_none() && y.is_none() && x.is_none() {
-                return None;
-            }
-            Some(Term::Squash {
-                level: lv.unwrap_or_else(|| level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                tm: x.unwrap_or_else(|| Rc::clone(tm)),
-            })
-        }
-        Term::J { ty_level, motive_level, ty, lhs, motive, case, rhs, proof } => {
-            let tl = map_level_opt(ty_level, m, at);
-            let ml = map_level_opt(motive_level, m, at);
-            let y = sub_ty_opt(ty, m, at);
-            let l = sub_tm_opt(lhs, m, at);
-            let mo = sub_ty_opt(motive, m, at + dep(0, 0, 2));
-            let c = sub_tm_opt(case, m, at);
-            let r = sub_tm_opt(rhs, m, at);
-            let p = sub_tm_opt(proof, m, at);
-            if tl.is_none()
-                && ml.is_none()
-                && y.is_none()
-                && l.is_none()
-                && mo.is_none()
-                && c.is_none()
-                && r.is_none()
-                && p.is_none()
-            {
-                return None;
-            }
-            Some(Term::J {
-                ty_level: tl.unwrap_or_else(|| ty_level.clone()),
-                motive_level: ml.unwrap_or_else(|| motive_level.clone()),
-                ty: y.unwrap_or_else(|| Rc::clone(ty)),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                motive: mo.unwrap_or_else(|| Rc::clone(motive)),
-                case: c.unwrap_or_else(|| Rc::clone(case)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-                proof: p.unwrap_or_else(|| Rc::clone(proof)),
-            })
-        }
-        Term::Case {
-            lhs_level,
-            rhs_level,
-            motive_level,
-            lhs,
-            rhs,
-            motive,
-            case_l,
-            case_r,
-            scrut,
-        } => {
-            let ll = map_level_opt(lhs_level, m, at);
-            let rl = map_level_opt(rhs_level, m, at);
-            let ml = map_level_opt(motive_level, m, at);
-            let l = sub_ty_opt(lhs, m, at);
-            let r = sub_ty_opt(rhs, m, at);
-            let mo = sub_ty_opt(motive, m, at + dep(0, 0, 1));
-            let cl = sub_tm_opt(case_l, m, at + dep(0, 0, 1));
-            let cr = sub_tm_opt(case_r, m, at + dep(0, 0, 1));
-            let s = sub_tm_opt(scrut, m, at);
-            if ll.is_none()
-                && rl.is_none()
-                && ml.is_none()
-                && l.is_none()
-                && r.is_none()
-                && mo.is_none()
-                && cl.is_none()
-                && cr.is_none()
-                && s.is_none()
-            {
-                return None;
-            }
-            Some(Term::Case {
-                lhs_level: ll.unwrap_or_else(|| lhs_level.clone()),
-                rhs_level: rl.unwrap_or_else(|| rhs_level.clone()),
-                motive_level: ml.unwrap_or_else(|| motive_level.clone()),
-                lhs: l.unwrap_or_else(|| Rc::clone(lhs)),
-                rhs: r.unwrap_or_else(|| Rc::clone(rhs)),
-                motive: mo.unwrap_or_else(|| Rc::clone(motive)),
-                case_l: cl.unwrap_or_else(|| Rc::clone(case_l)),
-                case_r: cr.unwrap_or_else(|| Rc::clone(case_r)),
-                scrut: s.unwrap_or_else(|| Rc::clone(scrut)),
-            })
-        }
-        Term::ElimNat { level, motive, base, step, scrut } => {
-            let lv = map_level_opt(level, m, at);
-            let mo = sub_ty_opt(motive, m, at + dep(0, 0, 1));
-            let b = sub_tm_opt(base, m, at);
-            let st = sub_tm_opt(step, m, at + dep(0, 0, 2));
-            let s = sub_tm_opt(scrut, m, at);
-            if lv.is_none() && mo.is_none() && b.is_none() && st.is_none() && s.is_none() {
-                return None;
-            }
-            Some(Term::ElimNat {
-                level: lv.unwrap_or_else(|| level.clone()),
-                motive: mo.unwrap_or_else(|| Rc::clone(motive)),
-                base: b.unwrap_or_else(|| Rc::clone(base)),
-                step: st.unwrap_or_else(|| Rc::clone(step)),
-                scrut: s.unwrap_or_else(|| Rc::clone(scrut)),
-            })
-        }
-        Term::GlobalTm { var, subst } if M::LOCAL_OP => {
-            map_subst_opt(subst, m, at).map(|subst| Term::GlobalTm { var: *var, subst })
-        }
-        Term::Corec { sig, carrier_level, carrier, step, index, seed } => {
-            let sg = sub_m_sig_opt(sig, m, at);
-            let cl = map_level_opt(carrier_level, m, at);
-            let ca = sub_ty_opt(carrier, m, at + dep(0, 0, 1));
-            let st = sub_tm_opt(step, m, at + dep(0, 0, 2));
-            let idx = sub_tm_opt(index, m, at);
-            let sd = sub_tm_opt(seed, m, at);
-            if sg.is_none()
-                && cl.is_none()
-                && ca.is_none()
-                && st.is_none()
-                && idx.is_none()
-                && sd.is_none()
-            {
-                return None;
-            }
-            Some(Term::Corec {
-                sig: sg.unwrap_or_else(|| Rc::clone(sig)),
-                carrier_level: cl.unwrap_or_else(|| carrier_level.clone()),
-                carrier: ca.unwrap_or_else(|| Rc::clone(carrier)),
-                step: st.unwrap_or_else(|| Rc::clone(step)),
-                index: idx.unwrap_or_else(|| Rc::clone(index)),
-                seed: sd.unwrap_or_else(|| Rc::clone(seed)),
-            })
-        }
-        Term::Out { sig, index, scrut } => {
-            let sg = sub_m_sig_opt(sig, m, at);
-            let idx = sub_tm_opt(index, m, at);
-            let s = sub_tm_opt(scrut, m, at);
-            if sg.is_none() && idx.is_none() && s.is_none() {
-                return None;
-            }
-            Some(Term::Out {
-                sig: sg.unwrap_or_else(|| Rc::clone(sig)),
-                index: idx.unwrap_or_else(|| Rc::clone(index)),
-                scrut: s.unwrap_or_else(|| Rc::clone(scrut)),
-            })
-        }
-        Term::Supi { sig, label, children } => {
-            let sg = sub_iwf_sig_opt(sig, m, at);
-            let l = sub_tm_opt(label, m, at);
-            let c = sub_tm_opt(children, m, at);
-            if sg.is_none() && l.is_none() && c.is_none() {
-                return None;
-            }
-            Some(Term::Supi {
-                sig: sg.unwrap_or_else(|| Rc::clone(sig)),
-                label: l.unwrap_or_else(|| Rc::clone(label)),
-                children: c.unwrap_or_else(|| Rc::clone(children)),
-            })
-        }
-        Term::ElimIWf { sig, motive_level, motive, step, index, scrut } => {
-            let sg = sub_iwf_sig_opt(sig, m, at);
-            let ml = map_level_opt(motive_level, m, at);
-            let mo = sub_ty_opt(motive, m, at + dep(0, 0, 2));
-            let st = sub_tm_opt(step, m, at + dep(0, 0, 3));
-            let idx = sub_tm_opt(index, m, at);
-            let s = sub_tm_opt(scrut, m, at);
-            if sg.is_none()
-                && ml.is_none()
-                && mo.is_none()
-                && st.is_none()
-                && idx.is_none()
-                && s.is_none()
-            {
-                return None;
-            }
-            Some(Term::ElimIWf {
-                sig: sg.unwrap_or_else(|| Rc::clone(sig)),
-                motive_level: ml.unwrap_or_else(|| motive_level.clone()),
-                motive: mo.unwrap_or_else(|| Rc::clone(motive)),
-                step: st.unwrap_or_else(|| Rc::clone(step)),
-                index: idx.unwrap_or_else(|| Rc::clone(index)),
-                scrut: s.unwrap_or_else(|| Rc::clone(scrut)),
-            })
-        }
-        _ => {
-            let before = *m.changes();
-            let mapped = map_term(t, m, at);
-            (*m.changes() != before).then_some(mapped)
-        }
-    }
+    map_term_around(t, m, at, &mut None)
 }
 
-fn map_term<M: Mapper>(t: &Term, m: &mut M, at: Depths) -> Term {
-    match t {
+/// [`map_term_opt`], with at most one spine child already mapped
+/// ([`MappedChild`], [`sub_tm_spine_opt`]).
+fn map_term_around<M: Mapper>(t: &Term, m: &mut M, at: Depths, mapped: &mut MappedChild<'_>) -> Option<Term> {
+    crate::shape::term_shape!(cow_match! { Term, t, m, at, mapped, {
+        Term::TmNat | Term::Zero | Term::NatLit(_) => None,
         // Reached for a root only: a variable below one is answered in
         // [`sub_tm_answered`], which keeps the mapper's node.
-        Term::Var(v) => match m.local_var(*v, at) {
-            None => Term::Var(*v),
-            Some(out) => {
-                m.note();
-                (*out).clone()
-            }
-        },
-        Term::TmNat => Term::TmNat,
-        Term::TmPi { dom_level, cod_level, dom, cod } => Term::TmPi {
-            dom_level: m.level(dom_level, at),
-            cod_level: m.level(cod_level, at),
-            dom: sub_tm(dom, m, at),
-            cod: sub_tm(cod, m, at + dep(0, 0, 1)),
-        },
-        Term::TmTy(l) => Term::TmTy(m.level(l, at)),
-        Term::TmId { level, ty, lhs, rhs } => Term::TmId {
-            level: m.level(level, at),
-            ty: sub_tm(ty, m, at),
-            lhs: sub_tm(lhs, m, at),
-            rhs: sub_tm(rhs, m, at),
-        },
-        Term::TmSEq { level, ty, lhs, rhs } => Term::TmSEq {
-            level: m.level(level, at),
-            ty: sub_tm(ty, m, at),
-            lhs: sub_tm(lhs, m, at),
-            rhs: sub_tm(rhs, m, at),
-        },
-        Term::TmSEmpty { level } => Term::TmSEmpty { level: m.level(level, at) },
-        Term::TmSquash { level, ty } => Term::TmSquash {
-            level: m.level(level, at),
-            ty: sub_tm(ty, m, at),
-        },
-        Term::TmSigma { fst_level, snd_level, fst, snd } => Term::TmSigma {
-            fst_level: m.level(fst_level, at),
-            snd_level: m.level(snd_level, at),
-            fst: sub_tm(fst, m, at),
-            snd: sub_tm(snd, m, at + dep(0, 0, 1)),
-        },
-        Term::TmUnit { level } => Term::TmUnit { level: m.level(level, at) },
-        Term::TmEmpty { level } => Term::TmEmpty { level: m.level(level, at) },
-        Term::TmSum { lhs_level, rhs_level, lhs, rhs } => Term::TmSum {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_tm(lhs, m, at),
-            rhs: sub_tm(rhs, m, at),
-        },
-        Term::TmW { shape_level, pos_level, shape, pos } => Term::TmW {
-            shape_level: m.level(shape_level, at),
-            pos_level: m.level(pos_level, at),
-            shape: sub_tm(shape, m, at),
-            pos: sub_tm(pos, m, at + dep(0, 0, 1)),
-        },
-        // Vec/Fin codes: the length is a term in the same scope (no binder);
-        // the Wf code's arity binds `x : El s`, like the type former's.
-        Term::TmVec { level, elem, len } => Term::TmVec {
-            level: m.level(level, at),
-            elem: sub_tm(elem, m, at),
-            len: sub_tm(len, m, at),
-        },
-        Term::TmFin { len } => Term::TmFin { len: sub_tm(len, m, at) },
-        Term::TmWf { level, shape, arity } => Term::TmWf {
-            level: m.level(level, at),
-            shape: sub_tm(shape, m, at),
-            arity: sub_tm(arity, m, at + dep(0, 0, 1)),
-        },
-        Term::TmDVec { level, len, fam } => Term::TmDVec {
-            level: m.level(level, at),
-            len: sub_tm(len, m, at),
-            fam: sub_tm(fam, m, at + dep(0, 0, 1)),
-        },
-        Term::TmIWf { level, idx_level, idx, shape, arity, out, child, index } => Term::TmIWf {
-            level: m.level(level, at),
-            idx_level: m.level(idx_level, at),
-            idx: sub_tm(idx, m, at),
-            shape: sub_tm(shape, m, at),
-            arity: sub_tm(arity, m, at + dep(0, 0, 1)),
-            out: sub_tm(out, m, at + dep(0, 0, 1)),
-            child: sub_tm(child, m, at + dep(0, 0, 2)),
-            index: sub_tm(index, m, at),
-        },
-        Term::TmM { level, pos_level, idx_level, idx, shape, pos, next, index } => Term::TmM {
-            level: m.level(level, at),
-            pos_level: m.level(pos_level, at),
-            idx_level: m.level(idx_level, at),
-            idx: sub_tm(idx, m, at),
-            shape: sub_tm(shape, m, at + dep(0, 0, 1)),
-            pos: sub_tm(pos, m, at + dep(0, 0, 2)),
-            next: sub_tm(next, m, at + dep(0, 0, 3)),
-            index: sub_tm(index, m, at),
-        },
-        Term::Zero => Term::Zero,
-        Term::NatLit(n) => Term::NatLit(n.clone()),
-        Term::Succ(t) => Term::Succ(sub_tm(t, m, at)),
-        Term::ElimNat { level, motive, base, step, scrut } => Term::ElimNat {
-            level: m.level(level, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            base: sub_tm(base, m, at),
-            step: sub_tm(step, m, at + dep(0, 0, 2)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::Refl { level, ty, tm } => Term::Refl {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-            tm: sub_tm(tm, m, at),
-        },
-        Term::J { ty_level, motive_level, ty, lhs, motive, case, rhs, proof } => Term::J {
-            ty_level: m.level(ty_level, at),
-            motive_level: m.level(motive_level, at),
-            ty: sub_ty(ty, m, at),
-            lhs: sub_tm(lhs, m, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 2)),
-            case: sub_tm(case, m, at),
-            rhs: sub_tm(rhs, m, at),
-            proof: sub_tm(proof, m, at),
-        },
-        Term::SRefl { level, ty, tm } => Term::SRefl {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-            tm: sub_tm(tm, m, at),
-        },
-        Term::Squash { level, ty, tm } => Term::Squash {
-            level: m.level(level, at),
-            ty: sub_ty(ty, m, at),
-            tm: sub_tm(tm, m, at),
-        },
-        Term::ElimSEmpty { level, scrut_level, motive, scrut } => Term::ElimSEmpty {
-            level: m.level(level, at),
-            scrut_level: m.level(scrut_level, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::ElimSquash { src_level, dst_level, src_ty, motive, case, scrut } => {
-            Term::ElimSquash {
-                src_level: m.level(src_level, at),
-                dst_level: m.level(dst_level, at),
-                src_ty: sub_ty(src_ty, m, at),
-                motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-                case: sub_tm(case, m, at + dep(0, 0, 1)),
-                scrut: sub_tm(scrut, m, at),
-            }
+        Term::Var(v) => {
+            let out = m.local_var(*v, at)?;
+            m.note();
+            Some((*out).clone())
         }
-        Term::UnsquashEmpty { level, scrut } => Term::UnsquashEmpty {
-            level: m.level(level, at),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => Term::Pair {
-            fst_level: m.level(fst_level, at),
-            snd_level: m.level(snd_level, at),
-            fst_ty: sub_ty(fst_ty, m, at),
-            snd_ty: sub_ty(snd_ty, m, at + dep(0, 0, 1)),
-            fst: sub_tm(fst, m, at),
-            snd: sub_tm(snd, m, at),
-        },
-        Term::VecLit { level, elem, zero, one, width, bits } => Term::VecLit {
-            level: m.level(level, at),
-            elem: sub_ty(elem, m, at),
-            zero: sub_tm(zero, m, at),
-            one: sub_tm(one, m, at),
-            width: *width,
-            bits: *bits,
-        },
-        // The live elements, mapped in a loop; an unchanged array is kept.
+        Term::TmTy(l) => map_level_opt(l, m, at).map(Term::TmTy),
+        Term::Succ(n) => spine_tm_opt(n, m, at, mapped).map(Term::Succ),
+        Term::BoxTy(t) => other_ty_opt(t, m, at).map(Term::BoxTy),
+        Term::BoxTm(t) => other_tm_opt(t, m, at).map(Term::BoxTm),
+        Term::GlobalTm { var, subst } => global_tm_opt(*var, subst, m, at),
+        // The live elements, mapped in a loop; an unchanged array is kept,
+        // window and all, and a changed one starts at its first live
+        // element.
         Term::VecItems { level, elem, items, from } => {
             let live = items.get(*from as usize..).unwrap_or(&[]);
-            let mapped: Vec<Rc<Term>> = live.iter().map(|item| sub_tm(item, m, at)).collect();
-            let same = mapped.iter().zip(live).all(|(a, b)| Rc::ptr_eq(a, b));
-            Term::VecItems {
-                level: m.level(level, at),
-                elem: sub_ty(elem, m, at),
-                items: if same { std::sync::Arc::clone(items) } else { mapped.into() },
-                from: if same { *from } else { 0 },
+            let new_items = sub_tms_opt(live, m, at);
+            let new_level = map_level_opt(level, m, at);
+            let new_elem = sub_ty_opt(elem, m, at);
+            if new_items.is_none() && new_level.is_none() && new_elem.is_none() {
+                None
+            } else {
+                Some(Term::VecItems {
+                    level: new_level.unwrap_or_else(|| level.clone()),
+                    elem: new_elem.unwrap_or_else(|| Rc::clone(elem)),
+                    from: if new_items.is_some() { 0 } else { *from },
+                    items: match new_items {
+                        Some(new_items) => new_items.into(),
+                        None => std::sync::Arc::clone(items),
+                    },
+                })
             }
         }
-        Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair } => Term::Fst {
-            fst_level: m.level(fst_level, at),
-            snd_level: m.level(snd_level, at),
-            fst_ty: sub_ty(fst_ty, m, at),
-            snd_ty: sub_ty(snd_ty, m, at + dep(0, 0, 1)),
-            pair: sub_tm(pair, m, at),
-        },
-        Term::Snd { fst_level, snd_level, fst_ty, snd_ty, pair } => Term::Snd {
-            fst_level: m.level(fst_level, at),
-            snd_level: m.level(snd_level, at),
-            fst_ty: sub_ty(fst_ty, m, at),
-            snd_ty: sub_ty(snd_ty, m, at + dep(0, 0, 1)),
-            pair: sub_tm(pair, m, at),
-        },
-
-        // The checked spellings (docs/elaborator/intro-by-type-design.md): one type
-        // annotation each and **no binder in it** — `snd_ty` bound one, `T`
-        // binds none — so every walker here loses the `dep(0, 0, 1)` its
-        // component sibling needs.
-        Term::PairAt { ty, fst, snd } => Term::PairAt {
-            ty: ty.as_ref().map(|t| sub_ty(t, m, at)),
-            fst: sub_tm(fst, m, at),
-            snd: sub_tm(snd, m, at),
-        },
-        Term::InlAt { ty, val } => Term::InlAt {
-            ty: ty.as_ref().map(|t| sub_ty(t, m, at)),
-            val: sub_tm(val, m, at),
-        },
-        Term::InrAt { ty, val } => Term::InrAt {
-            ty: ty.as_ref().map(|t| sub_ty(t, m, at)),
-            val: sub_tm(val, m, at),
-        },
-        Term::FstAt { pair } => Term::FstAt { pair: sub_tm(pair, m, at) },
-        Term::SndAt { pair } => Term::SndAt { pair: sub_tm(pair, m, at) },
-        Term::AppAt { fun, arg } => Term::AppAt { fun: sub_tm(fun, m, at), arg: sub_tm(arg, m, at) },
-        Term::Triv { level } => Term::Triv { level: m.level(level, at) },
-        Term::ElimEmpty { level, scrut_level, motive, scrut } => Term::ElimEmpty {
-            level: m.level(level, at),
-            scrut_level: m.level(scrut_level, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => Term::Inl {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-            val: sub_tm(val, m, at),
-        },
-        Term::Inr { lhs_level, rhs_level, lhs, rhs, val } => Term::Inr {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-            val: sub_tm(val, m, at),
-        },
-        Term::Case {
-            lhs_level,
-            rhs_level,
-            motive_level,
-            lhs,
-            rhs,
-            motive,
-            case_l,
-            case_r,
-            scrut,
-        } => Term::Case {
-            lhs_level: m.level(lhs_level, at),
-            rhs_level: m.level(rhs_level, at),
-            motive_level: m.level(motive_level, at),
-            lhs: sub_ty(lhs, m, at),
-            rhs: sub_ty(rhs, m, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            case_l: sub_tm(case_l, m, at + dep(0, 0, 1)),
-            case_r: sub_tm(case_r, m, at + dep(0, 0, 1)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Term::Sup {
-            shape_level: m.level(shape_level, at),
-            pos_level: m.level(pos_level, at),
-            shape_ty: sub_ty(shape_ty, m, at),
-            pos_ty: sub_ty(pos_ty, m, at + dep(0, 0, 1)),
-            label: sub_tm(label, m, at),
-            children: sub_tm(children, m, at),
-        },
-        Term::ElimW {
-            shape_level,
-            pos_level,
-            motive_level,
-            shape,
-            pos,
-            motive,
-            step,
-            scrut,
-        } => Term::ElimW {
-            shape_level: m.level(shape_level, at),
-            pos_level: m.level(pos_level, at),
-            motive_level: m.level(motive_level, at),
-            shape: sub_ty(shape, m, at),
-            pos: sub_ty(pos, m, at + dep(0, 0, 1)),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            step: sub_tm(step, m, at + dep(0, 0, 3)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        // sup_f / elim_Wf: `arity` binds `x : S`, `motive` binds `z : Wf`,
-        // and the step binds three (a, cs, ih) — same depths as `elim_W`'s.
-        Term::Supf { level, shape, arity, label, children } => Term::Supf {
-            level: m.level(level, at),
-            shape: sub_ty(shape, m, at),
-            arity: sub_tm(arity, m, at + dep(0, 0, 1)),
-            label: sub_tm(label, m, at),
-            children: sub_tm(children, m, at),
-        },
-        Term::ElimWf { level, motive_level, shape, arity, motive, step, scrut } => Term::ElimWf {
-            level: m.level(level, at),
-            motive_level: m.level(motive_level, at),
-            shape: sub_ty(shape, m, at),
-            arity: sub_tm(arity, m, at + dep(0, 0, 1)),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            step: sub_tm(step, m, at + dep(0, 0, 3)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        // sup_i / elim_IWf: the signature as `IWf`'s; the motive binds
-        // `j, z`, the step `a, cs, ih`.
-        Term::Supi { sig, label, children } => Term::Supi {
-            sig: sub_iwf_sig(sig, m, at),
-            label: sub_tm(label, m, at),
-            children: sub_tm(children, m, at),
-        },
-        Term::ElimIWf { sig, motive_level, motive, step, index, scrut } => Term::ElimIWf {
-            sig: sub_iwf_sig(sig, m, at),
-            motive_level: m.level(motive_level, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 2)),
-            step: sub_tm(step, m, at + dep(0, 0, 3)),
-            index: sub_tm(index, m, at),
-            scrut: sub_tm(scrut, m, at),
-        },
-        // corec / out: the signature as `M`'s; the carrier binds `i`, the
-        // step `i, x`.
-        Term::Corec { sig, carrier_level, carrier, step, index, seed } => Term::Corec {
-            sig: sub_m_sig(sig, m, at),
-            carrier_level: m.level(carrier_level, at),
-            carrier: sub_ty(carrier, m, at + dep(0, 0, 1)),
-            step: sub_tm(step, m, at + dep(0, 0, 2)),
-            index: sub_tm(index, m, at),
-            seed: sub_tm(seed, m, at),
-        },
-        Term::Out { sig, index, scrut } => Term::Out {
-            sig: sub_m_sig(sig, m, at),
-            index: sub_tm(index, m, at),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::Lam { dom_level, cod_level, dom, body } => Term::Lam {
-            dom_level: m.level(dom_level, at),
-            cod_level: m.level(cod_level, at),
-            dom: sub_ty(dom, m, at),
-            body: sub_tm(body, m, at + dep(0, 0, 1)),
-        },
-        Term::App { fun, dom_level, cod_level, dom, cod, arg } => Term::App {
-            fun: sub_tm(fun, m, at),
-            dom_level: m.level(dom_level, at),
-            cod_level: m.level(cod_level, at),
-            dom: sub_ty(dom, m, at),
-            cod: sub_ty(cod, m, at + dep(0, 0, 1)),
-            arg: sub_tm(arg, m, at),
-        },
-        Term::ULam { num_vars, level, body } => Term::ULam {
-            num_vars: *num_vars,
-            level: m.level(level, at + dep(*num_vars, 0, 0)),
-            body: sub_tm(body, m, at + dep(*num_vars, 0, 0)),
-        },
-        Term::UApp { fun, levels } => Term::UApp {
-            fun: sub_tm(fun, m, at),
-            levels: levels.iter().map(|l| m.level(l, at)).collect(),
-        },
-        Term::GlobalTm { var, subst } => {
-            let subst = map_subst(subst, m, at);
-            m.global_tm(*var, subst, at)
-        }
-        Term::CtxLam { level, body } => Term::CtxLam {
-            level: m.level(level, at),
-            body: sub_tm(body, m, at + dep(0, 1, 0)),
-        },
-        Term::CtxApp { fun, ctx } => Term::CtxApp {
-            fun: sub_tm(fun, m, at),
-            ctx: other_ctx(ctx, m, at),
-        },
-        Term::TyLam { ctx, arg_level, body_level, body } => Term::TyLam {
-            ctx: other_ctx(ctx, m, at),
-            arg_level: m.level(arg_level, at),
-            body_level: m.level(body_level, at),
-            body: sub_tm(body, m, at + dep(0, 1, 0)),
-        },
-        Term::TyApp { fun, arg } => Term::TyApp {
-            fun: sub_tm(fun, m, at),
-            arg: other_ty(arg, m, at),
-        },
-        Term::BoxTy(t) => Term::BoxTy(other_ty(t, m, at)),
-        Term::BoxTm(t) => Term::BoxTm(other_tm(t, m, at)),
-        Term::LetBoxTy { motive_level, code_level, ctx, motive, body, scrut } => Term::LetBoxTy {
-            motive_level: m.level(motive_level, at),
-            code_level: m.level(code_level, at),
-            ctx: other_ctx(ctx, m, at),
-            motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-            body: sub_tm(body, m, at + dep(0, 1, 0)),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::LetBoxTm { motive_level, code_level, ctx, ty, motive, body, scrut } => {
-            Term::LetBoxTm {
-                motive_level: m.level(motive_level, at),
-                code_level: m.level(code_level, at),
-                ctx: other_ctx(ctx, m, at),
-                ty: other_ty(ty, m, at),
-                motive: sub_ty(motive, m, at + dep(0, 0, 1)),
-                body: sub_tm(body, m, at + dep(0, 1, 0)),
-                scrut: sub_tm(scrut, m, at),
-            }
-        }
-        Term::ElimCodeTy {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            scrut,
-        } => Term::ElimCodeTy {
-            ty_motive_level: m.level(ty_motive_level, at),
-            tm_motive_level: m.level(tm_motive_level, at),
-            motives: sub_motives(motives, m, at),
-            branches: sub_branches(branches, m, at),
-            code_level: m.level(code_level, at),
-            ctx: other_ctx(ctx, m, at),
-            scrut: sub_tm(scrut, m, at),
-        },
-        Term::ElimCodeTm {
-            ty_motive_level,
-            tm_motive_level,
-            motives,
-            branches,
-            code_level,
-            ctx,
-            ty,
-            scrut,
-        } => Term::ElimCodeTm {
-            ty_motive_level: m.level(ty_motive_level, at),
-            tm_motive_level: m.level(tm_motive_level, at),
-            motives: sub_motives(motives, m, at),
-            branches: sub_branches(branches, m, at),
-            code_level: m.level(code_level, at),
-            ctx: other_ctx(ctx, m, at),
-            ty: other_ty(ty, m, at),
-            scrut: sub_tm(scrut, m, at),
-        },
-    }
+    } })
 }
 
-/// Motive telescopes (ch. 04): `(ℓ, g, x_T. M_Typ)` and
-/// `(ℓ, g, U_T, x_t. M_Trm)`.
+/// [`map_term_opt`] for a caller that holds the term by value and wants one
+/// back: a copy of the root when nothing changed (its children shared).
+fn map_term<M: Mapper>(t: &Term, m: &mut M, at: Depths) -> Term {
+    map_term_opt(t, m, at).unwrap_or_else(|| t.clone())
+}
+
+/// `U^δ`: δ mapped, then the reference itself by the mapper's hook, which
+/// the local operations do not have.
+fn global_ty_opt<M: Mapper>(var: GlobalVar, subst: &LocalSubst, m: &mut M, at: Depths) -> Option<Type> {
+    let mapped = map_subst_opt(subst, m, at);
+    if M::LOCAL_OP {
+        return mapped.map(|subst| Type::GlobalTy { var, subst });
+    }
+    let before = *m.changes();
+    let subst_changed = mapped.is_some();
+    let out = m.global_ty(var, mapped.unwrap_or_else(|| subst.clone()), at);
+    (subst_changed || *m.changes() != before).then_some(out)
+}
+
+/// `u^δ`, as [`global_ty_opt`].
+fn global_tm_opt<M: Mapper>(var: GlobalVar, subst: &LocalSubst, m: &mut M, at: Depths) -> Option<Term> {
+    let mapped = map_subst_opt(subst, m, at);
+    if M::LOCAL_OP {
+        return mapped.map(|subst| Term::GlobalTm { var, subst });
+    }
+    let before = *m.changes();
+    let subst_changed = mapped.is_some();
+    let out = m.global_tm(var, mapped.unwrap_or_else(|| subst.clone()), at);
+    (subst_changed || *m.changes() != before).then_some(out)
+}
+
+/// [`map_motives_opt`] and [`map_branches_opt`] for a caller that wants the
+/// tables by value.
 fn map_motives<M: Mapper>(mo: &Motives, m: &mut M, at: Depths) -> Motives {
-    Motives {
-        ty_motive: sub_ty(&mo.ty_motive, m, at + dep(1, 1, 1)),
-        tm_motive: sub_ty(&mo.tm_motive, m, at + dep(1, 2, 1)),
-    }
+    map_motives_opt(mo, m, at).unwrap_or_else(|| mo.clone())
 }
 
-/// Branch telescopes (ch. 04); the `dep(univ, global, local)` increments
-/// must match the telescopes documented on [`Branches`].
 fn map_branches<M: Mapper>(b: &Branches, m: &mut M, at: Depths) -> Branches {
-    let terms = rec::branch_terms(b);
-    rec::branches_from(std::array::from_fn(|i| {
-        let (univ, global, local) = rec::BRANCH_DEPTHS[i];
-        sub_tm(terms[i], m, at + dep(univ, global, local))
-    }))
+    map_branches_opt(b, m, at).unwrap_or_else(|| b.clone())
+}
+
+/// A local context: its base by the mapper's hook, which may splice entries
+/// in front of the context's own, then each entry. `None` when nothing
+/// changed; the entries before the first that did are the context's own
+/// spine.
+fn map_ctx_opt<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> Option<LocalCtx> {
+    let before = *m.changes();
+    let (base, spliced) = m.ctx_base(c.base, at);
+    let mut out = (*m.changes() != before || !spliced.is_empty()).then_some(spliced);
+    for (i, e) in c.entries.iter().enumerate() {
+        let ty = sub_ty_opt(&e.ty, m, at);
+        let level = map_level_opt(&e.level, m, at);
+        if out.is_none() && (ty.is_some() || level.is_some()) {
+            out = Some(c.entries.prefix(i));
+        }
+        if let Some(entries) = &mut out {
+            entries.push(CtxEntry {
+                ty: ty.unwrap_or_else(|| Rc::clone(&e.ty)),
+                level: level.unwrap_or_else(|| e.level.clone()),
+            });
+        }
+    }
+    out.map(|entries| LocalCtx { base, entries })
 }
 
 fn map_ctx<M: Mapper>(c: &LocalCtx, m: &mut M, at: Depths) -> LocalCtx {
-    let (base, mut entries) = m.ctx_base(c.base, at);
-    entries.extend(c.entries.iter().map(|e| CtxEntry {
-        ty: sub_ty(&e.ty, m, at),
-        level: m.level(&e.level, at),
-    }));
-    LocalCtx { base, entries }
+    map_ctx_opt(c, m, at).unwrap_or_else(|| c.clone())
 }
 
+/// A local substitution: its tail by the mapper's hook, which may splice
+/// terms in front of the substitution's own, then each payload. `None` when
+/// nothing changed.
 fn map_subst_opt<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> Option<LocalSubst> {
     let before = *m.changes();
     let (tail, mut prefix) = m.tail(s.tail, at);
     let tail_changed = *m.changes() != before;
     if !tail_changed && prefix.is_empty() {
-        for (i, t) in s.terms.iter().enumerate() {
-            if let Some(nt) = sub_tm_opt(t, m, at) {
-                let mut terms = Vec::with_capacity(s.terms.len());
-                terms.extend(s.terms[..i].iter().cloned());
-                terms.push(nt);
-                for rest in &s.terms[i + 1..] {
-                    terms.push(sub_tm(rest, m, at));
-                }
-                return Some(LocalSubst { tail, terms });
-            }
-        }
-        return None;
+        return sub_tms_opt(&s.terms, m, at).map(|terms| LocalSubst { tail, terms });
     }
     prefix.reserve(s.terms.len());
     for t in &s.terms {
@@ -2188,10 +1130,7 @@ fn map_subst_opt<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> Option<Loc
 }
 
 fn map_subst<M: Mapper>(s: &LocalSubst, m: &mut M, at: Depths) -> LocalSubst {
-    let (tail, mut terms) = m.tail(s.tail, at);
-    terms.reserve(s.terms.len());
-    terms.extend(s.terms.iter().map(|t| sub_tm(t, m, at)));
-    LocalSubst { tail, terms }
+    map_subst_opt(s, m, at).unwrap_or_else(|| s.clone())
 }
 
 // ---------------------------------------------------------------------------
