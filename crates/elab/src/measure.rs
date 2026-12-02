@@ -2613,6 +2613,7 @@ impl<'a> Rewrite<'a> {
                 }
             }
             Pat::Named { pat, .. } => self.bind_pat(pat, None),
+            Pat::Rest { .. } => {}
         }
     }
 
@@ -3240,7 +3241,7 @@ fn pattern_expr(a: &Arm, span: Span) -> Option<Expr> {
                 },
                 span,
             },
-            Pat::Named { .. } => return None,
+            Pat::Named { .. } | Pat::Rest { .. } => return None,
         })
     }
     let args = a
@@ -3319,6 +3320,7 @@ pub(crate) fn pat_names(p: &Pat, out: &mut Vec<String>) {
         Pat::Var { name, .. } => out.push(name.clone()),
         Pat::Ctor { args, .. } => args.iter().for_each(|a| pat_names(a, out)),
         Pat::Named { pat, .. } => pat_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 

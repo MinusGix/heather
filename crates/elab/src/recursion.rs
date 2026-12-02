@@ -530,6 +530,7 @@ fn pattern_names(pat: &heather_syntax::Pat, out: &mut Vec<String>) {
         Pat::Var { name, .. } => out.push(name.clone()),
         Pat::Ctor { args, .. } => args.iter().for_each(|p| pattern_names(p, out)),
         Pat::Named { pat, .. } => pattern_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 

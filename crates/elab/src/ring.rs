@@ -376,6 +376,17 @@ struct Equation {
     rhs: Rc<Term>,
 }
 
+/// Whether `fact` is an equation `ring` can combine toward `goal`: both
+/// read as equations at `Int` or `Nat`, at the same one. What the `RingEq`
+/// host request keeps of the facts a tactic offers (`Host::arith_request`),
+/// since `ring(h, …)` refuses a hypothesis at another carrier.
+pub(crate) fn fact_fits(elab: &Elaborator, cx: &Cx, goal: &Type, fact: &Type) -> bool {
+    match (equation(elab, cx, goal), equation(elab, cx, fact)) {
+        (Some(g), Some(f)) => g.carrier == f.carrier,
+        _ => false,
+    }
+}
+
 /// `ty` as an equation at `Int` or `Nat`, unfolding a defined proposition
 /// (`x ≈ y` at `Rat`) to the `Id` it stands for.
 fn equation(elab: &Elaborator, cx: &Cx, ty: &Type) -> Option<Equation> {

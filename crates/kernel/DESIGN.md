@@ -801,6 +801,12 @@ paper too).
   passed to the judgment, those equalities make `open_ty` or `open_tm`
   produce identical syntax, so this is syntactic reflexivity and not a new
   conversion rule: evaluation is a function of the (environment, body) pair.
+  The same holds one weakening apart (`values.rs` `weakened_identity`): an
+  environment extended by `k` innermost entries, read by the other body
+  shifted past them above the pending binders, answers every lookup the
+  shorter pair makes, so the two closures are one value — what
+  `(λm. m = w + 1)(t)`, reading `w↑` in `ρ, t`, is against `w` read in `ρ`
+  (`issues/exists-chain-projection-types-copied.md`).
   The scope pair is load-bearing: one closure read with different pending
   binders need not denote the same object. The syntax oracle takes the
   corresponding pointer-identity shortcuts. At public roots, type conversion
@@ -1118,6 +1124,10 @@ paper too).
   lets an indexed family's index functions be judged once rather than once
   per level of every case tree whose motive carries them
   (`issues/indexed-family-recursion-gate-cost.md`).
+  The λ rule's extension `Γ, x : A` is interned per gate on (Γ's identity,
+  the domain node, its level), so one shared `λ` met on two paths is checked
+  in one scope and its body hits the memo the second time
+  (`issues/exists-chain-projection-types-copied.md`).
 
 ## Representation
 

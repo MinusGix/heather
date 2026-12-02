@@ -1,0 +1,103 @@
+// Probes of partial and punning field patterns, and punning in record
+// literals and updates (docs/language/matching/named-patterns-by-field-design.md §5,
+// docs/language/surface-records.md §6.3): `C { f, g := p, .. }`, `C(p, ..)`,
+// `C(.., q)`, `C(f := p, ..)`, `let { f, .. } = e;`, `R { f, g: e }` and
+// `s with { f, g = e }`. Tests, not library: nothing outside lib/_tests
+// imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list;
+
+inductive Mode { Reading, Writing, Idle }
+
+record VEnt { id: Nat, obj: Nat, mode: Mode, size: Nat, tag: Bool }
+
+inductive Shape { Circle(r: Nat), Rect(w: Nat, h: Nat), Tri(a: Nat, b: Nat, c: Nat) }
+
+// Braced: a punned field, a constructor subpattern, and `..` for the rest.
+fn writing_obj(v: VEnt) → Nat {
+    match v { VEnt { obj, mode := Writing, .. } => obj, VEnt { .. } => 0 }
+}
+theorem writing_obj_writing(): writing_obj(VEnt(1, 7, Writing, 3, True)) = 7 { refl }
+theorem writing_obj_reading(): writing_obj(VEnt(1, 7, Reading, 3, True)) = 0 { refl }
+
+// The braced pattern is the positional one it abbreviates, at a neutral record.
+fn writing_obj_positional(v: VEnt) → Nat {
+    match v { VEnt(_, o, Writing, _, _) => o, VEnt(_, _, _, _, _) => 0 }
+}
+theorem braced_is_positional(v: VEnt): writing_obj(v) = writing_obj_positional(v) { refl }
+
+// Written field order is free, and a braced pattern may omit fields without
+// `..`, as a named one may (`..` only says so).
+fn size_and_obj(v: VEnt) → Nat { match v { VEnt { size, obj } => size + obj } }
+theorem size_and_obj_value(): size_and_obj(VEnt(0, 2, Idle, 5, False)) = 7 { refl }
+
+// Positional `..`: trailing, leading and in the middle, beside named `..`.
+fn side(s: Shape) → Nat {
+    match s { Circle(..) => 0, Rect(w, ..) => w, Tri(a, .., c) => a + c }
+}
+fn last_side(s: Shape) → Nat {
+    match s { Circle(r, ..) => r, Rect(h := x, ..) => x, Tri(.., c) => c }
+}
+theorem side_circle(): side(Circle(4)) = 0 { refl }
+theorem side_rect(): side(Rect(2, 9)) = 2 { refl }
+theorem side_tri(): side(Tri(1, 2, 3)) = 4 { refl }
+theorem last_side_rect(): last_side(Rect(2, 9)) = 9 { refl }
+theorem last_side_tri(): last_side(Tri(1, 2, 3)) = 3 { refl }
+
+// `..` standing for zero fields is accepted at every position.
+fn rect_area(s: Shape) → Nat { match s { Rect(w, h, ..) => w * h, Tri(.., a, b, c) => a + b + c, _ => 0 } }
+theorem rect_area_value(): rect_area(Rect(3, 4)) = 12 { refl }
+
+// Nested: a braced record pattern inside a list pattern's head.
+fn first_writing(vs: List<VEnt>) → Nat {
+    match vs { Cons(VEnt { obj, mode := Writing, .. }, _) => obj, _ => 0 }
+}
+theorem first_writing_value(): first_writing([VEnt(0, 8, Writing, 0, True)]) = 8 { refl }
+theorem first_writing_idle(): first_writing([VEnt(0, 8, Idle, 0, True)]) = 0 { refl }
+
+// `if let` takes the braced form.
+fn writing_size(v: VEnt) → Nat {
+    if let VEnt { mode := Writing, size, .. } = v { size } else { 0 }
+}
+theorem writing_size_value(): writing_size(VEnt(0, 0, Writing, 6, True)) = 6 { refl }
+
+// Record `let` with an explicit `..`: still projections, so η holds.
+fn obj_of(v: VEnt) → Nat { let { obj, .. } = v; obj }
+theorem obj_of_is_projection(v: VEnt): obj_of(v) = v.obj { refl }
+
+// Punning in a literal and in an update.
+fn opened(obj: Nat, size: Nat) → VEnt { VEnt { id: 0, obj, mode: Idle, size, tag: False } }
+theorem opened_is_positional(o: Nat, s: Nat): opened(o, s) = VEnt(0, o, Idle, s, False) { refl }
+
+fn resized(v: VEnt, size: Nat, tag: Bool) → VEnt { v with { size, tag } }
+theorem resized_size(v: VEnt, n: Nat, b: Bool): resized(v, n, b).size = n { refl }
+theorem resized_keeps(v: VEnt, n: Nat, b: Bool): resized(v, n, b).obj = v.obj { refl }
+fn retagged(v: VEnt, tag: Bool) → VEnt { v with { tag, mode = Idle } }
+theorem retagged_mode(v: VEnt, b: Bool): retagged(v, b).mode = Idle { refl }
+
+// Refusals.
+
+// expect-error: writes 3 field(s) besides `..`, and `Rect` has 2
+fn too_many(s: Shape) → Nat { match s { Rect(a, b, c, ..) => a, _ => 0 } }
+
+// expect-error: `..` may appear once
+fn rest_twice(s: Shape) → Nat { match s { Tri(a, .., ..) => a, _ => 0 } }
+
+// expect-error: `VEnt` has no field `nope`
+fn unknown_field(v: VEnt) → Nat { match v { VEnt { nope, .. } => nope } }
+
+// expect-error: field `obj` appears twice
+fn twice(v: VEnt) → Nat { match v { VEnt { obj, obj := o, .. } => o } }
+
+// expect-error: `..` needs `Succ`'s declared field list
+fn pred_rest(n: Nat) → Nat { match n { Zero => 0, Succ(..) => 1 } }
+
+// expect-error: cannot mix positional binders
+fn mixed(s: Shape) → Nat { match s { Rect(w, h := x, ..) => w, _ => 0 } }
+
+// A deep pattern in an `if let` on a parameter is refused only where the
+// branch calls the declaration itself (the termination guard reads the arm
+// binder); `writing_size` above has no self-call and is accepted.
+// expect-error: a deep pattern is not available in this `if let`
+fn count_writing(vs: List<VEnt>) → Nat {
+    if let Cons(VEnt { mode := Writing, .. }, rest) = vs { count_writing(rest) + 1 } else { 0 }
+}

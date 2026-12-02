@@ -1,6 +1,6 @@
 ---
 title: Close a record update's moved fields from bridges (`.. := t` or `frame`)
-status: open
+status: closed
 labels: [tactics,ergonomics,records]
 area: tactics
 created: 2026-12-01
@@ -25,3 +25,7 @@ that walks the unwritten fields of the expected record, runs `t` at each with
 `st.f` and the bridges in scope, and reports the fields it could not close by
 name. [[grind-premise-tactic]]'s `complete(t)` is the right guard for "a field
 closed by a tactic that left a hole".
+
+## Log
+
+- 2026-12-01: Implemented as the update's rest closer `st with { f = v, .. := t }` (docs/language/surface-records.md §6.5): each unwritten field is kept as `st.f` where that converts to the field's type at the expected instance, and closed by `t` otherwise, with the old value bound under the field's name (an alias: `omega` reads it, `omega_only(f, …)` lists it). A field `t` does not close is refused by name ("`.. := …` does not close `b4`, whose type moved from `st`'s to `bn < 4`: …"); in inference position the closer is refused. The `frame(st, [bridges], t)` tactic was not built: the elaborator already decides each field where the literal checks it (§6.5 says why). `WordMap::shift_skip` now writes only `cross`; its other four written fields are `.. := omega(nj, cn, dl, before_z)`, kernel work about the hand-written version's. Probes and refusals: lib/_tests/std/core/record_update_rest_tests.hthr. Tree-sitter grammar and formatter updated. Found on the way: [[runtime-link-fuel-after-record-match-aliasing]] (stored_words fails at the integration head, blocking word_map_laws; this round's client was checked on a binary with ce6608254's crates diff reverted).

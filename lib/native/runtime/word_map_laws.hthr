@@ -915,10 +915,11 @@ theorem WordMap::shift_skip(o: WordMap, k: u64, i0, z: Nat, m: WordMap, i, j, l:
     let jz: (¬(j = z)) = λ e => occupied(trans(cong_fn(λ (q: Nat) => m.key(q), e), st.gap));
     let before_z: (((j + 4 - i0) % 4) < ((z + 4 - i0) % 4)) = omega(st.ahead, jz, st.j4, st.z4, st.i04);
     let cn = WordMap::count_next(i0, j, jn, z, st.i04, st.j4, st.z4, nj, before_z);
-    // Only the slot and the steps left changed; every other field is `st`'s
-    // (a record update at the next instance of the invariant).
+    // Only the slot and the steps left changed: every field that does not
+    // mention them is `st`'s (a record update at the next instance of the
+    // invariant), and of those that do, all but `cross` follow by `omega`
+    // from their old value and the step's count.
     st with {
-        j4 = omega(nj), steps = omega(cn, st.steps, dl), hole = omega(cn, st.hole), ahead = omega(cn, before_z),
         cross = λ s x s4 si a xnz before => match Nat::eq_dec(s, j) {
             Inl(sj) => {
                 let xj: (m.key(j) = x) = trans(cong_fn(λ (q: Nat) => m.key(q), sym(sj)), a);
@@ -928,6 +929,7 @@ theorem WordMap::shift_skip(o: WordMap, k: u64, i0, z: Nat, m: WordMap, i, j, l:
             },
             Inr(other) => omega(st.i04, s4, st.j4, cn, other, st.cross(s, x, s4, si, a, xnz, before)),
         },
+        .. := omega(nj, cn, dl, before_z),
     }
 }
 

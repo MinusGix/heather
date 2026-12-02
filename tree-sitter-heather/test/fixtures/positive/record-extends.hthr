@@ -1,0 +1,3 @@
+// Record composition by flattening (docs/language/surface-records.md §6.4).
+record Region extends Frame, Budget { top: Nat }
+record Tagged<A>(n: Nat) extends Pair<A>, Bounded(n), Frame as spare { tag: A }

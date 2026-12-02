@@ -1759,6 +1759,7 @@ fn pat_names(p: &Pat, out: &mut Vec<String>) {
             }
         }
         Pat::Named { pat, .. } => pat_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 

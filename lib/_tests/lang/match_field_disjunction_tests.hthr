@@ -1,0 +1,26 @@
+// A `match` on a record's field refines a goal that reaches that field only
+// through a definition's body, when the goal is a disjunction of facts about
+// the call (issues/match-on-named-field-accepts-unrefined-arm.md): the
+// motive's last rung reads the goal reduced, and a `∨` reduces to a sum of
+// its constructors' payloads, which it now reads below. Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import nat; import int;
+
+record Signed { neg: Bool, mag: Nat, small: mag < 5 }
+fn Signed::value(self x: Signed) → Int { match x.neg { False => x.mag.int(), True => -x.mag.int() } }
+
+// Each arm's `refl` is at the goal refined by its case of `x.neg`.
+theorem value_cases(x: Signed): x.value() = x.mag.int() ∨ x.value() = -x.mag.int() {
+    match x.neg { False => Inl(refl), True => Inr(refl) }
+}
+
+// Three ways, nested: the sum is read below its first summand too.
+theorem value_three(x: Signed): x.value() = x.mag.int() ∨ (x.value() = -x.mag.int() ∨ x.mag = 7) {
+    match x.neg { False => Inl(refl), True => Inr(Inl(refl)) }
+}
+
+// Negative control: the refinement is the case's, not either side.
+// expect-error: `-int(x.mag)` and `OfNat(x.mag)` are not
+theorem value_cases_swapped(x: Signed): x.value() = x.mag.int() ∨ x.value() = -x.mag.int() {
+    match x.neg { False => Inr(refl), True => Inl(refl) }
+}

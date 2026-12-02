@@ -433,6 +433,14 @@ pub struct InductiveDecl {
     /// must be one `Nat` binder into bare `Type`. `None` for every unindexed
     /// declaration, whose grammar is unchanged.
     pub index: Option<Ty>,
+    /// `record R(p: Prog) extends P(p), Q as q { … }` — the record's
+    /// parents (docs/language/surface-records.md §6.4), each a [`ClassRef`]:
+    /// the parent record's name, its type arguments (`P<A>`), its value
+    /// arguments (`P(p)`, in [`ClassRef::index`]) and, for `as q`, the one
+    /// tag in [`ClassRef::path`]. The elaborator flattens the untagged ones'
+    /// fields ahead of the record's own, as a `class` does. Empty for every
+    /// declaration but a `record` that writes `extends`.
+    pub extends: Vec<ClassRef>,
     pub span: Span,
 }
 
@@ -904,12 +912,22 @@ pub const RETURN_TUPLE_SUFFIX: &str = "Ret";
 /// One field of a record literal: `unit: 0`. The span is the whole
 /// `name: expr`, so a duplicate or unknown field is reported at the field
 /// rather than at the literal.
+///
+/// In a record update only, a field named [`RECORD_REST`] is the update's
+/// **rest closer**, `.. := t` (docs/language/surface-records.md §6.5): not a
+/// field of the record but the term each kept field that no longer fits is
+/// closed by. It rides in the field list so that every traversal of the
+/// update reaches it with no case of its own.
 #[derive(Debug, Clone)]
 pub struct RecordLitField {
     pub name: String,
     pub expr: Expr,
     pub span: Span,
 }
+
+/// The name of a record update's rest closer, `s with { f = v, .. := t }`
+/// ([`RecordLitField`]); no identifier can be spelled so.
+pub const RECORD_REST: &str = "..";
 
 /// One **named argument** at a call site: `xs := ys`
 /// (docs/language/named-arguments-design.md §3). The span covers the whole
@@ -966,12 +984,22 @@ pub enum Pat {
     /// surface-only: elaboration restores declaration order and fills omitted
     /// slots with `_` before the existing pattern matrix sees it.
     Named { field: String, pat: Box<Pat>, span: Span },
+    /// `..` in a constructor pattern's field list: every field not written
+    /// is `_` (docs/language/matching/named-patterns-by-field-design.md §5).
+    /// Surface-only like [`Pat::Named`]: in a positional list it stands for
+    /// as many `_` as the constructor's arity leaves over, at the place it is
+    /// written; in a named or braced list, where omission already means `_`,
+    /// it says so explicitly and is dropped. Never nested, never a binder.
+    Rest { span: Span },
 }
 
 impl Pat {
     pub fn span(&self) -> Span {
         match self {
-            Pat::Var { span, .. } | Pat::Ctor { span, .. } | Pat::Named { span, .. } => *span,
+            Pat::Var { span, .. }
+            | Pat::Ctor { span, .. }
+            | Pat::Named { span, .. }
+            | Pat::Rest { span } => *span,
         }
     }
 
@@ -984,24 +1012,65 @@ impl Pat {
             Pat::Var { name, .. } => name,
             Pat::Ctor { .. } => "#deep",
             Pat::Named { .. } => "#named",
+            Pat::Rest { .. } => "#rest",
         }
     }
 
     /// Is this pattern, or anything under it, a constructor application?
     pub fn is_deep(&self) -> bool {
         match self {
-            Pat::Var { .. } => false,
+            Pat::Var { .. } | Pat::Rest { .. } => false,
             Pat::Ctor { .. } => true,
             Pat::Named { pat, .. } => pat.is_deep(),
         }
     }
 
+    /// Does this pattern, or anything under it, need the field-list
+    /// normalizer — a `field := pattern` or a `..` — before the pattern
+    /// matrix can read it positionally?
     pub fn has_named(&self) -> bool {
         match self {
             Pat::Var { .. } => false,
             Pat::Ctor { args, .. } => args.iter().any(Pat::has_named),
-            Pat::Named { .. } => true,
+            Pat::Named { .. } | Pat::Rest { .. } => true,
         }
+    }
+
+    /// One constructor's field list with a `..` resolved against its
+    /// `arity`: positional entries keep their places around the `..`, which
+    /// becomes the `_`s between them; in a named list the `..` is only the
+    /// explicit spelling of what omission already means, so it is dropped.
+    /// A list without `..` is returned unchanged. `Err` is the user-facing
+    /// message for a `..` written twice or a positional list longer than the
+    /// constructor.
+    pub fn expand_rest(args: &[Pat], arity: usize) -> Result<Vec<Pat>, (String, Span)> {
+        let rests: Vec<usize> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| matches!(p, Pat::Rest { .. }))
+            .map(|(i, _)| i)
+            .collect();
+        let Some(&at) = rests.first() else {
+            return Ok(args.to_vec());
+        };
+        if let Some(&again) = rests.get(1) {
+            return Err(("`..` may appear once in a pattern's field list".into(), args[again].span()));
+        }
+        if args.iter().any(|p| matches!(p, Pat::Named { .. })) {
+            return Ok(args.iter().filter(|p| !matches!(p, Pat::Rest { .. })).cloned().collect());
+        }
+        let written = args.len() - 1;
+        if written > arity {
+            return Err((
+                format!("this pattern writes {written} field(s) besides `..`, and the constructor has {arity}"),
+                args[at].span(),
+            ));
+        }
+        let span = args[at].span();
+        let mut out: Vec<Pat> = args[..at].to_vec();
+        out.extend((0..arity - written).map(|_| Pat::Var { name: "_".into(), span }));
+        out.extend(args[at + 1..].iter().cloned());
+        Ok(out)
     }
 }
 
@@ -1517,7 +1586,8 @@ pub enum ExprKind {
     /// `base`'s projections, with the written fields replaced. The elaborator
     /// knows the declaration, so it reports an unknown or repeated field, and
     /// refuses a dependent record whose kept field's type mentions a replaced
-    /// one.
+    /// one. A last field `.. := t` ([`RECORD_REST`]) closes each kept field
+    /// that does not fit where the update is checked.
     RecordUpdate { base: Box<Expr>, fields: Vec<RecordLitField> },
     /// `{ let x = e; … result }` — a **block in expression position**
     /// (docs/language/let-and-blocks-design.md §4).
