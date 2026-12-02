@@ -110,6 +110,7 @@ fn has_process_scoped_env() -> bool {
         "HEATHER_RELOCATION_DEBUG",
         "HEATHER_MERKLE_SHARE",
         "HEATHER_MODULE_WORKERS",
+        "HEATHER_TIMINGS",
     ];
     VARS.iter().any(|k| std::env::var_os(k).is_some())
 }
@@ -221,7 +222,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push(a.clone());
         i += 1;
     }
-    if no_daemon || !has_files || (!explicit_daemon && has_process_scoped_env()) {
+    if no_daemon
+        || !has_files
+        || (!explicit_daemon && (has_timings || has_process_scoped_env()))
+    {
         return None;
     }
     // Forward client env overrides that `parse_check_args_in` would otherwise
@@ -231,7 +235,10 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push("--cache-dir".to_string());
         forwarded.push(dir.display().to_string());
     }
-    if !has_kernel_workers && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS") && !kw.is_empty() {
+    if !has_kernel_workers
+        && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
+        && kw.parse::<usize>().is_ok_and(|n| n > 0)
+    {
         forwarded.push("--kernel-workers".to_string());
         forwarded.push(kw);
     }

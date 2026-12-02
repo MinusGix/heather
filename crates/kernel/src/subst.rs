@@ -478,7 +478,13 @@ fn sub_ty<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Rc<Type> {
 /// Map `t`, returning `None` when the subtree is unchanged (copy-on-write:
 /// zero `Rc::clone`, zero temporary `Type`, zero `drop_glue::<Type>`).
 fn sub_ty_opt<M: Mapper>(t: &Rc<Type>, m: &mut M, at: Depths) -> Option<Rc<Type>> {
-    m.count_node();
+    #[cfg(debug_assertions)]
+    let count = !crate::checks::rederiving();
+    #[cfg(not(debug_assertions))]
+    let count = true;
+    if count {
+        m.count_node();
+    }
     if !(M::VERIFY_SKIPS && crate::checks::unskipped()) && m.skip_ty(t, at) {
         #[cfg(debug_assertions)]
         if M::VERIFY_SKIPS && crate::checks::verify_this_skip() {
@@ -666,7 +672,13 @@ fn sub_tm_opt<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> Option<Rc<Term>
 /// [`TmAns::Walk`] means "walk it" ([`sub_tm_walked_opt`]), carrying whether `t`
 /// was shared so `sub_tm_walked_opt` does not re-read its refcount.
 fn sub_tm_answered<M: Mapper>(t: &Rc<Term>, m: &mut M, at: Depths) -> TmAns {
-    m.count_node();
+    #[cfg(debug_assertions)]
+    let count = !crate::checks::rederiving();
+    #[cfg(not(debug_assertions))]
+    let count = true;
+    if count {
+        m.count_node();
+    }
     if let Some(r) = m.pre_tm(t, at) {
         m.note();
         return TmAns::Changed(r.into_rc());
@@ -2353,7 +2365,7 @@ impl Mapper for ShiftLocal {
         let local = bounds::type_known_use(orig)
             .map(|u| {
                 let su = bounds::shift_local_use(u, at.local, self.by);
-                (su.bound, su.has_wk, su.uses)
+                (su.bound, su.has_wk, su.uses, su.inexact)
             });
         let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
         Rc::new_with_head(mapped, head)
@@ -2365,7 +2377,7 @@ impl Mapper for ShiftLocal {
         let local = bounds::term_known_use(orig)
             .map(|u| {
                 let su = bounds::shift_local_use(u, at.local, self.by);
-                (su.bound, su.has_wk, su.uses)
+                (su.bound, su.has_wk, su.uses, su.inexact)
             });
         let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
         Rc::new_with_head(mapped, head)
@@ -3076,7 +3088,7 @@ impl Mapper for InstLocal<'_> {
                 } else {
                     None
                 };
-                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses)), global);
+                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses, nu.inexact)), global);
                 return Rc::new_with_head(mapped, head);
             }
         }
@@ -3097,7 +3109,7 @@ impl Mapper for InstLocal<'_> {
                 } else {
                     None
                 };
-                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses)), global);
+                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses, nu.inexact)), global);
                 return Rc::new_with_head(mapped, head);
             }
         }
@@ -3784,7 +3796,10 @@ macro_rules! ops {
                 }
                 let mut m = UnshiftLocal::new(by);
                 let out = $map(self, &mut m, Depths::default());
-                debug_assert!(m.failed || out.shift_local(by) == *self, "unshift_local is not shift_local's inverse");
+                debug_assert!(
+                    m.failed || out.shift_local(by) == *self,
+                    "unshift_local is not shift_local's inverse (term output suppressed: see CLAUDE.md)"
+                );
                 (!m.failed).then_some(out)
             }
 
