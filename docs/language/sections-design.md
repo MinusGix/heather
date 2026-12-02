@@ -279,11 +279,13 @@ Rules that follow from it, each an error and none a precedence:
 
 - A member's own binder with the same name as a section binder is refused.
   For type parameters this is the existing "duplicate type parameter" error.
-  For value parameters it is a **new** check: today a head may repeat a value
-  parameter's name, and the later binder shadows the earlier one (`fn f(x:
-  Nat, x: Nat) → Nat { x }` checks and returns the second argument, probe
-  2026-10-26). Spliced into a section, that would let a member silently shadow
-  the section's binder, so the splice refuses it.
+  For value parameters it is the splice's half of the one-binder-per-name
+  rule: a head that repeats a value parameter's name is refused at the second
+  binder (issues/repeated-parameter-name-shadows.md; before that, `fn f(x:
+  Nat, x: Nat) → Nat { x }` checked and returned the second argument, probe
+  2026-10-26). The splice joins the section's list to the member's, which no
+  single list check sees, so it refuses a member binder named like a section
+  binder itself.
 - Two `self` binders (one in the section, one in the member) are the
   existing two-receivers error.
 - The undetermined-binder check of §4.1.
