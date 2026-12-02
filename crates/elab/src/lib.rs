@@ -1177,6 +1177,12 @@ impl matching::MotiveSynthesisElab for Elaborator {
         self.semantic_oracle().whnf_term_probing(&cx.gamma, term).ok().map(Rc::new)
     }
 
+    fn read_motive_argument(&self, cx: &Cx, term: &Term, span: Span) -> Option<Rc<Term>> {
+        crate::goal_combinators::recursion_at_constructor(self, cx, term)
+            .map(Rc::new)
+            .or_else(|| matching::MotiveSynthesisElab::read_motive_term(self, cx, term, span))
+    }
+
     fn motive_candidate_converts(
         &self,
         cx: &Cx,

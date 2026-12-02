@@ -22,6 +22,14 @@ pub(crate) use routes::{ChainStep, cov_comps, cov_proj, cov_ty, cov_tuple};
 pub(crate) trait MotiveSynthesisElab {
     fn read_motive_type(&self, cx: &Cx, ty: &Type, span: Span) -> Option<Type>;
     fn read_motive_term(&self, cx: &Cx, term: &Term, span: Span) -> Option<Rc<Term>>;
+    /// An argument of the goal's head, reduced for
+    /// [`abstract_in_arguments`]: a structurally recursive call at a
+    /// constructor is read as the arm it selects with its recursive calls
+    /// spelled as calls, which the arms' tactics meet as written; anything
+    /// else as [`Self::read_motive_term`] reads it.
+    fn read_motive_argument(&self, cx: &Cx, term: &Term, span: Span) -> Option<Rc<Term>> {
+        self.read_motive_term(cx, term, span)
+    }
     fn motive_candidate_converts(
         &self,
         cx: &Cx,
@@ -803,7 +811,7 @@ fn abstract_in_arguments(
         let mut out = t.clone();
         if let Term::App { fun, arg, .. } | Term::AppAt { fun, arg } = &mut out {
             *fun = Rc::new(arguments(elab, cx, fun, scrutinee, scrutinee_type, scrutinee_level, span, hits, budget));
-            if let Some(reduced) = elab.read_motive_term(cx, arg, span) {
+            if let Some(reduced) = elab.read_motive_argument(cx, arg, span) {
                 let mut candidates = Vec::new();
                 stuck_scrutinees(&reduced, &mut candidates, budget);
                 candidates.dedup();
@@ -832,7 +840,24 @@ fn abstract_in_arguments(
     if hits.is_empty() {
         return None;
     }
-    Type::El { level: level.clone(), tm: Rc::new(read) }.abstract_local_any(&with_scrutinee(hits, scrutinee))
+    let motive = Type::El { level: level.clone(), tm: Rc::new(read) }.abstract_local_any(&with_scrutinee(hits.clone(), scrutinee))?;
+    // Half an abstraction is worse than none (§4.4): an argument whose
+    // occurrence sits deeper than its weak head (`A ∧ B` where `A` is an
+    // equation about the call and `B` the call's bound) leaves the arms one
+    // conjunct specialised and the other stuck. So the motive is read as
+    // the last rung reads a goal, under its `z`, and a position still stuck
+    // on the scrutinee hands the goal to the rungs that reduce the head.
+    let mut zcx = cx.clone();
+    zcx.push("__motive_z".to_string(), scrutinee_type.clone(), scrutinee_level.clone());
+    let mut left = Vec::new();
+    let mut budget = STUCK_CANDIDATES;
+    expose_below(elab, &zcx, &motive, span, BELOW_DEPTH, 1, &mut left, &mut budget);
+    left.dedup();
+    let missed = left.iter().any(|candidate| {
+        candidate == scrutinee
+            || elab.motive_candidate_converts(cx, candidate, scrutinee, scrutinee_type, scrutinee_level)
+    });
+    (!missed).then_some(motive)
 }
 
 /// How many type formers the last rung reads below: `Π w. (P → Q) × (Q → P)`

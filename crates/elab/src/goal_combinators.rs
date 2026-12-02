@@ -1214,7 +1214,7 @@ fn matched_at_constructor(elab: &Elaborator, cx: &Cx, call: &Term, simp: bool) -
 /// reduct walk's refolded firing gives and the kernel's own ι-step does not
 /// (issues/split-all-through-recursive-definitions.md). `None` when the arm
 /// is itself stuck on a match, or the source cannot spell it.
-fn recursion_at_constructor(elab: &Elaborator, cx: &Cx, call: &Term) -> Option<Term> {
+pub(crate) fn recursion_at_constructor(elab: &Elaborator, cx: &Cx, call: &Term) -> Option<Term> {
     let (head, _) = crate::spelling::app_spine(call);
     if !matches!(head, Term::GlobalTm { .. }) || word_operation(elab, call) {
         return None;

@@ -140,6 +140,18 @@ above. Reducing the head first handed each arm the relation's definition,
 split's match computed. The same order is `simplify_goal`'s for a
 `split_all`.
 
+An argument is read as `simplify_goal` reads a structurally recursive call
+at a constructor (`recursion_at_constructor`): the arm it selects, with its
+recursive calls spelled as calls, so `a.deriv_simp(c)` in the arm is the
+call a law about `deriv_simp` meets and not the recursor's own spelling of
+it. The rung is half an abstraction when an occurrence of the scrutinee
+sits deeper in an argument than its weak head (`A ∧ B`, where `A` is an
+equation about the call and `B` the call's bound): its motive is read below
+its binders as §4.5 reads a goal, and a position still stuck on the
+scrutinee declines it, for the rungs below. `rel_cong` reads such an arm's
+goal with its constructor cases computed when the goal as written does not
+explain the step.
+
 ### 4.4 …and matched up to conversion, at the positions it is stuck on
 
 The syntactic pass over the *reduced* goal is not enough, and the reason is

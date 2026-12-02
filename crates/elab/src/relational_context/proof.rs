@@ -23,6 +23,7 @@ fn expression(text: &str, span: Span) -> R<Expr> {
 
 /// A homogeneous binary relation applied to two terms, `R(left, right)`:
 /// the relation term, the two sides, and their common carrier.
+#[derive(Clone)]
 pub(crate) struct Relation {
     pub(crate) head: Rc<Term>,
     pub(crate) left: Rc<Term>,
@@ -975,6 +976,39 @@ pub(crate) fn check(
     let (witness, proof_ty, proof_level) = e.elab_infer(cx, proof)?;
     let input = relation(e, cx, &proof_ty, span)?;
     let output = relation(e, cx, expected, span)?;
+    match explain(e, cx, input.clone(), (witness.clone(), proof_ty.clone(), proof_level.clone()), output, expected, level, span, derive) {
+        Ok(term) => Ok(term),
+        // The goal's sides with the constructor cases a split left computed
+        // (`case False { … }` read as its arm), as `simp_only` reads its
+        // goal: an arm of `match t: test` sees the relation over the arm's
+        // value (issues/case-split-unfolds-the-goals-relation.md). Only
+        // where the goal as written is not explained: computing also
+        // unfolds what a written step names (`fold(op, Cons(…))`).
+        Err(error) => {
+            let goal = crate::goal_combinators::simplify_goal(e, cx, &crate::inductive::decoded(expected));
+            match relation(e, cx, &goal, span) {
+                Ok(output) if goal != *expected => explain(e, cx, input, (witness, proof_ty, proof_level), output, expected, level, span, derive)
+                    .map_err(|_| error),
+                _ => Err(error),
+            }
+        }
+    }
+}
+
+/// [`check`] once the goal's relation is read: the context walked from the
+/// goal's two sides, and the generated proof checked against `expected`.
+#[allow(clippy::too_many_arguments)]
+fn explain(
+    e: &Elaborator,
+    cx: &Cx,
+    input: Relation,
+    (witness, proof_ty, proof_level): (Term, Type, Level),
+    output: Relation,
+    expected: &Type,
+    level: &Level,
+    span: Span,
+    derive: bool,
+) -> R<Term> {
     if input.head != output.head || input.carrier != output.carrier || input.level != Level::Zero {
         return err(
             "`rel_cong` requires the same resolved relation and Type<0> carrier in its proof and goal",
