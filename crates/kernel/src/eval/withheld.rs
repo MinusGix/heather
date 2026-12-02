@@ -214,9 +214,10 @@ fn binder<'v>(arena: &'v ValueArena<'v>, c: &'v TmClo<'v>, pending: u32, work: &
             // (based at `·`) does not have.
             let used = crate::bounds::term_local_use(body);
             (pending..used.bound).all(|i| {
-                // Past the mask an index is counted by the bound alone, so
-                // it is read as used.
-                if !used.inexact && i < crate::rc::USES_BITS && used.uses & (1u64 << i) == 0 {
+                // Only a proof that the index does not occur leaves its entry
+                // unforced: past the mask, or under a mask that is not exact,
+                // an index is counted by the bound alone and read as used.
+                if crate::bounds::provably_unused(used, i) {
                     return true;
                 }
                 match env.lookup(arena, i - pending) {
