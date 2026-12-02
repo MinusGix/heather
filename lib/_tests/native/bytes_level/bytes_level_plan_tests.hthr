@@ -1,0 +1,368 @@
+// Probes of the bytes level's register planner (lib/native/bytes_level/bytes_level_plan.hthr,
+// issues/bytes-level-planner-limits.md) and of its refusal report
+// (bytes_level_refusal.hthr). Each program is planned with no place written
+// by hand, lowered by `Program::lower` at that plan, and run two ways: by
+// the bytes level's meaning (`bytes_level::run`) and by its lowered code on
+// the guard probes' machine (`mach_run`, bytes_level_guard_tests), which
+// stores frames below a floor and faults on a load of a word it never
+// stored. The two answers agree.
+//
+// - `wide`: twelve values live at once (the old planner refused past
+//   nine): three callee-saved registers, saved at entry and loaded at exit.
+// - `keep`: values read after two calls, held in callee-saved registers
+//   with no store round either call.
+// - `pick`: nested branches whose joins meet a call's answer in RAX, with
+//   folded comparisons as the branches' tests.
+// - `rotate`: a loop carrying eleven words, its inputs folded constants
+//   moved in at its entry.
+// - `sum_calls`: a loop whose pass calls, its count kept in a
+//   callee-saved register across the call.
+// - Several of them as one program, and a recursion (a program that
+//   guards, which saves at most five).
+// - Short jumps (`Program::lower_planned_short`) run as the near ones do.
+// - The refusal reports: sixteen values live at once is refused, and the
+//   planner's report names the node and the registers; a hand placement's
+//   refusal names the routine, the node and its place; a call's answer
+//   lost to a later call is named as lost.
+//
+// The programs are small on purpose: the planner runs in the kernel here,
+// and a probe gets about a million steps.
+import bytes_level::{run};
+import bytes_memory;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_routines;
+import bytes_level_plan;
+import bytes_level_refusal;
+import bytes_level_routines_tests;
+import bytes_level_guard_tests;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import function_ir_lower_reads;
+import x86_64;
+import x86_64_asm;
+import x86_64_asm_runs;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+import string;
+
+// ---------------------------------------------------------------------------
+// The harness
+
+fn no_blocks() → Blocks { Blocks(λ (_: Nat) => False) }
+
+fn no_heap() → Heap { Heap([], [], []) }
+
+fn quiet() → Io { Io::of(World::piped([])) }
+
+fn words(ns: List<Nat>) → List<Value> { ns.map(λ (n: Nat) => Word(BitVec::ofNat(n))) }
+
+// The meaning's answer: routine `f`'s first word on `args`.
+fn meant(p: Program, f: Nat, args: List<Nat>) → Option<Nat> {
+    match run(p, no_blocks(), 64, f, words(args), no_heap(), quiet()) {
+        Done(a) => match a.words { Nil => None, Cons(v, _) => match v { Word(w) => Some(w.toNat()), Ref(_) => None } },
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck(_) => None,
+    }
+}
+
+// The machine's answer: RAX where routine `f`'s code returns, from a stack
+// 2048 bytes above the floor.
+fn ran(code: Option<Prog>, f: Nat, args: List<Nat>) → Option<Nat> {
+    match code { None => None, Some(prog) => halt_returned(mach_run(prog, f, args, 4096, 2048, 4000)) }
+}
+
+fn ran_planned(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned(), f, args) }
+
+fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned_short(), f, args) }
+
+// The two agree, and the meaning has an answer.
+fn agrees(p: Program, f: Nat, args: List<Nat>) → Bool {
+    match meant(p, f, args) { None => False, Some(m) => match ran_planned(p, f, args) { None => False, Some(r) => m.same(r) } }
+}
+
+// What a routine's plan begins with, as numbers: a count of saves as 100
+// and the count, of call slots as 200 and the count.
+fn header_code(q: Place) → Nat { match q { Saving(n) => 100 + n, CallSlots(n) => 200 + n, Into(_) => 0, Folded => 0, Spilling(_) => 0, Short(_) => 0 } }
+
+fn headers(p: Program) → Option<List<List<Nat>>> {
+    p.plan_parts().map(λ (parts: List<RoutinePlan>) => parts.map(λ (rp: RoutinePlan) => rp.header.map(λ (q: Place) => header_code(q))))
+}
+
+fn folds(p: Program) → Option<Nat> { p.plan().map(λ (ps: List<Place>) => ps.filter(λ (q: Place) => match q { Folded => True, _ => False }).len()) }
+
+fn shorts_planned(p: Program) → Option<Nat> {
+    p.plan_short().map(λ (ps: List<Place>) => ps.filter(λ (q: Place) => match q { Short(_) => True, _ => False }).len())
+}
+
+// ---------------------------------------------------------------------------
+// 1. Pressure: `wide(a, b)` is `11a + 66 + b`, from eleven sums `a + i`
+//    all live until the chain that adds them: with `a` and `b`, thirteen
+//    values at the last sum.
+
+fn wide_values(i: Nat) → List<Instr> {
+    match i { Zero => [], Succ(j) => wide_values(j) ++ [Compute(Const(64, 100 + i, i)), Compute(Add(64, i + 1, 0, 100 + i))] }
+}
+
+// `s = v1 + v2`, then each next `v` added: ids 20 on.
+fn wide_chain(k, n: Nat) → List<Instr> {
+    match n { Zero => [], Succ(m) => Cons(Compute(Add(64, 20 + k + 1, 20 + k, k + 4)), wide_chain(k + 1, m)) }
+}
+
+fn wide_body(n: Nat) → Body {
+    Leaf(wide_values(n) ++ [Compute(Add(64, 20, 2, 3))] ++ wide_chain(0, n - 2) ++ [Compute(Add(64, 90, 20 + (n - 2), 1))])
+}
+
+fn wide_n(n: Nat) → Routine { Routine([word_id(0), word_id(1)], wide_body(n), [word_id(90)]) }
+
+fn wide() → Routine { wide_n(11) }
+
+fn wide_program() → Program { Program([wide()]) }
+
+theorem wide_valid(): wide_program().valid() = True { refl }
+
+theorem wide_means(): meant(wide_program(), 0, [2, 5]) = Some(93) { refl }
+
+// The constants are folded (each an `ADD`'s immediate), and three
+// callee-saved registers hold what the nine caller-saved ones cannot.
+theorem wide_header(): headers(wide_program()) = Some([[103]]) { refl }
+
+theorem wide_folds(): folds(wide_program()) = Some(11) { refl }
+
+theorem wide_runs(): ran_planned(wide_program(), 0, [2, 5]) = Some(93) { refl }
+
+// Control: fifteen sums and `b` are more than the fifteen registers. At
+// its widest rung (six callee-saved registers, folding) the planner finds
+// no plan. (The ladder's other rungs are narrower; `Program::plan` tries
+// them too, past the kernel's budget for a probe.)
+fn too_wide() → Routine { wide_n(15) }
+
+theorem too_wide_valid(): Program([too_wide()]).valid() = True { refl }
+
+theorem too_wide_unplanned(): too_wide().plan_at(1, 6, True).is_none() = True { refl }
+
+// `wide` itself at the rung with no callee-saved register: the report
+// names the value that found no register and what each register holds.
+theorem wide_unsaved_why(): wide().plan_refusal_at(1, 0, True).take(219) =
+    "node `9 = add64 0, 108`: no register takes 9 (every register it may take holds a value read later), where rax holds 8; rcx holds 2; rdx holds 3; rsi holds 1; rdi holds 0; r8 holds 4; r9 holds 5; r10 holds 6; r11 holds 7" { refl }
+
+// The callee of the programs below: `add2(a, b)` is `a + b`.
+fn add2() → Routine { Routine([word_id(0), word_id(1)], Leaf([Compute(Add(64, 2, 0, 1))]), [word_id(2)]) }
+
+// ---------------------------------------------------------------------------
+// 2. Across calls: `keep(a, b)` makes `u = a + 5`, `w = b + 7`, `z = u + w`,
+//    calls `t = add2(u, w)`, makes `v = t + z`, calls `add2(w, v)`, and
+//    adds `v`, `u` and `w` to its answer: `u`, `w` and `z` live across the
+//    first call, `v`, `u` and `w` across the second.
+
+fn keep() → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf([Compute(Const(64, 10, 5)), Compute(Add(64, 2, 0, 10)), Compute(Const(64, 11, 7)), Compute(Add(64, 3, 1, 11)),
+                Compute(Add(64, 4, 2, 3))]),
+            Seq(Call(0, [word_id(2), word_id(3)], [word_id(5)]),
+                Seq(Leaf([Compute(Add(64, 6, 5, 4))]),
+                    Seq(Call(0, [word_id(3), word_id(6)], [word_id(7)]),
+                        Leaf([Compute(Add(64, 8, 7, 6)), Compute(Add(64, 9, 8, 2)), Compute(Add(64, 12, 9, 3))]))))),
+        [word_id(12)])
+}
+
+fn keep_program() → Program { Program([add2(), keep()]) }
+
+theorem keep_valid(): keep_program().valid() = True { refl }
+
+// The values that cross a call are made in three callee-saved registers
+// and kept there through both calls, which save nothing (`Spilling(0)`,
+// no call slots: `CallSlots(0)` is 200).
+theorem keep_header(): headers(keep_program()) = Some([[], [103, 200]]) { refl }
+
+theorem keep_agrees(): agrees(keep_program(), 1, [3, 4]) = True { refl }
+
+theorem keep_means(): meant(keep_program(), 1, [3, 4]) = Some(106) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Joins: `pick(x, y)` is `r + x`, where `r` is `y + 1` where `x < y`
+//    and `x = 3`, `keep(x, y)` where `x < y` and not `x = 3`, and `x + y`
+//    where `x >= y`. The inner branch's arms meet with `r` in RAX (the
+//    call's answer is there), so the planner may plan its second arm first;
+//    the outer arms meet there too. Both tests are folded comparisons, the
+//    inner one against an immediate.
+
+fn pick() → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf([Compute(UnsignedLessThan(64, 2, 0, 1))]),
+            Seq(Branch(2,
+                    Seq(Leaf([Compute(Const(64, 3, 3)), Compute(Equal(64, 4, 0, 3))]),
+                        Branch(4, Leaf([Compute(Const(64, 20, 1)), Compute(Add(64, 5, 1, 20))]), Call(1, [word_id(0), word_id(1)], [word_id(5)]))),
+                    Leaf([Compute(Add(64, 5, 0, 1))])),
+                Leaf([Compute(Add(64, 6, 5, 0))]))),
+        [word_id(6)])
+}
+
+fn pick_program() → Program { Program([add2(), keep(), pick()]) }
+
+theorem pick_valid(): pick_program().valid() = True { refl }
+
+theorem pick_folds(): folds(pick_program()) = Some(6) { refl }
+
+theorem pick_near(): agrees(pick_program(), 2, [3, 9]) = True { refl }
+
+theorem pick_call(): agrees(pick_program(), 2, [4, 9]) = True { refl }
+
+theorem pick_sum(): agrees(pick_program(), 2, [9, 4]) = True { refl }
+
+theorem pick_values(): meant(pick_program(), 2, [3, 9]) = Some(13) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. A loop carrying eleven words: `rotate(n, s)` starts from `n` and
+//    `s + 1` to `s + 9` and two more; each pass counts down and shifts the
+//    words, the last becoming the sum of the first two. Eleven state
+//    registers and the pass's words: three callee-saved registers.
+
+fn rotate_inputs(k: Nat) → List<Instr> {
+    match k { Zero => [], Succ(j) => rotate_inputs(j) ++ [Compute(Const(64, 80 + k, k)), Compute(Add(64, k + 1, 1, 80 + k))] }
+}
+
+fn ids_from(first, n: Nat) → List<Typed> { List::count_from(first, n).map(λ (i: Nat) => word_id(i)) }
+
+fn rotate() → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf(rotate_inputs(9)),
+            Seq(Loop(ids_from(0, 11), ids_from(30, 11),
+                    Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Add(64, 43, 31, 32)), Compute(Const(64, 44, 0)),
+                        Compute(Equal(64, 45, 42, 44))]),
+                    45, Cons(word_id(42), ids_from(32, 9) ++ [word_id(43)]), ids_from(60, 11)),
+                Leaf([Compute(Add(64, 71, 61, 70))]))),
+        [word_id(71)])
+}
+
+fn rotate_program() → Program { Program([rotate()]) }
+
+theorem rotate_valid(): rotate_program().valid() = True { refl }
+
+theorem rotate_header(): headers(rotate_program()) = Some([[103]]) { refl }
+
+theorem rotate_agrees(): agrees(rotate_program(), 0, [5, 10]) = True { refl }
+
+theorem rotate_means(): meant(rotate_program(), 0, [5, 10]) = Some(44) { refl }
+
+// ---------------------------------------------------------------------------
+// 5. A loop whose pass calls: `sum_calls(n)` runs `acc := add2(i, acc)`
+//    for `i` from `n` down to one. The count is read after the call, so it
+//    is held in a callee-saved register; the call saves nothing.
+
+fn sum_calls() → Routine {
+    Routine([word_id(0)],
+        Seq(Leaf([Compute(Const(64, 1, 0))]),
+            Seq(Loop([word_id(0), word_id(1)], [word_id(10), word_id(11)],
+                    Seq(Call(0, [word_id(10), word_id(11)], [word_id(12)]),
+                        Leaf([Compute(Const(64, 13, 1)), Compute(Sub(64, 14, 10, 13)), Compute(Const(64, 16, 0)), Compute(Equal(64, 17, 14, 16))])),
+                    17, [word_id(14), word_id(12)], [word_id(30), word_id(31)]),
+                Leaf([Compute(Add(64, 32, 31, 30))]))),
+        [word_id(32)])
+}
+
+fn sum_calls_program() → Program { Program([add2(), sum_calls()]) }
+
+theorem sum_calls_valid(): sum_calls_program().valid() = True { refl }
+
+theorem sum_calls_header(): headers(sum_calls_program()) = Some([[], [101, 200]]) { refl }
+
+theorem sum_calls_agrees(): agrees(sum_calls_program(), 1, [3]) = True { refl }
+
+theorem sum_calls_means(): meant(sum_calls_program(), 1, [3]) = Some(6) { refl }
+
+// ---------------------------------------------------------------------------
+// 6. Several of them as one program: the planner plans routine after
+//    routine, each from its own ladder.
+
+fn all_program() → Program { Program([add2(), keep(), pick(), sum_calls()]) }
+
+theorem all_valid(): all_program().valid() = True { refl }
+
+theorem all_planned(): all_program().lower_planned().is_some() = True { refl }
+
+theorem all_reports_nothing(): all_program().lower_planned_refusal() = "the lowering: nothing: the program lowers" { refl }
+
+// A recursion: `rsum(n)` is `n + rsum(n - 1)`, zero at zero. A program
+// with a cycle guards its calls, and its routines save at most five.
+fn rsum() → Routine {
+    Routine([word_id(0)],
+        Seq(Leaf([Compute(Const(64, 1, 0)), Compute(Equal(64, 2, 0, 1))]),
+            Branch(2, Leaf([Compute(Const(64, 3, 0))]),
+                Seq(Leaf([Compute(Const(64, 4, 1)), Compute(Sub(64, 5, 0, 4))]), Seq(Call(0, [word_id(5)], [word_id(6)]), Leaf([Compute(Add(64, 3, 6, 0))]))))),
+        [word_id(3)])
+}
+
+fn rsum_program() → Program { Program([rsum()]) }
+
+theorem rsum_guards(): rsum_program().guards() = True { refl }
+
+theorem rsum_agrees(): agrees(rsum_program(), 0, [4]) = True { refl }
+
+theorem rsum_means(): meant(rsum_program(), 0, [4]) = Some(10) { refl }
+
+// ---------------------------------------------------------------------------
+// 7. Short jumps: every branch's and loop's label of these programs is in
+//    a byte's reach, and the code with short jumps runs as the near code.
+
+theorem pick_shorts(): shorts_planned(pick_program()) = Some(4) { refl }
+
+theorem sum_calls_short_runs(): ran_short(sum_calls_program(), 1, [3]) = Some(6) { refl }
+
+theorem rotate_short_runs(): ran_short(rotate_program(), 0, [5, 10]) = Some(44) { refl }
+
+// ---------------------------------------------------------------------------
+// 8. The lowering's refusal report, at a placement written by hand: `keep`
+//    with `u` put in RAX, which the first call does not keep.
+
+fn keep_rax_places() → List<Place> {
+    match keep_program().plan_parts() {
+        None => [],
+        Some(parts) => match parts {
+            Nil => [],
+            Cons(w, rest) => match rest {
+                Nil => [],
+                Cons(k, _) => w.placed([]) ++ RoutinePlan(k.header, k.body.take(1) ++ [Into(Rax)] ++ k.body.drop(2)).placed([]),
+            },
+        },
+    }
+}
+
+theorem keep_rax_refused(): keep_program().lower(keep_rax_places()).is_none() = True { refl }
+
+// The report names the first node that reads `u` after the call: `u`
+// is in no register (and the file still knows `u` only as `a + 5`).
+theorem keep_rax_why(): keep_program().refusal(keep_rax_places()).take(45) = "routine 1: node 1 of a leaf, `9 = add64 8, 2`" { refl }
+
+// ---------------------------------------------------------------------------
+// 9. A limit the planner reports (issues/bytes-level-planner-limits.md):
+//    `twice(a, b)` calls `add2` twice and adds the answers. The first
+//    answer is in RAX, which the second call's answer takes; the bytes
+//    level has no step that moves it, so the planner finds no register for
+//    the sum, and says the first answer is in none.
+
+fn twice() → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Call(0, [word_id(0), word_id(1)], [word_id(2)]), Seq(Call(0, [word_id(0), word_id(1)], [word_id(3)]), Leaf([Compute(Add(64, 4, 2, 3))]))),
+        [word_id(4)])
+}
+
+fn twice_program() → Program { Program([add2(), twice()]) }
+
+theorem twice_means(): meant(twice_program(), 1, [3, 4]) = Some(14) { refl }
+
+theorem twice_unplanned(): twice_program().plan().is_none() = True { refl }
+
+theorem twice_why(): twice_program().lower_planned_refusal() =
+    "the planner: routine 1, with 6 callee-saved registers, folding: node `4 = add64 2, 3`: no register takes 4 (the lowering refuses it in each free one: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, rbx, rbp; no register holds what it reads: 2), where rax holds 3; " { refl }
