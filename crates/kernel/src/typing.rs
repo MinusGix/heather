@@ -156,6 +156,17 @@
 //!   case: a structural recursion's case tree meets it once per node, each
 //!   under one more binder, and each would decode the code and walk the sum.
 //!   Successes only, sampled hits re-converted in debug builds.
+//! - **One λ extension per `(Γ, domain)`** ([`Tc::push_lam_entry`],
+//!   `issues/exists-chain-projection-types-copied.md`). The λ rule's
+//!   `Γ, x : A` is interned per gate on Γ's identity, the domain node and its
+//!   level, so a shared `λ` reached on two paths (an `∃` predicate under
+//!   both a projection's receiver and its instance arguments) opens one
+//!   scope, and the nodes in its body hit the memo on the second path. The
+//!   interned spine *is* `Γ, x : A` — the same entries, built once — and
+//!   each value holds its Γ and domain, so no key address is reused; which
+//!   extension a check gets is a function of the node and scope objects, so
+//!   counts stay deterministic. Without it a 24-link projection chain's gate
+//!   went from tens of milliseconds to over a second.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

@@ -1602,7 +1602,10 @@ impl UnshiftLocal {
 
 impl Drop for UnshiftLocal {
     fn drop(&mut self) {
-        // A failed walk's entries may hold the stand-in, so none is kept.
+        // A failed walk's entries may hold the stand-in, so none is kept:
+        // the scope's table for this amount, taken by the walk, goes with
+        // them (a refused strengthening is the rare case, and the next walk
+        // only starts empty).
         if !self.failed {
             ShiftMemoScope::give_back(Weakening::Down(self.by), std::mem::take(&mut self.memo));
         }
