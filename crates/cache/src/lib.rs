@@ -149,7 +149,10 @@ struct Shared {
 }
 
 /// How many shared assumption-free Ψ prefixes `Shared::worlds` retains.
-const SHARED_WORLDS: usize = 16;
+/// Each entry holds a `GlobalMark` (retaining its `GlobalBindings` chunks), so
+/// keeping this tightly bounded with LRU promotion avoids pinning obsolete
+/// multi-hundred-MiB library worlds in a long-lived resident daemon.
+const SHARED_WORLDS: usize = 6;
 
 #[derive(Default)]
 struct PrefixState {
@@ -346,7 +349,7 @@ impl PrefixState {
         // past a sibling's bindings without asking would have hashed against
         // the sibling's.
         let mut common = match &self.mark {
-            Some(mark) => psi.bindings.common_prefix(mark).min(self.prefix.len()),
+            Some(mark) => psi.bindings.common_shared_prefix(mark).min(self.prefix.len()),
             None => 0,
         };
         if common < self.prefix.len() {
@@ -356,7 +359,7 @@ impl PrefixState {
                 .worlds
                 .iter()
                 .enumerate()
-                .map(|(k, (mark, prefix))| (k, psi.bindings.common_prefix(mark).min(prefix.len())))
+                .map(|(k, (mark, prefix))| (k, psi.bindings.common_shared_prefix(mark).min(prefix.len())))
                 .max_by_key(|&(_, c)| c)
                 .filter(|&(_, c)| c > common);
             let current = self.mark.take().map(|mark| (mark, std::mem::take(&mut self.prefix)));
@@ -383,15 +386,26 @@ impl PrefixState {
         let target_len = psi.bindings.len().min(psi.consts());
         if common + 16 <= target_len {
             let shared_hit = {
-                let guard = shared.lock().unwrap();
-                guard
+                let mut guard = shared.lock().unwrap();
+                let best_idx = guard
                     .worlds
                     .iter()
-                    .filter_map(|(mark, prefix)| {
-                        let c = psi.bindings.common_prefix(mark).min(prefix.len());
-                        (c > common).then(|| (c, mark.clone(), Arc::clone(prefix)))
+                    .enumerate()
+                    .filter_map(|(idx, (mark, prefix))| {
+                        let c = psi.bindings.common_shared_prefix(mark).min(prefix.len());
+                        (c > common).then_some((idx, c))
                     })
-                    .max_by_key(|(c, _, _)| *c)
+                    .max_by_key(|&(_, c)| c);
+                best_idx.map(|(idx, c)| {
+                    // Promote LRU hit to the back so active shared prefixes
+                    // (`SUPPORT`, `WRITE_ELF_IMPORTS`, etc.) are not evicted by
+                    // transient leaf worlds.
+                    let entry = guard.worlds.remove(idx);
+                    let mark = entry.0.clone();
+                    let prefix = Arc::clone(&entry.1);
+                    guard.worlds.push(entry);
+                    (c, mark, prefix)
+                })
             };
             if let Some((c, mark, prefix)) = shared_hit {
                 self.prefix = prefix[..c].to_vec();
@@ -439,7 +453,7 @@ impl PrefixState {
             // Replace any existing entry that is a strict prefix of this world,
             // or that this world extends along the same chunks.
             if let Some(pos) = guard.worlds.iter().position(|(m, p)| {
-                p.len() <= snap.len() && psi.bindings.common_prefix(m) == p.len()
+                p.len() <= snap.len() && psi.bindings.common_shared_prefix(m) == p.len()
             }) {
                 guard.worlds.remove(pos);
             }

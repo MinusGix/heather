@@ -554,18 +554,20 @@ impl ResidentState {
 
     pub fn status_line(&self) -> String {
         let uptime = self.started_at.elapsed().as_secs();
-        let (hot_mods, prev_deltas) = {
+        let (hot_mods, hot_worlds, prev_deltas) = {
             let scopes = self.hot_by_scope.lock().unwrap();
             let mods: usize = scopes.values().map(HotCache::len).sum();
+            let worlds: usize = scopes.values().map(HotCache::states_len).sum();
             let prev: usize = scopes.values().map(HotCache::previous_len).sum();
-            (mods, prev)
+            (mods, worlds, prev)
         };
         format!(
-            "running (pid {}, uptime {}s, requests {}, hot modules {}, previous deltas {}, total hot hits {}, semantics {})",
+            "running (pid {}, uptime {}s, requests {}, hot modules {}, hot worlds {}, previous deltas {}, total hot hits {}, semantics {})",
             std::process::id(),
             uptime,
             self.requests.load(Ordering::Relaxed),
             hot_mods,
+            hot_worlds,
             prev_deltas,
             self.total_hot_hits.load(Ordering::Relaxed),
             SemanticsIdentity::current().short(),
