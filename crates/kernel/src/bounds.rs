@@ -80,11 +80,13 @@ pub(crate) struct LocalUse {
     pub bound: u32,
     pub has_wk: bool,
     /// Bit `i` set when the free index `i` occurs, for `i` below
-    /// [`USES_BITS`] (larger indices are counted by `bound` alone). No
-    /// substitution reads it: it answers [`ignores_innermost`], a question
-    /// about cost, which is why a node's head can keep its flags in the
-    /// bits above (`rc::Head`).
+    /// [`USES_BITS`] (larger indices are counted by `bound` alone). Exact
+    /// whenever `inexact` is `false`.
     pub uses: u64,
+    /// True when any variable at or above [`USES_BITS`] occurred in the
+    /// subtree (even under binders), so `uses` may have lost bits past the
+    /// mask width. When `false`, `bound <= USES_BITS` and `uses` is exact.
+    pub inexact: bool,
 }
 
 impl LocalUse {
@@ -92,6 +94,7 @@ impl LocalUse {
         bound: 0,
         has_wk: false,
         uses: 0,
+        inexact: false,
     };
 
     fn join(self, o: LocalUse) -> LocalUse {
@@ -99,6 +102,7 @@ impl LocalUse {
             bound: self.bound.max(o.bound),
             has_wk: self.has_wk || o.has_wk,
             uses: self.uses | o.uses,
+            inexact: self.inexact || o.inexact,
         }
     }
 
@@ -162,12 +166,14 @@ const WINDOW_BITS: u32 = 6;
 /// What a node's head holds, as a [`LocalUse`].
 #[inline(always)]
 fn known<T>(t: &Rc<T>) -> Option<LocalUse> {
-    Rc::head(t).local().map(|(bound, has_wk, uses)| LocalUse { bound, has_wk, uses })
+    Rc::head(t)
+        .local()
+        .map(|(bound, has_wk, uses, inexact)| LocalUse { bound, has_wk, uses, inexact })
 }
 
 #[inline]
 fn keep<T>(t: &Rc<T>, u: LocalUse) {
-    Rc::head(t).set_local(u.bound, u.has_wk, u.uses);
+    Rc::head(t).set_local(u.bound, u.has_wk, u.uses, u.inexact);
 }
 
 /// A term whose use is read off the node itself: a variable, or a form
@@ -179,6 +185,7 @@ fn term_leaf(t: &Term) -> Option<LocalUse> {
             bound: v.0.saturating_add(1),
             has_wk: false,
             uses: var_bit(v.0),
+            inexact: v.0 >= USES_BITS,
         }),
         Term::TmNat
         | Term::TmTy(_)
@@ -242,15 +249,15 @@ pub(crate) fn type_known_use(t: &Rc<Type>) -> Option<LocalUse> {
 /// Exact [`LocalUse`] of a subtree after single-variable instantiation
 /// `t[arg / cutoff]` (`by == 0`, so variables `> cutoff` shift down by 1).
 /// Returns `None` when the result cannot be determined exactly from `u` and
-/// `arg` alone (e.g. `u.bound > USES_BITS`, where a shifted-down index could
-/// enter the bitmask range).
+/// `arg` alone (e.g. `u.inexact`, where a variable at or above `USES_BITS`
+/// could have dropped out of `u.uses`).
 #[inline]
 pub(crate) fn inst_local_use_single(
     u: LocalUse,
     cutoff: u32,
     arg: Option<LocalUse>,
 ) -> Option<(LocalUse, bool)> {
-    if u.bound > USES_BITS || cutoff >= USES_BITS {
+    if u.inexact || cutoff >= USES_BITS {
         return None;
     }
     let occurs = (u.uses & (1u64 << cutoff)) != 0;
@@ -265,18 +272,23 @@ pub(crate) fn inst_local_use_single(
     };
     if !occurs {
         return Some((
-            LocalUse { bound: rest_bound, has_wk: u.has_wk, uses: rest_uses },
+            LocalUse { bound: rest_bound, has_wk: u.has_wk, uses: rest_uses, inexact: false },
             false,
         ));
     }
     let p = arg?;
+    if p.inexact {
+        return None;
+    }
     let p_uses = (p.uses << cutoff) & crate::rc::USES;
     let p_bound = if p.bound == 0 { 0 } else { p.bound.saturating_add(cutoff) };
+    let bound = rest_bound.max(p_bound);
     Some((
         LocalUse {
-            bound: rest_bound.max(p_bound),
+            bound,
             has_wk: u.has_wk || p.has_wk,
             uses: rest_uses | p_uses,
+            inexact: bound > USES_BITS,
         },
         true,
     ))
@@ -291,7 +303,7 @@ pub(crate) fn skip_type_window(t: &Rc<Type>, cutoff: u32, k: u32) -> bool {
     if !u.touched_at(cutoff) {
         return true;
     }
-    if u.has_wk || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
+    if u.has_wk || u.inexact || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
         return false;
     }
     let mask = ((1u64 << k) - 1) << cutoff;
@@ -304,7 +316,7 @@ pub(crate) fn skip_term_window(t: &Rc<Term>, cutoff: u32, k: u32) -> bool {
     if !u.touched_at(cutoff) {
         return true;
     }
-    if u.has_wk || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
+    if u.has_wk || u.inexact || k == 0 || k >= USES_BITS || cutoff + k > USES_BITS {
         return false;
     }
     let mask = ((1u64 << k) - 1) << cutoff;
@@ -321,6 +333,7 @@ pub(crate) fn shift_local_use(u: LocalUse, cutoff: u32, by: u32) -> LocalUse {
     } else {
         u.bound
     };
+    let inexact = u.inexact || bound > USES_BITS;
     let uses = if cutoff >= USES_BITS {
         u.uses
     } else {
@@ -333,7 +346,7 @@ pub(crate) fn shift_local_use(u: LocalUse, cutoff: u32, by: u32) -> LocalUse {
         };
         low | high
     };
-    LocalUse { bound, has_wk: u.has_wk, uses }
+    LocalUse { bound, has_wk: u.has_wk, uses, inexact }
 }
 
 impl Walk {
@@ -520,7 +533,7 @@ pub(crate) fn term_ref_local_use(t: &Term) -> LocalUse {
 /// most [`USES_BITS`] when free variables exist at or above [`USES_BITS`]).
 #[inline]
 pub(crate) fn unused_innermost(u: LocalUse) -> u32 {
-    if u.has_wk {
+    if u.has_wk || u.inexact {
         return 0;
     }
     if u.bound == 0 {
@@ -609,6 +622,7 @@ impl Walk {
                 bound: 0,
                 has_wk: matches!(s.tail, SubstTail::Wk { .. }),
                 uses: 0,
+                inexact: false,
             },
             |a, t| a.join(self.term_use(t)),
         )
@@ -665,6 +679,7 @@ impl Walk {
                 bound: v.0.saturating_add(1),
                 has_wk: false,
                 uses: var_bit(v.0),
+                inexact: v.0 >= USES_BITS,
             },
             Term::TmNat
             | Term::TmTy(_)
@@ -1098,7 +1113,8 @@ mod tests {
             LocalUse {
                 bound: 1,
                 has_wk: false,
-                uses: 1
+                uses: 1,
+                inexact: false,
             }
         );
         assert_eq!(
@@ -1106,7 +1122,8 @@ mod tests {
             LocalUse {
                 bound: 5,
                 has_wk: false,
-                uses: 1 << 4
+                uses: 1 << 4,
+                inexact: false,
             }
         );
         assert_eq!(term_use(&rt(Term::Zero)), LocalUse::CLOSED);
@@ -1163,7 +1180,8 @@ mod tests {
             LocalUse {
                 bound: 1,
                 has_wk: false,
-                uses: 1
+                uses: 1,
+                inexact: false,
             }
         );
 
@@ -1183,7 +1201,8 @@ mod tests {
             LocalUse {
                 bound: 1,
                 has_wk: false,
-                uses: 1
+                uses: 1,
+                inexact: false,
             }
         );
     }
@@ -1203,7 +1222,8 @@ mod tests {
             LocalUse {
                 bound: 1,
                 has_wk: false,
-                uses: 1
+                uses: 1,
+                inexact: false,
             }
         );
     }
@@ -1248,7 +1268,8 @@ mod tests {
             LocalUse {
                 bound: 3,
                 has_wk: false,
-                uses: 1 << 2
+                uses: 1 << 2,
+                inexact: false,
             }
         );
         // A weakening counts the binders it sits under.
@@ -1257,7 +1278,8 @@ mod tests {
             LocalUse {
                 bound: 3,
                 has_wk: true,
-                uses: 1 << 2
+                uses: 1 << 2,
+                inexact: false,
             }
         );
     }
@@ -1271,7 +1293,8 @@ mod tests {
             LocalUse {
                 bound: 4,
                 has_wk: false,
-                uses: 1 << 3
+                uses: 1 << 3,
+                inexact: false,
             }
         );
     }
@@ -1316,5 +1339,50 @@ mod tests {
         *Rc::make_mut(&mut t) = Term::Succ(v(0));
         assert_eq!(known(&t), None);
         assert_eq!(term_local_use(&t).bound, 1);
+    }
+
+    /// Variables at or above `USES_BITS` under binders mark `inexact` so
+    /// neither `skip_term_window` nor `Head::could_be_equal` disagrees with
+    /// syntax after `shift_local` / `unshift_local`.
+    #[test]
+    fn inexact_uses_under_binders_preserves_equality_and_skips() {
+        let wrap_lams = |n: u32, mut body: Rc<Term>| {
+            for _ in 0..n {
+                body = rt(Term::Lam {
+                    dom_level: Level::Zero,
+                    cod_level: Level::Zero,
+                    dom: Rc::new(Type::Nat),
+                    body,
+                });
+            }
+            body
+        };
+        // `λ^{USES_BITS}. Var(USES_BITS)` has free Var(0) even though `Var(USES_BITS)`
+        // sits past the bitmask: `skip_term_window` must not skip replacing Var(0).
+        let deep_free_zero = wrap_lams(USES_BITS, v(USES_BITS));
+        let u = term_local_use(&deep_free_zero);
+        assert_eq!(u.bound, 1);
+        assert!(u.inexact);
+        assert!(!skip_term_window(&deep_free_zero, 0, 1));
+
+        // Shifting a Pi whose body moves `Var(USES_BITS - 1)` to `Var(USES_BITS)`
+        // must still compare equal to a freshly built identical Pi, and round-trip
+        // through `unshift_local`.
+        let inner = Rc::new(Type::Pi {
+            dom_level: Level::Zero,
+            cod_level: Level::Zero,
+            dom: Rc::new(Type::Nat),
+            cod: Rc::new(Type::Id {
+                level: Level::Zero,
+                ty: Rc::new(Type::Nat),
+                lhs: v(USES_BITS - 1),
+                rhs: v(USES_BITS - 1),
+            }),
+        });
+        let _ = type_local_use(&inner);
+        let shifted = inner.shift_local(2);
+        let unshifted = shifted.unshift_local(2).expect("unshift inverse");
+        assert_eq!(unshifted, *inner);
+        assert_eq!(unshifted.shift_local(2), shifted);
     }
 }

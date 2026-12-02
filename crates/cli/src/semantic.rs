@@ -1909,10 +1909,11 @@ impl SemanticSession {
         if vouched.refusals > 0 && !self.expectations {
             return None;
         }
-        let replay = self.replay_key_for(&canon.order, &vouched.content, vouched.opened_deps_count)?;
-        if !gate.admits_replay(&replay) {
-            return None;
-        }
+        let admitted = stats::timed(stats::Timer::ImageRecheck, || {
+            let replay = self.replay_key_for(&canon.order, &vouched.content, vouched.opened_deps_count)?;
+            gate.admits_replay(&replay).then_some(())
+        });
+        admitted?;
         self.hits += 1;
         self.done.insert(
             module.name.clone(),
