@@ -1,11 +1,11 @@
 ---
 title: Record composition (`extends`) and wildcard-tail / punning record patterns (`R { f, .. }`)
-status: open
+status: closed
 labels: [frontend,syntax,records,patterns,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 Functional record update (`s with { f = v }`, [[record-update-syntax]]) and
@@ -36,3 +36,7 @@ Partial patterns with `..` and field punning work on records and named-field
 constructors (with tests in `lib/_tests/lang/`), and a design decision on
 `extends` (flattened vs. forwarded sub-record projection) is settled and
 implemented or split into its own tracked follow-up.
+
+## Log
+
+- 2026-12-01: Partial and punning patterns landed (docs/language/matching/named-patterns-by-field-design.md §5): `..` is one entry of a constructor field list (`Pat::Rest`); positional it stands for the `_`s the arity leaves at its place (`Rect(w, ..)`, `Tri(a, .., c)`), named or in a record `let` it is the explicit spelling of omission. `C { f, g := p, .. }` is the braced named list, accepted wherever `C(…)` is (arms, nested, `if let`, `on`); a bare `f` puns `f := f`. Omission stays `_` with or without `..`, so braced and record-`let` agree. Literals and `with` updates pun too (surface-records.md §6.3). Adjacent fix: a deep `if let` pattern on a parameter was refused in every guarded declaration because the self-call scan treated any block as a mention; it now uses the self-call walk. `extends` decided (surface-records.md §6.4): flatten as classes do, with a generated `R::P(r)` sub-record projection and `as tag` for a forwarded parent; implementation split to [[record-extends]]. Tests: lib/_tests/lang/record_pattern_tests.hthr (7 expected refusals) and crates/elab/tests/named_patterns.rs.

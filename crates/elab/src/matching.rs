@@ -1048,6 +1048,14 @@ fn expose_below(
             let new_snd = expose_below(elab, &inner, &snd, span, depth - 1, under + 1, out, budget);
             Type::Sigma { fst_level, snd_level, fst: Rc::new(new_fst), snd: Rc::new(new_snd) }
         }
+        // A disjunction of facts about a call (`x.signed() = … ∨ x.signed()
+        // = …`) is, reduced, a sum of its constructors' payloads; neither
+        // side binds anything, so each is read in this context.
+        Type::Sum { lhs_level, rhs_level, lhs, rhs } if depth > 0 => {
+            let new_lhs = expose_below(elab, cx, &lhs, span, depth - 1, under, out, budget);
+            let new_rhs = expose_below(elab, cx, &rhs, span, depth - 1, under, out, budget);
+            Type::Sum { lhs_level, rhs_level, lhs: Rc::new(new_lhs), rhs: Rc::new(new_rhs) }
+        }
         head => head,
     }
 }

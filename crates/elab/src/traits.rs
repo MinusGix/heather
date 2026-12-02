@@ -11,6 +11,7 @@
 //! The two tables this round adds are consumed by `extends` and by the
 //! instance assembler only. Layer 2's resolver is the consumer they exist for.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use heather_kernel::rc::Rc;
 
@@ -944,22 +945,82 @@ pub(crate) fn render_goal_symbols(written: &Ty, params: &[crate::ParamMeta]) -> 
 /// `exprs` holds an index a child computes (`extends MonoidRel<A>(RelId<A>,
 /// op)`, docs/library/relation-indexed-algebra-design.md §3), and `tys` a type
 /// parameter instantiated at a composite type, which only an *instance* does
-/// (its ancestors at `List<A>`). A name in `exprs`/`tys` is replaced by the
-/// image whole; every other name is renamed or kept.
+/// (its ancestors at `List<A>`), and a record's `extends` at a computed or
+/// composite argument (docs/language/surface-records.md §6.4). A name in
+/// `exprs`/`tys` is replaced by the image whole; every other name is renamed
+/// or kept.
+///
+/// The walk knows its binders: a name a binder of the walked term
+/// introduces (a function type's, a lambda's, a `let`'s, a match arm's
+/// pattern, or one the caller declares with [`Ren::bind`]) is that binder's
+/// inside its scope and is left alone. An image that mentions such a binder
+/// would be captured by it; the walk does not rename the binder, it records
+/// the pair ([`Ren::take_captured`]) for the caller to refuse by name. It
+/// also records each free name it meets ([`free_names_of_ty`]).
 #[derive(Default, Clone)]
 pub(crate) struct Ren {
     names: HashMap<String, String>,
     exprs: HashMap<String, Expr>,
     tys: HashMap<String, Ty>,
+    bound: RefCell<Vec<String>>,
+    captured: RefCell<Vec<(String, String)>>,
+    free: RefCell<Vec<String>>,
 }
 
 impl Ren {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    fn insert(&mut self, from: String, to: String) {
+    pub(crate) fn insert(&mut self, from: String, to: String) {
         self.names.insert(from, to);
+    }
+
+    /// Instantiate `from` at a computed value.
+    pub(crate) fn insert_expr(&mut self, from: String, to: Expr) {
+        self.exprs.insert(from, to);
+    }
+
+    /// Instantiate the type parameter `from` at a composite type.
+    pub(crate) fn insert_ty(&mut self, from: String, to: Ty) {
+        self.tys.insert(from, to);
+    }
+
+    /// Declare binders around the term about to be walked (a Σ spine's
+    /// earlier fields); returns the mark [`Ren::unbind`] restores.
+    pub(crate) fn bind(&self, names: impl IntoIterator<Item = String>) -> usize {
+        let mut b = self.bound.borrow_mut();
+        let mark = b.len();
+        b.extend(names);
+        mark
+    }
+
+    pub(crate) fn unbind(&self, mark: usize) {
+        self.bound.borrow_mut().truncate(mark);
+    }
+
+    /// `(binder, name)` for each image of `name` that met a binder of one of
+    /// its own free names since the last call.
+    pub(crate) fn take_captured(&self) -> Vec<(String, String)> {
+        std::mem::take(&mut *self.captured.borrow_mut())
+    }
+
+    fn shadowed(&self, n: &str) -> bool {
+        self.bound.borrow().iter().any(|b| b == n)
+    }
+
+    /// `n` is read free here: note it, and whether its image, whose own
+    /// free names `image_free` gives, meets a binder in scope.
+    fn reached(&self, n: &str, image_free: impl FnOnce() -> Vec<String>) {
+        self.free.borrow_mut().push(n.to_string());
+        if self.bound.borrow().is_empty() {
+            return;
+        }
+        for f in image_free() {
+            if self.shadowed(&f) {
+                self.captured.borrow_mut().push((f, n.to_string()));
+            }
+        }
     }
 
     /// The substitution that instantiates a class's own names — its type
@@ -1026,12 +1087,49 @@ fn ren(m: &Ren, n: &str) -> String {
     m.names.get(n).cloned().unwrap_or_else(|| n.to_string())
 }
 
-fn rename_ty(m: &Ren, t: &Ty) -> Ty {
+/// [`ren`] at a name read free (a variable, a type head, a record
+/// literal's record): a binder in scope keeps it, and the rename is noted.
+fn ren_reached(m: &Ren, n: &str) -> String {
+    if m.shadowed(n) {
+        return n.to_string();
+    }
+    let to = ren(m, n);
+    m.reached(n, || vec![to.clone()]);
+    to
+}
+
+/// The free names of a written type: every name the walk reaches that no
+/// binder inside it introduces, type heads included.
+pub(crate) fn free_names_of_ty(t: &Ty) -> Vec<String> {
+    let m = Ren::new();
+    rename_ty(&m, t);
+    m.free.take()
+}
+
+/// The free names of a written expression ([`free_names_of_ty`]).
+pub(crate) fn free_names_of_expr(e: &Expr) -> Vec<String> {
+    let m = Ren::new();
+    rename_expr(&m, e);
+    m.free.take()
+}
+
+pub(crate) fn rename_ty(m: &Ren, t: &Ty) -> Ty {
     if let TyKind::Named { name, args } = &t.kind
         && args.is_empty()
-        && let Some(image) = m.tys.get(name)
     {
-        return image.clone();
+        // A bare name may be a binder's (`(A: Type) -> A`, a field before).
+        if m.shadowed(name) {
+            return t.clone();
+        }
+        if let Some(image) = m.tys.get(name) {
+            m.reached(name, || free_names_of_ty(image));
+            return image.clone();
+        }
+        // A value parameter read as a type (`x: T` for `T: Type`).
+        if let Some(image) = m.exprs.get(name) {
+            m.reached(name, || free_names_of_expr(image));
+            return Ty { kind: TyKind::OfExpr(Box::new(image.clone())), span: t.span };
+        }
     }
     let kind = match &t.kind {
         TyKind::Nat => TyKind::Nat,
@@ -1041,7 +1139,7 @@ fn rename_ty(m: &Ren, t: &Ty) -> Ty {
         TyKind::OfExpr(e) => TyKind::OfExpr(Box::new(rename_expr(m, e))),
         TyKind::TypeOf(e) => TyKind::TypeOf(Box::new(rename_expr(m, e))),
         TyKind::Named { name, args } => TyKind::Named {
-            name: ren(m, name),
+            name: ren_reached(m, name),
             args: args.iter().map(|a| rename_ty(m, a)).collect(),
         },
         TyKind::Vec { elem, len } => TyKind::Vec {
@@ -1059,12 +1157,13 @@ fn rename_ty(m: &Ren, t: &Ty) -> Ty {
             implicit,
             dom,
             cod,
-        } => TyKind::Fn {
-            binder: binder.clone(),
-            implicit: *implicit,
-            dom: Box::new(rename_ty(m, dom)),
-            cod: Box::new(rename_ty(m, cod)),
-        },
+        } => {
+            let dom = Box::new(rename_ty(m, dom));
+            let mark = m.bind(binder.iter().cloned());
+            let cod = Box::new(rename_ty(m, cod));
+            m.unbind(mark);
+            TyKind::Fn { binder: binder.clone(), implicit: *implicit, dom, cod }
+        }
         TyKind::TyCode { ctx } => TyKind::TyCode { ctx: ctx.clone() },
         TyKind::Code { ctx, ty } => TyKind::Code {
             ctx: ctx.clone(),
@@ -1075,12 +1174,16 @@ fn rename_ty(m: &Ren, t: &Ty) -> Ty {
     Ty { kind, span: t.span }
 }
 
-fn rename_expr(m: &Ren, e: &Expr) -> Expr {
+pub(crate) fn rename_expr(m: &Ren, e: &Expr) -> Expr {
     use ExprKind::*;
     let kind = match &e.kind {
+        Var(n) if m.shadowed(n) => Var(n.clone()),
         Var(n) => match m.exprs.get(n) {
-            Some(image) => return image.clone(),
-            None => Var(ren(m, n)),
+            Some(image) => {
+                m.reached(n, || free_names_of_expr(image));
+                return image.clone();
+            }
+            None => Var(ren_reached(m, n)),
         },
         // A symbol a parent's head bound (`op as ∙`) is that parent's index,
         // so instantiating the parent spells it as the child's argument: the
@@ -1088,9 +1191,15 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
         // (`symbol_key`). Any other symbol names nothing in the telescope
         // and is kept.
         OpSymbol { symbol, fixity } => match m.exprs.get(&symbol_key(symbol)) {
-            Some(image) => return image.clone(),
+            Some(image) => {
+                m.reached(&symbol_key(symbol), || free_names_of_expr(image));
+                return image.clone();
+            }
             None => match m.names.get(&symbol_key(symbol)) {
-                Some(n) => Var(n.clone()),
+                Some(n) => {
+                    m.reached(&symbol_key(symbol), || vec![n.clone()]);
+                    Var(n.clone())
+                }
                 None => OpSymbol {
                     symbol: symbol.clone(),
                     fixity: *fixity,
@@ -1136,18 +1245,21 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
             head: Box::new(rename_expr(m, head)),
             args: args.iter().map(|a| rename_ty(m, a)).collect(),
         },
-        Lam { binders, body } => Lam {
-            binders: binders
+        Lam { binders, body } => {
+            // Each binder's annotation sees the binders before it.
+            let mark = m.bind(None);
+            let binders = binders
                 .iter()
-                .map(|b| LamBinder {
-                    name: b.name.clone(),
-                    ty: b.ty.as_ref().map(|t| rename_ty(m, t)),
-                    implicit: b.implicit,
-                    span: b.span,
+                .map(|b| {
+                    let ty = b.ty.as_ref().map(|t| rename_ty(m, t));
+                    m.bind(Some(b.name.clone()));
+                    LamBinder { name: b.name.clone(), ty, implicit: b.implicit, span: b.span }
                 })
-                .collect(),
-            body: Box::new(rename_expr(m, body)),
-        },
+                .collect();
+            let body = Box::new(rename_expr(m, body));
+            m.unbind(mark);
+            Lam { binders, body }
+        }
         CollectionLit(es) => CollectionLit(es.iter().map(|x| rename_expr(m, x)).collect()),
         Eq(a, b) => Eq(Box::new(rename_expr(m, a)), Box::new(rename_expr(m, b))),
         TyLit(t) => TyLit(Box::new(rename_ty(m, t))),
@@ -1166,16 +1278,7 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
             scrut: Box::new(rename_expr(m, scrut)),
             eqbind: eqbind.clone(),
             motive: motive.as_ref().map(|x| Box::new(rename_expr(m, x))),
-            arms: arms
-                .iter()
-                .map(|a| heather_syntax::Arm {
-                    ctor: a.ctor.clone(),
-                    default: a.default,
-                    binders: a.binders.clone(),
-                    body: rename_expr(m, &a.body),
-                    span: a.span,
-                })
-                .collect(),
+            arms: arms.iter().map(|a| rename_arm(m, a, eqbind.as_ref())).collect(),
             test: test.clone(),
         },
         // A `match code` cannot appear in a class member's body — the renamer
@@ -1189,16 +1292,7 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
         } => MatchCode {
             scrut: Box::new(rename_expr(m, scrut)),
             motive: Box::new(rename_ty(m, motive)),
-            arms: arms
-                .iter()
-                .map(|a| heather_syntax::Arm {
-                    ctor: a.ctor.clone(),
-                    default: a.default,
-                    binders: a.binders.clone(),
-                    body: rename_expr(m, &a.body),
-                    span: a.span,
-                })
-                .collect(),
+            arms: arms.iter().map(|a| rename_arm(m, a, None)).collect(),
         },
         Dot {
             recv,
@@ -1244,7 +1338,7 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
             tyargs,
             fields,
         } => RecordLit {
-            name: ren(m, name),
+            name: ren_reached(m, name),
             tyargs: tyargs.iter().map(|t| rename_ty(m, t)).collect(),
             fields: fields
                 .iter()
@@ -1271,63 +1365,90 @@ fn rename_expr(m: &Ren, e: &Expr) -> Expr {
     Expr { kind, span: e.span }
 }
 
+/// A match arm: its pattern's names (and the match's equation name) bind
+/// in its body.
+fn rename_arm(m: &Ren, a: &heather_syntax::Arm, eqbind: Option<&String>) -> heather_syntax::Arm {
+    let mut names: Vec<String> = eqbind.into_iter().cloned().collect();
+    for p in &a.binders {
+        crate::measure::pat_names(p, &mut names);
+    }
+    let mark = m.bind(names);
+    let body = rename_expr(m, &a.body);
+    m.unbind(mark);
+    heather_syntax::Arm { ctor: a.ctor.clone(), default: a.default, binders: a.binders.clone(), body, span: a.span }
+}
+
+/// A block's statements bind in what follows them, and its `on`s see them
+/// all.
 fn rename_block(m: &Ren, b: &Block) -> Block {
-    Block {
-        stmts: b
-            .stmts
-            .iter()
-            .map(|s| match s {
-                Stmt::Let {
-                    name,
-                    ty,
-                    expr,
-                    span,
-                    opaque,
-                } => Stmt::Let {
+    let mark = m.bind(None);
+    let stmts = b
+        .stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Let {
+                name,
+                ty,
+                expr,
+                span,
+                opaque,
+            } => {
+                let s = Stmt::Let {
                     name: name.clone(),
                     ty: ty.as_ref().map(|t| rename_ty(m, t)),
                     expr: rename_expr(m, expr),
                     span: *span,
                     opaque: *opaque,
-                },
-                Stmt::LetRecord { fields, expr, span } => Stmt::LetRecord {
-                    fields: fields.clone(),
-                    expr: rename_expr(m, expr),
-                    span: *span,
-                },
-                Stmt::LetCode { name, expr, span } => Stmt::LetCode {
-                    name: name.clone(),
-                    expr: rename_expr(m, expr),
-                    span: *span,
-                },
-            })
-            .collect(),
-        result: Box::new(rename_expr(m, &b.result)),
-        ons: b
-            .ons
-            .iter()
-            .map(|o| heather_syntax::OnStmt {
-                target: match &o.target {
-                    heather_syntax::OnTarget::Name(n) => heather_syntax::OnTarget::Name(n.clone()),
-                    heather_syntax::OnTarget::Stmt(t) => {
-                        heather_syntax::OnTarget::Stmt(rename_ty(m, t))
+                };
+                m.bind(Some(name.clone()));
+                s
+            }
+            Stmt::LetRecord { fields, expr, span } => {
+                let s = Stmt::LetRecord { fields: fields.clone(), expr: rename_expr(m, expr), span: *span };
+                let mut names = Vec::new();
+                for f in fields {
+                    crate::measure::pat_names(&f.pat, &mut names);
+                }
+                m.bind(names);
+                s
+            }
+            Stmt::LetCode { name, expr, span } => {
+                let s = Stmt::LetCode { name: name.clone(), expr: rename_expr(m, expr), span: *span };
+                m.bind(Some(name.clone()));
+                s
+            }
+        })
+        .collect();
+    let result = Box::new(rename_expr(m, &b.result));
+    let ons = b
+        .ons
+        .iter()
+        .map(|o| {
+            let (target, names) = match &o.target {
+                heather_syntax::OnTarget::Name(n) => (heather_syntax::OnTarget::Name(n.clone()), Vec::new()),
+                heather_syntax::OnTarget::Stmt(t) => (heather_syntax::OnTarget::Stmt(rename_ty(m, t)), Vec::new()),
+                heather_syntax::OnTarget::Ctor {
+                    ctor,
+                    binders,
+                    default,
+                } => {
+                    let mut names = Vec::new();
+                    for p in binders {
+                        crate::measure::pat_names(p, &mut names);
                     }
-                    heather_syntax::OnTarget::Ctor {
-                        ctor,
-                        binders,
-                        default,
-                    } => heather_syntax::OnTarget::Ctor {
-                        ctor: ctor.clone(),
-                        binders: binders.clone(),
-                        default: *default,
-                    },
-                },
-                expr: rename_expr(m, &o.expr),
-                span: o.span,
-            })
-            .collect(),
-        span: b.span,
-    }
+                    let target =
+                        heather_syntax::OnTarget::Ctor { ctor: ctor.clone(), binders: binders.clone(), default: *default };
+                    (target, names)
+                }
+            };
+            let inner = m.bind(names);
+            let expr = rename_expr(m, &o.expr);
+            m.unbind(inner);
+            heather_syntax::OnStmt { target, expr, span: o.span }
+        })
+        .collect();
+    m.unbind(mark);
+    Block { stmts, result, ons, span: b.span }
 }
 
 /// A class's declared index type, at the constraint's arguments: the class's
@@ -1775,7 +1896,8 @@ impl ClassesMut<'_> {
                 owner.push(None);
                 continue;
             }
-            for (f, o) in pinfo.fields.iter().zip(pinfo.owner.iter()) {
+            let pnames: Vec<String> = pinfo.fields.iter().map(|f| f.name.clone().unwrap_or_default()).collect();
+            for (k, (f, o)) in pinfo.fields.iter().zip(pinfo.owner.iter()).enumerate() {
                 let from = o.clone().unwrap_or_else(|| pinfo.name.clone());
                 let name = f.name.clone().unwrap_or_default();
                 if let Some(prev) = fields.iter().position(|g| g.name == f.name) {
@@ -1796,12 +1918,28 @@ impl ClassesMut<'_> {
                     }
                     continue;
                 }
-                fields.push(FieldDecl {
-                    name: f.name.clone(),
-                    ty: rename_ty(&rename, &f.ty),
-                    default: None,
-                    span: parent.span,
-                });
+                // The parent's earlier fields are binders of its Σ, and a
+                // computed index a binder would capture is refused, as for a
+                // record (docs/language/surface-records.md §6.4).
+                let mark = rename.bind(pnames[..k].iter().cloned());
+                let ty = rename_ty(&rename, &f.ty);
+                let captured = rename.take_captured();
+                rename.unbind(mark);
+                if let Some((binder, param)) = captured.first() {
+                    return err(
+                        format!(
+                            "`{}` instantiates `{}`'s `{}` at an argument that mentions \
+                             `{binder}`, and field `{name}` binds `{binder}` around it: \
+                             substituted there, the argument would be captured; rename \
+                             `{binder}` on one side",
+                            d.name,
+                            class_shown(&parent.name),
+                            param.trim_start_matches('\0')
+                        ),
+                        parent.span,
+                    );
+                }
+                fields.push(FieldDecl { name: f.name.clone(), ty, default: None, span: parent.span });
                 owner.push(Some(from));
             }
         }
@@ -1868,6 +2006,7 @@ impl ClassesMut<'_> {
             is_record: true,
             is_codata: false,
             index: None,
+            extends: Vec::new(),
             span: d.span,
         };
         self.elab_inductive(&ind)?;

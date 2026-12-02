@@ -648,7 +648,7 @@ impl Inference<'_> {
                 Ok((term, ty, level))
             }
             ExprKind::RecordUpdate { base, fields } => {
-                let literal = Constructors(self).record_update_expr(cx, base, fields, e.span)?;
+                let literal = Constructors(self).record_update_expr(cx, base, fields, false, e.span)?;
                 self.elab_infer(cx, &literal)
             }
             // Intensional analysis: the result type is written, so unlike a

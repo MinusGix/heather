@@ -236,11 +236,17 @@ What it does not reach, each pinned as a refusal in
   (`issues/case-split-reaches-arguments-of-stuck-calls.md`). Until then
   the theorem is stated at a name, `(p: Nat) → p = pick(n, a, a) → …`,
   where the equation is a position of its own;
-- a call in a summand of a disjunction, `f(n) = a ∨ f(n) = b`. Reading
-  summands was tried and taken back out: the reduced goal replaces a
-  defined type whose unfolding is a sum by that sum, and a proof that
-  builds it by its constructors (`BRet(…)` at `Bisim`, in
-  `lib/std/itree/coitree.hthr`) is then refused;
+- (reached since 2026-12-01) a call in a summand of a disjunction,
+  `f(n) = a ∨ f(n) = b`, which reduces to a sum of the constructors'
+  payloads. Reading summands was tried once and taken back out, because
+  the reduced goal replaced a defined type whose unfolding is a sum by
+  that sum, and a proof building it by its constructors (`BRet(…)` at
+  `Bisim`, in `lib/std/itree/coitree.hthr`) was refused. §4.8's respelling,
+  which spells the lowerings in a motive back as their references, has
+  since removed that failure. `expose_below` now reads both sides of a
+  `Sum`, and `coitree` and the library check unchanged
+  (`issues/match-on-named-field-accepts-unrefined-arm.md`,
+  `lib/_tests/lang/match_field_disjunction_tests.hthr`);
 - a goal that also writes the test. §4.1 finds the written occurrence and
   returns, so the call beside it is not specialised. Making the rungs
   cumulative would change motives that are found today, which this round

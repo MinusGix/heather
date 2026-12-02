@@ -30,7 +30,7 @@ use heather_kernel::rc::{Mark, Rc};
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::term::{LocalCtx, LocalSubst, LocalVar, Term, Type};
-use heather_syntax::{Arm, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
+use heather_syntax::{Arm, ClassRef, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
 
 use crate::names::{NameKind, Scope, qkey};
 use crate::sum_layout::{Child, Layout};
@@ -172,6 +172,20 @@ pub(crate) struct Inductive {
     /// view at index constructor `k` of the family's index type, the group's
     /// generated `D#member`. Empty for every other declaration.
     pub members: Vec<Member>,
+    /// `record R extends P(…), Q { … }` (docs/language/surface-records.md §6.4):
+    /// every **untagged** ancestor whose fields the record holds flattened,
+    /// each written in the record's own parameter names with its declaration
+    /// key as the name — a parent's ancestors (deduplicated), then the parent,
+    /// in written order. What a record extending this one inherits as its
+    /// own ancestors, and what an `R::P` projection is generated for. A
+    /// tagged parent (`as q`) is one ordinary field and is not listed. Empty
+    /// for every other declaration.
+    pub ancestors: Vec<ClassRef>,
+    /// Parallel to the record constructor's fields when [`Self::ancestors`]
+    /// is not empty: the ancestor that declared each field, as an index into
+    /// it, or `None` for one of the record's own (a tag field included).
+    /// Empty otherwise, meaning every field is the record's own.
+    pub field_owner: Vec<Option<usize>>,
 }
 
 /// One member of a mutual group (docs/inductives/mutual-inductive-design.md §2): a
@@ -1059,8 +1073,19 @@ impl Elaborator {
     /// and assign its nominal tag. Nothing is emitted here — an inductive has
     /// no kernel counterpart of its own; it is lowered at each use (§2).
     pub(crate) fn elab_inductive(&mut self, d: &InductiveDecl) -> R<()> {
+        if !d.extends.is_empty() {
+            return crate::record_extends::RecordsMut(self).elab_extending_record(d);
+        }
         InductivesMut(self).elab_inductive_members(d, Vec::new())
     }
+}
+
+/// What `extends` adds to a record's registration ([`Inductive::ancestors`],
+/// [`Inductive::field_owner`]); empty for every other declaration.
+#[derive(Default)]
+pub(crate) struct Lineage {
+    pub ancestors: Vec<ClassRef>,
+    pub field_owner: Vec<Option<usize>>,
 }
 
 impl InductivesMut<'_> {
@@ -1072,6 +1097,28 @@ impl InductivesMut<'_> {
         d: &InductiveDecl,
         members: Vec<Member>,
     ) -> R<()> {
+        self.elab_inductive_lineage(d, members, Lineage::default())
+    }
+
+    /// [`Self::elab_inductive_members`] for a record whose `extends` has
+    /// already been flattened into `d` (`record_extends.rs`), carrying what
+    /// the flattening learned.
+    pub(crate) fn elab_inductive_lineage(
+        &mut self,
+        d: &InductiveDecl,
+        members: Vec<Member>,
+        lineage: Lineage,
+    ) -> R<()> {
+        if !d.extends.is_empty() {
+            return err(
+                format!(
+                    "`{}` writes `extends`, which only a `record` declared on its own takes \
+                     (docs/language/surface-records.md §6.4)",
+                    d.name
+                ),
+                d.span,
+            );
+        }
         if NameLookup(self).own_declares(&d.name, &[NameKind::Inductive, NameKind::Global]) {
             return err(format!("duplicate name `{}`", d.name), d.span);
         }
@@ -1575,6 +1622,8 @@ impl InductivesMut<'_> {
             skel,
             co_index,
             members,
+            ancestors: lineage.ancestors,
+            field_owner: lineage.field_owner,
         });
         // A tier-2 declaration's lowering can fail on what the declaration
         // *says* — a function domain with no code, domains at two levels
@@ -4182,6 +4231,37 @@ impl Inductives<'_> {
         // every `Case` and every injection, and a payload type embeds its
         // fields' lowerings verbatim.
         let spine_e = self.respell_spine(cx, &spine);
+        // A one-constructor type whose fields have named projections (a
+        // record with a dependent spine, `Exists` first among them): the arm's
+        // binders alias the named projections `D#projⱼ(…, scrut)`, not the
+        // annotated `fst(sndʲ scrut)` walk. The walk's annotations carry the
+        // remaining spine with the earlier projections substituted in, so a
+        // chain of matches whose scrutinees mention the previous match's
+        // fields (`match f(d1) { Exists(d2, p2) => match f(d2) { … } }`)
+        // grew by a constant factor per level, in the term and in the kernel
+        // (issues/nested-exists-match-cost.md; the same exponent
+        // `project_field` removed in issues/theorem-field-projection-oom.md).
+        if let Child::Leaf(k) = spine.layout.root().expect("an empty match returned above")
+            && let Some(fields) = self.named_fields(cx, ind, k, arms[k], scrut_ty, &scrut)
+        {
+            let expected = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::new(scrut.clone())));
+            let skels = arm_field_skels(ind, k);
+            let mut acx = cx.clone();
+            let mut skels = skels.iter();
+            for (pat, (term, ty, level)) in arms[k].binders.iter().zip(fields) {
+                acx.aliases.push(Rc::new(Alias {
+                    skel: skels.next().and_then(|s| s.clone()),
+                    name: pat.name().to_string(),
+                    depth: acx.names.len(),
+                    term: Rc::new(term),
+                    ty,
+                    level,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+            }
+            return self.elab_check(&acx, &arms[k].body, &expected, &mlvl);
+        }
         self.case_tree(
             cx,
             ind,
@@ -4451,6 +4531,126 @@ impl Inductives<'_> {
 }
 
 impl Elaborator {
+    /// Every field of constructor `k`'s arm as a named projection off
+    /// `scrut` (`GeneratedDefs::rec_proj_ref_at`), or `None` where any field
+    /// has none — then the match keeps `elab_arm`'s walk for all of them.
+    fn named_fields(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        k: usize,
+        arm: &Arm,
+        scrut_ty: &Type,
+        scrut: &Term,
+    ) -> Option<Vec<(Term, Type, Level)>> {
+        if ind.ctors.len() != 1 || k != 0 || arm.binders.len() != ind.ctors[0].fields.len() {
+            return None;
+        }
+        // A local scrutinee keeps the walk: its type cannot mention an
+        // earlier match's fields, so there is no exponent to remove, and a
+        // field match inside the arm refines the goal by rebuilding the local
+        // around the walk's `fst(sndʲ x)` (`matching::field_rewrap`), which
+        // reads that spelling and no other. With the named projection the
+        // arm's goal stayed unrefined: `Finite::signed_cases`
+        // (lib/std/num/float/eft.hthr) was refused by the kernel.
+        if matches!(scrut, Term::Var(_)) {
+            return None;
+        }
+        // Nor a field of an enclosing value (a nested pattern's column, which
+        // the pattern compiler matches as a projection): its siblings and its
+        // parent are spelled by the walk, and the arm's own fields have to
+        // agree with them.
+        if matches!(scrut, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
+            return None;
+        }
+        // And only in a chain: where the scrutinee mentions a field an
+        // enclosing match bound, which is what makes each level's walk
+        // annotations carry the level above. Elsewhere the walk is the
+        // spelling the rest of the library meets the record in, and mixing
+        // in the named one costs conversion δ-steps: a `runtime fn`
+        // generator's link (`rsum_again`,
+        // lib/_tests/native/runtime/runtime_own_callee_tests.hthr) ran out
+        // of its conversion budget when every non-local match took it.
+        let by = |alias: &Alias| (cx.names.len() - alias.depth) as u32;
+        let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrut.clone()) };
+        let chained = cx.aliases.iter().any(|alias| {
+            let (term, _) = alias.at(by(alias));
+            !matches!(term, Term::Var(_)) && wrapped.mentions_local(&term)
+        });
+        if !chained {
+            return None;
+        }
+        // Only where the walk's alternative is the exponent: a non-dependent
+        // spine's walk is linear, and there a reference costs δ + β per read
+        // for nothing (`named_projection`'s gate, the same trade). A closed
+        // record registers its definitions only when its spine is dependent.
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        if telescoped && !GeneratedDefs(self).rec_projs_are_dependent(ind.tag) {
+            return None;
+        }
+        let value = Rc::new(scrut.clone());
+        (0..arm.binders.len()).map(|i| self.named_projection(cx, ind, scrut_ty, &value, i).ok()?).collect()
+    }
+
+    /// [`Self::project_field`]'s named route alone: `Ok(Some(_))` where the
+    /// declaration registered a projection for field `idx` and the receiver
+    /// admits it, `Ok(None)` where it declines (the reason already listed).
+    fn named_projection(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        record_ty: &Type,
+        value: &Rc<Term>,
+        idx: usize,
+    ) -> R<Option<(Term, Type, Level)>> {
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        // The receiver gate first and the recovery only behind it, as before:
+        // asking `instance_args` for a receiver the reference cannot stand at
+        // would be the match's whole cost for nothing. Both answers are kept
+        // so that the listing below can tell the three declines apart without
+        // asking either question twice.
+        //
+        // The **dependent** telescoped device (`docs/telescoped-record-
+        // projections-design.md` §4) is exempt at every receiver, exactly as
+        // the closed device is and for its reason. The gate is a real trade
+        // only where the alternative is linear: a reference is cheap to
+        // compare and dear to compute through, δ + β per read per level, which
+        // is what `caller_native_memory_same_27/28` could not afford. On a
+        // dependent spine the alternative is the *exponent*, so a literal
+        // receiver is the case that needs the name most. The payers are on the
+        // other side of the same predicate — `MachineState<M>`,
+        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
+        // state chain all have non-dependent spines and keep the gate
+        // verbatim — and every read the parser library makes (`op.end`,
+        // `inner.end`, `close.forward`) is off a **bare** binder, which is
+        // precisely what the gate declines.
+        let admits = !telescoped
+            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
+            || receiver_admits_reference(value);
+        let args = admits
+            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
+            .flatten();
+        if let Some(args) = args.as_ref()
+            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, value)
+        {
+            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+            return Ok(Some(t));
+        }
+        decline!(
+            "project_field",
+            &ind.name,
+            "{}-{idx}",
+            if !admits {
+                "receiver-gate"
+            } else if args.is_none() {
+                "instance-args"
+            } else {
+                "no-projection-def"
+            }
+        );
+        Ok(None)
+    }
+
     /// Project field `idx` out of a record value (docs/language/surface-records.md
     /// §4.3). This is [`Inductives::elab_arm`]'s walk with the aliasing removed:
     /// step down the Σ spine, skipping the nominal tag, and stop at the
@@ -4492,51 +4692,9 @@ impl Elaborator {
         // syntactic comparison and charge δ + β for a computation — and only
         // at receiver shapes that survive substitution, which is what
         // `receiver_admits_reference` is for.
-        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
-        // The receiver gate first and the recovery only behind it, as before:
-        // asking `instance_args` for a receiver the reference cannot stand at
-        // would be the match's whole cost for nothing. Both answers are kept
-        // so that the listing below can tell the three declines apart without
-        // asking either question twice.
-        //
-        // The **dependent** telescoped device (`docs/telescoped-record-
-        // projections-design.md` §4) is exempt at every receiver, exactly as
-        // the closed device is and for its reason. The gate is a real trade
-        // only where the alternative is linear: a reference is cheap to
-        // compare and dear to compute through, δ + β per read per level, which
-        // is what `caller_native_memory_same_27/28` could not afford. On a
-        // dependent spine the alternative is the *exponent*, so a literal
-        // receiver is the case that needs the name most. The payers are on the
-        // other side of the same predicate — `MachineState<M>`,
-        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
-        // state chain all have non-dependent spines and keep the gate
-        // verbatim — and every read the parser library makes (`op.end`,
-        // `inner.end`, `close.forward`) is off a **bare** binder, which is
-        // precisely what the gate declines.
-        let admits = !telescoped
-            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
-            || receiver_admits_reference(&value);
-        let args = admits
-            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
-            .flatten();
-        if let Some(args) = args.as_ref()
-            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, &value)
-        {
-            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+        if let Some(t) = self.named_projection(cx, ind, record_ty, &value, idx)? {
             return Ok(t);
         }
-        decline!(
-            "project_field",
-            &ind.name,
-            "{}-{idx}",
-            if !admits {
-                "receiver-gate"
-            } else if args.is_none() {
-                "instance-args"
-            } else {
-                "no-projection-def"
-            }
-        );
         // Checked projections carry no component annotations. Their inferred
         // field type is a structural read too: keep it inline until a caller
         // actually writes an annotation. Emitting a selected conjunction here
@@ -5874,6 +6032,8 @@ fn shape_of(d: &InductiveDecl, ctors: &[Ctor], tag: u32, scope: Rc<Scope>) -> In
         skel: None,
         co_index: Vec::new(),
         members: Vec::new(),
+        ancestors: Vec::new(),
+        field_owner: Vec::new(),
     }
 }
 

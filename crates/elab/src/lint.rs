@@ -223,6 +223,7 @@ pub(crate) fn check_item(item: &Item, source: &Source<'_>) -> Vec<Finding> {
 
 fn inductive(i: &heather_syntax::InductiveDecl, out: &mut Vec<Finding>) {
     i.valparams.iter().for_each(|p| param(p, out));
+    i.extends.iter().for_each(|r| class_ref(r, out));
     i.ctors.iter().for_each(|c| {
         c.fields.iter().for_each(|f| field(f, out));
         c.result.iter().for_each(|e| expr(e, out));
@@ -636,6 +637,7 @@ impl BinderUses {
             heather_syntax::Pat::Named { pat, .. } => {
                 self.bind_pattern(pat, written, induction_hypothesis)
             }
+            heather_syntax::Pat::Rest { .. } => {}
         }
     }
 
@@ -849,6 +851,7 @@ fn pattern_names(pat: &heather_syntax::Pat) -> Vec<&str> {
         heather_syntax::Pat::Var { name, .. } => vec![name],
         heather_syntax::Pat::Ctor { args, .. } => args.iter().flat_map(pattern_names).collect(),
         heather_syntax::Pat::Named { pat, .. } => pattern_names(pat),
+        heather_syntax::Pat::Rest { .. } => Vec::new(),
     }
 }
 

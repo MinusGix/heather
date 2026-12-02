@@ -154,6 +154,9 @@ pub enum Code {
     Elim { tree: Tree, step: Rc<Code>, scrut: Rc<Code>, owner: usize },
     /// `body` under `bound`.
     Let { bound: Rc<Code>, body: Rc<Code> },
+    /// The sealed proof of the theorem at this position of Ψ, run where a
+    /// call of the theorem was asked for: noted as opened, then run.
+    Opened(usize, Rc<Code>),
     /// `⟨⟩`, and every type, level and proof.
     Unit,
     Stuck(&'static str),
@@ -250,6 +253,10 @@ pub struct Machine {
     deep: RefCell<HashMap<usize, u32>>,
     /// How deep a run nests before it answers [`Stuck`].
     deepest: u32,
+    /// The positions of the sealed proofs this run opened, reported to the
+    /// caller's thread as the kernel's own openings are
+    /// (`heather_kernel::unseal`).
+    opened: RefCell<std::collections::BTreeSet<usize>>,
 }
 
 type Job = Box<dyn FnOnce(&mut Machine) + Send>;
@@ -288,6 +295,7 @@ impl Session {
                     last: Cell::new(usize::MAX),
                     deep: RefCell::default(),
                     deepest: (stack / LEVEL) as u32,
+                    opened: RefCell::default(),
                 };
                 for job in queue {
                     job(&mut machine);
@@ -311,11 +319,20 @@ impl Session {
             machine.depth.set(0);
             machine.last.set(usize::MAX);
             machine.deep.borrow_mut().clear();
-            let _ = answer.send(run(machine));
+            machine.opened.borrow_mut().clear();
+            let out = run(machine);
+            let opened: Vec<usize> = std::mem::take(&mut *machine.opened.borrow_mut()).into_iter().collect();
+            let _ = answer.send((out, opened));
         });
         let sent = self.jobs.as_ref().is_some_and(|jobs| jobs.send(job).is_ok());
         match sent.then(|| answered.recv().ok()).flatten() {
-            Some(out) => Ok(out),
+            Some((out, opened)) => {
+                // What the run computed depends on the proofs it opened, as
+                // a kernel evaluation that opened them would: whoever reuses
+                // a judgment made from the answer must see them.
+                heather_kernel::unseal::observe(&opened);
+                Ok(out)
+            }
             None => stuck("the machine's thread ended"),
         }
     }
@@ -375,7 +392,18 @@ impl Machine {
         let binding = self.psi.reference(at).and_then(|var| self.psi.lookup(var));
         let code = match binding {
             Some((_, GlobalBinding::Tm { body: Some(body), .. })) => self.erase(body, at),
-            Some((_, GlobalBinding::Tm { body: None, .. })) => Rc::new(Code::Stuck("a declaration without a body")),
+            // A theorem whose statement carries data keeps its proof sealed
+            // (docs/kernel/theorem-witness-unfolding-design.md §3, §6). This
+            // machine has no neutral to leave its call as, and needs none: a
+            // call is run only when its value is asked for, which is an
+            // elimination's asking (or a reader's, which reads data), so the
+            // proof runs where the kernel's evaluator would open it, and a
+            // proof only passed along is never forced. The opening is noted
+            // ([`Code::Opened`]) and reported to the caller.
+            Some((_, GlobalBinding::Tm { body: None, .. })) => match self.psi.sealed_proof(at) {
+                Some(proof) => Rc::new(Code::Opened(at, self.erase(proof, at))),
+                None => Rc::new(Code::Stuck("a declaration without a body")),
+            },
             _ => Rc::new(Code::Unit),
         };
         self.codes.borrow_mut().insert(at, code.clone());
@@ -743,6 +771,10 @@ impl Machine {
                 Code::Let { bound, body } => {
                     env = push(&env, self.delay(bound, &env)?);
                     code = body.clone();
+                }
+                Code::Opened(at, proof) => {
+                    self.opened.borrow_mut().insert(*at);
+                    code = proof.clone();
                 }
                 Code::Unit => return Ok(Val::Unit),
                 Code::Stuck(why) => return stuck(*why),

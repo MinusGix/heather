@@ -524,8 +524,12 @@ pub enum Request {
     /// Whether a term mentions no unsolved hole, as it stands
     /// ([`Host::closed_request`]).
     Closed(RExpr),
-    /// A goal's handle, to be proved by `omega` ([`Host::arith_request`]).
-    Arith(u64),
+    /// A goal's handle, to be proved by `omega` with the facts the terms
+    /// prove beside the goal's locals ([`Host::arith_request`]).
+    Arith(u64, Vec<RExpr>),
+    /// An equation's handle, to be proved by `ring` combining those of the
+    /// facts that are equations at its carrier ([`Host::arith_request`]).
+    RingEq(u64, Vec<RExpr>),
     /// A handle with a local of the goal's context abstracted out of it.
     Abstract(u64, RExpr),
     /// A type handle with a local of the goal's context bound in front.
@@ -574,6 +578,23 @@ pub enum ReturnViewData {
     None,
     Elided,
     Places(Vec<ViewPlaceData>),
+}
+
+/// Which of the elaborator's deciders `Arith` and `RingEq` ask
+/// ([`Host::arith_request`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decider {
+    Omega,
+    Ring,
+}
+
+impl Decider {
+    fn request(self) -> &'static str {
+        match self {
+            Decider::Omega => "Arith",
+            Decider::Ring => "RingEq",
+        }
+    }
 }
 
 /// The solver's verdict, as `Sat` answers it (`tactic::SatVerdict`): a
@@ -1303,7 +1324,16 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            41 => Ok(Step::Ask(Request::Arith(self.nat_of("host_handle", vec![tree])?))),
+            kind @ (41 | 44) => {
+                let count = self.nat_of("host_proof_count", vec![tree])?;
+                let mut budget = READ_BUDGET;
+                let mut facts = Vec::new();
+                for i in 0..count {
+                    facts.push(self.expr(self.call("host_proof", vec![tree, self.lit(i)])?, &mut budget)?);
+                }
+                let goal = self.nat_of("host_handle", vec![tree])?;
+                Ok(Step::Ask(if kind == 41 { Request::Arith(goal, facts) } else { Request::RingEq(goal, facts) }))
+            }
             40 => {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Closed(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
@@ -2617,7 +2647,8 @@ impl Host<'_> {
                 Request::ReturnView(g) => Answer::ReturnView(refusable(self.return_view_request(run, g))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
-                Request::Arith(h) => Answer::Handle(refusable(self.arith_request(run, h, span))?),
+                Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
+                Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -3171,7 +3202,7 @@ impl Host<'_> {
             return Err(Fault::Ill(format!("`{name}` is not a term")));
         };
         let Some(body) = body else {
-            return Err(Fault::Ill(format!("`{name}` has no body to read: a theorem's proof is not kept, and an axiom has none")));
+            return Err(Fault::Ill(format!("`{name}` has no body to read: {}", no_body_why(&world, abs))));
         };
         if !ctx.entries.is_empty() || matches!(**ty, Type::UPi { .. }) {
             return Err(Fault::Ill(format!("`{name}` is universe-polymorphic or context-dependent, and its body is not read yet")));
@@ -3214,7 +3245,7 @@ impl Host<'_> {
             return Err(Fault::Ill(format!("`{name}` is not a term")));
         };
         let Some(body) = body else {
-            return Err(Fault::Ill(format!("`{name}` has no body to unfold: a theorem's proof is not kept, and an axiom has none")));
+            return Err(Fault::Ill(format!("`{name}` has no body to unfold: {}", no_body_why(&world, abs))));
         };
         if !ctx.entries.is_empty() || matches!(**gty, Type::UPi { .. }) {
             return Err(Fault::Ill(format!("`{name}` is universe-polymorphic or context-dependent, and its body is not read yet")));
@@ -3243,15 +3274,27 @@ impl Host<'_> {
         // Reading `e` checks its applications, which may solve holes it
         // mentions; those solutions are forgotten before asking, so a term
         // is closed only by what was solved before the question. A term that
-        // does not read back is not one a tactic may keep.
+        // does not read back is not one a tactic may keep. The holes the
+        // reading itself makes (a `Blank` argument, `cong(_, _, f, _, _, p)`)
+        // are the term's own, and the reading's solutions of those are kept
+        // for the question: forgetting them too called every proof with a
+        // `Blank` open, grind's congruence steps among them.
         let at = run.scope_of(e)?;
         let mark = run.trail.len();
+        let before = run.world();
         let read = self.reify(run, e, at);
-        run.restore(mark);
-        Ok(match read {
+        for i in mark..run.trail.len() {
+            let j = run.trail[i];
+            if j < before {
+                run.set_solution(j, None);
+            }
+        }
+        let closed = match read {
             Ok(r) => run.committed_tm(&r.term).is_some() && run.committed_ty(&r.ty).is_some(),
             Err(_) => false,
-        })
+        };
+        run.restore(mark);
+        Ok(closed)
     }
 
     /// `Closed(e)`: whether `e` mentions no unsolved hole. Its term and type
@@ -4043,20 +4086,67 @@ impl Host<'_> {
         }
     }
 
-    /// `Arith(goal)`: the goal proved by the elaborator's `omega`, checked
-    /// in the goal's scope, so `omega` reads that scope's locals. A goal
-    /// with an unsolved hole is refused (`omega` decides a closed statement);
+    /// `Arith(goal, facts)`: the goal proved by the elaborator's `omega`,
+    /// checked in the goal's scope, so `omega` reads that scope's locals,
+    /// and each of `facts` (proofs a tactic built, such as grind's
+    /// explanations of its classes) bound beside them as `omega(h, …)` binds
+    /// its arguments. A fact is left out, not refused, when it lives below
+    /// the goal's scope, mentions a hole nothing solved, or states no
+    /// relation `omega` reads (an order or an equation at `Nat` or `Int`),
+    /// so a tactic may offer every equation it holds. A goal with an
+    /// unsolved hole is refused (`omega` decides a closed statement);
     /// `omega`'s refusal is the answer's.
-    fn arith_request(&self, run: &mut Run, h: u64, span: Span) -> Result<u64, Fault> {
-        let unsolved = || Fault::Ill("`Arith` needs a goal that mentions no unsolved hole".into());
+    ///
+    /// `RingEq(goal, facts)` is the same request with `ring` as the decider
+    /// (grind's second theory, docs/tactics/grind-design.md §17.1): the
+    /// facts kept are the equations at the goal's carrier, passed as
+    /// `ring(h, …)`'s arguments, since `ring` reads no local of its own.
+    fn arith_request(&self, run: &mut Run, h: u64, facts: &[RExpr], decider: Decider, span: Span) -> Result<u64, Fault> {
+        let unsolved = || Fault::Ill(format!("`{}` needs a goal that mentions no unsolved hole", decider.request()));
         let (at, ty, level) = match run.held(h)? {
             (s, Held::Type(t, l)) => (s, run.committed_ty(&t).ok_or_else(unsolved)?, l),
             (_, Held::Term(..)) => return Err(Fault::Ill(format!("handle {h} stands for a term, not a type"))),
         };
         let cx = run.cx(at)?;
-        let omega = Expr { kind: heather_syntax::ExprKind::Var("omega".into()), span };
-        match self.elab_check(&cx, &omega, &ty, &level) {
-            Ok(t) => Ok(run.issue(at, Held::Term(t, ty, level))),
+        let mut inner = cx.clone();
+        let mut values = Vec::new();
+        let mut names = Vec::new();
+        for (i, fact) in facts.iter().enumerate() {
+            let Ok(s) = run.scope_of(fact) else { continue };
+            if !run.encloses(s, at) {
+                continue;
+            }
+            let mark = run.trail.len();
+            let reified = self.reify(run, fact, at).ok().and_then(|r| Some((run.committed_tm(&r.term)?, run.committed_ty(&r.ty)?, r.level)));
+            run.restore(mark);
+            let Some((term, fty, flevel)) = reified else { continue };
+            let fits = match decider {
+                Decider::Omega => crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
+                Decider::Ring => crate::ring::fact_fits(self, &cx, &ty, &fty),
+            };
+            if !fits {
+                continue;
+            }
+            let value = crate::statements::LetValue::new(Rc::new(term), fty, flevel);
+            let name = format!("__arith_fact_{i}");
+            inner.aliases.push(Rc::new(value.alias(name.clone(), cx.names.len(), None)));
+            names.push(Expr { kind: heather_syntax::ExprKind::Var(name), span });
+            values.push(value);
+        }
+        let var = |name: &str| Expr { kind: heather_syntax::ExprKind::Var(name.into()), span };
+        let call = match decider {
+            Decider::Omega => var("omega"),
+            Decider::Ring if names.is_empty() => var("ring"),
+            Decider::Ring => Expr {
+                kind: heather_syntax::ExprKind::App { head: Box::new(var("ring")), args: names, named: Vec::new(), explicit: false, goal_oriented: false },
+                span,
+            },
+        };
+        match self.elab_check(&inner, &call, &ty, &level) {
+            Ok(t) => {
+                let t = crate::statements::LetValue::discard_around(self.0, &inner, values, t, &ty, &level);
+                Ok(run.issue(at, Held::Term(t, ty, level)))
+            }
             Err(e) => Err(Fault::Ill(match e {
                 crate::ElabError::Elab { msg, .. } => msg,
                 other => other.to_string(),
@@ -6070,4 +6160,21 @@ fn strengthened_by(t: &Term, by: u32) -> Option<Term> {
         cur = s;
     }
     Some(cur)
+}
+
+/// Why the global at `abs` has no body for `Body`/`Unfold` to read. A
+/// theorem whose statement carries data keeps its proof sealed, but it is
+/// opened only where an elimination is stuck on a call of the theorem
+/// (docs/kernel/theorem-witness-unfolding-design.md §3, §6): a tactic
+/// reaches it by asking `whnf` of that elimination (`t(a).fst`, a `match`
+/// on `t(a)`), which opens it as the kernel does and records it. Handing
+/// out the proof itself would let a tactic put it where the call stands,
+/// which is not convertible to the call, and copy the proof's spelling
+/// into a declaration that no edit of the proof would re-elaborate.
+fn no_body_why(world: &GlobalCtx, abs: usize) -> &'static str {
+    if world.sealed_kept(abs).is_some() {
+        "a theorem's proof is opened only where an elimination is stuck on its call: ask `whnf` of that elimination (its projection or `match`)"
+    } else {
+        "a theorem's proof is not kept, and an axiom has none"
+    }
 }

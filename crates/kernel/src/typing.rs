@@ -156,6 +156,17 @@
 //!   case: a structural recursion's case tree meets it once per node, each
 //!   under one more binder, and each would decode the code and walk the sum.
 //!   Successes only, sampled hits re-converted in debug builds.
+//! - **One λ extension per `(Γ, domain)`** ([`Tc::push_lam_entry`],
+//!   `issues/exists-chain-projection-types-copied.md`). The λ rule's
+//!   `Γ, x : A` is interned per gate on Γ's identity, the domain node and its
+//!   level, so a shared `λ` reached on two paths (an `∃` predicate under
+//!   both a projection's receiver and its instance arguments) opens one
+//!   scope, and the nodes in its body hit the memo on the second path. The
+//!   interned spine *is* `Γ, x : A` — the same entries, built once — and
+//!   each value holds its Γ and domain, so no key address is reused; which
+//!   extension a check gets is a function of the node and scope objects, so
+//!   counts stay deterministic. Without it a 24-link projection chain's gate
+//!   went from tens of milliseconds to over a second.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -1191,6 +1202,11 @@ struct Tc {
     teles: RefCell<PtrMap<(usize, usize), Vec<(Level, Rc<Type>, usize)>>>,
     /// The last telescope id handed out.
     tele_ids: Cell<usize>,
+    /// The λ rule's extended contexts, interned ([`Tc::push_lam_entry`]):
+    /// `(Γ's identity, the domain's address)` to the domain's level and
+    /// `Γ, x : dom`. Each value holds its Γ and its domain, so neither
+    /// address can be reused while the gate lives.
+    lam_pushes: RefCell<PtrMap<(usize, usize), Vec<(Level, CtxEntries)>>>,
     /// The closed-type memo (module docs, §The typing memo): per shared
     /// type node and scope less Γ.
     closed_tys: RefCell<PtrMap<TyScope, ClosedTyEntry>>,
@@ -1672,6 +1688,7 @@ impl Tc {
             deferred: RefCell::new(PremiseQueue::new()),
             teles: RefCell::new(PtrMap::default()),
             tele_ids: Cell::new(0),
+            lam_pushes: RefCell::new(PtrMap::default()),
             closed_tys: RefCell::new(PtrMap::default()),
             closed_sigs: RefCell::new(PtrMap::default()),
             weakened: RefCell::new(PtrMap::default()),
@@ -3014,8 +3031,36 @@ impl Tc {
             self.ty_check(env, dom, dom_level)?;
             self.conv_ty(env, ps.as_ref(), ITyRef::Syn(dom), dom_level)?;
         }
-        let e = env.push_entry(Rc::clone(dom), dom_level.clone());
+        let e = self.push_lam_entry(env, dom, dom_level);
         self.tm_check(&e, body, pt.as_ref(), cod_level)
+    }
+
+    /// `env` extended by `x : dom`, with one Γ for one `(Γ, dom)`: the λ
+    /// rule's extension, interned for this gate. The typing memo is keyed
+    /// by Γ's identity (§The typing memo), and a fresh extension per check
+    /// gave every λ body a scope of its own: a node reached under two λs
+    /// that bind the same domain over the same Γ (one shared predicate
+    /// `λm. …` met on two paths, a term spelled under it in both) was
+    /// judged once per path, and a chain of `∃` projections whose
+    /// predicates mention the previous witness doubled per level
+    /// (issues/exists-chain-projection-types-copied.md). The interned
+    /// extension is the same context — same Γ, same entry — so a memo hit
+    /// under it is a hit the fresh one would have earned.
+    fn push_lam_entry(&self, env: &Env, dom: &Rc<Type>, level: &Level) -> Env {
+        let key = (env.gamma.entries.identity_addr(), Rc::as_ptr(dom) as usize);
+        let mut pushes = self.lam_pushes.borrow_mut();
+        let slot = pushes.entry(key).or_default();
+        let entries = match slot.iter().find(|(l, _)| l == level) {
+            Some((_, entries)) => entries.clone(),
+            None => {
+                let entries = env.gamma.entries.pushed(CtxEntry { ty: Rc::clone(dom), level: level.clone() });
+                slot.push((level.clone(), entries.clone()));
+                entries
+            }
+        };
+        let mut e = env.clone();
+        e.gamma.entries = entries;
+        e
     }
 
     fn tm_check_inner(&self, env: &Env, t: &Rc<Term>, ty: ITyRef, l: &Level) -> R {
