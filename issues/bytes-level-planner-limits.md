@@ -25,4 +25,5 @@ every program `place` emits in the tests, but it:
 
 Every refusal is safe (the lowering checks every place), but each is a
 program that does not reach x86. Related: [[function-ir-values-in-kept-registers]],
-[[planner-branch-output-from-call]].
+[[planner-branch-output-from-call]], [[owned-lifted-loop-words-past-eight]] (a
+routine of nine words, which no plan can take).
