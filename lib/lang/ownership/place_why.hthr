@@ -1,0 +1,169 @@
+// Why `place` refuses a program (placement.hthr): the first construct
+// outside the fragment `place` is complete on (placement_seam's
+// `Func::fragment`, §25.5), as a few numbers a tool renders
+// (`heather compile-owned`, crates/cli/src/owned.rs).
+//
+// The walk is `fragment_go`'s, construct by construct, and answers where
+// `Func::fragment` answers `False`, with the reason. It is a diagnosis,
+// untrusted: nothing is proved of it, and a program it finds no fault in
+// that `place` still refuses is reported as such (a gap of `place`, or of
+// this walk).
+//
+// The answer: `[]` where every function is in the fragment, else
+// `[function, kind, a, b, c]`, the function by its index in the program
+// (`0` the `owned fn` itself, then its loops and callees) and
+//
+// - kind 1, parameter `a` (from 0): `b` = 1 a `Nat` word (no fixed width),
+//   2 a word of another width than 8, 16, 32 or 64 bits, 3 a type with no
+//   layout here (not a sequence of words nor a record of words), 4 a
+//   sequence or record taken by `move`.
+// - kind 2, result `a`: `b` = 1 a type with no layout here, 2 a sequence or
+//   record made or moved out (only a view of a parameter is answered).
+// - kind 3: a loop whose state carries a sequence or record.
+// - kind 4, statement `a` (counted from 0 in the function's body, every
+//   arm's in order): `b` the statement's fault, `c` its detail:
+//   1 arithmetic below 64 bits (`c` = the width, 0 for `Nat`),
+//   2 a `Nat` literal, 3 a read of a whole sequence or record (a copy),
+//   4 a write of a whole sequence or record, 5 a length into a narrow
+//   word (`c` = the width), 6 a view of a word, 7 a take of a part that is
+//   not a word, 8 a fresh sequence (an allocation), 9 a call to a
+//   primitive or a function outside the fragment (`c` = the callee), 10 a
+//   place whose steps are not laid out (an index that is not a word
+//   variable, a field of a sequence, a window of a sequence without one),
+//   11 a value with no layout here (`c` = 0 for a `Nat` word).
+// - kind 5: a `Yield` with no join to yield to, or a body too deep to walk.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import shape;
+import body::{Var, Place, Mode, Prim, Stmt, Test, Body, PMode, Origin, Result, Sig, Func, Param};
+import checker;
+import placement;
+import placement_seam;
+
+fn why_width(w: Width) → Nat { match w { WNat => 0, WBits(n) => n } }
+
+fn why_shape_width(c: Shape) → Nat { match c { SWord(w) => why_width(w), SNamed(_) => 0 } }
+
+// Why a code has no layout: 1 a `Nat`, 2 another width, 3 a named type
+// with none.
+fn why_unplaceable(tys: Nat → Type, strs: Strs(tys), c: Shape) → Nat {
+    match c { SWord(w) => match w { WNat => 1, WBits(_) => 2 }, SNamed(_) => 3 }
+}
+
+fn why_params(tys: Nat → Type, strs: Strs(tys), ps: List<Param>, i: Nat) → Option<List<Nat>> {
+    match ps {
+        Nil => None,
+        Cons(p, rest) => match Shape::placeable(tys, strs, p.code) {
+            False => Some([1, i, why_unplaceable(tys, strs, p.code), 0]),
+            True => match Param::fragment(tys, strs, p) {
+                False => Some([1, i, 4, 0]),
+                True => why_params(tys, strs, rest, i + 1),
+            },
+        },
+    }
+}
+
+fn why_results(tys: Nat → Type, strs: Strs(tys), rs: List<Result>, i: Nat) → Option<List<Nat>> {
+    match rs {
+        Nil => None,
+        Cons(r, rest) => match Shape::placeable(tys, strs, r.code) {
+            False => Some([2, i, 1, 0]),
+            True => match Result::fragment(tys, strs, r) {
+                False => Some([2, i, 2, 0]),
+                True => why_results(tys, strs, rest, i + 1),
+            },
+        },
+    }
+}
+
+fn why_op(op: Prim) → Nat { match op { PAdd => 0, PSub => 1, PMul => 2 } }
+
+// Why `Stmt::fragment` answers `None`: `[fault, detail]`.
+fn why_stmt(st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, e: CEnv) → List<Nat> {
+    match st {
+        Op(_, a, _) => match e.get(a) { Some(c) => [1, why_shape_width(c)], None => [10, 0] },
+        Stmt::Lit(_, _) => [2, 0],
+        Stmt::Read(p) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [3, 0] },
+        Stmt::Write(p, _) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [4, 0] },
+        Stmt::Back(_, _) => [10, 0],
+        Stmt::Len(p, w) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [5, why_width(w)] },
+        View(p, _) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [6, 0] },
+        Take(p) => match e.target(tys, strs, p) { None => [10, 0], Some(_) => [7, 0] },
+        Stmt::Fresh(_, _, _) => [8, 0],
+        Stmt::Call(g, _, _) => [9, g],
+        Death(_) => [10, 0],
+    }
+}
+
+record WhyAt { at: Nat, fault: Option<List<Nat>> }
+
+fn why_first(cs: List<Shape>, tys: Nat → Type, strs: Strs(tys)) → Option<Shape> {
+    match cs { Nil => None, Cons(c, rest) => match Shape::placeable(tys, strs, c) { True => why_first(rest, tys, strs), False => Some(c) } }
+}
+
+// `fragment_go`, counting statements from `at`: where it would answer
+// `False`, the statement and why.
+fn why_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, frames: List<CFrame>, e: CEnv, at: Nat) → WhyAt {
+    match fuel {
+        Zero => WhyAt(at, Some([5, at, 0, 0])),
+        Succ(f) => match b {
+            Ret(_) => WhyAt(at, None),
+            Jump(_) => WhyAt(at, None),
+            Yield(os) => match frames {
+                Nil => WhyAt(at, Some([5, at, 0, 0])),
+                Cons(fr, outer) => match os.map(λ x => e.get(x)).all_bit(λ o => o.is_some()) {
+                    False => WhyAt(at, Some([5, at, 0, 0])),
+                    True => why_go(f, fr.rest, tys, strs, sigs, prim, outer, fr.env.push_all(os.map(λ x => e.get(x).unwrap_or(SWord(WNat)))), at),
+                },
+            },
+            Do(s, rest) => match s.fragment(tys, strs, sigs, prim, e) {
+                None => WhyAt(at, Some(Cons(4, Cons(at, why_stmt(s, tys, strs, sigs, prim, e))))),
+                Some(cs) => match why_first(cs, tys, strs) {
+                    Some(c) => WhyAt(at, Some([4, at, 11, why_shape_width(c)])),
+                    None => why_go(f, rest, tys, strs, sigs, prim, frames, e.push_all(cs), at + 1),
+                },
+            },
+            Join(_, yes, no, rest) => {
+                let y = why_go(f, yes, tys, strs, sigs, prim, Cons(CFrame(rest, e), frames), e, at);
+                match y.fault {
+                    Some(_) => y,
+                    None => why_go(f, no, tys, strs, sigs, prim, Cons(CFrame(rest, e), frames), e, y.at),
+                }
+            },
+        },
+    }
+}
+
+// Why `Func::fragment` answers `False` for one function: `[kind, a, b, c]`.
+fn Func::place_why(self fn_: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool) → Option<List<Nat>> {
+    match why_params(tys, strs, fn_.sig.params, 0) {
+        Some(w) => Some(w),
+        None => match why_results(tys, strs, fn_.sig.results, 0) {
+            Some(w) => Some(w),
+            None => match fn_.loop_state_words() {
+                False => Some([3, 0, 0, 0]),
+                True => (why_go(body_size(fn_.body) + 1, fn_.body, tys, strs, sigs, prim, Nil,
+                    CEnv(fn_.sig.params.len(), fn_.sig.params.map(λ p => p.code)), 0)).fault,
+            },
+        },
+    }
+}
+
+fn place_why_go(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, fs: List<Func>, i: Nat) → List<Nat> {
+    match fs {
+        Nil => Nil,
+        Cons(f, rest) => match f.place_why(tys, strs, sigs, prim) {
+            Some(w) => Cons(i, w),
+            None => place_why_go(tys, strs, sigs, prim, rest, i + 1),
+        },
+    }
+}
+
+// The first function of a program outside the fragment, and why, at the
+// signatures and primitives `place` reads (`prim_or_past`).
+fn place_why(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>) → List<Nat> {
+    place_why_go(tys, strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim_or_past(prim, fs.len()), fs, 0)
+}
