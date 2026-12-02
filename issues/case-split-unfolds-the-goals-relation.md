@@ -1,10 +1,10 @@
 ---
 title: A named case split hands its arms the goal unfolded past its relation
-status: open
+status: closed
 labels: [elaboration,proofs,relations]
 area: language
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-02
 ---
 
 In `Regex::deriv_simp_same` (`lib/std/text/regex/regex_dfa.hthr`) the goal
@@ -34,3 +34,7 @@ reducing the head itself. An inference change: the whole library
 re-elaborates before it merges (CLAUDE.md).
 
 Done when the two arms of `deriv_simp_same` are bare `simp_only(…)` calls.
+
+## Log
+
+- 2026-12-02: The arms of `Regex::deriv_simp_same`'s `Seq` split are bare `simp_only(…)` calls. Motive synthesis gained a rung (`abstract_in_arguments`, crates/elab/src/matching.rs; design doc §4.3): where the head-reducing rungs specialise a goal that is a definition applied to arguments, the arguments are reduced instead (a recursive call at a constructor with its recursive calls spelled as calls) and the head kept, declined when the motive is still stuck on the scrutinee below its binders. `rel_cong` retries with the goal's constructor cases computed when the goal as written does not explain the step. `Nat::divmod_step_spec`'s explicit motive became redundant and went. Verified by plain `scripts/test` (whole-library re-elaboration): 4158 passed, 1 failed, the failure `native_linked`'s export gate killed under load (passes alone; [[native-linked-gate-fails-under-load]]).

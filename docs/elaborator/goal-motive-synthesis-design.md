@@ -127,6 +127,34 @@ This is one layer, not a normalization. Anything deeper is unbounded, and it is
 not needed: the arms are checked up to conversion, so an occurrence the
 abstraction misses costs specialization at that position and nothing else.
 
+**A definition applied keeps its head.** `issues/case-split-unfolds-the-goals-relation.md`,
+2026-12-02. A goal that is a definition applied to arguments,
+`Seq(a, b).deriv_simp(c) ≈ Seq(a, b).deriv(c)` (`Regex::Same` applied),
+which the rungs that reduce the head (§4.3–§4.5) specialise, is instead
+read with each *argument* reduced and the head as written
+(`abstract_in_arguments`): an argument stuck on the scrutinee is replaced by
+its reduct, matched as §4.4 matches, and the others stay as written. Where
+no argument is stuck on the scrutinee, the head-reducing rungs' motive
+stands. Where those rungs find nothing, neither does this one: the arms
+keep the goal as written, as before, and a proof written against that
+(`placement_body`'s `RetGoal(…, reach_exits(…), …)` arms) stays. Reducing the head first handed each arm the relation's definition,
+`(w: List<Nat>) → Iff<…>`, where `simp_only`, `rewrite` along `≈` and
+`rel_cong` see no relation; this way each arm gets `R(…, …)` with only the
+split's match computed. The same order is `simplify_goal`'s for a
+`split_all`.
+
+An argument is read as `simplify_goal` reads a structurally recursive call
+at a constructor (`recursion_at_constructor`): the arm it selects, with its
+recursive calls spelled as calls, so `a.deriv_simp(c)` in the arm is the
+call a law about `deriv_simp` meets and not the recursor's own spelling of
+it. The rung is half an abstraction when an occurrence of the scrutinee
+sits deeper in an argument than its weak head (`A ∧ B`, where `A` is an
+equation about the call and `B` the call's bound): its motive is read below
+its binders as §4.5 reads a goal, and a position still stuck on the
+scrutinee declines it, for the rungs below. `rel_cong` reads such an arm's
+goal with its constructor cases computed when the goal as written does not
+explain the step.
+
 ### 4.4 …and matched up to conversion, at the positions it is stuck on
 
 The syntactic pass over the *reduced* goal is not enough, and the reason is

@@ -22,6 +22,14 @@ pub(crate) use routes::{ChainStep, cov_comps, cov_proj, cov_ty, cov_tuple};
 pub(crate) trait MotiveSynthesisElab {
     fn read_motive_type(&self, cx: &Cx, ty: &Type, span: Span) -> Option<Type>;
     fn read_motive_term(&self, cx: &Cx, term: &Term, span: Span) -> Option<Rc<Term>>;
+    /// An argument of the goal's head, reduced for
+    /// [`abstract_in_arguments`]: a structurally recursive call at a
+    /// constructor is read as the arm it selects with its recursive calls
+    /// spelled as calls, which the arms' tactics meet as written; anything
+    /// else as [`Self::read_motive_term`] reads it.
+    fn read_motive_argument(&self, cx: &Cx, term: &Term, span: Span) -> Option<Rc<Term>> {
+        self.read_motive_term(cx, term, span)
+    }
     fn motive_candidate_converts(
         &self,
         cx: &Cx,
@@ -715,15 +723,42 @@ fn motive_of(
     if let Some(motive) = abstract_scrut(expected, scrutinee, &rewrap) {
         return motive;
     }
-    let Some(exposed) = expose(elab, cx, expected, span) else {
-        return expected.shift_local(1);
-    };
-    let exposed = if fold { elab.fold_declarations(cx, &exposed).unwrap_or(exposed) } else { exposed };
     // Every rung past the first reads the goal reduced, where the scrutinee
     // can be spelled in more ways than the abstraction reaches: a motive
     // that rewrote some and missed others is refused here, where the arms
     // are still checked against the goal, rather than by the kernel (§4.6).
     let well_formed = |motive: &Type| elab.motive_well_formed(cx, motive, scrutinee_type, scrutinee_level);
+    let Some(reduced) = motive_reduced(elab, cx, scrutinee, scrutinee_type, scrutinee_level, expected, &rewrap, fold, span) else {
+        return expected.shift_local(1);
+    };
+    // Only a goal the rungs below specialise by reducing its head is read
+    // at its arguments instead: where they find nothing, the arms keep the
+    // goal as written, and a proof written against that stays.
+    if let Some(motive) = abstract_in_arguments(elab, cx, expected, scrutinee, scrutinee_type, scrutinee_level, span) {
+        if well_formed(&motive) {
+            return motive;
+        }
+    }
+    reduced
+}
+
+/// The rungs that read the goal reduced (§4.3–§4.5); `None` when none
+/// finds the scrutinee.
+#[allow(clippy::too_many_arguments)]
+fn motive_reduced(
+    elab: &impl MotiveSynthesisElab,
+    cx: &Cx,
+    scrutinee: &Term,
+    scrutinee_type: &Type,
+    scrutinee_level: &Level,
+    expected: &Type,
+    rewrap: &Rewrap,
+    fold: bool,
+    span: Span,
+) -> Option<Type> {
+    let well_formed = |motive: &Type| elab.motive_well_formed(cx, motive, scrutinee_type, scrutinee_level);
+    let exposed = expose(elab, cx, expected, span)?;
+    let exposed = if fold { elab.fold_declarations(cx, &exposed).unwrap_or(exposed) } else { exposed };
     if let Some(motive) = abstract_stuck(
         elab,
         cx,
@@ -733,20 +768,118 @@ fn motive_of(
         scrutinee_level,
     ) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
-    if let Some(motive) = abstract_scrut(&exposed, scrutinee, &rewrap) {
+    if let Some(motive) = abstract_scrut(&exposed, scrutinee, rewrap) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
     if let Some(motive) = abstract_below(elab, cx, expected, scrutinee, scrutinee_type, scrutinee_level, span) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
-    expected.shift_local(1)
+    None
+}
+
+/// The rung before the goal is reduced at its head
+/// (`docs/elaborator/goal-motive-synthesis-design.md` §4.3,
+/// `issues/case-split-unfolds-the-goals-relation.md`): a goal that is a
+/// definition applied to arguments, `Seq(a, b).deriv_simp(c) ≈
+/// Seq(a, b).deriv(c)`, whose arguments are stuck on the scrutinee keeps
+/// its head as written. Each argument is reduced on its own; one stuck on
+/// the scrutinee is replaced by its reduct and the scrutinee abstracted
+/// there, the others stay as written. The arms then get `R(…, …)` with
+/// only the match computed, which a tactic reading the goal as a relation
+/// (`simp_only`, `rewrite` along `R`, `rel_cong`) still meets; reducing the
+/// head first would have handed them the relation's definition.
+///
+/// `None` when the goal is not such an application or no argument is
+/// stuck on the scrutinee: the head's own body is then what the later
+/// rungs read.
+fn abstract_in_arguments(
+    elab: &impl MotiveSynthesisElab,
+    cx: &Cx,
+    expected: &Type,
+    scrutinee: &Term,
+    scrutinee_type: &Type,
+    scrutinee_level: &Level,
+    span: Span,
+) -> Option<Type> {
+    let Type::El { level, tm } = expected else { return None };
+    let (head, args) = crate::spelling::app_spine(tm);
+    let named = match head {
+        Term::GlobalTm { .. } => true,
+        Term::UApp { fun, .. } => matches!(&**fun, Term::GlobalTm { .. }),
+        _ => false,
+    };
+    if !named || args.is_empty() {
+        return None;
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn arguments(
+        elab: &impl MotiveSynthesisElab,
+        cx: &Cx,
+        t: &Term,
+        scrutinee: &Term,
+        scrutinee_type: &Type,
+        scrutinee_level: &Level,
+        span: Span,
+        hits: &mut Vec<Term>,
+        budget: &mut u32,
+    ) -> Term {
+        let mut out = t.clone();
+        if let Term::App { fun, arg, .. } | Term::AppAt { fun, arg } = &mut out {
+            *fun = Rc::new(arguments(elab, cx, fun, scrutinee, scrutinee_type, scrutinee_level, span, hits, budget));
+            if let Some(reduced) = elab.read_motive_argument(cx, arg, span) {
+                let mut candidates = Vec::new();
+                stuck_scrutinees(&reduced, &mut candidates, budget);
+                candidates.dedup();
+                let found: Vec<Term> = candidates
+                    .into_iter()
+                    .filter(|candidate| {
+                        candidate == scrutinee
+                            || elab.motive_candidate_converts(cx, candidate, scrutinee, scrutinee_type, scrutinee_level)
+                    })
+                    .collect();
+                if !found.is_empty() {
+                    *arg = reduced;
+                    for hit in found {
+                        if !hits.contains(&hit) {
+                            hits.push(hit);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    let mut hits = Vec::new();
+    let mut budget = STUCK_CANDIDATES;
+    let read = arguments(elab, cx, tm, scrutinee, scrutinee_type, scrutinee_level, span, &mut hits, &mut budget);
+    if hits.is_empty() {
+        return None;
+    }
+    let motive = Type::El { level: level.clone(), tm: Rc::new(read) }.abstract_local_any(&with_scrutinee(hits.clone(), scrutinee))?;
+    // Half an abstraction is worse than none (§4.4): an argument whose
+    // occurrence sits deeper than its weak head (`A ∧ B` where `A` is an
+    // equation about the call and `B` the call's bound) leaves the arms one
+    // conjunct specialised and the other stuck. So the motive is read as
+    // the last rung reads a goal, under its `z`, and a position still stuck
+    // on the scrutinee hands the goal to the rungs that reduce the head.
+    let mut zcx = cx.clone();
+    zcx.push("__motive_z".to_string(), scrutinee_type.clone(), scrutinee_level.clone());
+    let mut left = Vec::new();
+    let mut budget = STUCK_CANDIDATES;
+    expose_below(elab, &zcx, &motive, span, BELOW_DEPTH, 1, &mut left, &mut budget);
+    left.dedup();
+    let missed = left.iter().any(|candidate| {
+        candidate == scrutinee
+            || elab.motive_candidate_converts(cx, candidate, scrutinee, scrutinee_type, scrutinee_level)
+    });
+    (!missed).then_some(motive)
 }
 
 /// How many type formers the last rung reads below: `Π w. (P → Q) × (Q → P)`

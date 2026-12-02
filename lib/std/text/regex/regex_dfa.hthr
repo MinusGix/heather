@@ -379,14 +379,8 @@ theorem Regex::seq_left({da, da2: Regex}, b: Regex, sa: da ≈ da2): Regex::seq(
 theorem Regex::deriv_simp_same(self r: Regex, c: Nat): r.deriv_simp(c) ≈ r.deriv(c) {
     match r {
         Seq(a, b) => match ha: a.nullable() {
-            True => calc {
-                Regex::alt(Regex::seq(a.deriv_simp(c), b), b.deriv_simp(c))
-                    ≈ Alt(Seq(a.deriv(c), b), b.deriv(c))
-                    := simp_only(Regex::alt_same, Regex::seq_same, a.deriv_simp_same(c), b.deriv_simp_same(c)),
-            },
-            False => calc {
-                Regex::seq(a.deriv_simp(c), b) ≈ Seq(a.deriv(c), b) := simp_only(Regex::seq_same, a.deriv_simp_same(c)),
-            },
+            True => simp_only(Regex::alt_same, Regex::seq_same, a.deriv_simp_same(c), b.deriv_simp_same(c)),
+            False => simp_only(Regex::seq_same, a.deriv_simp_same(c)),
         },
         Alt(a, b) => simp_only(Regex::alt_same, a.deriv_simp_same(c), b.deriv_simp_same(c)),
         Star(s) => simp_only(Regex::seq_same, s.deriv_simp_same(c)),

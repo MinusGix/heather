@@ -740,16 +740,7 @@ theorem Nat::divmod_step_spec(n, divisor_pred: Nat, state: DivMod,
             And(reconstruct, alternatives) => match alternatives {
                 Inl(impossible) => false_elim(impossible),
                 Inr(bounded) =>
-                    match (divisor_pred + 1).le_dec(remainder + 1) as λ decision =>
-                        DivMod::Spec(
-                            n + 1,
-                            divisor_pred + 1,
-                            match decision {
-                                Inl(_) => MkDivMod(quotient + 1, 0),
-                                Inr(_) => MkDivMod(quotient, remainder + 1),
-                            },
-                        )
-                    {
+                    match (divisor_pred + 1).le_dec(remainder + 1) {
                         Inl(carry) => And(
                             calc {
                                 (quotient + 1) * (divisor_pred + 1)
