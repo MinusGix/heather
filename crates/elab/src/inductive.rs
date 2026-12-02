@@ -29,8 +29,8 @@ use heather_kernel::rc::{Mark, Rc};
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
-use heather_kernel::term::{LocalCtx, LocalSubst, LocalVar, Term, Type};
-use heather_syntax::{Arm, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
+use heather_kernel::term::{LocalSubst, LocalVar, Term, Type};
+use heather_syntax::{Arm, ClassRef, CtorDecl, Expr, ExprKind, InductiveDecl, MatchForm, Span, Ty, TyKind};
 
 use crate::names::{NameKind, Scope, qkey};
 use crate::sum_layout::{Child, Layout};
@@ -172,6 +172,20 @@ pub(crate) struct Inductive {
     /// view at index constructor `k` of the family's index type, the group's
     /// generated `D#member`. Empty for every other declaration.
     pub members: Vec<Member>,
+    /// `record R extends P(…), Q { … }` (docs/language/surface-records.md §6.4):
+    /// every **untagged** ancestor whose fields the record holds flattened,
+    /// each written in the record's own parameter names with its declaration
+    /// key as the name — a parent's ancestors (deduplicated), then the parent,
+    /// in written order. What a record extending this one inherits as its
+    /// own ancestors, and what an `R::P` projection is generated for. A
+    /// tagged parent (`as q`) is one ordinary field and is not listed. Empty
+    /// for every other declaration.
+    pub ancestors: Vec<ClassRef>,
+    /// Parallel to the record constructor's fields when [`Self::ancestors`]
+    /// is not empty: the ancestor that declared each field, as an index into
+    /// it, or `None` for one of the record's own (a tag field included).
+    /// Empty otherwise, meaning every field is the record's own.
+    pub field_owner: Vec<Option<usize>>,
 }
 
 /// One member of a mutual group (docs/inductives/mutual-inductive-design.md §2): a
@@ -640,47 +654,218 @@ pub(crate) fn split_width(name: &str) -> Option<(&str, heather_numeral::Numeral)
     Some((family, width.parse::<u64>().ok().map(heather_numeral::Numeral::from_u64)?))
 }
 
+#[inline]
+fn is_code_former(t: &Term) -> bool {
+    matches!(
+        t,
+        Term::TmNat
+            | Term::TmTy(_)
+            | Term::TmPi { .. }
+            | Term::TmId { .. }
+            | Term::TmSigma { .. }
+            | Term::TmUnit { .. }
+            | Term::TmEmpty { .. }
+            | Term::TmSum { .. }
+            | Term::TmW { .. }
+            | Term::TmVec { .. }
+            | Term::TmFin { .. }
+            | Term::TmWf { .. }
+            | Term::TmM { .. }
+            | Term::TmDVec { .. }
+            | Term::TmIWf { .. }
+            | Term::TmSEq { .. }
+    )
+}
+
+/// One head decode step for `Type::El { tm, .. }`, matching `reduce.rs`'s
+/// `step_type_frame` for the 16 canonical code formers directly without
+/// constructing `LocalCtx`/`Frames` or looping (every output is non-`El`).
+fn decode_one_step(tm: &Term) -> Option<Type> {
+    Some(match tm {
+        Term::TmNat => Type::Nat,
+        Term::TmTy(l) => Type::Ty(l.clone()),
+        Term::TmPi {
+            dom_level,
+            cod_level,
+            dom,
+            cod,
+        } => Type::Pi {
+            dom_level: dom_level.clone(),
+            cod_level: cod_level.clone(),
+            dom: Rc::new(Type::El {
+                level: dom_level.clone(),
+                tm: Rc::clone(dom),
+            }),
+            cod: Rc::new(Type::El {
+                level: cod_level.clone(),
+                tm: Rc::clone(cod),
+            }),
+        },
+        Term::TmId {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::Id {
+            level: l.clone(),
+            ty: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(ty),
+            }),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSigma {
+            fst_level,
+            snd_level,
+            fst,
+            snd,
+        } => Type::Sigma {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst: Rc::new(Type::El {
+                level: fst_level.clone(),
+                tm: Rc::clone(fst),
+            }),
+            snd: Rc::new(Type::El {
+                level: snd_level.clone(),
+                tm: Rc::clone(snd),
+            }),
+        },
+        Term::TmUnit { level } => Type::Unit {
+            level: level.clone(),
+        },
+        Term::TmEmpty { level } => Type::Empty {
+            level: level.clone(),
+        },
+        Term::TmSEq {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::SEq {
+            level: l.clone(),
+            ty: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(ty),
+            }),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSum {
+            lhs_level,
+            rhs_level,
+            lhs,
+            rhs,
+        } => Type::Sum {
+            lhs_level: lhs_level.clone(),
+            rhs_level: rhs_level.clone(),
+            lhs: Rc::new(Type::El {
+                level: lhs_level.clone(),
+                tm: Rc::clone(lhs),
+            }),
+            rhs: Rc::new(Type::El {
+                level: rhs_level.clone(),
+                tm: Rc::clone(rhs),
+            }),
+        },
+        Term::TmW {
+            shape_level,
+            pos_level,
+            shape,
+            pos,
+        } => Type::W {
+            shape_level: shape_level.clone(),
+            pos_level: pos_level.clone(),
+            shape: Rc::new(Type::El {
+                level: shape_level.clone(),
+                tm: Rc::clone(shape),
+            }),
+            pos: Rc::new(Type::El {
+                level: pos_level.clone(),
+                tm: Rc::clone(pos),
+            }),
+        },
+        Term::TmVec {
+            level: l,
+            elem,
+            len,
+        } => Type::Vec {
+            level: l.clone(),
+            elem: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(elem),
+            }),
+            len: Rc::clone(len),
+        },
+        Term::TmFin { len } => Type::Fin {
+            len: Rc::clone(len),
+        },
+        Term::TmWf {
+            level: l,
+            shape,
+            arity,
+        } => Type::Wf {
+            level: l.clone(),
+            shape: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(shape),
+            }),
+            arity: Rc::clone(arity),
+        },
+        Term::TmDVec {
+            level: l,
+            len,
+            fam,
+        } => Type::DVec {
+            level: l.clone(),
+            len: Rc::clone(len),
+            fam: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(fam),
+            }),
+        },
+        Term::TmIWf {
+            level: l,
+            idx_level,
+            idx,
+            shape,
+            arity,
+            out,
+            child,
+            index,
+        } => Type::IWf {
+            sig: Rc::new(heather_kernel::term::iwf_sig_of_code(
+                l, idx_level, idx, shape, arity, out, child,
+            )),
+            index: Rc::clone(index),
+        },
+        Term::TmM {
+            level: l,
+            pos_level,
+            idx_level,
+            idx,
+            shape,
+            pos,
+            next,
+            index,
+        } => Type::M {
+            sig: Rc::new(heather_kernel::term::m_sig_of_code(
+                l, pos_level, idx_level, idx, shape, pos, next,
+            )),
+            index: Rc::clone(index),
+        },
+        _ => return None,
+    })
+}
+
 pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
-    fn is_code_former(t: &Term) -> bool {
-        matches!(
-            t,
-            Term::TmNat
-                | Term::TmTy(_)
-                | Term::TmPi { .. }
-                | Term::TmId { .. }
-                | Term::TmSigma { .. }
-                | Term::TmUnit { .. }
-                | Term::TmEmpty { .. }
-                | Term::TmSum { .. }
-                | Term::TmW { .. }
-                | Term::TmVec { .. }
-                | Term::TmFin { .. }
-                | Term::TmWf { .. }
-                | Term::TmM { .. }
-                | Term::TmDVec { .. }
-                | Term::TmIWf { .. }
-                | Term::TmSEq { .. }
-        )
+    if let Type::El { tm, .. } = t
+        && let Some(next) = decode_one_step(tm)
+    {
+        return Cow::Owned(next);
     }
-    // Asked of every node `decode_deep` walks, and nearly none is one.
-    if !matches!(t, Type::El { tm, .. } if is_code_former(tm)) {
-        return Cow::Borrowed(t);
-    }
-    let empty = LocalCtx::nil();
-    let mut cur = Cow::Borrowed(t);
-    loop {
-        let next = match &*cur {
-            Type::El { tm, .. } if is_code_former(tm) => {
-                match heather_kernel::reduce::step_type(&cur, &empty) {
-                    Ok(Some(next)) => next,
-                    Ok(None) | Err(_) => break,
-                }
-            }
-            _ => break,
-        };
-        cur = Cow::Owned(next);
-    }
-    cur
+    Cow::Borrowed(t)
 }
 
 /// [`decoded`] pushed through every **type** component: the fully inline
@@ -710,26 +895,310 @@ pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
 /// dags whose components earlier annotations already asked about. `None`
 /// is a function of the type alone (`decoded` steps in the empty context
 /// and reads no declaration), so a component that answered it is marked
-/// ([`Mark::DECODED`], in the node's head) and not walked again. A
-/// component that did change is not marked and is decoded again at its
-/// next emission, as before: what is saved is the walk of everything
-/// around it.
+/// ([`Mark::DECODED`], in the node's head) and not walked again. Code
+/// formers (`is_code_former(tm)`) are decoded directly in a single pass
+/// without allocating intermediate `Type::El` wrappers and memoized by
+/// `Rc<Term>` pointer per call and in a bounded per-thread cache.
+type DecodeMemo =
+    std::collections::HashMap<usize, Option<Rc<Type>>, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+type CodeDecodeMemo =
+    std::collections::HashMap<usize, Rc<Type>, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+
+/// Bounded per-thread cache of direct 1-pass `decode_code_term` for shared
+/// code-former `Rc<Term>` nodes. None of the 16 canonical code formers reads
+/// the enclosing `El` level, scope, or Ψ, so the deeply decoded `Rc<Type>`
+/// (marked [`Mark::DECODED`]) is a pure function of the code `Rc<Term>`.
+struct DecodeCodeCache {
+    entries: std::collections::HashMap<
+        usize,
+        (Rc<Term>, Rc<Type>),
+        std::hash::BuildHasherDefault<crate::layered::WordHasher>,
+    >,
+}
+
+impl DecodeCodeCache {
+    const BOUND: usize = 1 << 9;
+
+    fn new() -> Self {
+        Self {
+            entries: Default::default(),
+        }
+    }
+
+    fn get(&self, key: usize) -> Option<Rc<Type>> {
+        self.entries.get(&key).map(|(_, v)| Rc::clone(v))
+    }
+
+    fn insert(&mut self, key: usize, tm: &Rc<Term>, out: &Rc<Type>) {
+        if self.entries.len() >= Self::BOUND {
+            self.entries.clear();
+        }
+        self.entries.insert(key, (Rc::clone(tm), Rc::clone(out)));
+    }
+}
+
+thread_local! {
+    static DECODE_CODE_CACHE: std::cell::RefCell<DecodeCodeCache> =
+        std::cell::RefCell::new(DecodeCodeCache::new());
+}
+
 pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
-    let head = decoded(t);
-    let changed_head = matches!(head, Cow::Owned(_));
-    let or = |orig: &Rc<Type>, new: Option<Type>| match new {
-        Some(t) => Rc::new(t),
-        None => Rc::clone(orig),
-    };
-    let rebuilt = match &*head {
+    let mut memo: Option<DecodeMemo> = None;
+    let mut code_memo: Option<CodeDecodeMemo> = None;
+    decode_deep_inner(t, &mut memo, &mut code_memo)
+}
+
+/// Deeply decode `El(level, tm)` directly into a [`Mark::DECODED`] `Rc<Type>`
+/// without allocating an intermediate `Type::El` wrapper when `tm` is a code
+/// former.
+pub(crate) fn decode_code_deep(level: &Level, tm: &Rc<Term>) -> Rc<Type> {
+    if is_code_former(tm) {
+        let mut memo: Option<DecodeMemo> = None;
+        let mut code_memo: Option<CodeDecodeMemo> = None;
+        return decode_code_former_rc(tm, &mut memo, &mut code_memo);
+    }
+    let rc = Rc::new(Type::El {
+        level: level.clone(),
+        tm: Rc::clone(tm),
+    });
+    Rc::mark(&rc, Mark::DECODED);
+    rc
+}
+
+/// Direct 1-pass deep decode of a canonical code former `tm` (`is_code_former(tm)`).
+/// Avoids allocating intermediate `Type::El` wrappers for recursive code children
+/// while matching `decoded` + `decode_deep_inner` exactly on every former.
+fn decode_code_term(
+    tm: &Term,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Type {
+    match tm {
+        Term::TmNat => Type::Nat,
+        Term::TmTy(l) => Type::Ty(l.clone()),
+        Term::TmUnit { level } => Type::Unit {
+            level: level.clone(),
+        },
+        Term::TmEmpty { level } => Type::Empty {
+            level: level.clone(),
+        },
+        Term::TmFin { len } => Type::Fin {
+            len: Rc::clone(len),
+        },
+        Term::TmPi {
+            dom_level,
+            cod_level,
+            dom,
+            cod,
+        } => Type::Pi {
+            dom_level: dom_level.clone(),
+            cod_level: cod_level.clone(),
+            dom: decode_code_child(dom_level, dom, memo, code_memo),
+            cod: decode_code_child(cod_level, cod, memo, code_memo),
+        },
+        Term::TmSigma {
+            fst_level,
+            snd_level,
+            fst,
+            snd,
+        } => Type::Sigma {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst: decode_code_child(fst_level, fst, memo, code_memo),
+            snd: decode_code_child(snd_level, snd, memo, code_memo),
+        },
+        Term::TmSum {
+            lhs_level,
+            rhs_level,
+            lhs,
+            rhs,
+        } => Type::Sum {
+            lhs_level: lhs_level.clone(),
+            rhs_level: rhs_level.clone(),
+            lhs: decode_code_child(lhs_level, lhs, memo, code_memo),
+            rhs: decode_code_child(rhs_level, rhs, memo, code_memo),
+        },
+        Term::TmVec {
+            level: l,
+            elem,
+            len,
+        } => Type::Vec {
+            level: l.clone(),
+            elem: decode_code_child(l, elem, memo, code_memo),
+            len: Rc::clone(len),
+        },
+        Term::TmWf {
+            level: l,
+            shape,
+            arity,
+        } => Type::Wf {
+            level: l.clone(),
+            shape: decode_code_child(l, shape, memo, code_memo),
+            arity: match decode_arity_deep(arity, memo, code_memo) {
+                Some(a) => Rc::new(a),
+                None => Rc::clone(arity),
+            },
+        },
+        Term::TmId {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::Id {
+            level: l.clone(),
+            ty: decode_code_child(l, ty, memo, code_memo),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        Term::TmSEq {
+            level: l,
+            ty,
+            lhs,
+            rhs,
+        } => Type::SEq {
+            level: l.clone(),
+            ty: decode_code_child(l, ty, memo, code_memo),
+            lhs: Rc::clone(lhs),
+            rhs: Rc::clone(rhs),
+        },
+        // `decode_deep_inner` does not descend into W/DVec/IWf/M components,
+        // so these decode one level only, keeping their child `El` wrappers.
+        Term::TmW {
+            shape_level,
+            pos_level,
+            shape,
+            pos,
+        } => Type::W {
+            shape_level: shape_level.clone(),
+            pos_level: pos_level.clone(),
+            shape: Rc::new(Type::El {
+                level: shape_level.clone(),
+                tm: Rc::clone(shape),
+            }),
+            pos: Rc::new(Type::El {
+                level: pos_level.clone(),
+                tm: Rc::clone(pos),
+            }),
+        },
+        Term::TmDVec {
+            level: l,
+            len,
+            fam,
+        } => Type::DVec {
+            level: l.clone(),
+            len: Rc::clone(len),
+            fam: Rc::new(Type::El {
+                level: l.clone(),
+                tm: Rc::clone(fam),
+            }),
+        },
+        Term::TmIWf {
+            level: l,
+            idx_level,
+            idx,
+            shape,
+            arity,
+            out,
+            child,
+            index,
+        } => Type::IWf {
+            sig: Rc::new(heather_kernel::term::iwf_sig_of_code(
+                l, idx_level, idx, shape, arity, out, child,
+            )),
+            index: Rc::clone(index),
+        },
+        Term::TmM {
+            level: l,
+            pos_level,
+            idx_level,
+            idx,
+            shape,
+            pos,
+            next,
+            index,
+        } => Type::M {
+            sig: Rc::new(heather_kernel::term::m_sig_of_code(
+                l, pos_level, idx_level, idx, shape, pos, next,
+            )),
+            index: Rc::clone(index),
+        },
+        _ => unreachable!("decode_code_term called on non-code term"),
+    }
+}
+
+#[inline]
+fn decode_code_child(
+    level: &Level,
+    tm: &Rc<Term>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Rc<Type> {
+    if is_code_former(tm) {
+        return decode_code_former_rc(tm, memo, code_memo);
+    }
+    let rc = Rc::new(Type::El {
+        level: level.clone(),
+        tm: Rc::clone(tm),
+    });
+    Rc::mark(&rc, Mark::DECODED);
+    rc
+}
+
+fn decode_code_former_rc(
+    tm: &Rc<Term>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Rc<Type> {
+    let shared = Rc::strong_count(tm) > 1;
+    let key = Rc::as_ptr(tm) as usize;
+    if shared {
+        if let Some(m) = code_memo.as_ref()
+            && let Some(hit) = m.get(&key)
+        {
+            return Rc::clone(hit);
+        }
+        if let Some(hit) = DECODE_CODE_CACHE.with(|c| c.borrow().get(key)) {
+            if let Some(m) = code_memo.as_mut() {
+                m.insert(key, Rc::clone(&hit));
+            }
+            return hit;
+        }
+    }
+    let rc = Rc::new(decode_code_term(tm, memo, code_memo));
+    Rc::mark(&rc, Mark::DECODED);
+    if shared {
+        code_memo
+            .get_or_insert_with(CodeDecodeMemo::default)
+            .insert(key, Rc::clone(&rc));
+        DECODE_CODE_CACHE.with(|c| c.borrow_mut().insert(key, tm, &rc));
+    }
+    rc
+}
+
+fn decode_deep_inner(
+    t: &Type,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Type> {
+    if let Type::El { tm, .. } = t
+        && is_code_former(tm)
+    {
+        if Rc::strong_count(tm) > 1 {
+            let rc = decode_code_former_rc(tm, memo, code_memo);
+            return Some((*rc).clone());
+        }
+        return Some(decode_code_term(tm, memo, code_memo));
+    }
+    let or = |orig: &Rc<Type>, new: Option<Rc<Type>>| new.unwrap_or_else(|| Rc::clone(orig));
+    match t {
         Type::Pi {
             dom_level,
             cod_level,
             dom,
             cod,
         } => {
-            let nd = decode_deep_rc(dom);
-            let nc = decode_deep_rc(cod);
+            let nd = decode_deep_rc(dom, memo, code_memo);
+            let nc = decode_deep_rc(cod, memo, code_memo);
             (nd.is_some() || nc.is_some()).then(|| Type::Pi {
                 dom_level: dom_level.clone(),
                 cod_level: cod_level.clone(),
@@ -743,8 +1212,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             fst,
             snd,
         } => {
-            let nf = decode_deep_rc(fst);
-            let ns = decode_deep_rc(snd);
+            let nf = decode_deep_rc(fst, memo, code_memo);
+            let ns = decode_deep_rc(snd, memo, code_memo);
             (nf.is_some() || ns.is_some()).then(|| Type::Sigma {
                 fst_level: fst_level.clone(),
                 snd_level: snd_level.clone(),
@@ -758,8 +1227,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             lhs,
             rhs,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
+            let nl = decode_deep_rc(lhs, memo, code_memo);
+            let nr = decode_deep_rc(rhs, memo, code_memo);
             (nl.is_some() || nr.is_some()).then(|| Type::Sum {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
@@ -767,9 +1236,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
                 rhs: or(rhs, nr),
             })
         }
-        Type::Vec { level, elem, len } => decode_deep_rc(elem).map(|ne| Type::Vec {
+        Type::Vec { level, elem, len } => decode_deep_rc(elem, memo, code_memo).map(|ne| Type::Vec {
             level: level.clone(),
-            elem: Rc::new(ne),
+            elem: ne,
             len: Rc::clone(len),
         }),
         Type::Wf {
@@ -777,13 +1246,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             shape,
             arity,
         } => {
-            // The arity goes with the shape: its constant case tree's `Case`
-            // annotations are the shape's own components, and a respell
-            // downstream (`respell_ty_deep`'s `Wf` arm) treats the two as one
-            // spelling, so a decoded shape over literal-spelled annotations
-            // would be the very mismatch that arm exists to avoid.
-            let ns = decode_deep_rc(shape);
-            let na = decode_arity_deep(arity);
+            let ns = decode_deep_rc(shape, memo, code_memo);
+            let na = decode_arity_deep(arity, memo, code_memo);
             (ns.is_some() || na.is_some()).then(|| Type::Wf {
                 level: level.clone(),
                 shape: or(shape, ns),
@@ -798,9 +1262,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::Id {
+        } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::Id {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
@@ -809,42 +1273,70 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::SEq {
+        } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::SEq {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
-        Type::Squash { level, ty } => decode_deep_rc(ty).map(|nt| Type::Squash {
+        Type::Squash { level, ty } => decode_deep_rc(ty, memo, code_memo).map(|nt| Type::Squash {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
         }),
         _ => None,
-    };
-    match (rebuilt, changed_head) {
-        (Some(t), _) => Some(t),
-        (None, true) => Some(head.into_owned()),
-        (None, false) => None,
     }
 }
 
-/// [`decode_deep`] of a shared component, answered from its mark when it
-/// has one.
-fn decode_deep_rc(t: &Rc<Type>) -> Option<Type> {
+/// [`decode_deep`] of a shared component, answered from its mark or per-call
+/// DAG memo when already visited; newly decoded outputs are marked
+/// [`Mark::DECODED`] immediately since [`decode_deep`] is idempotent.
+fn decode_deep_rc(
+    t: &Rc<Type>,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Rc<Type>> {
     if Rc::marked(t, Mark::DECODED) {
         return None;
     }
-    let new = decode_deep(t);
-    if new.is_none() {
-        Rc::mark(t, Mark::DECODED);
+    if let Type::El { tm, .. } = &**t
+        && is_code_former(tm)
+    {
+        return Some(decode_code_former_rc(tm, memo, code_memo));
     }
-    new
+    let shared = Rc::strong_count(t) > 1;
+    let key = Rc::as_ptr(t) as usize;
+    if shared
+        && let Some(m) = memo.as_ref()
+        && let Some(hit) = m.get(&key)
+    {
+        return hit.as_ref().map(Rc::clone);
+    }
+    let out = match decode_deep_inner(t, memo, code_memo) {
+        None => {
+            Rc::mark(t, Mark::DECODED);
+            None
+        }
+        Some(ty) => {
+            let rc = Rc::new(ty);
+            Rc::mark(&rc, Mark::DECODED);
+            Some(rc)
+        }
+    };
+    if shared {
+        memo.get_or_insert_with(DecodeMemo::default)
+            .insert(key, out.as_ref().map(Rc::clone));
+    }
+    out
 }
 
 /// [`decode_deep`] over the `Case` annotations of a `Wf` arity's constant
 /// case tree (the form `lower_arity` writes); any other term is left as it
 /// is. `None` when nothing changed.
-fn decode_arity_deep(t: &Term) -> Option<Term> {
+fn decode_arity_deep(
+    t: &Term,
+    memo: &mut Option<DecodeMemo>,
+    code_memo: &mut Option<CodeDecodeMemo>,
+) -> Option<Term> {
     match t {
         Term::Case {
             lhs_level,
@@ -857,10 +1349,10 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
             case_r,
             scrut,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
-            let cl = decode_arity_deep(case_l);
-            let cr = decode_arity_deep(case_r);
+            let nl = decode_deep_rc(lhs, memo, code_memo);
+            let nr = decode_deep_rc(rhs, memo, code_memo);
+            let cl = decode_arity_deep(case_l, memo, code_memo);
+            let cr = decode_arity_deep(case_r, memo, code_memo);
             if nl.is_none() && nr.is_none() && cl.is_none() && cr.is_none() {
                 return None;
             }
@@ -868,15 +1360,15 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
                 motive_level: motive_level.clone(),
-                lhs: nl.map_or_else(|| Rc::clone(lhs), Rc::new),
-                rhs: nr.map_or_else(|| Rc::clone(rhs), Rc::new),
+                lhs: nl.unwrap_or_else(|| Rc::clone(lhs)),
+                rhs: nr.unwrap_or_else(|| Rc::clone(rhs)),
                 motive: Rc::clone(motive),
                 case_l: cl.map_or_else(|| Rc::clone(case_l), Rc::new),
                 case_r: cr.map_or_else(|| Rc::clone(case_r), Rc::new),
                 scrut: Rc::clone(scrut),
             })
         }
-        Term::Succ(p) => decode_arity_deep(p).map(|np| Term::Succ(Rc::new(np))),
+        Term::Succ(p) => decode_arity_deep(p, memo, code_memo).map(|np| Term::Succ(Rc::new(np))),
         _ => None,
     }
 }
@@ -1059,8 +1551,19 @@ impl Elaborator {
     /// and assign its nominal tag. Nothing is emitted here — an inductive has
     /// no kernel counterpart of its own; it is lowered at each use (§2).
     pub(crate) fn elab_inductive(&mut self, d: &InductiveDecl) -> R<()> {
+        if !d.extends.is_empty() {
+            return crate::record_extends::RecordsMut(self).elab_extending_record(d);
+        }
         InductivesMut(self).elab_inductive_members(d, Vec::new())
     }
+}
+
+/// What `extends` adds to a record's registration ([`Inductive::ancestors`],
+/// [`Inductive::field_owner`]); empty for every other declaration.
+#[derive(Default)]
+pub(crate) struct Lineage {
+    pub ancestors: Vec<ClassRef>,
+    pub field_owner: Vec<Option<usize>>,
 }
 
 impl InductivesMut<'_> {
@@ -1072,6 +1575,28 @@ impl InductivesMut<'_> {
         d: &InductiveDecl,
         members: Vec<Member>,
     ) -> R<()> {
+        self.elab_inductive_lineage(d, members, Lineage::default())
+    }
+
+    /// [`Self::elab_inductive_members`] for a record whose `extends` has
+    /// already been flattened into `d` (`record_extends.rs`), carrying what
+    /// the flattening learned.
+    pub(crate) fn elab_inductive_lineage(
+        &mut self,
+        d: &InductiveDecl,
+        members: Vec<Member>,
+        lineage: Lineage,
+    ) -> R<()> {
+        if !d.extends.is_empty() {
+            return err(
+                format!(
+                    "`{}` writes `extends`, which only a `record` declared on its own takes \
+                     (docs/language/surface-records.md §6.4)",
+                    d.name
+                ),
+                d.span,
+            );
+        }
         if NameLookup(self).own_declares(&d.name, &[NameKind::Inductive, NameKind::Global]) {
             return err(format!("duplicate name `{}`", d.name), d.span);
         }
@@ -1575,6 +2100,8 @@ impl InductivesMut<'_> {
             skel,
             co_index,
             members,
+            ancestors: lineage.ancestors,
+            field_owner: lineage.field_owner,
         });
         // A tier-2 declaration's lowering can fail on what the declaration
         // *says* — a function domain with no code, domains at two levels
@@ -4182,6 +4709,37 @@ impl Inductives<'_> {
         // every `Case` and every injection, and a payload type embeds its
         // fields' lowerings verbatim.
         let spine_e = self.respell_spine(cx, &spine);
+        // A one-constructor type whose fields have named projections (a
+        // record with a dependent spine, `Exists` first among them): the arm's
+        // binders alias the named projections `D#projⱼ(…, scrut)`, not the
+        // annotated `fst(sndʲ scrut)` walk. The walk's annotations carry the
+        // remaining spine with the earlier projections substituted in, so a
+        // chain of matches whose scrutinees mention the previous match's
+        // fields (`match f(d1) { Exists(d2, p2) => match f(d2) { … } }`)
+        // grew by a constant factor per level, in the term and in the kernel
+        // (issues/nested-exists-match-cost.md; the same exponent
+        // `project_field` removed in issues/theorem-field-projection-oom.md).
+        if let Child::Leaf(k) = spine.layout.root().expect("an empty match returned above")
+            && let Some(fields) = self.named_fields(cx, ind, k, arms[k], scrut_ty, &scrut)
+        {
+            let expected = motive.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::new(scrut.clone())));
+            let skels = arm_field_skels(ind, k);
+            let mut acx = cx.clone();
+            let mut skels = skels.iter();
+            for (pat, (term, ty, level)) in arms[k].binders.iter().zip(fields) {
+                acx.aliases.push(Rc::new(Alias {
+                    skel: skels.next().and_then(|s| s.clone()),
+                    name: pat.name().to_string(),
+                    depth: acx.names.len(),
+                    term: Rc::new(term),
+                    ty,
+                    level,
+                    spliced: None,
+                    shifted: Default::default(),
+                }));
+            }
+            return self.elab_check(&acx, &arms[k].body, &expected, &mlvl);
+        }
         self.case_tree(
             cx,
             ind,
@@ -4451,6 +5009,126 @@ impl Inductives<'_> {
 }
 
 impl Elaborator {
+    /// Every field of constructor `k`'s arm as a named projection off
+    /// `scrut` (`GeneratedDefs::rec_proj_ref_at`), or `None` where any field
+    /// has none — then the match keeps `elab_arm`'s walk for all of them.
+    fn named_fields(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        k: usize,
+        arm: &Arm,
+        scrut_ty: &Type,
+        scrut: &Term,
+    ) -> Option<Vec<(Term, Type, Level)>> {
+        if ind.ctors.len() != 1 || k != 0 || arm.binders.len() != ind.ctors[0].fields.len() {
+            return None;
+        }
+        // A local scrutinee keeps the walk: its type cannot mention an
+        // earlier match's fields, so there is no exponent to remove, and a
+        // field match inside the arm refines the goal by rebuilding the local
+        // around the walk's `fst(sndʲ x)` (`matching::field_rewrap`), which
+        // reads that spelling and no other. With the named projection the
+        // arm's goal stayed unrefined: `Finite::signed_cases`
+        // (lib/std/num/float/eft.hthr) was refused by the kernel.
+        if matches!(scrut, Term::Var(_)) {
+            return None;
+        }
+        // Nor a field of an enclosing value (a nested pattern's column, which
+        // the pattern compiler matches as a projection): its siblings and its
+        // parent are spelled by the walk, and the arm's own fields have to
+        // agree with them.
+        if matches!(scrut, Term::Fst { .. } | Term::FstAt { .. } | Term::Snd { .. } | Term::SndAt { .. }) {
+            return None;
+        }
+        // And only in a chain: where the scrutinee mentions a field an
+        // enclosing match bound, which is what makes each level's walk
+        // annotations carry the level above. Elsewhere the walk is the
+        // spelling the rest of the library meets the record in, and mixing
+        // in the named one costs conversion δ-steps: a `runtime fn`
+        // generator's link (`rsum_again`,
+        // lib/_tests/native/runtime/runtime_own_callee_tests.hthr) ran out
+        // of its conversion budget when every non-local match took it.
+        let by = |alias: &Alias| (cx.names.len() - alias.depth) as u32;
+        let wrapped = Type::El { level: Level::Zero, tm: Rc::new(scrut.clone()) };
+        let chained = cx.aliases.iter().any(|alias| {
+            let (term, _) = alias.at(by(alias));
+            !matches!(term, Term::Var(_)) && wrapped.mentions_local(&term)
+        });
+        if !chained {
+            return None;
+        }
+        // Only where the walk's alternative is the exponent: a non-dependent
+        // spine's walk is linear, and there a reference costs δ + β per read
+        // for nothing (`named_projection`'s gate, the same trade). A closed
+        // record registers its definitions only when its spine is dependent.
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        if telescoped && !GeneratedDefs(self).rec_projs_are_dependent(ind.tag) {
+            return None;
+        }
+        let value = Rc::new(scrut.clone());
+        (0..arm.binders.len()).map(|i| self.named_projection(cx, ind, scrut_ty, &value, i).ok()?).collect()
+    }
+
+    /// [`Self::project_field`]'s named route alone: `Ok(Some(_))` where the
+    /// declaration registered a projection for field `idx` and the receiver
+    /// admits it, `Ok(None)` where it declines (the reason already listed).
+    fn named_projection(
+        &self,
+        cx: &Cx,
+        ind: &Inductive,
+        record_ty: &Type,
+        value: &Rc<Term>,
+        idx: usize,
+    ) -> R<Option<(Term, Type, Level)>> {
+        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
+        // The receiver gate first and the recovery only behind it, as before:
+        // asking `instance_args` for a receiver the reference cannot stand at
+        // would be the match's whole cost for nothing. Both answers are kept
+        // so that the listing below can tell the three declines apart without
+        // asking either question twice.
+        //
+        // The **dependent** telescoped device (`docs/telescoped-record-
+        // projections-design.md` §4) is exempt at every receiver, exactly as
+        // the closed device is and for its reason. The gate is a real trade
+        // only where the alternative is linear: a reference is cheap to
+        // compare and dear to compute through, δ + β per read per level, which
+        // is what `caller_native_memory_same_27/28` could not afford. On a
+        // dependent spine the alternative is the *exponent*, so a literal
+        // receiver is the case that needs the name most. The payers are on the
+        // other side of the same predicate — `MachineState<M>`,
+        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
+        // state chain all have non-dependent spines and keep the gate
+        // verbatim — and every read the parser library makes (`op.end`,
+        // `inner.end`, `close.forward`) is off a **bare** binder, which is
+        // precisely what the gate declines.
+        let admits = !telescoped
+            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
+            || receiver_admits_reference(value);
+        let args = admits
+            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
+            .flatten();
+        if let Some(args) = args.as_ref()
+            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, value)
+        {
+            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+            return Ok(Some(t));
+        }
+        decline!(
+            "project_field",
+            &ind.name,
+            "{}-{idx}",
+            if !admits {
+                "receiver-gate"
+            } else if args.is_none() {
+                "instance-args"
+            } else {
+                "no-projection-def"
+            }
+        );
+        Ok(None)
+    }
+
     /// Project field `idx` out of a record value (docs/language/surface-records.md
     /// §4.3). This is [`Inductives::elab_arm`]'s walk with the aliasing removed:
     /// step down the Σ spine, skipping the nominal tag, and stop at the
@@ -4492,51 +5170,9 @@ impl Elaborator {
         // syntactic comparison and charge δ + β for a computation — and only
         // at receiver shapes that survive substitution, which is what
         // `receiver_admits_reference` is for.
-        let telescoped = !ind.params.is_empty() || !ind.valparams.is_empty();
-        // The receiver gate first and the recovery only behind it, as before:
-        // asking `instance_args` for a receiver the reference cannot stand at
-        // would be the match's whole cost for nothing. Both answers are kept
-        // so that the listing below can tell the three declines apart without
-        // asking either question twice.
-        //
-        // The **dependent** telescoped device (`docs/telescoped-record-
-        // projections-design.md` §4) is exempt at every receiver, exactly as
-        // the closed device is and for its reason. The gate is a real trade
-        // only where the alternative is linear: a reference is cheap to
-        // compare and dear to compute through, δ + β per read per level, which
-        // is what `caller_native_memory_same_27/28` could not afford. On a
-        // dependent spine the alternative is the *exponent*, so a literal
-        // receiver is the case that needs the name most. The payers are on the
-        // other side of the same predicate — `MachineState<M>`,
-        // `StackAccess<M>`, `And<P, Q>` and `reused_callee`'s twenty-eight
-        // state chain all have non-dependent spines and keep the gate
-        // verbatim — and every read the parser library makes (`op.end`,
-        // `inner.end`, `close.forward`) is off a **bare** binder, which is
-        // precisely what the gate declines.
-        let admits = !telescoped
-            || GeneratedDefs(self).rec_projs_are_dependent(ind.tag)
-            || receiver_admits_reference(&value);
-        let args = admits
-            .then(|| GeneratedDefs(self).instance_args(cx, ind, record_ty))
-            .flatten();
-        if let Some(args) = args.as_ref()
-            && let Some(t) = GeneratedDefs(self).rec_proj_ref_at(cx, ind.tag, idx, args, &value)
-        {
-            crate::stats::count(crate::stats::Counter::ProjectionNamed);
+        if let Some(t) = self.named_projection(cx, ind, record_ty, &value, idx)? {
             return Ok(t);
         }
-        decline!(
-            "project_field",
-            &ind.name,
-            "{}-{idx}",
-            if !admits {
-                "receiver-gate"
-            } else if args.is_none() {
-                "instance-args"
-            } else {
-                "no-projection-def"
-            }
-        );
         // Checked projections carry no component annotations. Their inferred
         // field type is a structural read too: keep it inline until a caller
         // actually writes an annotation. Emitting a selected conjunction here
@@ -5874,6 +6510,8 @@ fn shape_of(d: &InductiveDecl, ctors: &[Ctor], tag: u32, scope: Rc<Scope>) -> In
         skel: None,
         co_index: Vec::new(),
         members: Vec::new(),
+        ancestors: Vec::new(),
+        field_owner: Vec::new(),
     }
 }
 

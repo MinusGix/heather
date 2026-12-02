@@ -4,7 +4,7 @@ status: open
 labels: [cache, module-image, performance]
 area: infrastructure
 created: 2026-11-18
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 Found 2026-11-18 while re-elaborating the whole library cold
@@ -42,3 +42,4 @@ which `designed` path repeats in `bitvec_omega_tests`.
 ## Log
 
 - 2026-12-01: Another trigger, found 2026-12-01 dogfooding `owned fn` loops: any prefix generator over a function whose `while`/`for` is lifted (`f#run`, which the generator also runs over) writes a module image the next run refuses with `duplicate designed access path` — even a generator that publishes nothing (`fn noop(name: String) → Tac<List<Decl>> { pure([]) }` over one `while` reading a `List<u8>`). So `lib/_tests/lang/ownership/surface_tests.hthr` and `owned_customers_tests.hthr` re-elaborate on every warm run. The repeated designation is likely the lifted loop's `f::run` / `f::run_unfold` recorded both by the family (`Family::designations`) and again where the generator's pass over `Family::methods` installs it.
+- 2026-12-02: One way to reach `slices do not partition the delta`, seen while working on [[record-extends-residue]]: an `expect-error` item refused *after* it had registered declarations (a record with `extends` whose refusal ran once the flattened record and its projections were elaborated) left those bindings in the module's extension with no slice covering them; the next run refused the image. Fixed there by refusing before the first registration; the general hazard (an item that fails midway is not rolled back out of the delta, or the encoder does not refuse to write it) is still this issue's. `constructor_equation_tests` may be the same shape.

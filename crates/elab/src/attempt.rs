@@ -163,6 +163,29 @@ pub(super) struct DeclAttempt {
     /// parameter its recursion descended on: the meaning check
     /// (issues/recursion-meaning-check.md) splits on it.
     pub(super) recursion_decs: RefCell<Vec<String>>,
+    /// Within-attempt resolution memo (`resolve.rs`): caches global-closed
+    /// successful instance/goal resolutions (both exact-scope and
+    /// prefix-strengthened class resolutions) so repeated tactic/upcast
+    /// lookups inside one declaration do not rebuild and re-check the same
+    /// dictionaries hundreds of times.
+    pub(super) resolve_memo: RefCell<Vec<ResolveMemoEntry>>,
+}
+
+/// One cached successful resolution in [`DeclAttempt::resolve_memo`].
+#[derive(Clone)]
+pub(super) struct ResolveMemoEntry {
+    pub(super) tag: Option<u32>,
+    pub(super) prefer: Option<String>,
+    pub(super) in_tactic: bool,
+    pub(super) prefix_only: bool,
+    pub(super) prefix_gamma: LocalCtx,
+    pub(super) aliases: crate::spine::Spine<Rc<crate::Alias>>,
+    pub(super) dicts: crate::spine::Spine<Rc<crate::context::DictBinder>>,
+    pub(super) goal: Type,
+    pub(super) level: Level,
+    pub(super) term: Term,
+    pub(super) up: Option<(Term, Type)>,
+    pub(super) deps: Vec<String>,
 }
 
 /// [`DeclAttempt::instance_matches`]' key past the subject type: the tag, the
@@ -205,6 +228,7 @@ impl DeclAttempt {
         self.weakened_entries.get_mut().clear();
         self.match_eq_wanted.get_mut().clear();
         self.match_eq_carried.get_mut().clear();
+        self.resolve_memo.get_mut().clear();
         self.goal_arena.prepare();
     }
 
@@ -231,6 +255,7 @@ impl DeclAttempt {
         self.decide_uses.get_mut().clear();
         self.trivial_uses.get_mut().clear();
         self.telescope.get_mut().clear();
+        self.resolve_memo.get_mut().clear();
     }
 
     /// Where a speculative probe started ([`crate::Elaborator::probe`]): the
@@ -271,6 +296,7 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
+            resolve_memo,
         } = self;
         AttemptMark {
             op_fallback_notes: op_fallback_notes.borrow().len(),
@@ -294,6 +320,7 @@ impl DeclAttempt {
             match_eq_carried: match_eq_carried.borrow().len(),
             telescope: telescope.borrow().clone(),
             recursion_decs: recursion_decs.borrow().len(),
+            resolve_memo: resolve_memo.borrow().len(),
         }
     }
 
@@ -344,6 +371,7 @@ impl DeclAttempt {
             match_eq_carried,
             telescope,
             recursion_decs,
+            resolve_memo,
         } = self;
         op_fallback_notes.borrow_mut().truncate(mark.op_fallback_notes);
         op_fallback_uses.borrow_mut().truncate(mark.op_fallback_uses);
@@ -371,6 +399,7 @@ impl DeclAttempt {
         match_eq_carried.borrow_mut().truncate(mark.match_eq_carried);
         *telescope.borrow_mut() = mark.telescope;
         recursion_decs.borrow_mut().truncate(mark.recursion_decs);
+        resolve_memo.borrow_mut().truncate(mark.resolve_memo);
     }
 }
 
@@ -397,6 +426,7 @@ pub(super) struct AttemptMark {
     match_eq_carried: usize,
     telescope: crate::spine::Binders,
     recursion_decs: usize,
+    resolve_memo: usize,
 }
 
 /// [`DeclAttempt::direct_dependencies`]: a set of qualified names that
@@ -431,6 +461,11 @@ impl DependencySet {
 
     pub(super) fn mark(&self) -> usize {
         self.arrived.len()
+    }
+
+    /// Members inserted since `mark`.
+    pub(super) fn since(&self, mark: usize) -> Vec<String> {
+        self.arrived[mark.min(self.arrived.len())..].to_vec()
     }
 
     /// Forget every member that arrived after `mark`.

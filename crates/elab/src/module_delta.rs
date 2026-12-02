@@ -180,6 +180,17 @@ impl ModuleDelta {
         &self.dependencies
     }
 
+    /// Number of dependency theorems whose sealed proofs this module opened.
+    pub fn opened_dependencies_count(&self) -> usize {
+        self.opened_dependencies.len()
+    }
+
+    /// Whether checking this module opened no sealed theorem proofs (so a
+    /// freshly published image can be vouched for whole immediately).
+    pub fn is_clean_for_replay(&self) -> bool {
+        self.opened_dependencies.is_empty() && self.items.iter().all(|s| s.unsealed.is_empty())
+    }
+
     /// Attach the warnings an image stored beside this delta, so its slices
     /// can re-raise them (`docs/infrastructure/declaration-slice-replay-design.md` §4).
     /// Rejected when a slice's warning range does not fit.
@@ -251,6 +262,18 @@ impl ModuleDelta {
         limits: crate::ModuleImageLimits,
     ) -> Result<Self, crate::ModuleImageDecodeError> {
         crate::module_image::decode_delta(bytes, dependency_psi, limits)
+    }
+
+    /// Like [`Self::from_image_bytes`], taking ownership of the backing buffer
+    /// and returning it alongside the result so the decoder can reuse a
+    /// persistent deep-stack worker thread without copying or spawning per call.
+    pub fn from_image_bytes_slice(
+        bytes: Vec<u8>,
+        range: std::ops::Range<usize>,
+        dependency_psi: GlobalCtx,
+        limits: crate::ModuleImageLimits,
+    ) -> (Vec<u8>, Result<Self, crate::ModuleImageDecodeError>) {
+        crate::module_image::decode_delta_slice(bytes, range, dependency_psi, limits)
     }
 }
 
@@ -792,6 +815,37 @@ impl Elaborator {
     ) -> Result<(ModuleDelta, SliceReport), Vec<ElabError>> {
         self.check_module_delta_only(module, src, dependencies, previous, Default::default())
             .map(|(delta, report, _)| (delta, report))
+    }
+
+    /// Like [`Self::elab_module_source`] (stopping at the first error), but
+    /// reproduces unchanged prefix items from `previous` through the gate
+    /// instead of re-elaborating them.
+    pub fn elab_module_source_from(
+        &mut self,
+        module: &str,
+        src: &str,
+        previous: &ModuleDelta,
+    ) -> R<()> {
+        assert!(self.pass.slice_plan.is_none(), "sliced module checks are not nested");
+        assert!(
+            self.pass.module_journal.borrow().is_none(),
+            "module delta extraction is not nested"
+        );
+        let base_len = self.psi.bindings.len();
+        *self.pass.module_journal.borrow_mut() =
+            Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
+        self.pass.slice_plan = Some(SlicePlan {
+            previous: Rc::new(previous.clone()),
+            exact: false,
+            report: SliceReport::default(),
+            force: Default::default(),
+            met: Default::default(),
+            changed: Default::default(),
+        });
+        let result = self.elab_module_source(module, src);
+        let _ = self.pass.slice_plan.take();
+        let _ = self.pass.module_journal.borrow_mut().take();
+        result
     }
 
     /// [`Self::check_module_delta_from`] with `force`: the named items are

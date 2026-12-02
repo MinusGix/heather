@@ -1421,6 +1421,7 @@ fn put_pat(w: &mut Writer, pat: &Pat) {
         Pat::Named { field, pat, span } => {
             w.byte(2); w.string(field); put_pat(w, pat); put_span(w, *span);
         }
+        Pat::Rest { span } => { w.byte(3); put_span(w, *span); }
     }
 }
 
@@ -1431,6 +1432,7 @@ fn get_pat(r: &mut Reader<'_>) -> Result<Pat, ModuleImageDecodeError> {
         2 => Ok(Pat::Named {
             field: r.string()?, pat: Box::new(get_pat(r)?), span: get_span(r)?,
         }),
+        3 => Ok(Pat::Rest { span: get_span(r)? }),
         tag => Err(ModuleImageDecodeError::InvalidTag { sort: "pattern", tag }),
     })
 }
@@ -1863,7 +1865,7 @@ fn put_registration(w: &mut Writer, registration: &GlobalRegistration) {
 fn get_registration(r: &mut Reader<'_>) -> Result<GlobalRegistration, ModuleImageDecodeError> {
     Ok(GlobalRegistration {
         name: r.string()?, key: r.string()?, params: Rc::new(r.vec(get_param_meta)?),
-        member_base: r.option(Reader::string)?, surface: get_decl(r)?,
+        member_base: r.option(Reader::string)?, surface: Rc::new(get_decl(r)?),
     })
 }
 
@@ -1979,6 +1981,8 @@ fn put_inductive(w: &mut Writer, info: &Inductive) {
         w.option(m.index.as_ref(), |w, index| w.string(index));
         w.vec(&m.ctors, |w, k| w.u32(*k as u32));
     });
+    w.vec(&info.ancestors, put_class_ref);
+    w.vec(&info.field_owner, |w, owner| w.option(owner.as_ref(), |w, k| w.u32(*k as u32)));
 }
 
 fn get_inductive(r: &mut Reader<'_>) -> Result<Inductive, ModuleImageDecodeError> {
@@ -2003,6 +2007,8 @@ fn get_inductive(r: &mut Reader<'_>) -> Result<Inductive, ModuleImageDecodeError
             index: r.option(Reader::string)?,
             ctors: r.vec(|r| Ok(r.u32()? as usize))?,
         }))?,
+        ancestors: r.vec(get_class_ref)?,
+        field_owner: r.vec(|r| r.option(|r| Ok(r.u32()? as usize)))?,
     }))
 }
 
@@ -2331,6 +2337,15 @@ fn validate_inductive(info: &Inductive) -> Result<(), ModuleImageDecodeError> {
     }
     if let Some(IdxTy::Decl(index)) = &info.index_ty { validate_inductive(index)?; }
     if let Some(skel) = &info.skel { validate_inductive(skel)?; }
+    // A flattened record's owner table runs beside its one constructor's
+    // fields and points into its ancestors (docs/language/surface-records.md §6.4).
+    if !info.field_owner.is_empty()
+        && (info.ctors.len() != 1
+            || info.ctors[0].fields.len() != info.field_owner.len()
+            || info.field_owner.iter().flatten().any(|k| *k >= info.ancestors.len()))
+    {
+        return Err(ModuleImageDecodeError::InvalidStructure("record field/owner tables disagree"));
+    }
     // A group's members partition its family's constructors, one member per
     // constructor of the family's index type.
     if !info.members.is_empty() {
@@ -2375,8 +2390,9 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
     let mut repr_names = HashSet::new();
     let mut monomorphs = HashSet::new();
     let mut impls = HashSet::new();
-    let mut access = HashSet::new();
-    let mut restricted_names = HashSet::new();
+    let mut access: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut designed_minted = HashSet::new();
+    let mut internal_access = HashSet::new();
     let mut metas = HashSet::new();
     let mut meta_slots = HashSet::new();
     for event in &delta.events {
@@ -2465,13 +2481,24 @@ fn validate_delta(delta: &ModuleDelta) -> Result<(), ModuleImageDecodeError> {
             DeltaEvent::Impl { repr, op, .. } if !impls.insert((repr.clone(), op.clone())) => {
                 return Err(ModuleImageDecodeError::InvalidStructure("duplicate implementation registration"));
             }
-            DeltaEvent::Access { designed, minted }
-                if !access.insert(designed.clone()) || !restricted_names.insert(minted.clone()) =>
-            {
-                return Err(ModuleImageDecodeError::InvalidStructure("duplicate designed access path"));
+            DeltaEvent::Access { designed, minted } => {
+                // Multiple designed paths may alias the same minted name (e.g. a
+                // lifted `while` loop's `f#run::body` and `f::run::body` both
+                // point to `f#run#body`), and idempotent re-designation of the
+                // same `(designed, minted)` pair is harmless (`access.rs:63`).
+                // Reject conflicting targets or collisions with `InternalAccess`.
+                if access.get(designed).is_some_and(|prev| prev != minted)
+                    || internal_access.contains(minted)
+                {
+                    return Err(ModuleImageDecodeError::InvalidStructure("duplicate designed access path"));
+                }
+                access.insert(designed.clone(), minted.clone());
+                designed_minted.insert(minted.clone());
             }
-            DeltaEvent::InternalAccess { minted, .. } if !restricted_names.insert(minted.clone()) => {
-                return Err(ModuleImageDecodeError::InvalidStructure("duplicate internal access path"));
+            DeltaEvent::InternalAccess { minted, .. } => {
+                if !internal_access.insert(minted.clone()) || designed_minted.contains(minted) {
+                    return Err(ModuleImageDecodeError::InvalidStructure("duplicate internal access path"));
+                }
             }
             DeltaEvent::Meta { module, name, slot, .. } => {
                 if module != &delta.module {
@@ -2695,6 +2722,64 @@ const DECODE_FRAME_BYTES: usize = 4 << 10;
 /// declaration) and the thread's own start.
 const DECODE_BASE_BYTES: usize = 1 << 20;
 
+const DEFAULT_DECODE_STACK: usize = 2048 * DECODE_FRAME_BYTES + DECODE_BASE_BYTES;
+
+struct DecodeWorker {
+    tx: std::sync::mpsc::SyncSender<Box<dyn FnOnce() + Send>>,
+}
+
+impl DecodeWorker {
+    fn new(stack: usize) -> Result<Self, ModuleImageDecodeError> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Box<dyn FnOnce() + Send>>(0);
+        std::thread::Builder::new()
+            .name("module-image-worker".into())
+            .stack_size(stack)
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            })
+            .map_err(|_| ModuleImageDecodeError::NoStack)?;
+        Ok(Self { tx })
+    }
+
+    fn run<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ModuleImageDecodeError> {
+        let (res_tx, res_rx) = std::sync::mpsc::sync_channel(1);
+        let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = res_tx.send(out);
+        });
+        self.tx.send(job).map_err(|_| ModuleImageDecodeError::NoStack)?;
+        match res_rx.recv().map_err(|_| ModuleImageDecodeError::NoStack)? {
+            Ok(val) => Ok(val),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+}
+
+thread_local! {
+    static DECODE_WORKER: std::cell::RefCell<Option<DecodeWorker>> = const { std::cell::RefCell::new(None) };
+}
+
+fn run_on_decode_worker<T: Send + 'static>(
+    limits: &ModuleImageLimits,
+    f: impl FnOnce() -> Result<T, ModuleImageDecodeError> + Send + 'static,
+) -> Result<T, ModuleImageDecodeError> {
+    let stack = (limits.max_depth as usize)
+        .saturating_mul(DECODE_FRAME_BYTES)
+        .saturating_add(DECODE_BASE_BYTES);
+    if stack <= DEFAULT_DECODE_STACK {
+        return DECODE_WORKER.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(DecodeWorker::new(DEFAULT_DECODE_STACK)?);
+            }
+            slot.as_ref().expect("worker").run(f)?
+        });
+    }
+    decode_on_own_stack(limits, f)
+}
+
 /// Run a decode on a thread whose stack is sized from `limits.max_depth`, so
 /// the depth budget holds whatever stack the caller has: the main thread's
 /// 8 MiB, a spawned thread's 2 MiB default, or a test runner's
@@ -2723,6 +2808,21 @@ pub(crate) fn decode_delta(
     limits: ModuleImageLimits,
 ) -> Result<ModuleDelta, ModuleImageDecodeError> {
     decode_on_own_stack(&limits, || decode_delta_here(bytes, dependency_psi, limits))
+}
+
+pub(crate) fn decode_delta_slice(
+    bytes: Vec<u8>,
+    range: std::ops::Range<usize>,
+    dependency_psi: GlobalCtx,
+    limits: ModuleImageLimits,
+) -> (Vec<u8>, Result<ModuleDelta, ModuleImageDecodeError>) {
+    match run_on_decode_worker(&limits, move || {
+        let res = decode_delta_here(&bytes[range], dependency_psi, limits);
+        Ok((bytes, res))
+    }) {
+        Ok(pair) => pair,
+        Err(e) => (Vec::new(), Err(e)),
+    }
 }
 
 fn decode_delta_here(

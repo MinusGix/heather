@@ -10,7 +10,6 @@
 //! The default — one worker — is not tested here on purpose: it is the code
 //! path the whole rest of the suite already runs.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use heather_elab::gate::{GateItem, KernelGate};
@@ -224,7 +223,7 @@ fn every_width_reaches_the_same_verdict() {
 /// what it must never do is record a verdict for a proof still in flight.
 #[derive(Default)]
 struct Recorder {
-    accepted: RefCell<Vec<String>>,
+    accepted: std::sync::Mutex<Vec<String>>,
 }
 
 impl KernelGate for Recorder {
@@ -232,7 +231,7 @@ impl KernelGate for Recorder {
         false
     }
     fn accepted(&self, _psi: &GlobalCtx, item: &GateItem<'_>, _unsealed: &[usize]) {
-        self.accepted.borrow_mut().push(item.name.to_string());
+        self.accepted.lock().unwrap().push(item.name.to_string());
     }
 }
 
@@ -254,11 +253,11 @@ fn a_failing_module_records_exactly_the_serial_gate_s_verdicts() {
     serial.set_gate(Arc::clone(&serial_recorder) as Arc<dyn KernelGate>);
     let serial_errors = serial.check_module_source("pool_prefix", LATE_FAILURE);
 
-    let accepted = recorder.accepted.borrow().clone();
+    let accepted = recorder.accepted.lock().unwrap().clone();
     assert!(!accepted.contains(&"broken".to_string()), "a refused proof is never vouched for");
     assert_eq!(
         accepted,
-        *serial_recorder.accepted.borrow(),
+        *serial_recorder.accepted.lock().unwrap(),
         "the same verdicts, in the same order, at any width",
     );
     assert_eq!(
@@ -276,7 +275,7 @@ fn a_discarded_pass_vouches_for_nothing_before_the_replay() {
     let mut elab = with_workers(4);
     elab.set_gate(Arc::clone(&recorder) as Arc<dyn KernelGate>);
     assert!(!elab.check_module_source("pool_discard", LATE_FAILURE).is_empty());
-    let accepted = recorder.accepted.borrow().clone();
+    let accepted = recorder.accepted.lock().unwrap().clone();
     let mut once = accepted.clone();
     once.sort();
     once.dedup();
@@ -357,7 +356,7 @@ fn a_good_module_vouches_for_everything_in_order() {
     let mut elab = with_workers(4);
     elab.set_gate(Arc::clone(&recorder) as Arc<dyn KernelGate>);
     assert!(elab.check_module_source("pool_all", INDEPENDENT).is_empty());
-    let accepted = recorder.accepted.borrow().clone();
+    let accepted = recorder.accepted.lock().unwrap().clone();
     let expect = ["one_one", "two_two", "three_three", "four_four", "five_five", "six_six"];
     let positions: Vec<usize> = expect
         .iter()

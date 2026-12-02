@@ -169,3 +169,44 @@ theorem true_arm_is(b: Bool, n: Nat): true_arm(b, n) = n { refl }
 
 // expect-error: it mentions that binder's local
 def outside_its_binder: Bool → Nat = by true_arm_of("pick_or_zero", False);
+
+// A theorem whose statement carries data keeps its proof sealed
+// (docs/kernel/theorem-witness-unfolding-design.md §6): `whnf` of an
+// elimination stuck on its call opens it, so the witness computes to a number,
+// while `unfold` of the bare call is refused, since nothing eliminates it
+// there.
+theorem nine(): ∃ m: Nat, m = 3 * 3 { Exists(3 * 3, refl) }
+
+fn left_side_computes() → Tac<Expr> {
+    let g <- goal();
+    let v <- view(g.target);
+    match v {
+        HEq(l, _) => {
+            let w <- whnf(l).or_fail("whnf: ");
+            let wv <- view(w);
+            match wv {
+                // `3 * 3` to its head: `Succ` of the rest.
+                HGlobal(_, name, _) => match same_name(name, "Succ") {
+                    True => reflexivity(),
+                    False => fail("the left side is stuck", [At(Hd(w), Tried("the left side", "a call"))]),
+                },
+                _ => fail("the left side is stuck", [At(Hd(w), Tried("the left side", "not a number"))]),
+            }
+        },
+        _ => fail("not an equation", []),
+    }
+}
+
+theorem nine_witness(): nine().witness = 9 { by left_side_computes() }
+
+fn unfold_left_side() → Tac<Expr> {
+    let g <- goal();
+    let v <- view(g.target);
+    match v {
+        HEq(l, _) => unfold(l).or_fail("unfold: ").bind(λ _ => reflexivity()),
+        _ => fail("not an equation", []),
+    }
+}
+
+// expect-error: is opened only where an elimination is stuck on its call
+theorem nine_unfolded(): nine() = nine() { by unfold_left_side() }

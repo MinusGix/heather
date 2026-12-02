@@ -40,6 +40,7 @@ use std::sync::Arc;
 
 pub struct Rc<T>(Arc<Node<T>>);
 
+#[repr(C)]
 struct Node<T> {
     head: Head,
     value: T,
@@ -53,6 +54,7 @@ impl<T: Clone> Clone for Node<T> {
 }
 
 /// What has been computed about a node. Read and written by `bounds.rs`.
+#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Head {
     /// The mask of used indices in the low [`USES_BITS`] bits, the flags
@@ -62,10 +64,16 @@ pub(crate) struct Head {
     global: AtomicU32,
 }
 
+const _: () = {
+    assert!(std::mem::size_of::<Head>() == 16);
+    assert!(std::mem::offset_of!(Node<u64>, head) == 0);
+    assert!(std::mem::offset_of!(Node<u64>, value) == 16);
+};
+
 /// How many indices a head's mask of used indices covers.
 pub(crate) const USES_BITS: u32 = 60;
 
-const USES: u64 = (1 << USES_BITS) - 1;
+pub(crate) const USES: u64 = (1 << USES_BITS) - 1;
 const LOCAL: u64 = 1 << 60;
 const HAS_WK: u64 = 1 << 61;
 const GLOBAL: u64 = 1 << 62;
@@ -90,9 +98,36 @@ impl Mark {
 }
 
 impl Head {
+    /// Build a head with optional local-use and optional global-bound metadata
+    /// already known, using plain non-atomic initialization.
+    #[inline]
+    pub(crate) fn with_parts(local: Option<(u32, bool, u64)>, global: Option<u32>) -> Head {
+        let mut state = 0u64;
+        let bound = match local {
+            Some((b, has_wk, uses)) => {
+                debug_assert!(uses & !USES == 0);
+                state |= LOCAL | if has_wk { HAS_WK } else { 0 } | (uses & USES);
+                b
+            }
+            None => 0,
+        };
+        let g = match global {
+            Some(gb) => {
+                state |= GLOBAL;
+                gb
+            }
+            None => 0,
+        };
+        Head {
+            state: AtomicU64::new(state),
+            bound: AtomicU32::new(bound),
+            global: AtomicU32::new(g),
+        }
+    }
+
     /// The node's local use, if it has been computed: its bound, whether a
     /// weakening tail shows, and its mask of used indices.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn local(&self) -> Option<(u32, bool, u64)> {
         let state = self.state.load(Ordering::Acquire);
         if state & LOCAL == 0 {
@@ -124,12 +159,40 @@ impl Head {
         self.global.store(bound, Ordering::Relaxed);
         self.state.fetch_or(GLOBAL, Ordering::Release);
     }
+
+    /// Fast negative filter for structural equality: returns `false` if both
+    /// heads already carry a summary that disagrees, proving the two nodes
+    /// cannot be equal without inspecting their children or touching `PairMemo`.
+    #[inline(always)]
+    pub(crate) fn could_be_equal(&self, other: &Head) -> bool {
+        let a = self.state.load(Ordering::Acquire);
+        let b = other.state.load(Ordering::Acquire);
+        if (a & b & LOCAL) != 0 {
+            if ((a ^ b) & (HAS_WK | USES)) != 0 {
+                return false;
+            }
+            if self.bound.load(Ordering::Relaxed) != other.bound.load(Ordering::Relaxed) {
+                return false;
+            }
+        }
+        if (a & b & GLOBAL) != 0
+            && self.global.load(Ordering::Relaxed) != other.global.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        true
+    }
 }
 
 impl<T> Rc<T> {
     #[inline]
     pub fn new(value: T) -> Rc<T> {
         Rc(Arc::new(Node { head: Head::default(), value }))
+    }
+
+    #[inline]
+    pub(crate) fn new_with_head(value: T, head: Head) -> Rc<T> {
+        Rc(Arc::new(Node { head, value }))
     }
 
     #[inline]

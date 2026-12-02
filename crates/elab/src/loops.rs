@@ -1156,6 +1156,7 @@ impl Lift<'_> {
             is_record: true,
             is_codata: false,
             index: None,
+            extends: Vec::new(),
             span,
         }));
         self.designations.push((state_designed, state.clone()));
@@ -2040,6 +2041,7 @@ impl Lift<'_> {
             is_record: true,
             is_codata: false,
             index: None,
+            extends: Vec::new(),
             span,
         }));
     }

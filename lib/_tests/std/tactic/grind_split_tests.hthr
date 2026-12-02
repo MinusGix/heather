@@ -17,6 +17,10 @@ theorem bump_lt(b: Bool, x, y: Nat, h: x + 1 < y): bump(b, x) < y { by grind_spl
 // An equation side stuck on the split, the case closed by the graph.
 theorem bump_eq(b: Bool, x: Nat, t: b = True): bump(b, x) = x + 1 { by grind_split([], []) }
 
+// A case closed by congruence, through `complete`: a proof with `Blank`
+// arguments (`cong(_, _, f, _, _, p)`) is not one with an open hole.
+theorem bump_cong(f: Nat → Nat, b: Bool, x, y: Nat, t: b = True, e: x + 1 = y): f(bump(b, x)) = f(y) { by grind_split([], []) }
+
 // No split needed: the leaf alone.
 theorem no_split(x, y: Nat, h: x < y): x + 1 <= y { by grind_split([], []) }
 

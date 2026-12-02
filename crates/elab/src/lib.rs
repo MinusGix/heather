@@ -245,6 +245,7 @@ mod sealing;
 // (`docs/elaborator/projected-tuple-tower-design.md` §11, `probes/README.md@ef3961a`): the
 // value-graph counter that priced the naming, and the readback itself. Both
 // are inert unless `HEATHER_RB` is set.
+mod record_extends;
 mod recursion;
 mod registered;
 mod representations;
@@ -1195,16 +1196,24 @@ impl matching::MotiveSynthesisElab for Elaborator {
         // the candidate's own type converts too; misses, the common case, pay
         // nothing extra.
         let oracle = self.goal_oracle();
-        oracle
-            .convert_term(
-                &cx.gamma,
-                Layer::Prog,
-                candidate,
+        let converts = |scrutinee: &Term| {
+            oracle.convert_term(&cx.gamma, Layer::Prog, candidate, scrutinee, scrutinee_type, scrutinee_level).is_ok()
+        };
+        // A scrutinee that is a call of a theorem keeping a sealed proof is
+        // what the goal reads opened: an elimination stuck on the call (a
+        // definition in the goal casing on it) steps into the proof, so the
+        // goal's stuck position is the proof's, and conversion leaves a bare
+        // call sealed. The `match` being elaborated eliminates the call, so
+        // it is the elimination the design opens the proof at
+        // (docs/kernel/theorem-witness-unfolding-design.md §3, §6), and the
+        // opening is recorded against this declaration. Asked only after
+        // the call as written missed.
+        (converts(scrutinee)
+            || heather_kernel::reduce::unseal_eliminated(
                 scrutinee,
-                scrutinee_type,
-                scrutinee_level,
+                heather_kernel::reduce::Defs::transparent(oracle.world()),
             )
-            .is_ok()
+            .is_some_and(|opened| converts(&opened)))
             && typing::infer_term(oracle.world(), 0, Layer::Prog, &cx.gamma, candidate, self.policy.fuel)
                 .is_ok_and(|(ty, _)| {
                     oracle
@@ -2028,6 +2037,11 @@ impl Elaborator {
         self.policy.gate = Some(gate);
     }
 
+    /// The installed kernel gate oracle, if any.
+    pub fn gate(&self) -> Option<Arc<dyn gate::KernelGate>> {
+        self.policy.gate.clone()
+    }
+
     /// How many kernel worker threads a module's proof obligations are checked
     /// on (`docs/kernel/parallel-kernel-gate-design.md`).
     ///
@@ -2252,6 +2266,10 @@ impl Elaborator {
         self.policy.review_lints = on;
     }
 
+    pub fn review_lints(&self) -> bool {
+        self.policy.review_lints
+    }
+
     /// Check every structurally recursive `fn` against its source and refuse
     /// one whose compiled definition does not unfold to it (`meaning.rs`,
     /// issues/recursion-meaning-check.md). Off by default, where review mode
@@ -2259,6 +2277,10 @@ impl Elaborator {
     /// check --meaning-check` sets it.
     pub fn set_meaning_check(&mut self, on: bool) {
         self.policy.meaning_check = on;
+    }
+
+    pub fn meaning_check(&self) -> bool {
+        self.policy.meaning_check
     }
 
     /// Keep every theorem's proof from here on, for an exporter

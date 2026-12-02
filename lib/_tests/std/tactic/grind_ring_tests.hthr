@@ -1,0 +1,39 @@
+// Probes of `ring` as grind's second theory, beside `omega`
+// (issues/grind-ring-theory.md, docs/tactics/grind-design.md §17.1): an
+// argument pair `omega` does not prove is asked of `ring`, and an identity
+// it proves comes back into the graph as an edge, which congruence then
+// propagates. Tests, not library: nothing outside lib/_tests imports this
+// module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import int; import omega; import ring; import tactic; import grind;
+
+// The issue's goal: `(a + b) * c` and `a * c + b * c` are two classes, and
+// `omega` refuses their equation (a product of two variables); `ring`
+// proves it, and congruence takes it under `f`.
+theorem distrib_cong(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b * c) { by grind() }
+
+// At `Int`, with a subtraction and under a function to another type.
+theorem int_square_cong(f: Int → Bool, a, b: Int): f((a - b) * (a + b)) = f(a * a - b * b) { by grind() }
+
+// `ring` combines the graph's equations: `x` is `a + b` only by the local,
+// which the graph hands `ring` as it hands `omega` its equations.
+theorem graph_to_ring(f: Nat → Nat, a, b, c, x: Nat, hx: x = a + b): f(x * c) = f(a * c + b * c) { by grind() }
+
+// Two places, one argument joined by `omega` and the other by `ring` (a
+// square, which `omega` reads as an atom of its own); the report names both.
+theorem omega_and_ring(g: Nat → Nat → Nat, x, y: Nat): g(x + 1, (x + y) * (x + y)) = g(1 + x, x * x + 2 * x * y + y * y) { by grind_report([], []) }
+
+// The report names `ring` among what the proof uses.
+theorem distrib_cong_report(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b * c) { by grind_report([], []) }
+
+// The negative control: a false identity is not proved by either decider,
+// the two sides stay apart, and the failure says what `ring` was asked
+// (two of the three pairs looked at: `f`'s arguments, and `a` against
+// `a * c` under `+`; `a + b` against `a` under `*` has no product).
+// expect-error: ring: proved no identity between two classes' arguments (2 pairs asked: those with a product omega did not prove)
+theorem not_identity(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b) { by grind() }
+
+// A pair `omega` proves is not asked of `ring`, nor is a pair with no
+// product: the exchange's line counts none, though the goal still fails
+// (the order goes the wrong way).
+// expect-error: ring: proved no identity between two classes' arguments (0 pairs asked: those with a product omega did not prove)
+theorem linear_not_asked(f: Nat → Nat, a, b: Nat, ab: a <= b, ba: b <= a): f(a) < f(b) { by grind() }

@@ -36,6 +36,7 @@ use heather_kernel::rc::Rc;
 /// passes agree because `String` hashes as `str`. A multiply-rotate word
 /// hash with a final avalanche, not SipHash: an index collision costs one
 /// extra probe, never a wrong answer.
+#[inline]
 pub(crate) fn index_hash<K: Hash + ?Sized>(key: &K) -> u64 {
     let mut h = WordHasher(0);
     key.hash(&mut h);
@@ -44,7 +45,7 @@ pub(crate) fn index_hash<K: Hash + ?Sized>(key: &K) -> u64 {
 }
 
 /// fmix64.
-#[inline]
+#[inline(always)]
 fn avalanche(mut x: u64) -> u64 {
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
@@ -57,14 +58,23 @@ fn avalanche(mut x: u64) -> u64 {
 pub(crate) struct WordHasher(u64);
 
 impl WordHasher {
-    #[inline]
+    #[inline(always)]
     fn add(&mut self, word: u64) {
         self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
 }
 
 impl Hasher for WordHasher {
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
+        if bytes.len() <= 8 {
+            if !bytes.is_empty() {
+                let mut word = [0u8; 8];
+                word[..bytes.len()].copy_from_slice(bytes);
+                self.add(u64::from_le_bytes(word));
+            }
+            return;
+        }
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {
             self.add(u64::from_le_bytes(chunk.try_into().expect("eight bytes")));
@@ -179,6 +189,7 @@ struct Table {
 const MANY: u32 = 1 << 31;
 
 impl Table {
+    #[inline]
     fn hits(&self, h: u64) -> Option<&[u32]> {
         let v = self.map.get(&h)?;
         Some(if v & MANY == 0 { std::slice::from_ref(v) } else { &self.many[(v & !MANY) as usize] })
@@ -233,6 +244,21 @@ pub(crate) trait Layer: Clone + Default {
 
     /// Report the [`index_hash`] of every key `table` holds.
     fn keys(&self, table: usize, out: &mut dyn FnMut(u64));
+
+    /// Fast O(1) check whether `table` in this layer holds zero entries,
+    /// letting [`Layered::find`] and [`Layered::candidates`] skip probing an
+    /// empty current suffix layer without hashing the key.
+    #[inline]
+    fn table_is_empty(&self, _table: usize) -> bool {
+        false
+    }
+
+    /// Whether a shared current layer is large enough that sealing it into
+    /// `sealed` on write is cheaper than copy-on-write cloning its maps.
+    #[inline]
+    fn should_seal_on_cow(&self) -> bool {
+        false
+    }
 }
 
 /// A run of consecutive sealed layers and, per table, which of them hold
@@ -314,8 +340,15 @@ impl<L: Layer> Layered<L> {
     }
 
     /// The suffix layer, detached from any snapshot sharing it.
+    ///
+    /// When the suffix layer is shared and large enough, seals it into the
+    /// immutable prefix instead of deep-cloning its tables on every write
+    /// after a checkpoint (turning O(module²) CoW copying into O(module)).
     #[track_caller]
     pub(crate) fn current_mut(&mut self) -> &mut L {
+        if Rc::strong_count(&self.current) > 1 && self.current.should_seal_on_cow() {
+            self.seal_current();
+        }
         crate::stats::make_mut(&mut self.current)
     }
 
@@ -363,11 +396,16 @@ impl<L: Layer> Layered<L> {
         key: &K,
         mut probe: impl FnMut(&'a L) -> Option<T>,
     ) -> Option<T> {
-        if let Some(found) = probe(&self.current) {
-            return Some(found);
+        if !self.current.table_is_empty(table) {
+            if let Some(found) = probe(&self.current) {
+                return Some(found);
+            }
+        }
+        let sealed: &'a Sealed<L> = &self.sealed;
+        if sealed.runs.is_empty() {
+            return None;
         }
         let h = index_hash(key);
-        let sealed: &'a Sealed<L> = &self.sealed;
         for run in sealed.runs.iter().rev() {
             if let Some(hits) = run.tables[table].hits(h) {
                 for &i in hits.iter().rev() {
@@ -384,17 +422,19 @@ impl<L: Layer> Layered<L> {
     /// layers the index names, then the current layer. A superset (an index
     /// collision names a layer without the key), so the caller reads the
     /// layer's own table, which answers nothing for such a layer.
+    #[inline]
     pub(crate) fn candidates<'a, K: Hash + ?Sized>(
         &'a self,
         table: usize,
         key: &K,
     ) -> impl Iterator<Item = &'a L> + 'a {
-        let h = index_hash(key);
         let sealed: &'a Sealed<L> = &self.sealed;
+        let h = if sealed.runs.is_empty() { 0 } else { index_hash(key) };
+        let current = (!self.current.table_is_empty(table)).then_some(self.current.as_ref());
         sealed.runs.iter()
             .filter_map(move |run| run.tables[table].hits(h))
             .flat_map(move |hits| hits.iter().map(move |&i| sealed.layers[i as usize].as_ref()))
-            .chain(std::iter::once(self.current.as_ref()))
+            .chain(current)
     }
 
     /// Every layer, newest first: for the scans that read whole tables.

@@ -203,6 +203,7 @@ fn record_of(
         is_record: true,
         is_codata: false,
         index: None,
+        extends: Vec::new(),
         span,
     };
     let tyargs: Vec<Ty> = tyvars.iter().map(|a| Ty { kind: TyKind::Named { name: a.clone(), args: Vec::new() }, span }).collect();

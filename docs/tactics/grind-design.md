@@ -214,7 +214,7 @@ freed during a tactic run (§15.3). Union by rank and a native closure remain.
 | R2½ (done, §11) | premises ([grind-lemma-premises](../../issues/grind-lemma-premises.md)): a binder no side binds and nothing depends on is proved at the instance, by the graph, a local or hint, or `Synth` | an order premise by a local and an equation premise by the graph close, and the report names an unproved premise |
 | R2¾ (done, §13) | definitional equalities ([grind-definitional-equalities](../../issues/grind-definitional-equalities.md)): a pattern's argument matched up to `Defeq`, its free binder drawn from the graph; both sides of a lemma as patterns | `Int::neg_add`'s `Succ` step closes by `grind_using` with the four lemmas its `calc` cites |
 | R3 (done, §14) | constructor facts and disequalities ([grind-constructor-facts](../../issues/grind-constructor-facts.md)): injectivity, disjointness, `≠` hypotheses, `False` goals | `Cons(a, as) = Cons(b, bs)` gives `a = b`, and `Nil = Cons(x, xs)` closes any goal |
-| R4 | case splits and theories ([grind-splits-and-theories](../../issues/grind-splits-and-theories.md)): split on a `match` scrutinee in the graph (`split_all`'s `Cases`), and exchange equalities with `omega`/`ring` | a goal needing a `Bool` case split and a linear fact closes, and the failure is the decision tree |
+| R4 (done, §16, §17) | case splits and theories ([grind-splits-and-theories](../../issues/grind-splits-and-theories.md)): split on a `match` scrutinee in the graph (`split_all`'s `Cases`), and exchange equalities with `omega` | a goal needing a `Bool` case split and a linear fact closes, and the failure is the decision tree; an `omega`-proved equality the graph uses, and a graph equality `omega` uses, close |
 
 The graph's pure half is now a generic library (§8).
 
@@ -607,7 +607,8 @@ library's closure by hand list grind's.
 
 - **A premise tactic.** Done in §11.6.
 - **Premises by a decider.** An order premise that needs arithmetic
-  (`p < k + i` from `i <= p`) is `omega`'s; that is the theory exchange of R4.
+  (`p < k + i` from `i <= p`) is `omega`'s; done by the theory exchange
+  (§17), which proves it with the graph's equations too.
 - **Cost.** Each premise asks one `Defeq` per local and hint, and an
   equation premise closes the graph once more. No client is near the round
   caps; if one is, a cheap key on the premise's head before `Defeq` is the
@@ -689,9 +690,9 @@ the existing `nth_update_other`, `len_update`, `len_map`, `len_append`.
 **The boundary.** `omega` reads the goal's *locals*, not the graph. A bound
 on a composed list's length (`j < xs.update(i, f).len()`) needs the length
 equation among the locals (`let same_len = xs.len_update(i, f);`); naming
-`List::len_update` to `grind` puts it in the graph, where `omega` does not
-look. Handing the graph's arithmetic equations to `omega` is theory
-combination, [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+`List::len_update` to `grind` puts it in the graph, where `omega` did not
+look. Since §17 it does: `update_then_append_named` closes by
+`grind_using` with `len_update` named and no `let`.
 
 Probes: `lib/_tests/std/tactic/list_index_tests.hthr` (select-store,
 append left and right, map index and length, the composition, and an
@@ -1240,10 +1241,224 @@ grind_split: split on a `match` the goal is stuck on, and not every case closed
 **Done-when, against the issue.** A goal that needs one `Bool` split and a
 linear fact in each case closes (`bump_le`, `bump_lt` in
 `lib/_tests/std/tactic/grind_split_tests.hthr`), and the failure prints the
-tree — by `grind_split`, not by `grind()`. Not done: **theory exchange** —
-an equality `omega` proves between two classes' arithmetic terms coming back
-into the graph as an edge, and `omega` reading the graph's equations rather
-than only the locals (the boundary §11.7 names). Making `grind()` split by
-default is a separate decision, to take once the cost of a failing split is
-measured on the library.
+tree — by `grind_split`, not by `grind()`. Theory exchange is §17.
+
+**Should `grind()` split by default? No (decided 2026-12-01).** Measured
+with `--timings` on one tree, the same goals under `grind()` and under
+`grind_split([], [])` (what a splitting `grind()` would run):
+
+- **The library gains nothing.** All of its grind calls (`round_real`'s
+  eight `grind()`s, `native_structured_meaning`'s three, `linux_world_co`'s
+  five `grind_with`s, `parser_diagnostics`' three `grind_using`s) close at
+  the leaf, so a split would never run there.
+- **A success still pays.** The split's leaf is under `complete`, whose
+  `Closed` question re-reads the whole proof; on the probes a closing call
+  costs from the same to under three times as much (`tower` alike, `lens`
+  63 ms → 180 ms), and a native-sized proof's re-read is larger.
+- **A failure pays a lot.** Of seven failing probes (most from
+  `grind_tests`), one costs about the same (`inj_only_fields`, no
+  `omega` question), the others 3× to 23× as much (`keeps_growing` 145 ms
+  → 500 ms, `not_closed` 40 → 730, `never_matched` 15 → 340), and a goal
+  with two nested blockers 140× (20 ms → 2.8 s): each case re-runs the
+  whole leaf, `omega` included. Failure is the interactive loop
+  grind's report is for (§4), so that is the price that matters.
+
+So `grind()` keeps one graph and its report; `grind_split` is the opt-in
+for goals that need a case, and its tree is what it fails with. What would
+change the answer: a split that reuses the parent's graph in each case
+instead of re-reading the goal (the incremental graph of §15.2 extended by
+the branch's equation), which would make a case cost its new terms only.
+
+
+## 17. Theories: `omega` beside the graph (round 4, 2026-12-01)
+
+Issue: [grind-splits-and-theories](../../issues/grind-splits-and-theories.md).
+Nelson–Oppen combination, with the graph as the theory of uninterpreted
+functions and `omega` as linear arithmetic at `Nat` and `Int`. It is on
+wherever `omega`'s certificate library is loaded (`Lookup` of
+`omega::nat_le_of_not_not_le`, which `Arith` needs anyway), for every
+grind entry point; the carriers are the references `View` gives `Nat` and
+`Int` (`GrindLaws.theory`).
+
+**Graph → `omega`.** `Arith(goal, facts)` (host design: `Arith` now takes
+fact proofs, bound beside the goal's locals as `omega(h, …)` binds its
+arguments; a fact below the goal's scope, with an open hole, or stating no
+order or equation at a carrier is left out, not refused). grind hands it,
+for every class of more than one whole member whose first member is of a
+carrier, each other member's equation with the first, by explanation
+(`theory_facts`, at most 32). The members come from every node, not the
+class table: a congruent twin is unlisted from its row (§15.2), and `f(b)`
+being `f(a)`'s twin is exactly what `omega` needs to hear. `omega` is asked
+twice over:
+
+- **the goal**, once the graph is stuck (`theory_pass`): `f(b) < 5` from
+  `fa: f(a) = x`, `ab: a = b`, `small: x < 5`, where `omega` over the locals
+  sees `f(b)` as an atom of its own (`graph_to_omega`, and its control
+  `graph_to_omega_alone` by `arith()`);
+- **a lemma's premise** (§11.2's rungs, after `Synth` and before the
+  caller's tactic): `n < 10` at `n := f(a)` from `ac: a = c`,
+  `fc: f(c) = b`, `small: b < 5` (`premise_by_omega`). The premise's sides
+  are read into the graph first and stay: a law about them is matched in
+  the next round, and the waiting instance (§11.3) finds its equation among
+  the facts when it is tried again. That is what closes
+  `update_then_append_named` (§11.7) with `List::len_update` named instead
+  of a `let`, and `commit_chain`'s branches with no hint and no premise
+  tactic (`chain_first_no_tactic`).
+
+**`omega` → graph.** When the graph is stuck and `omega` did not prove the
+goal, the pass looks for equations congruence could use: two applications
+of one function's class (`uses_index`) whose arguments are in two classes
+and whose own classes differ. Each such argument pair at a carrier (one
+`Infer` and `View` per pair) is asked of `omega` as `Equation(a, b)`, with
+the graph's equations, at most 24 pairs a pass. A proof is an edge between
+the two classes, a `Fact` named `omega` whose proof is the handle `Arith`
+returned; the graph is closed again and the run goes on (matching,
+spelling, then another pass, at most two). `order_cong` (`f(a) = f(b)`
+from `a <= b`, `b <= a`), `comm_cong` (`f(x + 1) = f(1 + x)`, no local at
+all), `two_args` (one argument joined per pass), `int_cong`.
+
+Both directions in one goal: `round_trip` proves `f(b) < 3` from `a <= b`,
+`b <= a`, `fa: f(a) < 3`: the first pass's goal question fails, its pair
+question gives `a = b`, congruence joins `f(a)` and `f(b)`, and the second
+pass's goal question reads `f(b) = f(a)`. With a split:
+`split_then_omega` closes `f(bump(b, x) + bump(!b, x)) = f(2x + 1)` by
+`grind_split`, `omega` joining the sum with `2x + 1` in each case.
+
+**What the graph reads for it.** An equation's sides were all the graph
+held, and `fa: f(a) < 3` or the goal `f(b) < 5` put nothing in it. The
+first time the graph is stuck, the sides of each local and of the goal that
+is a relation between two terms of a carrier (`HGlobal` with two
+arguments, the first of a carrier) are read in and the graph closed
+(`theory_read`). Not before: a run that closes without `omega` reads
+nothing for it, and pays three `Lookup`s.
+
+**Failure.** A stuck report says what the exchange did: "omega: proved
+neither the goal nor an equation between two classes' arguments (k pairs
+looked at)", or "gave n equations between classes (k pairs looked at), and
+then not the goal"; a pair not at a carrier is looked at, not asked.
+`grind_report` names `omega` among what the proof uses (`order_cong_report`).
+Controls: `order_cong_one_way` (one order only), `not_arith` (`Bool`
+arguments, no pair asked of `omega`).
+
+**Found on the way, fixed.**
+
+- `Closed(e)` forgot the solutions its own reading made, including those of
+  the holes a `Blank` argument creates, so every proof with a `Blank`
+  (`cong(_, _, f, _, _, p)`) read as open, and `complete(grind_…)`,
+  `grind_split`'s leaf, refused every congruence proof. Only solutions of
+  holes older than the question are forgotten now (`bump_cong` in
+  `grind_split_tests`).
+- `omega` compared its atoms by the goal oracle, whose world unfolds
+  another module's `interface fn` at open arguments, so it took
+  `f(Interval::neg(Bnd(a, b)))` and `f(Bnd(-b, -a))` for one atom and the
+  gate refused its certificate. It now converts in the gate's world
+  (`InterfaceDefs::gate_oracle`; `interface_head_folded_omega` in
+  `grind_native_tests`).
+
+**Cost.** On the failing probes of `grind_tests`, a run that reaches the
+exchange costs from the same to about three times as much (`not_closed`
+17 ms → 40 ms, `stuck_match` 18 → 58, `keeps_growing` 86 → 145), the
+`omega` questions being most of it. Closing runs are unchanged within
+noise.
+
+**Not done.**
+
+- `ring` as a theory: done in §17.1.
+- Pairs are chosen by congruence relevance only. An equation a lemma's
+  pattern needs (a pattern's `0` against the graph's `x - x`) is not asked:
+  that would be `omega` proposing equalities among all carrier classes,
+  quadratic in them, which no probe needs yet.
+- The facts handed to `omega` are capped, not chosen: a graph with more
+  than 32 carrier equations hands the first 32 by class order.
+- The edge's `uses` is empty: `grind_report` names `omega`, not the graph
+  facts `omega`'s proof leaned on.
+
+### 17.1 `ring` beside `omega` (2026-12-02)
+
+Issue: [grind-ring-theory](../../issues/grind-ring-theory.md). A
+commutative-ring identity between two classes' arguments
+(`f((a + b) * c) = f(a * c + b * c)`) is `ring`'s, not `omega`'s: `omega`
+reads a product of two variables as an atom, so `(a + b) * c` and
+`a * c + b * c` are two unrelated atoms to it. The exchange now has a
+second decider for the argument pairs.
+
+**The request.** `RingEq(goal, facts)` (`tactic.hthr`, request 44; not
+`Ring`, which as a constructor of `Req` shadowed the `Ring` class, so
+`Ring::falling` stopped resolving in every module importing `tactic`) is
+`Arith` with `ring` as the decider: the same `Host::arith_request` reifies
+the facts in the goal's scope and leaves out those below it or with an open
+hole, then keeps the ones that are equations at the goal's own carrier
+(`ring::fact_fits`; `ring(h, …)` refuses a hypothesis at another carrier,
+and reads no order), and elaborates `ring(__arith_fact_i, …)` (or bare
+`ring`) at the goal. `ring` reads no local of its own, so the facts are its
+whole context: grind hands it the graph's carrier equations, the same list
+`omega` gets (`theory_facts`), and `ring` combines those it needs with
+polynomial multipliers. Refused with `ring`'s message.
+
+**Which pairs.** `ring` is asked only in the pair half of a theory pass
+(`exchange`, through `pair_by`), and only for a pair that
+
+1. `omega` was asked and did not prove (or `omega` is not loaded);
+2. is at a carrier (`Nat`, `Int`: the pair must be `Infer`-able and
+   `View` to one, as before);
+3. has a side that mentions a product: `Nat::mul` or `Int::mul` as an atom
+   within six applications of the side's node (`mentions_product`, read off
+   the graph with no request). A side with no product is linear, and what
+   `ring` would prove of it `omega` already did;
+4. and only where `ring`'s certificate library is loaded
+   (`ring::RingExpr::sound`, looked up with `omega`'s at law time).
+
+The exchange is on where either decider is loaded (`GrindLaws.theory` is
+the carriers then); the goal question and a lemma's premise stay `omega`'s
+alone (`l.omega`). A proof is an edge named `ring`, so `grind_report` says
+"and ring" (or "and omega and ring").
+
+**Probes** (`lib/_tests/std/tactic/grind_ring_tests.hthr`):
+`distrib_cong` (the issue's goal), `int_square_cong`
+(`(a - b) * (a + b)` against `a * a - b * b` at `Int`), `graph_to_ring`
+(`x = a + b` reaches `ring` as a graph equation: `f(x * c) =
+f(a * c + b * c)`), `omega_and_ring` (one argument of `g` joined by each),
+`distrib_cong_report`; controls `not_identity` (`f((a + b) * c) =
+f(a * c + b)` stays apart, the failure carrying the exchange's `ring`
+line) and `linear_not_asked` (a pair `omega` proves and pairs with no
+product: `ring` asked none). In `grind_theory_tests`, which does not
+import `ring`, `distrib_without_ring` stays apart with `omega`'s line.
+
+**Failure.** Where `ring` is loaded, a stuck report has a second exchange
+line beside `omega`'s: "ring: proved no identity between two classes'
+arguments (k pairs asked: those with a product omega did not prove), with
+the graph's equations", or "gave n identities between classes (…), and
+then not the goal". `omega`'s line counts only the edges `omega` gave.
+
+**Cost, by shape.** Every run, closing ones too, pays one more `Lookup`
+at law time (three where `ring` is loaded: its products' references). A stuck run asks `ring` at most
+once per pair the filter lets through, so never more `RingEq` requests than
+`Arith` pair requests: at most `grind_theory_pairs()` (24) a pass and two
+passes. A stuck run whose argument pairs are all linear asks `ring` nothing:
+`grind_tests`, imported beside `ring`, makes no `RingEq` request in any of
+its 21 failing probes, and their refusals read as before apart from the
+`ring` line. Where `ring` is asked, a refused fact-free question is a small
+fraction of an `omega` question on the same pair; with facts it is a
+multiplier search whose size grows with the facts that share monomials
+with the pair's difference (capped by `ring`'s own candidate bound), and
+was the costly case: without the product filter, a two-place goal with
+seven carrier equations sent `ring` every pair `omega` refused (about fifty
+over two passes, each several `omega` questions' worth); with it, those
+with a product, about a quarter of them. On `grind_ring_tests` as a whole
+the `RingEq` requests (refused and proved) cost less than a fifth of the
+`Arith` ones.
+
+**Not done.**
+
+- The goal is not asked of `ring`, only argument pairs: a stuck goal that is
+  itself a ring identity over the graph's equations (`x * c = a * c + b * c`
+  from `x = a + b`) is `ring(h)`'s directly, and asking it there would add a
+  question to every stuck run at an equation goal.
+- A lemma's premise is not asked of `ring` (§11.2's rungs stay `omega`'s).
+- The product filter reads the pair's own nodes, not their classes: a pair
+  `(x, y)` whose classes hold the products only through locals
+  (`x = (a + b) * c`, `y = a * c + b * c`) is not asked.
+- Carriers are `omega`'s (`Nat`, `Int`). `ring` also proves `=` at a class
+  carrier (`BitVec`, through `CommRingOfInt`); a pair there is looked at and
+  not asked.
 

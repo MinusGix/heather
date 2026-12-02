@@ -882,7 +882,8 @@ theorem Nat::zero_ne_succ(self n: Nat): 0 ≠ n + 1 {
     λ (h: 0 = n + 1) => n.succ_ne_zero(sym(h))
 }
 
-// The equality decider. A `fn` and not a `theorem`: it has to reduce.
+// The equality decider. A `fn` and not a `theorem`: it has to reduce
+// wherever a client runs it (docs/kernel/theorem-witness-unfolding-design.md §7).
 //
 // It decides by `same` and reads its proofs off `same`'s two laws. `same`
 // is a fold the kernel iterates over runs, so at two numerals the decision

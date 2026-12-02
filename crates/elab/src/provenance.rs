@@ -60,6 +60,16 @@ impl Layer for ProvenanceLayer {
     fn keys(&self, _: usize, out: &mut dyn FnMut(u64)) {
         self.entries.keys().for_each(|k| out(index_hash(k.as_str())));
     }
+
+    #[inline]
+    fn table_is_empty(&self, _: usize) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn should_seal_on_cow(&self) -> bool {
+        self.entries.len() >= 32
+    }
 }
 
 /// Append-only provenance split into immutable image layers and one suffix

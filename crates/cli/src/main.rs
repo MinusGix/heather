@@ -50,6 +50,7 @@ use heather_elab::{Elaborator, stats};
 use heather_cli::{expect, loader, semantic::SemanticSession};
 
 mod color;
+mod daemon;
 mod eval;
 mod fmt;
 mod limits;
@@ -148,8 +149,12 @@ fn one_malloc_arena() {
 fn one_malloc_arena() {}
 
 fn main() -> ExitCode {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = daemon::try_client_fast_path(&raw_args) {
+        return code;
+    }
     one_malloc_arena();
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = raw_args;
     if let Err(msg) = limits::choose(&mut args).and_then(|limits| limits.apply()) {
         eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
         return ExitCode::from(2);
@@ -198,6 +203,8 @@ fn run(args: Vec<String>) -> ExitCode {
             },
             None => usage(),
         },
+        Some((cmd, rest)) if cmd == "daemon" => daemon::run_daemon(rest),
+        Some((cmd, rest)) if cmd == "watch" => daemon::run_watch(rest),
         Some((cmd, rest)) if cmd == "eval" => eval::run(rest),
         Some((cmd, rest)) if cmd == "fmt" => fmt::run(rest),
         Some((cmd, rest)) if cmd == "sat" => sat::run(rest),
@@ -210,7 +217,9 @@ fn run(args: Vec<String>) -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: heather check [-L <dir>]... [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
+pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon | --daemon] [--socket <path>] [--cache] [--cache-dir <dir>] [--accept-stale-images] [--deny-axioms] [--review] [--meaning-check] [--expectations] [--build-jobs <n> [--build-only] [--build-first <dir>]... [--build-times <file.tsv>]] [--unbuilt] [--world <dir>] [--timings <file.tsv>] [--kernel-workers <n>] <file-or-dir>...\n\
+                     \x20      heather daemon [--socket <path>] [--idle-secs <n>] | status [--socket <path>] | stop [--socket <path>]\n\
+                     \x20      heather watch [-L <dir>]... [--cache] [--cache-dir <dir>] [--review] [--meaning-check] [--expectations] [--deny-axioms] [--interval-ms <n>] <file-or-dir>...\n\
                      \x20      heather obligations [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file.hthr>...\n\
                      \x20      heather axioms <target> [-L <dir>]... [--cache] [--cache-dir <dir>] [--json] <file-or-dir>...\n\
                      \x20      heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]\n\
@@ -231,91 +240,95 @@ fn usage() -> ExitCode {
 }
 
 /// Everything the flags decide.
-struct Opts {
-    search: Vec<PathBuf>,
+pub(crate) struct Opts {
+    pub(crate) search: Vec<PathBuf>,
     /// `--cache`: trust cache entries and record new ones. Off means the run
     /// neither reads nor writes anything and behaves exactly as before.
-    cache: bool,
-    cache_dir: PathBuf,
+    pub(crate) cache: bool,
+    pub(crate) cache_dir: PathBuf,
     /// `--json`: structured output for inspection subcommands.
-    json: bool,
+    pub(crate) json: bool,
     /// Fail a check when any proved/computing declaration reaches a user
     /// axiom. The axiom declaration itself is an explicit policy input, not a
     /// violation until something depends on it.
-    deny_axioms: bool,
+    pub(crate) deny_axioms: bool,
     /// `--review`: the review-mode lints too (a second elaboration per
     /// written match motive), off for an ordinary check.
-    review: bool,
+    pub(crate) review: bool,
     /// `--meaning-check`: refuse a structurally recursive `fn` whose compiled
     /// definition does not unfold to its source
     /// (issues/recursion-meaning-check.md). Off for an ordinary check until
     /// its cost comes down; it checks only what this run elaborates, so a
     /// module replayed from `--cache` is not checked again.
-    meaning_check: bool,
+    pub(crate) meaning_check: bool,
     /// `--only a,b,mod::c`: elaborate and kernel-check exactly these
     /// declarations over a replayed prefix, publish nothing, and label the
     /// run so its numbers cannot pass for a whole-run's
     /// (`docs/infrastructure/check-only-design.md`). Needs `--cache`.
-    only: Option<Vec<String>>,
+    pub(crate) only: Option<Vec<String>>,
     /// `--timings <path.tsv>` (`-` for stderr), or `HEATHER_TIMINGS` in the
     /// environment: write the attribution table — one row per declaration, per
     /// module and for the run (`docs/infrastructure/instrumentation-design.md` §4).
     /// Diagnostic only; it can never change a verdict.
-    timings: Option<stats::Dest>,
+    pub(crate) timings: Option<stats::Dest>,
     /// `--accept-stale-images`: replay semantic module images another build
     /// of this compiler wrote (kernel-rechecked, reported per module) instead
     /// of rebuilding them. The inner-loop policy after editing the compiler's
     /// own sources; a final verification runs without it.
-    images: ImageFreshness,
+    pub(crate) images: ImageFreshness,
     /// `--kernel-workers N` (or `HEATHER_KERNEL_WORKERS`): check declarations'
     /// proofs on N kernel worker threads, joined before the module is accepted
     /// (`docs/kernel/parallel-kernel-gate-design.md`). 1 is exactly the serial gate.
-    kernel_workers: Option<usize>,
+    pub(crate) kernel_workers: Option<usize>,
     /// `--expectations`: read `// expect-error…` directives, so a declaration
     /// they mark must be refused for the reason they name, and is then not
     /// an error (`expect.rs`). Off, a directive is a comment.
-    expectations: bool,
+    pub(crate) expectations: bool,
     /// `--world <dir>`: accepted and ignored. It loaded the library's shared
     /// modules in one order before each root's own, so that the gate's
     /// processes keyed each module alike; a module is now checked over its
     /// own closure in every process (`docs/infrastructure/module-dag-design.md`).
     #[allow(dead_code)]
-    world: Option<PathBuf>,
+    pub(crate) world: Option<PathBuf>,
     /// `--build-jobs N`: before checking, elaborate every module of the load
     /// that has no image yet, over N worker processes, a module once its
     /// closure's images exist and the longest chain first
     /// (`docs/infrastructure/module-dag-design.md` §12). A worker is retired well inside
     /// its CPU and memory rails; the check that follows replays.
-    build_jobs: Option<usize>,
+    pub(crate) build_jobs: Option<usize>,
     /// `--build-only`: stop after `--build-jobs`' builds.
-    build_only: bool,
+    pub(crate) build_only: bool,
     /// `--build-times <file.tsv>`: a row per module `--build-jobs` built,
     /// with when it became ready, started and finished and the import that
     /// readied it, so the chain that set the build step's length can be
     /// read back (`docs/infrastructure/module-dag-design.md` §12).
-    build_times: Option<PathBuf>,
+    pub(crate) build_times: Option<PathBuf>,
     /// `--build-first <dir>`: among modules ready to build, those below a
     /// named directory and their closures start before the rest, so a
     /// reader waiting on that folder's images (the test runner's native
     /// gates) is released while the rest of the step still runs.
-    build_first: Vec<PathBuf>,
+    pub(crate) build_first: Vec<PathBuf>,
     /// `--unbuilt`: name the modules of the load that have no image yet,
     /// one per line, and exit 1 when there are any; nothing is elaborated
     /// (the plan `--build-jobs` schedules from, [`BuildPlan`]). The test
     /// runner asks it when a target may start reading the gate's store.
     ///
     /// [`BuildPlan`]: heather_cli::semantic::BuildPlan
-    unbuilt: bool,
+    pub(crate) unbuilt: bool,
     /// `--build-worker`: build the modules `--build-jobs`' scheduler names
     /// on standard input, one after another in one session
     /// ([`build_worker`]). Not for a command line: the scheduler starts it.
-    build_worker: bool,
+    pub(crate) build_worker: bool,
 }
 
 /// `-L <dir>` (repeatable) and the cache flags may appear before, after or
 /// between the paths; everything else is a root file or a directory whose
 /// immediate `.hthr` files form one check.
 fn parse_check_args(args: &[String]) -> Result<(Opts, Vec<String>), String> {
+    parse_check_args_in(args, Path::new("."))
+}
+
+pub(crate) fn parse_check_args_in(args: &[String], cwd: &Path) -> Result<(Opts, Vec<String>), String> {
     let mut opts = Opts {
         search: Vec::new(),
         cache: false,
@@ -346,7 +359,20 @@ fn parse_check_args(args: &[String]) -> Result<(Opts, Vec<String>), String> {
             } else {
                 dir.to_string()
             };
-            opts.search.push(PathBuf::from(dir));
+            let p = PathBuf::from(&dir);
+            let p = if p.is_absolute() || cwd == Path::new(".") { p } else { cwd.join(p) };
+            opts.search.push(p);
+            continue;
+        }
+        if a == "--daemon" || a == "--no-daemon" {
+            continue;
+        }
+        if let Some(rest) = a.strip_prefix("--socket") {
+            if rest.is_empty() {
+                let _ = it.next().ok_or("`--socket` needs a path")?;
+            } else if !rest.starts_with('=') {
+                return Err(format!("unknown option `{a}`"));
+            }
             continue;
         }
         if a == "--cache" {
@@ -486,8 +512,9 @@ fn parse_check_args(args: &[String]) -> Result<(Opts, Vec<String>), String> {
     // alone.
     if opts.search.is_empty() {
         for dir in [DEFAULT_LIB, DEFAULT_LIB_ROOT] {
-            if Path::new(dir).is_dir() {
-                opts.search.push(PathBuf::from(dir));
+            let p = if cwd == Path::new(".") { PathBuf::from(dir) } else { cwd.join(dir) };
+            if p.is_dir() {
+                opts.search.push(p);
             }
         }
     }
@@ -611,14 +638,16 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         // (`docs/infrastructure/module-dag-design.md`), so the closure is all a check loads:
         // `--world` no longer changes what a module means or how its image is
         // keyed, and is accepted for the callers that still pass it.
-        let loaded = loader::load_many(&root_refs, &search);
-        let modules = match loaded {
-            Ok(m) => m,
+        let loaded = loader::load_graph(&root_refs, &search);
+        let graph = match loaded {
+            Ok(g) => g,
             Err(e) => {
                 eprintln!("{}: {}", color::error_label(stderr_color), e.msg);
                 return ExitCode::from(2);
             }
         };
+        let modules = graph.modules;
+        let raw_imports = graph.raw_imports;
         if let Some(jobs) = opts.build_jobs {
             build_ahead(opts, &search, modules.clone(), jobs);
             if opts.build_only {
@@ -679,6 +708,9 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         // first (`docs/infrastructure/module-dag-design.md` §7): the library gate's
         // children share one store, and without this one waits on another's
         // build lock with modules of its own ready.
+        let stdlib_dir = Path::new(loader::STDLIB_DIR).canonicalize().ok();
+        let lint_profiles: Vec<heather_elab::LintProfile> =
+            modules.iter().map(|m| m.lint_profile_with(stdlib_dir.as_deref())).collect();
         let common_at = modules.iter().position(|m| m.name == heather_elab::COMMON_MODULE);
         let imports: Vec<Vec<String>> = modules
             .iter()
@@ -686,10 +718,19 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
             .map(|(i, m)| {
                 // Not a module after it: a written path (§3.8) can name one,
                 // which the loader did not load for it.
-                heather_cli::semantic::module_imports(&m.name, &m.src, common_at.is_some_and(|c| c < i))
-                    .into_iter()
-                    .filter(|d| modules[i..].iter().all(|later| later.name != *d))
-                    .collect::<Vec<_>>()
+                let mut imps: Vec<String> = raw_imports[i]
+                    .iter()
+                    .filter(|d| modules[i..].iter().all(|later| later.name != **d))
+                    .cloned()
+                    .collect();
+                let common = heather_elab::COMMON_MODULE;
+                if common_at.is_some_and(|c| c < i)
+                    && m.name != common
+                    && !imps.iter().any(|d| d == common)
+                {
+                    imps.push(common.to_string());
+                }
+                imps
             })
             .collect();
         // What each module still to come needs, so a finished module's world
@@ -697,44 +738,17 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
         semantic.expect_load(modules.iter().zip(&imports).map(|(m, i)| (m.name.as_str(), i.as_slice())));
         let position: std::collections::HashMap<&str, usize> =
             modules.iter().enumerate().map(|(i, m)| (m.name.as_str(), i)).collect();
-        let mut checked = vec![false; modules.len()];
-        let mut pending: Vec<usize> = (0..modules.len()).collect();
-        while !pending.is_empty() {
-            let ready = |i: usize, checked: &[bool]| {
-                imports[i].iter().all(|d| position.get(d.as_str()).is_none_or(|&j| checked[j]))
-            };
-            let pick = pending
-                .iter()
-                .position(|&i| ready(i, &checked) && !semantic.built_elsewhere(&modules[i], &imports[i], modules[i].lint_profile()))
-                .or_else(|| pending.iter().position(|&i| ready(i, &checked)))
-                .unwrap_or(0);
-            let i = pending.remove(pick);
-            checked[i] = true;
-            let m = &modules[i];
-            elab.reset_value_metrics();
-            let outcome = semantic.check(&mut elab, m, m.lint_profile());
-            if report_metrics {
-                if let Some(snapshot) = elab.value_metrics() {
-                    eprintln!("value metrics {}: {snapshot:?}", display_path(&m.path, path));
-                }
-                // The typing seam's conversion-miss table for this module
-                // (non-empty only under the `value-metrics` feature). A
-                // replayed import records nothing, so with `--cache` the
-                // excerpts are the root module's own.
-                if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
-                    eprint!("{report}");
-                }
-            }
+        let mut emit_outcome = |m: &loader::Module, outcome: heather_cli::semantic::ModuleOutcome, blocked: bool| {
             for notice in &outcome.notices {
                 eprintln!("{notice}");
             }
             forced_items += outcome.forced_items;
             // A module refused for its import's failure is not checked, and
             // not reported as ok; the error was that import's, shown with it.
-            if semantic.blocked_by_import(&m.name) {
+            if blocked {
                 root_ok = false;
                 failed = true;
-                continue;
+                return;
             }
             let mut hint = None;
             let errs = if outcome.expected_refusals > 0 {
@@ -776,7 +790,7 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                 eprintln!("{shown}: {}", color::warning_count(&count, stderr_color));
             }
             if errs.is_empty() {
-                continue;
+                return;
             }
             root_ok = false;
             failed = true;
@@ -813,6 +827,211 @@ fn check(opts: &Opts, files: &[String]) -> ExitCode {
                     "{shown}: {n} `// expect-error` directive{} here; `heather check --expectations` reads them",
                     if n == 1 { "" } else { "s" },
                 );
+            }
+        };
+
+        let max_module_workers: usize = if opts.deny_axioms
+            || report_metrics
+            || opts.only.is_some()
+            || modules.len() <= 1
+            || opts.kernel_workers == Some(1)
+        {
+            1
+        } else {
+            std::env::var("HEATHER_MODULE_WORKERS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .map(|n| n.max(1))
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism()
+                        .map_or(1, |n| n.get())
+                        .min(8)
+                })
+        };
+
+        if max_module_workers > 1 {
+            let n = modules.len();
+            let total_budget = elab.kernel_workers().max(1);
+            let mut remaining_deps = vec![0usize; n];
+            let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
+            for i in 0..n {
+                for d in &imports[i] {
+                    if let Some(&j) = position.get(d.as_str())
+                        && j != i
+                    {
+                        remaining_deps[i] += 1;
+                        dependents[j].push(i);
+                    }
+                }
+            }
+            // Critical-path weight: schedule modules on the longest chain first.
+            let mut chain = vec![0usize; n];
+            for i in (0..n).rev() {
+                chain[i] = modules[i].src.len()
+                    + dependents[i].iter().map(|&d| chain[d]).max().unwrap_or(0);
+            }
+            let mut ready_queue: Vec<usize> =
+                (0..n).filter(|&i| remaining_deps[i] == 0).collect();
+            let mut outcomes: Vec<Option<(heather_cli::semantic::ModuleOutcome, bool)>> =
+                (0..n).map(|_| None).collect();
+            let mut next_emit = 0usize;
+            let mut in_flight = 0usize;
+            let mut total_done = 0usize;
+            let collect_timings = heather_elab::stats::collecting();
+
+            std::thread::scope(|scope| {
+                let (tx, rx) = std::sync::mpsc::channel::<heather_cli::semantic::CompletedModule>();
+                while total_done < n {
+                    while in_flight < max_module_workers && !ready_queue.is_empty() {
+                        // Pick the highest critical-path ready module, preferring one not
+                        // currently locked by another process when alternatives exist.
+                        let pick_pos = if ready_queue.len() >= 2 {
+                            ready_queue
+                                .iter()
+                                .enumerate()
+                                .filter(|&(_, &i)| {
+                                    !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
+                                })
+                                .max_by_key(|&(_, &i)| (chain[i], std::cmp::Reverse(i)))
+                                .or_else(|| {
+                                    ready_queue
+                                        .iter()
+                                        .enumerate()
+                                        .max_by_key(|&(_, &i)| (chain[i], std::cmp::Reverse(i)))
+                                })
+                                .map(|(pos, _)| pos)
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        let i = ready_queue.swap_remove(pick_pos);
+                        let wave = (in_flight + ready_queue.len() + 1).min(max_module_workers);
+                        let worker_kw = (total_budget / wave).max(1);
+                        match semantic.prepare_parallel(
+                            &mut elab,
+                            i,
+                            &modules[i],
+                            lint_profiles[i],
+                            Some(&imports[i]),
+                            worker_kw,
+                        ) {
+                            heather_cli::semantic::ParallelPlan::Done(outcome) => {
+                                let blocked = semantic.blocked_by_import(&modules[i].name);
+                                outcomes[i] = Some((outcome, blocked));
+                                total_done += 1;
+                                for &d in &dependents[i] {
+                                    remaining_deps[d] -= 1;
+                                    if remaining_deps[d] == 0 {
+                                        ready_queue.push(d);
+                                    }
+                                }
+                                while next_emit < n && outcomes[next_emit].is_some() {
+                                    let (out, blk) = outcomes[next_emit].take().unwrap();
+                                    emit_outcome(&modules[next_emit], out, blk);
+                                    next_emit += 1;
+                                }
+                            }
+                            heather_cli::semantic::ParallelPlan::Serial => {
+                                let outcome = semantic.check_with_imports(
+                                    &mut elab,
+                                    &modules[i],
+                                    lint_profiles[i],
+                                    Some(&imports[i]),
+                                );
+                                let blocked = semantic.blocked_by_import(&modules[i].name);
+                                outcomes[i] = Some((outcome, blocked));
+                                total_done += 1;
+                                for &d in &dependents[i] {
+                                    remaining_deps[d] -= 1;
+                                    if remaining_deps[d] == 0 {
+                                        ready_queue.push(d);
+                                    }
+                                }
+                                while next_emit < n && outcomes[next_emit].is_some() {
+                                    let (out, blk) = outcomes[next_emit].take().unwrap();
+                                    emit_outcome(&modules[next_emit], out, blk);
+                                    next_emit += 1;
+                                }
+                            }
+                            heather_cli::semantic::ParallelPlan::Spawn(prepared) => {
+                                in_flight += 1;
+                                let tx = tx.clone();
+                                std::thread::Builder::new()
+                                    .name("module-worker".into())
+                                    .stack_size(16 * 1024 * 1024)
+                                    .spawn_scoped(scope, move || {
+                                        let done = prepared.execute(collect_timings);
+                                        let _ = tx.send(done);
+                                    })
+                                    .expect("spawn module worker");
+                            }
+                        }
+                    }
+                    if total_done == n || in_flight == 0 {
+                        break;
+                    }
+                    let done = rx.recv().expect("module worker finished");
+                    in_flight -= 1;
+                    let idx = done.index;
+                    let outcome = semantic.commit_parallel(done);
+                    let blocked = semantic.blocked_by_import(&modules[idx].name);
+                    outcomes[idx] = Some((outcome, blocked));
+                    total_done += 1;
+                    for &d in &dependents[idx] {
+                        remaining_deps[d] -= 1;
+                        if remaining_deps[d] == 0 {
+                            ready_queue.push(d);
+                        }
+                    }
+                    while next_emit < n && outcomes[next_emit].is_some() {
+                        let (out, blk) = outcomes[next_emit].take().unwrap();
+                        emit_outcome(&modules[next_emit], out, blk);
+                        next_emit += 1;
+                    }
+                }
+            });
+        } else {
+            let mut checked = vec![false; modules.len()];
+            let mut pending: Vec<usize> = (0..modules.len()).collect();
+            while !pending.is_empty() {
+                let ready = |i: usize, checked: &[bool]| {
+                    imports[i].iter().all(|d| position.get(d.as_str()).is_none_or(|&j| checked[j]))
+                };
+                let first_ready = pending.iter().position(|&i| ready(i, &checked));
+                let has_second_ready = first_ready.is_some_and(|pos| {
+                    pending[pos + 1..].iter().any(|&i| ready(i, &checked))
+                });
+                let pick = if has_second_ready {
+                    pending
+                        .iter()
+                        .position(|&i| {
+                            ready(i, &checked)
+                                && !semantic.built_elsewhere(&modules[i], &imports[i], lint_profiles[i])
+                        })
+                        .or(first_ready)
+                        .unwrap_or(0)
+                } else {
+                    first_ready.unwrap_or(0)
+                };
+                let i = pending.remove(pick);
+                checked[i] = true;
+                let m = &modules[i];
+                elab.reset_value_metrics();
+                let outcome = semantic.check_with_imports(&mut elab, m, lint_profiles[i], Some(&imports[i]));
+                if report_metrics {
+                    if let Some(snapshot) = elab.value_metrics() {
+                        eprintln!("value metrics {}: {snapshot:?}", display_path(&m.path, path));
+                    }
+                    // The typing seam's conversion-miss table for this module
+                    // (non-empty only under the `value-metrics` feature). A
+                    // replayed import records nothing, so with `--cache` the
+                    // excerpts are the root module's own.
+                    if let Some(report) = elab.value_conv_miss_report().filter(|r| !r.is_empty()) {
+                        eprint!("{report}");
+                    }
+                }
+                let blocked = semantic.blocked_by_import(&m.name);
+                emit_outcome(m, outcome, blocked);
             }
         }
         if root_ok && opts.only.is_some() {
@@ -1180,7 +1399,7 @@ fn display_path(module_path: &Path, root_arg: &str) -> String {
 /// `heather check lib/std` still checks all of them. A nested file shadowed by
 /// a search directory's own (a private `shadow/base.hthr` under a public
 /// `base.hthr`) is no root: no import from outside can name it.
-fn roots_for_path(path: &Path, search: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn roots_for_path(path: &Path, search: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if !path.is_dir() {
         return Ok(vec![path.to_path_buf()]);
     }
@@ -1659,7 +1878,7 @@ fn unbuilt(opts: &Opts, files: &[String]) -> ExitCode {
     ExitCode::from(if missing.is_empty() { 0 } else { 1 })
 }
 
-fn search_for_path(path: &Path, configured: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn search_for_path(path: &Path, configured: &[PathBuf]) -> Vec<PathBuf> {
     let mut search = configured.to_vec();
     if path.is_dir() && !same_search_dir(&search, path) {
         search.push(path.to_path_buf());

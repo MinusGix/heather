@@ -799,11 +799,22 @@ mod tests {
     #[test]
     fn the_bundled_library_checks() {
         let mut elab = Elaborator::with_prelude().unwrap();
-        let verdicts = heather_cache::Cache::in_process();
-        elab.set_gate(Arc::new(verdicts) as Arc<dyn heather_elab::gate::KernelGate>);
-        let mut session = SemanticSession::new(Some(heather_cli::showcase::native_test_images()));
+        elab.set_kernel_workers(
+            heather_elab::kernel_workers_from_env().unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+        );
+        let cache_dir = heather_cli::showcase::native_test_images();
+        let (verdicts, _) = heather_cache::Cache::open(cache_dir.clone());
+        let verdicts = Arc::new(verdicts);
+        elab.set_gate(Arc::clone(&verdicts) as Arc<dyn heather_elab::gate::KernelGate>);
+        let freshness = if std::env::var("HEATHER_SEMANTIC_IMAGES").as_deref() == Ok("accept-stale") {
+            heather_cache::module_image::ImageFreshness::AcceptStale
+        } else {
+            heather_cache::module_image::ImageFreshness::Exact
+        };
+        let mut session = SemanticSession::new(Some(cache_dir)).with_freshness(freshness);
         for module in bundled_modules() {
             check_module(&mut elab, &mut session, &module).unwrap_or_else(|error| panic!("{}: {error}", module.name));
         }
+        let _ = verdicts.save();
     }
 }

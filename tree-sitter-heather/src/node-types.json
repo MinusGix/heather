@@ -1409,6 +1409,16 @@
             "named": true
           }
         ]
+      },
+      "field": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -1421,6 +1431,10 @@
         },
         {
           "type": "named_pattern",
+          "named": true
+        },
+        {
+          "type": "rest_pattern",
           "named": true
         }
       ]
@@ -2498,6 +2512,10 @@
         },
         {
           "type": "named_destructure_field",
+          "named": true
+        },
+        {
+          "type": "rest_pattern",
           "named": true
         }
       ]
@@ -6040,6 +6058,52 @@
     }
   },
   {
+    "type": "parent_record_reference",
+    "named": true,
+    "fields": {
+      "arguments": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_arguments",
+            "named": true
+          }
+        ]
+      },
+      "indices": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "class_index_arguments",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "qualified_identifier",
+            "named": true
+          }
+        ]
+      },
+      "tag": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "parenthesized_expression",
     "named": true,
     "fields": {},
@@ -6229,6 +6293,10 @@
       "required": false,
       "types": [
         {
+          "type": "parent_record_reference",
+          "named": true
+        },
+        {
           "type": "type_parameters",
           "named": true
         },
@@ -6293,7 +6361,7 @@
       },
       "value": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "_expression",
@@ -6325,6 +6393,10 @@
         {
           "type": "record_update_field",
           "named": true
+        },
+        {
+          "type": "record_update_rest",
+          "named": true
         }
       ]
     }
@@ -6344,6 +6416,22 @@
         ]
       },
       "value": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "record_update_rest",
+    "named": true,
+    "fields": {
+      "closer": {
         "multiple": false,
         "required": true,
         "types": [
@@ -6551,6 +6639,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "rest_pattern",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "return_tuple",

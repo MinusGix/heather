@@ -1,0 +1,36 @@
+// Probes of goal-motive synthesis at a `match` on a call of a theorem that
+// keeps a sealed proof (docs/kernel/theorem-witness-unfolding-design.md §6,
+// issues/sealed-proof-consumers-outside-kernel.md). A definition in the goal
+// that cases on the call reads, reduced, as the opened proof, so the goal's
+// stuck position is the proof's own `match`; the `match` being elaborated
+// eliminates the call, so the motive reads it opened there. Tests, not
+// library: nothing imports this module (docs/test-value-audit.md §4.5).
+import logic; import nat;
+
+fn IsZ(n: Nat) → Type { match n { Zero => True, Succ(_) => False } }
+
+// A decision as a theorem: its statement carries data, so its proof is kept.
+theorem zdec(n: Nat): IsZ(n) ∨ ¬IsZ(n) { match n { Zero => Inl(trivial), Succ(_) => Inr(λ h => h) } }
+
+fn bitz(n: Nat) → Nat { match zdec(n) { Inl(_) => 1, Inr(_) => 0 } }
+
+fn IsOne(n: Nat) → Type { match n { Zero => False, Succ(k) => match k { Zero => True, Succ(_) => False } } }
+
+// Each arm sees `bitz(n)` at its constructor: `IsOne(1)` and `IsOne(0)`.
+theorem refines(n: Nat): IsZ(n) → IsOne(bitz(n)) {
+    match zdec(n) { Inl(_) => λ _ => trivial, Inr(no) => λ yes => absurd_of(yes, no) }
+}
+
+// The opened proof computes where it is eliminated.
+theorem bit_at_zero(): bitz(0) = 1 { refl }
+
+// Negative control: a call at another argument is not the goal's, and the
+// arms are checked against the unrefined goal.
+// expect-error: `trivial` proves `True`, but `IsOne(bitz(n))` is expected here
+theorem other_call(n: Nat): IsZ(n) → IsOne(bitz(n)) {
+    match zdec(Succ(n)) { Inl(_) => λ _ => trivial, Inr(_) => λ _ => trivial }
+}
+
+// Negative control: a bare call stays sealed; no elimination is stuck on it.
+// expect-error: `zdec(0)` and `Inl(trivial)` are not
+theorem bare(): zdec(0) = Inl(trivial) { refl }

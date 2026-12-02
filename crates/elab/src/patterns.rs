@@ -452,15 +452,19 @@ impl Patterns<'_> {
         // not a call still refuses, and there is no such mention that
         // elaborates (a bare self-reference is already an error). A case
         // split inside the recursion (`recursion::guard_param`) hands its
-        // arms the enclosing guard, so its patterns may be deep.
+        // arms the enclosing guard, so its patterns may be deep. The scan is
+        // the self-call walk (`surface::walk_expr`), which enters blocks and
+        // nested matches: the positivity scan `inductive::expr_mentions`
+        // answers "yes" for any block, which refused every `if let` with a
+        // deep pattern on a parameter, since its branches are blocks.
         if let Some(dec) = crate::recursion::guard_param(cx, scrut_t, arms)
             && let Some(s) = cx.selfref.as_ref()
             && arms
                 .iter()
                 .any(|a| {
-                    crate::inductive::expr_mentions(&a.body, &s.name)
+                    crate::measure::mentions(&a.body, &s.name)
                         || (s.written_name != s.name
-                            && crate::inductive::expr_mentions(&a.body, &s.written_name))
+                            && crate::measure::mentions(&a.body, &s.written_name))
                 })
         {
             return err(
@@ -773,7 +777,9 @@ impl Patterns<'_> {
                         r2.pats.splice(j..j + 1, (0..arity).map(|_| wild(r.span)));
                         sub.push(r2);
                     }
-                    Pat::Named { .. } => unreachable!("named patterns are normalized first"),
+                    Pat::Named { .. } | Pat::Rest { .. } => {
+                        unreachable!("named patterns are normalized first")
+                    }
                 }
             }
             let body = self.compile(st, arms, &cols2, sub, span)?;
@@ -1009,6 +1015,7 @@ impl Patterns<'_> {
                 pat: Box::new(self.reclassify_at(pat, col)),
                 span: *span,
             },
+            Pat::Rest { .. } => p.clone(),
         }
     }
 
@@ -1048,7 +1055,7 @@ impl Patterns<'_> {
                 }
                 // A named pattern's column is found once its siblings are
                 // back in declaration order; `reclassify_at` reads it then.
-                Pat::Named { .. } => {}
+                Pat::Named { .. } | Pat::Rest { .. } => {}
             }
         }
         Ok(())
@@ -1062,6 +1069,7 @@ impl Patterns<'_> {
                     .is_some()
             }),
             Pat::Named { pat, .. } => self.pat_is_deep_at(pat, col),
+            Pat::Rest { .. } => false,
         }
     }
 
@@ -1281,13 +1289,7 @@ impl Patterns<'_> {
             }
             let Some(ind) = ind.as_ref() else {
                 if arm.binders.iter().any(Pat::has_named) {
-                    return err(
-                        format!(
-                            "`{}` has positional-only pattern fields; write its binders by position",
-                            arm.ctor
-                        ),
-                        arm.span,
-                    );
+                    return err(positional_only(&arm.ctor, &arm.binders), arm.span);
                 }
                 out.push(arm.clone());
                 continue;
@@ -1309,7 +1311,9 @@ impl Patterns<'_> {
     fn normalize_pat(&self, p: &Pat) -> R<Pat> {
         match p {
             Pat::Var { .. } => Ok(p.clone()),
-            Pat::Named { .. } => unreachable!("a named pattern is normalized with its siblings"),
+            Pat::Named { .. } | Pat::Rest { .. } => {
+                unreachable!("a named pattern or `..` is normalized with its siblings")
+            }
             Pat::Ctor { name, args, span } => {
                 let fields = self
                     .ctor_of(name)
@@ -1317,12 +1321,7 @@ impl Patterns<'_> {
                 let args = match fields {
                     Some(fields) => self.normalize_pat_args(name, args, &fields)?,
                     None if args.iter().any(Pat::has_named) => {
-                        return err(
-                            format!(
-                                "`{name}` has positional-only pattern fields; write its binders by position"
-                            ),
-                            *span,
-                        );
+                        return err(positional_only(name, args), *span);
                     }
                     None => args
                         .iter()
@@ -1344,6 +1343,17 @@ impl Patterns<'_> {
         args: &[Pat],
         fields: &[(Option<String>, heather_syntax::Ty)],
     ) -> R<Vec<Pat>> {
+        // `..` first: a positional list becomes the full-arity list it
+        // abbreviates, a named list just loses the marker (§5).
+        let expanded;
+        let args = if args.iter().any(|p| matches!(p, Pat::Rest { .. })) {
+            expanded = Pat::expand_rest(args, fields.len()).or_else(|(msg, span)| {
+                err(msg.replace("the constructor", &format!("`{ctor}`")), span)
+            })?;
+            &expanded[..]
+        } else {
+            args
+        };
         let named = args.iter().any(|p| matches!(p, Pat::Named { .. }));
         if !named {
             return args.iter().map(|p| self.normalize_pat(p)).collect();
@@ -1496,6 +1506,7 @@ fn pat_names(ps: &[Pat], f: &mut impl FnMut(&str)) {
             Pat::Var { name, .. } => f(name),
             Pat::Ctor { args, .. } => pat_names(args, f),
             Pat::Named { pat, .. } => pat_names(std::slice::from_ref(pat), f),
+            Pat::Rest { .. } => {}
         }
     }
 }
@@ -1588,5 +1599,18 @@ fn fill(e: Expr, bodies: &[Option<Expr>]) -> Expr {
             span: e.span,
         },
         _ => e,
+    }
+}
+
+/// The refusal for a field-list form (`f := p` or `..`) at a constructor
+/// whose fields this normalizer cannot see: a built-in `Nat`/`Fin`
+/// constructor, or a scrutinee whose type is not a declared inductive.
+fn positional_only(ctor: &str, args: &[Pat]) -> String {
+    if args.iter().any(|p| matches!(p, Pat::Rest { .. }))
+        && !args.iter().any(|p| matches!(p, Pat::Named { .. }))
+    {
+        format!("`..` needs `{ctor}`'s declared field list, which this pattern cannot see; write its binders by position")
+    } else {
+        format!("`{ctor}` has positional-only pattern fields; write its binders by position")
     }
 }

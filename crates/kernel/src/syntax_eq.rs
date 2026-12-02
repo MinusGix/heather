@@ -44,25 +44,96 @@ use crate::rc::Rc;
 
 use crate::level::Level;
 use crate::term::*;
-use crate::few_map::FewMap;
+use crate::value::PtrMap;
 
 /// Equality threading one comparison's [`PairMemo`].
 pub(crate) trait SharedEq {
     fn shared_eq(&self, other: &Self, m: &mut PairMemo) -> bool;
+
+    /// Cheap O(1) negative test (e.g. enum discriminant mismatch) that runs
+    /// before touching `strong_count` or `PairMemo`.
+    #[inline(always)]
+    fn fast_ne(&self, _other: &Self) -> bool {
+        false
+    }
+
+    /// Cheap O(1) exact leaf equality that never needs `PairMemo`.
+    #[inline(always)]
+    fn is_leaf_eq(&self, _other: &Self) -> Option<bool> {
+        None
+    }
 }
 
 /// The pairs of shared nodes one comparison has found equal, and what it
 /// did, for [`crate::stats`].
-#[derive(Default)]
+///
+/// Holds up to 4 pairs inline without allocating or zero-initializing a hash
+/// table; spills to a boxed `PtrMap` only when a comparison has > 4 equal
+/// shared pairs.
 pub(crate) struct PairMemo {
-    equal: FewMap<(usize, usize), ()>,
+    few: [(usize, usize); 4],
+    few_len: u8,
+    many: Option<Box<PtrMap<(usize, usize), ()>>>,
     nodes: u64,
     hits: u64,
 }
 
+impl Default for PairMemo {
+    #[inline(always)]
+    fn default() -> Self {
+        PairMemo {
+            few: [(0, 0); 4],
+            few_len: 0,
+            many: None,
+            nodes: 0,
+            hits: 0,
+        }
+    }
+}
+
 impl PairMemo {
+    #[inline(always)]
+    fn contains(&self, key: &(usize, usize)) -> bool {
+        let n = self.few_len as usize;
+        if n == 0 {
+            return false;
+        }
+        for i in 0..n {
+            if self.few[i] == *key {
+                return true;
+            }
+        }
+        match &self.many {
+            Some(map) => map.contains_key(key),
+            None => false,
+        }
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, key: (usize, usize)) {
+        let n = self.few_len as usize;
+        for i in 0..n {
+            if self.few[i] == key {
+                return;
+            }
+        }
+        if n < 4 {
+            self.few[n] = key;
+            self.few_len = (n + 1) as u8;
+            return;
+        }
+        self.many.get_or_insert_with(|| Box::new(PtrMap::default())).insert(key, ());
+    }
+
     /// Compare `a` and `b` with a fresh memo, reporting its work once.
+    #[inline]
     fn run<T: SharedEq + ?Sized>(a: &T, b: &T) -> bool {
+        if a.fast_ne(b) {
+            return false;
+        }
+        if let Some(eq) = a.is_leaf_eq(b) {
+            return eq;
+        }
         let mut m = PairMemo::default();
         let eq = a.shared_eq(b, &mut m);
         if m.nodes > 0 {
@@ -82,11 +153,23 @@ impl<T: SharedEq> SharedEq for Rc<T> {
             return true;
         }
         m.nodes += 1;
+        // `Node<T>` is `#[repr(C)]`, so `strong`, `head`, and the value
+        // discriminant share cache line 0: reject head/discriminant mismatches
+        // and answer leaves before touching `strong_count` or `PairMemo`.
+        if !Rc::head(self).could_be_equal(Rc::head(other)) {
+            return false;
+        }
+        if (**self).fast_ne(other) {
+            return false;
+        }
+        if let Some(eq) = (**self).is_leaf_eq(other) {
+            return eq;
+        }
         if Rc::strong_count(self) == 1 || Rc::strong_count(other) == 1 {
             return (**self).shared_eq(other, m);
         }
         let key = (Rc::as_ptr(self) as usize, Rc::as_ptr(other) as usize);
-        if m.equal.contains_key(&key) {
+        if m.contains(&key) {
             m.hits += 1;
             #[cfg(debug_assertions)]
             if crate::checks::verify_this_skip() {
@@ -105,7 +188,7 @@ impl<T: SharedEq> SharedEq for Rc<T> {
         }
         let eq = (**self).shared_eq(other, m);
         if eq {
-            m.equal.insert(key, ());
+            m.insert(key);
         }
         eq
     }
@@ -155,6 +238,19 @@ macro_rules! memo_partial_eq {
 memo_partial_eq!(Type, Term, Motives, Branches, IWfSig, MSig, LocalSubst, LocalCtx, CtxEntry, CtxEntries);
 
 impl SharedEq for Type {
+    #[inline(always)]
+    fn fast_ne(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) != std::mem::discriminant(other)
+    }
+
+    #[inline(always)]
+    fn is_leaf_eq(&self, other: &Self) -> Option<bool> {
+        match (self, other) {
+            (Type::Nat, Type::Nat) => Some(true),
+            _ => None,
+        }
+    }
+
     fn shared_eq(&self, other: &Self, m: &mut PairMemo) -> bool {
         match self {
             Type::Nat => matches!(other, Type::Nat),
@@ -292,6 +388,21 @@ impl SharedEq for Type {
 }
 
 impl SharedEq for Term {
+    #[inline(always)]
+    fn fast_ne(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) != std::mem::discriminant(other)
+    }
+
+    #[inline(always)]
+    fn is_leaf_eq(&self, other: &Self) -> Option<bool> {
+        match (self, other) {
+            (Term::Var(a), Term::Var(b)) => Some(a == b),
+            (Term::Zero, Term::Zero) | (Term::TmNat, Term::TmNat) => Some(true),
+            (Term::NatLit(a), Term::NatLit(b)) => Some(a == b),
+            _ => None,
+        }
+    }
+
     fn shared_eq(&self, other: &Self, m: &mut PairMemo) -> bool {
         match self {
             Term::Var(a0) => {

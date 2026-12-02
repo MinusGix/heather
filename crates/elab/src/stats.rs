@@ -734,6 +734,78 @@ pub fn take_rows() -> Vec<ItemTiming> {
     REG.with(|r| r.rows.borrow_mut().drain(..).collect())
 }
 
+/// Snapshot taken on a module worker thread before checking one module, so
+/// its counters, kernel stats, and scope rows can be merged back into the
+/// driver thread's totals without double-counting wall time.
+pub struct WorkerStatsMark {
+    prev_collecting: bool,
+    counters: [u64; COUNTERS],
+    kernel: kstats::Snapshot,
+}
+
+/// Work counters and scope rows produced by one module worker thread.
+pub struct ThreadStats {
+    counters: [u64; COUNTERS],
+    kernel: kstats::Snapshot,
+    rows: Vec<ItemTiming>,
+}
+
+/// Prepare this worker thread to collect stats for one module.
+pub fn collect_worker_start(collect_rows: bool) -> WorkerStatsMark {
+    let prev_collecting = REG.with(|r| {
+        let prev = r.collecting.get();
+        r.collecting.set(collect_rows);
+        if collect_rows {
+            r.rows.borrow_mut().clear();
+        }
+        prev
+    });
+    let counters = REG.with(|r| {
+        let mut c = [0u64; COUNTERS];
+        for (i, cell) in r.counters.iter().enumerate() {
+            c[i] = cell.get();
+        }
+        c
+    });
+    WorkerStatsMark { prev_collecting, counters, kernel: kstats::snapshot() }
+}
+
+/// Finish collecting stats on a worker thread since [`collect_worker_start`].
+pub fn collect_worker_finish(mark: WorkerStatsMark) -> ThreadStats {
+    let (counters, rows) = REG.with(|r| {
+        let mut c = [0u64; COUNTERS];
+        for (i, cell) in r.counters.iter().enumerate() {
+            c[i] = cell.get().wrapping_sub(mark.counters[i]);
+        }
+        let rows = r.rows.borrow_mut().drain(..).collect();
+        r.collecting.set(mark.prev_collecting);
+        (c, rows)
+    });
+    let kernel = kstats::snapshot().since(&mark.kernel);
+    ThreadStats { counters, kernel, rows }
+}
+
+/// Merge a worker thread's work counters, kernel stats, and scope rows back
+/// into the calling (driver) thread's totals.
+pub fn merge_worker(stats: ThreadStats) {
+    kstats::merge(&stats.kernel);
+    REG.with(|r| {
+        for (i, cell) in r.counters.iter().enumerate() {
+            cell.set(cell.get().wrapping_add(stats.counters[i]));
+        }
+        if !stats.rows.is_empty() && r.collecting.get() {
+            let mut rows = r.rows.borrow_mut();
+            for row in stats.rows {
+                if rows.len() < ROW_CAP {
+                    rows.push(row);
+                } else {
+                    break;
+                }
+            }
+        }
+    });
+}
+
 /// How many rows have been collected on this thread, in both buffers.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowsMark {

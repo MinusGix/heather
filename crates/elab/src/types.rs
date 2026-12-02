@@ -80,6 +80,24 @@ impl Layer for TypeLayer {
             _ => unreachable!("TypeLayer has {} tables", Self::TABLES),
         }
     }
+
+    #[inline]
+    fn table_is_empty(&self, table: usize) -> bool {
+        match table {
+            INDUCTIVES => self.inductives.is_empty(),
+            BY_TAG => self.by_tag.is_empty(),
+            IWF_BY_SHAPE => self.iwf_by_shape.is_empty(),
+            CONSTRUCTORS => self.constructors.is_empty(),
+            MEMBERS => self.members.is_empty(),
+            RECORD_FIELDS => self.record_fields.is_empty(),
+            _ => unreachable!("TypeLayer has {} tables", Self::TABLES),
+        }
+    }
+
+    #[inline]
+    fn should_seal_on_cow(&self) -> bool {
+        self.inductives.len() >= 16
+    }
 }
 
 /// Append-only nominal indexes split into immutable image layers and one

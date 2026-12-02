@@ -533,6 +533,7 @@ pub(crate) fn pattern_names<'a>(pat: &'a Pat, out: &mut Vec<&'a str>) {
         Pat::Var { name, .. } => out.push(name),
         Pat::Ctor { args, .. } => args.iter().for_each(|arg| pattern_names(arg, out)),
         Pat::Named { pat, .. } => pattern_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 
@@ -692,7 +693,11 @@ impl Generalize<'_> {
             if term == *scrutinee || wrapped.mentions_local(&term) {
                 continue;
             }
-            if ty.abstract_local(scrutinee).is_some() {
+            // Read-only and memoized per shared node: the abstraction itself
+            // is not wanted here, and an alias's type can be a DAG whose tree
+            // is exponential in a chain of matches' depth
+            // (issues/nested-exists-match-cost.md).
+            if ty.mentions_local(scrutinee) {
                 out.push(DependentAlias { name: alias.name.clone(), ty, level: alias.level.clone(), alias: Rc::clone(alias) });
             }
         }

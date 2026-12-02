@@ -176,7 +176,7 @@ struct NameLayer {
     globals: NameMap<String, GlobalInfo>,
     by_abs: HashMap<u32, String>,
     member_bases: NameSet<String>,
-    surface_decls: NameMap<String, Decl>,
+    surface_decls: NameMap<String, Rc<Decl>>,
 }
 
 /// [`NameLayer`]'s tables, as the layer index numbers them.
@@ -200,6 +200,24 @@ impl Layer for NameLayer {
             SURFACE => self.surface_decls.keys().for_each(|k| out(index_hash(k.as_str()))),
             _ => unreachable!("NameLayer has {} tables", Self::TABLES),
         }
+    }
+
+    #[inline]
+    fn table_is_empty(&self, table: usize) -> bool {
+        match table {
+            SCOPES => self.module_scopes.is_empty(),
+            NAMES => self.index.by_name.is_empty(),
+            GLOBALS => self.globals.is_empty(),
+            BY_ABS => self.by_abs.is_empty(),
+            MEMBER_BASES => self.member_bases.is_empty(),
+            SURFACE => self.surface_decls.is_empty(),
+            _ => unreachable!("NameLayer has {} tables", Self::TABLES),
+        }
+    }
+
+    #[inline]
+    fn should_seal_on_cow(&self) -> bool {
+        self.globals.len() >= 16
     }
 }
 
@@ -341,7 +359,7 @@ pub(crate) struct GlobalRegistration {
     pub(crate) key: String,
     pub(crate) params: Rc<Vec<ParamMeta>>,
     pub(crate) member_base: Option<String>,
-    pub(crate) surface: Decl,
+    pub(crate) surface: Rc<Decl>,
 }
 
 /// The result of resolving one written name against one scope.
@@ -711,7 +729,9 @@ impl Names {
 
     pub(crate) fn surface_decl(&self, name: &str) -> Option<&Decl> {
         note(name);
-        self.tables.find(SURFACE, name, |layer| layer.surface_decls.get(name))
+        self.tables
+            .find(SURFACE, name, |layer| layer.surface_decls.get(name))
+            .map(Rc::as_ref)
     }
 
     /// The surface declaration of the global `module`'s `name`, read off the
@@ -720,6 +740,7 @@ impl Names {
     pub(crate) fn surface_decl_in(&self, module: &str, name: &str) -> Option<&Decl> {
         self.registering_layer(module, name)
             .and_then(|layer| layer.surface_decls.get(name))
+            .map(Rc::as_ref)
     }
 
     /// The layer that registered the global `module`'s `name`.

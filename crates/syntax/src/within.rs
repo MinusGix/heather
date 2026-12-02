@@ -165,6 +165,7 @@ fn collect_pat_names(pat: &Pat, out: &mut Vec<String>) {
             }
         }
         Pat::Named { pat, .. } => collect_pat_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 

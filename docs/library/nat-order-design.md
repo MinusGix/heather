@@ -82,6 +82,23 @@ recording because both were checked rather than assumed:
    procedure has to be. Both notes are carried in the source where the two
    declarations are.
 
+   *Revisited 2026-12-01*, after theorems whose statement carries data began
+   keeping a sealed proof that an elimination stuck on them opens
+   (docs/kernel/theorem-witness-unfolding-design.md §7). The rule stands, on
+   different grounds. `or_pick` still has to be a `fn`: `max_of(2, 5) = 5`
+   compares the *picked value* with `5`, an application and not an
+   elimination, so a theorem `or_pick` is never opened there and the check
+   is `NotConvertible` as before. `le_dec` as a theorem would now be opened
+   where `or_pick` matches on it, but a decider is opened by every client
+   that uses it, so sealing it buys no edit firewall, and it costs what an
+   opened proof costs everywhere else: no verdict-store entry for the
+   opener, and `unfold` refusing it (by design: the native runtime's
+   reflection reads a decider through its definition). The untrusted
+   evaluator's fallback to the kernel and goal-motive synthesis missing the
+   call through a definition that cases on it (`Nat::ldiv_bit_parts` stopped
+   checking) were closed 2026-12-02 (same doc, §6), which leaves the rule's
+   main grounds as they were. A decider is a program; it stays a `fn`.
+
 `issues/decide-class.md` owns the general `Decide` class. Nothing here waits
 for it: a `le_dec` field is a local decision about one class, and when `Decide`
 lands the field becomes a superclass constraint with no consumer moving.
