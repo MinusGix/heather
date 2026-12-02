@@ -392,3 +392,138 @@ fn without_omega_the_search_says_what_to_import() {
     assert!(msg.contains("no termination measure was searched for"), "{msg}");
     assert!(msg.contains("import omega;"), "{msg}");
 }
+
+// -- lexicographic measures (design §9) ---------------------------------------
+
+/// Ackermann: the outer call decreases `m`, the inner one keeps `m` and
+/// decreases `n`, and the outer call's argument is the inner call. Closed
+/// arguments compute through the nested bounds and the per-call decision.
+const ACK: &str = r#"
+fn ack(m, n: Nat) -> Nat decreases (m, n) {
+    match m {
+        Zero => n + 1,
+        Succ(k) => match n {
+            Zero => ack(k, 1),
+            Succ(j) => ack(k, ack(Succ(k), j)),
+        },
+    }
+}
+"#;
+
+#[test]
+fn ackermann_by_a_lexicographic_measure_computes() {
+    ok(&format!(
+        "{ACK}\n\
+         theorem ack_2_3(): ack(2, 3) = 9 {{ refl }}\n\
+         theorem ack_1_1(): ack(1, 1) = 3 {{ refl }}"
+    ));
+}
+
+#[test]
+fn three_components_a_theorem_and_list_lengths() {
+    ok(r#"
+        fn g(a, b, c: Nat) -> Nat decreases (a, b, c) {
+            match a {
+                Zero => c,
+                Succ(a1) => match b {
+                    Zero => g(a1, 3, 3),
+                    Succ(b1) => match c {
+                        Zero => g(Succ(a1), b1, 7),
+                        Succ(c1) => 1 + g(Succ(a1), Succ(b1), c1),
+                    },
+                },
+            }
+        }
+        theorem g_1_1_1(): g(1, 1, 1) = 4 { refl }
+
+        fn interleave<A>(xs, ys: List<A>) -> List<A> decreases (xs.len() + ys.len(), xs.len()) {
+            match xs { Nil => ys, Cons(x, rest) => Cons(x, interleave(ys, rest)) }
+        }
+        theorem il(): interleave<Nat>([1, 2], [3, 4]) = [1, 3, 2, 4] { refl }
+
+        theorem t(m, n: Nat): Nat::Le(0, m + n) decreases (m, n) {
+            match m {
+                Zero => match n { Zero => trivial, Succ(j) => t(0, j) },
+                Succ(k) => t(k, n + 1),
+            }
+        }
+    "#);
+}
+
+/// The obligation is the lexicographic order itself, so a hand discharge
+/// picks its side.
+#[test]
+fn a_lexicographic_obligation_is_discharged_by_hand_on_its_side() {
+    ok(r#"
+        fn h(m, n: Nat) -> Nat decreases (m, n) {
+            match m {
+                Zero => 0,
+                Succ(k) => match n { Zero => h(k, 9), Succ(j) => h(Succ(k), j) },
+            }
+            on ?dec1 := Inl(Nat::lt_succ_self(k));
+        }
+    "#);
+}
+
+#[test]
+fn a_call_that_grows_an_earlier_component_is_refused_with_the_order() {
+    let msg = elab_err(
+        r#"
+        fn bad(m, n: Nat) -> Nat decreases (m, n) {
+            match m {
+                Zero => 0,
+                Succ(k) => match n { Zero => bad(k, 9), Succ(j) => bad(Succ(Succ(k)), j) },
+            }
+        }
+        "#,
+    );
+    assert!(msg.contains("must decrease the measure"), "{msg}");
+    assert!(msg.contains("Succ(Succ(k)) < Succ(k) ∨ (Succ(Succ(k)) <= Succ(k) ∧ j < Succ(j))"), "{msg}");
+    assert!(msg.contains("on ?dec2"), "{msg}");
+}
+
+#[test]
+fn each_component_must_be_a_nat() {
+    let msg = any_err("import bool;\nfn f(n: Nat, b: Bool) -> Nat decreases (n, b) { 0 }");
+    assert!(msg.contains("`Nat` is expected"), "{msg}");
+}
+
+#[test]
+fn a_lexicographic_function_has_no_unfolding_equation_yet() {
+    let msg = elab_err(&format!(
+        "{ACK}\ntheorem u(m, n: Nat): ack(m, n) = ack(m, n) {{ let e = ack_unfold(m, n); refl }}"
+    ));
+    assert!(msg.contains("lexicographic measure, whose unfolding equations are not generated yet"), "{msg}");
+}
+
+#[test]
+fn a_lexicographic_measure_on_a_mutual_group_is_refused() {
+    let msg = elab_err(
+        r#"
+        fn ev(m, n: Nat) -> Nat decreases (m, n) { match m { Zero => 0, Succ(k) => od(k, n) } }
+        fn od(m, n: Nat) -> Nat decreases (m, n) { match m { Zero => 1, Succ(k) => ev(k, n) } }
+        "#,
+    );
+    assert!(msg.contains("lexicographic measure on a mutual recursion is not built yet"), "{msg}");
+}
+
+/// Inference proposes lexicographic pairs after single, distance and sum
+/// measures: neither `m` nor `n` decreases at both calls, `(m, n)` does.
+#[test]
+fn a_lexicographic_measure_is_inferred() {
+    ok(r#"import bool;
+        fn h(m, n: Nat) -> Nat {
+            if 0 < n { 1 + h(m, n - 1) } else { if 0 < m { h(m - 1, 3) } else { 0 } }
+        }
+        theorem h_2_1(): h(2, 1) = 7 { refl }
+    "#);
+}
+
+/// Ackermann's shape is one the planner calls misplaced, which takes an
+/// inferred measure only with its `f_unfold`; a lexicographic one has none
+/// yet, and the refusal says so at `(m, n)`.
+#[test]
+fn an_inferred_lexicographic_measure_waits_on_its_unfolding_where_the_shape_needs_one() {
+    let msg = elab_err(&ACK.replace(" decreases (m, n)", ""));
+    assert!(msg.contains("`(m, n)` (it gave `ack` no unfolding equation"), "{msg}");
+}

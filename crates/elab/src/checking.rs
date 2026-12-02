@@ -1344,6 +1344,44 @@ impl Checking<'_> {
                 }
                 Err(stuck)
             }
+            // A lexicographic obligation nobody discharges by hand
+            // (docs/language/recursion/termination-measures-design.md §9):
+            // `a' < a ∨ (a' <= a ∧ rest)` is proved on the left by the
+            // closer, or on the right by the closer and the rest's own
+            // lexicographic closer. The right side's refusal is the
+            // diagnosis: it names the last component the call could not
+            // keep from growing.
+            ExprKind::App { head, args, .. }
+                if matches!(&head.kind, ExprKind::Var(name) if name == crate::measure::LEX_CLOSER) =>
+            {
+                let depth = match args.first().map(|a| &a.kind) {
+                    Some(ExprKind::Num(n)) => n.to_string().parse::<usize>().unwrap_or(0),
+                    _ => 0,
+                };
+                let at = |kind: ExprKind| Expr { kind, span: e.span };
+                let closer = at(ExprKind::Var(crate::measure::CLOSER.into()));
+                if depth == 0 {
+                    return self.elab_check(cx, &closer, expected, lvl);
+                }
+                let call = |head: &str, args: Vec<Expr>| at(ExprKind::App {
+                    head: Box::new(at(ExprKind::Var(head.into()))),
+                    args,
+                    named: vec![],
+                    explicit: false,
+                    goal_oriented: false,
+                });
+                let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+                if let Ok(term) = self.elab_check(cx, &call("Inl", vec![closer.clone()]), expected, lvl) {
+                    return Ok(term);
+                }
+                self.pass.warnings.borrow_mut().truncate(mark.0);
+                self.attempt.goal_arena.rollback(mark.1);
+                let rest = call(
+                    crate::measure::LEX_CLOSER,
+                    vec![at(ExprKind::Num(((depth - 1) as u64).into()))],
+                );
+                self.elab_check(cx, &call("Inr", vec![call("And", vec![closer, rest])]), expected, lvl)
+            }
             // `known`: a hypothesis, a side of a conjunction, then the
             // arithmetic searches (docs/language/when-design.md §5).
             ExprKind::Var(name)

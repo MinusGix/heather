@@ -590,10 +590,82 @@ fn of_expr(e: Expr) -> Ty {
     }
 }
 
-/// `nat::Nat::Lt(a, b)` as a type.
+/// `nat::Nat::Lt(a, b)` as a type; for two lexicographic measures of one
+/// length ([`lex_components`]), their lexicographic order ([`lex_ty`]).
 fn lt_ty(a: Expr, b: Expr, span: Span) -> Ty {
+    if let (Some(xs), Some(ys)) = (lex_components(&a), lex_components(&b))
+        && xs.len() == ys.len()
+    {
+        return lex_ty(xs, ys, span);
+    }
     of_expr(app(var("nat::Nat::Lt", span), vec![a, b], span))
 }
+
+/// The components of a lexicographic measure, `decreases (a, b, …)`: a
+/// tuple of two or more `Nat`s (docs/language/recursion/termination-measures-design.md §9).
+pub(crate) fn lex_components(m: &Expr) -> Option<&[Expr]> {
+    match &m.kind {
+        ExprKind::App { head, args, named, .. }
+            if named.is_empty()
+                && args.len() >= 2
+                && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::ANON_CTOR_ONLY) =>
+        {
+            Some(args)
+        }
+        _ => None,
+    }
+}
+
+/// `x₁ < y₁ ∨ (x₁ <= y₁ ∧ (x₂ < y₂ ∨ (… ∧ xₙ < yₙ)))`: the lexicographic
+/// order, with `<=` where the textbook order has `=` — the same order (a
+/// non-strict step that is not strict is an equality), and the one each
+/// bound's hypothesis is stated at (§9).
+fn lex_ty(xs: &[Expr], ys: &[Expr], span: Span) -> Ty {
+    let lt = of_expr(app(var("nat::Nat::Lt", span), vec![xs[0].clone(), ys[0].clone()], span));
+    if xs.len() == 1 {
+        return lt;
+    }
+    let le = of_expr(app(var("nat::Nat::Le", span), vec![xs[0].clone(), ys[0].clone()], span));
+    let named = |name: &str, args: Vec<Ty>| Ty { kind: TyKind::Named { name: name.into(), args }, span };
+    named("Or", vec![lt, named("And", vec![le, lex_ty(&xs[1..], &ys[1..], span)])])
+}
+
+/// The lexicographic order as a diagnostic spells it.
+fn lex_text(xs: &[Expr], ys: &[Expr]) -> String {
+    let (x, y) = (crate::traits::render_expr(&xs[0]), crate::traits::render_expr(&ys[0]));
+    if xs.len() == 1 {
+        return format!("{x} < {y}");
+    }
+    format!("{x} < {y} ∨ ({x} <= {y} ∧ {})", lex_text(&xs[1..], &ys[1..]))
+}
+
+/// The closer a lexicographic obligation defaults to: `LEX_CLOSER(d)` at an
+/// order with `d` components after the first tries `Inl(closer)`, then
+/// `Inr(And(closer, LEX_CLOSER(d - 1)))`; at `d = 0` it is [`CLOSER`]
+/// (`Checking`'s arm for it).
+pub(crate) const LEX_CLOSER: &str = "__measure_closer_lex";
+
+fn lex_closer(depth: usize, span: Span) -> Expr {
+    app(var(LEX_CLOSER, span), vec![Expr { kind: ExprKind::Num((depth as u64).into()), span }], span)
+}
+
+/// The name of the `i`th (from 1) recursion of a lexicographic measure:
+/// `f#rec` for the first, as a one-component measure names its only one.
+pub(crate) fn lex_rec_name(name: &str, i: usize) -> String {
+    if i == 1 { rec_name(name) } else { format!("{}{i}", rec_name(name)) }
+}
+
+/// The companion each self-call of a lexicographic recursion is: the
+/// decision of which component decreased, and the bound's ih it calls (§9).
+pub(crate) fn lexcall_name(name: &str) -> String {
+    format!("{name}#lexcall")
+}
+
+fn lex_k(i: usize) -> String { format!("__dec_k{i}") }
+fn lex_ih(i: usize) -> String { format!("__dec_ih{i}") }
+fn lex_h(i: usize) -> String { format!("__dec_h{i}") }
+fn lex_a(i: usize) -> String { format!("__dec_a{i}") }
+fn lex_c(i: usize) -> String { format!("__dec_c{i}") }
 
 pub(crate) fn arrow(binder: Option<String>, dom: Ty, cod: Ty, span: Span) -> Ty {
     Ty {
@@ -844,6 +916,10 @@ pub(crate) fn lower(
         .flat_map(|o| o.obligations.sites.iter().map(|(_, h, ..)| h.as_str()))
         .collect();
     let body_ons = remaining_ons(&decl.body.ons, &moved);
+    if let Some(xs) = lex_components(measure) {
+        let body = Block { stmts, result: Box::new(result), ons: body_ons, span: decl.body.span };
+        return Ok(Family { auto_candidates, obligations, decls: lower_lex(decl, xs, &params, body, Obligations { sites }) });
+    }
 
     // `f#body(__dec_k, __dec_ih, x̄, __dec_h) -> T`, the `Succ` arm.
     let ih_ty = pi_over(
@@ -1035,6 +1111,235 @@ pub(crate) fn lower(
             },
         ],
     })
+}
+
+/// The family of a lexicographic measure `decreases (a₁, …, aₙ)` (§9 of the
+/// design): one bound per component, nested, each the strong induction of
+/// §1 at its own component, and the body under all of them.
+///
+/// ```text
+/// f#rec_i(k₁, ih₁, …, k_{i-1}, ih_{i-1}, z) : (x̄) → a₁ < Succ k₁ → … → a_{i-1} < Succ k_{i-1} → aᵢ < z → T
+///   = match z { Zero => λ x̄ h̄ => match hᵢ {},
+///               Succ(kᵢ, ihᵢ) => λ x̄ h̄ => f#rec_{i+1}(…, kᵢ, ihᵢ, Succ(a_{i+1}), x̄, h̄, lt_succ_self(a_{i+1})) }
+/// f#body(k₁, ih₁, …, kₙ, ihₙ, x̄, h₁, …, hₙ) : T = body[ f(ȳ) ↦ f#lexcall(k̄, īh, x̄, h̄, ȳ, obligation) ]
+/// f(x̄) = f#rec_1(Succ(a₁), x̄, lt_succ_self(a₁))
+/// ```
+///
+/// `ihᵢ` is `f` at any argument whose first `i - 1` components are within
+/// their bounds and whose `i`th is below `kᵢ`, so a call that keeps the
+/// first `i - 1` components from growing and decreases the `i`th is `ihᵢ`'s.
+/// `f#lexcall` finds that `i` by deciding `a_j[ȳ] < a_j` component by
+/// component (it computes, so closed arguments still evaluate), taking the
+/// `<=` the obligation gives where the decision says no.
+fn lower_lex(decl: &Decl, xs: &[Expr], params: &[Param], body: Block, sites: Obligations) -> Vec<Lowered> {
+    let span = xs[0].span;
+    let n = xs.len();
+    let nat = || Ty { kind: TyKind::Nat, span };
+    let lt = |a: Expr, b: Expr| lt_ty(a, b, span);
+    // `aᵢ < Succ kᵢ`, the hypothesis the `i`th bound's arm holds about x̄.
+    let h_ty = |i: usize, at: &[Expr]| lt(at[i - 1].clone(), succ(var(&lex_k(i), span), span));
+    // `ihᵢ : (x̄) → a₁ < Succ k₁ → … → aᵢ < kᵢ → T`.
+    let ih_ty = |i: usize| {
+        let mut cod = arrow(None, lt(xs[i - 1].clone(), var(&lex_k(i), span)), decl.result.clone(), span);
+        for j in (1..i).rev() {
+            cod = arrow(None, h_ty(j, xs), cod, span);
+        }
+        pi_over(params, cod, span)
+    };
+    let bounds = |upto: usize| -> Vec<Param> {
+        (1..=upto).flat_map(|i| [param(&lex_k(i), nat(), span), param(&lex_ih(i), ih_ty(i), span)]).collect()
+    };
+    let bound_args = |upto: usize| -> Vec<Expr> {
+        (1..=upto).flat_map(|i| [var(&lex_k(i), span), var(&lex_ih(i), span)]).collect()
+    };
+    let param_args = || params.iter().map(|p| var(&p.name, span)).collect::<Vec<_>>();
+    let binder = |name: &str| LamBinder { name: name.to_string(), ty: None, implicit: false, span };
+    let pat = |name: &str| Pat::Var { name: name.to_string(), span };
+    let mut out = Vec::new();
+
+    // f#body
+    let mut body_params = bounds(n);
+    body_params.extend(params.iter().cloned());
+    body_params.extend((1..=n).map(|i| param(&lex_h(i), h_ty(i, xs), span)));
+    let mut body = body;
+    let mut stmts: Vec<Stmt> = (1..=n)
+        .map(|i| Stmt::Let { name: lex_c(i), ty: Some(nat()), expr: xs[i - 1].clone(), span, opaque: false })
+        .collect();
+    stmts.append(&mut body.stmts);
+    body.stmts = stmts;
+    out.push(Lowered {
+        decl: companion(decl, body_name(&decl.name), body_params, decl.result.clone(), body),
+        obligations: sites,
+    });
+
+    // f#lexcall(k̄, īh, ā, h̄, ȳ, obl) : T(ȳ), where `āᵢ` is the caller's
+    // `i`th component, as the measure spells it, and `hᵢ : āᵢ < Succ kᵢ`.
+    let xs_x: Vec<Expr> = (1..=n).map(|i| var(&lex_a(i), span)).collect();
+    let mut call_params = bounds(n);
+    call_params.extend((1..=n).map(|i| param(&lex_a(i), nat(), span)));
+    call_params.extend((1..=n).map(|i| param(&lex_h(i), h_ty(i, &xs_x), span)));
+    call_params.extend(params.iter().cloned());
+    call_params.push(param("__dec_obl", lex_ty(xs, &xs_x, span), span));
+    // The decision at component `i` (from 1), given the `<=` proofs of the
+    // components before it and the obligation's rest at `i`.
+    fn decide(
+        i: usize,
+        n: usize,
+        xs: &[Expr],
+        xs_x: &[Expr],
+        les: Vec<Expr>,
+        acc: Expr,
+        args: &dyn Fn() -> Vec<Expr>,
+        span: Span,
+    ) -> Expr {
+        let (a_y, a_x) = (xs[i - 1].clone(), xs_x[i - 1].clone());
+        let le_trans = |a: Expr, p: Expr| {
+            app(var("nat::Nat::le_trans", span), vec![a, a_x.clone(), var(&lex_k(i), span), p, var(&lex_h(i), span)], span)
+        };
+        let call = |strict: Expr| {
+            let mut all = args();
+            all.extend(les.iter().cloned());
+            all.push(le_trans(succ(a_y.clone(), span), strict));
+            app(var(&lex_ih(i), span), all, span)
+        };
+        if i == n {
+            return call(acc);
+        }
+        let lt = format!("__dec_lt{i}");
+        let nlt = format!("__dec_nlt{i}");
+        let r = format!("__dec_r{i}");
+        let arm = |ctor: &str, b: &str, body: Expr| Arm {
+            ctor: ctor.into(),
+            default: false,
+            binders: vec![Pat::Var { name: b.to_string(), span }],
+            body,
+            span,
+        };
+        let mtch = |scrut: Expr, arms: Vec<Arm>| Expr {
+            kind: ExprKind::Match { form: MatchForm::Match, generated: false, scrut: Box::new(scrut), eqbind: None, motive: None, arms, test: None },
+            span,
+        };
+        // `obl : aᵢ[ȳ] < aᵢ ∨ (aᵢ[ȳ] <= aᵢ ∧ rest)`, refuted on the left by the decision.
+        let rest_ty = Ty {
+            kind: TyKind::Named {
+                name: "And".into(),
+                args: vec![
+                    of_expr(app(var("nat::Nat::Le", span), vec![a_y.clone(), a_x.clone()], span)),
+                    lex_ty(&xs[i..], &xs_x[i..], span),
+                ],
+            },
+            span,
+        };
+        let refuted = mtch(app(var(&nlt, span), vec![var("__dec_l", span)], span), Vec::new());
+        let rest = mtch(acc, vec![arm("Inl", "__dec_l", refuted), arm("Inr", "__dec_p", var("__dec_p", span))]);
+        let field = |f: &str| Expr {
+            kind: ExprKind::Dot { recv: Box::new(var(&r, span)), name: f.into(), tyargs: Vec::new(), args: None, named: Vec::new() },
+            span,
+        };
+        let mut les_next = les.clone();
+        les_next.push(le_trans(a_y.clone(), field("left")));
+        let deeper = decide(i + 1, n, xs, xs_x, les_next, field("right"), args, span);
+        let on_no = Expr {
+            kind: ExprKind::Block(Box::new(Block {
+                stmts: vec![Stmt::Let { name: r.clone(), ty: Some(rest_ty), expr: rest, span, opaque: false }],
+                result: Box::new(deeper),
+                ons: Vec::new(),
+                span,
+            })),
+            span,
+        };
+        mtch(
+            app(var("nat::Nat::le_dec", span), vec![succ(a_y.clone(), span), a_x.clone()], span),
+            vec![arm("Inl", &lt, call(var(&lt, span))), arm("Inr", &nlt, on_no)],
+        )
+    }
+    let decision = decide(1, n, xs, &xs_x, Vec::new(), var("__dec_obl", span), &param_args, span);
+    // Before the body, which calls it.
+    out.insert(0, Lowered {
+        decl: companion(decl, lexcall_name(&decl.name), call_params, decl.result.clone(), block(decision, decl.body.span)),
+        obligations: Obligations { sites: Vec::new() },
+    });
+
+    // f#rec_i, emitted innermost first, since `f#rec_i` calls `f#rec_{i+1}`.
+    let mut recs = Vec::new();
+    for i in 1..=n {
+        let z = format!("__dec_z{i}");
+        let mut motive_cod = arrow(None, lt(xs[i - 1].clone(), var(&z, span)), decl.result.clone(), span);
+        for j in (1..i).rev() {
+            motive_cod = arrow(None, h_ty(j, xs), motive_cod, span);
+        }
+        let motive_ty = pi_over(params, motive_cod, span);
+        let hs: Vec<String> = (1..=i).map(lex_h).collect();
+        let lam = |body: Expr| Expr {
+            kind: ExprKind::Lam {
+                binders: params.iter().map(|p| p.name.clone()).chain(hs.iter().cloned()).map(|n| binder(&n)).collect(),
+                body: Box::new(body),
+            },
+            span,
+        };
+        let absurd = Expr {
+            kind: ExprKind::Match { form: MatchForm::Match, generated: false, scrut: Box::new(var(&lex_h(i), span)), eqbind: None, motive: None, arms: Vec::new(), test: None },
+            span,
+        };
+        let next = if i < n {
+            let mut args = bound_args(i);
+            args.push(succ(xs[i].clone(), span));
+            args.extend(param_args());
+            args.extend(hs.iter().map(|h| var(h, span)));
+            args.push(app(var("nat::Nat::lt_succ_self", span), vec![xs[i].clone()], span));
+            app(companion_ref(decl, &lex_rec_name(&decl.name, i + 1), span), args, span)
+        } else {
+            let mut args = bound_args(n);
+            args.extend(param_args());
+            args.extend(hs.iter().map(|h| var(h, span)));
+            app(companion_ref(decl, &body_name(&decl.name), span), args, span)
+        };
+        let motive = Expr {
+            kind: ExprKind::Lam {
+                binders: vec![binder(&z)],
+                body: Box::new(Expr { kind: ExprKind::TyLit(Box::new(motive_ty.clone())), span }),
+            },
+            span,
+        };
+        let elim = Expr {
+            kind: ExprKind::Match {
+                form: MatchForm::Match,
+                generated: false,
+                scrut: Box::new(var(&z, span)),
+                eqbind: None,
+                motive: Some(Box::new(motive)),
+                arms: vec![
+                    Arm { ctor: "Zero".into(), default: false, binders: Vec::new(), body: lam(absurd), span },
+                    Arm { ctor: "Succ".into(), default: false, binders: vec![pat(&lex_k(i)), pat(&lex_ih(i))], body: lam(next), span: decl.body.span },
+                ],
+                test: None,
+            },
+            span,
+        };
+        let mut rec_params = bounds(i - 1);
+        rec_params.push(param(&z, nat(), span));
+        recs.push(Lowered {
+            decl: companion(decl, lex_rec_name(&decl.name, i), rec_params, motive_ty, block(elim, decl.body.span)),
+            obligations: Obligations { sites: Vec::new() },
+        });
+    }
+    out.extend(recs.into_iter().rev());
+
+    // f(x̄) = f#rec(Succ(a₁), x̄, lt_succ_self(a₁))
+    let mut call_args = vec![succ(xs[0].clone(), span)];
+    call_args.extend(decl.params.iter().map(|p| var(&p.name, span)));
+    call_args.push(app(var("nat::Nat::lt_succ_self", span), vec![xs[0].clone()], span));
+    out.push(Lowered {
+        decl: Decl {
+            decreases: None,
+            depth: None,
+            unfolding: Vec::new(),
+            body: block(app(companion_ref(decl, &rec_name(&decl.name), span), call_args, span), decl.body.span),
+            ..decl.clone()
+        },
+        obligations: Obligations { sites: Vec::new() },
+    });
+    out
 }
 
 /// One member of a mutual `decreases` group, as the run scan of
@@ -1990,6 +2295,32 @@ impl<'a> Rewrite<'a> {
             }
         }
         // The measure reads the value a lent place holds going in.
+        // A lexicographic call whose argument holds a rewritten self-call
+        // (`ack(k, ack(Succ(k), j))`) binds that argument first, so the
+        // obligation, and the refinements and transports stated over it,
+        // mention a variable and never the inner call's own rewriting
+        // (whose hypotheses are about the unrefined measure).
+        let lexcall = lexcall_name(&self.decl.name);
+        let mut nested: Vec<Stmt> = Vec::new();
+        let bound_passed: Vec<Expr>;
+        let passed: &[Expr] = if lex_components(self.measure).is_some()
+            && passed.iter().any(|a| mentions(a, &lexcall))
+        {
+            bound_passed = passed
+                .iter()
+                .map(|a| {
+                    if !mentions(a, &lexcall) {
+                        return a.clone();
+                    }
+                    let name = format!("__dec_arg{}_{}", self.next, nested.len());
+                    nested.push(Stmt::Let { name: name.clone(), ty: None, expr: a.clone(), span, opaque: false });
+                    var(&name, span)
+                })
+                .collect();
+            &bound_passed
+        } else {
+            passed
+        };
         let values: Vec<Expr> = passed.iter().map(|a| lent_at(a).cloned().unwrap_or_else(|| a.clone())).collect();
         // e[ȳ]: the callee's measure with each of *its* parameters replaced by
         // the argument written at that position.
@@ -2046,6 +2377,33 @@ impl<'a> Rewrite<'a> {
             },
             span,
         };
+        // A lexicographic measure: `f#lexcall(k̄, īh, x̄, h̄, ȳ, obligation)`
+        // decides which component decreased and calls that bound's ih (§9).
+        if let Some(xs) = lex_components(self.measure) {
+            let n = xs.len();
+            let mut all: Vec<Expr> = Vec::new();
+            for i in 1..=n {
+                all.push(var(&lex_k(i)));
+                all.push(var(&lex_ih(i)));
+            }
+            // The caller's components by the names `f#body` binds them to,
+            // which a refinement does not rewrite: a nested self-call's
+            // rewriting sits inside the outer call's obligation, and there
+            // `m ↦ Succ(k)` must not reach the inner call's `hᵢ : m < Succ kᵢ`.
+            all.extend((1..=n).map(|i| var(&lex_c(i))));
+            all.extend((1..=n).map(|i| var(&lex_h(i))));
+            all.extend(passed.iter().cloned());
+            all.push(acc);
+            all.extend(spill.iter().cloned());
+            let call = app(companion_ref(self.decl, &lexcall, span), all);
+            if nested.is_empty() {
+                return call;
+            }
+            return Expr {
+                kind: ExprKind::Block(Box::new(Block { stmts: nested, result: Box::new(call), ons: Vec::new(), span })),
+                span,
+            };
+        }
         // Succ(e[ȳ]) <= e, e <= k  ⊢  Succ(e[ȳ]) <= k, which is `e[ȳ] < k`;
         // `h : e < Succ k` *is* `e <= k` by reduction.
         let proof = app(
@@ -2131,11 +2489,14 @@ impl<'a> Rewrite<'a> {
                 if c.strict { "<" } else { "<=" },
                 crate::traits::render_expr(raw)
             ),
-            None => format!(
-                "{} < {}",
-                crate::traits::render_expr(at_args),
-                crate::traits::render_expr(&refined)
-            ),
+            None => match (lex_components(at_args), lex_components(&refined)) {
+                (Some(xs), Some(ys)) if xs.len() == ys.len() => lex_text(xs, ys),
+                _ => format!(
+                    "{} < {}",
+                    crate::traits::render_expr(at_args),
+                    crate::traits::render_expr(&refined)
+                ),
+            },
         };
         let hint = clean.as_ref().and_then(|(c, ..)| c.hint.clone());
         let on = self
@@ -2171,6 +2532,8 @@ impl<'a> Rewrite<'a> {
                 kind: ExprKind::Hole(Some(hole.clone())),
                 span,
             }
+        } else if let Some(xs) = lex_components(self.measure) {
+            lex_closer(xs.len() - 1, span)
         } else {
             Expr {
                 kind: ExprKind::Var(CLOSER.into()),
@@ -2214,8 +2577,14 @@ impl<'a> Rewrite<'a> {
                 span,
             },
         };
-        let lifted = self
-            .lift
+        // A statement over a nested call's bound argument (`__dec_argN_M`,
+        // `Rewrite::self_call`) names a `let` no lifted telescope has: the
+        // obligation stays at the call.
+        let mut names_nested_arg = false;
+        crate::surface::walk_expr(at_args, &mut |x| {
+            names_nested_arg |= matches!(&x.kind, ExprKind::Var(n) if n.starts_with("__dec_arg"));
+        });
+        let lifted = (self.lift && !names_nested_arg)
             .then(|| {
                 self.lift_obligation(
                     site,
@@ -2274,7 +2643,11 @@ impl<'a> Rewrite<'a> {
                             span,
                         })
                         .collect(),
-                    body: Box::new(lt(arg_y, at_y)),
+                    body: Box::new(if lex_components(&arg_y).is_some() {
+                        Expr { kind: ExprKind::TyLit(Box::new(lt_ty(arg_y, at_y, span))), span }
+                    } else {
+                        lt(arg_y, at_y)
+                    }),
                 },
                 span,
             };
@@ -5056,6 +5429,10 @@ pub(crate) fn companions(
     // proof's value anyway.
     if decl.kind != DeclKind::Fn {
         return Err("a `theorem`, whose value nothing rewrites with".into());
+    }
+    if lex_components(measure).is_some() {
+        return Err("a lexicographic measure, whose unfolding equations are not generated yet \
+                    (issues/lexicographic-unfolding.md)".into());
     }
     // §4: every obligation is lifted, and a body that discharges its goals by
     // statement rather than by name keeps them where they were written.
