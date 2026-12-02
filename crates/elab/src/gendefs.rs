@@ -471,7 +471,7 @@ impl Holes<'_> {
     fn annotation(&mut self, template: &Option<Rc<Type>>, subject: &Option<Rc<Type>>, md: u32) -> Option<()> {
         match (template, subject) {
             (None, None) => Some(()),
-            (Some(a), Some(b)) => self.ty(a, b, md),
+            (Some(a), Some(b)) => self.ty_rc(a, b, md),
             _ => self.stop("annotation", "one-side"),
         }
     }
@@ -486,10 +486,9 @@ impl Holes<'_> {
     /// Place type parameter `i`'s code, or check it against what an earlier
     /// occurrence placed. One entry point for both slots, which is the whole
     /// content of §2.3.
-    fn place_ty(&mut self, i: u32, code: Term) -> Option<()> {
-        let code = Rc::new(code);
+    fn place_ty(&mut self, i: u32, code: Rc<Term>) -> Option<()> {
         if let Some(prev) = &self.types[i as usize] {
-            if *prev == code {
+            if Rc::ptr_eq(prev, &code) || *prev == code {
                 return Some(());
             }
             // A **closed** argument is spelled two ways inside one lowering: a
@@ -508,6 +507,25 @@ impl Holes<'_> {
         Some(())
     }
 
+    /// [`Self::ty`] when `subject` is already behind an `Rc`: at `md == 0` a
+    /// type hole quotes `subject` via `code_of_rc_root` (hitting `CODE_CACHE`
+    /// at the root and preserving canonical `Rc<Term>` pointer identity).
+    #[inline]
+    fn ty_rc(&mut self, template: &Type, subject: &Rc<Type>, md: u32) -> Option<()> {
+        if md == 0
+            && let Type::El { tm, .. } = template
+            && let Term::Var(LocalVar(v)) = &**tm
+            && let Some(i) = self.hole(*v, 0)
+            && i < self.np
+        {
+            let Some(code) = crate::code::code_of_rc_root(subject) else {
+                return self.stop("hole", "not-quotable");
+            };
+            return self.place_ty(i, code);
+        }
+        self.ty(template, subject, md)
+    }
+
     /// `template` against `subject`, both `md` binders inside their own
     /// scopes. Every occurrence of a hole must agree, and everything outside
     /// a hole must be syntactically identical, levels included.
@@ -517,11 +535,19 @@ impl Holes<'_> {
             && let Some(i) = self.hole(*v, md)
             && i < self.np
         {
-            let Some(here) = strengthened_ty(subject, self.base, self.outer, md) else {
-                return self.stop("hole", "escapes-binder");
-            };
-            let Some(code) = crate::code::code_of(&here) else {
-                return self.stop("hole", "not-quotable");
+            let code = if md == 0 {
+                let Some(code) = crate::code::code_of_to_rc(subject) else {
+                    return self.stop("hole", "not-quotable");
+                };
+                code
+            } else {
+                let Some(here) = strengthened_ty(subject, self.base, self.outer, md) else {
+                    return self.stop("hole", "escapes-binder");
+                };
+                let Some(code) = crate::code::code_of_to_rc(&here) else {
+                    return self.stop("hole", "not-quotable");
+                };
+                code
             };
             return self.place_ty(i, code);
         }
@@ -531,31 +557,31 @@ impl Holes<'_> {
                 Type::Sum { lhs: a2, rhs: b2, lhs_level: l2, rhs_level: r2 },
             ) => {
                 (l1 == l2 && r1 == r2).then_some(())?;
-                self.ty(a1, a2, md)?;
-                self.ty(b1, b2, md)
+                self.ty_rc(a1, a2, md)?;
+                self.ty_rc(b1, b2, md)
             }
             (
                 Type::Sigma { fst: a1, snd: b1, fst_level: l1, snd_level: r1 },
                 Type::Sigma { fst: a2, snd: b2, fst_level: l2, snd_level: r2 },
             ) => {
                 (l1 == l2 && r1 == r2).then_some(())?;
-                self.ty(a1, a2, md)?;
-                self.ty(b1, b2, md + 1)
+                self.ty_rc(a1, a2, md)?;
+                self.ty_rc(b1, b2, md + 1)
             }
             (
                 Type::Pi { dom: a1, cod: b1, dom_level: l1, cod_level: r1 },
                 Type::Pi { dom: a2, cod: b2, dom_level: l2, cod_level: r2 },
             ) => {
                 (l1 == l2 && r1 == r2).then_some(())?;
-                self.ty(a1, a2, md)?;
-                self.ty(b1, b2, md + 1)
+                self.ty_rc(a1, a2, md)?;
+                self.ty_rc(b1, b2, md + 1)
             }
             (
                 Type::Squash { level: l1, ty: a1 },
                 Type::Squash { level: l2, ty: a2 },
             ) => {
                 (l1 == l2).then_some(())?;
-                self.ty(a1, a2, md)
+                self.ty_rc(a1, a2, md)
             }
             (
                 Type::Wf { shape: s1, arity: _, level: v1 },
@@ -566,15 +592,15 @@ impl Holes<'_> {
                 // descend costs nothing and matching it would be a second
                 // syntax to keep in step (§4.1).
                 (v1 == v2).then_some(())?;
-                self.ty(s1, s2, md)
+                self.ty_rc(s1, s2, md)
             }
             (
                 Type::Vec { elem: e1, len: n1, level: v1 },
                 Type::Vec { elem: e2, len: n2, level: v2 },
             ) => {
                 (v1 == v2).then_some(())?;
-                self.tm(n1, n2, md)?;
-                self.ty(e1, e2, md)
+                self.tm_rc(n1, n2, md)?;
+                self.ty_rc(e1, e2, md)
             }
             // A tier-2 lowering (docs/inductives/inductive-tier2-w-lowering.md): the
             // positions are scoped under the shape's binder. No declaration
@@ -586,8 +612,8 @@ impl Holes<'_> {
                 Type::W { shape: s2, pos: p2, shape_level: l2, pos_level: r2 },
             ) => {
                 (l1 == l2 && r1 == r2).then_some(())?;
-                self.ty(s1, s2, md)?;
-                self.ty(p1, p2, md + 1)
+                self.ty_rc(s1, s2, md)?;
+                self.ty_rc(p1, p2, md + 1)
             }
             (
                 Type::Id { ty: t1, lhs: a1, rhs: b1, level: v1 },
@@ -598,13 +624,13 @@ impl Holes<'_> {
                 Type::SEq { ty: t2, lhs: a2, rhs: b2, level: v2 },
             ) if std::mem::discriminant(template) == std::mem::discriminant(subject) => {
                 (v1 == v2).then_some(())?;
-                self.ty(t1, t2, md)?;
-                self.tm(a1, a2, md)?;
-                self.tm(b1, b2, md)
+                self.ty_rc(t1, t2, md)?;
+                self.tm_rc(a1, a2, md)?;
+                self.tm_rc(b1, b2, md)
             }
             (Type::El { tm: c1, level: v1 }, Type::El { tm: c2, level: v2 }) => {
                 (v1 == v2).then_some(())?;
-                self.tm(c1, c2, md)
+                self.tm_rc(c1, c2, md)
             }
             // A codata field (`docs/inductives/codata-named-signature-design.md` §4): the
             // signature's components under their binders, then the index.
@@ -613,11 +639,11 @@ impl Holes<'_> {
             (Type::M { sig: g1, index: j1 }, Type::M { sig: g2, index: j2 }) => {
                 (g1.level == g2.level && g1.pos_level == g2.pos_level && g1.idx_level == g2.idx_level)
                     .then_some(())?;
-                self.ty(&g1.idx, &g2.idx, md)?;
-                self.ty(&g1.shape, &g2.shape, md + 1)?;
-                self.ty(&g1.pos, &g2.pos, md + 2)?;
-                self.tm(&g1.next, &g2.next, md + 3)?;
-                self.tm(j1, j2, md)
+                self.ty_rc(&g1.idx, &g2.idx, md)?;
+                self.ty_rc(&g1.shape, &g2.shape, md + 1)?;
+                self.ty_rc(&g1.pos, &g2.pos, md + 2)?;
+                self.tm_rc(&g1.next, &g2.next, md + 3)?;
+                self.tm_rc(j1, j2, md)
             }
             (a, b) => {
                 if a == b {
@@ -673,6 +699,38 @@ impl Holes<'_> {
     /// today's inline spelling, and a device that names some declarations and
     /// not others is a regression rather than a small win
     /// (`docs/elaborator/telescoped-record-projections-design.md` §2.4).
+    #[inline]
+    fn place_tm_hole(&mut self, i: u32, here: Rc<Term>) -> Option<()> {
+        // A **type** parameter met in a term slot: its code (§2.3). The
+        // template spells `T` as `El (Var i)` where a type stands and as
+        // the bare `Var i` — its code — inside the `app(list_len; …)` and
+        // `app(Le; …)` spines it inherits from another declaration, and
+        // the subject carries the argument's code there.
+        if i < self.np {
+            return self.place_ty(i, here);
+        }
+        let slot = (i - self.np) as usize;
+        if let Some(prev) = &self.values[slot] {
+            if Rc::ptr_eq(prev, &here) || *prev == here {
+                return Some(());
+            }
+            return self.stop("value-hole", "two-occurrences-disagree");
+        }
+        self.values[slot] = Some(here);
+        Some(())
+    }
+
+    #[inline]
+    fn tm_rc(&mut self, template: &Term, subject: &Rc<Term>, md: u32) -> Option<()> {
+        if md == 0
+            && let Term::Var(LocalVar(v)) = template
+            && let Some(i) = self.hole(*v, 0)
+        {
+            return self.place_tm_hole(i, Rc::clone(subject));
+        }
+        self.tm(template, subject, md)
+    }
+
     fn tm(&mut self, template: &Term, subject: &Term, md: u32) -> Option<()> {
         if let Term::Var(LocalVar(v)) = template
             && let Some(i) = self.hole(*v, md)
@@ -680,24 +738,7 @@ impl Holes<'_> {
             let Some(here) = strengthened_tm(subject, self.base, self.outer, md) else {
                 return self.stop("hole", "escapes-binder");
             };
-            let here = Rc::new(here);
-            // A **type** parameter met in a term slot: its code (§2.3). The
-            // template spells `T` as `El (Var i)` where a type stands and as
-            // the bare `Var i` — its code — inside the `app(list_len; …)` and
-            // `app(Le; …)` spines it inherits from another declaration, and
-            // the subject carries the argument's code there.
-            if i < self.np {
-                return self.place_ty(i, (*here).clone());
-            }
-            let slot = (i - self.np) as usize;
-            if let Some(prev) = &self.values[slot] {
-                if *prev == here {
-                    return Some(());
-                }
-                return self.stop("value-hole", "two-occurrences-disagree");
-            }
-            self.values[slot] = Some(here);
-            return Some(());
+            return self.place_tm_hole(i, Rc::new(here));
         }
         match (template, subject) {
             // A **closed** global — a `GlobalTm` substituting nothing — is
@@ -743,11 +784,11 @@ impl Holes<'_> {
                 },
             ) => {
                 (dl1 == dl2 && cl1 == cl2).then_some(())?;
-                self.tm(f1, f2, md)?;
-                self.ty(d1, d2, md)?;
+                self.tm_rc(f1, f2, md)?;
+                self.ty_rc(d1, d2, md)?;
                 // The codomain binds the argument.
-                self.ty(c1, c2, md + 1)?;
-                self.tm(a1, a2, md)
+                self.ty_rc(c1, c2, md + 1)?;
+                self.tm_rc(a1, a2, md)
             }
             // `app@` on either side (docs/elaborator/app-by-head-type-design.md §6.2):
             // no annotation, so head and argument are all there is to place
@@ -791,10 +832,10 @@ impl Holes<'_> {
                 },
             ) if std::mem::discriminant(template) == std::mem::discriminant(subject) => {
                 (fl1 == fl2 && sl1 == sl2).then_some(())?;
-                self.ty(f1, f2, md)?;
+                self.ty_rc(f1, f2, md)?;
                 // The Σ's tail binds the first component.
-                self.ty(s1, s2, md + 1)?;
-                self.tm(p1, p2, md)
+                self.ty_rc(s1, s2, md + 1)?;
+                self.tm_rc(p1, p2, md)
             }
             // The checked projections, `fst@`/`snd@` (docs/elaborator/intro-by-type-design.md):
             // a record type whose parameter its fields read through a
@@ -804,7 +845,7 @@ impl Holes<'_> {
             // (issues/implicit-from-record-parameter-type.md). Same spelling
             // on both sides only: step 2's walk is syntactic.
             (Term::FstAt { pair: p1 }, Term::FstAt { pair: p2 })
-            | (Term::SndAt { pair: p1 }, Term::SndAt { pair: p2 }) => self.tm(p1, p2, md),
+            | (Term::SndAt { pair: p1 }, Term::SndAt { pair: p2 }) => self.tm_rc(p1, p2, md),
             // The checked constructor values, `inr@`/`pair@`: a field that
             // states what a call returns, `ec: st3(b) = Some(out)`, carries
             // the parameter inside one, and without these arms that
@@ -816,8 +857,8 @@ impl Holes<'_> {
                 if self.constructor_values =>
             {
                 self.annotation(t1, t2, md)?;
-                self.tm(f1, f2, md)?;
-                self.tm(s1, s2, md)
+                self.tm_rc(f1, f2, md)?;
+                self.tm_rc(s1, s2, md)
             }
             (Term::InlAt { ty: t1, val: v1 }, Term::InlAt { ty: t2, val: v2 })
             | (Term::InrAt { ty: t1, val: v1 }, Term::InrAt { ty: t2, val: v2 })
@@ -825,7 +866,7 @@ impl Holes<'_> {
                     && std::mem::discriminant(template) == std::mem::discriminant(subject) =>
             {
                 self.annotation(t1, t2, md)?;
-                self.tm(v1, v2, md)
+                self.tm_rc(v1, v2, md)
             }
             // A tier-2 lowering's positions are a `case` over the shape
             // (docs/inductives/inductive-tier2-w-lowering.md), and a payload type sits
@@ -858,12 +899,12 @@ impl Holes<'_> {
                 },
             ) => {
                 (ll1 == ll2 && rl1 == rl2 && ml1 == ml2).then_some(())?;
-                self.ty(l1, l2, md)?;
-                self.ty(r1, r2, md)?;
-                self.ty(m1, m2, md + 1)?;
-                self.tm(cl1, cl2, md + 1)?;
-                self.tm(cr1, cr2, md + 1)?;
-                self.tm(t1, t2, md)
+                self.ty_rc(l1, l2, md)?;
+                self.ty_rc(r1, r2, md)?;
+                self.ty_rc(m1, m2, md + 1)?;
+                self.tm_rc(cl1, cl2, md + 1)?;
+                self.tm_rc(cr1, cr2, md + 1)?;
+                self.tm_rc(t1, t2, md)
             }
             (a, b) => {
                 if a == b {
@@ -913,10 +954,16 @@ fn drop_innermost(base: CtxBase, m: u32, d: u32) -> LocalSubst {
         CtxBase::Nil => SubstTail::Empty,
         CtxBase::Var(g) => SubstTail::Wk { len: m, ctx_var: g },
     };
-    let terms = (0..m)
-        .map(|k| Rc::new(Term::Var(LocalVar(m - 1 - k))))
-        .chain((0..d).map(|_| Rc::new(Term::Zero)))
-        .collect();
+    let mut terms = Vec::with_capacity((m + d) as usize);
+    for k in 0..m {
+        terms.push(Term::var_rc(m - 1 - k));
+    }
+    if d > 0 {
+        let zero = Rc::new(Term::Zero);
+        for _ in 0..d {
+            terms.push(Rc::clone(&zero));
+        }
+    }
     LocalSubst { tail, terms }
 }
 
@@ -931,9 +978,7 @@ fn id_subst_at(cx: &Cx, d: u32) -> LocalSubst {
     };
     LocalSubst {
         tail,
-        terms: (0..m)
-            .map(|k| Rc::new(Term::Var(LocalVar(m - 1 - k))))
-            .collect(),
+        terms: Term::var_rcs_descending(m),
     }
 }
 
@@ -982,11 +1027,13 @@ fn instance_of_template(entry: &TyCodeFn, args: &[Rc<Term>]) -> Type {
             return known;
         }
         let key = (Rc::as_ptr(&entry.template) as usize, args_shape(args));
-        if let Some(known) = kept.borrow().find(key, entry, args) {
+        let found = kept.borrow().find(key, entry, args);
+        if let Some(known) = found {
             #[cfg(debug_assertions)]
             if crate::readback::sampled() {
                 assert!(known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
             }
+            kept.borrow_mut().remember_ptr(entry, args, &known);
             return known;
         }
         let at = instance_of_template_built(entry, args);
@@ -1057,6 +1104,18 @@ impl Instances {
             .map(|(_, _, at)| at.clone())
     }
 
+    fn remember_ptr(&mut self, entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
+        if self.held >= Self::BOUND {
+            return;
+        }
+        self.held += 1;
+        let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
+        self.by_ptr
+            .entry(ptr_key)
+            .or_default()
+            .push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
+    }
+
     fn keep(&mut self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
         if self.held >= Self::BOUND {
             self.by_ptr.clear();
@@ -1093,19 +1152,23 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
     struct Walk {
         /// The hash of each shared node walked, by address. Every node here
         /// is reachable from `args`, which the call borrows, so no address
-        /// is reused while the map lives.
-        seen: FastMap<usize, u64>,
+        /// is reused while the map lives. Allocated lazily so small leaf args
+        /// pay zero HashMap overhead.
+        seen: Option<FastMap<usize, u64>>,
     }
     impl Walk {
         fn node(&mut self, t: &Rc<Term>) -> u64 {
             let shared = Rc::strong_count(t) > 1;
             let at = Rc::as_ptr(t) as usize;
-            if shared && let Some(&h) = self.seen.get(&at) {
+            if shared
+                && let Some(seen) = self.seen.as_ref()
+                && let Some(&h) = seen.get(&at)
+            {
                 return h;
             }
             let h = self.hash(t);
             if shared {
-                self.seen.insert(at, h);
+                self.seen.get_or_insert_with(FastMap::default).insert(at, h);
             }
             h
         }
@@ -1151,7 +1214,7 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
             h.finish()
         }
     }
-    let mut walk = Walk { seen: FastMap::default() };
+    let mut walk = Walk { seen: None };
     let mut h = crate::layered::WordHasher::default();
     args.len().hash(&mut h);
     for arg in args {
@@ -3296,18 +3359,14 @@ impl GeneratedDefs<'_> {
         // spelling the subject wrote.
         let mut args: Vec<Rc<Term>> = Vec::with_capacity(codes.len() + values.len());
         for (c, level) in codes.iter().zip(&entry.param_levels) {
-            let el = Type::El {
-                level: level.clone(),
-                tm: Rc::clone(c),
-            };
-            let t = crate::inductive::decode_deep(&el).unwrap_or(el);
-            match self.emit_ty_in(cx, &t, d, g) {
+            let t = crate::inductive::decode_code_deep(level, c);
+            match self.respell_ty_deep_in(cx, &t, d, g) {
                 Some(emitted) => {
-                    let Some(code) = crate::code::code_of(&emitted) else {
+                    let Some(code) = crate::code::code_of_to_rc(&emitted) else {
                         decline!("instance_match", &ind.name, "emitted-argument-not-quotable");
                         return None;
                     };
-                    args.push(Rc::new(code));
+                    args.push(code);
                 }
                 None => args.push(Rc::clone(c)),
             }

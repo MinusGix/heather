@@ -73,6 +73,25 @@ pub(crate) fn code_of(t: &Type) -> Option<Term> {
     code_of_inner(t, &mut memo)
 }
 
+/// [`code_of`] returning an `Rc<Term>` directly: for `Type::El { tm, .. }`
+/// this reuses `Rc::clone(tm)` with zero cloning or allocation, preserving
+/// pointer identity for downstream caches like `gendefs::Instances`.
+pub(crate) fn code_of_to_rc(t: &Type) -> Option<Rc<Term>> {
+    if let Type::El { tm, .. } = t {
+        return Some(Rc::clone(tm));
+    }
+    let mut memo: Option<PtrMemo<Option<Rc<Term>>>> = None;
+    code_of_inner(t, &mut memo).map(Rc::new)
+}
+
+/// [`code_of`] starting from a shared `&Rc<Type>`, hitting `CODE_CACHE` at
+/// the root as well as on interior nodes and returning the cached `Rc<Term>`
+/// directly so repeated quotes share one `Rc<Term>` address.
+pub(crate) fn code_of_rc_root(t: &Rc<Type>) -> Option<Rc<Term>> {
+    let mut memo: Option<PtrMemo<Option<Rc<Term>>>> = None;
+    code_of_rc(t, &mut memo)
+}
+
 fn code_of_rc(t: &Rc<Type>, memo: &mut Option<PtrMemo<Option<Rc<Term>>>>) -> Option<Rc<Term>> {
     if let Type::El { tm, .. } = &**t {
         return Some(Rc::clone(tm));
