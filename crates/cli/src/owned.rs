@@ -336,8 +336,9 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
 
 // The first routine the plan refuses.
-fn oc_plan_fail(rs: List<bytes_level::Routine>, bound, k: Nat) → List<Nat> {
-    match rs { Nil => Nil, Cons(r, rest) => match r.plan(bound) { None => [k], Some(_) => oc_plan_fail(rest, bound, k + 1) } }
+// `most`: the callee-saved registers a routine may save (`Program::plan_parts`).
+fn oc_plan_fail(rs: List<bytes_level::Routine>, bound, most, k: Nat) → List<Nat> {
+    match rs { Nil => Nil, Cons(r, rest) => match r.plan(bound, most) { None => [k], Some(_) => oc_plan_fail(rest, bound, most, k + 1) } }
 }
 
 fn oc_arities(rs: List<bytes_level::Routine>) → List<Nat> { rs.map(λ (r: bytes_level::Routine) => r.parameters.len()) }
@@ -350,7 +351,7 @@ fn oc_stage() → List<Nat> {
     match owned::place_program(oc_ds(), oc_fs()) {
         None => Cons(1, place_why(owned::schema_tys(), owned::schema_strs(oc_ds()), λ _ => False, oc_fs())),
         Some(q) => match q.plan() {
-            None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), 0) ++ oc_arities(q.routines)),
+            None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
             Some(ps) => match q.lower(ps) {
                 None => [3, oc_bool(rooms_settled(q.routines, program_guards(q.routines), routine_rooms(q.routines)))],
                 Some(prog) => match start_fits(q, prog, 0, oc_budget()) {
