@@ -955,7 +955,7 @@ const STORES_MOST: usize = 8;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Explain { No, Used, All }
 
-fn optimize(elab: &Elaborator, answers: &Answers, prefix: &str, probe: &str, imports: &str, definitions: &str, m: usize, roots: &[usize], explain: Explain) -> Result<Optimized, String> {
+fn optimize(elab: &Elaborator, answers: &Answers, prefix: &str, probe: &str, imports: &str, definitions: &str, m: usize, roots: &[usize], explain: Explain, out: &mut dyn std::io::Write) -> Result<Optimized, String> {
     let mut fork = Reading::new(elab, answers);
     let source = format!("{probe}_opt_source");
     fork.define(&source, definitions);
@@ -1217,8 +1217,8 @@ fn {prefix}_opt_{item}() → List<Nat> {{ plan_explained({}) }}
                     if !lines.iter().any(|known| known == line) { lines.push(line.to_string()); }
                 }
             }
-            println!("function {k}: {}", match lines.len() { 0 => "no rule used".to_string(), 1 => "1 rule used".to_string(), n => format!("{n} rules used") });
-            for line in &lines { println!("{line}"); }
+            let _ = writeln!(out, "function {k}: {}", match lines.len() { 0 => "no rule used".to_string(), 1 => "1 rule used".to_string(), n => format!("{n} rules used") });
+            for line in &lines { let _ = writeln!(out, "{line}"); }
             // And what was not: the rules whose nodes fit a node of the
             // function kept and that a range or their condition kept from
             // it (`Function::not_applied`), a read of its own.
@@ -1230,7 +1230,7 @@ fn {prefix}_opt_{item}() → List<Nat> {{ {}.not_applied() }}
 ", uses(&modules), named(&made));
                 fork.define(&module, &text);
                 let missed = spelled_text(&read(&mut fork, &module, &item)?).ok_or_else(|| format!("function {k}'s rules not applied did not read back"))?;
-                for line in missed.lines() { println!("{line}"); }
+                for line in missed.lines() { let _ = writeln!(out, "{line}"); }
             }
         }
         // The function after the test and after each move, by name.
@@ -1484,7 +1484,7 @@ fn {prefix}_rooms_at() → List<Nat> {{ program_rooms_by(program_deepened({prefi
     Err(format!("no number of levels was found to fit {budget} bytes of stack"))
 }
 
-pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, explain: Explain) -> Result<Compiled, String> {
+pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module: &str, program: &Shape, explain: Explain, out: &mut dyn std::io::Write) -> Result<Compiled, String> {
     let f = program.root;
     let mut imports = String::new();
     for name in IMPORTS { imports.push_str(&format!("import {name};\n")); }
@@ -1498,7 +1498,7 @@ pub(super) fn compile(elab: &Elaborator, answers: &Answers, prefix: &str, module
     let stem = lowered_stem(prefix, program.optimize);
     let (definitions, rewriting, placed) = if program.optimize {
         let roots: Vec<usize> = std::iter::once(f).chain(program.entries.iter().map(|entry| entry.index)).collect();
-        let made = optimize(elab, answers, prefix, &probe, &imports, &definitions, m, &roots, explain)?;
+        let made = optimize(elab, answers, prefix, &probe, &imports, &definitions, m, &roots, explain, out)?;
         (format!("{definitions}{}", made.definitions), made.statements, made.placements)
     } else { (definitions, String::new(), vec![None; m]) };
     // A function's emission after `prog`: under the program's counts of

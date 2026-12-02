@@ -96,9 +96,10 @@ theorem length_three(v3: [Nat; 3], e: v3 = v3): length(e) = 3 { refl }
 "#);
 }
 
-/// Rebinding a head's name would shadow it silently (a repeated parameter
-/// name does today), so it is refused, as is a second receiver, a section
-/// with nothing in its head, and an item with no head to splice into.
+/// Rebinding a head's name would shadow it, so it is refused (as a repeated
+/// parameter name in one signature is, `crates/syntax/tests/repeated_parameters.rs`),
+/// as is a second receiver, a section with nothing in its head, and an item
+/// with no head to splice into.
 #[test]
 fn the_splice_refuses_what_a_head_cannot_say() {
     refused(

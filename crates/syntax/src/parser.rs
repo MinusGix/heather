@@ -763,6 +763,35 @@ pub fn positivity_name(name: &str) -> String {
     format!("{name}_pos")
 }
 
+/// Refuse a value parameter that repeats an earlier one's name in the same
+/// signature (issues/repeated-parameter-name-shadows.md): the later binder
+/// would silently shadow the earlier, leaving a dead argument and an
+/// ambiguous `name := …`. Generated names (`#constraint0`) and `_` are exempt.
+fn check_fresh_param(params: &[Param], name: &str, span: Span) -> R<()> {
+    if name == "_" || name.starts_with('#') {
+        return Ok(());
+    }
+    if let Some(prev) = params.iter().find(|p| p.name == name) {
+        let kind = if prev.is_self {
+            "the `self` parameter"
+        } else if prev.solver.is_some() {
+            "an earlier solver parameter"
+        } else if prev.implicit {
+            "an earlier implicit parameter"
+        } else {
+            "an earlier parameter"
+        };
+        return Err(ParseError {
+            msg: format!(
+                "`{name}` is already {kind} of this signature: a repeated name would \
+                 silently shadow it, leaving its argument unreachable (rename one)"
+            ),
+            span,
+        });
+    }
+    Ok(())
+}
+
 /// `x_pos: 0 < x := infer`, the parameter a `Pos<A>` binder adds after `x`.
 fn positivity_param(name: &str, span: Span) -> Param {
     Param {
@@ -1602,8 +1631,9 @@ impl Parser {
     }
 
     /// Refuse a binder that rebinds a name an enclosing section's head binds.
-    /// A repeated value parameter otherwise shadows the earlier one silently,
-    /// which inside a section would hide the head's binder from the member.
+    /// `param_list` refuses a name repeated within one written list
+    /// ([`check_fresh_param`]); the splice joins lists it never saw together,
+    /// so this is the same rule across that seam.
     fn check_section_names<'a>(
         &self,
         names: impl Iterator<Item = (&'a str, Span)>,
@@ -3580,6 +3610,10 @@ impl Parser {
                     mode
                 };
                 let fact = positive.as_ref().map(|_| positivity_param(&name, ty.span));
+                check_fresh_param(&params, &name, nsp)?;
+                if let Some(f) = &fact {
+                    check_fresh_param(&params, &f.name, nsp)?;
+                }
                 params.push(Param {
                     name,
                     ty: positive.clone().unwrap_or_else(|| ty.clone()),
