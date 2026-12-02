@@ -531,7 +531,7 @@ is additive: a field name followed by `,` or `}` was a parse error. The
 pattern side, `VEnt { obj, mode := Writing, .. }`, is
 `docs/language/matching/named-patterns-by-field-design.md` §5.
 
-### 6.4 Composition: `extends` flattens (decided 2026-12-01, built 2026-12-01)
+### 6.4 Composition: `extends` flattens (decided 2026-12-01, built 2026-12-01, completed 2026-12-02)
 
 Large invariants (`InvAt`, `MachineState`) want to be assembled from
 sub-invariants without `inv.heap.h_frame` chains. The decision is to
@@ -586,21 +586,57 @@ records. The implementation is `issues/record-extends.md`.
   so `r.P().f ≡ r.f` and `r.Q().P() ≡ r.P()` by β, Σ-β and η, and a lemma
   about `P` applies at `r.P()` with its statement reading back at R's fields.
   A tagged parent gets none: its field is the projection.
-- **Instantiation is a rename**, as for classes (traits-layer1 §7.2): each
-  type argument must be one of R's type parameters and each value argument
-  one of R's value parameters; anything else is refused by name. An
-  inherited field whose name is also one of R's parameters is refused too —
-  inside the flattened Σ the field would capture the parameter.
+- **Instantiation is a substitution** (completed 2026-12-02,
+  issues/record-extends-residue.md). An argument that is one of R's own
+  parameters renames the parent's; any other is substituted whole into the
+  parent's field types, defaults and ancestors: `extends Bounded(n + 1)`,
+  `extends Pair<Nat>`, `extends Pair<List<A>>`, `extends Bounded(limit())`.
+  The projection is then `R::Bounded(r) -> Bounded(n + 1)`, and a
+  transitive ancestor's arguments are substituted in turn
+  (`Twice2(n) extends Above(n * 2)` reaches `Bounded(n * 2 + 1)`). Each
+  name an argument reads must be one of R's parameters or a global in scope
+  (the head comes before the fields), else it is refused by name. The walk
+  is the one a class's computed index goes through (`traits::Ren`), and it
+  knows its binders: a function type's, a lambda's, a `let`'s, a match
+  arm's, and the parent's earlier fields (its Σ spine). A binder shadows
+  the parameter it shares a name with, and an argument whose free name a
+  binder would capture is **refused, naming both**, rather than having the
+  binder renamed: `C(k) extends Under(k + 1)` where `Under(n)` has `f: (k:
+  Nat) → k <= n → …`. (This also caught a rename: `extends Under(k)` was
+  silently captured before, and a class's computed index the same way.)
+  The fields R inherited from an earlier parent are binders in the
+  flattened Σ too, so one that would capture a name a later parent's field
+  reads is refused. An inherited field whose name is also one of R's
+  parameters is refused as before. Two instantiations of one ancestor are
+  told apart by spelling, so `Bounded(n + 1)` and `Bounded(1 + n)` count as
+  two (refused, hold one `as`).
+- **Inherited `Pos<A>` rules.** For each `Pos` field `f` a parent declares
+  (a field `f` followed by `f_pos`, with the rule `P::f_positive` beside
+  `P`), R declares `evidence theorem R::f_positive<A…>({v…}, {r: R<A…>(v…)}):
+  0 < r.f { r.f_pos }`, as the parser does for a record's own
+  (docs/library/positivity-evidence-design.md §11, §13), so `0 < r.den` is
+  found by search at R and at every record extending it. Like the parser,
+  it refuses a record with a parameter no field's type mentions, since the
+  rule finds the parameters by unifying `r`'s type.
 - **Scope.** A parent declared in another module wrote its field types in
   that module's scope. Each free name in them that resolves differently in
   R's module is replaced by the declaration key it resolved to there, so an
   inherited field type means what it meant at the parent (the client test
-  redeclares `Frame` to check this). The walk covers type heads and
-  expression variables; names inside a binder's annotation nested in an
-  expression are not visited.
-- **Refused for now:** `extends` on a record declared in a type's namespace
-  (`record T::R extends …`: its projections would be members of a member),
-  inside a mutual group, and from a class or an `inductive`.
+  redeclares `Frame` to check this). The free names are read by the same
+  binder-aware walk, so a name in a lambda's binder annotation or a record
+  literal inside an expression is reached, and a binder is never touched.
+  Re-qualification happens in the same pass as instantiation, so an
+  argument (written in R's scope) is never re-qualified. Constructor names
+  in a match arm are resolved by the scrutinee's type, not the scope, and
+  are left as written.
+- **A record in a type's namespace** extends like any other: `record
+  Frame::Sized(self f: Frame, n: Nat) extends Bounded(n + f.base), Frac`
+  declares `Frame::Sized::Bounded` and `Frame::Sized::den_positive`, and
+  `s.Bounded()` reaches the projection at `s: f.Sized(n)`. A generated
+  name with two qualifiers whose prefix names a record (`T::R::P`) attaches
+  to `T::R`, not to `T` (`DeclarationsMut`'s owner rule).
+- **Refused:** `extends` inside a mutual group, and from a class or an
+  `inductive`.
 
 ### 6.5 Closing the moved fields: `.. := t` (added 2026-12-01)
 

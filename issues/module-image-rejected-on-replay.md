@@ -4,7 +4,7 @@ status: open
 labels: [cache, module-image, performance]
 area: infrastructure
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-02
 ---
 
 Found 2026-11-18 while re-elaborating the whole library cold
@@ -38,3 +38,7 @@ not admit (an access path designed twice, which the module may legitimately
 do, or the decoder's check is too strict), or elaboration really designs one
 twice and the encoder should refuse to write it. The first question is
 which `designed` path repeats in `bitvec_omega_tests`.
+
+## Log
+
+- 2026-12-02: One way to reach `slices do not partition the delta`, seen while working on [[record-extends-residue]]: an `expect-error` item refused *after* it had registered declarations (a record with `extends` whose refusal ran once the flattened record and its projections were elaborated) left those bindings in the module's extension with no slice covering them; the next run refused the image. Fixed there by refusing before the first registration; the general hazard (an item that fails midway is not rolled back out of the delta, or the encoder does not refuse to write it) is still this issue's. `constructor_equation_tests` may be the same shape.
