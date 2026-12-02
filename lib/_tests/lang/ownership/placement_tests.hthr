@@ -444,15 +444,16 @@ theorem sum_going(): Pair(going2(run2(sum_fns(), sum_world(), 3, 0, [word(4)], N
 // ---------------------------------------------------------------------------
 // Lowered: `Program::lower` answers `Some` for each placed program, at a
 // placement written by a linear scan over each path (the planner is not yet
-// on the bytes level: §25), so every layout premise is met.
+// on the bytes level: §25), so every layout premise is met. A loop's paths
+// end at their leaves (issues/bytes-level-loop-exits.md): no flag word.
 
-fn nl_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R9), Into(R8), Into(R9), Into(R8), Into(Rax), Into(R8), Into(R8), Into(R8), Into(Rax), Into(Rcx), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax), Into(R9), Into(R10), CallSlots(0), Into(Rcx), Spilling(0), Into(Rax)] }
+fn nl_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R9), Into(R8), Into(R9), Into(R8), Into(Rax), Into(R8), Into(R8), Into(R8), Into(Rax), Into(Rcx), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), CallSlots(0), Into(Rcx), Spilling(0), Into(Rax)] }
 
 fn nl_lowered() → Option<x86_64_asm::Prog> { placed(nl_fns()).and_then(λ (q: Program) => q.lower(nl_places())) }
 
 theorem nl_lowers(): nl_lowered().is_some() = True { refl }
 
-fn cw_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R10), Into(Rax), Into(Rax), Into(R9), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax), Into(R10), Into(R11), CallSlots(0), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(Rcx), Into(Rsi), Into(Rdx), Into(Rdi), Spilling(0), Into(Rax)] }
+fn cw_places() → List<function_ir_lower::Place> { [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R10), Into(Rax), Into(Rax), Into(R9), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), CallSlots(0), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rax), Into(Rcx), Into(Rsi), Into(Rdx), Into(Rdi), Spilling(0), Into(Rax)] }
 
 fn cw_lowered() → Option<x86_64_asm::Prog> { placed(cw_fns()).and_then(λ (q: Program) => q.lower(cw_places())) }
 
@@ -517,7 +518,7 @@ fn packed_r(k: Nat) → Func { Func(Sig([word_p()], [word_r()]), seq([Stmt::Lit(
 fn code_size(b: bytes_level::Body) → Nat {
     match b {
         Leaf(is) => is.len(), Seq(a, r) => code_size(a) + code_size(r), Branch(_, y, n) => code_size(y) + code_size(n) + 1,
-        Call(_, _, _) => 1, Loop(_, _, inner, _, _, _) => code_size(inner) + 1, Sys(_) => 1, Exit(_) => 1,
+        Call(_, _, _) => 1, Loop(_, _, inner, _) => code_size(inner) + 1, Sys(_) => 1, Exit(_) => 1, Again(_) => 1, Leave(_) => 1,
     }
 }
 

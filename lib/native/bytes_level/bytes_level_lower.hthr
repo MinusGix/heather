@@ -1881,20 +1881,22 @@ theorem call_now_step<M>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, 
 // ---------------------------------------------------------------------------
 // The plain loop: its meaning at the valuation and its code
 
-// A plain loop's passes at fuel `n`: each from the state's words, at a
-// valuation of its own whose parameters they are (a pass is its own scope),
-// its body's facts from the heap it starts at to the one it leaves; the
-// exit bit set ends with the next words, clear goes round at one fuel less.
-// At no fuel nothing ends.
-fn PassesHold(Pass: Valuation() → Now → Now → Type, parameters: List<Typed>, exit: Nat, next: List<Typed>, n: Nat, state: List<BitVec(64)>, from: Now,
+// A loop's passes at fuel `n`: each from the state's words, at a valuation
+// of its own whose parameters they are (a pass is its own scope), its
+// pass's facts from the heap it starts at to the leaf it ends at (`Pass`:
+// whether the leaf goes on, the words it carries, the heap and world it
+// leaves); a leaf that leaves ends with its words, one that goes on goes
+// round at one fuel less. At no fuel nothing ends.
+fn PassesHold(Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type, parameters: List<Typed>, n: Nat, state: List<BitVec(64)>, from: Now,
     final: List<BitVec(64)>, to: Now) → Type {
     match n {
         Zero => False,
-        Succ(m) => Exists<Valuation()>(λ v => (words_of(v, typed_ids(parameters)) = state) ∧ Exists<Now>(λ mid => Pass(v, from, mid) ∧
-            match v(1, exit).head_bit() as λ _ => Type {
-                True => (final = words_of(v, typed_ids(next))) ∧ (to = mid),
-                False => PassesHold(Pass, parameters, exit, next, m, words_of(v, typed_ids(next)), mid, final, to),
-            })),
+        Succ(m) => Exists<Valuation()>(λ v => (words_of(v, typed_ids(parameters)) = state) ∧
+            Exists<Bool>(λ again => Exists<List<BitVec(64)>>(λ carried => Exists<Now>(λ mid => Pass(v, from, again, carried, mid) ∧
+                match again as λ _ => Type {
+                    True => PassesHold(Pass, parameters, m, carried, mid, final, to),
+                    False => (final = carried) ∧ (to = mid),
+                })))),
     }
 }
 
@@ -2384,33 +2386,76 @@ theorem read_kept<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), top:
     })(answers, lands, leaves)
 }
 
-// A region's meaning at the valuation, from the heap and world `before` to
-// `after`: a leaf's nodes, the world kept; a sequence through a state
-// between, whose history lies between the two; the arm the condition's bit
-// picks; and a call: the values at its arguments, lowered, are the
-// valuation's words there, the callee answers them in the world (`answers`,
-// what the program's routines answer at the fuel the call is made with), and
-// its answer's words, lowered, are the words at its results (`CallLands`),
-// its world the one after; a plain loop's passes at some fuel
-// (`PassesHold`); a system call's answer landed (`SysCall::Lands`). An
-// exit is never done: it means nothing here.
-fn Body::Holds(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now) → Type {
+// A region's meaning at the valuation, straight and in pass position, by
+// one recursion (`Body::Holds`, `Body::PassHolds`).
+//
+// Straight, from the heap and world `before` to `after`: a leaf's nodes,
+// the world kept; a sequence through a state between, whose history lies
+// between the two; the arm the condition's bit picks; and a call: the
+// values at its arguments, lowered, are the valuation's words there, the
+// callee answers them in the world (`answers`, what the program's routines
+// answer at the fuel the call is made with), and its answer's words,
+// lowered, are the words at its results (`CallLands`), its world the one
+// after; a loop's passes at some fuel (`PassesHold`); a system call's
+// answer landed (`SysCall::Lands`). An exit is never done: it means nothing
+// here, nor does a leaf of a pass.
+//
+// In pass position, from `before` to the leaf it ends at: a sequence's
+// first part straight, then its rest in pass position; the arm the bit
+// picks; a leaf, the words at its ids, whether it goes on, and the heap and
+// world as they are. Nothing else ends at a leaf.
+record HoldsReadings { straight: Valuation() → Now → Now → Type, in_pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type }
+
+fn Body::holds_readings(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → HoldsReadings {
     match body {
-        Leaf(instrs) => InstrsHold(spans, blocks, values, instrs, before.heap, after.heap) ∧ (after.io = before.io),
-        Seq(first, rest) => Exists<Now>(λ mid => (first.Holds(spans, blocks, values, answers, spare, before, mid) ∧
-            rest.Holds(spans, blocks, values, answers, spare, mid, after)) ∧ Between(before, mid, after)),
-        Branch(condition, yes, no) => match values(1, condition).head_bit() {
-            True => yes.Holds(spans, blocks, values, answers, spare, before, after),
-            False => no.Holds(spans, blocks, values, answers, spare, before, after),
-        },
-        Call(callee, arguments, results) => Exists<List<Value>>(λ args => Exists<Answer>(λ a =>
-            answers(callee, args, before.heap, before.io, a) ∧ (CallLands(spans, values, spare, arguments, results, args, a, after.heap) ∧ (a.io = after.io)))),
-        Loop(inputs, parameters, inner, exit, next, outputs) => Exists<Nat>(λ n => PassesHold(λ (v: Valuation()) (from: Now) (to: Now) =>
-            inner.Holds(spans, blocks, v, answers, spare, from, to), parameters, exit, next, n, words_of(values, typed_ids(inputs)), before,
-            words_of(values, typed_ids(outputs)), after)),
-        Sys(call) => call.Lands(spans, blocks, values, before, after),
-        Exit(_) => False,
+        Leaf(instrs) => HoldsReadings(λ (values: Valuation()) (before: Now) (after: Now) => InstrsHold(spans, blocks, values, instrs, before.heap, after.heap) ∧
+                (after.io = before.io),
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => False),
+        Seq(first, rest) => HoldsReadings(
+            λ (values: Valuation()) (before: Now) (after: Now) => Exists<Now>(λ mid =>
+                (first.holds_readings(spans, blocks, answers, spare).straight(values, before, mid) ∧
+                    rest.holds_readings(spans, blocks, answers, spare).straight(values, mid, after)) ∧ Between(before, mid, after)),
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => Exists<Now>(λ mid =>
+                (first.holds_readings(spans, blocks, answers, spare).straight(values, before, mid) ∧
+                    rest.holds_readings(spans, blocks, answers, spare).in_pass(values, mid, again, carried, after)) ∧ Between(before, mid, after))),
+        Branch(condition, yes, no) => HoldsReadings(
+            λ (values: Valuation()) (before: Now) (after: Now) => match values(1, condition).head_bit() {
+                True => yes.holds_readings(spans, blocks, answers, spare).straight(values, before, after),
+                False => no.holds_readings(spans, blocks, answers, spare).straight(values, before, after),
+            },
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => match values(1, condition).head_bit() {
+                True => yes.holds_readings(spans, blocks, answers, spare).in_pass(values, before, again, carried, after),
+                False => no.holds_readings(spans, blocks, answers, spare).in_pass(values, before, again, carried, after),
+            }),
+        Call(callee, arguments, results) => HoldsReadings(
+            λ (values: Valuation()) (before: Now) (after: Now) => Exists<List<Value>>(λ args => Exists<Answer>(λ a =>
+                answers(callee, args, before.heap, before.io, a) ∧ (CallLands(spans, values, spare, arguments, results, args, a, after.heap) ∧ (a.io = after.io)))),
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => False),
+        Loop(inputs, parameters, inner, outputs) => HoldsReadings(
+            λ (values: Valuation()) (before: Now) (after: Now) => Exists<Nat>(λ n =>
+                PassesHold(inner.holds_readings(spans, blocks, answers, spare).in_pass, parameters, n, words_of(values, typed_ids(inputs)), before,
+                    words_of(values, typed_ids(outputs)), after)),
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => False),
+        Sys(call) => HoldsReadings(λ (values: Valuation()) (before: Now) (after: Now) => call.Lands(spans, blocks, values, before, after),
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => False),
+        Exit(_) => HoldsReadings(λ (values: Valuation()) (before: Now) (after: Now) => False,
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) => False),
+        Again(next) => HoldsReadings(λ (values: Valuation()) (before: Now) (after: Now) => False,
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) =>
+                ((again = True) ∧ (carried = words_of(values, typed_ids(next)))) ∧ (after = before)),
+        Leave(out) => HoldsReadings(λ (values: Valuation()) (before: Now) (after: Now) => False,
+            λ (values: Valuation()) (before: Now) (again: Bool) (carried: List<BitVec(64)>) (after: Now) =>
+                ((again = False) ∧ (carried = words_of(values, typed_ids(out)))) ∧ (after = before)),
     }
+}
+
+fn Body::Holds(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat, before, after: Now) → Type {
+    body.holds_readings(spans, blocks, answers, spare).straight(values, before, after)
+}
+
+fn Body::PassHolds(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat, before: Now, again: Bool,
+    carried: List<BitVec(64)>, after: Now) → Type {
+    body.holds_readings(spans, blocks, answers, spare).in_pass(values, before, again, carried, after)
 }
 
 // At the SYSCALL: the file after the moves, the words in RDI, RSI and RDX,
@@ -2790,54 +2835,81 @@ fn RoutineStops() → Type<1> { Nat → List<Value> → Heap → Io → Type }
 
 // A loop stopped, from `state` over `from`: the first pass at `fuel`, its
 // own valuation binding the state to the parameters, stopped itself; or
-// done, its exit bit clear, and `later` from the state it leaves (the
+// ended at a leaf that goes on, and `later` from the words it carries (the
 // passes after a turn, as `loop_later` runs them). Out of fuel, `zero`.
-fn PassStop(Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, exit: Nat, next: List<Typed>,
+fn PassStop(Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>,
     fuel: Nat, later: List<BitVec(64)> → Now → Type, state: List<BitVec(64)>, from: Now) → Type {
     Exists<Valuation()>(λ v => (words_of(v, typed_ids(parameters)) = state) ∧ (PassStops(v, fuel, from) ∨
-        Exists<Now>(λ mid => Pass(v, from, mid) ∧ ((v(1, exit).head_bit() = False) ∧ later(words_of(v, typed_ids(next)), mid)))))
+        Exists<List<BitVec(64)>>(λ carried => Exists<Now>(λ mid => Pass(v, from, True, carried, mid) ∧ later(carried, mid)))))
 }
 
-fn LaterStop(Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, exit: Nat, next: List<Typed>,
+fn LaterStop(Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>,
     zero: Now → Type, fuel: Nat) → List<BitVec(64)> → Now → Type {
     match fuel {
         Zero => λ state from => zero(from),
-        Succ(rest) => λ state from => PassStop(Pass, PassStops, parameters, exit, next, rest, LaterStop(Pass, PassStops, parameters, exit, next, zero, rest),
-            state, from),
+        Succ(rest) => λ state from => PassStop(Pass, PassStops, parameters, rest, LaterStop(Pass, PassStops, parameters, zero, rest), state, from),
     }
 }
 
-fn PassesStop(Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>, exit: Nat, next: List<Typed>,
+fn PassesStop(Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type, PassStops: Valuation() → Nat → Now → Type, parameters: List<Typed>,
     zero: Now → Type, fuel: Nat, state: List<BitVec(64)>, from: Now) → Type {
-    PassStop(Pass, PassStops, parameters, exit, next, fuel, LaterStop(Pass, PassStops, parameters, exit, next, zero, fuel), state, from)
+    PassStop(Pass, PassStops, parameters, fuel, LaterStop(Pass, PassStops, parameters, zero, fuel), state, from)
 }
 
-// A region's run stopped at `x` at `fuel`, at the valuation, from `before`:
-// a sequence's first part stopped, or done and its rest stopped from where
-// it left; the arm the bit picks stopped; a call to a routine stopped on the
+// A region's run stopped at `x` at `fuel`, at the valuation, from `before`,
+// straight and in pass position (`Body::Stops`, `Body::PassStops`): a
+// sequence's first part stopped, or done and its rest stopped from where it
+// left; the arm the bit picks stopped; a call to a routine stopped on the
 // valuation's words at its arguments; a loop's passes stopped, a loop out of
-// fuel being `x.ZeroAt()`; an exit with the word at its status, `x.Exits`. A
-// leaf never stops.
+// fuel being `x.ZeroAt()`; an exit with the word at its status, `x.Exits`,
+// in either position. A leaf of either kind never stops.
+record StopsReadings { straight: Valuation() → Nat → Now → Type, in_pass: Valuation() → Nat → Now → Type }
+
+fn Body::stops_readings(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat) →
+    StopsReadings {
+    match body {
+        Leaf(_) => StopsReadings(λ (values: Valuation()) (fuel: Nat) (before: Now) => False, λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+        Seq(first, rest) => StopsReadings(
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => first.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, before) ∨
+                Exists<Now>(λ mid => first.Holds(spans, blocks, values, answers, spare, before, mid) ∧
+                    rest.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, mid)),
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => first.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, before) ∨
+                Exists<Now>(λ mid => first.Holds(spans, blocks, values, answers, spare, before, mid) ∧
+                    rest.stops_readings(spans, blocks, answers, goes, x, spare).in_pass(values, fuel, mid))),
+        Branch(condition, yes, no) => StopsReadings(
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => match values(1, condition).head_bit() {
+                True => yes.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, before),
+                False => no.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, before),
+            },
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => match values(1, condition).head_bit() {
+                True => yes.stops_readings(spans, blocks, answers, goes, x, spare).in_pass(values, fuel, before),
+                False => no.stops_readings(spans, blocks, answers, goes, x, spare).in_pass(values, fuel, before),
+            }),
+        Call(callee, arguments, _) => StopsReadings(
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => Exists<List<Value>>(λ args =>
+                (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)),
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+        Loop(inputs, parameters, inner, _) => StopsReadings(
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => PassesStop(λ (v: Valuation()) (from: Now) (again: Bool) (carried: List<BitVec(64)>) (to: Now) =>
+                    inner.PassHolds(spans, blocks, v, answers, spare, from, again, carried, to),
+                inner.stops_readings(spans, blocks, answers, goes, x, spare).in_pass, parameters, x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before),
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+        Sys(_) => StopsReadings(λ (values: Valuation()) (fuel: Nat) (before: Now) => False, λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+        Exit(status) => StopsReadings(λ (values: Valuation()) (fuel: Nat) (before: Now) => x.Exits(values(64, status), before.io),
+            λ (values: Valuation()) (fuel: Nat) (before: Now) => x.Exits(values(64, status), before.io)),
+        Again(_) => StopsReadings(λ (values: Valuation()) (fuel: Nat) (before: Now) => False, λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+        Leave(_) => StopsReadings(λ (values: Valuation()) (fuel: Nat) (before: Now) => False, λ (values: Valuation()) (fuel: Nat) (before: Now) => False),
+    }
+}
+
 fn Body::Stops(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat,
     fuel: Nat, before: Now) → Type {
-    match body {
-        Leaf(_) => False,
-        Seq(first, rest) => first.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before) ∨
-            Exists<Now>(λ mid => first.Holds(spans, blocks, values, answers, spare, before, mid) ∧
-                rest.Stops(spans, blocks, values, answers, goes, x, spare, fuel, mid)),
-        Branch(condition, yes, no) => match values(1, condition).head_bit() {
-            True => yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-            False => no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-        },
-        Call(callee, arguments, _) => Exists<List<Value>>(λ args =>
-            (lower_values(spans, args) = words_of(values, typed_ids(arguments))) ∧ goes(callee, args, before.heap, before.io)),
-        Loop(inputs, parameters, inner, exit, next, _) => PassesStop(λ (v: Valuation()) (from: Now) (to: Now) =>
-                inner.Holds(spans, blocks, v, answers, spare, from, to),
-            λ (v: Valuation()) (k: Nat) (from: Now) => inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), parameters, exit, next,
-            x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before),
-        Sys(_) => False,
-        Exit(status) => x.Exits(values(64, status), before.io),
-    }
+    body.stops_readings(spans, blocks, answers, goes, x, spare).straight(values, fuel, before)
+}
+
+fn Body::PassStops(self body: Body, spans: Spans, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), goes: RoutineStops(), x: Stop,
+    spare: Nat, fuel: Nat, before: Now) → Type {
+    body.stops_readings(spans, blocks, answers, goes, x, spare).in_pass(values, fuel, before)
 }
 
 // A call's code: FunctionIR's (`File::emit_call`, lending no buffers),
@@ -3491,52 +3563,94 @@ theorem SysCall::lands_extends(self call: SysCall, spans: Spans, blocks: Blocks,
     }
 }
 
-theorem passes_extend(Pass: Valuation() → Now → Now → Type,
-    grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past), parameters: List<Typed>, exit: Nat,
-    next: List<Typed>, n: Nat): (state: List<BitVec(64)>) → (from: Now) → (final: List<BitVec(64)>) → (to: Now) →
-    PassesHold(Pass, parameters, exit, next, n, state, from, final, to) → Extends(to.io.past, from.io.past) {
+theorem passes_extend(Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type,
+    grows: (v: Valuation()) → (from: Now) → (again: Bool) → (carried: List<BitVec(64)>) → (to: Now) → Pass(v, from, again, carried, to) →
+        Extends(to.io.past, from.io.past),
+    parameters: List<Typed>, n: Nat): (state: List<BitVec(64)>) → (from: Now) → (final: List<BitVec(64)>) → (to: Now) →
+    PassesHold(Pass, parameters, n, state, from, final, to) → Extends(to.io.past, from.io.past) {
     match n {
         Zero => λ state from final to never => false_elim(never),
         Succ(m) => λ state from final to h => {
             let v = h.witness;
-            let mid = h.proof.right.witness;
-            let first = grows(v, from, mid, h.proof.right.proof.left);
-            (match v(1, exit).head_bit() as λ b => (match b {
-                True => (final = words_of(v, typed_ids(next))) ∧ (to = mid),
-                False => PassesHold(Pass, parameters, exit, next, m, words_of(v, typed_ids(next)), mid, final, to),
+            let again = h.proof.right.witness;
+            let carried = h.proof.right.proof.witness;
+            let mid = h.proof.right.proof.proof.witness;
+            let first = grows(v, from, again, carried, mid, h.proof.right.proof.proof.proof.left);
+            (match again as λ g => (match g as λ _ => Type {
+                True => PassesHold(Pass, parameters, m, carried, mid, final, to),
+                False => (final = carried) ∧ (to = mid),
             }) → Extends(to.io.past, from.io.past) {
-                True => λ done => j(sym(done.right), λ x _ => Extends(x.io.past, from.io.past), first),
-                False => λ later => extends_trans(to.io.past, mid.io.past, from.io.past,
-                    passes_extend(Pass, grows, parameters, exit, next, m, words_of(v, typed_ids(next)), mid, final, to, later), first),
-            })(h.proof.right.proof.right)
+                True => λ later => extends_trans(to.io.past, mid.io.past, from.io.past,
+                    passes_extend(Pass, grows, parameters, m, carried, mid, final, to, later), first),
+                False => λ done => j(sym(done.right), λ x _ => Extends(x.io.past, from.io.past), first),
+            })(h.proof.right.proof.proof.proof.right)
         },
+    }
+}
+
+// A region's facts put its world after at the end of its world before, in
+// both readings.
+fn Body::ReadingsExtend(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), spare: Nat) → Type {
+    ((values: Valuation()) → (before, after: Now) → body.Holds(spans, blocks, values, answers, spare, before, after) →
+        Extends(after.io.past, before.io.past)) ∧
+    ((values: Valuation()) → (before: Now) → (again: Bool) → (carried: List<BitVec(64)>) → (after: Now) →
+        body.PassHolds(spans, blocks, values, answers, spare, before, again, carried, after) → Extends(after.io.past, before.io.past))
+}
+
+theorem Body::readings_extend(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), spare: Nat):
+    body.ReadingsExtend(spans, blocks, answers, spare) {
+    match body {
+        Leaf(_) => ⟨λ values before after h => j(sym(h.right), λ w _ => Extends(w.past, before.io.past), extends_refl(before.io.past)),
+            λ values before again carried after never => false_elim(never)⟩,
+        Seq(first, rest) => {
+            let f = first.readings_extend(spans, blocks, answers, grows, spare);
+            let r = rest.readings_extend(spans, blocks, answers, grows, spare);
+            ⟨λ values before after h => extends_trans(after.io.past, h.witness.io.past, before.io.past, r.left(values, h.witness, after, h.proof.left.right),
+                    f.left(values, before, h.witness, h.proof.left.left)),
+                λ values before again carried after h => extends_trans(after.io.past, h.witness.io.past, before.io.past,
+                    r.right(values, h.witness, again, carried, after, h.proof.left.right), f.left(values, before, h.witness, h.proof.left.left))⟩
+        },
+        Branch(condition, yes, no) => {
+            let y = yes.readings_extend(spans, blocks, answers, grows, spare);
+            let n = no.readings_extend(spans, blocks, answers, grows, spare);
+            ⟨λ values before after => (match values(1, condition).head_bit() as λ b => (match b {
+                    True => yes.Holds(spans, blocks, values, answers, spare, before, after),
+                    False => no.Holds(spans, blocks, values, answers, spare, before, after),
+                }) → Extends(after.io.past, before.io.past) {
+                    True => λ h => y.left(values, before, after, h),
+                    False => λ h => n.left(values, before, after, h),
+                }),
+                λ values before again carried after => (match values(1, condition).head_bit() as λ b => (match b {
+                    True => yes.PassHolds(spans, blocks, values, answers, spare, before, again, carried, after),
+                    False => no.PassHolds(spans, blocks, values, answers, spare, before, again, carried, after),
+                }) → Extends(after.io.past, before.io.past) {
+                    True => λ h => y.right(values, before, again, carried, after, h),
+                    False => λ h => n.right(values, before, again, carried, after, h),
+                })⟩
+        },
+        Call(callee, arguments, results) => ⟨λ values before after h => j(h.proof.proof.right.right, λ w _ => Extends(w.past, before.io.past),
+                grows(callee, h.witness, before.heap, before.io, h.proof.witness, h.proof.proof.left)),
+            λ values before again carried after never => false_elim(never)⟩,
+        Loop(inputs, parameters, inner, outputs) => {
+            let i = inner.readings_extend(spans, blocks, answers, grows, spare);
+            ⟨λ values before after h => passes_extend(inner.holds_readings(spans, blocks, answers, spare).in_pass, i.right, parameters, h.witness,
+                    words_of(values, typed_ids(inputs)), before, words_of(values, typed_ids(outputs)), after, h.proof),
+                λ values before again carried after never => false_elim(never)⟩
+        },
+        Sys(call) => ⟨λ values before after h => call.lands_extends(spans, blocks, values, before, after, h),
+            λ values before again carried after never => false_elim(never)⟩,
+        Exit(_) => ⟨λ values before after never => false_elim(never), λ values before again carried after never => false_elim(never)⟩,
+        Again(_) => ⟨λ values before after never => false_elim(never),
+            λ values before again carried after h => j(sym(h.right), λ x _ => Extends(x.io.past, before.io.past), extends_refl(before.io.past))⟩,
+        Leave(_) => ⟨λ values before after never => false_elim(never),
+            λ values before again carried after h => j(sym(h.right), λ x _ => Extends(x.io.past, before.io.past), extends_refl(before.io.past))⟩,
     }
 }
 
 theorem Body::holds_extends(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), spare: Nat):
     (values: Valuation()) → (before, after: Now) → body.Holds(spans, blocks, values, answers, spare, before, after) →
     Extends(after.io.past, before.io.past) {
-    match body {
-        Leaf(_) => λ values before after h => j(sym(h.right), λ w _ => Extends(w.past, before.io.past), extends_refl(before.io.past)),
-        Seq(first, rest) => λ values before after h => extends_trans(after.io.past, h.witness.io.past, before.io.past,
-            rest.holds_extends(spans, blocks, answers, grows, spare, values, h.witness, after, h.proof.left.right),
-            first.holds_extends(spans, blocks, answers, grows, spare, values, before, h.witness, h.proof.left.left)),
-        Branch(condition, yes, no) => λ values before after => (match values(1, condition).head_bit() as λ b => (match b {
-            True => yes.Holds(spans, blocks, values, answers, spare, before, after),
-            False => no.Holds(spans, blocks, values, answers, spare, before, after),
-        }) → Extends(after.io.past, before.io.past) {
-            True => λ h => yes.holds_extends(spans, blocks, answers, grows, spare, values, before, after, h),
-            False => λ h => no.holds_extends(spans, blocks, answers, grows, spare, values, before, after, h),
-        }),
-        Call(callee, arguments, results) => λ values before after h => j(h.proof.proof.right.right, λ w _ => Extends(w.past, before.io.past),
-            grows(callee, h.witness, before.heap, before.io, h.proof.witness, h.proof.proof.left)),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ values before after h => passes_extend(
-            λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to),
-            λ v from to p => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, p), parameters, exit, next, h.witness,
-            words_of(values, typed_ids(inputs)), before, words_of(values, typed_ids(outputs)), after, h.proof),
-        Sys(call) => λ values before after h => call.lands_extends(spans, blocks, values, before, after, h),
-        Exit(_) => λ values before after never => false_elim(never),
-    }
+    (body.readings_extend(spans, blocks, answers, grows, spare)).left
 }
 
 // ---------------------------------------------------------------------------
@@ -4295,25 +4409,89 @@ theorem Stop::exits_extends(self x: Stop, word: BitVec(64), now: Now, exits: x.E
     })(exits)
 }
 
-theorem pass_stop_extends(x: Stop, Pass: Valuation() → Now → Now → Type, PassStops: Valuation() → Nat → Now → Type,
-    grows: (v: Valuation()) → (from, to: Now) → Pass(v, from, to) → Extends(to.io.past, from.io.past),
+theorem pass_stop_extends(x: Stop, Pass: Valuation() → Now → Bool → List<BitVec(64)> → Now → Type, PassStops: Valuation() → Nat → Now → Type,
+    grows: (v: Valuation()) → (from: Now) → (again: Bool) → (carried: List<BitVec(64)>) → (to: Now) → Pass(v, from, again, carried, to) →
+        Extends(to.io.past, from.io.past),
     stops: (v: Valuation()) → (k: Nat) → (from: Now) → PassStops(v, k, from) → Extends(x.world().past, from.io.past),
-    parameters: List<Typed>, exit: Nat, next: List<Typed>, zero: Now → Type, zeroes: (now: Now) → zero(now) → Extends(x.world().past, now.io.past),
+    parameters: List<Typed>, zero: Now → Type, zeroes: (now: Now) → zero(now) → Extends(x.world().past, now.io.past),
     fuel: Nat): (state: List<BitVec(64)>) → (from: Now) →
-    PassesStop(Pass, PassStops, parameters, exit, next, zero, fuel, state, from) → Extends(x.world().past, from.io.past) {
+    PassesStop(Pass, PassStops, parameters, zero, fuel, state, from) → Extends(x.world().past, from.io.past) {
     match fuel {
         Zero => λ state from h => match h.proof.right {
             Inl(going) => stops(h.witness, 0, from, going),
-            Inr(done) => extends_trans(x.world().past, done.witness.io.past, from.io.past, zeroes(done.witness, done.proof.right.right),
-                grows(h.witness, from, done.witness, done.proof.left)),
+            Inr(done) => extends_trans(x.world().past, done.proof.witness.io.past, from.io.past, zeroes(done.proof.witness, done.proof.proof.right),
+                grows(h.witness, from, True, done.witness, done.proof.witness, done.proof.proof.left)),
         },
         Succ(rest) => λ state from h => match h.proof.right {
             Inl(going) => stops(h.witness, Succ(rest), from, going),
-            Inr(done) => extends_trans(x.world().past, done.witness.io.past, from.io.past,
-                pass_stop_extends(x, Pass, PassStops, grows, stops, parameters, exit, next, zero, zeroes, rest,
-                    words_of(h.witness, typed_ids(next)), done.witness, done.proof.right.right),
-                grows(h.witness, from, done.witness, done.proof.left)),
+            Inr(done) => extends_trans(x.world().past, done.proof.witness.io.past, from.io.past,
+                pass_stop_extends(x, Pass, PassStops, grows, stops, parameters, zero, zeroes, rest, done.witness, done.proof.witness, done.proof.proof.right),
+                grows(h.witness, from, True, done.witness, done.proof.witness, done.proof.proof.left)),
         },
+    }
+}
+
+// A stopped region's world is at the end of its world before, in both
+// readings.
+fn Body::StopsExtend(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), goes: RoutineStops(), x: Stop, spare: Nat) → Type {
+    ((values: Valuation()) → (fuel: Nat) → (before: Now) → body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before) →
+        Extends(x.world().past, before.io.past)) ∧
+    ((values: Valuation()) → (fuel: Nat) → (before: Now) → body.PassStops(spans, blocks, values, answers, goes, x, spare, fuel, before) →
+        Extends(x.world().past, before.io.past))
+}
+
+theorem Body::readings_stop_extend(self body: Body, spans: Spans, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers),
+    goes: RoutineStops(), x: Stop, going: GoesExtend(x, goes), spare: Nat): body.StopsExtend(spans, blocks, answers, goes, x, spare) {
+    match body {
+        Leaf(_) => ⟨λ values fuel before never => false_elim(never), λ values fuel before never => false_elim(never)⟩,
+        Seq(first, rest) => {
+            let f = first.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare);
+            let r = rest.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare);
+            ⟨λ values fuel before h => match h {
+                Inl(stopped) => f.left(values, fuel, before, stopped),
+                Inr(done) => extends_trans(x.world().past, done.witness.io.past, before.io.past, r.left(values, fuel, done.witness, done.proof.right),
+                    first.holds_extends(spans, blocks, answers, grows, spare, values, before, done.witness, done.proof.left)),
+            },
+            λ values fuel before h => match h {
+                Inl(stopped) => f.left(values, fuel, before, stopped),
+                Inr(done) => extends_trans(x.world().past, done.witness.io.past, before.io.past, r.right(values, fuel, done.witness, done.proof.right),
+                    first.holds_extends(spans, blocks, answers, grows, spare, values, before, done.witness, done.proof.left)),
+            }⟩
+        },
+        Branch(condition, yes, no) => {
+            let y = yes.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare);
+            let n = no.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare);
+            ⟨λ values fuel before => (match values(1, condition).head_bit() as λ b => (match b {
+                    True => yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                    False => no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                }) → Extends(x.world().past, before.io.past) {
+                    True => λ h => y.left(values, fuel, before, h),
+                    False => λ h => n.left(values, fuel, before, h),
+                }),
+                λ values fuel before => (match values(1, condition).head_bit() as λ b => (match b {
+                    True => yes.PassStops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                    False => no.PassStops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                }) → Extends(x.world().past, before.io.past) {
+                    True => λ h => y.right(values, fuel, before, h),
+                    False => λ h => n.right(values, fuel, before, h),
+                })⟩
+        },
+        Call(callee, arguments, _) => ⟨λ values fuel before h => going(callee, h.witness, before.heap, before.io, h.proof.right),
+            λ values fuel before never => false_elim(never)⟩,
+        Loop(inputs, parameters, inner, _) => {
+            let i = inner.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare);
+            let ih = inner.readings_extend(spans, blocks, answers, grows, spare);
+            ⟨λ values fuel before h => pass_stop_extends(x,
+                    λ (v: Valuation()) (from: Now) (again: Bool) (carried: List<BitVec(64)>) (to: Now) =>
+                        inner.PassHolds(spans, blocks, v, answers, spare, from, again, carried, to),
+                    inner.stops_readings(spans, blocks, answers, goes, x, spare).in_pass, ih.right, i.right,
+                    parameters, x.ZeroAt(), λ now z => x.zero_extends(now, z), fuel, words_of(values, typed_ids(inputs)), before, h),
+                λ values fuel before never => false_elim(never)⟩
+        },
+        Sys(_) => ⟨λ values fuel before never => false_elim(never), λ values fuel before never => false_elim(never)⟩,
+        Exit(status) => ⟨λ values fuel before h => x.exits_extends(values(64, status), before, h), λ values fuel before h => x.exits_extends(values(64, status), before, h)⟩,
+        Again(_) => ⟨λ values fuel before never => false_elim(never), λ values fuel before never => false_elim(never)⟩,
+        Leave(_) => ⟨λ values fuel before never => false_elim(never), λ values fuel before never => false_elim(never)⟩,
     }
 }
 
@@ -4321,31 +4499,7 @@ theorem Body::stops_extends(self body: Body, spans: Spans, blocks: Blocks, answe
     goes: RoutineStops(), x: Stop, going: GoesExtend(x, goes), spare: Nat):
     (values: Valuation()) → (fuel: Nat) → (before: Now) → body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before) →
     Extends(x.world().past, before.io.past) {
-    match body {
-        Leaf(_) => λ values fuel before never => false_elim(never),
-        Seq(first, rest) => λ values fuel before h => match h {
-            Inl(stopped) => first.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, before, stopped),
-            Inr(done) => extends_trans(x.world().past, done.witness.io.past, before.io.past,
-                rest.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, done.witness, done.proof.right),
-                first.holds_extends(spans, blocks, answers, grows, spare, values, before, done.witness, done.proof.left)),
-        },
-        Branch(condition, yes, no) => λ values fuel before => (match values(1, condition).head_bit() as λ b => (match b {
-            True => yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-            False => no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-        }) → Extends(x.world().past, before.io.past) {
-            True => λ h => yes.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, before, h),
-            False => λ h => no.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, before, h),
-        }),
-        Call(callee, arguments, _) => λ values fuel before h => going(callee, h.witness, before.heap, before.io, h.proof.right),
-        Loop(inputs, parameters, inner, exit, next, _) => λ values fuel before h => pass_stop_extends(x,
-            λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to),
-            λ (v: Valuation()) (k: Nat) (from: Now) => inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from),
-            λ v from to p => inner.holds_extends(spans, blocks, answers, grows, spare, v, from, to, p),
-            λ v k from p => inner.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, v, k, from, p),
-            parameters, exit, next, x.ZeroAt(), λ now z => x.zero_extends(now, z), fuel, words_of(values, typed_ids(inputs)), before, h),
-        Sys(_) => λ values fuel before never => false_elim(never),
-        Exit(status) => λ values fuel before h => x.exits_extends(values(64, status), before, h),
-    }
+    (body.readings_stop_extend(spans, blocks, answers, grows, goes, x, going, spare)).left
 }
 
 // ---------------------------------------------------------------------------

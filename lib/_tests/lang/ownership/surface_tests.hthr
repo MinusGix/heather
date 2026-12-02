@@ -380,25 +380,13 @@ fn sum_down_places() → List<function_ir_lower::Place> {
 theorem sum_down_lowers_x86(): lower_ok(sum_down::schema, sum_down::ir, sum_down_places()) = True { refl }
 
 fn copy_span_places() → List<function_ir_lower::Place> {
-    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9),
-     Into(R10),
-     Into(R10), Into(R10), Into(R11), Into(R11), Into(Rax), Into(R10), Into(R11),
-     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
-     Into(R10),
-     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
-     Into(R10), Into(R11)]
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R10), Into(R11), Into(R11), Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R10), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9)]
 }
 
 theorem copy_span_lowers_x86(): lower_ok(copy_span::schema, copy_span::ir, copy_span_places()) = True { refl }
 
 fn count_newlines_places() → List<function_ir_lower::Place> {
-    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8),
-     Into(R9),
-     Into(R9), Into(R9), Into(R10), Into(R11),
-     Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(R9), Into(R10)]
+    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(R9), Into(R9), Into(R10), Into(R11), Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8)]
 }
 
 theorem count_newlines_lowers_x86(): lower_ok(count_newlines_loop::schema, count_newlines_loop::ir, count_newlines_places()) = True { refl }

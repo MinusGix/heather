@@ -151,7 +151,7 @@ while IFS=$'\t' read -r module function symbol entries; do
   (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_start_tests;\n' >> "$probe"
   prefix="${symbol}_native"
   term="compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
-  if ! line=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
+  if ! line=$("$heather" eval --limits dev,cpu=3000,memory=14G -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
     tail -5 "$dir/eval.log" >&2
     line="(evaluation failed: $dir/eval.log)"
     status=1
@@ -175,7 +175,7 @@ print(w % tuple(v[1:]) if "%" in w else w)' "$line")
   routines=""
   case "$line" in
     same*|differs*)
-      if "$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
+      if "$heather" eval --limits dev,cpu=3000,memory=14G -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
           "both_codes${suffix}(${prefix}_lowered(), ${prefix}_placement(), ${prefix}_code())" > "$dir/both.txt" 2>> "$dir/eval.log"; then
         python3 scripts/bytes-level-compare-diff.py "$dir/both.txt" "$dir" "$dir/$symbol.s" > "$dir/routines.txt"
         routines=$(grep -vc ': same' "$dir/routines.txt" || true)
@@ -186,7 +186,7 @@ print(w % tuple(v[1:]) if "%" in w else w)' "$line")
   # The starts asked for, each worded (`start_report`).
   for start in "${starts[@]}"; do
     budget=${start%%:*} argument=${start#*:}
-    if ! sline=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
+    if ! sline=$("$heather" eval --limits dev,cpu=3000,memory=14G -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
         "start_report(${prefix}_lowered(), ${prefix}_placement(), $budget, $argument)" 2>> "$dir/eval.log" | tail -1); then
       sline="(evaluation failed: $dir/eval.log)"
       status=1

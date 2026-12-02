@@ -393,65 +393,49 @@ record PlacedFunction { places: List<Place>, rest: List<Place>, labels: Labels }
 // The function's places, from the old stream at its start; the registers
 // it leaves unused are read off the whole rest of the stream, which is an
 // over-approximation of its own.
-// Labels past the walk's count a function's code may use (a pass's branches
-// take labels the walk does not count).
-fn labels_slack() → Nat { 16 }
+// Which jumps take their short form: the old placement's hints renumbered,
+// none, or the labels given (`lowered_short_first`).
+inductive Hints { Renumbered, NoShort, Given(names: List<Nat>) }
 
 fn no_shorts(header: List<Place>) → List<Place> { header.filter(λ (p: Place) => match p { Short(_) => False, _ => True }) }
 
-fn all_shorts(from, to: Nat) → List<Place> { match to.leb(from) { True => [], False => match to { Zero => [], Succ(k) => all_shorts(from, k) ++ [Short(to)] } } }
-
-// `all_short`: every label of the function's hinted short (the lowering
-// refuses a short jump out of its byte's reach, so the report tries this
-// first and the renumbered hints after).
-fn Function::placed_by(self f: Function, old: List<Place>, labels: Labels, all_short: Bool) → Option<PlacedFunction> {
+fn Function::placed_by(self f: Function, old: List<Place>, labels: Labels, hints: Hints) → Option<PlacedFunction> {
     let s = Scope(f.buffer_homes(), homes_bases(f.buffer_homes()), []);
     let body = placement_body(old);
     match placed_region(s, f.body, body, f.fresh_from(), f.reads(), labels, spare_of(body), 0) {
         None => None,
         Some(made) => {
-            let header: List<Place> = match all_short {
-                False => renamed_header(header_of(old), made.labels),
-                True => no_shorts(header_of(old)) ++ all_shorts(labels.new, made.labels.new + 4 * labels_slack()),
+            let header: List<Place> = match hints {
+                Renumbered => renamed_header(header_of(old), made.labels),
+                NoShort => no_shorts(header_of(old)),
+                Given(names) => no_shorts(header_of(old)) ++ names.map(λ (n: Nat) => Short(n)),
             };
             Some(PlacedFunction(header ++ made.places, made.rest, made.labels))
         },
     }
 }
 
-fn Function::placed(self f: Function, old: List<Place>, labels: Labels) → Option<PlacedFunction> { f.placed_by(old, labels, False) }
+fn Function::placed(self f: Function, old: List<Place>, labels: Labels) → Option<PlacedFunction> { f.placed_by(old, labels, Renumbered) }
 
-fn placed_functions_by(functions: List<Function>, old: List<Place>, labels: Labels, all_short: Bool) → Option<List<Place>> {
+fn placed_functions_by(functions: List<Function>, old: List<Place>, labels: Labels, hints: Hints) → Option<List<Place>> {
     match functions {
         Nil => Some([]),
-        Cons(f, rest) => match f.placed_by(old, labels, all_short) {
+        Cons(f, rest) => match f.placed_by(old, labels, hints) {
             None => None,
-            Some(made) => match placed_functions_by(rest, made.rest, made.labels, all_short) { None => None, Some(more) => Some(made.places ++ more) },
+            Some(made) => match placed_functions_by(rest, made.rest, made.labels, hints) { None => None, Some(more) => Some(made.places ++ more) },
         },
     }
 }
 
-fn placed_functions(functions: List<Function>, old: List<Place>, labels: Labels) → Option<List<Place>> { placed_functions_by(functions, old, labels, False) }
+fn placed_functions(functions: List<Function>, old: List<Place>, labels: Labels) → Option<List<Place>> { placed_functions_by(functions, old, labels, Renumbered) }
 
 // The placement of the translated program: functions in emission order,
 // function 0 first, labels from the count of functions on.
-fn translate_placement_by(functions: List<Function>, placement: List<Place>, all_short: Bool) → Option<List<Place>> {
-    placed_functions_by(functions.rev(), placement, Labels(functions.len(), functions.len(), []), all_short)
+fn translate_placement_by(functions: List<Function>, placement: List<Place>, hints: Hints) → Option<List<Place>> {
+    placed_functions_by(functions.rev(), placement, Labels(functions.len(), functions.len(), []), hints)
 }
 
-fn translate_placement(functions: List<Function>, placement: List<Place>) → Option<List<Place>> { translate_placement_by(functions, placement, False) }
-
-// The program lowered at the placement with every label short where that
-// lowers, else at the renumbered hints.
-fn lowered_short_first(p: Program, functions: List<Function>, placement: List<Place>) → Option<Prog> {
-    match translate_placement_by(functions, placement, True) {
-        None => None,
-        Some(places) => match p.lower(places) {
-            Some(lowered) => Some(lowered),
-            None => match translate_placement(functions, placement) { None => None, Some(more) => p.lower(more) },
-        },
-    }
-}
+fn translate_placement(functions: List<Function>, placement: List<Place>) → Option<List<Place>> { translate_placement_by(functions, placement, Renumbered) }
 
 // ---------------------------------------------------------------------------
 // The report
@@ -530,6 +514,92 @@ fn first_refused(prog: Prog, routines: List<Routine>, k, bound: Nat, placement: 
 // - [4, k]: lowered, but not laid out (k routines emitted).
 // - [5, n]: the same `n` bytes.
 // - [6, old, new, at]: `old` and `new` bytes, first different at `at`.
+// Whether a jump at `here` reaches `target` in its two-byte form.
+fn short_reach(here, target: Nat) → Bool {
+    match (here + 2).leb(target) { True => (target - (here + 2)).leb(127), False => ((here + 2) - target).leb(128) }
+}
+
+fn jump_target(item: Asm) → Option<Nat> {
+    match item { Jcc(_, t) => Some(t), Jmp(t) => Some(t), JccShort(_, t) => Some(t), JmpShort(t) => Some(t), _ => None }
+}
+
+// The labels some jump of the code does not reach in its short form.
+fn far_labels(items: List<Asm>, table: List<Nat>, here: Nat) → List<Nat> {
+    match items {
+        Nil => [],
+        Cons(item, rest) => {
+            let more = far_labels(rest, table, here + asm_len(item));
+            match jump_target(item) { None => more, Some(t) => match short_reach(here, label_at(table, t)) { True => more, False => Cons(t, more) } }
+        },
+    }
+}
+
+fn table_names(table: List<Nat>) → List<Nat> { match table { Nil => [], Cons(n, rest) => match rest { Nil => [], Cons(_, more) => Cons(n, table_names(more)) } } }
+
+// The labels every jump of the code reaches in its short form: shortening
+// a jump only brings the others closer, so they can all be short at once.
+fn short_labels(p: Prog) → List<Nat> {
+    let of = prog_items(p, [], []);
+    let table = label_table(of.items, of.names, 0, []);
+    let far = far_labels(of.items, table, 0);
+    table_names(table).filter(λ (n: Nat) => !mem_nat(n, far))
+}
+
+// The program lowered with every label short where that lowers; else with
+// no jump short, then, a few rounds, with every label short that its jumps
+// all reach so in the code before (shortening a jump only brings the others
+// closer, so each round's code lowers and the set only grows). The old
+// pipeline's planner picks its short jumps by its own measure, and the
+// translated placement's hints are renumbered only where labels match.
+fn shorter(p: Program, functions: List<Function>, placement: List<Place>, code: Prog, rounds: Nat) → Prog {
+    match rounds {
+        Zero => code,
+        Succ(k) => match translate_placement_by(functions, placement, Given(short_labels(code))) {
+            None => code,
+            Some(shorted) => match p.lower(shorted) { None => code, Some(lowered) => shorter(p, functions, placement, lowered, k) },
+        },
+    }
+}
+
+fn all_labels(p: Prog) → List<Nat> { let of = prog_items(p, [], []); table_names(label_table(of.items, of.names, 0, [])) }
+
+fn lowered_short_first(p: Program, functions: List<Function>, placement: List<Place>) → Option<Prog> {
+    match translate_placement_by(functions, placement, NoShort) {
+        None => None,
+        Some(places) => match p.lower(places) {
+            None => None,
+            Some(near) => match translate_placement_by(functions, placement, Given(all_labels(near))) {
+                None => Some(shorter(p, functions, placement, near, 3)),
+                Some(all) => match p.lower(all) { Some(lowered) => Some(lowered), None => Some(shorter(p, functions, placement, near, 3)) },
+            },
+        },
+    }
+}
+
+// The report with fewer lowerings, for a program whose evaluation does not
+// fit the repeated ones (`HEATHER_COMPARE_LIGHT=1`): no jump short, then one
+// round of the labels every jump reaches in a byte. [3] refused; [6, old,
+// near, new] the old code's bytes, the new code's with no short jump, and
+// with the round's.
+fn compare_report_light(functions: List<Function>, counts: List<Nat>, placement: List<Place>, code: Prog) → List<Nat> {
+    match translate_program(functions) {
+        None => [0],
+        Some(p) => match translate_placement_by(functions, placement, NoShort) {
+            None => [1],
+            Some(places) => match p.lower(places) {
+                None => [3],
+                Some(near) => match translate_placement_by(functions, placement, Given(short_labels(near))) {
+                    None => [1],
+                    Some(shorted) => match p.lower(shorted) {
+                        None => [6, prog_bytes(code).len(), prog_bytes(near).len(), prog_bytes(near).len()],
+                        Some(lowered) => [6, prog_bytes(code).len(), prog_bytes(near).len(), prog_bytes(lowered).len()],
+                    },
+                },
+            },
+        },
+    }
+}
+
 // The report for a program `translated` stands for (`--deep`: the probe's
 // translation of a recursion, below).
 fn compare_report_of(translated: Option<Program>, functions: List<Function>, placement: List<Place>, code: Prog) → List<Nat> {
@@ -592,6 +662,46 @@ fn instrs_refused(saves: Nat, prog: Prog, file: File, instrs: List<Instr>, place
     }
 }
 
+// A pass's refusal, as `Body::emit_pass` lays it out (30 a sequence, 31 a
+// branch: 9 no test, 0 the first arm laid out, 1 the second; 32 a leaf
+// that goes on whose moves are refused, 33 one that leaves, 34 another
+// region in pass position).
+fn Body::refused_pass(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, lp: LoopTo, last: Bool, prog: Prog, file: File,
+    placement: List<Place>, names: Nat) → List<Nat> {
+    match body {
+        Seq(first, rest) => match first.emit(saves, slots, short, bound, spare, prog, file, placement, names) {
+            None => [30, 0],
+            Some(done) => [30, 1] ++ rest.refused_pass(saves, slots, short, bound, spare, lp, last, done.prog, done.file, done.placement, done.names),
+        },
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => [31, 9, condition],
+            Some(tested) => match yes.leaves_bare(file.know(Truth(condition)), saves, lp) {
+                True => [31, 2] ++ no.refused_pass(saves, slots, short, bound, spare, lp, last, prog, file.know(Falsity(condition)), placement, names + 1),
+                False => match no.leaves_bare(file.know(Falsity(condition)), saves, lp) {
+                    True => [31, 3] ++ yes.refused_pass(saves, slots, short, bound, spare, lp, last, prog, file.know(Truth(condition)), placement, names + 1),
+                    False => match yes.ends_leaving() && !no.ends_leaving() {
+                        False => match yes.emit_pass(CallGuards::none(), saves, slots, short, bound, spare, lp, False, prog, file.know(Truth(condition)), placement,
+                            names + 1) {
+                            None => [31, 0] ++ yes.refused_pass(saves, slots, short, bound, spare, lp, False, prog, file.know(Truth(condition)), placement, names + 1),
+                            Some(left) => [31, 1] ++ no.refused_pass(saves, slots, short, bound, spare, lp, last, left.prog, file.know(Falsity(condition)),
+                                left.placement, left.names),
+                        },
+                        True => match no.emit_pass(CallGuards::none(), saves, slots, short, bound, spare, lp, False, prog, file.know(Falsity(condition)), placement,
+                            names + 1) {
+                            None => [31, 4] ++ no.refused_pass(saves, slots, short, bound, spare, lp, False, prog, file.know(Falsity(condition)), placement, names + 1),
+                            Some(left) => [31, 5] ++ yes.refused_pass(saves, slots, short, bound, spare, lp, last, left.prog, file.know(Truth(condition)),
+                                left.placement, left.names),
+                        },
+                    },
+                },
+            },
+        },
+        Again(next) => [32] ++ typed_ids(next),
+        Leave(values) => [33] ++ typed_ids(values),
+        _ => [34],
+    }
+}
+
 fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) →
     List<Nat> {
     match body {
@@ -617,7 +727,8 @@ fn Body::refused(self body: Body, saves, slots: Nat, short: List<Nat>, bound, sp
                 None => [13, 8],
                 Some(entry) => match inner.emit_pass(CallGuards::none(), saves, slots, short, bound, spare, LoopTo(taken.registers, names + 1, names + 2), True,
                     plain_head(prog, entry.code, names), entry.head, taken.rest, names + 2) {
-                    None => [13, 0],
+                    None => [13, 0] ++ inner.refused_pass(saves, slots, short, bound, spare, LoopTo(taken.registers, names + 1, names + 2), True,
+                        plain_head(prog, entry.code, names), entry.head, taken.rest, names + 2),
                     Some(_) => [13, 9],
                 },
             },
