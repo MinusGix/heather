@@ -1,10 +1,10 @@
 ---
 title: have's right-hand side sees a let-shadowed name as the outer binding; the kernel rejects with a bare HeadMismatch
-status: open
+status: closed
 labels: [frontend,elaboration,diagnostics]
 area: language
 created: 2026-09-30
-updated: 2026-09-30
+updated: 2026-12-02
 ---
 
 A `have` whose right-hand side names a variable that an earlier `let` has
@@ -34,3 +34,7 @@ Found 2026-09-30 in the R2 round of native-stack-refactor: a parameter
 `fields_tail_runs`; renamed to `codes` there.
 Expected: `have` elaborates its right-hand side in the scope that includes
 earlier `let`s, as `let` does, and so refuses at the argument.
+
+## Log
+
+- 2026-12-02: No longer reproduces on master 1cedcd4: the issue's `t_shadow4` is refused at the argument ("this has type `Nat`, but `Box` is expected here"), as a `let` is. Block elaboration now goes through `statements::elaborate`, which builds the `let` aliases into the context and hands that same context to `elaborate_have`, so the right-hand side sees the shadow; the fix landed with that restructuring, not in a commit of its own. Pinned by `a_have_sees_the_lets_before_it` in crates/elab/tests/have.rs: theorem and fn bodies, an annotated `have`, a `have` after a `have`, a recursive fn (the measure pass), a match-bound shadow, and a positive control (`let c = d; have done = same_box(c)` proves `d.v = d.v`).
