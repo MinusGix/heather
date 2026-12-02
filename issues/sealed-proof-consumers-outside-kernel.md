@@ -1,10 +1,10 @@
 ---
 title: Let the run machine, unfold and motive synthesis see a sealed theorem proof
-status: open
+status: closed
 labels: [kernel,elaboration,tactics]
 area: language
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 A theorem whose statement carries data keeps a sealed proof that the
@@ -57,3 +57,7 @@ opens the way the kernel does (`heather_kernel::unseal`), or an opened
 proof's edit would not re-elaborate the item that depended on it; the
 untrusted evaluator needs that least, since nothing it answers is trusted
 without a check.
+
+## Log
+
+- 2026-12-02: Closed (docs/kernel/theorem-witness-unfolding-design.md §6). (1) The untrusted evaluator runs a sealed theorem's call by its proof (`Machine::body`); it forces a call only where its value is asked for, so a proof only passed along is never run. The erased proof is wrapped in `Code::Opened`, and `Session::run` reports the run's openings to the caller's thread with `unseal::observe`. `HEATHER_READ_TRACE=1` on a witness read shows no fallback; `HEATHER_READS=check` agrees (crates/run/tests/sealed.rs, crates/cli/tests/eval.rs). (3) Goal-motive synthesis compares a candidate that misses the scrutinee as written with the scrutinee opened when it is a sealed theorem call (`reduce::unseal_eliminated`, recorded): the match being elaborated is the elimination. The probe passes with a negative control (lib/_tests/std/core/match_sealed_scrutinee_tests.hthr), and with `Nat::le_dec` temporarily a theorem `nat` checks. (2) Declined by design: `unfold`/`body` would hand out the proof where no elimination is stuck on it (not convertible to the call, and unrecorded once copied into a declaration). The refusal now says to `whnf` an elimination of the call, which opens it (tactic_tests.hthr `nine_witness`, `nine_unfolded`). The deciders stay `fn`s on design §7's other grounds.
