@@ -196,6 +196,41 @@ fn shift_composition() {
     }
 }
 
+/// `unshift_local` is `shift_local`'s inverse, and a `ShiftMemoScope` (one
+/// shared-node memo per renumbering across calls) changes no result: the
+/// same shifts and unshifts, run twice inside a scope so that the second
+/// run answers from the first one's entries, build the terms they build
+/// outside it (issues/exists-chain-projection-types-copied.md).
+#[test]
+fn unshift_and_scoped_shift_memo() {
+    use heather_kernel::subst::ShiftMemoScope;
+    heather_kernel::checks::set_skip_verification(heather_kernel::checks::SkipVerification::Full);
+    for seed in 0..CASES {
+        let mut r = Rng::new(seed ^ 0x2545f4914f6cdd1d);
+        let sc = gen_scope(&mut r);
+        let t = gen_term(&sc, &mut r, BUDGET);
+        let ty = gen_type(&sc, &mut r, BUDGET);
+        for by in 1..4 {
+            law!(seed, t.shift_local(by).unshift_local(by), Some((*t).clone()));
+            law!(seed, ty.shift_local(by).unshift_local(by), Some((*ty).clone()));
+        }
+        // Mentioning the innermost local, `t` cannot be scoped outside it.
+        let mentions = Term::AppAt { fun: Rc::clone(&t), arg: Rc::new(Term::Var(LocalVar(0))) };
+        law!(seed, mentions.unshift_local(1), None);
+        let plain = (t.shift_local(1), t.shift_local(2), ty.shift_local(1), t.shift_local(1).unshift_local(1));
+        let scope = ShiftMemoScope::enter();
+        for _ in 0..2 {
+            law!(seed, t.shift_local(1), plain.0);
+            law!(seed, t.shift_local(2), plain.1);
+            law!(seed, ty.shift_local(1), plain.2);
+            law!(seed, t.shift_local(1).unshift_local(1), plain.3);
+            // A failing strengthening keeps nothing that a later one reads.
+            law!(seed, mentions.unshift_local(1), None);
+        }
+        drop(scope);
+    }
+}
+
 /// The two operations the derived `DVec` schemas are built from
 /// (`term::dvec_succ_parts`, `term::dnth`), against the substitution they
 /// abbreviate: `t.inst_top(k, s)` is `t[id_Γ↑ᵏ, s/x]`, for `t` in `Γ, x` and

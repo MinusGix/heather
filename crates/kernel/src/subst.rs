@@ -136,7 +136,9 @@
 //! entry and changes nothing else, so the memo changes allocation and work,
 //! never syntax. Each entry holds a keep-alive clone of its key, so an
 //! address cannot be reused while the memo lives; the entries are dropped
-//! when the call returns.
+//! when the call returns — unless a [`ShiftMemoScope`] is open, which keeps
+//! a local shift's memo (and its inverse's) from one call to the next, for
+//! the same reason one call keeps it from one path to the next.
 //! A `Var` leaf is shared by construction ([`Term::var_rc`]), so the memo
 //! is never asked about one. What it becomes is the mapper's own node for
 //! that payload at that depth ([`Mapper::local_var`], [`Lifted`]): one node
@@ -1457,8 +1459,12 @@ thread_local! {
 /// scope holds it. What the scope costs is that keep-alive: the entries live
 /// until it closes (a table past [`SHIFT_MEMO_CAP`] entries is not kept),
 /// so the elaborator opens one per declaration body. A scope changes which
-/// nodes a result is built from, never its syntax.
-pub struct ShiftMemoScope(());
+/// nodes a result is built from, never its syntax, and debug builds re-walk
+/// a sample of its hits as they do the per-call memo's.
+///
+/// The frames are per thread, so the guard is not `Send`: it closes the
+/// frame it opened.
+pub struct ShiftMemoScope(std::marker::PhantomData<*const ()>);
 
 /// The most shared-node entries one renumbering's memo keeps between calls:
 /// a bound on what a scope retains, far above what a chain that needs the
@@ -1468,7 +1474,7 @@ const SHIFT_MEMO_CAP: usize = 1 << 18;
 impl ShiftMemoScope {
     pub fn enter() -> ShiftMemoScope {
         SHIFT_MEMOS.with(|s| s.borrow_mut().push(Vec::new()));
-        ShiftMemoScope(())
+        ShiftMemoScope(std::marker::PhantomData)
     }
 
     fn take(op: Weakening) -> NodeMemo {
@@ -3698,4 +3704,3 @@ pub fn local_bound(t: &Rc<Term>) -> u32 {
 pub fn local_bound_ty(t: &Rc<Type>) -> u32 {
     bounds::type_captures(t)
 }
-

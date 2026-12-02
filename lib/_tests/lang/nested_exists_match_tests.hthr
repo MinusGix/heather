@@ -42,6 +42,41 @@ theorem chain(a: Nat): ∃ m: Nat, ∃ k: Nat, m = k + 1 {
     }
 }
 
+// Twenty-four levels by projections. Each `step(q.witness)` has type
+// `∃ m: Nat, m = q.witness + 1`, so the named projection
+// `Exists#proj(Nat, P, s)` holds the previous witness twice: in the receiver
+// `s` and under `P`'s binder (issues/exists-chain-projection-types-copied.md).
+// Shared by the elaborator's shifts and compared as one closure by the
+// kernel, the chain is linear; copied apart, it cost twice as much per level,
+// and sixteen levels ran the kernel out of fuel.
+theorem let_chain(a: Nat): ∃ m: Nat, ∃ k: Nat, m = k + 1 {
+    let q1 = step(a);
+    let q2 = step(q1.witness);
+    let q3 = step(q2.witness);
+    let q4 = step(q3.witness);
+    let q5 = step(q4.witness);
+    let q6 = step(q5.witness);
+    let q7 = step(q6.witness);
+    let q8 = step(q7.witness);
+    let q9 = step(q8.witness);
+    let q10 = step(q9.witness);
+    let q11 = step(q10.witness);
+    let q12 = step(q11.witness);
+    let q13 = step(q12.witness);
+    let q14 = step(q13.witness);
+    let q15 = step(q14.witness);
+    let q16 = step(q15.witness);
+    let q17 = step(q16.witness);
+    let q18 = step(q17.witness);
+    let q19 = step(q18.witness);
+    let q20 = step(q19.witness);
+    let q21 = step(q20.witness);
+    let q22 = step(q21.witness);
+    let q23 = step(q22.witness);
+    let q24 = step(q23.witness);
+    Exists(q24.witness, Exists(q23.witness, q24.proof))
+}
+
 // A scrutinee that computes to a literal: the aliased field δ-reduces to
 // the value it holds.
 fn three() → ∃ m: Nat, m = 3 { Exists(3, refl) }
