@@ -51,6 +51,7 @@ impl<K: Copy + Eq + std::hash::Hash, V> FewMap<K, V> {
         self.many.get(key)
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn contains_key(&self, key: &K) -> bool {
         self.get(key).is_some()

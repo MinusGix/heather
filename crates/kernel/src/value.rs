@@ -375,10 +375,12 @@ pub struct ValueArena<'v> {
     /// ([`ValueArena::memo_closed`]); kept, like a closure's own memo, for
     /// the query, and alive by the same argument as `transducers`' keys.
     closed_values: RefCell<PtrMap<CloId, &'v Val<'v>>>,
+    closed_any: Cell<bool>,
     /// The former a closed type annotation unfolds to, by the annotation's
     /// syntax ([`ValueArena::memo_former`]). The entry holds the syntax, so
     /// the address it is keyed on stays that annotation's.
     closed_formers: RefCell<PtrMap<(usize, u32, u32), (Rc<Type>, &'v VTy<'v>)>>,
+    former_any: Cell<bool>,
     /// Whether each element type satisfies the bit criterion, and with what
     /// injections (`docs/kernel/native-bitvector-values-design.md` §3.1), by the
     /// element closure's identity. Decided once per type, beside the fold
@@ -945,7 +947,9 @@ impl<'v> ValueArena<'v> {
             fold_classes: RefCell::new(PtrMap::default()),
             probe_depth: Cell::new(0),
             closed_values: RefCell::new(PtrMap::default()),
+            closed_any: Cell::new(false),
             closed_formers: RefCell::new(PtrMap::default()),
+            former_any: Cell::new(false),
             bit_types: RefCell::new(PtrMap::default()),
             bit_tys: Region::new(),
             transducers: RefCell::new(PtrMap::default()),
@@ -981,7 +985,9 @@ impl<'v> ValueArena<'v> {
                 fold_classes: RefCell::new(PtrMap::default()),
                 probe_depth: Cell::new(0),
                 closed_values: RefCell::new(PtrMap::default()),
+                closed_any: Cell::new(false),
                 closed_formers: RefCell::new(PtrMap::default()),
+                former_any: Cell::new(false),
                 bit_types: RefCell::new(PtrMap::default()),
                 bit_tys: Region::new(),
                 transducers: RefCell::new(PtrMap::default()),
@@ -1284,17 +1290,22 @@ impl<'v> ValueArena<'v> {
     /// `ofNat(0x89)` — is recomputed at every unfolding, the closure being
     /// allocated afresh over each call's arguments. A bare variable is never
     /// closed, and is skipped before the footprint is asked.
+    #[inline]
     pub fn memo_closed(&self, clo: &'v TmClo<'v>) -> Option<&'v Val<'v>> {
-        let table = self.closed_values.borrow();
-        if table.is_empty() {
+        if !self.closed_any.get() {
             return None;
         }
         let key = Self::closed_key(clo)?;
-        table.get(&key).copied()
+        self.closed_values.borrow().get(&key).copied()
     }
 
+    #[inline]
     pub fn cache_closed(&self, clo: &'v TmClo<'v>, value: &'v Val<'v>) {
+        if !matches!(clo, TmClo::Syn { .. }) {
+            return;
+        }
         if let Some(key) = Self::closed_key(clo) {
+            self.closed_any.set(true);
             self.closed_values.borrow_mut().entry(key).or_insert(value);
         }
     }
@@ -1308,17 +1319,19 @@ impl<'v> ValueArena<'v> {
     /// at every constructor a computation builds. The same argument as
     /// [`ValueArena::memo_closed`]: a closed type denotes one former
     /// wherever it is read.
+    #[inline]
     pub(crate) fn memo_former(&self, ty: &Rc<Type>, env: &Env<'v>) -> Option<&'v VTy<'v>> {
-        let table = self.closed_formers.borrow();
-        if table.is_empty() {
+        if !self.former_any.get() {
             return None;
         }
         let key = Self::former_key(ty, env)?;
-        table.get(&key).map(|(_, former)| *former)
+        self.closed_formers.borrow().get(&key).map(|(_, former)| *former)
     }
 
+    #[inline]
     pub(crate) fn cache_former(&self, ty: &Rc<Type>, env: &Env<'v>, former: &'v VTy<'v>) {
         if let Some(key) = Self::former_key(ty, env) {
+            self.former_any.set(true);
             self.closed_formers.borrow_mut().entry(key).or_insert_with(|| (Rc::clone(ty), former));
         }
     }

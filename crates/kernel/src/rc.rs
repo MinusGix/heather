@@ -159,6 +159,29 @@ impl Head {
         self.global.store(bound, Ordering::Relaxed);
         self.state.fetch_or(GLOBAL, Ordering::Release);
     }
+
+    /// Fast negative filter for structural equality: returns `false` if both
+    /// heads already carry a summary that disagrees, proving the two nodes
+    /// cannot be equal without inspecting their children or touching `PairMemo`.
+    #[inline(always)]
+    pub(crate) fn could_be_equal(&self, other: &Head) -> bool {
+        let a = self.state.load(Ordering::Acquire);
+        let b = other.state.load(Ordering::Acquire);
+        if (a & b & LOCAL) != 0 {
+            if ((a ^ b) & (HAS_WK | USES)) != 0 {
+                return false;
+            }
+            if self.bound.load(Ordering::Relaxed) != other.bound.load(Ordering::Relaxed) {
+                return false;
+            }
+        }
+        if (a & b & GLOBAL) != 0
+            && self.global.load(Ordering::Relaxed) != other.global.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        true
+    }
 }
 
 impl<T> Rc<T> {
