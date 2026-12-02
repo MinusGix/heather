@@ -427,6 +427,15 @@ inductive Req {
     // the goal's scope is left out, not refused. Refused with `omega`'s own
     // message.
     Arith(goal: Handle, facts: List<Expr>),
+    // A proof of the equation `goal` by the elaborator's `ring`: a
+    // commutative-ring identity at `Nat` or `Int` (`(a + b) * c = a * c +
+    // b * c`), combining those of `facts` that are equations at the goal's
+    // carrier as `ring(h, …)` combines its arguments. The second decider of
+    // grind's theory exchange (docs/tactics/grind-design.md §17.1). A fact
+    // that is no equation at the goal's carrier, mentions an unsolved hole,
+    // or lives below the goal's scope is left out, not refused. Refused with
+    // `ring`'s own message.
+    RingEq(goal: Handle, facts: List<Expr>),
 }
 
 // What the solver found (`Sat`).
@@ -482,6 +491,7 @@ fn Resp(r: Req) → Type {
         Branches(_, _) => Checked<Split>,
         Closed(_) => Bool,
         Arith(_, _) => Checked<Handle>,
+        RingEq(_, _) => Checked<Handle>,
     }
 }
 
@@ -517,6 +527,8 @@ fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
 fn hole_free(e: Expr) → Tac<Bool> { ask(Closed(e)) }
 // A proof of `goal` by `omega` (`Arith`), with `facts` beside the locals.
 fn arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Arith(goal, facts)) }
+// A proof of the equation `goal` by `ring` (`RingEq`), combining `facts`.
+fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -671,6 +683,7 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Branches(_, _) => match a { ASplit(c) => Fits(c), _ => Mismatch },
         Closed(_) => match a { ABool(b) => Fits(b), _ => Mismatch },
         Arith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        RingEq(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1103,6 +1116,7 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Branches(_, _) => 39,
             Closed(_) => 40,
             Arith(_, _) => 41,
+            RingEq(_, _) => 42,
         },
     }
 }
@@ -1162,6 +1176,7 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Arms(h) => h.id,
             Synth(goal) => goal.id,
             Arith(goal, _) => goal.id,
+            RingEq(goal, _) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
             Unfold(h) => h.id,
@@ -1190,9 +1205,10 @@ fn host_split_id(t: Tac<Expr>) → Nat {
     match t { Pure(_) => 0, Ask(r, _) => match r { Close(s, _) => s, _ => 0 } }
 }
 
-// `Close`'s proofs, `Simp`'s laws and `Arith`'s facts, read one at a time.
+// `Close`'s proofs, `Simp`'s laws, and `Arith`'s and `RingEq`'s facts, read
+// one at a time.
 fn host_proofs(t: Tac<Expr>) → List<Expr> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, _ => [] } }
 }
 
 fn exprs_len(es: List<Expr>) → Nat { match es { Nil => 0, Cons(_, rest) => exprs_len(rest) + 1 } }

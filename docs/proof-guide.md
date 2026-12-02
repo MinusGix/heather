@@ -123,7 +123,9 @@ Prefer these over hand-written `j` motives:
   graph's `Nat`/`Int` equations reach `omega` (for the goal and for a
   lemma's order premise), and `omega`-proved equalities between arguments
   come back for congruence (`f(a) = f(b)` from `a <= b`, `b <= a`;
-  grind-design §17).
+  grind-design §17). Where `ring` is loaded too, an argument pair with a
+  product that `omega` does not prove is asked of `ring`
+  (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,

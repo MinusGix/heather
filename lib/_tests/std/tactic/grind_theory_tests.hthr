@@ -58,3 +58,9 @@ theorem order_cong_report(f: Nat → Nat, a, b: Nat, ab: a <= b, ba: b <= a): f(
 fn bump(b: Bool, x: Nat) → Nat { match b { True => x + 1, False => x } }
 
 theorem split_then_omega(f: Nat → Nat, b: Bool, x: Nat): f(bump(b, x) + bump(b.not(), x)) = f(2 * x + 1) { by grind_split([], []) }
+
+// Without `ring` loaded (this module does not import it), the exchange has
+// `omega` alone: the distributive pair is refused (a product of two
+// variables), and the two sides stay apart (grind_ring_tests closes it).
+// expect-error: omega: proved neither the goal nor an equation
+theorem distrib_without_ring(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b * c) { by grind() }
