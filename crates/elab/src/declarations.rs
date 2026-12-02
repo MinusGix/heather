@@ -1630,8 +1630,20 @@ impl DeclarationsMut<'_> {
         // A name with two qualifiers (an instance's member,
         // `Le::Judge::verdict`, or a member function's `Pos` fact,
         // `T::f::pos`) splits at its first `::` like any other: the type owns
-        // it, and the declared string is the whole name.
-        let member = split_qual(&decl.name);
+        // it, and the declared string is the whole name. The exception is a
+        // member of a record declared in a type's namespace (`T::R::P`, a
+        // generated `extends` projection or `Pos` rule;
+        // docs/language/surface-records.md §6.4): `T::R` is the type, so the
+        // receiver `r: T::R(…)` reaches `r.P()`.
+        let member = match decl.name.rsplit_once("::") {
+            Some((owner, base))
+                if owner.contains("::")
+                    && NameLookup(self).key_of_kinds(owner, &[NameKind::Inductive]).is_some() =>
+            {
+                Some((owner, base))
+            }
+            _ => split_qual(&decl.name),
+        };
         if let Some((owner, base)) = member {
             // A **type former** owns a namespace too, as of the 2026-08-17
             // carrier widening (docs/language/classes/decide-class-design.md §2): `Le::Decide` is

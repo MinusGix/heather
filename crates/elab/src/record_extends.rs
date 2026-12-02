@@ -19,21 +19,31 @@
 //! so `r.P().f` is `r.f` by β and Σ-β, and every lemma about `P` applies to
 //! `r.P()`.
 //!
-//! Instantiating a parent at the written arguments is a **rename**: the
-//! first slice restricts every argument to one of the record's own type or
-//! value parameters, as `class extends` does (traits-layer1 §7.2).
+//! Instantiating a parent at the written arguments is a **substitution**
+//! (`traits::Ren`, the walk a class's computed index goes through): an
+//! argument that is one of the record's own parameters renames, any other
+//! (`Bounded(n + 1)`, `Pair<Nat>`) is substituted whole. The walk knows the
+//! binders of the parent's field types and of its Σ spine, so a substituted
+//! argument a binder would capture is refused by name rather than captured.
+//!
+//! Last, one evidence rule per inherited `Pos<A>` field, `R::f_positive`,
+//! as the parser declares for a record's own (positivity-evidence-design
+//! §11, §13).
 
 use heather_kernel::rc::Rc;
+use heather_kernel::term::Numeral;
 
 use heather_syntax::{
-    Block, ClassRef, Decl, DeclKind, Expr, ExprKind, FieldDecl, InductiveDecl, Param, ParamOrigin,
-    RecordLitField, Span, Stmt, Ty, TyKind, TyParam, class_ty,
+    Block, ClassRef, Decl, DeclKind, Expr, ExprKind, FieldDecl, InductiveDecl, OpFixity, Param,
+    ParamOrigin, RecordLitField, Span, Ty, TyKind, TyParam, class_ty,
 };
 
 use crate::inductive::{Inductive, InductivesMut, Lineage};
 use crate::names::NameKind;
 use crate::name_lookup::NameLookup;
-use crate::traits::{Classes, Ren, render_expr, render_ty, rename_expr, rename_ty};
+use crate::traits::{
+    Classes, Ren, free_names_of_expr, free_names_of_ty, render_expr, render_ty, rename_expr, rename_ty,
+};
 use crate::{Elaborator, R, err};
 
 /// Records' `extends` part of the elaborator that writes.
@@ -79,24 +89,15 @@ impl RecordsMut<'_> {
         if !d.is_record || d.ctors.len() != 1 {
             return err(format!("`{}` writes `extends`, which only a `record` takes", d.name), d.span);
         }
-        if d.name.contains("::") {
-            return err(
-                format!(
-                    "`{}` is declared in a type's namespace and writes `extends`: its \
-                     projections would be members of a member; declare the composed \
-                     record at the top level",
-                    d.name
-                ),
-                d.span,
-            );
-        }
         let own_params: Vec<&str> =
             d.params.iter().map(String::as_str).chain(d.valparams.iter().map(|p| p.name.as_str())).collect();
         let mut fields: Vec<FieldDecl> = Vec::new();
         let mut owner: Vec<Option<usize>> = Vec::new();
         let mut ancestors: Vec<ClassRef> = Vec::new();
+        // Inherited `Pos<A>` fields, `(field, fact, parent)`, for their rules.
+        let mut positive: Vec<(String, String, String)> = Vec::new();
         for parent in &d.extends {
-            let (pind, rename, key) = self.parent_view(d, parent)?;
+            let (pind, inst, key) = self.parent_view(d, parent)?;
             let at = ClassRef {
                 name: key.clone(),
                 args: parent.args.clone(),
@@ -121,16 +122,24 @@ impl RecordsMut<'_> {
             for a in &pind.ancestors {
                 let a = ClassRef {
                     name: a.name.clone(),
-                    args: a.args.iter().map(|t| rename_ty(&rename, t)).collect(),
-                    index: a.index.iter().map(|e| rename_expr(&rename, e)).collect(),
+                    args: a.args.iter().map(|t| rename_ty(&inst, t)).collect(),
+                    index: a.index.iter().map(|e| rename_expr(&inst, e)).collect(),
                     path: Vec::new(),
                     span: parent.span,
                 };
                 amap.push(add_ancestor(d, &mut ancestors, a)?);
             }
             let me = add_ancestor(d, &mut ancestors, at)?;
-            let qualify = self.qualifier(&pind);
             let ctor = &pind.ctors[0];
+            let pnames: Vec<String> = ctor.fields.iter().map(|(n, _)| n.clone().unwrap_or_default()).collect();
+            for (f, fact) in pnames.iter().zip(pnames.iter().skip(1)) {
+                if *fact == format!("{f}_pos")
+                    && self.names.global(&format!("{key}::{f}_positive")).is_some()
+                    && !positive.iter().any(|(g, ..)| g == f)
+                {
+                    positive.push((f.clone(), fact.clone(), shown(&key).to_string()));
+                }
+            }
             for (k, (name, ty)) in ctor.fields.iter().enumerate() {
                 let name = name.clone().unwrap_or_default();
                 let from = pind.field_owner.get(k).copied().flatten().map_or(me, |i| amap[i]);
@@ -170,10 +179,51 @@ impl RecordsMut<'_> {
                         parent.span,
                     );
                 }
-                let ty = rename_ty(&qualify, &rename_ty(&rename, ty));
-                let default = ctor.defaults.get(k).cloned().flatten().map(|e| {
-                    Box::new(rename_expr(&qualify, &rename_expr(&rename, &e)))
-                });
+                // The parent's earlier fields are binders of its Σ spine.
+                let mark = inst.bind(pnames[..k].iter().cloned());
+                let ty = rename_ty(&inst, ty);
+                let default = ctor.defaults.get(k).cloned().flatten().map(|e| Box::new(rename_expr(&inst, &e)));
+                let captured = inst.take_captured();
+                inst.unbind(mark);
+                if let Some((binder, param)) = captured.first() {
+                    let by = if pnames[..k].contains(binder) {
+                        format!("the field `{binder}` before it binds `{binder}`")
+                    } else {
+                        format!("its type binds `{binder}` around `{param}`")
+                    };
+                    return err(
+                        format!(
+                            "`{}` instantiates `{}`'s `{param}` at an argument that mentions \
+                             `{binder}`, and in field `{name}` {by}: substituted there, the \
+                             argument would be captured; rename `{binder}` on one side",
+                            d.name,
+                            written(&ancestors[me])
+                        ),
+                        parent.span,
+                    );
+                }
+                // In the flattened record the fields before this one are
+                // binders too: one inherited from another parent must not
+                // capture a name this field's type reads free.
+                let mut free = free_names_of_ty(&ty);
+                if let Some(e) = &default {
+                    free.extend(free_names_of_expr(e));
+                }
+                if let Some(x) = free
+                    .iter()
+                    .find(|x| !pnames[..k].contains(x) && fields.iter().any(|g| g.name.as_deref() == Some(x.as_str())))
+                {
+                    return err(
+                        format!(
+                            "field `{name}` of `{}` reads `{x}`, and `{}` already has a field \
+                             `{x}` from another parent, which would capture it in the flattened \
+                             record; hold one parent as a field with `extends … as name`",
+                            written(&ancestors[me]),
+                            d.name
+                        ),
+                        parent.span,
+                    );
+                }
                 fields.push(FieldDecl { name: Some(name), ty, default, span: parent.span });
                 owner.push(Some(from));
             }
@@ -199,17 +249,52 @@ impl RecordsMut<'_> {
         let mut flat = d.clone();
         flat.extends.clear();
         flat.ctors[0].fields = fields;
+        // Every refusal comes before the first declaration is registered: a
+        // refused item leaves nothing behind in the module's delta.
+        if let Some(pos) = positive.first() {
+            self.mentions_every_parameter(d, &flat, pos)?;
+        }
         let lineage = Lineage { ancestors: ancestors.clone(), field_owner: owner };
         InductivesMut(self).elab_inductive_lineage(&flat, Vec::new(), lineage)?;
         for anc in &ancestors {
             let decl = self.projection(d, anc)?;
             self.elab_decl(&decl)?;
         }
+        for (field, fact, _) in &positive {
+            let decl = positive_rule(d, field, fact);
+            self.elab_decl(&decl)?;
+        }
         Ok(())
     }
 
-    /// The parent's declaration, the rename that instantiates it at the
-    /// written arguments, and its declaration key.
+    /// An inherited `Pos<A>` field's rule finds the record's parameters by
+    /// unifying the receiver's type, so each must appear in a field's type —
+    /// the parser's rule for a record's own `Pos` field.
+    fn mentions_every_parameter(&self, d: &InductiveDecl, flat: &InductiveDecl, pos: &(String, String, String)) -> R<()> {
+        let mut free = Vec::new();
+        for f in &flat.ctors[0].fields {
+            free.extend(free_names_of_ty(&f.ty));
+        }
+        let all = d.params.iter().chain(d.valparams.iter().map(|p| &p.name));
+        if let Some(p) = all.into_iter().find(|p| !free.contains(p)) {
+            let (field, _, parent) = pos;
+            return err(
+                format!(
+                    "`{}` inherits the `Pos<A>` field `{field}` from `{parent}`, whose rule \
+                     `0 < r.{field}` finds the parameters by unifying the record's type, and \
+                     `{p}` appears in no field's type: every instantiation of `{}` would be one \
+                     type",
+                    d.name, d.name
+                ),
+                d.span,
+            );
+        }
+        Ok(())
+    }
+
+    /// The parent's declaration, the substitution that instantiates it at
+    /// the written arguments (and re-qualifies the names its field types read
+    /// in its own module's scope), and its declaration key.
     fn parent_view(&self, d: &InductiveDecl, parent: &ClassRef) -> R<(Rc<Inductive>, Ren, String)> {
         let Some(key) = NameLookup(self).key_of_kinds(&parent.name, &[NameKind::Inductive]) else {
             return Err(self.name_miss(
@@ -265,46 +350,54 @@ impl RecordsMut<'_> {
                 parent.span,
             );
         }
-        let restriction = |what: String, span: Span| {
-            err::<(Rc<Inductive>, Ren, String)>(
+        // An argument is written in R's head: each name it reads is one of
+        // R's parameters or a global in scope here. An inherited field is
+        // neither (the head is before the fields).
+        let own = |n: &str| d.params.iter().any(|p| p == n) || d.valparams.iter().any(|q| q.name == n);
+        let mut free: Vec<(String, Span)> = Vec::new();
+        for a in &parent.args {
+            free.extend(free_names_of_ty(a).into_iter().map(|n| (n, a.span)));
+        }
+        for a in &parent.index {
+            free.extend(free_names_of_expr(a).into_iter().map(|n| (n, a.span)));
+        }
+        if let Some((n, span)) = free.into_iter().find(|(n, _)| !own(n) && self.key_of(n).is_none()) {
+            return Err(self.name_miss(
+                &n,
                 format!(
-                    "an `extends` argument must be one of `{}`'s own {what}, and this one is \
-                     not: instantiating a parent record at a computed argument is not \
-                     supported yet (docs/language/surface-records.md §6.4); add the parameter \
-                     to `{}`, or hold the parent as a field with `as`",
-                    d.name, d.name
+                    "`{n}` in `extends {}` is neither a parameter of `{}` nor in scope: an \
+                     `extends` argument is written in the record's head, before its fields",
+                    written(parent),
+                    d.name
                 ),
                 span,
-            )
-        };
-        let mut rename = Ren::new();
+            ));
+        }
+        let mut inst = self.qualifier(&pind);
         for (p, a) in pind.params.iter().zip(&parent.args) {
             match &a.kind {
                 TyKind::Named { name, args } if args.is_empty() && d.params.contains(name) => {
-                    rename.insert(p.clone(), name.clone());
+                    inst.insert(p.clone(), name.clone());
                 }
-                _ => return restriction(format!("type parameters (`{}`)", d.params.join(", ")), a.span),
+                _ => inst.insert_ty(p.clone(), a.clone()),
             }
         }
         for ((p, _), a) in pind.valparams.iter().zip(&parent.index) {
             match &a.kind {
-                ExprKind::Var(n) if d.valparams.iter().any(|q| q.name == *n) => {
-                    rename.insert(p.clone(), n.clone());
-                }
-                _ => {
-                    let own: Vec<&str> = d.valparams.iter().map(|q| q.name.as_str()).collect();
-                    return restriction(format!("value parameters (`{}`)", own.join(", ")), a.span);
-                }
+                ExprKind::Var(n) if d.valparams.iter().any(|q| q.name == *n) => inst.insert(p.clone(), n.clone()),
+                _ => inst.insert_expr(p.clone(), a.clone()),
             }
         }
-        Ok((pind, rename, key))
+        Ok((pind, inst, key))
     }
 
     /// A parent declared in another module wrote its field types in that
     /// module's scope, and the flattened record's are read in this one: each
     /// free name that resolves differently here is replaced by the
-    /// declaration key it resolves to there. Best effort over what a field
-    /// type can mention (types, globals); a binder name is never touched.
+    /// declaration key it resolves to there. The names are the field types',
+    /// defaults' and ancestors' arguments' free names, each read under its
+    /// binders (`traits::free_names_of_ty`): the parent's parameters, its
+    /// earlier fields, and every binder inside the term.
     fn qualifier(&self, pind: &Inductive) -> Ren {
         let mut m = Ren::new();
         if pind.scope.module == self.names.module() {
@@ -313,22 +406,23 @@ impl RecordsMut<'_> {
         let mut names = Vec::new();
         let mut bound: Vec<String> = pind.params.clone();
         bound.extend(pind.valparams.iter().map(|(n, _)| n.clone()));
-        for (name, ty) in &pind.ctors[0].fields {
+        let ctor = &pind.ctors[0];
+        for (k, (name, ty)) in ctor.fields.iter().enumerate() {
+            let free = free_names_of_ty(ty);
+            let default = ctor.defaults.get(k).cloned().flatten();
+            let free = free.into_iter().chain(default.iter().flat_map(free_names_of_expr));
+            names.extend(free.filter(|n| !bound.contains(n)));
             bound.extend(name.iter().cloned());
-            ty_names(ty, &mut names, &mut bound);
         }
-        for d in pind.ctors[0].defaults.iter().flatten() {
-            expr_names(d, &mut names, &mut bound);
+        for a in &pind.ancestors {
+            let free = a.args.iter().flat_map(free_names_of_ty).chain(a.index.iter().flat_map(free_names_of_expr));
+            names.extend(free.filter(|n| !bound[..pind.params.len() + pind.valparams.len()].contains(n)));
         }
         names.sort();
         names.dedup();
         let there: Vec<(String, Option<String>)> = {
             let _scope = self.use_inductive_scope(pind);
-            names
-                .iter()
-                .filter(|n| !bound.contains(n))
-                .map(|n| (n.clone(), self.key_of(n)))
-                .collect()
+            names.iter().map(|n| (n.clone(), self.key_of(n))).collect()
         };
         for (n, k) in there {
             if let Some(k) = k
@@ -451,60 +545,84 @@ fn add_ancestor(d: &InductiveDecl, ancestors: &mut Vec<ClassRef>, candidate: Cla
     Ok(ancestors.len() - 1)
 }
 
-/// The names a field type mentions where a type or a global could stand
-/// (`names`), and the names its binders introduce (`bound`).
-fn ty_names(t: &Ty, names: &mut Vec<String>, bound: &mut Vec<String>) {
-    match &t.kind {
-        TyKind::Nat | TyKind::Univ { .. } | TyKind::Ctx | TyKind::TyCode { .. } | TyKind::Splice { .. } => {}
-        TyKind::Eq(a, b) => {
-            expr_names(a, names, bound);
-            expr_names(b, names, bound);
-        }
-        TyKind::OfExpr(e) | TyKind::TypeOf(e) | TyKind::Fin(e) => expr_names(e, names, bound),
-        TyKind::Named { name, args } => {
-            names.push(name.clone());
-            for a in args {
-                ty_names(a, names, bound);
-            }
-        }
-        TyKind::Vec { elem, len } => {
-            ty_names(elem, names, bound);
-            expr_names(len, names, bound);
-        }
-        TyKind::Squash(inner) => ty_names(inner, names, bound),
-        TyKind::Fn { binder, dom, cod, .. } => {
-            bound.extend(binder.iter().cloned());
-            ty_names(dom, names, bound);
-            ty_names(cod, names, bound);
-        }
-        TyKind::Code { ty, .. } => ty_names(ty, names, bound),
+/// `evidence theorem R::f_positive<A…>({v…}, {r: R<A…>(v…)}): 0 < r.f { r.f_pos }`
+/// for an inherited `Pos<A>` field `f`: the rule the parser declares beside
+/// a record's own (positivity-evidence-design §11), at R's parameters. A
+/// projection of a local is not in scope, so without it `0 < r.f` would be
+/// found only at `r.P().f`.
+fn positive_rule(d: &InductiveDecl, field: &str, fact: &str) -> Decl {
+    let span = d.span;
+    let var = |n: &str| Expr { kind: ExprKind::Var(n.to_string()), span };
+    let mut recv = "r".to_string();
+    while d.valparams.iter().any(|p| p.name == recv) || d.params.contains(&recv) {
+        recv.push('\'');
     }
-}
-
-fn expr_names(e: &Expr, names: &mut Vec<String>, bound: &mut Vec<String>) {
-    crate::surface::walk_expr(e, &mut |x| match &x.kind {
-        ExprKind::Var(n) => names.push(n.clone()),
-        ExprKind::Lam { binders, .. } => bound.extend(binders.iter().map(|b| b.name.clone())),
-        ExprKind::Block(b) => {
-            for s in &b.stmts {
-                match s {
-                    Stmt::Let { name, .. } | Stmt::LetCode { name, .. } => bound.push(name.clone()),
-                    Stmt::LetRecord { fields, .. } => {
-                        for f in fields {
-                            crate::measure::pat_names(&f.pat, bound);
-                        }
-                    }
-                }
-            }
-        }
-        ExprKind::Match { eqbind, arms, .. } => {
-            bound.extend(eqbind.iter().cloned());
-            for a in arms {
-                for p in &a.binders {
-                    crate::measure::pat_names(p, bound);
-                }
-            }
-        }
-        _ => {}
+    let tyargs: Vec<Ty> =
+        d.params.iter().map(|p| Ty { kind: TyKind::Named { name: p.clone(), args: Vec::new() }, span }).collect();
+    let recv_ty = class_ty(d.name.clone(), tyargs, d.valparams.iter().map(|v| var(&v.name)).collect(), span);
+    let mut params: Vec<Param> = d
+        .valparams
+        .iter()
+        .map(|v| Param {
+            implicit: true,
+            is_self: false,
+            solver: None,
+            default: None,
+            origin: ParamOrigin::Written,
+            symbol: None,
+            span,
+            ..v.clone()
+        })
+        .collect();
+    params.push(Param {
+        name: recv.clone(),
+        ty: recv_ty,
+        implicit: true,
+        is_self: false,
+        solver: None,
+        default: None,
+        origin: ParamOrigin::Written,
+        symbol: None,
+        span,
     });
+    let project = |n: &str| Expr {
+        kind: ExprKind::Dot {
+            recv: Box::new(var(&recv)),
+            name: n.to_string(),
+            tyargs: Vec::new(),
+            args: None,
+            named: Vec::new(),
+        },
+        span,
+    };
+    let zero = Expr { kind: ExprKind::Num(Numeral::ZERO), span };
+    let head = Expr { kind: ExprKind::OpSymbol { symbol: "<".to_string(), fixity: OpFixity::Infix }, span };
+    let stmt = Expr {
+        kind: ExprKind::App {
+            head: Box::new(head),
+            args: vec![zero, project(field)],
+            named: Vec::new(),
+            explicit: false,
+            goal_oriented: false,
+        },
+        span,
+    };
+    Decl {
+        kind: DeclKind::Theorem,
+        is_meta: false,
+        is_evidence: true,
+        is_interface: false,
+        partial: None,
+        value: false,
+        elaborates: None,
+        name: format!("{}::{field}_positive", d.name),
+        tyvars: d.params.iter().map(|p| TyParam { name: p.clone(), level: 0, span }).collect(),
+        params,
+        result: Ty { kind: TyKind::OfExpr(Box::new(stmt)), span },
+        decreases: None,
+        depth: None,
+        unfolding: Vec::new(),
+        body: Block { stmts: Vec::new(), result: Box::new(project(fact)), ons: Vec::new(), span },
+        span,
+    }
 }
