@@ -728,14 +728,36 @@ fn motive_of(
     // that rewrote some and missed others is refused here, where the arms
     // are still checked against the goal, rather than by the kernel (§4.6).
     let well_formed = |motive: &Type| elab.motive_well_formed(cx, motive, scrutinee_type, scrutinee_level);
+    let Some(reduced) = motive_reduced(elab, cx, scrutinee, scrutinee_type, scrutinee_level, expected, &rewrap, fold, span) else {
+        return expected.shift_local(1);
+    };
+    // Only a goal the rungs below specialise by reducing its head is read
+    // at its arguments instead: where they find nothing, the arms keep the
+    // goal as written, and a proof written against that stays.
     if let Some(motive) = abstract_in_arguments(elab, cx, expected, scrutinee, scrutinee_type, scrutinee_level, span) {
         if well_formed(&motive) {
             return motive;
         }
     }
-    let Some(exposed) = expose(elab, cx, expected, span) else {
-        return expected.shift_local(1);
-    };
+    reduced
+}
+
+/// The rungs that read the goal reduced (§4.3–§4.5); `None` when none
+/// finds the scrutinee.
+#[allow(clippy::too_many_arguments)]
+fn motive_reduced(
+    elab: &impl MotiveSynthesisElab,
+    cx: &Cx,
+    scrutinee: &Term,
+    scrutinee_type: &Type,
+    scrutinee_level: &Level,
+    expected: &Type,
+    rewrap: &Rewrap,
+    fold: bool,
+    span: Span,
+) -> Option<Type> {
+    let well_formed = |motive: &Type| elab.motive_well_formed(cx, motive, scrutinee_type, scrutinee_level);
+    let exposed = expose(elab, cx, expected, span)?;
     let exposed = if fold { elab.fold_declarations(cx, &exposed).unwrap_or(exposed) } else { exposed };
     if let Some(motive) = abstract_stuck(
         elab,
@@ -746,20 +768,20 @@ fn motive_of(
         scrutinee_level,
     ) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
-    if let Some(motive) = abstract_scrut(&exposed, scrutinee, &rewrap) {
+    if let Some(motive) = abstract_scrut(&exposed, scrutinee, rewrap) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
     if let Some(motive) = abstract_below(elab, cx, expected, scrutinee, scrutinee_type, scrutinee_level, span) {
         if well_formed(&motive) {
-            return motive;
+            return Some(motive);
         }
     }
-    expected.shift_local(1)
+    None
 }
 
 /// The rung before the goal is reduced at its head
