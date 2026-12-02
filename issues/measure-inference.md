@@ -1,6 +1,6 @@
 ---
 title: Infer termination measures (size, length, lexicographic) before asking for decreases
-status: open
+status: closed
 labels: [elaboration,termination,ergonomics]
 area: language
 created: 2026-10-31
