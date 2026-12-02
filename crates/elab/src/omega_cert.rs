@@ -3616,21 +3616,71 @@ fn split_disequality(elab: &Elaborator, cx: &Cx, cutsat_read_equalities: bool) -
     Ok(None)
 }
 
+/// The binders a connective split names start with this, then a hash of
+/// the split fact's name: a branch's own splits skip a fact one of its
+/// ancestors split already (§29).
+const SPLIT_BINDER: &str = "__omega_split_";
+
+/// How many facts may be split inside one another: each doubles the runs.
+const CONNECTIVE_SPLITS: usize = 4;
+
+fn split_key(name: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut hasher);
+    format!("{:x}", hasher.finish())
+}
+
 fn split_connective(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
-    for (name, ty) in local_facts(elab, cx) {
-        let Some(tag) = elab.display_tag_of(&ty) else {
+    let facts = local_facts(elab, cx);
+    let split: std::collections::HashSet<&str> = facts
+        .iter()
+        .filter_map(|(name, _)| name.strip_prefix(SPLIT_BINDER)?.split('_').next())
+        .collect();
+    if split.len() >= CONNECTIVE_SPLITS {
+        return Ok(None);
+    }
+    for (name, ty) in &facts {
+        let key = split_key(name);
+        if split.contains(key.as_str()) {
             continue;
-        };
-        let source = match tag.name.as_str() {
-            "And" => format!(
-                "omega::and_elim_false({}, __omega_and_left __omega_and_right ⊢ __omega_connective_branch)",
-                name
-            ),
-            "Or" => format!(
-                "omega::or_elim_false({}, __omega_or_left ⊢ __omega_connective_branch, __omega_or_right ⊢ __omega_connective_branch)",
-                name
-            ),
-            _ => continue,
+        }
+        let (a, b) = (format!("{SPLIT_BINDER}{key}_l"), format!("{SPLIT_BINDER}{key}_r"));
+        let branch = "__omega_connective_branch";
+        let (source, lemma) = if let Some(tag) = elab.display_tag_of(ty)
+            && matches!(tag.name.as_str(), "And" | "Or")
+        {
+            match tag.name.as_str() {
+                "And" => (format!("omega::and_elim_false({name}, {a} {b} ⊢ {branch})"), "omega::and_elim_false"),
+                _ => (
+                    format!("omega::or_elim_false({name}, {a} ⊢ {branch}, {b} ⊢ {branch})"),
+                    "omega::or_elim_false",
+                ),
+            }
+        } else if let Some(domain) = negated_domain(elab, cx, ty) {
+            match goal_connective(elab, cx, &domain) {
+                Some(GoalConnective::Or(..)) => {
+                    (format!("omega::not_or_elim_false({name}, {a} {b} ⊢ {branch})"), "omega::not_or_elim_false")
+                }
+                Some(GoalConnective::And(left, _)) => {
+                    let Some(em) = excluded_middle(elab, cx, &left, 0)? else { continue };
+                    (
+                        format!("omega::not_and_elim_false({em}, {name}, {a} ⊢ {branch}, {b} ⊢ {branch})"),
+                        "omega::not_and_elim_false",
+                    )
+                }
+                Some(GoalConnective::Not(inner)) => {
+                    let Some(em) = excluded_middle(elab, cx, &inner, 0)? else { continue };
+                    (format!("omega::not_not_elim_false({em}, {name}, {a} ⊢ {branch})"), "omega::not_not_elim_false")
+                }
+                _ => continue,
+            }
+        } else if let Some(GoalConnective::Implies(domain)) = goal_connective(elab, cx, ty)
+            && let Some(em) = excluded_middle(elab, cx, &domain, 0)?
+        {
+            (format!("omega::imp_elim_false({em}, {name}, {a} ⊢ {branch}, {b} ⊢ {branch})"), "omega::imp_elim_false")
+        } else {
+            continue;
         };
         return Ok(Some(Certificate {
             atoms: None,
@@ -3646,10 +3696,7 @@ fn split_connective(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, S
                 discarded_derivations: 0,
                 logical_splits: 1,
                 stats: crate::omega::Stats::default(),
-                used_lemmas: vec![match tag.name.as_str() {
-                    "And" => "omega::and_elim_false",
-                    _ => "omega::or_elim_false",
-                }],
+                used_lemmas: vec![lemma],
                 residual: Vec::new(),
                 cutsat: None,
                 phases: OmegaPhases::default(),
@@ -4501,6 +4548,202 @@ fn reconstruct_cutsat(
     ))
 }
 
+/// A goal's connective, as the goal frontend takes it apart (§29): `∧`
+/// and `∨` with their operands, `↔`, `¬`, and an arrow between
+/// propositions omega reads.
+enum GoalConnective {
+    And(Type, Type),
+    Or(Type, Type),
+    Iff,
+    Not(Type),
+    Implies(Type),
+}
+
+fn goal_connective(elab: &Elaborator, cx: &Cx, ty: &Type) -> Option<GoalConnective> {
+    let contracted = crate::spelling::beta_head_ty(ty);
+    let ty = contracted.as_ref().unwrap_or(ty);
+    if let Some(tag) = elab.display_tag_of(ty) {
+        match tag.name.as_str() {
+            "And" | "logic::And" | "Or" | "logic::Or" => {
+                let targs = crate::inductive::Inductives(elab).display_targs(cx, ty, &tag)?;
+                let [(left, _), (right, _)] = <[(Type, Level); 2]>::try_from(targs).ok()?;
+                return Some(if tag.name.ends_with("And") {
+                    GoalConnective::And(left, right)
+                } else {
+                    GoalConnective::Or(left, right)
+                });
+            }
+            "Iff" | "logic::Iff" => return Some(GoalConnective::Iff),
+            _ => {}
+        }
+    }
+    if let Some(domain) = negated_domain(elab, cx, ty) {
+        return Some(GoalConnective::Not(domain));
+    }
+    // A non-dependent arrow between propositions omega reads.
+    if let Type::Pi { dom, dom_level, cod, .. } = ty {
+        let mut below = cx.clone();
+        below.push("_".into(), (**dom).clone(), dom_level.clone());
+        let cod = crate::strengthen_ty(&below.gamma, cod, 1)?;
+        let reads = |t: &Type| {
+            reads_as_relation(elab, cx, t)
+                || is_true_arg(elab, t).is_some()
+                || negated_domain(elab, cx, t).is_some()
+                || elab.display_tag_of(t).is_some_and(|tag| {
+                    matches!(tag.name.as_str(), "And" | "logic::And" | "Or" | "logic::Or" | "Iff" | "logic::Iff")
+                })
+        };
+        if reads(dom)
+            && (reads(&cod) || elab.display_type(cx, &cod) == "False" || goal_connective(elab, cx, &cod).is_some())
+        {
+            return Some(GoalConnective::Implies((**dom).clone()));
+        }
+    }
+    None
+}
+
+/// The most omega runs a goal's propositional structure may ask for:
+/// distributing `∧` under `∨` multiplies them.
+const GOAL_CLAUSES: usize = 16;
+
+/// How many omega runs the goal frontend makes of `ty`: a conjunction the
+/// sum of its sides', a disjunction the product.
+fn goal_clauses(elab: &Elaborator, cx: &Cx, ty: &Type, depth: usize) -> usize {
+    if depth > 16 {
+        return usize::MAX;
+    }
+    match goal_connective(elab, cx, ty) {
+        Some(GoalConnective::And(left, right)) => {
+            goal_clauses(elab, cx, &left, depth + 1).saturating_add(goal_clauses(elab, cx, &right, depth + 1))
+        }
+        Some(GoalConnective::Or(left, right)) => {
+            goal_clauses(elab, cx, &left, depth + 1).saturating_mul(goal_clauses(elab, cx, &right, depth + 1))
+        }
+        Some(GoalConnective::Iff) => 2,
+        _ => 1,
+    }
+}
+
+/// `P ∨ ¬P` for a proposition omega reads, spelled: a relation's or a
+/// guard's from its sides, a connective's from its operands'. `None` when
+/// some part has no decision this frontend writes.
+fn excluded_middle(elab: &Elaborator, cx: &Cx, ty: &Type, depth: usize) -> Result<Option<String>, String> {
+    if depth > 16 {
+        return Ok(None);
+    }
+    let contracted = crate::spelling::beta_head_ty(ty);
+    let ty = contracted.as_ref().unwrap_or(ty);
+    let decoded = crate::inductive::decoded(ty);
+    let sides = |lemma: &str, (left, right): (String, String)| Ok(Some(format!("omega::{lemma}({left}, {right})")));
+    if let Some((left, right)) = equality_args(elab, cx, ty).or_else(|| equality_args(elab, cx, &decoded)) {
+        return sides("int_eq_em", (int_term_source(elab, cx, left)?, int_term_source(elab, cx, right)?));
+    }
+    if let Some((left, right)) = nat_equality_args(elab, cx, ty).or_else(|| nat_equality_args(elab, cx, &decoded)) {
+        return sides("nat_eq_em", (nat_term_source(elab, cx, left)?, nat_term_source(elab, cx, right)?));
+    }
+    if let Some((left, right)) = strict_relation_args(elab, ty) {
+        return sides("int_lt_em", (int_term_source(elab, cx, left)?, int_term_source(elab, cx, right)?));
+    }
+    if let Some((left, right)) = relation_args(elab, ty) {
+        return sides("int_le_em", (int_term_source(elab, cx, left)?, int_term_source(elab, cx, right)?));
+    }
+    if let Some((left, right)) = nat_strict_relation_args(elab, ty) {
+        return sides("nat_lt_em", (nat_term_source(elab, cx, left)?, nat_term_source(elab, cx, right)?));
+    }
+    if let Some((left, right)) = nat_relation_args(elab, ty) {
+        return sides("nat_le_em", (nat_term_source(elab, cx, left)?, nat_term_source(elab, cx, right)?));
+    }
+    if let Some(guard) = is_true_arg(elab, ty) {
+        let Some(guard) = elab.spell_term_source(cx, guard) else {
+            return Ok(None);
+        };
+        return Ok(Some(format!("omega::guard_em({guard})")));
+    }
+    let both = |lemma: &str, left: &Type, right: &Type| -> Result<Option<String>, String> {
+        let (Some(left), Some(right)) =
+            (excluded_middle(elab, cx, left, depth + 1)?, excluded_middle(elab, cx, right, depth + 1)?)
+        else {
+            return Ok(None);
+        };
+        Ok(Some(format!("omega::{lemma}({left}, {right})")))
+    };
+    match goal_connective(elab, cx, ty) {
+        Some(GoalConnective::And(left, right)) => both("em_and", &left, &right),
+        Some(GoalConnective::Or(left, right)) => both("em_or", &left, &right),
+        Some(GoalConnective::Not(inner)) => {
+            Ok(excluded_middle(elab, cx, &inner, depth + 1)?.map(|inner| format!("omega::em_not({inner})")))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// One step of the goal frontend's propositional reduction (§29), or `None`
+/// for a goal that is no connective it takes apart here (`∧` is the
+/// caller's). Each step's `omega`s are the reduced goals, each a run of its
+/// own with what the step assumed in scope; a binder is named by its depth so
+/// that nested steps' assumptions do not shadow each other.
+fn goal_connective_step(elab: &Elaborator, cx: &Cx, expected: &Type) -> Result<Option<Certificate>, String> {
+    let Some(connective) = goal_connective(elab, cx, expected) else {
+        return Ok(None);
+    };
+    let bound = format!("__omega_assumed_{}", cx.names.len());
+    let done = |source: String, lemma: &'static str, splits: usize| -> Result<Option<Certificate>, String> {
+        Ok(Some(Certificate {
+            atoms: None,
+            guards: None,
+            expr: parse_generated_expr(&source)?,
+            source,
+            report: wrapper_report(lemma, splits),
+        }))
+    };
+    let (left, right) = match connective {
+        GoalConnective::And(..) => return Ok(None),
+        GoalConnective::Iff => return done("logic::Iff(mp := omega, mpr := omega)".into(), "logic::Iff", 0),
+        // `¬` of a connective, or an arrow: the run reads the assumption
+        // as a fact, splitting a disjunction (`split_connective`).
+        GoalConnective::Not(_) | GoalConnective::Implies(_) => return done(format!("λ {bound} => omega"), "λ", 0),
+        GoalConnective::Or(left, right) => (left, right),
+    };
+    let clauses = goal_clauses(elab, cx, expected, 0);
+    if clauses > GOAL_CLAUSES {
+        let count = if clauses == usize::MAX { "too many".to_string() } else { clauses.to_string() };
+        return Err(format!(
+            "Omega would split the disjunction `{}` into {count} goals, past its bound of {GOAL_CLAUSES}; split it by hand",
+            elab.display_type(cx, expected),
+        ));
+    }
+    // A disjunct that decides, left first: assume it false (or, negated,
+    // assume what it negates) and prove the other.
+    for (side, on_left) in [(&left, true), (&right, false)] {
+        let shape = goal_connective(elab, cx, side);
+        if let Some(GoalConnective::Not(inner)) = &shape
+            && let Some(em) = excluded_middle(elab, cx, inner, 0)?
+        {
+            let lemma = if on_left { "omega::not_or_of_imp" } else { "omega::or_not_of_imp" };
+            return done(format!("{lemma}({em}, {bound} ⊢ omega)"), lemma, 1);
+        }
+        if shape.is_none()
+            && let Some(em) = excluded_middle(elab, cx, side, 0)?
+        {
+            let lemma = if on_left { "omega::or_of_not_left" } else { "omega::or_of_not_right" };
+            return done(format!("{lemma}({em}, {bound} ⊢ omega)"), lemma, 1);
+        }
+    }
+    // Neither does: distribute a conjunction, reassociate a disjunction.
+    match goal_connective(elab, cx, &left) {
+        Some(GoalConnective::And(..)) => return done("omega::and_or_of(omega, omega)".into(), "omega::and_or_of", 0),
+        Some(GoalConnective::Or(..)) => return done("omega::or_or_of(omega)".into(), "omega::or_or_of", 0),
+        _ => {}
+    }
+    if let Some(GoalConnective::And(..)) = goal_connective(elab, cx, &right) {
+        return done("omega::or_and_of(omega, omega)".into(), "omega::or_and_of", 0);
+    }
+    Err(format!(
+        "Omega decides neither side of the disjunction `{}`: it reads `∨`, `∧`, `¬`, `→` and `↔` of `Int`/`Nat` relations and Bool guards",
+        elab.display_type(cx, expected)
+    ))
+}
+
 pub(crate) fn reconstruct(
     elab: &Elaborator,
     cx: &Cx,
@@ -4661,6 +4904,22 @@ pub(crate) fn reconstruct(
             report: wrapper_report("λ", 0),
         });
     }
+    // A propositional combination of what the lines above read: `∨`, `↔`,
+    // `→`, and `¬` of a connective (docs/tactics/omega-measure-reduction-design.md §29).
+    if let Some(certificate) = goal_connective_step(elab, cx, expected)? {
+        return Ok(certificate);
+    }
+    // `True`, which a disjunct or a conjunct of one may be.
+    if elab.display_type(cx, expected) == "True" {
+        let source = "trivial".to_string();
+        return Ok(Certificate {
+            atoms: None,
+            guards: None,
+            expr: parse_generated_expr(&source)?,
+            source,
+            report: wrapper_report("trivial", 0),
+        });
+    }
     if elab.display_type(cx, expected) != "False" {
         // A goal a definition unfolds to (`counts_advance([c], next, s)` is
         // `c(next) <= Succ(c(s))`, and `counts_advance(Nil, …)` is `True`):
@@ -4682,6 +4941,7 @@ pub(crate) fn reconstruct(
                 }
                 let unfolded = Type::El { level: level.clone(), tm: Rc::new(reduct) };
                 let reads = elab.display_tag_of(&unfolded).is_some_and(|tag| tag.name == "And")
+                    || goal_connective(elab, cx, &unfolded).is_some()
                     || reads_as_relation(elab, cx, &unfolded)
                     || elab.display_type(cx, &unfolded) == "False";
                 if reads {

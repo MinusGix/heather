@@ -1,0 +1,54 @@
+// Probes of `omega` at goals and facts that are propositional combinations of
+// relations (issues/omega-goal-connectives.md,
+// docs/tactics/omega-measure-reduction-design.md §29). Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import int; import omega; import list;
+
+// A lexicographic measure's decrease, two and three components deep: the
+// first disjunct is assumed false and the conjunction proved under it.
+theorem lex_first(a, a2, b, b2: Nat, h: a2 < a): a2 < a ∨ (a2 <= a ∧ b2 < b) { omega }
+theorem lex_second(a, a2, b, b2: Nat, h: a2 = a, k: b2 < b): a2 < a ∨ (a2 <= a ∧ b2 < b) { omega }
+theorem lex_equal_second(a, a2, b, b2: Nat, h: a2 = a, k: b2 < b): a2 < a ∨ (a2 = a ∧ b2 < b) { omega }
+theorem lex_third(a, a2, b, b2, c, c2: Nat, h: a2 = a, k: b2 <= b, l: b2 = b → c2 < c):
+    a2 < a ∨ (a2 <= a ∧ (b2 < b ∨ (b2 <= b ∧ c2 < c))) { omega }
+theorem lex_successor(m, n: Nat): m < Succ(m) ∨ (Succ(m) <= Succ(m) ∧ n < Succ(n)) { omega }
+
+// Neither disjunct holds alone: only the case split proves them.
+theorem total(x, y: Nat): x < y ∨ y <= x { omega }
+theorem trichotomy(x, y: Int): x < y ∨ x = y ∨ y < x { omega }
+theorem conjunction_or_rest(x, y: Nat): (x < y ∧ y < 10) ∨ (y <= x ∨ 10 <= y) { omega }
+theorem negated_disjunct(x, y: Nat): ¬(x < y) ∨ x + 1 <= y { omega }
+theorem disequal_or_ordered(x, y: Int): (x <= y ∧ y <= x) ∨ x ≠ y { omega }
+theorem guard_decides(b: Bool, x: Nat): b.IsTrue() ∨ ¬b.IsTrue() ∨ x < 0 { omega }
+theorem true_disjunct(x: Nat): True ∨ x < 0 { omega }
+
+// `¬`, `→` and `↔` of relations and connectives.
+theorem not_both(x, y: Nat): ¬(x < y ∧ y < x) { omega }
+theorem antisymmetric(x, y: Nat): x <= y → y <= x → x = y { omega }
+theorem not_either(x, y: Nat): ¬(x < y ∨ y < x) → x = y { omega }
+theorem successor_bound(x: Nat): x + 1 <= 5 ↔ x < 5 { omega }
+theorem conjunction_of_disjunctions(x, y, z: Nat, h: x < y): (y <= x ∨ z = z) ∧ (x < y ∨ False) { omega }
+
+// Facts: a disjunction inside a disjunction, and negated connectives.
+theorem nested_fact(x, y: Int, h: x < y ∨ x = y ∨ y < x, k: x ≠ y, l: ¬(x < y)): y < x { omega }
+theorem not_and_fact(x, y: Nat, h: ¬(x < y ∧ y < 5), k: x < y): 5 <= y { omega }
+theorem not_not_fact(x, y: Nat, h: ¬¬(x < y)): x + 1 <= y { omega }
+theorem three_cases(a, b, c: Nat, h1: a < 3 ∨ 5 < a, h2: b < 3 ∨ 5 < b, h3: c < 3 ∨ 5 < c):
+    a + b + c ≠ 12 ∨ a ≠ 4 { omega }
+
+// Controls. A false disjunction, conjunction or equivalence is refused, as is
+// a disjunct omega cannot decide; a goal that would split past the bound is
+// refused by name before any run.
+// expect-error: `omega` got stuck
+theorem neither(x, y: Nat): x < y ∨ y < x { omega }
+// expect-error: `omega` got stuck
+theorem false_conjunct(x, y: Nat): (x < y ∧ y < x) ∨ x = y { omega }
+// expect-error: `omega` got stuck
+theorem false_equivalence(x, y: Nat): x < y ↔ y < x { omega }
+// expect-error: `omega` got stuck
+theorem cases_do_not_meet(x, y: Nat, h: x < y ∨ y < x): x = y { omega }
+// expect-error: got `xs = ys`
+theorem undecided_disjunct(x: Nat, xs, ys: List<Nat>): xs = ys ∨ x < 0 { omega }
+// expect-error: past its bound of 16
+theorem too_many_clauses(a, b, c, d, e: Nat):
+    (a < 1 ∧ a < 2) ∨ (b < 1 ∧ b < 2) ∨ (c < 1 ∧ c < 2) ∨ (d < 1 ∧ d < 2) ∨ (e < 1 ∧ e < 2) { omega }
