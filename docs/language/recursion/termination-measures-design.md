@@ -241,21 +241,20 @@ that elaborates is the declaration (`DeclarationsMut::infer_measure`, beside
 candidates in `crates/elab/src/measure_inference.rs`).
 
 **Candidates**, read off the explicit parameters' written types, at most
-sixteen:
+twenty-four:
 
 1. each parameter alone: a `Nat` itself, a `List`'s `len()`, a word's
    `toNat()`;
 2. the distance between two of one kind, both ways round: `n - i`,
    `(n - i).toNat()` — a loop counting up to a bound, as most of the
    library's written measures are;
-3. the sum of two: `xs.len() + ys.len()` — `merge`.
+3. the sum of two: `xs.len() + ys.len()` — `merge`;
+4. two of them lexicographically, both ways round: `(m, n)` — §9.
 
-There is no lexicographic candidate: `decreases` takes one `Nat`, and a
-lexicographic pair whose second component is unbounded has no `Nat`
-flattening (the mutual-recursion rank of
-`docs/language/recursion/mutual-recursion-design.md` §4 is bounded, which is
-why it flattens). That waits on a `decreases` over a well-founded order
-(`issues/well-founded-order-combinators.md`).
+A lexicographic candidate has no `f_unfold` yet (§9), so at a shape the
+planner calls misplaced — Ackermann's, an inner `match` under an outer one
+whose parameter the calls change — it is found and declined, and the
+refusal says so at the candidate.
 
 **Nothing is trusted.** A candidate is a guess the ordinary `decreases`
 route checks call by call, with its ordinary closers (`omega`, `bv_omega`,
@@ -284,7 +283,7 @@ was not proved); `m` (`m < m` was not proved); … Declare one with `decreases` 
 ```
 
 **Cost.** Each failed candidate is a whole declaration elaborated and rolled
-back, so a refusal now costs up to sixteen attempts; an accepted inferred
+back, so a refusal now costs up to twenty-four attempts; an accepted inferred
 declaration costs the attempts before its measure. A written `decreases`
 skips all of it, which is why the library keeps its own.
 
@@ -292,3 +291,83 @@ skips all of it, which is why the library keeps its own.
 section) pins `gcd` (with its `on ?dec1`), `merge` and `merge_unfold`, a
 count-up loop, the listed refusal, a misplaced shape refused for want of its
 unfolding, and the missing-import note.
+
+## 9. Lexicographic measures: `decreases (a, b, …)` (2026-12-02)
+
+`issues/lexicographic-measures.md`. A measure may be a tuple of `Nat`s,
+ordered lexicographically: each recursive call keeps the components before
+some `i` from growing and decreases the `i`th. Ackermann:
+
+```
+fn ack(m, n: Nat) -> Nat decreases (m, n) {
+    match m {
+        Zero => n + 1,
+        Succ(k) => match n { Zero => ack(k, 1), Succ(j) => ack(k, ack(Succ(k), j)) },
+    }
+}
+```
+
+A lexicographic pair with an unbounded second component has no `Nat`
+flattening (the mutual-recursion rank of
+`docs/language/recursion/mutual-recursion-design.md` §4 flattens because it is
+bounded), so this is not a `Nat` measure in disguise but one bound per
+component, nested — §1's strong induction once per component
+(`measure::lower_lex`):
+
+```
+f#rec_i(k₁, ih₁, …, k_{i-1}, ih_{i-1}, z) : (x̄) → a₁ < Succ k₁ → … → aᵢ < z → T
+  = match z { Zero => …absurd…,
+              Succ(kᵢ, ihᵢ) => λ x̄ h̄ => f#rec_{i+1}(…, kᵢ, ihᵢ, Succ(a_{i+1}), x̄, h̄, lt_succ_self(a_{i+1})) }
+f#body(k̄, īh, x̄, h̄) = { let __dec_cᵢ = aᵢ; …; body[ f(ȳ) ↦ f#lexcall(k̄, īh, c̄, h̄, ȳ, obligation) ] }
+f(x̄) = f#rec(Succ(a₁), x̄, lt_succ_self(a₁))
+```
+
+`ihᵢ` is `f` at any argument whose first `i - 1` components are within
+their bounds (`aⱼ[ȳ] <= kⱼ`) and whose `i`th is below `kᵢ`. The hypotheses
+are stated with `<=` for the earlier components, not `=`, which is what
+makes them transitive down the nesting.
+
+**The obligation** of each call is the order itself, with `<=` where the
+textbook order has `=` (the same order: a non-strict step that is not
+strict is an equality):
+
+```
+a₁[ȳ] < a₁ ∨ (a₁[ȳ] <= a₁ ∧ (a₂[ȳ] < a₂ ∨ (… ∧ aₙ[ȳ] < aₙ)))
+```
+
+It is raised, numbered, lifted, refined through the enclosing `match`es and
+transported back exactly as a `Nat` obligation is (§2–§3): only the order
+type differs (`lt_ty` builds the disjunction when both sides are tuples).
+`omega` does not prove a disjunction, so the default closer is a marker,
+`LEX_CLOSER(d)`, that tries `Inl(closer)` and then
+`Inr(And(closer, LEX_CLOSER(d - 1)))` (`Checking`); its last refusal is the
+diagnosis, and the message states the whole order. A hand discharge picks
+its side: `on ?dec1 := Inl(Nat::lt_succ_self(k));`.
+
+**The call** is `f#lexcall`, generated once per declaration. It decides
+`aⱼ[ȳ] < aⱼ` component by component with `Nat::le_dec` — which computes, so
+closed arguments evaluate (`ack(2, 3) = 9` is `refl`) — and calls `ihⱼ` at
+the first that says yes, taking the `<=` of each earlier component from the
+obligation's right side where the decision said no. It receives the
+caller's components by the names `f#body` binds them to (`__dec_cᵢ`), not
+as the measure's expressions: a nested call's rewriting can sit inside an
+outer call's obligation, and the refinement there (`m ↦ Succ(k)`) must not
+reach the inner call's `hᵢ : m < Succ kᵢ`. For the same reason an argument
+that holds a rewritten self-call is bound by a `let` first
+(`ack(k, ack(Succ(k), j))`), and that call's obligation stays at the call
+rather than being lifted.
+
+**Not built.** The unfolding companions (`f_unfold`, `f#ext`, `f#irrel`)
+are declined for a lexicographic measure, with that reason recorded for a
+later `f_unfold` reference (`issues/lexicographic-unfolding.md`): they need
+the bound irrelevance of §1's companions proved over nested bounds. Until
+then a lexicographic function computes at closed arguments but does not
+unfold at symbolic ones, and inference takes a lexicographic candidate only
+at shapes that need no `f_unfold` (§8). A lexicographic measure on a mutual
+group, or beside `depth`, is refused as not built.
+
+`crates/elab/tests/termination_measures.rs` ("lexicographic measures") and
+`lib/_tests/std/core/lexicographic_measures_tests.hthr` pin Ackermann,
+three components, list lengths under a type parameter, a theorem, a hand
+discharge, the refusal, the missing `f_unfold`, the mutual refusal, and an
+inferred pair.

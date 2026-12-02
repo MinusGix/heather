@@ -60,6 +60,10 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   distance or sum of two are tried (with `omega` imported), so `gcd`, `merge`
   and count-up loops need no `decreases`. Write `decreases` for anything else,
   or to skip the search (docs/language/recursion/termination-measures-design.md §8).
+- **Lexicographic measures:** `decreases (m, n)` (any number of `Nat`s) for
+  Ackermann-shaped recursion; each call owes `m' < m ∨ (m' <= m ∧ n' < n)`,
+  closed automatically or by hand with `Inl(…)`/`Inr(And(…, …))`. No
+  `f_unfold` yet (design §9).
 - **`calc` chains:** work over `=`, `<=`, and setoid `≈` (`:= refl` bridges
   definitional steps; `cong(p)` synthesizes its context inside a step):
   ```heather
