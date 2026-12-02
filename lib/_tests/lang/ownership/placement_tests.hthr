@@ -892,3 +892,85 @@ theorem scale_agree(): Pair(b_seen(runb_r(rec_fns(), first_written(), 1, 1, [obj
 
 // Both lowered at the planner's plan, and the multiply too.
 theorem rec_views_lower(): Pair(lowers_to_bytes(placed_r(rec_fns())), lowers_to_bytes(placed(mul_fns()))) = Pair(True, True) { refl }
+
+// ---------------------------------------------------------------------------
+// Narrow arithmetic (issues/placement-narrow-word-arithmetic.md): an
+// operation on `u8`, `u16` or `u32` words is the 64-bit node on their
+// zero-extended views, settled to the width (two `Resize`s), so the word
+// stays zero above its width as a load leaves it. Each wraps at its width
+// on both levels alike.
+//
+//    fn op(x, y: uN) → uN { x ⊕ y }
+
+fn wn(b: Nat) → Shape { SWord(WBits(b)) }
+
+fn narrow_r(b: Nat, op: Prim) → Func { Func(Sig([Param(wn(b), ByTake), Param(wn(b), ByTake)], [Result(wn(b), OFresh)]), seq([Op(op, Arg(0), Arg(1))], Ret([Loc(0)]))) }
+
+fn nword(b, n: Nat) → level2::Value(tys()) { Plain(Dyn(wn(b), BitVec::ofNat(n, n := b))) }
+
+fn narrow_b(b: Nat, op: Prim, x, y: Nat) → Option<Seen> { b_seen(runb([narrow_r(b, op)], none_written(), 1, 0, [nword(b, x), nword(b, y)], Nil)) }
+
+fn narrow_l2(b: Nat, op: Prim, x, y: Nat) → Option<Seen> { l2_seen([narrow_r(b, op)], 0, run2([narrow_r(b, op)], λ _ _ => Nil, 1, 0, [nword(b, x), nword(b, y)], Nil)) }
+
+// Both levels' answers.
+fn narrow_at(b: Nat, op: Prim, x, y: Nat) → Pair<Option<Seen>, Option<Seen>> { Pair(narrow_b(b, op, x, y), narrow_l2(b, op, x, y)) }
+
+fn seen_word(n: Nat) → Option<Seen> { Some(Seen(Some([x86_64_call_contract::Word(BitVec::ofNat(n))]), Nil)) }
+
+fn both(n: Nat) → Pair<Option<Seen>, Option<Seen>> { Pair(seen_word(n), seen_word(n)) }
+
+theorem narrow_checked(): [8, 16, 32].map(λ (b: Nat) => [PAdd, PSub, PMul].map(λ (op: Prim) => why([narrow_r(b, op)], 0)))
+    = [[None, None, None], [None, None, None], [None, None, None]] { refl }
+
+theorem narrow_in_fragment(): [8, 16, 32].map(λ (b: Nat) => in_fragment([narrow_r(b, PAdd), narrow_r(b, PSub), narrow_r(b, PMul)]))
+    = [[True, True, True], [True, True, True], [True, True, True]] { refl }
+
+// A `u32` add: the 64-bit add, its low 32 bits, zero-extended back; a
+// `u64` add stays one node.
+theorem narrow_placed_settle(): Pair((placed([narrow_r(32, PAdd)])).map(λ (q: Program) => q.routines.map(λ (r: Routine) => r.body)),
+        (placed([narrow_r(64, PAdd)])).map(λ (q: Program) => q.routines.map(λ (r: Routine) => r.body)))
+    = Pair(Some([bytes_level::Seq(Leaf([Compute(Add(64, 3, 0, 1)), Compute(Resize(64, 32, 4, 3)), Compute(Resize(32, 64, 5, 4))]), Leaf([Compute(Move(64, 2, 5))]))]),
+        Some([bytes_level::Seq(Leaf([Compute(Add(64, 3, 0, 1))]), Leaf([Compute(Move(64, 2, 3))]))])) { refl }
+
+// u8: 200 + 100 = 44, 1 - 2 = 255, 16 · 17 = 16.
+theorem narrow_u8_wraps(): Pair(narrow_at(8, PAdd, 200, 100), Pair(narrow_at(8, PSub, 1, 2), narrow_at(8, PMul, 16, 17)))
+    = Pair(both(44), Pair(both(255), both(16))) { refl }
+
+// u16: 65535 + 2 = 1, 0 - 1 = 65535, 256 · 256 = 0.
+theorem narrow_u16_wraps(): Pair(narrow_at(16, PAdd, 65535, 2), Pair(narrow_at(16, PSub, 0, 1), narrow_at(16, PMul, 256, 256)))
+    = Pair(both(1), Pair(both(65535), both(0))) { refl }
+
+// u32: (2^32 − 1) + 1 = 0, 3 − 5 = 2^32 − 2, 65536 · 65537 = 65536.
+theorem narrow_u32_wraps(): Pair(narrow_at(32, PAdd, Nat::pow(2, 32) - 1, 1), Pair(narrow_at(32, PSub, 3, 5), narrow_at(32, PMul, 65536, 65537)))
+    = Pair(both(0), Pair(both(Nat::pow(2, 32) - 2), both(65536))) { refl }
+
+// Without the wrap: a u32 add that fits is the plain sum.
+theorem narrow_u32_fits(): narrow_at(32, PAdd, 40000, 2) = both(40002) { refl }
+
+// The settling is what a test after an overflow reads: `x + y < x` is the
+// carry of a u8 add, true at 200 + 100 (44 < 200), where the unsettled
+// 64-bit sum (300) would not be below 200.
+//
+//    fn carry(x, y: u8) → u8 { if x + y < x { 1 } else { 0 } }
+fn carry_r() → Func {
+    Func(Sig([Param(wn(8), ByTake), Param(wn(8), ByTake)], [Result(wn(8), OFresh)]),
+        seq([Op(PAdd, Arg(0), Arg(1))],                                   // [s]
+            Join(TLt(Loc(0), Arg(0)), seq([Stmt::Lit(WBits(8), 1)], Yield([Loc(0)])), seq([Stmt::Lit(WBits(8), 0)], Yield([Loc(0)])),
+                Ret([Loc(0)]))))
+}
+
+fn carry_at(x, y: Nat) → Pair<Option<Seen>, Option<Seen>> {
+    Pair(b_seen(runb([carry_r()], none_written(), 1, 0, [nword(8, x), nword(8, y)], Nil)),
+        l2_seen([carry_r()], 0, run2([carry_r()], λ _ _ => Nil, 1, 0, [nword(8, x), nword(8, y)], Nil)))
+}
+
+theorem carry_checked(): why([carry_r()], 0) = None { refl }
+
+theorem carry_sets(): Pair(carry_at(200, 100), carry_at(100, 100))
+    = Pair(both(1), both(0)) { refl }
+
+// Lowered at the planner's plan: each width and operation, and the carry.
+theorem narrow_lowers(): [8, 16, 32].map(λ (b: Nat) => [PAdd, PSub, PMul].map(λ (op: Prim) => lowers_to_bytes(placed([narrow_r(b, op)]))))
+    = [[True, True, True], [True, True, True], [True, True, True]] { refl }
+
+theorem carry_lowers(): lowers_to_bytes(placed([carry_r()])) = True { refl }

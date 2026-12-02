@@ -23,7 +23,7 @@
 
 use heather_syntax::{
     Decl, InductiveDecl, CtorDecl, Expr, ExprKind, FieldDecl, InstanceBody, Item, Param, ParamMode,
-    ParamOrigin, Ty, TyKind, TupleField, tuple_field_name,
+    ParamOrigin, ReturnView, Ty, TyKind, TupleField, tuple_field_name,
 };
 
 use crate::{err, R};
@@ -82,33 +82,53 @@ fn has_tuple(t: &Ty) -> bool {
 }
 
 /// One declaration's return tuples, the records pushed innermost first.
+/// The outermost tuple's components' views stay on the declaration, as
+/// [`ReturnView::Components`], for the judgments that read a declaration's
+/// returned views (the tactic host's `ReturnTuple` request).
 fn lower_decl(d: &mut Decl, records: &mut Vec<InductiveDecl>) -> R<()> {
     if !has_tuple(&d.result) {
         return Ok(());
     }
+    if d.return_view.is_some() {
+        return err(
+            format!("`{}` returns a tuple: a returned view is written on its component, `→ (x: &{{…}} T, …)`", d.name),
+            d.result.span,
+        );
+    }
     let mut result = d.result.clone();
     let mut next = 0;
-    lower_ty(d, &mut result, &mut next, records)?;
+    let mut views = None;
+    lower_ty(d, &mut result, &mut next, records, &mut views)?;
     d.result = result;
+    d.return_view = views.map(ReturnView::Components);
     Ok(())
 }
 
 /// A tuple where a result may hold one: the result itself, or the answer of
 /// the `Mutated` pair a single `&mut` parameter wraps it in.
-fn lower_ty(d: &Decl, t: &mut Ty, next: &mut usize, records: &mut Vec<InductiveDecl>) -> R<()> {
+fn lower_ty(
+    d: &Decl,
+    t: &mut Ty,
+    next: &mut usize,
+    records: &mut Vec<InductiveDecl>,
+    views: &mut Option<Vec<(String, Option<ReturnView>)>>,
+) -> R<()> {
     match &mut t.kind {
         TyKind::Named { args, .. } => {
             for a in args {
-                lower_ty(d, a, next, records)?;
+                lower_ty(d, a, next, records, views)?;
             }
             Ok(())
         }
         TyKind::Tuple { fields, dependent } => {
             let name = record_name(&d.name, *next);
+            if *next == 0 {
+                *views = Some(component_views(fields));
+            }
             *next += 1;
             let mut fields = std::mem::take(fields);
             for f in &mut fields {
-                lower_ty(d, &mut f.ty, next, records)?;
+                lower_ty(d, &mut f.ty, next, records, views)?;
             }
             let (record, applied) = record_of(d, &name, fields, *dependent, t.span)?;
             records.push(record);
@@ -116,6 +136,75 @@ fn lower_ty(d: &Decl, t: &mut Ty, next: &mut usize, records: &mut Vec<InductiveD
             Ok(())
         }
         _ => Ok(()),
+    }
+}
+
+/// Each component's name and returned view. A nested tuple's components
+/// are its own record's, and not listed.
+fn component_views(fields: &[TupleField]) -> Vec<(String, Option<ReturnView>)> {
+    fields.iter().enumerate().map(|(i, f)| (tuple_field_name(f, i), f.view.clone())).collect()
+}
+
+/// Every name a component's view reads is a parameter of `d` or a component
+/// before it: what the declaration checks of the [`ReturnView::Components`]
+/// its lowering left, so a wrong one refuses the declaration, not its module.
+pub(crate) fn check_component_views(d: &Decl, components: &[(String, Option<ReturnView>)]) -> R<()> {
+    for (i, (name, view)) in components.iter().enumerate() {
+        if matches!(view, Some(ReturnView::Elided)) && !d.params.iter().any(|p| !p.implicit) {
+            return err(
+                format!("component `{name}`'s elided view `&T` on `{}` needs an explicit parameter to borrow from", d.name),
+                d.result.span,
+            );
+        }
+        let Some(ReturnView::Places(places)) = view else { continue };
+        let known = |x: &str| d.params.iter().any(|p| p.name == x) || components[..i].iter().any(|(n, _)| n == x);
+        if places.is_empty() {
+            return err("returned-view region `&{…}` must name at least one parameter or place", d.result.span);
+        }
+        for place in places {
+            let Some(root) = heather_syntax::place_root(place) else {
+                return err(
+                    "a returned-view region `&{…}` names a parameter or a place of one (`x`, `x.f`, `x[lo..hi]`)",
+                    place.span,
+                );
+            };
+            let mut read = vec![root];
+            place_indices(place, &mut read);
+            if let Some(x) = read.into_iter().find(|x| !known(x)) {
+                return err(
+                    format!("component `{name}`'s returned view names `{x}`, which is no parameter of `{}` or a component before it", d.name),
+                    place.span,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The names a place's indices and bounds read (`lo`, `hi` in
+/// `line[lo .. hi]`).
+fn place_indices<'a>(place: &'a Expr, out: &mut Vec<&'a str>) {
+    let mut atom = |e: &'a Expr| {
+        if let ExprKind::Var(x) = &e.kind {
+            out.push(x.as_str());
+        }
+    };
+    match &place.kind {
+        ExprKind::Dot { recv, .. } => place_indices(recv, out),
+        ExprKind::Index { recv, idx, .. } => {
+            atom(idx);
+            place_indices(recv, out);
+        }
+        ExprKind::Slice { recv, lo, hi } => {
+            if let Some(lo) = lo {
+                atom(lo);
+            }
+            if let Some(hi) = hi {
+                atom(hi);
+            }
+            place_indices(recv, out);
+        }
+        _ => {}
     }
 }
 

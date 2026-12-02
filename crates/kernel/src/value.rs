@@ -53,7 +53,7 @@ use typed_arena::Arena;
 use crate::few_map::FewMap;
 use crate::fmt::node;
 use crate::level::Level;
-use crate::term::{Branches, GlobalRef, GlobalVar, LocalCtx, Motives, SubstTail, Term, Type};
+use crate::term::{Branches, GlobalRef, GlobalVar, LocalCtx, LocalLevel, Motives, SubstTail, Term, Type};
 
 pub mod algebra;
 pub mod program;
@@ -294,7 +294,7 @@ impl<'v> Env<'v> {
         let mut k = i;
         loop {
             let Some(n) = cur else {
-                return Lookup::Bound(arena.var(len - 1 - i));
+                return Lookup::Bound(arena.var(LocalLevel(len - 1 - i)));
             };
             if k == 0 {
                 return Lookup::Bound(n.val);
@@ -1031,17 +1031,18 @@ impl<'v> ValueArena<'v> {
     /// the variable a binder is opened with are the same object, so two
     /// closures over the same variables are the same to every identity
     /// check, whoever built them.
-    pub fn var(&'v self, lvl: u32) -> &'v TmClo<'v> {
+    pub fn var(&'v self, level: LocalLevel) -> &'v TmClo<'v> {
+        let lvl = level.0;
         let mut vars = self.vars.borrow_mut();
         if lvl as usize >= vars.len() {
             // Levels are Γ's length plus the binders a query is under. One
             // far past what has been asked for is not worth a table that
             // long, and is answered apart.
             if lvl as usize > vars.len() + VAR_TABLE_STEP {
-                return self.tm(TmClo::val(self.val(Val::var(self, lvl))));
+                return self.tm(TmClo::val(self.val(Val::var(self, level))));
             }
             for l in vars.len() as u32..=lvl {
-                vars.push(self.tm(TmClo::val(self.val(Val::var(self, l)))));
+                vars.push(self.tm(TmClo::val(self.val(Val::var(self, LocalLevel(l))))));
             }
         }
         vars[lvl as usize]
@@ -1069,8 +1070,8 @@ impl<'v> ValueArena<'v> {
     /// (`issues/projection-description-quadratic.md`).
     pub(crate) fn subject(&'v self, t: &Rc<Term>, depth: u32) -> &'v TmClo<'v> {
         if let Term::Var(v) = &**t {
-            if v.0 < depth {
-                return self.var(depth - 1 - v.0);
+            if let Some(level) = v.to_level(depth) {
+                return self.var(level);
             }
         }
         let key = |t: &Rc<Term>| (Rc::as_ptr(t) as usize, depth);
@@ -1104,7 +1105,7 @@ impl<'v> ValueArena<'v> {
                     at = pair;
                 }
                 Term::Var(v) if v.0 < depth => {
-                    break self.var(depth - 1 - v.0);
+                    break self.var(LocalLevel(depth - 1 - v.0));
                 }
                 _ => {
                     let c = self.tm(TmClo::syn(Env::identity(depth), Rc::clone(at)));
@@ -1699,7 +1700,7 @@ impl VTail {
 #[derive(Clone)]
 pub enum Head<'v> {
     /// A concrete local, by de Bruijn **level** from the outer end of Γ.
-    Var(u32),
+    Var(LocalLevel),
     /// A local of the abstract prefix `g`, by **depth** from its inner end.
     BaseVar(u32),
     /// `u^δ` — a global term variable. Glued when it is a definition
@@ -2295,7 +2296,7 @@ impl<'v> Val<'v> {
     }
 
     /// The neutral variable at concrete level `lvl`.
-    pub fn var(arena: &'v ValueArena<'v>, lvl: u32) -> Val<'v> {
+    pub fn var(arena: &'v ValueArena<'v>, lvl: LocalLevel) -> Val<'v> {
         Val::Neutral(arena.neutral(VNeutral {
             head: Head::Var(lvl),
             spine: ElimSpine::empty(),
@@ -2737,7 +2738,7 @@ impl fmt::Debug for VSubst<'_> {
 impl fmt::Debug for Head<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         node(f, |f| match self {
-            Head::Var(l) => write!(f, "x@{l}"),
+            Head::Var(l) => write!(f, "x@{}", l.0),
             Head::BaseVar(d) => write!(f, "g#{d}"),
             Head::Global { var, subst } => write!(f, "u{}{:?}", var, subst),
             Head::BoxedGlobalTy(t) => write!(f, "□{t:?}"),
@@ -2999,9 +3000,9 @@ mod tests {
         // and it is the arena's one closure of that variable.
         for i in 0..3u32 {
             let super::Lookup::Bound(c) = id.lookup(&arena, i) else { panic!("entry {i} is bound") };
-            assert!(std::ptr::eq(c, arena.var(2 - i)));
+            assert!(std::ptr::eq(c, arena.var(crate::term::LocalLevel(2 - i))));
             let TmClo::Val(Val::Neutral(n)) = c else { panic!("a variable is a neutral value") };
-            assert!(matches!(n.head, super::Head::Var(l) if l == 2 - i) && n.spine.is_empty());
+            assert!(matches!(n.head, super::Head::Var(l) if l == crate::term::LocalLevel(2 - i)) && n.spine.is_empty());
         }
         // Past the end is the abstract prefix, as for any environment.
         assert!(matches!(id.lookup(&arena, 3), super::Lookup::Base(0)));
@@ -3016,19 +3017,19 @@ mod tests {
     fn pushing_its_own_next_variable_onto_an_identity_environment_is_the_next_one() {
         let arena = ValueArena::new();
         let id = super::Env::identity(2);
-        let next = id.push(&arena, arena.var(2));
+        let next = id.push(&arena, arena.var(crate::term::LocalLevel(2)));
         assert!(super::Env::ptr_eq(&next, &super::Env::identity(3)));
         assert_eq!(arena.envs.len(), 0);
 
         // Any other value is a cell over the identity prefix: another
         // variable, or the next variable under a cell.
-        let other = id.push(&arena, arena.var(0));
+        let other = id.push(&arena, arena.var(crate::term::LocalLevel(0)));
         assert!(!super::Env::ptr_eq(&other, &super::Env::identity(3)));
         assert_eq!(other.len(), 3);
-        assert!(matches!(other.lookup(&arena, 0), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(0))));
-        assert!(matches!(other.lookup(&arena, 1), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(1))));
-        assert!(matches!(other.lookup(&arena, 2), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(0))));
-        let over = other.push(&arena, arena.var(3));
+        assert!(matches!(other.lookup(&arena, 0), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(crate::term::LocalLevel(0)))));
+        assert!(matches!(other.lookup(&arena, 1), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(crate::term::LocalLevel(1)))));
+        assert!(matches!(other.lookup(&arena, 2), super::Lookup::Bound(c) if std::ptr::eq(c, arena.var(crate::term::LocalLevel(0)))));
+        let over = other.push(&arena, arena.var(crate::term::LocalLevel(3)));
         assert_eq!(over.held().1.len(), 2);
         assert_eq!(over.held().0, 2);
         // Cutting the cells off leaves the identity prefix, and cutting
@@ -3036,7 +3037,7 @@ mod tests {
         assert!(super::Env::ptr_eq(&over.prefix(2), &id));
         assert!(super::Env::ptr_eq(&over.prefix(1), &super::Env::identity(1)));
         // The global offset is the handle's, and survives the push.
-        let at = id.with_gshift(4).push(&arena, arena.var(2));
+        let at = id.with_gshift(4).push(&arena, arena.var(crate::term::LocalLevel(2)));
         assert_eq!((at.len(), at.gshift()), (3, 4));
         assert!(super::Env::ptr_eq(&at, &super::Env::identity(3).with_gshift(4)));
     }

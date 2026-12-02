@@ -3291,23 +3291,51 @@ fn is_lifted_target(g: GlobalRef, n: Nat) → Tac<Bool> {
 // Publish a reflected function: its schema and IR, and the kernel-checked
 // verdicts. A function with loops is published as the program of it and its
 // loops (`<name>::program`, checked and placed together).
-// Parameters by position (the tactic API gives a declaration's modes and
-// types, not its parameters' names): `p1`, `p2`, …
+// Parameters by position, where the declaration's own names are not to be
+// had: `p1`, `p2`, …
 fn param_labels(k, n: Nat) → List<String> {
     match n { Zero => Nil, Succ(m) => Cons("p" ++ nat_key(k), param_labels(k + 1, m)) }
 }
 
+// The names the declaration `name` gave its parameters
+// (`tactic::param_names`; a lifted loop's are its captures' and locals'),
+// where they are one per parameter of the signature `n` counts.
+fn declared_labels(name: String, n: Nat) → Tac<Option<List<String>>> {
+    let cg <- lookup(name);
+    match cg {
+        Refused(_) => pure(None),
+        Accepted(g) => {
+            let cn <- param_names(g);
+            match cn {
+                Refused(_) => pure(None),
+                Accepted(ns) => pure(match ns.len().same(n) { True => Some(ns), False => None }),
+            }
+        },
+    }
+}
+
 // Why the program is refused, readably (`checker_diag`): which function (the
-// function itself, or one of its loops), and the fault there.
-fn refusal_msg(name: String, tbl: List<TypeEntry>, fs: List<Func>, units: List<Unit>, pf: ProgFault) → String {
+// function itself, or one of its loops), and the fault there, its
+// parameters by name (`labels`) or, where those were not to be had, by
+// position.
+fn refusal_msg(name: String, tbl: List<TypeEntry>, fs: List<Func>, units: List<Unit>, pf: ProgFault, labels: Option<List<String>>) → String {
     let ds = table_descs(tbl);
     let callees = Cons(base_name(name), units.map(λ u => u.name));
     let f = fs.nth(pf.at).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)));
-    let ns = checker_diag::Names(param_labels(1, f.sig.params.len()), tbl.map(λ e => e.field_names), callees);
-    let where_ = match pf.at { Zero => "", Succ(_) => "in its loop `" ++ callees.nth(pf.at).unwrap_or("loop") ++ "` (its parameters numbered as the loop takes them): " };
-    let note = match f.sig.params { Nil => "", Cons(_, _) => " [pN is the N-th parameter]" };
+    let ns = checker_diag::Names(labels.unwrap_or(param_labels(1, f.sig.params.len())), tbl.map(λ e => e.field_names), callees);
+    let numbered = match labels { Some(_) => "", None => " (its parameters numbered as the loop takes them)" };
+    let where_ = match pf.at { Zero => "", Succ(_) => "in its loop `" ++ callees.nth(pf.at).unwrap_or("loop") ++ "`" ++ numbered ++ ": " };
+    let note = match labels { Some(_) => "", None => match f.sig.params { Nil => "", Cons(_, _) => " [pN is the N-th parameter]" } };
     "`owned fn " ++ name ++ "` refused: " ++ where_ ++
         checker_diag::explain(schema_tys(), schema_strs(ds), ns, prog_sigs(fs), f, pf.at, pf.why) ++ note
+}
+
+// `refusal_msg` with the faulting function's parameter names looked up.
+fn refuse(name: String, tbl: List<TypeEntry>, fs: List<Func>, units: List<Unit>, pf: ProgFault) → Tac<List<Decl>> {
+    let at = match pf.at { Zero => name, Succ(k) => units.nth(k).map(λ u => u.name).unwrap_or(name) };
+    let n = fs.nth(pf.at).map(λ f => f.sig.params.len()).unwrap_or(0);
+    let labels <- declared_labels(at, n);
+    fail(refusal_msg(name, tbl, fs, units, pf, labels), [])
 }
 
 fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → Tac<List<Decl>> {
@@ -3316,7 +3344,7 @@ fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → T
     let local = Cons(True, units.map(λ u => u.body.is_some()));
     let has_loops = units.any_bit(λ u => u.body.is_some());
     match prog_refusal(ds, fs, local) {
-        Some(pf) => fail(refusal_msg(name, tbl, fs, units, pf), []),
+        Some(pf) => refuse(name, tbl, fs, units, pf),
         None => {
             let q <- load_qrefs();
             let dq = q_list(q, λ (d: TypeDesc) => q_desc(q, d), ds);

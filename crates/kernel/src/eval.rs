@@ -4274,7 +4274,7 @@ mod tests {
     #[test]
     fn a_peeled_window_over_an_open_tail_stops_at_the_innermost_step() {
         let arena = ValueArena::new();
-        let x = arena.tm(TmClo::val(arena.val(Val::var(&arena, 0))));
+        let x = arena.tm(TmClo::val(arena.val(Val::var(&arena, crate::term::LocalLevel(0)))));
         let head = arena.val(Val::NatRun {
             program: ContextProgram::run((), NonZeroU64::new(9).unwrap()),
             tail: x,
@@ -4346,7 +4346,7 @@ mod tests {
     fn a_window_over_an_open_tail_projects_the_stuck_fold() {
         let arena = ValueArena::new();
         let env = Env::empty();
-        let x = arena.tm(TmClo::val(arena.val(Val::var(&arena, 0))));
+        let x = arena.tm(TmClo::val(arena.val(Val::var(&arena, crate::term::LocalLevel(0)))));
         let head = arena.val(Val::NatRun {
             program: ContextProgram::run((), NonZeroU64::new(9).unwrap()),
             tail: x,

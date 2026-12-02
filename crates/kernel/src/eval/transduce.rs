@@ -44,7 +44,7 @@
 use crate::rc::Rc;
 
 use crate::level::Level;
-use crate::term::Type;
+use crate::term::{LocalLevel, Type};
 use crate::value::algebra::{add_increments, AffineTree, FoldClass, Increment, Proj};
 use crate::value::program::ContextProgram;
 use crate::value::transducer::{
@@ -276,7 +276,7 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// whose step classifies as an affine tree (`eval/probe.rs`) over a base
     /// that reads back closed — the data [`NatRead::apply`] runs. `None` is
     /// "not one".
-    fn read_nat(&mut self, v: &'v Val<'v>, x: u32) -> Res<Option<NatRead>> {
+    fn read_nat(&mut self, v: &'v Val<'v>, x: LocalLevel) -> Res<Option<NatRead>> {
         let (outer, tail) = self.strip_run(v)?;
         let Val::Neutral(n) = &*tail else { return Ok(None) };
         if !matches!(n.head, Head::Var(l) if l == x) {
@@ -1242,7 +1242,7 @@ fn state_values(state_enums: &[Vec<EnumVal>]) -> Vec<EnumVal> {
     out
 }
 
-fn is_var(v: &Val<'_>, level: u32) -> bool {
+fn is_var(v: &Val<'_>, level: LocalLevel) -> bool {
     matches!(&*v, Val::Neutral(n) if matches!(n.head, Head::Var(l) if l == level)
         && n.spine.is_empty())
 }

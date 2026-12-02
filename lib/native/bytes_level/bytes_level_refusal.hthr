@@ -1,0 +1,442 @@
+// Why the bytes level refuses (issues/bytes-level-translation.md item 6,
+// issues/bytes-level-planner-limits.md): where `Program::lower` refuses a
+// placement, and where the planner (`Program::plan`, bytes_level_plan)
+// finds none. Each answer names the routine, the way down to the node,
+// call, branch or loop edge that refused (`in the first arm of the branch
+// on 7: in a loop's pass: …`), the node and its ids, the place it was
+// given, and what each register held there (`File::shown`,
+// function_ir_refusal), as `compile-x86`'s refusal report does for the
+// FunctionIR lowering.
+//
+// Nothing here is part of a theorem: these functions mirror the
+// lowering's tests (`Body::emit_by`, `Routine::emit_by`,
+// `Program::lower`) and the planner's walk (`plan_body`,
+// `Routine::plan_at`), and answer text. The lowering is right to refuse a
+// placement it cannot check, and the planner is untrusted search, so a
+// refusal found is usually the planner's and not the program's.
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+import nat_map;
+import string;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_routines;
+import bytes_level_plan;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import function_ir_refusal;
+import x86_64;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_memory_contract;
+
+// ---------------------------------------------------------------------------
+// Showing
+
+fn Instr::shown(self i: Instr) → String {
+    match i {
+        Compute(node) => node.shown(),
+        Load(bytes, view, output, place) => refusal_number(output) ++ " = load" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place)
+            ++ " (view " ++ refusal_number(view) ++ ")",
+        Store(bytes, view, place, value) => "store" ++ refusal_number(bytes) ++ " at " ++ refusal_number(place) ++ " of " ++ refusal_number(value)
+            ++ " (view " ++ refusal_number(view) ++ ")",
+        LoadRef(output, place) => refusal_number(output) ++ " = load_ref at " ++ refusal_number(place),
+        StoreRef(place, value) => "store_ref at " ++ refusal_number(place) ++ " of " ++ refusal_number(value),
+        Offset(output, place, amount) => refusal_number(output) ++ " = offset " ++ refusal_number(place) ++ " by " ++ refusal_number(amount),
+        Copy(target, source, length) => "copy " ++ refusal_number(length) ++ " from " ++ refusal_number(source) ++ " to " ++ refusal_number(target),
+    }
+}
+
+fn SysCall::shown(self call: SysCall) → String {
+    match call {
+        Read(fd, buf, len, result) => refusal_number(result) ++ " = read(" ++ refusal_numbers([fd, buf, len]) ++ ")",
+        Write(fd, buf, len, result) => refusal_number(result) ++ " = write(" ++ refusal_numbers([fd, buf, len]) ++ ")",
+    }
+}
+
+fn CompareOp::shown(self op: CompareOp) → String { match op { Below => " below ", Less => " less than ", Same => " equal to " } }
+
+fn Known::shown(self known: Known) → String {
+    match known {
+        Constant(id, value) => refusal_number(id) ++ " is " ++ refusal_number(value),
+        Compared(id, op, left, right) => refusal_number(id) ++ " is " ++ refusal_number(left) ++ op.shown() ++ refusal_number(right),
+        Truth(id) => refusal_number(id) ++ " is set",
+        Falsity(id) => refusal_number(id) ++ " is clear",
+        Offset(id, base, value) => refusal_number(id) ++ " is " ++ refusal_number(base) ++ " plus " ++ refusal_number(value),
+    }
+}
+
+fn knowns_shown(ks: List<Known>) → String { match ks { Nil => "", Cons(k, rest) => k.shown() ++ "; " ++ knowns_shown(rest) } }
+
+// The registers and what the file knows besides (folded constants and
+// comparisons, decided bits).
+fn File::shown_all(self file: File) → String {
+    file.shown() ++ (match file.known { Nil => "", Cons(_, _) => "and it knows " ++ knowns_shown(file.known) })
+}
+
+fn where_shown(file: File) → String { ", where " ++ file.shown_all() }
+
+// A body, as the lowering reads it.
+fn instrs_shown(is: List<Instr>) → String { match is { Nil => "", Cons(i, rest) => i.shown() ++ "; " ++ instrs_shown(rest) } }
+
+fn Body::shown(self b: Body) → String {
+    match b {
+        Leaf(is) => instrs_shown(is),
+        Seq(first, rest) => first.shown() ++ rest.shown(),
+        Branch(condition, yes, no) => "if " ++ refusal_number(condition) ++ " { " ++ yes.shown() ++ "} else { " ++ no.shown() ++ "} ",
+        Call(callee, arguments, results) => refusal_numbers(typed_ids(results)) ++ " = call routine " ++ refusal_number(callee) ++ " ("
+            ++ refusal_numbers(typed_ids(arguments)) ++ "); ",
+        Loop(inputs, parameters, inner, exit, next, outputs) => refusal_numbers(typed_ids(outputs)) ++ " = loop (state "
+            ++ refusal_numbers(typed_ids(parameters)) ++ " from " ++ refusal_numbers(typed_ids(inputs)) ++ "; next "
+            ++ refusal_numbers(typed_ids(next)) ++ "; exit " ++ refusal_number(exit) ++ ") { " ++ inner.shown() ++ "} ",
+        Sys(call) => call.shown() ++ "; ",
+        Exit(status) => "exit " ++ refusal_number(status) ++ "; ",
+    }
+}
+
+fn places_shown(ps: List<Place>) → String {
+    match ps { Nil => "", Cons(p, rest) => match rest { Nil => p.shown(), Cons(_, _) => p.shown() ++ ", " ++ places_shown(rest) } }
+}
+
+fn registers_shown(rs: List<Gpr>) → String {
+    match rs { Nil => "", Cons(r, rest) => match rest { Nil => r.shown(), Cons(_, _) => r.shown() ++ ", " ++ registers_shown(rest) } }
+}
+
+// ---------------------------------------------------------------------------
+// The lowering's refusal
+
+fn place_named(placement: List<Place>, saves: Nat) → String {
+    match placement {
+        Nil => "placed nowhere (the placement ran out)",
+        Cons(place, _) => "placed in " ++ place.shown() ++ place.unsaved(saves),
+    }
+}
+
+fn instrs_refusal(saves: Nat, prog: Prog, file: File, is: List<Instr>, placement: List<Place>, names, at: Nat) → String {
+    match is {
+        Nil => "no node of the leaf refuses",
+        Cons(i, rest) => match i.emit(saves, prog, file, placement, names) {
+            None => "node " ++ refusal_number(at) ++ " of a leaf, `" ++ i.shown() ++ "`, " ++ (match i.binds() {
+                None => "which binds nothing",
+                Some(_) => place_named(placement, saves),
+            }) ++ where_shown(file),
+            Some(first) => instrs_refusal(saves, first.prog, first.file, rest, first.placement, first.names, at + 1),
+        },
+    }
+}
+
+// The loop's close (`Emitted::plain_close`), saying which test refuses.
+fn plain_close_refusal(pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next: List<Nat>) → String {
+    let edge = "the end of a loop's pass: ";
+    match pass.file.move_outputs(word_ports(next), registers) {
+        None => edge ++ "a next word (" ++ refusal_numbers(next) ++ ") cannot be moved into the state's registers (" ++ registers_shown(registers) ++ ")"
+            ++ where_shown(pass.file),
+        Some(moves) => match moves.file.outputs_check(word_ports(next), registers) {
+            False => edge ++ "the moves into the state's registers (" ++ registers_shown(registers) ++ ") overwrite a next word (" ++ refusal_numbers(next)
+                ++ ")" ++ where_shown(pass.file),
+            True => match leaves_all(moves.code, body_kept(saves)) {
+                False => edge ++ "a move writes a callee-saved register the routine does not save (it saves " ++ refusal_number(saves) ++ ")",
+                True => match moves.file.branch_test(exit) {
+                    None => edge ++ "the exit bit " ++ refusal_number(exit) ++ " is in no register and is no comparison known after the moves"
+                        ++ where_shown(moves.file),
+                    Some(_) => edge ++ "no test refuses",
+                },
+            },
+        },
+    }
+}
+
+fn branch_named(condition: Nat) → String { "the branch on " ++ refusal_number(condition) }
+
+// `Body::emit_by`'s first refusal, on the way to it.
+fn Body::refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>,
+    names: Nat) → String {
+    match b {
+        Leaf(is) => instrs_refusal(saves, prog, file, is, placement, names, 0),
+        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) {
+            None => first.refusal(g, saves, slots, short, bound, spare, prog, file, placement, names),
+            Some(done) => rest.refusal(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
+        },
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => branch_named(condition) ++ ": its bit is in no register and no comparison is known for it" ++ where_shown(file),
+            Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                file.know(Truth(condition)), placement, names + 2) {
+                None => "in the first arm of " ++ branch_named(condition) ++ ": " ++ yes.refusal(g, saves, slots, short, bound, spare,
+                    prog.branched_by(tested.test, names + 1, shorts(short, names + 1)), file.know(Truth(condition)), placement, names + 2),
+                Some(left) => "in the second arm of " ++ branch_named(condition) ++ ": " ++ no.refusal(g, saves, slots, short, bound, spare,
+                    left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement, left.names),
+            },
+        },
+        Call(callee, arguments, _) => match g.guards(callee) && !g.need(callee).leb(guard_most()) {
+            True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need(callee))
+                ++ ") does not fit a 32-bit compare",
+            False => file.call_refusal(slots, placement, callee, typed_ids(arguments), bound, [], []) ++ where_shown(file),
+        },
+        Loop(inputs, parameters, inner, exit, next, _) => match state_registers(placement, typed_ids(parameters).len()) {
+            None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words (it has "
+                ++ places_shown(placement.take(typed_ids(parameters).len())) ++ ")",
+            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
+                    ++ registers_shown(taken.registers) ++ ")" ++ where_shown(file),
+                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
+                    None => "in a loop's pass: " ++ inner.refusal(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head,
+                        taken.rest, names + 4),
+                    Some(pass) => plain_close_refusal(pass, saves, taken.registers, exit, typed_ids(next)),
+                },
+            },
+        },
+        Sys(call) => "the system call `" ++ call.shown() ++ "`: its words do not reach RDI, RSI and RDX, or a value in RAX, RCX or R11 has no free "
+            ++ "R8, R9 or R10 to keep it" ++ where_shown(file),
+        Exit(status) => "the exit: its status " ++ refusal_number(status) ++ " is in no register" ++ where_shown(file),
+    }
+}
+
+// Routine `r`'s refusal at its placement: its scope, its parameters, its
+// saves, its body, its closing.
+fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → String {
+    match r.scope() {
+        None => "its scope binds an id twice",
+        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+            None => "its parameters do not fit the registers and stack words a routine takes",
+            Some(file) => match guarded && !placement_saves(placement).leb(5) {
+                True => "it saves " ++ refusal_number(placement_saves(placement)) ++ " callee-saved registers, and a program that guards keeps RBP (at most 5)",
+                False => {
+                    let asked = placement_slots(placement);
+                    let saves = placement_saves(placement);
+                    let spare = ids_past(used);
+                    let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
+                    match r.whole(spare).emit_by(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, placement_body(placement), names) {
+                        None => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, placement_body(placement),
+                            names),
+                        Some(body) => match body.file.move_results(r.outs(spare), result_registers()) {
+                            None => "its answer: a word of it (" ++ refusal_numbers(typed_ids(r.results)) ++ ") is in no register" ++ where_shown(body.file),
+                            Some(_) => "its answer: the moves into the result registers lose a word of it or write a callee-saved register it does not save"
+                                ++ where_shown(body.file),
+                        },
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn routine_guards(guarded: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, stop, k: Nat) → CallGuards {
+    match guarded { True => guards_for(guards, rooms, stop, k), False => CallGuards::none() }
+}
+
+fn routine_emitted(r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat) → Option<Emitted> {
+    match guarded { True => r.emit_by(g, prog, k, bound, placement, names), False => r.emit(prog, k, bound, placement, names) }
+}
+
+fn routines_refusal(routines: List<Routine>, guarded: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, prog: Prog, k, bound: Nat,
+    placement: List<Place>, names: Nat) → Option<String> {
+    match routines {
+        Nil => None,
+        Cons(r, rest) => match routine_emitted(r, routine_guards(guarded, guards, rooms, stop, k), guarded, prog, k, bound, placement, names) {
+            None => Some("routine " ++ refusal_number(k) ++ ": " ++ r.refusal(routine_guards(guarded, guards, rooms, stop, k), guarded, prog, k, bound,
+                placement, names)),
+            Some(out) => routines_refusal(rest, guarded, guards, rooms, stop, out.prog, k + 1, bound, out.placement, out.names),
+        },
+    }
+}
+
+fn first_invalid_routine(sigs: Nat → Option<Signature>, routines: List<Routine>, k: Nat) → Nat {
+    match routines { Nil => k, Cons(r, rest) => match r.valid(sigs) { False => k, True => first_invalid_routine(sigs, rest, k + 1) } }
+}
+
+fn emitted_all(routines: List<Routine>, guarded: Bool, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat, placement: List<Place>, names: Nat) →
+    Option<Emitted> {
+    match guarded {
+        True => emit_routines_guarded(Start, routines, guards, rooms, stop, 0, routines.len(), placement, names),
+        False => emit_routines(Start, routines, 0, routines.len(), placement, names),
+    }
+}
+
+fn laid_refusal(prog: Prog) → String {
+    match prog.no_holes() && prog.names_unique() {
+        False => "the code has a hole or a label named twice",
+        True => match prog.jumps_land() {
+            False => "a jump does not land: a label whose jumps were asked short (`Short`) is out of a byte's reach",
+            True => match prog.targets_named() { False => "a jump names no label", True => "a block reads a flag it did not set" },
+        },
+    }
+}
+
+// Why `Program::lower` refuses `placement`, or `nothing: …` where it does
+// not.
+fn Program::refusal(self p: Program, placement: List<Place>) → String {
+    let guarded = p.guards();
+    let stop = p.routines.len() + 1;
+    let names = match guarded { True => stop, False => p.routines.len() };
+    match rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) {
+        False => "the table of rooms by routine does not settle",
+        True => match p.valid() {
+            False => "the program is not valid: routine " ++ refusal_number(first_invalid_routine(program_signatures(p.routines), p.routines, 0))
+                ++ " is the first that does not check",
+            True => match routines_refusal(p.routines, guarded, program_guards(p.routines), routine_rooms(p.routines), stop, Start, 0, p.routines.len(),
+                placement, names) {
+                Some(why) => why,
+                None => match emitted_all(p.routines, guarded, program_guards(p.routines), routine_rooms(p.routines), stop, placement, names) {
+                    None => "nothing: every routine lowers alone",
+                    Some(out) => match guarded {
+                        True => match out.prog.stopped_at(stop).laid_out() { True => "nothing: the program lowers", False => laid_refusal(out.prog.stopped_at(stop)) },
+                        False => match out.prog.laid_out() { True => "nothing: the program lowers", False => laid_refusal(out.prog) },
+                    },
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The planner's refusal
+
+// A value's step: every candidate register, and why none takes it.
+// Whether the file knows `id` as a constant (a folded one: in no register).
+fn knows_constant(known: List<Known>, id: Nat) → Bool {
+    known.any_bit(λ (q: Known) => match q { Constant(x, _) => x.same(id), _ => False })
+}
+
+// The words `i` reads that no register holds and the file knows no
+// constant of: lost, most often a call's answer in RAX past a later call.
+fn plan_lost_reads(cx: PlanCx, file: File, i: Instr) → String {
+    match plan_instr_reads(i).filter(λ (x: Nat) => !held_in(file, x, full_pool(cx.saves)) && !knows_constant(file.known, x)) {
+        Nil => "",
+        Cons(x, rest) => "; no register holds what it reads: " ++ refusal_numbers(Cons(x, rest)),
+    }
+}
+
+fn plan_value_refusal(cx: PlanCx, file: File, i: Instr, id: Nat, after: Reads()) → String {
+    "node `" ++ i.shown() ++ "`: no register takes " ++ refusal_number(id) ++ " ("
+        ++ (match plan_candidates(cx, id).filter(λ (r: Gpr) => plan_writable(file, r, after, cx.saves)) {
+            Nil => "every register it may take holds a value read later",
+            Cons(r, rest) => "the lowering refuses it in each free one: " ++ registers_shown(Cons(r, rest)),
+        })
+        ++ (match reads_has(cx.calls, id) { True => "; it is read after a later call, so not in RAX", False => "" })
+        ++ plan_lost_reads(cx, file, i) ++ ")" ++ where_shown(file)
+}
+
+fn plan_instrs_refusal(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → String {
+    match is {
+        Nil => "no node of the leaf refuses",
+        Cons(i, rest) => {
+            let after = plan_after(k, plan_instrs_reads(rest));
+            match i.binds() {
+                None => match emit_instrs(cx.saves, Start, file, [i], [Into(Rax)], 0) {
+                    None => "node `" ++ i.shown() ++ "` is refused" ++ where_shown(file),
+                    Some(out) => plan_instrs_refusal(cx, out.file, rest, k),
+                },
+                Some(t) => match plan_value(cx, file, i, t.id, after, rest.is_empty()) {
+                    None => plan_value_refusal(cx, file, i, t.id, after),
+                    Some(p) => plan_instrs_refusal(cx, p.file, rest, k),
+                },
+            }
+        },
+    }
+}
+
+// The planner's walk (`plan_body`), to its first step that finds nothing.
+fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
+    match b {
+        Leaf(is) => plan_instrs_refusal(cx, file, is, k),
+        Seq(first, rest) => match plan_body(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), file, first,
+                plan_after(k, plan_reads(rest))) {
+            None => plan_body_refusal(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), file, first,
+                plan_after(k, plan_reads(rest))),
+            Some(p) => plan_body_refusal(cx, p.file, rest, k),
+        },
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => branch_named(condition) ++ ": its bit is in no register and no comparison is known for it" ++ where_shown(file),
+            Some(_) => match plan_body(cx.arm(k), file.know(Truth(condition)), yes, k) {
+                None => "in the first arm of " ++ branch_named(condition) ++ ": " ++ plan_body_refusal(cx.arm(k), file.know(Truth(condition)), yes, k),
+                Some(py) => "in the second arm of " ++ branch_named(condition) ++ ": " ++ plan_body_refusal(cx.arm(k).hinted(hints_from(py.file, k,
+                    full_pool(cx.saves))), file.know(Falsity(condition)), no, k),
+            },
+        },
+        Call(callee, arguments, results) => {
+            let mask = call_mask(saved_registers(), file, k, answer_registers().take(call_also(results).len()));
+            file.call_refusal(8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
+        },
+        Loop(inputs, parameters, inner, exit, next, _) =>
+            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)), Nil) {
+                None => "a loop: no register is free for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words" ++ where_shown(file),
+                Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
+                    None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
+                        ++ registers_shown(rs) ++ ")" ++ where_shown(file),
+                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil))), entry.head, inner, plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
+                        None => "in a loop's pass: " ++ plan_body_refusal(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil))), entry.head, inner,
+                            plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))),
+                        Some(pass) => plain_close_refusal(Emitted(Start, pass.file, Nil, 0), cx.saves, rs, exit, typed_ids(next)),
+                    },
+                },
+            },
+        Sys(call) => "the system call `" ++ call.shown() ++ "`: its words do not reach RDI, RSI and RDX, or a value in RAX, RCX or R11 has no free "
+            ++ "R8, R9 or R10 to keep it" ++ where_shown(file),
+        Exit(status) => "the exit: its status " ++ refusal_number(status) ++ " is in no register" ++ where_shown(file),
+    }
+}
+
+// Why the planner finds no plan for routine `r` at `saves` callee-saved
+// registers, folding or not.
+fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → String {
+    match r.scope() {
+        None => "its scope binds an id twice",
+        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+            None => "its parameters do not fit the registers and stack words a routine takes",
+            Some(file) => {
+                let spare = ids_past(used);
+                let outs = Cons(call_result(r.results, spare), call_also(r.results));
+                let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
+                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs));
+                match plan_body(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)) {
+                    None => plan_body_refusal(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)),
+                    Some(p) => match p.file.move_results(r.outs(spare), result_registers()) {
+                        None => "its answer: the words (" ++ refusal_numbers(outs) ++ ") cannot be moved to the result registers" ++ where_shown(p.file),
+                        Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) {
+                            False => "its answer: the words (" ++ refusal_numbers(outs) ++ ") do not all reach the result registers" ++ where_shown(moves.file),
+                            True => match leaves_all(moves.code, body_kept(saves)) {
+                                False => "its answer: moving the words (" ++ refusal_numbers(outs) ++ ") to the result registers writes a callee-saved register",
+                                True => "nothing: the routine is planned",
+                            },
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn plan_refusals(rs: List<Routine>, bound, most, k: Nat) → String {
+    match rs {
+        Nil => "nothing: every routine is planned",
+        Cons(r, rest) => match r.plan(bound, most) {
+            Some(_) => plan_refusals(rest, bound, most, k + 1),
+            None => "routine " ++ refusal_number(k) ++ ", with " ++ refusal_number(most) ++ " callee-saved registers, folding: "
+                ++ r.plan_refusal_at(bound, most, True),
+        },
+    }
+}
+
+// Why `Program::plan` finds none: the first routine no rung of the ladder
+// plans, explained at its widest rung (every callee-saved register the
+// program allows, folding). `Body::shown` writes the routine's body to
+// read the report against.
+fn Program::plan_refusal(self p: Program) → String {
+    plan_refusals(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 }, 0)
+}
+
+// Why `Program::lower_planned` gives nothing: the planner's refusal where
+// it plans nothing, else the lowering's at the plan.
+fn Program::lower_planned_refusal(self p: Program) → String {
+    match p.plan() { None => "the planner: " ++ p.plan_refusal(), Some(ps) => "the lowering: " ++ p.refusal(ps) }
+}

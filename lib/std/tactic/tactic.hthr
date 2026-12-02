@@ -254,6 +254,18 @@ inductive ReturnViewInfo {
     RVPlaces(places: List<ViewPlace>),
 }
 
+// One component of the tuple a declared function returns (`→ (lo: u64,
+// hi: u64, f: &{line[lo .. hi]} List<u8>)`), as `ReturnTuple` answers it:
+// its name and the view it is (`RVNone` for a plain value). A place numbers
+// what it reads in the call's frame: the parameters as `Modes` lists them,
+// then the components in order, so with `n` parameters `f`'s view above
+// reads `VParam(n)` and `VParam(n + 1)` for `lo` and `hi`.
+record TupleComponent { name: String, view: ReturnViewInfo }
+
+// A β-redex `(λ x. b)(v)` left as it stands, as `Redex` answers it: the
+// value `v`, and the λ, whose body `Open` reaches under a local for `x`.
+record RedexInfo { value: Handle, body: Handle }
+
 record Decl { form: DeclForm, name: String, params: List<Param>, result: Expr, body: Expr }
 
 // ---------------------------------------------------------------------------
@@ -468,8 +480,25 @@ inductive Req {
     // code reads a parameter's access from. Refused for a global with no
     // declared parameter table (a constructor, a type).
     Modes(g: GlobalRef),
-    // The returned-view annotation (`→ &{…} T` or `→ &T`) of a declared global.
+    // The returned-view annotation (`→ &{…} T` or `→ &T`) of a declared
+    // global: `RVNone` for one that returns a tuple, whose components'
+    // views `ReturnTuple` answers.
     ReturnView(g: GlobalRef),
+    // The names of a declared global's parameters, one per parameter of its
+    // table in `Modes`' order, as the declaration wrote them: what a
+    // judgment's message names a parameter by. A loop the elaborator lifted
+    // (`f::run`) names its parameters after the locals it captures and
+    // carries. Refused where `Modes` is.
+    ParamNames(g: GlobalRef),
+    // The components of the tuple a declared function returns, each with
+    // its returned view (`TupleComponent`). Refused for one that returns no
+    // tuple.
+    ReturnTuple(g: GlobalRef),
+    // A β-redex by its handle, not contracted: its value and its λ
+    // (`RedexInfo`), where `View` shows the contractum. What a reflector
+    // asks so that a value bound once is read once. Refused for a term that
+    // is no λ applied.
+    Redex(h: Handle),
 }
 
 // What the solver found (`Sat`).
@@ -528,6 +557,9 @@ fn Resp(r: Req) → Type {
         RingEq(_, _) => Checked<Handle>,
         Modes(_) => Checked<List<ParamMode>>,
         ReturnView(_) => Checked<ReturnViewInfo>,
+        ParamNames(_) => Checked<List<String>>,
+        ReturnTuple(_) => Checked<List<TupleComponent>>,
+        Redex(_) => Checked<RedexInfo>,
     }
 }
 
@@ -621,6 +653,12 @@ fn modes(g: GlobalRef) → Tac<Checked<List<ParamMode>>> { ask(Modes(g)) }
 
 fn return_view(g: GlobalRef) → Tac<Checked<ReturnViewInfo>> { ask(ReturnView(g)) }
 
+fn param_names(g: GlobalRef) → Tac<Checked<List<String>>> { ask(ParamNames(g)) }
+
+fn return_tuple(g: GlobalRef) → Tac<Checked<List<TupleComponent>>> { ask(ReturnTuple(g)) }
+
+fn redex(h: Handle) → Tac<Checked<RedexInfo>> { ask(Redex(h)) }
+
 fn arms(h: Handle) → Tac<Checked<MatchInfo>> { ask(Arms(h)) }
 fn synth(goal: Handle) → Tac<Checked<Handle>> { ask(Synth(goal)) }
 fn spine(h: Handle) → Tac<Checked<SpineInfo>> { ask(Spine(h)) }
@@ -678,6 +716,9 @@ inductive Answer {
     ASat(c: Checked<SatVerdict>),
     AModes(c: Checked<List<ParamMode>>),
     AReturnView(c: Checked<ReturnViewInfo>),
+    AParamNames(c: Checked<List<String>>),
+    AReturnTuple(c: Checked<List<TupleComponent>>),
+    ARedex(c: Checked<RedexInfo>),
 }
 
 inductive Fit<R> { Mismatch, Fits(a: R) }
@@ -728,6 +769,9 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         RingEq(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Modes(_) => match a { AModes(c) => Fits(c), _ => Mismatch },
         ReturnView(_) => match a { AReturnView(c) => Fits(c), _ => Mismatch },
+        ParamNames(_) => match a { AParamNames(c) => Fits(c), _ => Mismatch },
+        ReturnTuple(_) => match a { AReturnTuple(c) => Fits(c), _ => Mismatch },
+        Redex(_) => match a { ARedex(c) => Fits(c), _ => Mismatch },
     }
 }
 
@@ -1163,6 +1207,9 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Modes(_) => 42,
             ReturnView(_) => 43,
             RingEq(_, _) => 44,
+            ParamNames(_) => 45,
+            ReturnTuple(_) => 46,
+            Redex(_) => 47,
         },
     }
 }
@@ -1221,6 +1268,9 @@ fn host_handle(t: Tac<Expr>) → Nat {
             Body(g) => g.id,
             Modes(g) => g.id,
             ReturnView(g) => g.id,
+            ParamNames(g) => g.id,
+            ReturnTuple(g) => g.id,
+            Redex(h) => h.id,
             Arms(h) => h.id,
             Synth(goal) => goal.id,
             Arith(goal, _) => goal.id,
@@ -1721,6 +1771,36 @@ fn host_rv_slice(a: Answer, lk, lv, hk, hv: Nat) → Answer {
 }
 
 fn host_no_rv(why: String) → Answer { AReturnView(Refused(why)) }
+
+// `ParamNames`' answer, a name at a time.
+fn host_param_names() → Answer { AParamNames(Accepted([])) }
+
+fn host_param_names_next(a: Answer, name: String) → Answer {
+    match a {
+        AParamNames(c) => match c { Accepted(ns) => AParamNames(Accepted(ns ++ [name])), Refused(_) => a },
+        _ => a,
+    }
+}
+
+fn host_no_param_names(why: String) → Answer { AParamNames(Refused(why)) }
+
+// `ReturnTuple`'s answer, a component at a time, its view spelled as
+// `ReturnView`'s answer is (`host_rv_*`).
+fn host_rt() → Answer { AReturnTuple(Accepted([])) }
+
+fn host_rt_next(a: Answer, name: String, view: Answer) → Answer {
+    let rv = match view { AReturnView(c) => match c { Accepted(rv) => rv, Refused(_) => RVNone }, _ => RVNone };
+    match a {
+        AReturnTuple(c) => match c { Accepted(cs) => AReturnTuple(Accepted(cs ++ [TupleComponent(name, rv)])), Refused(_) => a },
+        _ => a,
+    }
+}
+
+fn host_no_rt(why: String) → Answer { AReturnTuple(Refused(why)) }
+
+fn host_redex(value: Nat, body: Nat) → Answer { ARedex(Accepted(RedexInfo(Handle(value), Handle(body)))) }
+
+fn host_no_redex(why: String) → Answer { ARedex(Refused(why)) }
 
 fn host_unit() → Answer { AUnit }
 

@@ -88,7 +88,7 @@ theorem ident_end_lowers(): lowers(ident_end::schema, ident_end::program) = True
 
 // A scanner that tries to mark the text as it goes, the text only lent to
 // read: refused in its loop, the write named.
-// expect-error: `owned fn bad_mark` refused: ownership / aliasing check failed: calling `bad_mark::run`: cannot write `p1`: `p1` is borrowed to read
+// expect-error: `owned fn bad_mark` refused: ownership / aliasing check failed: calling `bad_mark::run`: cannot write `text`: `text` is borrowed to read
 owned fn bad_mark(mut text: List<u8>, n: u64) → u64 {
     let mut i: u64 = 0;
     while i < n decreases (n - i).toNat() {
@@ -113,10 +113,21 @@ owned fn add_into(dst: &mut List<u32>, src: List<u32>, n: u64) {
 
 theorem add_into_val(): add_into([1, 2, 3], [10, 20, 30], 3).after = [11, 22, 33] { refl }
 theorem add_into_checked(): owned::check_prog_ok(add_into::schema, add_into::program, [True, True]) = True { add_into::checked }
-// `place` refuses narrow arithmetic (a `u32` add would leave bits above 32
-// in its 64-bit register): checked, not placed
-// (issues/placement-narrow-word-arithmetic.md).
-theorem add_into_not_placed(): owned::place_prog_ok(add_into::schema, add_into::program) = False { refl }
+// A `u32` add is the 64-bit add settled to 32 bits
+// (issues/placement-narrow-word-arithmetic.md): placed, run and lowered,
+// and it wraps as the source does.
+theorem add_into_placed(): owned::place_prog_ok(add_into::schema, add_into::program) = True { add_into::placed }
+theorem add_into_lowers(): lowers(add_into::schema, add_into::program) = True { refl }
+theorem add_into_wraps(): add_into([4294967295, 2], [1, 20], 2).after = [0, 22] { refl }
+
+// A `u32` in a block: four little-endian bytes.
+fn le32(b0, b1, b2, b3: Nat) → List<u8> { [BitVec::ofNat(b0), BitVec::ofNat(b1), BitVec::ofNat(b2), BitVec::ofNat(b3)] }
+
+theorem add_into_runs():
+    runs(add_into::schema, add_into::program, λ b => b.same(0), 8, [block(0), word(2), block(1), word(2), word(2)],
+        [le32(255, 255, 255, 255) ++ le32(2, 0, 0, 0), le32(1, 0, 0, 0) ++ le32(20, 0, 0, 0)])
+    = Some(x86_64_call_contract::Answer(Nil,
+        x86_64_memory_contract::Heap([le32(0, 0, 0, 0) ++ le32(22, 0, 0, 0), le32(1, 0, 0, 0) ++ le32(20, 0, 0, 0)], Nil, Nil), io0())) { refl }
 
 // The same kernel over `u64` words: placed, run and lowered.
 owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
@@ -142,7 +153,7 @@ theorem add_into64_runs():
         x86_64_memory_contract::Heap([le64(11) ++ le64(22), le64(10) ++ le64(20)], Nil, Nil), io0())) { refl }
 
 // A caller passing one array as both: refused, the alias named.
-// expect-error: `owned fn double_in_place` refused: ownership / aliasing check failed: calling `add_into64`: `p1` is passed twice, and one of them is lent `&mut`
+// expect-error: `owned fn double_in_place` refused: ownership / aliasing check failed: calling `add_into64`: `a` is passed twice, and one of them is lent `&mut`
 owned fn double_in_place(a: &mut List<u64>, n: u64) {
     add_into64(&mut a, a, n);
 }
@@ -166,7 +177,17 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
 
 theorem sum_words_val(): sum_words([1, 2, 3], 3) = 6 { refl }
 theorem sum_words_checked(): owned::check_prog_ok(sum_words::schema, sum_words::program, [True, True]) = True { sum_words::checked }
-theorem sum_words_not_placed(): owned::place_prog_ok(sum_words::schema, sum_words::program) = False { refl }
+theorem sum_words_placed(): owned::place_prog_ok(sum_words::schema, sum_words::program) = True { sum_words::placed }
+theorem sum_words_lowers(): lowers(sum_words::schema, sum_words::program) = True { refl }
+theorem sum_words_wraps(): sum_words([4294967295, 2, 3], 3) = 4 { refl }
+
+// The sum wraps at 32 bits on the bytes level too: the answer is the word
+// 4, zero above bit 32.
+theorem sum_words_runs():
+    runs(sum_words::schema, sum_words::program, λ _ => False, 8, [block(0), word(3), word(3)],
+        [le32(255, 255, 255, 255) ++ le32(2, 0, 0, 0) ++ le32(3, 0, 0, 0)])
+    = Some(x86_64_call_contract::Answer([word(4)],
+        x86_64_memory_contract::Heap([le32(255, 255, 255, 255) ++ le32(2, 0, 0, 0) ++ le32(3, 0, 0, 0)], Nil, Nil), io0())) { refl }
 
 // ---------------------------------------------------------------------------
 // 3. A byte kernel with a conditional in-place write: tabs to spaces.

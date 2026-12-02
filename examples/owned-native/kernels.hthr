@@ -1,0 +1,115 @@
+// Owned kernels compiled to native code by `heather compile-owned`
+// (crates/cli/src/owned.rs, docs/native/owned-native-cli.md): each is an
+// `owned fn` (lib/lang/ownership/owned.hthr), reflected, checked, placed,
+// planned and lowered by the bytes level (`Program::lower_started`), then
+// written as a static Linux ELF or as System V assembly.
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+
+// Where the identifier starting at `start` ends: a lexer's scanner.
+owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
+    let mut end: u64 = n;
+    while i < n decreases (n - i).toNat() {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if b < 97 {
+            end := i;
+            i := n;
+        } else {
+            if 122 < b {
+                end := i;
+                i := n;
+            } else {
+                i := i + 1;
+            }
+        }
+    }
+    end
+}
+
+// `dst[i] += src[i]` over `u64` words, in place.
+owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
+    for i in 0..n {
+        let a = dst.nth(i.toNat()).unwrap_or(0);
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst[i.toNat()] := a + b;
+    }
+}
+
+// Tabs to spaces, in place.
+owned fn untab(buf: &mut List<u8>, n: u64) {
+    for i in 0..n {
+        if buf.nth(i.toNat()).unwrap_or(0) = 9 {
+            buf[i.toNat()] := 32;
+        }
+    }
+}
+
+// `0 + 1 + … + (n - 1)`.
+owned fn w_sum(n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        acc := acc + i;
+        i := i + 1;
+    }
+    acc
+}
+
+// `n + (n - 1) + … + 1`, by non-tail recursion: its calls are guarded
+// against the stack's floor.
+owned fn sum_down(n: u64) → u64 decreases n.toNat() {
+    if (0: u64).unsigned_lt_bit(n) {
+        n + sum_down(n - 1)
+    } else {
+        0
+    }
+}
+
+// `dst[i..n] := src[i..n]`, answering where it stopped.
+owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
+    if i.unsigned_lt_bit(n) {
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst := dst.update(i.toNat(), λ _ => b);
+        copy_span(&mut dst, src, n, i + 1)
+    } else {
+        i
+    }
+}
+
+// A `u32` sum: narrow arithmetic, settled back to 32 bits after each add,
+// so it wraps at 2^32.
+owned fn sum_words(xs: List<u32>, n: u64) → u32 {
+    let mut acc: u32 = 0;
+    for i in 0..n {
+        acc := acc + xs.nth(i.toNat()).unwrap_or(0);
+    }
+    acc
+}
+
+// Checked but not placed: a `Nat` has no fixed width, so no register.
+owned fn byte_at(xs: List<u8>, i: Nat) → u8 { xs.nth(i).unwrap_or(0) }
+
+// `a * xs[i] + ys[j]`: eight words in (three sequences, two words), the
+// last two past System V's six argument registers.
+owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
+    let x = xs.nth(i.toNat()).unwrap_or(0);
+    let y = ys.nth(i.toNat()).unwrap_or(0);
+    dst[i.toNat()] := a * x + y;
+}
+
+// The same over the first `n` elements: refused, since its loop would take
+// nine words (the function's eight and its counter) and the bytes level
+// passes at most eight.
+owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
+    for i in 0..n {
+        let x = xs.nth(i.toNat()).unwrap_or(0);
+        let y = ys.nth(i.toNat()).unwrap_or(0);
+        dst[i.toNat()] := a * x + y;
+    }
+}

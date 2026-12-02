@@ -548,6 +548,13 @@ pub enum Request {
     Modes(u64),
     /// A declared global's returned-view annotation (`→ &{…} T` or `→ &T`).
     ReturnView(u64),
+    /// A declared global's parameter names, by its reference.
+    ParamNames(u64),
+    /// The components of the tuple a declared global returns, with their
+    /// views ([`Host::return_tuple_request`]).
+    ReturnTuple(u64),
+    /// A β-redex by its handle, left uncontracted ([`Host::redex_request`]).
+    Redex(u64),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -684,6 +691,12 @@ pub enum Answer {
     Modes(Result<Vec<heather_syntax::ParamMode>, String>),
     /// A declared global's returned-view annotation (`ReturnView`).
     ReturnView(Result<ReturnViewData, String>),
+    /// A declared global's parameter names (`ParamNames`), in `Modes`' order.
+    ParamNames(Result<Vec<String>, String>),
+    /// A returned tuple's components, each its name and view (`ReturnTuple`).
+    ReturnTuple(Result<Vec<(String, ReturnViewData)>, String>),
+    /// A redex's value and λ (`Redex`).
+    Redex(Result<(u64, u64), String>),
 }
 
 /// Where a tactic is after its last answer.
@@ -1190,9 +1203,37 @@ impl<B: Values> Interpreted<B> {
                 Ok(out)
             }
             Answer::Modes(Err(why)) => self.call("host_no_modes", vec![self.string_value(why)?]),
-            Answer::ReturnView(Ok(ReturnViewData::None)) => self.call("host_rv_none", vec![]),
-            Answer::ReturnView(Ok(ReturnViewData::Elided)) => self.call("host_rv_elided", vec![]),
-            Answer::ReturnView(Ok(ReturnViewData::Places(places))) => {
+            Answer::ReturnView(Ok(rv)) => self.return_view_answer(rv),
+            Answer::ReturnView(Err(why)) => self.call("host_no_rv", vec![self.string_value(why)?]),
+            Answer::ParamNames(Ok(names)) => {
+                let mut out = self.call("host_param_names", vec![])?;
+                for n in names {
+                    out = self.call("host_param_names_next", vec![out, self.string_value(n)?])?;
+                }
+                Ok(out)
+            }
+            Answer::ParamNames(Err(why)) => self.call("host_no_param_names", vec![self.string_value(why)?]),
+            Answer::ReturnTuple(Ok(components)) => {
+                let mut out = self.call("host_rt", vec![])?;
+                for (name, view) in components {
+                    let view = self.return_view_answer(view)?;
+                    out = self.call("host_rt_next", vec![out, self.string_value(name)?, view])?;
+                }
+                Ok(out)
+            }
+            Answer::ReturnTuple(Err(why)) => self.call("host_no_rt", vec![self.string_value(why)?]),
+            Answer::Redex(Ok((value, body))) => self.call("host_redex", vec![self.lit(*value), self.lit(*body)]),
+            Answer::Redex(Err(why)) => self.call("host_no_redex", vec![self.string_value(why)?]),
+        }
+    }
+
+    /// A returned view, as `ReturnView`'s accepted answer spells it; a
+    /// `ReturnTuple` answer takes one per component.
+    fn return_view_answer(&self, rv: &ReturnViewData) -> Result<B::V, String> {
+        match rv {
+            ReturnViewData::None => self.call("host_rv_none", vec![]),
+            ReturnViewData::Elided => self.call("host_rv_elided", vec![]),
+            ReturnViewData::Places(places) => {
                 let mut out = self.call("host_rv_places", vec![])?;
                 let opt_atom = |a: &Option<ViewAtomData>| match a {
                     None => (0u64, 0u64),
@@ -1221,7 +1262,6 @@ impl<B: Values> Interpreted<B> {
                 }
                 Ok(out)
             }
-            Answer::ReturnView(Err(why)) => self.call("host_no_rv", vec![self.string_value(why)?]),
         }
     }
 
@@ -1382,6 +1422,9 @@ impl<B: Values> Interpreted<B> {
             }
             42 => Ok(Step::Ask(Request::Modes(self.nat_of("host_handle", vec![tree])?))),
             43 => Ok(Step::Ask(Request::ReturnView(self.nat_of("host_handle", vec![tree])?))),
+            45 => Ok(Step::Ask(Request::ParamNames(self.nat_of("host_handle", vec![tree])?))),
+            46 => Ok(Step::Ask(Request::ReturnTuple(self.nat_of("host_handle", vec![tree])?))),
+            47 => Ok(Step::Ask(Request::Redex(self.nat_of("host_handle", vec![tree])?))),
             other => Err(format!("a request tree with tag {other}")),
         }
     }
@@ -2645,6 +2688,9 @@ impl Host<'_> {
                 Request::Body(g) => Answer::Handle(refusable(self.body_request(run, g))?),
                 Request::Modes(g) => Answer::Modes(refusable(self.modes_request(run, g))?),
                 Request::ReturnView(g) => Answer::ReturnView(refusable(self.return_view_request(run, g))?),
+                Request::ParamNames(g) => Answer::ParamNames(refusable(self.param_names_request(run, g))?),
+                Request::ReturnTuple(g) => Answer::ReturnTuple(refusable(self.return_tuple_request(run, g))?),
+                Request::Redex(h) => Answer::Redex(refusable(self.redex_request(run, h))?),
                 Request::Arms(h) => Answer::Arms(refusable(self.arms_request(run, h))?),
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
@@ -3094,26 +3140,40 @@ impl Host<'_> {
         Ok(OpenedView { local: LocalView { id, name, ty }, body, dependent })
     }
 
-    /// `Body(g)`: the elaborated value of the definition `g` stands for, at
-    /// the root. Only a closed, monomorphic definition with a body has one:
-    /// a theorem's proof is discarded once checked and an axiom has none.
-    /// `Modes(g)`: the access mode each parameter of `g`'s table was
-    /// declared with (docs/language/sequencing-surface-design.md §24), type
-    /// parameters and implicit ones included, so the list lines up with the
-    /// `λ`s `Body` opens. Refused for a global with no declared table.
-    fn modes_request(&self, run: &mut Run, g: u64) -> Result<Vec<heather_syntax::ParamMode>, Fault> {
+    /// The parameter table of the declared global `g` stands for: what
+    /// `Modes` and `ParamNames` read, type parameters and implicit ones
+    /// included, so either list lines up with the `λ`s `Body` opens.
+    /// Refused for a global with no declared table.
+    fn param_table(&self, run: &Run, g: u64) -> Result<Rc<Vec<crate::application::ParamMeta>>, Fault> {
         let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
         let GlobalKey::At(abs) = key else {
             return Err(Fault::Ill("a type or a kernel former declares no parameters".into()));
         };
-        let name = self.global_name_at(abs as usize).unwrap_or_else(|| "this global".into());
-        let Some(params) = self.names.params_at(abs as u32) else {
-            return Err(Fault::Ill(format!("`{name}` has no declared parameter table")));
-        };
-        Ok(params.iter().map(|p| p.mode).collect())
+        self.names.params_at(abs as u32).ok_or_else(|| {
+            let name = self.global_name_at(abs as usize).unwrap_or_else(|| "this global".into());
+            Fault::Ill(format!("`{name}` has no declared parameter table"))
+        })
     }
 
-    fn return_view_request(&self, run: &mut Run, g: u64) -> Result<ReturnViewData, Fault> {
+    /// `Modes(g)`: the access mode each parameter of `g`'s table was
+    /// declared with (docs/language/sequencing-surface-design.md §24).
+    fn modes_request(&self, run: &mut Run, g: u64) -> Result<Vec<heather_syntax::ParamMode>, Fault> {
+        Ok(self.param_table(run, g)?.iter().map(|p| p.mode).collect())
+    }
+
+    /// `ParamNames(g)`: each parameter of `g`'s table by the name its
+    /// declaration gave it, in `Modes`' order. A loop the elaborator lifted
+    /// (`f#run`, `f#step`) names its parameters after the captures and the
+    /// locals it carries, as the source wrote them (`crates/elab/src/loops.rs`),
+    /// beside the minted ones it adds (`#s`, an invariant's `__inv1_0`).
+    fn param_names_request(&self, run: &mut Run, g: u64) -> Result<Vec<String>, Fault> {
+        Ok(self.param_table(run, g)?.iter().map(|p| p.name.clone()).collect())
+    }
+
+    /// The surface declaration and parameter table of the global `g`
+    /// stands for, with its qualified name; `None` for a global no
+    /// declaration wrote (a generated or kernel one).
+    fn declared(&self, run: &Run, g: u64) -> Result<Option<(String, &heather_syntax::Decl, Rc<Vec<crate::application::ParamMeta>>)>, Fault> {
         let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
         let GlobalKey::At(abs) = key else {
             return Err(Fault::Ill("a type or a kernel former has no return view".into()));
@@ -3125,71 +3185,55 @@ impl Host<'_> {
             Some((m, base)) => self.names.surface_decl_in(m, base),
             None => self.names.surface_decl(qname),
         };
-        let Some(decl) = decl else {
-            return Ok(ReturnViewData::None);
-        };
-        let Some(rv) = &decl.return_view else {
-            return Ok(ReturnViewData::None);
-        };
+        let Some(decl) = decl else { return Ok(None) };
         let Some(params) = self.names.params_at(abs as u32) else {
             return Err(Fault::Ill(format!("`{qname}` has no declared parameter table")));
         };
-        let param_idx = |name: &str| -> Result<u64, Fault> {
-            params
-                .iter()
-                .position(|p| p.name == name)
-                .map(|i| i as u64)
-                .ok_or_else(|| Fault::Ill(format!("returned view names `{name}`, which is not a parameter of `{qname}`")))
+        Ok(Some((qname.to_string(), decl, params)))
+    }
+
+    /// `ReturnView(g)`: the view `g`'s result as a whole is. A function
+    /// returning a tuple has none: its components' are `ReturnTuple`'s.
+    fn return_view_request(&self, run: &mut Run, g: u64) -> Result<ReturnViewData, Fault> {
+        let Some((qname, decl, params)) = self.declared(run, g)? else {
+            return Ok(ReturnViewData::None);
         };
-        let atom_of = |e: &heather_syntax::Expr| -> Result<ViewAtomData, Fault> {
-            match &e.kind {
-                heather_syntax::ExprKind::Num(n) => n
-                    .as_u64()
-                    .map(ViewAtomData::Lit)
-                    .ok_or_else(|| Fault::Ill("returned-view index literal out of range".into())),
-                heather_syntax::ExprKind::Var(name) => param_idx(name).map(ViewAtomData::Param),
-                _ => Err(Fault::Ill("unsupported index expression in returned-view place".into())),
-            }
-        };
-        fn walk_place(
-            e: &heather_syntax::Expr,
-            param_idx: &dyn Fn(&str) -> Result<u64, Fault>,
-            atom_of: &dyn Fn(&heather_syntax::Expr) -> Result<ViewAtomData, Fault>,
-        ) -> Result<ViewPlaceData, Fault> {
-            match &e.kind {
-                heather_syntax::ExprKind::Var(name) => Ok(ViewPlaceData { root: param_idx(name)?, steps: Vec::new() }),
-                heather_syntax::ExprKind::Dot { recv, name, args: None, .. } => {
-                    let mut p = walk_place(recv, param_idx, atom_of)?;
-                    p.steps.push(ViewStepData::Field(name.clone()));
-                    Ok(p)
-                }
-                heather_syntax::ExprKind::Index { recv, idx, .. } => {
-                    let mut p = walk_place(recv, param_idx, atom_of)?;
-                    p.steps.push(ViewStepData::Elem(atom_of(idx)?));
-                    Ok(p)
-                }
-                heather_syntax::ExprKind::Slice { recv, lo, hi } => {
-                    let mut p = walk_place(recv, param_idx, atom_of)?;
-                    let lo = lo.as_deref().map(atom_of).transpose()?;
-                    let hi = hi.as_deref().map(atom_of).transpose()?;
-                    p.steps.push(ViewStepData::Slice(lo, hi));
-                    Ok(p)
-                }
-                _ => Err(Fault::Ill("unsupported place expression in returned-view annotation".into())),
-            }
-        }
-        match rv {
-            heather_syntax::ReturnView::Elided => Ok(ReturnViewData::Elided),
-            heather_syntax::ReturnView::Places(places) => {
-                let mut out = Vec::with_capacity(places.len());
-                for p in places {
-                    out.push(walk_place(p, &param_idx, &atom_of)?);
-                }
-                Ok(ReturnViewData::Places(out))
-            }
+        match &decl.return_view {
+            None | Some(heather_syntax::ReturnView::Components(_)) => Ok(ReturnViewData::None),
+            Some(rv) => view_data(&qname, &params, &[], rv),
         }
     }
 
+    /// `ReturnTuple(g)`: the components of the tuple `g` returns, each by
+    /// its name and the view it is (`→ (lo: u64, hi: u64, f: &{line[lo ..
+    /// hi]} List<u8>)`), read off the declaration as the return-tuple
+    /// lowering left it (`return_tuples::lower_decl`). A place's names are
+    /// numbered in the call's frame: the parameters in `Modes`' order, then
+    /// the components, so `lo` above is `VParam(n)` for `n` parameters.
+    /// Refused for a function that returns no tuple.
+    fn return_tuple_request(&self, run: &mut Run, g: u64) -> Result<Vec<(String, ReturnViewData)>, Fault> {
+        let declared = self.declared(run, g)?;
+        let Some((qname, Some(heather_syntax::ReturnView::Components(cs)), params)) =
+            declared.as_ref().map(|(q, d, p)| (q, d.return_view.as_ref(), p))
+        else {
+            let name = declared.as_ref().map_or("this global", |(q, ..)| q.as_str());
+            return Err(Fault::Ill(format!("`{name}` returns no tuple")));
+        };
+        let mut out = Vec::with_capacity(cs.len());
+        for (k, (name, view)) in cs.iter().enumerate() {
+            let earlier: Vec<&str> = cs[..k].iter().map(|(n, _)| n.as_str()).collect();
+            let data = match view {
+                None => ReturnViewData::None,
+                Some(rv) => view_data(qname, params, &earlier, rv)?,
+            };
+            out.push((name.clone(), data));
+        }
+        Ok(out)
+    }
+
+    /// `Body(g)`: the elaborated value of the definition `g` stands for, at
+    /// the root. Only a closed, monomorphic definition with a body has one:
+    /// a theorem's proof is discarded once checked and an axiom has none.
     fn body_request(&self, run: &mut Run, g: u64) -> Result<u64, Fault> {
         let key = run.globals.get(g as usize).cloned().ok_or_else(|| Fault::Ill(format!("{g} is not a global this run issued")))?;
         let GlobalKey::At(abs) = key else {
@@ -3685,6 +3729,34 @@ impl Host<'_> {
     /// with no arguments. A subterm the term shares is one handle wherever
     /// it occurs (as for `Arms`), but equal subterms built apart are not:
     /// identity beyond sharing is `Defeq`'s (docs/tactics/grind-design.md §3).
+    /// `Redex(h)`: a β-redex `(λ x. b)(v)` as it stands, by its value `v`
+    /// and the λ, which `Open` reaches the body of, where `x` is a local:
+    /// what `View`, which shows a redex as its contractum, substitutes away.
+    /// A reflector that binds `v` once and reads `b` under its local keeps
+    /// the sharing the redex writes (issues/owned-reflector-let-sharing.md).
+    /// Only the application of a λ itself: `(λ x. λ y. b)(v)(w)` is a
+    /// redex's value applied, and is refused like any other term.
+    fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {
+        let (at, held) = run.held(h)?;
+        let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
+        let t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        let (fun, arg, dom) = match &*t {
+            Term::App { fun, arg, dom, dom_level, .. } if matches!(&**fun, Term::Lam { .. }) => {
+                (fun, arg, Some(((**dom).clone(), dom_level.clone())))
+            }
+            Term::AppAt { fun, arg } if matches!(&**fun, Term::Lam { .. }) => (fun, arg, None),
+            _ => return Err(Fault::Ill("it is no application of a λ".into())),
+        };
+        let (fty, flevel) = self.kernel_type(run, at, fun).ok_or_else(|| Fault::Ill("the λ has no type".into()))?;
+        let (aty, alevel) = match dom {
+            Some(d) => d,
+            None => self.kernel_type(run, at, arg).ok_or_else(|| Fault::Ill("the value has no type".into()))?,
+        };
+        let value = run.issue_shared(at, arg, aty, alevel);
+        let body = run.issue_shared(at, fun, fty, flevel);
+        Ok((value, body))
+    }
+
     fn spine_request(&self, run: &mut Run, h: u64) -> Result<SpineView, Fault> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
@@ -6171,6 +6243,73 @@ fn strengthened_by(t: &Term, by: u32) -> Option<Term> {
 /// out the proof itself would let a tactic put it where the call stands,
 /// which is not convertible to the call, and copy the proof's spelling
 /// into a declaration that no edit of the proof would re-elaborate.
+/// A returned-view annotation of `qname` as the tactic API spells it
+/// (`tactic::ReturnViewInfo`): each name a place reads by its number in the
+/// call's frame, a parameter by its place in `params` and a component of a
+/// returned tuple written before this one (`earlier`, which shadows a
+/// parameter of its name) after them all.
+fn view_data(
+    qname: &str,
+    params: &[crate::application::ParamMeta],
+    earlier: &[&str],
+    rv: &heather_syntax::ReturnView,
+) -> Result<ReturnViewData, Fault> {
+    use heather_syntax::ExprKind;
+    let frame = |name: &str| -> Result<u64, Fault> {
+        if let Some(k) = earlier.iter().rposition(|n| *n == name) {
+            return Ok((params.len() + k) as u64);
+        }
+        params
+            .iter()
+            .position(|p| p.name == name)
+            .map(|i| i as u64)
+            .ok_or_else(|| Fault::Ill(format!("returned view names `{name}`, which is not a parameter of `{qname}`")))
+    };
+    let atom = |e: &heather_syntax::Expr| -> Result<ViewAtomData, Fault> {
+        match &e.kind {
+            ExprKind::Num(n) => {
+                n.as_u64().map(ViewAtomData::Lit).ok_or_else(|| Fault::Ill("returned-view index literal out of range".into()))
+            }
+            ExprKind::Var(name) => frame(name).map(ViewAtomData::Param),
+            _ => Err(Fault::Ill("unsupported index expression in returned-view place".into())),
+        }
+    };
+    fn place(
+        e: &heather_syntax::Expr,
+        frame: &dyn Fn(&str) -> Result<u64, Fault>,
+        atom: &dyn Fn(&heather_syntax::Expr) -> Result<ViewAtomData, Fault>,
+    ) -> Result<ViewPlaceData, Fault> {
+        match &e.kind {
+            ExprKind::Var(name) => Ok(ViewPlaceData { root: frame(name)?, steps: Vec::new() }),
+            ExprKind::Dot { recv, name, args: None, .. } => {
+                let mut p = place(recv, frame, atom)?;
+                p.steps.push(ViewStepData::Field(name.clone()));
+                Ok(p)
+            }
+            ExprKind::Index { recv, idx, .. } => {
+                let mut p = place(recv, frame, atom)?;
+                p.steps.push(ViewStepData::Elem(atom(idx)?));
+                Ok(p)
+            }
+            ExprKind::Slice { recv, lo, hi } => {
+                let mut p = place(recv, frame, atom)?;
+                let lo = lo.as_deref().map(atom).transpose()?;
+                let hi = hi.as_deref().map(atom).transpose()?;
+                p.steps.push(ViewStepData::Slice(lo, hi));
+                Ok(p)
+            }
+            _ => Err(Fault::Ill("unsupported place expression in returned-view annotation".into())),
+        }
+    }
+    match rv {
+        heather_syntax::ReturnView::Elided => Ok(ReturnViewData::Elided),
+        heather_syntax::ReturnView::Places(places) => {
+            places.iter().map(|p| place(p, &frame, &atom)).collect::<Result<_, _>>().map(ReturnViewData::Places)
+        }
+        heather_syntax::ReturnView::Components(_) => Err(Fault::Ill("a returned tuple's component is itself no tuple".into())),
+    }
+}
+
 fn no_body_why(world: &GlobalCtx, abs: usize) -> &'static str {
     if world.sealed_kept(abs).is_some() {
         "a theorem's proof is opened only where an elimination is stuck on its call: ask `whnf` of that elimination (its projection or `match`)"

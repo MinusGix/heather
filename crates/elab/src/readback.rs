@@ -299,7 +299,7 @@ impl<'v, 'g> Readback<'v, 'g> {
     fn val(&mut self, v: &Val<'v>) -> Option<Term> {
         match v {
             Val::Neutral(n) if n.spine.is_empty() => match n.head {
-                Head::Var(level) if level < self.len => Some(Term::Var(LocalVar(self.len - 1 - level))),
+                Head::Var(level) if level.0 < self.len => level.to_index(self.len).map(Term::Var),
                 _ => None,
             },
             Val::Zero => Some(Term::Zero),
@@ -327,7 +327,7 @@ impl<'v, 'g> Readback<'v, 'g> {
             }),
             Val::Neutral(n) => {
                 let mut out = match &n.head {
-                    Head::Var(level) if *level < self.len => Term::Var(LocalVar(self.len - 1 - level)),
+                    Head::Var(level) if level.0 < self.len => Term::Var(LocalVar(self.len - 1 - level.0)),
                     Head::Global { var, subst } => {
                         let mut terms = Vec::with_capacity(subst.terms.len());
                         for t in &subst.terms {

@@ -1442,6 +1442,7 @@ impl Checking<'_> {
                     && !self.under_quotation()
                     && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil)
                     && self.scope.omega_settled_guards.borrow().is_empty()
+                    && self.scope.omega_only.borrow().is_none()
                     && Self::omega_memo_eligible(cx, expected);
                 if can_memo {
                     if let Some(replayed) = self.omega_memo_hit(
@@ -2161,7 +2162,10 @@ impl Checking<'_> {
         let can_memo = outer_depth <= 1
             && !self.under_quotation()
             && matches!(written_cx.gamma.base, heather_kernel::term::CtxBase::Nil)
-            && self.scope.omega_settled_guards.borrow().is_empty()
+            // An `omega_only(h…)` call reads only its listed facts, which
+            // the memo's key (the context and goal) does not see: a goal the
+            // whole context proved must not be replayed for it.
+            && self.scope.omega_only.borrow().is_none()
             && Self::omega_memo_eligible(written_cx, expected);
         if can_memo {
             if let Some(replayed) = self.omega_memo_hit(memo_kind, written_cx, expected, lvl, span)? {

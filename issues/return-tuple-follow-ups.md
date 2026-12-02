@@ -5,7 +5,7 @@ labels: [surface,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 Follow-ups left by [[named-dependent-return-tuples]], which landed the
@@ -35,3 +35,7 @@ and the flat tuple for several `&mut` parameters.
    flat record per loop would need a name the parser can write.
 4. **Tree-sitter**: a lone named component `→ (x: A)` reads as an ascription
    (only two components or more are a `return_tuple` node).
+
+## Log
+
+- 2026-12-02: Item 1, the host half: the lowering (`return_tuples::lower_decl`) leaves the outermost tuple's components on the declaration as `ReturnView::Components(name, view)` (a variant the parser never writes; in the module image, both encodings bumped), checked by the declaration (`return_tuples::check_component_views`: a place reads parameters and earlier components only, a refusal of that declaration rather than of its module) and answered by the new `ReturnTuple(g)` request (`tactic::return_tuple`, `List<TupleComponent { name, view: ReturnViewInfo }>`). A place numbers what it reads in the call's frame, parameters (in `Modes`' order) then components, so `field(line, k) → (lo, hi, f: &{line[lo..hi]} …)`'s `f` is `#0[#2..#3]`; a component named like a parameter shadows it after itself. `ReturnView(g)` answers `RVNone` for a tuple. Probes in `lib/_tests/std/tactic/decl_info_{source,import}_tests.hthr` (image round trip under `--cache`) and `module_image`'s `a_return_tuples_component_views_survive_the_image`. Left: the checker half, `owned.hthr` building one `Origin` per component from `return_tuple` (`origin_of_rv` per component, with frame atoms past the parameters as the call's results), deferred while `owned.hthr`'s loop work is in flight. Items 2–4 unchanged (item 4 needs a regenerated tree-sitter parser for a reading the grammar's comment already chose).

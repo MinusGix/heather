@@ -5,7 +5,7 @@ labels: [native,function-ir,memory,ownership]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-25
-updated: 2026-11-26
+updated: 2026-12-02
 ---
 
 Stage 2 of `docs/language/ownership-design.md` §17.5, its last part: every FunctionIR program translated into the bytes level, and the evidence that the new layer can replace the old in one move (stage 3): every row of `crates/linked`'s exports compiled both ways gives the same assembly, or a reviewed difference.
@@ -272,3 +272,4 @@ The translation and its theorem pass the library gate; the comparison runs over 
   4. **The dead reference copy: done.** It was not dead by the function's reads, because a loop's pass reading its own parameter of the same id was counted; `Function::reads` is now the scope's (`scope_reads`).
      - Dropped: sort_in_place 1; no export row has one.
      - The old code does move it (one `MOV`), so sort's routine 2 is now 3 bytes smaller there than with the copy kept.
+- 2026-12-02: Item 5's entry 6, **a refusal report**: done for the bytes level. `Program::refusal(places)` (lib/native/bytes_level/bytes_level_refusal.hthr) names the routine, the path into its body, the node, its place, what each register holds and what the file knows, where `Program::lower` refuses; `Program::plan_refusal` and `lower_planned_refusal` say the same for the planner ([[bytes-level-planner-limits]]).

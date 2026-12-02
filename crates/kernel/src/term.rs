@@ -27,6 +27,44 @@ use crate::level::Level;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LocalVar(pub u32);
 
+impl LocalVar {
+    /// This index as a level, read in a context of `depth` concrete binders:
+    /// `depth - 1 - index`. `None` when the index reaches past them, into
+    /// whatever lies under the context (an abstract prefix has no levels).
+    #[inline]
+    pub fn to_level(self, depth: u32) -> Option<LocalLevel> {
+        (self.0 < depth).then(|| LocalLevel(depth - 1 - self.0))
+    }
+}
+
+/// de Bruijn **level** of a concrete local: 0 is the outermost binder of Γ,
+/// the opposite end from [`LocalVar`]. The value domain names variables this
+/// way (`value::Head::Var`), since a level does not move when a binder is
+/// entered.
+///
+/// A level and an index are both a `u32` and mean opposite things; the two
+/// types keep one from being passed for the other, and the only ways across
+/// are [`LocalVar::to_level`] and [`LocalLevel::to_index`], which both ask
+/// for the depth the conversion is read at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LocalLevel(pub u32);
+
+impl LocalLevel {
+    /// The level of the binder opened under `depth` binders: the next one.
+    #[inline]
+    pub fn fresh(depth: u32) -> LocalLevel {
+        LocalLevel(depth)
+    }
+
+    /// This level as an index, read in a context of `depth` concrete
+    /// binders: `depth - 1 - level`. `None` for a level the context does not
+    /// hold (a binder not yet entered, or a probe's reserved variable).
+    #[inline]
+    pub fn to_index(self, depth: u32) -> Option<LocalVar> {
+        (self.0 < depth).then(|| LocalVar(depth - 1 - self.0))
+    }
+}
+
 /// A reference into the global context Ψ, in one of two spellings.
 ///
 /// Ψ is read as `Σ; Ψ′` (`crates/kernel/DESIGN.md`, "Constants are addressed
@@ -463,13 +501,7 @@ const FAST_LOCAL_VARS: usize = 64;
 
 thread_local! {
     static FAST_VAR_LEAVES: [Rc<Term>; FAST_LOCAL_VARS] = std::array::from_fn(|i| {
-        let idx = i as u32;
-        let inexact = idx >= crate::rc::USES_BITS;
-        let uses = if !inexact { 1u64 << idx } else { 0 };
-        Rc::new_with_head(
-            Term::Var(LocalVar(idx)),
-            crate::rc::Head::with_parts(Some((idx + 1, false, uses, inexact)), Some(0)),
-        )
+        crate::bounds::var_leaf(i as u32)
     });
 
     /// This thread's shared `Var(i)` leaves, grown on demand up to
@@ -498,12 +530,7 @@ impl Term {
     #[inline(never)]
     fn var_rc_slow(i: u32) -> Rc<Term> {
         if i >= INTERNED_LOCAL_VARS {
-            let inexact = i >= crate::rc::USES_BITS;
-            let uses = if !inexact { 1u64 << i } else { 0 };
-            return Rc::new_with_head(
-                Term::Var(LocalVar(i)),
-                crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses, inexact)), Some(0)),
-            );
+            return crate::bounds::var_leaf(i);
         }
         LOCAL_VAR_LEAVES.with(|leaves| {
             let mut leaves = leaves.borrow_mut();
@@ -536,14 +563,7 @@ impl Term {
             // Grow geometrically, so a context deepening one binder at a time
             // does not come back here per binder.
             let want = len.max(have * 2).max(64).min(INTERNED_LOCAL_VARS);
-            leaves.extend((have..want).map(|i| {
-                let inexact = i >= crate::rc::USES_BITS;
-                let uses = if !inexact { 1u64 << i } else { 0 };
-                Rc::new_with_head(
-                    Term::Var(LocalVar(i)),
-                    crate::rc::Head::with_parts(Some((i.saturating_add(1), false, uses, inexact)), Some(0)),
-                )
-            }));
+            leaves.extend((have..want).map(crate::bounds::var_leaf));
         }
     }
 
