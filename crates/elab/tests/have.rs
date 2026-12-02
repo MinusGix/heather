@@ -165,6 +165,36 @@ fn the_have_refusals_carry_their_messages() {
     assert!(m.contains("`have` is not part of the meta slice"), "{m}");
 }
 
+/// A `have`'s right-hand side is elaborated in the scope the earlier `let`s
+/// built, as a `let`'s is (issues/have-rhs-ignores-let-shadowing.md): a name a
+/// `let` shadowed means the `let`, so a wrong type is refused at the argument
+/// and not by the kernel with a bare `HeadMismatch`. Varied over a theorem
+/// and a fn body, an annotated `have`, a `have` after a `have`, a recursive
+/// fn (the measure pass walks its own scope), and a match-bound shadow; the
+/// last `ok` is the positive control that the `let`'s value is what is read.
+#[test]
+fn a_have_sees_the_lets_before_it() {
+    const BOX: &str = "record Box { v: Nat }\n\
+                       theorem same_box(c: Box): c.v = c.v { refl }\n\
+                       fn id_box(c: Box) -> Box { c }\n";
+    let wrong = "this has type `Nat`, but `Box` is expected here";
+    for body in [
+        "theorem t(c: Box, n: Nat): c.v = c.v { let c = n; have done = same_box(c); done }",
+        "theorem t(c: Box, n: Nat): c.v = c.v { let c = n; have h = same_box(c); have done = h; done }",
+        "fn t(c: Box, n: Nat) -> Box { let c = Succ(n); have b = id_box(c); b }",
+        "fn t(c: Box, n: Nat) -> Box { match n { Zero => c, Succ(k) => { let c = k; have b = id_box(c); t(b, k) } } }",
+        "theorem t(c: Box, n: Nat): c.v = c.v { match n { Zero => same_box(c), Succ(c) => { have done = same_box(c); done } } }",
+    ] {
+        let m = bad(&format!("{BOX}{body}"));
+        assert!(m.contains(wrong), "{body}\n{m}");
+    }
+    let m = bad(&format!(
+        "{BOX}theorem t(c: Box, n: Nat): c.v = c.v {{ let c = n; have done: c.v = c.v = same_box(c); done }}"
+    ));
+    assert!(m.contains("this is not a record, so it has no field `v`"), "{m}");
+    ok(&format!("{BOX}theorem t(c: Box, d: Box): d.v = d.v {{ let c = d; have done = same_box(c); done }}"));
+}
+
 /// The acceptance family of `issues/proof-let-substitution-cost.md`: a chain
 /// in which each binding uses the previous one twice. As `have`s its kernel
 /// cost is linear. The counters are exact, so the assertion is on them and
