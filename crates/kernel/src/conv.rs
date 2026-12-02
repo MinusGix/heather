@@ -82,7 +82,7 @@ use crate::level::Level;
 use crate::rec::{self, gtm, gty, shift_univ_psi};
 use crate::reduce::{Defs, GlobalCache, NATIVE_DEPTH_LIMIT};
 use crate::term::{
-    Branches, CtxEntries, CtxEntry, CtxShape, GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar,
+    Branches, CtxEntries, CtxEntry, CtxShape, GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalVar,
     Motives, Term, Type,
 };
 use crate::typing::ity::ITy;
@@ -566,11 +566,7 @@ pub(crate) fn conv_type_cached(
     debug_assert!(layer.computes(), "convertibility is only invoked at computing layers");
     let arena = ValueArena::new();
     let env = Env::new_with(&arena, psi, gamma, layer, cache);
-    let before = crate::stats::snapshot().eval_steps; // TEMPX
-    let r = Conv::<Values>::new(fuel, psi).ty_root(&env, a, b, level);
-    let spent = crate::stats::snapshot().eval_steps - before; // TEMPX
-    if spent > 200 && std::env::var_os("HEATHER_MISSTRACE").is_some() { eprintln!("TYMISS {spent}\n  a={a:?}\n  b={b:?}"); }
-    r
+    Conv::<Values>::new(fuel, psi).ty_root(&env, a, b, level)
 }
 
 #[cfg(feature = "value-metrics")]
@@ -666,14 +662,7 @@ pub(crate) fn conv_ity_cached(
     #[cfg(not(feature = "value-metrics"))]
     let arena = ValueArena::new();
     let env = Env::new_with(&arena, psi, gamma, layer, cache);
-    let before = crate::stats::snapshot().eval_steps; // TEMPX
-    let r = Conv::<Values>::new(fuel, psi).ity_root(&env, a, b, level);
-    let spent = crate::stats::snapshot().eval_steps - before; // TEMPX
-    if spent > 200 && std::env::var_os("HEATHER_MISSTRACE").is_some() {
-        fn show(t: &ITy) -> String { match t { ITy::Sel { of, at_depth, sel } => format!("Sel[{}](of={} at={at_depth})", match sel { crate::typing::ity::Sel::Fst => "fst".to_string(), crate::typing::ity::Sel::Snd(x) => format!("snd {:?}", x), crate::typing::ity::Sel::App(x) => format!("app {:?}", x), crate::typing::ity::Sel::Cod => "cod".into(), crate::typing::ity::Sel::Dom => "dom".into(), _ => "sum".into() }, show(of)), ITy::At { ty, depth } => format!("At({ty:?} @{depth})"), t => format!("{:?}", t.as_syn()) } }
-        eprintln!("ITYMISS {spent}\n  a={}\n  b={}", show(a), show(b));
-    }
-    r
+    Conv::<Values>::new(fuel, psi).ity_root(&env, a, b, level)
 }
 
 /// [`ITyHead`] of one description — `Tc::view`'s value-domain path.
@@ -1651,21 +1640,6 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
     fn ty_root(&mut self, env: &Env<'v>, a: &Type, b: &Type, l: &Level) -> R {
         self.spend()?;
         if std::ptr::eq(a, b) || a == b {
-            return Ok(());
-        }
-        // The same test after a β-step at the head of an `El` on either side:
-        // `El (app(λx. t; s))` against `El (t[s/x])`, which is what the `App`
-        // rule hands back for a definition whose statement applies a
-        // predicate parameter (`P(D#proj₀(…))` at `P := λm. …`) where the
-        // other side was written with the predicate's body. One step of
-        // ch. 06's reduction (`reduce.rs`'s `App`/`AppAt` arm), so equality
-        // afterwards is conversion. The comparison below would get there too,
-        // but by evaluating both sides and comparing their glued neutrals,
-        // which re-walks every argument the predicate shares with the
-        // receiver once per spelling: a chain of `∃` choices whose predicates
-        // mention the previous witness doubled per level there
-        // (issues/exists-chain-projection-types-copied.md).
-        if env.len == env.gamma.entries.len() as u32 && el_beta_equal(&env.gamma, a, b) {
             return Ok(());
         }
         if D::SPELLED
@@ -4158,77 +4132,11 @@ impl<'v> Conv<'v, Values> {
         {
             return Ok(());
         }
-        // [`Conv::ty_root`]'s β shortcut, for a selection whose `of` is a
-        // former as written: its component is one substitution away, the
-        // syntax the value domain would build lazily (`Sel::Snd` of a pair
-        // checked against an `∃`, the predicate instantiated at the witness).
-        if env.len == env.gamma.entries.len() as u32
-            && let (Some(x), Some(y)) = (spelled_component(&env.gamma, a), spelled_component(&env.gamma, b))
-            && el_beta_equal(&env.gamma, &x, &y)
-        {
-            return Ok(());
-        }
         let d = env.len;
         let mut wa = dom::values::eval_ity(self, env, a, d, false)?;
         let mut wb = dom::values::eval_ity(self, env, b, d, false)?;
         self.ty_w(env, &mut wa, &mut wb, l)
     }
-}
-
-/// `El (t[s/x])` for `El (app(λx. t; s))` (either application form), with
-/// the step repeated while the result is again such a redex — ch. 06's
-/// weak-head β under `El`, the step `reduce.rs` takes, done on syntax for
-/// [`Conv::ty_root`]'s shortcut. `None` when the type is not one.
-fn el_head_beta(gamma: &LocalCtx, ty: &Type) -> Option<Type> {
-    let Type::El { level, tm } = ty else { return None };
-    let mut tm = Rc::clone(tm);
-    let mut stepped = false;
-    // A bound on the repetition, not on the answer: a type past it is left to
-    // the evaluator, as every type was before.
-    for _ in 0..8 {
-        let (Term::App { fun, arg, .. } | Term::AppAt { fun, arg }) = &*tm else { break };
-        let Term::Lam { body, .. } = &**fun else { break };
-        let next = body.apply_local(&LocalSubst::id(gamma).extended(Rc::clone(arg)));
-        tm = Rc::new(next);
-        stepped = true;
-    }
-    stepped.then(|| Type::El { level: level.clone(), tm })
-}
-
-/// Whether `a` and `b` are syntactically equal once each has taken
-/// [`el_head_beta`]'s steps, at least one of them having taken one.
-fn el_beta_equal(gamma: &LocalCtx, a: &Type, b: &Type) -> bool {
-    let (ra, rb) = (el_head_beta(gamma, a), el_head_beta(gamma, b));
-    (ra.is_some() || rb.is_some()) && ra.as_ref().unwrap_or(a) == rb.as_ref().unwrap_or(b)
-}
-
-/// The syntax a description denotes when that needs no reduction: a spelled
-/// type, or a selection scoped where Γ is whose `of` denotes, the same way,
-/// the former it selects from as written. `None` for anything else, which
-/// the caller leaves to the evaluator.
-fn spelled_component<'a>(gamma: &LocalCtx, t: &'a ITy) -> Option<std::borrow::Cow<'a, Type>> {
-    use std::borrow::Cow;
-    use crate::typing::ity::Sel;
-    if let Some(t) = t.as_syn() {
-        return Some(Cow::Borrowed(t));
-    }
-    let ITy::Sel { of, sel, at_depth } = t else { return None };
-    // `Sel::Cod` is the one selection scoped deeper than its `of`; it is
-    // not spelled here, so every `of` below is scoped where `t` is.
-    if *at_depth != gamma.entries.len() as u32 || matches!(sel, Sel::Cod) {
-        return None;
-    }
-    let of = spelled_component(gamma, of)?;
-    let at = |body: &Type, arg: &Rc<Term>| body.apply_local(&LocalSubst::id(gamma).extended(Rc::clone(arg)));
-    Some(Cow::Owned(match (&*of, sel) {
-        (Type::Sigma { fst, .. }, Sel::Fst) => (**fst).clone(),
-        (Type::Sigma { snd, .. }, Sel::Snd(arg)) => at(snd, arg),
-        (Type::Sum { lhs, .. }, Sel::Lhs) => (**lhs).clone(),
-        (Type::Sum { rhs, .. }, Sel::Rhs) => (**rhs).clone(),
-        (Type::Pi { dom, .. }, Sel::Dom) => (**dom).clone(),
-        (Type::Pi { cod, .. }, Sel::App(arg)) => at(cod, arg),
-        _ => return None,
-    }))
 }
 
 #[cfg(test)]
