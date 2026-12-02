@@ -2027,7 +2027,9 @@ impl Checking<'_> {
         let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
         omega_cert::reset_phases();
         let reconstruct_guard = stats::guard(stats::Timer::OmegaReconstruct);
-        let flags = (name != "__omega_diseq_branch", name != "__omega_connective_branch");
+        // A connective branch splits further connectives, but not the fact
+        // it came from (`omega_cert::split_connective`).
+        let flags = (name != "__omega_diseq_branch", true);
         let mut cert = omega_cert::reconstruct(self, source_cx.as_ref(), expected, flags.0, flags.1, true);
         // A certificate that spelled a generated binder (`#p1`, which a
         // nested pattern's written name aliases) does not parse: once more
