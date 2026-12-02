@@ -2362,25 +2362,12 @@ impl Mapper for ShiftLocal {
 
     #[inline]
     fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
-        let local = bounds::type_known_use(orig)
-            .map(|u| {
-                let su = bounds::shift_local_use(u, at.local, self.by);
-                (su.bound, su.has_wk, su.uses, su.inexact)
-            });
-        let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
-        Rc::new_with_head(mapped, head)
+        bounds::build_shifted_ty(orig, mapped, at.local, self.by)
     }
 
     #[inline]
     fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
-        debug_assert!(!matches!(mapped, Term::Var(_)));
-        let local = bounds::term_known_use(orig)
-            .map(|u| {
-                let su = bounds::shift_local_use(u, at.local, self.by);
-                (su.bound, su.has_wk, su.uses, su.inexact)
-            });
-        let head = crate::rc::Head::with_parts(local, Rc::head(orig).global());
-        Rc::new_with_head(mapped, head)
+        bounds::build_shifted_tm(orig, mapped, at.local, self.by)
     }
 
     fn changes(&mut self) -> &mut u64 {
@@ -2570,17 +2557,12 @@ impl Mapper for ShiftGlobal {
 
     #[inline]
     fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
-        let g = Rc::head(orig).global().map(|gb| if gb > at.global { gb.saturating_add(self.by) } else { gb });
-        let head = crate::rc::Head::with_parts(Rc::head(orig).local(), g);
-        Rc::new_with_head(mapped, head)
+        bounds::build_global_shifted_ty(orig, mapped, at.global, self.by)
     }
 
     #[inline]
     fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
-        debug_assert!(!matches!(mapped, Term::Var(_)));
-        let g = Rc::head(orig).global().map(|gb| if gb > at.global { gb.saturating_add(self.by) } else { gb });
-        let head = crate::rc::Head::with_parts(Rc::head(orig).local(), g);
-        Rc::new_with_head(mapped, head)
+        bounds::build_global_shifted_tm(orig, mapped, at.global, self.by)
     }
 
     fn changes(&mut self) -> &mut u64 {
@@ -3016,8 +2998,9 @@ struct InstLocal<'a> {
     args: &'a [Rc<Term>],
     wk_len: Option<u32>,
     by: u32,
-    arg0_use: Option<bounds::LocalUse>,
-    arg0_global: Option<u32>,
+    /// What the one argument's head says of it, for the heads of the
+    /// nodes a single-argument β-instantiation rebuilds.
+    arg0: bounds::InstArg,
     changes: u64,
     nodes: u64,
     depth: u32,
@@ -3032,17 +3015,16 @@ impl<'a> InstLocal<'a> {
             CtxBase::Nil => None,
             CtxBase::Var(_) => Some(ctx.len + by),
         };
-        let (arg0_use, arg0_global) = if args.len() == 1 && by == 0 {
-            (bounds::term_known_use(&args[0]), Rc::head(&args[0]).global())
+        let arg0 = if args.len() == 1 && by == 0 {
+            bounds::InstArg::of(&args[0])
         } else {
-            (None, None)
+            bounds::InstArg::UNKNOWN
         };
         InstLocal {
             args,
             wk_len,
             by,
-            arg0_use,
-            arg0_global,
+            arg0,
             changes: 0,
             nodes: 0,
             depth: 0,
@@ -3078,40 +3060,15 @@ impl Mapper for InstLocal<'_> {
     #[inline]
     fn build_ty(&self, orig: &Rc<Type>, mapped: Type, at: Depths) -> Rc<Type> {
         if self.args.len() == 1 && self.by == 0 {
-            if let Some(u) = bounds::type_known_use(orig)
-                && let Some((nu, occurs)) = bounds::inst_local_use_single(u, at.local, self.arg0_use)
-            {
-                let global = if !occurs {
-                    Rc::head(orig).global()
-                } else if at.global == 0 {
-                    Rc::head(orig).global().zip(self.arg0_global).map(|(a, b)| a.max(b))
-                } else {
-                    None
-                };
-                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses, nu.inexact)), global);
-                return Rc::new_with_head(mapped, head);
-            }
+            return bounds::build_inst_ty(orig, mapped, at.local, at.global, &self.arg0);
         }
         Rc::new(mapped)
     }
 
     #[inline]
     fn build_tm(&self, orig: &Rc<Term>, mapped: Term, at: Depths) -> Rc<Term> {
-        debug_assert!(!matches!(mapped, Term::Var(_)));
         if self.args.len() == 1 && self.by == 0 {
-            if let Some(u) = bounds::term_known_use(orig)
-                && let Some((nu, occurs)) = bounds::inst_local_use_single(u, at.local, self.arg0_use)
-            {
-                let global = if !occurs {
-                    Rc::head(orig).global()
-                } else if at.global == 0 {
-                    Rc::head(orig).global().zip(self.arg0_global).map(|(a, b)| a.max(b))
-                } else {
-                    None
-                };
-                let head = crate::rc::Head::with_parts(Some((nu.bound, nu.has_wk, nu.uses, nu.inexact)), global);
-                return Rc::new_with_head(mapped, head);
-            }
+            return bounds::build_inst_tm(orig, mapped, at.local, at.global, &self.arg0);
         }
         mapped.into_rc()
     }
