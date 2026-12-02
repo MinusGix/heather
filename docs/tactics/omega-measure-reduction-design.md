@@ -1111,3 +1111,82 @@ at least forty for `omega(h…)`. Probes and negative controls:
 
 The split order of §27 is unchanged for `omega`; a narrowed call has no
 unrelated facts to spend its splits on.
+
+## 29. Propositional goals and facts (2026-12-02)
+
+`issues/omega-goal-connectives.md`. The goal frontend read `False`, one
+relation or its negation, a conjunction (`logic::And(left := omega, right :=
+omega)`), and a definition unfolding to one of those. A disjunction was
+refused, which is exactly a lexicographic `decreases (a, b)` obligation,
+`a2 < a ∨ (a2 <= a ∧ b2 < b)`.
+
+**Design: reduce the goal by one connective per step, each step a lemma
+applied to recursive `omega`s**, the way the relation goals already negate
+themselves into a hypothesis (`nat_lt_of_not_not_lt(…, h ⊢ omega)`). Lean's
+`omega` instead negates the whole goal into the facts and case-splits there;
+here every proof is reconstructed as source the kernel re-checks, and a step
+that names its lemma keeps each certificate small and each recursive call
+an ordinary `omega` at an ordinary goal. `goal_connective_step`
+(`crates/elab/src/omega_cert.rs`) takes a goal apart:
+
+- `P ∨ Q`, where a disjunct *decides* — a relation or guard omega reads, or a
+  `∧`/`∨`/`¬` of those — has the other proved with it assumed false:
+  `omega::or_of_not_left(em, h ⊢ omega)` (or `_right`). A negated disjunct
+  `¬A` is instead discharged by assuming `A`
+  (`not_or_of_imp`/`or_not_of_imp`), so the assumption is a plain relation.
+  Only literal disjuncts are assumed false; a compound one is distributed
+  (`(A ∧ B) ∨ R` from `A ∨ R` and `B ∨ R`, `and_or_of`/`or_and_of`) or
+  reassociated (`or_or_of`) until a literal is at hand. So the facts the
+  recursive runs see are relations and negated relations, which reflection
+  already reads. This is complete for the propositional structure: a
+  valid `P ∨ Q` with `P` literal makes `¬P → Q` valid.
+- `em` is the disjunct's excluded middle, spelled from its sides:
+  `omega::nat_le_em(a, b)` and siblings for `<=`, `<`, `=` at `Nat` and `Int`,
+  `guard_em(b)` for `b.IsTrue()`, and `em_and`/`em_or`/`em_not` over a
+  connective's operands. Each is the existing decision (`Nat::le_dec`,
+  `Int::le_dec`, `Nat::eq_dec`, `Bool::is_true_dec`; `Int` equality by two
+  `le_dec`s). No `Decide` instance is searched: the spelling is direct, so a
+  disjunct omega reads always decides, and the certificate does not depend on
+  instance resolution.
+- `P ↔ Q` is `logic::Iff(mp := omega, mpr := omega)`; `¬P` of a connective and
+  a non-dependent arrow `P → Q` between propositions omega reads are
+  `λ h => omega`, the domain becoming a fact. `True` is `trivial`.
+  `∧` keeps its existing step.
+
+**Facts.** The connective split (`split_connective`, the fallback after a
+refutation fails) now also reads `¬(P ∨ Q)` as `¬P` and `¬Q`, and `¬(P ∧ Q)`,
+`¬¬P` and `P → Q` by `P`'s excluded middle (`not_or_elim_false`,
+`not_and_elim_false`, `not_not_elim_false`, `imp_elim_false`). A connective
+branch used to split nothing further, so `h: x < y ∨ x = y ∨ y < x` was read
+one level deep; a branch now splits on, skipping the facts its ancestors
+split. Its binders are named `__omega_split_<hash of the fact's name>_{l,r}`,
+so a branch recognises an ancestor's split by name, with no state beside the
+context.
+
+**Bounds.** Both splits are exponential in the worst case, so both are
+bounded where they start:
+
+- A disjunctive goal is refused before any run when its clause count — the
+  `omega` runs the reduction makes: a conjunction the sum of its sides', a
+  disjunction the product — exceeds `GOAL_CLAUSES` (16), with a message
+  naming the goal and the count. A lexicographic obligation of `k`
+  components is `k` clauses.
+- Fact splits nest at most `CONNECTIVE_SPLITS` (4) deep, so a run makes at
+  most sixteen leaf refutations from facts; before this the depth was one.
+  Disequality, subtraction, `max`/`min` and guard splits keep their own
+  bounds.
+
+Every reduced goal is a full `omega` run over the whole context; nothing is
+shared between clauses. For the shapes this targets (two to four clauses)
+that is a few runs where the hand proof wrote the same number of `omega`s.
+Goals omega already closed take the path they took before: the new step sits
+after every relation and negated-relation goal and before the `False`
+refutation, and only a goal that is `∨`, `↔`, `→`, `True` or `¬` of a
+connective reaches it.
+
+**Still refused.** A disjunct omega cannot decide (`xs = ys ∨ x < 0`: the
+equation at `List` has no decision this frontend writes) is assumed false
+only from the other side, so the run is left proving the undecided one, and
+says so (`got xs = ys`). Quantified goals and facts, `↔` facts, and a
+dependent arrow are not read. Probes and negative controls:
+`lib/_tests/std/tactic/omega_connectives_tests.hthr`.
