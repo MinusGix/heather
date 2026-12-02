@@ -336,6 +336,7 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
             go(len);
         }
         TyKind::Squash(inner) | TyKind::Code { ty: inner, .. } => ty_exprs(inner, go),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_exprs(&f.ty, go) },
     }
 }
 
@@ -529,6 +530,7 @@ fn pattern_names(pat: &heather_syntax::Pat, out: &mut Vec<String>) {
         Pat::Var { name, .. } => out.push(name.clone()),
         Pat::Ctor { args, .. } => args.iter().for_each(|p| pattern_names(p, out)),
         Pat::Named { pat, .. } => pattern_names(pat, out),
+        Pat::Rest { .. } => {}
     }
 }
 
@@ -600,6 +602,7 @@ fn ty_reads(t: &Ty, scope: &[Bound], out: &mut dyn FnMut(&Bound, Span)) {
             reads(len, scope, out);
         }
         TyKind::Squash(inner) | TyKind::Code { ty: inner, .. } => ty_reads(inner, scope, out),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_reads(&f.ty, scope, out) },
     }
 }
 

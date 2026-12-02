@@ -190,7 +190,7 @@ fn elaborate_mut_call(
     let statement = name.starts_with("#seq");
     let (term, ty, level) = elab.infer_mut_call(cx, call)?;
     let record = threaded_record(elab, cx, call, &ty, span)?;
-    let Some(record) = record else {
+    let Some((record, flat)) = record else {
         if statement {
             return err(
                 format!(
@@ -268,16 +268,26 @@ fn elaborate_mut_call(
         }));
     }
     if !statement {
-        bind(cx, name, 1)?;
+        if flat {
+            // A flat return tuple's places and answer are read from its
+            // end by the statements after this one (`\0end:k`), so the
+            // name is the whole record.
+            cx.aliases.push(Rc::new(whole.alias(name.to_string(), cx.names.len(), None)));
+        } else {
+            bind(cx, name, 1)?;
+        }
     }
     Ok(Some(whole))
 }
 
-/// The `Mutated` record a method call `x.m(ā)` of type `ty` answers when
-/// it threads its receiver, `None` when it does not. The callee's recorded
-/// receiver mode decides ([`StatementElab::threads_receiver`]): a `mut self`
-/// method (or `self: &mut`) threads, and a plain `self` whose result happens
-/// to be `Mutated` answers that record
+/// The record a method call `x.m(ā)` of type `ty` answers when it threads
+/// its receiver, `None` when it does not, and whether it is a flat return
+/// tuple: the receiver first and, after it, the other places the call lends
+/// and the answer (issues/named-dependent-return-tuples.md), rather than the
+/// `Mutated` pair of a receiver alone. The callee's recorded receiver mode
+/// decides ([`StatementElab::threads_receiver`]): a `mut self` method (or
+/// `self: &mut`) threads, and a plain `self` whose result happens to be
+/// `Mutated` answers that record
 /// (issues/mutated-result-dot-call-diagnostic.md). Where no mode is recorded
 /// (a local function), a `Mutated` result threads, as it always has.
 fn threaded_record(
@@ -286,15 +296,17 @@ fn threaded_record(
     call: &Expr,
     ty: &Type,
     span: Span,
-) -> R<Option<Rc<Inductive>>> {
-    let record = elab
-        .record_for_destructuring(cx, ty, span)
-        .filter(|r| r.name == heather_syntax::MUTATED_RECORD);
+) -> R<Option<(Rc<Inductive>, bool)>> {
+    let any = elab.record_for_destructuring(cx, ty, span);
+    let mutated = any.clone().filter(|r| r.name == heather_syntax::MUTATED_RECORD);
     match elab.threads_receiver(cx, call) {
-        None => Ok(record),
+        None => Ok(mutated.map(|r| (r, false))),
         Some(false) => Ok(None),
-        Some(true) if record.is_some() => Ok(record),
-        Some(true) => err("a method whose receiver is `&mut` answers a `Mutated` record", span),
+        Some(true) => match (mutated, any) {
+            (Some(r), _) => Ok(Some((r, false))),
+            (None, Some(r)) if crate::path_calls::PathCalls::lends(call) => Ok(Some((r, true))),
+            _ => err("a method whose receiver is `&mut` answers a `Mutated` record", span),
+        },
     }
 }
 
@@ -339,8 +351,11 @@ pub(crate) fn mut_call_part(elab: &impl StatementElab, cx: &Cx, e: &Expr) -> Opt
         let record = threaded_record(elab, cx, call, &ty, e.span)?;
         match (record, part) {
             (Some(_), Part::Whole) => Ok((term, ty, level)),
-            (Some(record), part) => {
-                let index = if matches!(part, Part::After) { 0 } else { 1 };
+            // A flat return tuple's rest is read from its end
+            // ([`elaborate_mut_call`]), so its value part is the record.
+            (Some((_, true)), Part::Value) => Ok((term, ty, level)),
+            (Some((record, flat)), part) => {
+                let index = if matches!(part, Part::After) || flat { 0 } else { 1 };
                 elab.project_destructured_field(cx, &record, &ty, Rc::new(term), index, e.span)
             }
             (None, Part::After) => elab.infer_statement_expression(cx, recv),

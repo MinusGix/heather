@@ -511,7 +511,191 @@ fn wc_step(s: WcState, b: BitVec(8)) → WcState {
   expected here needs `…ln…`: give `steps` its new value ``. A kept field
   is told from a written projection by its span, the base's own
   (`mismatch_notes::kept_field`), which a written `st.steps` cannot have.
-  Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`.
+  Probes: `lib/_tests/std/core/record_update_indexed_tests.hthr`. The
+  fields that do mention it can be closed by one term instead, `.. := t`
+  (§6.5).
+
+### 6.3 Punning (added 2026-12-01)
+
+A bare field name in a literal or an update is that field set to the local
+of the same name (`issues/record-composition-and-partial-patterns.md`):
+
+```heather
+fn opened(obj: Nat, size: Nat) → VEnt { VEnt { id: 0, obj, mode: Idle, size, tag: False } }
+fn resized(v: VEnt, size: Nat) → VEnt { v with { size } }
+```
+
+It is a parse-time rewrite to `obj: obj` / `size = size`, so every check
+above (unknown, duplicate, missing, dependent kept field) is unchanged. It
+is additive: a field name followed by `,` or `}` was a parse error. The
+pattern side, `VEnt { obj, mode := Writing, .. }`, is
+`docs/language/matching/named-patterns-by-field-design.md` §5.
+
+### 6.4 Composition: `extends` flattens (decided 2026-12-01, built 2026-12-01, completed 2026-12-02)
+
+Large invariants (`InvAt`, `MachineState`) want to be assembled from
+sub-invariants without `inv.heap.h_frame` chains. The decision is to
+**flatten, exactly as a `class` does** (docs/language/classes/traits-layer1-design.md §3):
+
+- `record InvAt(…) extends EnvShape(…), HeapFrame(…) { … }` copies each
+  parent's (already flattened) fields, in order, ahead of its own. A shared
+  ancestor reached twice contributes once; two unrelated parents with one
+  field name are refused, naming both. No hidden `to_parent` field exists,
+  so `inv.h_frame`, literals, `with`, and `InvAt { h_frame, .. }` work with
+  no forwarding rule, and an own field may mention a parent's field as an
+  ordinary earlier binder of the Σ spine.
+- **Sub-record projection is a generated function**, the record analogue of
+  a class's synthesized canonical parent (§4.4 there): `InvAt::HeapFrame(inv)
+  = HeapFrame { f: inv.f, … }`, so `inv.HeapFrame().f ≡ inv.f` by β and Σ-β
+  and every lemma about `HeapFrame` applies to the projection.
+- **Forwarding is the opt-in, spelled as classes spell it**: `extends
+  HeapFrame(…) as heap` is one real field `heap: HeapFrame(…)`, reached as
+  `inv.heap.f`, for a parent held at two different arguments.
+
+Forwarded-by-default was rejected: it needs `.f` to search a hidden field,
+patterns and literals to understand nesting, and gives every inherited field
+two spellings; and it would make records disagree with classes, which *are*
+records. The implementation is `issues/record-extends.md`.
+
+**As landed** (`crates/elab/src/record_extends.rs`; tests
+`lib/_tests/lang/record_extends_tests.hthr` and
+`record_extends_client_tests.hthr`):
+
+- **Grammar.** `record R<A>(v: T) extends P, Q<A>(v), S as s { … }`: after
+  the head (and `varies`), each parent is a record written as its type is —
+  brackets optional, unlike a class reference — then optional `as tag`. It
+  rides on `InductiveDecl::extends` as `ClassRef`s (value arguments in
+  `index`, the tag in `path`), the shape a class parent has.
+- **Flattening** is done once, before the tier-0 lowering, which receives an
+  ordinary flat record: parents in written order, each contributing its
+  ancestors' fields and then its own exactly as its (already flattened)
+  constructor lists them, then R's own fields. Inherited defaults come
+  along. A field reached twice from the *same* ancestor at the same
+  arguments is kept once (the diamond); the same name from two different
+  declarations is refused naming both, as is an own field redeclaring an
+  inherited one and one ancestor reached at two instantiations
+  (`extends Bounded(a), Bounded(b)`: hold one `as` a field).
+- **What a record remembers.** `Inductive::ancestors` (every untagged
+  ancestor in R's own parameter names, by declaration key) and
+  `Inductive::field_owner` (which ancestor declared each field) — what a
+  record extending R reads, and what decides "same ancestor" in a diamond.
+  Both are in the module image (format bumped: image `\x29`, interface
+  `\x23`).
+- **Projections.** `fn R::P<A>({v: T}, self r: R<A>(v)) -> P<…>(…) { P {
+  f: r.f, … } }` for *every* untagged ancestor, transitive ones included,
+  so `r.P().f ≡ r.f` and `r.Q().P() ≡ r.P()` by β, Σ-β and η, and a lemma
+  about `P` applies at `r.P()` with its statement reading back at R's fields.
+  A tagged parent gets none: its field is the projection.
+- **Instantiation is a substitution** (completed 2026-12-02,
+  issues/record-extends-residue.md). An argument that is one of R's own
+  parameters renames the parent's; any other is substituted whole into the
+  parent's field types, defaults and ancestors: `extends Bounded(n + 1)`,
+  `extends Pair<Nat>`, `extends Pair<List<A>>`, `extends Bounded(limit())`.
+  The projection is then `R::Bounded(r) -> Bounded(n + 1)`, and a
+  transitive ancestor's arguments are substituted in turn
+  (`Twice2(n) extends Above(n * 2)` reaches `Bounded(n * 2 + 1)`). Each
+  name an argument reads must be one of R's parameters or a global in scope
+  (the head comes before the fields), else it is refused by name. The walk
+  is the one a class's computed index goes through (`traits::Ren`), and it
+  knows its binders: a function type's, a lambda's, a `let`'s, a match
+  arm's, and the parent's earlier fields (its Σ spine). A binder shadows
+  the parameter it shares a name with, and an argument whose free name a
+  binder would capture is **refused, naming both**, rather than having the
+  binder renamed: `C(k) extends Under(k + 1)` where `Under(n)` has `f: (k:
+  Nat) → k <= n → …`. (This also caught a rename: `extends Under(k)` was
+  silently captured before, and a class's computed index the same way.)
+  The fields R inherited from an earlier parent are binders in the
+  flattened Σ too, so one that would capture a name a later parent's field
+  reads is refused. An inherited field whose name is also one of R's
+  parameters is refused as before. Two instantiations of one ancestor are
+  told apart by spelling, so `Bounded(n + 1)` and `Bounded(1 + n)` count as
+  two (refused, hold one `as`).
+- **Inherited `Pos<A>` rules.** For each `Pos` field `f` a parent declares
+  (a field `f` followed by `f_pos`, with the rule `P::f_positive` beside
+  `P`), R declares `evidence theorem R::f_positive<A…>({v…}, {r: R<A…>(v…)}):
+  0 < r.f { r.f_pos }`, as the parser does for a record's own
+  (docs/library/positivity-evidence-design.md §11, §13), so `0 < r.den` is
+  found by search at R and at every record extending it. Like the parser,
+  it refuses a record with a parameter no field's type mentions, since the
+  rule finds the parameters by unifying `r`'s type.
+- **Scope.** A parent declared in another module wrote its field types in
+  that module's scope. Each free name in them that resolves differently in
+  R's module is replaced by the declaration key it resolved to there, so an
+  inherited field type means what it meant at the parent (the client test
+  redeclares `Frame` to check this). The free names are read by the same
+  binder-aware walk, so a name in a lambda's binder annotation or a record
+  literal inside an expression is reached, and a binder is never touched.
+  Re-qualification happens in the same pass as instantiation, so an
+  argument (written in R's scope) is never re-qualified. Constructor names
+  in a match arm are resolved by the scrutinee's type, not the scope, and
+  are left as written.
+- **A record in a type's namespace** extends like any other: `record
+  Frame::Sized(self f: Frame, n: Nat) extends Bounded(n + f.base), Frac`
+  declares `Frame::Sized::Bounded` and `Frame::Sized::den_positive`, and
+  `s.Bounded()` reaches the projection at `s: f.Sized(n)`. A generated
+  name with two qualifiers whose prefix names a record (`T::R::P`) attaches
+  to `T::R`, not to `T` (`DeclarationsMut`'s owner rule).
+- **Refused:** `extends` inside a mutual group, and from a class or an
+  `inductive`.
+
+### 6.5 Closing the moved fields: `.. := t` (added 2026-12-01)
+
+§6.2's update frames every field whose type does not mention what moved;
+the ones that do still had to be written, and in an invariant step they
+are mostly one `omega` each over the old field and a count lemma
+(`issues/record-update-closes-moved-fields.md`). A last entry `.. := t`
+closes them:
+
+```heather
+st with {
+    cross = λ s x s4 si a xnz before => …,
+    .. := omega(nj, cn, dl, before_z),
+}
+```
+
+- **Which fields.** Each field the update does not write is kept as
+  `st.f` when that fits the field's type *here* — decided by conversion,
+  in a probe, at the point the literal checks the field, so a field
+  written earlier is already substituted — and is closed by `t` otherwise.
+  Nothing is closed that the update could keep: `t` runs only where `st.f`
+  would have been refused. A kept field is then elaborated exactly as
+  without a closer, so its term is the same.
+- **What `t` sees.** The field's expected type as its goal, and the
+  field's old value under the field's own name, as an alias
+  (`let steps = st.steps;`): `omega` reads it with the rest of the context,
+  and `omega_only(nj, steps)` can list it. Only the field being closed is
+  bound, so a closer that lists a name names it for every field it runs
+  at; a narrowed call that has to list per-field facts is the place to
+  write the fields instead. `t` is any term checked at the goal: `by
+  first_of([complete(assumption()), arith()])` is a tactic closer, and
+  `complete(t)` is its guard against a proof with a hole left.
+- **Refusals.** A field `t` does not close is refused by name, with the
+  closer's own message after it: `` `.. := …` does not close `b4`, whose
+  type moved from `st`'s to `bn < 4`: … ``. In inference position nothing
+  is expected, so nothing can be told to have moved: `.. := t` is refused
+  there (annotate). `.. = t` is a parse error that says `:=`, and `..` is
+  the last entry.
+- **Dependent fields.** With a closer, a kept field whose type mentions a
+  *written* one is no longer refused up front (§6.2): it is closed by `t`
+  like any field that moved (`d with { m = k, .. := omega(kl, le) }`).
+
+The spelling follows the pattern side's `..` for "the fields not named"
+(§6.3) and the evidence parameter's `h: P := omega` for "discharged by",
+rather than an update field's `=`: `t` is not a value of one field but a
+rule run at several, each with its own goal and its own old value. `..=`
+would also read as a range to a reader of the token stream.
+
+Not chosen: a `frame(st, [bridges], t)` **tactic** that walks the expected
+record's fields. It would have to re-implement §6.2's framing (which
+fields fit, the written ones, the literal's dependent substitution) as
+requests, cost a tactic run per field, and take the written fields as
+arguments; the elaborator already decides each field where the literal
+checks it, and a closer is one more branch there
+(`Constructors::elab_with_rest`, the `\0with-rest` marker the update emits
+for each kept field). `WordMap::shift_skip` writes one field (`cross`) of
+the five it wrote with §6.2 alone, and its kernel work is about the hand-written
+fields' (`lib/native/runtime/word_map_laws.hthr`). Probes:
+`lib/_tests/std/core/record_update_rest_tests.hthr`.
 
 ## 7. Equality of records
 

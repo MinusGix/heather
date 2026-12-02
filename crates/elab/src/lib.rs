@@ -140,6 +140,7 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod access;
 mod module_pass;
+mod return_tuples;
 mod app_unify;
 mod refusals;
 mod inference;
@@ -243,6 +244,7 @@ mod sealing;
 // (`docs/elaborator/projected-tuple-tower-design.md` §11, `probes/README.md@ef3961a`): the
 // value-graph counter that priced the naming, and the readback itself. Both
 // are inert unless `HEATHER_RB` is set.
+mod record_extends;
 mod recursion;
 mod registered;
 mod representations;
@@ -1193,16 +1195,24 @@ impl matching::MotiveSynthesisElab for Elaborator {
         // the candidate's own type converts too; misses, the common case, pay
         // nothing extra.
         let oracle = self.goal_oracle();
-        oracle
-            .convert_term(
-                &cx.gamma,
-                Layer::Prog,
-                candidate,
+        let converts = |scrutinee: &Term| {
+            oracle.convert_term(&cx.gamma, Layer::Prog, candidate, scrutinee, scrutinee_type, scrutinee_level).is_ok()
+        };
+        // A scrutinee that is a call of a theorem keeping a sealed proof is
+        // what the goal reads opened: an elimination stuck on the call (a
+        // definition in the goal casing on it) steps into the proof, so the
+        // goal's stuck position is the proof's, and conversion leaves a bare
+        // call sealed. The `match` being elaborated eliminates the call, so
+        // it is the elimination the design opens the proof at
+        // (docs/kernel/theorem-witness-unfolding-design.md §3, §6), and the
+        // opening is recorded against this declaration. Asked only after
+        // the call as written missed.
+        (converts(scrutinee)
+            || heather_kernel::reduce::unseal_eliminated(
                 scrutinee,
-                scrutinee_type,
-                scrutinee_level,
+                heather_kernel::reduce::Defs::transparent(oracle.world()),
             )
-            .is_ok()
+            .is_some_and(|opened| converts(&opened)))
             && typing::infer_term(oracle.world(), 0, Layer::Prog, &cx.gamma, candidate, self.policy.fuel)
                 .is_ok_and(|(ty, _)| {
                     oracle
@@ -3147,6 +3157,19 @@ impl Elaborator {
             // self-call took the built-in vector-`map` path instead
             // (found writing docs/language/surface-polymorphism.md §9's headline test).
             || cx.selfref.as_ref().is_some_and(|s| s.matches(name))
+    }
+
+    /// Whether a written `refl` is a binding rather than the built-in form:
+    /// [`Self::shadowed`], except that a *member*'s base name does not count.
+    /// Inside `theorem X::refl` the bare base name would otherwise be the
+    /// self-reference, and the built-in proof has no qualified spelling to
+    /// escape to; the member's own recursive spelling stays `X::refl`
+    /// (issues/member-named-refl-hides-builtin-refl.md).
+    fn refl_shadowed(&self, cx: &Cx) -> bool {
+        cx.names.iter_inner().any(|n| n == "refl")
+            || cx.aliases.iter_inner().any(|a| a.name == "refl")
+            || self.lookup_global("refl").is_some()
+            || cx.selfref.as_ref().is_some_and(|s| s.written_name == "refl")
     }
 
     // -- names --------------------------------------------------------------

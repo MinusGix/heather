@@ -1630,8 +1630,20 @@ impl DeclarationsMut<'_> {
         // A name with two qualifiers (an instance's member,
         // `Le::Judge::verdict`, or a member function's `Pos` fact,
         // `T::f::pos`) splits at its first `::` like any other: the type owns
-        // it, and the declared string is the whole name.
-        let member = split_qual(&decl.name);
+        // it, and the declared string is the whole name. The exception is a
+        // member of a record declared in a type's namespace (`T::R::P`, a
+        // generated `extends` projection or `Pos` rule;
+        // docs/language/surface-records.md §6.4): `T::R` is the type, so the
+        // receiver `r: T::R(…)` reaches `r.P()`.
+        let member = match decl.name.rsplit_once("::") {
+            Some((owner, base))
+                if owner.contains("::")
+                    && NameLookup(self).key_of_kinds(owner, &[NameKind::Inductive]).is_some() =>
+            {
+                Some((owner, base))
+            }
+            _ => split_qual(&decl.name),
+        };
         if let Some((owner, base)) = member {
             // A **type former** owns a namespace too, as of the 2026-08-17
             // carrier widening (docs/language/classes/decide-class-design.md §2): `Le::Decide` is
@@ -1940,6 +1952,10 @@ impl DeclarationsMut<'_> {
         // `def`'s value is its type's source too, and is left alone the same
         // way.
         let spliced = crate::context::SplicedValues::enter();
+        // Every local shift in the body by one amount shares one memo, so a
+        // value shifted again inside a larger shifted value is the node the
+        // first shift built (issues/exists-chain-projection-types-copied.md).
+        let shifts = heather_kernel::subst::ShiftMemoScope::enter();
         *self.attempt.telescope.borrow_mut() = cx.names.clone();
         // The graph records what the checked proof/body references, not names
         // appearing only in its public statement (issues/axiom-provenance.md).
@@ -2006,6 +2022,7 @@ impl DeclarationsMut<'_> {
             Some(spliced.reshare(body))
         };
         drop(spliced);
+        drop(shifts);
         // A capacity restart discards this attempt: none of it is gated.
         if self.attempt.goal_arena.restart_requested() {
             return err("internal: restarting declaration for goal capacity", decl.span);

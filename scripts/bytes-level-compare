@@ -8,6 +8,9 @@
 #   scripts/bytes-level-compare count_newlines # the rows named by symbol
 #   scripts/bytes-level-compare --compile-only # stage 1 alone
 #   scripts/bytes-level-compare --gates        # some native gates' programs instead
+#   scripts/bytes-level-compare --gates --deep --start 4096:10 --start 64:10 rsum
+#                                              # a recursion by the probe's translation,
+#                                              # and its runs from the start code
 #
 # The old way is `heather compile-x86`, as `scripts/linked` runs it; its
 # certificate is kept, since it spells the program the lowering was given
@@ -44,14 +47,30 @@ rows=$("$heather" linked-exports "$generated" --rows)
 
 compile_only=false
 gates=false
+# `--deep`: FunctionIR's levels erased and a function's calls of itself
+# admitted (`translate_program_deep`, bytes_level_compare), so a recursion
+# lowers with its out-of-room guards (issues/bytes-level-out-of-room.md
+# step 4). `--start <budget>:<argument>`: after the comparison, the
+# translated program started (`Program::lower_started`) at that stack
+# budget with that word argument and run on the start probes' machine
+# (`start_report`, lib/_tests/native/bytes_level/bytes_level_gate_start_tests.hthr).
+deep=false
+starts=()
 wanted=()
+next_is_start=false
 for arg in "$@"; do
+  if $next_is_start; then starts+=("$arg"); next_is_start=false; continue; fi
   case "$arg" in
     --compile-only) compile_only=true ;;
     --gates) gates=true ;;
+    --deep) deep=true ;;
+    --start) next_is_start=true ;;
+    --start=*) starts+=("${arg#--start=}") ;;
     *) wanted+=("$arg") ;;
   esac
 done
+suffix=""
+$deep && suffix="_deep"
 # `--gates`: instead of the exports, programs the native gates compile
 # (crates/cli/tests/native*.rs), one per form they add to the exports':
 # words returned past the first, a structure returned through memory,
@@ -129,8 +148,9 @@ while IFS=$'\t' read -r module function symbol entries; do
   fi
   probe="$probe_dir/${symbol}_compare.hthr"
   printf 'import %s;\nimport function_ir;\nimport bytes_level;\nimport bytes_level_from_function_ir;\nimport bytes_level_compare;\n' "$defs" > "$probe"
+  (( ${#starts[@]} > 0 )) && printf 'import bytes_level_gate_start_tests;\n' >> "$probe"
   prefix="${symbol}_native"
-  term="compare_report(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
+  term="compare_report${suffix}(${prefix}_lowered(), ${prefix}_lowered_counts(), ${prefix}_placement(), ${prefix}_code())"
   if ! line=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" "$term" 2> "$dir/eval.log" | tail -1); then
     tail -5 "$dir/eval.log" >&2
     line="(evaluation failed: $dir/eval.log)"
@@ -156,13 +176,36 @@ print(w % tuple(v[1:]) if "%" in w else w)' "$line")
   case "$line" in
     same*|differs*)
       if "$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
-          "both_codes(${prefix}_lowered(), ${prefix}_placement(), ${prefix}_code())" > "$dir/both.txt" 2>> "$dir/eval.log"; then
+          "both_codes${suffix}(${prefix}_lowered(), ${prefix}_placement(), ${prefix}_code())" > "$dir/both.txt" 2>> "$dir/eval.log"; then
         python3 scripts/bytes-level-compare-diff.py "$dir/both.txt" "$dir" "$dir/$symbol.s" > "$dir/routines.txt"
         routines=$(grep -vc ': same' "$dir/routines.txt" || true)
         sed 's/^/  /' "$dir/routines.txt" | grep -v ': same' || true
       fi ;;
   esac
   printf '%s\t%s\t%s\n' "$symbol" "$line" "${routines:+$routines routines differ}" >> "$report"
+  # The starts asked for, each worded (`start_report`).
+  for start in "${starts[@]}"; do
+    budget=${start%%:*} argument=${start#*:}
+    if ! sline=$("$heather" eval --limits dev,cpu=1500 -L "$probe_dir" -L "$(dirname "$module")" --cache "$probe" \
+        "start_report(${prefix}_lowered(), ${prefix}_placement(), $budget, $argument)" 2>> "$dir/eval.log" | tail -1); then
+      sline="(evaluation failed: $dir/eval.log)"
+      status=1
+    fi
+    sline=$(python3 -c '
+import ast, sys
+r = sys.argv[1]
+try:
+    v = ast.literal_eval(r)
+except Exception:
+    print(r); sys.exit()
+if v[0] == 9: print("not translated")
+elif v[0] == 8: print("refused statically: the entry needs a budget of %s" % v[1])
+elif v[0] == 0: print("exited %s%s, lowest store at floor + %s, wrote %s" % (v[1], " (spent: out of room)" if v[1] == 139 else "", v[2] - 4096, v[3:]))
+elif v[0] == 1: print("returned %s (no exit)" % v[1])
+elif v[0] == 2: print("fault at item %s (why %s)" % (v[1], v[2]))
+else: print("out of machine steps")' "$sline")
+    echo "  start $budget:$argument: $sline"
+  done
 done <<< "$rows"
 echo "table: $report"
 exit $status

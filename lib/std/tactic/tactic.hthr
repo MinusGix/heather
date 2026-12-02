@@ -443,12 +443,25 @@ inductive Req {
     // asks before it keeps a proof another tactic made, whose holes it did
     // not create (issues/grind-premise-tactic.md).
     Closed(e: Expr),
-    // A proof of `goal` by the elaborator's `omega`, over the goal's locals:
-    // linear arithmetic at `Nat`/`Int` (`i < xs.len()` from `i + 1 <
-    // xs.len()`, `k ≠ i` from `k < i`). What a tactic hands a side condition
-    // it cannot read itself (`grind_by(…, arith())`). Refused with `omega`'s
-    // own message.
-    Arith(goal: Handle),
+    // A proof of `goal` by the elaborator's `omega`, over the goal's locals
+    // and the facts `facts` prove: linear arithmetic at `Nat`/`Int` (`i <
+    // xs.len()` from `i + 1 < xs.len()`, `k ≠ i` from `k < i`). What a
+    // tactic hands a side condition it cannot read itself
+    // (`grind_by(…, arith())`), and how grind hands `omega` its graph's
+    // equations (docs/tactics/grind-design.md §17). A fact that is no order
+    // or equation at `Nat`/`Int`, mentions an unsolved hole, or lives below
+    // the goal's scope is left out, not refused. Refused with `omega`'s own
+    // message.
+    Arith(goal: Handle, facts: List<Expr>),
+    // A proof of the equation `goal` by the elaborator's `ring`: a
+    // commutative-ring identity at `Nat` or `Int` (`(a + b) * c = a * c +
+    // b * c`), combining those of `facts` that are equations at the goal's
+    // carrier as `ring(h, …)` combines its arguments. The second decider of
+    // grind's theory exchange (docs/tactics/grind-design.md §17.1). A fact
+    // that is no equation at the goal's carrier, mentions an unsolved hole,
+    // or lives below the goal's scope is left out, not refused. Refused with
+    // `ring`'s own message.
+    RingEq(goal: Handle, facts: List<Expr>),
     // The modes of a declared global's parameters, one per parameter of its
     // table in order (type parameters and implicit ones included, as the
     // `λ`s of its `Body` open), as written: what a judgment over reflected
@@ -511,7 +524,8 @@ fn Resp(r: Req) → Type {
         Sat(_, _) => Checked<SatVerdict>,
         Branches(_, _) => Checked<Split>,
         Closed(_) => Bool,
-        Arith(_) => Checked<Handle>,
+        Arith(_, _) => Checked<Handle>,
+        RingEq(_, _) => Checked<Handle>,
         Modes(_) => Checked<List<ParamMode>>,
         ReturnView(_) => Checked<ReturnViewInfo>,
     }
@@ -547,8 +561,10 @@ fn goal() → Tac<GoalInfo> { ask(Goal) }
 fn defeq(a: Expr, b: Expr) → Tac<Bool> { ask(Defeq(a, b)) }
 // Whether `e` mentions no unsolved hole (`Closed`).
 fn hole_free(e: Expr) → Tac<Bool> { ask(Closed(e)) }
-// A proof of `goal` by `omega` (`Arith`).
-fn arith_at(goal: Handle) → Tac<Checked<Handle>> { ask(Arith(goal)) }
+// A proof of `goal` by `omega` (`Arith`), with `facts` beside the locals.
+fn arith_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(Arith(goal, facts)) }
+// A proof of the equation `goal` by `ring` (`RingEq`), combining `facts`.
+fn ring_at(goal: Handle, facts: List<Expr>) → Tac<Checked<Handle>> { ask(RingEq(goal, facts)) }
 
 fn fail<A>(msg: String, notes: List<Note>) → Tac<A> {
     Ask(Fail(msg, notes), λ never => match never {})
@@ -708,7 +724,8 @@ fn fit(r: Req, a: Answer) → Fit<Resp(r)> {
         Sat(_, _) => match a { ASat(c) => Fits(c), _ => Mismatch },
         Branches(_, _) => match a { ASplit(c) => Fits(c), _ => Mismatch },
         Closed(_) => match a { ABool(b) => Fits(b), _ => Mismatch },
-        Arith(_) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        Arith(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
+        RingEq(_, _) => match a { AHandle(c) => Fits(c), _ => Mismatch },
         Modes(_) => match a { AModes(c) => Fits(c), _ => Mismatch },
         ReturnView(_) => match a { AReturnView(c) => Fits(c), _ => Mismatch },
     }
@@ -780,7 +797,7 @@ fn first_of<A>(ts: List<Tac<A>>) → Tac<A> { first_of_among(ts, []) }
 // `arith()`: the goal by `omega` over its locals. The premise tactic for
 // index side conditions (`grind_by(["List::nth_update_other"], [], arith())`).
 fn arith() → Tac<Expr> {
-    goal().bind(λ g => arith_at(g.target).bind(λ c => match c {
+    goal().bind(λ g => arith_at(g.target, []).bind(λ c => match c {
         Refused(why) => fail("arith: " ++ why, []),
         Accepted(h) => pure(Hd(h)),
     }))
@@ -1142,9 +1159,10 @@ fn host_tag(t: Tac<Expr>) → Nat {
             Sat(_, _) => 38,
             Branches(_, _) => 39,
             Closed(_) => 40,
-            Arith(_) => 41,
+            Arith(_, _) => 41,
             Modes(_) => 42,
             ReturnView(_) => 43,
+            RingEq(_, _) => 44,
         },
     }
 }
@@ -1205,7 +1223,8 @@ fn host_handle(t: Tac<Expr>) → Nat {
             ReturnView(g) => g.id,
             Arms(h) => h.id,
             Synth(goal) => goal.id,
-            Arith(goal) => goal.id,
+            Arith(goal, _) => goal.id,
+            RingEq(goal, _) => goal.id,
             Spine(h) => h.id,
             Absurd(_, goal) => goal.id,
             Unfold(h) => h.id,
@@ -1234,9 +1253,10 @@ fn host_split_id(t: Tac<Expr>) → Nat {
     match t { Pure(_) => 0, Ask(r, _) => match r { Close(s, _) => s, _ => 0 } }
 }
 
-// `Close`'s proofs and `Simp`'s laws, read one at a time.
+// `Close`'s proofs, `Simp`'s laws, and `Arith`'s and `RingEq`'s facts, read
+// one at a time.
 fn host_proofs(t: Tac<Expr>) → List<Expr> {
-    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, _ => [] } }
+    match t { Pure(_) => [], Ask(r, _) => match r { Close(_, proofs) => proofs, Simp(laws, _) => laws, SimpCheck(laws) => laws, Arith(_, facts) => facts, RingEq(_, facts) => facts, _ => [] } }
 }
 
 fn exprs_len(es: List<Expr>) → Nat { match es { Nil => 0, Cons(_, rest) => exprs_len(rest) + 1 } }

@@ -39,6 +39,14 @@ theorem update_then_append(xs, ys: List<Nat>, i, j: Nat, f: Nat → Nat, before:
     by grind_by(["List::nth_append_lt", "List::nth_update_other"], [], arith())
 }
 
+// The same with the length law named instead of a local: the premise's
+// `xs.update(i, f).len()` is read into the graph, `len_update` meets it in
+// the next round, and `omega` is handed its equation (grind-design §17).
+theorem update_then_append_named(xs, ys: List<Nat>, i, j: Nat, f: Nat → Nat, before: j < i, inside: i < xs.len()):
+    (xs.update(i, f) ++ ys).nth(j) = xs.nth(j) {
+    by grind_using(["List::nth_append_lt", "List::nth_update_other", "List::len_update"], [])
+}
+
 // The control: no bound in scope, so the side condition is not proved and
 // the lemma's instance is not added.
 // expect-error: premise 1: not proved

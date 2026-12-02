@@ -200,6 +200,19 @@ fn gap_between(a: &Tok, b: &Tok, roles: Option<&HashMap<usize, TokenRole>>) -> G
         return Gap::Tight;
     }
 
+    // A braced pattern's `..` keeps the braces' padding: `C { f, .. }`,
+    // `C { .. }` (named-patterns-by-field-design.md §5). Nothing else puts a
+    // `.` against a brace.
+    if (matches!(a.kind, Dot) && matches!(b.kind, RBrace))
+        || (matches!(a.kind, LBrace) && matches!(b.kind, Dot))
+    {
+        return Gap::Space;
+    }
+    // An update's rest closer, `.. := t` (surface-records.md §6.5): `:=` is
+    // spaced as everywhere, and nothing else puts a `.` before it.
+    if matches!(a.kind, Dot) && matches!(b.kind, ColonEq) {
+        return Gap::Space;
+    }
     // Projection binds tighter than anything around it.
     if matches!(a.kind, Dot) || matches!(b.kind, Dot) {
         return Gap::Tight;

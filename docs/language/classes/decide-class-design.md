@@ -207,6 +207,18 @@ What did *not* change: `insert` and `isort` still compute. `isort([3,1,2])` is
 `refl`-provably `[1,2,3]`, which is the property the whole "a decider is a `fn`,
 never a `theorem`" discipline exists to protect.
 
+The discipline outlived its first reason. A theorem whose statement carries
+data now keeps a sealed proof that a stuck elimination opens
+(docs/kernel/theorem-witness-unfolding-design.md), and a decision's statement
+does. Checked 2026-12-01 (same doc, §7): a theorem decider would compute
+where it is matched on, but not where a decision is compared as a value
+(`Bool::is_true_dec_yes`, a picked value such as `max_of(2, 5) = 5` when the
+picker is a theorem), and every opener would lose its verdict-store entry
+and the `unfold` primitive (the untrusted evaluator and goal-motive synthesis
+through definitions were also lost then, and see a sealed proof since
+2026-12-02, same doc §6). Nothing is bought in exchange: every client of a decider opens it. So `dec` and
+`DecEq::eq_dec` stay `fn`-shaped and the deciders stay `fn`s.
+
 ## 5. Residue
 
 - **The equation carrier** (§3.1) — `issues/decidable-equation-carrier.md`.

@@ -734,6 +734,18 @@ fn step_scrut(t: &Term, gamma: &CtxShape, defs: Defs<'_>, frames: &Frames) -> Op
     unseal_spine(t, defs).or_else(|| step_term_in(t, gamma, defs, frames))
 }
 
+/// [`unseal_spine`] for a caller outside the kernel that holds a term an
+/// elimination is about to be stuck on: the elaborator's goal-motive
+/// synthesis, which elaborates a `match` on `t` and reads the goal for the
+/// places that match will eliminate (`crates/elab/src/matching.rs`). Like
+/// every unsealing it is recorded ([`crate::unseal`]); `None` unless `t` is
+/// an application spine of a sealed theorem of `defs`. Never call it on a
+/// term no elimination waits on: that is the exposure the seal exists to
+/// prevent (docs/kernel/theorem-witness-unfolding-design.md §3).
+pub fn unseal_eliminated(t: &Term, defs: Defs<'_>) -> Option<Term> {
+    unseal_spine(t, defs)
+}
+
 /// `u a⃗` with the sealed theorem `u` replaced by its proof; `None` unless the
 /// spine's head is a sealed theorem of `defs`.
 fn unseal_spine(t: &Term, defs: Defs<'_>) -> Option<Term> {

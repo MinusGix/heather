@@ -157,6 +157,26 @@ fn projections_and_qualified_names_stay_tight() {
     check("import nat::{le_refl, le_trans};", "import nat::{le_refl, le_trans};");
 }
 
+/// A braced pattern's `..` is padded like any brace content, while a
+/// positional one hugs its parenthesis.
+#[test]
+fn a_rest_in_braces_keeps_the_padding() {
+    check(
+        "fn f(v: P) -> Nat { match v { P { x, ..} => x, P {..} => 0 } }",
+        "fn f(v: P) -> Nat { match v { P { x, .. } => x, P { .. } => 0 } }",
+    );
+    check("fn f(s: S) -> Nat { match s { R(w, ..) => w } }", "fn f(s: S) -> Nat { match s { R(w, ..) => w } }");
+}
+
+/// An update's rest closer spaces its `:=` as every `:=` is.
+#[test]
+fn an_update_rest_closer_is_spaced() {
+    check("fn f(s: S) -> S { s with { x = 1, ..:=omega } }", "fn f(s: S) -> S { s with { x = 1, .. := omega } }");
+    // `{` before `..` is padded; the gap before `}` is the source's, as after
+    // any other word (`Gap::Keep`).
+    check("fn f(s: S) -> S { s with {.. := omega } }", "fn f(s: S) -> S { s with { .. := omega } }");
+}
+
 /// Inherited from the `tight-negation-spacing` lint, which this replaces.
 #[test]
 fn prefix_negation_is_written_tight() {
@@ -331,4 +351,26 @@ fn a_mode_hugs_what_it_marks() {
     assert_eq!(format_source(src), "fn f(a: &A, b: &mut B) -> N { g(&mut b, x & y) }\n");
     // A designation reference keeps its `&` alone.
     assert_eq!(format_source("fn f() -> R { g(&, x) }\n"), "fn f() -> R { g(&, x) }\n");
+}
+
+/// Return tuples (issues/named-dependent-return-tuples.md): a component list
+/// spaces like an argument list, a returned view's `&` hugs what it marks,
+/// a tuple's `<` is a delimiter, and the tuple expression and `let` pattern
+/// are parentheses like any other.
+#[test]
+fn return_tuples_round_trip() {
+    check(
+        "fn f(line: List<u8>, k: u64) -> ( lo: u64,hi: u64 , f: & {line[lo..hi]} List<u8> ) { (k,k , line) }",
+        "fn f(line: List<u8>, k: u64) -> (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) { (k, k, line) }",
+    );
+    check("fn g(n: Nat) -> (Nat,Bool) { let (a,_) = h(n); (a , True) }", "fn g(n: Nat) -> (Nat, Bool) { let (a, _) = h(n); (a, True) }");
+    check("fn s(a: &mut Nat, b: &mut Nat) -> Nat { a + b }", "fn s(a: &mut Nat, b: &mut Nat) -> Nat { a + b }");
+    for src in [
+        "fn f(line: List<u8>, k: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) { (k, k, line) }",
+        "fn d<A>(n: Nat, xs: List<A>) → (v: List<A>, ok: v.len() = n, whole: &List<A>) { g(n, xs) }",
+        "theorem t(x, y: Nat): swap(x, y) = (y, x, y + x) { refl }",
+    ] {
+        let src = format!("{src}\n");
+        assert_eq!(format_source(&src), src, "a canonical return tuple moved");
+    }
 }

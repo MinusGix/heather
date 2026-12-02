@@ -15,7 +15,9 @@ const SOURCE: &str = "import bool; import nat; import list; import option; impor
     fn byte() → BitVec(8) { BitVec::ofNat(200) }\n\
     fn greeting(name: String) → String { \"hello, \" ++ name ++ \"!\" }\n\
     fn squares(n: Nat) → List<Nat> { match n { Zero => [], Succ(k) => squares(k) ++ [n * n] } }\n\
-    fn first_positive(xs: List<Nat>) → Option<Nat> { match xs { Nil => None, Cons(x, rest) => match x { Zero => first_positive(rest), Succ(_) => Some(x) } } }\n";
+    fn first_positive(xs: List<Nat>) → Option<Nat> { match xs { Nil => None, Cons(x, rest) => match x { Zero => first_positive(rest), Succ(_) => Some(x) } } }\n\
+    theorem square_of(n: Nat): ∃ m: Nat, m = n * n { Exists(n * n, refl) }\n\
+    fn witnessed_squares(n: Nat) → List<Nat> { match n { Zero => [], Succ(k) => witnessed_squares(k) ++ [square_of(n).witness] } }\n";
 
 struct EvalFixture {
     probe: PathBuf,
@@ -57,7 +59,12 @@ fn eval(tag: &str, args: &[&str]) -> (Option<i32>, String, String) {
 }
 
 /// [`eval`] with `HEATHER_READS` set to `reads`: which evaluator reads.
-fn eval_reading(_tag: &str, args: &[&str], reads: Option<&str>) -> (Option<i32>, String, String) {
+fn eval_reading(tag: &str, args: &[&str], reads: Option<&str>) -> (Option<i32>, String, String) {
+    eval_with(tag, args, reads.map(|how| ("HEATHER_READS", how)))
+}
+
+/// [`eval`] with the environment variables `envs` set.
+fn eval_with<'a>(_tag: &str, args: &[&str], envs: impl IntoIterator<Item = (&'a str, &'a str)>) -> (Option<i32>, String, String) {
     let fx = fixture();
     let result = Command::new(env!("CARGO_BIN_EXE_heather"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -66,7 +73,7 @@ fn eval_reading(_tag: &str, args: &[&str], reads: Option<&str>) -> (Option<i32>,
         .args(args)
         .arg("--cache-dir")
         .arg(&fx.cache)
-        .envs(reads.map(|how| ("HEATHER_READS", how)))
+        .envs(envs)
         .output()
         .expect("run heather");
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -145,6 +152,7 @@ fn the_untrusted_evaluator_and_the_kernels_agree() {
         ("recursion", "Some(squares(12))", "Option<List<Nat>>", "Some([1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121, 144])"),
         ("unread", "first_positive([0, 0, 6, 100000000 * 100000000 * 100000000])", "Option<Nat>", "Some(6)"),
         ("text", "[greeting(\"wörld\")]", "List<String>", "[\"hello, wörld!\"]"),
+        ("witness", "witnessed_squares(5)", "List<Nat>", "[1, 4, 9, 16, 25]"),
     ];
     for (tag, term, ty, value) in cases {
         let (code, out, err) = eval_reading(&format!("check-{tag}"), &[term, "--type", ty], Some("check"));
@@ -153,4 +161,15 @@ fn the_untrusted_evaluator_and_the_kernels_agree() {
         let (code, kernel, err) = eval_reading(&format!("kernel-{tag}"), &[term, "--type", ty], Some("kernel"));
         assert_eq!((code, kernel.as_str()), (Some(0), out.as_str()), "`{term}` by the kernel's evaluator: {err}");
     }
+}
+
+#[test]
+fn a_theorem_witness_is_run_by_the_untrusted_evaluator() {
+    // `square_of` keeps its proof sealed, and the projection of its witness
+    // opens it (docs/kernel/theorem-witness-unfolding-design.md §6): the
+    // untrusted machine runs the proof where the read eliminates it, rather
+    // than leaving the read to the kernel's evaluator.
+    let (code, out, err) = eval_with("witness-trace", &["witnessed_squares(4)"], [("HEATHER_READ_TRACE", "1")]);
+    assert_eq!((code, out.as_str()), (Some(0), "[1, 4, 9, 16]\n"), "{err}");
+    assert!(err.contains("eval_read") && !err.contains("left to the kernel's evaluator"), "{err}");
 }

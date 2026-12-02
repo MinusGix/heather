@@ -1690,24 +1690,29 @@ fn swap_sum(a: &mut Nat, b: &mut Nat) → Nat {
     b := t;
     a + b
 }
-// kernel type: Nat → Nat → Mutated<Nat, Mutated<Nat, Nat>>
+// kernel type: Nat → Nat → swap_sum#ret, a record { a: Nat, b: Nat, value: Nat }
 ```
 
-**The result nests `Mutated` in parameter order, the answer innermost.**
+**Several paths come back as one flat return tuple: the values after in
+parameter order, the answer last** (issues/named-dependent-return-tuples.md).
 One path is `Mutated<T, R>`, exactly `mut self`'s, so a function with one
-`&mut` parameter and a `mut self` method have one shape. Nesting reuses the
-record the whole surface already threads (a statement form's join state is
-`Mutated(v₁, Mutated(v₂, …))`, §5.1), needs no record minted per function,
-and keeps `.after`, `.value.after`, `.value.value` readable in a proof.
-A record of the values after with named fields was the alternative; it
-would be a type per signature, which a generator would have to name.
+`&mut` parameter and a `mut self` method have one shape. With several, the
+parser writes the result as the return tuple `(a: A, b: B, value: R)` — the
+components named after the parameters, the answer `value` (`value_` when a
+parameter already has that name) — which the elaborator lowers to a record
+generated beside the function, as it lowers a written one
+(`crates/elab/src/return_tuples.rs`). A proof reads `swap_sum(x, y).b` and
+states `swap_sum(x, y) = (y, x, y + x)`. This replaced the nest
+`Mutated<A, Mutated<B, R>>` (`.value.after`, `Mutated(x, Mutated(y, r))`);
+a statement form's join state, which no proof states, still threads its
+locals in that nest (§5.1).
 
 Each path is `let mut` in the body, and the body ends as a `mut self` body
-does, with the list of paths for the one receiver: `Mutated(a, Mutated(b,
-value))` at the end, per arm of a tail branch where some arm updates one of
-them (§19.2, read over all of them: an arm that rebinds any path's name
-keeps the branch a value), and at a `return` (§22). The method's own call
-as the body's result (§19.3) stays the one-receiver case.
+does, with the list of paths for the one receiver: `(a, b, value)` at the
+end, per arm of a tail branch where some arm updates one of them (§19.2,
+read over all of them: an arm that rebinds any path's name keeps the branch
+a value), and at a `return` (§22). The method's own call as the body's
+result (§19.3) stays the one-receiver case.
 
 ### 24.3 A call lends places: `f(&mut a, &mut b.g)`
 
@@ -1719,10 +1724,15 @@ is read (`imperative::expand_path_call`):
 ```heather
 let r = swap_sum(&mut p, &mut u.left);
 // let #path = \0pathcall(swap_sum(\0mutarg(p), \0mutarg(u.left)));
-// p := #path.after;
-// u.left := #path.value.after;     (u := u with { left = … }, §20)
-// let r = #path.value.value;
+// p := #path.\0end:3;
+// u.left := #path.\0end:2;          (u := u with { left = … }, §20)
+// let r = #path.\0end:1;
 ```
+
+The places are read from the result's end (`\0end:k`, the `k`-th field
+from the last), since the answer is last and the places just before it in
+the `Mutated` pair and a flat return tuple alike, whether or not a receiver
+comes back first.
 
 So a lent place follows exactly the rules of `:=`: a `let mut` local or
 `mut` (or `&mut`) parameter of a scope that threads it, through field paths
@@ -1734,8 +1744,9 @@ answer as its value.
 The elaborator reads `\0pathcall` (`crates/elab/src/path_calls.rs`): it
 holds each lent argument to the callee's recorded modes (a `&mut` parameter
 exactly where an argument is lent, the receiver of a method call excluded),
-elaborates the call with the markers dropped, and checks its type has one
-`Mutated` per lent place. A callee with no recorded table (its own
+elaborates the call with the markers dropped, and checks its type is the
+`Mutated` pair for one lent place and a record of one more field than the
+places for several. A callee with no recorded table (its own
 recursion, a local function) gets the type check alone. Called with no
 `&mut` at all, a function with live paths is an ordinary call and gives its
 record, as `@Fd::read(fd, n)` does.
@@ -1805,8 +1816,8 @@ let r = d.give(&mut t, 2);
   comes back but is no place (`p.swap_sum(&mut q)` on an immutable `p`) is
   refused, naming the plain call.
 - **A `mut self` receiver is written first among the `&mut` parameters**,
-  so its value is the outermost `Mutated`, the one a method call rebinds
-  it from. The result keeps the one rule of §24.2 (parameter order);
+  so its value is the return tuple's first component, the one a method
+  call rebinds it from. The result keeps the one rule of §24.2 (parameter order);
   writing `self` after another `&mut` parameter is refused at the
   declaration. Decided over reordering the nest receiver-first, which would
   have given a declaration whose nest is not its parameter order.

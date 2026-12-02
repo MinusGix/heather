@@ -83,8 +83,7 @@ impl<K: Copy + Eq + std::hash::Hash, V> FewMap<K, V> {
             .insert(key, value)
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.few_len as usize + self.many.as_deref().map_or(0, |m| m.len())
     }
 }

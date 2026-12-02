@@ -722,6 +722,7 @@ mod count_holes_impl {
             }
             TyKind::Fin(len) => expr(len, n),
             TyKind::Squash(inner) => ty(inner, n),
+            TyKind::Tuple { fields, .. } => for f in fields { ty(&f.ty, n) },
             TyKind::Ctx | TyKind::TyCode { .. } | TyKind::Splice { .. } => {}
             TyKind::Code { ty: t, .. } => ty(t, n),
         }

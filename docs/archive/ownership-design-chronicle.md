@@ -2571,9 +2571,11 @@ code exits with one reserved status, at a world whose past is a prefix of a
 history the meaning reaches at some fuel (or the meaning is stuck at some
 fuel). That is `MeetsGoing`'s conclusion, word for word: a run that ran out
 of room, like a run that ran out of fuel, did a prefix of what the meaning
-does and nothing else. The tracking clause becomes
+does and nothing else. The tracking clause becomes (as amended in §17.10,
+step 3: the alternative is an escape inside the claim, not a disjunction
+beside it)
 
-    Tracked(…, n, meaning(n, …))  ∨  (¬(room(f, peak(n, …)) <= i) ∧ Spent(…))
+    Tracked(…, n, meaning(n, …), escape: λ r => ¬(room(f, peak(n, …)) <= i) ∧ SpentAt(r))
 
 under a premise that no longer mentions the run: `rooms(f) <= i`, a table by
 routine alone. Where today's premise holds, the second alternative is
@@ -2583,10 +2585,12 @@ corollary, not a second contract.
 **Where the guards go.** Take the call graph's strongly connected
 components. A call whose callee can reach the caller (the two share a
 component; a self call is the least case) is *guarded*; every other call
-goes to a strictly lower component and is not. The table is then constant:
+goes to a strictly lower component and is not. The table is then constant
+(as built, §17.10: every call counts its 24 bytes, since the guard sits
+after the stack's argument words are stored):
 
-    rooms(f) = f's largest frame + the largest, over f's unguarded calls,
-               of 24 + rooms(g)
+    rooms(f) = f's largest frame + the largest, over f's calls,
+               of 24 + (rooms(g) where the call is unguarded, else 0)
 
 which is well founded on the components' order. A guarded call to `g`
 tests, before the CALL, that `24 + rooms(g)` fits in the room left, and
@@ -2598,8 +2602,8 @@ otherwise jumps to the stop. So:
 - A program with a cycle pays at its calls into the cycle and nowhere else:
   a compare against the stack's floor and a forward branch.
 - `RoomLaw` at depth is kept as the proof that the guards do not fire where
-  `room(f, peak) <= i`: `depth_rooms` is the sum the guards check one round
-  at a time.
+  `room(f, peak) <= i`, at a table by depth at least `rooms` at every depth
+  (`stop_rooms`; at `depth_rooms` it is false, §17.10).
 
 **The floor.** The guard compares the stack pointer against the lowest
 address the stack may reach. `Stack<M>` already says what the process owns
@@ -2607,7 +2611,8 @@ address the stack may reach. `Stack<M>` already says what the process owns
 (`_start`, or an export's prologue) computes it from the stack pointer it
 is given and the budget it was compiled with, and keeps it where the guard
 reads it. A data word is the first choice; a reserved register is a
-planner's decision later. The budget is a compile option, as it is today.
+planner's decision later. (As built the floor is RBP: the model has no
+load a data word could use, §17.10.) The budget is a compile option, as it is today.
 
 **What the entry asks.** One number, static: `rooms(entry) <= budget`. For
 `_start` the compile checks it and refuses otherwise (the gate's "64 bytes
@@ -2646,6 +2651,499 @@ machine's run by evaluation exits with the reserved status after the writes
 the meaning makes before that depth. A two-routine cycle whose frames
 differ shows the guard checks the callee's room, not the caller's. A
 program with no cycle lowers to the bytes it lowers to today.
+
+### 17.10 Out of room as built (2026-11-26, issues/bytes-level-out-of-room.md)
+
+**Step 1: the statement, and §17.9's test by evaluation.** Written before
+anything is proved over it. The statement is in the contract
+(`x86_64_call_contract`: `Site::Entered`, `Site::Spent`,
+`Site::TracksSpent`, `Site::TracksAt`, `Site::tracks_at_of_spent`; since
+step 2 `Site::Entering`, `Site::Tracks` and `Site::tracks_at`) and the
+routines (`bytes_level_routines`: the call graph, `program_guards`,
+`routine_rooms`, `rooms_settled`, the guard's code, `stop_rooms` with
+`stop_rooms_lawful` and `stop_rooms_over`, the theorem's type
+`LowerProgramSpends` and its corollary `lower_spends_tracks_at`). The
+guarded emission and a machine that runs the lowered items by evaluation
+are probes for now (`bytes_level_guard_tests`: `Program::lower_guarded`,
+`mach_run`, the model's `execute_register` over the stack as words, CALL,
+RET, JCC by label, Linux's exit and write, a store below the floor a
+fault). Step 3 makes the guarded emission `Program::lower` itself.
+
+What the test found, and where the statement differs from §17.9:
+
+- **The floor is RBP**, not a data word. The machine model has no load a
+  data word could use: `WordLoad` reads `[base]` and `StackLoad`
+  `[RSP + disp8]`; there is no RIP-relative or absolute form, and the code
+  is proved at any origin. A data word would need its address in a
+  register already (a second free register at the CALL, where only RAX is
+  free), or a `MOVABS` of a link-time address (a new site parameter) and a
+  memory-clause fact that the word is outside every lending and stack
+  write, carried through every claim. Counted: the register's guard is 4
+  instructions, 19 bytes (`MOV RAX, RSP; SUB RAX, RBP; CMP RAX, imm32;
+  JB stop`); the data word's would be 5, 28 bytes (`MOVABS RAX, addr; MOV
+  RAX, [RAX]; ADD RAX, imm32; CMP RSP, RAX; JB stop`) plus the word and the
+  clause. RBP is the last register a placement saves (`kept_order`), so a
+  program that guards refuses only placements saving all six
+  (`downh_six_refused`), and a program with no guard places as before.
+  `Site::Entered` (now `Entering`) asks `floored → RBP = stack.low`; `callee_kept` already
+  returns it.
+- **Where the guard sits, and the table's 24.** The only point of a call
+  with a free register is after its argument moves, before the CALL (RAX:
+  the call clobbers it and every argument is in place). By then the words
+  past the sixth are stored below the frame. So the table counts a call's
+  24 bytes at every call, guarded or not: `routine_rooms(f)` = the largest
+  frame + the largest over `f`'s calls of `24`, plus `routine_rooms(g)`
+  where the call is unguarded (§17.9: only over unguarded calls). The
+  guard tests `8 + routine_rooms(g)` against the room left at the CALL,
+  which is exactly the callee's entering premise `rooms(g) <= i`.
+  The table is computed in as many rounds as routines and checked by the
+  lowering (`rooms_settled`), so its law is a verdict, not a lemma.
+- **"No guard fires where `room(f, peak) <= i`" is false at `depth_rooms`**
+  (`downh`, a self call after a call to a leaf). The guard asks the
+  callee's room by routine, which holds every unguarded callee's room; the
+  table by depth gives a callee entered at depth zero only its frame and a
+  call's bytes. From one, `downh`'s run is one call deep, `depth_rooms`
+  gives it 272 bytes, and at a placement saving five the guard fires there
+  (`downh_spent_in_depth_room`). It holds at every lawful table that is at
+  least the table by routine at every depth. `stop_rooms(f, p)` =
+  `routine_rooms(f)` max the depth table's step is one (`stop_rooms_lawful`,
+  `stop_rooms_over`); `downh` returns at its 320 (`downh_returns_in_stop_room`).
+  So today's theorem comes back as `TracksAt` at `stop_rooms`, not as
+  `Tracks` at `depth_rooms`, and the restated clause reads the stop against
+  `stop_rooms`.
+- **The corollary is proved now** (`Site::tracks_at_of_spent`), from the
+  statement alone: where `stop_rooms` is there, `routine_rooms` is too, and
+  the stop's `¬(room <= i)` is closed.
+- **The stop's world** is a fact at the same fuel `n`, not "some" fuel:
+  at a firing guard the caller's run at `n` is at the call node in the
+  stop's world, and its outcome there has a history extending it or is
+  stuck, by `HistoryGrows` (`program_grows`) up the chain of callers.
+  `Spent` keeps §17.9's "some fuel" (`MeetsGoing`'s conclusion, word for
+  word); the proof gives `n`.
+- **The stop's label** is one past the routines' (`bound + 1`), the
+  branches' names start after it, and the stop (`MOVABS RDI, 139; MOVABS
+  RAX, 60; SYSCALL`, 22 bytes, once per program) is laid out after the
+  routines, so every guard's JCC lands forward. A program with no guard
+  numbers its labels as today.
+
+The test, by evaluation (each a closed verdict by `refl`):
+
+- `down` guarded lowers. At `stop_rooms(down)(0, 2)` = 408 it returns 0 from
+  two with nothing stored below the floor; one table frame short (272) it
+  stops with 139 at its second call. Its code's frames (64) are smaller than
+  the table's largest (112), so the exact edge is lower: 280 returns, 279
+  stops.
+- `shout`, a recursion that writes a byte at every depth: its meaning from
+  three writes four bytes three calls deep; at its 544 the code writes four
+  and returns; at 272 and 136 it stops with 139 after two and one, a prefix
+  of the meaning's writes.
+- A two-routine cycle whose rooms differ (`ping`, `pong`, `pong` also
+  calling a leaf): ping's guard compares against 192 (8 + pong's 184),
+  pong's against 144 (8 + ping's 136).
+- No cycle, no guard: `lend`, `both`, `countdown`, `exits_nested` and `echo`
+  lower to the same bytes as today (`acyclic_same`). The export rows are
+  step 3's witness (`scripts/bytes-level-compare`, `scripts/linked --check`).
+
+**The coordinating session's rulings on step 1** (2026-11-26):
+
+- The register is this layer's choice. The floor rides in a kept register
+  nothing writes, so `RBP = stack.low` is carried by the contract's own
+  kept-registers clause and costs no memory fact. A planner may revisit it
+  once the model has a RIP-relative load (the step forms decode
+  `LEA r, [rip + disp32]`, but no `Asm` item or load uses it; there is no
+  `LEA` with a base and displacement, so the guard stays four
+  instructions).
+- The stop is conservative. A guard checks the callee's room for its whole
+  round, its unguarded callees' rooms included, whether or not this run
+  enters them: it is early by at most the unguarded room below the last
+  round. `downh` shows it: at the room its run needs by depth (272) a
+  placement saving five stops it, and `stop_rooms` (320) is the room that
+  closes the stop; the difference is `inc`'s room less what the depth table
+  gave the callee at depth zero. The exact alternative, every routine
+  reachable from a cycle testing its own frame at entry, was rejected: it
+  puts a guard at every call under a recursion instead of one per round.
+- One table. `stop_rooms` is the room the statement speaks of, in the
+  corollary and in `Spent`'s `¬(stop_rooms(f, peak) <= i)`. `depth_rooms`
+  is deleted; `depth_room` remains as the step inside `stop_rooms`.
+- For a program with no cycle the premise is the constant
+  `routine_rooms(f) <= i`, whatever the peak: the ordinary static stack
+  bound, which is what an export states.
+
+**Step 2: the contract restated** (`x86_64_call_contract`). One entering
+premise and one clause:
+
+- `Site::Entering` takes `floored` and asks `floored → RBP = stack.low`;
+  it asks nothing of room. Each clause says what it asks.
+- `Site::Tracks(rooms, floored, room, peak, …)`: under `rooms(f) <= i`, at
+  every fuel `Tracked ∨ (¬(room(f, peak) <= i) ∧ Spent)`. The old `Tracks`
+  is gone.
+- `Site::Spent` is the exited reading at the reserved status with a fact
+  about its world: `∃ o, MeaningPrefix(o.past) ∧ Tracked(Exited(139, o))`.
+  So the stop is the alternative the claims already have for the process's
+  exit, with a different fact about the exited state (status 139, a prefix
+  world), and every reading of it reuses the exited case.
+- `MeaningPrefix` is `MeetsGoing`'s conclusion, named
+  (`meaning_prefix_extends` carries it down a prefix).
+- `Site::TracksAt` is the reading under the room by depth, and
+  `Site::tracks_at` its proof from `Tracks` at any table at least the table
+  by routine.
+- The readings: `MeetsDone` and `MeetsExited` carry the stop alternative;
+  `MeetsGoing` asks only `rooms(f) <= i` and no room by depth: every world
+  the code reaches is a prefix of the meaning's, room or none
+  (`tracks_going`, through one lemma `Site::tracked_prefix` for any tracked
+  outcome; the spent case is its exited case). `Site::tracks_meets` as
+  before.
+- `bytes_level_whole`: `RunsAsMeaning` carries the stop alternative, an
+  exit with the reserved status after a prefix world
+  (`tracks_runs_as`, by `tracked_runs_as` at `Exited(139, o)`).
+
+Until step 3 the lowering proves the clause under the room
+(`lower_program_tracks_at`: `TracksAt`, not floored, at every lawful table;
+its probes at `stop_rooms` by `stop_rooms_lawful`). The readings of the
+lowering (`lower_program_meets`, the probes' `*_meets*` and
+`echo_runs_as`) take the stated theorem `LowerProgramSpends` as a
+hypothesis; step 3 discharges it and `lower_program_tracks_at` becomes its
+corollary.
+
+**What step 3 costs, as the statement shows it.** The code no longer only
+returns or stops short where the meaning does: at any call into a cycle it
+may stop spent. So every region's claim takes the stop as an absorbing
+alternative (`post ∨ spent`, composed by a bind in which the stop's state
+performs anything that admits it), on the done side (`EmitsClaim`,
+`program_returns`) and the going side (`Body::emit_stops`,
+`program_stops`). The alternative carries `¬(stop_rooms(f, peak) <= i)`,
+from the guard's test by `RoomLaw` at depth and a call reached raising the
+peak by one. These are the existing inductions with a wider goal, not new
+ones.
+
+**The coordinating session's ruling on how the stop composes** (2026-11-26).
+The stop is not a plain disjunct of a claim's goal: at a going stop the
+claim's lower bound is the fuel's count, and a guard can fire after fewer
+counted steps (`down` from two, one table frame short: one CALL counted
+before the guard fires, at fuel three). Nor is it a disjunction outside the
+claim (`Performs(goal, least) ∨ Performs(spent, 0)`): which side holds can
+depend on the kernel's answer, so it does not compose across a system call.
+So the claim gains an escape: `Site::PerformsOr(writes, kernel, goal, esc,
+calls, least)` reaches `(least <= n ∧ goal(t)) ∨ esc(t)`, the escape under
+no step bound, and the bind passes an escaped state through unchanged.
+The exited stop and the spent stop are both escapes, with different facts
+about the exit state.
+
+**Step 3, part 1: the root generalised** (`x86_64_stack_runs`). Built as
+ruled, and nothing else moved:
+
+- `Site::PerformsOr` and `Site::ClaimsOr` (the escape after the goal), with
+  `Site::EntersClaimOr` and `Site::ReturnsClaimOr`. Every lemma is proved
+  once over the escape: `performs_or_less/up/more/weaken/prefix/after/
+  steps/bind/then_steps/none`, `performs_or_escape` (an escape reached by
+  steps is a claim at any count and bound; the bind needs it), and
+  `claims_or_of_moves/trans/weaken/carry/loosen/absurd/jump_item/call_by/
+  call/then/after_moves/resumes/test_by/branch_by`,
+  `returns_claim_or_of`, `returns_by_claim_or`. `reach_or_map` moves both
+  sides of a reach at once; `weaken` maps the escape too.
+- `Site::Performs`, `Claims`, `EntersClaim` and `ReturnsClaim` are the
+  instances at `esc = λ _ => False` under their names, and each old lemma
+  is a one-line instance of its general one, with its statement unchanged.
+- The instance changes the reach's shape (`(least <= n ∧ goal) ∨ False`),
+  so the proofs that took a `Performs` apart read the goal through
+  `reach_goal` or build an `Inl`: the contract's `linux_performs_grows`,
+  `linux_performs_exact`, `performs_reaches` and `performs_meet`,
+  `bytes_level_whole`'s `linux_performs_suffix` and `linux_runs_as`, two
+  readings in `bytes_level_lower` (`call_heap_stops`, `plain_passes_stops`)
+  and two in `bytes_level_routines` (`program_stops`, `program_tracks`),
+  and the root's own `moves_of_claims`, `moves_of_quiet` and
+  `returns_of_quiet`. FunctionIR and its lowering, and the generated
+  certificates, cite only the lemmas by name and needed nothing.
+- The exact-count lemmas (`linux_performs_exact`, `claims_exact`,
+  `claims_stop_exact`) hold as stated at the instance. With an escape they
+  are exact where the escape is not taken: the count is read off the goal's
+  world, and an escaped run's world is not pinned by it (a run that stops
+  spent after one write has made fewer calls than the goal's world
+  records). Step 3 states their escape form only where a reading of the
+  stop needs one.
+
+**Step 3, part 2: the guarded emission is the lowering's**
+(`bytes_level_lower`, `bytes_level_routines`). The probe copy is deleted.
+
+- `Body::emit_by(g: CallGuards, …)` is the one emission: a call to a callee
+  in `g`'s list is guarded, every other call is FunctionIR's as before.
+  `Body::emit` is its instance at `CallGuards::none()`, so every lemma
+  about an unguarded region reads as it did.
+- **Where the guard sits** (amending step 1's finding). It sits at the
+  call node's start, before any of the call's code, with no free register:
+  `SUB RSP, RBP; CMP RSP, need; JB stop; ADD RSP, RBP`, where
+  `need = 8·(words past the sixth) + 8 + rooms(callee)`.
+  - `RSP − RBP` is the room left. It cannot wrap: the stack pointer is at
+    or above the floor. The first form proposed, `ADD RSP, −need; CMP RSP,
+    RBP`, compared `RSP − need` with the floor. That wraps unless the
+    stack's low address is at least `need`, which `Stack<M>` does not say,
+    so the coordinating session ruled it out.
+  - On the taken path RSP is left moved. That is sound because the stop
+    uses no stack: it is the exit's two moves and the SYSCALL. The path
+    that goes on restores RSP, so the call's code after the guard is
+    `File::emit_call` unchanged.
+  - The guarded call's claim is then the guard's claim (with the escape)
+    followed by FunctionIR's call claim lifted to any escape. Nothing in
+    `function_ir_lower_calls` is edited, generalised or copied. Step 1's
+    guard (after the argument moves, RAX free) would have needed escape
+    versions of FunctionIR's four call-claim lemmas.
+  - The guard fires at the same rooms as before: `d ≥ need` is the
+    callee's entering premise `rooms(g) <= (d − 8·count) − 8`. It costs
+    four instructions, as step 1's did. `need` is refused above `2³¹ − 1`
+    (the immediate is sign-extended).
+  - The table. With the guard counting the call's stack words and return
+    address in `need`, a guarded call's 24 bytes need not be in the
+    caller's room: §17.9's formula (24 only where the call is unguarded)
+    would do. The table is kept as built (24 at every call), since
+    changing it moves the probes' rooms (`down`'s 408).
+- `Routine::emit_by` refuses a placement saving six (the floor is RBP).
+  `Program::lower` refuses a table that does not settle (`rooms_settled`).
+  It lowers a program with no cycle as before (`Program::lower_plain`, the
+  same bytes) and one with a cycle guarded (`Program::lower_guarded`:
+  labels from one past the stop's, the stop after the routines).
+- The probes (`bytes_level_guard_tests`) now run `Program::lower`. Every
+  verdict keeps its status and its writes. Only the lowest address
+  stored at a stop is higher: the guard fires before the call stores its
+  return address.
+- Until part 3, the theorem is the plain lowering's
+  (`lower_plain_tracks_at`, for every program, `down`'s probe included).
+  `lower_program_tracks_at` is its reading at `Program::lower` under the
+  interim hypothesis `any_guard(…) = False`, which part 3 drops.
+
+**Step 3, part 3: the contract restated with the escape inside the claim**
+(`x86_64_call_contract`, `bytes_level_whole`), as the coordinating session
+ruled after part 2.
+
+- `Site::LinuxPerformsOr` is the root's `PerformsOr` at Linux.
+  `Site::Tracked(…, n, outcome, esc)` takes the escape: the code performs
+  the state read off `outcome`, its steps counted as `going_least` asks, or
+  reaches `esc`. The old reading is its instance at `λ _ => False`.
+- `Site::SpentAt(meaning, f, args, heap, io)` is a predicate on the exit
+  state: the exit call with the reserved status and `MeaningPrefix` of its
+  world's history, with no `∃ o` outside it. `Site::OutOfRoom(room, peak,
+  …, i, n)` is the escape `Tracks` admits: `¬(room(f, peak(n, …)) <= i) ∧
+  SpentAt`.
+- `Site::Tracks`: under `rooms(f) <= i`, at every fuel and answerable
+  world, `Tracked(…, meaning(n, …), OutOfRoom(…))`. Step 2's `Spent` (an
+  exited claim beside the tracked one) is gone.
+- Why inside, not beside. `shout` writes a byte before its guarded call, so
+  a run that stops has made calls that a tracked claim at the same fuel
+  also makes: the two ends share a prefix, and which end a branch reaches
+  can rest on how Linux resumes it (`Tracked ∨ Spent` beside each other
+  would need the kernel's resumptions to be deterministic). And the
+  conservative table (a guard checks its callee's whole round) means
+  `¬(room <= i)` does not decide which end is reached: there the stop is
+  possible, not certain.
+- `Site::TracksAt` is `Tracked` at no escape under the room by depth;
+  `Site::tracks_at` closes the escape by `performs_or_weaken`, its
+  `¬(room <= i)` against the room.
+- `MeetsDone` and `MeetsExited` read `Tracked` at their outcome with the
+  same escape. `MeetsGoing` is unchanged. `tracked_prefix` takes an escape
+  whose states are exits; its third end is a path at or before an escape
+  state, whose `MeaningPrefix` goes down to the path's world
+  (`meaning_prefix_extends`). The claim's meet with a path
+  (`performs_or_meet`) reads the escape as a goal under bound zero
+  (`Site::Meet`), and no path passes an exit (`exit_not_passed`).
+- `bytes_level_whole`. A trace (`RunsAs`) is one sequence of exchanges for
+  every resumption, and an escape can end one branch while the goal ends
+  another, so the reading with the escape is not `RunsAs` of one trace. It
+  is `Site::LinuxRuns(End, calls)`: the Linux model's reading of a process
+  with the trace read off each branch's world (silent `LinuxStep`s to a
+  state `End` admits, or to a system call `LinuxAnswered` with the world's
+  answer, every resumption running on with the exchange recorded).
+  `RunsAsMeaning` puts the alternative at each branch's end: `End` is the
+  outcome's (`Site::Ends`: done and going, its world; exited, the exit with
+  its status in its world) or `OutOfRoom`. Where every end pins one world,
+  `LinuxRuns` is `RunsAs` of that world's trace (`linux_runs_as`), so with
+  no escape the trace reading is a corollary (`tracked_runs_as`, from
+  `TracksAt`). No determinism lemma is used.
+- Until part 4 the lowering proves `TracksAt` (`Tracked` at no escape);
+  its proof did not move.
+
+**Step 3, part 3, item 2: the guard's stage lemma** (`bytes_level_lower`:
+`Site::guard_claims`). From the call node's start, under any precondition
+that holds RSP at `stack.at(d)` and RBP at `stack.low`, at no system call
+and bound zero: where `need <= d`, the guard arrives after its ADD with every
+register as it was (`need <= d` added to the goal); otherwise it escapes at
+the stop's SYSCALL (`Site::StopAt`: resident, RDI the reserved status, RAX
+the exit's number), the memory and the world as they were, the escape being
+whatever the caller's `fires` makes of that state and `d < need`. The
+arithmetic is three lemmas: `Stack::offset_small` (every offset of the
+stack lies below the canonical boundary from its lowest address, from
+`canonical` at the boundary's own offset), `Stack::room_word` (RSP less the
+floor reads as `d`) and `guard_immediate` (the sign-extended immediate is
+`need` at most `guard_most()`); `guard_taken` puts them together: the JB is
+taken exactly where `d < need`.
+
+**Step 3, part 3, item 3: the frame state's kept registers** (the one
+place the out-of-room work edits FunctionIR's file, as the coordinating
+session ruled). FunctionIR's frame lemmas prove a routine's body at any
+frame state they name only by its stack pointer (`body_emits: (x1) →
+read_gpr(Rsp, x1.gprs) = stack.at(d) → …`), so a guard in the body could
+not know RBP is the floor. `function_runs_claim_kept` and
+`function_enters_claim_kept` tell the body that the frame state's
+callee-saved registers are the entry's (`Kept(callee_kept(), s0.gprs,
+x1.gprs)`, which the lemmas already proved inside: the loads and the
+frame's RSP move keep them). `function_runs_claim` and
+`function_enters_claim` are their instances, their statements unchanged;
+nothing else in `lib/native/function_ir/` moved. The kept registers, not
+the floor, are the fact exposed: any routine-level invariant held in a
+callee-saved register needs the same.
+
+The same treatment at a call (as the coordinating session ruled after the
+floor's second boundary): `call_emits_claim_kept`, `File::emit_call_staged_claim_kept`,
+`File::emit_call_saving_claim_kept` and `File::emit_call_steps_claim_kept`
+tell a call's `step` the region's trail at the call's start registers
+(`Kept(body_kept(saves), s0.gprs, g0)`, read verbatim off the region's
+pre in `call_emits_claim`), and `call_step_claim_kept` tells a callee's
+`enters` the caller's kept registers at the callee's entry
+(`Kept(callee_kept(), g0, u.state.gprs)`, the CALL moving only RSP). The
+old names are their instances with unchanged statements. The pattern is
+now general: a routine-level fact held in a kept register is visible at a
+frame's body, at a call's start and at a callee's entry, so the next such
+fact needs no new lemma.
+
+**Step 3, part 3, items 3–4: the region family at the ceiling, the routine
+level and the theorem** (`bytes_level_lower`, `bytes_level_scope`,
+`bytes_level_routines`). The lowering's theorem is proved:
+`lower_program_tracks` is `LowerProgramSpends` (`Site::Tracks`) for every
+program `Program::lower` returns, `lower_program_tracks_at` (today's
+`TracksAt`) its corollary by `tracks_at` and `stop_rooms_over`, and
+`lower_program_meets` its readings. The interim hypotheses are gone
+(`any_guard(…) = False`, `LowerProgramSpends` taken as a hypothesis), and
+with them `lower_plain_tracks_at`.
+
+- **One escape, two forms** (the coordinating session's ruling). The
+  contract states the stop as an escape (`Tracked`'s `esc`); the regions
+  carry it as a kernel step: every region of a routine is proved at one
+  `Ceiling { esc, top }` whose kernel is `linux_escaping(esc ∧ Extends(top,
+  ·))` and whose count is constant, `|top| + 1` (`Ceiling::count`), read
+  back once (`Site::claims_ceiling`, over `escaping_ceiling`). A region's
+  facts carry that its world after is under `top` (`Ceiling::Under`), so a
+  composite's count never has to be added up. The routine boundary converts
+  once (`out_of_room_of_ceiling`, by `performs_or_of_escaping`); nothing
+  above it mentions the escaping kernel.
+- **What still reads exact counts.** Only the leaves proved at Linux
+  (`EmitsLinux`, lifted once by `emits_now_of_linux`) and the stop's own
+  claims (`claims_stop_exact`, now the ceiling's).
+- **The meaning's exit is a goal of the stop side**, the machine's stop an
+  escape: the exit is read off the region's facts at a bound, as a going
+  stop is; the escape owes no bound.
+- **Per entry.** A routine's escape names the offset it was entered at:
+  `spends_at(table)(f, i) = SpentExit ∧ ¬(table(f) <= i)`, the ceiling of a
+  done run `Ceiling(spends_at(stop_rooms(·, cap))(k, i), a.io)` and of a
+  stopped run the stop's world. A callee's (`CalleesReturn`/`CalleesStop`,
+  per `i`) is the routine's own form one depth below
+  (`rooms_below(stop_rooms, cap)`), so `program_returns` and `program_stops`
+  keep their induction on fuel and depth unchanged.
+- **`spent` and `carries`** come from `RoomLaw(stop_rooms)` alone, by two
+  stage lemmas of arithmetic (`guard_not_short`, `callee_not_short`): where
+  `stop_rooms(k, cap) <= i`, the frame's offset is at least the depth law's
+  fit of the call, which holds the callee's room by routine
+  (`stop_rooms_over`, `rooms_below_over`: an answer within `cap` puts
+  `cap ≥ 1`), so no guard fires and a callee entered below has its own. For
+  this the region family's `spent` takes the call's `callee + 1 <= bound`,
+  read off the call's emission (`emit_call_below`, FunctionIR's first test,
+  no FunctionIR edit).
+- **`need` and the table's per-call term are the same number on purpose**:
+  `need = 24 + rooms(g)` (at most two stack words and the return address,
+  FunctionIR's call not exposing its own count where the guard is proved),
+  the term an unguarded call adds to its caller's room. **The table is the
+  tight one**: `Body::stop_room` gives a guarded call 0 and the routine's
+  room by routine is `Routine::RoomyBy` (`Body::FitsBy`: a guarded call asks
+  nothing); `by_routine_settled` reads it off the lowering's
+  `rooms_settled`. The probes' numbers moved with it: `down` returns at 272
+  (one table frame short) and stops at 271; `shout` at 272 stops after three
+  of its four writes; `ping`'s guard asks 208 (pong's 184 + 24) and `pong`'s
+  136 (ping's 112 + 24); from three `ping` is four calls deep and returns at
+  its room by depth (680). Every verdict keeps its status and its writes as
+  a prefix of the meaning's.
+- **The floor** is a fact of the entry where the program guards
+  (`Stack::Floored(floored, ·)`, beside `j = i` in the routine's pre and the
+  callees'). At a body it comes through `function_runs_claim_kept` /
+  `function_enters_claim_kept` and `kept_rbp` (saves ≤ 5, which
+  `Routine::emit_by` checks); at a call through
+  `File::emit_call_steps_claim_kept` (the region's kept registers at the
+  call's start) and `call_step_claim_kept` (the callee's entry,
+  `kept_callee_rbp`). The region family takes `floored`, `floor` (any
+  register file the body keeps holds RBP) and `guarding` (a guarded call
+  only where the program is floored). No new FunctionIR lemma was needed.
+- **One emission path.** The plain lowering (`Routine::emit`, saves six
+  allowed) is proved through `emit_body_by(CallGuards(guards_at(guards, k),
+  routine_rooms, 0))` with no floor, by `Body::emit_by_plain` (with no guard
+  listed, `emit_by(g)` is `emit` whatever `g.rooms` and `g.stop`) and
+  `guards_at_none` (no cycle, no guard). The guarded one (`Routine::emit_by`)
+  is proved floored, its stop laid out (`StopLaid`, from
+  `Program::lower_guarded`'s `stopped_at`). Both reach `program_tracks` at
+  the same tables.
+- **Histories.** A stopped run's world extends its start's
+  (`program_stop_extends`, by `Routine::call_stop_extends` and
+  `Body::stop_extends`), as a done run's does (`program_extends`): the
+  meaning's `StopsExtend` and `HistoryExtends` give the regions'
+  `GoesExtend` and `AnswersExtend`.
+
+**Step 3, part 3, item 5: the start code** (`bytes_level_start`, probes in
+`bytes_level_start_tests`). What a process runs first, at the generic
+`Site`/`Stack` level; the concrete image (ELF, entry point, the stack Linux
+hands over) stays `issues/call-contract-whole-program.md`'s.
+
+- **The code**: `MOV RAX, budget; MOV RBP, RSP; SUB RBP, RAX; CALL entry;
+  MOV RDI, RAX; MOV RAX, 60; SYSCALL`. The model's SUB takes registers
+  only (there is no SUB r, imm), so the budget goes through RAX, which the
+  CALL clobbers anyway. RBP becomes `stack.low`
+  (`Stack::top_less_budget`), the floor the guards read.
+- **Where it lies**: the start's bytes (`start_code`) are the site's `last`,
+  the open-ended piece after the program and so after the stop.
+  `Program::lower` is unchanged: no label and no byte of a lowered program
+  moves, and `lower_program_tracks`, generic in `last`, is cited at the
+  site whose `last` is the start. `Program::lower_started(placement,
+  entry, budget)` returns the program and the start's bytes.
+- **The static refusal** (`start_fits`): the entry is a routine, its room by
+  routine and its return address fit (`routine_rooms(entry) + 8 <=
+  budget`), the start's backward CALL lands (`asm_same` by evaluation, as
+  the layout checks are), and the program has no holes.
+- **The one premise about the system** is `Site::GivenStack(stack, budget,
+  s)`: `stack.size = budget` and RSP at `stack.at(budget)`. It says that the
+  `budget` bytes below the stack pointer the process is entered with are the
+  process's to write; `Stack`'s laws (writable, read back, apart from the
+  code) are what owning them means. Nothing is asked of the program or its
+  input. The lending's top is the whole budget (`Loan` at `budget`), since
+  the entry's `i + 8 <= top` asks it at `i = budget - 8`. The arguments are
+  `Stack::Passed` at `budget - 8`, which with no stack above the return
+  address means six words or fewer, in their registers.
+- **The statement** is `RunsAsMeaning`'s reading from the start
+  (`Site::StartRuns`): at every fuel, in every world whose answers Linux may
+  give, `LinuxRuns` to `StartEnds` of the meaning's outcome or to
+  `OutOfRoom` at the entry's offset `budget - 8`, with no room premise but
+  the static check. `StartEnds` is `Ends` except where the meaning is done:
+  there the routine's return is followed by the tail and the end is the
+  exit call. `lower_started_runs` proves it for every program
+  `lower_started` takes, from `start_runs` (any site whose `last` is the
+  start, given `Tracks` there) and `lower_program_tracks`. Its corollary
+  `lower_started_runs_at` (`Site::StartRunsAt`, by `start_runs_at`): where
+  `stop_rooms(entry, peak) + 8 <= budget`, no stop.
+- **The exit status is this start code's choice**: the answer's first word
+  in RAX becomes the status (`ExitWord`; where the answer has no word,
+  whatever RAX held). The contract ends at the routine's return and says
+  nothing of a status; the recursion gate's programs exit with their result,
+  which is why this start does.
+- **The proof** is four stage lemmas and the composition: `start_resident`
+  (the start's pieces resident after the program, from
+  `asm_last_resident`), `start_enters` (the head and the CALL: the entry's
+  premises at offset `budget - 8`, the floor, the arguments kept because no
+  instruction writes an argument register and no stack word lies above the
+  return address), `start_ends_after` (from what the routine reaches, the
+  tail and the exit call where it returned), then `performs_or_then_steps`,
+  `performs_or_after` and `linux_runs_of`. The corollary weakens the end
+  (`Site::linux_runs_weaken`).
+- **The probe, by evaluation** (on the guard probes' machine; the start run
+  as items whose assembly is checked equal to the start's bytes): `down`
+  from 2 exits 0 at budget 416 (`stop_rooms(0, 2) + 8`, the corollary's
+  budget) and at 280 (the code's exact edge, 272, and the return address);
+  exits 139 at 279 and at 144 (one table frame below the edge);
+  `lower_started` takes budget 120 (`routine_rooms(0) + 8`) and refuses
+  119; at 120 from 0 it exits 0. The acyclic `inc` from 3 exits 4: the
+  answer is the status.
 
 ## 18. The world, termination, and level 2 fixed (2026-11-25)
 

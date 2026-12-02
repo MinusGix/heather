@@ -1,0 +1,35 @@
+// The recursion gate's programs from the start, for `scripts/bytes-level-compare
+// --deep --start <budget>:<argument>` (issues/bytes-level-out-of-room.md
+// step 4): FunctionIR's program by the probe's translation
+// (`translated_deep`, bytes_level_compare), its last function the entry,
+// started at `budget` with one word argument on the start probes' machine
+// (`mach_start`). The programs come from compile-x86's certificates, outside
+// the library, so this module holds the report alone; the script prints it.
+import bytes_level_routines;
+import bytes_level_guard_tests::{prog_items, halt_code};
+import bytes_level_start;
+import bytes_level_start_tests::{mach_start};
+import bytes_level_compare::{translated_deep};
+import function_ir::{Function};
+import function_ir_lower;
+import list;
+import nat;
+import option;
+
+// [9]: not translated; [8, least]: the start refused statically
+// (`start_fits`), `least` the smallest budget it takes (the entry's room by
+// routine and its return address); otherwise the machine's halt
+// (`halt_code`: [0, status, low] exited, the reserved status 139 where
+// spent; [1, …] returned; [2, …] a fault; [3] out of steps).
+fn start_report(functions: List<Function>, placement: List<function_ir_lower::Place>, budget, argument: Nat) → List<Nat> {
+    match translated_deep(functions, placement) {
+        None => [9],
+        Some(t) => {
+            let entry = t.program.routines.len() - 1;
+            match t.program.lower_started(t.placement, entry, budget) {
+                None => [8, routine_rooms(t.program.routines)(entry) + 8],
+                Some(started) => halt_code(mach_start(started.program, entry, budget, [argument], 4096, 20000)),
+            }
+        },
+    }
+}

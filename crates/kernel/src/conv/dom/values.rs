@@ -205,6 +205,38 @@ mod tests {
     }
 
     #[test]
+    fn weakened_closure_is_the_same_closure() {
+        let arena = value::ValueArena::new();
+        // `S(x0)` in `ρ = (z)` against `S(x1)` in `ρ, y`: one value, `S(z)`.
+        let z = arena.tm(TmClo::val(arena.val(Val::Zero)));
+        let rho = value::Env::empty().push(&arena, z);
+        let y = arena.tm(TmClo::val(arena.val(Val::Zero)));
+        let succ = |v| Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(v)))));
+        let short = TmC { clo: arena.tm(TmClo::syn(rho, succ(0))), home: 1, sat: 1 };
+        let long = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), succ(1))), home: 1, sat: 1 };
+        assert!(tm_identity(&arena, &short, &long));
+        assert!(tm_identity(&arena, &long, &short));
+
+        // The longer body reading the new entry is another value.
+        let reads_new = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), succ(0))), home: 1, sat: 1 };
+        assert!(!tm_identity(&arena, &short, &reads_new));
+        // So is an extension of a different environment, entry for entry
+        // the same values or not: the prefix is compared by identity.
+        let other = value::Env::empty().push(&arena, z).push(&arena, y);
+        let elsewhere = TmC { clo: arena.tm(TmClo::syn(other, succ(1))), home: 1, sat: 1 };
+        assert!(!tm_identity(&arena, &short, &elsewhere));
+
+        // Pending binders stay fixed: under one, `x0` is that binder on
+        // both sides and `x1` is the capture, renumbered past the new entry.
+        let pair = |a, b| Rc::new(Term::AppAt { fun: Rc::new(Term::Var(LocalVar(a))), arg: Rc::new(Term::Var(LocalVar(b))) });
+        let under = TmC { clo: arena.tm(TmClo::syn(rho, pair(0, 1))), home: 1, sat: 2 };
+        let under_long = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), pair(0, 2))), home: 1, sat: 2 };
+        assert!(tm_identity(&arena, &under, &under_long));
+        let shifted_bound = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), pair(1, 2))), home: 1, sat: 2 };
+        assert!(!tm_identity(&arena, &under, &shifted_bound));
+    }
+
+    #[test]
     fn term_identity_fast_path_is_scope_sensitive() {
         let arena = value::ValueArena::new();
         let body = Term::Succ(Rc::new(Term::Zero));
@@ -604,11 +636,60 @@ fn tm_identity<'v>(arena: &'v ValueArena<'v>, a: &TmC<'v>, b: &TmC<'v>) -> bool 
                 }
                 _ => false,
             }
+            || match (a.clo.as_syn(), b.clo.as_syn()) {
+                (Some((e1, b1)), Some((e2, b2))) => weakened_identity(e1, b1, e2, b2, a.sat - a.home),
+                _ => false,
+            }
             // Ordinary closed computations retain the normal fuel/depth
             // path. Look through captures only for a branch with pending
             // binders or for an explicitly suspended elimination.
             || (a.sat > a.home || matches!((a.clo, b.clo), (TmClo::Elim { .. }, TmClo::Elim { .. })))
                 && clo_identity(arena, a.clo, b.clo, a.sat - a.home, &mut 64))
+}
+
+/// The most entries one environment may extend the other by for
+/// [`weakened_identity`] to look: a bound on the prefix walk, far above the
+/// handful of binders a predicate's body sits under.
+const WEAKENED_IDENTITY_SPAN: u32 = 64;
+
+/// Two syntactic closures that are one closure **weakened**: the longer
+/// environment is the shorter one extended by `k` innermost entries, and
+/// the longer one's body is the shorter one's shifted past them (above the
+/// `pending` binders both bodies still have to open). That is the weakening
+/// lemma at values: an environment extended by entries the body does not
+/// read — the shift renumbers past exactly them — answers every lookup the
+/// body makes as the shorter one does, so the two closures evaluate to the
+/// same value, and a verdict about one is a verdict about the other.
+///
+/// The shape is what a predicate's body holds: `λm. m = w + 1` carries `w`
+/// shifted under its binder, so the instance `(λm. m = w + 1)(t)` reads
+/// `w↑` in `ρ, t` where the other side of a comparison reads `w` in `ρ`.
+/// Without this test the two are compared structurally, and a chain of `∃`
+/// projections whose predicates mention the previous witness, as their
+/// receivers do, compares each witness once per path to it: twice per link
+/// (issues/exists-chain-projection-types-copied.md).
+///
+/// The test is syntax: the shorter body shifted, against the longer one by
+/// `==` (both linear in the shared size, `subst.rs`'s and `syntax_eq.rs`'s
+/// memos), after the free-variable bounds have ruled out the pairs that
+/// cannot be one shift apart without building anything.
+fn weakened_identity<'v>(e1: &value::Env<'v>, b1: &Rc<Term>, e2: &value::Env<'v>, b2: &Rc<Term>, pending: u32) -> bool {
+    let ((short, sb), (long, lb)) = match e1.len().cmp(&e2.len()) {
+        std::cmp::Ordering::Less => ((e1, b1), (e2, b2)),
+        std::cmp::Ordering::Greater => ((e2, b2), (e1, b1)),
+        std::cmp::Ordering::Equal => return false,
+    };
+    let k = long.len() - short.len();
+    if k > WEAKENED_IDENTITY_SPAN || !value::Env::ptr_eq(&long.prefix(short.len()), short) {
+        return false;
+    }
+    let (us, ul) = (crate::bounds::term_local_use(sb), crate::bounds::term_local_use(lb));
+    let bound = if us.bound > pending { us.bound + k } else { us.bound };
+    if ul.bound != bound || ul.has_wk != us.has_wk {
+        return false;
+    }
+    let shifted = sb.shift_local_above(k, pending);
+    shifted == **lb
 }
 
 // Bounded structural identity of suspended computations. Nat induction

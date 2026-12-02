@@ -1,0 +1,66 @@
+// Probes of grind's theory exchange with `omega` (Nelson–Oppen style):
+// equations `omega` proves between two classes' arguments come back into
+// the graph as edges, and `omega` reads the graph's equations beside the
+// locals (issues/grind-splits-and-theories.md, docs/tactics/grind-design.md
+// §17). Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import int; import omega; import tactic; import grind;
+
+// omega → graph: `a = b` is arithmetic (two orders), and congruence takes
+// it under `f`.
+theorem order_cong(f: Nat → Nat, a, b: Nat, ab: a <= b, ba: b <= a): f(a) = f(b) { by grind() }
+
+// omega → graph with no local at all: `x + 1` and `1 + x` are two classes
+// until `omega` joins them.
+theorem comm_cong(f: Nat → Bool, x: Nat): f(x + 1) = f(1 + x) { by grind() }
+
+// Two arguments, each joined by `omega`, under a function of two places.
+theorem two_args(g: Nat → Nat → Nat, x, y: Nat): g(x + 2, y + y) = g(2 + x, 2 * y) { by grind() }
+
+// graph → omega: `f(b)` is `x` only by congruence (`a = b`) and the local
+// `f(a) = x`; `omega` alone sees `f(b)` as an atom of its own.
+theorem graph_to_omega(f: Nat → Nat, a, b, x: Nat, fa: f(a) = x, ab: a = b, small: x < 5): f(b) < 5 { by grind() }
+
+// The negative control: `arith()` over the locals alone does not see it.
+// expect-error: arith:
+theorem graph_to_omega_alone(f: Nat → Nat, a, b, x: Nat, fa: f(a) = x, ab: a = b, small: x < 5): f(b) < 5 { by arith() }
+
+// Both ways in one goal: `omega` proves `a = b` (an edge), congruence makes
+// `f(a)` and `f(b)` one class, and `omega` then reads `f(b) = f(a)` to
+// prove the order.
+theorem round_trip(f: Nat → Nat, a, b: Nat, ab: a <= b, ba: b <= a, fa: f(a) < 3): f(b) < 3 { by grind() }
+
+// At `Int`: `a = b` from an equation `omega` solves, then congruence.
+theorem int_cong(f: Int → Int, a, b: Int, h: a + 1 = b + 1): f(a) = f(b) { by grind() }
+
+// A lemma's arithmetic premise, by `omega` with the graph's equations:
+// `f(a) < 10` holds because `f(a)` is `f(c)` (congruence, `a = c`), which is
+// `b`, and `b < 5`; `omega` over the locals alone sees `f(a)` as an atom.
+theorem premise_by_omega(f, g: Nat → Nat, a, b, c: Nat, k: (n: Nat) → n < 10 → g(n) = 0, ac: a = c, fc: f(c) = b, small: b < 5): g(f(a)) = 0 { by grind() }
+
+// The control: with `b` unbounded the premise is not proved.
+// expect-error: premise 1: not proved
+theorem premise_unbounded(f, g: Nat → Nat, a, b, c: Nat, k: (n: Nat) → n < 10 → g(n) = 0, ac: a = c, fc: f(c) = b): g(f(a)) = 0 { by grind() }
+
+// Negative controls: the arguments' equation is not linear arithmetic's,
+// so no edge, and the goal stays apart.
+// expect-error: omega: proved neither the goal nor an equation
+theorem order_cong_one_way(f: Nat → Nat, a, b: Nat, ab: a <= b): f(a) = f(b) { by grind() }
+
+// expect-error: the two sides are not in one class
+theorem not_arith(f: Bool → Nat, p, q: Bool): f(p) = f(q) { by grind() }
+
+// The report names `omega` among what the proof uses.
+theorem order_cong_report(f: Nat → Nat, a, b: Nat, ab: a <= b, ba: b <= a): f(a) = f(b) { by grind_report([], []) }
+
+// A split and the exchange together: in each case of `b`, `bump` computes,
+// and `omega` joins the sum with the other argument.
+fn bump(b: Bool, x: Nat) → Nat { match b { True => x + 1, False => x } }
+
+theorem split_then_omega(f: Nat → Nat, b: Bool, x: Nat): f(bump(b, x) + bump(b.not(), x)) = f(2 * x + 1) { by grind_split([], []) }
+
+// Without `ring` loaded (this module does not import it), the exchange has
+// `omega` alone: the distributive pair is refused (a product of two
+// variables), and the two sides stay apart (grind_ring_tests closes it).
+// expect-error: omega: proved neither the goal nor an equation
+theorem distrib_without_ring(f: Nat → Nat, a, b, c: Nat): f((a + b) * c) = f(a * c + b * c) { by grind() }

@@ -1,0 +1,257 @@
+// A register planner for the bytes level (docs/language/ownership-design.md
+// §25; bytes_level_lower.hthr, bytes_level_routines.hthr): the place list
+// `Program::lower` reads, computed from the program, so a caller does not
+// write one by hand.
+//
+// The planner is untrusted: `Program::lower` reads every place it is given
+// as a claim to check, so a plan it refuses is refused, never miscompiled.
+// It walks each routine in the order `Body::emit` reads places, carrying the
+// lowering's own register file (`File`) by the lowering's own steps
+// (`emit_instrs`, `File::branch_test`/`know`/`meet`, `File::emit_call`,
+// `File::plain_entry`/`plain_close`, `emit_sys`, `emit_exit`), so the file
+// it plans against is the one the lowering will have.
+//
+// - **A value** goes into a register of the caller-saved pool (`plan_pool`)
+//   that holds nothing read later (or whose value another register also
+//   holds), preferring the register it is wanted in (`PlanCx::hints`), then
+//   registers no later value is wanted in, RAX last (a call does not keep
+//   RAX). Each candidate is tried by the lowering's own step, so a node the
+//   lowering cannot place there (a `Sub` whose right operand is in the
+//   register) moves on to the next.
+// - **Wanted registers**: a routine's answers in the result registers; a
+//   loop's next words in its state's registers; and, in a branch's second
+//   arm, every value read after the branch where the first arm left it, so
+//   the join (`File::meet`) keeps it.
+// - **A call** saves the registers holding a word read after it, not those
+//   its extra results land in (`call_mask`, as FunctionIR's planner does).
+// - **A loop's state** is held where each input already is, where that is
+//   free, else in a register holding no input.
+// - No header: no saves, eight call slots, no short jumps. No `Folded`.
+//
+// Liveness is by id: an id is read later where any construct still to be
+// lowered reads it (ids are bound once along a path: `Body::fresh`).
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import pair;
+import nat_map;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_routines;
+import function_ir;
+import function_ir_eval;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import x86_64;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_memory_contract;
+
+// ---------------------------------------------------------------------------
+// What is read
+
+// The caller-saved registers a value may take, RAX last.
+fn plan_pool() → List<Gpr> { [Rcx, Rdx, Rsi, Rdi, R8, R9, R10, R11, Rax] }
+
+fn plan_instr_reads(i: Instr) → List<Nat> {
+    match i {
+        Compute(node) => function_ir_eval::Node::reads(node),
+        Load(_, _, _, place) => [place],
+        Store(_, _, place, value) => [place, value],
+        LoadRef(_, place) => [place],
+        StoreRef(place, value) => [place, value],
+        Offset(_, place, amount) => [place, amount],
+        Copy(target, source, length) => [target, source, length],
+    }
+}
+
+fn plan_instrs_reads(is: List<Instr>) → List<Nat> { match is { Nil => Nil, Cons(i, rest) => plan_instr_reads(i) ++ plan_instrs_reads(rest) } }
+
+// Every id a body reads, its loops' and arms' included.
+fn plan_reads(b: Body) → List<Nat> {
+    match b {
+        Leaf(is) => plan_instrs_reads(is),
+        Seq(first, rest) => plan_reads(first) ++ plan_reads(rest),
+        Branch(condition, yes, no) => Cons(condition, plan_reads(yes) ++ plan_reads(no)),
+        Call(_, arguments, _) => typed_ids(arguments),
+        Loop(inputs, _, inner, exit, next, _) => typed_ids(inputs) ++ plan_reads(inner) ++ Cons(exit, typed_ids(next)),
+        Sys(call) => call.words(),
+        Exit(status) => [status],
+    }
+}
+
+fn plan_after(k: Reads(), ids: List<Nat>) → Reads() { reads_add(k, ids) }
+
+// ---------------------------------------------------------------------------
+// Choosing a register
+
+// Where values are wanted, by id; the routines a call may name; the
+// routine's spare id (its zero answer, a call's result where it has none).
+record PlanCx { hints: List<Pair<Nat, Gpr>>, bound: Nat, spare: Nat }
+
+fn hint_of(hs: List<Pair<Nat, Gpr>>, id: Nat) → Option<Gpr> {
+    match hs { Nil => None, Cons(h, rest) => match h.fst.same(id) { True => Some(h.snd), False => hint_of(rest, id) } }
+}
+
+fn hint_registers(hs: List<Pair<Nat, Gpr>>) → List<Gpr> { hs.map(λ (h: Pair<Nat, Gpr>) => h.snd) }
+
+fn hints_zip(ids: List<Nat>, rs: List<Gpr>) → List<Pair<Nat, Gpr>> {
+    match ids { Nil => Nil, Cons(id, ir) => match rs { Nil => Nil, Cons(r, rr) => Cons(Pair(id, r), hints_zip(ir, rr)) } }
+}
+
+// What the file holds that is read after: each such value where it is.
+fn hints_from(file: File, k: Reads(), rs: List<Gpr>) → List<Pair<Nat, Gpr>> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => match file.at(r) {
+            None => hints_from(file, k, rest),
+            Some(held) => match reads_has(k, held.id) { True => Cons(Pair(held.id, r), hints_from(file, k, rest)), False => hints_from(file, k, rest) },
+        },
+    }
+}
+
+// A register a new value may be written into: it holds nothing read after,
+// or what it holds another register holds too.
+fn plan_writable(file: File, r: Gpr, after: Reads()) → Bool {
+    match file.at(r) { None => True, Some(held) => !reads_has(after, held.id) || file.holds_elsewhere(held.id, r, plan_pool()) }
+}
+
+// The registers to try, in order: the wanted one, then those no value is
+// wanted in, then the rest.
+fn plan_candidates(want: Option<Gpr>, reserved: List<Gpr>) → List<Gpr> {
+    let rest = plan_pool().filter(λ (r: Gpr) => reserved.spare(r)) ++ plan_pool().filter(λ (r: Gpr) => !reserved.spare(r));
+    match want { None => rest, Some(w) => Cons(w, rest) }
+}
+
+// The plan so far and the file after it.
+record Plan { places: List<Place>, file: File }
+
+fn plan_try(file: File, i: Instr, after: Reads(), cands: List<Gpr>) → Option<Plan> {
+    match cands {
+        Nil => None,
+        Cons(r, rest) => match plan_writable(file, r, after) {
+            False => plan_try(file, i, after, rest),
+            True => match emit_instrs(0, Start, file, [i], [Into(r)], 0) {
+                None => plan_try(file, i, after, rest),
+                Some(out) => Some(Plan([Into(r)], out.file)),
+            },
+        },
+    }
+}
+
+fn plan_then(a: Plan, b: Option<Plan>) → Option<Plan> { b.map(λ (p: Plan) => Plan(a.places ++ p.places, p.file)) }
+
+// A leaf's nodes, `k` read after the leaf. A store's place is read but not
+// used.
+fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<Plan> {
+    match is {
+        Nil => Some(Plan(Nil, file)),
+        Cons(i, rest) => {
+            let after = plan_after(k, plan_instrs_reads(rest));
+            let step: Option<Plan> = match i.binds() {
+                None => emit_instrs(0, Start, file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => Plan([Into(Rax)], out.file)),
+                Some(t) => plan_try(file, i, after, plan_candidates(hint_of(cx.hints, t.id), hint_registers(cx.hints))),
+            };
+            match step { None => None, Some(p) => plan_then(p, plan_instrs(cx, p.file, rest, k)) }
+        },
+    }
+}
+
+// A loop's state registers: each input's own register where it is free,
+// else a register holding no input.
+fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => False, Some(held) => held.id.same(id) } }
+
+fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r) { None => True, Some(held) => !ids.any_bit(λ (x: Nat) => x.same(held.id)) } }
+
+fn plan_state(file: File, all, ins: List<Nat>, taken: List<Gpr>) → Option<List<Gpr>> {
+    match ins {
+        Nil => Some(Nil),
+        Cons(x, rest) => match plan_pool().filter(λ (r: Gpr) => taken.spare(r) && holds_id(file, r, x)) ++
+                plan_pool().filter(λ (r: Gpr) => taken.spare(r) && holds_none_of(file, r, all)) {
+            Nil => None,
+            Cons(r, _) => plan_state(file, all, rest, Cons(r, taken)).map(λ (rs: List<Gpr>) => Cons(r, rs)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bodies
+
+// A body's places from `file`, `k` read after it, in `Body::emit`'s order.
+fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
+    match b {
+        Leaf(is) => plan_instrs(cx, file, is, k),
+        Seq(first, rest) => match plan_body(cx, file, first, plan_after(k, plan_reads(rest))) {
+            None => None,
+            Some(p) => plan_then(p, plan_body(cx, p.file, rest, k)),
+        },
+        // The second arm wants what is read after where the first left it.
+        Branch(condition, yes, no) => match file.branch_test(condition) {
+            None => None,
+            Some(_) => match plan_body(cx, file.know(Truth(condition)), yes, k) {
+                None => None,
+                Some(py) => match plan_body(PlanCx(hints_from(py.file, k, plan_pool()) ++ cx.hints, cx.bound, cx.spare), file.know(Falsity(condition)), no, k) {
+                    None => None,
+                    Some(pn) => Some(Plan(py.places ++ pn.places, py.file.meet(pn.file, file.known))),
+                },
+            },
+        },
+        Call(callee, arguments, results) => {
+            let also = call_also(results);
+            let mask = call_mask(saved_registers(), file, k, answer_registers().take(also.len()));
+            file.emit_call(8, Start, callee, typed_ids(arguments), call_result(results, cx.spare), also, [Spilling(mask)], 0, cx.bound, [], [])
+                .map(λ (out: Emitted) => Plan([Spilling(mask)], out.file))
+        },
+        // The next words wanted in the state's registers.
+        Loop(inputs, parameters, inner, exit, next, outputs) => match plan_state(file, typed_ids(inputs), typed_ids(inputs), Nil) {
+            None => None,
+            Some(rs) => match file.plain_entry(0, typed_ids(inputs), typed_ids(parameters), rs) {
+                None => None,
+                Some(entry) => match plan_body(PlanCx(hints_zip(typed_ids(next), rs), cx.bound, cx.spare), entry.head, inner,
+                        plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
+                    None => None,
+                    Some(pass) => (Emitted(Start, pass.file, Nil, 0)).plain_close(0, rs, exit, typed_ids(next), typed_ids(outputs), 0, Nil)
+                        .map(λ (out: Emitted) => Plan(into_all(rs) ++ pass.places, out.file)),
+                },
+            },
+        },
+        Sys(call) => emit_sys(0, Start, file, call, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+        Exit(status) => emit_exit(Start, file, status, Nil, 0).map(λ (out: Emitted) => Plan(Nil, out.file)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routines and programs
+
+// A routine's places: its whole body's (its zero answer included), its
+// answers wanted in the result registers.
+fn Routine::plan(self r: Routine, bound: Nat) → Option<List<Place>> {
+    match r.scope() {
+        None => None,
+        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+            None => None,
+            Some(file) => {
+                let spare = ids_past(used);
+                let outs = Cons(call_result(r.results, spare), call_also(r.results));
+                plan_body(PlanCx(hints_zip(outs, result_registers()), bound, spare), file, r.whole(spare), plan_after(NatMap::empty(), outs))
+                    .map(λ (p: Plan) => p.places)
+            },
+        },
+    }
+}
+
+fn plan_routines(rs: List<Routine>, bound: Nat) → Option<List<Place>> {
+    match rs { Nil => Some(Nil), Cons(r, rest) => match r.plan(bound) { None => None, Some(ps) => plan_routines(rest, bound).map(λ (qs: List<Place>) => ps ++ qs) } }
+}
+
+// The program's places, routine after routine, as `Program::lower` reads
+// them.
+fn Program::plan(self p: Program) → Option<List<Place>> { plan_routines(p.routines, p.routines.len()) }
+
+// The program lowered at its own plan.
+fn Program::lower_planned(self p: Program) → Option<Prog> { p.plan().and_then(λ (ps: List<Place>) => p.lower(ps)) }

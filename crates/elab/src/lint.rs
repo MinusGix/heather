@@ -223,6 +223,7 @@ pub(crate) fn check_item(item: &Item, source: &Source<'_>) -> Vec<Finding> {
 
 fn inductive(i: &heather_syntax::InductiveDecl, out: &mut Vec<Finding>) {
     i.valparams.iter().for_each(|p| param(p, out));
+    i.extends.iter().for_each(|r| class_ref(r, out));
     i.ctors.iter().for_each(|c| {
         c.fields.iter().for_each(|f| field(f, out));
         c.result.iter().for_each(|e| expr(e, out));
@@ -301,6 +302,7 @@ fn ty(t: &Ty, out: &mut Vec<Finding>) {
         TyKind::TypeOf(_) => {}
         TyKind::Named { args, .. } => args.iter().for_each(|a| ty(a, out)),
         TyKind::Squash(inner) => ty(inner, out),
+        TyKind::Tuple { fields, .. } => for f in fields { ty(&f.ty, out) },
         TyKind::Vec { elem, len } => {
             ty(elem, out);
             expr(len, out);
@@ -635,6 +637,7 @@ impl BinderUses {
             heather_syntax::Pat::Named { pat, .. } => {
                 self.bind_pattern(pat, written, induction_hypothesis)
             }
+            heather_syntax::Pat::Rest { .. } => {}
         }
     }
 
@@ -669,6 +672,7 @@ impl BinderUses {
             TyKind::TypeOf(_) => {}
             TyKind::Named { args, .. } => args.iter().for_each(|a| self.ty(a)),
             TyKind::Squash(inner) => self.ty(inner),
+            TyKind::Tuple { fields, .. } => for f in fields { self.ty(&f.ty) },
             TyKind::Vec { elem, len } => {
                 self.ty(elem);
                 self.expr(len);
@@ -847,6 +851,7 @@ fn pattern_names(pat: &heather_syntax::Pat) -> Vec<&str> {
         heather_syntax::Pat::Var { name, .. } => vec![name],
         heather_syntax::Pat::Ctor { args, .. } => args.iter().flat_map(pattern_names).collect(),
         heather_syntax::Pat::Named { pat, .. } => pattern_names(pat),
+        heather_syntax::Pat::Rest { .. } => Vec::new(),
     }
 }
 

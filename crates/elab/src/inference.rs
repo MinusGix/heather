@@ -648,7 +648,7 @@ impl Inference<'_> {
                 Ok((term, ty, level))
             }
             ExprKind::RecordUpdate { base, fields } => {
-                let literal = Constructors(self).record_update_expr(cx, base, fields, e.span)?;
+                let literal = Constructors(self).record_update_expr(cx, base, fields, false, e.span)?;
                 self.elab_infer(cx, &literal)
             }
             // Intensional analysis: the result type is written, so unlike a
@@ -1742,7 +1742,7 @@ impl Inference<'_> {
             }
             // Rule 2 again, in inference position: a bound `refl` is the
             // binding, and only an unbound one is the form.
-            ExprKind::Refl if self.shadowed(cx, "refl") => self.elab_infer(
+            ExprKind::Refl if self.refl_shadowed(cx) => self.elab_infer(
                 cx,
                 &Expr {
                     kind: ExprKind::Var("refl".to_string()),

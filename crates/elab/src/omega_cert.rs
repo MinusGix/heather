@@ -1905,7 +1905,9 @@ fn convertible_atom(
     if args.is_empty() {
         return None;
     }
-    let oracle = elab.goal_oracle().bounded(ATOM_COMPUTATION_STEPS);
+    // In the gate's world: another module's `interface fn` stays folded at
+    // open arguments, so two atoms meet here only if the gate converts them.
+    let oracle = crate::interfaces::InterfaceDefs(elab).gate_oracle().bounded(ATOM_COMPUTATION_STEPS);
     let mut carrier_ty: Option<Option<(Type, Level)>> = None;
     atoms.find(|atom| {
         if atom.nat_source.is_some() != (carrier == Carrier::Nat) || atom.division.is_some() {

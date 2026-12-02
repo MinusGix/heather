@@ -181,6 +181,7 @@ fn ty_exprs(t: &Ty, go: &mut dyn FnMut(&Expr)) {
             go(len);
         }
         TyKind::Squash(t) | TyKind::Code { ty: t, .. } => ty_exprs(t, go),
+        TyKind::Tuple { fields, .. } => for f in fields { ty_exprs(&f.ty, go) },
         TyKind::Fn { dom, cod, .. } => {
             ty_exprs(dom, go);
             ty_exprs(cod, go);
@@ -470,9 +471,12 @@ impl Group<'_> {
         else {
             return Vec::new();
         };
+        let Ok(binders) = Pat::expand_rest(&a.binders, c.fields.len()) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         let mut next = 0;
-        for p in &a.binders {
+        for p in &binders {
             let (at, name) = match p {
                 Pat::Var { name, .. } => {
                     next += 1;
@@ -491,6 +495,7 @@ impl Group<'_> {
                     next += 1;
                     continue;
                 }
+                Pat::Rest { .. } => continue,
             };
             if let Some((_, ty)) = c.fields.get(at)
                 && let Some(m) = self.field_member(ty)
@@ -1440,6 +1445,10 @@ impl<'a, 'g> Calls<'a, 'g> {
                 TyKind::Vec { elem: Box::new(self.ty(elem)), len: Box::new(self.expr(len)) }
             }
             TyKind::Squash(x) => TyKind::Squash(Box::new(self.ty(x))),
+            TyKind::Tuple { fields, dependent } => TyKind::Tuple {
+                fields: fields.iter().map(|f| heather_syntax::TupleField { ty: self.ty(&f.ty), ..f.clone() }).collect(),
+                dependent: *dependent,
+            },
             TyKind::Code { ctx, ty } => TyKind::Code { ctx: ctx.clone(), ty: Box::new(self.ty(ty)) },
             TyKind::Fn { binder, implicit, dom, cod } => {
                 let dom = self.ty(dom);
@@ -1533,9 +1542,10 @@ fn binder_names(
             span,
         )
     };
+    let binders = Pat::expand_rest(&a.binders, c.fields.len()).or_else(|(msg, span)| err(msg, span))?;
     let mut names = vec!["_".to_string(); c.fields.len()];
     let mut next = 0;
-    for p in &a.binders {
+    for p in &binders {
         match p {
             Pat::Var { name, span } if is_ctor(name) => return deep(*span),
             Pat::Var { name, .. } => {
@@ -1561,9 +1571,10 @@ fn binder_names(
                 names[at] = name.clone();
             }
             Pat::Ctor { span, .. } => return deep(*span),
+            Pat::Rest { .. } => unreachable!("`..` was expanded above"),
         }
     }
-    if next != names.len() && !a.binders.iter().any(|p| matches!(p, Pat::Named { .. })) {
+    if next != names.len() && !binders.iter().any(|p| matches!(p, Pat::Named { .. })) {
         return err(
             format!("`{}` has {} field(s), and the arm binds {next}", c.name, c.fields.len()),
             a.span,

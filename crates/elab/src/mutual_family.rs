@@ -165,6 +165,17 @@ impl Elaborator {
     /// member index type and the family, elaborate both by the ordinary
     /// routes, and declare the members.
     pub(crate) fn elab_mutual_inductives(&mut self, decls: &[&InductiveDecl]) -> R<()> {
+        if let Some(d) = decls.iter().find(|d| !d.extends.is_empty()) {
+            return crate::err(
+                format!(
+                    "`{}` writes `extends` inside a mutual group: a record's parents are \
+                     flattened from declarations already in scope, and a mutual group \
+                     is declared all at once",
+                    d.name
+                ),
+                d.span,
+            );
+        }
         let heads = MutualFamily(self).validate_group(decls)?;
         let first = &decls[0].name;
         let members_decl = members_decl(first, &heads);
@@ -617,6 +628,7 @@ fn members_decl(first: &str, heads: &[MemberHead]) -> InductiveDecl {
         is_record: false,
         is_codata: false,
         index: None,
+        extends: Vec::new(),
         span,
     }
 }
@@ -732,6 +744,7 @@ fn family_decl(first: &str, heads: &[MemberHead]) -> R<(InductiveDecl, Vec<Membe
         is_record: false,
         is_codata: false,
         index: Some(index),
+        extends: Vec::new(),
         span,
     };
     Ok((decl, members))

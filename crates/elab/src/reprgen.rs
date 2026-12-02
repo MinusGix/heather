@@ -1464,7 +1464,7 @@ fn pattern_of(arm: &heather_syntax::Arm) -> Option<(String, Vec<String>)> {
     for b in &arm.binders {
         match b {
             Pat::Var { name, .. } => bs.push(name.clone()),
-            Pat::Ctor { .. } | Pat::Named { .. } => return None,
+            Pat::Ctor { .. } | Pat::Named { .. } | Pat::Rest { .. } => return None,
         }
     }
     Some((arm.ctor.clone(), bs))
