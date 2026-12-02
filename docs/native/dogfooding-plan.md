@@ -54,7 +54,7 @@ elaborator's own message, shortened.
 | 3 | the same over `List<u8>` with `byte_within` | `for`, then tail recursion | refused: `mul` is an ordinary fn, the setup has no primitive for it |
 | 4 | a decimal literal's value (`lexer.rs`) | `for` with `v := v * 10 + d` | refused as 1 |
 | 5 | the same with an overflow flag, answer a record | two loop words, `→ Parsed` | refused as 1 |
-| 6 | find a byte (`memchr`) | `for` with `return Some(i)` | refused: a `for` over words has no `break`, `continue` or `return` |
+| 6 | find a byte (`memchr`) | `for` with `return Some(i)` | refused: a `for` over words has no `return` (a `break` is built since 2026-12-02, lifting the loop as `f#run`) |
 | 7 | the same as a `while` with `&&` | read only | refused as 1 |
 | 8 | nesting depth (the shape of recursive descent) | a call of itself that is not last | refused: a recursion is lowered as a loop |
 | 9 | a token kind as an enum | `→ Kind`, and `match k` | refused: `Kind` has no runtime layout |
