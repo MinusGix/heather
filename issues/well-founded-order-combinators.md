@@ -38,3 +38,4 @@ the combinator.
 ## Log
 
 - 2026-12-02: [[measure-inference]] (2026-12-02) infers single, distance and sum measures but no lexicographic one: `decreases` takes one `Nat`. A `decreases` over a lexicographic order from this library is what would let the search add `(a, b)` candidates (Ackermann's shape).
+- 2026-12-02: Lexicographic `Nat` tuples are now a `decreases` form of their own ([[lexicographic-measures]], design §9), lowered as nested bounds rather than through a library order. A general well-founded order (multisets, an order on a user type) would still go through this issue.

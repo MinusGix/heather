@@ -564,3 +564,47 @@ The spellings are designated after the companions are generated, which are
 spelled with the minted names; another module writes them under the
 declaring module's name, `m::f::rec`.
 
+
+## 9. A lexicographic measure (2026-12-02)
+
+`issues/lexicographic-unfolding.md`. A `decreases (a₁, …, aₙ)` function
+(docs/language/recursion/termination-measures-design.md §9) gets the same
+`f_unfold`, by the same walk (`Respell`), over a family shaped for it:
+`f#body(c̄, g, x̄, hc)` takes the recursion as one function `g` of the
+arguments and the obligation, at bound components `c̄`, with `hc : a(x̄) <= c̄`
+— the counterparts of §2's `k`, `ih` and `h`. Generated, in order, after
+the family (`crates/elab/src/measure_lex.rs`):
+
+| name | statement |
+|---|---|
+| `f#ext` | `f#body(c̄a, g1, x̄, h1) = f#body(c̄b, g2, x̄, h2)` given `hg : (ȳ) → (p) → (q) → g1(ȳ, p) = g2(ȳ, q)` — the walk of §3, its leaf `hg(ȳ, mono(…, h1), mono(…, h2))` |
+| `f#lexext_i` | `f#lexcall_i` at two sets of bounds whose ihs agree (`E₁ … Eₙ`) is one value — a case split on the decision `d`, `Eᵢ` where it says yes, `f#lexext_{i+1}` where it says no |
+| `f#rel_i` | `f#rec_i(prefix, z, ȳ, h̄) = f#rec_i(prefix', w, ȳ, h̄')` given the earlier levels' ihs agree — §2's `f#irrel` per level: induction on `z` with `w` generalized; the `Succ`/`Succ` case is `f#rel_{i+1}` with `Eᵢ` from the induction hypothesis, and at the last level `f#ext` with `f#lexext_1` as `hg` |
+| `f#irr_i` | `f#lexcall_i(the bounds f(x̄) reduces to, …, ȳ, l̄, o, d) = f(ȳ)` — a case split on `d`: where it says yes, both sides are `f#rec_i` (the left at `x̄`'s bounds, the right `f(ȳ)` reduced), equal by `f#rel_i` with the earlier levels' agreements built from `f#rel_j`, `j < i` |
+| `f_unfold` | `f(x̄) = body[f]` — the walk of §3 from `f#body(ā(x̄), f#gc(x̄), x̄, le_refl…)`, which `f(x̄)` reduces to, its leaf `f#irr1(x̄, ȳ, o, le_dec(…))` |
+
+The bounds' irrelevance is proved apart from the body, level by level,
+because the walk only knows one recursion: `f#ext` is about `f#body`
+alone, with `g1`, `g2` arbitrary, so the body walk proves it exactly as it
+proves §2's (with a lexicographic leaf). `f#gc(x̄)` names the recursion
+`f(x̄)` gives its body, so the walk's anchor for `f_unfold` is an
+application and not a `λ`.
+
+Two things the walk needed that a `Nat` measure never exercised:
+
+- **A `let` around a call whose obligation reads it.** A nested call is
+  hoisted into a `let` (measures design §9), and the outer call's lifted
+  obligation then quantifies that `let`. The walk binds a leaf's obligation
+  by a `let` the arm places around its whole proof, outside the hoisted
+  one, so `Respell::let_of_call` now substitutes such a leaf `let` in place,
+  wherever it reads the variable the `let` around the call binds.
+- **The transport motive as a type application.** The refinement of a
+  leaf's obligation substitutes into the motives of its transports (§3);
+  `subst` does not enter a type literal, so the lexicographic order there is
+  spelled `Or<…>`, a type application, as `Lt(…)` is an application.
+
+Ackermann's `ack_unfold` is the customer: `ack(1, n) = n + 2` by induction
+on `n`, citing it at `ack(1, Succ(j))` and `ack(0, ack(1, j))`
+(`lib/_tests/std/core/lexicographic_measures_tests.hthr`). With an
+`f_unfold`, a lexicographic measure is also one inference may take at a
+shape the planner calls misplaced (measures design §8).

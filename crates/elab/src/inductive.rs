@@ -3508,7 +3508,9 @@ impl Elaborator {
         // arguments are scoped, but out of reach by name: a field spelling
         // `y()` means the declaration's `y`, not a parameter `y` of whatever
         // function names the type (issues/named-type-lowering-per-mention.md).
-        fcx.names = fcx.names.all_named(&std::sync::Arc::from("#use-site"));
+        static USE_SITE: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
+        let use_site = USE_SITE.get_or_init(|| std::sync::Arc::from("#use-site"));
+        fcx.names = fcx.names.all_named(use_site);
         fcx.aliases.clear();
         let depth = cx.names.len();
         fcx.tyvars = ind

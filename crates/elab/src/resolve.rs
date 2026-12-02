@@ -544,8 +544,9 @@ impl Resolution<'_> {
         );
         if let Some(ref term) = out
             && can_memo
-            && self.attempt.check_notes.borrow().len() == notes_mark
-            && self.attempt.refl_notes.borrow().len() == refl_mark
+            && (class_info.is_some()
+                || (self.attempt.check_notes.borrow().len() == notes_mark
+                    && self.attempt.refl_notes.borrow().len() == refl_mark))
             && self.attempt.decide_uses.borrow().len() == decide_mark
             && self.attempt.trivial_uses.borrow().len() == trivial_mark
             && self.attempt.goal_arena.mark() == goals_mark
@@ -1388,7 +1389,13 @@ impl Resolution<'_> {
         self.tag_of(t).map(|i| i.tag).or_else(|| match t {
             Type::El { tm, .. } => match self.gen_app_of(tm) {
                 Some((crate::gendefs::GenDef::TyCodeFn(tag), _)) => Some(tag),
-                _ => None,
+                _ => match &**tm {
+                    Term::GlobalTm { var, .. } => match self.gen_def_of(*var) {
+                        Some(crate::gendefs::GenDef::TyCode(tag)) => Some(tag),
+                        _ => None,
+                    },
+                    _ => None,
+                },
             },
             _ => None,
         })
@@ -1485,7 +1492,10 @@ impl Resolution<'_> {
         let hit = {
             let memo = self.attempt.resolve_memo.borrow();
             let mut found = None;
-            // Pass 1: exact-depth hits first (zero `shift_local`).
+            // Pass 1: exact-depth hits first (zero `shift_local`). For class
+            // goals, also accept entries whose `aliases` spine is a shared
+            // prefix of `cx.aliases` with no shadowing/descendant alias added
+            // above it (e.g. sequential `let` lines inside `linarith`/`ring`).
             for e in memo.iter().rev() {
                 if e.prefix_only
                     || e.tag != goal_tag
@@ -1496,10 +1506,18 @@ impl Resolution<'_> {
                     continue;
                 }
                 if e.prefix_gamma.entries.len() == n
-                    && e.aliases.same(&cx.aliases)
                     && e.dicts.same(&cx.dicts)
+                    && (e.aliases.same(&cx.aliases)
+                        || (class_info.is_some() && cx.aliases.len() >= e.aliases.len()))
                     && e.goal == *goal
                     && e.prefix_gamma == cx.gamma
+                    && (e.aliases.same(&cx.aliases)
+                        || class_info.is_some_and(|(cind, ckey)| {
+                            cx.aliases.all_above(&e.aliases, |a| {
+                                self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag)
+                                    && !self.is_descendant_class_ty(&a.ty, &cind.name, ckey)
+                            })
+                        }))
                 {
                     found = Some((e.term.clone(), e.up.clone(), e.deps.clone()));
                     break;
@@ -1517,6 +1535,12 @@ impl Resolution<'_> {
                     {
                         continue;
                     }
+                    let has_scope_base = !e.aliases.is_empty() || !e.dicts.is_empty();
+                    if has_scope_base
+                        && (cx.aliases.len() < e.aliases.len() || !e.dicts.same(&cx.dicts))
+                    {
+                        continue;
+                    }
                     let m = e.prefix_gamma.entries.len();
                     if m > n {
                         continue;
@@ -1530,7 +1554,21 @@ impl Resolution<'_> {
                     {
                         continue;
                     }
-                    if self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey) {
+                    let shadowed = if !has_scope_base {
+                        self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey)
+                    } else {
+                        let binder_may = (m..n).any(|pos| {
+                            let ty = &cx.gamma.entries[pos].ty;
+                            !self.types_manifestly_disjoint(ty, goal_head, goal_tag)
+                                || self.is_descendant_class_ty(ty, &cind.name, ckey)
+                        });
+                        binder_may
+                            || !cx.aliases.all_above(&e.aliases, |a| {
+                                self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag)
+                                    && !self.is_descendant_class_ty(&a.ty, &cind.name, ckey)
+                            })
+                    };
+                    if shadowed {
                         continue;
                     }
                     let shift = (n - m) as u32;
@@ -1542,11 +1580,13 @@ impl Resolution<'_> {
                     if !goal_matches {
                         continue;
                     }
-                    let term = e.term.shift_local(shift);
-                    let up_val = e
-                        .up
-                        .as_ref()
-                        .map(|(t, ty)| (t.shift_local(shift), ty.shift_local(shift)));
+                    let term = if shift == 0 { e.term.clone() } else { e.term.shift_local(shift) };
+                    let up_val = if shift == 0 {
+                        e.up.clone()
+                    } else {
+                        e.up.as_ref()
+                            .map(|(t, ty)| (t.shift_local(shift), ty.shift_local(shift)))
+                    };
                     if shift > 0 {
                         cache_exact = Some(crate::attempt::ResolveMemoEntry {
                             tag: goal_tag,
@@ -1623,16 +1663,17 @@ impl Resolution<'_> {
             }
             let drop = (drop as usize).min(n);
             let m = n - drop;
-            if drop > 0 && !self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey) {
-                let pre = LocalCtx::from_vec(
-                    heather_kernel::term::CtxBase::Nil,
-                    (0..m).map(|i| cx.gamma.entries[i].clone()).collect(),
-                );
-                let drop_u32 = drop as u32;
-                if let (Some(g), Some(t)) = (
-                    crate::unification::strengthen_ty(&pre, goal, drop_u32),
-                    crate::unification::strengthen_tm(&pre, term, drop_u32),
-                ) {
+            if !self.scope_may_answer_class(cx, m, goal_head, goal_tag, cind, ckey) {
+                let (pre, g, t, u) = if drop == 0 {
+                    (cx.gamma.clone(), Some(goal.clone()), Some(term.clone()), Some(up.cloned()))
+                } else {
+                    let pre = LocalCtx::from_vec(
+                        heather_kernel::term::CtxBase::Nil,
+                        (0..m).map(|i| cx.gamma.entries[i].clone()).collect(),
+                    );
+                    let drop_u32 = drop as u32;
+                    let g = crate::unification::strengthen_ty(&pre, goal, drop_u32);
+                    let t = crate::unification::strengthen_tm(&pre, term, drop_u32);
                     let u = match up {
                         Some((ut, uty)) => match (
                             crate::unification::strengthen_tm(&pre, ut, drop_u32),
@@ -1643,23 +1684,48 @@ impl Resolution<'_> {
                         },
                         None => Some(None),
                     };
-                    if let Some(u) = u {
-                        prefix_entry = Some(crate::attempt::ResolveMemoEntry {
-                            tag: goal_tag,
-                            prefer: prefer.map(str::to_string),
-                            in_tactic,
-                            prefix_only: true,
-                            prefix_gamma: pre,
-                            aliases: crate::spine::Spine::new(),
-                            dicts: crate::spine::Spine::new(),
-                            goal: g,
-                            level: lvl.clone(),
-                            term: t,
-                            up: u,
-                            deps: deps.clone(),
-                        });
-                    }
+                    (pre, g, t, u)
+                };
+                if let (Some(g), Some(t), Some(u)) = (g, t, u) {
+                    prefix_entry = Some(crate::attempt::ResolveMemoEntry {
+                        tag: goal_tag,
+                        prefer: prefer.map(str::to_string),
+                        in_tactic,
+                        prefix_only: true,
+                        prefix_gamma: pre,
+                        aliases: crate::spine::Spine::new(),
+                        dicts: crate::spine::Spine::new(),
+                        goal: g,
+                        level: lvl.clone(),
+                        term: t,
+                        up: u,
+                        deps: deps.clone(),
+                    });
                 }
+            } else if !cx.aliases.is_empty()
+                && cx.aliases.iter().any(|a| {
+                    !self.types_manifestly_disjoint(&a.ty, goal_head, goal_tag)
+                        || self.is_descendant_class_ty(&a.ty, &cind.name, ckey)
+                })
+            {
+                // A dictionary alias in `cx.aliases` may have answered the
+                // class; record a single reusable base entry at `(cx.gamma,
+                // cx.aliases, cx.dicts)` so later binder/alias extensions
+                // reuse it without scanning exact-depth entries.
+                prefix_entry = Some(crate::attempt::ResolveMemoEntry {
+                    tag: goal_tag,
+                    prefer: prefer.map(str::to_string),
+                    in_tactic,
+                    prefix_only: true,
+                    prefix_gamma: cx.gamma.clone(),
+                    aliases: cx.aliases.clone(),
+                    dicts: cx.dicts.clone(),
+                    goal: goal.clone(),
+                    level: lvl.clone(),
+                    term: term.clone(),
+                    up: up.cloned(),
+                    deps: deps.clone(),
+                });
             }
         }
         let mut memo = self.attempt.resolve_memo.borrow_mut();
@@ -1669,6 +1735,8 @@ impl Resolution<'_> {
                     && e.tag == pe.tag
                     && e.level == pe.level
                     && e.prefer == pe.prefer
+                    && e.aliases.same(&pe.aliases)
+                    && e.dicts.same(&pe.dicts)
                     && e.prefix_gamma.entries.len() == pe.prefix_gamma.entries.len()
                     && e.goal == pe.goal
                     && e.prefix_gamma == pe.prefix_gamma

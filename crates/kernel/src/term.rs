@@ -2557,6 +2557,35 @@ impl GlobalBindings {
         i
     }
 
+    /// Lower bound on [`Self::common_prefix`] that never scans past one chunk
+    /// (`GLOBAL_CHUNK` bindings) beyond the last pointer-shared sealed chunk.
+    ///
+    /// Exact whenever `self` and `mark` share a fork lineage (every shared
+    /// sealed chunk matches by `Rc::ptr_eq` and at most one partially-filled
+    /// fork-boundary chunk needs element-wise comparison), while staying
+    /// `O(chunks + GLOBAL_CHUNK)` instead of doing deep structural equality
+    /// over tens of thousands of separately allocated bindings when comparing
+    /// unrelated worlds in a shared prefix table.
+    pub fn common_shared_prefix(&self, mark: &GlobalMark) -> usize {
+        let other = &mark.0;
+        let n = self.len().min(other.len());
+        if self.same_identity(other) {
+            return n;
+        }
+        let mut i = 0;
+        for (a, b) in self.sealed.iter().zip(other.sealed.iter()) {
+            if i + GLOBAL_CHUNK > n || !Rc::ptr_eq(&a.bindings, &b.bindings) {
+                break;
+            }
+            i += GLOBAL_CHUNK;
+        }
+        let end = (i + GLOBAL_CHUNK).min(n);
+        while i < end && self.get(i) == other.get(i) {
+            i += 1;
+        }
+        i
+    }
+
     fn push(&mut self, binding: GlobalBinding) {
         if self.tail.len() == GLOBAL_CHUNK {
             self.seal_tail();
@@ -4010,5 +4039,34 @@ mod global_ctx_tests {
             }
         }
         assert_eq!(psi.bindings.len(), 150);
+    }
+
+    #[test]
+    fn common_shared_prefix_exact_for_forks_and_bounded_for_unrelated() {
+        let binding = |i: usize| {
+            GlobalBinding::opaque_tm(LocalCtx::nil(), Layer::Code, Rc::new(Type::Nat), Level::constant(i as u64))
+        };
+        let all: Vec<GlobalBinding> = (0..300).map(binding).collect();
+        // Fork at index 150 (1 sealed chunk of 128 + 22 tail bindings), then
+        // diverge independently past the next chunk boundary.
+        let base = GlobalCtx::new(all[..150].to_vec());
+        let mark_base = base.bindings.mark();
+        let mut left = base.clone();
+        let mut right = base.clone();
+        for i in 150..300 {
+            left.push(binding(i));
+            right.push(binding(i + 1000));
+        }
+        assert_eq!(left.bindings.common_shared_prefix(&mark_base), 150);
+        assert_eq!(right.bindings.common_shared_prefix(&mark_base), 150);
+        assert_eq!(left.bindings.common_shared_prefix(&right.bindings.mark()), 150);
+
+        // Two independently built identical worlds share no sealed chunks, so
+        // `common_shared_prefix` stops after at most one chunk (`GLOBAL_CHUNK`)
+        // instead of scanning all 300 bindings with `SharedEq`.
+        let unrelated = GlobalCtx::new(all);
+        let mark_unrelated = unrelated.bindings.mark();
+        assert_eq!(left.bindings.common_prefix(&mark_unrelated), 300);
+        assert_eq!(left.bindings.common_shared_prefix(&mark_unrelated), GLOBAL_CHUNK);
     }
 }

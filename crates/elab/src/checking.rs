@@ -1438,6 +1438,31 @@ impl Checking<'_> {
                     };
                     return self.elab_check(cx, &assumed, expected, lvl);
                 }
+                let can_memo = self.scope.omega_depth.get() == 0
+                    && !self.under_quotation()
+                    && matches!(cx.gamma.base, heather_kernel::term::CtxBase::Nil)
+                    && self.scope.omega_settled_guards.borrow().is_empty()
+                    && Self::omega_memo_eligible(cx, expected);
+                if can_memo {
+                    if let Some(replayed) = self.omega_memo_hit(
+                        crate::lifetimes::OmegaMemoKind::BvOmega,
+                        cx,
+                        expected,
+                        lvl,
+                        e.span,
+                    )? {
+                        return Ok(self
+                            .attempt
+                            .goal_arena
+                            .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), replayed.clone(), e.span)
+                            .unwrap_or(replayed));
+                    }
+                }
+                let bv_dep_mark = self.attempt.direct_dependencies.borrow().mark();
+                let bv_omega_mark = self.pass.omega_reports.borrow().len();
+                let bv_dec_mark = self.attempt.decide_uses.borrow().len();
+                let bv_triv_mark = self.attempt.trivial_uses.borrow().len();
+                let bv_warn_mark = self.pass.warnings.borrow().len();
                 let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
                 let generate = |careful, opaque: &std::collections::HashSet<String>, wrapped: &std::collections::HashSet<String>| {
                     bv_omega::generate(self, cx, expected, careful, opaque, wrapped).map_err(|detail| ElabError::Elab {
@@ -1535,11 +1560,28 @@ impl Checking<'_> {
                     // reserved a slot (docs/tactics/bv-omega-design.md §7): the
                     // kernel checks it once, in its context, and the body
                     // carries only a reference.
-                    Ok(term) => Ok(self
-                        .attempt
-                        .goal_arena
-                        .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), term.clone(), e.span)
-                        .unwrap_or(term)),
+                    Ok(term) => {
+                        if can_memo
+                            && self.attempt.decide_uses.borrow().len() == bv_dec_mark
+                            && self.attempt.trivial_uses.borrow().len() == bv_triv_mark
+                            && self.pass.warnings.borrow().len() == bv_warn_mark
+                        {
+                            self.omega_memo_store(
+                                crate::lifetimes::OmegaMemoKind::BvOmega,
+                                cx,
+                                expected,
+                                lvl,
+                                &term,
+                                bv_dep_mark,
+                                bv_omega_mark,
+                            );
+                        }
+                        Ok(self
+                            .attempt
+                            .goal_arena
+                            .allocate_proved("bv_omega", &Declarations(self).emitted_cx(cx), expected.clone(), lvl.clone(), term.clone(), e.span)
+                            .unwrap_or(term))
+                    }
                     Err(last) => {
                         // Name the side condition that failed, not only the goal
                         // (§5).
@@ -1973,6 +2015,135 @@ impl Checking<'_> {
         self.0.scoped_cell(|s| &s.omega_only, narrowing.map(Rc::new), || self.elab_omega(cx, "omega", expected, lvl, span))
     }
 
+    fn omega_memo_eligible(cx: &Cx, expected: &Type) -> bool {
+        use heather_kernel::subst::{global_var_bound_tm, global_var_bound_ty};
+        if global_var_bound_ty(&Rc::new(expected.clone())) != 0 {
+            return false;
+        }
+        if cx.gamma.entries.iter().any(|e| global_var_bound_ty(&e.ty) != 0) {
+            return false;
+        }
+        cx.aliases.iter_inner().all(|a| {
+            global_var_bound_tm(&a.term) == 0 && global_var_bound_ty(&Rc::new(a.ty.clone())) == 0
+        })
+    }
+
+    fn omega_memo_hit(
+        &self,
+        kind: crate::lifetimes::OmegaMemoKind,
+        cx: &Cx,
+        expected: &Type,
+        lvl: &Level,
+        span: Span,
+    ) -> R<Option<Term>> {
+        let matched = {
+            let memo = self.memos.omega_memo.borrow();
+            let cur_sealed_len = self.psi.sealed.len();
+            let cur_consts = self.psi.consts();
+            let mut found = None;
+            for e in memo.iter().rev() {
+                if e.kind != kind
+                    || e.level != *lvl
+                    || e.gamma.entries.len() != cx.gamma.entries.len()
+                    || e.aliases.len() != cx.aliases.len()
+                    || e.sealed_len != cur_sealed_len
+                    || cur_consts < e.consts
+                {
+                    continue;
+                }
+                let withheld_ok = match (&e.withheld, &self.psi.withheld) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    _ => false,
+                };
+                if !withheld_ok || self.psi.bindings.common_shared_prefix(&e.anchor) < e.consts {
+                    continue;
+                }
+                if e.expected != *expected || e.gamma != cx.gamma {
+                    continue;
+                }
+                if !cx.names.iter_inner().eq(e.names.iter().rev().map(String::as_str)) {
+                    continue;
+                }
+                let aliases_ok = cx
+                    .aliases
+                    .iter_inner()
+                    .zip(e.aliases.iter())
+                    .all(|(a, (d, t, ty, l))| {
+                        a.depth == *d && a.level == *l && a.ty == *ty && a.term == *t
+                    });
+                if !aliases_ok {
+                    continue;
+                }
+                found = Some((e.proof.clone(), e.deps.clone(), e.reports.clone()));
+                break;
+            }
+            found
+        };
+        let Some((proof, deps, reports)) = matched else {
+            return Ok(None);
+        };
+        let term = self.attempt.goal_arena.replay_transparent(&proof).map_err(|()| {
+            ElabError::Elab {
+                msg: "internal: restarting declaration to reserve a slot for `omega`'s atoms".into(),
+                span,
+            }
+        })?;
+        if !deps.is_empty() {
+            let mut dd = self.attempt.direct_dependencies.borrow_mut();
+            for d in deps {
+                dd.insert(d);
+            }
+        }
+        if !reports.is_empty() {
+            self.pass.omega_reports.borrow_mut().extend(reports);
+        }
+        Ok(Some(term))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn omega_memo_store(
+        &self,
+        kind: crate::lifetimes::OmegaMemoKind,
+        cx: &Cx,
+        expected: &Type,
+        lvl: &Level,
+        term: &Term,
+        dep_mark: usize,
+        omega_mark: usize,
+    ) {
+        let Some(proof) = self.attempt.goal_arena.capture_transparent(term) else {
+            return;
+        };
+        let deps = self.attempt.direct_dependencies.borrow().since(dep_mark);
+        let reports = self.pass.omega_reports.borrow()[omega_mark..].to_vec();
+        let entry = crate::lifetimes::OmegaMemoEntry {
+            kind,
+            anchor: self.psi.bindings.mark(),
+            consts: self.psi.consts(),
+            sealed_len: self.psi.sealed.len(),
+            withheld: self.psi.withheld.clone(),
+            gamma: cx.gamma.clone(),
+            names: cx.names.iter().map(str::to_string).collect(),
+            aliases: cx
+                .aliases
+                .iter_inner()
+                .map(|a| (a.depth, Rc::clone(&a.term), a.ty.clone(), a.level.clone()))
+                .collect(),
+            expected: expected.clone(),
+            level: lvl.clone(),
+            proof,
+            deps,
+            reports,
+        };
+        let mut memo = self.memos.omega_memo.borrow_mut();
+        const MAX_OMEGA_MEMO: usize = 64;
+        if memo.len() >= MAX_OMEGA_MEMO {
+            memo.remove(0);
+        }
+        memo.push(entry);
+    }
+
     /// `omega` at `expected`, reading its facts from `cx`: reconstruction
     /// writes a certificate and this checks it like any other source.
     /// `name` is `omega` or one of the certificate's own branch markers.
@@ -1985,11 +2156,37 @@ impl Checking<'_> {
         }
         let outer_depth = self.scope.omega_depth.get();
         let written_cx = cx;
+        let diseq_split = name != "__omega_diseq_branch";
+        let memo_kind = crate::lifetimes::OmegaMemoKind::Omega { diseq_split };
+        let can_memo = outer_depth <= 1
+            && !self.under_quotation()
+            && matches!(written_cx.gamma.base, heather_kernel::term::CtxBase::Nil)
+            && self.scope.omega_settled_guards.borrow().is_empty()
+            && Self::omega_memo_eligible(written_cx, expected);
+        if can_memo {
+            if let Some(replayed) = self.omega_memo_hit(memo_kind, written_cx, expected, lvl, span)? {
+                if outer_depth == 0 && !self.in_generated() {
+                    return Ok(self
+                        .attempt
+                        .goal_arena
+                        .allocate_proved("omega", &Declarations(self).emitted_cx(written_cx), expected.clone(), lvl.clone(), replayed.clone(), span)
+                        .unwrap_or(replayed));
+                }
+                return Ok(replayed);
+            }
+        }
+        let om_dep_mark = self.attempt.direct_dependencies.borrow().mark();
+        let om_report_mark = self.pass.omega_reports.borrow().len();
+        let om_dec_mark = self.attempt.decide_uses.borrow().len();
+        let om_triv_mark = self.attempt.trivial_uses.borrow().len();
+        let om_warn_mark = self.pass.warnings.borrow().len();
         let mut source_cx = omega_cert::source_context(cx);
         let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
         omega_cert::reset_phases();
         let reconstruct_guard = stats::guard(stats::Timer::OmegaReconstruct);
-        let flags = (name != "__omega_diseq_branch", name != "__omega_connective_branch");
+        // A connective branch splits further connectives, but not the fact
+        // it came from (`omega_cert::split_connective`).
+        let flags = (name != "__omega_diseq_branch", true);
         let mut cert = omega_cert::reconstruct(self, source_cx.as_ref(), expected, flags.0, flags.1, true);
         // A certificate that spelled a generated binder (`#p1`, which a
         // nested pattern's written name aliases) does not parse: once more
@@ -2106,6 +2303,21 @@ impl Checking<'_> {
         })?;
         cert.report.phases = phases;
         self.pass.omega_reports.borrow_mut().push(cert.report);
+        if can_memo
+            && self.attempt.decide_uses.borrow().len() == om_dec_mark
+            && self.attempt.trivial_uses.borrow().len() == om_triv_mark
+            && self.pass.warnings.borrow().len() == om_warn_mark
+        {
+            self.omega_memo_store(
+                memo_kind,
+                written_cx,
+                expected,
+                lvl,
+                &term,
+                om_dep_mark,
+                om_report_mark,
+            );
+        }
         // A written call is lifted into a lemma of its own, as `bv_omega`'s
         // proof is (docs/tactics/bv-omega-design.md §6): the gate checks the
         // certificate once, in its context, and the body carries only a

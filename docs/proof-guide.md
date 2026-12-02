@@ -60,6 +60,11 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   distance or sum of two are tried (with `omega` imported), so `gcd`, `merge`
   and count-up loops need no `decreases`. Write `decreases` for anything else,
   or to skip the search (docs/language/recursion/termination-measures-design.md §8).
+- **Lexicographic measures:** `decreases (m, n)` (any number of `Nat`s) for
+  Ackermann-shaped recursion; each call owes `m' < m ∨ (m' <= m ∧ n' < n)`,
+  closed automatically or by hand with `Inl(…)`/`Inr(And(…, …))`. It has
+  its `f_unfold` like any `decreases` function, and inference finds `(m, n)`
+  for Ackermann-shaped recursion (design §9).
 - **`calc` chains:** work over `=`, `<=`, and setoid `≈` (`:= refl` bridges
   definitional steps; `cong(p)` synthesizes its context inside a step):
   ```heather
@@ -183,7 +188,7 @@ Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
 |---|---|---|
 | Closed verdicts | `refl`, `trivial`, `decide` | Same kernel cost (`b = True` or `b.IsTrue()`) |
 | Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
-| `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof` |
+| `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof`; goals and facts may be `∨`/`∧`/`¬`/`→`/`↔` of relations (`a2 < a ∨ (a2 <= a ∧ b2 < b)`, `x < y ∨ y <= x`) |
 | Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`; `bv_decide` handles bitwise/shifts/slices/Bool+BV |
 | Polynomials | `ring` / `ring(h₁, …)` | Works on `Nat`, `Int`, `BitVec`, and up to `≈` on `Rat`/`CReal`; `ring(h)` substitutes/cross-multiplies |
 | Ordered fields (`Rat`/`CReal`) | `linarith`, `nlinarith`, `positivity`, `by mono()` | `linarith` clears positive denominators (`0 < d`); `by mono_with([…])` adds facts for monotonicity leaves |

@@ -66,16 +66,22 @@ fn every_gt_is_accounted_for() {
         let mut pairs: Vec<Delims> = found.lists.iter().map(|(_, d)| *d).collect();
         pairs.sort();
         pairs.dedup();
-        for a in &pairs {
-            let clash = |b: &&Delims| {
-                (b.close == a.close && b.open != a.open) || (b.open == a.open && b.close != a.close)
-            };
-            let rivals: Vec<_> =
-                found.lists.iter().filter(|(_, d)| clash(&d)).collect();
-            assert!(
-                rivals.is_empty(),
-                "{rel}: the list {a:?} has a rival claiming one of its delimiters: {rivals:?}"
-            );
+        // `pairs` is sorted by `(open, close)` and deduped, so any two lists
+        // sharing an `open` are adjacent; sort a copy by `(close, open)` to
+        // check shared closers in O(P log P) instead of O(P^2).
+        for w in pairs.windows(2) {
+            if w[0].open == w[1].open {
+                let rivals: Vec<_> = found.lists.iter().filter(|(_, d)| d.open == w[0].open).collect();
+                panic!("{rel}: the list {:?} has a rival claiming one of its delimiters: {rivals:?}", w[0]);
+            }
+        }
+        let mut by_close = pairs.clone();
+        by_close.sort_by_key(|d| (d.close, d.open));
+        for w in by_close.windows(2) {
+            if w[0].close == w[1].close {
+                let rivals: Vec<_> = found.lists.iter().filter(|(_, d)| d.close == w[0].close).collect();
+                panic!("{rel}: the list {:?} has a rival claiming one of its delimiters: {rivals:?}", w[0]);
+            }
         }
 
         let mut gts: Vec<usize> =
@@ -94,8 +100,9 @@ fn every_gt_is_accounted_for() {
             ));
         }
         for d in &pairs {
+            let at = toks.partition_point(|t| t.span.start < d.open);
             assert!(
-                toks.iter().any(|t| matches!(t.kind, TokKind::Lt) && t.span.start == d.open),
+                toks.get(at).is_some_and(|t| t.span.start == d.open && matches!(t.kind, TokKind::Lt)),
                 "{rel}: derived opener at {} is not an `Lt`",
                 d.open
             );

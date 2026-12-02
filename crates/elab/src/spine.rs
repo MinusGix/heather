@@ -98,6 +98,30 @@ impl<T> Spine<T> {
         }
     }
 
+    /// Whether `base` is a pointer-shared prefix of `self` AND every item
+    /// pushed on top of `base` satisfies `pred` (O(items added above `base`),
+    /// zero allocations).
+    pub(crate) fn all_above(&self, base: &Self, mut pred: impl FnMut(&T) -> bool) -> bool {
+        let base_len = base.len();
+        if self.len() < base_len {
+            return false;
+        }
+        let mut cur = self;
+        while !cur.same(base) {
+            let Some(node) = cur.0.as_ref() else {
+                return false;
+            };
+            if (node.len as usize) <= base_len {
+                return false;
+            }
+            if !pred(&node.item) {
+                return false;
+            }
+            cur = &node.rest;
+        }
+        true
+    }
+
     /// Innermost first, without allocating: the order a shadowing lookup
     /// wants.
     pub(crate) fn iter_inner(&self) -> InnerIter<'_, T> {
@@ -244,94 +268,178 @@ impl Clone for Binder {
 /// through name-shaped accessors so that `cx.names[i]` is still the `i`-th
 /// binder's name (outermost first) and a lookup still compares names.
 ///
+/// [`Self::all_named`] records a lazy prefix mask (`masked`) instead of
+/// rebuilding the spine: pushing field binders on top of a masked use-site
+/// context stays O(1), and shadowing lookups stop at the mask boundary.
+///
 /// [`Cx`]: crate::context::Cx
 #[derive(Clone, Default)]
-pub(crate) struct Binders(Spine<Binder>);
+pub(crate) struct Binders {
+    spine: Spine<Binder>,
+    /// When `Some((prefix_len, name))`, every binder at position `< prefix_len`
+    /// is presented under `name` while keeping its original `skel`.
+    masked: Option<(usize, Arc<str>)>,
+}
 
 impl Binders {
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.spine.len()
     }
 
     pub(crate) fn push(&mut self, name: impl Into<Arc<str>>, skel: Option<Rc<crate::Skel>>) {
-        self.0.push(Binder { name: name.into(), skel });
+        self.spine.push(Binder { name: name.into(), skel });
     }
 
     pub(crate) fn truncate(&mut self, k: usize) {
-        self.0.truncate(k);
+        self.spine.truncate(k);
+        if let Some((prefix_len, _)) = &mut self.masked {
+            if k == 0 {
+                self.masked = None;
+            } else if *prefix_len > k {
+                *prefix_len = k;
+            }
+        }
     }
 
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.spine.clear();
+        self.masked = None;
     }
 
     /// Drop the innermost binder: O(1).
     pub(crate) fn pop(&mut self) {
-        self.0.truncate(self.len().saturating_sub(1));
+        self.truncate(self.len().saturating_sub(1));
     }
 
     /// The name `i` binders out from the innermost one: the binder
     /// `LocalVar(i)` refers to. Walks `i` nodes.
     pub(crate) fn nth_inner(&self, i: usize) -> Option<&str> {
-        self.iter_inner().nth(i)
+        let len = self.len();
+        if i >= len {
+            return None;
+        }
+        let pos = len - 1 - i;
+        if let Some((prefix_len, ref mask)) = self.masked
+            && pos < prefix_len
+        {
+            return Some(&**mask);
+        }
+        self.spine.iter_inner().nth(i).map(|b| &*b.name)
     }
 
     /// The `i`-th binder's name, outermost first.
     pub(crate) fn get(&self, i: usize) -> Option<&str> {
-        self.0.get(i).map(|b| &*b.name)
+        if i >= self.len() {
+            return None;
+        }
+        if let Some((prefix_len, ref mask)) = self.masked
+            && i < prefix_len
+        {
+            return Some(&**mask);
+        }
+        self.spine.get(i).map(|b| &*b.name)
     }
 
     /// The `i`-th binder's skeleton.
     pub(crate) fn skel(&self, i: usize) -> Option<&Rc<crate::Skel>> {
-        self.0.get(i).and_then(|b| b.skel.as_ref())
+        self.spine.get(i).and_then(|b| b.skel.as_ref())
     }
 
     /// Names, outermost first (collects references; see [`Spine::iter`]).
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
-        self.0.iter().map(|b| &*b.name)
+        let masked = self.masked.as_ref();
+        self.spine.iter().enumerate().map(move |(i, b)| match masked {
+            Some((prefix_len, mask)) if i < *prefix_len => &**mask,
+            _ => &*b.name,
+        })
     }
 
     /// Names, innermost first, without allocating.
     pub(crate) fn iter_inner(&self) -> impl Iterator<Item = &str> + ExactSizeIterator {
-        self.0.iter_inner().map(|b| &*b.name)
+        let len = self.len();
+        let masked = self.masked.as_ref();
+        self.spine.iter_inner().enumerate().map(move |(k, b)| {
+            let pos = len - 1 - k;
+            match masked {
+                Some((prefix_len, mask)) if pos < *prefix_len => &**mask,
+                _ => &*b.name,
+            }
+        })
     }
 
     /// Whether some binder is named `name`.
     pub(crate) fn contains(&self, name: &str) -> bool {
-        self.iter_inner().any(|n| n == name)
+        self.lookup(name).is_some()
     }
 
     /// The position of the innermost binder named `name`: the binder a use
     /// of `name` refers to.
     pub(crate) fn lookup(&self, name: &str) -> Option<usize> {
-        self.0.rposition(|b| &*b.name == name)
+        let len = self.len();
+        if let Some((prefix_len, ref mask)) = self.masked {
+            let unmasked = len - prefix_len;
+            for (k, b) in self.spine.iter_inner().take(unmasked).enumerate() {
+                if &*b.name == name {
+                    return Some(len - 1 - k);
+                }
+            }
+            return (&**mask == name && prefix_len > 0).then(|| prefix_len - 1);
+        }
+        self.spine.rposition(|b| &*b.name == name)
     }
 
     /// The same binders with each name passed through `f` (one rebuild of
     /// the spine).
     pub(crate) fn renamed(&self, mut f: impl FnMut(&str) -> String) -> Binders {
-        Binders(self.0.iter().map(|b| Binder { name: f(&b.name).into(), skel: b.skel.clone() }).collect())
+        let masked = self.masked.as_ref();
+        Binders {
+            spine: self
+                .spine
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let cur = match masked {
+                        Some((prefix_len, mask)) if i < *prefix_len => &**mask,
+                        _ => &*b.name,
+                    };
+                    Binder { name: f(cur).into(), skel: b.skel.clone() }
+                })
+                .collect(),
+            masked: None,
+        }
     }
 
     /// The same binders, those at `positions` passed through `f`.
     pub(crate) fn renamed_at(&self, positions: &[usize], mut f: impl FnMut(&str) -> String) -> Binders {
-        Binders(
-            self.0
+        let masked = self.masked.as_ref();
+        Binders {
+            spine: self
+                .spine
                 .iter()
                 .enumerate()
-                .map(|(i, b)| Binder {
-                    name: if positions.contains(&i) { f(&b.name).into() } else { b.name.clone() },
-                    skel: b.skel.clone(),
+                .map(|(i, b)| {
+                    let cur = match masked {
+                        Some((prefix_len, mask)) if i < *prefix_len => Arc::clone(mask),
+                        _ => Arc::clone(&b.name),
+                    };
+                    Binder {
+                        name: if positions.contains(&i) { f(&cur).into() } else { cur },
+                        skel: b.skel.clone(),
+                    }
                 })
                 .collect(),
-        )
+            masked: None,
+        }
     }
 
-    /// The same binders, every one under the one name `name`: [`Self::renamed`]
-    /// with a constant, sharing the name where that would allocate it twice
-    /// per binder.
+    /// The same binders, every one under the one name `name`: O(1) lazy mask,
+    /// avoiding rebuilding the spine at every record/class field lowering.
     pub(crate) fn all_named(&self, name: &Arc<str>) -> Binders {
-        Binders(self.0.iter().map(|b| Binder { name: Arc::clone(name), skel: b.skel.clone() }).collect())
+        let len = self.spine.len();
+        Binders {
+            spine: self.spine.clone(),
+            masked: (len > 0).then(|| (len, Arc::clone(name))),
+        }
     }
 }
 
@@ -339,7 +447,7 @@ impl std::ops::Index<usize> for Binders {
     type Output = str;
 
     fn index(&self, i: usize) -> &str {
-        &self.0[i].name
+        self.get(i).unwrap_or_else(|| panic!("spine position {i} out of range for length {}", self.len()))
     }
 }
 
@@ -394,5 +502,52 @@ mod tests {
     fn dropping_a_long_spine_does_not_recurse() {
         let s: Spine<u32> = (0..1_000_000).collect();
         drop(s);
+    }
+
+    #[test]
+    fn all_named_masks_prefix_lazily_and_preserves_later_pushes() {
+        let mut b = Binders::default();
+        b.push("x", None);
+        b.push("y", None);
+        b.push("z", None);
+        let mask: Arc<str> = Arc::from("#use-site");
+        let mut masked = b.all_named(&mask);
+        assert_eq!(masked.len(), 3);
+        assert_eq!(masked.lookup("x"), None);
+        assert_eq!(masked.lookup("#use-site"), Some(2));
+        assert_eq!(masked.get(0), Some("#use-site"));
+        assert_eq!(masked.nth_inner(1), Some("#use-site"));
+        masked.push("field", None);
+        assert_eq!(masked.len(), 4);
+        assert_eq!(masked.lookup("field"), Some(3));
+        assert_eq!(masked.lookup("x"), None);
+        assert_eq!(masked.lookup("#use-site"), Some(2));
+        assert_eq!(masked.iter().collect::<Vec<_>>(), ["#use-site", "#use-site", "#use-site", "field"]);
+        assert_eq!(masked.iter_inner().collect::<Vec<_>>(), ["field", "#use-site", "#use-site", "#use-site"]);
+        masked.truncate(2);
+        assert_eq!(masked.len(), 2);
+        assert_eq!(masked.lookup("#use-site"), Some(1));
+        assert_eq!(masked.lookup("field"), None);
+        assert_eq!(masked.renamed(|n| format!("{n}!")).iter().collect::<Vec<_>>(), ["#use-site!", "#use-site!"]);
+        // Original `b` stays untouched.
+        assert_eq!(b.iter().collect::<Vec<_>>(), ["x", "y", "z"]);
+    }
+
+    #[test]
+    fn all_above_checks_only_items_pushed_above_shared_prefix() {
+        let mut base: Spine<u32> = Spine::new();
+        base.push(10);
+        base.push(20);
+        let mut ext = base.clone();
+        ext.push(1);
+        ext.push(2);
+        assert!(ext.all_above(&base, |&x| x < 5));
+        assert!(!ext.all_above(&base, |&x| x < 2));
+        assert!(base.all_above(&base, |_| false));
+        let mut other: Spine<u32> = Spine::new();
+        other.push(10);
+        other.push(20);
+        other.push(1);
+        assert!(!other.all_above(&base, |_| true));
     }
 }

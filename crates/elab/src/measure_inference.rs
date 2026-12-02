@@ -15,9 +15,8 @@
 //! read off the explicit parameters' written types: a `Nat` parameter itself,
 //! a `List`'s `len()`, a word's `toNat()`; then the distance between two of
 //! the same kind (`n - i`, `(n - i).toNat()`: a loop counting up to a bound);
-//! then the sum of two (`xs.len() + ys.len()`: `merge`). There is no
-//! lexicographic candidate: `decreases` takes one `Nat`, and a lexicographic
-//! measure has no `Nat` flattening when its later components are unbounded.
+//! then the sum of two (`xs.len() + ys.len()`: `merge`); then two of them
+//! lexicographically, both ways round (`(m, n)`: Ackermann).
 
 use heather_syntax::{Decl, Expr, Span, Ty, TyKind};
 
@@ -26,7 +25,7 @@ use crate::R;
 /// At most this many candidates are tried: each failed one is a whole
 /// declaration elaborated and rolled back, on a path that would otherwise
 /// have been a refusal.
-pub(crate) const MAX_CANDIDATES: usize = 16;
+pub(crate) const MAX_CANDIDATES: usize = 24;
 
 /// What an explicit parameter is measured by.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,6 +79,11 @@ pub(crate) fn candidates(decl: &Decl) -> Vec<String> {
     }
     for &(a, b) in &pairs {
         out.push(format!("{} + {}", single(a), single(b)));
+    }
+    // Lexicographic pairs, both ways round (§9): Ackermann's `(m, n)`.
+    for &(a, b) in &pairs {
+        out.push(format!("({}, {})", single(a), single(b)));
+        out.push(format!("({}, {})", single(b), single(a)));
     }
     out.truncate(MAX_CANDIDATES);
     out
@@ -136,7 +140,10 @@ mod tests {
         let d = decl("fn f(i: Nat, n: Nat, xs: List<Nat>, b: Bool) -> Nat { 0 }");
         assert_eq!(
             candidates(&d),
-            ["i", "n", "xs.len()", "n - i", "i - n", "i + n", "i + xs.len()", "n + xs.len()"]
+            [
+                "i", "n", "xs.len()", "n - i", "i - n", "i + n", "i + xs.len()", "n + xs.len()",
+                "(i, n)", "(n, i)", "(i, xs.len())", "(xs.len(), i)", "(n, xs.len())", "(xs.len(), n)",
+            ]
         );
     }
 
@@ -145,7 +152,10 @@ mod tests {
         let d = decl("fn f(n, i: BitVec(64)) -> Nat { 0 }");
         assert_eq!(
             candidates(&d),
-            ["n.toNat()", "i.toNat()", "(i - n).toNat()", "(n - i).toNat()", "n.toNat() + i.toNat()"]
+            [
+                "n.toNat()", "i.toNat()", "(i - n).toNat()", "(n - i).toNat()", "n.toNat() + i.toNat()",
+                "(n.toNat(), i.toNat())", "(i.toNat(), n.toNat())",
+            ]
         );
     }
 

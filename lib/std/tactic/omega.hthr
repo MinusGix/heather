@@ -936,6 +936,121 @@ theorem or_elim_false<P, Q>(h: P ∨ Q,
     or_elim(h, left, right)
 }
 
+// A negated connective or an implication as a fact: `¬(P ∨ Q)` is both
+// negations; `¬(P ∧ Q)` is one of them, `P → Q` is `¬P` or `Q` and `¬¬P` is
+// `P`, each by `P`'s excluded middle (the lemmas below).
+theorem not_or_elim_false<P, Q>(h: ¬(P ∨ Q), k: ¬P → ¬Q → False): False {
+    k(λ (p: P) => h(Inl(p)), λ (q: Q) => h(Inr(q)))
+}
+
+theorem not_and_elim_false<P, Q>(em: P ∨ ¬P, h: ¬(P ∧ Q),
+    left: ¬P → False, right: ¬Q → False): False
+{
+    match em { Inl(p) => right(λ (q: Q) => h(And(p, q))), Inr(np) => left(np) }
+}
+
+theorem imp_elim_false<P, Q>(em: P ∨ ¬P, h: P → Q,
+    left: ¬P → False, right: Q → False): False
+{
+    match em { Inl(p) => right(h(p)), Inr(np) => left(np) }
+}
+
+theorem not_not_elim_false<P>(em: P ∨ ¬P, h: ¬¬P, k: P → False): False {
+    match em { Inl(p) => k(p), Inr(np) => h(np) }
+}
+
+// Goals that are propositional combinations of relations
+// (docs/tactics/omega-measure-reduction-design.md §29). A disjunction is
+// proved one disjunct at a time: the other is assumed false, which needs the
+// excluded middle of what is assumed. Each relation omega reads decides, and
+// so does a combination of them.
+theorem nat_le_em(a, b: Nat): a <= b ∨ ¬(a <= b) { a.le_dec(b) }
+
+theorem nat_lt_em(a, b: Nat): a < b ∨ ¬(a < b) { (a + 1).le_dec(b) }
+
+theorem nat_eq_em(a, b: Nat): a = b ∨ ¬(a = b) { a.eq_dec(b) }
+
+theorem int_le_em(a, b: Int): a <= b ∨ ¬(a <= b) { a.le_dec(b) }
+
+theorem int_lt_em(a, b: Int): a < b ∨ ¬(a < b) { a.isucc().le_dec(b) }
+
+theorem int_eq_em(a, b: Int): a = b ∨ ¬(a = b) {
+    match a.le_dec(b) {
+        Inl(ab) => match b.le_dec(a) {
+            Inl(ba) => Inl(a.le_antisym(b, ab, ba)),
+            Inr(nba) => Inr(λ (eq: a = b) => nba(j(eq, λ w _ => w <= a, a.le_refl()))),
+        },
+        Inr(nab) => Inr(λ (eq: a = b) => nab(j(eq, λ w _ => a <= w, a.le_refl()))),
+    }
+}
+
+theorem guard_em(b: Bool): b.IsTrue() ∨ ¬b.IsTrue() { b.is_true_dec() }
+
+theorem em_and<P, Q>(p: P ∨ ¬P, q: Q ∨ ¬Q): (P ∧ Q) ∨ ¬(P ∧ Q) {
+    match p {
+        Inl(x) => match q {
+            Inl(y) => Inl(And(x, y)),
+            Inr(ny) => Inr(λ (h: P ∧ Q) => ny(h.right)),
+        },
+        Inr(nx) => Inr(λ (h: P ∧ Q) => nx(h.left)),
+    }
+}
+
+theorem em_or<P, Q>(p: P ∨ ¬P, q: Q ∨ ¬Q): (P ∨ Q) ∨ ¬(P ∨ Q) {
+    match p {
+        Inl(x) => Inl(Inl(x)),
+        Inr(nx) => match q {
+            Inl(y) => Inl(Inr(y)),
+            Inr(ny) => Inr(λ (h: P ∨ Q) => or_elim(h, nx, ny)),
+        },
+    }
+}
+
+theorem em_not<P>(p: P ∨ ¬P): ¬P ∨ ¬¬P {
+    match p { Inl(x) => Inr(λ (n: ¬P) => n(x)), Inr(nx) => Inl(nx) }
+}
+
+// A disjunct that decides: assume it false and prove the other, or, for a
+// negated one, assume what it negates.
+theorem or_of_not_left<P, Q>(em: P ∨ ¬P, k: ¬P → Q): P ∨ Q {
+    match em { Inl(p) => Inl(p), Inr(np) => Inr(k(np)) }
+}
+
+theorem or_of_not_right<P, Q>(em: Q ∨ ¬Q, k: ¬Q → P): P ∨ Q {
+    match em { Inl(q) => Inr(q), Inr(nq) => Inl(k(nq)) }
+}
+
+theorem not_or_of_imp<P, Q>(em: P ∨ ¬P, k: P → Q): ¬P ∨ Q {
+    match em { Inl(p) => Inr(k(p)), Inr(np) => Inl(np) }
+}
+
+theorem or_not_of_imp<P, Q>(em: Q ∨ ¬Q, k: Q → P): P ∨ ¬Q {
+    match em { Inl(q) => Inl(k(q)), Inr(nq) => Inr(nq) }
+}
+
+// A disjunct that is itself a conjunction or a disjunction: distributed or
+// reassociated until a disjunct decides.
+theorem and_or_of<A, B, R>(a: A ∨ R, b: B ∨ R): (A ∧ B) ∨ R {
+    match a {
+        Inl(x) => match b { Inl(y) => Inl(And(x, y)), Inr(r) => Inr(r) },
+        Inr(r) => Inr(r),
+    }
+}
+
+theorem or_and_of<R, A, B>(a: R ∨ A, b: R ∨ B): R ∨ (A ∧ B) {
+    match a {
+        Inl(r) => Inl(r),
+        Inr(x) => match b { Inl(r) => Inl(r), Inr(y) => Inr(And(x, y)) },
+    }
+}
+
+theorem or_or_of<A, B, R>(h: A ∨ (B ∨ R)): (A ∨ B) ∨ R {
+    match h {
+        Inl(a) => Inl(Inl(a)),
+        Inr(rest) => match rest { Inl(b) => Inl(Inr(b)), Inr(r) => Inr(r) },
+    }
+}
+
 // A truncated subtraction's two cases, as Lean's `omega` splits it: `b <= a`
 // with `(a - b) + b = a`, or `a < b` with `a - b = 0`. The subtraction stays
 // an atom in both; each case's facts tie it to `a` and `b`

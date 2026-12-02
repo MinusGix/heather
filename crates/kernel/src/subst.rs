@@ -3630,6 +3630,9 @@ struct RebuildChecked<'a> {
     replaced: u64,
     seen: u64,
     changes: Changes,
+    /// Shared-node memo, enabled whenever `spelled` contains no `None`
+    /// (ambiguous shared node that must be split into distinct `Rc`s).
+    memo: Option<NodeMemo>,
 }
 
 impl Mapper for RebuildChecked<'_> {
@@ -3638,6 +3641,10 @@ impl Mapper for RebuildChecked<'_> {
 
     fn changes(&mut self) -> &mut Changes {
         &mut self.changes
+    }
+
+    fn memo(&mut self) -> Option<&mut NodeMemo> {
+        self.memo.as_mut()
     }
 
     fn pre_tm(&mut self, t: &Rc<Term>, at: Depths) -> Option<Term> {
@@ -3740,7 +3747,16 @@ pub(crate) fn rebuild_checked_spellings(
     base: u32,
     all: bool,
 ) -> (Rc<Term>, u64) {
-    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: Changes::default() };
+    let has_splits = spelled.values().any(Option::is_none);
+    let mut m = RebuildChecked {
+        spelled,
+        base,
+        all,
+        replaced: 0,
+        seen: 0,
+        changes: Changes::default(),
+        memo: (!has_splits).then(NodeMemo::default),
+    };
     let out = sub_tm(t, &mut m, Depths::default());
     (out, m.replaced)
 }
@@ -3748,7 +3764,15 @@ pub(crate) fn rebuild_checked_spellings(
 /// How many checked spellings `t` holds, anywhere.
 pub(crate) fn count_checked_spellings(t: &Rc<Term>, all: bool) -> u64 {
     let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: Changes::default() };
+    let mut m = RebuildChecked {
+        spelled: &empty,
+        base: 0,
+        all,
+        replaced: 0,
+        seen: 0,
+        changes: Changes::default(),
+        memo: Some(NodeMemo::default()),
+    };
     let _ = sub_tm(t, &mut m, Depths::default());
     m.seen
 }
@@ -3760,7 +3784,16 @@ pub(crate) fn rebuild_checked_spellings_ty(
     base: u32,
     all: bool,
 ) -> (Rc<Type>, u64) {
-    let mut m = RebuildChecked { spelled, base, all, replaced: 0, seen: 0, changes: Changes::default() };
+    let has_splits = spelled.values().any(Option::is_none);
+    let mut m = RebuildChecked {
+        spelled,
+        base,
+        all,
+        replaced: 0,
+        seen: 0,
+        changes: Changes::default(),
+        memo: (!has_splits).then(NodeMemo::default),
+    };
     let out = sub_ty(t, &mut m, Depths::default());
     (out, m.replaced)
 }
@@ -3768,7 +3801,15 @@ pub(crate) fn rebuild_checked_spellings_ty(
 /// [`count_checked_spellings`] over a type.
 pub(crate) fn count_checked_spellings_ty(t: &Rc<Type>, all: bool) -> u64 {
     let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked { spelled: &empty, base: 0, all, replaced: 0, seen: 0, changes: Changes::default() };
+    let mut m = RebuildChecked {
+        spelled: &empty,
+        base: 0,
+        all,
+        replaced: 0,
+        seen: 0,
+        changes: Changes::default(),
+        memo: Some(NodeMemo::default()),
+    };
     let _ = sub_ty(t, &mut m, Depths::default());
     m.seen
 }
