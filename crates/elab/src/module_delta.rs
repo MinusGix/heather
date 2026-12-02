@@ -817,6 +817,37 @@ impl Elaborator {
             .map(|(delta, report, _)| (delta, report))
     }
 
+    /// Like [`Self::elab_module_source`] (stopping at the first error), but
+    /// reproduces unchanged prefix items from `previous` through the gate
+    /// instead of re-elaborating them.
+    pub fn elab_module_source_from(
+        &mut self,
+        module: &str,
+        src: &str,
+        previous: &ModuleDelta,
+    ) -> R<()> {
+        assert!(self.pass.slice_plan.is_none(), "sliced module checks are not nested");
+        assert!(
+            self.pass.module_journal.borrow().is_none(),
+            "module delta extraction is not nested"
+        );
+        let base_len = self.psi.bindings.len();
+        *self.pass.module_journal.borrow_mut() =
+            Some(ModuleJournal::new(base_len, self.pass.warnings.borrow().len()));
+        self.pass.slice_plan = Some(SlicePlan {
+            previous: Rc::new(previous.clone()),
+            exact: false,
+            report: SliceReport::default(),
+            force: Default::default(),
+            met: Default::default(),
+            changed: Default::default(),
+        });
+        let result = self.elab_module_source(module, src);
+        let _ = self.pass.slice_plan.take();
+        let _ = self.pass.module_journal.borrow_mut().take();
+        result
+    }
+
     /// [`Self::check_module_delta_from`] with `force`: the named items are
     /// elaborated from source whether or not their slice would replay, so a
     /// probe can time one declaration over a replayed prefix
