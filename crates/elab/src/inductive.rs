@@ -700,13 +700,18 @@ pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
 /// component that did change is not marked and is decoded again at its
 /// next emission, as before: what is saved is the walk of everything
 /// around it.
+type DecodeMemo =
+    std::collections::HashMap<usize, Option<Rc<Type>>, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+
 pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
+    let mut memo: Option<DecodeMemo> = None;
+    decode_deep_inner(t, &mut memo)
+}
+
+fn decode_deep_inner(t: &Type, memo: &mut Option<DecodeMemo>) -> Option<Type> {
     let head = decoded(t);
     let changed_head = matches!(head, Cow::Owned(_));
-    let or = |orig: &Rc<Type>, new: Option<Type>| match new {
-        Some(t) => Rc::new(t),
-        None => Rc::clone(orig),
-    };
+    let or = |orig: &Rc<Type>, new: Option<Rc<Type>>| new.unwrap_or_else(|| Rc::clone(orig));
     let rebuilt = match &*head {
         Type::Pi {
             dom_level,
@@ -714,8 +719,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             dom,
             cod,
         } => {
-            let nd = decode_deep_rc(dom);
-            let nc = decode_deep_rc(cod);
+            let nd = decode_deep_rc(dom, memo);
+            let nc = decode_deep_rc(cod, memo);
             (nd.is_some() || nc.is_some()).then(|| Type::Pi {
                 dom_level: dom_level.clone(),
                 cod_level: cod_level.clone(),
@@ -729,8 +734,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             fst,
             snd,
         } => {
-            let nf = decode_deep_rc(fst);
-            let ns = decode_deep_rc(snd);
+            let nf = decode_deep_rc(fst, memo);
+            let ns = decode_deep_rc(snd, memo);
             (nf.is_some() || ns.is_some()).then(|| Type::Sigma {
                 fst_level: fst_level.clone(),
                 snd_level: snd_level.clone(),
@@ -744,8 +749,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             lhs,
             rhs,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
+            let nl = decode_deep_rc(lhs, memo);
+            let nr = decode_deep_rc(rhs, memo);
             (nl.is_some() || nr.is_some()).then(|| Type::Sum {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
@@ -753,9 +758,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
                 rhs: or(rhs, nr),
             })
         }
-        Type::Vec { level, elem, len } => decode_deep_rc(elem).map(|ne| Type::Vec {
+        Type::Vec { level, elem, len } => decode_deep_rc(elem, memo).map(|ne| Type::Vec {
             level: level.clone(),
-            elem: Rc::new(ne),
+            elem: ne,
             len: Rc::clone(len),
         }),
         Type::Wf {
@@ -763,13 +768,8 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             shape,
             arity,
         } => {
-            // The arity goes with the shape: its constant case tree's `Case`
-            // annotations are the shape's own components, and a respell
-            // downstream (`respell_ty_deep`'s `Wf` arm) treats the two as one
-            // spelling, so a decoded shape over literal-spelled annotations
-            // would be the very mismatch that arm exists to avoid.
-            let ns = decode_deep_rc(shape);
-            let na = decode_arity_deep(arity);
+            let ns = decode_deep_rc(shape, memo);
+            let na = decode_arity_deep(arity, memo);
             (ns.is_some() || na.is_some()).then(|| Type::Wf {
                 level: level.clone(),
                 shape: or(shape, ns),
@@ -784,9 +784,9 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::Id {
+        } => decode_deep_rc(ty, memo).map(|nt| Type::Id {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
@@ -795,15 +795,15 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
             ty,
             lhs,
             rhs,
-        } => decode_deep_rc(ty).map(|nt| Type::SEq {
+        } => decode_deep_rc(ty, memo).map(|nt| Type::SEq {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
             lhs: Rc::clone(lhs),
             rhs: Rc::clone(rhs),
         }),
-        Type::Squash { level, ty } => decode_deep_rc(ty).map(|nt| Type::Squash {
+        Type::Squash { level, ty } => decode_deep_rc(ty, memo).map(|nt| Type::Squash {
             level: level.clone(),
-            ty: Rc::new(nt),
+            ty: nt,
         }),
         _ => None,
     };
@@ -814,23 +814,43 @@ pub(crate) fn decode_deep(t: &Type) -> Option<Type> {
     }
 }
 
-/// [`decode_deep`] of a shared component, answered from its mark when it
-/// has one.
-fn decode_deep_rc(t: &Rc<Type>) -> Option<Type> {
+/// [`decode_deep`] of a shared component, answered from its mark or per-call
+/// DAG memo when already visited; newly decoded outputs are marked
+/// [`Mark::DECODED`] immediately since [`decode_deep`] is idempotent.
+fn decode_deep_rc(t: &Rc<Type>, memo: &mut Option<DecodeMemo>) -> Option<Rc<Type>> {
     if Rc::marked(t, Mark::DECODED) {
         return None;
     }
-    let new = decode_deep(t);
-    if new.is_none() {
-        Rc::mark(t, Mark::DECODED);
+    let shared = Rc::strong_count(t) > 1;
+    let key = Rc::as_ptr(t) as usize;
+    if shared
+        && let Some(m) = memo.as_ref()
+        && let Some(hit) = m.get(&key)
+    {
+        return hit.as_ref().map(Rc::clone);
     }
-    new
+    let out = match decode_deep_inner(t, memo) {
+        None => {
+            Rc::mark(t, Mark::DECODED);
+            None
+        }
+        Some(ty) => {
+            let rc = Rc::new(ty);
+            Rc::mark(&rc, Mark::DECODED);
+            Some(rc)
+        }
+    };
+    if shared {
+        memo.get_or_insert_with(DecodeMemo::default)
+            .insert(key, out.as_ref().map(Rc::clone));
+    }
+    out
 }
 
 /// [`decode_deep`] over the `Case` annotations of a `Wf` arity's constant
 /// case tree (the form `lower_arity` writes); any other term is left as it
 /// is. `None` when nothing changed.
-fn decode_arity_deep(t: &Term) -> Option<Term> {
+fn decode_arity_deep(t: &Term, memo: &mut Option<DecodeMemo>) -> Option<Term> {
     match t {
         Term::Case {
             lhs_level,
@@ -843,10 +863,10 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
             case_r,
             scrut,
         } => {
-            let nl = decode_deep_rc(lhs);
-            let nr = decode_deep_rc(rhs);
-            let cl = decode_arity_deep(case_l);
-            let cr = decode_arity_deep(case_r);
+            let nl = decode_deep_rc(lhs, memo);
+            let nr = decode_deep_rc(rhs, memo);
+            let cl = decode_arity_deep(case_l, memo);
+            let cr = decode_arity_deep(case_r, memo);
             if nl.is_none() && nr.is_none() && cl.is_none() && cr.is_none() {
                 return None;
             }
@@ -854,15 +874,15 @@ fn decode_arity_deep(t: &Term) -> Option<Term> {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
                 motive_level: motive_level.clone(),
-                lhs: nl.map_or_else(|| Rc::clone(lhs), Rc::new),
-                rhs: nr.map_or_else(|| Rc::clone(rhs), Rc::new),
+                lhs: nl.unwrap_or_else(|| Rc::clone(lhs)),
+                rhs: nr.unwrap_or_else(|| Rc::clone(rhs)),
                 motive: Rc::clone(motive),
                 case_l: cl.map_or_else(|| Rc::clone(case_l), Rc::new),
                 case_r: cr.map_or_else(|| Rc::clone(case_r), Rc::new),
                 scrut: Rc::clone(scrut),
             })
         }
-        Term::Succ(p) => decode_arity_deep(p).map(|np| Term::Succ(Rc::new(np))),
+        Term::Succ(p) => decode_arity_deep(p, memo).map(|np| Term::Succ(Rc::new(np))),
         _ => None,
     }
 }

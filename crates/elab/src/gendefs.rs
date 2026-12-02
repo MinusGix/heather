@@ -974,6 +974,13 @@ fn instance_of_template(entry: &TyCodeFn, args: &[Rc<Term>]) -> Type {
         return instance_of_template_built(entry, args);
     }
     INSTANCES.with(|kept| {
+        if let Some(known) = kept.borrow().find_by_ptr(entry, args) {
+            #[cfg(debug_assertions)]
+            if crate::readback::sampled() {
+                assert!(known == instance_of_template_built(entry, args), "a kept template instance is not the one built");
+            }
+            return known;
+        }
         let key = (Rc::as_ptr(&entry.template) as usize, args_shape(args));
         if let Some(known) = kept.borrow().find(key, entry, args) {
             #[cfg(debug_assertions)]
@@ -998,19 +1005,28 @@ fn instance_of_template_built(entry: &TyCodeFn, args: &[Rc<Term>]) -> Type {
     crate::inductive::decode_deep(&at).unwrap_or(at)
 }
 
+type FastMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<crate::layered::WordHasher>>;
+
 /// The template instances this thread has built
 /// ([`instance_of_template`]), by the template's address and the outer shape
-/// of the arguments ([`args_shape`]). An entry holds its template, so the
-/// address stays that template's, and its arguments, which are what a hit
-/// compares: the shape only chooses where to look.
-///
-/// Nothing here is semantic, and nothing in it depends on the registry, Ψ or
-/// a scope: an instance is the template under a substitution. That is why it
-/// can be a thread's and not an elaborator's, and why no rollback clears it.
+/// of the arguments ([`args_shape`]), plus an O(1) pointer-identity fast path
+/// for repeated calls with the exact same `Rc<Term>` argument pointers.
 #[derive(Default)]
 struct Instances {
-    by_shape: HashMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
+    by_ptr: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
+    by_shape: FastMap<(usize, u64), Vec<(Rc<Type>, Vec<Rc<Term>>, Type)>>,
     held: usize,
+}
+
+#[inline]
+fn args_ptr_hash(args: &[Rc<Term>]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = crate::layered::WordHasher::default();
+    args.len().hash(&mut h);
+    for a in args {
+        (Rc::as_ptr(a) as usize).hash(&mut h);
+    }
+    h.finish()
 }
 
 impl Instances {
@@ -1019,6 +1035,19 @@ impl Instances {
     /// them (a table of one answers a fifth), and a table that kept every
     /// instance of a long run would hold types nothing else needs.
     const BOUND: usize = 1 << 8;
+
+    fn find_by_ptr(&self, entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Type> {
+        let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
+        self.by_ptr
+            .get(&ptr_key)?
+            .iter()
+            .find(|(template, known, _)| {
+                Rc::ptr_eq(template, &entry.template)
+                    && known.len() == args.len()
+                    && known.iter().zip(args).all(|(a, b)| Rc::ptr_eq(a, b))
+            })
+            .map(|(_, _, at)| at.clone())
+    }
 
     fn find(&self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>]) -> Option<Type> {
         self.by_shape
@@ -1030,10 +1059,13 @@ impl Instances {
 
     fn keep(&mut self, key: (usize, u64), entry: &TyCodeFn, args: &[Rc<Term>], at: &Type) {
         if self.held >= Self::BOUND {
+            self.by_ptr.clear();
             self.by_shape.clear();
             self.held = 0;
         }
         self.held += 1;
+        let ptr_key = (Rc::as_ptr(&entry.template) as usize, args_ptr_hash(args));
+        self.by_ptr.entry(ptr_key).or_default().push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
         self.by_shape.entry(key).or_default().push((Rc::clone(&entry.template), args.to_vec(), at.clone()));
     }
 }
@@ -1062,7 +1094,7 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
         /// The hash of each shared node walked, by address. Every node here
         /// is reachable from `args`, which the call borrows, so no address
         /// is reused while the map lives.
-        seen: HashMap<usize, u64>,
+        seen: FastMap<usize, u64>,
     }
     impl Walk {
         fn node(&mut self, t: &Rc<Term>) -> u64 {
@@ -1080,7 +1112,7 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
         fn hash(&mut self, t: &Term) -> u64 {
             let mut h = crate::layered::WordHasher::default();
             std::mem::discriminant(t).hash(&mut h);
-            let mut sub = |c: &Rc<Term>, h: &mut crate::layered::WordHasher, w: &mut Walk| w.node(c).hash(h);
+            let sub = |c: &Rc<Term>, h: &mut crate::layered::WordHasher, w: &mut Walk| w.node(c).hash(h);
             match t {
                 Term::Var(v) => v.hash(&mut h),
                 Term::NatLit(n) => n.hash(&mut h),
@@ -1119,7 +1151,7 @@ fn args_shape(args: &[Rc<Term>]) -> u64 {
             h.finish()
         }
     }
-    let mut walk = Walk { seen: HashMap::default() };
+    let mut walk = Walk { seen: FastMap::default() };
     let mut h = crate::layered::WordHasher::default();
     args.len().hash(&mut h);
     for arg in args {
