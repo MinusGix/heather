@@ -82,8 +82,12 @@ impl Answers {
     /// the certificate has checked.
     pub(super) fn save(&self) -> std::io::Result<()> {
         let Some(dir) = &self.dir else { return Ok(()) };
+        let evaluated = self.evaluated.borrow();
+        if evaluated.is_empty() {
+            return Ok(());
+        }
         std::fs::create_dir_all(dir)?;
-        for (key, numbers) in self.evaluated.borrow().iter() {
+        for (key, numbers) in evaluated.iter() {
             let mut text = String::with_capacity(numbers.len() * 4);
             for n in numbers {
                 text.push_str(&n.to_string());
@@ -167,6 +171,126 @@ impl<'a> Reading<'a> {
     }
 }
 
+const ELF_MAGIC: &[u8; 6] = b"HELF1\0";
+
+/// Remembered untrusted fork-read answers for one `write-elf` build, stored in
+/// a single binary file under `<cache>/native-answers/elf-<key>.bin`.
+///
+/// Same trust model as [`Answers`]: every value read back is stated as a
+/// literal in the generated certificate and checked by the kernel, and the
+/// file is written only once the certificate and assumption gate have passed.
+pub(super) struct ElfAnswers {
+    path: Option<PathBuf>,
+    entries: std::collections::HashMap<String, Vec<u64>>,
+    dirty: bool,
+}
+
+impl ElfAnswers {
+    pub(super) fn disabled() -> Self {
+        Self { path: None, entries: std::collections::HashMap::new(), dirty: false }
+    }
+
+    pub(super) fn new<'s>(
+        cache: Option<&Path>,
+        sources: impl IntoIterator<Item = (&'s str, &'s str)>,
+        symbol: &str,
+        stack: &str,
+    ) -> Self {
+        let Some(cache) = cache else { return Self::disabled() };
+        let mut h = Sha256::new();
+        h.update(b"heather write-elf answers v1\0");
+        h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
+        put(&mut h, symbol.as_bytes());
+        put(&mut h, stack.as_bytes());
+        for (name, text) in sources {
+            put(&mut h, name.as_bytes());
+            put(&mut h, text.as_bytes());
+        }
+        let path = cache.join("native-answers").join(format!("elf-{}.bin", hex(&h.finish())));
+        let entries = std::fs::read(&path)
+            .ok()
+            .and_then(|raw| Self::decode(&raw))
+            .unwrap_or_default();
+        if !entries.is_empty()
+            && let Ok(file) = std::fs::File::options().append(true).open(&path)
+        {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Self { path: Some(path), entries, dirty: false }
+    }
+
+    pub(super) fn get(&self, tag: &str) -> Option<&[u64]> {
+        self.entries.get(tag).map(Vec::as_slice)
+    }
+
+    pub(super) fn record(&mut self, tag: impl Into<String>, nums: Vec<u64>) {
+        if self.path.is_some() {
+            self.entries.insert(tag.into(), nums);
+            self.dirty = true;
+        }
+    }
+
+    pub(super) fn save(&self) -> std::io::Result<()> {
+        if !self.dirty {
+            return Ok(());
+        }
+        let Some(path) = &self.path else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut buf = Vec::with_capacity(4096);
+        buf.extend_from_slice(ELF_MAGIC);
+        let mut keys: Vec<&String> = self.entries.keys().collect();
+        keys.sort();
+        buf.extend_from_slice(&(keys.len() as u32).to_le_bytes());
+        for k in keys {
+            let nums = &self.entries[k];
+            buf.extend_from_slice(&(k.len() as u32).to_le_bytes());
+            buf.extend_from_slice(k.as_bytes());
+            buf.extend_from_slice(&(nums.len() as u32).to_le_bytes());
+            for &n in nums {
+                buf.extend_from_slice(&n.to_le_bytes());
+            }
+        }
+        let partial = path.with_extension(format!("{}.partial", std::process::id()));
+        std::fs::write(&partial, &buf)?;
+        std::fs::rename(&partial, path)?;
+        Ok(())
+    }
+
+    fn decode(raw: &[u8]) -> Option<std::collections::HashMap<String, Vec<u64>>> {
+        if !raw.starts_with(ELF_MAGIC) {
+            return None;
+        }
+        let mut at = ELF_MAGIC.len();
+        let read_u32 = |at: &mut usize| -> Option<u32> {
+            let slice = raw.get(*at..*at + 4)?;
+            *at += 4;
+            Some(u32::from_le_bytes(slice.try_into().ok()?))
+        };
+        let read_u64 = |at: &mut usize| -> Option<u64> {
+            let slice = raw.get(*at..*at + 8)?;
+            *at += 8;
+            Some(u64::from_le_bytes(slice.try_into().ok()?))
+        };
+        let count = read_u32(&mut at)? as usize;
+        let mut map = std::collections::HashMap::with_capacity(count);
+        for _ in 0..count {
+            let klen = read_u32(&mut at)? as usize;
+            let kbytes = raw.get(at..at + klen)?;
+            at += klen;
+            let key = std::str::from_utf8(kbytes).ok()?.to_string();
+            let nlen = read_u32(&mut at)? as usize;
+            let mut nums = Vec::with_capacity(nlen);
+            for _ in 0..nlen {
+                nums.push(read_u64(&mut at)?);
+            }
+            map.insert(key, nums);
+        }
+        (at == raw.len()).then_some(map)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +340,55 @@ mod tests {
         assert_eq!(read(&none, one), Ok(vec![1, 2]));
         none.save().unwrap();
         assert_eq!(none.counts(), (0, 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn elf_answers_round_trips_and_recovers_from_corruption() {
+        let dir = store("elf-roundtrip");
+        let sources = [("mod_a", "fn a() -> Nat { 1 }"), ("mod_b", "fn b() -> Nat { 2 }")];
+
+        // 1. Record values, save, and reload under the same key.
+        let mut first = ElfAnswers::new(Some(&dir), sources, "cat_source", "s=0");
+        assert!(first.get("head").is_none());
+        first.record("head", vec![10, 20, 30]);
+        first.record("bytes", vec![0x90, 0xc3]);
+        first.save().unwrap();
+
+        let reloaded = ElfAnswers::new(Some(&dir), sources, "cat_source", "s=0");
+        assert_eq!(reloaded.get("head"), Some(&[10, 20, 30][..]));
+        assert_eq!(reloaded.get("bytes"), Some(&[0x90, 0xc3][..]));
+        assert!(reloaded.get("missing").is_none());
+        // Clean save is a no-op and succeeds.
+        reloaded.save().unwrap();
+
+        // 2. Changed source text or symbol misses the cache.
+        let diff_sym = ElfAnswers::new(Some(&dir), sources, "other_tool", "s=0");
+        assert!(diff_sym.get("head").is_none());
+        let diff_src = ElfAnswers::new(
+            Some(&dir),
+            [("mod_a", "fn a() -> Nat { 9 }"), ("mod_b", "fn b() -> Nat { 2 }")],
+            "cat_source",
+            "s=0",
+        );
+        assert!(diff_src.get("head").is_none());
+
+        // 3. Corrupt file falls back cleanly to empty rather than erroring.
+        let file = std::fs::read_dir(dir.join("native-answers"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("elf-")))
+            .expect("saved elf answers file");
+        std::fs::write(&file, b"HELF1\0\xff\xff").unwrap();
+        let corrupt = ElfAnswers::new(Some(&dir), sources, "cat_source", "s=0");
+        assert!(corrupt.get("head").is_none());
+
+        // 4. `None` cache dir never writes to disk.
+        let mut disabled = ElfAnswers::new(None, sources, "cat_source", "s=0");
+        disabled.record("head", vec![1]);
+        disabled.save().unwrap();
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -29,8 +29,56 @@ const MAGIC: &[u8; 5] = b"HTHD\x01";
 const REQ_CHECK: u8 = 1;
 const REQ_STATUS: u8 = 2;
 const REQ_STOP: u8 = 3;
+const REQ_COMPILE_X86: u8 = 4;
+const REQ_WRITE_ELF: u8 = 5;
+const REQ_REFLECT: u8 = 6;
 const EXIT_STALE_BINARY: u8 = 254;
 const DEFAULT_IDLE_SECS: u64 = 1800;
+
+/// Minimum address-space ceiling (bytes) required before auto-spawning a
+/// shared background daemon. Processes launched inside tight per-child
+/// resource rails (e.g. `scripts/test`'s `ulimit -v 6 GiB`, `ulimit -t 300`)
+/// would pass those caps on to the long-lived daemon, causing OOM/SIGXCPU when
+/// multiple parallel clients connect to it.
+const MIN_AUTO_DAEMON_AS_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
+/// Parse Linux `/proc/self/limits` to detect finite `Max cpu time` or a
+/// `Max address space` below [`MIN_AUTO_DAEMON_AS_BYTES`].
+fn parse_tight_rlimits(contents: &str) -> bool {
+    for line in contents.lines() {
+        let rest = if let Some(r) = line.strip_prefix("Max cpu time") {
+            let soft = r.split_whitespace().next();
+            if soft.is_some_and(|v| v != "unlimited") {
+                return true;
+            }
+            continue;
+        } else if let Some(r) = line.strip_prefix("Max address space") {
+            r
+        } else {
+            continue;
+        };
+        if let Some(soft) = rest.split_whitespace().next()
+            && soft != "unlimited"
+            && let Ok(bytes) = soft.parse::<u64>()
+            && bytes < MIN_AUTO_DAEMON_AS_BYTES
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn caller_has_tight_rlimits() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/self/limits")
+            .is_ok_and(|contents| parse_tight_rlimits(&contents))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
 
 /// Default Unix socket path for `heather daemon` / `heather check`.
 /// Scoped by a short hash of the binary path so debug test binaries and
@@ -111,6 +159,8 @@ fn has_process_scoped_env() -> bool {
         "HEATHER_MERKLE_SHARE",
         "HEATHER_MODULE_WORKERS",
         "HEATHER_TIMINGS",
+        "HEATHER_ELF_ALLOCATOR",
+        "HEATHER_OPTIMIZE_TRACE",
     ];
     VARS.iter().any(|k| std::env::var_os(k).is_some())
 }
@@ -129,6 +179,14 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
             return Some(client_stop(sub_rest));
         }
         return None;
+    }
+    if cmd == "compile-x86" || cmd == "write-elf" || cmd == "reflect" {
+        let req = match cmd.as_str() {
+            "compile-x86" => REQ_COMPILE_X86,
+            "write-elf" => REQ_WRITE_ELF,
+            _ => REQ_REFLECT,
+        };
+        return try_native_client_fast_path(req, rest);
     }
     if cmd != "check" {
         return None;
@@ -246,8 +304,93 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push("--timings".to_string());
         forwarded.push(t);
     }
+    let allow_railed_spawn = explicit_daemon
+        || socket.is_some()
+        || std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty());
     let sock = socket.unwrap_or_else(default_socket_path);
-    client_check(&sock, &forwarded, explicit_daemon)
+    client_request(&sock, REQ_CHECK, &forwarded, explicit_daemon, allow_railed_spawn)
+}
+
+fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
+    let mut explicit_daemon = false;
+    let mut no_daemon = env_disables_daemon();
+    let mut socket: Option<PathBuf> = None;
+    let mut has_kernel_workers = false;
+    let mut has_timings = false;
+    let mut forwarded = Vec::with_capacity(rest.len());
+    let mut i = 0;
+    while i < rest.len() {
+        let a = &rest[i];
+        if a == "--daemon" {
+            explicit_daemon = true;
+            no_daemon = false;
+            i += 1;
+            continue;
+        }
+        if a == "--no-daemon" {
+            no_daemon = true;
+            i += 1;
+            continue;
+        }
+        if a == "-h" || a == "--help" {
+            return None;
+        }
+        if let Some(s) = a.strip_prefix("--socket=") {
+            socket = Some(PathBuf::from(s));
+            i += 1;
+            continue;
+        }
+        if a == "--socket" {
+            if let Some(next) = rest.get(i + 1) {
+                socket = Some(PathBuf::from(next));
+                i += 2;
+                continue;
+            }
+            eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
+            return Some(ExitCode::from(2));
+        }
+        if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
+            has_kernel_workers = true;
+        } else if a == "--timings"
+            || a.starts_with("--timings=")
+            || a == "--item-timings"
+            || a.starts_with("--item-timings=")
+        {
+            has_timings = true;
+        }
+        let takes_next = matches!(
+            a.as_str(),
+            "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
+                | "--symbol" | "--entry" | "--stack" | "--world"
+        );
+        if takes_next {
+            forwarded.push(a.clone());
+            if let Some(next) = rest.get(i + 1) {
+                forwarded.push(next.clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        forwarded.push(a.clone());
+        i += 1;
+    }
+    if no_daemon || (!explicit_daemon && (has_timings || has_process_scoped_env())) {
+        return None;
+    }
+    if !has_kernel_workers
+        && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
+        && kw.parse::<usize>().is_ok_and(|n| n > 0)
+    {
+        forwarded.push("--kernel-workers".to_string());
+        forwarded.push(kw);
+    }
+    let allow_railed_spawn = explicit_daemon
+        || socket.is_some()
+        || std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty());
+    let sock = socket.unwrap_or_else(default_socket_path);
+    client_request(&sock, req, &forwarded, explicit_daemon, allow_railed_spawn)
 }
 
 fn parse_socket_opt(args: &[String]) -> Result<PathBuf, String> {
@@ -284,6 +427,13 @@ pub struct ResidentState {
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
     hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    /// Resident prefix snapshots of loaded native compiler worlds (`SUPPORT`,
+    /// `WRITE_ELF_IMPORTS`, and recently compiled source closures) shared across
+    /// concurrent `compile-x86` and `write-elf` requests.
+    native_worlds: Mutex<crate::native::NativeWorldCache>,
+    /// Single-flight lock serializing the first cold load of a shared base
+    /// native prefix (`SUPPORT` / `WRITE_ELF_IMPORTS`) across concurrent clients.
+    native_base_lock: Mutex<()>,
     started_at: Instant,
     requests: AtomicU64,
     total_hot_hits: AtomicU64,
@@ -303,11 +453,103 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
+            native_worlds: Mutex::new(crate::native::NativeWorldCache::default()),
+            native_base_lock: Mutex::new(()),
             started_at: Instant::now(),
             requests: AtomicU64::new(0),
             total_hot_hits: AtomicU64::new(0),
             stamp: binary_stamp(),
         })
+    }
+
+    fn open_cached_store(
+        &self,
+        cache_dir: &Path,
+        err: &mut dyn Write,
+    ) -> (PathBuf, Arc<Cache>) {
+        let key = cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.to_path_buf());
+        let entries_path = cache_dir.join("entries-v1.tsv");
+        let mut caches = self.caches.lock().unwrap();
+        let cur_stamp = file_stamp(&entries_path);
+        let saved_stamp = caches.get(&key).and_then(|(_, s)| *s);
+        let reuse = caches
+            .get(&key)
+            .is_some_and(|(_, saved)| *saved == cur_stamp);
+        let base = if reuse {
+            Arc::clone(&caches[&key].0)
+        } else {
+            let (c, rejected) = Cache::open(cache_dir.to_path_buf());
+            if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+                let _ = writeln!(err, "{msg}");
+            }
+            let invalidated = rejected.is_some()
+                || match (saved_stamp, cur_stamp) {
+                    (_, None) => true,
+                    (Some((_, old_len)), Some((_, new_len))) => new_len < old_len,
+                    (None, Some(_)) => false,
+                };
+            if invalidated {
+                let scope = Some(key.clone());
+                self.hot_by_scope.lock().unwrap().remove(&scope);
+                self.native_worlds.lock().unwrap().invalidate_scope(&scope);
+            }
+            let arc = Arc::new(c);
+            let stamp_now = file_stamp(&entries_path);
+            caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
+            arc
+        };
+        (key, Arc::new(base.fork()))
+    }
+
+    fn save_cached_store(
+        &self,
+        cache_dir: &Path,
+        key: &Path,
+        store: &Cache,
+        err: &mut dyn Write,
+    ) {
+        let entries_path = cache_dir.join("entries-v1.tsv");
+        let mut caches = self.caches.lock().unwrap();
+        if let Err(e) = store.save() {
+            let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
+        } else {
+            let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.to_path_buf());
+            let stamp_now = file_stamp(&entries_path);
+            if canonical != key {
+                if let Some((arc, _)) = caches.remove(key) {
+                    caches.insert(canonical.clone(), (arc, stamp_now));
+                }
+                let mut scopes = self.hot_by_scope.lock().unwrap();
+                if let Some(h) = scopes.remove(&Some(key.to_path_buf())) {
+                    scopes.entry(Some(canonical)).or_default().merge_from(h);
+                }
+            } else if let Some((_, saved)) = caches.get_mut(key) {
+                *saved = stamp_now;
+            }
+        }
+    }
+
+    pub fn run_native(&self, req: u8, cwd: &Path, args: &[String]) -> (u8, String, String) {
+        self.requests.fetch_add(1, Ordering::Relaxed);
+        let open_cache = |dir: &Path, err: &mut dyn Write| self.open_cached_store(dir, err);
+        let save_cache = |dir: &Path, key: &Path, store: &Cache, err: &mut dyn Write| {
+            self.save_cached_store(dir, key, store, err);
+        };
+        let ctx = crate::native::NativeDaemonCtx {
+            prelude_image: &self.prelude_image,
+            scan_cache: &self.scan_cache,
+            worlds: &self.native_worlds,
+            base_lock: &self.native_base_lock,
+            open_cache: &open_cache,
+            save_cache: &save_cache,
+            in_process_cache: &self.in_process_cache,
+        };
+        match req {
+            REQ_COMPILE_X86 => crate::native::run_in_daemon(cwd, args, &ctx),
+            REQ_WRITE_ELF => crate::native::write_elf_in_daemon(cwd, args, &ctx),
+            REQ_REFLECT => crate::native::reflect_in_daemon(cwd, args, &ctx),
+            _ => (2, String::new(), "error: unknown daemon request\n".to_string()),
+        }
     }
 
     pub fn status_line(&self) -> String {
@@ -405,7 +647,9 @@ impl ResidentState {
                         (None, Some(_)) => false,
                     };
                 if invalidated {
-                    self.hot_by_scope.lock().unwrap().remove(&Some(key.clone()));
+                    let scope = Some(key.clone());
+                    self.hot_by_scope.lock().unwrap().remove(&scope);
+                    self.native_worlds.lock().unwrap().invalidate_scope(&scope);
                 }
                 let arc = Arc::new(c);
                 let stamp_now = file_stamp(&entries_path);
@@ -1231,10 +1475,15 @@ fn serve_unix(args: &[String]) -> ExitCode {
     }
 
     // Bounded concurrent client worker tracking (serves parallel clients such
-    // as `tests/library.rs`'s 4 folder workers concurrently on shared RAM state).
-    let max_workers = std::thread::available_parallelism()
-        .map_or(2, |n| n.get())
-        .clamp(2, 8);
+    // as `tests/library.rs` / `tests/native_linked.rs` concurrently on shared
+    // RAM state while capping live Elaborator forks to keep RSS bounded).
+    let max_workers = if caller_has_tight_rlimits() {
+        1
+    } else {
+        std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .clamp(2, 4)
+    };
     let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
 
     // Zero-latency idle watchdog: main thread blocks directly in `accept()`;
@@ -1291,7 +1540,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 shutting_down.store(true, Ordering::Relaxed);
                 break;
             }
-            REQ_CHECK => {
+            req @ (REQ_CHECK | REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_REFLECT) => {
                 let Ok(client_stamp) = read_str(&mut stream) else { continue };
                 let Ok(cwd_str) = read_str(&mut stream) else { continue };
                 let mut colors = [0u8; 2];
@@ -1343,12 +1592,18 @@ fn serve_unix(args: &[String]) -> ExitCode {
                             }
                         }
                         let _active = ActiveGuard(workers_thread);
-                        let (code, stdout, stderr, _) = state.run_check(
-                            Path::new(&cwd_str),
-                            &req_args,
-                            colors[0] != 0,
-                            colors[1] != 0,
-                        );
+                        let (code, stdout, stderr) = match req {
+                            REQ_CHECK => {
+                                let (code, stdout, stderr, _) = state.run_check(
+                                    Path::new(&cwd_str),
+                                    &req_args,
+                                    colors[0] != 0,
+                                    colors[1] != 0,
+                                );
+                                (code, stdout, stderr)
+                            }
+                            _ => state.run_native(req, Path::new(&cwd_str), &req_args),
+                        };
                         *last_activity.lock().unwrap() = Instant::now();
                         let _ = write_response(&mut stream, code, &stdout, &stderr);
                     });
@@ -1389,10 +1644,16 @@ fn spawn_background_daemon(socket: &Path) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn connect_or_spawn(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
+fn connect_or_spawn(
+    socket: &Path,
+    allow_railed_spawn: bool,
+) -> Result<std::os::unix::net::UnixStream, String> {
     use std::os::unix::net::UnixStream;
     if let Ok(stream) = UnixStream::connect(socket) {
         return Ok(stream);
+    }
+    if !allow_railed_spawn && caller_has_tight_rlimits() {
+        return Err("skipping implicit daemon spawn under tight resource limits".to_string());
     }
     spawn_background_daemon(socket)?;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1408,8 +1669,9 @@ fn connect_or_spawn(socket: &Path) -> Result<std::os::unix::net::UnixStream, Str
 }
 
 #[cfg(unix)]
-fn send_check_request(
+fn send_request(
     stream: &mut std::os::unix::net::UnixStream,
+    req: u8,
     stamp: &str,
     cwd: &str,
     stdout_color: bool,
@@ -1418,7 +1680,7 @@ fn send_check_request(
 ) -> std::io::Result<(u8, String, String)> {
     let mut buf = Vec::with_capacity(256);
     buf.extend_from_slice(MAGIC);
-    buf.push(REQ_CHECK);
+    buf.push(req);
     write_str(&mut buf, stamp)?;
     write_str(&mut buf, cwd)?;
     buf.push(u8::from(stdout_color));
@@ -1432,10 +1694,16 @@ fn send_check_request(
     read_response(stream)
 }
 
-fn client_check(socket: &Path, args: &[String], explicit: bool) -> Option<ExitCode> {
+fn client_request(
+    socket: &Path,
+    req: u8,
+    args: &[String],
+    explicit: bool,
+    allow_railed_spawn: bool,
+) -> Option<ExitCode> {
     #[cfg(not(unix))]
     {
-        let _ = (socket, args);
+        let _ = (socket, req, args, allow_railed_spawn);
         if explicit {
             eprintln!("daemon: Unix domain sockets are required for `--daemon`");
             Some(ExitCode::from(2))
@@ -1459,7 +1727,7 @@ fn client_check(socket: &Path, args: &[String], explicit: bool) -> Option<ExitCo
         };
         let stamp = binary_stamp();
         for attempt in 0..2 {
-            let mut stream = match connect_or_spawn(socket) {
+            let mut stream = match connect_or_spawn(socket, allow_railed_spawn) {
                 Ok(s) => s,
                 Err(msg) => {
                     if explicit {
@@ -1471,7 +1739,7 @@ fn client_check(socket: &Path, args: &[String], explicit: bool) -> Option<ExitCo
                     return None;
                 }
             };
-            match send_check_request(&mut stream, &stamp, &cwd, stdout_color, stderr_color, args) {
+            match send_request(&mut stream, req, &stamp, &cwd, stdout_color, stderr_color, args) {
                 Ok((EXIT_STALE_BINARY, _, _)) if attempt == 0 => {
                     // Old daemon noticed binary mismatch and is exiting; wait briefly for socket unlink.
                     let deadline = Instant::now() + Duration::from_secs(2);
@@ -1690,5 +1958,41 @@ pub fn run_watch(args: &[String]) -> ExitCode {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_tight_rlimits;
+
+    #[test]
+    fn parse_tight_rlimits_detects_cpu_and_address_space_caps() {
+        let unlimited = "\
+Limit                     Soft Limit           Hard Limit           Units
+Max cpu time              unlimited            unlimited            seconds
+Max address space         unlimited            unlimited            bytes
+";
+        assert!(!parse_tight_rlimits(unlimited));
+
+        let cpu_capped = "\
+Limit                     Soft Limit           Hard Limit           Units
+Max cpu time              300                  300                  seconds
+Max address space         unlimited            unlimited            bytes
+";
+        assert!(parse_tight_rlimits(cpu_capped));
+
+        let as_capped_6gib = "\
+Limit                     Soft Limit           Hard Limit           Units
+Max cpu time              unlimited            unlimited            seconds
+Max address space         6442450944           6442450944           bytes
+";
+        assert!(parse_tight_rlimits(as_capped_6gib));
+
+        let as_generous_32gib = "\
+Limit                     Soft Limit           Hard Limit           Units
+Max cpu time              unlimited            unlimited            seconds
+Max address space         34359738368          34359738368          bytes
+";
+        assert!(!parse_tight_rlimits(as_generous_32gib));
     }
 }

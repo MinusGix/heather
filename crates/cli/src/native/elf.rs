@@ -59,12 +59,16 @@
 //! does, `add_nat` from the segment's start, so the emission's check compares
 //! the two by their arguments instead of evaluating each one's bits.
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use heather_elab::{function_ir_source, Elaborator};
+use heather_elab::{function_ir_source, Elaborator, LintProfile};
 use heather_cache::module_image::ImageFreshness;
 use heather_cli::{loader, semantic::SemanticSession};
 
-use super::{allocator, check_file, emission, labels, lowered, parts, refuse_assumptions, symbol_ok, verified, write_new};
+use super::{
+    allocator, answers, check_file_to, emission, labels, load_prefix_and_modules, lowered, parts,
+    refuse_assumptions, resolve_in, symbol_ok, verified, write_new, NativeDaemonCtx,
+};
 
 /// The I/O profile's file is at most this long (`io_elf_file`'s sixteen-bit
 /// size), its header included.
@@ -101,7 +105,68 @@ enum StackFrom {
     Segment,
 }
 
-pub(super) fn write(args: &[String]) -> Result<(), String> {
+struct LazyElfFork<'a> {
+    elab: &'a Elaborator,
+    fork: Option<Elaborator>,
+    probes_loaded: bool,
+    rooms_loaded: bool,
+    parts_loaded: Option<String>,
+    read_loaded: bool,
+}
+
+impl<'a> LazyElfFork<'a> {
+    fn new(elab: &'a Elaborator) -> Self {
+        Self { elab, fork: None, probes_loaded: false, rooms_loaded: false, parts_loaded: None, read_loaded: false }
+    }
+
+    fn ensure_probes(&mut self, probe: &str, probes: &str) -> Result<&mut Elaborator, String> {
+        let f = self.fork.get_or_insert_with(|| self.elab.fork());
+        if !self.probes_loaded {
+            f.elab_module_source(probe, probes).map_err(|e| e.render(probes))?;
+            self.probes_loaded = true;
+        }
+        Ok(f)
+    }
+
+    fn ensure_rooms(&mut self, probe: &str, probes: &str, reading: &str, text: &str) -> Result<&mut Elaborator, String> {
+        self.ensure_probes(probe, probes)?;
+        let f = self.fork.as_mut().unwrap();
+        if !self.rooms_loaded {
+            f.elab_module_source(reading, text).map_err(|e| e.render(text))?;
+            self.rooms_loaded = true;
+        }
+        Ok(f)
+    }
+
+    fn ensure_parts(&mut self, probe: &str, probes: &str, parts: &str, text: &str) -> Result<&mut Elaborator, String> {
+        self.ensure_probes(probe, probes)?;
+        let f = self.fork.as_mut().unwrap();
+        if self.parts_loaded.as_deref() != Some(parts) {
+            f.elab_module_source(parts, text).map_err(|e| e.render(text))?;
+            self.parts_loaded = Some(parts.to_string());
+            self.read_loaded = false;
+        }
+        Ok(f)
+    }
+
+    fn ensure_read(&mut self, probe: &str, probes: &str, parts: &str, parts_text: &str, read: &str, reads: &str) -> Result<&mut Elaborator, String> {
+        self.ensure_parts(probe, probes, parts, parts_text)?;
+        let f = self.fork.as_mut().unwrap();
+        if !self.read_loaded {
+            f.elab_module_source(read, reads).map_err(|e| e.render(reads))?;
+            self.read_loaded = true;
+        }
+        Ok(f)
+    }
+}
+
+pub(super) fn write_in(
+    cwd: &Path,
+    args: &[String],
+    daemon: Option<&NativeDaemonCtx<'_>>,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut output = None;
     let mut cache = None;
@@ -110,15 +175,18 @@ pub(super) fn write(args: &[String]) -> Result<(), String> {
     let mut kernel_workers = None;
     let mut world = None;
     let mut stack = StackFrom::System;
-    let mut search = vec![PathBuf::from("lib/std"), PathBuf::from("lib")];
+    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // `check`'s flag: replay images an earlier build wrote, as the
             // suite's stale lanes do everywhere else.
             "--accept-stale-images" => freshness = ImageFreshness::AcceptStale,
+            "--no-daemon" | "--daemon" => {}
+            "--socket" => { let _ = args.next(); }
+            _ if arg.starts_with("--socket=") => {}
             "-o" | "-L" | "--cache-dir" | "--timings" | "--world" => {
-                let value = PathBuf::from(args.next().ok_or_else(|| format!("{arg} needs a path"))?);
+                let value = resolve_in(cwd, Path::new(args.next().ok_or_else(|| format!("{arg} needs a path"))?));
                 match arg.as_str() {
                     "-o" => output = Some(value),
                     "-L" => { if !search.contains(&value) { search.push(value); } }
@@ -150,7 +218,11 @@ pub(super) fn write(args: &[String]) -> Result<(), String> {
     // `Tool` (`tr`), or the `Source` a `runtime fn` program publishes, by
     // its path (`tr_upper::source`); `main::source` when none is named
     // (docs/native/io-programs-design.md §5, D1).
-    let (source, symbol, output) = (Path::new(positional[0]), positional.get(1).copied().unwrap_or("main::source"), output.unwrap());
+    let (source, symbol, output) = (
+        resolve_in(cwd, Path::new(positional[0])),
+        positional.get(1).copied().unwrap_or("main::source"),
+        output.unwrap(),
+    );
     let path = symbol.contains("::");
     if !symbol.split("::").all(symbol_ok) {
         return Err("the source must be an identifier, or a path such as `main::source`".into());
@@ -165,37 +237,90 @@ pub(super) fn write(args: &[String]) -> Result<(), String> {
     // own closure (`docs/infrastructure/module-dag-design.md`), so the closure is all this
     // loads and its images are the ones every other process wrote.
     let _ = &world;
-    let sources = loader::load_with(source, &search, IMPORTS).map_err(|e| e.msg)?;
+    let (sources, source_hashes, base_len) = match daemon {
+        Some(d) => {
+            let mut scan = d.scan_cache.lock().unwrap();
+            loader::load_extra_then_cached(&source, &search, IMPORTS, Some(&mut scan)).map_err(|e| e.msg)?
+        }
+        None => loader::load_extra_then_cached(&source, &search, IMPORTS, None).map_err(|e| e.msg)?,
+    };
     let canonical = source.canonicalize().map_err(|e| format!("{}: {e}", source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the source is not in its own closure")?.name.clone();
-    let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
-    elab.set_kernel_workers(
-        kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
-    );
-    // As `compile-x86`'s: the library's modules, each read-back and the
-    // certificate's declarations each get a row, with what each raised the
-    // process's peak memory by.
-    if let Some(path) = &timings {
+
+    let (cache_scope, verdicts): (Option<PathBuf>, Option<Arc<heather_cache::Cache>>) = match (&cache, daemon) {
+        (Some(dir), Some(d)) => {
+            let (scope, store) = (d.open_cache)(dir, err);
+            (Some(scope), Some(store))
+        }
+        (Some(dir), None) => {
+            let (store, rejected) = heather_cache::Cache::open(dir.clone());
+            if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+                let _ = writeln!(err, "{msg}");
+            }
+            (None, Some(Arc::new(store)))
+        }
+        (None, _) => (None, None),
+    };
+    let gate: Arc<dyn heather_elab::gate::KernelGate> = match (&verdicts, daemon) {
+        (Some(store), _) => Arc::clone(store) as Arc<dyn heather_elab::gate::KernelGate>,
+        (None, Some(d)) => Arc::new(d.in_process_cache.fork()),
+        (None, None) => Arc::new(heather_cache::Cache::in_process()),
+    };
+
+    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+    let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
+        .iter()
+        .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+        .collect();
+    let keys: Vec<(String, [u8; 32])> = sources
+        .iter()
+        .zip(source_hashes.iter())
+        .map(|(m, &h)| (m.name.clone(), h))
+        .collect();
+
+    let (mut elab, mut session, run_scope) = if let Some(path) = &timings {
+        let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
+        elab.set_kernel_workers(
+            kernel_workers.or_else(heather_elab::kernel_workers_from_env).unwrap_or(heather_elab::DEFAULT_KERNEL_WORKERS),
+        );
         elab.enable_item_timings();
         heather_elab::stats::live_table(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if elab.kernel_workers() == 1 { elab.enable_value_metrics(); }
-    }
-    let run_scope = timings.as_ref().map(|_| heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
-    let verdicts = cache.as_ref().map(|dir| {
-        let (store, rejected) = heather_cache::Cache::open(dir.clone());
-        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-            eprintln!("{msg}");
+        let run_scope = Some(heather_elab::stats::scope(heather_elab::stats::ScopeKind::Run, "", ""));
+        elab.set_gate(Arc::clone(&gate));
+        let mut session = SemanticSession::new(cache.clone()).with_freshness(freshness);
+        for (module, profile, _) in &to_load {
+            check_file_to(&mut elab, &mut session, module, *profile, err)?;
         }
-        std::sync::Arc::new(store)
-    });
-    // Without a directory, the verdicts of this process alone
-    // (`Cache::in_process`).
-    let gate = verdicts.clone().unwrap_or_else(|| std::sync::Arc::new(heather_cache::Cache::in_process()));
-    elab.set_gate(gate as std::sync::Arc<dyn heather_elab::gate::KernelGate>);
-    let mut session = SemanticSession::new(cache).with_freshness(freshness);
-    for module in &sources {
-        check_file(&mut elab, &mut session, module)?;
-    }
+        (elab, session, run_scope)
+    } else {
+        let (elab, session) = load_prefix_and_modules(
+            daemon,
+            cache.as_deref(),
+            &cache_scope,
+            freshness,
+            kernel_workers,
+            Arc::clone(&gate),
+            &to_load,
+            &keys,
+            base_len,
+            err,
+        )?;
+        (elab, session, None)
+    };
+
+    let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
+    let stack_key = match stack { StackFrom::System => "system", StackFrom::Segment => "segment" };
+    let mut elf_answers = if both_allocators {
+        answers::ElfAnswers::disabled()
+    } else {
+        answers::ElfAnswers::new(
+            cache.as_deref(),
+            sources.iter().map(|m| (m.name.as_str(), m.src.as_str())),
+            symbol,
+            stack_key,
+        )
+    };
 
     // The program and its bytes, read on forks: a misreading is not a
     // hazard, since the kernel checks every literal below; it is a refusal.
@@ -205,33 +330,39 @@ pub(super) fn write(args: &[String]) -> Result<(), String> {
     let probe = format!("{p}_probe");
     // A builder's tool (`Tool`, native_build) is lowered a part at a time
     // (`parts`); any other source is read as a literal whole.
-    let tool_probe = format!("{p}_tool");
-    let tool_text = format!("import {root};\n{imports}\nfn {p}_is_tool() → Tool {{ {symbol}() }}\n\
-        fn {p}_whole() → Nat {{ {symbol}().opened(0).procedures.len() + {symbol}().opened(0).functions.len() }}\n");
-    let mut tool_fork = elab.fork();
-    let is_tool = !path && tool_fork.elab_module_source(&tool_probe, &tool_text).is_ok();
-    // A tool with procedures, or one that calls functions of its program
-    // (`call`, native_build), is lowered whole, as a literal like any
-    // source: the part-at-a-time lowering (`parts`) walks `main` only.
-    let in_parts = is_tool && function_ir_source::evaluate_number(&tool_fork, &format!("{tool_probe}::{p}_whole")).map_err(|e| format!("`{symbol}` (procedures): {e}"))? == 0;
-    drop(tool_fork);
+    let (is_tool, in_parts) = if let Some(&[t, ip]) = elf_answers.get("tool_flags") {
+        (t != 0, ip != 0)
+    } else {
+        let tool_probe = format!("{p}_tool");
+        let tool_text = format!("import {root};\n{imports}\nfn {p}_is_tool() → Tool {{ {symbol}() }}\n\
+            fn {p}_whole() → Nat {{ {symbol}().opened(0).procedures.len() + {symbol}().opened(0).functions.len() }}\n");
+        let mut tool_fork = elab.fork();
+        let is_tool = !path && tool_fork.elab_module_source(&tool_probe, &tool_text).is_ok();
+        let in_parts = is_tool && function_ir_source::evaluate_number(&tool_fork, &format!("{tool_probe}::{p}_whole")).map_err(|e| format!("`{symbol}` (procedures): {e}"))? == 0;
+        drop(tool_fork);
+        elf_answers.record("tool_flags", vec![u64::from(is_tool), u64::from(in_parts)]);
+        (is_tool, in_parts)
+    };
     let source = if is_tool { format!("{symbol}().source()") } else if path { symbol.to_string() } else { format!("{symbol}()") };
     let (src, lowered, lowered_is, shapes) = if in_parts {
-        let stated = tool_parts(&elab, p, symbol, &root, &imports)?;
+        let stated = tool_parts(&elab, p, symbol, &root, &imports, &mut elf_answers)?;
         (format!("{p}_lowered"), stated.defs, stated.theorems, Some(stated.shapes))
     } else {
-        // The source as a literal, read on a fork, and compiled in its place:
-        // every probe and statement below names the source, and a builder's
-        // lowering would otherwise be evaluated again in each.
-        let spelling = format!("{p}_spelling");
-        let spelling_text = format!("import {root};\n{imports}\nfn {p}_spelled() → List<Nat> {{ {source}.spelled() }}\n");
-        let mut fork = elab.fork();
-        fork.elab_module_source(&spelling, &spelling_text).map_err(|e| e.render(&spelling_text))?;
-        let spelled = {
-            let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, &spelling, &format!("{p}_spelled"));
-            function_ir_source::evaluate_numbers(&fork, &format!("{spelling}::{p}_spelled")).map_err(|e| format!("`{symbol}` (spelled): {e}"))?
+        let spelled = if let Some(cached) = elf_answers.get("spelled") {
+            cached.to_vec()
+        } else {
+            let spelling = format!("{p}_spelling");
+            let spelling_text = format!("import {root};\n{imports}\nfn {p}_spelled() → List<Nat> {{ {source}.spelled() }}\n");
+            let mut fork = elab.fork();
+            fork.elab_module_source(&spelling, &spelling_text).map_err(|e| e.render(&spelling_text))?;
+            let spelled = {
+                let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, &spelling, &format!("{p}_spelled"));
+                function_ir_source::evaluate_numbers(&fork, &format!("{spelling}::{p}_spelled")).map_err(|e| format!("`{symbol}` (spelled): {e}"))?
+            };
+            drop(fork);
+            elf_answers.record("spelled", spelled.clone());
+            spelled
         };
-        drop(fork);
         match lowered::literal(p, &spelled).map_err(|e| format!("`{symbol}` did not read back: {e}"))? {
             Some((text, shapes)) => {
                 let theorem = format!("theorem {p}_lowered_is(): {source} = {p}_lowered() {{ refl }}\n");
@@ -247,11 +378,6 @@ pub(super) fn write(args: &[String]) -> Result<(), String> {
     let homes = format!("{p}_homes()");
     // Each procedure's own placement (`Source::bodies`), by name.
     let frames = format!("{p}_frames()");
-    // The layout by name, a literal (`layout_literal`): every statement of
-    // the emission names it, and `Source::layout` walks the program for its
-    // word count and filters the register pools by the homes, which each
-    // declaration of the certificate otherwise did again
-    // (issues/native-certificate-layout-per-item.md).
     let layout = format!("{p}_layout()");
     let entry = format!("{src}().entry({LOW}, {homes}, {frames})");
     let probes = format!("import {root};\n{imports}{lowered}
@@ -268,50 +394,45 @@ fn {p}_plan_row(plan: List<Place>) → List<Nat> {{ Cons(plan.len(), plan.map({p
 fn {p}_plans(functions: List<Function>) → List<Nat> {{ match functions {{ Nil => [], Cons(last, earlier) => {p}_plans(earlier) ++ {p}_plan_row(last.plan()) }} }}
 fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
 ");
-    let mut fork = elab.fork();
-    fork.elab_module_source(&probe, &probes).map_err(|e| e.render(&probes))?;
+    let mut lazy = LazyElfFork::new(&elab);
     let numbers = |fork: &Elaborator, module: &str, name: &str| {
         let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, module, name);
         function_ir_source::evaluate_numbers(fork, &format!("{module}::{name}")).map_err(|e| format!("`{symbol}` ({name}): {e}"))
     };
-    let [laid, limit] = numbers(&fork, &probe, &format!("{p}_room"))?[..] else {
+    let read_probe = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+        if let Some(cached) = elf_answers.get(tag) {
+            return Ok(cached.to_vec());
+        }
+        let f = lazy.ensure_probes(&probe, &probes)?;
+        let out = numbers(f, &probe, name)?;
+        elf_answers.record(tag, out.clone());
+        Ok(out)
+    };
+    let [laid, limit] = read_probe(&mut lazy, &mut elf_answers, "room", &format!("{p}_room"))?[..] else {
         return Err(format!("`{symbol}`'s layout did not read back"));
     };
-    let sizes = numbers(&fork, &probe, &format!("{p}_sizes"))?;
-    // The words' homes, from the greedy allocator (`Source::homes`,
-    // native_alloc), spelled: the compile checks them, so the allocator is
-    // run once, here, and never by the kernel. Over a literal source it runs
-    // in Rust (`allocator`), the same steps on the literal read back: on the
-    // fork every value it forced was kept until the read returned, and its
-    // memory grew with the tool past the rail. `HEATHER_ELF_ALLOCATOR=both`
-    // runs the fork's too and refuses unless they agree.
-    let on_fork = |fork: &Elaborator| numbers(fork, &probe, &format!("{p}_homes_spelled"));
-    let in_rust = if lowered.is_empty() { None } else { allocator::homes_spelled(&numbers(&fork, &probe, &format!("{p}_lowered_spelled"))?) };
-    if let Some(ours) = &in_rust && std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both") && on_fork(&fork)? != *ours {
-        return Err(format!("`{symbol}`'s homes from native_alloc and from write-elf's allocator differ"));
+    let sizes = read_probe(&mut lazy, &mut elf_answers, "sizes", &format!("{p}_sizes"))?;
+    let in_rust = if lowered.is_empty() {
+        None
+    } else {
+        allocator::homes_spelled(&read_probe(&mut lazy, &mut elf_answers, "lowered_spelled", &format!("{p}_lowered_spelled"))?)
+    };
+    if let Some(ours) = &in_rust && both_allocators {
+        let f = lazy.ensure_probes(&probe, &probes)?;
+        if numbers(f, &probe, &format!("{p}_homes_spelled"))? != *ours {
+            return Err(format!("`{symbol}`'s homes from native_alloc and from write-elf's allocator differ"));
+        }
     }
-    // The program a part at a time, each read on its own, so a read holds
-    // one part's values and not the program's.
-    let [first, procedures, functions] = numbers(&fork, &probe, &format!("{p}_first"))?[..] else {
+    let [first, procedures, functions] = read_probe(&mut lazy, &mut elf_answers, "first", &format!("{p}_first"))?[..] else {
         return Err(format!("`{symbol}`'s procedures did not read back"));
     };
-    let bodies = if procedures > 0 { numbers(&fork, &probe, &format!("{p}_bodies"))? } else { Vec::new() };
-    // Each procedure's frame and homes, from the allocator (`Source::bodies`,
-    // native_compile): a proposal the compile checks, a procedure at a time
-    // (`Procedure::fits`).
-    let frames_spelled = if procedures > 0 { numbers(&fork, &probe, &format!("{p}_frames_spelled"))? } else { Vec::new() };
-    let plan = emission::plan(p, &format!("{src}().main"), &entry, &layout, &numbers(&fork, &probe, &format!("{p}_shape"))?,
+    let bodies = if procedures > 0 { read_probe(&mut lazy, &mut elf_answers, "bodies", &format!("{p}_bodies"))? } else { Vec::new() };
+    let frames_spelled = if procedures > 0 { read_probe(&mut lazy, &mut elf_answers, "frames_spelled", &format!("{p}_frames_spelled"))? } else { Vec::new() };
+    let shape_nums = read_probe(&mut lazy, &mut elf_answers, "shape", &format!("{p}_shape"))?;
+    let plan = emission::plan(p, &format!("{src}().main"), &entry, &layout, &shape_nums,
         first, (procedures > 0 || functions > 0).then_some(emission::CallsOf { src: &src, homes: &homes, shapes: &bodies, functions: usize::try_from(functions).map_err(|_| format!("`{symbol}`'s functions did not read back"))? }))?;
-    // Where the values of the functions the source calls go, from the
-    // function compiler's heuristic (`plan_program`,
-    // function_ir_lower_calls), spelled: a proposal the functions' lowering
-    // checks (`Prog::links`), so the heuristic runs once, here.
-    // Each function's plan arrives after its length, the first function's
-    // first, as `plan_program` orders them: the places are the plans one
-    // after another, and a function's saves and call slots are what its
-    // plan begins by saying (`placement_saves`, `placement_slots`).
     let (places, rooms) = if functions == 0 { (None, None) } else {
-        let rows = numbers(&fork, &probe, &format!("{p}_places"))?;
+        let rows = read_probe(&mut lazy, &mut elf_answers, "places", &format!("{p}_places"))?;
         let malformed = || format!("`{symbol}`'s functions' placement did not read back");
         let (mut places, mut slots, mut saves) = (Vec::new(), Vec::new(), Vec::new());
         let mut at = &rows[..];
@@ -334,22 +455,21 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
             }
             at = &more[len..];
         }
-        // The room table those plans ask for: each function's frame as its
-        // plan sizes it and its callees' rooms below (`program_rooms_by`),
-        // read once and spelled. It is the table the functions are emitted
-        // under and the stack bound reads (`Homes::room_table`); the
-        // default is every function saving all six registers.
         let list = |values: &[u64]| values.iter().map(u64::to_string).collect::<Vec<_>>().join(", ");
-        let reading = format!("{p}_rooms_probe");
-        let text = format!("import {root};\n{imports}import {probe};\nfn {p}_rooms() → List<Nat> {{ program_rooms_by({src}().functions, λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f)) }}\n",
-            list(&slots), list(&saves));
-        fork.elab_module_source(&reading, &text).map_err(|e| e.render(&text))?;
-        let table = numbers(&fork, &reading, &format!("{p}_rooms"))?;
+        let table = if let Some(cached) = elf_answers.get("rooms") {
+            cached.to_vec()
+        } else {
+            let reading = format!("{p}_rooms_probe");
+            let text = format!("import {root};\n{imports}import {probe};\nfn {p}_rooms() → List<Nat> {{ program_rooms_by({src}().functions, λ (f: Nat) => rooms_at([{}], f), λ (f: Nat) => rooms_at([{}], f)) }}\n",
+                list(&slots), list(&saves));
+            let f = lazy.ensure_rooms(&probe, &probes, &reading, &text)?;
+            let table = numbers(f, &reading, &format!("{p}_rooms"))?;
+            elf_answers.record("rooms", table.clone());
+            table
+        };
         (Some(format!("[{}]", places.join(", "))), Some(format!("[{}]", list(&table))))
     };
-    // The parts over the homes, and the check's verdict on them. The refusal
-    // here: once this module is elaborated, the fork reads only its names.
-    let state = |fork: &mut Elaborator, parts: &str, spelled: &[u64]| -> Result<(String, Vec<u64>), String> {
+    let build_parts_state = |spelled: &[u64]| -> Result<(String, String), String> {
         let homes_def = format!("fn {homes} → Homes {{ {} }}\n{}fn {layout} → Layout {{ {} }}\n{}",
             homes_literal(spelled, places.as_deref(), rooms.as_deref()).ok_or_else(|| format!("`{symbol}`'s homes did not read back"))?,
             frames_literal(&frames, &homes, &frames_spelled).ok_or_else(|| format!("`{symbol}`'s procedures' placements did not read back"))?,
@@ -360,57 +480,84 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
             fn {p}_live_sets() → List<Nat> {{ {src}().checked_spelled({homes}) }}\n\
             fn {p}_need() → List<Nat> {{ [{src}().need({homes}, {frames})] }}\n\
             fn {p}_level_cost() → List<Nat> {{ [{src}().levels, {src}().room_top({homes}, {frames}, {src}().levels) - {src}().room_top({homes}, {frames}, {src}().levels - 1)] }}\n", plan.text);
-        fork.elab_module_source(parts, &text).map_err(|e| e.render(&text))?;
-        Ok((homes_def, numbers(fork, parts, &format!("{p}_allocation"))?))
+        Ok((homes_def, text))
     };
     let mut parts = format!("{p}_parts");
-    let first = match &in_rust { Some(ours) => ours.clone(), None => on_fork(&fork)? };
-    let (mut homes_def, mut allocation) = state(&mut fork, &parts, &first)?;
-    // `Greedy::assign`'s fallback: a colouring the check refuses gives way
-    // to every word in its slot, which is the fork's answer then
-    // (`Homes::or_else`).
+    let first_homes = match &in_rust {
+        Some(ours) => ours.clone(),
+        None => read_probe(&mut lazy, &mut elf_answers, "homes_spelled", &format!("{p}_homes_spelled"))?,
+    };
+    let (mut homes_def, mut parts_text) = build_parts_state(&first_homes)?;
+    let mut allocation = if let Some(cached) = elf_answers.get("allocation") {
+        cached.to_vec()
+    } else {
+        let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+        let alloc = numbers(f, &parts, &format!("{p}_allocation"))?;
+        elf_answers.record("allocation", alloc.clone());
+        alloc
+    };
     if !allocation.is_empty() && in_rust.is_some() {
         parts = format!("{p}_parts_slotted");
-        let slotted = on_fork(&fork)?;
-        (homes_def, allocation) = state(&mut fork, &parts, &slotted)?;
+        let slotted = read_probe(&mut lazy, &mut elf_answers, "homes_spelled", &format!("{p}_homes_spelled"))?;
+        (homes_def, parts_text) = build_parts_state(&slotted)?;
+        allocation = if let Some(cached) = elf_answers.get("allocation_slotted") {
+            cached.to_vec()
+        } else {
+            let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+            let alloc = numbers(f, &parts, &format!("{p}_allocation"))?;
+            elf_answers.record("allocation_slotted", alloc.clone());
+            alloc
+        };
     }
-    // Homes the check refuses are refused here, by reason, and not by the
-    // kernel at the certificate: the parts emit whatever the homes say.
     if !allocation.is_empty() {
         return Err(refused(symbol, &allocation));
     }
-    let live_sets = numbers(&fork, &parts, &format!("{p}_live_sets"))?;
-    // The stack the program needs under this placement (`Source::need`),
-    // and the segment: the layout's size and, with `--stack segment`, the
-    // program's own stack past it, in whole pages, which the theorem takes
-    // only up to the profile's limit.
-    let [room] = numbers(&fork, &parts, &format!("{p}_need"))?[..] else {
+    let read_part = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+        if let Some(cached) = elf_answers.get(tag) {
+            return Ok(cached.to_vec());
+        }
+        let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+        let out = numbers(f, &parts, name)?;
+        elf_answers.record(tag, out.clone());
+        Ok(out)
+    };
+    let live_sets = read_part(&mut lazy, &mut elf_answers, "live_sets", &format!("{p}_live_sets"))?;
+    let [room] = read_part(&mut lazy, &mut elf_answers, "need", &format!("{p}_need"))?[..] else {
         return Err(format!("`{symbol}`'s stack room did not read back"));
     };
-    // A budget the program states (`runtime(stack := b)`, published as
-    // `main::stack` beside `main::source`): it is compiled within it, which
-    // the certificate states, or refused here, saying what a level costs
-    // under this placement (docs/native/runtime-fn-recursion-design.md §4.1).
     let owner = symbol.strip_suffix("::source").filter(|_| path);
     let budget = match owner {
         None => None,
         Some(owner) => {
-            let reading = format!("{p}_budget_probe");
-            let text = format!("import {root};\nfn {p}_budget() → List<Nat> {{ [{owner}::stack] }}\n");
-            let mut probing = elab.fork();
-            match probing.elab_module_source(&reading, &text) {
-                Err(_) => None,
-                Ok(_) => match numbers(&probing, &reading, &format!("{p}_budget"))?[..] {
-                    [b] => Some((owner, b)),
-                    _ => return Err(format!("`{owner}::stack` did not read back")),
-                },
+            if let Some(cached) = elf_answers.get("budget") {
+                match cached {
+                    [1, b] => Some((owner, *b)),
+                    _ => None,
+                }
+            } else {
+                let reading = format!("{p}_budget_probe");
+                let text = format!("import {root};\nfn {p}_budget() → List<Nat> {{ [{owner}::stack] }}\n");
+                let mut probing = elab.fork();
+                let res = match probing.elab_module_source(&reading, &text) {
+                    Err(_) => None,
+                    Ok(_) => match numbers(&probing, &reading, &format!("{p}_budget"))?[..] {
+                        [b] => Some((owner, b)),
+                        _ => return Err(format!("`{owner}::stack` did not read back")),
+                    },
+                };
+                elf_answers.record(
+                    "budget",
+                    match res { Some((_, b)) => vec![1, b], None => vec![0] },
+                );
+                res
             }
         }
     };
     if let Some((owner, b)) = budget
         && room > b
     {
-        let [levels, level] = numbers(&fork, &parts, &format!("{p}_level_cost"))?[..] else {
+        let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+        let [levels, level] = numbers(f, &parts, &format!("{p}_level_cost"))?[..] else {
             return Err(format!("`{symbol}`'s cost a level did not read back"));
         };
         return Err(format!("`{owner}` needs {room} bytes of stack under this placement, past its budget `stack := {b}`: \
@@ -433,85 +580,87 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
         if width == 64 && region.contains(&n) { format!("{LOW}.add_nat({})", n - DATA) }
         else { format!("@bitvec::BitVec::ofNat({width}, {n})") }
     };
-    let plain = numbers(&fork, &parts, &format!("{p}_plain"))?;
-    // The reads of the parts in sessions that share what they force
-    // (`function_ir_source::read_sharing`): a part's statement, its
-    // live-out set and what is known as it starts are each spelled from its
-    // parent's, and a read on its own works every one of them out from the
-    // root again, which was most of what the reads cost
-    // (issues/native-tool-compile-attribution.md).
+    let plain = read_part(&mut lazy, &mut elf_answers, "plain", &format!("{p}_plain"))?;
     let shared = |reads: &function_ir_source::Reads<'_, '_>, name: &str| {
         let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, &parts, name);
         reads.numbers(&format!("{parts}::{name}")).map_err(|e| format!("`{symbol}` ({name}): {e}"))
     };
-    // With them each part's live-out set, to state as a literal: spelled
-    // from its parent's, a part's set is otherwise worked out again from
-    // the root in every declaration of the certificate that reads it, which
-    // for a part deep in nested loops is past one declaration's fuel
-    // (`native_heap_tools`' tac and sort,
-    // docs/native/native-heap-arena-design.md §3). From a literal parent the
-    // kernel checks a part's set in one step down the tree: the joins
-    // (`Stmt::emits_then_of` and its siblings) compare it with its spelling
-    // over the parent's literal.
     enum Got { Set(Vec<u64>), Items(emission::Reading) }
     let order = emission::reads(p, &plan);
-    let got = function_ir_source::read_sharing(&fork, order.len(), |reads, i| match &order[i] {
-        emission::Read::Live(name) => shared(reads, name).map(Got::Set),
-        emission::Read::Items(r) => {
-            let (name, whole) = plan.reads.get(*r).zip(plan.whole.get(*r)).ok_or_else(|| format!("`{symbol}`'s parts did not read back in order"))?;
-            match emission::Reading::of(&shared(reads, name)?, *whole, &address)? {
-                Some(reading) => Ok(Got::Items(reading)),
-                None => Err(refused(symbol, &numbers(&fork, &parts, &format!("{p}_refusal"))?)),
+    let all_order_cached = (0..order.len()).all(|i| elf_answers.get(&format!("ord:{i}")).is_some());
+    let got: Vec<Got> = if all_order_cached {
+        let mut out_got = Vec::with_capacity(order.len());
+        for (i, item) in order.iter().enumerate() {
+            let nums = elf_answers.get(&format!("ord:{i}")).unwrap().to_vec();
+            match item {
+                emission::Read::Live(_) => out_got.push(Got::Set(nums)),
+                emission::Read::Items(r) => {
+                    let (_, whole) = plan.reads.get(*r).zip(plan.whole.get(*r)).ok_or_else(|| format!("`{symbol}`'s parts did not read back in order"))?;
+                    match emission::Reading::of(&nums, *whole, &address)? {
+                        Some(reading) => out_got.push(Got::Items(reading)),
+                        None => {
+                            let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+                            return Err(refused(symbol, &numbers(f, &parts, &format!("{p}_refusal"))?));
+                        }
+                    }
+                }
             }
         }
-    })?;
+        out_got
+    } else {
+        let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+        let raw_order: Vec<Vec<u64>> = function_ir_source::read_sharing(f, order.len(), |reads, i| match &order[i] {
+            emission::Read::Live(name) => shared(reads, name),
+            emission::Read::Items(r) => {
+                let (name, _) = plan.reads.get(*r).zip(plan.whole.get(*r)).ok_or_else(|| format!("`{symbol}`'s parts did not read back in order"))?;
+                shared(reads, name)
+            }
+        })?;
+        let mut out_got = Vec::with_capacity(order.len());
+        for (i, (item, nums)) in order.iter().zip(raw_order).enumerate() {
+            elf_answers.record(format!("ord:{i}"), nums.clone());
+            match item {
+                emission::Read::Live(_) => out_got.push(Got::Set(nums)),
+                emission::Read::Items(r) => {
+                    let (_, whole) = plan.reads.get(*r).zip(plan.whole.get(*r)).ok_or_else(|| format!("`{symbol}`'s parts did not read back in order"))?;
+                    match emission::Reading::of(&nums, *whole, &address)? {
+                        Some(reading) => out_got.push(Got::Items(reading)),
+                        None => return Err(refused(symbol, &numbers(f, &parts, &format!("{p}_refusal"))?)),
+                    }
+                }
+            }
+        }
+        out_got
+    };
     let (mut sets, mut readings) = (Vec::new(), Vec::with_capacity(plan.reads.len()));
     for read in got {
         match read { Got::Set(set) => sets.push(set), Got::Items(reading) => readings.push(reading) }
     }
     let mut plan = plan;
     plan.text = emission::live_literals(p, &plan.text, &sets)?;
-    // The literal in stretches, each its own definition on the one before,
-    // cut too wherever a statement of the emission starts or ends.
     let emission::Stated { theorems: statements, items, lens, mut cuts, spans, calls } = emission::state(p, &entry, &layout, plan, &plain, readings, shapes.as_deref().map(|shapes| emission::Inits { src: &src, homes: &homes, frames: &frames, shapes }),
         emission::Checks { src: &src, homes: &homes, frames: &frames, sets: &live_sets })?;
     let length = lens.iter().sum::<u64>() as usize;
-    // The entry code in front of the program: what provides its stack.
     let from = match stack { StackFrom::System => "FromSystem", StackFrom::Segment => "FromSegment" };
     let enter_code = format!("{src}().entry_bytes({from}, {homes}, {frames})");
-    // The system's stack is touched a page of the room at a time: nineteen
-    // bytes to enter, sixteen a touch, three to leave (`stack_touched_entry`,
-    // linux_x86_64_stack_growth). The length is checked against the bytes
-    // read back.
     let enter_len = match stack { StackFrom::System => 22 + 16 * room.div_ceil(PAGE) as usize, StackFrom::Segment => 13 };
     let total = enter_len + length;
     if HEADER + total > MAX_FILE {
         return Err(format!("`{symbol}` compiles to {total} bytes, past the profile's {MAX_FILE} with its header"));
     }
     if let Some(why) = layout_refusal(&items, &lens) {
-        // The compile's own reason first, where it has one: functions that
-        // do not link (`Prog::links`) leave the calls of them with no label
-        // to go to, and the reason is theirs, not the layout's.
-        let reason = numbers(&fork, &parts, &format!("{p}_refusal"))?;
+        let f = lazy.ensure_parts(&probe, &probes, &parts, &parts_text)?;
+        let reason = numbers(f, &parts, &format!("{p}_refusal"))?;
         if !reason.is_empty() { return Err(refused(symbol, &reason)); }
         return Err(format!("`{symbol}` is refused: the program's labels did not lay out ({why})"));
     }
     let pieces = verified::cut_pieces(&lens, PIECE);
-    // The literal cut where each piece's window ends too, so the window and
-    // the pass up to it are definitions.
     cuts.extend(labels::piece_cuts(&pieces, items.len()));
     let code = emission::code(p, &items, &cuts);
     let offsets = labels::offsets(&lens);
     let table = labels::table(p, &items, &offsets);
-    // The header names the file's length and where its note is: the note's
-    // length is read with the header, and stated in the certificate as the
-    // number read (`header_of`).
     let contract = format!("{src}().contract({from}, {size}, {homes}, {frames})");
     let header_of = |note_len: &str| format!("io_elf_header(BitVec::ofNat(288 + ({total} + {note_len})), BitVec::ofNat((288 + ({total} + {note_len})).shr(8)), {size}, 288 + {total}, {note_len})");
-    // The bytes: a part's as its read gave them, the items' around parts
-    // read on the same fork, and every jump's displacement written here,
-    // now that the labels are laid out (`labels::link`). So only the
-    // certificate elaborates the literal, and its table.
     let (byte_text, byte_reads) = emission::byte_reads(p, &spans);
     let reads = format!("import {root};\nimport {parts};\n{imports}\n{byte_text}\
         fn {p}_header_numbers() → List<Nat> {{ {}.map(λ (b: BitVec(8)) => b.toNat()) }}\n\
@@ -520,7 +669,15 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
         fn {p}_enter_numbers() → List<Nat> {{ {enter_code}.map(λ (b: BitVec(8)) => b.toNat()) }}\n\
         fn {p}_contract_numbers() → List<Nat> {{ {contract}.spelled() }}\n", header_of(&format!("{contract}.note().len()")));
     let read = format!("{p}_read");
-    fork.elab_module_source(&read, &reads).map_err(|e| e.render(&reads))?;
+    let read_out = |lazy: &mut LazyElfFork<'_>, elf_answers: &mut answers::ElfAnswers, tag: &str, name: &str| -> Result<Vec<u64>, String> {
+        if let Some(cached) = elf_answers.get(tag) {
+            return Ok(cached.to_vec());
+        }
+        let f = lazy.ensure_read(&probe, &probes, &parts, &parts_text, &read, &reads)?;
+        let out = numbers(f, &read, name)?;
+        elf_answers.record(tag, out.clone());
+        Ok(out)
+    };
     let byte = |n: u64| u8::try_from(n).map_err(|_| "a byte above 255".to_string());
     let mut bytes = vec![0u8; length];
     let mut place = |items: std::ops::Range<usize>, read: &[u8]| {
@@ -535,22 +692,17 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
         if let Some(read) = &span.bytes { place(span.start..span.start + span.count, read)?; }
     }
     for (name, items) in &byte_reads {
-        place(items.clone(), &numbers(&fork, &read, name)?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?)?;
+        let tag = format!("byte:{name}");
+        place(items.clone(), &read_out(&mut lazy, &mut elf_answers, &tag, name)?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?)?;
     }
     labels::link(&items, &offsets, &mut bytes).map_err(|why| format!("`{symbol}`'s bytes did not read back: {why}"))?;
-    let head = numbers(&fork, &read, &format!("{p}_header_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
-    let enter = numbers(&fork, &read, &format!("{p}_enter_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
-    // What the file presumes of the system, as the library lists and words
-    // it (`Contract::lines`, `Contract::lines_text`, native_contract): the
-    // lines by name for the certificate, their text to print below, and the
-    // note the file carries, which the certificate states is the contract's
-    // (`<p>_note_is`). So what is printed and what is embedded are what the
-    // kernel checked.
-    let presumed = presumes(&numbers(&fork, &read, &format!("{p}_contract_numbers"))?).ok_or_else(|| format!("`{symbol}`'s contract did not read back"))?;
-    let printed = String::from_utf8(numbers(&fork, &read, &format!("{p}_lines_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?)
+    let head = read_out(&mut lazy, &mut elf_answers, "header", &format!("{p}_header_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
+    let enter = read_out(&mut lazy, &mut elf_answers, "enter", &format!("{p}_enter_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
+    let presumed = presumes(&read_out(&mut lazy, &mut elf_answers, "contract", &format!("{p}_contract_numbers"))?).ok_or_else(|| format!("`{symbol}`'s contract did not read back"))?;
+    let printed = String::from_utf8(read_out(&mut lazy, &mut elf_answers, "lines", &format!("{p}_lines_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?)
         .map_err(|_| format!("`{symbol}`'s contract did not read back as text"))?;
-    let note = numbers(&fork, &read, &format!("{p}_note_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
-    drop(fork);
+    let note = read_out(&mut lazy, &mut elf_answers, "note", &format!("{p}_note_numbers"))?.into_iter().map(byte).collect::<Result<Vec<u8>, String>>()?;
+    drop(lazy);
     if enter.len() != enter_len {
         return Err("the entry code did not read back".into());
     }
@@ -734,16 +886,25 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     }
     write_new(&unchecked, text.as_bytes())?;
-    eprintln!("checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
-    let checked = check_file(&mut elab, &mut session, &loader::Module {
-        name: format!("{p}_certificate"),
-        path: unchecked.clone(),
-        src: text.clone(),
-    });
+    let _ = writeln!(err, "checking `{symbol}`'s compile and its {} bytes in {}", file.len(), unchecked.display());
+    let checked = check_file_to(
+        &mut elab,
+        &mut session,
+        &loader::Module {
+            name: format!("{p}_certificate"),
+            path: unchecked.clone(),
+            src: text.clone(),
+        },
+        LintProfile::Default,
+        err,
+    );
     drop(run_scope);
-    if let Some(store) = verdicts {
-        if let Err(err) = store.save() {
-            eprintln!("cache: could not write verdicts: {err}");
+    if let (Some(store), Some(dir)) = (&verdicts, &cache) {
+        match (daemon, &cache_scope) {
+            (Some(d), Some(scope)) => (d.save_cache)(dir, scope, store, err),
+            _ => if let Err(e) = store.save() {
+                let _ = writeln!(err, "cache: could not write verdicts: {e}");
+            },
         }
     }
     // Before the refusal, which is the build worth attributing.
@@ -753,21 +914,24 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
     }
     checked?;
     refuse_assumptions(&elab, &format!("{p}_certificate"), &unchecked)?;
+    if let Err(e) = elf_answers.save() {
+        let _ = writeln!(err, "cache: could not write the reads' answers: {e}");
+    }
     write_new(&certificate, text.as_bytes())?;
     std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
     write_executable(&output, &file)?;
-    println!("{}: {} bytes and a {size}-byte data segment, `{symbol}` compiled into the I/O profile's ELF as the kernel checked it",
+    let _ = writeln!(out, "{}: {} bytes and a {size}-byte data segment, `{symbol}` compiled into the I/O profile's ELF as the kernel checked it",
         output.display(), file.len());
-    println!("stack: {}", match stack {
+    let _ = writeln!(out, "stack: {}", match stack {
         StackFrom::System => format!("the system's, {room} bytes of it below the entry stack pointer, touched a page at a time as the program starts"),
         StackFrom::Segment => format!("the program's own, {room} bytes of its data segment"),
     });
-    println!("`{symbol}` presumes of the system that runs it:");
+    let _ = writeln!(out, "`{symbol}` presumes of the system that runs it:");
     for line in printed.lines() {
-        println!("  {line}");
+        let _ = writeln!(out, "  {line}");
     }
-    println!("the file carries these lines as an ELF note (`readelf -n`, `strings`): the compiler's claim, which the certificate is what verifies");
-    println!("certificate: {}", certificate.display());
+    let _ = writeln!(out, "the file carries these lines as an ELF note (`readelf -n`, `strings`): the compiler's claim, which the certificate is what verifies");
+    let _ = writeln!(out, "certificate: {}", certificate.display());
     Ok(())
 }
 
@@ -799,22 +963,66 @@ fn presumes(numbers: &[u64]) -> Option<Presumed> {
 
 /// A tool's lowering, read and stated a part at a time (`parts`): the
 /// definitions of `{p}_lowered()` and the theorems that the tool lowers to it.
-fn tool_parts(elab: &Elaborator, p: &str, symbol: &str, root: &str, imports: &str) -> Result<parts::Stated, String> {
+fn tool_parts(
+    elab: &Elaborator,
+    p: &str,
+    symbol: &str,
+    root: &str,
+    imports: &str,
+    elf_answers: &mut answers::ElfAnswers,
+) -> Result<parts::Stated, String> {
     let numbers = |fork: &Elaborator, module: &str, name: &str| {
         let _row = heather_elab::stats::scope(heather_elab::stats::ScopeKind::Item, module, name);
         function_ir_source::evaluate_numbers(fork, &format!("{module}::{name}")).map_err(|e| format!("`{symbol}` ({name}): {e}"))
     };
     let tool = format!("{symbol}()");
     let shape = format!("{p}_shape");
-    let shape_text = format!("import {root};\n{imports}\n{}", parts::shape_text(p, &tool));
-    let mut fork = elab.fork();
-    fork.elab_module_source(&shape, &shape_text).map_err(|e| e.render(&shape_text))?;
-    let plan = parts::plan(p, &numbers(&fork, &shape, &format!("{p}_shape"))?)?;
-    let buffers = numbers(&fork, &shape, &format!("{p}_buffers_spelled"))?;
-    let trace = format!("{p}_trace");
-    let trace_text = format!("import {root};\nimport {shape};\n{imports}\n{}", plan.text);
-    fork.elab_module_source(&trace, &trace_text).map_err(|e| e.render(&trace_text))?;
-    let traced = numbers(&fork, &trace, &format!("{p}_trace"))?;
+    let mut fork: Option<Elaborator> = None;
+    fn ensure_shape<'f>(
+        fork: &'f mut Option<Elaborator>,
+        elab: &Elaborator,
+        root: &str,
+        imports: &str,
+        p: &str,
+        tool: &str,
+        shape: &str,
+    ) -> Result<&'f mut Elaborator, String> {
+        if fork.is_none() {
+            let shape_text = format!("import {root};\n{imports}\n{}", parts::shape_text(p, tool));
+            let mut f = elab.fork();
+            f.elab_module_source(shape, &shape_text).map_err(|e| e.render(&shape_text))?;
+            *fork = Some(f);
+        }
+        Ok(fork.as_mut().unwrap())
+    }
+    let shape_nums = if let Some(cached) = elf_answers.get("tp_shape") {
+        cached.to_vec()
+    } else {
+        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let out = numbers(f, &shape, &format!("{p}_shape"))?;
+        elf_answers.record("tp_shape", out.clone());
+        out
+    };
+    let plan = parts::plan(p, &shape_nums)?;
+    let buffers = if let Some(cached) = elf_answers.get("tp_buffers") {
+        cached.to_vec()
+    } else {
+        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let out = numbers(f, &shape, &format!("{p}_buffers_spelled"))?;
+        elf_answers.record("tp_buffers", out.clone());
+        out
+    };
+    let traced = if let Some(cached) = elf_answers.get("tp_trace") {
+        cached.to_vec()
+    } else {
+        let f = ensure_shape(&mut fork, elab, root, imports, p, &tool, &shape)?;
+        let trace = format!("{p}_trace");
+        let trace_text = format!("import {root};\nimport {shape};\n{imports}\n{}", plan.text);
+        f.elab_module_source(&trace, &trace_text).map_err(|e| e.render(&trace_text))?;
+        let out = numbers(f, &trace, &format!("{p}_trace"))?;
+        elf_answers.record("tp_trace", out.clone());
+        out
+    };
     parts::state(p, &tool, plan, &traced, &buffers).map_err(|e| format!("`{symbol}`'s lowering did not read back: {e}"))
 }
 

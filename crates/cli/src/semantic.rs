@@ -17,7 +17,6 @@ use std::fmt;
 use std::io::Write as _;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use heather_cache::merkle::{self, Hash};
@@ -182,7 +181,7 @@ const BASE_MODULE: &str = "<base>";
 /// module extends that import's world by `order[spine..]`.
 #[derive(Clone, Default)]
 struct Canon {
-    order: Rc<Vec<String>>,
+    order: Arc<Vec<String>>,
     spine: usize,
 }
 
@@ -237,16 +236,57 @@ struct Finished {
     /// The module and the lints it was checked under, while its delta may
     /// still be needed: what elaborates it again when the store has lost
     /// its image ([`SemanticSession::rebuild`]). Dropped with the delta.
-    source: Option<(Rc<Module>, LintProfile)>,
+    source: Option<(Arc<Module>, LintProfile)>,
     /// The canonical world after it, once built.
     state: Option<Arc<SemanticImage>>,
 }
 
+impl Finished {
+    fn clone_snapshot(&self) -> Self {
+        let digest = OnceLock::new();
+        if let Some(d) = self.digest.get() {
+            let _ = digest.set(*d);
+        }
+        Self {
+            imports: self.imports.clone(),
+            canon: self.canon.clone(),
+            failed: self.failed,
+            len: self.len,
+            identity: self.identity,
+            key: self.key,
+            source_len: self.source_len,
+            registry: self.registry.clone(),
+            digest,
+            hashes: self.hashes.clone(),
+            delta: self.delta.clone(),
+            content: self.content,
+            opened_deps_count: self.opened_deps_count,
+            verified_in_process: self.verified_in_process,
+            world_record: self.world_record.clone(),
+            warnings: self.warnings.clone(),
+            expected_refusals: self.expected_refusals,
+            source: self.source.clone(),
+            state: self.state.clone(),
+        }
+    }
+}
+
 /// The prelude's world: what every canonical world starts from.
+#[derive(Clone)]
 struct Base {
     image: Arc<SemanticImage>,
     len: usize,
     hashes: Option<Arc<Vec<Option<Hash>>>>,
+}
+
+/// A `Send + Sync` immutable snapshot of a [`SemanticSession`]'s finished
+/// module state (`done`, `process`, and `base`), allowing resident callers
+/// such as `compile-x86` and `write-elf` to fork past an already-loaded
+/// prefix of modules in O(1) without re-decoding or relocating `.hmi` images.
+pub struct SessionSnapshot {
+    process: Vec<(String, Range<usize>)>,
+    base: Option<Base>,
+    done: Vec<(String, Finished)>,
 }
 
 /// Key for an in-RAM resident module cache hit.
@@ -562,6 +602,34 @@ impl SemanticSession {
     ) -> Self {
         self.base = Some(Base { image, len, hashes });
         self
+    }
+
+    /// Capture an immutable, `Send + Sync` snapshot of the session's finished
+    /// modules and process world so another request can resume from this point.
+    pub fn snapshot(&self) -> SessionSnapshot {
+        SessionSnapshot {
+            process: self.process.clone(),
+            base: self.base.clone(),
+            done: self.done.iter().map(|(k, v)| (k.clone(), v.clone_snapshot())).collect(),
+        }
+    }
+
+    /// Build a fresh [`SemanticSession`] pre-seeded with `snap`'s finished
+    /// modules and process world, sharing all `Arc`-backed images and deltas.
+    pub fn from_snapshot(
+        snap: &SessionSnapshot,
+        cache_dir: Option<PathBuf>,
+        freshness: ImageFreshness,
+    ) -> Self {
+        let mut session = Self::new(cache_dir).with_freshness(freshness);
+        session.process = snap.process.clone();
+        session.base = snap.base.clone();
+        session.done = snap
+            .done
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone_snapshot()))
+            .collect();
+        session
     }
 
     /// Cached prelude binding hashes, if computed during this session.
@@ -1123,7 +1191,7 @@ impl SemanticSession {
             world_record,
             warnings: if self.retain_hot { outcome.warnings.clone() } else { Vec::new() },
             expected_refusals: outcome.expected_refusals,
-            source: Some((Rc::new(module.clone()), lint_profile)),
+            source: Some((Arc::new(module.clone()), lint_profile)),
             state: state.map(Arc::new),
         };
         self.done.insert(module.name.clone(), finished);
@@ -1301,7 +1369,7 @@ impl SemanticSession {
     /// session, releasing any dependency worlds that no remaining module needs.
     pub fn commit_parallel(&mut self, done: CompletedModule) -> ModuleOutcome {
         stats::merge_worker(done.stats);
-        let canon = Canon { order: Rc::from(done.canon_order), spine: done.canon_spine };
+        let canon = Canon { order: Arc::from(done.canon_order), spine: done.canon_spine };
         let source_len = done.module.src.len();
         if done.was_hit {
             self.hits += 1;
@@ -1335,7 +1403,7 @@ impl SemanticSession {
             world_record: done.world_record.map(Arc::new),
             warnings: if self.retain_hot { done.outcome.warnings.clone() } else { Vec::new() },
             expected_refusals: done.outcome.expected_refusals,
-            source: Some((Rc::new(done.module.clone()), done.lint_profile)),
+            source: Some((Arc::new(done.module.clone()), done.lint_profile)),
             state: done.state.map(Arc::new),
         };
         self.done.insert(done.module.name.clone(), finished);
@@ -1447,7 +1515,7 @@ impl SemanticSession {
         };
         let mut world = template.fork_over(&image);
         for i in canon.spine..canon.order.len() {
-            let order = Rc::clone(&canon.order);
+            let order = Arc::clone(&canon.order);
             self.load_into(&mut world, &order[i], &order[..i])?;
         }
         Ok(world)
@@ -1758,7 +1826,7 @@ impl SemanticSession {
                 world_record: loaded.world.map(Arc::new),
                 warnings: if self.retain_hot { loaded.warnings.clone() } else { Vec::new() },
                 expected_refusals: loaded.refusals,
-                source: Some((Rc::new(module.clone()), lint_profile)),
+                source: Some((Arc::new(module.clone()), lint_profile)),
                 state: None,
             },
         );
@@ -1888,7 +1956,7 @@ impl SemanticSession {
                 world_record: entry.world_record.clone(),
                 warnings: if self.retain_hot { warnings.clone() } else { Vec::new() },
                 expected_refusals,
-                source: Some((Rc::new(module.clone()), lint_profile)),
+                source: Some((Arc::new(module.clone()), lint_profile)),
                 state: entry.state.clone(),
             },
         );
@@ -1953,7 +2021,7 @@ impl SemanticSession {
                 world_record: None,
                 warnings: if self.retain_hot { vouched.warnings.clone() } else { Vec::new() },
                 expected_refusals: vouched.refusals,
-                source: Some((Rc::new(module.clone()), lint_profile)),
+                source: Some((Arc::new(module.clone()), lint_profile)),
                 state: None,
             },
         );
@@ -3284,7 +3352,7 @@ pub fn written_imports(src: &str) -> Vec<String> {
 /// every key.
 fn canon_over<'a>(
     imports: &[String],
-    order_of: &dyn Fn(&str) -> &'a Rc<Vec<String>>,
+    order_of: &dyn Fn(&str) -> &'a Arc<Vec<String>>,
     imports_of: &dyn Fn(&str) -> &'a [String],
 ) -> Canon {
     let Some(big) = imports.iter().max_by(|a, b| order_of(a).len().cmp(&order_of(b).len()).then(b.cmp(a))) else {
@@ -3312,7 +3380,7 @@ fn canon_over<'a>(
     for m in imports {
         visit(imports_of, m, &mut placed, &mut order);
     }
-    Canon { order: Rc::new(order), spine }
+    Canon { order: Arc::new(order), spine }
 }
 
 fn internal_failure(module: &str, why: String) -> ModuleOutcome {
