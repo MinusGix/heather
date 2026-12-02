@@ -166,7 +166,7 @@ impl DeclarationsMut<'_> {
             // answer spelled and checked (`infer_local`).
             let elab: &Elaborator = self.0;
             let results = |e: &Expr, known: &[(String, Ty)]| -> Option<Ty> {
-                let scope: Vec<measure::Binder> = known.iter().map(|(n, t)| measure::Binder { name: n.clone(), ty: Some(t.clone()), value: None }).collect();
+                let scope: Vec<measure::Binder> = known.iter().map(|(n, t)| measure::Binder::new(n.clone(), Some(t.clone()), None)).collect();
                 measure::BinderTys::infer_local(elab, decl, &[], &scope, e)
             };
             let results: Option<branch_equations::ScrutTypes<'_>> = if with_results { Some(&results) } else { None };
@@ -1162,7 +1162,11 @@ impl DeclarationsMut<'_> {
         // lifted proof the declaration is lowered as written, and the proof
         // is searched for at its call as before.
         let with_found;
-        let decl = match measure::lift_found(decl, &self_name, &measure, self.0) {
+        let found_result = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            measure::lift_found(decl, &self_name, &measure, &tys)
+        };
+        let decl = match found_result {
             Some((lifted, proofs)) if proofs.iter().all(|p| self.elab_decl_one(&p.decl, Some(&p.obligations)).is_ok()) => {
                 with_found = lifted;
                 &with_found
@@ -1170,21 +1174,25 @@ impl DeclarationsMut<'_> {
             _ => decl,
         };
         let mut auto = measure::AutoEqs::All;
-        let mut family = measure::lower(decl, &self_name, &measure, omega_available, self.0, true, &auto)?;
-        if family.auto_candidates > 0 {
-            let mut used: Vec<usize> = family
-                .obligations
-                .iter()
-                .flat_map(|o| o.decl.params.iter().filter_map(|p| measure::auto_eq_index(&p.name)))
-                .collect();
-            used.sort_unstable();
-            used.dedup();
-            let all = used.len() == family.auto_candidates;
-            auto = measure::AutoEqs::Only(used);
-            if !all {
-                family = measure::lower(decl, &self_name, &measure, omega_available, self.0, true, &auto)?;
+        let mut family = {
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            let mut family = measure::lower(decl, &self_name, &measure, omega_available, &tys, true, &auto)?;
+            if family.auto_candidates > 0 {
+                let mut used: Vec<usize> = family
+                    .obligations
+                    .iter()
+                    .flat_map(|o| o.decl.params.iter().filter_map(|p| measure::auto_eq_index(&p.name)))
+                    .collect();
+                used.sort_unstable();
+                used.dedup();
+                let all = used.len() == family.auto_candidates;
+                auto = measure::AutoEqs::Only(used);
+                if !all {
+                    family = measure::lower(decl, &self_name, &measure, omega_available, &tys, true, &auto)?;
+                }
             }
-        }
+            family
+        };
         let mut lifted = true;
         for part in &family.obligations {
             if let Err(why) = self.elab_decl_one(&part.decl, Some(&part.obligations)) {
@@ -1197,7 +1205,8 @@ impl DeclarationsMut<'_> {
             }
         }
         if !lifted {
-            family = measure::lower(decl, &self_name, &measure, omega_available, self.0, false, &measure::AutoEqs::Off)?;
+            let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+            family = measure::lower(decl, &self_name, &measure, omega_available, &tys, false, &measure::AutoEqs::Off)?;
         }
         for part in &family.decls {
             self.elab_decl_one(&part.decl, Some(&part.obligations))?;
@@ -1214,7 +1223,11 @@ impl DeclarationsMut<'_> {
         // reason quotes the checker, so the case stays diagnosable.
         let unfold = measure::unfold_name(&decl.name);
         if lifted && companions {
-            match measure::companions(decl, &self_name, &measure, omega_available, self.0, &auto, &family.obligations) {
+            let comp_res = {
+                let tys = crate::measure_context::CachedMeasureContext::new(self.0);
+                measure::companions(decl, &self_name, &measure, omega_available, &tys, &auto, &family.obligations)
+            };
+            match comp_res {
                 Err(why) => {
                     self.pass.unfold_refusals.borrow_mut().insert(unfold.clone(), why);
                 }

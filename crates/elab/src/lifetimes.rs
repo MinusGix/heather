@@ -682,10 +682,15 @@ pub(crate) struct OmegaMemoEntry {
     pub(crate) consts: usize,
     pub(crate) sealed_len: usize,
     pub(crate) withheld: Option<Rc<heather_kernel::term::Withheld>>,
-    pub(crate) gamma: LocalCtx,
-    pub(crate) names: Vec<String>,
-    pub(crate) aliases: Vec<(usize, Rc<Term>, Type, Level)>,
+    /// Minimal closed suffix of `cx.gamma.entries` needed by `expected` and
+    /// `proof` (de Bruijn indices `0..suffix.len()`). Dropping unused outer
+    /// binders lets `f#found_N`, `f#body`, `f#ext`, `f_unfold`, branch
+    /// equations, and `f::induct` reuse each other's verified proofs.
+    pub(crate) suffix: Vec<heather_kernel::term::CtxEntry>,
     pub(crate) expected: Type,
+    /// `local_bound_ty(&expected)`: pins the unique candidate `shift = cur_bound - expected_bound`
+    /// in O(1) so `omega_memo_hit` never loops over shifts.
+    pub(crate) expected_bound: u32,
     pub(crate) level: Level,
     pub(crate) proof: crate::goals::CapturedProof,
     pub(crate) deps: Vec<String>,

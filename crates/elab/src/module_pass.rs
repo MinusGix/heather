@@ -189,6 +189,7 @@ impl ModulePassMut<'_> {
         DeltasMut(self).slice_enter(module);
         let plan = self.begin_container(&file);
         for (idx, item) in file.items.iter().enumerate() {
+            self.memos.omega_memo.borrow_mut().clear();
             let name = item_timing_name(item);
             let _item = stats::scope(stats::ScopeKind::Item, module, &name);
             // The miss sampler's item column
@@ -511,6 +512,7 @@ impl ModulePassMut<'_> {
         let plan = self.begin_container(&file);
         let mut errs = Vec::new();
         for (idx, item) in file.items.iter().enumerate() {
+            self.memos.omega_memo.borrow_mut().clear();
             let warn_mark = self.pass.warnings.borrow().len();
             let name = item_timing_name(item);
             // The declaration scope, the same bracket as `elab_module_source`

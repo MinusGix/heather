@@ -1694,7 +1694,7 @@ struct Hole {
 
 /// A global a `GlobalRef` names. References are interned, so the same global
 /// has the same number throughout a run.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum GlobalKey {
     /// A Ψ binding, by its absolute index.
     At(usize),
@@ -1741,9 +1741,12 @@ struct Run {
     /// ([`HoleSubsts`]); every change to `holes` goes through
     /// [`Run::add_hole`] or [`Run::set_solution`], which drop them.
     substs: RefCell<HoleSubsts>,
+    /// Count of entries in `holes` with `sol.is_none()`.
+    unsolved_holes: usize,
     /// Holes in the order they were solved; a mark is a length of it.
     trail: Vec<usize>,
     globals: Vec<GlobalKey>,
+    globals_index: std::collections::HashMap<GlobalKey, u64>,
     splits: Vec<Rc<Split>>,
     span: Span,
     /// A generator's run (`generate`): its root is the module's empty
@@ -1785,6 +1788,9 @@ struct HoleSubsts {
     /// Unsolved holes as `0`, and as `1`: the two markers of `committed_*`.
     zero: Option<Rc<GlobalSubst>>,
     one: Option<Rc<GlobalSubst>>,
+    /// Committed contexts cached per scope index (`None` outer = not computed;
+    /// `Some(None)` = scope mentions an unsolved hole; `Some(Some(cx))` = valid).
+    cxs: Vec<Option<Option<Cx>>>,
 }
 
 /// A remembered reification: the world it was made in (its terms are
@@ -1893,8 +1899,10 @@ impl Run {
             opened: Vec::new(),
             holes: Vec::new(),
             substs: RefCell::default(),
+            unsolved_holes: 0,
             trail: Vec::new(),
             globals: Vec::new(),
+            globals_index: std::collections::HashMap::new(),
             splits: Vec::new(),
             span,
             generator,
@@ -2115,14 +2123,13 @@ impl Run {
     }
 
     fn global_ref(&mut self, key: GlobalKey) -> u64 {
-        let i = match self.globals.iter().position(|k| *k == key) {
-            Some(i) => i,
-            None => {
-                self.globals.push(key);
-                self.globals.len() - 1
-            }
-        };
-        i as u64
+        if let Some(&id) = self.globals_index.get(&key) {
+            return id;
+        }
+        let id = self.globals.len() as u64;
+        self.globals.push(key.clone());
+        self.globals_index.insert(key, id);
+        id
     }
 
     /// The scratch-world slots, the unifier's way round: slot `k` is the
@@ -2150,14 +2157,29 @@ impl Run {
 
     /// A new hole.
     fn add_hole(&mut self, hole: Hole) {
+        if hole.sol.is_none() {
+            self.unsolved_holes += 1;
+        }
         self.holes.push(hole);
         *self.substs.get_mut() = HoleSubsts::default();
     }
 
     /// Hole `j`'s solution, found or forgotten.
     fn set_solution(&mut self, j: usize, sol: Option<Rc<Term>>) {
+        match (self.holes[j].sol.is_some(), sol.is_some()) {
+            (false, true) => self.unsolved_holes -= 1,
+            (true, false) => self.unsolved_holes += 1,
+            _ => {}
+        }
         self.holes[j].sol = sol;
         *self.substs.get_mut() = HoleSubsts::default();
+    }
+
+    /// The `0`-marker substitution alone (identical to the `1`-marker when all
+    /// holes are solved).
+    fn zero_marker(&self) -> Rc<GlobalSubst> {
+        let mut memo = self.substs.borrow_mut();
+        Rc::clone(memo.zero.get_or_insert_with(|| Rc::new(self.sigma(0, |_| Term::Zero))))
     }
 
     /// The committed tests' two substitutions: unsolved holes as `0`, and
@@ -2177,11 +2199,36 @@ impl Run {
         Rc::clone(memo.partial.get_or_insert_with(|| Rc::new(self.sigma(m, |j| self.occurrence(j)))))
     }
 
+/// O(1) check that a `Type`'s immediate `Rc` children carry no `GlobalRef::Var`
+/// (cached on `Head`), so `partial_ty` and `committed_ty` can return immediately
+/// without walking the AST or allocating a `NodeMemo`. Conservative (`false` on
+/// uncommon variants).
+#[inline]
+fn type_has_no_global_vars(t: &Type) -> bool {
+    use heather_kernel::subst::{global_var_bound_tm, global_var_bound_ty};
+    match t {
+        Type::Nat | Type::Ty(_) | Type::Unit { .. } | Type::Empty { .. } | Type::SEmpty { .. } => true,
+        Type::El { tm, .. } => global_var_bound_tm(tm) == 0,
+        Type::Pi { dom, cod, .. } => global_var_bound_ty(dom) == 0 && global_var_bound_ty(cod) == 0,
+        Type::Sigma { fst, snd, .. } => global_var_bound_ty(fst) == 0 && global_var_bound_ty(snd) == 0,
+        Type::Id { ty, lhs, rhs, .. } | Type::SEq { ty, lhs, rhs, .. } => {
+            global_var_bound_ty(ty) == 0 && global_var_bound_tm(lhs) == 0 && global_var_bound_tm(rhs) == 0
+        }
+        Type::Squash { ty, .. } => global_var_bound_ty(ty) == 0,
+        Type::Sum { lhs, rhs, .. } => global_var_bound_ty(lhs) == 0 && global_var_bound_ty(rhs) == 0,
+        Type::UPi { body, .. } => global_var_bound_ty(body) == 0,
+        _ => false,
+    }
+}
+
     /// `t` in the committed world, if every hole it mentions is solved: the
     /// two-marker test of `unification::zonked`.
     fn committed_ty(&self, t: &Type) -> Option<Type> {
-        if self.holes.is_empty() {
+        if self.holes.is_empty() || Self::type_has_no_global_vars(t) {
             return Some(t.clone());
+        }
+        if self.unsolved_holes == 0 {
+            return Some(t.apply_global(&self.zero_marker()));
         }
         let (zero, one) = self.markers();
         let a = t.apply_global(&zero);
@@ -2191,6 +2238,9 @@ impl Run {
     fn committed_tm(&self, t: &Term) -> Option<Term> {
         if self.holes.is_empty() {
             return Some(t.clone());
+        }
+        if self.unsolved_holes == 0 {
+            return Some(t.apply_global(&self.zero_marker()));
         }
         let (zero, one) = self.markers();
         let a = t.apply_global(&zero);
@@ -2209,7 +2259,7 @@ impl Run {
     /// the current world.
     fn partial_ty(&self, t: &Type) -> Type {
         let m = self.world() as u32;
-        if m == 0 {
+        if m == 0 || Self::type_has_no_global_vars(t) {
             return t.clone();
         }
         t.shift_global_above(m, m).apply_global(&self.partial_sigma())
@@ -2230,15 +2280,36 @@ impl Run {
         if scope.world == 0 {
             return Ok(scope.cx.clone());
         }
-        let gamma = scope.cx.gamma.shift_global((self.world() - scope.world) as u32);
-        let (zero, one) = self.markers();
-        let a = gamma.apply_global(&zero);
-        if a != gamma.apply_global(&one) {
-            return Err(Fault::Ill("a local's type mentions a hole nothing has solved".into()));
+        if let Some(cached) = self.substs.borrow().cxs.get(s).and_then(|o| o.as_ref()) {
+            return match cached {
+                Some(cx) => Ok(cx.clone()),
+                None => Err(Fault::Ill("a local's type mentions a hole nothing has solved".into())),
+            };
         }
-        let mut cx = scope.cx.clone();
-        cx.gamma = a;
-        Ok(cx)
+        let gamma = scope.cx.gamma.shift_global((self.world() - scope.world) as u32);
+        let committed = if self.unsolved_holes == 0 {
+            Some(gamma.apply_global(&self.zero_marker()))
+        } else {
+            let (zero, one) = self.markers();
+            let a = gamma.apply_global(&zero);
+            (a == gamma.apply_global(&one)).then_some(a)
+        };
+        let entry = committed.map(|a| {
+            let mut cx = scope.cx.clone();
+            cx.gamma = a;
+            cx
+        });
+        {
+            let mut memo = self.substs.borrow_mut();
+            if memo.cxs.len() <= s {
+                memo.cxs.resize(s + 1, None);
+            }
+            memo.cxs[s] = Some(entry.clone());
+        }
+        match entry {
+            Some(cx) => Ok(cx),
+            None => Err(Fault::Ill("a local's type mentions a hole nothing has solved".into())),
+        }
     }
 
     /// Forget the solutions found after `mark`.
@@ -2822,7 +2893,19 @@ impl Host<'_> {
     /// ones are converted as before. One mentioning unsolved holes is
     /// unified against the other, which must not ([`Self::solve`]).
     fn same_ty(&self, run: &mut Run, at: usize, a: &Type, b: &Type, lvl: &Level) -> Result<bool, Fault> {
+        if run.world() == 0 {
+            if a == b {
+                return Ok(true);
+            }
+            return Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, a, b, lvl)));
+        }
         let (pa, pb) = (run.partial_ty(a), run.partial_ty(b));
+        if pa == pb {
+            if run.scopes[at].world == 0 || run.cx(at).is_ok() || run.committed_ty(&pa).is_none() {
+                return Ok(true);
+            }
+            return Ok(false);
+        }
         match (run.committed_ty(&pa), run.committed_ty(&pb)) {
             // A context with an unsolved hole cannot be converted in.
             (Some(x), Some(y)) => Ok(run.cx(at).is_ok_and(|cx| self.conv_types(&cx, &x, &y, lvl))),
@@ -2831,7 +2914,7 @@ impl Host<'_> {
             // Two open types are the same when they are the same syntax: a
             // hole applied to a hole of a type that mentions earlier holes
             // (`map: ?A → ?B` after `?A` and `?B`) compares exactly this.
-            (None, None) => Ok(pa == pb),
+            (None, None) => Ok(false),
         }
     }
 
@@ -4814,16 +4897,20 @@ impl Host<'_> {
         // Reading `f` may have made holes.
         let m = run.world() as u32;
         let fty = run.partial_ty(&f.ty);
-        let pi = match run.committed_ty(&fty) {
-            Some(c) => self
-                .goal_oracle()
-                .whnf_type(&run.cx(at)?.gamma, &c)
-                .map_err(|_| Fault::Ill("ran out of fuel exposing a function type".into()))?
-                .shift_global(m),
-            None => fty.clone(),
+        let pi = if matches!(fty, Type::Pi { .. }) {
+            fty
+        } else {
+            match run.committed_ty(&fty) {
+                Some(c) => self
+                    .goal_oracle()
+                    .whnf_type(&run.cx(at)?.gamma, &c)
+                    .map_err(|_| Fault::Ill("ran out of fuel exposing a function type".into()))?
+                    .shift_global(m),
+                None => fty,
+            }
         };
         let Type::Pi { dom_level, cod_level, dom, cod } = pi else {
-            return Err(Fault::Ill(format!("`{}` is applied but is not a function", self.shown_ty(run, at, &fty))));
+            return Err(Fault::Ill(format!("`{}` is applied but is not a function", self.shown_ty(run, at, &pi))));
         };
         let surface = match a {
             RExpr::Hd(h) if run.surfaces.contains_key(h) => Some(*h),
@@ -4842,7 +4929,11 @@ impl Host<'_> {
         } else {
             let a = self.reify(run, a, at)?;
             let k = run.world() as u32 - m;
-            let (fun, dom, cod) = (f.term.shift_global(k), Rc::new(dom.shift_global(k)), Rc::new(cod.shift_global(k)));
+            let (fun, dom, cod) = if k == 0 {
+                (f.term, dom, cod)
+            } else {
+                (f.term.shift_global(k), Rc::new(dom.shift_global(k)), Rc::new(cod.shift_global(k)))
+            };
             if !a.level.equiv(&dom_level) || !self.same_ty(run, at, &a.ty, &dom, &dom_level)? {
                 // A comparison that ran out of fuel is not a mismatch: say so,
                 // and name the budget, rather than spell two types that may
@@ -4863,7 +4954,7 @@ impl Host<'_> {
             (fun, dom, cod, a.term)
         };
         let arg = Rc::new(arg);
-        let ty = (*cod).clone().apply_local(&LocalSubst::id(&run.scopes[at].cx.gamma).extended(Rc::clone(&arg)));
+        let ty = cod.inst_top(0, &arg);
         Ok(Reified {
             term: Term::App { fun: Rc::new(fun), dom_level, cod_level: cod_level.clone(), dom, cod, arg },
             ty,

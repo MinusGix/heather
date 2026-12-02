@@ -324,7 +324,7 @@ impl<'a> Lift<'a> {
                 Some(t) => Some(t.clone()),
                 None => l.value.as_ref().and_then(|v| self.infer(&out, v)),
             };
-            out.push(Binder { name: l.name.clone(), ty, value: None });
+            out.push(Binder::new(l.name.clone(), ty, None));
         }
         out
     }
