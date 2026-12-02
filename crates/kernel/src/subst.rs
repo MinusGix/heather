@@ -1457,7 +1457,7 @@ thread_local! {
 /// function of the subtree, the amount and the depths alone, and each entry
 /// keeps its key's node alive, so an address cannot be reused while the
 /// scope holds it. What the scope costs is that keep-alive: the entries live
-/// until it closes (a table past [`SHIFT_MEMO_CAP`] entries is not kept),
+/// until it closes (at most [`SHIFT_MEMO_CAP`] entries across its tables),
 /// so the elaborator opens one per declaration body. A scope changes which
 /// nodes a result is built from, never its syntax, and debug builds re-walk
 /// a sample of its hits as they do the per-call memo's.
@@ -1466,9 +1466,9 @@ thread_local! {
 /// frame it opened.
 pub struct ShiftMemoScope(std::marker::PhantomData<*const ()>);
 
-/// The most shared-node entries one renumbering's memo keeps between calls:
-/// a bound on what a scope retains, far above what a chain that needs the
-/// memo records.
+/// The most shared-node entries one scope keeps between calls, over all its
+/// renumberings: a bound on what a scope retains, far above what a chain
+/// that needs the memo records.
 const SHIFT_MEMO_CAP: usize = 1 << 18;
 
 impl ShiftMemoScope {
@@ -1477,39 +1477,58 @@ impl ShiftMemoScope {
         ShiftMemoScope(std::marker::PhantomData)
     }
 
+    /// The memo the scope kept for `op`, taken out of the frame for the
+    /// call (a call nested inside it with the same `op` starts empty); an
+    /// empty one with no scope open.
     fn take(op: Weakening) -> NodeMemo {
-        SHIFT_MEMOS.with(|s| {
-            let mut s = s.borrow_mut();
-            let Some(frame) = s.last_mut() else { return NodeMemo::default() };
-            match frame.iter().position(|(at, _)| *at == op) {
-                Some(i) => frame.swap_remove(i).1,
-                None => NodeMemo::default(),
-            }
-        })
+        // `try_with`/`try_borrow_mut`: a shift run while the thread's locals
+        // are torn down, or from a drop inside `give_back`, has no scope.
+        SHIFT_MEMOS
+            .try_with(|s| {
+                let Ok(mut s) = s.try_borrow_mut() else { return NodeMemo::default() };
+                let Some(frame) = s.last_mut() else { return NodeMemo::default() };
+                match frame.iter().position(|(at, _)| *at == op) {
+                    Some(i) => frame.swap_remove(i).1,
+                    None => NodeMemo::default(),
+                }
+            })
+            .unwrap_or_default()
     }
 
     /// The memo a call leaves behind, kept for the next one. A call nested
     /// inside another of the same renumbering took an empty memo, and the
     /// smaller of the two tables is dropped.
+    ///
+    /// The frame as a whole keeps at most [`SHIFT_MEMO_CAP`] entries: a memo
+    /// that would take it past that is dropped, and the next call by that
+    /// renumbering starts empty. Whatever is not kept is dropped outside the
+    /// cell's borrow.
     fn give_back(op: Weakening, memo: NodeMemo) {
         let size = |m: &NodeMemo| m.tables.as_ref().map_or(0, |t| t.terms.len() + t.types.len());
-        if memo.tables.is_none() || size(&memo) > SHIFT_MEMO_CAP {
+        if memo.tables.is_none() {
             return;
         }
         // `try_with`: a call run while the thread's locals are torn down
         // has nowhere to give its memo back to.
-        let _ = SHIFT_MEMOS.try_with(|s| {
-            let Ok(mut s) = s.try_borrow_mut() else { return };
-            let Some(frame) = s.last_mut() else { return };
-            match frame.iter_mut().find(|(at, _)| *at == op) {
-                Some((_, kept)) => {
-                    if size(&memo) > size(kept) {
-                        *kept = memo;
+        let _unkept = SHIFT_MEMOS
+            .try_with(|s| {
+                let Ok(mut s) = s.try_borrow_mut() else { return Some(memo) };
+                let Some(frame) = s.last_mut() else { return Some(memo) };
+                let others: usize = frame.iter().filter(|(at, _)| *at != op).map(|(_, m)| size(m)).sum();
+                match frame.iter_mut().find(|(at, _)| *at == op) {
+                    Some((_, kept)) if size(&memo) > size(kept) && others + size(&memo) <= SHIFT_MEMO_CAP => {
+                        Some(std::mem::replace(kept, memo))
                     }
+                    Some(_) => Some(memo),
+                    None if others + size(&memo) <= SHIFT_MEMO_CAP => {
+                        frame.push((op, memo));
+                        None
+                    }
+                    None => Some(memo),
                 }
-                None => frame.push((op, memo)),
-            }
-        });
+            })
+            .ok()
+            .flatten();
     }
 }
 
