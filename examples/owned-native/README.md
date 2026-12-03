@@ -41,9 +41,11 @@ planner stores one to a frame slot and loads it back where it is added.
 twenty-four words live at once, past the registers and the eight frame slots
 a routine has, and the planner's own report says so. `byte_at` takes a
 `Nat`, a word of no fixed width. `axpy`'s loop is inlined into its routine,
-so it takes `axpy`'s eight words and no counter of its own. `axpy` and `scale_add` compile,
-but their certificates are past the kernel's budget for one `refl`, so
-they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
+so it takes `axpy`'s eight words and no counter of its own. Every kernel
+here, `axpy`'s loop, `scale_add`'s five routines and the SHA-256 message
+schedule (`schedule`) included, compiles with its certificate: the
+certificate is staged a routine and a part at a time, so no theorem in it
+grows with the program (`docs/native/owned-native-cli.md` §2).
 
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
@@ -52,10 +54,8 @@ real standard output (`io::read`, `io::write`, `io::exit`;
 
 ```sh
 heather compile-owned examples/owned-native/filters.hthr cat --elf cat \
-    --arg zeros:4096 --arg 4096 --no-certify
+    --arg zeros:4096 --arg 4096
 printf 'a\tb\n' | ./cat
 ```
 
-`echo_once` is certified; the looping filters are built `--no-certify`
-until their certificates fit the kernel's budget
-(issues/compile-owned-certificate-fuel.md).
+All three are certified, the looping filters included.

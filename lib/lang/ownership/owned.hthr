@@ -215,6 +215,20 @@ fn chars_after_colons(cs, acc: List<Char>) → List<Char> {
 
 fn base_name(s: String) → String { String(chars_after_colons(s.chars, Nil)) }
 
+fn count_code(cs: List<Char>, code: Nat) → Nat {
+    match cs { Nil => 0, Cons(c, rest) => (match c.code.same(code) { True => 1, False => 0 }) + count_code(rest, code) }
+}
+
+fn ends_run(cs: List<Char>) → Bool {
+    match rev_acc(cs, Nil) {
+        Cons(n, Cons(u, Cons(r, _))) => n.code.same(110) && u.code.same(117) && r.code.same(114),
+        _ => False,
+    }
+}
+
+// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop.
+fn is_lifted_loop_name(gn: String) → Bool { count_code(gn.chars, 35).same(1) && ends_run(gn.chars) }
+
 fn digit_str(d: Nat) → String {
     match d {
         Zero => "0",
@@ -550,11 +564,17 @@ fn no_sub() → Sub() { λ _ _ _ => pure(None) }
 // A variable by absolute position: an argument, or the local bound `k`-th.
 inductive AVar { AArg(i: Nat), ALoc(k: Nat) }
 
-// A loop call already reflected: re-reading the same term reuses its
-// results instead of running the loop again (the surface's `let` is
-// substituted away, so `loop(..).a` and `loop(..).b` are two reads of one
-// call).
-record MemoEnt { key: String, parts: List<AVar>, shapes: List<Shape>, shape: Shape }
+// A source `let` the elaborator kept as a β-redex `(λ x. body)(v)`: under a
+// prefix generator a computational `let` is a kernel binder
+// (docs/language/let-and-blocks-design.md §12), so its value is reflected
+// once, where the reflector meets the redex, and each use of `x` reads the
+// variables that hold it. For a call that writes places (an `&mut` helper,
+// an `io` call), `written` holds the places after it, in order (`.after`,
+// `.value.after`, a flat tuple's fields), and `var`/`parts` its answer;
+// for an `if` that assigns several locals, its leaves the same way. By
+// absolute position (`AVar`), so a binding stays right as locals are
+// pushed after it.
+record LetBind { id: Nat, written: List<AVar>, wshapes: List<Shape>, var: AVar, shape: Shape, win_len: Option<Nat>, parts: List<AVar>, pshapes: List<Shape> }
 
 // A source local that stands for a loop's state record, by the variables
 // holding its fields (`Loop::steps`' pass reads `t.i`, `t.acc`).
@@ -569,7 +589,7 @@ record REnv {
     ih: Option<Nat>,
     me_ret: Option<Shape>,
     me_nret: Nat,
-    memo: List<MemoEnt>,
+    lets: List<LetBind>,
     alias: List<Alias>,
     sub: Sub(),
 }
@@ -579,19 +599,19 @@ fn REnv::start(args: List<BLocal>, callees: List<Unit>, tbl: List<TypeEntry>, ih
 }
 
 fn REnv::with_items(self e: REnv, items: List<Item>) → REnv {
-    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias, e.sub)
+    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
 }
 
 fn REnv::with_callees(self e: REnv, cs: List<Unit>) → REnv {
-    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
 }
 
-fn REnv::with_memo(self e: REnv, m: List<MemoEnt>) → REnv {
+fn REnv::with_lets(self e: REnv, m: List<LetBind>) → REnv {
     REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.sub)
 }
 
 fn REnv::item(self e: REnv, it: Item) → REnv {
-    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias, e.sub)
+    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
 }
 
 // The body emitted so far, then `last`.
@@ -623,7 +643,7 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::push(self e: REnv, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias, e.sub)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
@@ -633,11 +653,11 @@ fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
 // `emit`, the value bound to the source local `id` (a `for` step's element).
 fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
     let e1 = e.item(IStmt(st));
-    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.memo, e1.alias, e1.sub)
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.sub)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.memo, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
@@ -972,7 +992,7 @@ fn unplanned(tbl: List<TypeEntry>, ps: List<body::Param>, cs: List<TupleComponen
 
 record OpenedTy { params: List<body::Param>, ret: Handle, tbl: List<TypeEntry> }
 
-fn open_ty_params(ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>, tbl: List<TypeEntry>) → Tac<OpenedTy> {
+fn open_ty_params(gn: String, ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>, tbl: List<TypeEntry>) → Tac<OpenedTy> {
     match ms {
         Nil => pure(OpenedTy(rev_acc(ps, Nil), th, tbl)),
         Cons(m, mrest) => {
@@ -986,8 +1006,8 @@ fn open_ty_params(ms: List<tactic::ParamMode>, th: Handle, ps: List<body::Param>
                         Accepted(op) => {
                             let oi <- intern_ty(8, tbl, op.local.ty);
                             match oi {
-                                Some(it) => open_ty_params(mrest, op.body, Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps), it.tbl),
-                                None => fail("`owned`: callee parameter `" ++ op.local.name ++ "` has an unsupported type", []),
+                                Some(it) => open_ty_params(gn, mrest, op.body, Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps), it.tbl),
+                                None => fail("`owned`: `" ++ gn ++ "`'s parameter `" ++ op.local.name ++ "` has an unsupported type", []),
                             }
                         },
                     }
@@ -1064,7 +1084,7 @@ fn callee_sig_of(tbl: List<TypeEntry>, g: GlobalRef, gn: String) → Tac<CalleeS
                     match ct {
                         Refused(why) => fail("`owned`: callee `" ++ gn ++ "` type: " ++ why, []),
                         Accepted(th) => {
-                            let ot <- open_ty_params(ms, th, Nil, tbl);
+                            let ot <- open_ty_params(gn, ms, th, Nil, tbl);
                             let nw = count_writes(ot.params);
                             let inner_ty <- peel_mutated_ty(nw, ot.ret);
                             let is_void <- is_true_ty(inner_ty);
@@ -1432,21 +1452,48 @@ fn render_all(fuel: Nat, hs: List<Handle>) → Tac<String> { render_go(fuel, sco
 
 fn render(h: Handle) → Tac<String> { render_all(64, [h]) }
 
-fn find_memo(ms: List<MemoEnt>, key: String) → Option<MemoEnt> {
-    match ms { Nil => None, Cons(m, rest) => match str_same(m.key, key) { True => Some(m), False => find_memo(rest, key) } }
+fn find_let(bs: List<LetBind>, id: Nat) → Option<LetBind> {
+    match bs { Nil => None, Cons(b, rest) => match b.id.same(id) { True => Some(b), False => find_let(rest, id) } }
 }
 
-fn memo_val(e: REnv, m: MemoEnt) → ReflectedVal {
+// What a bound `let`'s local reads as: its value (a call's answer).
+fn let_val(e: REnv, b: LetBind) → ReflectedVal {
     let nl = e.locs.len();
-    rv_parts(e, m.shape, m.parts.map(λ a => a.var(nl)), m.shapes)
+    ReflectedVal(e, b.var.var(nl), b.shape, b.win_len, b.parts.map(λ a => a.var(nl)), b.pshapes)
 }
 
-fn remember(rv: ReflectedVal, key: String) → ReflectedVal {
-    let nl = rv.env.locs.len();
-    let vs = match rv.parts { Nil => [rv.var], Cons(_, _) => rv.parts };
-    let shs = match rv.parts { Nil => [rv.shape], Cons(_, _) => rv.pshapes };
-    let e2 = rv.env.with_memo(Cons(MemoEnt(key, vs.map(λ v => avar_of(v, nl)), shs, rv.shape), rv.env.memo));
-    ReflectedVal(e2, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes)
+// The `i`-th part of a bound value: a place after the call, or past them,
+// its answer (`.after` is 0, `.value.after` 1, …; a flat tuple's fields in
+// order, the answer last).
+fn let_pick(e: REnv, b: LetBind, i: Nat) → Option<ReflectedVal> {
+    let nl = e.locs.len();
+    match b.written.nth(i) {
+        Some(a) => Some(rv_plain(e, a.var(nl), b.wshapes.nth(i).unwrap_or(nat_s()))),
+        None => match i.same(b.written.len()) { True => Some(let_val(e, b)), False => None },
+    }
+}
+
+// A value reflected whole: its answer, and the places a call wrote (none
+// for any other value), each in `val.env`.
+record Whole { val: ReflectedVal, written: List<Var>, wshapes: List<Shape> }
+
+fn whole_plain(rv: ReflectedVal) → Whole { Whole(rv, Nil, Nil) }
+
+// The part `i` of a value reflected whole (`let_pick`'s numbering).
+fn whole_pick(w: Whole, i: Nat) → Option<ReflectedVal> {
+    match w.written.nth(i) {
+        Some(v) => Some(rv_plain(w.val.env, v, w.wshapes.nth(i).unwrap_or(nat_s()))),
+        None => match i.same(w.written.len()) { True => Some(w.val), False => None },
+    }
+}
+
+// `w` bound to the source local `id`.
+fn bind_whole(w: Whole, id: Nat) → REnv {
+    let e = w.val.env;
+    let nl = e.locs.len();
+    let rv = w.val;
+    e.with_lets(Cons(LetBind(id, w.written.map(λ v => avar_of(v, nl)), w.wshapes, avar_of(rv.var, nl), rv.shape, rv.win_len,
+        rv.parts.map(λ v => avar_of(v, nl)), rv.pshapes), e.lets))
 }
 
 // A variable's shape, as the reflector bound it.
@@ -1500,47 +1547,28 @@ fn io_op(kind: Nat, xs: List<Var>) → Option<SysOp> {
     }
 }
 
-// An `io` call as a world statement (§3.4). The call's value (its `u64`
-// answer) and its `.after`s (the world, and a read's buffer, which it
-// writes in place) are projections of one term, reflected once each: the
-// statement is emitted at the first and remembered by the call's text for
-// the rest. Two calls are never one term, since each takes the world the
-// one before it answered (`io::World`), so none is shared and none dropped.
-fn reflect_io_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, kind: Nat, gn: String, args: List<Handle>, proj_depth: Nat, want_after: Bool) → Tac<ReflectedVal> {
+// An `io` call as a world statement (§3.4), reflected whole: its `u64`
+// answer, and the places it writes, the world first and then a read's
+// buffer (written in place). A `let` binds the call once (`#path`, the
+// statement `expand_path_call` writes), so each is reflected once;
+// two calls are never one term, since each takes the world the one before
+// it answered (`io::World`).
+fn io_whole(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, kind: Nat, gn: String, args: List<Handle>) → Tac<Whole> {
     let _ <- match kind.same(4) {
-        True => fail<Bool>("`owned`: this reads `io::read`'s or `io::write`'s pure answer, not the call's: an `if` on a proposition about a count (`k = 0`, `k < n`) sees through the call (issues/owned-io-if-prop-sees-pure-answer.md); test it with a `Bool` (`k.eq_bit(0)`, `k.unsigned_lt_bit(n)`)", []),
+        True => fail<Bool>("`owned`: this reads `io::read`'s or `io::write`'s pure answer, not the call's: an `if` on a proposition about a count (`k = 0`, `k < n`) sees through the call where its `let` is not a binder (issues/owned-io-if-prop-sees-pure-answer.md); test it with a `Bool` (`k.eq_bit(0)`, `k.unsigned_lt_bit(n)`)", []),
         False => pure(True),
     };
-    let a <- render_all(64, args);
-    let key = "io:" ++ gn ++ "(" ++ a ++ ")";
-    let pick = match want_after { False => "#v", True => "#" ++ nat_key(proj_depth) };
-    match find_memo(e.memo, key ++ pick) {
-        Some(m) => pure(memo_val(e, m)),
-        None => match find_memo(e.memo, key ++ "#v") {
-            Some(_) => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
-            None => {
-                let ra <- reflect_expr_args(go, e, args);
-                match io_op(kind, ra.vars) {
-                    None => fail("`owned`: `" ++ gn ++ "` takes the world, a descriptor, a buffer and a count (an exit, the world and its status)", []),
-                    Some(op) => {
-                        let e1 = ra.env.emit(Stmt::Sys(op), u64_s());
-                        let wv = (ra.vars.nth(0)).unwrap_or(Arg(0)).shift(1);
-                        let r0 = remember(rv_plain(e1, Loc(0), u64_s()), key ++ "#v");
-                        let r1 = remember(rv_plain(r0.env, wv, u64_s()), key ++ "#0");
-                        let r2 = match op {
-                            SRead(_, buf, _) => {
-                                let bsh = r1.env.var_shape(buf.shift(1));
-                                remember(rv_plain(r1.env, buf.shift(1), bsh), key ++ "#1")
-                            },
-                            _ => r1,
-                        };
-                        match find_memo(r2.env.memo, key ++ pick) {
-                            Some(m) => pure(memo_val(r2.env, m)),
-                            None => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
-                        }
-                    },
-                }
-            },
+    let ra <- reflect_expr_args(go, e, args);
+    match io_op(kind, ra.vars) {
+        None => fail("`owned`: `" ++ gn ++ "` takes the world, a descriptor, a buffer and a count (an exit, the world and its status)", []),
+        Some(op) => {
+            let e1 = ra.env.emit(Stmt::Sys(op), u64_s());
+            let wv = (ra.vars.nth(0)).unwrap_or(Arg(0)).shift(1);
+            let ws = match op as λ _ => List<Var> {
+                SRead(_, buf, _) => [wv, buf.shift(1)],
+                _ => [wv],
+            };
+            pure(Whole(rv_plain(e1, Loc(0), u64_s()), ws, ws.map(λ v => e1.var_shape(v))))
         },
     }
 }
@@ -1616,45 +1644,82 @@ fn callee_of(e: REnv, callee_g: GlobalRef, gn: String, csig: Sig) → Tac<Callee
     }
 }
 
-fn reflect_user_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: GlobalRef, gn: String, args: List<Handle>, proj_depth: Nat, want_after: Bool) → Tac<ReflectedVal> {
+// A call reflected whole: emitted once, its answer (a return tuple's
+// components as `parts`) beside the places it writes. An `owned fn`'s
+// program is spliced in as a callee (`callee_of`), an `io` call is a world
+// statement (`io_whole`).
+fn call_whole(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<Whole> {
     let kind <- io_kind(callee_g, gn);
     match kind {
-    Succ(_) => reflect_io_call(go, e, kind, gn, args, proj_depth, want_after),
+    Succ(_) => io_whole(go, e, kind, gn, args),
     Zero => {
     let cs <- callee_sig_of(e.tbl, callee_g, gn);
     let ra <- reflect_expr_args(go, e.with_tbl(cs.tbl), args);
     let ce <- callee_of(ra.env, callee_g, gn, cs.sig);
     let csig = ce.sig;
     let co = emit_call(ce.env, ce.cid, csig, ra.vars);
-    match want_after {
-        True => match co.written.nth(proj_depth) {
-            Some(va) => {
-                let wsh = csig.written().nth(proj_depth)
-                    .and_then(λ pi => csig.params.nth(pi))
-                    .map(λ p => p.code)
-                    .unwrap_or(nat_s());
-                pure(rv_plain(co.env, va, wsh))
-            },
-            None => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
+    let wshs = nat_range(co.written.len()).map(λ j => csig.written().nth(j)
+        .and_then(λ pi => csig.params.nth(pi))
+        .map(λ p => p.code)
+        .unwrap_or(nat_s()));
+    let answer = match ce.parts {
+        // A return tuple: its components, which a field read picks from.
+        Cons(_, _) => {
+            let rsh = (cs.sig.results.nth(0).map(λ r => r.code)).unwrap_or(nat_s());
+            let vs = ce.parts.map(λ i => co.results.nth(i).unwrap_or(Loc(0)));
+            let shs = ce.parts.map(λ i => (csig.results.nth(i).map(λ r => r.code)).unwrap_or(nat_s()));
+            Some(ReflectedVal(co.env, vs.nth(0).unwrap_or(Loc(0)), rsh, None, vs, shs))
         },
-        False => match ce.parts {
-            // A return tuple: its components, which a field read picks from.
-            Cons(_, _) => {
-                let rsh = (cs.sig.results.nth(0).map(λ r => r.code)).unwrap_or(nat_s());
-                let vs = ce.parts.map(λ i => co.results.nth(i).unwrap_or(Loc(0)));
-                let shs = ce.parts.map(λ i => (csig.results.nth(i).map(λ r => r.code)).unwrap_or(nat_s()));
-                pure(ReflectedVal(co.env, vs.nth(0).unwrap_or(Loc(0)), rsh, None, vs, shs))
+        Nil => match csig.results {
+            Cons(r, Nil) => co.results.nth(0).map(λ v => rv_plain(co.env, v, r.code)),
+            Nil => match co.written {
+                // No answer (`()`): the call is its places; its value is
+                // never read as a word.
+                Cons(w0, _) => Some(rv_plain(co.env, w0, wshs.nth(0).unwrap_or(nat_s()))),
+                Nil => None,
             },
-            Nil => match csig.results {
-                Cons(r, Nil) => match co.results {
-                    Cons(v, _) => pure(rv_plain(co.env, v, r.code)),
-                    Nil => fail("`owned`: call to `" ++ gn ++ "` returned no single value", []),
-                },
-                _ => fail("`owned`: call to `" ++ gn ++ "` returned no single value", []),
-            },
+            _ => None,
         },
+    };
+    match answer {
+        Some(rv) => pure(Whole(rv, co.written, wshs)),
+        None => fail("`owned`: call to `" ++ gn ++ "` returned no single value", []),
     }
     },
+    }
+}
+
+// Whether a call writes a place (an `&mut` parameter, or an `io` call's
+// world): reflected only where a `let` binds it, once.
+fn writes_places(g: GlobalRef, gn: String) → Tac<Bool> {
+    let kind <- io_kind(g, gn);
+    match kind {
+        Succ(_) => pure(True),
+        Zero => {
+            let cm <- modes(g);
+            pure(match cm { Accepted(ms) => !count_write_modes(ms).same(0), Refused(_) => False })
+        },
+    }
+}
+
+// A call's part `proj_depth` (`let_pick`'s numbering; the answer where
+// `want_after` is not set and no `.value` was read). A call that writes a
+// place is reflected only where a `let` binds it, and each part read off
+// the bound local: reflecting it at each projection would run it once per
+// part read (issues/owned-callees-not-in-program.md).
+fn reflect_user_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: GlobalRef, gn: String, args: List<Handle>, proj_depth: Nat, want_after: Bool) → Tac<ReflectedVal> {
+    let wp <- writes_places(callee_g, gn);
+    let projected = want_after || !proj_depth.same(0);
+    match wp && projected {
+        True => fail("`owned`: a part of `" ++ gn ++ "`'s call, which writes a place, is read where no `let` binds the call: it would run once per part read. Bind the call with `let` (a statement `f(&mut x)` does), in a function whose `let`s are binders (its `let`s fell back to aliases where a type or a proof needed to see through one)", []),
+        False => {
+            let w <- call_whole(go, e, callee_g, gn, args);
+            let i = match want_after { True => proj_depth, False => w.written.len() };
+            match whole_pick(w, i) {
+                Some(rv) => pure(rv),
+                None => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
+            }
+        },
     }
 }
 
@@ -1662,11 +1727,60 @@ fn reflect_mut_proj(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, mp: MutP
     let tv <- view(mp.target);
     match tv {
         HGlobal(callee_g, gn, args) => reflect_user_call(go, e, callee_g, gn, args, mp.depth, mp.want_after),
-        _ => fail("`owned`: unsupported `.after`/`.value` target", []),
+        // A part of a bound `let`'s value (`#path.after`, `#stage.value.after`).
+        HLocal(x, Nil) => match find_let(e.lets, x.id) {
+            Some(b) => match let_pick(e, b, mp.depth) {
+                Some(rv) => pure(rv),
+                None => fail("`owned`: `.after`/`.value` projection out of range on a `let`", []),
+            },
+            None => render(mp.target).bind(λ r => fail("`owned`: unsupported `.after`/`.value` target (a local not bound by a `let`) " ++ r, [])),
+        },
+        _ => render(mp.target).bind(λ r => fail("`owned`: unsupported `.after`/`.value` target " ++ r, [])),
+    }
+}
+
+// A field of a bound `let` whose value is a call that writes places (a
+// flat return tuple, `#path.\0end:2`): the part at the field's position.
+fn let_field(e: REnv, recv_h: Handle, fname: String) → Tac<Option<ReflectedVal>> {
+    let rv <- view(recv_h);
+    match rv {
+        HLocal(x, Nil) => match find_let(e.lets, x.id) {
+            Some(b) => match b.written {
+                Nil => pure(None),
+                Cons(_, _) => {
+                    let ct <- infer(Hd(recv_h));
+                    match ct {
+                        Refused(_) => pure(None),
+                        Accepted(ty) => {
+                            let cs <- ctors(ty);
+                            match cs {
+                                // A flat return tuple only: `Mutated`'s
+                                // `.after`/`.value` nest (`reflect_mut_proj`).
+                                Accepted(cis) => match cis {
+                                    Cons(ci, Nil) => pure(match str_same(base_name(ci.name), "Mutated") {
+                                        True => None,
+                                        False => find_field_idx(ci.fields.map(λ (fi: FieldInfo) => fi.name), fname, 0)
+                                            .and_then(λ i => let_pick(e, b, i)),
+                                    }),
+                                    _ => pure(None),
+                                },
+                                Refused(_) => pure(None),
+                            }
+                        },
+                    }
+                },
+            },
+            None => pure(None),
+        },
+        _ => pure(None),
     }
 }
 
 fn reflect_field_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, recv_h: Handle, fname: String) → Tac<Option<ReflectedVal>> {
+    let lf <- let_field(e, recv_h, fname);
+    match lf {
+    Some(r) => pure(Some(r)),
+    None => {
     let rx <- go(e, recv_h);
     match record_fields_of(rx.env.tbl, rx.shape) {
         None => pure(None),
@@ -1687,6 +1801,8 @@ fn reflect_field_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, recv_h
               },
             },
         },
+    }
+    }
     }
 }
 
@@ -2601,12 +2717,226 @@ fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv,
     }
 }
 
+// The field an arm's value is read at (`(match c { … }).value.after`, how
+// an `if` that assigns several locals hands each one on): each arm's
+// constructor's field, by number.
+fn select_path(h: Handle, path: List<Nat>) → Tac<Handle> {
+    match path {
+        Nil => pure(h),
+        Cons(k, rest) => {
+            let v <- view(h);
+            match v {
+                HCtor(_, _, _, fs) => match fs.nth(k) {
+                    Some(fh) => select_path(fh, rest),
+                    None => fail("`owned`: an `if`'s value has no field " ++ nat_key(k), []),
+                },
+                _ => fail("`owned`: an `if` that assigns several locals is reflected where each arm builds them", []),
+            }
+        },
+    }
+}
+
+// The leaves of an `if`'s tuple of assigned locals (`Mutated(a,
+// Mutated(b, c))`, the surface's spelling of several), in order.
+fn is_tuple_ctor(cn: String) → Bool { str_same(base_name(cn), "Mutated") }
+
+fn tuple_leaves_all(fuel: Nat, hs: List<Handle>) → Tac<List<Handle>> {
+    match fuel {
+        Zero => pure(hs),
+        Succ(f) => match hs {
+            Nil => pure(Nil),
+            Cons(h, rest) => {
+                let v <- view(h);
+                let a <- match v as λ _ => Tac<List<Handle>> {
+                    HCtor(_, _, cn, fs) => match is_tuple_ctor(cn) { True => tuple_leaves_all(f, fs), False => pure([h]) },
+                    _ => pure([h]),
+                };
+                let b <- tuple_leaves_all(f, rest);
+                pure(a ++ b)
+            },
+        },
+    }
+}
+
+fn tuple_leaves(fuel: Nat, h: Handle) → Tac<List<Handle>> { tuple_leaves_all(fuel, [h]) }
+
+// Which leaf the field path reads.
+fn leaf_index(fuel: Nat, h: Handle, path: List<Nat>) → Tac<Nat> {
+    match path {
+        Nil => pure(0),
+        Cons(k, rest) => {
+            let v <- view(h);
+            match v {
+                HCtor(_, _, _, fs) => {
+                    let before <- tuple_leaves_all(fuel, fs.take(k));
+                    match fs.nth(k) {
+                        Some(fh) => { let inner <- leaf_index(fuel, fh, rest); pure(before.len() + inner) },
+                        None => fail("`owned`: an `if`'s value has no field " ++ nat_key(k), []),
+                    }
+                },
+                _ => fail("`owned`: an `if` that assigns several locals is reflected where each arm builds them", []),
+            }
+        },
+    }
+}
+
+// After an expression-level branch reflected from `e` (its statements none
+// yet): `e`'s statements, the branch, and the values it yields as fresh
+// locals of codes `shs`.
+fn joined_after(e: REnv, br: Branched, shs: List<Shape>) → Tac<REnv> {
+    match br.spine {
+        None => fail("`owned`: an `if` whose test is always true or always false", []),
+        Some(sp) => pure(sp.with_items(e.stmts).with_callees(br.rb.callees).with_tbl(br.rb.tbl).item(IJoin(br.rb.body)).push_shapes(shs)),
+    }
+}
+
+// A `let` kept as a redex: its value reflected once and bound to its local,
+// and the body under it (under its equation too, `h: x = v`, a proof the
+// program never reads; statements::binder_of).
+record LetOpened { env: REnv, body: Handle }
+
+// An `if` whose arms answer the leaves `ys` and `ns` (one value, or each
+// local an `if` assigns, `Mutated(a, Mutated(b, c))`): one `Join` whose
+// arms `Yield` them, read after it as fresh locals. A buffer one arm writes
+// in place and the other hands on is yielded by both, and a `let` that binds
+// the `if` (a statement `if`'s `let buf = …`) reads it from the join after,
+// once (issues/owned-conditional-write-then-use.md).
+fn if_join(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, scrut: Handle, yes_h, no_h: Handle, pick: Handle → Tac<List<Handle>>) → Tac<ReflectedMany> {
+    let ys <- pick(yes_h);
+    let m = ys.len();
+    let vs = nat_range(m).map(λ j => Loc(m - 1 - j));
+    let br <- reflect_branch(go, 32, e.with_items(Nil), CBit(scrut), Some(Yield(vs)), λ yes env =>
+        peel(env, match yes { True => yes_h, False => no_h }).bind(λ lo =>
+            pick(lo.body).bind(λ ls => reflect_list(go, lo.env, ls).bind(λ r =>
+                pure(ReflectedBody(r.env.close(Yield(r.vars)), r.env.callees, r.env.tbl, Nil, Nil, r.shapes))))));
+    let e2 <- joined_after(e, br, br.rb.outs);
+    pure(ReflectedMany(e2, vs, br.rb.outs))
+}
+
+// An `if` that assigns several locals, reflected whole: its leaves, the
+// last as its answer and the others as its places (`let_pick`'s
+// numbering, which a `.value.after` read follows).
+fn if_tuple_whole(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, scrut: Handle, ta: TwoArms) → Tac<Whole> {
+    let j <- if_join(go, peel, e, scrut, ta.yes, ta.no, λ h => tuple_leaves(16, h));
+    let k = j.vars.len();
+    match k {
+        Zero => fail("`owned`: an `if` that assigns nothing", []),
+        Succ(k1) => pure(Whole(rv_plain(j.env, j.vars.nth(k1).unwrap_or(Loc(0)), j.shapes.nth(k1).unwrap_or(nat_s())), j.vars.take(k1), j.shapes.take(k1))),
+    }
+}
+
+// A field of an `if` that assigns several locals read where no `let` binds
+// it (`(match …).value.after`): the join, and the leaf read.
+fn reflect_if_tuple(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, h: Handle, scrut: Handle, ta: TwoArms) → Tac<ReflectedVal> {
+    let ix <- leaf_index(16, ta.yes, ta.path);
+    let w <- if_tuple_whole(go, peel, e, scrut, ta);
+    match whole_pick(w, ix) {
+        Some(rv) => pure(rv),
+        None => fail("`owned`: an `if`'s value out of range", []),
+    }
+}
+
+fn reflect_if_value(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, h: Handle, scrut: Handle, ta: TwoArms) → Tac<ReflectedVal> {
+    let j <- if_join(go, peel, e, scrut, ta.yes, ta.no, λ h => select_path(h, ta.path).bind(λ l => pure([l])));
+    pure(rv_plain(j.env, j.vars.nth(0).unwrap_or(Loc(0)), j.shapes.nth(0).unwrap_or(nat_s())))
+}
+
+// An expression-level `if` (a word chosen by a test): a `Join` whose arms
+// `Yield` their value, read after it as a fresh local.
+fn reflect_if_expr(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, h: Handle, scrut: Handle) → Tac<ReflectedVal> {
+    let ta <- two_arms(h);
+    match ta.path {
+        Cons(_, _) => reflect_if_tuple(go, peel, e, h, scrut, ta),
+        Nil => reflect_if_value(go, peel, e, h, scrut, ta),
+    }
+}
+
+// A value a `let` binds, reflected whole (`Whole`): a call that writes
+// places, or an `if` that assigns several locals, with every part; any
+// other value as itself.
+fn reflect_whole(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, h: Handle) → Tac<Whole> {
+    let v <- view(h);
+    match v {
+        HGlobal(g, gn, args) => match is_lifted_loop_name(gn) {
+            True => go(e, h).bind(λ rv => pure(whole_plain(rv))),
+            False => {
+                let wp <- writes_places(g, gn);
+                match wp {
+                    True => call_whole(go, e, g, gn, args),
+                    False => go(e, h).bind(λ rv => pure(whole_plain(rv))),
+                }
+            },
+        },
+        HMatch(scrut) => {
+            let ta <- two_arms(h);
+            let ys <- tuple_leaves(16, ta.yes);
+            match ta.path {
+                Nil => match ys {
+                    Cons(_, Cons(_, _)) => if_tuple_whole(go, peel, e, scrut, ta),
+                    _ => go(e, h).bind(λ rv => pure(whole_plain(rv))),
+                },
+                Cons(_, _) => go(e, h).bind(λ rv => pure(whole_plain(rv))),
+            }
+        },
+        _ => go(e, h).bind(λ rv => pure(whole_plain(rv))),
+    }
+}
+
+fn open_let(go: REnv → Handle → Tac<ReflectedVal>, peel: REnv → Handle → Tac<LetOpened>, e: REnv, ri: RedexInfo) → Tac<LetOpened> {
+    let w <- reflect_whole(go, peel, e, ri.value);
+    let op <- open(ri.body, "x").or_fail("`owned`: a `let`'s body: ");
+    let e2 = bind_whole(w, op.local.ref.id);
+    let bv <- view(op.body);
+    match bv {
+        HLam(_) => {
+            let oh <- open(op.body, "h").or_fail("`owned`: a `let`'s equation: ");
+            pure(LetOpened(e2, oh.body))
+        },
+        _ => pure(LetOpened(e2, op.body)),
+    }
+}
+
+// The `let`s heading `h`, each reflected once and bound, and what is under
+// them: an `if`'s arm (`{ let put = write(…); … Mutated(a, b) }`) is read
+// for its leaves only past its own `let`s, which `view` would substitute.
+fn peel_lets(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, h: Handle) → Tac<LetOpened> {
+    match fuel {
+        Zero => pure(LetOpened(e, h)),
+        Succ(f) => {
+            let ro <- redex(h);
+            match ro {
+                Accepted(ri) => open_let(go, λ e2 h2 => peel_lets(go, f, e2, h2), e, ri).bind(λ lo => peel_lets(go, f, lo.env, lo.body)),
+                Refused(_) => pure(LetOpened(e, h)),
+            }
+        },
+    }
+}
+
 // Reflect a function body (supporting `if`/`match` branches as `Join`, tail
 // `decreases` recursion as `Jump`, and `Mutated` or loop-state returns).
 fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, conv: RetConv, h: Handle) → Tac<ReflectedBody> {
     match fuel {
         Zero => fail("`owned`: body nesting limit exceeded", []),
         Succ(f) => {
+            let ro <- redex(h);
+            match ro {
+            Accepted(ri) => {
+                // A `let` of the tail self-call (`let #path = f(&mut x, …)`,
+                // then `Mutated(#path.after, #path.value)`): the recursion
+                // read as a `Jump` where it is projected, as it was written.
+                let sc <- as_self_call_args(e.ih, e.args.len(), ri.value);
+                match sc {
+                    Some(_) => {
+                        let ch <- whnf(h).or_fail("`owned`: the tail call's `let`: ");
+                        reflect_body_with(go, f, e, conv, ch)
+                    },
+                    None => {
+                        let lo <- open_let(go, λ e2 h2 => peel_lets(go, 64, e2, h2), e, ri);
+                        reflect_body_with(go, f, lo.env, conv, lo.body)
+                    },
+                }
+            },
+            Refused(_) => {
             let v <- view(h);
             match v {
                 HMatch(scrut) => {
@@ -2625,6 +2955,8 @@ fn reflect_body_with(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: RE
                         None => reflect_leaf(go, e, conv, h),
                     }
                 },
+            }
+            },
             }
         },
     }
@@ -2723,20 +3055,6 @@ fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>, tbl: Lis
 // is a function"), a `Jump` to itself, which the caller calls: its words are
 // results, and each buffer it changes a `&mut` parameter written back.
 
-fn count_code(cs: List<Char>, code: Nat) → Nat {
-    match cs { Nil => 0, Cons(c, rest) => (match c.code.same(code) { True => 1, False => 0 }) + count_code(rest, code) }
-}
-
-fn ends_run(cs: List<Char>) → Bool {
-    match rev_acc(cs, Nil) {
-        Cons(n, Cons(u, Cons(r, _))) => n.code.same(110) && u.code.same(117) && r.code.same(114),
-        _ => False,
-    }
-}
-
-// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop.
-fn is_lifted_loop_name(gn: String) → Bool { count_code(gn.chars, 35).same(1) && ends_run(gn.chars) }
-
 fn hash_to_colons(cs: List<Char>) → String {
     match cs {
         Nil => "",
@@ -2830,21 +3148,6 @@ fn loop_parts(splain: List<Bool>, results, written: List<Var>) → List<Var> {
     }
 }
 
-// A call of a function returning a tuple, reflected once: its components
-// are read field by field (`field(line, k).lo`, `….f`), each read the same
-// term, and the call is made once (as a loop call is, `reflect_lifted_call`).
-fn reflect_call_shared(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<ReflectedVal> {
-    let key0 <- render(h);
-    let key = "call:" ++ key0;
-    match find_memo(e.memo, key) {
-        Some(m) => pure(memo_val(e, m)),
-        None => {
-            let rv <- reflect_user_call(go, e, callee_g, gn, args, 0, False);
-            match rv.parts { Nil => pure(rv), Cons(_, _) => pure(remember(rv, key)) }
-        },
-    }
-}
-
 // Terms built of literals, word-valued locals, and calls over them: they
 // move and write no buffer, so reflecting one twice is reflecting nothing
 // more than once.
@@ -2873,44 +3176,15 @@ fn plain_terms(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<Bool> {
     }
 }
 
-// An element read already reflected is read again from where it was
-// bound: the surface's `let`s arrive substituted, so `let b = text[i]` read
-// three times is three reads of one term. Keyed by the term's text, which
-// spells the list's own value (after a write to it, the read is of
-// another term), so a reuse is of the same value — when the list is a
-// local and the index plain (`plain_terms`). A list that is itself a call
-// (`take_buf(move xs).nth(0)`, twice) is reflected each time: sharing it
-// would drop the second call and its move.
-fn memo_read(e: REnv, h: Handle, xh: Handle, ih: Handle, k: REnv → Tac<ReflectedVal>) → Tac<ReflectedVal> {
-    let xv <- view(xh);
-    let pi <- plain_terms(16, e, [ih]);
-    let shareable = match xv { HLocal(_, Nil) => pi, _ => False };
-    match shareable {
-        False => k(e),
-        True => {
-            let key0 <- render(h);
-            let key = "rd:" ++ key0;
-            match find_memo(e.memo, key) {
-                Some(m) => pure(memo_val(e, m)),
-                None => k(e).bind(λ rv => pure(remember(rv, key))),
-            }
-        },
-    }
-}
-
 // A call of a lifted loop: the loop reflected as a callee, then called.
 fn reflect_lifted_call(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, g: GlobalRef, gn: String, args: List<Handle>, h: Handle) → Tac<ReflectedVal> {
-    let key <- render(h);
-    match find_memo(e.memo, key) {
-        Some(m) => pure(memo_val(e, m)),
-        None => {
+    {
             let lf <- reflect_lifted_loop(go, e.sub, fuel, e.callees, e.tbl, g, hash_to_colons(gn.chars), True);
             let e1 = e.with_callees(lf.callees).with_tbl(lf.tbl);
             let ra <- reflect_expr_args(go, e1, args.take(lf.sig.params.len()));
             let co = emit_call(ra.env, lf.idx, lf.sig, ra.vars);
-            pure(remember(rv_parts(co.env, lf.shape, loop_parts(lf.splain, co.results, co.written), lf.sshapes), key))
-        },
-    }
+            pure(rv_parts(co.env, lf.shape, loop_parts(lf.splain, co.results, co.written), lf.sshapes))
+        }
 }
 
 record Cap { local: BLocal, var: Var }
@@ -3039,11 +3313,11 @@ fn erase_body(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, b: Body) → WBod
 
 // What a loop over words captures from where it is written: the plain word
 // parameters, the plain locals the source names, and the plain values
-// already reflected (`memo`: an earlier loop's results, a read) or standing
-// for a state record (`alias`), each passed in as a parameter of the loop's
-// function, by which the body finds it again. Those the body never reads
-// are dropped after (`steps_used`).
-record StepsCaps { caps: List<Cap>, memo: List<MemoEnt>, alias: List<Alias> }
+// bound by a `let` (`lets`: an earlier loop's results, a call's answer) or
+// standing for a state record (`alias`), each passed in as a parameter of
+// the loop's function, by which the body finds it again. Those the body
+// never reads are dropped after (`steps_unused`).
+record StepsCaps { caps: List<Cap>, lets: List<LetBind>, alias: List<Alias> }
 
 fn loc_caps(tbl: List<TypeEntry>, xs: List<BLocal>, j: Nat) → List<Cap> {
     match xs {
@@ -3064,17 +3338,49 @@ fn part_caps(shs: List<Shape>, vs: List<Var>) → List<Cap> {
     }
 }
 
-fn memo_caps(tbl: List<TypeEntry>, nl: Nat, ms: List<MemoEnt>, k: Nat) → StepsCaps {
-    match ms {
-        Nil => StepsCaps(Nil, Nil, Nil),
-        Cons(m, rest) => match all_plain(tbl, m.shapes) && m.parts.len().same(m.shapes.len()) {
-            False => memo_caps(tbl, nl, rest, k),
-            True => {
-                let n = m.parts.len();
-                let more = memo_caps(tbl, nl, rest, k + n);
-                StepsCaps(part_caps(m.shapes, m.parts.map(λ (a: AVar) => a.var(nl))) ++ more.caps,
-                    Cons(MemoEnt(m.key, nat_range(n).map(λ i => AArg(k + i)), m.shapes, m.shape), more.memo), Nil)
+// A bound `let`'s plain answer (its value, or its plain parts: a loop's
+// words beside the buffer it wrote) as captures, and the binding the
+// loop's body reads them by. What is not plain (a place the call wrote, a
+// sequence) is not carried: the binding names a parameter past the
+// function's (`no_capture`), so a body that reads it is refused, not
+// given another value.
+fn no_capture() → AVar { AArg(1000000) }
+
+fn plain_parts(tbl: List<TypeEntry>, shs: List<Shape>, vs: List<AVar>, nl, k: Nat) → Pair<List<Cap>, List<AVar>> {
+    match shs {
+        Nil => Pair(Nil, Nil),
+        Cons(sh, rest) => match vs {
+            Nil => Pair(Nil, Nil),
+            Cons(v, vrest) => match shape_is_plain(tbl, sh) {
+                True => {
+                    let more = plain_parts(tbl, rest, vrest, nl, k + 1);
+                    Pair(Cons(Cap(BLocal(None, sh), v.var(nl)), more.fst), Cons(AArg(k), more.snd))
+                },
+                False => {
+                    let more = plain_parts(tbl, rest, vrest, nl, k);
+                    Pair(more.fst, Cons(no_capture(), more.snd))
+                },
             },
+        },
+    }
+}
+
+fn let_caps(tbl: List<TypeEntry>, nl: Nat, bs: List<LetBind>, k: Nat) → StepsCaps {
+    match bs {
+        Nil => StepsCaps(Nil, Nil, Nil),
+        Cons(b, rest) => {
+            let vplain = shape_is_plain(tbl, b.shape);
+            let vcaps: List<Cap> = match vplain { True => [Cap(BLocal(None, b.shape), b.var.var(nl))], False => Nil };
+            let pp = plain_parts(tbl, b.pshapes, b.parts, nl, k + vcaps.len());
+            let n = vcaps.len() + pp.fst.len();
+            let more = let_caps(tbl, nl, rest, k + n);
+            match n.same(0) {
+                True => more,
+                False => {
+                    let var = match vplain { True => AArg(k), False => no_capture() };
+                    StepsCaps(vcaps ++ pp.fst ++ more.caps, Cons(LetBind(b.id, Nil, Nil, var, b.shape, None, pp.snd, b.pshapes), more.lets), Nil)
+                },
+            }
         },
     }
 }
@@ -3095,9 +3401,9 @@ fn alias_caps(tbl: List<TypeEntry>, als: List<Alias>, k: Nat) → StepsCaps {
 
 fn steps_caps(tbl: List<TypeEntry>, e: REnv) → StepsCaps {
     let pc = plain_caps(tbl, e.args, 0) ++ loc_caps(tbl, e.locs, 0);
-    let mc = memo_caps(tbl, e.locs.len(), e.memo, pc.len());
-    let ac = alias_caps(tbl, e.alias, pc.len() + mc.caps.len());
-    StepsCaps(pc ++ mc.caps ++ ac.caps, mc.memo, ac.alias)
+    let lc = let_caps(tbl, e.locs.len(), e.lets, pc.len());
+    let ac = alias_caps(tbl, e.alias, pc.len() + lc.caps.len());
+    StepsCaps(pc ++ lc.caps ++ ac.caps, lc.lets, ac.alias)
 }
 
 // Whether a body reads parameter `i`: anywhere but passing it on unchanged
@@ -3208,147 +3514,8 @@ fn fold_call(h: Handle, bn: String, args: List<Handle>) → Tac<Option<FoldCall>
     }
 }
 
-// Whether a term is a loop's call: a lifted loop's or a `for`'s fold.
-fn is_loop_call(h: Handle) → Tac<Bool> {
-    let v <- view(h);
-    match v {
-        HGlobal(_, n, args) => match is_lifted_loop_name(n) {
-            True => pure(True),
-            False => fold_call(h, base_name(n), args).bind(λ fo => pure(fo.is_some())),
-        },
-        _ => pure(False),
-    }
-}
-
-// The loop calls a term reads (a lifted loop's, a `for`'s fold), and the
-// fields read of them (`.a(loop(…))`), not looking inside them: those a
-// loop over words may reflect before it (`hoist_loops`).
-fn free_loops(fuel: Nat, hs: List<Handle>) → Tac<List<Handle>> {
-    match fuel {
-        Zero => pure(Nil),
-        Succ(f) => match hs {
-            Nil => pure(Nil),
-            Cons(h, rest) => {
-                let v <- view(h);
-                let here <- match v as λ _ => Tac<List<Handle>> {
-                    HGlobal(_, n, args) => match is_lifted_loop_name(n) {
-                        True => pure([h]),
-                        False => fold_call(h, base_name(n), args).bind(λ fo => match fo {
-                            Some(_) => pure([h]),
-                            None => free_loops(f, args),
-                        }),
-                    },
-                    HLocal(_, args) => free_loops(f, args),
-                    HField(r, _, args) => match args {
-                        Nil => is_loop_call(r).bind(λ lc => match lc { True => pure([h]), False => free_loops(f, [r]) }),
-                        Cons(_, _) => free_loops(f, Cons(r, args)),
-                    },
-                    HCtor(_, _, _, args) => free_loops(f, args),
-                    HEq(a, b) => free_loops(f, [a, b]),
-                    HMatch(sc) => {
-                        let ca <- arms(h);
-                        match ca {
-                            Refused(_) => free_loops(f, [sc]),
-                            Accepted(mi) => {
-                                let bodies <- open_arms(1 + mi.args.len(), mi.arms);
-                                free_loops(f, Cons(sc, mi.args ++ bodies))
-                            },
-                        }
-                    },
-                    HLam(_) => {
-                        let co <- open(h, "z");
-                        match co { Refused(_) => pure(Nil), Accepted(o) => free_loops(f, [o.body]) }
-                    },
-                    _ => pure(Nil),
-                };
-                let more <- free_loops(f, rest);
-                pure(here ++ more)
-            },
-        },
-    }
-}
-
-// Whether every local a term reads is one `e` holds (or one bound inside
-// it, `bound`): a term under a `match`'s arms is not looked into, and
-// answers no.
-fn in_scope(fuel: Nat, e: REnv, bound: List<Nat>, hs: List<Handle>) → Tac<Bool> {
-    match fuel {
-        Zero => pure(False),
-        Succ(f) => match hs {
-            Nil => pure(True),
-            Cons(h, rest) => {
-                let v <- view(h);
-                let here <- match v as λ _ => Tac<Bool> {
-                    HGlobal(_, _, args) => in_scope(f, e, bound, args),
-                    HLocal(x, args) => match bound.any_bit(λ (b: Nat) => b.same(x.id)) || (e.lookup(x.id).is_some() || find_alias(e.alias, x.id).is_some()) {
-                        True => in_scope(f, e, bound, args),
-                        False => pure(False),
-                    },
-                    HField(r, _, args) => in_scope(f, e, bound, Cons(r, args)),
-                    HCtor(_, _, _, args) => in_scope(f, e, bound, args),
-                    HEq(a, b) => in_scope(f, e, bound, [a, b]),
-                    HLit(_) => pure(True),
-                    HLam(_) => {
-                        let co <- open(h, "z");
-                        match co { Refused(_) => pure(False), Accepted(o) => in_scope(f, e, Cons(o.local.ref.id, bound), [o.body]) }
-                    },
-                    _ => pure(False),
-                };
-                match here { False => pure(False), True => in_scope(f, e, bound, rest) }
-            },
-        },
-    }
-}
-
-// A term an enclosing loop over words reflected outside it
-// (`hoist_loops`), found again by its spelling; else `k`.
-fn is_fv_key(key: String) → Bool {
-    match key.chars { Cons(a, Cons(b, Cons(c, _))) => a.code.same(102) && (b.code.same(118) && c.code.same(58)), _ => False }
-}
-
-fn has_outer_values(ms: List<MemoEnt>) → Bool { ms.any_bit(λ (m: MemoEnt) => is_fv_key(m.key)) }
-
-fn outer_value(e: REnv, h: Handle, k: Bool → Tac<ReflectedVal>) → Tac<ReflectedVal> {
-    match has_outer_values(e.memo) {
-        False => k(True),
-        True => {
-            let key <- render(h);
-            match find_memo(e.memo, "fv:" ++ key) { Some(m) => pure(memo_val(e, m)), None => k(True) }
-        },
-    }
-}
-
-// Each loop call reflected where it can be (its locals in scope: one
-// reading the loop's own state cannot), remembered for the reads after.
-fn hoist_loops(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, hs: List<Handle>) → Tac<REnv> {
-    match hs {
-        Nil => pure(e),
-        Cons(h, rest) => {
-            let ok <- in_scope(64, e, Nil, [h]);
-            match ok {
-                False => hoist_loops(go, e, rest),
-                True => go(e, h).bind(λ rv => match rv.parts {
-                    // A plain value read is remembered by its term, for the
-                    // loop's body to find among its captures (`outer_value`).
-                    Nil => match shape_is_plain(rv.env.tbl, rv.shape) {
-                        True => {
-                            let key <- render(h);
-                            hoist_loops(go, (remember(rv, "fv:" ++ key)).env, rest)
-                        },
-                        False => hoist_loops(go, rv.env, rest),
-                    },
-                    Cons(_, _) => hoist_loops(go, rv.env, rest),
-                }),
-            }
-        },
-    }
-}
-
 fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, args: List<Handle>) → Tac<ReflectedVal> {
-    let key <- render(h);
-    match find_memo(e.memo, key) {
-        Some(m) => pure(memo_val(e, m)),
-        None => match args.nth(1) {
+    match args.nth(1) {
           None => fail("`owned`: `Loop::steps` expects 3 arguments", []),
           Some(step_h) => match args.nth(2) {
             None => fail("`owned`: `Loop::steps` expects 3 arguments", []),
@@ -3357,12 +3524,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                 match co {
                     Refused(why) => fail("`owned`: loop step: " ++ why, []),
                     Accepted(ot) => {
-                        // The loops it reads from outside (an earlier loop's
-                        // result, the surface's `let` substituted into it),
-                        // reflected here first, so the body finds them among
-                        // its captures.
-                        let found <- free_loops(64, [step_h]);
-                        let eh <- hoist_loops(go, e, found);
+                        let eh = e;
                         let oi <- intern_ty(8, eh.tbl, ot.local.ty);
                         match oi {
                             None => fail("`owned`: a loop's state has an unsupported type", []),
@@ -3384,7 +3546,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                                 let own_alias: List<Alias> = match multi { True => [Alias(ot.local.ref.id, svars, shs)], False => Nil };
                                 let alias = own_alias ++ sc.alias;
                                 let idx = 1 + eh.callees.len();
-                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.memo, alias, eh.sub);
+                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, eh.sub);
                                 let tv <- view(ot.body);
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
@@ -3411,7 +3573,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                                                     let ri <- reflect_list(go, e1, inits);
                                                     let nl0 = e1.locs.len();
                                                     let cout = emit_call(ri.env, idx, sig, kept.map(λ c => c.var.shift(ri.env.locs.len().sub(nl0))) ++ ri.vars);
-                                                    pure(remember(rv_parts(cout.env, si.shape, cout.results, shs), key))
+                                                    pure(rv_parts(cout.env, si.shape, cout.results, shs))
                                                 },
                                             }
                                         },
@@ -3425,8 +3587,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                 }
             },
           },
-        },
-    }
+        }
 }
 
 // The loop of a `for x in xs`: a function of the program taking the step's
@@ -3446,11 +3607,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
     match sv {
         HGlobal(step_g, step_n, sargs) => {
             let nc = sargs.len() - 2;
-            let key0 <- render_all(64, sargs.take(nc) ++ [fc.xs, fc.init]);
-            let key = "for:" ++ step_n ++ "(" ++ key0 ++ ")";
-            match find_memo(e.memo, key) {
-                Some(m) => pure(memo_val(e, m)),
-                None => {
+            {
                     let ms <- modes(step_g).or_fail("`owned`: a `for` step's modes: ");
                     let bh <- tactic::body(step_g).or_fail("`owned`: a `for` step's body: ");
                     let ofn <- open_params(ms, bh, Nil, Nil, e.tbl);
@@ -3500,144 +3657,15 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                         let ra <- reflect_list(go, e.with_callees(cs1).with_tbl(yb.tbl), sargs.take(nc) ++ [fc.xs] ++ inits);
                                         let e3 = ra.env.emit(Stmt::Lit(WBits(64), 0), u64_s());
                                         let co = emit_call(e3, idx, sig, ra.vars.map(λ v => v.shift(1)) ++ [Loc(0)]);
-                                        pure(remember(rv_parts(co.env, si.shape, loop_parts(pl, co.results, co.written), shs), key))
+                                        pure(rv_parts(co.env, si.shape, loop_parts(pl, co.results, co.written), shs))
                                     },
                                 },
                             },
                         },
                     }
-                },
-            }
+                }
         },
         _ => fail("`owned`: a `for` over a list whose step is not a function of its own", []),
-    }
-}
-
-// The field an arm's value is read at (`(match c { … }).value.after`, how
-// an `if` that assigns several locals hands each one on): each arm's
-// constructor's field, by number.
-fn select_path(h: Handle, path: List<Nat>) → Tac<Handle> {
-    match path {
-        Nil => pure(h),
-        Cons(k, rest) => {
-            let v <- view(h);
-            match v {
-                HCtor(_, _, _, fs) => match fs.nth(k) {
-                    Some(fh) => select_path(fh, rest),
-                    None => fail("`owned`: an `if`'s value has no field " ++ nat_key(k), []),
-                },
-                _ => fail("`owned`: an `if` that assigns several locals is reflected where each arm builds them", []),
-            }
-        },
-    }
-}
-
-// The leaves of an `if`'s tuple of assigned locals (`Mutated(a,
-// Mutated(b, c))`, the surface's spelling of several), in order.
-fn is_tuple_ctor(cn: String) → Bool { str_same(base_name(cn), "Mutated") }
-
-fn tuple_leaves_all(fuel: Nat, hs: List<Handle>) → Tac<List<Handle>> {
-    match fuel {
-        Zero => pure(hs),
-        Succ(f) => match hs {
-            Nil => pure(Nil),
-            Cons(h, rest) => {
-                let v <- view(h);
-                let a <- match v as λ _ => Tac<List<Handle>> {
-                    HCtor(_, _, cn, fs) => match is_tuple_ctor(cn) { True => tuple_leaves_all(f, fs), False => pure([h]) },
-                    _ => pure([h]),
-                };
-                let b <- tuple_leaves_all(f, rest);
-                pure(a ++ b)
-            },
-        },
-    }
-}
-
-fn tuple_leaves(fuel: Nat, h: Handle) → Tac<List<Handle>> { tuple_leaves_all(fuel, [h]) }
-
-// Which leaf the field path reads.
-fn leaf_index(fuel: Nat, h: Handle, path: List<Nat>) → Tac<Nat> {
-    match path {
-        Nil => pure(0),
-        Cons(k, rest) => {
-            let v <- view(h);
-            match v {
-                HCtor(_, _, _, fs) => {
-                    let before <- tuple_leaves_all(fuel, fs.take(k));
-                    match fs.nth(k) {
-                        Some(fh) => { let inner <- leaf_index(fuel, fh, rest); pure(before.len() + inner) },
-                        None => fail("`owned`: an `if`'s value has no field " ++ nat_key(k), []),
-                    }
-                },
-                _ => fail("`owned`: an `if` that assigns several locals is reflected where each arm builds them", []),
-            }
-        },
-    }
-}
-
-// After an expression-level branch reflected from `e` (its statements none
-// yet): `e`'s statements, the branch, and the values it yields as fresh
-// locals of codes `shs`.
-fn joined_after(e: REnv, br: Branched, shs: List<Shape>) → Tac<REnv> {
-    match br.spine {
-        None => fail("`owned`: an `if` whose test is always true or always false", []),
-        Some(sp) => pure(sp.with_items(e.stmts).with_callees(br.rb.callees).with_tbl(br.rb.tbl).item(IJoin(br.rb.body)).push_shapes(shs)),
-    }
-}
-
-// An `if` that assigns several locals: one `Join` whose arms `Yield` every
-// local it assigns, each read (`(match …).value.after`) from the locals it
-// bound; a later read of another of them reuses the join.
-fn reflect_if_tuple(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, scrut: Handle, ta: TwoArms) → Tac<ReflectedVal> {
-    let ys <- tuple_leaves(16, ta.yes);
-    let ns <- tuple_leaves(16, ta.no);
-    let ix <- leaf_index(16, ta.yes, ta.path);
-    let key <- render_all(64, Cons(scrut, ys ++ ns));
-    match find_memo(e.memo, "if:" ++ key) {
-        Some(m) => {
-            let nl = e.locs.len();
-            match m.parts.nth(ix) {
-                Some(a) => pure(rv_plain(e, a.var(nl), m.shapes.nth(ix).unwrap_or(nat_s()))),
-                None => fail("`owned`: an `if`'s value out of range", []),
-            }
-        },
-        None => {
-            let k = ys.len();
-            let vs = nat_range(k).map(λ j => Loc(k - 1 - j));
-            let br <- reflect_branch(go, 32, e.with_items(Nil), CBit(scrut), Some(Yield(vs)), λ yes env =>
-                reflect_list(go, env, match yes { True => ys, False => ns }).bind(λ r =>
-                    pure(ReflectedBody(r.env.close(Yield(r.vars)), r.env.callees, r.env.tbl, Nil, Nil, r.shapes))));
-            let shs = br.rb.outs;
-            let e2 <- joined_after(e, br, shs);
-            let nl = e2.locs.len();
-            let e3 = e2.with_memo(Cons(MemoEnt("if:" ++ key, vs.map(λ v => avar_of(v, nl)), shs, nat_s()), e2.memo));
-            match vs.nth(ix) {
-                Some(v) => pure(rv_plain(e3, v, shs.nth(ix).unwrap_or(nat_s()))),
-                None => fail("`owned`: an `if`'s value out of range", []),
-            }
-        },
-    }
-}
-
-fn reflect_if_value(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, scrut: Handle, ta: TwoArms) → Tac<ReflectedVal> {
-    let yes_h <- select_path(ta.yes, ta.path);
-    let no_h <- select_path(ta.no, ta.path);
-    let br <- reflect_branch(go, 32, e.with_items(Nil), CBit(scrut), Some(Yield([Loc(0)])), λ yes env =>
-        go(env, match yes { True => yes_h, False => no_h }).bind(λ r =>
-            pure(ReflectedBody(r.env.close(Yield([r.var])), r.env.callees, r.env.tbl, Nil, Nil, [r.shape]))));
-    let sh = br.rb.outs.nth(0).unwrap_or(nat_s());
-    let e2 <- joined_after(e, br, [sh]);
-    pure(rv_plain(e2, Loc(0), sh))
-}
-
-// An expression-level `if` (a word chosen by a test): a `Join` whose arms
-// `Yield` their value, read after it as a fresh local.
-fn reflect_if_expr(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, scrut: Handle) → Tac<ReflectedVal> {
-    let ta <- two_arms(h);
-    match ta.path {
-        Cons(_, _) => reflect_if_tuple(go, e, h, scrut, ta),
-        Nil => reflect_if_value(go, e, h, scrut, ta),
     }
 }
 
@@ -3647,9 +3675,17 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
         Zero => fail("`owned`: expression nesting limit exceeded", []),
         Succ(f) => {
             let go = λ (e1: REnv) (h1: Handle) => reflect_expr(f, e1, h1);
-            view(h).bind(λ v => match v {
+            let ro <- redex(h);
+            match ro {
+            Accepted(ri) => {
+                let lo <- open_let(go, λ e2 h2 => peel_lets(go, 64, e2, h2), e, ri);
+                reflect_expr(f, lo.env, lo.body)
+            },
+            Refused(_) => view(h).bind(λ v => match v {
                 HLocal(x, args) => match args {
-                    Nil => match find_alias(e.alias, x.id) {
+                    Nil => match find_let(e.lets, x.id) {
+                      Some(b) => pure(let_val(e, b)),
+                      None => match find_alias(e.alias, x.id) {
                       Some(al) => infer(Hd(h)).bind(λ ct => match ct {
                         Refused(why) => fail(why, []),
                         Accepted(th) => intern_ty(8, e.tbl, th).bind(λ oi => match oi {
@@ -3667,6 +3703,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                         }),
                         None => fail("`owned`: local variable out of scope during reflection", []),
                       },
+                      },
                     },
                     Cons(_, _) => match e.ih {
                         Some(ih_id) => match x.id.same(ih_id) {
@@ -3683,7 +3720,9 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                     },
                 },
                 HField(recv_h, fname, fargs) => match fargs {
-                    Nil => outer_value(e, h, λ _ => match str_same(fname, "after") || str_same(fname, "value") {
+                    Nil => let_field(e, recv_h, fname).bind(λ olf => match olf {
+                    Some(rv) => pure(rv),
+                    None => match str_same(fname, "after") || str_same(fname, "value") {
                         True => {
                             let mp <- peel_mut_proj(16, h, 0, False);
                             reflect_mut_proj(go, e, mp)
@@ -3698,11 +3737,12 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                             }
                           },
                         }),
+                    },
                     }),
                     Cons(_, _) => fail("`owned`: unsupported applied field `" ++ fname ++ "`", []),
                 },
                 HLit(n) => pure(rv_plain(e.emit(Stmt::Lit(WNat, n), nat_s()), Loc(0), nat_s())),
-                HMatch(scrut) => reflect_if_expr(go, e, h, scrut),
+                HMatch(scrut) => reflect_if_expr(go, λ e2 h2 => peel_lets(go, 64, e2, h2), e, h, scrut),
                 HCtor(_, _, cn, cargs) => match str_same(base_name(cn), "Zero") {
                     True => pure(rv_plain(e.emit(Stmt::Lit(WNat, 0), nat_s()), Loc(0), nat_s())),
                     False => match str_same(base_name(cn), "Succ") {
@@ -3816,7 +3856,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                             },
                                             False => match str_same(bn, "at") {
                                                 True => match args {
-                                                    Cons(xh, Cons(ih, _)) => memo_read(e, h, xh, ih, λ e => {
+                                                    Cons(xh, Cons(ih, _)) => {
                                                         let rx <- reflect_expr(f, e, xh);
                                                         let rix <- reflect_index(go, rx.env, ih);
                                                         let ct <- infer(Hd(h));
@@ -3835,7 +3875,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 }
                                                             },
                                                         }
-                                                    }),
+                                                    },
                                                     _ => fail("`owned`: `at` expects at least 2 arguments", []),
                                                 },
                                                 False => match str_same(bn, "put") {
@@ -3877,7 +3917,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                 Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
                                                                     HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
                                                                         True => match oargs {
-                                                                            Cons(xh, Cons(ih, Nil)) => memo_read(e, h, xh, ih, λ e => {
+                                                                            Cons(xh, Cons(ih, Nil)) => {
                                                                                 let rx <- reflect_expr(f, e, xh);
                                                                                 let rix <- reflect_index(go, rx.env, ih);
                                                                                 let ct <- infer(Hd(h));
@@ -3896,7 +3936,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                                         }
                                                                                     },
                                                                                 }
-                                                                            }),
+                                                                            },
                                                                             _ => fail("`owned`: `nth` expects 2 arguments", []),
                                                                         },
                                                                         False => fail("`owned`: unsupported `unwrap_or` head `" ++ oname ++ "`", []),
@@ -3911,10 +3951,10 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                     let ofr <- reflect_field_read(go, e, recv_h, bn);
                                                                     match ofr {
                                                                         Some(rv) => pure(rv),
-                                                                        None => reflect_call_shared(go, e, h, callee_g, gn, args),
+                                                                        None => reflect_user_call(go, e, callee_g, gn, args, 0, False),
                                                                     }
                                                                 },
-                                                                _ => reflect_call_shared(go, e, h, callee_g, gn, args),
+                                                                _ => reflect_user_call(go, e, callee_g, gn, args, 0, False),
                                                             },
                                                         },
                                                     },
@@ -3932,7 +3972,8 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                     }
                 },
                 _ => fail("`owned`: unsupported expression form in body", []),
-            })
+            }),
+            }
         },
     }
 }

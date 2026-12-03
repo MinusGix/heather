@@ -1,6 +1,6 @@
 ---
 title: declaration replay: a prefix generator's output replays stale when a sibling it reads changes
-status: open
+status: closed
 labels: [tooling,caching,elaboration]
 area: infrastructure
 created: 2026-12-03
@@ -23,3 +23,7 @@ Both look like the replay keying a generator's output on its own
 declaration only, not on the declarations its tactic reads (`lookup`,
 `tactic::body` of a sibling). Related: [[declaration-slice-replay]],
 [[declaration-prefix-generators]].
+
+## Log
+
+- 2026-12-03: -

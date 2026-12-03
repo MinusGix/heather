@@ -107,6 +107,12 @@ pub(crate) const CLOSER: &str = "__measure_closer";
 /// `if` (issues/while-decrease-through-branches.md): the search alone.
 pub(crate) const CLOSER_LEAF: &str = "__measure_closer_leaf";
 
+/// `\0let_eqs(x̄, e)`: a lifted obligation's proof `e`, stated over the
+/// values of the `let`s `x̄` it substituted, transported to a call where any
+/// of them is a kernel binder ([`crate::checking`]'s arm; the binder's
+/// equation is `statements::binder_of`'s).
+pub(crate) const LET_EQS: &str = "\0let_eqs";
+
 const K: &str = "__dec_k";
 const IH: &str = "__dec_ih";
 const H: &str = "__dec_h";
@@ -225,6 +231,20 @@ impl Binder {
     pub(crate) fn with_value(&self, value: Option<Expr>) -> Self {
         Self::new(self.name.clone(), self.ty.clone(), value)
     }
+}
+
+/// A lifted proof stated over the values of the `let`s `aliases` it
+/// substituted, at its call, where a `let` that is a kernel binder (under a
+/// prefix generator, `statements::binder_of`) is not its value:
+/// `\0let_eqs(x̄, proof)`, which rewrites the goal along their equations
+/// ([`LET_EQS`]). The proof itself where there are none.
+fn along_let_eqs(aliases: &[(String, Expr)], proof: Expr, span: Span) -> Expr {
+    if aliases.is_empty() {
+        return proof;
+    }
+    let mut args: Vec<Expr> = aliases.iter().map(|(n, _)| var(n, span)).collect();
+    args.push(proof);
+    app(var(LET_EQS, span), args, span)
 }
 
 /// The smallest spellable dependent telescope for a goal and its evidence.
@@ -2326,7 +2346,15 @@ impl<'a> Rewrite<'a> {
             Some(reference) => reference,
             None => {
                 self.obls.push(None);
-                closer
+                // In the body, at the call: the `let`s in scope that are
+                // kernel binders are read through their equations, as the
+                // closer read them as aliases.
+                let lets: Vec<(String, Expr)> = self
+                    .scope
+                    .iter()
+                    .filter_map(|b| b.value.as_ref().map(|v| (b.name.clone(), v.clone())))
+                    .collect();
+                along_let_eqs(&lets, closer, span)
             }
         };
         self.sites.push((span, hole, text, hint));
@@ -2550,11 +2578,8 @@ impl<'a> Rewrite<'a> {
             },
         }));
         let head = companion_ref(self.decl, &name, span);
-        Some(if args.is_empty() {
-            head
-        } else {
-            app(head, args, span)
-        })
+        let proof = if args.is_empty() { head } else { app(head, args, span) };
+        Some(along_let_eqs(&aliases, proof, span))
     }
 
     /// The proofs the call `e` leaves to a context-reading default, each
@@ -2664,7 +2689,8 @@ impl<'a> Rewrite<'a> {
         };
         self.found.push(Lowered { decl, obligations: Obligations { sites: Vec::new() } });
         let head = companion_ref(self.decl, &name, span);
-        Some(if args.is_empty() { head } else { app(head, args, span) })
+        let proof = if args.is_empty() { head } else { app(head, args, span) };
+        Some(along_let_eqs(&aliases, proof, span))
     }
 
     /// Query the ordinary elaborator in an isolated local telescope. Recursive

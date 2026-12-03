@@ -558,7 +558,8 @@ fn propagate_expected(
     first_param: usize,
     rest_mask: &[bool],
     mut rest_args: std::slice::Iter<'_, Expr>,
-    cod: &Type,
+    cod: &Rc<Type>,
+    prior_args: &[Rc<Term>],
     cod_level: &Level,
     waits: &dyn Fn(&Expr) -> bool,
     next_meta: u32,
@@ -606,15 +607,30 @@ fn propagate_expected(
     type Walked = (Type, Level, Vec<Type>, Vec<usize>, Vec<(Type, Type, Level)>);
     let walk = |stand_in: u64| -> Option<Walked> {
         let stand_in = Rc::new(Term::NatLit(stand_in.into()));
-        let mut ty = cod.apply_local(&gamma().extended(Rc::clone(&stand_in)));
+        let mut ty = Rc::clone(cod);
+        let mut pending = Vec::with_capacity(prior_args.len() + 1 + takes.len());
+        pending.extend(prior_args.iter().cloned());
+        pending.push(Rc::clone(&stand_in));
         let mut doms = meta_doms.to_vec();
         let mut held = Vec::new();
         let mut locals = Vec::new();
         let mut slot = next_meta;
         let mut level = cod_level.clone();
         for take in &takes {
-            let Type::Pi { dom, cod, cod_level, dom_level } = elab.whnf_for_application(cx, &ty, n, span).ok()? else { return None };
-            level = cod_level;
+            if !matches!(&*ty, Type::Pi { .. }) {
+                if !pending.is_empty() {
+                    ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                    pending.clear();
+                }
+                ty = Rc::new(elab.whnf_for_application(cx, &ty, n, span).ok()?);
+            }
+            let Type::Pi { dom: raw_dom, cod, cod_level, dom_level } = &*ty else { return None };
+            let dom = if pending.is_empty() {
+                Rc::clone(raw_dom)
+            } else {
+                heather_kernel::subst::inst_local_ty_rc(raw_dom, &cx.gamma, 0, &pending)
+            };
+            level = cod_level.clone();
             let argument = match take {
                 Take::Slot(hold) => {
                     doms.push((*dom).clone());
@@ -623,14 +639,18 @@ fn propagate_expected(
                     Rc::new(Term::GlobalTm { var: GlobalVar::index(slot - 1), subst: gamma() })
                 }
                 Take::Local(term, got, _) => {
-                    locals.push(((*dom).clone(), got.clone(), dom_level));
+                    locals.push(((*dom).clone(), got.clone(), dom_level.clone()));
                     Rc::new(term.shift_global(n))
                 }
                 Take::Unknown => Rc::clone(&stand_in),
             };
-            ty = cod.apply_local(&gamma().extended(argument));
+            pending.push(argument);
+            ty = Rc::clone(cod);
         }
-        Some((ty, level, doms, held, locals))
+        if !pending.is_empty() {
+            ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+        }
+        Some(((*ty).clone(), level, doms, held, locals))
     };
     let Some((result, level, doms, held, locals)) = walk(u64::MAX - 1) else { return false };
     let Some((other, _, other_doms, _, other_locals)) = walk(u64::MAX - 2) else { return false };
@@ -1100,44 +1120,44 @@ pub(crate) fn apply_explicit(
     // mention. `ty` is `ty[delta]` while `delta` is held. The whnf of a
     // syntactic Π is itself.
     if elab.emits_checked_applications(cx) && !matches!(term, Term::Lam { .. }) {
-        let mut delta: Option<LocalSubst> = None;
+        let mut ty = Rc::new(ty);
+        let mut pending: Vec<Rc<Term>> = Vec::with_capacity(args.len());
         for (i, arg) in args.iter().enumerate() {
-            let head = match (&delta, &ty) {
-                (_, Type::Pi { .. }) => ty.clone(),
-                (Some(held), _) => {
-                    ty = ty.apply_local(held);
-                    delta = None;
-                    elab.whnf_for_application(cx, &ty, 0, arg.span)?
+            if !matches!(&*ty, Type::Pi { .. }) {
+                if !pending.is_empty() {
+                    ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                    pending.clear();
                 }
-                (None, _) => elab.whnf_for_application(cx, &ty, 0, arg.span)?,
-            };
-            let Type::Pi { dom_level, cod_level, dom, cod } = head else {
+                ty = Rc::new(elab.whnf_for_application(cx, &ty, 0, arg.span)?);
+            }
+            let Type::Pi { dom_level, cod_level, dom: raw_dom, cod } = &*ty else {
                 return err(format!("{what} is applied to too many arguments"), arg.span);
             };
-            let dom = match &delta {
-                Some(held) => Rc::new(dom.apply_local(held)),
-                None => dom,
+            let dom = if pending.is_empty() {
+                Rc::clone(raw_dom)
+            } else {
+                heather_kernel::subst::inst_local_ty_rc(raw_dom, &cx.gamma, 0, &pending)
             };
             let param = params.get(i + param_offset);
             let hint = name.zip(param).map(|(n, p)| (n, p.name.as_str()));
             let skel = param.and_then(|p| p.skel.as_deref());
             let arg = Rc::new(if crate::defaults::is_param_default(arg) {
-                elab.check_param_default(cx, arg, &dom, &dom_level, &earlier)?
+                elab.check_param_default(cx, arg, &dom, dom_level, &earlier)?
             } else {
-                elab.check_explicit_argument(cx, arg, &dom, &dom_level, hint, skel)?
+                elab.check_explicit_argument(cx, arg, &dom, dom_level, hint, skel)?
             });
             if defaults {
                 earlier.push(EarlierArg { param: i + param_offset, term: Rc::clone(&arg), ty: (*dom).clone(), level: dom_level.clone() });
             }
-            delta = Some(delta.take().unwrap_or_else(|| LocalSubst::id(&cx.gamma)).extended(Rc::clone(&arg)));
-            ty = (*cod).clone();
-            lvl = cod_level;
+            pending.push(Rc::clone(&arg));
+            lvl = cod_level.clone();
+            ty = Rc::clone(cod);
             term = Term::AppAt { fun: Rc::new(term), arg };
         }
-        if let Some(held) = delta {
-            ty = ty.apply_local(&held);
+        if !pending.is_empty() {
+            ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
         }
-        return Ok((term, ty, lvl));
+        return Ok((term, (*ty).clone(), lvl));
     }
     for (i, arg) in args.iter().enumerate() {
         let head = elab.whnf_for_application(cx, &ty, 0, arg.span)?;
@@ -1162,7 +1182,7 @@ pub(crate) fn apply_explicit(
         if defaults {
             earlier.push(EarlierArg { param: i + param_offset, term: Rc::clone(&arg), ty: (*dom).clone(), level: dom_level.clone() });
         }
-        ty = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&arg)));
+        ty = heather_kernel::subst::inst_local_ty(&cod, &cx.gamma, 0, std::slice::from_ref(&arg));
         lvl = cod_level.clone();
         term = emit_app(elab, cx, term, dom_level, cod_level, dom, cod, arg, 0);
     }
@@ -1254,8 +1274,10 @@ fn apply_implicit_planned(
     });
     let n = plan.scratch_len();
     let mut term = head.shift_global(n);
-    let mut ty = callee_ty.shift_global(n);
+    let mut ty = Rc::new(callee_ty.shift_global(n));
     let mut level = callee_lvl;
+    let defer_apps = elab.emits_checked_applications(cx) && !matches!(term, Term::Lam { .. });
+    let mut pending: Vec<Rc<Term>> = Vec::with_capacity(mask.len() + args.len());
     let mut sols = vec![Sol::Unsolved; n as usize];
     crate::unification::clear_level_declines();
     let mut meta_doms = Vec::with_capacity(n as usize);
@@ -1277,16 +1299,31 @@ fn apply_implicit_planned(
 
     for step in plan.steps(param_offset) {
         let parameter = step.parameter;
-        let head_ty = elab.whnf_for_application(cx, &ty, n, span)?;
+        let head_ty = if defer_apps && matches!(&*ty, Type::Pi { .. }) {
+            Rc::clone(&ty)
+        } else {
+            if !pending.is_empty() {
+                ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                pending.clear();
+            }
+            Rc::new(elab.whnf_for_application(cx, &ty, n, span)?)
+        };
         let Type::Pi {
             dom_level,
             cod_level,
-            dom,
+            dom: raw_dom,
             cod,
-        } = head_ty
+        } = &*head_ty
         else {
             return err(format!("`{name}` is applied to too many arguments"), span);
         };
+        let dom = if pending.is_empty() {
+            Rc::clone(raw_dom)
+        } else {
+            heather_kernel::subst::inst_local_ty_rc(raw_dom, &cx.gamma, 0, &pending)
+        };
+        let dom_level = dom_level.clone();
+        let cod_level = cod_level.clone();
         let argument = if step.implicit {
             let meta = Term::GlobalTm {
                 var: GlobalVar::index(next_meta),
@@ -1430,7 +1467,7 @@ fn apply_implicit_planned(
                     && let Some(expected) = expected
                     && !args.iter().any(has_free_slot)
                     && propagate_expected(
-                        elab, cx, &params, parameter + 1, &mask[parameter - param_offset + 1..], arguments.clone(), &cod, &cod_level,
+                        elab, cx, &params, parameter + 1, &mask[parameter - param_offset + 1..], arguments.clone(), cod, &pending, &cod_level,
                         &|arg| elab.classify_application_argument(cx, arg).checking_only || forced_at(arg),
                         next_meta, n, &mut sols, &meta_doms, expected, &owed, &dom, span,
                     ) =>
@@ -1537,9 +1574,15 @@ fn apply_implicit_planned(
         if defaults {
             earlier.push(EarlierArg { param: parameter, term: Rc::clone(&argument), ty: (*dom).clone(), level: dom_level.clone() });
         }
-        ty = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&argument)));
         level = cod_level.clone();
-        term = emit_app(elab, cx, term, dom_level, cod_level, dom, cod, argument, n);
+        if defer_apps {
+            pending.push(Rc::clone(&argument));
+            ty = Rc::clone(cod);
+            term = Term::AppAt { fun: Rc::new(term), arg: argument };
+        } else {
+            ty = heather_kernel::subst::inst_local_ty_rc(cod, &cx.gamma, 0, std::slice::from_ref(&argument));
+            term = emit_app(elab, cx, term, dom_level, cod_level, dom, Rc::clone(cod), argument, n);
+        }
     }
 
     // Arguments beyond the declared mask spill onto a callable result. While
@@ -1548,16 +1591,31 @@ fn apply_implicit_planned(
     if !spill.is_empty() && sols.iter().any(|solution| solution.solved().is_none()) {
         let mut taken = 0;
         while taken < spill.len() && sols.iter().any(|solution| solution.solved().is_none()) {
-            let head_ty = elab.whnf_for_application(cx, &ty, n, span)?;
+            let head_ty = if defer_apps && matches!(&*ty, Type::Pi { .. }) {
+                Rc::clone(&ty)
+            } else {
+                if !pending.is_empty() {
+                    ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                    pending.clear();
+                }
+                Rc::new(elab.whnf_for_application(cx, &ty, n, span)?)
+            };
             let Type::Pi {
                 dom_level,
                 cod_level,
-                dom,
+                dom: raw_dom,
                 cod,
-            } = head_ty
+            } = &*head_ty
             else {
                 break;
             };
+            let dom = if pending.is_empty() {
+                Rc::clone(raw_dom)
+            } else {
+                heather_kernel::subst::inst_local_ty_rc(raw_dom, &cx.gamma, 0, &pending)
+            };
+            let dom_level = dom_level.clone();
+            let cod_level = cod_level.clone();
             let argument = &spill[taken];
             // A spilled argument whose domain is already known is checked
             // there and passed, so that a later one may still teach:
@@ -1567,9 +1625,15 @@ fn apply_implicit_planned(
             if let Some(real_dom) = zonked(&dom, n, &sols) {
                 let checked = elab.check_explicit_argument(cx, argument, &real_dom, &dom_level, None, None)?;
                 let argument = Rc::new(checked.shift_global(n));
-                ty = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&argument)));
                 level = cod_level.clone();
-                term = emit_app(elab, cx, term, dom_level, cod_level, dom, cod, argument, n);
+                if defer_apps {
+                    pending.push(Rc::clone(&argument));
+                    ty = Rc::clone(cod);
+                    term = Term::AppAt { fun: Rc::new(term), arg: argument };
+                } else {
+                    ty = heather_kernel::subst::inst_local_ty_rc(cod, &cx.gamma, 0, std::slice::from_ref(&argument));
+                    term = emit_app(elab, cx, term, dom_level, cod_level, dom, Rc::clone(cod), argument, n);
+                }
                 taken += 1;
                 continue;
             }
@@ -1598,12 +1662,21 @@ fn apply_implicit_planned(
             };
             owed.learn(elab, cx, &dom, &dom_level, inferred_ty, n, &mut sols, &meta_doms, span, argument.span);
             let argument = Rc::new(inferred.shift_global(n));
-            ty = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&argument)));
             level = cod_level.clone();
-            term = emit_app(elab, cx, term, dom_level, cod_level, dom, cod, argument, n);
+            if defer_apps {
+                pending.push(Rc::clone(&argument));
+                ty = Rc::clone(cod);
+                term = Term::AppAt { fun: Rc::new(term), arg: argument };
+            } else {
+                ty = heather_kernel::subst::inst_local_ty_rc(cod, &cx.gamma, 0, std::slice::from_ref(&argument));
+                term = emit_app(elab, cx, term, dom_level, cod_level, dom, Rc::clone(cod), argument, n);
+            }
             taken += 1;
         }
         spill.drain(..taken);
+    }
+    if !pending.is_empty() {
+        ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
     }
 
     let expected = expected.filter(|_| spill.is_empty());
@@ -1615,7 +1688,7 @@ fn apply_implicit_planned(
     // Every forced solution is in; a guess any read postponed is taken now,
     // and remembered so that a refusal names it.
     let guessed = std::cell::RefCell::new(Vec::new());
-    owed.guess(elab, cx, expected.map(|e| (&ty, e)), n, &mut sols, &meta_doms, &guessed, span)?;
+    owed.guess(elab, cx, expected.map(|e| (&*ty, e)), n, &mut sols, &meta_doms, &guessed, span)?;
     retry_obligations(
         elab,
         cx,

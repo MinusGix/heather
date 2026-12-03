@@ -38,9 +38,13 @@ use heather_cli::owned_image::{self as image, Arg, Harness, Layout, Lowered, Mod
 use heather_cli::{loader, semantic::SemanticSession};
 use heather_elab::{function_ir_source, Elaborator};
 
+#[path = "owned/staged.rs"]
+mod staged;
+
 /// The modules the probe and the certificate import besides the file's own.
 const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
-    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "function_ir_lower", "x86_64_asm", "x86_64_asm_runs", "x86_64_fetch",
+    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
+    "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
 /// What the certificate imports besides: the composed theorem
 /// (`placement_sound::spec_end_to_end`) and the level-2 names it states.
@@ -166,7 +170,7 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
             o.function, root.name));
     }
     let program = if names_it("List<body::Func>", &format!("{f}::program")) { format!("{f}::program") } else { format!("[{f}::ir]") };
-    let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None };
+    let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None };
 
     let probe = defs.probe();
     elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
@@ -180,11 +184,23 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
         let shapes = read(reads, "oc_params")?;
         let bytes = read(reads, "oc_bytes")?;
         let places = places_literal(&read(reads, "oc_places")?)?;
-        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names).map(|l| Ok((l, places)))
+        let routines = staged::routines(&read(reads, "oc_routines")?)?;
+        let emits = staged::emits(&read(reads, "oc_emits")?, routines.len())?;
+        let cyclic = match layout.get(2) {
+            Some(&1) => {
+                let (stop, stop_lens) = staged::stop(&read(reads, "oc_stop")?)?;
+                Some(staged::Cyclic { guards: staged::lists(&read(reads, "oc_guards")?)?, rooms: read(reads, "oc_rooms")?, stop, stop_lens })
+            }
+            _ => None,
+        };
+        let parts = staged::parts(&read(reads, "oc_parts")?, routines.len())?;
+        let staging = staged::Staging { routines, emits, parts, cyclic, places: places.clone() };
+        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names).map(|l| Ok((l, (places, staging))))
     })?;
     let (lowered, params, results) = match read_out {
-        Ok((read, places)) => {
-            defs.places = Some(places);
+        Ok((read, (places, staging))) => {
+            defs.places = Some(places.join(", "));
+            defs.staging = Some(staging);
             read
         }
         Err(stage) => {
@@ -236,7 +252,7 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
     let prefix = format!("{}_{}", root.name, o.function.replace("::", "_"));
     let recheck = o.search.iter().map(|d| format!("-L {} ", d.display())).collect::<String>()
         + &format!("-L {}", o.source.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new(".")).display());
-    let certificate_text = defs.certificate(&prefix, &lowered.bytes, &signature, &recheck);
+    let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
     // Beside the first output, named so `heather check -L <the source's
     // directory>` rechecks it: a module's name is its file's stem.
     let certificate_path = o.elf.as_ref().or(o.asm.as_ref()).map(|out| {
@@ -395,7 +411,7 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// `places`: the plan written out, once the probe has read it (the
 /// certificate's); `None` plans in the module (the probe's and the refusal
 /// report's, read on the untrusted evaluator).
-struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String> }
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging> }
 
 impl Defs<'_> {
     fn head(&self, p: &str, extra: &[&str]) -> String {
@@ -507,13 +523,89 @@ fn oc_place_codes(ps: List<function_ir_lower::Place>) → List<Nat> { match ps {
 fn oc_places() → List<Nat> { oc_place_codes(oc_ps()) }
 
 fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_started().start).map(λ (b: BitVec(8)) => b.toNat()) }
+
+// The staged certificate's reads (crates/cli/src/owned/staged.rs): the
+// routines as numbers, each routine's emission at `Start` (its items do not
+// depend on the code before them) with its rest of the placement and label
+// counter threaded, and where the program guards, its tables and the stop.
+fn oc_routines() → List<Nat> {
+    oc_q().routines.foldr(λ (r: bytes_level::Routine) (acc: List<Nat>) => Cons(r.spelled().len(), r.spelled()) ++ acc, Nil)
+}
+fn oc_cyclic() → Bool { any_guard(program_guards(oc_q().routines)) }
+fn oc_emit_one(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → Option<function_ir_lower_structured::Emitted> {
+    match oc_cyclic() {
+        False => r.emit(Start, k, oc_q().routines.len(), placement, names),
+        True => r.emit_by(CallGuards(guards_at(program_guards(oc_q().routines), k), routine_rooms(oc_q().routines), oc_q().routines.len() + 1), Start, k,
+            oc_q().routines.len(), placement, names),
+    }
+}
+fn oc_emits_from(rs: List<bytes_level::Routine>, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => match oc_emit_one(r, k, placement, names) {
+            None => Nil,
+            Some(e) => [asm_lens(e.prog).len(), e.placement.len(), e.names, e.prog.numbers().len()]
+                ++ (asm_lens(e.prog) ++ (e.prog.numbers() ++ oc_emits_from(rest, k + 1, e.placement, e.names))),
+        },
+    }
+}
+fn oc_emits() → List<Nat> {
+    oc_emits_from(oc_q().routines, 0, oc_ps(), match oc_cyclic() { False => oc_q().routines.len(), True => oc_q().routines.len() + 1 })
+}
+// Each routine's parts where its body is long (`Body::staged_framed`):
+// counted, 0 for none, else its saves, slots, spare id, short labels
+// (counted), its body with its answer (`Routine::whole`) and the parts.
+fn oc_guard(k: Nat) → CallGuards {
+    match oc_cyclic() {
+        False => CallGuards::none(),
+        True => CallGuards(guards_at(program_guards(oc_q().routines), k), routine_rooms(oc_q().routines), oc_q().routines.len() + 1),
+    }
+}
+fn oc_part(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
+    match r.scope() {
+        None => [0],
+        Some(used) => match input_file(word_ports(placement::typed_ids(r.parameters)), parameter_registers()) {
+            None => [0],
+            Some(file) => {
+                let saves = placement_saves(placement);
+                let slots = r.slots(r.asked(placement));
+                let short = placement_short(placement);
+                let whole = r.whole(ids_past(used));
+                match whole.size().leb(PART_LIMIT) {
+                    True => [0],
+                    False => [1, saves, slots, ids_past(used), short.len()] ++ (short ++ (whole.spelled() ++ whole.staged_framed(oc_guard(k), saves, slots,
+                        short, oc_q().routines.len(), ids_past(used), function_opened(Start, k, r.loads(), slots, saves), file, [],
+                        placement_body(placement), names, PART_LIMIT))),
+                }
+            },
+        },
+    }
+}
+fn oc_parts_from(rs: List<bytes_level::Routine>, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
+    match rs {
+        Nil => Nil,
+        Cons(r, rest) => match oc_emit_one(r, k, placement, names) {
+            None => Nil,
+            Some(e) => Cons(oc_part(r, k, placement, names).len(), oc_part(r, k, placement, names) ++ oc_parts_from(rest, k + 1, e.placement, e.names)),
+        },
+    }
+}
+fn oc_parts() → List<Nat> {
+    oc_parts_from(oc_q().routines, 0, oc_ps(), match oc_cyclic() { False => oc_q().routines.len(), True => oc_q().routines.len() + 1 })
+}
+fn oc_stop() → List<Nat> {
+    Cons(asm_lens(Start.stopped_at(oc_q().routines.len() + 1)).len(),
+        asm_lens(Start.stopped_at(oc_q().routines.len() + 1)) ++ Start.stopped_at(oc_q().routines.len() + 1).numbers())
+}
+fn oc_guards() → List<Nat> { program_guards(oc_q().routines).foldr(λ (gs: List<Nat>) (acc: List<Nat>) => Cons(gs.len(), gs) ++ acc, Nil) }
+fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, program_guards(oc_q().routines), oc_q().routines.len() + 1) }
 "#);
-        text
+        text.replace("PART_LIMIT", &staged::PART.to_string())
     }
 
     /// The certificate: what the bytes are, and the lowering's theorems at
     /// them.
-    fn certificate(&self, p: &str, bytes: &[u8], signature: &str, recheck: &str) -> String {
+    fn certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
         let budget = self.budget;
         let mut text = format!("// Certificate for `owned fn` {signature}, written by `heather compile-owned`\n\
 // (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
@@ -542,14 +634,12 @@ fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_star
 // (placement_sound_tests' `owned_schema_unlawful`); issues/compile-owned-end-to-end-certificate.md.\n\
 //\n\
 // Recheck: heather check {recheck} <this file>\n");
-        text.push_str(&self.head(p, CERT_IMPORTS));
-        let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+        let staging = self.staging.as_ref().ok_or("the certificate is written after the probe's reads")?;
+        text.push_str(&format!("import {};\n", self.root));
+        for module in IMPORTS.iter().chain(CERT_IMPORTS) { text.push_str(&format!("import {module};\n")); }
+        text.push_str(&format!("\nfn {p}_ds() → List<owned::TypeDesc> {{ {} }}\nfn {p}_fs() → List<body::Func> {{ {} }}\n", self.schema, self.program));
+        text.push_str(&staged::state(p, staging, bytes, program_len, self.budget)?);
         text.push_str(&format!(r#"
-theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}
-theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{ refl }}
-theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_started().program) {{ refl }}
-theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{literal}] {{ refl }}
-
 theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     spans: Spans, blocks: Blocks):
     Site<M>(fetch, data, {p}_started().program, {p}_started().start ++ last, origin).StartRuns(stack, spans, blocks.Lent(spans),
@@ -570,14 +660,14 @@ theorem {p}_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), spec: ProgSpec(tys
         fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
-        text
+        Ok(text)
     }
 }
 
 /// The lowering's reads, put together and held to each other: the entry's
 /// words must be its source parameters' layouts, in order.
 /// The probe's plan (`oc_places`) as the certificate's literal.
-fn places_literal(codes: &[u64]) -> Result<String, String> {
+fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
     const GPRS: [&str; 16] = ["Rax", "Rcx", "Rdx", "Rbx", "Rsp", "Rbp", "Rsi", "Rdi", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"];
     let gpr = |n: u64| GPRS.get(n as usize).copied().ok_or_else(|| format!("the plan names register {n}"));
     let mut places = Vec::new();
@@ -596,7 +686,7 @@ fn places_literal(codes: &[u64]) -> Result<String, String> {
         places.push(place);
         at = rest;
     }
-    Ok(places.join(", "))
+    Ok(places)
 }
 
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
@@ -786,11 +876,11 @@ mod tests {
     // refused, not where `refusal` already says it all.
     #[test]
     fn plans_are_read_as_place_literals() {
-        assert_eq!(places_literal(&[0, 0, 1, 2, 6, 3, 5, 4, 127, 5, 9, 6, 2, 15, 1, 6, 0, 1, 0]).unwrap(),
+        assert_eq!(places_literal(&[0, 0, 1, 2, 6, 3, 5, 4, 127, 5, 9, 6, 2, 15, 1, 6, 0, 1, 0]).unwrap().join(", "),
             "Into(Rax), Folded, Saving(6), CallSlots(5), Spilling(127), Short(9), Slot(2, R15, True), Slot(0, Rcx, False)");
         assert!(places_literal(&[6, 1]).is_err());
         assert!(places_literal(&[0, 16]).is_err());
-        assert_eq!(places_literal(&[]).unwrap(), "");
+        assert!(places_literal(&[]).unwrap().is_empty());
     }
 
     #[test]

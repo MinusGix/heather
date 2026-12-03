@@ -10,6 +10,12 @@
 //! the block becomes the redex `(λ x: T. rest)(v)`, so the kernel checks `v`
 //! once however often `x` is used.
 //!
+//! Under a prefix generator ([`StatementElab::binds_lets`]) a computational
+//! `let` is a binder too, with its equation: `(λ x: T. λ h: x = v.
+//! rest)(v)(refl(v))` ([`binder_of`], [`binds_as_redex`]), so a reflector
+//! that turns the body into a program reads the value once, where it is
+//! written (docs/language/let-and-blocks-design.md §12).
+//!
 //! **Every written value reaches the kernel.** An alias's value is in the
 //! kernel's input only where a use spliced it, and the elaborator does not
 //! decide well-typedness itself: it leaves conversions — a `refl`'s two
@@ -24,7 +30,7 @@ use heather_kernel::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use heather_kernel::level::Level;
-use heather_kernel::term::{LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{LocalVar, Term, Type};
 use heather_syntax::{Block, Expr, ExprKind, LamBinder, Pat, Span, Stmt, Ty};
 
 use crate::inductive::Inductive;
@@ -76,6 +82,21 @@ pub(crate) trait StatementElab {
 
     fn dictionary_alias(&self, name: &str, annotation: &Ty) -> Option<DictBinder>;
 
+    /// Whether a computational `let` here binds a kernel local, the redex
+    /// `(λ x. rest)(v)`, rather than an alias ([`binds_as_redex`]): under a
+    /// prefix generator (`DynamicScope::let_redexes`), whose reflector then
+    /// meets the value once. `false` everywhere else.
+    fn binds_lets(&self) -> bool {
+        false
+    }
+
+    /// Whether `ty` (in `cx`) is a type of data, which a local may hold
+    /// opaquely: not a universe, a proposition or a function, whose `let`s a
+    /// type or a proof may need to see through, and which stay aliases.
+    fn is_data_type(&self, _cx: &Cx, _ty: &Type, _span: Span) -> bool {
+        false
+    }
+
     fn record_for_destructuring(
         &self,
         cx: &Cx,
@@ -109,32 +130,91 @@ pub(crate) trait BlockCheckingElab: StatementElab {
     ) -> R<Term>;
 }
 
+/// Where [`elaborate`] stopped: at the end of the statements, at a `have`, or
+/// at a `let` bound as a kernel local ([`binds_as_redex`]), whose value is
+/// already elaborated. Either of the last two scopes over the rest of its
+/// block, so only a caller that holds the block's result can build it
+/// ([`check_block`], [`infer_block`]).
+pub(crate) enum Stop<'s> {
+    End,
+    /// The `have` statement, the first of the statements left.
+    Have(&'s [Stmt]),
+    /// The bound `let`, and the statements after it.
+    Bound(BoundLet<'s>, &'s [Stmt]),
+}
+
+/// A `let` bound as a kernel local: its name and its value, elaborated in the
+/// context [`elaborate`] returns.
+pub(crate) struct BoundLet<'s> {
+    name: String,
+    term: Term,
+    ty: Type,
+    level: Level,
+    skeleton: Option<Rc<Skel>>,
+    dictionary: Option<DictBinder>,
+    /// A threaded method call's receiver and value, read from the local.
+    parts: Option<Threaded<'s>>,
+}
+
 /// Extend a clone of `cx` with the aliases introduced by `statements`, up to
-/// the first `have`. Returns the extended context, the values those aliases
-/// were bound to, and the statements from that `have` on, which are empty
-/// when there is none: a `have` scopes over the rest of its block, so only a
-/// caller that holds the block's result can elaborate it ([`check_block`],
-/// [`infer_block`]). That caller also owns the values: once the result is
-/// built, it discards the ones no use spliced around it
-/// ([`LetValue::discard_around`]).
+/// the first `have` or bound `let` ([`Stop`]). Returns the extended context,
+/// the values those aliases were bound to, and where it stopped. The caller
+/// owns the values: once the result is built, it discards the ones no use
+/// spliced around it ([`LetValue::discard_around`]).
 pub(crate) fn elaborate<'s>(
     elab: &impl StatementElab,
     cx: &Cx,
     statements: &'s [Stmt],
-) -> R<(Cx, Vec<LetValue>, &'s [Stmt])> {
+) -> R<(Cx, Vec<LetValue>, Stop<'s>)> {
     let mut cx = cx.clone();
     let mut values = Vec::new();
     for (index, statement) in statements.iter().enumerate() {
         match statement {
-            Stmt::Let { opaque: true, .. } => return Ok((cx, values, &statements[index..])),
+            Stmt::Let { opaque: true, .. } => return Ok((cx, values, Stop::Have(&statements[index..]))),
             Stmt::Let { name, ty: None, expr, span, .. } if let Some((call, claimed)) = method_on_mutable(expr) => {
-                values.extend(elaborate_mut_call(elab, &mut cx, name, call, claimed, *span)?);
+                if !elab.binds_lets() {
+                    values.extend(elaborate_mut_call(elab, &mut cx, name, call, claimed, *span)?);
+                    continue;
+                }
+                match mut_call_value(elab, &mut cx, name, call, claimed, *span)? {
+                    MutCall::Plain(value) => values.push(value),
+                    // The call bound once, and its parts read from the
+                    // local ([`binder_of`]): a flat return tuple's under the
+                    // `let`'s own name, which is the whole record.
+                    MutCall::Threaded(threaded) => {
+                        let name = if threaded.flat && !threaded.statement { threaded.name.clone() } else { "#mutcall".to_string() };
+                        let bound = BoundLet {
+                            name,
+                            term: threaded.term.clone(),
+                            ty: threaded.ty.clone(),
+                            level: threaded.level.clone(),
+                            skeleton: None,
+                            dictionary: None,
+                            parts: Some(threaded),
+                        };
+                        return Ok((cx, values, Stop::Bound(bound, &statements[index + 1..])));
+                    }
+                }
             }
             // An annotated candidate the declaring block did not claim (it
             // splits a claimed one through a private name): an ordinary
             // `let`, where a `mut self` call is refused at the dot call.
             Stmt::Let { name, ty: Some(ty), expr, .. } if let Some((call, _)) = method_on_mutable(expr) => {
                 values.extend(elaborate_let(elab, &mut cx, name, Some(ty), call)?);
+            }
+            Stmt::Let { name, ty, expr, .. } if elab.binds_lets() && binds_as_redex(&cx, name, ty.is_some(), expr) => {
+                let (term, ty, level, skeleton) = let_value(elab, &cx, ty.as_ref(), expr)?;
+                let annotation = match &statements[index] {
+                    Stmt::Let { ty: Some(annotation), .. } => Some(annotation),
+                    _ => None,
+                };
+                let dictionary = annotation.and_then(|annotation| elab.dictionary_alias(name, annotation));
+                if elab.is_data_type(&cx, &ty, expr.span) && dictionary.is_none() {
+                    let bound = BoundLet { name: name.clone(), term, ty, level, skeleton, dictionary, parts: None };
+                    return Ok((cx, values, Stop::Bound(bound, &statements[index + 1..])));
+                }
+                // A type, a proof or a function: an alias, as everywhere.
+                values.push(push_let_alias(&mut cx, name, term, ty, level, skeleton, dictionary));
             }
             Stmt::Let { name, ty, expr, .. } => {
                 values.extend(elaborate_let(elab, &mut cx, name, ty.as_ref(), expr)?);
@@ -151,7 +231,49 @@ pub(crate) fn elaborate<'s>(
             }
         }
     }
-    Ok((cx, values, &[]))
+    Ok((cx, values, Stop::End))
+}
+
+/// Whether a `let x = e;` binds a kernel local where lets do
+/// ([`StatementElab::binds_lets`]), once its value is found to be data
+/// ([`StatementElab::is_data_type`]). Not a renaming `let y = x;` (which
+/// `match` desugaring writes for every pattern variable), nor a value that
+/// is a place, `x.f.g`, or a literal: those cost nothing to repeat, and an
+/// alias keeps them visible to whatever reads them (the statement form's
+/// reads of its joined state, `#stage.after`, are places of the bound
+/// local). Every other value is a computation the reflector should meet
+/// once (issues/owned-reflector-let-sharing.md). A lowering's own `__` names
+/// stay aliases.
+pub(crate) fn binds_as_redex(cx: &Cx, name: &str, annotated: bool, expression: &Expr) -> bool {
+    // A lowering's own `let` (`__dec_scrut_N`, a `decreases` walk's shared
+    // scrutinee) is there for a proof to see through.
+    if name.starts_with("__") {
+        return false;
+    }
+    if !annotated && renamed(cx, expression).is_some() {
+        return false;
+    }
+    // An exiting `for`'s loop (`let #forN = xs.for_in(step, init)`,
+    // crates/elab/src/loops.rs): its `ForStep` is read by `.state(init)` and
+    // by the `Return` match after it, which the reflector reads as the one
+    // loop they spell (`owned.hthr`'s `fold_call`), not as a value.
+    if matches!(&expression.kind, ExprKind::Dot { name, args: Some(_), .. } if name == "for_in") {
+        return false;
+    }
+    // A record built of its fields (`s := s with { start = …, len = … }`):
+    // no computation of its own, and read where it is used, a `&mut`
+    // record's new value written back field by field.
+    if matches!(&expression.kind, ExprKind::RecordUpdate { .. } | ExprKind::RecordLit { .. }) {
+        return false;
+    }
+    fn place(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(_) => true,
+            ExprKind::Dot { recv, args: None, .. } => place(recv),
+            _ => false,
+        }
+    }
+    !place(expression) && !matches!(expression.kind, ExprKind::Num(_) | ExprKind::Str(_))
 }
 
 /// A method call on a mutable local (docs/language/sequencing-surface-design.md §8.2,
@@ -180,12 +302,56 @@ fn elaborate_mut_call(
     claimed: bool,
     span: Span,
 ) -> R<Option<LetValue>> {
+    match mut_call_value(elab, cx, name, call, claimed, span)? {
+        MutCall::Plain(value) => Ok(Some(value)),
+        MutCall::Threaded(threaded) => {
+            let whole = LetValue::new(Rc::new(threaded.term.clone()), threaded.ty.clone(), threaded.level.clone());
+            threaded.bind_parts(elab, cx, Rc::clone(&whole.term), &threaded.ty, Some(&whole.spliced))?;
+            if threaded.flat && !threaded.statement {
+                // A flat return tuple's places and answer are read from its
+                // end by the statements after this one (`\0end:k`), so the
+                // name is the whole record.
+                cx.aliases.push(Rc::new(whole.alias(threaded.name.clone(), cx.names.len(), None)));
+            }
+            Ok(Some(whole))
+        }
+    }
+}
+
+/// A method call on a mutable local, elaborated: an ordinary `let` (bound
+/// as an alias already) when the method does not thread its receiver, or
+/// the threaded call, whose parts the caller binds.
+enum MutCall<'c> {
+    Plain(LetValue),
+    Threaded(Threaded<'c>),
+}
+
+/// A claimed call `let p = x.m(a);` of a method that threads its receiver:
+/// the whole call, which binds `x` to the receiver after it and `p` to its
+/// value ([`Threaded::bind_parts`]).
+pub(crate) struct Threaded<'c> {
+    name: String,
+    recv: &'c Expr,
+    statement: bool,
+    term: Term,
+    ty: Type,
+    level: Level,
+    record: Rc<Inductive>,
+    flat: bool,
+    span: Span,
+}
+
+fn mut_call_value<'c>(
+    elab: &impl StatementElab,
+    cx: &mut Cx,
+    name: &str,
+    call: &'c Expr,
+    claimed: bool,
+    span: Span,
+) -> R<MutCall<'c>> {
     let ExprKind::Dot { recv, name: method, .. } = &call.kind else {
         unreachable!("the parser marks method calls only")
     };
-    // The receiver is a local or a field path of one (§20): the local is
-    // what is rebound either way.
-    let direct = matches!(&recv.kind, ExprKind::Var(_));
     let receiver = &place_text(recv);
     let statement = name.starts_with("#seq");
     let (term, ty, level) = elab.infer_mut_call(cx, call)?;
@@ -202,7 +368,7 @@ fn elaborate_mut_call(
         }
         let value = LetValue::new(Rc::new(term), ty, level);
         cx.aliases.push(Rc::new(value.alias(name.to_string(), cx.names.len(), None)));
-        return Ok(Some(value));
+        return Ok(MutCall::Plain(value));
     };
     if !claimed {
         return err(
@@ -214,70 +380,86 @@ fn elaborate_mut_call(
             span,
         );
     }
-    let whole = LetValue::new(Rc::new(term), ty.clone(), level);
-    let mut bind = |cx: &mut Cx, alias: &str, index: usize| -> R<()> {
-        let (term, ty, level) =
-            elab.project_destructured_field(cx, &record, &ty, Rc::clone(&whole.term), index, span)?;
-        cx.aliases.push(Rc::new(Alias {
-            spliced: Some(Rc::clone(&whole.spliced)),
-            skel: None,
-            name: alias.to_string(),
-            depth: cx.names.len(),
-            term: Rc::new(term),
-            ty,
-            level,
-            shifted: Default::default(),
-        }));
-        Ok(())
-    };
-    if direct {
-        bind(cx, receiver, 0)?;
-    } else {
-        // `x.f.m(a)`: the field after the call under a private name, and
-        // `x` rebound to itself with that field replaced. The private alias
-        // records no splice, so the call is kept by a use of `x`, as it is
-        // for a local.
-        let (term, ty, level) =
-            elab.project_destructured_field(cx, &record, &ty, Rc::clone(&whole.term), 0, span)?;
-        let after = "#after";
-        let outside = cx.aliases.len();
-        cx.aliases.push(Rc::new(Alias {
-            spliced: None,
-            skel: None,
-            name: after.to_string(),
-            depth: cx.names.len(),
-            term: Rc::new(term),
-            ty,
-            level,
-            shifted: Default::default(),
-        }));
-        let hole = Expr { kind: ExprKind::Var(after.to_string()), span: recv.span };
-        let (root, update) = heather_syntax::place_update(recv, hole).expect("the parser marks calls on a place only");
-        let updated = elab.infer_statement_expression(cx, &update);
-        cx.aliases.truncate(outside);
-        let (term, ty, level) = updated?;
-        cx.aliases.push(Rc::new(Alias {
-            spliced: Some(Rc::clone(&whole.spliced)),
-            skel: None,
-            name: root,
-            depth: cx.names.len(),
-            term: Rc::new(term),
-            ty,
-            level,
-            shifted: Default::default(),
-        }));
-    }
-    if !statement {
-        if flat {
-            // A flat return tuple's places and answer are read from its
-            // end by the statements after this one (`\0end:k`), so the
-            // name is the whole record.
-            cx.aliases.push(Rc::new(whole.alias(name.to_string(), cx.names.len(), None)));
+    Ok(MutCall::Threaded(Threaded { name: name.to_string(), recv, statement, term, ty, level, record, flat, span }))
+}
+
+impl Threaded<'_> {
+    /// Bind the receiver (`x`, or the field path `x.f` it was called on)
+    /// to the call's `whole` (of type `ty` in `cx`) after it, and the
+    /// value's name to its answer, as aliases of projections of `whole`:
+    /// the call itself where `let`s are aliases ([`elaborate_mut_call`]),
+    /// or the local bound to it where they are binders ([`binder_of`]).
+    /// A flat return tuple's value is the whole record, which the caller
+    /// binds. `spliced` is the whole call's record, which a use of a part
+    /// sets; `None` where the call is a binder's value, checked anyway.
+    fn bind_parts(
+        &self,
+        elab: &impl StatementElab,
+        cx: &mut Cx,
+        whole: Rc<Term>,
+        ty: &Type,
+        spliced: Option<&Rc<AtomicBool>>,
+    ) -> R<()> {
+        let span = self.span;
+        let record = &self.record;
+        let bind = |cx: &mut Cx, alias: &str, index: usize| -> R<()> {
+            let (term, ty, level) = elab.project_destructured_field(cx, record, ty, Rc::clone(&whole), index, span)?;
+            cx.aliases.push(Rc::new(Alias {
+                spliced: spliced.cloned(),
+                skel: None,
+                name: alias.to_string(),
+                depth: cx.names.len(),
+                term: Rc::new(term),
+                ty,
+                level,
+                shifted: Default::default(),
+            }));
+            Ok(())
+        };
+        let recv = self.recv;
+        // The receiver is a local or a field path of one (§20): the local is
+        // what is rebound either way.
+        if matches!(&recv.kind, ExprKind::Var(_)) {
+            bind(cx, &place_text(recv), 0)?;
         } else {
-            bind(cx, name, 1)?;
+            // `x.f.m(a)`: the field after the call under a private name, and
+            // `x` rebound to itself with that field replaced. The private alias
+            // records no splice, so the call is kept by a use of `x`, as it is
+            // for a local.
+            let (term, field_ty, level) = elab.project_destructured_field(cx, record, ty, Rc::clone(&whole), 0, span)?;
+            let after = "#after";
+            let outside = cx.aliases.len();
+            cx.aliases.push(Rc::new(Alias {
+                spliced: None,
+                skel: None,
+                name: after.to_string(),
+                depth: cx.names.len(),
+                term: Rc::new(term),
+                ty: field_ty,
+                level,
+                shifted: Default::default(),
+            }));
+            let hole = Expr { kind: ExprKind::Var(after.to_string()), span: recv.span };
+            let (root, update) = heather_syntax::place_update(recv, hole).expect("the parser marks calls on a place only");
+            let updated = elab.infer_statement_expression(cx, &update);
+            cx.aliases.truncate(outside);
+            let (term, ty, level) = updated?;
+            cx.aliases.push(Rc::new(Alias {
+                spliced: spliced.cloned(),
+                skel: None,
+                name: root,
+                depth: cx.names.len(),
+                term: Rc::new(term),
+                ty,
+                level,
+                shifted: Default::default(),
+            }));
         }
+        if !self.statement && !self.flat {
+            bind(cx, &self.name, 1)?;
+        }
+        Ok(())
     }
-    Ok(Some(whole))
 }
 
 /// The record a method call `x.m(ā)` of type `ty` answers when it threads
@@ -488,6 +670,7 @@ impl Discard {
             term: value.term,
             ty: Rc::new(elab.annotation(cx, &value.ty)),
             level: value.level,
+            equation: false,
         }
         .redex_shared(Rc::clone(&self.identity), Rc::clone(&self.identity_ty), self.level.clone());
         Term::App {
@@ -541,9 +724,9 @@ fn check_statements(
     skeleton: Option<&Skel>,
     capture_slots: bool,
 ) -> R<Term> {
-    let (cx, values, rest) = elaborate(elab, cx, statements)?;
-    let body = match rest.split_first() {
-        None => elab.check_block_result(
+    let (cx, values, stop) = elaborate(elab, cx, statements)?;
+    let body = match stop {
+        Stop::End => elab.check_block_result(
             &cx,
             result,
             expected,
@@ -552,9 +735,9 @@ fn check_statements(
             skeleton,
             capture_slots,
         )?,
-        Some((have, rest)) => {
-            let (inner, value) = elaborate_have(elab, &cx, have)?;
-            let body_type = expected.shift_local(1);
+        Stop::Have(_) | Stop::Bound(..) => {
+            let (inner, value, rest) = binder_of(elab, &cx, stop)?;
+            let body_type = expected.shift_local(value.binders());
             let body = check_statements(
                 elab,
                 &inner,
@@ -589,14 +772,13 @@ fn infer_statements(
     statements: &[Stmt],
     result: &Expr,
 ) -> R<(Term, Type, Level)> {
-    let (cx, values, rest) = elaborate(elab, cx, statements)?;
-    let (body, ty, level) = match rest.split_first() {
-        None => elab.infer_statement_expression(&cx, result)?,
-        Some((have, rest)) => {
-            let (inner, value) = elaborate_have(elab, &cx, have)?;
+    let (cx, values, stop) = elaborate(elab, cx, statements)?;
+    let (body, ty, level) = match stop {
+        Stop::End => elab.infer_statement_expression(&cx, result)?,
+        Stop::Have(_) | Stop::Bound(..) => {
+            let (inner, value, rest) = binder_of(elab, &cx, stop)?;
             let (body, body_type, body_level) = infer_statements(elab, &inner, rest, result)?;
-            let ty = body_type
-                .apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(&value.term)));
+            let ty = value.instantiate(&body_type);
             (value.redex(body, body_type, body_level.clone()), ty, body_level)
         }
     };
@@ -608,17 +790,92 @@ struct HaveValue {
     term: Rc<Term>,
     ty: Rc<Type>,
     level: Level,
+    /// A bound `let`'s: the rest is under its equation too, `h: x = v`
+    /// ([`binder_of`]), and the redex applies it to `refl`.
+    equation: bool,
 }
 
 impl HaveValue {
-    /// `app(λ(x: T). body; l_T, l_B; x: T. B; v)` — the kernel's annotated
-    /// application, not `AppAt`: the unannotated form infers its function,
-    /// and a λ whose body only checks does not infer.
-    fn redex(self, body: Term, body_type: Type, body_level: Level) -> Term {
-        self.redex_shared(Rc::new(body), Rc::new(body_type), body_level)
+    /// How many binders the rest of the block is under: the local, and its
+    /// equation where it has one.
+    fn binders(&self) -> u32 {
+        if self.equation { 2 } else { 1 }
     }
 
-    /// [`Self::redex`] over a body and type already shared.
+    /// The equation `x = v` in `Γ, x`: `Id(T↑; x; v↑)`.
+    fn equation_type(&self) -> Type {
+        Type::Id {
+            level: self.level.clone(),
+            ty: Rc::new(self.ty.shift_local(1)),
+            lhs: Rc::new(Term::Var(LocalVar(0))),
+            rhs: Rc::new(self.term.shift_local(1)),
+        }
+    }
+
+    /// `app(λ(x: T). body; l_T, l_B; x: T. B; v)` — the kernel's annotated
+    /// application, not `AppAt`: the unannotated form infers its function,
+    /// and a λ whose body only checks does not infer. With an equation,
+    /// `app(app(λ(x: T). λ(h: x = v↑). body; v); refl(v))`, `body` and
+    /// `body_type` under both binders.
+    fn redex(self, body: Term, body_type: Type, body_level: Level) -> Term {
+        if !self.equation {
+            return self.redex_shared(Rc::new(body), Rc::new(body_type), body_level);
+        }
+        let eq = Rc::new(self.equation_type());
+        let inner = Term::Lam {
+            dom_level: self.level.clone(),
+            cod_level: body_level.clone(),
+            dom: Rc::clone(&eq),
+            body: Rc::new(body),
+        };
+        let pi_level = Level::max(self.level.clone(), body_level.clone());
+        let under_h = Rc::new(body_type.inst_top_above(0, 1, &self.term));
+        let first = Term::App {
+            fun: Rc::new(Term::Lam {
+                dom_level: self.level.clone(),
+                cod_level: pi_level.clone(),
+                dom: Rc::clone(&self.ty),
+                body: Rc::new(inner),
+            }),
+            dom_level: self.level.clone(),
+            cod_level: pi_level,
+            dom: Rc::clone(&self.ty),
+            cod: Rc::new(Type::Pi {
+                dom_level: self.level.clone(),
+                cod_level: body_level.clone(),
+                dom: eq,
+                cod: Rc::new(body_type),
+            }),
+            arg: Rc::clone(&self.term),
+        };
+        Term::App {
+            fun: Rc::new(first),
+            dom_level: self.level.clone(),
+            cod_level: body_level,
+            dom: Rc::new(Type::Id {
+                level: self.level.clone(),
+                ty: Rc::clone(&self.ty),
+                lhs: Rc::clone(&self.term),
+                rhs: Rc::clone(&self.term),
+            }),
+            cod: under_h,
+            arg: Rc::new(Term::Refl { level: self.level, ty: self.ty, tm: self.term }),
+        }
+    }
+
+    /// The type of the redex whose rest has `body_type`: `B[v/x]` (and
+    /// `[refl/h]`).
+    fn instantiate(&self, body_type: &Type) -> Type {
+        let ty = body_type.inst_top(0, &self.term);
+        if !self.equation {
+            return ty;
+        }
+        let refl = Term::Refl { level: self.level.clone(), ty: Rc::clone(&self.ty), tm: Rc::clone(&self.term) };
+        ty.inst_top(0, &refl)
+    }
+
+    /// [`Self::redex`] without an equation, over a body and type already
+    /// shared.
     fn redex_shared(self, body: Rc<Term>, body_type: Rc<Type>, body_level: Level) -> Term {
         Term::App {
             fun: Rc::new(Term::Lam {
@@ -636,29 +893,48 @@ impl HaveValue {
     }
 }
 
-/// Elaborate `have x = e;` in `cx`: its value exactly as a `let`'s, and the
-/// context the rest of the block sees, where `x` is a binder and not an
-/// alias.
-fn elaborate_have(elab: &impl StatementElab, cx: &Cx, have: &Stmt) -> R<(Cx, HaveValue)> {
-    let Stmt::Let { name, ty: annotation, expr, opaque: true, .. } = have else {
-        unreachable!("`elaborate` stops only at a `have`")
+/// Where [`elaborate`] stopped at a binder (a `have`, or a `let` bound as a
+/// kernel local): the context the rest of the block sees, where the name is
+/// a binder and not an alias, the value to apply the rest to, and the
+/// statements after it.
+fn binder_of<'s>(elab: &impl StatementElab, cx: &Cx, stop: Stop<'s>) -> R<(Cx, HaveValue, &'s [Stmt])> {
+    let stop_kind = if matches!(stop, Stop::Have(_)) { StopKind::Have } else { StopKind::Bound };
+    let (bound, rest) = match stop {
+        Stop::End => unreachable!("only a binder is opened"),
+        Stop::Bound(bound, rest) => (bound, rest),
+        Stop::Have(statements) => {
+            let Some((Stmt::Let { name, ty: annotation, expr, opaque: true, .. }, rest)) = statements.split_first() else {
+                unreachable!("`elaborate` stops only at a `have`")
+            };
+            let (term, ty, level, skeleton) = let_value(elab, cx, annotation.as_ref(), expr)?;
+            let dictionary = annotation.as_ref().and_then(|annotation| elab.dictionary_alias(name, annotation));
+            (BoundLet { name: name.clone(), term, ty, level, skeleton, dictionary, parts: None }, rest)
+        }
     };
-    let (term, ty, level, skeleton) = let_value(elab, cx, annotation.as_ref(), expr)?;
+    let equation = !matches!(stop_kind, StopKind::Have);
+    let BoundLet { name, term, ty, level, skeleton, dictionary, parts } = bound;
     let mut inner = cx.clone();
-    if let Some(annotation) = annotation
-        && let Some(dictionary) = elab.dictionary_alias(name, annotation)
-    {
+    if let Some(dictionary) = dictionary {
         inner.dicts.push(Rc::new(dictionary));
     }
-    inner.push_skel(name.clone(), ty.clone(), level.clone(), skeleton);
-    Ok((
-        inner,
-        HaveValue {
-            term: Rc::new(term),
-            ty: Rc::new(ty),
-            level,
-        },
-    ))
+    let value = HaveValue { term: Rc::new(term), ty: Rc::new(ty), level, equation };
+    inner.push_skel(name.clone(), (*value.ty).clone(), value.level.clone(), skeleton);
+    // A bound `let`'s equation, `x = v`: the local is opaque to the kernel,
+    // so a proof that needs its value (a loop's decrease, `left := left - 1`)
+    // finds it here, as `omega` finds any hypothesis.
+    if equation {
+        inner.push(format!("__let_eq_{name}"), value.equation_type(), value.level.clone());
+    }
+    if let Some(threaded) = parts {
+        let local = Rc::new(Term::Var(LocalVar(value.binders() - 1)));
+        threaded.bind_parts(elab, &mut inner, local, &value.ty.shift_local(value.binders()), None)?;
+    }
+    Ok((inner, value, rest))
+}
+
+enum StopKind {
+    Have,
+    Bound,
 }
 
 fn elaborate_let(
@@ -690,14 +966,27 @@ fn elaborate_let(
         return Ok(None);
     }
     let (term, ty, level, skeleton) = let_value(elab, cx, annotation, expression)?;
-    if let Some(annotation) = annotation
-        && let Some(dictionary) = elab.dictionary_alias(name, annotation)
-    {
+    let dictionary = annotation.and_then(|annotation| elab.dictionary_alias(name, annotation));
+    Ok(Some(push_let_alias(cx, name, term, ty, level, skeleton, dictionary)))
+}
+
+/// Bind `name` to an elaborated value as an alias in `cx`, its dictionary
+/// (for an annotated class instance) beside it.
+fn push_let_alias(
+    cx: &mut Cx,
+    name: &str,
+    term: Term,
+    ty: Type,
+    level: Level,
+    skeleton: Option<Rc<Skel>>,
+    dictionary: Option<DictBinder>,
+) -> LetValue {
+    if let Some(dictionary) = dictionary {
         cx.dicts.push(Rc::new(dictionary));
     }
     let value = LetValue::new(Rc::new(term), ty, level);
     cx.aliases.push(Rc::new(value.alias(name.to_string(), cx.names.len(), skeleton)));
-    Ok(Some(value))
+    value
 }
 
 /// When `expression` is a bare name of a local or an alias in scope, the
@@ -1128,8 +1417,8 @@ mod tests {
             },
         ];
 
-        let (cx, _, rest) = elaborate(&fake, &Cx::empty(), &statements).unwrap();
-        assert!(rest.is_empty());
+        let (cx, _, stop) = elaborate(&fake, &Cx::empty(), &statements).unwrap();
+        assert!(matches!(stop, Stop::End));
         assert_eq!(
             cx.aliases
                 .iter()
@@ -1160,8 +1449,9 @@ mod tests {
             opaque,
         };
         let statements = vec![number("a", false), number("h", true), number("b", false)];
-        let (cx, _, rest) = elaborate(&Fake::default(), &Cx::empty(), &statements).unwrap();
+        let (cx, _, stop) = elaborate(&Fake::default(), &Cx::empty(), &statements).unwrap();
         assert_eq!(cx.aliases.len(), 1);
+        let Stop::Have(rest) = stop else { panic!("stops at the `have`") };
         assert_eq!(rest.len(), 2);
         assert!(matches!(&rest[0], Stmt::Let { name, opaque: true, .. } if name == "h"));
     }
