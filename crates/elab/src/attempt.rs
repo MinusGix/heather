@@ -147,6 +147,12 @@ pub(super) struct DeclAttempt {
     /// once its obligation is met, the parameter's name, its goal and level.
     /// Set and taken around the probe itself, so no mark carries it.
     pub(super) checked_probe: RefCell<Option<(Span, Option<(String, Type, Level)>)>>,
+    /// Inside a solver default's arithmetic search (`arithmetic_default`):
+    /// a default met while `omega`/`bv_omega` re-elaborates an atom (a let
+    /// equation's `xs.at(i)`, whose own proof is a default) is not searched
+    /// again, or each search would meet the same equation and recurse
+    /// without end. Set and restored around the search, so no mark carries it.
+    pub(super) in_arithmetic_default: Cell<bool>,
     /// Inside the redundant-motive probe (`elab_check_skel_slots`): a written
     /// motive nested under a probed one is not probed again there. Each
     /// probe re-elaborates and kernel-checks its whole match, so probing at
@@ -316,6 +322,7 @@ impl DeclAttempt {
             motive_speculation,
             folding_for_motive: _,
             checked_probe: _,
+            in_arithmetic_default: _,
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,
@@ -393,6 +400,7 @@ impl DeclAttempt {
             motive_speculation,
             folding_for_motive: _,
             checked_probe: _,
+            in_arithmetic_default: _,
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,

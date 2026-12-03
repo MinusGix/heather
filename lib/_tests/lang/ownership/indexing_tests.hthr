@@ -122,3 +122,27 @@ theorem put_total_runs_past():
 theorem put_total_runs_inside():
     answer(put_total::schema, put_total::ir, λ _ => True, [block(0), word(3), word(1)], [bytes()])
     = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([[10, 1, 30]], Nil, Nil), io0())) { refl }
+
+// ---------------------------------------------------------------------------
+// Proven reads bound by `let`s at different offsets: each `let` is a binder
+// with its equation `a = xs.at(…)` in scope, and the next read's proof is
+// its solver default. `bv_omega` re-elaborates that equation's atom, whose
+// own proof is a default again; the default is not re-entered there, so this
+// elaborates in a few seconds rather than recursing without end.
+
+owned fn two_at_lets(xs: List<u8>, t: u64) → u8 {
+    if 2 <= t && t.toNat() <= xs.len() {
+        let a = xs.at((t - 1).toNat());
+        let b = xs.at((t - 2).toNat());
+        a + b
+    } else {
+        0
+    }
+}
+
+theorem two_at_lets_value(): two_at_lets(bytes(), 3) = 50 { refl }
+theorem two_at_lets_short(): two_at_lets(bytes(), 4) = 0 { refl }
+theorem two_at_lets_lens(): lens(two_at_lets::ir.body) = 1 { refl }
+theorem two_at_lets_checked(): owned::check_ok(two_at_lets::schema, two_at_lets::ir) = True { two_at_lets::checked }
+theorem two_at_lets_runs(): reads(two_at_lets::schema, two_at_lets::ir, 3) = read_out(50) { refl }
+theorem two_at_lets_runs_past(): reads(two_at_lets::schema, two_at_lets::ir, 4) = read_out(0) { refl }

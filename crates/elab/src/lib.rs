@@ -4015,8 +4015,14 @@ fn arithmetic_default(elab: &Elaborator, cx: &Cx, goal: &Type, lvl: &Level, span
     if !shaped {
         return None;
     }
+    // Not re-entered: see `Attempt::in_arithmetic_default`.
+    if elab.attempt.in_arithmetic_default.replace(true) {
+        return None;
+    }
     let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
-    match checking::Checking(elab).elab_measure_search(cx, goal, lvl, span) {
+    let r = checking::Checking(elab).elab_measure_search(cx, goal, lvl, span);
+    elab.attempt.in_arithmetic_default.set(false);
+    match r {
         Ok(term) => Some(term),
         Err(_) => {
             elab.pass.warnings.borrow_mut().truncate(mark.0);
