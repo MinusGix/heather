@@ -317,6 +317,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     let mut socket: Option<PathBuf> = None;
     let mut has_kernel_workers = false;
     let mut has_timings = false;
+    let mut has_support_dir = false;
     let mut forwarded = Vec::with_capacity(rest.len());
     let mut i = 0;
     while i < rest.len() {
@@ -351,6 +352,8 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         }
         if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
             has_kernel_workers = true;
+        } else if a == "--support-dir" || a.starts_with("--support-dir=") {
+            has_support_dir = true;
         } else if a == "--timings"
             || a.starts_with("--timings=")
             || a == "--item-timings"
@@ -361,7 +364,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         let takes_next = matches!(
             a.as_str(),
             "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
-                | "--symbol" | "--entry" | "--stack" | "--world"
+                | "--symbol" | "--entry" | "--stack" | "--world" | "--support-dir"
         );
         if takes_next {
             forwarded.push(a.clone());
@@ -385,6 +388,14 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     {
         forwarded.push("--kernel-workers".to_string());
         forwarded.push(kw);
+    }
+    if !has_support_dir
+        && req != REQ_WRITE_ELF
+        && let Ok(dir) = std::env::var("HEATHER_LIB_DIR")
+        && !dir.is_empty()
+    {
+        forwarded.push("--support-dir".to_string());
+        forwarded.push(dir);
     }
     let allow_railed_spawn = explicit_daemon
         || socket.is_some()

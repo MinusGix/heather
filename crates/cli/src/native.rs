@@ -21,7 +21,6 @@ pub(crate) mod labels;
 pub(crate) mod lowered;
 mod parts;
 mod support;
-use support::SUPPORT;
 pub(crate) mod verified;
 
 /// An immutable, `Send + Sync` snapshot of an `Elaborator` + `SemanticSession`
@@ -154,16 +153,6 @@ pub(crate) fn resolve_in(cwd: &Path, path: &Path) -> PathBuf {
     } else {
         cwd.join(path)
     }
-}
-
-fn bundled_hashes() -> &'static [[u8; 32]] {
-    static HASHES: std::sync::OnceLock<Vec<[u8; 32]>> = std::sync::OnceLock::new();
-    HASHES.get_or_init(|| {
-        SUPPORT
-            .iter()
-            .map(|&(_, _, src)| heather_cache::sha256::sha256(src.as_bytes()))
-            .collect()
-    })
 }
 
 /// Load `modules` (with precomputed `(name, sha256)` keys) into `(elab, session)`
@@ -415,21 +404,29 @@ pub fn warm(args: &[String]) -> ExitCode {
 }
 
 fn warm_closure(args: &[String]) -> Result<(), String> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut files = Vec::new();
     let mut cache = None;
     let mut through = None;
     let mut list = false;
     let mut unbuilt = false;
     let mut kernel_workers = None;
+    let mut support_dir: Option<PathBuf> = None;
     let mut freshness = heather_cache::module_image::ImageFreshness::Exact;
-    let mut search = vec![PathBuf::from("lib/std"), PathBuf::from("lib")];
+    let mut extra_search: Vec<PathBuf> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--accept-stale-images" => freshness = heather_cache::module_image::ImageFreshness::AcceptStale,
             "-L" => {
-                let value = PathBuf::from(args.next().ok_or("-L needs a path")?);
-                if !search.contains(&value) { search.push(value); }
+                let value = resolve_in(&cwd, Path::new(args.next().ok_or("-L needs a path")?));
+                if !extra_search.contains(&value) { extra_search.push(value); }
+            }
+            "--support-dir" => {
+                support_dir = Some(PathBuf::from(args.next().ok_or("--support-dir needs a path")?));
+            }
+            _ if arg.starts_with("--support-dir=") => {
+                support_dir = Some(PathBuf::from(&arg["--support-dir=".len()..]));
             }
             "--cache-dir" => cache = Some(PathBuf::from(args.next().ok_or("--cache-dir needs a path")?)),
             "--through" => through = Some(args.next().ok_or("--through needs a module name")?.clone()),
@@ -445,14 +442,19 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
         }
     }
     if files.is_empty() || (!list && cache.is_none()) {
-        return Err("usage: heather warm-native <file.hthr>... --cache-dir <dir> [--through <module> | --unbuilt] [--accept-stale-images] [-L <dir>]... [--kernel-workers <n>]\n\
-                    \x20      heather warm-native <file.hthr>... --list [-L <dir>]...".into());
+        return Err("usage: heather warm-native <file.hthr>... --cache-dir <dir> [--through <module> | --unbuilt] [--accept-stale-images] [--support-dir <dir>] [-L <dir>]... [--kernel-workers <n>]\n\
+                    \x20      heather warm-native <file.hthr>... --list [--support-dir <dir>] [-L <dir>]...".into());
+    }
+    let support = support::load_support(&cwd, support_dir.as_deref(), true)?;
+    let mut search = vec![support.root.join("std"), support.root.clone()];
+    for dir in extra_search {
+        if !search.contains(&dir) { search.push(dir); }
     }
     // Every file's imports in load order, each module at its first
-    // appearance (which follows its own imports), the bundled modules left to
+    // appearance (which follows its own imports), the support modules left to
     // the prefix below; then the files themselves. Imports before every root,
     // so `--through` an import never checks a root.
-    let bundled: Vec<&str> = SUPPORT.iter().map(|(name, _, _)| *name).collect();
+    let bundled = support.names();
     let mut closure: Vec<loader::Module> = Vec::new();
     let mut roots: Vec<loader::Module> = Vec::new();
     for file in &files {
@@ -476,9 +478,9 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     if unbuilt {
-        // The bundled prefix as `compile-x86` checks it, then the rest: a
+        // The support prefix as `compile-x86` checks it, then the rest: a
         // key chains through its imports' interface hashes.
-        let mut modules: Vec<loader::Module> = bundled_modules();
+        let mut modules: Vec<loader::Module> = support.modules.clone();
         modules.extend(closure.iter().cloned());
         let plan = heather_cli::semantic::BuildPlan::new(cache.unwrap(), freshness, modules);
         for (i, m) in plan.modules().iter().enumerate() {
@@ -502,8 +504,8 @@ fn warm_closure(args: &[String]) -> Result<(), String> {
     let store = Arc::new(store);
     elab.set_gate(Arc::clone(&store) as Arc<dyn heather_elab::gate::KernelGate>);
     let mut session = SemanticSession::new(Some(dir)).with_freshness(freshness);
-    for module in bundled_modules() {
-        check_module(&mut elab, &mut session, &module)?;
+    for module in &support.modules {
+        check_module(&mut elab, &mut session, module)?;
     }
     for module in &closure {
         check_file(&mut elab, &mut session, module)?;
@@ -644,7 +646,8 @@ fn compile_in(
     // stale test lanes pass it, so the native tests replay what the library
     // gate replayed into the same store).
     let mut freshness = heather_cache::module_image::ImageFreshness::Exact;
-    let mut search = vec![resolve_in(cwd, Path::new("lib/std")), resolve_in(cwd, Path::new("lib"))];
+    let mut support_dir: Option<PathBuf> = None;
+    let mut extra_search: Vec<PathBuf> = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -652,6 +655,12 @@ fn compile_in(
             "--no-daemon" | "--daemon" => {}
             "--socket" => { let _ = args.next(); }
             _ if arg.starts_with("--socket=") => {}
+            "--support-dir" => {
+                support_dir = Some(PathBuf::from(args.next().ok_or("--support-dir needs a path")?));
+            }
+            _ if arg.starts_with("--support-dir=") => {
+                support_dir = Some(PathBuf::from(&arg["--support-dir=".len()..]));
+            }
             "--entry" => {
                 let value = args.next().ok_or("--entry needs a function, as `<module>::<function>`")?;
                 match value.split_once("::") {
@@ -668,7 +677,7 @@ fn compile_in(
                 let value = resolve_in(cwd, Path::new(args.next().ok_or_else(|| format!("{arg} needs a path"))?));
                 match arg.as_str() {
                     "-o" => output = Some(value),
-                    "-L" => { if !search.contains(&value) { search.push(value); } }
+                    "-L" => { if !extra_search.contains(&value) { extra_search.push(value); } }
                     "--item-timings" | "--timings" => timings = Some(value),
                     _ => cache = Some(value),
                 }
@@ -695,9 +704,9 @@ fn compile_in(
     }
     if positional.len() != 2 || output.is_none() {
         return Err(if program_only {
-            "usage: heather reflect <file.hthr> <function> -o <output.hthr> [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]"
+            "usage: heather reflect <file.hthr> <function> -o <output.hthr> [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]"
         } else {
-            "usage: heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]"
+            "usage: heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]"
         }.into());
     }
     if program_only && (!entries.is_empty() || symbol.is_some()) {
@@ -738,9 +747,18 @@ fn compile_in(
             return Err(format!("output already exists: {}", path.display()));
         }
     }
-    // A program may import the bundled proof library by its bundled names,
-    // which need not be files on the search path.
-    let bundled: Vec<&str> = SUPPORT.iter().map(|(name, _, _)| *name).collect();
+    // Locate and load the coherent native support library once before reading
+    // the user closure. In daemon mode the client has already forwarded its
+    // own `HEATHER_LIB_DIR` as `--support-dir`, so the daemon does not read
+    // its startup environment.
+    let support = support::load_support(cwd, support_dir.as_deref(), daemon.is_none())?;
+    let mut search = vec![support.root.join("std"), support.root.clone()];
+    for dir in extra_search {
+        if !search.contains(&dir) { search.push(dir); }
+    }
+    // A program may import the native support library by its module names,
+    // which are provided directly from the selected support corpus.
+    let bundled = support.names();
     let (sources, source_hashes) = match daemon {
         Some(d) => {
             let mut scan = d.scan_cache.lock().unwrap();
@@ -777,26 +795,36 @@ fn compile_in(
     // below and the text of every module a read stands on.
     let answers = answers::Answers::new(
         cache.as_deref(),
-        SUPPORT.iter().map(|&(name, _, src)| (name, src)).chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
+        support.modules.iter().map(|m| (m.name.as_str(), m.src.as_str()))
+            .chain(sources.iter().map(|module| (module.name.as_str(), module.src.as_str()))),
     );
 
-    // Validate any source modules that shadow bundled names up front, and
-    // build the ordered `(module, lint_profile, is_bundled)` list + keys.
-    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-    let bundled_mods = bundled_modules();
-    let b_hashes = bundled_hashes();
-    let mut to_load: Vec<(loader::Module, LintProfile, bool)> = Vec::with_capacity(bundled_mods.len() + sources.len());
-    let mut keys: Vec<(String, [u8; 32])> = Vec::with_capacity(bundled_mods.len() + sources.len());
-    for (m, &h) in bundled_mods.into_iter().zip(b_hashes.iter()) {
-        let profile = bundled_profile(&m);
+    // Validate any source modules that shadow support library names up front,
+    // and build the ordered `(module, lint_profile, is_support)` list + keys.
+    let stdlib_dir = support
+        .root
+        .join("std")
+        .canonicalize()
+        .ok()
+        .or_else(|| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
+    let mut to_load: Vec<(loader::Module, LintProfile, bool)> =
+        Vec::with_capacity(support.modules.len() + sources.len());
+    let mut keys: Vec<(String, [u8; 32])> =
+        Vec::with_capacity(support.modules.len() + sources.len());
+    for (m, &h) in support.modules.iter().zip(support.hashes.iter()) {
+        let profile = support_profile(m);
         keys.push((m.name.clone(), h));
-        to_load.push((m, profile, true));
+        to_load.push((m.clone(), profile, true));
     }
     let base_len = to_load.len();
     for (module, &h) in sources.iter().zip(source_hashes.iter()) {
-        if let Some((_, _, bundled_src)) = SUPPORT.iter().find(|(name, _, _)| *name == module.name) {
-            if module.src != *bundled_src {
-                return Err(format!("source module `{}` differs from the compiler's bundled proof library", module.name));
+        if let Some(support_mod) = support.find(&module.name) {
+            if module.src != support_mod.src {
+                return Err(format!(
+                    "source module `{}` differs from the selected native support library ({})",
+                    module.name,
+                    support.root.display(),
+                ));
             }
         } else {
             let profile = module.lint_profile_with(stdlib_dir.as_deref());
@@ -1066,26 +1094,17 @@ pub(crate) fn refuse_assumptions(elab: &Elaborator, certificate_module: &str, un
     ))
 }
 
-/// The bundled proof library as the loader hands the same files over: each
-/// module at its path in the repo, the common prelude among them (so every
-/// module after it imports it implicitly, as `module_imports` does for a
-/// loaded one). Checked so, its images have the keys the library gate's
-/// have, and one store serves both.
-fn bundled_modules() -> Vec<loader::Module> {
-    SUPPORT.iter().map(|&(name, path, src)| loader::Module { name: name.into(), path: PathBuf::from(path), src: src.into() }).collect()
-}
-
-/// A bundled module's lints: the standard library's for a file under
+/// A support module's lints: the standard library's for a file under
 /// `lib/std`, as [`loader::Module::lint_profile`] reads it from the working
-/// directory, but from the bundled path, so a compiler run outside the repo
-/// keys its library the same way.
-fn bundled_profile(module: &loader::Module) -> LintProfile {
+/// directory, but from the canonical logical path, so a compiler run outside
+/// the repo keys its library the same way.
+fn support_profile(module: &loader::Module) -> LintProfile {
     if module.path.starts_with("lib/std") { LintProfile::Stdlib } else { LintProfile::Default }
 }
 
 fn check_module(elab: &mut Elaborator, session: &mut SemanticSession, module: &loader::Module) -> Result<(), String> {
     let mut stderr = std::io::stderr();
-    check_module_to(elab, session, module, bundled_profile(module), &mut stderr)
+    check_module_to(elab, session, module, support_profile(module), &mut stderr)
 }
 
 fn check_module_to(
@@ -1243,8 +1262,10 @@ mod tests {
             heather_cache::module_image::ImageFreshness::Exact
         };
         let mut session = SemanticSession::new(Some(cache_dir)).with_freshness(freshness);
-        for module in bundled_modules() {
-            check_module(&mut elab, &mut session, &module).unwrap_or_else(|error| panic!("{}: {error}", module.name));
+        let support = support::load_support(&heather_cli::showcase::repo_root(), None, false)
+            .expect("repo native support library");
+        for module in &support.modules {
+            check_module(&mut elab, &mut session, module).unwrap_or_else(|error| panic!("{}: {error}", module.name));
         }
         let _ = verdicts.save();
     }

@@ -28,8 +28,8 @@
 # export's file, and has no file of its own.
 #
 # A row whose inputs did not change is not recompiled
-# (issues/scripts-linked-rebuild-cost.md). Its key is the binary's hash (the
-# lowering, the emitter and the bundled proof library are all in it), the row,
+# (issues/scripts-linked-rebuild-cost.md). Its key is the binary's hash,
+# the native support library's hash (loaded at run time from `lib/`), the row,
 # the entries compiled with it, and every library file in the module's import closure, path and content
 # (`scripts/lib-closures --files`, the loader's reading of the imports); the
 # value is the `.s` a compile with a checked certificate wrote, stored under
@@ -64,6 +64,7 @@ work=$(mktemp -d "target/linked.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 binary_hash=$(sha256sum "$heather" | cut -d' ' -f1)
+support_hash=$(grep -oE '"lib/[^"]+\.hthr"' crates/cli/src/native/support.rs | tr -d '"' | xargs sha256sum | sha256sum | cut -d' ' -f1)
 # The rows that have a file, as the compiler reads the table
 # (`heather linked-exports --rows`): the module, the function as Heather
 # names it (a method by its path), the symbol that is its label and its
@@ -81,7 +82,7 @@ while IFS=$'\t' read -r module function symbol entries; do
     stem=$(basename "$module" .hthr)
     closure_of[$module]=$(scripts/lib-closures --files "$stem" | xargs sha256sum | sha256sum | cut -d' ' -f1)
   fi
-  key[$symbol]=$(printf '%s\n%s\t%s\t%s\n%s\n%s\n%s\n' "$binary_hash" "$module" "$function" "$symbol" "$entries" "${closure_of[$module]}" "${HEATHER_OPTIMIZE:-}" |
+  key[$symbol]=$(printf '%s\n%s\n%s\t%s\t%s\n%s\n%s\n%s\n' "$binary_hash" "$support_hash" "$module" "$function" "$symbol" "$entries" "${closure_of[$module]}" "${HEATHER_OPTIMIZE:-}" |
                  sha256sum | cut -d' ' -f1)
   if [[ -n "${HEATHER_LINKED_NO_CACHE:-}" || ! -f "$memo/${key[$symbol]}.s" ]]; then
     misses+=("$module"$'\t'"$symbol")

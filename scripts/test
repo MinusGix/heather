@@ -233,9 +233,35 @@ if [[ "${CLAUDE_CODE_REMOTE:-}" == true && -z "${HEATHER_NO_SEED:-}" &&
 fi
 
 # Compile without limits (rustc is memory-hungry but trusted)...
+# Unfiltered runs build the whole workspace once so affected-targets.mjs and
+# run-test-targets.mjs can inspect the full manifest. Focused invocations build
+# only the requested targets (plus `heather` when `native_warmup` runs), so an
+# inner-loop edit to one crate does not rebuild the rest of the workspace.
 compile_started=$SECONDS
 manifest=$(mktemp)
-cargo test --workspace "${CARGO_FLAGS[@]}" --no-run --quiet --message-format=json > "$manifest"
+if (( $# == 0 )); then
+  cargo test --workspace "${CARGO_FLAGS[@]}" --no-run --quiet --message-format=json > "$manifest"
+else
+  BUILD_ARGS=()
+  saw_doc=false
+  saw_lib=false
+  for a in "$@"; do
+    [[ "$a" == -- ]] && break
+    if [[ "$a" == --doc ]]; then
+      saw_doc=true
+      continue
+    fi
+    [[ "$a" == --lib ]] && saw_lib=true
+    BUILD_ARGS+=("$a")
+  done
+  if $saw_doc && ! $saw_lib; then
+    BUILD_ARGS+=(--lib)
+  fi
+  cargo test "${CARGO_FLAGS[@]}" "${BUILD_ARGS[@]}" --no-run --quiet
+  if [[ "$requested" == *"--test native"* ]]; then
+    cargo build "${CARGO_FLAGS[@]}" -p heather-cli --bin heather --quiet --message-format=json > "$manifest"
+  fi
+fi
 compile_seconds=$((SECONDS - compile_started))
 
 # The pr lane's selection: the manifest keeps only the affected binaries,
@@ -274,6 +300,7 @@ selected() {
 semantic_warmup() {
   local target=$1
   shift
+  cargo test "${CARGO_FLAGS[@]}" -p heather-elab --test "$target" --no-run --quiet
   (
     ulimit -v 6291456
     ulimit -t 300
@@ -313,6 +340,7 @@ parser_warmup() {
 # (`PREREQUISITES` in run-test-targets.mjs), so the gate runs once, beside
 # the targets that do not read its store.
 cli_images_warmup() {
+  cargo test "${CARGO_FLAGS[@]}" -p heather-cli --test library --no-run --quiet
   (
     ulimit -v 6291456
     ulimit -t 300
