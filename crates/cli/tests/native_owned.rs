@@ -82,8 +82,12 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 14] = [
+    let cases: [(&str, &[&str], i32); 15] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
+        // A count past the list's end: every read is guarded, so the sum
+        // is of the elements there are (issues/owned-nth-unwrap-or-unchecked-read.md).
+        ("sum_words", &["1,2", "100000"], 3),
+        ("ident_end", &["str:foo", "100000", "1"], 3),
         // A return tuple's components read by its callers.
         ("field_width", &["str:ab,cde", "6", "3"], 3),
         ("field_width", &["str:ab,cde", "6", "0"], 2),
@@ -97,8 +101,6 @@ fn owned_kernels_exit_with_their_answers() {
         ("sum64", &["1,2,3,40"], 46),
         ("w_sum", &["10"], 45),
         ("sum_down", &["100"], (5050 % 256) as i32),
-        // Sixteen words live at once, one spilled to a frame slot.
-        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 136),
     ];
     for (i, (function, args, status)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -126,24 +128,55 @@ fn owned_kernels_exit_with_their_answers() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `mix4`'s reference (examples/owned-native/kernels.hthr): four state words
+/// mixed with each word through twelve chained temporaries.
+fn mix4(xs: &[u64]) -> u64 {
+    let (mut a, mut b, mut c, mut d) = (1u64, 2u64, 3u64, 4u64);
+    for &w in xs {
+        let t0 = a.wrapping_add(w);
+        let t1 = b ^ t0;
+        let t2 = c.wrapping_add(t1);
+        let t3 = d ^ t2;
+        let t4 = t0.wrapping_add(t3);
+        let t5 = t1 ^ t4;
+        let t6 = t2.wrapping_add(t5);
+        let t7 = t3 ^ t6;
+        let t8 = t4.wrapping_add(t7);
+        let t9 = t5 ^ t8;
+        let t10 = t6.wrapping_add(t9);
+        let t11 = t7 ^ t10;
+        (a, b, c, d) = ((a.wrapping_add(t11) ^ t3).wrapping_add(t7), (b.wrapping_add(t10) ^ t2).wrapping_add(t6),
+            (c.wrapping_add(t9) ^ t1).wrapping_add(t5), (d.wrapping_add(t8) ^ t0).wrapping_add(t4));
+    }
+    a ^ b ^ c ^ d
+}
+
 // The `--report` harness writes the answer words, then each buffer the
 // kernel may write, as it left them: tabs made spaces, words added in
 // place (wrapping at 64 bits, and at 32 for `u32` words), a span copied
-// from an offset, eight-word entries whose last two words are passed on
-// the stack (one with a loop), a program of three functions, and sums
-// over a list that wrap at their width.
+// from an offset, an eight-word entry whose last two words are passed on
+// the stack, a program of three functions, sums over a list that wrap at
+// their width, and counts and offsets past a buffer's end, which read and
+// write only what is there.
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 14] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 23] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
         ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
         ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
-        // A loop in a function of eight words.
+        // Past the ends: an index past `dst` writes nothing, and a count past
+        // `dst` (or past `src`, read as zero) adds what is there.
+        ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![0, 0, 0]),
+        // Its loop inlined in its routine, the reads guarded: `n` past the
+        // lists' end stops at it.
         ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![15, 30, 45]),
         ("axpy", &["7,7,7", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![15, 30, 7]),
+        ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "9"], 0, 8, vec![], vec![15, 30, 45]),
+        ("add_into64", &["1,2", "[10, 20, 30]", "5"], 0, 8, vec![], vec![11, 22]),
+        ("add_into64", &["1,2,3", "[10]", "3"], 0, 8, vec![], vec![11, 2, 3]),
         // Two `owned fn`s called in turn, each with its loop.
         ("scale_add", &["1,2,3", "10,20,30", "3", "2"], 0, 8, vec![], vec![13, 26, 3]),
         // Narrow arithmetic wraps at its width and is zero above it.
@@ -154,6 +187,15 @@ fn owned_kernels_write_their_buffers_in_place() {
         ("add_into", &["4294967295,1,7,9", "[1, 2, 3, 4]", "3"], 0, 4, vec![], vec![0, 3, 10, 9]),
         ("add_into", &["0x80000000", "0x80000000", "1"], 0, 4, vec![], vec![0]),
         ("sum64", &["18446744073709551615,2"], 1, 1, vec![1], vec![]),
+        // A lexer's step answering two words, each arm leaving them in the
+        // result registers (one of its arms ends in its loop's call), and
+        // its driver calling it twice.
+        ("scan", &["str:foo bar_9", "9", "4"], 2, 1, vec![1, 7], vec![]),
+        ("scan", &["str:foo bar_9", "9", "3"], 2, 1, vec![2, 4], vec![]),
+        ("scan", &["str:foo bar_9", "9", "9"], 2, 1, vec![0, 9], vec![]),
+        ("second_kind", &["str:foo bar_9", "9"], 1, 1, vec![2], vec![]),
+        // Twenty words live in a loop's pass: some wait in frame slots.
+        ("mix4", &["5,6,7,1000000007", "4"], 1, 8, vec![mix4(&[5, 6, 7, 1_000_000_007])], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -304,10 +346,15 @@ int main(void) {
         for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
         axpy_at(w, 16, v, 16, z, 16, scale, k);
         for (unsigned i = 0; i < 16; ++i) if (w[i] != (i == k ? scale * v[i] + z[i] : ref[i])) { printf("axpy_at %u\n", round); return 6; }
-
-        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); }
         axpy(w, 16, v, 16, z, 16, scale, k);
-        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 8; }
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 18; }
+
+        // A count past the buffers: the kernels stop at their ends.
+        uint64_t over = m + next() % 1000;
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); }
+        add_into64(w, m, v, 16, over);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < m ? ref[i] + v[i] : ref[i])) { printf("add_into64 past %u\n", round); return 15; }
 
         uint64_t total = 0;
         for (unsigned i = 0; i < m; ++i) total += w[i];
@@ -317,6 +364,7 @@ int main(void) {
         for (unsigned i = 0; i < 16; ++i) { p[i] = pref[i] = (uint32_t)next(); q[i] = (uint32_t)next(); }
         for (unsigned i = 0; i < m; ++i) narrow += p[i];
         if (sum_words(p, 16, m) != narrow) { printf("sum_words %u\n", round); return 11; }
+        if (sum_words(p, m, over) != narrow) { printf("sum_words past %u\n", round); return 16; }
         add_into(p, 16, q, 16, m);
         for (unsigned i = 0; i < 16; ++i) if (p[i] != (i < m ? (uint32_t)(pref[i] + q[i]) : pref[i])) { printf("add_into %u\n", round); return 12; }
 
@@ -366,11 +414,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
         // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here the frame past its eight slots), and
-        // the body by id.
+        // its widest rung refuses (here the frame: the bounds test's arm spills,
+        // and its slots pass the eight a routine has,
+        // issues/bytes-level-planner-limits.md), and the body by id.
         ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs ",
-            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 0; "]),
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots",
+            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);
@@ -384,13 +433,13 @@ fn owned_kernels_refusals_name_their_reason() {
 
 // The I/O filters as Linux programs: real standard input piped in, the
 // exact bytes on standard output and the exit status checked; each one
-// certified, the looping `cat` and `untab` included.
+// certified, the looping `cat`, `untab` and `wc_c` included.
 #[test]
 fn owned_filters_read_stdin_and_write_stdout() {
     let dir = scratch("filters");
     let path = |name: &str| dir.join(name);
     let echo = path("echo_once");
-    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:64"]);
+    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:64"]);
     assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
     // One read, cut to the buffer's 64 bytes.
     let long = noise(200);
@@ -398,7 +447,7 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
 
     let cat = path("cat");
-    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:4096", "--arg", "4096"]);
+    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:4096", "--arg", "4096"]);
     let input = noise(100_000);
     assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
     assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
@@ -407,10 +456,24 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
 
     let untab = path("untab");
-    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:1"]);
+    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:1"]);
     assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
     let input = noise(5_000);
     let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
     assert_eq!(run_piped(&untab, &input, None), (Some(0), want));
+
+    // `wc -c`: three loops in a row, the count's digits written into the
+    // buffer the reads took.
+    let wc = path("wc_c");
+    compiled_in(FILTERS, "wc_c", &["--elf", wc.to_str().unwrap(), "--arg", "zeros:4096"]);
+    assert_eq!(run_piped(&wc, b"hello world\n", None), (Some(0), b"12\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"", None), (Some(0), b"0\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"x", None), (Some(0), b"1\n".to_vec()));
+    // Several reads (4096 bytes at most each); 10, 100, … end in zeros.
+    for n in [10, 100, 4096, 4097, 100_000, 1_234_567] {
+        assert_eq!(run_piped(&wc, &noise(n), None), (Some(0), format!("{n}\n").into_bytes()), "{n} bytes");
+    }
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(run_piped(&wc, b"abc", Some(full)).0, Some(1));
     std::fs::remove_dir_all(dir).unwrap();
 }

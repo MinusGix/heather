@@ -7,7 +7,7 @@
 //!   (`{p}_r{k}`), checked against placement once (`{p}_placed`);
 //! - each routine's emission at the literal code before it
 //!   (`{p}_emits_{k}`), its body a `Seq` part at a time where the routine is
-//!   long (`{p}_e{k}_s{i}`, `Body::emit_framed_seq_of`), joined from the
+//!   long (`{p}_e{k}_s{i}`, `Body::emit_by_seq_of`), joined from the
 //!   back (`emit_routines_cons_of`) into the whole emission (`{p}_emitted_0`);
 //! - validity a routine at a time (`routines_valid_cons_of`);
 //! - the code's layout by a label table checked a stretch at a time, and its
@@ -66,19 +66,20 @@ impl Bd {
 #[derive(Clone)]
 pub(super) struct St { pub items: usize, pub file: String, pub rest: usize, pub names: u64 }
 
-/// How a part is stated (`Body::staged_framed`, `Body::staged`), with the
-/// state each part leaves.
+/// How a part is stated (`Body::staged`), with the state and the frame
+/// map each part leaves.
 pub(super) enum Stage {
-    /// One `refl`; the state after, and in the framed walk its frame.
-    Whole(St, Option<String>),
+    /// One `refl`; the state after and its frame.
+    Whole(St, String),
     Seq(Box<Stage>, Box<Stage>),
-    /// A leaf's first instructions (the state after them, framed: and its
-    /// frame), then the rest.
-    Chunk(St, Option<String>, Box<Stage>),
-    /// Framed: the frame after the node's moves, then the node unframed.
-    Moved(String, Box<Stage>),
-    Branch(Box<Stage>, Box<Stage>, St),
-    Loop(Box<Stage>, St),
+    /// A leaf's first instructions (the state after them and its frame),
+    /// then the rest.
+    Chunk(St, String, Box<Stage>),
+    /// A branch's arms, then the state after the join and its frame.
+    Branch(Box<Stage>, Box<Stage>, St, String),
+    /// A loop's pass, then the state after the close and its frame (the
+    /// frame the moves heading the loop left).
+    Loop(Box<Stage>, St, String),
 }
 
 /// A long routine's parts: its saves, slots, spare id and short labels, its
@@ -308,34 +309,33 @@ fn st(r: &mut Reader<'_>) -> Result<St, String> {
     Ok(St { items, file, rest, names: r.next()? })
 }
 
-/// A part's state after a 1 (a 0: its emission failed), framed with its
-/// frame.
-fn state_of(r: &mut Reader<'_>, framed: bool) -> Result<(St, Option<String>), String> {
+/// A part's state after a 1 (a 0: its emission failed), with its frame.
+fn state_of(r: &mut Reader<'_>) -> Result<(St, String), String> {
     if r.next()? != 1 { return Err(bad("parts (a part's emission failed)")); }
     let s = st(r)?;
-    Ok((s, if framed { Some(frame(r)?) } else { None }))
+    Ok((s, frame(r)?))
 }
 
-fn stage(r: &mut Reader<'_>, node: &Bd, framed: bool) -> Result<Stage, String> {
+fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
     let tag = r.next()?;
     Ok(match (tag, node) {
-        (0, _) => { let (s, f) = state_of(r, framed)?; Stage::Whole(s, f) }
+        (0, _) => { let (s, f) = state_of(r)?; Stage::Whole(s, f) }
         (1, Bd::Seq(a, b)) => {
-            let first = stage(r, a, framed)?;
-            Stage::Seq(Box::new(first), Box::new(stage(r, b, framed)?))
+            let first = stage(r, a)?;
+            Stage::Seq(Box::new(first), Box::new(stage(r, b)?))
         }
         (2, Bd::Leaf(is)) if is.len() > PART => {
-            let (s, f) = state_of(r, framed)?;
+            let (s, f) = state_of(r)?;
             let rest = Bd::Leaf(is[PART..].to_vec());
-            Stage::Chunk(s, f, Box::new(stage(r, &rest, framed)?))
+            Stage::Chunk(s, f, Box::new(stage(r, &rest)?))
         }
-        (3, _) if framed => { let moved = frame(r)?; Stage::Moved(moved, Box::new(stage(r, node, false)?)) }
         (3, Bd::Branch(_, yes, no)) => {
-            let y = stage(r, yes, false)?;
-            let n = stage(r, no, false)?;
-            Stage::Branch(Box::new(y), Box::new(n), state_of(r, false)?.0)
+            let y = stage(r, yes)?;
+            let n = stage(r, no)?;
+            let (s, f) = state_of(r)?;
+            Stage::Branch(Box::new(y), Box::new(n), s, f)
         }
-        (4, Bd::Loop { inner, .. }) => { let i = stage(r, inner, false)?; Stage::Loop(Box::new(i), state_of(r, false)?.0) }
+        (4, Bd::Loop { inner, .. }) => { let i = stage(r, inner)?; let (s, f) = state_of(r)?; Stage::Loop(Box::new(i), s, f) }
         (9, _) => return Err(bad("parts (a part's emission failed)")),
         _ => return Err(bad("parts")),
     })
@@ -356,7 +356,7 @@ pub(super) fn parts(numbers: &[u64], routines: usize) -> Result<Vec<Option<Parts
         let count = r.next()? as usize;
         let short = (0..count).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?;
         let whole = body(&mut r)?;
-        let stage = stage(&mut r, &whole, true)?;
+        let stage = stage(&mut r, &whole)?;
         if r.at != slice.len() { return Err(bad("parts")); }
         out.push(Some(Parts { saves, slots, spare, short, whole, stage }));
     }
@@ -646,117 +646,80 @@ impl Gen<'_> {
         name
     }
 
-    /// The node `n` (its definition `name`, its tree `b`) framed from `x`, as
-    /// `stage` states it: the theorem and the state after.
-    fn framed(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, leaf: Option<&str>) -> Result<(String, String, In), String> {
-        let c = self.common(&self.slots.to_string());
-        let lhs = |x: &In| format!("{name}().emit_framed({c}, {}, {}, {}, {}, {})", x.prog, x.file, x.frame, x.placement, x.names);
+    /// The node `n` (its definition `name`, its tree `b`) emitted from `x`
+    /// at a frame of `slots` words, as `stage` states it: the theorem, the
+    /// state after (`FEmitted`) and the inputs it leaves.
+    fn framed(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, slots: &str, leaf: Option<&str>) -> Result<(String, String, In), String> {
+        let c = self.common(slots);
+        let args = |x: &In| format!("{}, {}, {}, {}, {}", x.prog, x.file, x.frame, x.placement, x.names);
+        let lhs = format!("{name}().emit_by({c}, {})", args(x));
+        // The moves heading a branch or a loop, named at their own call.
+        let moves = format!("frame_moves({}, {slots}, {}, {}, {}, {})", self.saves, x.prog, x.file, x.frame, x.placement);
+        let m = format!("{moves}.get(trivial)");
         Ok(match (stage, b) {
-            (Stage::Whole(s, Some(f)), _) => {
+            (Stage::Whole(s, f), _) => {
                 let out = format!("FEmitted({}, {f})", self.emitted(s));
-                (self.theorem(format!("{} = Some({out})", lhs(x)), "refl".into()), out, self.input(s, f))
+                (self.theorem(format!("{lhs} = Some({out})"), "refl".into()), out, self.input(s, f))
             }
             (Stage::Seq(a, rest), Bd::Seq(ba, brest)) => {
                 let (na, nb) = children(&self.defs, name)?;
-                let (ta, oa, xa) = self.framed(&na, ba, a, x, None)?;
-                let (tb, ob, xb) = self.framed(&nb, brest, rest, &xa, None)?;
-                let proof = format!("Body::emit_framed_seq_of({na}(), {nb}(), {c}, {}, {}, {}, {}, {}, {oa}, {ta}(), Some({ob}), {tb}())",
-                    x.prog, x.file, x.frame, x.placement, x.names);
-                (self.theorem(format!("{} = Some({ob})", lhs(x)), proof), ob, xb)
+                let (ta, oa, xa) = self.framed(&na, ba, a, x, slots, None)?;
+                let (tb, ob, xb) = self.framed(&nb, brest, rest, &xa, slots, None)?;
+                let proof = format!("Body::emit_by_seq_of({na}(), {nb}(), {c}, {}, {oa}, {ta}(), Some({ob}), {tb}())", args(x));
+                (self.theorem(format!("{lhs} = Some({ob})"), proof), ob, xb)
             }
-            (Stage::Chunk(s, Some(f), rest), Bd::Leaf(is)) => {
+            (Stage::Chunk(s, f, rest), Bd::Leaf(is)) => {
                 // The node's list is `head() ++ rest()` (`Gen::list`).
                 let list = leaf.map(str::to_string).unwrap_or_else(|| leaf_list(&self.defs, name));
                 let (head, tail) = split_list(&self.defs, &list)?;
                 let mid = format!("FEmitted({}, {f})", self.emitted(s));
-                let here = self.theorem(format!("emit_framed_open({}, {}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
-                    self.saves, self.slots, x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
+                let here = self.theorem(format!("emit_framed_instrs({}, {slots}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
+                    self.saves, x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
                 let i = self.fresh();
                 let rest_name = format!("{}_k{}_n{i}", self.p, self.k);
                 self.defs.push_str(&format!("fn {rest_name}() → bytes_level::Body {{ bytes_level::Leaf({tail}()) }}\n"));
                 let xm = self.input(s, f);
-                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, Some(&tail))?;
-                let proof = format!("emit_framed_instrs_append_of({}, {}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
-                    self.saves, self.slots, x.prog, x.file, x.frame, x.placement, x.names);
-                (self.theorem(format!("{} = Some({out})", lhs(x)), proof), out, xo)
-            }
-            (Stage::Moved(frame, inner), _) => {
-                let moves = format!("frame_moves({}, {}, {}, {}, {}, {})", self.saves, self.slots, x.prog, x.file, x.frame, x.placement);
-                let m = format!("{moves}.get(trivial)");
-                let xi = In { prog: format!("{m}.prog"), file: format!("{m}.file"), frame: String::new(), placement: format!("{m}.placement"), names: x.names };
-                let room = format!("frame_room({frame}, {})", self.slots);
-                let (ti, oi, xo) = self.plain(name, b, inner, &xi, &room, None)?;
-                let out = format!("FEmitted({oi}, {frame})");
-                let proof = format!("{name}().emit_whole_of({c}, {}, {}, {}, {}, {}, {m}, {moves}.get_some(trivial), {oi}, {ti}())",
-                    x.prog, x.file, x.frame, x.placement, x.names);
-                (self.theorem(format!("{} = Some({out})", lhs(x)), proof), out, In { frame: frame.clone(), ..xo })
-            }
-            _ => return Err(bad("parts (the walk and the body disagree)")),
-        })
-    }
-
-    /// The node unframed from `x` at `slots`, as `stage` states it.
-    fn plain(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, slots: &str, leaf: Option<&str>) -> Result<(String, String, In), String> {
-        let c = self.common(slots);
-        let args = |x: &In| format!("{}, {}, {}, {}", x.prog, x.file, x.placement, x.names);
-        let lhs = format!("{name}().emit_by({c}, {})", args(x));
-        Ok(match (stage, b) {
-            (Stage::Whole(s, None), _) => {
-                let out = self.emitted(s);
-                (self.theorem(format!("{lhs} = Some({out})"), "refl".into()), out, self.input(s, ""))
-            }
-            (Stage::Seq(a, rest), Bd::Seq(ba, brest)) => {
-                let (na, nb) = children(&self.defs, name)?;
-                let (ta, oa, xa) = self.plain(&na, ba, a, x, slots, None)?;
-                let (tb, ob, xb) = self.plain(&nb, brest, rest, &xa, slots, None)?;
-                let proof = format!("Body::emit_by_seq_of({na}(), {nb}(), {c}, {}, {oa}, {ta}(), Some({ob}), {tb}())", args(x));
-                (self.theorem(format!("{lhs} = Some({ob})"), proof), ob, xb)
-            }
-            (Stage::Chunk(s, None, rest), Bd::Leaf(is)) => {
-                let list = leaf.map(str::to_string).unwrap_or_else(|| leaf_list(&self.defs, name));
-                let (head, tail) = split_list(&self.defs, &list)?;
-                let mid = self.emitted(s);
-                let here = self.theorem(format!("emit_instrs({}, {}, {}, {head}(), {}, {}) = Some({mid})", self.saves, x.prog, x.file, x.placement, x.names),
-                    "refl".into());
-                let i = self.fresh();
-                let rest_name = format!("{}_k{}_n{i}", self.p, self.k);
-                self.defs.push_str(&format!("fn {rest_name}() → bytes_level::Body {{ bytes_level::Leaf({tail}()) }}\n"));
-                let xm = self.input(s, "");
-                let (tr, out, xo) = self.plain(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, slots, Some(&tail))?;
-                let proof = format!("emit_instrs_append_of({}, {head}(), {tail}(), {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
-                    self.saves, x.prog, x.file, x.placement, x.names);
+                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, slots, Some(&tail))?;
+                let proof = format!("emit_framed_instrs_append_of({}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
+                    self.saves, x.prog, x.file, x.frame, x.placement, x.names);
                 (self.theorem(format!("{lhs} = Some({out})"), proof), out, xo)
             }
-            (Stage::Branch(sy, sn, s), Bd::Branch(cond, by, bn)) => {
+            (Stage::Branch(sy, sn, s, f), Bd::Branch(cond, by, bn)) => {
                 let (ny, nn) = children(&self.defs, name)?;
-                let test = format!("({}).branch_test({cond})", x.file);
+                let test = format!("({m}.file).branch_test({cond})");
                 let n = x.names;
-                let xy = In { prog: format!("({}).branched_by({test}.get(trivial).test, {}, shorts({}, {}))", x.prog, n + 1, self.short, n + 1),
-                    file: format!("({}).know(function_ir_lower::Truth({cond}))", x.file), frame: String::new(), placement: x.placement.clone(), names: n + 2 };
-                let (ty, left, xl) = self.plain(&ny, by, sy, &xy, slots, None)?;
+                let xy = In { prog: format!("({m}.prog).branched_by({test}.get(trivial).test, {}, shorts({}, {}))", n + 1, self.short, n + 1),
+                    file: format!("({m}.file).know(function_ir_lower::Truth({cond}))"), frame: format!("{m}.frame"), placement: format!("{m}.placement"),
+                    names: n + 2 };
+                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, slots, None)?;
                 let xn = In { prog: format!("{}.else_label_by({}, {}, shorts({}, {}))", xl.prog, n + 1, n + 2, self.short, n + 2),
-                    file: format!("({}).know(function_ir_lower::Falsity({cond}))", x.file), frame: String::new(), placement: xl.placement.clone(), names: xl.names };
-                let (tn, right, _) = self.plain(&nn, bn, sn, &xn, slots, None)?;
-                let out = self.emitted(s);
-                let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
+                    file: format!("({m}.file).know(function_ir_lower::Falsity({cond}))"), frame: format!("{m}.frame"), placement: xl.placement.clone(),
+                    names: xl.names };
+                let (tn, right, _) = self.framed(&nn, bn, sn, &xn, slots, None)?;
+                let out = format!("FEmitted({}, {f})", self.emitted(s));
+                let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {m}, {moves}.get_some(trivial), {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
                     args(x));
-                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, ""))
+                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
             }
-            (Stage::Loop(si, s), Bd::Loop { inputs, parameters, inner, exit, next, outputs }) => {
+            (Stage::Loop(si, s, f), Bd::Loop { inputs, parameters, inner, exit, next, outputs }) => {
                 let ni = only_child(&self.defs, name)?;
-                let taken = format!("state_registers({}, typed_ids({parameters}).len())", x.placement);
+                let taken = format!("state_registers({m}.placement, typed_ids({parameters}).len())");
                 let t = format!("{taken}.get(trivial)");
-                let entry = format!("({}).plain_entry({}, typed_ids({inputs}), typed_ids({parameters}), {t}.registers)", x.file, self.saves);
+                let entry = format!("({m}.file).plain_entry({}, typed_ids({inputs}), typed_ids({parameters}), {t}.registers)", self.saves);
                 let e = format!("{entry}.get(trivial)");
-                let xi = In { prog: format!("plain_head({}, {e}.code, {})", x.prog, x.names), file: format!("{e}.head"), frame: String::new(),
+                // The pass runs below the lowest live slot of the map the
+                // moves left, the loop's frame after (`f`).
+                let room = format!("frame_room({f}, {slots})");
+                let xi = In { prog: format!("plain_head({m}.prog, {e}.code, {})", x.names), file: format!("{e}.head"), frame: "[]".to_string(),
                     placement: format!("{t}.rest"), names: x.names + 4 };
-                let (ti, pass, _) = self.plain(&ni, inner, si, &xi, slots, None)?;
-                let out = self.emitted(s);
-                let closed = self.theorem(format!("({pass}).plain_close({}, {t}.registers, {exit}, typed_ids({next}), typed_ids({outputs}), {}, {}) = Some({out})",
+                let (ti, pass, _) = self.framed(&ni, inner, si, &xi, &room, None)?;
+                let done = self.emitted(s);
+                let closed = self.theorem(format!("({pass}).emitted.plain_close({}, {t}.registers, {exit}, typed_ids({next}), typed_ids({outputs}), {}, {}) = Some({done})",
                     self.saves, x.names, self.short), "refl".into());
-                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {c}, {}, {t}, {taken}.get_some(trivial), {e}, {entry}.get_some(trivial), {pass}, {ti}(), Some({out}), {closed}())",
+                let out = format!("FEmitted({done}, {f})");
+                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), {t}, {taken}.get_some(trivial), {e}, {entry}.get_some(trivial), {pass}, {ti}(), Some({done}), {closed}())",
                     args(x));
-                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, ""))
+                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
             }
             _ => return Err(bad("parts (the walk and the body disagree)")),
         })
@@ -769,9 +732,8 @@ fn stage_states<'s>(stage: &'s Stage, out: &mut Vec<&'s St>) {
         Stage::Whole(s, _) => out.push(s),
         Stage::Seq(a, b) => { stage_states(a, out); stage_states(b, out); }
         Stage::Chunk(s, _, rest) => { out.push(s); stage_states(rest, out); }
-        Stage::Moved(_, inner) => stage_states(inner, out),
-        Stage::Branch(y, n, s) => { stage_states(y, out); stage_states(n, out); out.push(s); }
-        Stage::Loop(i, s) => { stage_states(i, out); out.push(s); }
+        Stage::Branch(y, n, s, _) => { stage_states(y, out); stage_states(n, out); out.push(s); }
+        Stage::Loop(i, s, _) => { stage_states(i, out); out.push(s); }
     }
 }
 
@@ -838,18 +800,32 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
         frame: "[]".to_string(), placement: format!("placement_body({rest})"), names };
     let printed_len = printed.len();
     staging.defs = printed;
-    let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, None)?;
+    let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.slots.to_string(), None)?;
     // Definitions made on the way (a long leaf's rest as a node) come first.
     let made = staging.defs.split_off(printed_len);
     let used = format!("{r}.scope()");
     let asked = format!("{r}.asked({rest})");
-    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), ids_past({used}.get(trivial)), ({fout}).emitted) = Some({out})"),
+    // The spare id as the probe found it, `ids_past(scope)`: the closing and
+    // the body's theorems state it as a numeral, and only the routine's own
+    // (`emit_of`, which walks the scope for `get_some` anyway) meets it by
+    // conversion. Computed in the closing as well, a long routine's scope
+    // walk put that one theorem past the kernel's budget (wc_c).
+    let spare = parts.spare;
+    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), {spare}, ({fout}).emitted) = Some({out})"),
         "refl".into());
     let body = staging.theorem(
-        format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, ids_past({used}.get(trivial)), {}, placement_body({rest}), {names}) = Some({out})",
+        format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}) = Some({out})",
             x.file),
-        format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, ids_past({used}.get(trivial)), {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
+        format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
             x.file));
+    // The spare id's numeral is the scope's (one walk, a stage of its
+    // own), and the body's theorem is moved along it to the form `emit_of`
+    // takes; left to conversion there, the kernel unfolds the emission
+    // instead.
+    let spared = staging.theorem(format!("ids_past({used}.get(trivial)) = {spare}"), "refl".into());
+    let at = |s: &str| format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {s}, {}, placement_body({rest}), {names}) = Some({out})",
+        x.file);
+    let body = staging.theorem(at(&format!("ids_past({used}.get(trivial))")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
     let proof = match guarded {
         false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), Some({out}), {body}())",
             x.file),

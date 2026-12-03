@@ -59,7 +59,7 @@ impl Checking<'_> {
     /// The decision procedures a `decreases` obligation defaults to:
     /// `omega`, then `bv_omega` where the obligation is over the `toNat` of
     /// a word. `omega`'s refusal is the diagnosis.
-    fn elab_measure_search(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
+    pub(crate) fn elab_measure_search(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
         let tactic = |name: &str| Expr { kind: ExprKind::Var(name.into()), span };
         let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
         let stuck = match self.elab_check(cx, &tactic("omega"), expected, lvl) {

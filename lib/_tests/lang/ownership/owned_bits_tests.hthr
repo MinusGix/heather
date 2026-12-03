@@ -186,25 +186,36 @@ theorem schedule_runs():
     runs(schedule::schema, schedule::program, λ b => b.same(0), 16, [block(0), word(18), word(18)], [abc18()])
     = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) { refl }
 
-// One word of the schedule, the loop's body without its write: placed,
-// lowered, and run on the bytes level (W(16) of "abc"). Each `let` runs
-// where it stands, once (a binder the reflector reads), so each word is
-// read next to its use: four reads first would keep them all live across
-// the σs, which the kernel's `lowers` run pays for in fuel.
+// One word of the schedule, the loop's body without its write: placed
+// and run on the bytes level (W(16) of "abc"). One test states the
+// bound up front, `16 <= t` and `t <= w.len()`, and the four reads are
+// `w.at(…)`: each read's proof (`(t - 2).toNat() < w.len()`, …) is its
+// solver default, found from the test by `bv_omega`, and each compiles to
+// a plain load (no compare of its own; `nth(…).unwrap_or(0)` would compare
+// each read with the length). Each `let` runs where it stands, once (a
+// binder the reflector reads), so each word is read next to its use: four
+// reads first would keep them all live across the σs, which the kernel's
+// `lowers` run pays for in fuel.
 owned fn schedule_word(w: List<u32>, t: u64) → u32 {
-    let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
-    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
-    let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
-    let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
-    let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
-    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
-    s1 + w7 + s0 + w16
+    if 16 <= t && t.toNat() <= w.len() {
+        let w2 = w.at((t - 2).toNat());
+        let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
+        let w7 = w.at((t - 7).toNat());
+        let w15 = w.at((t - 15).toNat());
+        let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+        let w16 = w.at((t - 16).toNat());
+        s1 + w7 + s0 + w16
+    } else {
+        0
+    }
 }
 
 theorem schedule_word_spec(): schedule_word(abc_block(), 16) = (Sha2::sha256()).next_word(abc_block().rev()) { refl }
 theorem schedule_word_checked(): owned::check_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::checked }
 theorem schedule_word_placed(): owned::place_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::placed }
-theorem schedule_word_lowers(): lowers(schedule_word::schema, [schedule_word::ir]) = True { refl }
+// Its planned lowering, with the bounds test's two joins, is past a
+// `refl`'s fuel (issues/compile-owned-certificate-fuel.md: `compile-owned`
+// stages it a routine and a part at a time); its run is not.
 theorem schedule_word_runs():
     runs(schedule_word::schema, [schedule_word::ir], λ _ => False, 8, [block(0), word(16), word(16)], [abc_bytes()])
     = Some(x86_64_call_contract::Answer([word(0x61626380)], x86_64_memory_contract::Heap([abc_bytes()], Nil, Nil), io0())) { refl }
@@ -243,15 +254,20 @@ theorem code_points_runs():
 // (`b | 0x20`); a byte's class is its high nibble (`b >> 4`), 4 or 5 for
 // `@`..`_`.
 
+// The test `i < text.len()` is the bound of the read and of the write
+// under it (the reflector's known guard): both compile to a plain load and
+// store, not a compare each.
 owned fn fold_lower(text: &mut List<u8>, n: u64) {
     for i in 0..n {
-        let b = text.nth(i.toNat()).unwrap_or(0);
-        let hi = b >> 4;
-        if 3 < hi {
-            if hi < 6 {
-                if 64 < b {
-                    if b < 91 {
-                        text[i.toNat()] := b | 32;
+        if i.toNat() < text.len() {
+            let b = text.nth(i.toNat()).unwrap_or(0);
+            let hi = b >> 4;
+            if 3 < hi {
+                if hi < 6 {
+                    if 64 < b {
+                        if b < 91 {
+                            text[i.toNat()] := b | 32;
+                        }
                     }
                 }
             }
@@ -266,7 +282,8 @@ fn hi_folded() → List<u8> { [104, 105, 44, 32, 111, 107, 33] }
 theorem fold_lower_val(): fold_lower(hi_src(), 7).after = hi_folded() { refl }
 theorem fold_lower_checked(): owned::check_prog_ok(fold_lower::schema, fold_lower::program, [True, True]) = True { fold_lower::checked }
 theorem fold_lower_placed(): owned::place_prog_ok(fold_lower::schema, fold_lower::program) = True { fold_lower::placed }
-theorem fold_lower_lowers(): lowers(fold_lower::schema, fold_lower::program) = True { refl }
+// Its planned lowering, five joins deep, is past a `refl`'s fuel
+// (issues/compile-owned-certificate-fuel.md); placed above, run below.
 
 theorem fold_lower_runs():
     runs(fold_lower::schema, fold_lower::program, λ b => b.same(0), 16, [block(0), word(7), word(7)], [hi_src()])

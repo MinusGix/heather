@@ -32,20 +32,20 @@ import placement_store;
 import placement_call;
 import placement_leave;
 
-theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(),
-    blocks: Blocks, lower: CallsLower(tys, strs, fns, prim, call, blocks, calls)): Stages(tys, strs, fns, prim, call, calls, blocks)
+theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(),
+    blocks: Blocks, lower: CallsLower(tys, strs, fns, prim, how, call, blocks, calls)): Stages(tys, strs, fns, prim, how, call, calls, blocks)
 {
     Stages(
-        op := stage_op(tys, strs, sl, laid, fns, prim, call, blocks),
-        lit := stage_lit(tys, strs, fns, prim, call, blocks),
-        read := stage_read(tys, strs, sl, laid, fns, prim, call, blocks),
-        write := stage_write(tys, strs, sl, laid, fns, prim, call, blocks),
-        back := stage_back(tys, strs, sl, laid, fns, prim, call, blocks),
-        len := stage_len(tys, strs, sl, laid, fns, prim, call, blocks),
-        view := stage_view(tys, strs, sl, laid, fns, prim, call, blocks),
-        take := stage_take(tys, strs, sl, laid, fns, prim, call, blocks),
-        death := stage_death(tys, strs, fns, prim, call, blocks),
-        calling := stage_call_seam(tys, strs, fns, prim, call, calls, blocks),
+        op := stage_op(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        lit := stage_lit(tys, strs, fns, prim, how, call, blocks),
+        read := stage_read(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        write := stage_write(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        back := stage_back(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        len := stage_len(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        view := stage_view(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        take := stage_take(tys, strs, sl, laid, fns, prim, how, call, blocks),
+        death := stage_death(tys, strs, fns, prim, how, call, blocks),
+        calling := stage_call_seam(tys, strs, fns, prim, how, call, calls, blocks),
         test := stage_test(tys, strs, blocks),
         ret := stage_ret(blocks),
         jump := stage_jump(blocks),

@@ -2146,7 +2146,7 @@ pub(crate) fn mentions_word(elab: &Elaborator, ty: &Type) -> bool {
 }
 
 /// Whether `omega` reads `ty` as a fact: a Nat order or equation.
-fn is_nat_relation(elab: &Elaborator, cx: &Cx, ty: &Type) -> bool {
+pub(crate) fn is_nat_relation(elab: &Elaborator, cx: &Cx, ty: &Type) -> bool {
     match ty {
         Type::El { tm, .. } => ["nat::Nat::Le", "nat::Nat::Lt"].iter().any(|name| named_args(elab, tm, name).is_some()),
         Type::Id { ty, .. } => elab.display_type(cx, ty) == "Nat",

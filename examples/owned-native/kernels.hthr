@@ -35,6 +35,34 @@ owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
     i
 }
 
+// A lexer's step answering two words: the token's kind (1 a run of
+// lower-case letters, 2 any other byte, 0 at the end) and where the next
+// starts. Its arms leave both answers in the result registers: the one
+// ending in a call stores the call's answer to a frame slot while the kind
+// takes RAX (bytes_level_plan.hthr, "Branches at the top level").
+owned fn scan(text: List<u8>, n, i: u64) → (kind: u64, next: u64) {
+    if i < n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if 97 <= b && b <= 122 {
+            let mut j: u64 = i;
+            while j < n && 97 <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= 122 decreases (n - j).toNat() {
+                j := j + 1;
+            }
+            (1, j)
+        } else {
+            (2, i + 1)
+        }
+    } else {
+        (0, i)
+    }
+}
+
+// A lexer's driver: the kind of the second token, through `scan` twice.
+owned fn second_kind(text: List<u8>, n: u64) → u64 {
+    let t = scan(text, n, 0);
+    scan(text, n, t.next).kind
+}
+
 // How many bytes of `text` are lower-case before the first that is not:
 // `for b in text` over the whole list, left by `break`.
 owned fn lower_prefix(text: List<u8>) → u64 {
@@ -133,7 +161,12 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
 
 // Sixteen words read and all live at once before they are added: more
 // than the registers, so the planner stores one to a frame slot and loads
-// it back where it is added (bytes_level_plan.hthr, "Frame slots").
+// it back where it is added (bytes_level_plan.hthr, "Frame slots"). Each
+// read is guarded, sixteen joins in a row, which the planner takes minutes
+// over and the certificate past a test's memory: not in the CLI tests for
+// now, and `--no-certify` to build it. One bounds
+// test and proven reads would be the plain loads, but under a branch the
+// planner spills nothing (issues/owned-wide-guarded-reads-cost.md).
 owned fn wide16(xs: List<u64>) → u64 {
     let a0 = xs.nth(0).unwrap_or(0);
     let a1 = xs.nth(1).unwrap_or(0);
@@ -154,35 +187,77 @@ owned fn wide16(xs: List<u64>) → u64 {
     a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
 }
 
+// A SHA-like round per word: four state words and twelve chained
+// temporaries, all live at once with the state, the count and the buffer
+// (twenty words in the loop's pass, more than the registers), folded back
+// into the state. The pass stores to frame slots and loads back
+// (bytes_level_plan.hthr, "Loops at the top level").
+owned fn mix4(xs: List<u64>, n: u64) → u64 {
+    let mut a: u64 = 1;
+    let mut b: u64 = 2;
+    let mut c: u64 = 3;
+    let mut d: u64 = 4;
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        let w = xs.nth(i.toNat()).unwrap_or(0);
+        let t0 = a + w;
+        let t1 = b.bxor(t0);
+        let t2 = c + t1;
+        let t3 = d.bxor(t2);
+        let t4 = t0 + t3;
+        let t5 = t1.bxor(t4);
+        let t6 = t2 + t5;
+        let t7 = t3.bxor(t6);
+        let t8 = t4 + t7;
+        let t9 = t5.bxor(t8);
+        let t10 = t6 + t9;
+        let t11 = t7.bxor(t10);
+        let na = (a + t11).bxor(t3) + t7;
+        let nb = (b + t10).bxor(t2) + t6;
+        let nc = (c + t9).bxor(t1) + t5;
+        let nd = (d + t8).bxor(t0) + t4;
+        a := na;
+        b := nb;
+        c := nc;
+        d := nd;
+        i := i + 1;
+    }
+    a.bxor(b).bxor(c).bxor(d)
+}
+
 // Twenty-four words live at once: past the registers and the eight frame
 // slots a routine has, so it is refused with the planner's report
-// (bytes_level_refusal.hthr).
+// (bytes_level_refusal.hthr). One test bounds every read, so each is the
+// proven `xs.at(k)`; under that branch the planner spills nothing, and its
+// report says where it ran out (issues/owned-wide-guarded-reads-cost.md).
 owned fn wide24(xs: List<u64>) → u64 {
-    let a0 = xs.nth(0).unwrap_or(0);
-    let a1 = xs.nth(1).unwrap_or(0);
-    let a2 = xs.nth(2).unwrap_or(0);
-    let a3 = xs.nth(3).unwrap_or(0);
-    let a4 = xs.nth(4).unwrap_or(0);
-    let a5 = xs.nth(5).unwrap_or(0);
-    let a6 = xs.nth(6).unwrap_or(0);
-    let a7 = xs.nth(7).unwrap_or(0);
-    let a8 = xs.nth(8).unwrap_or(0);
-    let a9 = xs.nth(9).unwrap_or(0);
-    let a10 = xs.nth(10).unwrap_or(0);
-    let a11 = xs.nth(11).unwrap_or(0);
-    let a12 = xs.nth(12).unwrap_or(0);
-    let a13 = xs.nth(13).unwrap_or(0);
-    let a14 = xs.nth(14).unwrap_or(0);
-    let a15 = xs.nth(15).unwrap_or(0);
-    let a16 = xs.nth(16).unwrap_or(0);
-    let a17 = xs.nth(17).unwrap_or(0);
-    let a18 = xs.nth(18).unwrap_or(0);
-    let a19 = xs.nth(19).unwrap_or(0);
-    let a20 = xs.nth(20).unwrap_or(0);
-    let a21 = xs.nth(21).unwrap_or(0);
-    let a22 = xs.nth(22).unwrap_or(0);
-    let a23 = xs.nth(23).unwrap_or(0);
-    a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
+    if 24 <= xs.len() {
+        let a0 = xs.at(0);
+        let a1 = xs.at(1);
+        let a2 = xs.at(2);
+        let a3 = xs.at(3);
+        let a4 = xs.at(4);
+        let a5 = xs.at(5);
+        let a6 = xs.at(6);
+        let a7 = xs.at(7);
+        let a8 = xs.at(8);
+        let a9 = xs.at(9);
+        let a10 = xs.at(10);
+        let a11 = xs.at(11);
+        let a12 = xs.at(12);
+        let a13 = xs.at(13);
+        let a14 = xs.at(14);
+        let a15 = xs.at(15);
+        let a16 = xs.at(16);
+        let a17 = xs.at(17);
+        let a18 = xs.at(18);
+        let a19 = xs.at(19);
+        let a20 = xs.at(20);
+        let a21 = xs.at(21);
+        let a22 = xs.at(22);
+        let a23 = xs.at(23);
+        a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
+    } else { 0 }
 }
 
 // Checked but not placed: a `Nat` has no fixed width, so no register.
@@ -196,10 +271,10 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
     dst[i.toNat()] := a * x + y;
 }
 
-// The same over the first `n` elements. Its loop takes nine words as
-// placed (the function's eight and its counter), and the bytes level
-// passes eight: the loop routine drops the three length words it only
-// carries round (lib/lang/ownership/placement_trim.hthr), so it takes six.
+// The same over the first `n` elements. Its loop is inlined into `axpy`'s
+// own routine (a `bytes_level::Loop`), so it passes no words: the routine
+// takes `axpy`'s eight, and each read and the write compare `i` with their
+// buffer's length (`n` may run past a list's end).
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {
         let x = xs.nth(i.toNat()).unwrap_or(0);

@@ -104,3 +104,14 @@ theorem Option::map_split({A, B: Type}, {o: Option<A>}, {f: A → B}, {b: B}, h:
 theorem Option::and_then_ext<A, B>(o: Option<A>, f, g: A → Option<B>, same: (v: A) → f(v) = g(v)): o.and_then(f) = o.and_then(g) {
     match o { None => refl, Some(v) => same(v) }
 }
+
+// ---------------------------------------------------------------------------
+// The checked form of a proof-taking call. `f?(args)` and `x.m?(args)` are
+// this combinator at the proof `f` takes after `args`: `Some` of the call
+// when its condition holds, decided at run time, and `None` otherwise
+// (docs/proof-guide.md, "Proof-taking calls"). The test is the condition's
+// `Decide` instance, so compiled code is the compare a programmer would write
+// (`if h: P { Some(f(h)) } else { None }`).
+fn Option::checked<P: Decide, T>(f: P → T) → Option<T> {
+    if h: P { Some(f(h)) } else { None }
+}

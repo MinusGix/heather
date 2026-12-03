@@ -42,6 +42,10 @@ import placement_seam;
 import bytes_level;
 import function_ir;
 
+// The calls the fragment admits are placed as calls: `place`'s context
+// refuses none and inlines none.
+fn CallsPlain(prim, cp: Nat → Bool, how: Nat → Callee) → Type { (g: Nat) → prim(g) = False → ((cp(g) = False) ∧ (how(g) = Plain)) }
+
 // ---------------------------------------------------------------------------
 // Kinds: what a code's slot holds
 
@@ -959,10 +963,10 @@ theorem pc_sized(c: Shape, z: Nat, sized: c.word_size() = Some(z)): Exists<Width
 
 // An operation on two words of one code, of any size: placed, the 64-bit
 // node settled to the width (`PEnv::op`).
-theorem pc_op_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), op: Prim, a, b: Var, next: Nat,
+theorem pc_op_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), op: Prim, a, b: Var, next: Nat,
     c: Shape, z: Nat, hga: ce.get(a) = Some(c), csz: c.word_size() = Some(z),
     hc: (Op(op, a, b)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True):
-    Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([c])))
+    Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([c])))
 {
     let wd = pc_sized(c, z, csz);
     let cw: (c = SWord(wd.witness)) = wd.proof.left;
@@ -1011,10 +1015,10 @@ theorem pc_op_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     }
 }
 
-theorem pc_st_op(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), a, b: Var, cs: List<Shape>, next: Nat):
+theorem pc_st_op(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), a, b: Var, cs: List<Shape>, next: Nat):
     (op: Prim) → (Op(op, a, b)).fragment(tys, strs, sigs, prim, ce) = Some(cs) → (Op(op, a, b)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True →
     (cs = (Op(op, a, b)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     λ op => match hga: ce.get(a) {
         None => λ never _ => absurd(never),
@@ -1023,8 +1027,8 @@ theorem pc_st_op(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Na
             Some(z) => λ hf hc => {
                 let ec: ([c] = cs) = Option::some_inj([c], cs, hf);
                 ⟨trans(sym(ec), cong_fn(λ (x: Shape) => [x], sym(pc_code_of(ce, a, c, hga)))),
-                    j(ec, λ l _ => Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                        pc_op_core(tys, strs, sigs, prim, sig, e, ce, rel, op, a, b, next, c, z, hga, hz, hc))⟩
+                    j(ec, λ l _ => Exists<SOut>(λ o => ((Op(op, a, b)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        pc_op_core(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, op, a, b, next, c, z, hga, hz, hc))⟩
             },
         },
     }
@@ -1282,10 +1286,10 @@ theorem pc_written_code(tys: Nat → Type, strs: Strs(tys), ce: CEnv, r, v: Var,
     trans(sym(pc_code_of(ce, v, cv, hv)), pc_same(ce.code(v), t, hc2))
 }
 
-theorem pc_st_lit(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat):
+theorem pc_st_lit(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat):
     (w: Width) → (n: Nat) → (Stmt::Lit(w, n)).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Stmt::Lit(w, n)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Lit(w, n)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Lit(w, n)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     λ w n => match hs: w.size() {
         None => λ never => absurd(never),
@@ -1298,10 +1302,10 @@ theorem pc_st_lit(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
     }
 }
 
-theorem pc_st_read(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>):
+theorem pc_st_read(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>):
     (Stmt::Read(Place(r, xs))).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Stmt::Read(Place(r, xs))).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Read(Place(r, xs))).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Read(Place(r, xs))).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     match hr: ce.get(r) {
         None => λ never => absurd(never),
@@ -1312,7 +1316,7 @@ theorem pc_st_read(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                 Some(z) => λ hf => {
                     let ec: ([t] = cs) = Option::some_inj([t], cs, hf);
                     ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Read(Place(r, xs))).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Read(Place(r, xs))).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                             pc_read_place(tys, strs, sig, e, ce, rel, r, next, cr, t, z, hr, hz, xs, hw))⟩
                 },
             },
@@ -1320,10 +1324,10 @@ theorem pc_st_read(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     }
 }
 
-theorem pc_st_take(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var):
+theorem pc_st_take(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var):
     (xs: List<Step>) → (Take(Place(r, xs))).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Take(Place(r, xs))).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Take(Place(r, xs))).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Take(Place(r, xs))).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     λ xs => match xs {
         Nil => match hr: ce.get(r) {
@@ -1332,7 +1336,7 @@ theorem pc_st_take(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                 let ec: ([cr] = cs) = Option::some_inj([cr], cs, hf);
                 let sa = pc_slot_at(tys, strs, sig, e, ce, rel, r, cr, hr);
                 ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], sym(pc_code_of(ce, r, cr, hr)))),
-                    j(ec, λ l _ => Exists<SOut>(λ o => ((Take(Place(r, Nil))).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                    j(ec, λ l _ => Exists<SOut>(λ o => ((Take(Place(r, Nil))).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                         match h1: e.get(r) {
                             None => false_elim(absurd(trans(sym(h1), sa.got))),
                             Some(s) => {
@@ -1351,7 +1355,7 @@ theorem pc_st_take(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                     Some(z) => λ hf => {
                         let ec: ([t] = cs) = Option::some_inj([t], cs, hf);
                         ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, Cons(x, rest), cr, t, hr, hw))),
-                            j(ec, λ l _ => Exists<SOut>(λ o => ((Take(Place(r, Cons(x, rest)))).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                            j(ec, λ l _ => Exists<SOut>(λ o => ((Take(Place(r, Cons(x, rest)))).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                                 pc_read_place(tys, strs, sig, e, ce, rel, r, next, cr, t, z, hr, hz, Cons(x, rest), hw))⟩
                     },
                 },
@@ -1360,10 +1364,10 @@ theorem pc_st_take(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     }
 }
 
-theorem pc_st_write(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, v: Var):
+theorem pc_st_write(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, v: Var):
     (Stmt::Write(Place(r, xs), v)).fragment(tys, strs, sigs, prim, ce) = Some(cs) → (Stmt::Write(Place(r, xs), v)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True →
     (cs = (Stmt::Write(Place(r, xs), v)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Write(Place(r, xs), v)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Write(Place(r, xs), v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     match hr: ce.get(r) {
         None => λ never _ => absurd(never),
@@ -1377,7 +1381,7 @@ theorem pc_st_write(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
                         let ec: (Nil<Shape> = cs) = Option::some_inj(Nil<Shape>, cs, hf);
                         let vt: (cv = t) = pc_written_code(tys, strs, ce, r, v, xs, cr, t, cv, hr, hw, hv, hc);
                         let sa = pc_slot_at(tys, strs, sig, e, ce, rel, v, cv, hv);
-                        ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Write(Place(r, xs), v)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Write(Place(r, xs), v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                             match h1: e.get(v) {
                                 None => false_elim(absurd(trans(sym(h1), sa.got))),
                                 Some(sv) => {
@@ -1393,10 +1397,10 @@ theorem pc_st_write(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
     }
 }
 
-theorem pc_st_back(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, v: Var):
+theorem pc_st_back(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, v: Var):
     (Stmt::Back(Place(r, xs), v)).fragment(tys, strs, sigs, prim, ce) = Some(cs) → (Stmt::Back(Place(r, xs), v)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True →
     (cs = (Stmt::Back(Place(r, xs), v)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Back(Place(r, xs), v)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Back(Place(r, xs), v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     match hr: ce.get(r) {
         None => λ never _ => absurd(never),
@@ -1408,7 +1412,7 @@ theorem pc_st_back(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                     let ec: (Nil<Shape> = cs) = Option::some_inj(Nil<Shape>, cs, hf);
                     let vt: (cv = t) = pc_written_code(tys, strs, ce, r, v, xs, cr, t, cv, hr, hw, hv, hc);
                     let sa = pc_slot_at(tys, strs, sig, e, ce, rel, v, cv, hv);
-                    ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Back(Place(r, xs), v)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                    ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Back(Place(r, xs), v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                         match h1: e.get(v) {
                             None => false_elim(absurd(trans(sym(h1), sa.got))),
                             Some(sv) => {
@@ -1467,10 +1471,10 @@ theorem pc_seq_of(tys: Nat → Type, strs: Strs(tys), t, el: Shape, size: Nat, w
     j(sym(hl), λ l _ => (match l as λ _ => Bool { LSeq(_, _, _) => True, LRecord(_) => False, LNone => False }) = True, refl)
 }
 
-theorem pc_len_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), next: Nat, r: Var, xs: List<Step>,
+theorem pc_len_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), next: Nat, r: Var, xs: List<Step>,
     cr, t: Shape, hr: ce.get(r) = Some(cr), hw: ce.walk(tys, strs, xs, cr) = Some(t), hs: pc_is_seq(tys, strs, t) = True):
     (w: Width) → (SWord(w)).is_wide() = True →
-    Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([SWord(w)])))
+    Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([SWord(w)])))
 {
     let nw = pc_root_nonword(tys, strs, ce, xs, cr, t, hw, λ _ => hs);
     let lo = pc_locate(tys, strs, sig, e, ce, rel, Place(r, xs), next, cr, t, hr, hw, nw);
@@ -1499,10 +1503,10 @@ theorem pc_len_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
     }
 }
 
-theorem pc_st_len(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, w: Width):
+theorem pc_st_len(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, w: Width):
     (Stmt::Len(Place(r, xs), w)).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Stmt::Len(Place(r, xs), w)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     match hr: ce.get(r) {
         None => λ never => absurd(never),
@@ -1515,8 +1519,8 @@ theorem pc_st_len(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
                     False => λ never => absurd(never),
                     True => λ hf => {
                         let ec: ([SWord(w)] = cs) = Option::some_inj([SWord(w)], cs, hf);
-                        ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                            pc_len_core(tys, strs, sigs, prim, sig, e, ce, rel, next, r, xs, cr, t, hr, hw, pc_seq_of(tys, strs, t, el, size, wn, hl), w, hwd))⟩
+                        ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Len(Place(r, xs), w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                            pc_len_core(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, next, r, xs, cr, t, hr, hw, pc_seq_of(tys, strs, t, el, size, wn, hl), w, hwd))⟩
                     },
                 },
             },
@@ -1552,10 +1556,10 @@ theorem pc_slot_rec(tys: Nat → Type, strs: Strs(tys), c: Shape, fs: List<Shape
             j(sym(hl), λ l _ => (match l as λ _ => List<ValueKind> { LSeq(_, _, _) => [RefKind, WordKind], LRecord(_) => [RefKind], LNone => Nil }) = [RefKind], refl))))
 }
 
-theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, md: Mode):
+theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, r: Var, xs: List<Step>, md: Mode):
     (Stmt::View(Place(r, xs), md)).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
     (cs = (Stmt::View(Place(r, xs), md)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     match hr: ce.get(r) {
         None => λ never => absurd(never),
@@ -1568,7 +1572,7 @@ theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                     let nw = pc_root_nonword_rec(tys, strs, ce, xs, cr, t, fs, hw, hl);
                     let lo = pc_locate(tys, strs, sig, e, ce, rel, Place(r, xs), next, cr, t, hr, hw, nw);
                     ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                             match h1: e.locate(tys, strs, Place(r, xs), next) {
                                 None => false_elim(absurd(trans(sym(h1), lo.proof.left))),
                                 Some(at) => {
@@ -1593,7 +1597,7 @@ theorem pc_st_view(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                     let nw = pc_root_nonword(tys, strs, ce, xs, cr, t, hw, λ _ => hs);
                     let lo = pc_locate(tys, strs, sig, e, ce, rel, Place(r, xs), next, cr, t, hr, hw, nw);
                     ⟨trans(sym(ec), cong_fn(λ (c: Shape) => [c], pc_push_target(tys, strs, ce, r, xs, cr, t, hr, hw))),
-                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::View(Place(r, xs), md)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
                             match h1: e.locate(tys, strs, Place(r, xs), next) {
                                 None => false_elim(absurd(trans(sym(h1), lo.proof.left))),
                                 Some(at) => {
@@ -1858,11 +1862,75 @@ theorem pc_not_false(b: Bool, h: !b = False): b = True { (match b as λ x => !x 
 
 theorem pc_codes_len(ss: List<PSlot>): PSlot::codes(ss).len() = ss.len() { ss.len_map(λ (s: PSlot) => s.code) }
 
-theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat,
+// A call `place` places as a call: each of its tests passed, the callee
+// called plain.
+theorem pc_call_place(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, cp: Nat → Bool, how: Nat → Callee, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat,
+    passed: List<Typed>, rs, ws: Pair<List<PSlot>, Nat>, h0: cp(g) = False, h1: e.call_args((sigs(g)).params, xs) = Some(passed),
+    h2: Result::slots(tys, strs, (sigs(g)).results, next) = Some(rs), h3: e.written_slots((sigs(g)).params, xs, (sigs(g)).written(), rs.snd) = Some(ws),
+    h4: n.same(rs.fst.len() + ws.fst.len()) = True, h5: how(g) = Plain):
+    (Stmt::Call(g, xs, n)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd))
+{
+    let sg = sigs(g);
+    let t = Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd));
+    have q5: (call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd) = t) =
+        j(sym(h5), λ c _ => call_tail(c, g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd) = t, refl);
+    have q4 = j(sym(h4), λ b _ => (match b as λ _ => Option<SOut> {
+            False => None,
+            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+        }) = t, q5);
+    have q3 = j(sym(h3), λ z _ => (match z as λ _ => Option<SOut> {
+            None => None,
+            Some(ws2) => match n.same(rs.fst.len() + ws2.fst.len()) as λ _ => Option<SOut> {
+                False => None,
+                True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws2.fst), e.push_all(rs.fst ++ ws2.fst), ws2.snd),
+            },
+        }) = t, q4);
+    have q2 = j(sym(h2), λ z _ => (match z as λ _ => Option<SOut> {
+            None => None,
+            Some(rs2) => match e.written_slots(sg.params, xs, sg.written(), rs2.snd) as λ _ => Option<SOut> {
+                None => None,
+                Some(ws2) => match n.same(rs2.fst.len() + ws2.fst.len()) as λ _ => Option<SOut> {
+                    False => None,
+                    True => call_tail(how(g), g, passed, PSlot::returned(rs2.fst, ws2.fst), e.push_all(rs2.fst ++ ws2.fst), ws2.snd),
+                },
+            },
+        }) = t, q3);
+    have q1 = j(sym(h1), λ z _ => (match z as λ _ => Option<SOut> {
+            None => None,
+            Some(p2) => match Result::slots(tys, strs, sg.results, next) as λ _ => Option<SOut> {
+                None => None,
+                Some(rs2) => match e.written_slots(sg.params, xs, sg.written(), rs2.snd) as λ _ => Option<SOut> {
+                    None => None,
+                    Some(ws2) => match n.same(rs2.fst.len() + ws2.fst.len()) as λ _ => Option<SOut> {
+                        False => None,
+                        True => call_tail(how(g), g, p2, PSlot::returned(rs2.fst, ws2.fst), e.push_all(rs2.fst ++ ws2.fst), ws2.snd),
+                    },
+                },
+            },
+        }) = t, q2);
+    j(sym(h0), λ b _ => (match b as λ _ => Option<SOut> {
+            True => None,
+            False => match e.call_args(sg.params, xs) as λ _ => Option<SOut> {
+                None => None,
+                Some(p2) => match Result::slots(tys, strs, sg.results, next) as λ _ => Option<SOut> {
+                    None => None,
+                    Some(rs2) => match e.written_slots(sg.params, xs, sg.written(), rs2.snd) as λ _ => Option<SOut> {
+                        None => None,
+                        Some(ws2) => match n.same(rs2.fst.len() + ws2.fst.len()) as λ _ => Option<SOut> {
+                            False => None,
+                            True => call_tail(how(g), g, p2, PSlot::returned(rs2.fst, ws2.fst), e.push_all(rs2.fst ++ ws2.fst), ws2.snd),
+                        },
+                    },
+                },
+            },
+        }) = t, q1)
+}
+
+theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat,
     g: Nat, xs: List<Var>, n: Nat):
     (Stmt::Call(g, xs, n)).fragment(tys, strs, sigs, prim, ce) = Some(cs) → (Stmt::Call(g, xs, n)).codes_by(tys, strs, sigs, λ x => ce.code(x)) = True →
     (cs = (Stmt::Call(g, xs, n)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => ((Stmt::Call(g, xs, n)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => ((Stmt::Call(g, xs, n)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     let sg = sigs(g);
     match hq: prim(g) || !Sig::fragment(tys, strs, sigs(g)) {
@@ -1870,6 +1938,7 @@ theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         False => λ hf hc => {
             let ec: (body::Sig::ret_codes(sg) = cs) = Option::some_inj(body::Sig::ret_codes(sg), cs, hf);
             let qp = Bool::or_false_parts(prim(g), !Sig::fragment(tys, strs, sg), hq);
+            have callp: ((cp(g) = False) ∧ (how(g) = Plain)) = hcp(g, qp.left);
             let frag = pc_not_false(Sig::fragment(tys, strs, sg), qp.right);
             let fparts = Bool::and_true_parts(sg.params.all_bit(λ (p: Param) => Param::fragment(tys, strs, p)), sg.results.all_bit(λ (r: Result) => Result::fragment(tys, strs, r)), frag);
             let hcp = Bool::and_true_parts(Shape::same_list(xs.map(λ x => ce.code(x)), sg.param_codes()), n.same((body::Sig::ret_codes(sg)).len()), hc);
@@ -1892,9 +1961,9 @@ theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                 trans(cong_fn(λ (l: List<Shape>) => l ++ PSlot::codes(wr.witness.fst), ress.proof.right.right), cong_fn(λ (l: List<Shape>) => sg.results.map(λ (r: Result) => r.code) ++ l, wr.proof.right.right)));
             let r2 = j(codes_eq, λ l _ => EnvRel(tys, strs, sig, e.push_all(ress.witness.fst ++ wr.witness.fst), ce.push_all(l)),
                 pc_rel_push(tys, strs, sig, e, ce, rel, ress.witness.fst ++ wr.witness.fst, all_ok));
-            ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Call(g, xs, n)).place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
-                match h0: prim(g) {
-                    True => false_elim(absurd(trans(sym(h0), qp.left))),
+            ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Call(g, xs, n)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                match h0: cp(g) {
+                    True => false_elim(absurd(callp.left)),
                     False => match h1: e.call_args(sg.params, xs) {
                         None => false_elim(absurd(trans(sym(h1), args.proof))),
                         Some(passed) => match h2: Result::slots(tys, strs, sg.results, next) {
@@ -1913,7 +1982,8 @@ theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
                                                 j(er, λ x _ => EnvRel(tys, strs, sig, e.push_all(x.fst ++ wr.witness.fst), ce.push_all(body::Sig::ret_codes(sg))), r2));
                                         match h4: n.same(rs.fst.len() + ws.fst.len()) {
                                             False => false_elim(absurd(trans(sym(h4), ns2))),
-                                            True => Exists(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd), ⟨refl, r3⟩),
+                                            True => Exists(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                                                ⟨pc_call_place(tys, strs, sigs, cp, how, g, xs, n, e, next, passed, rs, ws, h0, h1, h2, h3, h4, callp.right), r3⟩),
                                         }
                                     },
                                 }
@@ -1927,25 +1997,25 @@ theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
 
 // A statement in the fragment whose codes are the checker's is placed, with
 // the slots of the codes the checker binds.
-theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat,
+theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat,
     st: Stmt, hf: st.fragment(tys, strs, sigs, prim, ce) = Some(cs), hc: st.codes_by(tys, strs, sigs, λ x => ce.code(x)) = True):
     (cs = st.pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-    Exists<SOut>(λ o => (st.place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+    Exists<SOut>(λ o => (st.place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
 {
     (match st as λ s2 => s2.fragment(tys, strs, sigs, prim, ce) = Some(cs) → s2.codes_by(tys, strs, sigs, λ x => ce.code(x)) = True →
             (cs = s2.pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
-            Exists<SOut>(λ o => (s2.place(tys, PCx(strs, sigs, prim), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs))) {
-        Op(op, a, b) => λ f c => pc_st_op(tys, strs, sigs, prim, sig, e, ce, rel, a, b, cs, next, op, f, c),
-        Stmt::Lit(w, n) => λ f _ => pc_st_lit(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, w, n, f),
-        Stmt::Read(p) => λ f _ => pc_st_read(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, f),
-        Stmt::Write(p, v) => λ f c => pc_st_write(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
-        Stmt::Back(p, v) => λ f c => pc_st_back(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
-        Stmt::Len(p, w) => λ f _ => pc_st_len(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, w, f),
-        View(p, md) => λ f _ => pc_st_view(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, md, f),
-        Take(p) => λ f _ => pc_st_take(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, f),
+            Exists<SOut>(λ o => (s2.place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs))) {
+        Op(op, a, b) => λ f c => pc_st_op(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, a, b, cs, next, op, f, c),
+        Stmt::Lit(w, n) => λ f _ => pc_st_lit(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, w, n, f),
+        Stmt::Read(p) => λ f _ => pc_st_read(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, f),
+        Stmt::Write(p, v) => λ f c => pc_st_write(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
+        Stmt::Back(p, v) => λ f c => pc_st_back(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
+        Stmt::Len(p, w) => λ f _ => pc_st_len(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, w, f),
+        View(p, md) => λ f _ => pc_st_view(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, md, f),
+        Take(p) => λ f _ => pc_st_take(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, f),
         Stmt::Fresh(_, _, _) => λ never _ => absurd(never),
         Stmt::Sys(_) => λ never _ => absurd(never),
-        Stmt::Call(g, xs, n) => λ f c => pc_st_call(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, g, xs, n, f, c),
+        Stmt::Call(g, xs, n) => λ f c => pc_st_call(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, g, xs, n, f, c),
         Death(_) => λ f _ => {
             let ec: (Nil<Shape> = cs) = Option::some_inj(Nil<Shape>, cs, f);
             ⟨sym(ec), Exists(SOut(leaf(Nil), e, next), ⟨refl, j(ec, λ l _ => EnvRel(tys, strs, sig, e, ce.push_all(l)), pc_rel_nil(tys, strs, sig, e, ce, rel))⟩)⟩
@@ -2737,23 +2807,23 @@ theorem pc_cur_codes(tys: Nat → Type, strs: Strs(tys), sig: Sig, e: PEnv, ce: 
         trans(cong_fn(λ (n: Nat) => (pcs ++ rel.pre.witness).take(n), nl), List::take_append_len(pcs, rel.pre.witness))))
 }
 
-fn GoOut(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, f: Nat, b: body::Body, fp: List<JFrame>, fc: List<CFrame>,
+fn GoOut(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, sig: Sig, tail: Leave, f: Nat, b: body::Body, fp: List<JFrame>, fc: List<CFrame>,
     ys: List<Option<List<Shape>>>, e: PEnv, next: Nat) → Type
 {
-    Exists<BOut>(λ o => (place_go(f, b, tys, PCx(strs, sigs, prim), sig, tail, fp, e, next) = Some(o)) ∧ FramesRel(tys, strs, sigs, sig, tail, o.frames, fc, ys) ∧
+    Exists<BOut>(λ o => (place_go(f, b, tys, PCx(strs, sigs, cp, how), sig, tail, fp, e, next) = Some(o)) ∧ FramesRel(tys, strs, sigs, sig, tail, o.frames, fc, ys) ∧
         (pc_kinds_same(fp, o.frames) = True) ∧ (body_exits(b) = False → pc_head_set(o.frames) = True))
 }
 
-fn GoAt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, f1: Nat) → Type {
+fn GoAt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, sig: Sig, tail: Leave, f1: Nat) → Type {
     (b: body::Body) → (f: Nat) → (fp: List<JFrame>) → (fc: List<CFrame>) → (ys: List<Option<List<Shape>>>) → (e: PEnv) → (ce: CEnv) → (next: Nat) → (r: Option<List<Shape>>) →
     f1 <= f → fragment_go(f1, b, tys, strs, sigs, prim, fc, ce) = True → EnvRel(tys, strs, sig, e, ce) → FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys) → LoopOk(tail, b) →
-    cc_go(b, tys, strs, sigs, sig, ce) = Some(r) → pc_below(r, pc_hd(ys)) → GoOut(tys, strs, sigs, prim, sig, tail, f, b, fp, fc, ys, e, next)
+    cc_go(b, tys, strs, sigs, sig, ce) = Some(r) → pc_below(r, pc_hd(ys)) → GoOut(tys, strs, sigs, prim, cp, how, sig, tail, f, b, fp, fc, ys, e, next)
 }
 
-theorem pc_go_ret(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
+theorem pc_go_ret(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
     xs: List<Var>, f0: Nat, fp: List<JFrame>, fc: List<CFrame>, ys: List<Option<List<Shape>>>, e: PEnv, ce: CEnv, next: Nat, r: Option<List<Shape>>,
     rel: EnvRel(tys, strs, sig, e, ce), frs: FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys), hc: cc_go(Ret(xs), tys, strs, sigs, sig, ce) = Some(r)):
-    GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Ret(xs), fp, fc, ys, e, next)
+    GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Ret(xs), fp, fc, ys, e, next)
 {
     let hs: (Shape::same_list(xs.map(λ x => ce.code(x)), body::Sig::ret_codes(sig)) = True) =
         (match hq: Shape::same_list(xs.map(λ x => ce.code(x)), body::Sig::ret_codes(sig)) as λ bb => (match bb as λ _ => Option<Option<List<Shape>>> { True => Some(None), False => None }) = Some(r) →
@@ -2778,10 +2848,10 @@ theorem pc_go_ret(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
         ⟨frs, ⟨pc_kinds_same_refl(fp), λ never => absurd(never)⟩⟩⟩)
 }
 
-theorem pc_go_jump(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
+theorem pc_go_jump(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
     xs: List<Var>, f0: Nat, fp: List<JFrame>, fc: List<CFrame>, ys: List<Option<List<Shape>>>, e: PEnv, ce: CEnv, next: Nat, r: Option<List<Shape>>,
     rel: EnvRel(tys, strs, sig, e, ce), frs: FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys), lp: LoopOk(tail, Jump(xs)), hc: cc_go(Jump(xs), tys, strs, sigs, sig, ce) = Some(r)):
-    GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Jump(xs), fp, fc, ys, e, next)
+    GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Jump(xs), fp, fc, ys, e, next)
 {
     let pcs = sig.params.map(λ (p: Param) => p.code);
     let hs: (Shape::same_list(xs.map(λ x => ce.code(x)), pcs) = True) =
@@ -2803,11 +2873,11 @@ theorem pc_go_jump(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         ⟨frs, ⟨pc_kinds_same_refl(fp), λ never => absurd(never)⟩⟩⟩)
 }
 
-theorem pc_go_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, sig, tail, f2),
+theorem pc_go_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, cp, how, sig, tail, f2),
     os: List<Var>, f0: Nat, le: f2 <= f0, e: PEnv, ce: CEnv, next: Nat, rel: EnvRel(tys, strs, sig, e, ce)):
     (fc: List<CFrame>) → (fp: List<JFrame>) → (ys: List<Option<List<Shape>>>) →
     fragment_go(Succ(f2), Yield(os), tys, strs, sigs, prim, fc, ce) = True → FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys) → pc_hd(ys) = Some(os.map(λ x => ce.code(x))) →
-    GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Yield(os), fp, fc, ys, e, next)
+    GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Yield(os), fp, fc, ys, e, next)
 {
     let cs = os.map(λ x => ce.code(x));
     λ fc => match fc {
@@ -2827,7 +2897,7 @@ theorem pc_go_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
                         })(hf);
                     let gs = pc_gets_def(tys, strs, sig, e, ce, rel, os, ext.left);
                     let ss = gs.witness;
-                    (match p as λ p2 => FrameRel(tys, strs, sigs, sig, tail, p2, c, y, pc_hd(yr)) → GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Yield(os), Cons(p2, pr), Cons(c, cr), Cons(y, yr), e, next) {
+                    (match p as λ p2 => FrameRel(tys, strs, sigs, sig, tail, p2, c, y, pc_hd(yr)) → GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Yield(os), Cons(p2, pr), Cons(c, cr), Cons(y, yr), e, next) {
                         JCopy(rest, env) => λ fr => {
                             let cons = fr.right.right.right(cs, hy);
                             let rel2: EnvRel(tys, strs, sig, env.push_all(ss), c.env.push_all(cs)) =
@@ -2837,7 +2907,7 @@ theorem pc_go_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
                             let oi = ih(rest, f0, pr, cr, yr, env.push_all(ss), c.env.push_all(cs), next, cons.witness, le, frag, rel2, frs.right, fr.right.right.left, cons.proof.left, cons.proof.right);
                             let w = BOut(oi.witness.code, oi.witness.next, Cons(JCopy(rest, env), oi.witness.frames));
                             Exists(w, ⟨j(sym(gs.proof.left), λ o _ => (match o as λ _ => Option<BOut> { None => None,
-                                    Some(ss2) => place_go(f0, rest, tys, PCx(strs, sigs, prim), sig, tail, pr, env.push_all(ss2), next).map(λ r2 => BOut(r2.code, r2.next, Cons(JCopy(rest, env), r2.frames))) }) = Some(w),
+                                    Some(ss2) => place_go(f0, rest, tys, PCx(strs, sigs, cp, how), sig, tail, pr, env.push_all(ss2), next).map(λ r2 => BOut(r2.code, r2.next, Cons(JCopy(rest, env), r2.frames))) }) = Some(w),
                                     cong_fn(λ (o: Option<BOut>) => o.map(λ r2 => BOut(r2.code, r2.next, Cons(JCopy(rest, env), r2.frames))), oi.proof.left)),
                                 ⟨⟨fr, oi.proof.right.left⟩, ⟨Bool::and_true_of(True, pc_kinds_same(pr, oi.witness.frames), refl, oi.proof.right.right.left), λ _ => refl⟩⟩⟩)
                         },
@@ -2858,21 +2928,21 @@ theorem pc_go_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
     }
 }
 
-theorem pc_go_do(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, sig, tail, f2),
+theorem pc_go_do(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, cp, how, sig, tail, f2),
     s: Stmt, rest: body::Body, f0: Nat, le: f2 <= f0, fp: List<JFrame>, fc: List<CFrame>, ys: List<Option<List<Shape>>>, e: PEnv, ce: CEnv, next: Nat, r: Option<List<Shape>>,
     hf: fragment_go(Succ(f2), Do(s, rest), tys, strs, sigs, prim, fc, ce) = True, rel: EnvRel(tys, strs, sig, e, ce), frs: FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys),
     lp: LoopOk(tail, Do(s, rest)), hc: cc_go(Do(s, rest), tys, strs, sigs, sig, ce) = Some(r), hb: pc_below(r, pc_hd(ys))):
-    GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Do(s, rest), fp, fc, ys, e, next)
+    GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Do(s, rest), fp, fc, ys, e, next)
 {
     let df = pc_frag_do(tys, strs, sigs, prim, f2, s, rest, fc, ce, hf);
     let dc = pc_cc_do(tys, strs, sigs, sig, s, rest, ce, r, hc);
-    let so = pc_stmt(tys, strs, sigs, prim, sig, e, ce, rel, df.cs, next, s, df.hs, dc.ok);
+    let so = pc_stmt(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, df.cs, next, s, df.hs, dc.ok);
     let o = so.right.witness;
     let hc2: (cc_go(rest, tys, strs, sigs, sig, ce.push_all(df.cs)) = Some(r)) = j(sym(so.left), λ l _ => cc_go(rest, tys, strs, sigs, sig, ce.push_all(l)) = Some(r), dc.hrest);
     let oi = ih(rest, f0, fp, fc, ys, o.env, ce.push_all(df.cs), o.next, r, le, df.hrest, so.right.proof.right, frs, lp, hc2, hb);
     let w = BOut(bytes_level::Seq(o.code, oi.witness.code), oi.witness.next, oi.witness.frames);
     Exists(w, ⟨j(sym(so.right.proof.left), λ x _ => (match x as λ _ => Option<BOut> { None => None,
-            Some(o2) => place_go(f0, rest, tys, PCx(strs, sigs, prim), sig, tail, fp, o2.env, o2.next).map(λ r2 => BOut(bytes_level::Seq(o2.code, r2.code), r2.next, r2.frames)) }) = Some(w),
+            Some(o2) => place_go(f0, rest, tys, PCx(strs, sigs, cp, how), sig, tail, fp, o2.env, o2.next).map(λ r2 => BOut(bytes_level::Seq(o2.code, r2.code), r2.next, r2.frames)) }) = Some(w),
             cong_fn(λ (x: Option<BOut>) => x.map(λ r2 => BOut(bytes_level::Seq(o.code, r2.code), r2.next, r2.frames)), oi.proof.left)),
         oi.proof.right⟩)
 }
@@ -2891,11 +2961,11 @@ fn pc_branch(tested: Pair<List<Instr>, Bool>, next: Nat, y, n: bytes_level::Body
     bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, y, n), True => Branch(next, n, y) })
 }
 
-theorem pc_go_join(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, sig, tail, f2),
+theorem pc_go_join(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, f2: Nat, ih: GoAt(tys, strs, sigs, prim, cp, how, sig, tail, f2),
     t: Test, yes, no, rest: body::Body, f0: Nat, le: f2 <= f0, fp: List<JFrame>, fc: List<CFrame>, ys: List<Option<List<Shape>>>, e: PEnv, ce: CEnv, next: Nat, r: Option<List<Shape>>,
     hf: fragment_go(Succ(f2), Join(t, yes, no, rest), tys, strs, sigs, prim, fc, ce) = True, rel: EnvRel(tys, strs, sig, e, ce), frs: FramesRel(tys, strs, sigs, sig, tail, fp, fc, ys),
     lp: LoopOk(tail, Join(t, yes, no, rest)), hc: cc_go(Join(t, yes, no, rest), tys, strs, sigs, sig, ce) = Some(r), hb: pc_below(r, pc_hd(ys))):
-    GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), Join(t, yes, no, rest), fp, fc, ys, e, next)
+    GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), Join(t, yes, no, rest), fp, fc, ys, e, next)
 {
     let fc2 = Cons(CFrame(rest, ce), fc);
     let fparts = Bool::and_true_parts(fragment_go(f2, yes, tys, strs, sigs, prim, fc2, ce), fragment_go(f2, no, tys, strs, sigs, prim, fc2, ce), hf);
@@ -2904,7 +2974,7 @@ theorem pc_go_join(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     let ys2 = Cons(comb, ys);
     let lps = pc_loop_join(tail, t, yes, no, rest, lp);
     let tp = pc_test(tys, strs, sig, e, ce, rel, t, next, jc.test);
-    let cx = PCx(strs, sigs, prim);
+    let cx = PCx(strs, sigs, cp, how);
     match h0: t.place(e, next) {
         None => false_elim(absurd(trans(sym(h0), tp.proof))),
         Some(tested) => match hx: body_exits(yes) || body_exits(no) {
@@ -3041,8 +3111,8 @@ theorem pc_go_join(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
 
 // `place_go` follows the fragment's walk: at a fuel at least the walk's, a
 // body in the fragment whose code check answers below its frames is placed.
-theorem pc_go(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
-    f1: Nat): GoAt(tys, strs, sigs, prim, sig, tail, f1)
+theorem pc_go(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, tail: Leave, tok: TailOk(tys, strs, sig, tail), sf: Sig::fragment(tys, strs, sig) = True,
+    f1: Nat): GoAt(tys, strs, sigs, prim, cp, how, sig, tail, f1)
 {
     match f1 {
         Zero => λ b f fp fc ys e ce next r le never => absurd(never),
@@ -3050,18 +3120,18 @@ theorem pc_go(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat �
             Zero => λ fp fc ys e ce next r le => false_elim({ omega(le) }),
             Succ(f0) => λ fp fc ys e ce next r le hf rel frs lp hc hb => {
                 let le2: (f2 <= f0) = { omega(le) };
-                let ih = pc_go(tys, strs, sigs, prim, sig, tail, tok, sf, f2);
+                let ih = pc_go(tys, strs, sigs, prim, cp, how, hcp, sig, tail, tok, sf, f2);
                 (match b as λ b2 => fragment_go(Succ(f2), b2, tys, strs, sigs, prim, fc, ce) = True → LoopOk(tail, b2) → cc_go(b2, tys, strs, sigs, sig, ce) = Some(r) →
-                        GoOut(tys, strs, sigs, prim, sig, tail, Succ(f0), b2, fp, fc, ys, e, next) {
-                    Ret(xs) => λ _ _ h => pc_go_ret(tys, strs, sigs, prim, sig, tail, tok, sf, xs, f0, fp, fc, ys, e, ce, next, r, rel, frs, h),
-                    Jump(xs) => λ _ l h => pc_go_jump(tys, strs, sigs, prim, sig, tail, tok, sf, xs, f0, fp, fc, ys, e, ce, next, r, rel, frs, l, h),
+                        GoOut(tys, strs, sigs, prim, cp, how, sig, tail, Succ(f0), b2, fp, fc, ys, e, next) {
+                    Ret(xs) => λ _ _ h => pc_go_ret(tys, strs, sigs, prim, cp, how, hcp, sig, tail, tok, sf, xs, f0, fp, fc, ys, e, ce, next, r, rel, frs, h),
+                    Jump(xs) => λ _ l h => pc_go_jump(tys, strs, sigs, prim, cp, how, hcp, sig, tail, tok, sf, xs, f0, fp, fc, ys, e, ce, next, r, rel, frs, l, h),
                     Yield(os) => λ fh _ h => {
                         let req: (Some(os.map(λ x => ce.code(x))) = r) = Option::some_inj(Some(os.map(λ x => ce.code(x))), r, h);
-                        pc_go_yield(tys, strs, sigs, prim, sig, tail, f2, ih, os, f0, le2, e, ce, next, rel, fc, fp, ys, fh, frs,
+                        pc_go_yield(tys, strs, sigs, prim, cp, how, hcp, sig, tail, f2, ih, os, f0, le2, e, ce, next, rel, fc, fp, ys, fh, frs,
                             j(sym(req), λ x _ => pc_below(x, pc_hd(ys)), hb))
                     },
-                    Do(s, rest) => λ fh l h => pc_go_do(tys, strs, sigs, prim, sig, tail, f2, ih, s, rest, f0, le2, fp, fc, ys, e, ce, next, r, fh, rel, frs, l, h, hb),
-                    Join(t, y, n, rest) => λ fh l h => pc_go_join(tys, strs, sigs, prim, sig, tail, f2, ih, t, y, n, rest, f0, le2, fp, fc, ys, e, ce, next, r, fh, rel, frs, l, h, hb),
+                    Do(s, rest) => λ fh l h => pc_go_do(tys, strs, sigs, prim, cp, how, hcp, sig, tail, f2, ih, s, rest, f0, le2, fp, fc, ys, e, ce, next, r, fh, rel, frs, l, h, hb),
+                    Join(t, y, n, rest) => λ fh l h => pc_go_join(tys, strs, sigs, prim, cp, how, hcp, sig, tail, f2, ih, t, y, n, rest, f0, le2, fp, fc, ys, e, ce, next, r, fh, rel, frs, l, h, hb),
                 })(hf, lp, hc)
             },
         },
@@ -3391,14 +3461,14 @@ theorem pc_rel_start(tys: Nat → Type, strs: Strs(tys), sig: Sig, ps: List<PSlo
     EnvRel(na := refl, codes := codes, slots := ok, pna := refl, pre := Exists(Nil, sym((sig.params.map(λ (p: Param) => p.code)).append_nil())))
 }
 
-theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, f: Func, ps: Pair<List<PSlot>, Nat>, kept: Option<List<Nat>>, rcodes: List<Shape>,
+theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), f: Func, ps: Pair<List<PSlot>, Nat>, kept: Option<List<Nat>>, rcodes: List<Shape>,
     sf: Sig::fragment(tys, strs, f.sig) = True,
     frag: fragment_go(body_size(f.body) + 1, f.body, tys, strs, sigs, prim, Nil, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = True,
     hc: cc_go(f.body, tys, strs, sigs, f.sig, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = Some(None),
     rw: rcodes.all_bit(λ (c: Shape) => c.word_size().is_some()) = True, rk: (rcodes = Nil) ∨ (rcodes = f.sig.placed_codes()), kin: pc_kept_ok(kept, f.sig.params.len()) = True):
-    Exists<Routine>(λ rt => pc_loop2(tys, PCx(strs, sigs, prim), f, body_size(f.body) * body_size(f.body) + 1, ps, kept, rcodes) = Some(rt))
+    Exists<Routine>(λ rt => pc_loop2(tys, PCx(strs, sigs, cp, how), f, body_size(f.body) * body_size(f.body) + 1, ps, kept, rcodes) = Some(rt))
 {
-    let cx = PCx(strs, sigs, prim);
+    let cx = PCx(strs, sigs, cp, how);
     let fuel = body_size(f.body) * body_size(f.body) + 1;
     let pcodes = f.sig.params.map(λ (p: Param) => p.code);
     let ce0 = CEnv(f.sig.params.len(), pcodes);
@@ -3446,7 +3516,7 @@ theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
                                                         };
                                                         let tok: TailOk(tys, strs, f.sig, tail) = ⟨kq, Exists(pc_kc(tys, strs, rcodes), ⟨knx, ⟨kqr, ⟨pc_kc_words(tys, strs, rcodes, rw), disj⟩⟩⟩)⟩;
                                                         let relq = pc_rel_start(tys, strs, f.sig, qs.fst, mq.left, mq.right);
-                                                        let pg = pc_go(tys, strs, sigs, prim, f.sig, tail, tok, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), qs.fst), ce0,
+                                                        let pg = pc_go(tys, strs, sigs, prim, cp, how, hcp, f.sig, tail, tok, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), qs.fst), ce0,
                                                             orr.next, None, pc_fuel(f.body), frag, relq, trivial, trivial, hc, trivial);
                                                         let plen: (op.fst.len() = f.sig.params.len()) = trans(sym(pc_codes_len(op.fst)), trans(cong_fn(λ (l: List<Shape>) => l.len(), mo.right), f.sig.params.len_map(λ (p: Param) => p.code)));
                                                         (match kept as λ k2 => pc_kept_ok(k2, f.sig.params.len()) = True →
@@ -3488,9 +3558,9 @@ theorem pc_loop2_some(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
 }
 
 // A function in the fragment whose code check passes is placed.
-theorem pc_func(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, f: Func, ff: f.fragment(tys, strs, sigs, prim) = True,
+theorem pc_func(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), f: Func, ff: f.fragment(tys, strs, sigs, prim) = True,
     hc: cc_go(f.body, tys, strs, sigs, f.sig, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = Some(None)):
-    Exists<Routine>(λ rt => f.place(tys, PCx(strs, sigs, prim)) = Some(rt))
+    Exists<Routine>(λ rt => f.place(tys, PCx(strs, sigs, cp, how)) = Some(rt))
 {
     let pcodes = f.sig.params.map(λ (p: Param) => p.code);
     let ce0 = CEnv(f.sig.params.len(), pcodes);
@@ -3515,9 +3585,9 @@ theorem pc_func(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
                         let rel = pc_rel_start(tys, strs, f.sig, ps.fst, mp.left, mp.right);
                         match h4: body_jumps(f.body) {
                             False => {
-                                let pg = pc_go(tys, strs, sigs, prim, f.sig, TRet(rs.ids), krs, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), ps.fst), ce0,
+                                let pg = pc_go(tys, strs, sigs, prim, cp, how, hcp, f.sig, TRet(rs.ids), krs, sf, body_size(f.body) + 1, f.body, fuel, Nil, Nil, Nil, PEnv(f.sig.params.len(), ps.fst), ce0,
                                     rs.next, None, pc_fuel(f.body), fp.right, rel, trivial, h4, hc, trivial);
-                                match h5: place_go(fuel, f.body, tys, PCx(strs, sigs, prim), f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next) {
+                                match h5: place_go(fuel, f.body, tys, PCx(strs, sigs, cp, how), f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next) {
                                     None => false_elim(absurd(trans(sym(h5), pg.proof.left))),
                                     Some(o) => Exists(Routine(PSlot::ids_of(ps.fst), o.code, rs.ids), refl),
                                 }
@@ -3526,7 +3596,7 @@ theorem pc_func(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
                                 let rk: (pc_rcodes(f, pc_kept(f)) = Nil) ∨ (pc_rcodes(f, pc_kept(f)) = f.sig.placed_codes()) =
                                     (match pc_kept(f) as λ k => (pc_rcodes(f, k) = Nil) ∨ (pc_rcodes(f, k) = f.sig.placed_codes()) { Some(_) => Inl(refl), None => Inr(refl) });
                                 let ro = pc_rets_ok(tys, strs, sigs, f.sig, pc_ret_codes_placeable(tys, strs, f.sig, sf), f.body, ce0, Some(None), hc, refl);
-                                pc_loop2_some(tys, strs, sigs, prim, f, ps, pc_kept(f), pc_rcodes(f, pc_kept(f)), sf, fp.right, hc, pc_rcodes_words(f, h4, fp2.right), rk,
+                                pc_loop2_some(tys, strs, sigs, prim, cp, how, hcp, f, ps, pc_kept(f), pc_rcodes(f, pc_kept(f)), sf, fp.right, hc, pc_rcodes_words(f, h4, fp2.right), rk,
                                     pc_kept_in(f, f.sig.params.len(), ro))
                             },
                         }
@@ -4646,13 +4716,23 @@ theorem pc_mem_nth<A>(xs: List<A>, x: A): Mem(x, xs) → Exists<Nat>(λ g => (g 
     }
 }
 
+// A function's routine as `place_all` answers it (a loop function's the stub).
+fn pc_place_one_at(tys: Nat → Type, cx: PCx(tys), f: Func, b: Bool) → Option<Routine> { match b { True => Some(loop_stub()), False => f.place(tys, cx) } }
+
+fn pc_place_one(tys: Nat → Type, cx: PCx(tys), f: Func) → Option<Routine> { pc_place_one_at(tys, cx, f, body_jumps(f.body)) }
+
 theorem pc_place_all(tys: Nat → Type, cx: PCx(tys), fs: List<Func>): ((f: Func) → Mem(f, fs) → Exists<Routine>(λ rt => f.place(tys, cx) = Some(rt))) →
     Exists<List<Routine>>(λ rs => place_all(tys, cx, fs) = Some(rs))
 {
     match fs {
         Nil => λ _ => Exists(Nil, refl),
         Cons(f, rest) => λ k => {
-            let r1 = k(f, Inl(refl));
+            let r0 = k(f, Inl(refl));
+            have r1: Exists<Routine>(λ rt => (pc_place_one(tys, cx, f) = Some(rt))) =
+                (match body_jumps(f.body) as λ b => Exists<Routine>(λ rt => pc_place_one_at(tys, cx, f, b) = Some(rt)) {
+                    True => Exists(loop_stub(), refl),
+                    False => r0,
+                });
             let ih = pc_place_all(tys, cx, rest, λ f2 m => k(f2, Inr(m)));
             Exists(Cons(r1.witness, ih.witness), j(sym(r1.proof), λ o _ => o.and_then(λ r => place_all(tys, cx, rest).map(λ rs => Cons(r, rs))) = Some(Cons(r1.witness, ih.witness)),
                 cong_fn(λ (o: Option<List<Routine>>) => o.map(λ rs => Cons(r1.witness, rs)), ih.proof)))
@@ -4660,11 +4740,30 @@ theorem pc_place_all(tys: Nat → Type, cx: PCx(tys), fs: List<Func>): ((f: Func
     }
 }
 
+// A function with no loop is called as a call, however deep loops inline.
+theorem pc_how_plain(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>, d, g: Nat, jf: body_jumps((func_at(fs, g)).body) = False):
+    place_how(tys, strs, prim, fs, d)(g) = Plain
+{
+    match d {
+        Zero => j(sym(jf), λ b _ => (match b as λ _ => Callee { False => Plain, True => Refused }) = Plain, refl),
+        Succ(d0) => j(sym(jf), λ b _ => (match b as λ _ => Callee {
+                False => Plain,
+                True => Inline(λ (b2: Nat) => (func_at(fs, g)).place_at(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0)), b2)),
+            }) = Plain, refl),
+    }
+}
+
 // `place` is complete on the fragment.
 theorem place_complete(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool): PlaceComplete(tys, strs, prim) {
     λ fs hyp => {
         let sigs = λ (g2: Nat) => (funcs_at(fs)(g2)).sig;
-        let cx = PCx(strs, sigs, prim_or_past(prim, fs.len()));
+        let pp = prim_or_past(prim, fs.len());
+        let how = place_how(tys, strs, pp, fs, fs.len());
+        let cx = PCx(strs, sigs, pp, how);
+        let hcp: CallsPlain(calls_refused(prim, fs), pp, how) = λ g2 e2 => {
+            let parts = Bool::or_false_parts(pp(g2), body_jumps((funcs_at(fs)(g2)).body), e2);
+            ⟨parts.left, pc_how_plain(tys, strs, pp, fs, fs.len(), g2, parts.right)⟩
+        };
         let each = λ (f: Func) (m: Mem(f, fs)) => {
             let at = pc_mem_nth(fs, f, m);
             let g = at.witness;
@@ -4672,11 +4771,11 @@ theorem place_complete(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool): 
             let fe: (funcs_at(fs)(g) = f) = cong_fn(λ (o: Option<Func>) => o.unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))), at.proof.right);
             let chk: (check(tys)(strs, sigs, prim, λ _ => True, g, f) = Some(hg.right.left.witness)) =
                 j(fe, λ x _ => check(tys)(strs, sigs, prim, λ _ => True, g, x) = Some(hg.right.left.witness), hg.right.left.proof);
-            let frag: (f.fragment(tys, strs, sigs, prim_or_past(prim, fs.len())) = True) = j(fe, λ x _ => x.fragment(tys, strs, sigs, prim_or_past(prim, fs.len())) = True, hg.right.right);
+            let frag: (f.fragment(tys, strs, sigs, calls_refused(prim, fs)) = True) = j(fe, λ x _ => x.fragment(tys, strs, sigs, calls_refused(prim, fs)) = True, hg.right.right);
             let cc0 = pc_check_func(tys, strs, sigs, prim, λ _ => True, g, f, hg.right.left.witness, hg.left, chk);
             let cc: (cc_go(f.body, tys, strs, sigs, f.sig, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = Some(None)) =
                 j(cong_fn(λ (x: Func) => x.sig, fe), λ sg _ => cc_go(f.body, tys, strs, sigs, sg, CEnv(f.sig.params.len(), f.sig.params.map(λ (p: Param) => p.code))) = Some(None), cc0);
-            pc_func(tys, strs, sigs, prim_or_past(prim, fs.len()), f, frag, cc)
+            pc_func(tys, strs, sigs, calls_refused(prim, fs), pp, how, hcp, f, frag, cc)
         };
         let pa = pc_place_all(tys, cx, fs, each);
         Exists(Program(pa.witness), cong_fn(λ (o: Option<List<Routine>>) => o.map(λ rs => Program(rs)), pa.proof))

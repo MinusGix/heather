@@ -57,21 +57,21 @@ fn Yld(tys: Nat → Type) → Type { List<Cell(tys)> → Mach(tys) → level2::R
 
 // Every stage, and the calls answered alike: what the body's simulation is
 // built from.
-record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks) {
-    op: StageOp(tys, strs, fns, prim, call, blocks),
-    lit: StageLit(tys, strs, fns, prim, call, blocks),
-    read: StageRead(tys, strs, fns, prim, call, blocks),
-    write: StageWrite(tys, strs, fns, prim, call, blocks),
-    back: StageBack(tys, strs, fns, prim, call, blocks),
-    len: StageLen(tys, strs, fns, prim, call, blocks),
-    view: StageView(tys, strs, fns, prim, call, blocks),
-    take: StageTake(tys, strs, fns, prim, call, blocks),
-    death: StageDeath(tys, strs, fns, prim, call, blocks),
-    calling: StageCall(tys, strs, fns, prim, call, calls, blocks),
+record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks) {
+    op: StageOp(tys, strs, fns, prim, how, call, blocks),
+    lit: StageLit(tys, strs, fns, prim, how, call, blocks),
+    read: StageRead(tys, strs, fns, prim, how, call, blocks),
+    write: StageWrite(tys, strs, fns, prim, how, call, blocks),
+    back: StageBack(tys, strs, fns, prim, how, call, blocks),
+    len: StageLen(tys, strs, fns, prim, how, call, blocks),
+    view: StageView(tys, strs, fns, prim, how, call, blocks),
+    take: StageTake(tys, strs, fns, prim, how, call, blocks),
+    death: StageDeath(tys, strs, fns, prim, how, call, blocks),
+    calling: StageCall(tys, strs, fns, prim, how, call, calls, blocks),
     test: StageTest(tys, strs, blocks),
     ret: StageRet(blocks),
     jump: StageJump(blocks),
-    lower: CallsLower(tys, strs, fns, prim, call, blocks, calls),
+    lower: CallsLower(tys, strs, fns, prim, how, call, blocks, calls),
 }
 
 // An environment of slots and one of level 2's, related at a heap and

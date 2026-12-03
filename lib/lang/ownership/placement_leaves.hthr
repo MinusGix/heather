@@ -92,10 +92,10 @@ theorem len_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
     })
 }
 
-theorem stage_len(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageLen(tys, strs, fns, prim, call, blocks)
+theorem stage_len(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageLen(tys, strs, fns, prim, how, call, blocks)
 {
-    λ p w e next o hp => (match w as λ w2 => (Stmt::Len(p, w2)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::Len(p, w2), e, next, o) {
+    λ p w e next o hp => (match w as λ w2 => (Stmt::Len(p, w2)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::Len(p, w2), e, next, o) {
         WNat => λ never => absurd(never),
         WBits(b) => λ hp2 => (match h64: b.same(64) as λ bb => (match bb as λ _ => Option<SOut> {
                     False => None,
@@ -302,8 +302,8 @@ theorem rec_view_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
     })
 }
 
-theorem stage_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageView(tys, strs, fns, prim, call, blocks)
+theorem stage_view(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageView(tys, strs, fns, prim, how, call, blocks)
 {
     λ p md e next o hp => (match hloc: e.locate(tys, strs, p, next) as λ ol => (match ol as λ _ => Option<SOut> {
                 None => None,
@@ -417,7 +417,7 @@ theorem read_cons_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
     })
 }
 
-theorem read_place_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks, laid: Strs::Laid(tys, strs), s0: Stmt, p: body::Place,
+theorem read_place_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, laid: Strs::Laid(tys, strs), s0: Stmt, p: body::Place,
     runs: RunsPlace(tys, strs, fns, call, s0, p), e: PEnv, next: Nat, o: SOut, hp: e.read_place(tys, strs, p, next) = Some(o)): LeafGoal(tys, strs, fns, call, blocks, s0, e, next, o)
 {
     (match hs: p.steps as λ st => (match st as λ _ => Option<SOut> {
@@ -462,10 +462,10 @@ theorem read_place_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, p
     })(hp)
 }
 
-theorem stage_read(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageRead(tys, strs, fns, prim, call, blocks)
+theorem stage_read(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageRead(tys, strs, fns, prim, how, call, blocks)
 {
-    λ p e next o hp => read_place_goal(tys, strs, fns, prim, call, blocks, laid, Stmt::Read(p), p, λ act m k => refl, e, next, o, hp)
+    λ p e next o hp => read_place_goal(tys, strs, fns, prim, how, call, blocks, laid, Stmt::Read(p), p, λ act m k => refl, e, next, o, hp)
 }
 
 // ---------------------------------------------------------------------------
@@ -516,8 +516,8 @@ theorem take_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
     }
 }
 
-theorem stage_take(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageTake(tys, strs, fns, prim, call, blocks)
+theorem stage_take(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageTake(tys, strs, fns, prim, how, call, blocks)
 {
     λ p e next o hp => (match hs: p.steps as λ st => (match st as λ _ => Option<SOut> {
                 Nil => match e.get(p.root) as λ _ => Option<SOut> { None => None, Some(s) => Some(SOut(leaf(Nil), e.push(s), next)) },
@@ -529,7 +529,7 @@ theorem stage_take(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), 
             Some(s) => λ h2 => j(Option::some_inj(SOut(leaf(Nil), e.push(s), next), o, h2), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Take(p), e, next, o2),
                 take_nil_goal(tys, strs, fns, call, blocks, p, hs, e, next, s, hg)),
         }),
-        Cons(a, r) => λ h2 => read_place_goal(tys, strs, fns, prim, call, blocks, laid, Take(p), p, take_runs_cons(tys, strs, fns, call, p, a, r, hs), e, next, o, h2),
+        Cons(a, r) => λ h2 => read_place_goal(tys, strs, fns, prim, how, call, blocks, laid, Take(p), p, take_runs_cons(tys, strs, fns, call, p, a, r, hs), e, next, o, h2),
     })(hp)
 }
 
@@ -875,8 +875,8 @@ fn op_t3(e: PEnv, op: Prim, sa, sb: PSlot, w: Width, next: Nat) → Option<SOut>
 fn op_t2(e: PEnv, op: Prim, sa, sb: PSlot, w: Width, next: Nat) → Option<SOut> { match w.size() { None => None, Some(_) => op_t3(e, op, sa, sb, w, next) } }
 fn op_t1(e: PEnv, op: Prim, sa: PSlot, b: Var, next: Nat) → Option<SOut> { match e.get(b) { None => None, Some(sb) => e.op(op, sa, sb, next) } }
 
-theorem stage_op(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageOp(tys, strs, fns, prim, call, blocks)
+theorem stage_op(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageOp(tys, strs, fns, prim, how, call, blocks)
 {
     λ op a b e next o hp => {
         let G = LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, o);
