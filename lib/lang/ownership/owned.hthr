@@ -492,11 +492,18 @@ record BLocal { id: Option<Nat>, shape: Shape }
 // rest then reads as fresh locals. The rest is put after that last `Join`.
 inductive Item { IStmt(s: Stmt), IJoin(b: Body) }
 
-// `b` with `r` as the rest of the `Join` it ends in.
+// Whether a `Join` stands on `b`'s spine (its statements and joins' rests).
+fn Body::spine_joins(self b: Body) → Bool {
+    match b { Do(_, more) => more.spine_joins(), Join(_, _, _, _) => True, _ => False }
+}
+
+// `b` with `r` as the rest of the `Join` it ends in: the last on its spine,
+// since a join's test may itself have bound joined values before it (a
+// guarded read, `xs.nth(i).unwrap_or(d) = 9`).
 fn Body::with_rest(self b: Body, r: Body) → Body {
     match b {
         Do(st, more) => Do(st, more.with_rest(r)),
-        Join(t, y, n, _) => Join(t, y, n, r),
+        Join(t, y, n, r0) => match r0.spine_joins() { True => Join(t, y, n, r0.with_rest(r)), False => Join(t, y, n, r) },
         _ => b,
     }
 }
@@ -553,6 +560,10 @@ record LetBind { id: Nat, written: List<AVar>, wshapes: List<Shape>, var: AVar, 
 // holding its fields (`Loop::steps`' pass reads `t.i`, `t.acc`).
 record Alias { id: Nat, vars: List<Var>, shapes: List<Shape> }
 
+// An index and a sequence, by absolute position, the index below the
+// sequence's length: what the yes arm of a test `i < xs.len()` knows.
+record Inside { ix: AVar, seq: AVar }
+
 record REnv {
     args: List<BLocal>,
     locs: List<BLocal>,
@@ -564,27 +575,28 @@ record REnv {
     me_nret: Nat,
     lets: List<LetBind>,
     alias: List<Alias>,
+    facts: List<Inside>,
     sub: Sub(),
 }
 
 fn REnv::start(args: List<BLocal>, callees: List<Unit>, tbl: List<TypeEntry>, ih: Option<Nat>, me_ret: Option<Shape>, me_nret: Nat, sub: Sub()) → REnv {
-    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, sub)
+    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, Nil, sub)
 }
 
 fn REnv::with_items(self e: REnv, items: List<Item>) → REnv {
-    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub)
 }
 
 fn REnv::with_callees(self e: REnv, cs: List<Unit>) → REnv {
-    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub)
 }
 
 fn REnv::with_lets(self e: REnv, m: List<LetBind>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.facts, e.sub)
 }
 
 fn REnv::item(self e: REnv, it: Item) → REnv {
-    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub)
 }
 
 // The body emitted so far, then `last`.
@@ -616,7 +628,7 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::push(self e: REnv, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub)
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
@@ -626,11 +638,11 @@ fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
 // `emit`, the value bound to the source local `id` (a `for` step's element).
 fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
     let e1 = e.item(IStmt(st));
-    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.sub)
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.facts, e1.sub)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.facts, e.sub)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
@@ -1390,6 +1402,38 @@ fn find_let(bs: List<LetBind>, id: Nat) → Option<LetBind> {
     match bs { Nil => None, Cons(b, rest) => match b.id.same(id) { True => Some(b), False => find_let(rest, id) } }
 }
 
+fn AVar::same(self a: AVar, b: AVar) → Bool {
+    match a {
+        AArg(i) => match b { AArg(j) => i.same(j), ALoc(_) => False },
+        ALoc(k) => match b { ALoc(j) => k.same(j), AArg(_) => False },
+    }
+}
+
+// `e` knowing `f` (the yes arm of a test `i < xs.len()`).
+fn REnv::know(self e: REnv, f: Option<Inside>) → REnv {
+    match f {
+        None => e,
+        Some(fi) => REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, Cons(fi, e.facts), e.sub),
+    }
+}
+
+fn has_inside(fs: List<Inside>, i, x: AVar) → Bool {
+    match fs {
+        Nil => False,
+        Cons(f, rest) => match f.ix.same(i) { True => match f.seq.same(x) { True => True, False => has_inside(rest, i, x) }, False => has_inside(rest, i, x) },
+    }
+}
+
+// Whether an enclosing test said index `i` is below sequence `x`'s length:
+// a total read or write there needs no guard of its own (the test is its
+// bound), so it compiles to a plain load or store.
+fn REnv::knows_inside(self e: REnv, i, x: Var) → Bool {
+    let nl = e.locs.len();
+    let ai = avar_of(i, nl);
+    let ax = avar_of(x, nl);
+    has_inside(e.facts, ai, ax)
+}
+
 // What a bound `let`'s local reads as: its value (a call's answer).
 fn let_val(e: REnv, b: LetBind) → ReflectedVal {
     let nl = e.locs.len();
@@ -1983,6 +2027,91 @@ fn reflect_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: Handle)
     }
 }
 
+// An index reflected for a bounds test: the variable holding it and its
+// width. A closed index is bound as a `u64` literal, so the test compares
+// two words.
+record GuardIx { env: REnv, var: Var, w: Width }
+
+fn reflect_guard_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: Handle) → Tac<GuardIx> {
+    let ih1 <- unwrap_to_nat(ih);
+    let on <- nat_of_handle(80, ih1);
+    match on {
+        Some(n) => pure(GuardIx(e.emit(Stmt::Lit(WBits(64), n), u64_s()), Loc(0), WBits(64))),
+        None => {
+            let ri <- go(e, ih1);
+            match ri.shape {
+                SWord(w) => pure(GuardIx(ri.env, ri.var, w)),
+                SNamed(_) => fail("`owned`: an index that is not a word", []),
+            }
+        },
+    }
+}
+
+// A bounds test on the sequence `x` at the index `i` (both bound in `e`):
+// the sequence's length bound next, as a word of the index's width `w`,
+// and the test `i < len`. `vx` and `vi` are `x` and `i` past that binding.
+record Guard { env: REnv, test: Test, vx: Var, vi: Var }
+
+fn bounds_guard(e: REnv, x, i: Var, w: Width) → Guard {
+    Guard(e.emit(Stmt::Len(Place(x, Nil), w), SWord(w)), TLt(i.shift(1), Loc(0)), x.shift(1), i.shift(1))
+}
+
+// `xs.nth(i).unwrap_or(d)` is total: past the list it answers `d`. So it
+// is reflected as a guarded read, `if i < xs.len() { xs[i] } else { d }`:
+// a `Join` whose yes arm reads the element (the test is the read's bound)
+// and whose no arm is the default, which places as a compare and a load
+// (issues/owned-nth-unwrap-or-unchecked-read.md). The unchecked read is
+// `xs.at(i, h)`, whose caller states the bound.
+fn reflect_guarded_read(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, xh, ih, dh: Handle) → Tac<ReflectedVal> {
+    let rx <- go(e, xh);
+    let gi <- reflect_guard_index(go, rx.env, ih);
+    let ct <- infer(Hd(h));
+    match ct {
+        Refused(why) => fail(why, []),
+        Accepted(th) => {
+            let oi <- intern_ty(8, gi.env.tbl, th);
+            match oi {
+                None => fail("`owned`: unsupported element type in `nth`", []),
+                Some(it) => {
+                    let vx = rx.var.shift(gi.env.locs.len() - rx.env.locs.len());
+                    match gi.env.knows_inside(gi.var, vx) {
+                    True => pure(rv_plain(gi.env.with_tbl(it.tbl).emit(Stmt::Read(Place(vx, [SElem(var_atom(gi.env.args.len(), gi.var))])), it.shape), Loc(0), it.shape)),
+                    False => {
+                    let g = bounds_guard(gi.env.with_tbl(it.tbl), vx, gi.var, gi.w);
+                    let ye = g.env.with_items(Nil).emit(Stmt::Read(Place(g.vx, [SElem(var_atom(g.env.args.len(), g.vi))])), it.shape);
+                    let rd <- go(g.env.with_items(Nil), dh);
+                    let jn = Join(g.test, ye.close(Yield([Loc(0)])), rd.env.close(Yield([rd.var])), Ret(Nil));
+                    pure(rv_plain(g.env.with_callees(rd.env.callees).with_tbl(rd.env.tbl).item(IJoin(jn)).push(it.shape), Loc(0), it.shape))
+                    },
+                    }
+                },
+            }
+        },
+    }
+}
+
+// `xs.put(i, v)` and `xs.update(i, λ _ => v)` are total: past the list the
+// list is unchanged. So the write is guarded, `if i < xs.len() { xs[i] :=
+// v }`: a `Join` whose arms yield the sequence, read after it as a fresh
+// local, as an `if` that writes in one arm is. `rx`, then the index `gi`,
+// then the value `rv` were reflected in that order.
+fn guarded_write_join(rx, rv: ReflectedVal, vx, vi: Var, w: Width) → ReflectedVal {
+    let g = bounds_guard(rv.env, vx, vi, w);
+    let wr = Stmt::Write(Place(g.vx, [SElem(var_atom(g.env.args.len(), g.vi))]), rv.var.shift(1));
+    let jn = Join(g.test, Do(wr, Yield([g.vx])), Yield([g.vx]), Ret(Nil));
+    rv_plain(g.env.item(IJoin(jn)).push(rx.shape), Loc(0), rx.shape)
+}
+
+fn guarded_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal) → ReflectedVal {
+    let nl = rv.env.locs.len();
+    let vx = rx.var.shift(nl - rx.env.locs.len());
+    let vi = gi.var.shift(nl - gi.env.locs.len());
+    match rv.env.knows_inside(vi, vx) {
+        True => rv_plain(rv.env.emit_void(Stmt::Write(Place(vx, [SElem(var_atom(rv.env.args.len(), vi))]), rv.var)), vx, rx.shape),
+        False => guarded_write_join(rx, rv, vx, vi, gi.w),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Statement-level reflection, parameterized by the expression reflector `go`
 // (so a loop met inside an expression can reflect its own body).
@@ -2067,13 +2196,141 @@ fn reflect_list(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, hs: List<Han
 }
 
 // Reflect a `Bool`/`Decidable` branch scrutinee into `Test` (`<`, `<=`, or `==`) + updated `REnv`.
-record ReflectedTest { env: REnv, test: Test }
+// `inside`: where the test is `i < xs.len()` (words), the index and the
+// sequence, which its yes arm knows is a bound (`REnv::knows_inside`).
+record ReflectedTest { env: REnv, test: Test, inside: Option<Inside> }
+
+// `x` where `h` is `x + 1` or `Succ(x)` (a natural's successor).
+fn strip_succ(h: Handle) → Tac<Option<Handle>> {
+    let v <- view(h);
+    match v {
+        HCtor(_, _, cn, fs) => match fs {
+            Cons(x, Nil) => match str_same(base_name(cn), "Succ") { True => pure(Some(x)), False => pure(None) },
+            _ => pure(None),
+        },
+        HGlobal(_, gn, args) => match args {
+            Cons(x, Cons(one, Nil)) => match str_same(base_name(gn), "add") {
+                True => {
+                    let on <- nat_of_handle(80, one);
+                    match on {
+                        Some(n) => match n.same(1) { True => pure(Some(x)), False => pure(None) },
+                        None => pure(None),
+                    }
+                },
+                False => pure(None),
+            },
+            _ => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// The sequence `h` is the length of, where it is `xs.len()`.
+fn len_operand(h: Handle) → Tac<Option<Handle>> {
+    let v <- view(h);
+    match v {
+        HGlobal(_, gn, args) => match args {
+            Cons(xh, Nil) => match str_same(base_name(gn), "len") { True => pure(Some(xh)), False => pure(None) },
+            _ => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// A fixed width a shape is a word of.
+fn word_width(sh: Shape) → Option<Width> {
+    match sh { SWord(w) => match w { WBits(_) => Some(w), WNat => None }, SNamed(_) => None }
+}
+
+// A comparison of naturals one side of which is a word's `toNat` compares
+// words of that width (`i.toNat() < xs.len()`, the bound `xs.at(i.toNat())`
+// reads): the word's width, where `h` is one.
+fn nat_side_width(e: REnv, h: Handle) → Tac<Option<Width>> {
+    let v <- view(h);
+    match v {
+        HGlobal(_, gn, args) => match str_same(base_name(gn), "toNat") {
+            True => match args {
+                Cons(inner, Nil) => {
+                    let ct <- infer(Hd(inner));
+                    match ct {
+                        Refused(_) => pure(None),
+                        Accepted(th) => {
+                            let oi <- intern_ty(8, e.tbl, th);
+                            pure(oi.and_then(λ (it: Interned) => word_width(it.shape)))
+                        },
+                    }
+                },
+                _ => pure(None),
+            },
+            False => pure(None),
+        },
+        _ => pure(None),
+    }
+}
+
+// A side of such a comparison, as a word of width `w`: a word's `toNat` is
+// the word, a sequence's `len()` its length read at `w` (which the checker
+// owes `RLen`, that the length fits), a literal that word; anything else
+// as it reflects.
+fn reflect_nat_side(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, w: Width) → Tac<ReflectedVal> {
+    let on <- nat_of_handle(80, h);
+    match on {
+        Some(n) => pure(rv_plain(e.emit(Stmt::Lit(w, n), SWord(w)), Loc(0), SWord(w))),
+        None => {
+            let v <- view(h);
+            match v {
+                HGlobal(_, gn, args) => match args {
+                    Cons(xh, Nil) => match str_same(base_name(gn), "toNat") {
+                        True => go(e, xh),
+                        False => match str_same(base_name(gn), "len") {
+                            True => go(e, xh).bind(λ rx => pure(rv_plain(rx.env.emit(Stmt::Len(Place(rx.var, Nil), w), SWord(w)), Loc(0), SWord(w)))),
+                            False => go(e, h),
+                        },
+                    },
+                    _ => go(e, h),
+                },
+                _ => go(e, h),
+            }
+        },
+    }
+}
 
 fn reflect_cmp(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ah, bh: Handle, mk: Var → Var → Test) → Tac<ReflectedTest> {
-    let ra <- go(e, ah);
-    let rb <- go(ra.env, bh);
-    let d = rb.env.locs.len() - ra.env.locs.len();
-    pure(ReflectedTest(rb.env, mk(ra.var.shift(d), rb.var)))
+    let wa <- nat_side_width(e, ah);
+    let wb <- nat_side_width(e, bh);
+    // Without a word's `toNat`, a length on either side compares 64-bit
+    // words, the width a length is read at (`16 <= xs.len()`).
+    let la <- len_operand(ah);
+    let lb <- len_operand(bh);
+    let by_len = match la { Some(_) => Some(WBits(64)), None => match lb { Some(_) => Some(WBits(64)), None => None } };
+    let side = match wa { Some(w) => Some(w), None => match wb { Some(w) => Some(w), None => by_len } };
+    let ra <- match side { Some(w) => reflect_nat_side(go, e, ah, w), None => go(e, ah) };
+    let ol <- match side { Some(_) => len_operand(bh), None => pure(None) };
+    match side {
+        Some(w) => match ol {
+            // `i < xs.len()` over words: the length read here, and the
+            // fact the yes arm knows.
+            Some(xh) => {
+                let rx <- go(ra.env, xh);
+                let e1 = rx.env.emit(Stmt::Len(Place(rx.var, Nil), w), SWord(w));
+                let d = e1.locs.len() - ra.env.locs.len();
+                let t = mk(ra.var.shift(d), Loc(0));
+                let nl = e1.locs.len();
+                let fact = match t { TLt(_, _) => Some(Inside(avar_of(ra.var.shift(d), nl), avar_of(rx.var.shift(1), nl))), _ => None };
+                pure(ReflectedTest(e1, t, fact))
+            },
+            None => {
+                let rb <- reflect_nat_side(go, ra.env, bh, w);
+                let d = rb.env.locs.len() - ra.env.locs.len();
+                pure(ReflectedTest(rb.env, mk(ra.var.shift(d), rb.var), None))
+            },
+        },
+        None => {
+            let rb <- go(ra.env, bh);
+            let d = rb.env.locs.len() - ra.env.locs.len();
+            pure(ReflectedTest(rb.env, mk(ra.var.shift(d), rb.var), None))
+        },
+    }
 }
 
 fn reflect_cond_prop(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, prop: Handle) → Tac<ReflectedTest> {
@@ -2086,7 +2343,16 @@ fn reflect_cond_prop(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, prop: H
             let is_le = str_same(bn, "Le") || str_same(bn, "unsigned_le");
             match is_lt || is_le {
                 True => match args {
-                    Cons(ah, Cons(bh, Nil)) => reflect_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLt(a, b), False => TLe(a, b) }),
+                    // A natural's `a < b` arrives as `a + 1 <= b`: read back
+                    // as `a < b`, which over words is not `a + 1 <= b` (the
+                    // add wraps at the top).
+                    Cons(ah, Cons(bh, Nil)) => strip_succ(ah).bind(λ os => match os {
+                        Some(ah1) => match is_le {
+                            True => reflect_cmp(go, e, ah1, bh, λ a b => TLt(a, b)),
+                            False => reflect_cmp(go, e, ah, bh, λ a b => TLt(a, b)),
+                        },
+                        None => reflect_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLt(a, b), False => TLe(a, b) }),
+                    }),
                     _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                 },
                 False => fail("`owned`: unsupported branch condition `" ++ gn ++ "` (an `if` reads `<`, `<=` or `=` of words)", []),
@@ -2112,8 +2378,16 @@ fn reflect_cond(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, scrut: Handl
                     let is_eq = str_same(bn, "eq_bit") || str_same(bn, "same");
                     match is_lt || is_le || is_eq {
                         True => match args {
-                            Cons(ah, Cons(bh, Nil)) => reflect_cmp(go, e, ah, bh, λ a b =>
-                                match is_lt { True => TLt(a, b), False => match is_le { True => TLe(a, b), False => TEq(a, b) } }),
+                            // A natural's `a < b` decides as `(a + 1).leb(b)`:
+                            // read back as `a < b` (see `reflect_cond_prop`).
+                            Cons(ah, Cons(bh, Nil)) => strip_succ(ah).bind(λ os => match os {
+                                Some(ah1) => match is_le {
+                                    True => reflect_cmp(go, e, ah1, bh, λ a b => TLt(a, b)),
+                                    False => reflect_cmp(go, e, ah, bh, λ a b => match is_lt { True => TLt(a, b), False => TEq(a, b) }),
+                                },
+                                None => reflect_cmp(go, e, ah, bh, λ a b =>
+                                    match is_lt { True => TLt(a, b), False => match is_le { True => TLe(a, b), False => TEq(a, b) } }),
+                            }),
                             _ => fail("`owned`: comparison `" ++ gn ++ "` expects 2 arguments", []),
                         },
                         False => fail("`owned`: unsupported `Bool` test `" ++ gn ++ "` (an `if` reads `<`, `<=` or `=` of words)", []),
@@ -2629,7 +2903,7 @@ fn reflect_branch(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv,
                         CBit(h) => reflect_cond(go, e, h),
                         CProp(p) => reflect_cond_prop(go, e, p),
                     };
-                    let y <- arm(True, rt.env.with_items(Nil));
+                    let y <- arm(True, rt.env.with_items(Nil).know(rt.inside));
                     let n <- arm(False, rt.env.with_items(Nil).with_callees(y.callees).with_tbl(y.tbl));
                     let st = match y.state { Nil => n.state, Cons(_, _) => y.state };
                     let sp = match y.splain { Nil => n.splain, Cons(_, _) => y.splain };
@@ -3158,7 +3432,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                                 };
                                 let alias: List<Alias> = match multi { True => [Alias(ot.local.ref.id, svars, shs)], False => Nil };
                                 let idx = 1 + e.callees.len();
-                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, e.callees ++ [placeholder_unit()], si.tbl, None, None, 0, Nil, alias, e.sub);
+                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, e.callees ++ [placeholder_unit()], si.tbl, None, None, 0, Nil, alias, Nil, e.sub);
                                 let tv <- view(ot.body);
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
@@ -3282,7 +3556,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                         let i_ix = nc + 1 + ns;
                                         let largs = ofn.args.take(nc) ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
                                         let idx = 1 + e.callees.len();
-                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, e.sub);
+                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, Nil, e.sub);
                                         let e1 = lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s());
                                         let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
                                         let e2 = e1.with_items(Nil).emit_as(rd, el_local.shape, el_local.id.unwrap_or(0));
@@ -3522,19 +3796,17 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                 },
                                                 False => match str_same(bn, "put") {
                                                     True => match args {
+                                                        // `xs[i] := v`: total, so a guarded write.
                                                         Cons(xh, Cons(ih, Cons(vh, _))) => {
                                                             let rx <- reflect_expr(f, e, xh);
-                                                            let rix <- reflect_index(go, rx.env, ih);
-                                                            let rv <- reflect_expr(f, rix.env, vh);
-                                                            let dx = rv.env.locs.len() - rx.env.locs.len();
-                                                            let vx = rx.var.shift(dx);
-                                                            let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
-                                                            pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
+                                                            let gi <- reflect_guard_index(go, rx.env, ih);
+                                                            let rv <- reflect_expr(f, gi.env, vh);
+                                                            pure(guarded_write(rx, gi, rv))
                                                         },
                                                         _ => fail("`owned`: `put` expects at least 3 arguments", []),
                                                     },
                                                     False => match str_same(bn, "update") {
-                                                        // `xs.update(i, λ _ => v)` — element write
+                                                        // `xs.update(i, λ _ => v)`: total, so a guarded write
                                                         True => match args {
                                                             Cons(xh, Cons(ih, Cons(fnh, Nil))) => {
                                                                 let co <- open(fnh, "_");
@@ -3542,43 +3814,21 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                     Refused(why) => fail("`owned`: `update` lambda: " ++ why, []),
                                                                     Accepted(op) => {
                                                                         let rx <- reflect_expr(f, e, xh);
-                                                                        let rix <- reflect_index(go, rx.env, ih);
-                                                                        let rv <- reflect_expr(f, rix.env, op.body);
-                                                                        let dx = rv.env.locs.len() - rx.env.locs.len();
-                                                                        let vx = rx.var.shift(dx);
-                                                                        let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
-                                                                        pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
+                                                                        let gi <- reflect_guard_index(go, rx.env, ih);
+                                                                        let rv <- reflect_expr(f, gi.env, op.body);
+                                                                        pure(guarded_write(rx, gi, rv))
                                                                     },
                                                                 }
                                                             },
                                                             _ => fail("`owned`: `update` expects 3 arguments", []),
                                                         },
                                                         False => match str_same(bn, "unwrap_or") {
-                                                            // `xs.nth(i).unwrap_or(d)` — total element read
+                                                            // `xs.nth(i).unwrap_or(d)`: total, so a guarded read
                                                             True => match args {
-                                                                Cons(oh, Cons(_, Nil)) => view(oh).bind(λ ov => match ov {
+                                                                Cons(oh, Cons(dh, Nil)) => view(oh).bind(λ ov => match ov {
                                                                     HGlobal(_, oname, oargs) => match str_same(base_name(oname), "nth") {
                                                                         True => match oargs {
-                                                                            Cons(xh, Cons(ih, Nil)) => {
-                                                                                let rx <- reflect_expr(f, e, xh);
-                                                                                let rix <- reflect_index(go, rx.env, ih);
-                                                                                let ct <- infer(Hd(h));
-                                                                                match ct {
-                                                                                    Refused(why) => fail(why, []),
-                                                                                    Accepted(th) => {
-                                                                                        let oi <- intern_ty(8, rix.env.tbl, th);
-                                                                                        match oi {
-                                                                                            Some(it) => {
-                                                                                                let dx = rix.env.locs.len() - rx.env.locs.len();
-                                                                                                let vx = rx.var.shift(dx);
-                                                                                                let st = Stmt::Read(Place(vx, [SElem(rix.atom)]));
-                                                                                                pure(rv_plain(rix.env.with_tbl(it.tbl).emit(st, it.shape), Loc(0), it.shape))
-                                                                                            },
-                                                                                            None => fail("`owned`: unsupported element type in `nth`", []),
-                                                                                        }
-                                                                                    },
-                                                                                }
-                                                                            },
+                                                                            Cons(xh, Cons(ih, Nil)) => reflect_guarded_read(go, e, h, xh, ih, dh),
                                                                             _ => fail("`owned`: `nth` expects 2 arguments", []),
                                                                         },
                                                                         False => fail("`owned`: unsupported `unwrap_or` head `" ++ oname ++ "`", []),

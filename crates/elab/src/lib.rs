@@ -1683,6 +1683,18 @@ impl application::ImplicitApplicationElab for Elaborator {
                 application::ObligationProgress::Blocked
             });
         };
+        // A checked call's probe (`f?(args)`): the proof this call leaves to
+        // its solver is the one the check decides, so its goal is the
+        // probe's answer and nothing is searched for it.
+        if let Some((target, found)) = &mut *self.attempt.checked_probe.borrow_mut()
+            && *target == span
+            && found.is_none()
+            && let Some(param) = params.get(obligation.param)
+            && !param.name.starts_with('#')
+        {
+            *found = Some((param.name.clone(), goal.clone(), obligation.dom_level.clone()));
+            return Err(ElabError::Elab { msg: "a checked call's probe stops at its proof".into(), span });
+        }
         let written = params.get(obligation.param).and_then(|p| p.solver.as_deref());
         // A class goal is displayed as written (`Monoid<A>`, layer 2 §7). A
         // proposition is displayed as this call instantiated it: `0 < 5`, not
@@ -1740,6 +1752,16 @@ impl application::ImplicitApplicationElab for Elaborator {
             // before its `x` was solved); it takes the spelled goal too. A
             // nested search's lines were spelled where its own refusal was
             // made, so each goal is spelled once.
+            // A proposition the search does not answer that is an order
+            // of naturals, or reads words (`i < xs.len()`, `i.toNat() <
+            // n`), is linear arithmetic over the hypotheses in scope: a
+            // solver default answers it as `decreases` does, by `omega`,
+            // then `bv_omega` (docs/language/ownership-design.md's
+            // obligations, `List::at`'s bound under a loop's test).
+            None if let Some(term) = arithmetic_default(self, cx, &goal, &obligation.dom_level, span) => {
+                sols[obligation.slot] = Sol::Solved(Rc::new(term));
+                Ok(application::ObligationProgress::Solved)
+            }
             None => {
                 let mut trace = trace;
                 let spelled = if trace.first().is_some_and(|top| {
@@ -3976,4 +3998,36 @@ fn recursion_at_top_hoisted(decl: &Decl, dec: usize, ind: &inductive::Inductive)
         span: decl.body.span,
     };
     Some(lowered)
+}
+
+/// A solver default's arithmetic fallback: `omega` (then `bv_omega`
+/// over words) at `goal` where it is an order of naturals or reads
+/// words, possibly under `∥…∥`; `None`, with nothing left behind,
+/// where it is not one or the search refuses it.
+fn arithmetic_default(elab: &Elaborator, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> Option<Term> {
+    let arithmetic = |ty: &Type| bv_omega::is_nat_relation(elab, cx, ty) || bv_omega::mentions_word(elab, ty);
+    let inner = match goal {
+        Type::Squash { ty, .. } => (**ty).clone(),
+        other => other.clone(),
+    };
+    let shaped = arithmetic(&inner)
+        || elab.whnf(cx, &inner, span).ok().is_some_and(|w| arithmetic(&w));
+    if !shaped {
+        return None;
+    }
+    // Not re-entered: see `Attempt::in_arithmetic_default`.
+    if elab.attempt.in_arithmetic_default.replace(true) {
+        return None;
+    }
+    let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
+    let r = checking::Checking(elab).elab_measure_search(cx, goal, lvl, span);
+    elab.attempt.in_arithmetic_default.set(false);
+    match r {
+        Ok(term) => Some(term),
+        Err(_) => {
+            elab.pass.warnings.borrow_mut().truncate(mark.0);
+            elab.attempt.goal_arena.rollback(mark.1);
+            None
+        }
+    }
 }

@@ -465,6 +465,7 @@ module.exports = grammar({
       $.explicit_call_expression,
       $.head_call_expression, $.head_member_expression, $.head_type_application,
       $.head_index_expression,
+      $.head_checked_call_expression,
       $.head_propagation_expression,
       $.head_inverse_expression,
       $.head_prefix_expression, $.head_binary_expression,
@@ -473,6 +474,7 @@ module.exports = grammar({
     // `match <- view(w) { … }`: a nested bind as the scrutinee.
     head_bind_expression: $ => prec.right(0, seq(choice('<-', '←'), field('value', $._head_expression))),
     head_propagation_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, token.immediate('?'))),
+    head_checked_call_expression: $ => prec.left(PREC.POSTFIX + 1, seq($._head_expression, token.immediate('?'), $.checked_argument_list)),
     head_inverse_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, '⁻¹')),
     head_call_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, $.argument_list)),
     head_member_expression: $ => prec.left(PREC.POSTFIX, seq($._head_expression, choice('.', '::'), $.identifier, optional($.argument_list))),
@@ -537,6 +539,7 @@ module.exports = grammar({
       $.declaration_member_type,
       $.declaration_index_type,
       $.declaration_inverse_type,
+      $.declaration_checked_call_type,
       $.explicit_call_expression,
     ),
     declaration_type_application: $ => prec.dynamic(4, prec.left(PREC.POSTFIX, seq(
@@ -545,6 +548,9 @@ module.exports = grammar({
     declaration_inverse_type: $ => prec.left(PREC.POSTFIX, seq(field('value', $._type_atom), '⁻¹')),
     declaration_call_type: $ => prec.left(PREC.POSTFIX, seq(
       field('function', $._type_atom), repeat1($.argument_list),
+    )),
+    declaration_checked_call_type: $ => prec.left(PREC.POSTFIX + 1, seq(
+      field('function', $._type_atom), token.immediate('?'), field('arguments', $.checked_argument_list),
     )),
     declaration_member_type: $ => prec.left(PREC.POSTFIX, seq(
       field('value', $._type_atom), choice('.', '::'), field('member', $.identifier), optional($.argument_list),
@@ -669,6 +675,7 @@ module.exports = grammar({
       $.decreasing_expression,
       $.member_expression,
       $.index_expression,
+      $.checked_call_expression,
       $.propagation_expression,
       $.inverse_expression,
       $.type_application_expression,
@@ -811,6 +818,17 @@ module.exports = grammar({
 
     explicit_call_expression: $ => prec(PREC.POSTFIX, seq('@', $._qualified_name, optional($.type_arguments), $.argument_list)),
     propagation_expression: $ => prec.left(PREC.POSTFIX, seq(field('value', $._expression), token.immediate('?'))),
+    // `f?(args)`, `x.m?(args)`: a checked call, `?` tight against both the
+    // callee and its `(` (`Option::checked`).
+    checked_call_expression: $ => prec.left(PREC.POSTFIX + 1, seq(
+      field('function', $._expression), token.immediate('?'), field('arguments', $.checked_argument_list),
+    )),
+    checked_argument_list: $ => seq(alias(token.immediate('('), '('), commaSep(choice(
+      $.named_argument,
+      $.operator,
+      $._expression,
+      $.lent_argument,
+    )), optional(','), ')'),
     decreasing_expression: $ => prec.left(PREC.POSTFIX, seq(field('call', $._expression), 'decreasing', field('label', $.identifier))),
     inverse_expression: $ => prec.left(PREC.POSTFIX, seq(field('value', $._expression), '⁻¹')),
     call_expression: $ => prec.left(PREC.POSTFIX, seq(

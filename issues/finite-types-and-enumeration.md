@@ -12,7 +12,7 @@ From the foundational-mathematics ranking Minus accepted on 2026-11-10
 (`docs/roadmap.md` log, that date), area 1.
 
 The library has no notion of a finite type. `Fin` is a builtin whose one
-library use outside `lib/std/num/float` is `List::at`. Every client that
+library use outside `lib/std/num/float` is `List::at_fin`. Every client that
 ranges over a finite carrier (register sets, opcode forms, DFA states, the
 float formats' digit ranges) brings its own list and its own "this list is
 everything" lemma.

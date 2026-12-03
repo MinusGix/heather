@@ -1,0 +1,10 @@
+// Checked calls: `f?(args)` and `x.m?(args)`, composed with postfix `?`.
+fn safe_div(a, b: Nat, h: 0 < b) → Nat { a / b }
+fn at_opt(xs: List<Nat>, i: Nat) → Option<Nat> { xs.at?(i) }
+fn div_opt(a, b: Nat) → Option<Nat> { safe_div?(a, b) }
+fn sum_two(xs: List<Nat>, i, j: Nat) → Option<Nat> {
+    let a = xs.at?(i)?;
+    let b = List::at?(xs, j)?;
+    Some(a + b)
+}
+fn head_or(xs: List<Nat>, d: Nat) → Nat { match xs.at?(0) { None => d, Some(v) => v } }

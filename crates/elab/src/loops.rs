@@ -110,6 +110,21 @@ pub(crate) fn has_numeral_range(decl: &Decl) -> bool {
     found
 }
 
+/// Does the declaration's body hold a `for` over a range whose bounds are
+/// not both numerals (`0..xs.len()`), which [`Ranges::Counted`] may count?
+pub(crate) fn has_bounded_range(decl: &Decl) -> bool {
+    let e = Expr { kind: ExprKind::Block(Box::new(decl.body.clone())), span: decl.body.span };
+    let mut found = false;
+    crate::surface::walk_expr(&e, &mut |x| {
+        if let Some((iter, ..)) = loop_parts(x)
+            && let Some((lo, hi)) = range_parts(iter)
+        {
+            found |= !(matches!(lo.kind, ExprKind::Num(_)) && matches!(hi.kind, ExprKind::Num(_)));
+        }
+    });
+    found
+}
+
 /// Does the declaration's body hold a lowered loop?
 pub(crate) fn has_loop(decl: &Decl) -> bool {
     let e = Expr { kind: ExprKind::Block(Box::new(decl.body.clone())), span: decl.body.span };
@@ -2102,6 +2117,11 @@ impl Lift<'_> {
 pub(crate) enum Ranges {
     Lists,
     Words,
+    /// A range whose bound is a `Nat` (`0..xs.len()`) counts `Nat`s as a
+    /// recursion under the test `i < hi`, as a range of words does, so the
+    /// body reads the bound as a fact (`xs.at(i)`'s `i < xs.len()`). Tried
+    /// only where reading it as a list is refused.
+    Counted,
 }
 
 /// `a..b` as the parser writes it in a `for` header (§17): `List::range(b)`
@@ -2287,6 +2307,14 @@ fn is_bytes(t: &Ty) -> bool {
 }
 
 /// Whether a type is spelled as a 64-bit word.
+fn is_nat_ty(t: &Ty) -> bool {
+    match &t.kind {
+        TyKind::Nat => true,
+        TyKind::Named { name, args } => args.is_empty() && name.rsplit("::").next() == Some("Nat"),
+        _ => false,
+    }
+}
+
 fn is_u64(t: &Ty) -> bool {
     match &t.kind {
         TyKind::Named { name, args } => args.is_empty() && name.rsplit("::").next() == Some("u64"),
@@ -2322,7 +2350,7 @@ impl Lift<'_> {
                 continue;
             }
             let t = self.infer(typed, b)?;
-            if !is_word_ty(&t) {
+            if !(is_word_ty(&t) || (self.ranges == Ranges::Counted && is_nat_ty(&t))) {
                 return None;
             }
             found.get_or_insert(t);
@@ -2603,9 +2631,10 @@ impl Lift<'_> {
             },
             span,
         };
-        let measure = Expr {
-            kind: ExprKind::Dot { recv: Box::new(op("-", vec![hi.clone(), i.clone()], span)), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] },
-            span,
+        let gap = op("-", vec![hi.clone(), i.clone()], span);
+        let measure = match is_nat_ty(&word) {
+            true => gap,
+            false => Expr { kind: ExprKind::Dot { recv: Box::new(gap), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span },
         };
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,

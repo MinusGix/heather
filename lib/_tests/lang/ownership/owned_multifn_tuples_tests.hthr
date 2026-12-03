@@ -150,15 +150,19 @@ owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
 theorem axpy_val(): axpy([0, 0], [1, 2], [10, 20], 3, 2).after = [13, 26] { refl }
 theorem axpy_checked(): owned::check_prog_ok(axpy::schema, axpy::program, [True, True]) = True { axpy::checked }
 theorem axpy_placed(): owned::place_prog_ok(axpy::schema, axpy::program) = True { axpy::placed }
-// The function takes eight words; its loop, nine as placed, takes six: its
-// three buffers' lengths are only carried round, never read.
-theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 6] { refl }
+// The function takes eight words; its loop, nine as placed, takes nine:
+// its reads and its write are total (`nth(i).unwrap_or(0)`, `dst[i] :=`),
+// so each compares `i` with its buffer's length, and no length is only
+// carried round for `placement_trim` to drop. Nine words are past the
+// bytes level's eight, so it is refused at the plan
+// (issues/owned-loop-nine-words-guarded-reads.md).
+theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 9] { refl }
 theorem axpy_untrimmed(): (place(owned::schema_tys(), owned::schema_strs(axpy::schema), λ _ => False, axpy::program)
     .map(λ (q: bytes_level::Program) => q.routines.map(λ (r: Routine) => r.parameters.len()))) = Some([8, 9]) { refl }
 theorem axpy_runs(): leaves(axpy::schema, axpy::program, [block(0), word(2), block(1), word(2), block(2), word(2), word(3), word(2)],
     [le64(0) ++ le64(0), le64(1) ++ le64(2), le64(10) ++ le64(20)])
     = Some([le64(13) ++ le64(26), le64(1) ++ le64(2), le64(10) ++ le64(20)]) { refl }
-theorem axpy_lowers(): lowers(axpy::schema, axpy::program) = True { refl }
+theorem axpy_lowers(): lowers(axpy::schema, axpy::program) = False { refl }
 
 // A function of eight or fewer words in every routine is placed as `place`
 // places it.

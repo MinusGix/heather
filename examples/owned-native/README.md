@@ -37,16 +37,19 @@ level-2 specification of the program (docs/native/owned-native-cli.md §2).
 
 `wide16` keeps sixteen words live at once, more than the registers: the
 planner stores one to a frame slot and loads it back where it is added.
-`byte_at` and `wide24` are refused, each with its reason. `wide24` keeps
-twenty-four words live at once, past the registers and the eight frame slots
-a routine has, and the planner's own report says so. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed; the
-three length words it only carries are dropped, so it takes six
-(lib/lang/ownership/placement_trim.hthr). Every kernel here, `axpy`'s
-loop, `scale_add`'s five routines and the SHA-256 message schedule
-(`schedule`) included, compiles with its certificate: the certificate is
-staged a routine and a part at a time, so no theorem in it grows with the
-program (`docs/native/owned-native-cli.md` §2).
+Each of its reads is guarded (a list shorter than sixteen reads zeros), and
+sixteen guards in a row take the planner minutes
+(issues/owned-wide-guarded-reads-cost.md), so the CLI tests leave it out.
+`byte_at`, `wide24` and `axpy` are refused, each with its reason. `wide24`
+keeps twenty-four words live at once under one bounds test, and the
+planner's own report says where it ran out of registers. `byte_at` takes a
+`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed,
+and its guarded reads read every length, so none can be dropped
+(issues/owned-loop-nine-words-guarded-reads.md). Every other kernel here,
+`scale_add`'s five routines and the SHA-256 message schedule (`schedule`)
+included, compiles with its certificate: the certificate is staged a
+routine and a part at a time, so no theorem in it grows with the program
+(`docs/native/owned-native-cli.md` §2).
 
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
