@@ -856,6 +856,14 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
             x.file),
         format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
             x.file));
+    // The spare id's numeral is the scope's (one walk, a stage of its
+    // own), and the body's theorem is moved along it to the form `emit_of`
+    // takes; left to conversion there, the kernel unfolds the emission
+    // instead.
+    let spared = staging.theorem(format!("ids_past({used}.get(trivial)) = {spare}"), "refl".into());
+    let at = |s: &str| format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {s}, {}, placement_body({rest}), {names}) = Some({out})",
+        x.file);
+    let body = staging.theorem(at(&format!("ids_past({used}.get(trivial))")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
     let proof = match guarded {
         false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), Some({out}), {body}())",
             x.file),
