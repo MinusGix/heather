@@ -2026,7 +2026,7 @@ theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
         Stmt::Call(g, xs, n) => match hw: how(g) {
             Plain => bs_call_res(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb,
                 st.calling(g, xs, n, e, next, o, hp, hw, st.lower, act, inj, m, c, rel)),
-            Inline(r) => stage_inline(tys, strs, fns, prim, how, call, calls, blocks, fb, il, g, xs, n, e, next, o, hp, r, hw, act, inj, m, c, rel),
+            Inline(at) => stage_inline(tys, strs, fns, prim, how, call, calls, blocks, fb, il, g, xs, n, e, next, o, hp, at, hw, act, inj, m, c, rel),
             Refused => stage_refused(tys, strs, fns, prim, how, call, calls, blocks, fb, g, xs, n, e, next, o, hp, hw, act, inj, m, c),
         },
         Death(p) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Death(p), m, c, next, o.code, o.env, o.next, inj, fb, st.death(p, e, next, o, hp, act, inj, m, c, rel)),

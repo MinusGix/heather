@@ -462,9 +462,10 @@ record SOut { code: bytes_level::Body, env: PEnv, next: Nat }
 
 // How `place` answers a call: a call of the callee's own routine
 // (`Plain`), the callee's loop inlined as a region (`Inline`, its routine
-// placed at a shallower context: `place_how`), or not at all (a loop
-// function nested past the depth `place` inlines).
-inductive Callee { Plain, Inline(r: Routine), Refused }
+// placed at a shallower context from a first id the call site gives, so
+// the loop's ids are past the caller's: `place_how`), or not at all (a
+// loop function nested past the depth `place` inlines).
+inductive Callee { Plain, Inline(at: Nat → Option<Routine>), Refused }
 
 record PCx(tys: Nat → Type) { strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, how: Nat → Callee }
 
@@ -840,10 +841,15 @@ fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Op
 
 // A call's code once its arguments and results are placed: a call of the
 // callee's routine, or its loop inlined, the environment after either way.
+// A loop inlined at `next`: its routine placed from `next`, then inlined.
+fn inline_at(at: Nat → Option<Routine>, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
+    match at(next) { None => None, Some(r) => r.inline(passed, rets, next) }
+}
+
 fn call_tail(how: Callee, g: Nat, passed, rets: List<Typed>, env: PEnv, next: Nat) → Option<SOut> {
     match how {
         Plain => Some(SOut(bytes_level::Call(g, passed, rets), env, next)),
-        Inline(r) => r.inline(passed, rets, next).map(λ (o: Pair<bytes_level::Body, Nat>) => SOut(o.fst, env, o.snd)),
+        Inline(at) => inline_at(at, passed, rets, next).map(λ (o: Pair<bytes_level::Body, Nat>) => SOut(o.fst, env, o.snd)),
         Refused => None,
     }
 }
@@ -1212,13 +1218,13 @@ fn PSlot::at(ss: List<PSlot>, is: List<Nat>) → Option<List<Typed>> {
 // it answering nothing (P2); the fragment has none (`Param::fragment`).
 fn Param::placed(self p: Param) → Bool { match p.mode { ByTake => p.code.word_size().is_some(), ByRead => True, ByWrite => True } }
 
-// A function as a routine.
-fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine> {
+// A function as a routine, its ids from `base`.
+fn Func::place_at(self f: Func, tys: Nat → Type, cx: PCx(tys), base: Nat) → Option<Routine> {
     let strs = cx.strs;
     let fuel = body_size(f.body) * body_size(f.body) + 1;
     match f.sig.params.all_bit(λ p => p.placed()) {
     False => None,
-    True => match PSlot::many(tys, strs, f.sig.params, 0) {
+    True => match PSlot::many(tys, strs, f.sig.params, base) {
         None => None,
         Some(ps) => {
             let pids = PSlot::ids_of(ps.fst);
@@ -1286,6 +1292,9 @@ fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine
     }
 }
 
+// A function as a routine, its ids from zero.
+fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine> { f.place_at(tys, cx, 0) }
+
 // A program: each function a routine, by its index; a loop function (one
 // whose body has a `Jump`) is inlined where it is called (`Callee::Inline`)
 // and its own slot holds a routine that answers nothing (`loop_stub`): no
@@ -1309,14 +1318,14 @@ fn func_at(fs: List<Func>, g: Nat) → Func { fs.nth(g).unwrap_or(Func(Sig(Nil, 
 fn sigs_at(fs: List<Func>) → Nat → Sig { λ g => (func_at(fs, g)).sig }
 
 // How each call is answered, inlining loops `d` deep: a call of a loop
-// function is its routine placed with loops inlined one less deep, a loop
-// nested deeper is refused.
+// function is its routine placed (from the call site's next id) with loops
+// inlined one less deep, a loop nested deeper is refused.
 fn place_how(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>, d: Nat) → Nat → Callee {
     λ g => match body_jumps((func_at(fs, g)).body) {
         False => Plain,
         True => match d {
             Zero => Refused,
-            Succ(d0) => match (func_at(fs, g)).place(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0))) { None => Refused, Some(r) => Inline(r) },
+            Succ(d0) => Inline(λ b => (func_at(fs, g)).place_at(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0)), b)),
         },
     }
 }

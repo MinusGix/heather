@@ -375,8 +375,11 @@ theorem sum_down_bytes_run():
     = Some(x86_64_call_contract::Answer([x86_64_call_contract::Word(10)],
         x86_64_memory_contract::Heap(Nil, Nil, Nil), b_io0())) { refl }
 
-// Lowering all three compiler-generated `bytes_level::Program`s all the way to
-// concrete `x86_64_asm::Prog` machine code (`Program::lower`, verified by `refl`)!
+// Lowering a compiler-generated `bytes_level::Program` all the way to
+// concrete `x86_64_asm::Prog` machine code at a hand-written place list
+// (`Program::lower`, verified by `refl`)! The two loops, inlined into the
+// entry that calls them (`owned::loop_entry`), are lowered at the planner's
+// own places below.
 fn lower_ok(ds: List<owned::TypeDesc>, f: body::Func, ps: List<function_ir_lower::Place>) → Bool {
     (owned::place_prog(ds, f).and_then(λ (q: bytes_level::Program) => q.lower(ps))).is_some()
 }
@@ -386,30 +389,6 @@ fn sum_down_places() → List<function_ir_lower::Place> {
 }
 
 theorem sum_down_lowers_x86(): lower_ok(sum_down::schema, sum_down::ir, sum_down_places()) = True { refl }
-
-fn copy_span_places() → List<function_ir_lower::Place> {
-    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9),
-     Into(R10),
-     Into(R10), Into(R10), Into(R11), Into(R11), Into(Rax), Into(R10), Into(R11),
-     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
-     Into(R10),
-     Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(R9), Into(Rax),
-     Into(R10), Into(R11)]
-}
-
-theorem copy_span_lowers_x86(): lower_ok(copy_span::schema, copy_span::ir, copy_span_places()) = True { refl }
-
-fn count_newlines_places() → List<function_ir_lower::Place> {
-    [Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8),
-     Into(R9),
-     Into(R9), Into(R9), Into(R10), Into(R11),
-     Into(Rax), Into(R10), Into(Rax), Into(R11), Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(Rax), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(R9), Into(Rdi), Into(Rsi), Into(Rdx), Into(Rcx), Into(R8), Into(Rax),
-     Into(R9), Into(R10)]
-}
-
-theorem count_newlines_lowers_x86(): lower_ok(count_newlines_loop::schema, count_newlines_loop::ir, count_newlines_places()) = True { refl }
 
 // The same three programs lowered at the bytes level's own register plan
 // (`Program::plan`, bytes_level_plan.hthr) instead of a hand-written one,

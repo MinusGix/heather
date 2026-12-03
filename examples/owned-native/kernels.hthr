@@ -195,11 +195,9 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
     dst[i.toNat()] := a * x + y;
 }
 
-// The same over the first `n` elements. Its loop takes nine words as
-// placed (the function's eight and its counter), and the bytes level
-// passes eight: the loop routine drops the three length words it only
-// carries round (lib/lang/ownership/placement_trim.hthr), so it takes six.
-// Its certificate is past the kernel's budget: `--no-certify` for now
+// The same over the first `n` elements. Its loop is inlined into `axpy`'s
+// own routine (a `bytes_level::Loop`), so it passes no words: the routine
+// takes `axpy`'s eight. Its certificate is past the kernel's budget: `--no-certify` for now
 // (issues/compile-owned-certificate-fuel.md).
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {

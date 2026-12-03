@@ -938,12 +938,12 @@ fn place_k2(tys: Nat → Type, cx: PCx(tys), f: Func, ps: Pair<List<PSlot>, Nat>
     match PSlot::fresh_all(tys, cx.strs, f.sig.placed_codes(), ps.snd) { None => None, Some(rs) => place_k3(tys, cx, f, ps, rs) }
 }
 
-fn place_k1(tys: Nat → Type, cx: PCx(tys), f: Func) → Option<Routine> {
-    match PSlot::many(tys, cx.strs, f.sig.params, 0) { None => None, Some(ps) => place_k2(tys, cx, f, ps) }
+fn place_k1(tys: Nat → Type, cx: PCx(tys), f: Func, base: Nat) → Option<Routine> {
+    match PSlot::many(tys, cx.strs, f.sig.params, base) { None => None, Some(ps) => place_k2(tys, cx, f, ps) }
 }
 
-theorem place_unfold(tys: Nat → Type, cx: PCx(tys), f: Func):
-    f.place(tys, cx) = (match f.sig.params.all_bit(λ (p: Param) => p.placed()) as λ _ => Option<Routine> { False => None, True => place_k1(tys, cx, f) })
+theorem place_unfold(tys: Nat → Type, cx: PCx(tys), f: Func, base: Nat):
+    f.place_at(tys, cx, base) = (match f.sig.params.all_bit(λ (p: Param) => p.placed()) as λ _ => Option<Routine> { False => None, True => place_k1(tys, cx, f, base) })
 {
     refl
 }
@@ -956,18 +956,18 @@ theorem bool_some<A>(b: Bool, k: Option<A>, x: A, e: (match b as λ _ => Option<
 }
 
 // `place` up to the parameters' and results' slots.
-record PlacedHead(tys: Nat → Type, cx: PCx(tys), f: Func, r: Routine) {
+record PlacedHead(tys: Nat → Type, cx: PCx(tys), f: Func, base: Nat, r: Routine) {
     placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True,
     ps: Pair<List<PSlot>, Nat>,
-    many: PSlot::many(tys, cx.strs, f.sig.params, 0) = Some(ps),
+    many: PSlot::many(tys, cx.strs, f.sig.params, base) = Some(ps),
     rs: Ids,
     fresh: PSlot::fresh_all(tys, cx.strs, f.sig.placed_codes(), ps.snd) = Some(rs),
     rest: place_k3(tys, cx, f, ps, rs) = Some(r),
 }
 
-theorem placed_head(tys: Nat → Type, cx: PCx(tys), f: Func, r: Routine, e: f.place(tys, cx) = Some(r)): PlacedHead(tys, cx, f, r) {
-    let b0 = bool_some(f.sig.params.all_bit(λ (p: Param) => p.placed()), place_k1(tys, cx, f), r, trans(sym(place_unfold(tys, cx, f)), e));
-    let s1 = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, 0), λ (ps: Pair<List<PSlot>, Nat>) => place_k2(tys, cx, f, ps), r, b0.right);
+theorem placed_head(tys: Nat → Type, cx: PCx(tys), f: Func, base: Nat, r: Routine, e: f.place_at(tys, cx, base) = Some(r)): PlacedHead(tys, cx, f, base, r) {
+    let b0 = bool_some(f.sig.params.all_bit(λ (p: Param) => p.placed()), place_k1(tys, cx, f, base), r, trans(sym(place_unfold(tys, cx, f, base)), e));
+    let s1 = Option::and_then_some(PSlot::many(tys, cx.strs, f.sig.params, base), λ (ps: Pair<List<PSlot>, Nat>) => place_k2(tys, cx, f, ps), r, b0.right);
     let s2 = Option::and_then_some(PSlot::fresh_all(tys, cx.strs, f.sig.placed_codes(), s1.witness.snd), λ (rs: Ids) => place_k3(tys, cx, f, s1.witness, rs), r, s1.proof.right);
     PlacedHead(placed := b0.left, ps := s1.witness, many := s1.proof.left, rs := s2.witness, fresh := s2.proof.left, rest := s2.proof.right)
 }
@@ -1989,7 +1989,7 @@ theorem ids_of_mem(ss: List<PSlot>): (t: Typed) → Mem(t, PSlot::ids_of(ss)) �
 
 // A straight routine: its body's path ends at a `Ret`.
 theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how),
-    f: Func, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), nj: body_jumps(f.body) = False,
+    f: Func, r: Routine, base: Nat, pl: f.place_at(tys, stage_cx(tys, strs, fns, prim, how), base) = Some(r), nj: body_jumps(f.body) = False,
     g: Nat, fg: fns(g) = f, call: Caller(tys), calls: Calls(), blocks: Blocks, fuel: Nat, lower: Lowers(tys, strs, fns, prim, how, call, blocks, calls, fuel),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
@@ -1998,22 +1998,22 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
     RoutineGoal(tys, strs, f.sig, r, blocks, calls, fuel, args, hb, io, inj, h, a)
 {
     let cx = stage_cx(tys, strs, fns, prim, how);
-    let ph = placed_head(tys, cx, f, r, pl);
+    let ph = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     let rs = ph.rs;
     let sg = straight_go(tys, cx, f, ps, rs, r, ph.rest, nj);
     let o = sg.witness;
     let rr = fresh_all_range(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh);
-    let rng = many_range(tys, strs, f.sig.params, 0, ps, ph.many);
+    let rng = many_range(tys, strs, f.sig.params, base, ps, ph.many);
     let act = Act(Value::lent(tys, f.sig.params, vs), h.len());
     let m = Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io);
-    let er = entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, 0, ps, ph.many, rs.next, rr.left, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+    let er = entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, base, ps, ph.many, rs.next, rr.left, vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
     let l = er.witness;
     let avoids: EnvAvoids(PEnv(f.sig.params.len(), ps.fst), ps.snd, rs.next) = λ k s e t mm => Inl((rng.right(k, s, e, t, mm)).right);
     let lv = leave_in_ret(rs, ps.snd, fresh_all_ascend(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh), rr);
     let bs = sim(call, calls, blocks, fuel, lower, act, g, f.sig, TRet(rs.ids), λ (_: List<Var>) => True, ps.snd, rs.next, lv, cong_fn(λ (ff: Func) => ff.sig, fg), ph.placed,
         place_fuel(f), f.body, PEnv(f.sig.params.len(), ps.fst), rs.next, o, sg.proof.left, inj, m, Config(l, hb, io), er.proof.right.left, Nat::le_refl(rs.next), avoids,
-        bs_entry_shape(tys, strs, f.sig, 0, ps, ph.many), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
+        bs_entry_shape(tys, strs, f.sig, base, ps, ph.many), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
         rets_true(f.body), a, ran);
     let c2 = bs.witness;
     j(sg.proof.right, λ q _ => RoutineGoal(tys, strs, f.sig, q, blocks, calls, fuel, args, hb, io, inj, h, a), match bs.proof.right {
@@ -2033,7 +2033,7 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
 
 // A loop whose answer is in its state's results part: its run, a level-2 run.
 theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
-    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), jumps: body_jumps(f.body) = True,
+    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, base: Nat, pl: f.place_at(tys, stage_cx(tys, strs, fns, prim, how), base) = Some(r), jumps: body_jumps(f.body) = True,
     nk: loop_kept(f) = None, blocks: Blocks, calls: Calls(), k: Nat,
     lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
@@ -2043,7 +2043,7 @@ theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a)
 {
     let cx = stage_cx(tys, strs, fns, prim, how);
-    have ph: PlacedHead(tys, cx, f, r) = placed_head(tys, cx, f, r, pl);
+    have ph: PlacedHead(tys, cx, f, base, r) = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     have lp: LoopPlaced(tys, cx, f, ps, r) = loop_placed(tys, cx, f, ps, ph.rs, r, ph.rest, jumps);
     have sp: NxSplit(tys, cx, f, ps, r, lp) = nx_split(tys, cx, f, ps, r, lp);
@@ -2053,8 +2053,8 @@ theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     let cells = Cell::args(tys, f.sig.params, vs);
     have er: Exists<Locals>(λ l => (bind_values(pids, args, Locals::empty()) = Some(l)) ∧
             (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), ps.fst), Mach(h, REnv(cells, Nil), io), Config(l, hb, io), ps.snd) ∧
-                ((u: Typed) → ((u.id < 0) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
-        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, 0, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+                ((u: Typed) → ((u.id < base) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
+        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, base, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
     let l0 = er.witness;
     have hr: Exists<List<x86_64_call_contract::Value>>(λ xs => (read_values(pids, l0) = Some(xs)) ∧ (values_lower(tys, strs, inj, h, (cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v)) = Some(xs))) =
         holds_read(tys, strs, inj, h, l0, ps.fst, cells ++ List::rev<Cell(tys)>(Nil), er.proof.right.left.holds, er.proof.right.left.good);
@@ -2062,7 +2062,7 @@ theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
         args_values(tys, vs, f.sig.params));
     have rp0: (read_values(pids, l0) = Some(args)) = trans(hr.proof.left, trans(sym(hr.proof.right), trans(cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, inj, h, y), cv), low)));
     have rzr: IdsRange(lp.zr, ps.snd) = fresh_all_range(tys, strs, loop_rcodes(f), ps.snd, lp.zr, lp.zr_eq);
-    have rps: ManyRange(ps, 0) = many_range(tys, strs, f.sig.params, 0, ps, ph.many);
+    have rps: ManyRange(ps, base) = many_range(tys, strs, f.sig.params, base, ps, ph.many);
     have zrun: Exists<Config>(λ c1 => (run_instrs(blocks, lp.zs, Config(l0, hb, io)) = Some(c1)) ∧ ((c1.memory = hb) ∧ ((c1.io = io) ∧
             ((u: Typed) → ((t: Typed) → Mem(t, lp.zr.ids) → ¬(u.id = t.id)) → c1.locals.read(u) = l0.read(u))))) =
         zeros_run(blocks, lp.zr.ids, lp.zs, lp.zs_eq, Config(l0, hb, io));
@@ -2581,7 +2581,7 @@ theorem many_len(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n: Nat) 
 
 // A loop answering its parameters at `ks`: its run, a level-2 run.
 theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
-    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), jumps: body_jumps(f.body) = True,
+    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, base: Nat, pl: f.place_at(tys, stage_cx(tys, strs, fns, prim, how), base) = Some(r), jumps: body_jumps(f.body) = True,
     ks: List<Nat>, kp: loop_kept(f) = Some(ks), blocks: Blocks, calls: Calls(), k: Nat,
     lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
@@ -2592,7 +2592,7 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
 {
     let cx = stage_cx(tys, strs, fns, prim, how);
     have kf: KeptFacts(f, ks) = kept_facts(f, ks, kp);
-    have ph: PlacedHead(tys, cx, f, r) = placed_head(tys, cx, f, r, pl);
+    have ph: PlacedHead(tys, cx, f, base, r) = placed_head(tys, cx, f, base, r, pl);
     let ps = ph.ps;
     have lp: LoopPlaced(tys, cx, f, ps, r) = loop_placed(tys, cx, f, ps, ph.rs, r, ph.rest, jumps);
     have sp: NxSplit(tys, cx, f, ps, r, lp) = nx_split(tys, cx, f, ps, r, lp);
@@ -2602,8 +2602,8 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     let cells = Cell::args(tys, f.sig.params, vs);
     have er: Exists<Locals>(λ l => (bind_values(pids, args, Locals::empty()) = Some(l)) ∧
             (StageRel(tys, strs, inj, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), PEnv(f.sig.params.len(), ps.fst), Mach(h, REnv(cells, Nil), io), Config(l, hb, io), ps.snd) ∧
-                ((u: Typed) → ((u.id < 0) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
-        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, 0, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
+                ((u: Typed) → ((u.id < base) ∨ (ps.snd <= u.id)) → l.read(u) = Locals::empty().read(u)))) =
+        entry_rel(tys, strs, inj, blocks, h, hb, io, hi, f.sig.params, ph.placed, base, ps, ph.many, ps.snd, Nat::le_refl(ps.snd), vs, args, low, fit, wl, ds, ra, cod, Locals::empty());
     let l0 = er.witness;
     have hr: Exists<List<x86_64_call_contract::Value>>(λ xs => (read_values(pids, l0) = Some(xs)) ∧ (values_lower(tys, strs, inj, h, (cells ++ List::rev<Cell(tys)>(Nil)).map(λ (c: Cell(tys)) => c.v)) = Some(xs))) =
         holds_read(tys, strs, inj, h, l0, ps.fst, cells ++ List::rev<Cell(tys)>(Nil), er.proof.right.left.holds, er.proof.right.left.good);
@@ -2611,7 +2611,7 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
         args_values(tys, vs, f.sig.params));
     have rp0: (read_values(pids, l0) = Some(args)) = trans(hr.proof.left, trans(sym(hr.proof.right), trans(cong_fn(λ (y: List<level2::Value(tys)>) => values_lower(tys, strs, inj, h, y), cv), low)));
     have rzr: IdsRange(lp.zr, ps.snd) = fresh_all_range(tys, strs, loop_rcodes(f), ps.snd, lp.zr, lp.zr_eq);
-    have rps: ManyRange(ps, 0) = many_range(tys, strs, f.sig.params, 0, ps, ph.many);
+    have rps: ManyRange(ps, base) = many_range(tys, strs, f.sig.params, base, ps, ph.many);
     have zrun: Exists<Config>(λ c1 => (run_instrs(blocks, lp.zs, Config(l0, hb, io)) = Some(c1)) ∧ ((c1.memory = hb) ∧ ((c1.io = io) ∧
             ((u: Typed) → ((t: Typed) → Mem(t, lp.zr.ids) → ¬(u.id = t.id)) → c1.locals.read(u) = l0.read(u))))) =
         zeros_run(blocks, lp.zr.ids, lp.zs, lp.zs_eq, Config(l0, hb, io));
@@ -2692,7 +2692,7 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
 // it done at fuel `k`, from related entries, is the routine's run at `k`
 // with the answers related.
 theorem routine_sound(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
-    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), blocks: Blocks, calls: Calls(), k: Nat,
+    f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, base: Nat, pl: f.place_at(tys, stage_cx(tys, strs, fns, prim, how), base) = Some(r), blocks: Blocks, calls: Calls(), k: Nat,
     lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
@@ -2701,11 +2701,11 @@ theorem routine_sound(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
     RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a)
 {
     match bj: body_jumps(f.body) as λ _ => RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a) {
-        False => routine_straight(tys, strs, fns, prim, how, sim, f, r, pl, bj, g, fg, Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower(k, Nat::le_refl(k)),
+        False => routine_straight(tys, strs, fns, prim, how, sim, f, r, base, pl, bj, g, fg, Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower(k, Nat::le_refl(k)),
             vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
         True => match kp: loop_kept(f) as λ _ => RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a) {
-            None => routine_loop(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, pl, bj, kp, blocks, calls, k, lower, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
-            Some(ks) => routine_kept(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, pl, bj, ks, kp, blocks, calls, k, lower, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
+            None => routine_loop(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, base, pl, bj, kp, blocks, calls, k, lower, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
+            Some(ks) => routine_kept(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, base, pl, bj, ks, kp, blocks, calls, k, lower, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
         },
     }
 }

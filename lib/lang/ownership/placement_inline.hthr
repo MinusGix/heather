@@ -147,15 +147,29 @@ theorem Routine::inline_ge(self r: Routine, passed, rets: List<Typed>, next: Nat
     inline_body_ge(r.parameters, r.body, r.results, passed, rets, next, p, h)
 }
 
+// A loop inlined at `next`: its routine placed from `next`, inlined.
+theorem inline_at_some(at: Nat → Option<Routine>, passed, rets: List<Typed>, next: Nat, p: Pair<bytes_level::Body, Nat>, h: inline_at(at, passed, rets, next) = Some(p)):
+    Exists<Routine>(λ r => (at(next) = Some(r)) ∧ (r.inline(passed, rets, next) = Some(p)))
+{
+    (match ha: at(next) as λ o => (match o as λ _ => Option<Pair<bytes_level::Body, Nat>> { None => None, Some(r) => r.inline(passed, rets, next) }) = Some(p) →
+            Exists<Routine>(λ r => (o = Some(r)) ∧ (r.inline(passed, rets, next) = Some(p))) {
+        None => λ f => absurd(f),
+        Some(r) => λ e => Exists(r, ⟨refl, e⟩),
+    })(h)
+}
+
 // What `call_tail` places: the environment it is given, the next id past.
 theorem call_tail_out(how: Callee, g: Nat, passed, rets: List<Typed>, env: PEnv, next: Nat, o: SOut, h: call_tail(how, g, passed, rets, env, next) = Some(o)):
     (o.env = env) ∧ (next <= o.next)
 {
     match hh: how {
         Plain => j(Option::some_inj(SOut(bytes_level::Call(g, passed, rets), env, next), o, h), λ x _ => (x.env = env) ∧ (next <= x.next), ⟨refl, Nat::le_refl(next)⟩),
-        Inline(r) => match hi: r.inline(passed, rets, next) {
+        Inline(at) => match hi: inline_at(at, passed, rets, next) {
             None => absurd(h),
-            Some(p) => j(Option::some_inj(SOut(p.fst, env, p.snd), o, h), λ x _ => (x.env = env) ∧ (next <= x.next), ⟨refl, r.inline_ge(passed, rets, next, p, hi)⟩),
+            Some(p) => {
+                let rx = inline_at_some(at, passed, rets, next, p, hi);
+                j(Option::some_inj(SOut(p.fst, env, p.snd), o, h), λ x _ => (x.env = env) ∧ (next <= x.next), ⟨refl, rx.witness.inline_ge(passed, rets, next, p, rx.proof.right)⟩)
+            },
         },
         Refused => absurd(h),
     }

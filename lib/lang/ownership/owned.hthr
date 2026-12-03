@@ -103,14 +103,6 @@ fn check_ok_with(ds: List<TypeDesc>, callees: List<Sig>, f: Func) → Bool {
 
 fn check_ok(ds: List<TypeDesc>, f: Func) → Bool { check_ok_with(ds, Nil, f) }
 
-fn place_prog(ds: List<TypeDesc>, f: Func) → Option<bytes_level::Program> {
-    place(schema_tys(), schema_strs(ds), λ _ => False, [f])
-}
-
-fn place_ok(ds: List<TypeDesc>, f: Func) → Bool {
-    (place_prog(ds, f)).is_some()
-}
-
 // A program: the reflected function first, then its callees (`Call(1 + k)`),
 // each checked against the program's signatures at its own index (a loop's
 // `Jump` calls itself there). `local` marks the functions whose bodies are
@@ -146,12 +138,50 @@ fn check_prog_ok(ds: List<TypeDesc>, fs: List<Func>, local: List<Bool>) → Bool
     match prog_refusal(ds, fs, local) { None => True, Some(_) => False }
 }
 
+// A loop function has no routine of its own (`place` inlines it where it is
+// called, `place_how`), so an entry that is a loop is called by an entry of
+// its signature at `g`. The call binds the loop's results, then the written
+// parameters' holders (the last bound is `Loc(0)`); the entry writes each
+// holder back to the argument it lent and ends it, then answers the results
+// and those arguments, as a reflected call does.
+fn loop_entry_backs(written: List<Nat>, at: Nat) → List<Stmt> {
+    match written {
+        Nil => Nil,
+        Cons(i, rest) => Cons(Back(Place(Arg(i), Nil), Loc(at)), Cons(Death(Place(Loc(at), Nil)), loop_entry_backs(rest, at.pred()))),
+    }
+}
+
+fn loop_entry(f: Func, g: Nat) → Func {
+    let r = f.sig.results.len();
+    let w = f.sig.written();
+    let n = r + w.len();
+    Func(f.sig, seq(Cons(Stmt::Call(g, (List::range(f.sig.params.len())).map(λ (i: Nat) => Arg(i)), n), loop_entry_backs(w, n.pred().sub(r))),
+        Ret((List::range(r)).map(λ (k: Nat) => Loc(n.pred().sub(k))) ++ w.map(λ (i: Nat) => Arg(i)))))
+}
+
+// The functions placed: as given, but an entry that is a loop moved past
+// the rest (its callees keep their indices) and called by `loop_entry`.
+fn program_fns(fs: List<Func>) → List<Func> {
+    match fs {
+        Nil => Nil,
+        Cons(f, rest) => match body_jumps(f.body) { True => Cons(loop_entry(f, fs.len()), rest ++ [f]), False => fs },
+    }
+}
+
 // The program placed: each loop inlined where it is called (`place_how`).
+// An entry that is a loop is placed as `program_fns` gives it, which is
+// not `place`'s answer for the functions as reflected.
 fn place_program(ds: List<TypeDesc>, fs: List<Func>) → Option<bytes_level::Program> {
-    place(schema_tys(), schema_strs(ds), λ _ => False, fs)
+    place(schema_tys(), schema_strs(ds), λ _ => False, program_fns(fs))
 }
 
 fn place_prog_ok(ds: List<TypeDesc>, fs: List<Func>) → Bool { (place_program(ds, fs)).is_some() }
+
+fn place_prog(ds: List<TypeDesc>, f: Func) → Option<bytes_level::Program> { place_program(ds, [f]) }
+
+fn place_ok(ds: List<TypeDesc>, f: Func) → Bool {
+    (place_prog(ds, f)).is_some()
+}
 
 // `xs[i] := v`, the surface's index assignment, on a list (the reflector
 // reads it as a write of element `i`).

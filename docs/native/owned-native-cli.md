@@ -145,12 +145,12 @@ The entry follows the bytes level's convention:
 - A sequence parameter is two words: its first element's address and its
   element count. A record parameter is its address, with fields packed in
   order. A word parameter is itself.
-- At most eight words. A lifted loop takes its function's words and its
-  own counter, so a loop in a function of eight words takes nine as
-  placed; `owned::place_program` then drops the words such a loop only
-  carries round (a sequence's length its pass never reads,
-  lib/lang/ownership/placement_trim.hthr), which is how `axpy` compiles.
-  A routine that reads more than eight words is refused at the plan.
+- At most eight words, for an entry or a called function. A loop is no
+  routine of its own: `place` inlines each call of a loop function into
+  its caller's routine as a `bytes_level::Loop` (`Callee::Inline`,
+  placement.hthr), so a loop's state stays in its caller's registers and
+  frame slots and passes no words. A routine that reads more than eight
+  words is refused at the plan.
 - The certificate's budget. Its `refl` theorems run the whole lowering
   and assembly in the kernel, and a program past a few small routines
   (`axpy` with its loop, `scale_add`'s five routines) runs out of fuel:

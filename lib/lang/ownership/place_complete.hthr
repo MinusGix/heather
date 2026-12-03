@@ -4748,7 +4748,7 @@ theorem pc_how_plain(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs:
         Zero => j(sym(jf), λ b _ => (match b as λ _ => Callee { False => Plain, True => Refused }) = Plain, refl),
         Succ(d0) => j(sym(jf), λ b _ => (match b as λ _ => Callee {
                 False => Plain,
-                True => match (func_at(fs, g)).place(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0))) as λ _ => Callee { None => Refused, Some(r) => Inline(r) },
+                True => Inline(λ (b2: Nat) => (func_at(fs, g)).place_at(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0)), b2)),
             }) = Plain, refl),
     }
 }

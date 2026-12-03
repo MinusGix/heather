@@ -39,10 +39,12 @@ fn routine_calls(r: Routine, blocks: Blocks, calls: Calls(), fb: Nat) → Calls(
     λ (_: Nat) (args: List<x86_64_call_contract::Value>) (hb: x86_64_memory_contract::Heap) (io: Io) => r.call(blocks, calls, fb, args, hb, io)
 }
 
-// Every call inlined: the routine inlined, run at fuel `fb` under the
-// body's calls, answers as level 2's call does.
+// Every call inlined: the routine inlined (placed from whatever first id
+// the call site gives), run at fuel `fb` under the body's calls, answers as
+// level 2's call does.
 fn InlineLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, calls: Calls(), fb: Nat) → Type {
-    (g: Nat) → (r: Routine) → prim(g) = False → how(g) = Inline(r) → CallLowerAt(tys, strs, fns, call, blocks, routine_calls(r, blocks, calls, fb), g)
+    (g: Nat) → (at: Nat → Option<Routine>) → (b: Nat) → (r: Routine) → prim(g) = False → how(g) = Inline(at) → at(b) = Some(r) →
+        CallLowerAt(tys, strs, fns, call, blocks, routine_calls(r, blocks, calls, fb), g)
 }
 
 // The calls answered at fuel `fb`: a plain call by the calls themselves,
@@ -76,28 +78,30 @@ fn InlineGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Calle
 
 theorem stage_inline(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, fb: Nat,
     il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb), g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut,
-    hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o), r: Routine, hw: how(g) = Inline(r),
+    hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o), at: Nat → Option<Routine>, hw: how(g) = Inline(at),
     act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)):
     InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb)
 {
     let cp = call_placed(tys, strs, fns, prim, how, g, xs, n, e, next, o, hp);
     let rets = PSlot::returned(cp.rs.fst, cp.ws.fst);
     let env = e.push_all(cp.rs.fst ++ cp.ws.fst);
-    have t1: ((r.inline(cp.passed, rets, cp.ws.snd)).map(λ (q: Pair<bytes_level::Body, Nat>) => SOut(q.fst, env, q.snd)) = Some(o)) =
+    have t1: ((inline_at(at, cp.passed, rets, cp.ws.snd)).map(λ (q: Pair<bytes_level::Body, Nat>) => SOut(q.fst, env, q.snd)) = Some(o)) =
         j(hw, λ h _ => call_tail(h, g, cp.passed, rets, env, cp.ws.snd) = Some(o), cp.tail);
     let ms = Option::map_split(t1);
     let pp = ms.witness;
-    let co = call_out(tys, strs, fns, prim, how, call, routine_calls(r, blocks, calls, fb), blocks, g, xs, n, e, next, o, cp, il(g, r, cp.np, hw), act, inj, m, c, rel);
+    let rx = inline_at_some(at, cp.passed, rets, cp.ws.snd, pp, ms.proof.left);
+    let r = rx.witness;
+    let co = call_out(tys, strs, fns, prim, how, call, routine_calls(r, blocks, calls, fb), blocks, g, xs, n, e, next, o, cp, il(g, at, cp.ws.snd, r, cp.np, hw, rx.proof.left), act, inj, m, c, rel);
     have goal: InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, pp.fst, env, pp.snd, inj, fb) = match co {
         Inl(hl) => Inl(hl),
         Inr(ex) => {
             let c2 = ex.proof.right.witness;
             let inj2 = ex.proof.right.proof.witness;
             let q = ex.proof.right.proof.proof;
-            let ir = inline_body_runs(r.parameters, r.body, r.results, cp.passed, rets, cp.ws.snd, pp, ms.proof.left, blocks, calls, fb, g, c, c2, q.left);
+            let ir = inline_body_runs(r.parameters, r.body, r.results, cp.passed, rets, cp.ws.snd, pp, rx.proof.right, blocks, calls, fb, g, c, c2, q.left);
             Inr(Exists(ex.witness, ⟨ex.proof.left, Exists(ir.c3, Exists(inj2, ⟨ir.ran,
                 step_to_widen(tys, strs, blocks, act, inj, m, c, next, env, cp.ws.snd, inj2, ex.witness, c2, q.right, ir.c3, ir.memory, ir.io, ir.agree, pp.snd,
-                    r.inline_ge(cp.passed, rets, cp.ws.snd, pp, ms.proof.left))⟩))⟩))
+                    r.inline_ge(cp.passed, rets, cp.ws.snd, pp, rx.proof.right))⟩))⟩))
         },
     };
     j(ms.proof.right, λ q _ => InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, q.code, q.env, q.next, inj, fb), goal)

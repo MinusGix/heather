@@ -40,9 +40,8 @@ planner stores one to a frame slot and loads it back where it is added.
 `byte_at` and `wide24` are refused, each with its reason. `wide24` keeps
 twenty-four words live at once, past the registers and the eight frame slots
 a routine has, and the planner's own report says so. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed; the
-three length words it only carries are dropped, so it takes six
-(lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
+`Nat`, a word of no fixed width. `axpy`'s loop is inlined into its routine,
+so it takes `axpy`'s eight words and no counter of its own. `axpy` and `scale_add` compile,
 but their certificates are past the kernel's budget for one `refl`, so
 they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
 
