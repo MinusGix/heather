@@ -130,7 +130,7 @@ fn why_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), sigs: Na
                     True => why_go(f, fr.rest, tys, strs, sigs, prim, outer, fr.env.push_all(os.map(λ x => e.get(x).unwrap_or(SWord(WNat)))), at),
                 },
             },
-            // A world statement is not in `place_complete`'s fragment (§28),
+            // A world statement is not in `place_complete`'s fragment (§3.4),
             // but `place` places it: walked past where it is placed.
             Do(Stmt::Sys(op), rest) => match why_sys(op, tys, strs, e) {
                 False => WhyAt(at, Some([4, at, 12, 0])),

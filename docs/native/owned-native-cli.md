@@ -9,7 +9,8 @@ System V `.s` file, or both, and checks a certificate first.
 Code: `crates/cli/src/owned.rs` (the driver: probe, reads, refusals,
 certificate) and `crates/cli/src/owned_image.rs` (the bytes around the
 program: ELF, harnesses, `.s` shim, argument encoding). Tests:
-`crates/cli/tests/native_owned.rs` over `examples/owned-native/kernels.hthr`.
+`crates/cli/tests/native_owned.rs` over `examples/owned-native/kernels.hthr`
+and the Linux I/O filters of `examples/owned-native/filters.hthr` (§6).
 
 ```
 heather compile-owned kernels.hthr ident_end --elf ident_end --arg 'str:foo bar' --arg 7 --arg 0
@@ -137,3 +138,43 @@ For the ELF that is Linux's main-thread stack (8 MiB by default). For the
 | record | its fields, `5,2` |
 
 A sequence's length word is its element count, passed automatically.
+
+## 6. Linux I/O: filters on real pipes
+
+An `owned fn` that calls `io::read`, `io::write` or `io::exit`
+(lib/lang/ownership/io.hthr, docs/language/ownership-design.md §3.4) is
+compiled like any other: each call is the bytes level's system call (or
+exit) in the ELF, so the program reads the process's real standard input
+and writes its real standard output. The world capability is an empty
+buffer (`--arg zeros:0`), and a buffer is pre-allocated by its argument
+(`zeros:4096`); a count past the buffer's length is cut to it.
+
+```
+heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+printf 'hello\n' | ./echo_once; echo $?          # hello, 0
+heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+./cat < input > copy                                 # byte for byte
+```
+
+- **Exit.** `io::exit(&mut w, c)` ends the process with `c`'s low byte
+  where it runs; a function that returns exits with its answer, as any
+  ELF here does.
+- **Tests.** A count is tested with a `Bool` (`k.eq_bit(0)`,
+  `n.unsigned_lt_bit(k)`); an `if` on a proposition about it is refused
+  (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
+  its count, so an answer past it is an errno, negated.
+- **Certificates.** `echo_once` (straight-line) is certified as in §2.
+  `cat` and `untab` loop, and their certificates run out of kernel fuel at
+  `<p>_lowered` (`issues/compile-owned-certificate-fuel-io.md`), so they
+  are built `--no-certify`: their bytes are the untrusted evaluator's
+  reading of the same placement, plan and lowering. Nothing in either
+  states the source function's I/O meaning
+  (`issues/owned-io-level2-world.md`).
+- **Not yet.** A program cannot allocate (`issues/owned-io-fresh-buffers.md`),
+  read its `argc`/`argv` (`issues/owned-io-argv.md`) or call a helper
+  `owned fn` (`issues/owned-callees-not-in-program.md`); `wc -c` is
+  blocked on those and on reflector limits (`issues/owned-io-wc-c.md`).
+
+`crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
+pipes bytes through each ELF and checks its standard output byte for
+byte and its exit status, a failed write (`/dev/full`) included.

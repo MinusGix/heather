@@ -30,3 +30,17 @@ certificate is written beside the output as `<stem>_certificate.hthr`.
 `byte_at` and `axpy` are refused, each with its reason. `byte_at` takes a
 `Nat`, a word of no fixed width. `axpy`'s loop would take nine words
 (issues/owned-lifted-loop-words-past-eight.md).
+
+`filters.hthr` holds Linux filters that read real standard input and write
+real standard output (`io::read`, `io::write`, `io::exit`;
+`docs/native/owned-native-cli.md` §6): `echo_once`, `cat` and `untab`.
+
+```sh
+heather compile-owned examples/owned-native/filters.hthr cat --elf cat \
+    --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+printf 'a\tb\n' | ./cat
+```
+
+`echo_once` is certified; the looping filters are built `--no-certify`
+until their certificates fit the kernel's budget
+(issues/compile-owned-certificate-fuel-io.md).

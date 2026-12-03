@@ -1197,7 +1197,7 @@ fn io_op(kind: Nat, xs: List<Var>) → Option<SysOp> {
     }
 }
 
-// An `io` call as a world statement (§28). The call's value (its `u64`
+// An `io` call as a world statement (§3.4). The call's value (its `u64`
 // answer) and its `.after`s (the world, and a read's buffer, which it
 // writes in place) are projections of one term, reflected once each: the
 // statement is emitted at the first and remembered by the call's text for

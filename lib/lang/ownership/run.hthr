@@ -39,7 +39,7 @@
 //   record does not have), which is where the accessors' preconditions
 //   (`RAccess`) bite at this level, since the meaning's reads are total.
 // - **A world statement** (`Sys`) is where level 2 stops: going, with the
-//   world so far. It does not run the world yet; the bytes level does (§28).
+//   world so far. It does not run the world yet; the bytes level does (§3.4).
 // - **Fuel.** The run of a function at a fuel runs its body with its calls
 //   at one less (`Run::calls`): out of fuel, a call is `Going` with the world
 //   so far.
@@ -382,7 +382,7 @@ fn Stmt::run(self s: Stmt, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
             }
         },
         // Level 2 stops at a world statement with the world so far: a prefix
-        // of the history the bytes level reaches, which runs it (§28).
+        // of the history the bytes level reaches, which runs it (§3.4).
         Sys(_) => Going(m.io),
     }
 }

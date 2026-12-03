@@ -4,12 +4,15 @@
 //! through the certified start code (their answers the exit status), as
 //! ELFs whose `--report` harness writes the buffers they wrote, and as `.s`
 //! files a C program links and calls with its own buffers against C
-//! references (docs/native/owned-native-cli.md).
+//! references (docs/native/owned-native-cli.md). The I/O filters
+//! (examples/owned-native/filters.hthr) read real standard input and write
+//! real standard output.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const KERNELS: &str = "examples/owned-native/kernels.hthr";
+const FILTERS: &str = "examples/owned-native/filters.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -20,15 +23,19 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn compile_owned(function: &str, args: &[&str]) -> Output {
+fn compile_owned(function: &str, args: &[&str]) -> Output { compile_owned_in(KERNELS, function, args) }
+
+fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-        .args(["compile-owned", KERNELS, function]).args(args)
+        .args(["compile-owned", file, function]).args(args)
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
         .output().unwrap()
 }
 
-fn compiled(function: &str, args: &[&str]) -> String {
-    let out = compile_owned(function, args);
+fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args) }
+
+fn compiled_in(file: &str, function: &str, args: &[&str]) -> String {
+    let out = compile_owned_in(file, function, args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     stdout
@@ -38,6 +45,28 @@ fn compiled(function: &str, args: &[&str]) -> String {
 fn run(binary: &Path) -> (Option<i32>, Vec<u8>) {
     let out = Command::new(binary).output().unwrap();
     (out.status.code(), out.stdout)
+}
+
+/// An ELF run with `input` piped to its standard input (fed from another
+/// thread, as a filter writes while it reads) and its standard output to
+/// `stdout` (piped back where `None`): its exit status and what it wrote.
+fn run_piped(binary: &Path, input: &[u8], stdout: Option<std::fs::File>) -> (Option<i32>, Vec<u8>) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let out = match stdout { Some(f) => Stdio::from(f), None => Stdio::piped() };
+    let mut child = Command::new(binary).stdin(Stdio::piped()).stdout(out).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let feeder = std::thread::spawn(move || { let _ = stdin.write_all(&input); });
+    let done = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    (done.status.code(), done.stdout)
+}
+
+/// Bytes with every value, tabs and newlines among them (a xorshift).
+fn noise(len: usize) -> Vec<u8> {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
 }
 
 fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
@@ -235,5 +264,42 @@ fn owned_kernels_refusals_name_their_reason() {
         for reason in reasons { assert!(stderr.contains(reason), "{function} {args:?}: missing `{reason}` in:\n{stderr}"); }
         assert!(!out_path.exists() && !dir.join("out_certificate.hthr").exists(), "{function}: wrote an output");
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The I/O filters as Linux programs: real standard input piped in, the
+// exact bytes on standard output and the exit status checked. `echo_once`
+// is certified; `cat` and `untab` loop, and their certificates outrun the
+// kernel's budget today (issues/compile-owned-certificate-fuel-io.md), so
+// they are built `--no-certify` (the same lowering, read by the untrusted
+// evaluator).
+#[test]
+fn owned_filters_read_stdin_and_write_stdout() {
+    let dir = scratch("filters");
+    let path = |name: &str| dir.join(name);
+    let echo = path("echo_once");
+    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:64"]);
+    assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
+    assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
+    // One read, cut to the buffer's 64 bytes.
+    let long = noise(200);
+    assert_eq!(run_piped(&echo, &long, None), (Some(0), long[..64].to_vec()));
+    assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
+
+    let cat = path("cat");
+    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:4096", "--arg", "4096", "--no-certify"]);
+    let input = noise(100_000);
+    assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
+    assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
+    // A failed write (no space left on the device) ends it with status 1.
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
+
+    let untab = path("untab");
+    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:1", "--no-certify"]);
+    assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
+    let input = noise(5_000);
+    let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
+    assert_eq!(run_piped(&untab, &input, None), (Some(0), want));
     std::fs::remove_dir_all(dir).unwrap();
 }

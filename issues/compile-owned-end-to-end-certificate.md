@@ -5,7 +5,7 @@ labels: [ownership,native,certificate]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 `heather compile-owned` (crates/cli/src/owned.rs, docs/native/owned-native-cli.md §2)
@@ -24,3 +24,7 @@ Wanted, once those are discharged: the certificate instantiates
 `prog_of_list`, so `compile-owned`'s output is certified against the
 `owned fn`'s source meaning, and `native_owned.rs` asserts the claim.
 Until then the certificate's header says the composition is outside it.
+
+## Log
+
+- 2026-12-03: - 2026-12-03: The I/O filters' certificates (cat, untab) run out of kernel fuel at `<p>_lowered`: [[compile-owned-certificate-fuel-io]].

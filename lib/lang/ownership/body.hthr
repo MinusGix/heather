@@ -62,7 +62,7 @@ inductive Mode { Reading, Writing }
 
 inductive Prim { PAdd, PSub, PMul }
 
-// A world statement (docs/language/ownership-design.md §28): the bytes
+// A world statement (docs/language/ownership-design.md §3.4): the bytes
 // level's `read`, `write` and `exit` (bytes_level's `SysCall` and `Exit`).
 // `fd`, `n` and `status` are `u64` words and `buf` a sequence of bytes; a
 // count is cut to `buf`'s length. Each binds a `u64` word: the count (or the
@@ -108,7 +108,7 @@ inductive Stmt {
     // A world statement. **The meaning does not speak of the world**: here it
     // binds the word zero (a `u64`), and level 2 stops at it with the world
     // so far (`run.hthr`), so no theorem reads past one; the bytes level runs
-    // it (§28).
+    // it (§3.4).
     Sys(op: SysOp),
 }
 

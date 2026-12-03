@@ -749,7 +749,7 @@ fn CSt::call(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig,
 
 // A measured function's call of an unmeasured one: refused (`WMeasure`).
 // A measured function's world statement too: a measured function is done
-// from its measure on, and level 2 stops at a world statement (§28).
+// from its measure on, and level 2 stops at a world statement (§3.4).
 fn Stmt::unmeasured(self st: Stmt, prim, meas: Nat → Bool, me: Nat) → Bool { match st { Call(g, _, _) => meas(me) && !prim(g) && !meas(g), Sys(_) => meas(me), _ => False } }
 
 // What a length read owes: at a bounded width that the length fits.
@@ -758,7 +758,7 @@ fn Residual::len_fits(p: Place, w: Width) → List<Residual> { match w { WNat =>
 // A world statement: its words read, and its buffer read (a write's) or
 // written (a read's) by a holder of an object it may write; it binds a plain
 // `u64`. What a read changes in the buffer is not recorded: level 2 stops at
-// the statement, so nothing past it is checked against the meaning (§28).
+// the statement, so nothing past it is checked against the meaning (§3.4).
 fn SysOp::verdict(self op: SysOp, tys: Nat → Type, strs: Strs(tys), s: CSt) → Option<List<Residual>> {
     match op {
         SRead(fd, buf, n) => s.read_vars(tys, strs, [fd, n]).and_then(λ rs => s.lvl(buf).and_then(λ l =>

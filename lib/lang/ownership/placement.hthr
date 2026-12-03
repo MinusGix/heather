@@ -82,7 +82,7 @@
 //   statement of the checker's code rule here would make `PlaceComplete`
 //   owe a lemma tying the two. Each is marked.
 //
-// - **A world statement** (§28) is the bytes level's system call or exit on
+// - **A world statement** (§3.4) is the bytes level's system call or exit on
 //   its words' ids and its buffer's reference, its count cut to the
 //   buffer's length; it binds a `u64` word, the call's result.
 //
@@ -594,7 +594,7 @@ fn PEnv::bytes_ids(tys: Nat → Type, strs: Strs(tys), self e: PEnv, x: Var) →
     }
 }
 
-// A world statement's code (§28): the bytes level's system call or exit.
+// A world statement's code (§3.4): the bytes level's system call or exit.
 // The count is cut to the buffer's length (the lesser of the two, at
 // `next + 2`, by a branch on their comparison at `next + 1`), so the window
 // lies in the buffer; the result is `next`.

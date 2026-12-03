@@ -1,4 +1,4 @@
-// Linux I/O for `owned fn`s (docs/language/ownership-design.md §28;
+// Linux I/O for `owned fn`s (docs/language/ownership-design.md §3.4;
 // docs/native/owned-native-cli.md §6): `io::read`, `io::write` and
 // `io::exit` on descriptors, `u64` counts and byte buffers. The reflector
 // (`owned.hthr`) turns each call into a world statement (`body::Sys`), which
@@ -33,7 +33,7 @@
 //   meaning (`body.hthr`) likewise gives every world statement the word
 //   zero. No theorem ties these bodies to a compiled program's I/O: level 2
 //   stops at a world statement and the bytes level runs it (`run.hthr`,
-//   §28), so what is proved of an I/O program is the bytes level's
+//   §3.4), so what is proved of an I/O program is the bytes level's
 //   certificate (issues/owned-io-level2-world.md).
 import bitvec;
 import list;
@@ -47,7 +47,7 @@ def World: Type = List<u8>;
 
 // What the world answers a call: a word that depends on the world (so that
 // no answer is a constant), zero in the pure reading. A route that sees
-// past `read` or `write` (an `if` on a proposition, today: §28) is left
+// past `read` or `write` (an `if` on a proposition, today: §3.4) is left
 // with this `match` on the world, which the reflector refuses, never with a
 // literal it would compile.
 fn answer(w: World) → u64 { match w { Nil => 0, Cons(_, _) => 0 } }

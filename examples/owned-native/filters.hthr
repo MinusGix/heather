@@ -1,11 +1,18 @@
 // Linux filters as `owned fn`s (lib/lang/ownership/io.hthr): each reads
 // real standard input and writes real standard output through a buffer the
-// caller passes, `n` bytes at a time, and answers its exit status.
-// `heather compile-owned` writes each as a static ELF
-// (docs/native/owned-native-cli.md §6), the world an empty buffer:
+// caller passes, and answers its exit status. `heather compile-owned`
+// writes each as a static ELF (docs/native/owned-native-cli.md §6), the
+// world an empty buffer:
 //
-//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096
+//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
 //     printf 'a\tb\n' | ./cat
+//
+// `echo_once`'s ELF is certified; the loops' certificates outrun the
+// kernel's budget today (issues/compile-owned-certificate-fuel-io.md), so
+// those are built `--no-certify`: their bytes are the untrusted
+// evaluator's reading of the same lowering.
 //
 // A read answers at most `n` bytes, so an answer past `n` is a failure (an
 // errno negated). The loops run until the input ends (`2^64 - 1` passes at
@@ -51,128 +58,41 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
     status
 }
 
-// The first `n` bytes' tabs to spaces, in place.
-owned fn tabs_to_spaces(buf: &mut List<u8>, n: u64) {
-    for i in 0..n {
-        if buf.nth(i.toNat()).unwrap_or(0) = 9 {
-            buf[i.toNat()] := 32;
-        }
-    }
-}
-
-// `expand -t 1`: each tab of standard input becomes a space on standard
-// output.
-owned fn untab(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
+// `expand -t 1`, a byte at a time: each tab of standard input becomes a
+// space on standard output. The byte is written back whether or not it
+// changed (a write of `buf` under an `if` is refused when `buf` is used
+// after it: issues/owned-conditional-write-then-use.md).
+owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
     let mut status: u64 = 0;
     while 0 < left decreases left.toNat() {
-        let k: u64 = io::read(&mut w, 0, &mut buf, n);
-        if k.eq_bit(0) {
-            left := 0;
-        } else {
-            if n.unsigned_lt_bit(k) {
+        let k: u64 = io::read(&mut w, 0, &mut buf, 1);
+        if k.eq_bit(1) {
+            let b = buf.nth(0).unwrap_or(0);
+            buf[0] := if b = 9 { 32 } else { b };
+            let put = io::write(&mut w, 1, buf, 1);
+            if put.eq_bit(1) {
+                left := left - 1;
+            } else {
                 status := 1;
                 left := 0;
+            }
+        } else {
+            if k.eq_bit(0) {
+                left := 0;
             } else {
-                tabs_to_spaces(&mut buf, k);
-                let put = io::write(&mut w, 1, buf, k);
-                if put.eq_bit(k) {
-                    left := left - 1;
-                } else {
-                    status := 1;
-                    left := 0;
-                }
+                status := 1;
+                left := 0;
             }
         }
     }
     status
 }
 
-// How many decimal digits `v` takes (at most 19 are counted: a count of
-// bytes read stays below `10^19`).
-owned fn decimal_len(v: u64) → u64 {
-    let mut digits: u64 = 1;
-    let mut p: u64 = 10;
-    for j in 0..18 {
-        if p.unsigned_le_bit(v) {
-            digits := digits + 1;
-            p := p * 10;
-        }
-    }
-    digits
-}
-
-// `10^e`.
-owned fn pow10(e: u64) → u64 {
-    let mut q: u64 = 1;
-    for j in 0..e {
-        q := q * 10;
-    }
-    q
-}
-
-// The digit of `v` at `q` (`v < 10 * q`) as an ASCII byte.
-owned fn digit_at(v, q: u64) → u8 {
-    let mut c: u8 = 48;
-    let mut r: u64 = v;
-    for j in 0..9 {
-        if q.unsigned_le_bit(r) {
-            r := r - q;
-            c := c + 1;
-        }
-    }
-    c
-}
-
-// `v` less its digit at `q` times `q`.
-owned fn strip(v, q: u64) → u64 {
-    let mut r: u64 = v;
-    for j in 0..9 {
-        if q.unsigned_le_bit(r) {
-            r := r - q;
-        }
-    }
-    r
-}
-
-// `v` in decimal (`digits` of them, `decimal_len(v)`) at the start of
-// `buf`, then a newline. Each digit is found by subtracting its power of
-// ten (the owned arithmetic has no division), most significant first.
-owned fn spell(buf: &mut List<u8>, v, digits: u64) {
-    let mut rest: u64 = v;
-    let mut pos: u64 = digits;
-    while 0 < pos decreases pos.toNat() {
-        pos := pos - 1;
-        let q = pow10(pos);
-        let c = digit_at(rest, q);
-        rest := strip(rest, q);
-        buf[(digits - 1 - pos).toNat()] := c;
-    }
-    buf[digits.toNat()] := 10;
-}
-
-// `wc -c`: the bytes of standard input, counted, then written in decimal
-// with a newline.
-owned fn wc_c(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
-    let mut left: u64 = 18446744073709551615;
-    let mut total: u64 = 0;
-    let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
-        let k: u64 = io::read(&mut w, 0, &mut buf, n);
-        if k.eq_bit(0) {
-            left := 0;
-        } else {
-            if n.unsigned_lt_bit(k) {
-                status := 1;
-                left := 0;
-            } else {
-                total := total + k;
-                left := left - 1;
-            }
-        }
-    }
-    let digits = decimal_len(total);
-    spell(&mut buf, total, digits);
-    let put = io::write(&mut w, 1, buf, digits + 1);
-    if put.eq_bit(digits + 1) { status } else { 1 }
+// One read of standard input (up to `buf.len()` bytes) written back, then
+// the process ends with status 7 if the read found nothing, else 0.
+owned fn echo_once(w: &mut io::World, buf: &mut List<u8>) → u64 {
+    let k: u64 = io::read(&mut w, 0, &mut buf, 18446744073709551615);
+    let _ = io::write(&mut w, 1, buf, k);
+    if k.eq_bit(0) { io::exit(&mut w, 7) } else { io::exit(&mut w, 0) }
 }
