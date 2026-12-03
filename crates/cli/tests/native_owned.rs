@@ -27,10 +27,19 @@ fn compile_owned(function: &str, args: &[&str]) -> Output {
         .output().unwrap()
 }
 
+/// The kernels whose certificate is past the kernel's budget for one
+/// `refl` (issues/compile-owned-certificate-fuel.md): compiled with
+/// `--no-certify`, and their output says so.
+const UNCERTIFIED: [&str; 2] = ["axpy", "scale_add"];
+
 fn compiled(function: &str, args: &[&str]) -> String {
-    let out = compile_owned(function, args);
+    let uncertified = UNCERTIFIED.contains(&function);
+    let mut args = args.to_vec();
+    if uncertified { args.push("--no-certify"); }
+    let out = compile_owned(function, &args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout.contains("certificate: not checked (--no-certify)"), uncertified, "{function}: {stdout}");
     stdout
 }
 
@@ -159,7 +168,11 @@ fn owned_kernels_link_from_c() {
         let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
         assert!(stdout.contains(declaration), "{function}: {stdout}");
         let text = std::fs::read_to_string(&assembly).unwrap();
-        assert!(text.contains(&format!("# C: {declaration}")) && text.contains("_certificate.hthr; the System V shim around them is outside the proof"), "{text}");
+        let shim = match UNCERTIFIED.contains(&function) {
+            true => "NOT certified (--no-certify); the System V shim around them is outside the proof",
+            false => "_certificate.hthr; the System V shim around them is outside the proof",
+        };
+        assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
         objects.push(assembly);
     }
     let driver = dir.join("main.c");

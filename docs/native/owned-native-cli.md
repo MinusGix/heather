@@ -111,6 +111,11 @@ The entry follows the bytes level's convention:
   carries round (a sequence's length its pass never reads,
   lib/lang/ownership/placement_trim.hthr), which is how `axpy` compiles.
   A routine that reads more than eight words is refused at the plan.
+- The certificate's budget. Its `refl` theorems run the whole lowering
+  and assembly in the kernel, and a program past a few small routines
+  (`axpy` with its loop, `scale_add`'s five routines) runs out of fuel:
+  `compile-owned` refuses to write it unless given `--no-certify`
+  (issues/compile-owned-certificate-fuel.md).
 
 Everything around the certified bytes is plain Rust, outside the proof:
 

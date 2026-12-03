@@ -107,6 +107,8 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
 // placed (the function's eight and its counter), and the bytes level
 // passes eight: the loop routine drops the three length words it only
 // carries round (lib/lang/ownership/placement_trim.hthr), so it takes six.
+// Its certificate is past the kernel's budget: `--no-certify` for now
+// (issues/compile-owned-certificate-fuel.md).
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {
         let x = xs.nth(i.toNat()).unwrap_or(0);
@@ -124,7 +126,7 @@ owned fn scale(dst: &mut List<u64>, k, n: u64) {
 
 // `dst := k * dst + src` as two passes: a program of several functions
 // (this one, `scale` and `add_into64`, each with its loop), checked,
-// placed and compiled together.
+// placed and compiled together (uncertified, as `axpy`).
 owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
     scale(&mut dst, k, n);
     add_into64(&mut dst, src, n);

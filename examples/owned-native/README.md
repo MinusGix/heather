@@ -33,4 +33,6 @@ certificate is written beside the output as `<stem>_certificate.hthr`.
 `byte_at` is refused, with its reason: it takes a `Nat`, a word of no
 fixed width. `axpy`'s loop takes nine words as placed; the three length
 words it only carries are dropped, so it takes six
-(lib/lang/ownership/placement_trim.hthr).
+(lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
+but their certificates are past the kernel's budget for one `refl`, so
+they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
