@@ -63,8 +63,8 @@ use heather_kernel::term::{
     SubstTail, Term, Type, Withheld,
 };
 use heather_kernel::value::{
-    Elim, Env, Head, PiAnn, SigAnn, SumAnn, TmClo, TyClo, VNeTy, VNeutral, VSubst, VTail, VTy, Val,
-    VIWfSig, VMSig, ValueArena,
+    Elim, Env, Head, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VNeTy, VNeutral,
+    VSubst, VTail, VTy, Val, VIWfSig, VMSig, ValueArena,
 };
 
 /// Cases per seed stream. Five streams over `wt.rs`'s generator; the schedule
@@ -553,7 +553,12 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(tm, m2, gamma, d)
             }
             (
-                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }), fst, snd },
+                Val::Pair {
+                    ann: PairAnn::Components(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty })
+                        | PairAnn::Synthesized(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }),
+                    fst,
+                    snd,
+                },
                 Term::Pair {
                     fst_level: b1,
                     snd_level: b2,
@@ -573,68 +578,51 @@ impl<'a, 'v> Agree<'a, 'v> {
 
             // -- the checked spellings (docs/elaborator/intro-by-type-design.md) -------
             //
-            // `⊩` relates a value to the ch. 06 whnf of the term's
-            // **translation** `⌊·⌋`, which for these five forms means: erase
-            // the `@` to the component form at the whnf the typing derivation
-            // contains. The evaluator does exactly that, so the harness has
-            // to do it too — reduce `T` to its former here and relate the
-            // value's annotation closures to *its* components, which is the
-            // adequacy statement for these arms and not a weakening of it.
-            // An unannotated intro has no annotation on either side, so only
-            // the components are related.
-            (Val::Pair { ann: None, fst, snd }, Term::PairAt { ty: None, fst: f2, snd: s2 }) => {
+            // Checked introductions keep their annotation lazily as a `TyClo`
+            // without unfolding it during evaluation, matching `reduce.rs`.
+            (Val::Pair { ann: PairAnn::None, fst, snd }, Term::PairAt { ty: None, fst: f2, snd: s2 }) => {
                 self.lazy_tm(fst, f2, gamma, d)?;
                 self.lazy_tm(snd, s2, gamma, d)
             }
-            (Val::Inl { ann: None, val }, Term::InlAt { ty: None, val: v2 })
-            | (Val::Inr { ann: None, val }, Term::InrAt { ty: None, val: v2 }) => {
+            (Val::Inl { ann: SumAnnRef::None, val }, Term::InlAt { ty: None, val: v2 })
+            | (Val::Inr { ann: SumAnnRef::None, val }, Term::InrAt { ty: None, val: v2 }) => {
                 self.lazy_tm(val, v2, gamma, d)
             }
             (
-                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }), fst, snd },
+                Val::Pair { ann: PairAnn::Checked(a_ty), fst, snd },
                 Term::PairAt { ty: Some(ty), fst: f2, snd: s2 },
             ) => {
-                let Type::Sigma { fst_level: b1, snd_level: b2, fst: ft2, snd: st2 } =
-                    whnf_type_delta(ty, gamma, self.defs, FUEL)
-                        .map_err(|_| "pair@ annotation exhausted fuel".to_string())?
-                else {
-                    return bad("pair@ annotation is not a Σ");
-                };
-                self.lev(a1, &b1, "pair@ fst level")?;
-                self.lev(a2, &b2, "pair@ snd level")?;
-                self.lazy_ty(fst_ty, &ft2, gamma, d)?;
-                self.under_ty(snd_ty, &st2, gamma, 1, d)?;
+                self.lazy_ty(a_ty, ty, gamma, d)?;
                 self.lazy_tm(fst, f2, gamma, d)?;
                 self.lazy_tm(snd, s2, gamma, d)
             }
             (
-                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
+                Val::Inl { ann: SumAnnRef::Checked(a_ty), val },
                 Term::InlAt { ty: Some(ty), val: v2 },
             )
             | (
-                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
+                Val::Inr { ann: SumAnnRef::Checked(a_ty), val },
                 Term::InrAt { ty: Some(ty), val: v2 },
             ) => {
-                let Type::Sum { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2 } =
-                    whnf_type_delta(ty, gamma, self.defs, FUEL)
-                        .map_err(|_| "inj@ annotation exhausted fuel".to_string())?
-                else {
-                    return bad("inj@ annotation is not a sum");
-                };
-                self.lev(a1, &b1, "inj@ lhs level")?;
-                self.lev(a2, &b2, "inj@ rhs level")?;
-                self.lazy_ty(lhs, &l2, gamma, d)?;
-                self.lazy_ty(rhs, &r2, gamma, d)?;
+                self.lazy_ty(a_ty, ty, gamma, d)?;
                 self.lazy_tm(val, v2, gamma, d)
             }
 
             (Val::Triv { level: a }, Term::Triv { level: b }) => self.lev(a, b, "⟨⟩ level"),
             (
-                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
+                Val::Inl {
+                    ann: SumAnnRef::Components(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs })
+                        | SumAnnRef::Synthesized(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }),
+                    val,
+                },
                 Term::Inl { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2, val: v2 },
             )
             | (
-                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
+                Val::Inr {
+                    ann: SumAnnRef::Components(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs })
+                        | SumAnnRef::Synthesized(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }),
+                    val,
+                },
                 Term::Inr { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2, val: v2 },
             ) => {
                 self.lev(a1, b1, "inj lhs level")?;

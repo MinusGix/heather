@@ -376,11 +376,6 @@ pub struct ValueArena<'v> {
     /// the query, and alive by the same argument as `transducers`' keys.
     closed_values: RefCell<PtrMap<CloId, &'v Val<'v>>>,
     closed_any: Cell<bool>,
-    /// The former a closed type annotation unfolds to, by the annotation's
-    /// syntax ([`ValueArena::memo_former`]). The entry holds the syntax, so
-    /// the address it is keyed on stays that annotation's.
-    closed_formers: RefCell<PtrMap<(usize, u32, u32), (Rc<Type>, &'v VTy<'v>)>>,
-    former_any: Cell<bool>,
     /// Whether each element type satisfies the bit criterion, and with what
     /// injections (`docs/kernel/native-bitvector-values-design.md` §3.1), by the
     /// element closure's identity. Decided once per type, beside the fold
@@ -950,8 +945,6 @@ impl<'v> ValueArena<'v> {
             probe_depth: Cell::new(0),
             closed_values: RefCell::new(PtrMap::default()),
             closed_any: Cell::new(false),
-            closed_formers: RefCell::new(PtrMap::default()),
-            former_any: Cell::new(false),
             bit_types: RefCell::new(PtrMap::default()),
             bit_tys: Region::new(),
             transducers: RefCell::new(PtrMap::default()),
@@ -990,8 +983,6 @@ impl<'v> ValueArena<'v> {
                 probe_depth: Cell::new(0),
                 closed_values: RefCell::new(PtrMap::default()),
                 closed_any: Cell::new(false),
-                closed_formers: RefCell::new(PtrMap::default()),
-                former_any: Cell::new(false),
                 bit_types: RefCell::new(PtrMap::default()),
                 bit_tys: Region::new(),
                 transducers: RefCell::new(PtrMap::default()),
@@ -1338,32 +1329,6 @@ impl<'v> ValueArena<'v> {
     /// at every constructor a computation builds. The same argument as
     /// [`ValueArena::memo_closed`]: a closed type denotes one former
     /// wherever it is read.
-    #[inline]
-    pub(crate) fn memo_former(&self, ty: &Rc<Type>, env: &Env<'v>) -> Option<&'v VTy<'v>> {
-        if !self.former_any.get() {
-            return None;
-        }
-        let key = Self::former_key(ty, env)?;
-        self.closed_formers.borrow().get(&key).map(|(_, former)| *former)
-    }
-
-    #[inline]
-    pub(crate) fn cache_former(&self, ty: &Rc<Type>, env: &Env<'v>, former: &'v VTy<'v>) {
-        if let Some(key) = Self::former_key(ty, env) {
-            self.former_any.set(true);
-            self.closed_formers.borrow_mut().entry(key).or_insert_with(|| (Rc::clone(ty), former));
-        }
-    }
-
-    /// [`TmClo::closed_ident`] for an annotation that has no closure yet.
-    fn former_key(ty: &Rc<Type>, env: &Env<'v>) -> Option<(usize, u32, u32)> {
-        let used = crate::bounds::type_local_use(ty);
-        (used.bound == 0).then(|| {
-            let len = if used.has_wk { env.len() } else { 0 };
-            (Rc::as_ptr(ty) as usize, len, env.gshift())
-        })
-    }
-
     fn closed_key(clo: &TmClo<'v>) -> Option<CloId> {
         match clo {
             TmClo::Syn { body, .. }
@@ -2075,23 +2040,22 @@ pub enum Val<'v> {
         tm: &'v TmClo<'v>,
     },
     Pair {
-        /// `None` for an unannotated `pair@(a; b)` — the spelling the
-        /// elaborator writes at every inner layer of a constructor value
-        /// (design §2.1, §3.8). Stored behind an arena pointer so `Val` stays
-        /// within 56 bytes while carrying [`PairOrigin`] for readback.
-        ann: Option<&'v SigAnn<'v>>,
+        /// Annotation on a pair value: unannotated (`pair@(a; b)`), lazy
+        /// checked type (`pair@(T; a; b)` — never unfolded during evaluation),
+        /// explicit component form (`pair(S; T; a; b)`), or machine-synthesized.
+        ann: PairAnn<'v>,
         fst: &'v TmClo<'v>,
         snd: &'v TmClo<'v>,
     },
     Triv { level: Level },
     Inl {
-        /// `None` for an unannotated `inl@(a)`; see [`Val::Pair`].
-        ann: Option<&'v SumAnn<'v>>,
+        /// Annotation on a left injection; see [`Val::Pair`].
+        ann: SumAnnRef<'v>,
         val: &'v TmClo<'v>,
     },
     Inr {
-        /// `None` for an unannotated `inr@(b)`; see [`Val::Pair`].
-        ann: Option<&'v SumAnn<'v>>,
+        /// Annotation on a right injection; see [`Val::Pair`].
+        ann: SumAnnRef<'v>,
         val: &'v TmClo<'v>,
     },
     Sup {
@@ -2273,12 +2237,11 @@ impl<'v> Val<'v> {
             ),
         };
         Val::Pair {
-            ann: Some(arena.sig_ann(SigAnn {
+            ann: PairAnn::Synthesized(arena.sig_ann(SigAnn {
                 fst_level: level.clone(),
                 snd_level: level.clone(),
                 fst_ty: ty.elem,
                 snd_ty: arena.ty_vec(level.clone(), ty.elem, rest_len),
-                origin: PairOrigin::Synthesized,
             })),
             fst: head,
             snd: rest,
@@ -2403,21 +2366,20 @@ impl<'v> Iterator for ElimSpineIter<'v> {
 /// state and not a convention about which of four are `None`, and so that
 /// `Option<SigAnn>` rides in the reference's niche and costs `Val` no
 /// size.
-/// Which syntactic form produced a [`SigAnn`] on a [`Val::Pair`].
-/// Lets the elaborator's readback (`crates/elab/src/readback.rs`) reproduce
-/// the exact weak-head reduct of `reduce::whnf_term_delta` without falling
-/// back to small-step substitution reduction
-/// (`issues/small-step-reducer-on-computed-terms.md`).
+/// Lazy annotation carried on [`Val::Pair`]. Checked introductions
+/// (`pair@(T; a; b)`) store `T` unreduced as a [`TyClo`] rather than forcing
+/// `El`/`Vec`/`Sigma` decoding during term evaluation
+/// (`issues/kernel-word-op-interpretive-cost.md`).
 #[derive(Clone, Copy)]
-pub enum PairOrigin<'v> {
-    /// From `Term::Pair { fst_level, snd_level, fst_ty, snd_ty, .. }`.
-    Components,
-    /// From `Term::PairAt { ty: Some(ty), .. }`: holds the unreduced type
-    /// annotation closure.
+pub enum PairAnn<'v> {
+    /// Unannotated `pair@(a; b)`.
+    None,
+    /// Explicit component spelling `pair(x:S.T; a; b)`.
+    Components(&'v SigAnn<'v>),
+    /// Checked spelling `pair@(T; a; b)`: unreduced type closure.
     Checked(&'v TyClo<'v>),
-    /// Synthesized by the machine (e.g. `BitRun::unfold`, `Nat` runs, or
-    /// `Elim::Fst`/`Elim::Snd`): not a written pair syntax node.
-    Synthesized,
+    /// Synthesized by the machine (e.g. `BitRun::unfold`, `Nat` runs).
+    Synthesized(&'v SigAnn<'v>),
 }
 
 #[derive(Clone)]
@@ -2426,7 +2388,6 @@ pub struct SigAnn<'v> {
     pub snd_level: Level,
     pub fst_ty: &'v TyClo<'v>,
     pub snd_ty: &'v TyClo<'v>,
-    pub origin: PairOrigin<'v>,
 }
 
 /// An `IWf` signature as a value carries it ([`VTy::IWf`], [`Val::Supi`],
@@ -2502,17 +2463,17 @@ pub struct VCorec<'v> {
     pub env: Env<'v>,
 }
 
-/// A sum's annotation as a value carries; see [`SigAnn`].
-/// Which syntactic form produced a [`SumAnn`] on a [`Val::Inl`]/[`Val::Inr`];
-/// see [`PairOrigin`].
+/// Lazy annotation carried on [`Val::Inl`]/[`Val::Inr`]; see [`PairAnn`].
 #[derive(Clone, Copy)]
-pub enum SumOrigin<'v> {
-    /// From `Term::Inl` / `Term::Inr`.
-    Components,
-    /// From `Term::InlAt { ty: Some(ty), .. }` / `Term::InrAt { ty: Some(ty), .. }`.
+pub enum SumAnnRef<'v> {
+    /// Unannotated `inl@(a)` / `inr@(b)`.
+    None,
+    /// Explicit component spelling `inl(L; R; a)` / `inr(L; R; b)`.
+    Components(&'v SumAnn<'v>),
+    /// Checked spelling `inl@(T; a)` / `inr@(T; b)`: unreduced type closure.
     Checked(&'v TyClo<'v>),
     /// Synthesized by the machine (e.g. bit injections in `eval/bits.rs`).
-    Synthesized,
+    Synthesized(&'v SumAnn<'v>),
 }
 
 #[derive(Clone)]
@@ -2521,7 +2482,6 @@ pub struct SumAnn<'v> {
     pub rhs_level: Level,
     pub lhs: &'v TyClo<'v>,
     pub rhs: &'v TyClo<'v>,
-    pub origin: SumOrigin<'v>,
 }
 
 /// A Π's annotation as an application elimination carries; see

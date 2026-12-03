@@ -51,7 +51,7 @@ use crate::value::transducer::{
     scale, ArgMode, Datum, EnumVal, NatRead, Output, ReadElim, Transducer, TABLE_CAP,
 };
 use crate::value::{
-    BitTy, Elim, Env, Head, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo, VTy, Val,
+    BitTy, Elim, Env, Head, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VTy, Val,
     BIT_RUN_WIDTH_CAP,
 };
 
@@ -784,12 +784,11 @@ impl<'a, 'v> Eval<'a, 'v> {
             _ => return Ok(None),
         };
         let inner = self.vclo(self.arena.val(Val::Pair {
-            ann: Some(self.arena.sig_ann(SigAnn {
+            ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
                 fst_level: at.level.clone(),
                 snd_level: at.level.clone(),
                 fst_ty: at.elem,
                 snd_ty: self.arena.ty_vec(at.level.clone(), at.elem, pred),
-                origin: PairOrigin::Synthesized,
             })),
             fst: if bit { bt.one } else { bt.zero },
             snd: tail,
@@ -982,12 +981,11 @@ impl<'a, 'v> Eval<'a, 'v> {
             }
         };
         Ok(Some(self.vclo(self.arena.val(Val::Pair {
-            ann: Some(self.arena.sig_ann(SigAnn {
+            ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
                 fst_level,
                 snd_level,
                 fst_ty: fst,
                 snd_ty: snd,
-                origin: PairOrigin::Synthesized,
             })),
             fst: head,
             snd: tail,
@@ -1039,7 +1037,6 @@ impl<'a, 'v> Eval<'a, 'v> {
                     snd_level: snd_level.clone(),
                     fst_ty,
                     snd_ty,
-                    origin: PairOrigin::Synthesized,
                 }),
             };
             let next_ty = match step {
@@ -1053,13 +1050,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             let elim = match step {
                 Proj::Fst => fst_elim,
                 Proj::Snd => Elim::Snd {
-                    ann: Some(SigAnn {
-                        fst_level,
-                        snd_level,
-                        fst_ty,
-                        snd_ty,
-                        origin: PairOrigin::Synthesized,
-                    }),
+                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
                 },
             };
             cur = self.arena.tm(TmClo::elim(cur, self.arena.elim_cell(elim)));
@@ -1153,12 +1144,11 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let Some(val) = self.enum_value(if right { rhs } else { lhs }, v)? else {
                     return Ok(None);
                 };
-                let ann = Some(self.arena.sum_ann(SumAnn {
+                let ann = SumAnnRef::Synthesized(self.arena.sum_ann(SumAnn {
                     lhs_level,
                     rhs_level,
                     lhs,
                     rhs,
-                    origin: SumOrigin::Synthesized,
                 }));
                 Some(self.vclo(self.arena.val(if right {
                     Val::Inr { ann, val }
@@ -1174,12 +1164,11 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let rest = self.arena.ty(TyClo::val(rest));
                 let Some(tail) = self.enum_value(rest, b)? else { return Ok(None) };
                 Some(self.vclo(self.arena.val(Val::Pair {
-                    ann: Some(self.arena.sig_ann(SigAnn {
+                    ann: PairAnn::Synthesized(self.arena.sig_ann(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty,
                         snd_ty,
-                        origin: PairOrigin::Synthesized,
                     })),
                     fst: head,
                     snd: tail,
