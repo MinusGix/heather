@@ -580,6 +580,10 @@ record LetBind { id: Nat, written: List<AVar>, wshapes: List<Shape>, var: AVar, 
 // holding its fields (`Loop::steps`' pass reads `t.i`, `t.acc`).
 record Alias { id: Nat, vars: List<Var>, shapes: List<Shape> }
 
+// A lifted loop's call already reflected, by its spelling (`render`), and
+// the variables holding its parts.
+record LoopSeen { key: String, parts: List<AVar>, shapes: List<Shape>, shape: Shape }
+
 record REnv {
     args: List<BLocal>,
     locs: List<BLocal>,
@@ -592,26 +596,33 @@ record REnv {
     lets: List<LetBind>,
     alias: List<Alias>,
     sub: Sub(),
+    // The lifted loops' calls reflected on this path, by spelling
+    // (`reflect_lifted_call`).
+    loops: List<LoopSeen>,
 }
 
 fn REnv::start(args: List<BLocal>, callees: List<Unit>, tbl: List<TypeEntry>, ih: Option<Nat>, me_ret: Option<Shape>, me_nret: Nat, sub: Sub()) → REnv {
-    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, sub)
+    REnv(args, Nil, Nil, callees, tbl, ih, me_ret, me_nret, Nil, Nil, sub, Nil)
+}
+
+fn REnv::with_loops(self e: REnv, ls: List<LoopSeen>) → REnv {
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, ls)
 }
 
 fn REnv::with_items(self e: REnv, items: List<Item>) → REnv {
-    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, items, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, e.loops)
 }
 
 fn REnv::with_callees(self e: REnv, cs: List<Unit>) → REnv {
-    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, cs, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, e.loops)
 }
 
 fn REnv::with_lets(self e: REnv, m: List<LetBind>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, m, e.alias, e.sub, e.loops)
 }
 
 fn REnv::item(self e: REnv, it: Item) → REnv {
-    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, Cons(it, e.stmts), e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, e.loops)
 }
 
 // The body emitted so far, then `last`.
@@ -643,7 +654,7 @@ fn REnv::lookup(self e: REnv, id: Nat) → Option<Var> {
 }
 
 fn REnv::push(self e: REnv, sh: Shape) → REnv {
-    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, Cons(BLocal(None, sh), e.locs), e.stmts, e.callees, e.tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, e.loops)
 }
 
 fn REnv::emit(self e: REnv, st: Stmt, sh: Shape) → REnv { e.item(IStmt(st)).push(sh) }
@@ -653,11 +664,11 @@ fn REnv::emit_void(self e: REnv, st: Stmt) → REnv { e.item(IStmt(st)) }
 // `emit`, the value bound to the source local `id` (a `for` step's element).
 fn REnv::emit_as(self e: REnv, st: Stmt, sh: Shape, id: Nat) → REnv {
     let e1 = e.item(IStmt(st));
-    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.sub)
+    REnv(e1.args, Cons(BLocal(Some(id), sh), e1.locs), e1.stmts, e1.callees, e1.tbl, e1.ih, e1.me_ret, e1.me_nret, e1.lets, e1.alias, e1.sub, e1.loops)
 }
 
 fn REnv::with_tbl(self e: REnv, tbl: List<TypeEntry>) → REnv {
-    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub)
+    REnv(e.args, e.locs, e.stmts, e.callees, tbl, e.ih, e.me_ret, e.me_nret, e.lets, e.alias, e.sub, e.loops)
 }
 
 fn REnv::push_shapes(self e: REnv, shs: List<Shape>) → REnv {
@@ -3177,14 +3188,43 @@ fn plain_terms(fuel: Nat, e: REnv, hs: List<Handle>) → Tac<Bool> {
 }
 
 // A call of a lifted loop: the loop reflected as a callee, then called.
+fn find_loop_seen(ms: List<LoopSeen>, key: String) → Option<LoopSeen> {
+    match ms { Nil => None, Cons(m, rest) => match str_same(m.key, key) { True => Some(m), False => find_loop_seen(rest, key) } }
+}
+
+// A loop's call (a lifted loop, `f#run(…)`, or a loop over words,
+// `Loop::steps(…)`), reflected once on a path: where a `let` the elaborator
+// kept as an alias reads it again (each field of its state read,
+// `.buf(f#run(…))`, `.s(f#run(…))`), the parts already bound are read back
+// rather than the loop run, and its writes done, once per read. A call
+// reflected in an `if`'s arm is not seen after the join, whose environment
+// is the one before the arms.
+fn loop_seen_or(e: REnv, h: Handle, k: REnv → Tac<ReflectedVal>) → Tac<ReflectedVal> {
+    let key <- render(h);
+    match find_loop_seen(e.loops, key) {
+        Some(m) => {
+            let nl = e.locs.len();
+            pure(rv_parts(e, m.shape, m.parts.map(λ a => a.var(nl)), m.shapes))
+        },
+        None => {
+            let rv <- k(e);
+            let nl = rv.env.locs.len();
+            let vs = match rv.parts { Nil => [rv.var], Cons(_, _) => rv.parts };
+            let shs = match rv.parts { Nil => [rv.shape], Cons(_, _) => rv.pshapes };
+            let seen = LoopSeen(key, vs.map(λ v => avar_of(v, nl)), shs, rv.shape);
+            pure(ReflectedVal(rv.env.with_loops(Cons(seen, rv.env.loops)), rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes))
+        },
+    }
+}
+
 fn reflect_lifted_call(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, g: GlobalRef, gn: String, args: List<Handle>, h: Handle) → Tac<ReflectedVal> {
-    {
-            let lf <- reflect_lifted_loop(go, e.sub, fuel, e.callees, e.tbl, g, hash_to_colons(gn.chars), True);
-            let e1 = e.with_callees(lf.callees).with_tbl(lf.tbl);
-            let ra <- reflect_expr_args(go, e1, args.take(lf.sig.params.len()));
-            let co = emit_call(ra.env, lf.idx, lf.sig, ra.vars);
-            pure(rv_parts(co.env, lf.shape, loop_parts(lf.splain, co.results, co.written), lf.sshapes))
-        }
+    loop_seen_or(e, h, λ e0 => {
+        let lf <- reflect_lifted_loop(go, e0.sub, fuel, e0.callees, e0.tbl, g, hash_to_colons(gn.chars), True);
+        let e1 = e0.with_callees(lf.callees).with_tbl(lf.tbl);
+        let ra <- reflect_expr_args(go, e1, args.take(lf.sig.params.len()));
+        let co = emit_call(ra.env, lf.idx, lf.sig, ra.vars);
+        pure(rv_parts(co.env, lf.shape, loop_parts(lf.splain, co.results, co.written), lf.sshapes))
+    })
 }
 
 record Cap { local: BLocal, var: Var }
@@ -3514,7 +3554,7 @@ fn fold_call(h: Handle, bn: String, args: List<Handle>) → Tac<Option<FoldCall>
     }
 }
 
-fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, args: List<Handle>) → Tac<ReflectedVal> {
+fn reflect_steps_once(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, args: List<Handle>) → Tac<ReflectedVal> {
     match args.nth(1) {
           None => fail("`owned`: `Loop::steps` expects 3 arguments", []),
           Some(step_h) => match args.nth(2) {
@@ -3546,7 +3586,7 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
                                 let own_alias: List<Alias> = match multi { True => [Alias(ot.local.ref.id, svars, shs)], False => Nil };
                                 let alias = own_alias ++ sc.alias;
                                 let idx = 1 + eh.callees.len();
-                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, eh.sub);
+                                let lenv = REnv(caps.map(λ c => c.local) ++ sargs, Nil, Nil, eh.callees ++ [placeholder_unit()], si.tbl, None, None, 0, sc.lets, alias, eh.sub, Nil);
                                 let tv <- view(ot.body);
                                 match tv {
                                     HGlobal(_, tn, targs) => match targs {
@@ -3588,6 +3628,10 @@ fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Han
             },
           },
         }
+}
+
+fn reflect_steps_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, args: List<Handle>) → Tac<ReflectedVal> {
+    loop_seen_or(e, h, λ e0 => reflect_steps_once(go, e0, args))
 }
 
 // The loop of a `for x in xs`: a function of the program taking the step's
@@ -3640,7 +3684,7 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
                                         let i_ix = nc + 1 + ns;
                                         let largs = ofn.args.take(nc) ++ [BLocal(None, ix.shape)] ++ st_args ++ [BLocal(None, u64_s())];
                                         let idx = 1 + e.callees.len();
-                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, e.sub);
+                                        let lenv = REnv(largs, Nil, Nil, e.callees ++ [placeholder_unit()], tbl, None, None, 0, Nil, alias, e.sub, Nil);
                                         let e1 = lenv.emit(Stmt::Len(Place(Arg(nc), Nil), WBits(64)), u64_s());
                                         let rd = Stmt::Read(Place(Arg(nc), [SElem(Atom::Var(i_ix))]));
                                         let e2 = e1.with_items(Nil).emit_as(rd, el_local.shape, el_local.id.unwrap_or(0));

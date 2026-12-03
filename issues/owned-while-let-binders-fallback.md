@@ -1,5 +1,5 @@
 ---
-title: owned: a while loop makes the function's lets aliases, refusing a let-bound write after it
+title: "owned: after a loop with a state record, later lets reach the reflector substituted (a let-bound write after it is refused)"
 status: open
 labels: [ownership,io,elaborator]
 area: heather-in-heather
@@ -42,3 +42,7 @@ inside the digit loop's last pass (`if q.eq_bit(0) { … io::write … }`).
 Wanted: the binder lowering keeps binders in a function with a `while`
 (only the loop's own lifted function needs to see through the measure's
 `let`s), or the fallback keeps world/`&mut` calls bound.
+
+## Log
+
+- 2026-12-03: Narrowed (the title's guess was wrong: no fallback to aliases happens, `HEATHER_LET_REDEX_TRACE` reports none, and `statements::elaborate` does choose a binder for each later `let`). What the reflector meets is different: after a loop whose result is a state record (any `while`, or a `for` that assigns two or more words), the term under the loop's `let` binder (past its `__let_eq` λ) is no redex any more ("it is no application of a λ"): every later computational `let` arrives substituted. `owned fn q7(…) { let mut len = 1; let mut p = 10; for _i in 0..most { len := len + 1; p := p * 10; } let a: u64 = n + 5; …while… { s := s + a; buf[0] := 1; } s }` reaches the reflector as `q7#ret{w, .buf(q7#loop2_run(add(n, 5), …)), .s(q7#loop2_run(add(n, 5), …))}`, the same after a one-word `while`; after a one-word `for`, `a` stays a binder. The same loss refuses m6 above (the `let put = io::write(…)` after the `while` arrives substituted, so each part read is a separate call). Not yet found: where the term under the loop's binder is contracted (the redex construction, `HaveValue::redex`, is as designed; the second, alias-mode elaboration in the trace is only the family's `unfold` theorem). The reflector now reflects a loop's call once per path (`owned`'s `loop_seen_or`), so the duplicated loop no longer runs, and writes, once per field read; a `let`-bound world call after such a loop is still refused (m6).
