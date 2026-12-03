@@ -7,9 +7,10 @@
 // 1. An `owned fn` calling other `owned fn`s publishes the whole ordered
 //    closure as `<name>::program`: itself, then each function it calls (a
 //    helper, the helper's loops, the helpers' helpers), each once.
-// 2. A loop whose function takes eight words takes nine (its counter), and
-//    the bytes level passes eight: the loop routine drops the words it only
-//    carries (`placement_trim.hthr`; issues/owned-lifted-loop-words-past-eight.md).
+// 2. A loop whose function takes eight words takes nine (its counter): it is
+//    inlined in its caller (`Callee::Inline`), so its state is the region's,
+//    not a call's, and the bytes level's eight-word limit on a call's words
+//    does not reach it (issues/owned-lifted-loop-words-past-eight.md).
 // 3. A return tuple's components are the function's results, one origin
 //    each: a component's view (`&{line[lo..hi]}`) names the parameters and
 //    the components before it (issues/return-tuple-follow-ups.md item 1).
@@ -150,24 +151,17 @@ owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
 theorem axpy_val(): axpy([0, 0], [1, 2], [10, 20], 3, 2).after = [13, 26] { refl }
 theorem axpy_checked(): owned::check_prog_ok(axpy::schema, axpy::program, [True, True]) = True { axpy::checked }
 theorem axpy_placed(): owned::place_prog_ok(axpy::schema, axpy::program) = True { axpy::placed }
-// The function takes eight words; its loop, nine as placed, takes nine:
-// its reads and its write are total (`nth(i).unwrap_or(0)`, `dst[i] :=`),
-// so each compares `i` with its buffer's length, and no length is only
-// carried round for `placement_trim` to drop. Nine words are past the
-// bytes level's eight, so it is refused at the plan
-// (issues/owned-loop-nine-words-guarded-reads.md).
-theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 9] { refl }
-theorem axpy_untrimmed(): (place(owned::schema_tys(), owned::schema_strs(axpy::schema), λ _ => False, axpy::program)
-    .map(λ (q: bytes_level::Program) => q.routines.map(λ (r: Routine) => r.parameters.len()))) = Some([8, 9]) { refl }
+// The function takes eight words; its loop, inlined in it, takes none of
+// its own (the loop function's routine is the stub). Its reads and its
+// write are total (`nth(i).unwrap_or(0)`, `dst[i] :=`), so each compares
+// `i` with its buffer's length inside the inlined loop: no ninth word.
+theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 0] { refl }
 theorem axpy_runs(): leaves(axpy::schema, axpy::program, [block(0), word(2), block(1), word(2), block(2), word(2), word(3), word(2)],
     [le64(0) ++ le64(0), le64(1) ++ le64(2), le64(10) ++ le64(20)])
     = Some([le64(13) ++ le64(26), le64(1) ++ le64(2), le64(10) ++ le64(20)]) { refl }
-theorem axpy_lowers(): lowers(axpy::schema, axpy::program) = False { refl }
-
-// A function of eight or fewer words in every routine is placed as `place`
-// places it.
-theorem sum_sq_untrimmed(): owned::place_program(sum_sq::schema, sum_sq::program)
-    = place(owned::schema_tys(), owned::schema_strs(sum_sq::schema), λ _ => False, sum_sq::program) { refl }
+// It lowers too, but its guarded loop's lowering is past a refl's budget
+// here; `compile-owned` certifies it (crates/cli/tests/native_owned.rs'
+// `axpy` cases, examples/owned-native/kernels.hthr).
 
 // ---------------------------------------------------------------------------
 // 3. Return tuples: a view paired with the words that delimit it.

@@ -843,13 +843,27 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     let made = staging.defs.split_off(printed_len);
     let used = format!("{r}.scope()");
     let asked = format!("{r}.asked({rest})");
-    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), ids_past({used}.get(trivial)), ({fout}).emitted) = Some({out})"),
+    // The spare id as the probe found it, `ids_past(scope)`: the closing and
+    // the body's theorems state it as a numeral, and only the routine's own
+    // (`emit_of`, which walks the scope for `get_some` anyway) meets it by
+    // conversion. Computed in the closing as well, a long routine's scope
+    // walk put that one theorem past the kernel's budget (wc_c).
+    let spare = parts.spare;
+    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), {spare}, ({fout}).emitted) = Some({out})"),
         "refl".into());
     let body = staging.theorem(
-        format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, ids_past({used}.get(trivial)), {}, placement_body({rest}), {names}) = Some({out})",
+        format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}) = Some({out})",
             x.file),
-        format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, ids_past({used}.get(trivial)), {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
+        format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
             x.file));
+    // The spare id's numeral is the scope's (one walk, a stage of its
+    // own), and the body's theorem is moved along it to the form `emit_of`
+    // takes; left to conversion there, the kernel unfolds the emission
+    // instead.
+    let spared = staging.theorem(format!("ids_past({used}.get(trivial)) = {spare}"), "refl".into());
+    let at = |s: &str| format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {s}, {}, placement_body({rest}), {names}) = Some({out})",
+        x.file);
+    let body = staging.theorem(at(&format!("ids_past({used}.get(trivial))")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
     let proof = match guarded {
         false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), Some({out}), {body}())",
             x.file),

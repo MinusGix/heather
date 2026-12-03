@@ -539,8 +539,10 @@ impl<'a> Lift<'a> {
         (
             format!("{}#{step}", self.decl.name),
             format!("{}#{state}", self.decl.name),
-            format!("{}::{step}", self.decl.name),
-            format!("{}::{state}", self.decl.name),
+            // A loop inside a lifted loop's own function (`f#run`) is
+            // designed under `f::run`, a name a lookup resolves.
+            format!("{}::{step}", self.decl.name.replace('#', "::")),
+            format!("{}::{state}", self.decl.name.replace('#', "::")),
         )
     }
 
@@ -2464,7 +2466,9 @@ impl Lift<'_> {
                 let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
                 return self.lift_steps_over(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap, Some((r.name.clone(), r.ty.clone())));
             }
-            let lowered = self.lift_steps(span, body, &captures, &names, &tys, &bit, next, init, &counted, &gap)?;
+            // A loop inside is written first, as for the span's loop above.
+            let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
+            let lowered = self.lift_steps(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap)?;
             // The state's fields are read back by name; with no local but
             // the count, nothing reads it.
             return Ok((lowered.0, if vars.is_empty() { Shape::Single } else { Shape::Record }, None));

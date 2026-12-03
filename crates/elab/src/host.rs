@@ -3822,7 +3822,16 @@ impl Host<'_> {
     fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
-        let t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        let mut t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        // An unused alias's discard, `(λ _. λ b. b)(v)(rest)`
+        // (`statements::Discard::around`): `rest` is not under its binder,
+        // and `v` is dropped, so the redex is `rest`'s. Read through, rather
+        // than leaving `View` to contract the discard and, with it, every
+        // `let` redex at the head of `rest` (the state fields a loop's
+        // result leaves unread put one before the rest of a block).
+        while let Some(rest) = discarded(&t) {
+            t = rest;
+        }
         // A bound `let` with its equation, `(λ x. λ h. b)(v)(refl)`
         // (`statements::binder_of`): the `let`'s redex is the inner one, and
         // its body the λ that opens `x`, then `h`.
@@ -5823,6 +5832,16 @@ impl HostMut<'_> {
 }
 
 /// The name a prefix is written with: `P` of `P` or of `P(args)`.
+/// `(λ _. λ b. b)(v)(rest)`, a discarded value around `rest`
+/// (`statements::Discard::around`): `rest`.
+fn discarded(t: &Rc<Term>) -> Option<Rc<Term>> {
+    let (Term::App { fun, arg, .. } | Term::AppAt { fun, arg }) = &**t else { return None };
+    let (Term::App { fun: keep, .. } | Term::AppAt { fun: keep, .. }) = &**fun else { return None };
+    let Term::Lam { body, .. } = &**keep else { return None };
+    let Term::Lam { body: identity, .. } = &**body else { return None };
+    matches!(&**identity, Term::Var(LocalVar(0))).then(|| Rc::clone(arg))
+}
+
 fn prefix_name(generator: &Expr) -> String {
     use heather_syntax::ast::ExprKind;
     match &generator.kind {

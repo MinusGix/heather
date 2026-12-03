@@ -33,3 +33,8 @@ state its trace against the source.
 [[compile-owned-certificate-fuel]], [[owned-io-if-prop-sees-pure-answer]],
 [[owned-mut-word-loop-state]], [[owned-callees-not-in-program]],
 [[owned-io-wc-c]], [[owned-io-fresh-buffers]], [[owned-io-argv]].
+
+## Log
+
+- 2026-12-03: 2026-12-03: `io::World` is now `linux_world`'s `Io`, and `io::read` / `io::write` are the call put to that world (`landed`, `read_answer`, `write_answer` mirror the bytes level's `read_landed` / `write_landed`), so the source function has a real I/O meaning: io_tests' `echo_once_meaning` and `cat_meaning` run the `owned fn`s on `Io::of(World::piped(..))` and read `Io::sent`, agreeing with the bytes-level runs of the compiled programs on the same worlds. The world is erased from the published program (`owned`'s `erase_world`): no registers, no stack words, no `--arg zeros:0`. Still open here: level 2 stops at a world statement and the ownership meaning gives it the word zero, so no theorem yet ties the two runs; that is what remains of this issue.
+- 2026-12-03: Found on the way: [[io-world-while-needs-linux-world]], [[while-decreases-branch-assigned-measure]].

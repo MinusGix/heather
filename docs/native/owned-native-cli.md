@@ -186,14 +186,12 @@ The entry follows the bytes level's convention:
 - A sequence parameter is two words: its first element's address and its
   element count. A record parameter is its address, with fields packed in
   order. A word parameter is itself.
-- At most eight words. A lifted loop takes its function's words and its
-  own counter, so a loop in a function of eight words takes nine as
-  placed; `owned::place_program` then drops the words such a loop only
-  carries round (a sequence's length its pass never reads,
-  lib/lang/ownership/placement_trim.hthr). A routine that reads more
-  than eight words is refused at the plan, as `axpy` is: its guarded
-  reads read every length, so none of them can be dropped
-  (issues/owned-loop-nine-words-guarded-reads.md).
+- At most eight words, for an entry or a called function. A loop is no
+  routine of its own: `place` inlines each call of a loop function into
+  its caller's routine as a `bytes_level::Loop` (`Callee::Inline`,
+  placement.hthr), so a loop's state stays in its caller's registers and
+  frame slots and passes no words. A routine that reads more than eight
+  words is refused at the plan.
 - An `owned fn`'s own size. The certificate is staged (§2), so the
   programs it certifies are bounded by what an `owned fn` elaborates: a
   loop body of a dozen independent writes is past the 8 GiB rail before
@@ -260,14 +258,17 @@ An `owned fn` that calls `io::read`, `io::write` or `io::exit`
 (lib/lang/ownership/io.hthr, docs/language/ownership-design.md §3.4) is
 compiled like any other: each call is the bytes level's system call (or
 exit) in the ELF, so the program reads the process's real standard input
-and writes its real standard output. The world capability is an empty
-buffer (`--arg zeros:0`), and a buffer is pre-allocated by its argument
-(`zeros:4096`); a count past the buffer's length is cut to it.
+and writes its real standard output. The world (`io::World`, `linux_world`'s
+`Io`) is checked as an exclusive `&mut` loan like any written parameter,
+then erased from the published program (`owned`'s `erase_world`): it is
+no argument and takes no register or stack word. A buffer is
+pre-allocated by its argument (`zeros:4096`); a count past the buffer's
+length is cut to it.
 
 ```
-heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:64
 printf 'hello\n' | ./echo_once; echo $?          # hello, 0
-heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096
+heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
 ./cat < input > copy                                 # byte for byte
 ```
 
@@ -278,15 +279,17 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 
   `n.unsigned_lt_bit(k)`); an `if` on a proposition about it is refused
   (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
   its count, so an answer past it is an errno, negated.
-- **Certificates.** `echo_once`, `cat` and `untab` are certified as in
-  §2, the looping two routine by routine. Nothing in any of them states
-  the source function's I/O meaning (`issues/owned-io-level2-world.md`).
+- **Certificates.** `echo_once`, `cat`, `untab` and `wc_c` are certified
+  as in §2, the looping ones routine by routine. Nothing in any of them
+  states the source function's I/O meaning
+  (`issues/owned-io-level2-world.md`).
 - **Not yet.** A program cannot allocate (`issues/owned-io-fresh-buffers.md`),
   or read its `argc`/`argv` (`issues/owned-io-argv.md`). A helper `owned fn`
   that writes the buffer is reflected once per use of its result, so it can
   run twice (`issues/owned-callees-not-in-program.md`): `untab` works a byte
-  at a time instead. `wc -c` is blocked on reflector and planner limits
-  (`issues/owned-io-wc-c.md`).
+  at a time instead. A loop inside another loop's pass loses the outer
+  words it does not carry (`issues/owned-nested-loop-pass-words.md`):
+  `wc_c` (`wc -c`) writes its digits with three loops in a row.
 
 `crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
 pipes bytes through each ELF and checks its standard output byte for

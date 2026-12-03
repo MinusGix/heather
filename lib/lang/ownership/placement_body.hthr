@@ -27,6 +27,8 @@ import placement_seam;
 import placement_inject;
 import placement_stages;
 import placement_body_defs;
+import placement_inline;
+import placement_inline_stage;
 import bytes_memory;
 import bytes_level;
 import bytes_level_scope;
@@ -679,8 +681,10 @@ theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Na
                                 let wo = bs_written_slots(e, (cx.sigs(gi)).params, args, (cx.sigs(gi)).written(), rs.snd, ws, hw);
                                 let r1 = ro.left;
                                 let w1 = wo.left;
-                                j(Option::some_inj(SOut(bytes_level::Call(gi, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd), o, g), λ x _ => PlaceOk(e, next, x),
-                                    PlaceOk(grows := omega(r1, w1), from := bs_from_push_all(e, next, rs.fst ++ ws.fst, e, bs_from_self(e, next), λ s m => match bs_mem_append_or(rs.fst, ws.fst, s, m) {
+                                let ct = call_tail_out(cx.how(gi), gi, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd, o, g);
+                                let w2 = ct.right;
+                                PlaceOk(grows := omega(r1, w1, w2), from := j(sym(ct.left), λ x _ => EnvFrom(e, next, x),
+                                    bs_from_push_all(e, next, rs.fst ++ ws.fst, e, bs_from_self(e, next), λ s m => match bs_mem_append_or(rs.fst, ws.fst, s, m) {
                                         Inl(mr) => λ t mt => { let q = ro.right(s, mr, t.id, bs_mem_nids(s.ids, t, mt)); Inr(q.left) },
                                         Inr(mw) => λ t mt => bs_okid_mono(e, next, rs.snd, t.id, r1, wo.right(s, mw, t, mt)),
                                     })))
@@ -2003,9 +2007,10 @@ theorem bs_call_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
     })(q)
 }
 
-theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks,
-    st: Stages(tys, strs, fns, prim, call, calls, blocks), s: Stmt, e: PEnv, next: Nat, o: SOut, hp: s.place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o),
-    act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), fb: Nat):
+theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks,
+    st: Stages(tys, strs, fns, prim, how, call, calls, blocks), s: Stmt, e: PEnv, next: Nat, o: SOut, hp: s.place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o),
+    act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), fb: Nat,
+    il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     StepRes(tys, strs, fns, call, calls, blocks, act, s, m, c, next, o.code, o.env, o.next, inj, fb)
 {
     match hs: s {
@@ -2018,8 +2023,12 @@ theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
         View(p, md) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, View(p, md), m, c, next, o.code, o.env, o.next, inj, fb, st.view(p, md, e, next, o, hp, act, inj, m, c, rel)),
         Take(p) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Take(p), m, c, next, o.code, o.env, o.next, inj, fb, st.take(p, e, next, o, hp, act, inj, m, c, rel)),
         Stmt::Fresh(_, _, _) => absurd(hp),
-        Stmt::Call(g, xs, n) => bs_call_res(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb,
-            st.calling(g, xs, n, e, next, o, hp, st.lower, act, inj, m, c, rel)),
+        Stmt::Call(g, xs, n) => match hw: how(g) {
+            Plain => bs_call_res(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb,
+                st.calling(g, xs, n, e, next, o, hp, hw, st.lower, act, inj, m, c, rel)),
+            Inline(at) => stage_inline(tys, strs, fns, prim, how, call, calls, blocks, fb, il, g, xs, n, e, next, o, hp, at, hw, act, inj, m, c, rel),
+            Refused => stage_refused(tys, strs, fns, prim, how, call, calls, blocks, fb, g, xs, n, e, next, o, hp, hw, act, inj, m, c),
+        },
         Death(p) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Death(p), m, c, next, o.code, o.env, o.next, inj, fb, st.death(p, e, next, o, hp, act, inj, m, c, rel)),
         // Level 2 stops at a world statement (`Going` with the world so far).
         Stmt::Sys(op) => Inl(Exists(level2::Going(m.io), ⟨λ k => refl, refl⟩)),
@@ -2218,8 +2227,8 @@ theorem bs_shape_place(tys: Nat → Type, cx: PCx(tys), sig: Sig, st: Stmt, e: P
                         None => absurd(g),
                         Some(ws) => match hn: n.same(rs.fst.len() + ws.fst.len()) {
                             False => absurd(g),
-                            True => j(Option::some_inj(SOut(bytes_level::Call(gi, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd), o, g),
-                                λ x _ => ArgShape(tys, strs, sig, x.env), bs_shape_push_all(tys, strs, sig, rs.fst ++ ws.fst, e, a)),
+                            True => j(sym((call_tail_out(cx.how(gi), gi, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd, o, g)).left),
+                                λ x _ => ArgShape(tys, strs, sig, x), bs_shape_push_all(tys, strs, sig, rs.fst ++ ws.fst, e, a)),
                         },
                     },
                 },
@@ -2340,13 +2349,14 @@ fn PathEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(t
 // slot that may yield to them (`SharesOk`): without it the statement is
 // false (a yield's copies could overwrite their own sources), and a
 // routine starts with no frames, where it holds.
-fn BodySimOk(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+fn BodySimOk(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
     tail: Leave, rp: List<Var> → Type, lo, hi: Nat, fuel: Nat, b: body::Body) → Type
 {
-    (frames: List<JFrame>) → (e: PEnv) → (next: Nat) → (out: BOut) → place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out) →
+    (frames: List<JFrame>) → (e: PEnv) → (next: Nat) → (out: BOut) → place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out) →
         (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) → hi <= next → EnvAvoids(e, lo, hi) → SharesOk(tys, strs, frames, e, next) →
         ArgShape(tys, strs, sig, e) → FramesShape(tys, strs, sig, frames) → (y, yld: Yld(tys)) → FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld) → RetsSat(rp, b) → FramesSat(rp, frames) →
         (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) → (fb: Nat) →
+        InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb) →
         Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
             PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(b, frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2))
 }
@@ -2555,15 +2565,15 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
     })(stg)
 }
 
-theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), lv: LeaveIn(tail, lo, hi), f: Nat, rs: List<Var>,
-    frames: List<JFrame>, e: PEnv, next: Nat, out: BOut, g: place_go(Succ(f), Ret(rs), tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out),
+theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), lv: LeaveIn(tail, lo, hi), f: Nat, rs: List<Var>,
+    frames: List<JFrame>, e: PEnv, next: Nat, out: BOut, g: place_go(Succ(f), Ret(rs), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), ash: ArgShape(tys, strs, sig, e),
     y, yld: Yld(tys), rsat: RetsSat(rp, Ret(rs)), a: level2::Answer(tys), ran: run::Body::run(Ret(rs), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
         PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Ret(rs), frames), inj, m.heap, c.locals, next, out.frames, out.next, a, c2))
 {
-    let rp0 = bs_ret_placed(tys, stage_cx(tys, strs, fns, prim), sig, tail, f, rs, frames, e, next, out, g);
+    let rp0 = bs_ret_placed(tys, stage_cx(tys, strs, fns, prim, how), sig, tail, f, rs, frames, e, next, out, g);
     let ss = rp0.ss;
     let n = sig.results.len();
     let vals = ret_values(ss, n);
@@ -2992,15 +3002,15 @@ theorem bs_jump_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
     })(stg)
 }
 
-theorem bs_case_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
+theorem bs_case_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
     placed: sig.params.all_bit(λ (p: Param) => p.placed()) = True, f: Nat, xs: List<Var>,
-    frames: List<JFrame>, e: PEnv, next: Nat, out: BOut, g: place_go(Succ(f), Jump(xs), tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out),
+    frames: List<JFrame>, e: PEnv, next: Nat, out: BOut, g: place_go(Succ(f), Jump(xs), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), y, yld: Yld(tys),
     a: level2::Answer(tys), ran: run::Body::run(Jump(xs), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Jump(xs), frames), inj, m, c, next, out, a, fb)
 {
-    let jp = bs_jump_placed(tys, stage_cx(tys, strs, fns, prim), sig, tail, f, xs, frames, e, next, out, g);
+    let jp = bs_jump_placed(tys, stage_cx(tys, strs, fns, prim, how), sig, tail, f, xs, frames, e, next, out, g);
     let ss = jp.ss;
     let vals = PSlot::ids_of(ss);
     let ps = (fns(me)).sig.params;
@@ -3294,9 +3304,9 @@ theorem bs_ids_of_mem(ss: List<PSlot>, s: PSlot, m: Mem(s, ss), t: Typed, mt: Me
     }
 }
 
-theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
     tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, os: List<Var>, env: PEnv, outs: Option<List<PSlot>>, outer: List<JFrame>, e: PEnv, next: Nat, out: BOut,
-    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JShare(env, outs), outer), e, next) = Some(out),
+    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JShare(env, outs), outer), e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next),
     sok: SharesOk(tys, strs, Cons(JShare(env, outs), outer), e, next), y, yld: Yld(tys),
     fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, Cons(JShare(env, outs), outer), yld),
@@ -3370,20 +3380,20 @@ theorem bs_end_reframe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
     }
 }
 
-theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     os: List<Var>, rest: body::Body, env: PEnv, outer: List<JFrame>, e: PEnv, next: Nat, out: BOut,
-    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JCopy(rest, env), outer), e, next) = Some(out),
+    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JCopy(rest, env), outer), e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, Cons(JCopy(rest, env), outer), e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, Cons(JCopy(rest, env), outer)), y, yld: Yld(tys),
     fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, Cons(JCopy(rest, env), outer), yld),
     fsat: FramesSat(rp, Cons(JCopy(rest, env), outer)),
-    a: level2::Answer(tys), ran: run::Body::run(Yield(os), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Yield(os), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(JCopy(rest, env), outer)), inj, m, c, next, out, a, fb)
 {
     match hs: e.gets(os) {
         None => absurd(g),
-        Some(ss) => match hr: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim), sig, tail, outer, env.push_all(ss), next) {
+        Some(ss) => match hr: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, outer, env.push_all(ss), next) {
             None => absurd(g),
             Some(r) => {
                 let go = bs_gets(tys, strs, inj, blocks, act, e, m, c, next, rel, os, ss, hs);
@@ -3417,7 +3427,7 @@ theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                         λ s2 m3 t mt => { let k2 = bs_mem_nth(env.vars, s2, m3); Inl(Exists(k2.witness, Exists(s2, ⟨k2.proof, Exists(t, ⟨mt, refl⟩)⟩))) },
                         λ s2 m3 t mt => { let k2 = ss_in(s2, m3); Inr(Inl(Exists(k2.witness, Exists(s2, ⟨k2.proof, Exists(t, ⟨mt, refl⟩)⟩)))) }, k, s, gk),
                     Nat::le_refl(next));
-                let res = ih(rest, outer, e2, next, r, hr, inj, m2, c, rel2, hn, av2, sok2, bs_shape_push_all(tys, strs, sig, ss, env, fsh.left), fsh.right, y, yld2, p.right.right.right.right, fsat.left, fsat.right, a, ran2, fb);
+                let res = ih(rest, outer, e2, next, r, hr, inj, m2, c, rel2, hn, av2, sok2, bs_shape_push_all(tys, strs, sig, ss, env, fsh.left), fsh.right, y, yld2, p.right.right.right.right, fsat.left, fsat.right, a, ran2, fb, il);
                 let res2: RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(JCopy(rest, env), outer)), inj, m, c, next,
                         BOut(r.code, r.next, Cons(JCopy(rest, env), r.frames)), a, fb) =
                     Exists(res.witness, ⟨res.proof.left, bs_end_reframe(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(rest, outer), inj, m.heap, c.locals, next,
@@ -3443,18 +3453,18 @@ theorem bs_avoids_from(e: PEnv, lo, hi, next: Nat, av: EnvAvoids(e, lo, hi), hn:
     }
 }
 
-theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), f: Nat,
-    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), f: Nat,
+    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     s: Stmt, rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, out: BOut,
-    g: place_go(Succ(f), Do(s, rest), tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out),
+    g: place_go(Succ(f), Do(s, rest), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     rsat: RetsSat(rp, rest), fsat: FramesSat(rp, frames),
-    a: level2::Answer(tys), ran: run::Body::run(Do(s, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Do(s, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Do(s, rest), frames), inj, m, c, next, out, a, fb)
 {
-    let cx = stage_cx(tys, strs, fns, prim);
+    let cx = stage_cx(tys, strs, fns, prim, how);
     let k = λ (m2: Mach(tys)) => run::Body::run(rest, tys, strs, fns, call, act, me, m2, place_ret0(tys), yld);
     match hp: s.place(tys, cx, e, next) {
         None => absurd(g),
@@ -3462,7 +3472,7 @@ theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
             None => absurd(g),
             Some(r) => {
                 let res: RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Do(s, rest), frames), inj, m, c, next,
-                        BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames), a, fb) = match bs_do_step(tys, strs, fns, prim, call, calls, blocks, st, s, e, next, o, hp, act, inj, m, c, rel, fb) {
+                        BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames), a, fb) = match bs_do_step(tys, strs, fns, prim, how, call, calls, blocks, st, s, e, next, o, hp, act, inj, m, c, rel, fb, il) {
                     Inl(hl) => {
                         let bad: (hl.witness = level2::Done(a)) = trans(sym(hl.proof.left(k)), ran);
                         let nd: (ran_done(tys, level2::Done(a)) = False) = j(bad, λ z _ => ran_done(tys, z) = False, hl.proof.right);
@@ -3480,7 +3490,7 @@ theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
                         let ih2 = ih(rest, frames, o.env, o.next, r, hr, inj2, m2, c2, stp.rel, omega(hn, g0), bs_avoids_from(e, lo, hi, next, av, hn, o.env, po.from),
                             bs_shares_from(tys, strs, frames, e, e, next, o.env, o.next, sok, sok, λ k2 s2 gk t mt => match po.from(k2, s2, gk, t, mt) { Inl(i) => Inl(i), Inr(ge) => Inr(Inr(ge)) }, g0),
                             bs_shape_place(tys, cx, sig, s, e, ash, next, o, hp), fsh, y, yld, bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj2, m2.heap, stp.evolves, c.locals, c2.locals, next, o.next, stp.agree, g0, frames, yld, fr),
-                            rsat, fsat, a, ran2, fb);
+                            rsat, fsat, a, ran2, fb, il);
                         Exists(ih2.witness, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(r.code, blocks, calls, fb, mid)), q.left), ih2.proof.left),
                             bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Do(s, rest), frames), reach_exits(rest, frames), inj, inj2, m.heap, m2.heap,
                                 c.locals, c2.locals, next, o.next, r.frames, r.next, a, ih2.witness, ih2.proof.right, stp.evolves, stp.agree, g0, λ e3 => e3)⟩)
@@ -3632,15 +3642,15 @@ fn ArmGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(t
 }
 
 // An arm of a join whose arms leave: what follows the join copied into it.
-theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, arm: body::Body, F: List<JFrame>, nx: Nat, ox: BOut,
-    hpx: place_go(f, arm, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JCopy(rest, e), F), e, nx) = Some(ox),
+    hpx: place_go(f, arm, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JCopy(rest, e), F), e, nx) = Some(ox),
     stepF: FrStep(tys, strs, frames, F, next + 1, nx), le_nx: next + 1 <= nx,
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     rsat_rest: RetsSat(rp, rest), fsat: FramesSat(rp, frames), rsat_arm: RetsSat(rp, arm), a: level2::Answer(tys),
-    arm_ran: run::Body::run(arm, tys, strs, fns, call, act, me, m, place_ret0(tys), after_of(tys, strs, fns, call, act, me, m, rest, yld)) = level2::Done(a), fb: Nat,
+    arm_ran: run::Body::run(arm, tys, strs, fns, call, act, me, m, place_ret0(tys), after_of(tys, strs, fns, call, act, me, m, rest, yld)) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb),
     c1: Config, rel1: StageRel(tys, strs, inj, blocks, act, e, m, c1, next + 1), ag1: Locals::Agree(c.locals, c1.locals, next),
     ex: Bool, ex_ok: reach_exits(arm, Cons(JCopy(rest, e), F)) = True → ex = True, fo2: List<JFrame>, no2: Nat,
     fo_ok: (ts: List<PSlot>) → first_share(ox.frames) = Some(ts) → first_share(fo2) = Some(ts), no_le: ox.next <= no2):
@@ -3658,29 +3668,29 @@ theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
         Exists(m.env, Exists(yld, Exists(next, ⟨λ cs m2 => refl, ⟨envr, ⟨le0, ⟨av, frF⟩⟩⟩⟩)));
     let res = ih(arm, Cons(JCopy(rest, e), F), e, nx, ox, hpx, inj, m, c1, bs_rel_mono(tys, strs, inj, blocks, act, e, m, c1, next + 1, nx, rel1, le_nx), omega(hn, le0), av,
         ⟨sF, ⟨sF, bs_below_mono(e, next + 1, nx, eb, le_nx)⟩⟩, ash, ⟨ash, bs_fshape_step(tys, strs, sig, next + 1, nx, frames, F, stepF, fsh)⟩, y, after, frA, rsat_arm,
-        ⟨rsat_rest, bs_framessat_step(tys, strs, rp, next + 1, nx, frames, F, stepF, fsat)⟩, a, arm_ran, fb);
+        ⟨rsat_rest, bs_framessat_step(tys, strs, rp, next + 1, nx, frames, F, stepF, fsat)⟩, a, arm_ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, reach_exits(arm, Cons(JCopy(rest, e), F)), inj, inj, m.heap, m.heap, c.locals, c1.locals,
         next, nx, ox.frames, ox.next, a, res.witness, res.proof.right, evolves_refl(tys, strs, inj, m.heap), ag1, le0, ex_ok);
     Exists(res.witness, ⟨res.proof.left, bs_end_reframe(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, ox.frames, fo2, ox.next, no2, a,
         res.witness, pe, fo_ok, no_le)⟩)
 }
 
-theorem bs_join_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), f: Nat,
-    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_join_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), f: Nat,
+    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     t: Test, yes, no, rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, tested: Pair<List<Instr>, Bool>, ht: t.place(e, next) = Some(tested),
-    yo: BOut, hy: place_go(f, yes, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JCopy(rest, e), frames), e, next + 1) = Some(yo),
+    yo: BOut, hy: place_go(f, yes, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JCopy(rest, e), frames), e, next + 1) = Some(yo),
     fy0: JFrame, fy: List<JFrame>, hyf: yo.frames = Cons(fy0, fy),
-    no_: BOut, hn2: place_go(f, no, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JCopy(rest, e), fy), e, yo.next) = Some(no_),
+    no_: BOut, hn2: place_go(f, no, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JCopy(rest, e), fy), e, yo.next) = Some(no_),
     fn0: JFrame, fn2: List<JFrame>, hnf: no_.frames = Cons(fn0, fn2),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     rsat: RetsSat(rp, Join(t, yes, no, rest)), fsat: FramesSat(rp, frames),
-    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m, c, next,
         BOut(bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) }), no_.next, fn2), a, fb)
 {
-    let cx = stage_cx(tys, strs, fns, prim);
+    let cx = stage_cx(tys, strs, fns, prim, how);
     let ex = reach_exits(Join(t, yes, no, rest), frames);
     let jr = bs_join_ran(tys, strs, fns, call, act, me, m, t, yes, no, rest, yld, a, ran);
     let bit = jr.witness;
@@ -3703,11 +3713,11 @@ theorem bs_join_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     let arm: ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(bit, yo.code, no_.code), c1, fn2, no_.next, a, fb) =
         (match bit as λ b => run::Body::run(pick(b, yes, no), tys, strs, fns, call, act, me, m, place_ret0(tys), after_of(tys, strs, fns, call, act, me, m, rest, yld)) = level2::Done(a) →
                 ArmGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c.locals, next, pick(b, yo.code, no_.code), c1, fn2, no_.next, a, fb) {
-            True => λ ar => bs_copy_arm(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, yes, frames, next + 1, yo, hy,
-                bs_fr_refl(tys, strs, frames, next + 1, next + 1), Nat::le_refl(next + 1), inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.left, a, ar, fb,
+            True => λ ar => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, yes, frames, next + 1, yo, hy,
+                bs_fr_refl(tys, strs, frames, next + 1, next + 1), Nat::le_refl(next + 1), inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.left, a, ar, fb, il,
                 c1, tp.right.right.left, tp.right.right.right, ex, λ q => bs_ex_yes(t, yes, no, rest, e, frames, q), fn2, no_.next, fo_yes, n1),
-            False => λ ar => bs_copy_arm(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, no, fy, yo.next, no_, hn2,
-                sy.right, y1, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.right.left, a, ar, fb,
+            False => λ ar => bs_copy_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, rest, frames, e, next, no, fy, yo.next, no_, hn2,
+                sy.right, y1, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, rsat.right.left, a, ar, fb, il,
                 c1, tp.right.right.left, tp.right.right.right, ex, λ q => bs_ex_no(t, yes, no, rest, e, frames, fy, bs_exit_step(tys, strs, next + 1, yo.next, frames, fy, sy.right), q),
                 fn2, no_.next, fo_no, Nat::le_refl(no_.next)),
         })(jr.proof.right);
@@ -3760,16 +3770,16 @@ fn ShareArmGoal(tys: Nat → Type, strs: Strs(tys), calls: Calls(), blocks: Bloc
         YieldEnd(tys, strs, blocks, act, after, inj, m.heap, c1.locals, nx, ox.frames, ox.next, a, c2))
 }
 
-theorem bs_share_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_share_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     e: PEnv, next: Nat, arm: body::Body, oi: Option<List<PSlot>>, F: List<JFrame>, nx: Nat, ox: BOut,
-    hpx: place_go(f, arm, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JShare(e, oi), F), e, nx) = Some(ox),
+    hpx: place_go(f, arm, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JShare(e, oi), F), e, nx) = Some(ox),
     inj: Nat → Nat, m: Mach(tys), c1: Config, rel1: StageRel(tys, strs, inj, blocks, act, e, m, c1, nx), hn: hi <= nx, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, Cons(JShare(e, oi), F), e, nx), ash: ArgShape(tys, strs, sig, e), fshF: FramesShape(tys, strs, sig, F), after: Yld(tys), fsat: FramesSat(rp, F), rsat_arm: RetsSat(rp, arm), a: level2::Answer(tys),
-    arm_ran: run::Body::run(arm, tys, strs, fns, call, act, me, m, place_ret0(tys), after) = level2::Done(a), fb: Nat,
+    arm_ran: run::Body::run(arm, tys, strs, fns, call, act, me, m, place_ret0(tys), after) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb),
     nex: reach_exits(arm, Cons(JShare(e, oi), F)) = True → False): ShareArmGoal(tys, strs, calls, blocks, act, after, inj, m, c1, nx, ox, a, fb)
 {
-    let res = ih(arm, Cons(JShare(e, oi), F), e, nx, ox, hpx, inj, m, c1, rel1, hn, av, sok, ash, fshF, after, after, λ cs m2 => refl, rsat_arm, fsat, a, arm_ran, fb);
+    let res = ih(arm, Cons(JShare(e, oi), F), e, nx, ox, hpx, inj, m, c1, rel1, hn, av, sok, ash, fshF, after, after, λ cs m2 => refl, rsat_arm, fsat, a, arm_ran, fb, il);
     Exists(res.witness, ⟨res.proof.left, match res.proof.right {
         Inl(r) => false_elim(nex(r.left)),
         Inr(o) => match o { Inl(r) => false_elim(nex(r.left)), Inr(ye) => ye },
@@ -3833,13 +3843,13 @@ theorem bs_seq_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
     Exists(c4, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(ro.code, blocks, calls, fb, mid)), r1), r2), pe⟩)
 }
 
-theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     t: Test, yes, no, rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, outs: List<PSlot>, nn: Nat, fresh: TsFresh(tys, strs, outs, next + 1, nn), le_y: next + 1 <= nn,
-    ro: BOut, hr3: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e.push_all(outs), nn) = Some(ro),
+    ro: BOut, hr3: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e.push_all(outs), nn) = Some(ro),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
-    rsat_rest: RetsSat(rp, rest), fsat: FramesSat(rp, frames), a: level2::Answer(tys), fb: Nat, c3: Config,
+    rsat_rest: RetsSat(rp, rest), fsat: FramesSat(rp, frames), a: level2::Answer(tys), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb), c3: Config,
     sa: ShArm(tys, strs, blocks, act, after_of(tys, strs, fns, call, act, me, m, rest, yld), inj, m.heap, c.locals, next, outs, a, c3)):
     Exists<Config>(λ c4 => (bytes_level::Body::run(ro.code, blocks, calls, fb, c3) = x86_64_call_contract::Done(c4)) ∧
         PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m.heap, c.locals, next, ro.frames, ro.next, a, c4))
@@ -3871,30 +3881,30 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
             λ s2 m2 t mt => { let q = (fresh.range(t.id, bs_mem_nids(PSlot::ids_of(outs), t, bs_ids_of_mem(outs, s2, m2, t, mt)))).left; Inr(Inr(omega(q))) }, k, s, gk),
         omega(le_y));
     let fr3 = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj3, sa.mend.heap, sa.evolves, c.locals, c3.locals, next, nn, sa.agree, omega(le_y), frames, yld, fr);
-    let res = ih(rest, frames, e3, nn, ro, hr3, inj3, m3, c3, rel3, omega(hn, le_y), av3, sok3, bs_shape_push_all(tys, strs, sig, outs, e, ash), fsh, y, yld, fr3, rsat_rest, fsat, a, sa.ran, fb);
+    let res = ih(rest, frames, e3, nn, ro, hr3, inj3, m3, c3, rel3, omega(hn, le_y), av3, sok3, bs_shape_push_all(tys, strs, sig, outs, e, ash), fsh, y, yld, fr3, rsat_rest, fsat, a, sa.ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), reach_exits(rest, frames), inj, inj3, m.heap, sa.mend.heap,
         c.locals, c3.locals, next, nn, ro.frames, ro.next, a, res.witness, res.proof.right, sa.evolves, sa.agree, omega(le_y), λ q => bs_ex_rest(t, yes, no, rest, frames, q));
     Exists(res.witness, ⟨res.proof.left, pe⟩)
 }
 
-theorem bs_join_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), f: Nat,
-    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_join_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), f: Nat,
+    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     t: Test, yes, no, rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, tested: Pair<List<Instr>, Bool>, ht: t.place(e, next) = Some(tested),
     nx: (body_exits(yes) || body_exits(no)) = False,
-    yo: BOut, hy: place_go(f, yes, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JShare(e, None), frames), e, next + 1) = Some(yo),
+    yo: BOut, hy: place_go(f, yes, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JShare(e, None), frames), e, next + 1) = Some(yo),
     ey: PEnv, oy: Option<List<PSlot>>, fy: List<JFrame>, hyf: yo.frames = Cons(JShare(ey, oy), fy),
-    no_: BOut, hn2: place_go(f, no, tys, stage_cx(tys, strs, fns, prim), sig, tail, Cons(JShare(e, oy), fy), e, yo.next) = Some(no_),
+    no_: BOut, hn2: place_go(f, no, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Cons(JShare(e, oy), fy), e, yo.next) = Some(no_),
     en: PEnv, outs: List<PSlot>, fn2: List<JFrame>, hnf: no_.frames = Cons(JShare(en, Some(outs)), fn2),
-    ro: BOut, hr: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim), sig, tail, fn2, e.push_all(outs), no_.next) = Some(ro),
+    ro: BOut, hr: place_go(f, rest, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, fn2, e.push_all(outs), no_.next) = Some(ro),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     rsat: RetsSat(rp, Join(t, yes, no, rest)), fsat: FramesSat(rp, frames),
-    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m, c, next,
         BOut(bytes_level::Seq(bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) }), ro.code), ro.next, ro.frames), a, fb)
 {
-    let cx = stage_cx(tys, strs, fns, prim);
+    let cx = stage_cx(tys, strs, fns, prim, how);
     let after = after_of(tys, strs, fns, call, act, me, m, rest, yld);
     let jr = bs_join_ran(tys, strs, fns, call, act, me, m, t, yes, no, rest, yld, a, ran);
     let bit = jr.witness;
@@ -3924,41 +3934,41 @@ theorem bs_join_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
                     ShArm(tys, strs, blocks, act, after, inj, m.heap, c.locals, next, outs, a, c2)) {
             True => λ ar0 => {
                 let ar = j(bs_pick_t(yes, no), λ z _ => run::Body::run(z, tys, strs, fns, call, act, me, m, place_ret0(tys), after) = level2::Done(a), ar0);
-                let r = bs_share_arm(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, e, next, yes, None, frames, next + 1, yo, hy, inj, m, c1, rel1,
-                    omega(hn), av, trivial, ash, fsh, after, fsat, rsat.left, a, ar, fb, λ q => bs_ex_shared(True, yes, no, e, None, frames, nx, j(sym(bs_pick_t(yes, no)), λ z _ => reach_exits(z, Cons(JShare(e, None), frames)) = True, q)));
+                let r = bs_share_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, e, next, yes, None, frames, next + 1, yo, hy, inj, m, c1, rel1,
+                    omega(hn), av, trivial, ash, fsh, after, fsat, rsat.left, a, ar, fb, il, λ q => bs_ex_shared(True, yes, no, e, None, frames, nx, j(sym(bs_pick_t(yes, no)), λ z _ => reach_exits(z, Cons(JShare(e, None), frames)) = True, q)));
                 Exists(r.witness, ⟨j(sym(bs_pick_t(yo.code, no_.code)), λ z _ => bytes_level::Body::run(z, blocks, calls, fb, c1) = x86_64_call_contract::Done(r.witness), r.proof.left), bs_sharm_of(tys, strs, blocks, act, after, inj, m.heap, c.locals, c1.locals, next, next + 1, yo.frames, yo.next, a, r.witness, r.proof.right,
                     outs, λ ts q => sf.keep(ts, bs_first_share_head(ey, oy, fy, ts, j(hyf, λ z _ => first_share(z) = Some(ts), q))), no_.next, sf.fresh.range, ag1, Nat::le_refl(next + 1))⟩)
             },
             False => λ ar0 => {
                 let ar = j(bs_pick_f(yes, no), λ z _ => run::Body::run(z, tys, strs, fns, call, act, me, m, place_ret0(tys), after) = level2::Done(a), ar0);
-                let r = bs_share_arm(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, e, next, no, oy, fy, yo.next, no_, hn2, inj, m, c1,
+                let r = bs_share_arm(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, e, next, no, oy, fy, yo.next, no_, hn2, inj, m, c1,
                     bs_rel_mono(tys, strs, inj, blocks, act, e, m, c1, next + 1, yo.next, rel1, y1), omega(hn, y1), av, bs_noarm_shares(tys, strs, oy, e, yo.next, e, fy, sf.noarm), ash,
                     j(sym(fy_eq), λ z _ => FramesShape(tys, strs, sig, z), fsh), after,
-                    j(sym(fy_eq), λ z _ => FramesSat(rp, z), fsat), rsat.right.left, a, ar, fb, λ q => bs_ex_shared(False, yes, no, e, oy, fy, nx, j(sym(bs_pick_f(yes, no)), λ z _ => reach_exits(z, Cons(JShare(e, oy), fy)) = True, q)));
+                    j(sym(fy_eq), λ z _ => FramesSat(rp, z), fsat), rsat.right.left, a, ar, fb, il, λ q => bs_ex_shared(False, yes, no, e, oy, fy, nx, j(sym(bs_pick_f(yes, no)), λ z _ => reach_exits(z, Cons(JShare(e, oy), fy)) = True, q)));
                 Exists(r.witness, ⟨j(sym(bs_pick_f(yo.code, no_.code)), λ z _ => bytes_level::Body::run(z, blocks, calls, fb, c1) = x86_64_call_contract::Done(r.witness), r.proof.left), bs_sharm_of(tys, strs, blocks, act, after, inj, m.heap, c.locals, c1.locals, next, yo.next, no_.frames, no_.next, a, r.witness, r.proof.right,
                     outs, λ ts q => sym(bs_first_share_outs(en, outs, fn2, ts, j(hnf, λ z _ => first_share(z) = Some(ts), q))), no_.next, sf.fresh.range, ag1, y1)⟩)
             },
         })(jr.proof.right);
-    let sr = bs_share_rest(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, t, yes, no, rest, frames, e, next, outs, no_.next, sf.fresh, le_y,
-        ro, j(fn_eq, λ z _ => place_go(f, rest, tys, cx, sig, tail, z, e.push_all(outs), no_.next) = Some(ro), hr), inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, a, fb,
+    let sr = bs_share_rest(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, t, yes, no, rest, frames, e, next, outs, no_.next, sf.fresh, le_y,
+        ro, j(fn_eq, λ z _ => place_go(f, rest, tys, cx, sig, tail, z, e.push_all(outs), no_.next) = Some(ro), hr), inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat.right.right, fsat, a, fb, il,
         arm.witness, arm.proof.right);
     bs_seq_end(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m, c, next,
         bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) }), ro, a, fb, arm.witness, sr.witness,
         trans(bs_branch_run(blocks, calls, fb, next, tested.fst, tested.snd, bit, yo.code, no_.code, c, c1, tp.left, tp.right.left), arm.proof.left), sr.proof.left, sr.proof.right)
 }
 
-theorem bs_case_join(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), f: Nat,
-    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_case_join(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), f: Nat,
+    ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     t: Test, yes, no, rest: body::Body, frames: List<JFrame>, e: PEnv, next: Nat, out: BOut,
-    g: place_go(Succ(f), Join(t, yes, no, rest), tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out),
+    g: place_go(Succ(f), Join(t, yes, no, rest), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     rsat: RetsSat(rp, Join(t, yes, no, rest)), fsat: FramesSat(rp, frames),
-    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Join(t, yes, no, rest), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), inj, m, c, next, out, a, fb)
 {
-    let cx = stage_cx(tys, strs, fns, prim);
+    let cx = stage_cx(tys, strs, fns, prim, how);
     let ex = reach_exits(Join(t, yes, no, rest), frames);
     match ht: t.place(e, next) {
         None => absurd(g),
@@ -3973,8 +3983,8 @@ theorem bs_case_join(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                             Nil => absurd(g),
                             Cons(fn0, fn2) => j(Option::some_inj(BOut(bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) }), no_.next, fn2), out, g),
                                 λ z _ => RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c, next, z, a, fb),
-                                bs_join_copy(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, tested, ht,
-                                    yo, hy, fy0, fy, hyf, no_, hn2, fn0, fn2, hnf, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb)),
+                                bs_join_copy(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, tested, ht,
+                                    yo, hy, fy0, fy, hyf, no_, hn2, fn0, fn2, hnf, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb, il)),
                         },
                     },
                 },
@@ -3997,10 +4007,10 @@ theorem bs_case_join(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                                             None => absurd(g),
                                             Some(ro) => j(Option::some_inj(BOut(bytes_level::Seq(bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, yo.code, no_.code), True => Branch(next, no_.code, yo.code) }), ro.code), ro.next, ro.frames), out, g),
                                                 λ z _ => RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, ex, inj, m, c, next, z, a, fb),
-                                                bs_join_share(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, tested, ht, hx,
+                                                bs_join_share(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, tested, ht, hx,
                                                     yo, hy, ey, oy, fy, j(hfy, λ z _ => yo.frames = Cons(z, fy), hyf), no_, hn2, en, outs, fn2,
                                                     j(hon, λ z _ => no_.frames = Cons(JShare(en, z), fn2), j(hfn, λ z _ => no_.frames = Cons(z, fn2), hnf)),
-                                                    ro, hr, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb)),
+                                                    ro, hr, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb, il)),
                                         },
                                     },
                                 },
@@ -4013,17 +4023,17 @@ theorem bs_case_join(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     }
 }
 
-theorem bs_case_yield(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
+theorem bs_case_yield(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, f: Nat, ih: (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, b),
     os: List<Var>, frames: List<JFrame>, e: PEnv, next: Nat, out: BOut,
-    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim), sig, tail, frames, e, next) = Some(out),
+    g: place_go(Succ(f), Yield(os), tys, stage_cx(tys, strs, fns, prim, how), sig, tail, frames, e, next) = Some(out),
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi),
     sok: SharesOk(tys, strs, frames, e, next), ash: ArgShape(tys, strs, sig, e), fsh: FramesShape(tys, strs, sig, frames), y, yld: Yld(tys), fr: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, frames, yld),
     fsat: FramesSat(rp, frames),
-    a: level2::Answer(tys), ran: run::Body::run(Yield(os), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(Yield(os), tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), frames), inj, m, c, next, out, a, fb)
 {
-    let cx = stage_cx(tys, strs, fns, prim);
+    let cx = stage_cx(tys, strs, fns, prim, how);
     (match frames as λ fs => place_go(Succ(f), Yield(os), tys, cx, sig, tail, fs, e, next) = Some(out) → SharesOk(tys, strs, fs, e, next) → FramesShape(tys, strs, sig, fs) →
             FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, fs, yld) → FramesSat(rp, fs) →
             RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), fs), inj, m, c, next, out, a, fb) {
@@ -4031,39 +4041,39 @@ theorem bs_case_yield(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
         Cons(fr0, outer) => (match fr0 as λ x => place_go(Succ(f), Yield(os), tys, cx, sig, tail, Cons(x, outer), e, next) = Some(out) → SharesOk(tys, strs, Cons(x, outer), e, next) → FramesShape(tys, strs, sig, Cons(x, outer)) →
                 FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, Cons(x, outer), yld) → FramesSat(rp, Cons(x, outer)) →
                 RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Yield(os), Cons(x, outer)), inj, m, c, next, out, a, fb) {
-            JCopy(rest, env) => λ g2 s2 sh2 f2 fs2 => bs_case_copy(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, os, rest, env, outer, e, next, out, g2,
-                inj, m, c, rel, hn, av, s2, ash, sh2, y, yld, f2, fs2, a, ran, fb),
-            JShare(env, outs) => λ g2 s2 sh2 f2 fs2 => bs_case_share(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, os, env, outs, outer, e, next, out, g2,
+            JCopy(rest, env) => λ g2 s2 sh2 f2 fs2 => bs_case_copy(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, os, rest, env, outer, e, next, out, g2,
+                inj, m, c, rel, hn, av, s2, ash, sh2, y, yld, f2, fs2, a, ran, fb, il),
+            JShare(env, outs) => λ g2 s2 sh2 f2 fs2 => bs_case_share(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, os, env, outs, outer, e, next, out, g2,
                 inj, m, c, rel, s2, y, yld, f2, a, ran, fb),
         }),
     })(g, sok, fsh, fr, fsat)
 }
 
 // The simulation, by `place_go`'s fuel.
-theorem body_sim_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
+theorem body_sim_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
     placed: sig.params.all_bit(λ (p: Param) => p.placed()) = True, fuel: Nat):
-    (b: body::Body) → BodySimOk(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, fuel, b)
+    (b: body::Body) → BodySimOk(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, fuel, b)
 {
     match fuel {
         Zero => λ b frames e next out g => absurd(g),
         Succ(f) => {
-            let ih = body_sim_ok(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, f);
+            let ih = body_sim_ok(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, f);
             λ b => match b {
-                Ret(rs) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb =>
-                    bs_case_ret(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, f, rs, frames, e, next, out, g, inj, m, c, rel, hn, av, ash, y, yld, rsat, a, ran, fb),
-                Jump(xs) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb =>
-                    bs_case_jump(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, f, xs, frames, e, next, out, g, inj, m, c, rel, hn, av, y, yld,
+                Ret(rs) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb il =>
+                    bs_case_ret(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, f, rs, frames, e, next, out, g, inj, m, c, rel, hn, av, ash, y, yld, rsat, a, ran, fb),
+                Jump(xs) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb il =>
+                    bs_case_jump(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, f, xs, frames, e, next, out, g, inj, m, c, rel, hn, av, y, yld,
                         a, ran, fb),
-                Yield(os) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb =>
-                    bs_case_yield(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, os, frames, e, next, out, g, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, fsat,
-                        a, ran, fb),
-                Do(s, rest) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb =>
-                    bs_case_do(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, s, rest, frames, e, next, out, g, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr,
-                        rsat, fsat, a, ran, fb),
-                Join(t, yes, no, rest) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb =>
-                    bs_case_join(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, out, g, inj, m, c, rel, hn, av, sok,
-                        ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb),
+                Yield(os) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb il =>
+                    bs_case_yield(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, f, ih, os, frames, e, next, out, g, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr, fsat,
+                        a, ran, fb, il),
+                Do(s, rest) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb il =>
+                    bs_case_do(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, s, rest, frames, e, next, out, g, inj, m, c, rel, hn, av, sok, ash, fsh, y, yld, fr,
+                        rsat, fsat, a, ran, fb, il),
+                Join(t, yes, no, rest) => λ frames e next out g inj m c rel hn av sok ash fsh y yld fr rsat fsat a ran fb il =>
+                    bs_case_join(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, f, ih, t, yes, no, rest, frames, e, next, out, g, inj, m, c, rel, hn, av, sok,
+                        ash, fsh, y, yld, fr, rsat, fsat, a, ran, fb, il),
             }
         },
     }
@@ -4071,17 +4081,17 @@ theorem body_sim_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
 
 // The simulation where the routine starts: no frames, so no shared outputs to
 // keep apart.
-theorem body_sim_nil(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
-    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
+theorem body_sim_nil(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, me: Nat, sig: Sig,
+    tail: Leave, rp: List<Var> → Type, lo, hi: Nat, st: Stages(tys, strs, fns, prim, how, call, calls, blocks), lv: LeaveIn(tail, lo, hi), msig: (fns(me)).sig = sig,
     placed: sig.params.all_bit(λ (p: Param) => p.placed()) = True, fuel: Nat, b: body::Body, e: PEnv, next: Nat, out: BOut,
-    g: place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim), sig, tail, Nil, e, next) = Some(out), inj: Nat → Nat, m: Mach(tys), c: Config,
+    g: place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Nil, e, next) = Some(out), inj: Nat → Nat, m: Mach(tys), c: Config,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), ash: ArgShape(tys, strs, sig, e), y, yld: Yld(tys), rsat: RetsSat(rp, b),
-    a: level2::Answer(tys), ran: run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat):
+    a: level2::Answer(tys), ran: run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
         (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, sig, tail, rp, inj, m.heap, a, c2)) ∨
             (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, m.heap, a, c2)) ∨
                 YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))))
 {
-    body_sim_ok(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, fuel, b, Nil, e, next, out, g, inj, m, c, rel, hn, av, trivial, ash, trivial,
-        y, yld, trivial, rsat, trivial, a, ran, fb)
+    body_sim_ok(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, fuel, b, Nil, e, next, out, g, inj, m, c, rel, hn, av, trivial, ash, trivial,
+        y, yld, trivial, rsat, trivial, a, ran, fb, il)
 }

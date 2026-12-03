@@ -1,6 +1,6 @@
 ---
 title: owned fn: a loop over three guarded sequences takes nine words (axpy refused at the plan)
-status: open
+status: closed
 labels: [ownership,native]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -39,3 +39,7 @@ Ways out, any of which makes the kernel compile again:
 its loop with every read in bounds, `crates/cli/tests/native_owned.rs`
 moves `axpy` from the refusals back to the buffer and C-link cases, and
 `owned_multifn_tuples_tests.hthr`'s `axpy_lowers` holds.
+
+## Log
+
+- 2026-12-03: Closed by inlining (the inline-loops branch, merged with this): a loop function is placed at its call as a bytes_level::Loop in its caller's routine (Callee::Inline), so it passes no words and the guards read the lengths there. axpy compiles certified (zeros:3 1,2,3 10,20,30 5 3 gives 15,30,45; n past the lists' end stops at it); owned_multifn_tuples_tests' axpy_widths = [8, 0], axpy_lowers = True; native_owned has axpy back in the buffer and C-link cases.

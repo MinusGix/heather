@@ -494,8 +494,8 @@ theorem write_word_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
 // ---------------------------------------------------------------------------
 // The stages
 
-theorem stage_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageWrite(tys, strs, fns, prim, call, blocks)
+theorem stage_write(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageWrite(tys, strs, fns, prim, how, call, blocks)
 {
     λ p v e next o hp => (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sv) => e.write_word(tys, strs, p, sv, next) }) = Some(o) →
             LeafGoal(tys, strs, fns, call, blocks, Stmt::Write(p, v), e, next, o) {
@@ -524,8 +524,8 @@ theorem back_ref_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
     }
 }
 
-theorem stage_back(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks):
-    StageBack(tys, strs, fns, prim, call, blocks)
+theorem stage_back(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageBack(tys, strs, fns, prim, how, call, blocks)
 {
     λ p v e next o hp => {
         let G = LeafGoal(tys, strs, fns, call, blocks, Stmt::Back(p, v), e, next, o);

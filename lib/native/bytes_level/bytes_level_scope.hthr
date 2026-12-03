@@ -106,6 +106,60 @@ fn fresh_instrs(instrs: List<Instr>, used: List<Nat>) → Option<List<Nat>> {
     }
 }
 
+// Two lists of ids alike, id by id.
+fn same_ids(a, b: List<Nat>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xs) => match b { Nil => False, Cons(y, ys) => match x.same(y) { True => same_ids(xs, ys), False => False } },
+    }
+}
+
+theorem same_ids_sound(a: List<Nat>): (b: List<Nat>) → same_ids(a, b) = True → a = b {
+    match a {
+        Nil => λ b => match b { Nil => λ _ => refl, Cons(_, _) => λ never => absurd(never) },
+        Cons(x, xs) => λ b => match b {
+            Nil => λ never => absurd(never),
+            Cons(y, ys) => match s: x.same(y) {
+                True => λ e => List::cons_eq(xs, ys, x, y, x.same_sound(y, s), same_ids_sound(xs, ys, e)),
+                False => λ never => absurd(never),
+            },
+        },
+    }
+}
+
+// The ids an arm bound past the scope before it. An arm's scope extends
+// `used` at its front, so they are the ids before it; a list that does not
+// end in `used` is kept whole.
+fn arm_ids(un, used: List<Nat>) → List<Nat> {
+    match same_ids(un.drop(un.len() - used.len()), used) { True => un.take(un.len() - used.len()), False => un }
+}
+
+// What a branch's arms bound: the yes arm's scope, then what the no arm
+// bound past `used`, so that branches after one another keep one copy of
+// the scope before them (both arms' whole lists would double it at each).
+fn join_ids(uy, un, used: List<Nat>) → List<Nat> { uy ++ arm_ids(un, used) }
+
+theorem arm_ids_mem(un, used: List<Nat>, x: Nat, m: Mem(x, un)): Mem(x, arm_ids(un, used)) ∨ Mem(x, used) {
+    (match same_ids(un.drop(un.len() - used.len()), used) as λ b => same_ids(un.drop(un.len() - used.len()), used) = b →
+        Mem(x, match b { True => un.take(un.len() - used.len()), False => un }) ∨ Mem(x, used) {
+        True => λ s => match un.take(un.len() - used.len()).mem_append(un.drop(un.len() - used.len()), x,
+            j(sym(un.take_append_drop(un.len() - used.len())), λ l _ => Mem(x, l), m)) {
+            Inl(a) => Inl(a),
+            Inr(b) => Inr(j(same_ids_sound(un.drop(un.len() - used.len()), used, s), λ l _ => Mem(x, l), b)),
+        },
+        False => λ _ => Inl(m),
+    })(refl)
+}
+
+theorem join_ids_l(uy, un, used: List<Nat>, x: Nat, m: Mem(x, uy)): Mem(x, join_ids(uy, un, used)) { uy.mem_append_l(arm_ids(un, used), x, m) }
+
+theorem join_ids_r(uy, un, used: List<Nat>, grows: (x: Nat) → Mem(x, used) → Mem(x, uy), x: Nat, m: Mem(x, un)): Mem(x, join_ids(uy, un, used)) {
+    match arm_ids_mem(un, used, x, m) {
+        Inl(a) => uy.mem_append_r(arm_ids(un, used), x, a),
+        Inr(b) => uy.mem_append_l(arm_ids(un, used), x, grows(x, b)),
+    }
+}
+
 // The lowering's check: no id is bound twice along any path of a scope.
 // Both arms of a branch are checked from what was bound before it, and
 // what follows it from what either bound. A loop's pass is a scope of its
@@ -117,17 +171,78 @@ fn Body::fresh(self body: Body, used: List<Nat>) → Option<List<Nat>> {
         Seq(first, rest) => match first.fresh(used) { None => None, Some(mid) => rest.fresh(mid) },
         Branch(_, yes, no) => match yes.fresh(used) {
             None => None,
-            Some(after_yes) => match no.fresh(used) { None => None, Some(after_no) => Some(after_yes ++ after_no) },
+            Some(after_yes) => match no.fresh(used) { None => None, Some(after_no) => Some(join_ids(after_yes, after_no, used)) },
         },
         Call(_, _, results) => fresh_ids(used, typed_ids(results)),
         Loop(_, parameters, inner, _, _, outputs) => match fresh_ids([], typed_ids(parameters)) {
             None => None,
-            Some(start) => match inner.fresh(start) { None => None, Some(inside) => fresh_ids(used ++ inside, typed_ids(outputs)) },
+            Some(start) => match inner.fresh(start) { None => None, Some(inside) => fresh_ids(inside ++ used, typed_ids(outputs)) },
         },
         // A system call binds its result word.
         Sys(call) => fresh_id(used, call.result()),
         // An exit binds nothing.
         Exit(_) => Some(used),
+    }
+}
+
+// A scope only grows.
+theorem fresh_id_grows(used: List<Nat>, id: Nat, more: List<Nat>, e: fresh_id(used, id) = Some(more)): (x: Nat) → Mem(x, used) → Mem(x, more) {
+    (match listed(used, id) as λ b => (match b { True => None, False => Some(Cons(id, used)) }) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
+        True => λ never => absurd(never),
+        False => λ found x m => j(Option::some_inj(Cons(id, used), more, found), λ l _ => Mem(x, l), Inr(m)),
+    })(e)
+}
+
+theorem fresh_ids_grows(ids: List<Nat>): (used, more: List<Nat>) → fresh_ids(used, ids) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
+    match ids {
+        Nil => λ used more e x m => j(Option::some_inj(used, more, e), λ l _ => Mem(x, l), m),
+        Cons(id, rest) => λ used more e x m => {
+            let one = Option::and_then_some(fresh_id(used, id), λ (u: List<Nat>) => fresh_ids(u, rest), more, e);
+            fresh_ids_grows(rest, one.witness, more, one.proof.right, x, fresh_id_grows(used, id, one.witness, one.proof.left, x, m))
+        },
+    }
+}
+
+theorem fresh_bind_grows(used: List<Nat>, b: Option<Typed>, more: List<Nat>, e: fresh_bind(used, b) = Some(more)): (x: Nat) → Mem(x, used) → Mem(x, more) {
+    (match b as λ o => fresh_bind(used, o) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
+        None => λ found x m => j(Option::some_inj(used, more, found), λ l _ => Mem(x, l), m),
+        Some(v) => λ found => fresh_id_grows(used, v.id, more, found),
+    })(e)
+}
+
+theorem fresh_instrs_grows(instrs: List<Instr>): (used, more: List<Nat>) → fresh_instrs(instrs, used) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
+    match instrs {
+        Nil => λ used more e x m => j(Option::some_inj(used, more, e), λ l _ => Mem(x, l), m),
+        Cons(instr, rest) => λ used more e x m => {
+            let one = Option::and_then_some(fresh_bind(used, instr.binds()), λ (u: List<Nat>) => fresh_instrs(rest, u), more, e);
+            fresh_instrs_grows(rest, one.witness, more, one.proof.right, x, fresh_bind_grows(used, instr.binds(), one.witness, one.proof.left, x, m))
+        },
+    }
+}
+
+theorem Body::fresh_grows(self body: Body): (used, used2: List<Nat>) → body.fresh(used) = Some(used2) → (x: Nat) → Mem(x, used) → Mem(x, used2) {
+    match body {
+        Leaf(instrs) => λ used used2 e => fresh_instrs_grows(instrs, used, used2, e),
+        Seq(first, rest) => λ used used2 e x m => {
+            let one = Option::and_then_some(first.fresh(used), λ (u: List<Nat>) => rest.fresh(u), used2, e);
+            rest.fresh_grows(one.witness, used2, one.proof.right, x, first.fresh_grows(used, one.witness, one.proof.left, x, m))
+        },
+        Branch(_, yes, no) => λ used used2 e x m => {
+            let fy = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))), used2, e);
+            let fn_ = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fy.witness, un, used)), used2, fy.proof.right);
+            j(Option::some_inj(join_ids(fy.witness, fn_.witness, used), used2, fn_.proof.right), λ l _ => Mem(x, l),
+                join_ids_l(fy.witness, fn_.witness, used, x, yes.fresh_grows(used, fy.witness, fy.proof.left, x, m)))
+        },
+        Call(_, _, results) => λ used used2 e => fresh_ids_grows(typed_ids(results), used, used2, e),
+        Loop(_, parameters, inner, _, _, outputs) => λ used used2 e x m => {
+            let start = Option::and_then_some(fresh_ids([], typed_ids(parameters)), λ (st: List<Nat>) =>
+                inner.fresh(st).and_then(λ (inside: List<Nat>) => fresh_ids(inside ++ used, typed_ids(outputs))), used2, e);
+            let inside = Option::and_then_some(inner.fresh(start.witness), λ (ins: List<Nat>) => fresh_ids(ins ++ used, typed_ids(outputs)), used2,
+                start.proof.right);
+            fresh_ids_grows(typed_ids(outputs), inside.witness ++ used, used2, inside.proof.right, x, inside.witness.mem_append_r(used, x, m))
+        },
+        Sys(call) => λ used used2 e => fresh_id_grows(used, call.result(), used2, e),
+        Exit(_) => λ used used2 e x m => j(Option::some_inj(used, used2, e), λ l _ => Mem(x, l), m),
     }
 }
 
@@ -667,27 +782,30 @@ theorem Locals::kinded_meet_other(self l: Locals, used: List<Nat>, no: List<Type
     }
 }
 
-theorem frames_left(a, b: Locals, used, uy, un: List<Nat>, f: Frames(a, b, used, uy)): Frames(a, b, used, uy ++ un) {
-    ⟨λ id back => f.left(id, λ m => back(uy.mem_append_l(un, id, m))), λ id m => uy.mem_append_l(un, id, f.right(id, m))⟩
+theorem frames_left(a, b: Locals, used, uy, un: List<Nat>, f: Frames(a, b, used, uy)): Frames(a, b, used, join_ids(uy, un, used)) {
+    ⟨λ id back => f.left(id, λ m => back(join_ids_l(uy, un, used, id, m))), λ id m => join_ids_l(uy, un, used, id, f.right(id, m))⟩
 }
 
-theorem frames_right(a, b: Locals, used, uy, un: List<Nat>, f: Frames(a, b, used, un)): Frames(a, b, used, uy ++ un) {
-    ⟨λ id back => f.left(id, λ m => back(uy.mem_append_r(un, id, m))), λ id m => uy.mem_append_r(un, id, f.right(id, m))⟩
+theorem frames_right(a, b: Locals, used, uy, un: List<Nat>, gy: (x: Nat) → Mem(x, used) → Mem(x, uy), f: Frames(a, b, used, un)):
+    Frames(a, b, used, join_ids(uy, un, used)) {
+    ⟨λ id back => f.left(id, λ m => back(join_ids_r(uy, un, used, gy, id, m))), λ id m => join_ids_r(uy, un, used, gy, id, f.right(id, m))⟩
 }
 
 // The arm that ran, its scope widened to both arms' and its kinds met.
 theorem branch_scopes_yes(a, b: Locals, used, uy, un: List<Nat>, ay, an: List<Typed>, s: Scopes(a, b, used, uy, ay)):
-    Scopes(a, b, used, uy ++ un, meet_kinds(ay, an)) {
-    let grow = λ (id: Nat) (m: Mem(id, uy)) => uy.mem_append_l(un, id, m);
-    ⟨⟨b.kinded_meet(uy ++ un, an, ay, b.kinded_widen(uy, uy ++ un, grow, ay, s.left.left)), b.fresh_widen(uy, uy ++ un, grow, s.left.right)⟩,
+    Scopes(a, b, used, join_ids(uy, un, used), meet_kinds(ay, an)) {
+    let grow = λ (id: Nat) (m: Mem(id, uy)) => join_ids_l(uy, un, used, id, m);
+    ⟨⟨b.kinded_meet(join_ids(uy, un, used), an, ay, b.kinded_widen(uy, join_ids(uy, un, used), grow, ay, s.left.left)),
+      b.fresh_widen(uy, join_ids(uy, un, used), grow, s.left.right)⟩,
      frames_left(a, b, used, uy, un, s.right)⟩
 }
 
-theorem branch_scopes_no(a, b: Locals, used, uy, un: List<Nat>, ay, an: List<Typed>, s: Scopes(a, b, used, un, an)):
-    Scopes(a, b, used, uy ++ un, meet_kinds(ay, an)) {
-    let grow = λ (id: Nat) (m: Mem(id, un)) => uy.mem_append_r(un, id, m);
-    ⟨⟨b.kinded_widen(un, uy ++ un, grow, meet_kinds(ay, an), b.kinded_meet_other(un, an, s.left.left, ay)), b.fresh_widen(un, uy ++ un, grow, s.left.right)⟩,
-     frames_right(a, b, used, uy, un, s.right)⟩
+theorem branch_scopes_no(a, b: Locals, used, uy, un: List<Nat>, gy: (x: Nat) → Mem(x, used) → Mem(x, uy), ay, an: List<Typed>,
+    s: Scopes(a, b, used, un, an)): Scopes(a, b, used, join_ids(uy, un, used), meet_kinds(ay, an)) {
+    let grow = λ (id: Nat) (m: Mem(id, un)) => join_ids_r(uy, un, used, gy, id, m);
+    ⟨⟨b.kinded_widen(un, join_ids(uy, un, used), grow, meet_kinds(ay, an), b.kinded_meet_other(un, an, s.left.left, ay)),
+      b.fresh_widen(un, join_ids(uy, un, used), grow, s.left.right)⟩,
+     frames_right(a, b, used, uy, un, gy, s.right)⟩
 }
 
 // A call's run, taken apart.
@@ -800,14 +918,14 @@ record LoopFresh(used, used2: List<Nat>, parameters: List<Typed>, inner: Body, o
     params: fresh_ids([], typed_ids(parameters)) = Some(start),
     inside: List<Nat>,
     body: inner.fresh(start) = Some(inside),
-    outs: fresh_ids(used ++ inside, typed_ids(outputs)) = Some(used2),
+    outs: fresh_ids(inside ++ used, typed_ids(outputs)) = Some(used2),
 }
 
 theorem loop_fresh(used, used2: List<Nat>, inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>,
     fresh: Body::Loop(inputs, parameters, inner, exit, next, outputs).fresh(used) = Some(used2)): LoopFresh(used, used2, parameters, inner, outputs) {
     let first = Option::and_then_some(fresh_ids([], typed_ids(parameters)), λ (start: List<Nat>) =>
-        inner.fresh(start).and_then(λ (inside: List<Nat>) => fresh_ids(used ++ inside, typed_ids(outputs))), used2, fresh);
-    let second = Option::and_then_some(inner.fresh(first.witness), λ (inside: List<Nat>) => fresh_ids(used ++ inside, typed_ids(outputs)), used2,
+        inner.fresh(start).and_then(λ (inside: List<Nat>) => fresh_ids(inside ++ used, typed_ids(outputs))), used2, fresh);
+    let second = Option::and_then_some(inner.fresh(first.witness), λ (inside: List<Nat>) => fresh_ids(inside ++ used, typed_ids(outputs)), used2,
         first.proof.right);
     LoopFresh(start := first.witness, params := first.proof.left, inside := second.witness, body := second.proof.left, outs := second.proof.right)
 }
@@ -815,17 +933,17 @@ theorem loop_fresh(used, used2: List<Nat>, inputs, parameters: List<Typed>, inne
 // The loop binds its outputs in the scope it is in; its passes' ids are
 // counted bound there too, so no id after it is one a pass bound.
 theorem loop_scopes(c, after: Config, used, used2: List<Nat>, kinds, bound: List<Typed>, outputs: List<Typed>, inside: List<Nat>, words: List<Value>,
-    l: Locals, bind: bind_values(outputs, words, c.locals) = Some(l), fresh: fresh_ids(used ++ inside, typed_ids(outputs)) = Some(used2),
+    l: Locals, bind: bind_values(outputs, words, c.locals) = Some(l), fresh: fresh_ids(inside ++ used, typed_ids(outputs)) = Some(used2),
     checked: bind_kinds(kinds, outputs) = Some(bound), scoped: Scoped(c.locals, used, kinds), lands: after.locals = l):
     (Scopes(c.locals, after.locals, used, used2, bound) ∧ (read_values(outputs, after.locals) = Some(words))) ∧
         ((id: Nat) → Mem(id, inside) → Mem(id, used2)) {
-    let grow = λ (id: Nat) (m: Mem(id, used)) => used.mem_append_l(inside, id, m);
-    let wide: Scoped(c.locals, used ++ inside, kinds) = ⟨c.locals.kinded_widen(used, used ++ inside, grow, kinds, scoped.left),
-        c.locals.fresh_widen(used, used ++ inside, grow, scoped.right)⟩;
-    let bs = bind_values_scopes(outputs, words, c.locals, l, used ++ inside, used2, kinds, bound, bind, fresh, checked, wide);
+    let grow = λ (id: Nat) (m: Mem(id, used)) => inside.mem_append_r(used, id, m);
+    let wide: Scoped(c.locals, inside ++ used, kinds) = ⟨c.locals.kinded_widen(used, inside ++ used, grow, kinds, scoped.left),
+        c.locals.fresh_widen(used, inside ++ used, grow, scoped.right)⟩;
+    let bs = bind_values_scopes(outputs, words, c.locals, l, inside ++ used, used2, kinds, bound, bind, fresh, checked, wide);
     ⟨j(sym(lands), λ x _ => Scopes(c.locals, x, used, used2, bound) ∧ (read_values(outputs, x) = Some(words)),
         ⟨⟨bs.left.left, ⟨λ id back => bs.left.right.left(id, λ m => grow(id, back(m))), λ id m => bs.left.right.right(id, grow(id, m))⟩⟩, bs.right⟩),
-     λ id m => bs.left.right.right(id, used.mem_append_r(inside, id, m))⟩
+     λ id m => bs.left.right.right(id, inside.mem_append_l(used, id, m))⟩
 }
 
 // What a pass that ran gives: its valuation (its final locals lowered), at
@@ -1287,22 +1405,22 @@ theorem Body::scopes(self body: Body, blocks: Blocks, calls: Calls(), fuel: Nat,
                 no.check(sigs, kinds).and_then(λ (an: List<Typed>) => Some(meet_kinds(ay, an))), bound, checks);
             let checked_no = Option::and_then_some(no.check(sigs, kinds), λ (an: List<Typed>) => Some(meet_kinds(checked_yes.witness, an)), bound,
                 checked_yes.proof.right);
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             let ay = checked_yes.witness;
             let an = checked_no.witness;
             let uy = fresh_yes.witness;
             let un = fresh_no.witness;
             let k: (meet_kinds(ay, an) = bound) = Option::some_inj(meet_kinds(ay, an), bound, checked_no.proof.right);
-            let u: (uy ++ un = used2) = Option::some_inj(uy ++ un, used2, fresh_no.proof.right);
+            let u: (join_ids(uy, un, used) = used2) = Option::some_inj(join_ids(uy, un, used), used2, fresh_no.proof.right);
             j(k, λ x _ => Scopes(c.locals, after.locals, used, used2, x), j(u, λ x _ => Scopes(c.locals, after.locals, used, x, meet_kinds(ay, an)),
                 (match c.locals.words(1, condition).head_bit() as λ bit =>
                     (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after) →
-                    Scopes(c.locals, after.locals, used, uy ++ un, meet_kinds(ay, an)) {
+                    Scopes(c.locals, after.locals, used, join_ids(uy, un, used), meet_kinds(ay, an)) {
                     True => λ r => branch_scopes_yes(c.locals, after.locals, used, uy, un, ay, an,
                         yes.scopes(blocks, calls, fuel, sigs, kinds, ay, used, uy, c, after, checked_yes.proof.left, fresh_yes.proof.left, r, scoped)),
-                    False => λ r => branch_scopes_no(c.locals, after.locals, used, uy, un, ay, an,
+                    False => λ r => branch_scopes_no(c.locals, after.locals, used, uy, un, yes.fresh_grows(used, uy, fresh_yes.proof.left), ay, an,
                         no.scopes(blocks, calls, fuel, sigs, kinds, an, used, un, c, after, checked_no.proof.left, fresh_no.proof.left, r, scoped)),
                 })(ran)))
         },
@@ -1488,9 +1606,9 @@ theorem Body::run_grows(self body: Body, blocks: Blocks, calls: Calls(), grows: 
                 rest.run_grows(blocks, calls, grows, fuel, fresh_first.witness, used2, ran_first.witness, after, fresh_first.proof.right, ran_first.proof.right))
         },
         Branch(condition, yes, no) => λ used used2 c after fresh ran => {
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             (match c.locals.words(1, condition).head_bit() as λ bit =>
                 (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after) →
                 c.io.past.len() <= after.io.past.len() {
@@ -1623,9 +1741,9 @@ theorem Body::run_extends(self body: Body, blocks: Blocks, calls: Calls(), exten
                 first.run_extends(blocks, calls, extends, fuel, used, fresh_first.witness, c, ran_first.witness, fresh_first.proof.left, ran_first.proof.left))
         },
         Branch(condition, yes, no) => λ used used2 c after fresh ran => {
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             (match c.locals.words(1, condition).head_bit() as λ bit =>
                 (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after) →
                 Extends(after.io.past, c.io.past) {
@@ -1743,9 +1861,9 @@ theorem Body::stop_extends(self body: Body, blocks: Blocks, calls: Calls(), exte
             }
         },
         Branch(condition, yes, no) => λ used used2 c x fresh ran => {
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             (match c.locals.words(1, condition).head_bit() as λ bit =>
                 (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }).stopped() = Some(x) →
                 Extends(x.world().past, c.io.past) {
@@ -2026,12 +2144,12 @@ theorem Body::holds_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                 no.check(sigs, kinds).and_then(λ (an: List<Typed>) => Some(meet_kinds(ay, an))), bound, checks);
             let checked_no = Option::and_then_some(no.check(sigs, kinds), λ (an: List<Typed>) => Some(meet_kinds(checked_yes.witness, an)), bound,
                 checked_yes.proof.right);
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             let uy = fresh_yes.witness;
             let un = fresh_no.witness;
-            let u: (uy ++ un = used2) = Option::some_inj(uy ++ un, used2, fresh_no.proof.right);
+            let u: (join_ids(uy, un, used) = used2) = Option::some_inj(join_ids(uy, un, used), used2, fresh_no.proof.right);
             let whole = Body::Branch(condition, yes, no).scopes(blocks, calls, fuel, sigs, kinds, bound, used, used2, c, after, checked, fresh, ran, scoped);
             let agrees = c.locals.agrees_of(spans, values, used, shows_back(c.locals, after.locals, spans, values, used, used2, whole.right, shows), kinds,
                 scoped.left);
@@ -2045,11 +2163,11 @@ theorem Body::holds_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                     (match bit { True => yes.run(blocks, calls, fuel, c), False => no.run(blocks, calls, fuel, c) }) = Done(after) →
                     (match bit { True => yes.peak(blocks, calls, peaks, fuel, c), False => no.peak(blocks, calls, peaks, fuel, c) }) <= cap → picked(bit) {
                     True => λ r low => yes.holds_of(blocks, calls, fuel, sigs, spans, values, spare, zero, peaks, cap, grows, kinds, checked_yes.witness, used, uy, c, after,
-                        checked_yes.proof.left, fresh_yes.proof.left, r, low, scoped, λ id m => shows(id, j(u, λ x _ => Mem(id, x), uy.mem_append_l(un, id, m))),
-                        λ m => absent(j(u, λ x _ => Mem(spare, x), uy.mem_append_l(un, spare, m)))),
+                        checked_yes.proof.left, fresh_yes.proof.left, r, low, scoped, λ id m => shows(id, j(u, λ x _ => Mem(id, x), join_ids_l(uy, un, used, id, m))),
+                        λ m => absent(j(u, λ x _ => Mem(spare, x), join_ids_l(uy, un, used, spare, m)))),
                     False => λ r low => no.holds_of(blocks, calls, fuel, sigs, spans, values, spare, zero, peaks, cap, grows, kinds, checked_no.witness, used, un, c, after,
-                        checked_no.proof.left, fresh_no.proof.left, r, low, scoped, λ id m => shows(id, j(u, λ x _ => Mem(id, x), uy.mem_append_r(un, id, m))),
-                        λ m => absent(j(u, λ x _ => Mem(spare, x), uy.mem_append_r(un, spare, m)))),
+                        checked_no.proof.left, fresh_no.proof.left, r, low, scoped, λ id m => shows(id, j(u, λ x _ => Mem(id, x), join_ids_r(uy, un, used, yes.fresh_grows(used, uy, fresh_yes.proof.left), id, m))),
+                        λ m => absent(j(u, λ x _ => Mem(spare, x), join_ids_r(uy, un, used, yes.fresh_grows(used, uy, fresh_yes.proof.left), spare, m)))),
                 })(ran, peaked))
         },
         Call(callee, arguments, results) => λ kinds bound used used2 c after checked fresh ran peaked scoped shows absent => {
@@ -2129,67 +2247,6 @@ theorem Ran::then_going<T, U>(r: Ran<T>, k: T → Ran<U>, w: Io): r.then(k) = Go
 // call into them is within `cap`.
 fn peak_stops(x: Stop, calls: Calls(), peaks: Peaks(), cap: Nat) → RoutineStops() {
     λ f args heap io => (calls(f, args, heap, io).stopped() = Some(x)) ∧ (peaks(f, args, heap, io) + 1 <= cap)
-}
-
-// A scope only grows.
-theorem fresh_id_grows(used: List<Nat>, id: Nat, more: List<Nat>, e: fresh_id(used, id) = Some(more)): (x: Nat) → Mem(x, used) → Mem(x, more) {
-    (match listed(used, id) as λ b => (match b { True => None, False => Some(Cons(id, used)) }) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
-        True => λ never => absurd(never),
-        False => λ found x m => j(Option::some_inj(Cons(id, used), more, found), λ l _ => Mem(x, l), Inr(m)),
-    })(e)
-}
-
-theorem fresh_ids_grows(ids: List<Nat>): (used, more: List<Nat>) → fresh_ids(used, ids) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
-    match ids {
-        Nil => λ used more e x m => j(Option::some_inj(used, more, e), λ l _ => Mem(x, l), m),
-        Cons(id, rest) => λ used more e x m => {
-            let one = Option::and_then_some(fresh_id(used, id), λ (u: List<Nat>) => fresh_ids(u, rest), more, e);
-            fresh_ids_grows(rest, one.witness, more, one.proof.right, x, fresh_id_grows(used, id, one.witness, one.proof.left, x, m))
-        },
-    }
-}
-
-theorem fresh_bind_grows(used: List<Nat>, b: Option<Typed>, more: List<Nat>, e: fresh_bind(used, b) = Some(more)): (x: Nat) → Mem(x, used) → Mem(x, more) {
-    (match b as λ o => fresh_bind(used, o) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
-        None => λ found x m => j(Option::some_inj(used, more, found), λ l _ => Mem(x, l), m),
-        Some(v) => λ found => fresh_id_grows(used, v.id, more, found),
-    })(e)
-}
-
-theorem fresh_instrs_grows(instrs: List<Instr>): (used, more: List<Nat>) → fresh_instrs(instrs, used) = Some(more) → (x: Nat) → Mem(x, used) → Mem(x, more) {
-    match instrs {
-        Nil => λ used more e x m => j(Option::some_inj(used, more, e), λ l _ => Mem(x, l), m),
-        Cons(instr, rest) => λ used more e x m => {
-            let one = Option::and_then_some(fresh_bind(used, instr.binds()), λ (u: List<Nat>) => fresh_instrs(rest, u), more, e);
-            fresh_instrs_grows(rest, one.witness, more, one.proof.right, x, fresh_bind_grows(used, instr.binds(), one.witness, one.proof.left, x, m))
-        },
-    }
-}
-
-theorem Body::fresh_grows(self body: Body): (used, used2: List<Nat>) → body.fresh(used) = Some(used2) → (x: Nat) → Mem(x, used) → Mem(x, used2) {
-    match body {
-        Leaf(instrs) => λ used used2 e => fresh_instrs_grows(instrs, used, used2, e),
-        Seq(first, rest) => λ used used2 e x m => {
-            let one = Option::and_then_some(first.fresh(used), λ (u: List<Nat>) => rest.fresh(u), used2, e);
-            rest.fresh_grows(one.witness, used2, one.proof.right, x, first.fresh_grows(used, one.witness, one.proof.left, x, m))
-        },
-        Branch(_, yes, no) => λ used used2 e x m => {
-            let fy = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)), used2, e);
-            let fn_ = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fy.witness ++ un), used2, fy.proof.right);
-            j(Option::some_inj(fy.witness ++ fn_.witness, used2, fn_.proof.right), λ l _ => Mem(x, l),
-                fy.witness.mem_append_l(fn_.witness, x, yes.fresh_grows(used, fy.witness, fy.proof.left, x, m)))
-        },
-        Call(_, _, results) => λ used used2 e => fresh_ids_grows(typed_ids(results), used, used2, e),
-        Loop(_, parameters, inner, _, _, outputs) => λ used used2 e x m => {
-            let start = Option::and_then_some(fresh_ids([], typed_ids(parameters)), λ (st: List<Nat>) =>
-                inner.fresh(st).and_then(λ (inside: List<Nat>) => fresh_ids(used ++ inside, typed_ids(outputs))), used2, e);
-            let inside = Option::and_then_some(inner.fresh(start.witness), λ (ins: List<Nat>) => fresh_ids(used ++ ins, typed_ids(outputs)), used2,
-                start.proof.right);
-            fresh_ids_grows(typed_ids(outputs), used ++ inside.witness, used2, inside.proof.right, x, used.mem_append_l(inside.witness, x, m))
-        },
-        Sys(call) => λ used used2 e => fresh_id_grows(used, call.result(), used2, e),
-        Exit(_) => λ used used2 e x m => j(Option::some_inj(used, used2, e), λ l _ => Mem(x, l), m),
-    }
 }
 
 // What a going pass gives: its valuation, at which its parameters are the
@@ -2388,12 +2445,12 @@ theorem Body::stops_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                 no.check(sigs, kinds).and_then(λ (an: List<Typed>) => Some(meet_kinds(ay, an))), bound, checks);
             let checked_no = Option::and_then_some(no.check(sigs, kinds), λ (an: List<Typed>) => Some(meet_kinds(checked_yes.witness, an)), bound,
                 checked_yes.proof.right);
-            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(uy ++ un)),
+            let fresh_yes = Option::and_then_some(yes.fresh(used), λ (uy: List<Nat>) => no.fresh(used).and_then(λ (un: List<Nat>) => Some(join_ids(uy, un, used))),
                 used2, fresh);
-            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(fresh_yes.witness ++ un), used2, fresh_yes.proof.right);
+            let fresh_no = Option::and_then_some(no.fresh(used), λ (un: List<Nat>) => Some(join_ids(fresh_yes.witness, un, used)), used2, fresh_yes.proof.right);
             let uy = fresh_yes.witness;
             let un = fresh_no.witness;
-            let u: (uy ++ un = used2) = Option::some_inj(uy ++ un, used2, fresh_no.proof.right);
+            let u: (join_ids(uy, un, used) = used2) = Option::some_inj(join_ids(uy, un, used), used2, fresh_no.proof.right);
             let picked = λ (v: Valuation()) (b: Bool) => match b {
                 True => yes.Stops(spans, blocks, v, peak_answers(calls, peaks, cap), peak_stops(x, calls, peaks, cap), x, spare, fuel, Now(c.memory, c.io)),
                 False => no.Stops(spans, blocks, v, peak_answers(calls, peaks, cap), peak_stops(x, calls, peaks, cap), x, spare, fuel, Now(c.memory, c.io)),
@@ -2409,13 +2466,13 @@ theorem Body::stops_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
                         Now(c.memory, c.io)))) {
                 True => λ e r low => {
                     let got = yes.stops_of(blocks, calls, fuel, sigs, spans, spare, peaks, cap, grows, kinds, checked_yes.witness, used, uy, c, x, checked_yes.proof.left,
-                        fresh_yes.proof.left, r, low, scoped, blank, λ m => absent(j(u, λ x _ => Mem(spare, x), uy.mem_append_l(un, spare, m))));
+                        fresh_yes.proof.left, r, low, scoped, blank, λ m => absent(j(u, λ x _ => Mem(spare, x), join_ids_l(uy, un, used, spare, m))));
                     let v = got.witness;
                     Exists(v, ⟨got.proof.left, ⟨got.proof.right.left, j(sym(trans(word(v, got.proof.left), e)), λ b _ => picked(v, b), got.proof.right.right)⟩⟩)
                 },
                 False => λ e r low => {
                     let got = no.stops_of(blocks, calls, fuel, sigs, spans, spare, peaks, cap, grows, kinds, checked_no.witness, used, un, c, x, checked_no.proof.left,
-                        fresh_no.proof.left, r, low, scoped, blank, λ m => absent(j(u, λ x _ => Mem(spare, x), uy.mem_append_r(un, spare, m))));
+                        fresh_no.proof.left, r, low, scoped, blank, λ m => absent(j(u, λ x _ => Mem(spare, x), join_ids_r(uy, un, used, yes.fresh_grows(used, uy, fresh_yes.proof.left), spare, m))));
                     let v = got.witness;
                     Exists(v, ⟨got.proof.left, ⟨got.proof.right.left, j(sym(trans(word(v, got.proof.left), e)), λ b _ => picked(v, b), got.proof.right.right)⟩⟩)
                 },
@@ -2460,8 +2517,8 @@ theorem Body::stops_of(self body: Body, blocks: Blocks, calls: Calls(), fuel: Na
             let fr = loop_fresh(used, used2, inputs, parameters, inner, exit, next, outputs, fresh);
             let step = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
             let peak = λ (n: Nat) (pass: Config) => inner.peak(blocks, calls, peaks, n, pass);
-            let absent_inside = λ (m: Mem(spare, fr.inside)) => absent(fresh_ids_grows(typed_ids(outputs), used ++ fr.inside, used2, fr.outs, spare,
-                used.mem_append_r(fr.inside, spare, m)));
+            let absent_inside = λ (m: Mem(spare, fr.inside)) => absent(fresh_ids_grows(typed_ids(outputs), fr.inside ++ used, used2, fr.outs, spare,
+                fr.inside.mem_append_l(used, spare, m)));
             let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, peak_answers(calls, peaks, cap), spare, from, to);
             let PassStops = λ (v: Valuation()) (k: Nat) (from: Now) =>
                 inner.Stops(spans, blocks, v, peak_answers(calls, peaks, cap), peak_stops(x, calls, peaks, cap), x, spare, k, from);

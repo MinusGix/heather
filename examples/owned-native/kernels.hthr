@@ -205,12 +205,10 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
     dst[i.toNat()] := a * x + y;
 }
 
-// The same over the first `n` elements: refused at the plan for now. Its
-// loop takes the function's eight words and its counter, and the bytes
-// level passes eight; the loop routine used to drop the three length words
-// it only carried round (lib/lang/ownership/placement_trim.hthr), but each
-// is now read by a guard, since `n` may run past a list's end
-// (issues/owned-loop-nine-words-guarded-reads.md).
+// The same over the first `n` elements. Its loop is inlined into `axpy`'s
+// own routine (a `bytes_level::Loop`), so it passes no words: the routine
+// takes `axpy`'s eight, and each read and the write compare `i` with their
+// buffer's length (`n` may run past a list's end).
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {
         let x = xs.nth(i.toNat()).unwrap_or(0);

@@ -1,0 +1,956 @@
+// A loop routine inlined at its call (placement.hthr's `Routine::inline`,
+// `call_tail`; issues/owned-lifted-loop-words-past-eight.md): the region a
+// call of a loop function places runs as a call of the routine would, at
+// any fuel past the routine's own (`inline_runs`), so the call's stage
+// (placement_call's `stage_call`) carries over to it.
+//
+// - **The ids**: the region's zeros and the outputs the routine does not
+//   answer are fresh past `next` (`Routine::inline_ge`), so the locals
+//   below `next` are the call's (`Locals::Agree`).
+// - **The run**: the routine's call binds its parameters, zeroes its
+//   results part and runs its loop from both; the region zeroes fresh ids
+//   and runs the same loop from the call's arguments and those zeros. A
+//   loop's pass binds its own parameters afresh (`pass_locals`), so both
+//   loops are one loop from one state, and end alike; the region binds the
+//   loop's outputs where the routine answers them into the call's results.
+// - **The fuel**: the routine's body runs at one less than its call; the
+//   region at the caller's. More fuel keeps a done run
+//   (bytes_level_fuel's `Body::run_below`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import pair;
+import function_ir;
+import function_ir_eval;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import bitvec;
+import bytes_memory;
+import bytes_level;
+import linux_world;
+import bytes_level_scope;
+import placement;
+import placement_seam;
+import placement_stages;
+import placement_call;
+
+// ---------------------------------------------------------------------------
+// The next id grows
+
+theorem past_id_ge(t, id: Nat): t <= past_id(t, id) {
+    (match h: t.leb(id) as λ b => t <= (match b { True => id + 1, False => t }) {
+        True => Nat::le_trans(t, id, id + 1, Nat::leb_sound(t, id, Bool::is_true_of_eq(h)), omega),
+        False => Nat::le_refl(t),
+    })
+}
+
+theorem past_ids_ge(ts: List<Typed>): (t: Nat) → t <= past_ids(t, ts) {
+    match ts {
+        Nil => λ t => Nat::le_refl(t),
+        Cons(x, rest) => λ t => Nat::le_trans(t, past_id(t, x.id), past_ids(past_id(t, x.id), rest), past_id_ge(t, x.id), past_ids_ge(rest, past_id(t, x.id))),
+    }
+}
+
+theorem Instr::past_ge(self instr: Instr, t: Nat): t <= instr.past(t) {
+    match instr {
+        Compute(node) => past_id_ge(t, node_output(node).id),
+        Load(_, _, output, _) => past_id_ge(t, output),
+        Store(_, _, _, _) => Nat::le_refl(t),
+        LoadRef(output, _) => past_id_ge(t, output),
+        StoreRef(_, _) => Nat::le_refl(t),
+        Offset(output, _, _) => past_id_ge(t, output),
+        Copy(_, _, _) => Nat::le_refl(t),
+    }
+}
+
+theorem instrs_past_ge(is: List<Instr>): (t: Nat) → t <= instrs_past(t, is) {
+    match is {
+        Nil => λ t => Nat::le_refl(t),
+        Cons(i, rest) => λ t => Nat::le_trans(t, i.past(t), instrs_past(i.past(t), rest), i.past_ge(t), instrs_past_ge(rest, i.past(t))),
+    }
+}
+
+theorem sys_past_ge(t: Nat, call: SysCall): t <= sys_past(t, call) {
+    match call { SysCall::Read(_, _, _, r) => past_id_ge(t, r), SysCall::Write(_, _, _, r) => past_id_ge(t, r) }
+}
+
+theorem body_past_ge(b: bytes_level::Body): (t: Nat) → t <= body_past(t, b) {
+    match b {
+        Leaf(is) => λ t => instrs_past_ge(is, t),
+        bytes_level::Seq(first, rest) => λ t => Nat::le_trans(t, body_past(t, first), body_past(body_past(t, first), rest), body_past_ge(first, t),
+            body_past_ge(rest, body_past(t, first))),
+        Branch(_, yes, no) => λ t => Nat::le_trans(t, body_past(t, yes), body_past(body_past(t, yes), no), body_past_ge(yes, t), body_past_ge(no, body_past(t, yes))),
+        bytes_level::Call(_, _, results) => λ t => past_ids_ge(results, t),
+        bytes_level::Loop(_, parameters, inner, _, _, outputs) => λ t => {
+            let a = past_ids(t, parameters);
+            let b2 = body_past(a, inner);
+            Nat::le_trans(t, a, past_ids(b2, outputs), past_ids_ge(parameters, t), Nat::le_trans(a, b2, past_ids(b2, outputs), body_past_ge(inner, a), past_ids_ge(outputs, b2)))
+        },
+        bytes_level::Sys(call) => λ t => sys_past_ge(t, call),
+        bytes_level::Exit(_) => λ t => Nat::le_refl(t),
+    }
+}
+
+theorem outs_into_ge(outs, res, rets: List<Typed>): (next: Nat) → next <= (outs_into(outs, res, rets, next)).snd {
+    match outs {
+        Nil => λ next => Nat::le_refl(next),
+        Cons(o, rest) => λ next => (match index_of_id(res, o.id).and_then(λ j => rets.nth(j)) as λ q => next <= (match q {
+                Some(t) => { let p = outs_into(rest, res, rets, next); Pair(Cons(t, p.fst), p.snd) },
+                None => { let p = outs_into(rest, res, rets, next + 1); Pair(Cons(Typed(next, o.kind), p.fst), p.snd) },
+            }).snd {
+            Some(t) => outs_into_ge(rest, res, rets, next),
+            None => Nat::le_trans(next, next + 1, (outs_into(rest, res, rets, next + 1)).snd, omega, outs_into_ge(rest, res, rets, next + 1)),
+        }),
+    }
+}
+
+theorem inline_body_ge(params: List<Typed>, body: bytes_level::Body, res, passed, rets: List<Typed>, next: Nat, p: Pair<bytes_level::Body, Nat>,
+    h: inline_body(params, body, res, passed, rets, next) = Some(p)): next <= p.snd
+{
+    match hb: body {
+        bytes_level::Seq(first, second) => match hf: first {
+            Leaf(zs) => match hs: second {
+                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match hz: zero_ids(zs) {
+                    None => absurd(h),
+                    Some(zn) => match hi: inlines(params, zn, ins, outs, passed, rets, next) {
+                        False => absurd(h),
+                        True => {
+                            let base = body_past(past_ids(next, lps), inner);
+                            let o = outs_into(outs, res, rets, base + zn.len());
+                            match hk: outs_ok(outs, res, rets, o.fst, next) {
+                                False => absurd(h),
+                                True => match hw: placement::zeros(words_from(base, zn.len())) {
+                                    None => absurd(h),
+                                    Some(is) => {
+                                        let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ words_from(base, zn.len()), lps, inner, exit, nx, o.fst)), o.snd), p, h);
+                                        j(same, λ x _ => next <= x.snd,
+                                            Nat::le_trans(next, base, o.snd, Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps))),
+                                                Nat::le_trans(base, base + zn.len(), o.snd, omega, outs_into_ge(outs, res, rets, base + zn.len()))))
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+                _ => absurd(h),
+            },
+            _ => absurd(h),
+        },
+        _ => absurd(h),
+    }
+}
+
+theorem Routine::inline_ge(self r: Routine, passed, rets: List<Typed>, next: Nat, p: Pair<bytes_level::Body, Nat>, h: r.inline(passed, rets, next) = Some(p)): next <= p.snd {
+    inline_body_ge(r.parameters, r.body, r.results, passed, rets, next, p, h)
+}
+
+// A loop inlined at `next`: its routine placed from `next`, inlined.
+theorem inline_at_some(at: Nat → Option<Routine>, passed, rets: List<Typed>, next: Nat, p: Pair<bytes_level::Body, Nat>, h: inline_at(at, passed, rets, next) = Some(p)):
+    Exists<Routine>(λ r => (at(next) = Some(r)) ∧ (r.inline(passed, rets, next) = Some(p)))
+{
+    (match ha: at(next) as λ o => (match o as λ _ => Option<Pair<bytes_level::Body, Nat>> { None => None, Some(r) => r.inline(passed, rets, next) }) = Some(p) →
+            Exists<Routine>(λ r => (o = Some(r)) ∧ (r.inline(passed, rets, next) = Some(p))) {
+        None => λ f => absurd(f),
+        Some(r) => λ e => Exists(r, ⟨refl, e⟩),
+    })(h)
+}
+
+// What `call_tail` places: the environment it is given, the next id past.
+theorem call_tail_out(how: Callee, g: Nat, passed, rets: List<Typed>, env: PEnv, next: Nat, o: SOut, h: call_tail(how, g, passed, rets, env, next) = Some(o)):
+    (o.env = env) ∧ (next <= o.next)
+{
+    match hh: how {
+        Plain => j(Option::some_inj(SOut(bytes_level::Call(g, passed, rets), env, next), o, h), λ x _ => (x.env = env) ∧ (next <= x.next), ⟨refl, Nat::le_refl(next)⟩),
+        Inline(at) => match hi: inline_at(at, passed, rets, next) {
+            None => absurd(h),
+            Some(p) => {
+                let rx = inline_at_some(at, passed, rets, next, p, hi);
+                j(Option::some_inj(SOut(p.fst, env, p.snd), o, h), λ x _ => (x.env = env) ∧ (next <= x.next), ⟨refl, rx.witness.inline_ge(passed, rets, next, p, rx.proof.right)⟩)
+            },
+        },
+        Refused => absurd(h),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Binding, id by id
+
+// Binding another id keeps an id.
+theorem Locals::bind_other(self a: Locals, v: Typed, x: Value, b: Locals, e: a.bind(v, x) = Some(b), id: Nat, ne: id ≠ v.id): a.Same(b, id) {
+    binds_other(v.id, v.kind, a, b, id, ne, (a.bind_binds(v.id, v.kind, x, b, e)).left)
+}
+
+// Binding one value at an id where two locals agree: they agree after.
+theorem Locals::bind_cong(self a: Locals, a2: Locals, id: Nat, same: a.Same(a2, id), v: Typed, x: Value, b: Locals, e: a.bind(v, x) = Some(b)):
+    Exists<Locals>(λ b2 => (a2.bind(v, x) = Some(b2)) ∧ b.Same(b2, id))
+{
+    match hk: v.kind {
+        WordKind => match hx: x {
+            Word(w) => {
+                let s: (a.set_word(v.id, word_value(w)) = b) = Option::some_inj(a.set_word(v.id, word_value(w)), b, e);
+                let b2 = a2.set_word(v.id, word_value(w));
+                Exists(b2, ⟨refl, j(s, λ q _ => q.Same(b2, id), ⟨λ wd => match id.eq_dec(v.id) {
+                        Inl(_) => refl,
+                        Inr(_) => same.left(wd),
+                    }, same.right⟩)⟩)
+            },
+            Ref(_) => absurd(e),
+        },
+        RefKind => match hx: x {
+            Word(_) => absurd(e),
+            Ref(loc) => {
+                let s: (a.set_ref(v.id, loc) = b) = Option::some_inj(a.set_ref(v.id, loc), b, e);
+                let b2 = a2.set_ref(v.id, loc);
+                Exists(b2, ⟨refl, j(s, λ q _ => q.Same(b2, id), ⟨same.left,
+                    (match id.same(v.id) as λ c => (match c { True => Some(loc), False => a.refs(id) }) = (match c { True => Some(loc), False => a2.refs(id) }) {
+                        True => refl,
+                        False => same.right,
+                    })⟩)⟩)
+            },
+        },
+    }
+}
+
+theorem Locals::same_sym(self a: Locals, b: Locals, id: Nat, ab: a.Same(b, id)): b.Same(a, id) { ⟨λ w => sym(ab.left(w)), sym(ab.right)⟩ }
+
+// The pair a list binds at an id: its first there.
+fn bound_value(vs: List<Typed>, xs: List<Value>, id: Nat) → Option<Pair<Typed, Value>> {
+    match vs {
+        Nil => None,
+        Cons(v, rest) => match xs { Nil => None, Cons(x, xr) => match v.id.same(id) { True => Some(Pair(v, x)), False => bound_value(rest, xr, id) } },
+    }
+}
+
+// What the locals hold at an id after a list is bound: what they held, or
+// that pair bound over it.
+fn BindsAt(a, b: Locals, o: Option<Pair<Typed, Value>>, id: Nat) → Type {
+    match o { None => a.Same(b, id), Some(p) => Exists<Locals>(λ b1 => (a.bind(p.fst, p.snd) = Some(b1)) ∧ b1.Same(b, id)) }
+}
+
+theorem bound_absent(vs: List<Typed>): (xs: List<Value>) → (id: Nat) → typed_id_list(vs).any_bit(λ y => y.same(id)) = False → bound_value(vs, xs, id) = None {
+    match vs {
+        Nil => λ xs id _ => refl,
+        Cons(v, rest) => λ xs id h => {
+            let parts = Bool::or_false_split(h);
+            match xs {
+                Nil => refl,
+                Cons(x, xr) => (match hs: v.id.same(id) as λ c => (match c { True => Some(Pair(v, x)), False => bound_value(rest, xr, id) }) = None {
+                    True => absurd(trans(sym(hs), parts.left)),
+                    False => bound_absent(rest, xr, id, parts.right),
+                }),
+            }
+        },
+    }
+}
+
+theorem binds_at_widen(a, a1, b: Locals, id: Nat, aa: a.Same(a1, id), o: Option<Pair<Typed, Value>>, at: BindsAt(a1, b, o, id)): BindsAt(a, b, o, id) {
+    match o as λ q => BindsAt(a1, b, q, id) → BindsAt(a, b, q, id) {
+        None => λ s => a.same_trans(a1, b, id, aa, s),
+        Some(p) => λ ex => {
+            let c = a1.bind_cong(a, id, a.same_sym(a1, id, aa), p.fst, p.snd, ex.witness, ex.proof.left);
+            Exists(c.witness, ⟨c.proof.left, c.witness.same_trans(ex.witness, b, id, (ex.witness).same_sym(c.witness, id, c.proof.right), ex.proof.right)⟩)
+        },
+    }(at)
+}
+
+theorem bind_values_at(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_id_list(vs)) = True → (id: Nat) →
+    BindsAt(a, b, bound_value(vs, xs, id), id)
+{
+    match vs {
+        Nil => λ xs => match xs {
+            Nil => λ a b e _ id => j(Option::some_inj(a, b, e), λ q _ => a.Same(q, id), a.same_refl(id)),
+            Cons(_, _) => λ a b e => absurd(e),
+        },
+        Cons(v, rest) => λ xs => match xs {
+            Nil => λ a b e => absurd(e),
+            Cons(x, xr) => λ a b e d id => match hb: a.bind(v, x) {
+                None => absurd(e),
+                Some(a1) => {
+                    let dd = Bool::and_true_split(d);
+                    let ih = bind_values_at(rest, xr, a1, b, e, dd.right, id);
+                    (match hs: v.id.same(id) as λ c => BindsAt(a, b, match c { True => Some(Pair(v, x)), False => bound_value(rest, xr, id) }, id) {
+                        True => {
+                            let eq = Nat::same_sound(v.id, id, hs);
+                            let none: (bound_value(rest, xr, id) = None) = bound_absent(rest, xr, id,
+                                j(eq, λ y _ => typed_id_list(rest).any_bit(λ z => z.same(y)) = False, Bool::not_true_split(dd.left)));
+                            Exists(a1, ⟨hb, j(none, λ q _ => BindsAt(a1, b, q, id), ih)⟩)
+                        },
+                        False => binds_at_widen(a, a1, b, id, a.bind_other(v, x, a1, hb, id, λ eq => absurd(trans(sym(hs), j(eq, λ y _ => y.same(id) = True, Nat::same_self(id))))),
+                            bound_value(rest, xr, id), ih),
+                    })
+                },
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A leaf of zero words
+
+fn ZeroLeaf(c, c2: Config, zn: List<Nat>) → Type {
+    (c2.memory = c.memory) ∧ ((c2.io = c.io) ∧ (((id: Nat) → listed(zn, id) = True → c2.locals.words(64, id) = BitVec::ofNat(0)) ∧
+        ((id: Nat) → listed(zn, id) = False → c.locals.Same(c2.locals, id))))
+}
+
+theorem zero_leaf(blocks: Blocks, is: List<Instr>): (zn: List<Nat>) → zero_ids(is) = Some(zn) → (c: Config) →
+    Exists<Config>(λ c2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ ZeroLeaf(c, c2, zn))
+{
+    match is {
+        Nil => λ zn h c => j(Option::some_inj(Nil, zn, h), λ q _ => Exists<Config>(λ c2 => (run_instrs(blocks, Nil, c) = Some(c2)) ∧ ZeroLeaf(c, c2, q)),
+            Exists(c, ⟨refl, ⟨refl, ⟨refl, ⟨λ id never => absurd(never), λ id _ => c.locals.same_refl(id)⟩⟩⟩⟩)),
+        Cons(i, rest) => λ zn h c => match hi: i {
+            Compute(node) => match hn: node {
+                Const(w, id0, v) => match hc: w.same(64) && v.same(0) {
+                    False => absurd(h),
+                    True => match hz: zero_ids(rest) {
+                        None => absurd(h),
+                        Some(zn0) => {
+                            let v0: (v = 0) = Nat::same_sound(v, 0, (Bool::and_true_split(hc)).right);
+                            let c1 = Config(Locals(Valuation::set(c.locals.words, id0, λ (w2: Nat) => BitVec::ofNat(v)), c.locals.refs), c.memory, c.io);
+                            let ih = zero_leaf(blocks, rest, zn0, hz, c1);
+                            let c2 = ih.witness;
+                            let zl = ih.proof.right;
+                            have whole: ZeroLeaf(c, c2, Cons(id0, zn0)) = ⟨zl.left, ⟨zl.right.left, ⟨λ id l => match hs: id0.same(id) {
+                                    True => match hl: listed(zn0, id) {
+                                        True => zl.right.right.left(id, hl),
+                                        False => {
+                                            let e0: (id0 = id) = Nat::same_sound(id0, id, hs);
+                                            trans(sym((zl.right.right.right(id, hl)).left(64)), j(e0, λ y _ => Valuation::set(c.locals.words, id0, λ (w2: Nat) => BitVec::ofNat(v), 64, y) = BitVec::ofNat(0),
+                                                trans(Valuation::set_here(c.locals.words, id0, λ (w2: Nat) => BitVec::ofNat(v), 64), cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64), v0))))
+                                        },
+                                    },
+                                    False => zl.right.right.left(id, l),
+                                }, λ id l => match hs: id0.same(id) {
+                                    True => absurd(l),
+                                    False => c.locals.same_trans(c1.locals, c2.locals, id,
+                                        c.locals.set_word_other(id0, λ (w2: Nat) => BitVec::ofNat(v), id, λ e => absurd(trans(sym(hs), j(sym(e), λ y _ => id0.same(y) = True, Nat::same_self(id0))))),
+                                        zl.right.right.right(id, l)),
+                                }⟩⟩⟩;
+                            j(Option::some_inj(Cons(id0, zn0), zn, h), λ q _ => Exists<Config>(λ c3 => (run_instrs(blocks, Cons(Compute(Const(w, id0, v)), rest), c) = Some(c3)) ∧ ZeroLeaf(c, c3, q)),
+                                Exists(c2, ⟨ih.proof.left, whole⟩))
+                        },
+                    },
+                },
+                _ => absurd(h),
+            },
+            _ => absurd(h),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lists of ids, bound and read
+
+theorem il_ne_of(a, b: Nat, h: a.same(b) = False): a ≠ b { λ e => absurd(trans(sym(h), j(e, λ y _ => a.same(y) = True, Nat::same_self(a)))) }
+
+// A list with its ids none twice binds an id at its place.
+theorem il_bound_nth(vs: List<Typed>): (xs: List<Value>) → Nat::distinct(typed_id_list(vs)) = True → (i: Nat) → (v: Typed) → vs.nth(i) = Some(v) → (x: Value) →
+    xs.nth(i) = Some(x) → bound_value(vs, xs, v.id) = Some(Pair(v, x))
+{
+    match vs {
+        Nil => λ xs d i v e => absurd(e),
+        Cons(v0, rest) => λ xs => match xs {
+            Nil => λ d i v e x ex => absurd(ex),
+            Cons(x0, xr) => λ d i => match i {
+                Zero => λ v e x ex => {
+                    let ev: (v0 = v) = Option::some_inj(v0, v, e);
+                    let ex2: (x0 = x) = Option::some_inj(x0, x, ex);
+                    j(ev, λ q _ => bound_value(Cons(v0, rest), Cons(x0, xr), q.id) = Some(Pair(q, x)),
+                        j(ex2, λ y _ => bound_value(Cons(v0, rest), Cons(x0, xr), v0.id) = Some(Pair(v0, y)),
+                            (match hs: v0.id.same(v0.id) as λ c => (match c { True => Some(Pair(v0, x0)), False => bound_value(rest, xr, v0.id) }) = Some(Pair(v0, x0)) {
+                                True => refl,
+                                False => absurd(trans(sym(hs), Nat::same_self(v0.id))),
+                            })))
+                },
+                Succ(i1) => λ v e x ex => {
+                    let dd = Bool::and_true_split(d);
+                    let notin: (typed_id_list(rest).any_bit(λ y => y.same(v0.id)) = False) = Bool::not_true_split(dd.left);
+                    let mv: Mem(v.id, typed_id_list(rest)) = List::mem_map(rest, v, λ (t: Typed) => t.id, List::nth_mem(rest, i1, v, e));
+                    let ne: (v.id.same(v0.id) = False) = List::any_bit_refute(typed_id_list(rest), λ y => y.same(v0.id), notin, v.id, mv);
+                    let ne2: (v0.id.same(v.id) = False) = Nat::same_false_of(v0.id, v.id, λ q => absurd(trans(sym(ne), j(q, λ y _ => y.same(v0.id) = True, Nat::same_self(v0.id)))));
+                    (match hs: v0.id.same(v.id) as λ c => (match c { True => Some(Pair(v0, x0)), False => bound_value(rest, xr, v.id) }) = Some(Pair(v, x)) {
+                        True => absurd(trans(sym(hs), ne2)),
+                        False => il_bound_nth(rest, xr, dd.right, i1, v, e, x, ex),
+                    })
+                },
+            },
+        },
+    }
+}
+
+theorem il_bind_read(a: Locals, v: Typed, x: Value, b: Locals, e: a.bind(v, x) = Some(b)): b.read(v) = Some(x) { (a.bind_binds(v.id, v.kind, x, b, e)).right }
+
+// Two locals alike at an id, each bound what a list binds there: alike after.
+theorem il_binds_at_same(o: Option<Pair<Typed, Value>>, a, a2, b, b2: Locals, id: Nat, same: a.Same(a2, id), x: BindsAt(a, b, o, id), y: BindsAt(a2, b2, o, id)): b.Same(b2, id) {
+    match o as λ q => BindsAt(a, b, q, id) → BindsAt(a2, b2, q, id) → b.Same(b2, id) {
+        None => λ s1 s2 => b.same_trans(a, b2, id, a.same_sym(b, id, s1), a.same_trans(a2, b2, id, same, s2)),
+        Some(p) => λ e1 e2 => {
+            let c = a.bind_cong(a2, id, same, p.fst, p.snd, e1.witness, e1.proof.left);
+            let eq: (c.witness = e2.witness) = Option::some_inj(c.witness, e2.witness, trans(sym(c.proof.left), e2.proof.left));
+            b.same_trans(e1.witness, b2, id, (e1.witness).same_sym(b, id, e1.proof.right),
+                (e1.witness).same_trans(c.witness, b2, id, c.proof.right, j(sym(eq), λ q _ => q.Same(b2, id), e2.proof.right)))
+        },
+    }(x, y)
+}
+
+theorem il_listed_mem(ids: List<Nat>, id: Nat): Mem(id, ids) → listed(ids, id) = True {
+    match ids {
+        Nil => λ m => false_elim(m),
+        Cons(x, rest) => λ m => match hs: x.same(id) {
+            True => refl,
+            False => match m {
+                Inl(q) => absurd(trans(sym(hs), j(sym(q), λ y _ => x.same(y) = True, Nat::same_self(x)))),
+                Inr(m2) => il_listed_mem(rest, id, m2),
+            },
+        },
+    }
+}
+
+theorem il_mem_listed(ids: List<Nat>, id: Nat): listed(ids, id) = True → Mem(id, ids) {
+    match ids {
+        Nil => λ h => absurd(h),
+        Cons(x, rest) => λ h => match hs: x.same(id) {
+            True => Inl(sym(Nat::same_sound(x, id, hs))),
+            False => Inr(il_mem_listed(rest, id, h)),
+        },
+    }
+}
+
+fn zvals(n: Nat) → List<Value> { match n { Zero => Nil, Succ(k) => Cons(Word(BitVec::ofNat(0)), zvals(k)) } }
+
+theorem il_read_word(l: Locals, t: Typed, w: BitVec(64), k: t.kind = WordKind, e: l.words(64, t.id) = w): l.read(t) = Some(Word(w)) {
+    (match t.kind as λ q => (q = WordKind) → (match q { WordKind => Some(Word(l.word(t.id))), RefKind => l.refs(t.id).map(λ (loc: Loc) => Ref(loc)) }) = Some(Word(w)) {
+        WordKind => λ _ => cong_fn(λ (y: BitVec(64)) => Some(Word(y)), e),
+        RefKind => λ never => absurd(never),
+    })(k)
+}
+
+theorem il_read_cons(l: Locals, t: Typed, rest: List<Typed>, x: Value, xs: List<Value>, e1: l.read(t) = Some(x), e2: read_values(rest, l) = Some(xs)):
+    read_values(Cons(t, rest), l) = Some(Cons(x, xs))
+{
+    trans(cong_fn(λ (o: Option<Value>) => o.and_then(λ (y: Value) => read_values(rest, l).and_then(λ (ys: List<Value>) => Some(Cons(y, ys)))), e1),
+        cong_fn(λ (o: Option<List<Value>>) => o.and_then(λ (ys: List<Value>) => Some(Cons(x, ys))), e2))
+}
+
+theorem il_read_zeros(ts: List<Typed>): (l: Locals) → ((t: Typed) → Mem(t, ts) → (t.kind = WordKind) ∧ (l.words(64, t.id) = BitVec::ofNat(0))) →
+    read_values(ts, l) = Some(zvals(ts.len()))
+{
+    match ts {
+        Nil => λ l h => refl,
+        Cons(t, rest) => λ l h => {
+            let ht = h(t, Inl(refl));
+            il_read_cons(l, t, rest, Word(BitVec::ofNat(0)), zvals(rest.len()), il_read_word(l, t, BitVec::ofNat(0), ht.left, ht.right),
+                il_read_zeros(rest, l, λ u m => h(u, Inr(m))))
+        },
+    }
+}
+
+// A list with its ids none twice reads back what it bound.
+theorem il_read_bind(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_id_list(vs)) = True →
+    read_values(vs, b) = Some(xs)
+{
+    match vs {
+        Nil => λ xs => match xs { Nil => λ a b e d => refl, Cons(_, _) => λ a b e => absurd(e) },
+        Cons(v, rest) => λ xs => match xs {
+            Nil => λ a b e => absurd(e),
+            Cons(x, xr) => λ a b e d => match hb: a.bind(v, x) {
+                None => absurd(e),
+                Some(a1) => {
+                    let dd = Bool::and_true_split(d);
+                    let at = bind_values_at(rest, xr, a1, b, e, dd.right, v.id);
+                    let none: (bound_value(rest, xr, v.id) = None) = bound_absent(rest, xr, v.id, Bool::not_true_split(dd.left));
+                    let same: a1.Same(b, v.id) = j(none, λ q _ => BindsAt(a1, b, q, v.id), at);
+                    let rv: (b.read(v) = Some(x)) = trans(sym(a1.read_same(b, v.id, v.kind, same)), il_bind_read(a, v, x, a1, hb));
+                    il_read_cons(b, v, rest, x, xr, rv, il_read_bind(rest, xr, a1, b, e, dd.right))
+                },
+            },
+        },
+    }
+}
+
+theorem il_kind_eq(a, b: ValueKind, h: a.same(b) = True): a = b {
+    (match a as λ x => x.same(b) = True → x = b {
+        WordKind => match b { WordKind => λ _ => refl, RefKind => λ e => absurd(e) },
+        RefKind => match b { WordKind => λ e => absurd(e), RefKind => λ _ => refl },
+    })(h)
+}
+
+fn il_fits(k: ValueKind, x: Value) → Bool {
+    match k { WordKind => match x { Word(_) => True, Ref(_) => False }, RefKind => match x { Word(_) => False, Ref(_) => True } }
+}
+
+theorem il_fits_of(l: Locals, v: Typed, x: Value, r: Locals, e: l.bind(v, x) = Some(r)): il_fits(v.kind, x) = True {
+    (match v.kind as λ q => (match q { WordKind => match x { Word(w) => Some(l.set_word(v.id, word_value(w))), Ref(_) => None },
+            RefKind => match x { Word(_) => None, Ref(loc) => Some(l.set_ref(v.id, loc)) } }) = Some(r) → il_fits(q, x) = True {
+        WordKind => match x { Word(_) => λ _ => refl, Ref(_) => λ h => absurd(h) },
+        RefKind => match x { Word(_) => λ h => absurd(h), Ref(_) => λ _ => refl },
+    })(e)
+}
+
+theorem il_bind_of_fits(l: Locals, v: Typed, x: Value, f: il_fits(v.kind, x) = True): Exists<Locals>(λ r => l.bind(v, x) = Some(r)) {
+    (match v.kind as λ q => il_fits(q, x) = True → Exists<Locals>(λ r => (match q { WordKind => match x { Word(w) => Some(l.set_word(v.id, word_value(w))), Ref(_) => None },
+            RefKind => match x { Word(_) => None, Ref(loc) => Some(l.set_ref(v.id, loc)) } }) = Some(r)) {
+        WordKind => match x { Word(w) => λ _ => Exists(l.set_word(v.id, word_value(w)), refl), Ref(_) => λ h => absurd(h) },
+        RefKind => match x { Word(_) => λ h => absurd(h), Ref(loc) => λ _ => Exists(l.set_ref(v.id, loc), refl) },
+    })(f)
+}
+
+// Binding succeeds by kinds alone.
+theorem il_bind_kinds(a: List<Typed>): (b: List<Typed>) → kinds_alike(a, b) = True → (xs: List<Value>) → (l, l2, r: Locals) → bind_values(b, xs, l) = Some(r) →
+    Exists<Locals>(λ r2 => bind_values(a, xs, l2) = Some(r2))
+{
+    match a {
+        Nil => λ b => match b { Nil => λ _ xs => match xs { Nil => λ l l2 r e => Exists(l2, refl), Cons(_, _) => λ l l2 r e => absurd(e) }, Cons(_, _) => λ k => absurd(k) },
+        Cons(ta, ar) => λ b => match b {
+            Nil => λ k => absurd(k),
+            Cons(tb, br) => λ k xs => match xs {
+                Nil => λ l l2 r e => absurd(e),
+                Cons(x, xr) => λ l l2 r e => {
+                    let kk = Bool::and_true_split(k);
+                    let s = Option::and_then_some(l.bind(tb, x), λ (q: Locals) => bind_values(br, xr, q), r, e);
+                    let keq: (ta.kind = tb.kind) = il_kind_eq(ta.kind, tb.kind, kk.left);
+                    let f: (il_fits(ta.kind, x) = True) = j(sym(keq), λ q _ => il_fits(q, x) = True, il_fits_of(l, tb, x, s.witness, s.proof.left));
+                    let b2 = il_bind_of_fits(l2, ta, x, f);
+                    let ih = il_bind_kinds(ar, br, kk.right, xr, s.witness, b2.witness, r, s.proof.right);
+                    Exists(ih.witness, trans(cong_fn(λ (o: Option<Locals>) => o.and_then(λ (q: Locals) => bind_values(ar, xr, q)), b2.proof), ih.proof))
+                },
+            },
+        },
+    }
+}
+
+theorem il_read_nth(vs: List<Typed>): (ws: List<Value>) → (l: Locals) → read_values(vs, l) = Some(ws) → (i: Nat) → (v: Typed) → vs.nth(i) = Some(v) →
+    Exists<Value>(λ w => (ws.nth(i) = Some(w)) ∧ (l.read(v) = Some(w)))
+{
+    match vs {
+        Nil => λ ws l e i v n => absurd(n),
+        Cons(t, rest) => λ ws l e i v n => {
+            let s1 = Option::and_then_some(l.read(t), λ (y: Value) => read_values(rest, l).and_then(λ (ys: List<Value>) => Some(Cons(y, ys))), ws, e);
+            let s2 = Option::and_then_some(read_values(rest, l), λ (ys: List<Value>) => Some(Cons(s1.witness, ys)), ws, s1.proof.right);
+            let ex: (Cons(s1.witness, s2.witness) = ws) = Option::some_inj(Cons(s1.witness, s2.witness), ws, s2.proof.right);
+            j(ex, λ q _ => Exists<Value>(λ w => (q.nth(i) = Some(w)) ∧ (l.read(v) = Some(w))), match i {
+                Zero => {
+                    let ev: (t = v) = Option::some_inj(t, v, n);
+                    Exists(s1.witness, ⟨refl, j(ev, λ q _ => l.read(q) = Some(s1.witness), s1.proof.left)⟩)
+                },
+                Succ(i1) => il_read_nth(rest, s2.witness, l, s2.proof.left, i1, v, n),
+            })
+        },
+    }
+}
+
+theorem il_bind_nth(vs: List<Typed>): (xs: List<Value>) → (l, b: Locals) → bind_values(vs, xs, l) = Some(b) → (i: Nat) → (v: Typed) → vs.nth(i) = Some(v) →
+    Exists<Value>(λ x => xs.nth(i) = Some(x))
+{
+    match vs {
+        Nil => λ xs l b e i v n => absurd(n),
+        Cons(t, rest) => λ xs => match xs {
+            Nil => λ l b e => absurd(e),
+            Cons(x, xr) => λ l b e i v n => match i {
+                Zero => Exists(x, refl),
+                Succ(i1) => {
+                    let s = Option::and_then_some(l.bind(t, x), λ (q: Locals) => bind_values(rest, xr, q), b, e);
+                    il_bind_nth(rest, xr, s.witness, b, s.proof.right, i1, v, n)
+                },
+            },
+        },
+    }
+}
+
+theorem il_index_of(ts: List<Typed>): (id, i: Nat) → index_of_id(ts, id) = Some(i) → Exists<Typed>(λ t => (ts.nth(i) = Some(t)) ∧ (t.id = id)) {
+    match ts {
+        Nil => λ id i e => absurd(e),
+        Cons(t, rest) => λ id i e => match hs: t.id.same(id) {
+            True => j(Option::some_inj(0, i, e), λ q _ => Exists<Typed>(λ u => (Cons(t, rest).nth(q) = Some(u)) ∧ (u.id = id)),
+                Exists(t, ⟨refl, Nat::same_sound(t.id, id, hs)⟩)),
+            False => {
+                let m = Option::map_split(e);
+                let ih = il_index_of(rest, id, m.witness, m.proof.left);
+                j(m.proof.right, λ q _ => Exists<Typed>(λ u => (Cons(t, rest).nth(q) = Some(u)) ∧ (u.id = id)), ih)
+            },
+        },
+    }
+}
+
+theorem il_any_nth(ts: List<Typed>): (id: Nat) → typed_id_list(ts).any_bit(λ (y: Nat) => y.same(id)) = True →
+    Exists<Nat>(λ i => Exists<Typed>(λ t => (ts.nth(i) = Some(t)) ∧ (t.id = id)))
+{
+    match ts {
+        Nil => λ id e => absurd(e),
+        Cons(t, rest) => λ id e => match hs: t.id.same(id) {
+            True => Exists(0, Exists(t, ⟨refl, Nat::same_sound(t.id, id, hs)⟩)),
+            False => { let ih = il_any_nth(rest, id, e); Exists(Succ(ih.witness), ih.proof) },
+        },
+    }
+}
+
+record Routed(outs, res, rets, got: List<Typed>, i0: Nat, rt: Typed) {
+    rs: Typed,
+    at_res: res.nth(i0) = Some(rs),
+    i: Nat,
+    index: index_of_id(outs, rs.id) = Some(i),
+    ou: Typed,
+    at_out: outs.nth(i) = Some(ou),
+    kind: ou.kind = rs.kind,
+    at_got: got.nth(i) = Some(rt),
+}
+
+theorem il_routes(outs, res: List<Typed>): (rets, got: List<Typed>) → routes(outs, res, rets, got) = True → (i0: Nat) → (rt: Typed) → rets.nth(i0) = Some(rt) →
+    Routed(outs, res, rets, got, i0, rt)
+{
+    match res {
+        Nil => λ rets got => match rets { Nil => λ h i0 rt n => absurd(n), Cons(_, _) => λ h => absurd(h) },
+        Cons(t, tr) => λ rets got => match rets {
+            Nil => λ h => absurd(h),
+            Cons(r0, rr) => λ h i0 rt n => {
+                let hh = Bool::and_true_split(h);
+                match i0 {
+                    Succ(i1) => {
+                        let ih = il_routes(outs, tr, rr, got, hh.right, i1, rt, n);
+                        Routed(rs := ih.rs, at_res := ih.at_res, i := ih.i, index := ih.index, ou := ih.ou, at_out := ih.at_out, kind := ih.kind, at_got := ih.at_got)
+                    },
+                    Zero => {
+                        let er: (r0 = rt) = Option::some_inj(r0, rt, n);
+                        match hx: index_of_id(outs, t.id) {
+                            None => absurd(j(hx, λ q _ => route_at(outs, got, t, r0, q) = True, hh.left)),
+                            Some(i) => {
+                                let p = Bool::and_true_split(j(hx, λ q _ => route_at(outs, got, t, r0, q) = True, hh.left));
+                                match ho: outs.nth(i) {
+                                    None => absurd(j(ho, λ q _ => kind_at(q, t.kind) = True, p.left)),
+                                    Some(ou) => match hg: got.nth(i) {
+                                        None => absurd(j(hg, λ q _ => typed_at(q, r0) = True, p.right)),
+                                        Some(gt) => {
+                                            let q = Bool::and_true_split(j(hg, λ q _ => typed_at(q, r0) = True, p.right));
+                                            let eg: (gt = r0) = eq2(λ (a: Nat) (b: ValueKind) => Typed(a, b), Nat::same_sound(gt.id, r0.id, q.left), il_kind_eq(gt.kind, r0.kind, q.right));
+                                            Routed(rs := t, at_res := refl, i := i, index := hx, ou := ou, at_out := ho,
+                                                kind := il_kind_eq(ou.kind, t.kind, j(ho, λ q _ => kind_at(q, t.kind) = True, p.left)),
+                                                at_got := trans(hg, cong_fn(λ (z: Typed) => Some(z), trans(eg, er))))
+                                        },
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+// An id below `next` and none of the call's results is none of the checked outputs.
+theorem il_absent_got(rets: List<Typed>, next, id: Nat, lt: id < next, nr: typed_id_list(rets).any_bit(λ (y: Nat) => y.same(id)) = False, got: List<Typed>):
+    got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_id_list(rets).any_bit(λ (y: Nat) => y.same(t.id))) = True →
+    typed_id_list(got).any_bit(λ (y: Nat) => y.same(id)) = False
+{
+    match got {
+        Nil => λ _ => refl,
+        Cons(t, rest) => λ h => {
+            let hh = Bool::and_true_split(h);
+            match hs: t.id.same(id) {
+                True => {
+                    let e: (t.id = id) = Nat::same_sound(t.id, id, hs);
+                    match Bool::or_true_split(hh.left) {
+                        Inl(a) => { let le = Nat::leb_sound(next, t.id, Bool::is_true_of_eq(a)); false_elim(omega(le, lt, e)) },
+                        Inr(b) => absurd(trans(sym(nr), j(e, λ y _ => typed_id_list(rets).any_bit(λ (z: Nat) => z.same(y)) = True, b))),
+                    }
+                },
+                False => il_absent_got(rets, next, id, lt, nr, rest, hh.right),
+            }
+        },
+    }
+}
+
+theorem il_words_from_mem(n, k: Nat): (t: Typed) → Mem(t, words_from(n, k)) → (t.kind = WordKind) ∧ (n <= t.id) {
+    match k {
+        Zero => λ t m => false_elim(m),
+        Succ(k0) => λ t m => match m {
+            Inl(q) => j(sym(q), λ u _ => (u.kind = WordKind) ∧ (n <= u.id), ⟨refl, Nat::le_refl(n)⟩),
+            Inr(m2) => { let r = il_words_from_mem(n + 1, k0, t, m2); let r2 = r.right; ⟨r.left, omega(r2)⟩ },
+        },
+    }
+}
+
+theorem il_words_from_len(n, k: Nat): words_from(n, k).len() = k {
+    match k { Zero => refl, Succ(k0) => cong_fn(λ (x: Nat) => Succ(x), il_words_from_len(n + 1, k0)) }
+}
+
+theorem il_zero_ids_of(ts: List<Typed>): (is: List<Instr>) → placement::zeros(ts) = Some(is) → zero_ids(is) = Some(typed_id_list(ts)) {
+    match ts {
+        Nil => λ is e => j(Option::some_inj(Nil, is, e), λ q _ => zero_ids(q) = Some(Nil), refl),
+        Cons(t, rest) => λ is e => match hk: t.kind {
+            WordKind => {
+                let m = Option::map_split(e);
+                let ih = il_zero_ids_of(rest, m.witness, m.proof.left);
+                j(m.proof.right, λ q _ => zero_ids(q) = Some(typed_id_list(Cons(t, rest))),
+                    cong_fn(λ (o: Option<List<Nat>>) => o.map(λ (ids: List<Nat>) => Cons(t.id, ids)), ih))
+            },
+            RefKind => absurd(e),
+        },
+    }
+}
+
+theorem il_distinct_split(xs: List<Nat>): (ys: List<Nat>) → Nat::distinct(xs ++ ys) = True → (x: Nat) → Mem(x, xs) → listed(ys, x) = False {
+    match xs {
+        Nil => λ ys d x m => false_elim(m),
+        Cons(x0, rest) => λ ys d x m => {
+            let dd = Bool::and_true_split(d);
+            match m {
+                Inl(q) => match hl: listed(ys, x) {
+                    False => refl,
+                    True => {
+                        let my: Mem(x0, rest ++ ys) = List::mem_append_r(rest, ys, x0, j(q, λ y _ => Mem(y, ys), il_mem_listed(ys, x, hl)));
+                        let f = List::any_bit_refute(rest ++ ys, λ y => y.same(x0), Bool::not_true_split(dd.left), x0, my);
+                        absurd(trans(sym(f), Nat::same_self(x0)))
+                    },
+                },
+                Inr(m2) => il_distinct_split(rest, ys, dd.right, x, m2),
+            }
+        },
+    }
+}
+
+theorem il_unlisted_below(base, k, id: Nat, lt: id < base): listed(typed_id_list(words_from(base, k)), id) = False {
+    match hl: listed(typed_id_list(words_from(base, k)), id) {
+        False => refl,
+        True => {
+            let mi = List::mem_map_inv(words_from(base, k), λ (t: Typed) => t.id, id, il_mem_listed(typed_id_list(words_from(base, k)), id, hl));
+            let wf = il_words_from_mem(base, k, mi.witness, mi.proof.left);
+            let ge = wf.right;
+            let eq = mi.proof.right;
+            false_elim(omega(ge, eq, lt))
+        },
+    }
+}
+
+theorem il_typed_same_eq(a: List<Typed>): (b: List<Typed>) → typed_same(a, b) = True → a = b {
+    match a {
+        Nil => λ b => match b { Nil => λ _ => refl, Cons(_, _) => λ h => absurd(h) },
+        Cons(x, xs) => λ b => match b {
+            Nil => λ h => absurd(h),
+            Cons(y, ys) => λ h => {
+                let h1 = Bool::and_true_split(h);
+                let h2 = Bool::and_true_split(h1.left);
+                let exy: (x = y) = eq2(λ (i: Nat) (k: ValueKind) => Typed(i, k), Nat::same_sound(x.id, y.id, h2.left), il_kind_eq(x.kind, y.kind, h2.right));
+                eq2(λ (p: Typed) (q: List<Typed>) => Cons(p, q), exy, il_typed_same_eq(xs, ys, h1.right))
+            },
+        },
+    }
+}
+
+theorem il_distinct_left(xs: List<Nat>): (ys: List<Nat>) → Nat::distinct(xs ++ ys) = True → Nat::distinct(xs) = True {
+    match xs {
+        Nil => λ ys _ => refl,
+        Cons(x, rest) => λ ys d => {
+            let dd = Bool::and_true_split(d);
+            let none: (rest.any_bit(λ y => y.same(x)) = False) = match hb: rest.any_bit(λ y => y.same(x)) {
+                False => refl,
+                True => {
+                    let w = List::any_bit_sound(rest, λ y => y.same(x), hb);
+                    let f = List::any_bit_refute(rest ++ ys, λ y => y.same(x), Bool::not_true_split(dd.left), w.witness, List::mem_append_l(rest, ys, w.witness, w.proof.left));
+                    absurd(trans(sym(f), w.proof.right))
+                },
+            };
+            trans(cong_fn(λ (b: Bool) => !b && Nat::distinct(rest), none), il_distinct_left(rest, ys, dd.right))
+        },
+    }
+}
+
+theorem il_read_keep(l, l1: Locals, ts: List<Typed>): ((t: Typed) → Mem(t, ts) → l.read(t) = l1.read(t)) → read_values(ts, l) = read_values(ts, l1) {
+    match ts {
+        Nil => λ _ => refl,
+        Cons(t, rest) => λ h => eq2(λ (a: Option<Value>) (b: Option<List<Value>>) => a.and_then(λ (y: Value) => b.and_then(λ (ys: List<Value>) => Some(Cons(y, ys)))),
+            h(t, Inl(refl)), il_read_keep(l, l1, rest, λ u m => h(u, Inr(m)))),
+    }
+}
+
+// What the region runs to, against the call's configuration after.
+record InlineRan(blocks: Blocks, calls: Calls(), fb: Nat, code: bytes_level::Body, c, c2: Config, next: Nat) {
+    c3: Config,
+    ran: code.run(blocks, calls, fb, c) = Done(c3),
+    memory: c3.memory = c2.memory,
+    io: c3.io = c2.io,
+    agree: Locals::Agree(c2.locals, c3.locals, next),
+}
+
+// The region a loop routine inlines to runs as the call of the routine
+// does: the same memory and world after, the locals below `next` alike.
+theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, passed, rets: List<Typed>, next: Nat, p: Pair<bytes_level::Body, Nat>,
+    h: inline_body(params, body, res, passed, rets, next) = Some(p), blocks: Blocks, calls: Calls(), fb, g: Nat, c, c2: Config,
+    cr: CallRan(λ (_: Nat) (args: List<Value>) (hb: x86_64_memory_contract::Heap) (io: Io) => (Routine(params, body, res)).call(blocks, calls, fb, args, hb, io), g, passed, rets, c, c2)):
+    InlineRan(blocks, calls, fb, p.fst, c, c2, next)
+{
+    match hb: body {
+        bytes_level::Seq(first, second) => match hf: first {
+            Leaf(zs) => match hs: second {
+                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match hz: zero_ids(zs) {
+                    None => absurd(h),
+                    Some(zn) => match hi: inlines(params, zn, ins, outs, passed, rets, next) {
+                        False => absurd(h),
+                        True => {
+                            let base = body_past(past_ids(next, lps), inner);
+                            let k = zn.len();
+                            let zw = words_from(base, k);
+                            let o = outs_into(outs, res, rets, base + k);
+                            match hk: outs_ok(outs, res, rets, o.fst, next) {
+                                False => absurd(h),
+                                True => match hw: placement::zeros(zw) {
+                                    None => absurd(h),
+                                    Some(is) => {
+                                        // The checks.
+                                        let i1 = Bool::and_true_split(hi);
+                                        let i2 = Bool::and_true_split(i1.left);
+                                        let i3 = Bool::and_true_split(i2.left);
+                                        let i4 = Bool::and_true_split(i3.left);
+                                        let dR = i1.right;
+                                        let pB = i2.right;
+                                        let dO = i3.right;
+                                        let dPZ = i4.right;
+                                        let tS = i4.left;
+                                        let k1 = Bool::and_true_split(hk);
+                                        let k2 = Bool::and_true_split(k1.left);
+                                        let k3 = Bool::and_true_split(k2.left);
+                                        let rO = k1.right;
+                                        let aG = k2.right;
+                                        let dG = k3.right;
+                                        let kA = k3.left;
+                                        // The routine's call, taken apart.
+                                        let LP = bytes_level::Loop(ins, lps, inner, exit, nx, outs);
+                                        let B = bytes_level::Seq(Leaf(zs), LP);
+                                        let K2 = λ (after: Config) => Ran::of(read_values(res, after.locals), after.io).then(λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)));
+                                        let K1 = λ (l: Locals) => B.run(blocks, calls, fb, Config(l, c.memory, c.io)).then(K2);
+                                        have ans0: ((Routine(params, B, res)).call(blocks, calls, fb, cr.args, c.memory, c.io) = Done(cr.answer)) =
+                                            j(hs, λ q _ => (Routine(params, bytes_level::Seq(Leaf(zs), q), res)).call(blocks, calls, fb, cr.args, c.memory, c.io) = Done(cr.answer),
+                                                j(hf, λ q _ => (Routine(params, bytes_level::Seq(q, second), res)).call(blocks, calls, fb, cr.args, c.memory, c.io) = Done(cr.answer), cr.answered));
+                                        let s1 = Ran::then_done<Locals, Answer>(Ran::of(bind_values(params, cr.args, Locals::empty()), c.io), K1, cr.answer, ans0);
+                                        let l0 = s1.witness;
+                                        have bind0: (bind_values(params, cr.args, Locals::empty()) = Some(l0)) =
+                                            Ran::of_done<Locals>(bind_values(params, cr.args, Locals::empty()), c.io, l0, s1.proof.left);
+                                        let C0 = Config(l0, c.memory, c.io);
+                                        let s2 = Ran::then_done<Config, Answer>(B.run(blocks, calls, fb, C0), K2, cr.answer, s1.proof.right);
+                                        let after = s2.witness;
+                                        let s3 = Ran::then_done<List<Value>, Answer>(Ran::of(read_values(res, after.locals), after.io),
+                                            λ (words: List<Value>) => Done(Answer(words, after.memory, after.io)), cr.answer, s2.proof.right);
+                                        let words = s3.witness;
+                                        have rres: (read_values(res, after.locals) = Some(words)) = Ran::of_done<List<Value>>(read_values(res, after.locals), after.io, words, s3.proof.left);
+                                        have ans: (Answer(words, after.memory, after.io) = cr.answer) = Ran::done_inj<Answer>(Answer(words, after.memory, after.io), cr.answer, s3.proof.right);
+                                        let s4 = Ran::then_done<Config, Config>(Ran::of(run_instrs(blocks, zs, C0), C0.io), λ (mid: Config) => LP.run(blocks, calls, fb, mid), after, s2.proof.left);
+                                        let c1 = s4.witness;
+                                        have ri1: (run_instrs(blocks, zs, C0) = Some(c1)) = Ran::of_done<Config>(run_instrs(blocks, zs, C0), C0.io, c1, s4.proof.left);
+                                        let lr = loop_ran(blocks, calls, fb, ins, lps, inner, exit, nx, outs, c1, after, s4.proof.right);
+                                        let zl0 = zero_leaf(blocks, zs, zn, hz, C0);
+                                        have ec1: (zl0.witness = c1) = Option::some_inj(zl0.witness, c1, trans(sym(zl0.proof.left), ri1));
+                                        let z1: ZeroLeaf(C0, c1, zn) = j(ec1, λ q _ => ZeroLeaf(C0, q, zn), zl0.proof.right);
+                                        // The region's leaf.
+                                        let zl = zero_leaf(blocks, is, typed_id_list(zw), il_zero_ids_of(zw, is, hw), c);
+                                        let d1 = zl.witness;
+                                        let zd: ZeroLeaf(c, d1, typed_id_list(zw)) = zl.proof.right;
+                                        have nb: (next <= base) = Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps)));
+                                        have same_c: (id: Nat) → id < base → c.locals.Same(d1.locals, id) = λ id lt => zd.right.right.right(id, il_unlisted_below(base, k, id, lt));
+                                        have ag1: Locals::Agree(c.locals, d1.locals, next) = λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb))));
+                                        // One state for both loops.
+                                        have pbelow: (t: Typed) → Mem(t, passed) → t.id < next = λ t m => {
+                                            let x = Nat::leb_sound(Succ(t.id), next, Bool::is_true_of_eq(List::all_bit_sound(passed, λ (u: Typed) => Succ(u.id).leb(next), pB, t, m)));
+                                            x
+                                        };
+                                        have rp: (read_values(passed, d1.locals) = Some(cr.args)) = trans(read_values_agree(c.locals, d1.locals, next, ag1, passed, pbelow), cr.read);
+                                        have rz: (read_values(zw, d1.locals) = Some(zvals(zw.len()))) = il_read_zeros(zw, d1.locals, λ t m => ⟨(il_words_from_mem(base, k, t, m)).left,
+                                            zd.right.right.left(t.id, il_listed_mem(typed_id_list(zw), t.id, List::mem_map(zw, t, λ (u: Typed) => u.id, m)))⟩);
+                                        have rin: (read_values(passed ++ zw, d1.locals) = Some(cr.args ++ zvals(zw.len()))) = read_append(d1.locals, passed, zw, cr.args, zvals(zw.len()), rp, rz);
+                                        have eins: (ins = params ++ zn.map(word_id)) = il_typed_same_eq(ins, params ++ zn.map(word_id), tS);
+                                        have dP: (Nat::distinct(typed_id_list(params)) = True) = il_distinct_left(typed_id_list(params), zn, dPZ);
+                                        have rpar: (read_values(params, c1.locals) = Some(cr.args)) = trans(sym(il_read_keep(l0, c1.locals, params, λ t m =>
+                                                l0.read_same(c1.locals, t.id, t.kind, z1.right.right.right(t.id,
+                                                    il_distinct_split(typed_id_list(params), zn, dPZ, t.id, List::mem_map(params, t, λ (u: Typed) => u.id, m)))))),
+                                            il_read_bind(params, cr.args, Locals::empty(), l0, bind0, dP));
+                                        have rzn: (read_values(zn.map(word_id), c1.locals) = Some(zvals((zn.map(word_id)).len()))) = il_read_zeros(zn.map(word_id), c1.locals, λ t m => {
+                                            let mi = List::mem_map_inv(zn, word_id, t, m);
+                                            j(mi.proof.right, λ u _ => (u.kind = WordKind) ∧ (c1.locals.words(64, u.id) = BitVec::ofNat(0)),
+                                                ⟨refl, z1.right.right.left(mi.witness, il_listed_mem(zn, mi.witness, mi.proof.left))⟩)
+                                        });
+                                        have lz: ((zn.map(word_id)).len() = zw.len()) = trans(List::len_map(zn, word_id), sym(il_words_from_len(base, k)));
+                                        have rst: (read_values(ins, c1.locals) = Some(cr.args ++ zvals(zw.len()))) = j(sym(eins), λ q _ => read_values(q, c1.locals) = Some(cr.args ++ zvals(zw.len())),
+                                            read_append(c1.locals, params, zn.map(word_id), cr.args, zvals(zw.len()), rpar,
+                                                j(lz, λ n _ => read_values(zn.map(word_id), c1.locals) = Some(zvals(n)), rzn)));
+                                        have est: (lr.state = cr.args ++ zvals(zw.len())) = Option::some_inj(lr.state, cr.args ++ zvals(zw.len()), trans(sym(lr.read), rst));
+                                        have mem1: (d1.memory = c1.memory) = trans(zd.left, sym(z1.left));
+                                        have io1: (d1.io = c1.io) = trans(zd.right.left, sym(z1.right.left));
+                                        let STEP = λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass);
+                                        have lrun: (bytes_level::loop_run(STEP, lps, exit, nx, fb, cr.args ++ zvals(zw.len()), d1.memory, d1.io) = Done(lr.end)) =
+                                            j(est, λ st _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, st, d1.memory, d1.io) = Done(lr.end),
+                                                j(sym(io1), λ i _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, lr.state, d1.memory, i) = Done(lr.end),
+                                                    j(sym(mem1), λ m _ => bytes_level::loop_run(STEP, lps, exit, nx, fb, lr.state, m, c1.io) = Done(lr.end), lr.looped)));
+                                        // The region binds the outputs.
+                                        let b3 = il_bind_kinds(o.fst, outs, kA, lr.end.state, c1.locals, d1.locals, lr.locals, lr.bound);
+                                        let L3 = b3.witness;
+                                        let c3 = Config(L3, lr.end.memory, lr.end.io);
+                                        let LI = bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst);
+                                        have loop_done: (LI.run(blocks, calls, fb, d1) = Done(c3)) =
+                                            trans(cong_fn(λ (q: Option<List<Value>>) => Ran::of(q, d1.io).then(λ (state: List<Value>) =>
+                                                    bytes_level::loop_run(STEP, lps, exit, nx, fb, state, d1.memory, d1.io).then(λ (end: Ended) =>
+                                                        Ran::of(bind_values(o.fst, end.state, d1.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))))), rin),
+                                                trans(cong_fn(λ (r: Ran<Ended>) => r.then(λ (end: Ended) =>
+                                                        Ran::of(bind_values(o.fst, end.state, d1.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io)))), lrun),
+                                                    cong_fn(λ (q: Option<Locals>) => Ran::of(q, lr.end.io).then(λ (l: Locals) => Done(Config(l, lr.end.memory, lr.end.io))), b3.proof)));
+                                        have run_all: (bytes_level::Seq(leaf(is), LI).run(blocks, calls, fb, c) = Done(c3)) =
+                                            trans(cong_fn(λ (q: Option<Config>) => Ran::of(q, c.io).then(λ (mid: Config) => LI.run(blocks, calls, fb, mid)), zl.proof.left), loop_done);
+                                        // The answers.
+                                        have e_heap: (cr.answer.heap = lr.end.memory) = trans(cong_fn(λ (a: Answer) => a.heap, sym(ans)), cong_fn(λ (x: Config) => x.memory, lr.lands));
+                                        have e_io: (cr.answer.io = lr.end.io) = trans(cong_fn(λ (a: Answer) => a.io, sym(ans)), cong_fn(λ (x: Config) => x.io, lr.lands));
+                                        have e_words: (cr.answer.words = words) = cong_fn(λ (a: Answer) => a.words, sym(ans));
+                                        have bindL: (bind_values(rets, words, c.locals) = Some(cr.locals)) = j(e_words, λ q _ => bind_values(rets, q, c.locals) = Some(cr.locals), cr.bound);
+                                        have rres3: (read_values(res, lr.locals) = Some(words)) = j(lr.lands, λ q _ => read_values(res, q.locals) = Some(words), rres);
+                                        have alike: (id: Nat) → id < next → cr.locals.Same(L3, id) = λ id lt => {
+                                            have eq: (bound_value(o.fst, lr.end.state, id) = bound_value(rets, words, id)) = match hr: typed_id_list(rets).any_bit(λ (y: Nat) => y.same(id)) {
+                                                False => trans(bound_absent(o.fst, lr.end.state, id, il_absent_got(rets, next, id, lt, hr, o.fst, aG)), sym(bound_absent(rets, words, id, hr))),
+                                                True => {
+                                                    let an = il_any_nth(rets, id, hr);
+                                                    let j0 = an.witness;
+                                                    let rt = an.proof.witness;
+                                                    have nthr: (rets.nth(j0) = Some(rt)) = an.proof.proof.left;
+                                                    have rid: (rt.id = id) = an.proof.proof.right;
+                                                    let R = il_routes(outs, res, rets, o.fst, rO, j0, rt, nthr);
+                                                    let oi = il_index_of(outs, R.rs.id, R.i, R.index);
+                                                    have eou: (oi.witness = R.ou) = Option::some_inj(oi.witness, R.ou, trans(sym(oi.proof.left), R.at_out));
+                                                    have ouid: (R.ou.id = R.rs.id) = j(eou, λ q _ => q.id = R.rs.id, oi.proof.right);
+                                                    have ers: (R.ou = R.rs) = eq2(λ (a: Nat) (b: ValueKind) => Typed(a, b), ouid, R.kind);
+                                                    let xn = il_bind_nth(outs, lr.end.state, c1.locals, lr.locals, lr.bound, R.i, R.ou, R.at_out);
+                                                    let x = xn.witness;
+                                                    have bv3: (bound_value(o.fst, lr.end.state, rt.id) = Some(Pair(rt, x))) = il_bound_nth(o.fst, lr.end.state, dG, R.i, rt, R.at_got, x, xn.proof);
+                                                    have bvo: (bound_value(outs, lr.end.state, R.ou.id) = Some(Pair(R.ou, x))) = il_bound_nth(outs, lr.end.state, dO, R.i, R.ou, R.at_out, x, xn.proof);
+                                                    let at3: BindsAt(c1.locals, lr.locals, Some(Pair(R.ou, x)), R.ou.id) = j(bvo, λ q _ => BindsAt(c1.locals, lr.locals, q, R.ou.id),
+                                                        bind_values_at(outs, lr.end.state, c1.locals, lr.locals, lr.bound, dO, R.ou.id));
+                                                    have r3: (lr.locals.read(R.ou) = Some(x)) = trans(sym(at3.witness.read_same(lr.locals, R.ou.id, R.ou.kind, at3.proof.right)),
+                                                        il_bind_read(c1.locals, R.ou, x, at3.witness, at3.proof.left));
+                                                    let wn = il_read_nth(res, words, lr.locals, rres3, j0, R.rs, R.at_res);
+                                                    have wx: (wn.witness = x) = Option::some_inj(wn.witness, x, trans(sym(wn.proof.right), j(ers, λ q _ => lr.locals.read(q) = Some(x), r3)));
+                                                    have bvr: (bound_value(rets, words, rt.id) = Some(Pair(rt, x))) = j(wx, λ q _ => bound_value(rets, words, rt.id) = Some(Pair(rt, q)),
+                                                        il_bound_nth(rets, words, dR, j0, rt, nthr, wn.witness, wn.proof.left));
+                                                    j(rid, λ q _ => bound_value(o.fst, lr.end.state, q) = bound_value(rets, words, q), trans(bv3, sym(bvr)))
+                                                },
+                                            };
+                                            il_binds_at_same(bound_value(rets, words, id), c.locals, d1.locals, cr.locals, L3, id, same_c(id, Nat::le_trans(Succ(id), next, base, lt, nb)),
+                                                bind_values_at(rets, words, c.locals, cr.locals, bindL, dR, id),
+                                                j(eq, λ q _ => BindsAt(d1.locals, L3, q, id), bind_values_at(o.fst, lr.end.state, d1.locals, L3, b3.proof, dG, id)))
+                                        };
+                                        let ir: InlineRan(blocks, calls, fb, bytes_level::Seq(leaf(is), LI), c, c2, next) = InlineRan(c3 := c3, ran := run_all,
+                                            memory := sym(trans(cong_fn(λ (x: Config) => x.memory, cr.lands), e_heap)),
+                                            io := sym(trans(cong_fn(λ (x: Config) => x.io, cr.lands), e_io)),
+                                            agree := λ t lt => trans(sym(cr.locals.read_same(L3, t.id, t.kind, alike(t.id, lt))), cong_fn(λ (x: Config) => x.locals.read(t), sym(cr.lands))));
+                                        let same = Option::some_inj(Pair(bytes_level::Seq(leaf(is), LI), o.snd), p, h);
+                                        j(same, λ q _ => InlineRan(blocks, calls, fb, q.fst, c, c2, next), ir)
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+                _ => absurd(h),
+            },
+            _ => absurd(h),
+        },
+        _ => absurd(h),
+    }
+}
