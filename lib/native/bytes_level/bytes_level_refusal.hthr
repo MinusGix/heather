@@ -466,7 +466,8 @@ fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
             file.call_refusal(8, [Spilling(mask)], callee, typed_ids(arguments), cx.bound, [], []) ++ where_shown(file)
         },
         Loop(inputs, parameters, inner, exit, next, _) =>
-            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)), Nil) {
+            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)),
+                    reads_from(plan_past(inner, True)), Nil) {
                 None => "a loop: no register is free for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words" ++ where_shown(file),
                 Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
                     None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("

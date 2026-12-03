@@ -9,7 +9,8 @@ System V `.s` file, or both, and checks a certificate first.
 Code: `crates/cli/src/owned.rs` (the driver: probe, reads, refusals,
 certificate) and `crates/cli/src/owned_image.rs` (the bytes around the
 program: ELF, harnesses, `.s` shim, argument encoding). Tests:
-`crates/cli/tests/native_owned.rs` over `examples/owned-native/kernels.hthr`.
+`crates/cli/tests/native_owned.rs` over `examples/owned-native/kernels.hthr`
+and the Linux I/O filters of `examples/owned-native/filters.hthr` (§6).
 
 ```
 heather compile-owned kernels.hthr ident_end --elf ident_end --arg 'str:foo bar' --arg 7 --arg 0
@@ -25,8 +26,15 @@ cc main.c add_into64.s                   # void add_into64(uint64_t *dst, uint64
 ## 1. The pipeline
 
 The function's published declarations are `<name>::schema` and
-`<name>::program`. A function without loops publishes `<name>::ir`, and
-the program is then `[<name>::ir]`. Each stage is the library's:
+`<name>::program`. A function without loops or `owned fn` callees
+publishes `<name>::ir`, and the program is then `[<name>::ir]`. The
+program is the function's whole ordered closure: itself, its loops, and
+every `owned fn` it calls with that function's own loops and callees
+after it, each once (`scale_add` in examples/owned-native/kernels.hthr is
+three functions and their loops), so a program of several functions
+compiles as one. A function returning a tuple answers its components as
+its results (a window view's length word before it). Each stage is the
+library's:
 
 | Stage | Library | A refusal says |
 |---|---|---|
@@ -138,8 +146,16 @@ The entry follows the bytes level's convention:
   element count. A record parameter is its address, with fields packed in
   order. A word parameter is itself.
 - At most eight words. A lifted loop takes its function's words and its
-  own, so a function that uses all eight cannot have a loop
-  (issues/owned-lifted-loop-words-past-eight.md).
+  own counter, so a loop in a function of eight words takes nine as
+  placed; `owned::place_program` then drops the words such a loop only
+  carries round (a sequence's length its pass never reads,
+  lib/lang/ownership/placement_trim.hthr), which is how `axpy` compiles.
+  A routine that reads more than eight words is refused at the plan.
+- The certificate's budget. Its `refl` theorems run the whole lowering
+  and assembly in the kernel, and a program past a few small routines
+  (`axpy` with its loop, `scale_add`'s five routines) runs out of fuel:
+  `compile-owned` refuses to write it unless given `--no-certify`
+  (issues/compile-owned-certificate-fuel.md).
 - A narrow word (`u8`, `u16`, `u32`) is read as zero above its width.
   System V leaves those bits unspecified, so the `.s` shim clears them,
   in the argument register or in the stack copy it pushes. A narrow
@@ -185,3 +201,45 @@ For the ELF that is Linux's main-thread stack (8 MiB by default). For the
 | record | its fields, `5,2` |
 
 A sequence's length word is its element count, passed automatically.
+
+## 6. Linux I/O: filters on real pipes
+
+An `owned fn` that calls `io::read`, `io::write` or `io::exit`
+(lib/lang/ownership/io.hthr, docs/language/ownership-design.md §3.4) is
+compiled like any other: each call is the bytes level's system call (or
+exit) in the ELF, so the program reads the process's real standard input
+and writes its real standard output. The world capability is an empty
+buffer (`--arg zeros:0`), and a buffer is pre-allocated by its argument
+(`zeros:4096`); a count past the buffer's length is cut to it.
+
+```
+heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+printf 'hello\n' | ./echo_once; echo $?          # hello, 0
+heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+./cat < input > copy                                 # byte for byte
+```
+
+- **Exit.** `io::exit(&mut w, c)` ends the process with `c`'s low byte
+  where it runs; a function that returns exits with its answer, as any
+  ELF here does.
+- **Tests.** A count is tested with a `Bool` (`k.eq_bit(0)`,
+  `n.unsigned_lt_bit(k)`); an `if` on a proposition about it is refused
+  (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
+  its count, so an answer past it is an errno, negated.
+- **Certificates.** `echo_once` (straight-line) is certified as in §2.
+  `cat` and `untab` loop, and their certificates run out of kernel fuel at
+  `<p>_lowered` (`issues/compile-owned-certificate-fuel.md`), so they
+  are built `--no-certify`: their bytes are the untrusted evaluator's
+  reading of the same placement, plan and lowering. Nothing in either
+  states the source function's I/O meaning
+  (`issues/owned-io-level2-world.md`).
+- **Not yet.** A program cannot allocate (`issues/owned-io-fresh-buffers.md`),
+  or read its `argc`/`argv` (`issues/owned-io-argv.md`). A helper `owned fn`
+  that writes the buffer is reflected once per use of its result, so it can
+  run twice (`issues/owned-callees-not-in-program.md`): `untab` works a byte
+  at a time instead. `wc -c` is blocked on reflector and planner limits
+  (`issues/owned-io-wc-c.md`).
+
+`crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
+pipes bytes through each ELF and checks its standard output byte for
+byte and its exit status, a failed write (`/dev/full`) included.

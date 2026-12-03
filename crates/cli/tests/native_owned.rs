@@ -4,12 +4,15 @@
 //! through the certified start code (their answers the exit status), as
 //! ELFs whose `--report` harness writes the buffers they wrote, and as `.s`
 //! files a C program links and calls with its own buffers against C
-//! references (docs/native/owned-native-cli.md).
+//! references (docs/native/owned-native-cli.md). The I/O filters
+//! (examples/owned-native/filters.hthr) read real standard input and write
+//! real standard output.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const KERNELS: &str = "examples/owned-native/kernels.hthr";
+const FILTERS: &str = "examples/owned-native/filters.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -20,17 +23,30 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn compile_owned(function: &str, args: &[&str]) -> Output {
+fn compile_owned(function: &str, args: &[&str]) -> Output { compile_owned_in(KERNELS, function, args) }
+
+fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root())
-        .args(["compile-owned", KERNELS, function]).args(args)
+        .args(["compile-owned", file, function]).args(args)
         .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
         .output().unwrap()
 }
 
-fn compiled(function: &str, args: &[&str]) -> String {
-    let out = compile_owned(function, args);
+/// The kernels whose certificate is past the kernel's budget for one
+/// `refl` (issues/compile-owned-certificate-fuel.md): compiled with
+/// `--no-certify`, and their output says so.
+const UNCERTIFIED: [&str; 2] = ["axpy", "scale_add"];
+
+fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args, UNCERTIFIED.contains(&function)) }
+
+/// `function` of `file` compiled, with `--no-certify` where `uncertified`.
+fn compiled_in(file: &str, function: &str, args: &[&str], uncertified: bool) -> String {
+    let mut args = args.to_vec();
+    if uncertified { args.push("--no-certify"); }
+    let out = compile_owned_in(file, function, &args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout.contains("certificate: not checked (--no-certify)"), uncertified, "{function}: {stdout}");
     stdout
 }
 
@@ -38,6 +54,28 @@ fn compiled(function: &str, args: &[&str]) -> String {
 fn run(binary: &Path) -> (Option<i32>, Vec<u8>) {
     let out = Command::new(binary).output().unwrap();
     (out.status.code(), out.stdout)
+}
+
+/// An ELF run with `input` piped to its standard input (fed from another
+/// thread, as a filter writes while it reads) and its standard output to
+/// `stdout` (piped back where `None`): its exit status and what it wrote.
+fn run_piped(binary: &Path, input: &[u8], stdout: Option<std::fs::File>) -> (Option<i32>, Vec<u8>) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let out = match stdout { Some(f) => Stdio::from(f), None => Stdio::piped() };
+    let mut child = Command::new(binary).stdin(Stdio::piped()).stdout(out).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_vec();
+    let feeder = std::thread::spawn(move || { let _ = stdin.write_all(&input); });
+    let done = child.wait_with_output().unwrap();
+    feeder.join().unwrap();
+    (done.status.code(), done.stdout)
+}
+
+/// Bytes with every value, tabs and newlines among them (a xorshift).
+fn noise(len: usize) -> Vec<u8> {
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    (0..len).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 24) as u8 }).collect()
 }
 
 fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
@@ -50,8 +88,12 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 11] = [
+    let cases: [(&str, &[&str], i32); 14] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
+        // A return tuple's components read by its callers.
+        ("field_width", &["str:ab,cde", "6", "3"], 3),
+        ("field_width", &["str:ab,cde", "6", "0"], 2),
+        ("field_first", &["str:ab,cde", "6", "3"], 99),
         ("ident_end", &["str:foo bar", "7", "4"], 7),
         ("ident_end", &["str:lexer", "5", "0"], 5),
         ("ident_end_brk", &["str:foo bar", "7", "4"], 7),
@@ -93,17 +135,23 @@ fn owned_kernels_exit_with_their_answers() {
 // The `--report` harness writes the answer words, then each buffer the
 // kernel may write, as it left them: tabs made spaces, words added in
 // place (wrapping at 64 bits, and at 32 for `u32` words), a span copied
-// from an offset, an eight-word entry whose last two words are passed on
-// the stack, and sums over a list that wrap at their width.
+// from an offset, eight-word entries whose last two words are passed on
+// the stack (one with a loop), a program of three functions, and sums
+// over a list that wrap at their width.
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 11] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 14] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
         ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
         ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
+        // A loop in a function of eight words.
+        ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![15, 30, 45]),
+        ("axpy", &["7,7,7", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![15, 30, 7]),
+        // Two `owned fn`s called in turn, each with its loop.
+        ("scale_add", &["1,2,3", "10,20,30", "3", "2"], 0, 8, vec![], vec![13, 26, 3]),
         // Narrow arithmetic wraps at its width and is zero above it.
         ("sum_words", &["4294967295,2,7", "3"], 1, 1, vec![8], vec![]),
         ("sum_words", &["100,200", "1"], 1, 1, vec![100], vec![]),
@@ -151,8 +199,9 @@ fn owned_kernels_stop_spent_when_the_stack_runs_out() {
 
 // The `.s` files, linked into a C program and called with its own
 // buffers: each kernel against a C reference over edge cases and a
-// pseudo-random sweep, an eight-word call among them, `u32` buffers and
-// answers, and a narrow word passed with garbage above its width.
+// pseudo-random sweep, eight-word calls among them (one with a loop),
+// `u32` buffers and answers, and a narrow word passed with garbage above
+// its width.
 #[test]
 fn owned_kernels_link_from_c() {
     let dir = scratch("link");
@@ -164,6 +213,7 @@ fn owned_kernels_link_from_c() {
         ("sum_down", "uint64_t sum_down(uint64_t n);"),
         ("copy_span", "uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);"),
         ("axpy_at", "void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);"),
+        ("axpy", "void axpy(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t n);"),
         ("ident_end_brk", "uint64_t ident_end_brk(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t start);"),
         ("lower_prefix", "uint64_t lower_prefix(const uint8_t *text, uint64_t text_len);"),
         ("sum64", "uint64_t sum64(const uint64_t *xs, uint64_t xs_len);"),
@@ -175,7 +225,11 @@ fn owned_kernels_link_from_c() {
         let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
         assert!(stdout.contains(declaration), "{function}: {stdout}");
         let text = std::fs::read_to_string(&assembly).unwrap();
-        assert!(text.contains(&format!("# C: {declaration}")) && text.contains("_certificate.hthr; the System V shim around them is outside the proof"), "{text}");
+        let shim = match UNCERTIFIED.contains(&function) {
+            true => "NOT certified (--no-certify); the System V shim around them is outside the proof",
+            false => "_certificate.hthr; the System V shim around them is outside the proof",
+        };
+        assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
         objects.push(assembly);
     }
     let driver = dir.join("main.c");
@@ -189,6 +243,7 @@ void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t s
 uint64_t sum_down(uint64_t n);
 uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);
 void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);
+void axpy(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t n);
 uint64_t ident_end_brk(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t start);
 uint64_t lower_prefix(const uint8_t *text, uint64_t text_len);
 uint64_t sum64(const uint64_t *xs, uint64_t xs_len);
@@ -245,6 +300,10 @@ int main(void) {
         axpy_at(w, 16, v, 16, z, 16, scale, k);
         for (unsigned i = 0; i < 16; ++i) if (w[i] != (i == k ? scale * v[i] + z[i] : ref[i])) { printf("axpy_at %u\n", round); return 6; }
 
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
+        axpy(w, 16, v, 16, z, 16, scale, k);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 8; }
+
         uint64_t total = 0;
         for (unsigned i = 0; i < m; ++i) total += w[i];
         if (sum64(w, m) != total) { printf("sum64 %u\n", round); return 10; }
@@ -280,9 +339,8 @@ fn owned_kernels_refusals_name_their_reason() {
     let dir = scratch("refused");
     let out_path = dir.join("out");
     let out = out_path.to_str().unwrap();
-    let cases: [(&str, Vec<&str>, &[&str]); 8] = [
+    let cases: [(&str, Vec<&str>, &[&str]); 7] = [
         ("byte_at", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
-        ("axpy", vec!["--asm", out], &["its function 1: a loop or a callee takes 9 words", "at most eight"]),
         ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
         ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
         ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
@@ -302,5 +360,42 @@ fn owned_kernels_refusals_name_their_reason() {
         for reason in reasons { assert!(stderr.contains(reason), "{function} {args:?}: missing `{reason}` in:\n{stderr}"); }
         assert!(!out_path.exists() && !dir.join("out_certificate.hthr").exists(), "{function}: wrote an output");
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// The I/O filters as Linux programs: real standard input piped in, the
+// exact bytes on standard output and the exit status checked. `echo_once`
+// is certified; `cat` and `untab` loop, and their certificates outrun the
+// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
+// they are built `--no-certify` (the same lowering, read by the untrusted
+// evaluator).
+#[test]
+fn owned_filters_read_stdin_and_write_stdout() {
+    let dir = scratch("filters");
+    let path = |name: &str| dir.join(name);
+    let echo = path("echo_once");
+    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:64"], false);
+    assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
+    assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
+    // One read, cut to the buffer's 64 bytes.
+    let long = noise(200);
+    assert_eq!(run_piped(&echo, &long, None), (Some(0), long[..64].to_vec()));
+    assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
+
+    let cat = path("cat");
+    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:4096", "--arg", "4096"], true);
+    let input = noise(100_000);
+    assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
+    assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
+    // A failed write (no space left on the device) ends it with status 1.
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
+
+    let untab = path("untab");
+    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:1"], true);
+    assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
+    let input = noise(5_000);
+    let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
+    assert_eq!(run_piped(&untab, &input, None), (Some(0), want));
     std::fs::remove_dir_all(dir).unwrap();
 }

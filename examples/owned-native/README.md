@@ -4,7 +4,10 @@
 loop test under `&&`, and again leaving by `break`), a lower-case prefix and a
 checksum by `for x in xs` over a list, in-place word adds over `u64` and `u32`
 (the `u32` one wraps at 2^32), tabs to spaces, sums by loop and by recursion, a
-span copy, a `u32` sum that wraps, a `u32` minimum, and an eight-word update. `heather compile-owned` places, plans and lowers each
+span copy, a `u32` sum that wraps, a `u32` minimum, an eight-word update and
+its loop (`axpy`), a program of three functions (`scale_add` calling `scale`
+and `add_into64`), and a field scanner returning a tuple whose view names its
+bounds (`field`, read by `field_width` and `field_first`). `heather compile-owned` places, plans and lowers each
 one through the bytes level. It kernel-checks a certificate for the bytes,
 then writes a static Linux ELF or a System V `.s` file
 (`docs/native/owned-native-cli.md`).
@@ -34,8 +37,25 @@ level-2 specification of the program (docs/native/owned-native-cli.md §2).
 
 `wide16` keeps sixteen words live at once, more than the registers: the
 planner stores one to a frame slot and loads it back where it is added.
-`byte_at`, `axpy` and `wide24` are refused, each with its reason. `wide24`
-keeps twenty-four words live at once, past the registers and the eight frame
-slots a routine has, and the planner's own report says so. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop would take nine words
-(issues/owned-lifted-loop-words-past-eight.md).
+`byte_at` and `wide24` are refused, each with its reason. `wide24` keeps
+twenty-four words live at once, past the registers and the eight frame slots
+a routine has, and the planner's own report says so. `byte_at` takes a
+`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed; the
+three length words it only carries are dropped, so it takes six
+(lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
+but their certificates are past the kernel's budget for one `refl`, so
+they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
+
+`filters.hthr` holds Linux filters that read real standard input and write
+real standard output (`io::read`, `io::write`, `io::exit`;
+`docs/native/owned-native-cli.md` §6): `echo_once`, `cat` and `untab`.
+
+```sh
+heather compile-owned examples/owned-native/filters.hthr cat --elf cat \
+    --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+printf 'a\tb\n' | ./cat
+```
+
+`echo_once` is certified; the looping filters are built `--no-certify`
+until their certificates fit the kernel's budget
+(issues/compile-owned-certificate-fuel.md).

@@ -2903,6 +2903,7 @@ theorem stmt_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 },
             },
         },
+        Sys(_) => refl,
     }
 }
 

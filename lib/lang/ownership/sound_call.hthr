@@ -3771,6 +3771,23 @@ theorem call_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
     }(refl)
 }
 
+// A world statement: level 2 stops there with the world so far
+// (`StepGoing`); the checker refuses one in a measured function
+// (`Stmt::unmeasured`), so the function owes no answer from its measure on.
+theorem sys_sound(tys: Nat → Type, p: Prog(tys), h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
+    s2: CSt, e2: Env(tys), m: Mach(tys), me, fuel: Nat, call: Caller(tys), op: SysOp,
+    um: p.measured(tys, me) = False):
+    StmtStep(tys, p, h0, act, vs0, ds0, s2, e2, m, me, fuel, call, Sys(op))
+{
+    have no_done: NeedUnmet(tys, p, me, ds0, fuel) = match en: p.need(me) as λ on =>
+        p.need(me) = on → match on as λ _ => Type { Some(nm) => ¬(nm(me, ds0) <= fuel), None => True }
+    {
+        None => λ _ => trivial,
+        Some(nm) => λ enm => absurd(trans(sym(um), j(sym(enm), λ on _ => (match on { Some(_) => True, None => False }) = True, refl))),
+    }(refl);
+    StepGoing(λ k => refl, no_done)
+}
+
 theorem stmt_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), pc: Prog::Coded(tys, p),
     h0: Heap(tys), act: Act, vs0: List<Value(tys)>, ds0: List<Dyn(tys)>,
     s: CSt, e: Env(tys), m: Mach(tys), me, fuel: Nat,
@@ -3806,5 +3823,6 @@ theorem stmt_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), p
         Fresh(c, n, x) => λ co _ _ v => fresh_sound(tys, p, h0, act, vs0, ds0, s, e, m, me, fuel, call, c, n, x, inv, co, nx, v),
         Call(g, xs, n) => λ c u w v => call_sound(tys, p, sl, pc, h0, act, vs0, ds0, s, e, m, me, fuel, callees, g, xs, n, inv, pending_false_of_wb(s.pending(), w), c, u, nx, v, hold),
         Death(pl) => λ _ _ _ v => death_sound(tys, p, sl, h0, act, vs0, ds0, s, e, m, me, fuel, call, pl, inv, nx, v),
+        Sys(op) => λ _ u _ _ => sys_sound(tys, p, h0, act, vs0, ds0, nx.st, Sys(op).eval(Env(tys), tys, p.strs, p.w, e, λ x => x), m, me, fuel, call, op, u),
     }(cok, um, wb, hv)
 }

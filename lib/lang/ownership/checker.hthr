@@ -317,6 +317,17 @@ fn CSt::codes(self s: CSt, xs: List<Var>) → List<Shape> { xs.map(λ x => s.cod
 // A place has a part at every step.
 fn CSt::place_ok(self s: CSt, tys: Nat → Type, strs: Strs(tys), p: Place) → Bool { match Shape::steps_ok(tys, strs, p.steps, s.code(p.root)) { Some(_) => True, None => False } }
 
+// A world statement's codes: its words `u64`, its buffer a sequence.
+fn CSt::is_u64(self s: CSt, x: Var) → Bool { s.code(x).same(SWord(WBits(64))) }
+
+fn SysOp::code_ok(self op: SysOp, tys: Nat → Type, strs: Strs(tys), s: CSt) → Bool {
+    match op {
+        SRead(fd, buf, n) => s.is_u64(fd) && Shape::is_seq(tys, strs, s.code(buf)) && s.is_u64(n),
+        SWrite(fd, buf, n) => s.is_u64(fd) && Shape::is_seq(tys, strs, s.code(buf)) && s.is_u64(n),
+        SExit(status) => s.is_u64(status),
+    }
+}
+
 fn Stmt::code_ok(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, s: CSt) → Bool {
     match st {
         Op(_, a, b) => s.code(a).is_word() && s.code(b).same(s.code(a)),
@@ -333,6 +344,7 @@ fn Stmt::code_ok(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         },
         Call(g, xs, n) => Shape::same_list(s.codes(xs), sigs(g).param_codes()) && n.same(sigs(g).ret_codes().len()),
         Death(_) => True,
+        Sys(op) => op.code_ok(tys, strs, s),
     }
 }
 
@@ -736,10 +748,25 @@ fn CSt::call(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig,
 }
 
 // A measured function's call of an unmeasured one: refused (`WMeasure`).
-fn Stmt::unmeasured(self st: Stmt, prim, meas: Nat → Bool, me: Nat) → Bool { match st { Call(g, _, _) => meas(me) && !prim(g) && !meas(g), _ => False } }
+// A measured function's world statement too: a measured function is done
+// from its measure on, and level 2 stops at a world statement (§3.4).
+fn Stmt::unmeasured(self st: Stmt, prim, meas: Nat → Bool, me: Nat) → Bool { match st { Call(g, _, _) => meas(me) && !prim(g) && !meas(g), Sys(_) => meas(me), _ => False } }
 
 // What a length read owes: at a bounded width that the length fits.
 fn Residual::len_fits(p: Place, w: Width) → List<Residual> { match w { WNat => Nil, WBits(_) => [RLen(p, w)] } }
+
+// A world statement: its words read, and its buffer read (a write's) or
+// written (a read's) by a holder of an object it may write; it binds a plain
+// `u64`. What a read changes in the buffer is not recorded: level 2 stops at
+// the statement, so nothing past it is checked against the meaning (§3.4).
+fn SysOp::verdict(self op: SysOp, tys: Nat → Type, strs: Strs(tys), s: CSt) → Option<List<Residual>> {
+    match op {
+        SRead(fd, buf, n) => s.read_vars(tys, strs, [fd, n]).and_then(λ rs => s.lvl(buf).and_then(λ l =>
+            match s.role(l) { KHold(_, _) => s.write_at(l, Nil).map(λ rw => rs ++ rw), _ => None })),
+        SWrite(fd, buf, n) => s.read_vars(tys, strs, [fd, buf, n]),
+        SExit(status) => s.read_vars(tys, strs, [status]),
+    }
+}
 
 fn Stmt::verdict(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, s: CSt) → Option<Next> {
     match st {
@@ -754,7 +781,18 @@ fn Stmt::verdict(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         Fresh(c, n, v) => s.read_var(tys, strs, n).and_then(λ gn => s.read_var(tys, strs, v).map(λ gv => Next(s.push(CVar(c, KHold(s.nobj, AcOwn))).fresh_obj(), gn.rs ++ gv.rs))),
         Call(g, xs, _) => s.call(tys, strs, sigs, prim, mo, g, xs),
         Death(p) => s.death(p),
+        Sys(op) => op.verdict(tys, strs, s).map(λ rs => Next(s.push(CVar(SWord(WBits(64)), KPlain)), rs)),
     }
+}
+
+// A world statement's state after: a plain `u64` pushed, whatever it reads.
+theorem SysOp::verdict_st(op: SysOp, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, s: CSt, nx: Next,
+    hv: (Sys(op)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)): nx.st = s.push(CVar(SWord(WBits(64)), KPlain))
+{
+    (match op.verdict(tys, strs, s) as λ o => o.map(λ rs => Next(s.push(CVar(SWord(WBits(64)), KPlain)), rs)) = Some(nx) → nx.st = s.push(CVar(SWord(WBits(64)), KPlain)) {
+        None => λ e => absurd(e),
+        Some(rs) => λ e => cong_fn(λ (x: Next) => x.st, sym(Option::some_inj(Next(s.push(CVar(SWord(WBits(64)), KPlain)), rs), nx, e))),
+    })(hv)
 }
 
 // While a write-back is pending, the only statements are write-backs and

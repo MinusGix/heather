@@ -5,7 +5,7 @@ labels: [ownership,tactics,sharing]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 `owned`'s reflector reads a body through `tactic::view`, which shows a
@@ -37,3 +37,4 @@ argument and body), so a reflector binds the value once. Related:
   (a list that is a call, `take_buf(move xs)`, is reflected each time). `ident_end` reads `text[i]` once. Other repeated subterms
   (arithmetic, a word test's operands) still duplicate; the host-level
   `View::Let` remains the real fix.
+- 2026-12-03: - 2026-12-03: Two more reflector limits met by the Linux I/O filters, filed apart: [[owned-steps-loop-captures]] (a words-only loop cannot read an earlier lifted loop's result) and [[owned-conditional-write-then-use]].

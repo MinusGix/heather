@@ -1,0 +1,98 @@
+// Linux filters as `owned fn`s (lib/lang/ownership/io.hthr): each reads
+// real standard input and writes real standard output through a buffer the
+// caller passes, and answers its exit status. `heather compile-owned`
+// writes each as a static ELF (docs/native/owned-native-cli.md §6), the
+// world an empty buffer:
+//
+//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
+//     printf 'a\tb\n' | ./cat
+//
+// `echo_once`'s ELF is certified; the loops' certificates outrun the
+// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
+// those are built `--no-certify`: their bytes are the untrusted
+// evaluator's reading of the same lowering.
+//
+// A read answers at most `n` bytes, so an answer past `n` is a failure (an
+// errno negated). The loops run until the input ends (`2^64 - 1` passes at
+// most).
+//
+// crates/cli/tests/native_owned.rs pipes bytes through them. A count is
+// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`), not an `if` on a
+// proposition, which would see the calls' pure answers
+// (issues/owned-io-if-prop-sees-pure-answer.md).
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+import io;
+
+// `cat`: standard input to standard output, a buffer at a time. Status 1
+// when a read or a write fails, or a write is short.
+owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
+    let mut left: u64 = 18446744073709551615;
+    let mut status: u64 = 0;
+    while 0 < left decreases left.toNat() {
+        let k: u64 = io::read(&mut w, 0, &mut buf, n);
+        if k.eq_bit(0) {
+            left := 0;
+        } else {
+            if n.unsigned_lt_bit(k) {
+                status := 1;
+                left := 0;
+            } else {
+                let put = io::write(&mut w, 1, buf, k);
+                if put.eq_bit(k) {
+                    left := left - 1;
+                } else {
+                    status := 1;
+                    left := 0;
+                }
+            }
+        }
+    }
+    status
+}
+
+// `expand -t 1`, a byte at a time: each tab of standard input becomes a
+// space on standard output. The byte is written back whether or not it
+// changed (a write of `buf` under an `if` is refused when `buf` is used
+// after it: issues/owned-conditional-write-then-use.md).
+owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
+    let mut left: u64 = 18446744073709551615;
+    let mut status: u64 = 0;
+    while 0 < left decreases left.toNat() {
+        let k: u64 = io::read(&mut w, 0, &mut buf, 1);
+        if k.eq_bit(1) {
+            let b = buf.nth(0).unwrap_or(0);
+            buf[0] := if b = 9 { 32 } else { b };
+            let put = io::write(&mut w, 1, buf, 1);
+            if put.eq_bit(1) {
+                left := left - 1;
+            } else {
+                status := 1;
+                left := 0;
+            }
+        } else {
+            if k.eq_bit(0) {
+                left := 0;
+            } else {
+                status := 1;
+                left := 0;
+            }
+        }
+    }
+    status
+}
+
+// One read of standard input (up to `buf.len()` bytes) written back, then
+// the process ends with status 7 if the read found nothing, else 0.
+owned fn echo_once(w: &mut io::World, buf: &mut List<u8>) → u64 {
+    let k: u64 = io::read(&mut w, 0, &mut buf, 18446744073709551615);
+    let _ = io::write(&mut w, 1, buf, k);
+    if k.eq_bit(0) { io::exit(&mut w, 7) } else { io::exit(&mut w, 0) }
+}

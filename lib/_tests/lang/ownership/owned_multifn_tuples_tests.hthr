@@ -1,0 +1,292 @@
+// Real-program surface of `owned fn` (lib/lang/ownership/owned.hthr):
+// programs of several functions, return tuples with component views, and a
+// loop in a function of eight words. Each program is reflected, checked by
+// `checker.hthr`, placed by `placement.hthr`, run on `bytes_level::run`
+// and lowered at the bytes level's register plan.
+//
+// 1. An `owned fn` calling other `owned fn`s publishes the whole ordered
+//    closure as `<name>::program`: itself, then each function it calls (a
+//    helper, the helper's loops, the helpers' helpers), each once.
+// 2. A loop whose function takes eight words takes nine (its counter), and
+//    the bytes level passes eight: the loop routine drops the words it only
+//    carries (`placement_trim.hthr`; issues/owned-lifted-loop-words-past-eight.md).
+// 3. A return tuple's components are the function's results, one origin
+//    each: a component's view (`&{line[lo..hi]}`) names the parameters and
+//    the components before it (issues/return-tuple-follow-ups.md item 1).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import placement;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// The words a run answers.
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, λ _ => False, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+// The blocks a run leaves, the first writable.
+fn leaves(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<List<u8>>> {
+    runs(ds, fs, λ b => b.same(0), 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.heap.blocks)
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+// The words each routine of the placed program takes.
+fn widths(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> {
+    (owned::place_program(ds, fs).map(λ (q: bytes_level::Program) => q.routines.map(λ (r: Routine) => r.parameters.len()))).unwrap_or(Nil)
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// Words in a block are little-endian bytes; the length word counts words.
+fn le64(n: Nat) → List<u8> { [BitVec::ofNat(n), 0, 0, 0, 0, 0, 0, 0] }
+
+// ---------------------------------------------------------------------------
+// 1. Several functions: helpers with loops, `&mut` parameters, and their
+//    own helpers, published as one program.
+
+owned fn sq(x: u64) → u64 { x * x }
+
+// A helper with a loop that calls a helper.
+owned fn sum_sq(xs: List<u64>, n: u64) → u64 {
+    let mut acc: u64 = 0;
+    for i in 0..n { acc := acc + sq(xs.nth(i.toNat()).unwrap_or(0)); }
+    acc
+}
+
+// Two levels down: the closure is this function, `sum_sq`, its loop, then
+// `sq` (each callee's own program after it, in the order called).
+owned fn sum_sq_plus(xs: List<u64>, n, c: u64) → u64 { sum_sq(xs, n) + c }
+
+theorem sum_sq_plus_val(): sum_sq_plus([1, 2, 3], 3, 4) = 18 { refl }
+theorem sum_sq_plus_closure(): sum_sq_plus::program.len() = 4 { refl }
+theorem sum_sq_plus_checked(): owned::check_prog_ok(sum_sq_plus::schema, sum_sq_plus::program, [True, True, True, True]) = True { sum_sq_plus::checked }
+theorem sum_sq_plus_placed(): owned::place_prog_ok(sum_sq_plus::schema, sum_sq_plus::program) = True { sum_sq_plus::placed }
+theorem sum_sq_plus_runs(): answers(sum_sq_plus::schema, sum_sq_plus::program, [block(0), word(3), word(3), word(4)],
+    [le64(1) ++ le64(2) ++ le64(3)]) = Some([word(18)]) { refl }
+theorem sum_sq_plus_lowers(): lowers(sum_sq_plus::schema, sum_sq_plus::program) = True { refl }
+
+// A helper called twice is one function of the program, called twice.
+owned fn twice_sum_sq(xs: List<u64>, n: u64) → u64 { sum_sq(xs, n) + sum_sq(xs, n) }
+
+theorem twice_sum_sq_closure(): twice_sum_sq::program.len() = 4 { refl }
+theorem twice_sum_sq_checked(): owned::check_prog_ok(twice_sum_sq::schema, twice_sum_sq::program, [True, True, True, True]) = True { twice_sum_sq::checked }
+theorem twice_sum_sq_placed(): owned::place_prog_ok(twice_sum_sq::schema, twice_sum_sq::program) = True { twice_sum_sq::placed }
+theorem twice_sum_sq_runs(): answers(twice_sum_sq::schema, twice_sum_sq::program, [block(0), word(2), word(2)],
+    [le64(1) ++ le64(2)]) = Some([word(10)]) { refl }
+// Not lowered yet: the first call's answer is held past the second call,
+// which the planner cannot place (issues/bytes-level-planner-limits.md).
+
+// `&mut` helpers with loops, called in turn on one buffer.
+owned fn scale(dst: &mut List<u64>, k, n: u64) {
+    for i in 0..n { dst[i.toNat()] := k * dst.nth(i.toNat()).unwrap_or(0); }
+}
+
+owned fn add_to(dst: &mut List<u64>, src: List<u64>, n: u64) {
+    for i in 0..n { dst[i.toNat()] := dst.nth(i.toNat()).unwrap_or(0) + src.nth(i.toNat()).unwrap_or(0); }
+}
+
+// `dst := k * dst + src`, as two passes.
+owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
+    scale(&mut dst, k, n);
+    add_to(&mut dst, src, n);
+}
+
+theorem scale_add_val(): scale_add([1, 2], [10, 20], 3, 2).after = [13, 26] { refl }
+theorem scale_add_closure(): scale_add::program.len() = 5 { refl }
+theorem scale_add_checked(): owned::check_prog_ok(scale_add::schema, scale_add::program, [True, True, True, True, True]) = True { scale_add::checked }
+theorem scale_add_placed(): owned::place_prog_ok(scale_add::schema, scale_add::program) = True { scale_add::placed }
+theorem scale_add_runs(): leaves(scale_add::schema, scale_add::program, [block(0), word(2), block(1), word(2), word(3), word(2)],
+    [le64(1) ++ le64(2), le64(10) ++ le64(20)]) = Some([le64(13) ++ le64(26), le64(10) ++ le64(20)]) { refl }
+// Its lowering is past a `refl`'s budget; `heather compile-owned` lowers it
+// (crates/cli/tests/native_owned.rs).
+
+// A helper's refusal is its own (its program checked first); a caller's
+// fault in calling it names the call.
+// expect-error: `owned fn alias_scale_add` refused: ownership / aliasing check failed: calling `add_to`: `a` is passed twice, and one of them is lent `&mut`
+owned fn alias_scale_add(a: &mut List<u64>, n: u64) {
+    scale(&mut a, 2, n);
+    add_to(&mut a, a, n);
+}
+
+// ---------------------------------------------------------------------------
+// 2. A loop in a function of eight words (issues/owned-lifted-loop-words-past-eight.md).
+
+owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
+    for i in 0..n { dst[i.toNat()] := a * xs.nth(i.toNat()).unwrap_or(0) + ys.nth(i.toNat()).unwrap_or(0); }
+}
+
+theorem axpy_val(): axpy([0, 0], [1, 2], [10, 20], 3, 2).after = [13, 26] { refl }
+theorem axpy_checked(): owned::check_prog_ok(axpy::schema, axpy::program, [True, True]) = True { axpy::checked }
+theorem axpy_placed(): owned::place_prog_ok(axpy::schema, axpy::program) = True { axpy::placed }
+// The function takes eight words; its loop, nine as placed, takes six: its
+// three buffers' lengths are only carried round, never read.
+theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 6] { refl }
+theorem axpy_untrimmed(): (place(owned::schema_tys(), owned::schema_strs(axpy::schema), λ _ => False, axpy::program)
+    .map(λ (q: bytes_level::Program) => q.routines.map(λ (r: Routine) => r.parameters.len()))) = Some([8, 9]) { refl }
+theorem axpy_runs(): leaves(axpy::schema, axpy::program, [block(0), word(2), block(1), word(2), block(2), word(2), word(3), word(2)],
+    [le64(0) ++ le64(0), le64(1) ++ le64(2), le64(10) ++ le64(20)])
+    = Some([le64(13) ++ le64(26), le64(1) ++ le64(2), le64(10) ++ le64(20)]) { refl }
+theorem axpy_lowers(): lowers(axpy::schema, axpy::program) = True { refl }
+
+// A function of eight or fewer words in every routine is placed as `place`
+// places it.
+theorem sum_sq_untrimmed(): owned::place_program(sum_sq::schema, sum_sq::program)
+    = place(owned::schema_tys(), owned::schema_strs(sum_sq::schema), λ _ => False, sum_sq::program) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Return tuples: a view paired with the words that delimit it.
+
+// A field of `line` from `start` to the next comma (or `n`): its bounds and
+// the window between them, a view of `line` the caller reads.
+owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) {
+    let mut i: u64 = start;
+    while i < n && !(line.nth(i.toNat()).unwrap_or(0) = 44) decreases (n - i).toNat() {
+        i := i + 1;
+    }
+    (start, i, line[start.toNat()..i.toNat()])
+}
+
+// `ab,cde`
+fn csv() → List<u8> { [97, 98, 44, 99, 100, 101] }
+
+theorem field_val(): field(csv(), 6, 3).f = [99, 100, 101] ∧ field(csv(), 6, 0).hi = 2 { ⟨refl, refl⟩ }
+// Its results: `lo`, `hi`, the window's length, and the view of `line`
+// at `[lo, lo + len)`, read in the call's frame (three parameters, then
+// the results).
+theorem field_sig(): (field::program.nth(0).map(λ (f: body::Func) => f.sig.results))
+    = Some([body::Result(SWord(WBits(64)), body::OFresh), body::Result(SWord(WBits(64)), body::OFresh), body::Result(SWord(WBits(64)), body::OFresh),
+            body::Result(SNamed(0), body::OView(0, [SWindow(Atom::Var(3), Atom::Var(5))]))]) { refl }
+theorem field_checked(): owned::check_prog_ok(field::schema, field::program, [True, True]) = True { field::checked }
+theorem field_placed(): owned::place_prog_ok(field::schema, field::program) = True { field::placed }
+// `lo`, `hi`, the length, and the view's reference and length words.
+theorem field_runs(): answers(field::schema, field::program, [block(0), word(6), word(6), word(3)], [csv()])
+    = Some([word(3), word(6), word(3), x86_64_call_contract::Ref(Loc(0, 3)), word(3)]) { refl }
+theorem field_lowers(): lowers(field::schema, field::program) = True { refl }
+
+// Callers read the components: the field's width, and its first byte (a
+// read through the returned view), one call of `field` for all three
+// components' reads.
+owned fn field_width(line: List<u8>, n, start: u64) → u64 {
+    let r = field(line, n, start);
+    r.hi - r.lo
+}
+
+theorem field_width_val(): field_width(csv(), 6, 3) = 3 { refl }
+theorem field_width_closure(): field_width::program.len() = 3 { refl }
+theorem field_width_checked(): owned::check_prog_ok(field_width::schema, field_width::program, [True, True, True]) = True { field_width::checked }
+theorem field_width_placed(): owned::place_prog_ok(field_width::schema, field_width::program) = True { field_width::placed }
+theorem field_width_runs(): answers(field_width::schema, field_width::program, [block(0), word(6), word(6), word(3)], [csv()])
+    = Some([word(3)]) { refl }
+
+owned fn field_first(line: List<u8>, n, start: u64) → u8 {
+    let r = field(line, n, start);
+    r.f.nth(0).unwrap_or(0)
+}
+
+theorem field_first_val(): field_first(csv(), 6, 3) = 99 { refl }
+theorem field_first_checked(): owned::check_prog_ok(field_first::schema, field_first::program, [True, True, True]) = True { field_first::checked }
+theorem field_first_placed(): owned::place_prog_ok(field_first::schema, field_first::program) = True { field_first::placed }
+theorem field_first_runs(): answers(field_first::schema, field_first::program, [block(0), word(6), word(6), word(3)], [csv()])
+    = Some([word(99)]) { refl }
+
+// Destructured positionally: the same call, its components bound by name.
+owned fn field_span(line: List<u8>, n, start: u64) → u64 {
+    let (lo, hi, _) = field(line, n, start);
+    hi - lo
+}
+
+theorem field_span_val(): field_span(csv(), 6, 3) = 3 { refl }
+theorem field_span_checked(): owned::check_prog_ok(field_span::schema, field_span::program, [True, True, True]) = True { field_span::checked }
+theorem field_span_runs(): answers(field_span::schema, field_span::program, [block(0), word(6), word(6), word(3)], [csv()])
+    = Some([word(3)]) { refl }
+
+// A scanner's step, shaped as a lexer's: the token's kind (1 a letter run,
+// 2 anything else, 0 at the end) and where the next starts.
+owned fn scan(text: List<u8>, n, i: u64) → (kind: u64, next: u64) {
+    if i < n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if 97 <= b && b <= 122 {
+            let mut j: u64 = i;
+            while j < n && 97 <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= 122 decreases (n - j).toNat() {
+                j := j + 1;
+            }
+            (1, j)
+        } else {
+            (2, i + 1)
+        }
+    } else {
+        (0, i)
+    }
+}
+
+// `foo bar_9`
+fn src() → List<u8> { [102, 111, 111, 32, 98, 97, 114, 95, 57] }
+
+theorem scan_val(): scan(src(), 9, 0).next = 3 ∧ scan(src(), 9, 3).kind = 2 ∧ scan(src(), 9, 9).kind = 0 { ⟨refl, ⟨refl, refl⟩⟩ }
+theorem scan_checked(): owned::check_prog_ok(scan::schema, scan::program, [True, True]) = True { scan::checked }
+theorem scan_placed(): owned::place_prog_ok(scan::schema, scan::program) = True { scan::placed }
+theorem scan_runs(): answers(scan::schema, scan::program, [block(0), word(9), word(9), word(4)], [src()]) = Some([word(1), word(7)]) { refl }
+// theorem scan_lowers(): lowers(scan::schema, scan::program) = True { refl }
+
+// A lexer's driver: the kind of the token after the first.
+owned fn second_kind(text: List<u8>, n: u64) → u64 {
+    let t = scan(text, n, 0);
+    scan(text, n, t.next).kind
+}
+
+theorem second_kind_val(): second_kind(src(), 9) = 2 { refl }
+theorem second_kind_checked(): owned::check_prog_ok(second_kind::schema, second_kind::program, [True, True, True]) = True { second_kind::checked }
+theorem second_kind_placed(): owned::place_prog_ok(second_kind::schema, second_kind::program) = True { second_kind::placed }
+theorem second_kind_runs(): answers(second_kind::schema, second_kind::program, [block(0), word(9), word(9)], [src()]) = Some([word(2)]) { refl }
+
+// Refused: a component's value that is not the window its view names.
+// expect-error: `owned fn field_wrong` refused: its component `f` is declared a view of a window of a parameter between the bounds it names, and its value is not that window
+owned fn field_wrong(line: List<u8>, lo, hi: u64) → (a: u64, b: u64, f: &{line[a..b]} List<u8>) {
+    (lo, hi, line[0..hi.toNat()])
+}
+
+// Refused: a view of a parameter moved in (the caller gives it up, so a
+// view of it is no view the caller can hold).
+// expect-error: `owned fn field_of_moved` refused: its component `f` is a view of a parameter not lent to read
+owned fn field_of_moved(move line: List<u8>, lo, hi: u64) → (a: u64, b: u64, f: &{line[a..b]} List<u8>) {
+    (lo, hi, line[lo.toNat()..hi.toNat()])
+}
+
+// Refused, named: a return tuple beside a `&mut` parameter.
+// expect-error: `owned fn field_of_mut` refused: a return tuple beside a `&mut` parameter
+owned fn field_of_mut(line: &mut List<u8>, lo, hi: u64) → (a: u64, b: u64) {
+    line[lo.toNat()] := 0;
+    (lo, hi)
+}

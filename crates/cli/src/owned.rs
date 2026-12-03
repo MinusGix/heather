@@ -532,6 +532,8 @@ fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_star
 //   preconditions, measures, lawful structures, checked) under which it places to\n\
 //   `{p}_q()`, the code returns the source's answer or stops spent out of room\n\
 //   (`spec_end_to_end`: `placement_sound` and `check_sound`, no premise of either left).\n\
+//   A program whose loop words `owned::place_program` trimmed (placement_trim.hthr) is\n\
+//   not `place`'s answer, so there `hplace` cannot hold and this states nothing.\n\
 //\n\
 // Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
 // and the `.s` file's System V shim. Not stated here: a specification itself. The\n\
