@@ -1,12 +1,11 @@
 ---
-title: The bytes-level register planner cannot hold more values than registers
+title: The bytes-level register planner spills only at a routine's top level, into eight slots
 status: open
 labels: [native,x86,planner,bytes-level]
 area: heather-in-heather
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 milestone: [nh-ownership]
-blocked-by: [bytes-level-frame-slot-place]
 ---
 
 The bytes-level register planner (`lib/native/bytes_level/bytes_level_plan.hthr`,
@@ -30,19 +29,28 @@ anyway). Since 2026-12-02 it:
 - explains a refusal: `Program::plan_refusal`, `Program::refusal(places)` and
   `Program::lower_planned_refusal` (`bytes_level_refusal.hthr`) name the
   routine, the path into the body, the node, its place, the registers'
-  contents and the file's knowledge.
+  contents and the file's knowledge;
+- spills (since 2026-12-03, the ladder's last rungs, `plan_top`): along a
+  routine's top level, a value no register can keep is stored to a frame
+  slot (`Slot(k, r, False)`, [[bytes-level-frame-slot-place]]) and reloaded
+  where it is read, the stored one the one read again the furthest ahead;
+  a call's answer read after a later call is stored before it.
 
 What it still cannot do, each a refusal (safe, but a program that does not
 reach x86):
 
-- **Hold more live values than registers.** The lowering has no place for a
-  value in a frame slot outside a call's own saves, so general spilling is a
-  lowering change first ([[bytes-level-frame-slot-place]]).
-- **Keep a call's answer past a later call.** The answer lands in RAX, which
-  the next call's answer takes; the bytes level has no copy the planner can
-  insert, and a call's `Spilling` mask cannot restore an answer register.
-  The program has to compute from the answer (or `Copy` it) before the next
-  call. Pinned by `twice_why` in the probes.
+- **Spill inside a branch's arm or a loop's pass.** Frame moves sit only on
+  the top-level sequence (where `Body::emit_framed` reads them); arms and
+  passes are planned in registers alone, with what they read reloaded
+  before them. A loop carrying more than the registers, or an arm with
+  sixteen live values, is still refused. Lifting this needs frame moves
+  inside `emit_by`'s nodes (a join over the frame as over the file).
+- **A frame past eight slots.** The call saves' and the frame slots
+  together are capped at eight (`Routine::slot_cap`): the frame's
+  callee-saved saves sit above the slots at a byte's displacement from RSP,
+  and the shared FunctionIR frame proof (`function_runs_claim_kept`) takes
+  that bound. Sixteen would need the saves' disp32 forms. Pinned by
+  `crossed_past_cap_why` in the probes.
 - **A loop whose next words are a cycle of its state words** (`next = [s1,
   s0]`): the close moves one after another, so one of the cycle's moves
   clobbers another's source. `PlanCx::avoid` keeps fresh next words out of
@@ -68,3 +76,4 @@ routine of nine words, which no plan can take).
   next word placed in a later state word's register (`PlanCx::avoid`); a hinted
   register was tried twice. The ownership customers (owned_customers, surface,
   placement probes) plan and lower as before.
+- 2026-12-03: Frame slots: the planner's last rungs spill along a routine's top level (`plan_top`, `Top`), into the `Slot` place of [[bytes-level-frame-slot-place]]. The value stored is a whole word read later that no slot holds, the one read again furthest ahead. A store runs before a node finds no free register, or when the search fails. RAX (and an extra answer's register) holding a word read after a call is stored before that call. The header's `CallSlots` counts the call saves and the frame slots, with the frame slots numbered above the saves. `wide_n(15)` (sixteen live) and `twice` (an answer past a later call) now plan, lower and run. `crowd` (twenty live, four chained calls whose answers are all read after) runs at the spill rung's placement, which is pinned as a literal; the walk alone is about 0.8M kernel steps, and the full ladder doesn't fit a `refl`. `Program::plan_refusal` reports the spill rung too, naming a frame past its cap. Remaining: no spills inside arms or passes, the eight-slot cap, the loop cycle.

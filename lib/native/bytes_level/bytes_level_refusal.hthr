@@ -218,7 +218,7 @@ fn frame_live(frame: List<Option<Nat>>) → Bool {
 }
 
 fn frame_where(file: File, frame: List<Option<Nat>>) → String {
-    where_shown(file) ++ (match frame_live(frame) { False => "", True => ", and in the frame " ++ frame_shown(frame, 0) })
+    where_shown(file) ++ (match frame_live(frame) { False => "", True => "and in the frame " ++ frame_shown(frame, 0) })
 }
 
 // The first frame-slot move heading a placement that `frame_moves` refuses.
@@ -514,20 +514,106 @@ fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → 
     }
 }
 
+// The spilling rung's walk (`plan_top`), to its first step that finds
+// nothing.
+fn top_instrs_refusal(cx: PlanCx, st: Top, is: List<Instr>, afters: List<Reads()>) → String {
+    match is {
+        Nil => "no node of the leaf refuses",
+        Cons(i, rest) => match afters {
+            Nil => "no node of the leaf refuses",
+            Cons(after, later) => {
+                let reads = plan_instr_reads(i);
+                match st.reload_all(cx, reads, reads, plan_after(after, reads), rest) {
+                    None => "node `" ++ i.shown() ++ "`: no register is free to reload what it reads (" ++ refusal_numbers(reads) ++ ") from the frame"
+                        ++ frame_where(st.file, st.frame),
+                    Some(ready) => match ready.value(cx, i, after, rest.is_empty(), reads, rest) {
+                        Some(done) => top_instrs_refusal(cx, done, rest, later),
+                        None => match i.binds() {
+                            None => "node `" ++ i.shown() ++ "` is refused" ++ frame_where(ready.file, ready.frame),
+                            Some(t) => plan_value_refusal(cx, ready.file, i, t.id, unframed(after, ready.frame))
+                                ++ (match frame_live(ready.frame) { False => "", True => "and in the frame " ++ frame_shown(ready.frame, 0) })
+                                ++ "and no register can be stored to the frame (each holds what the node reads, what a slot also holds, "
+                                ++ "or no whole word)",
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+fn top_whole_refusal(cx: PlanCx, st: Top, b: Body, k: Reads()) → String {
+    let reads = plan_reads(b);
+    match st.reload_all(cx, reads, reads, plan_after(k, reads), Nil) {
+        None => "before " ++ b.shown() ++ "no register is free to reload what it reads from the frame" ++ frame_where(st.file, st.frame),
+        Some(ready) => match (match b { Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k), _ => Some(ready) }) {
+            None => "before " ++ b.shown() ++ "a word read after the call, in a register the call writes, cannot be stored to the frame"
+                ++ frame_where(ready.file, ready.frame),
+            Some(saved) => plan_body_refusal(cx, saved.file, b, unframed(k, saved.frame)),
+        },
+    }
+}
+
+fn plan_top_refusal(cx: PlanCx, st: Top, b: Body, k: Reads()) → String {
+    match b {
+        Leaf(is) => top_instrs_refusal(cx, st, is, leaf_afters(is, k)),
+        Seq(first, rest) => match plan_top(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), st, first,
+                plan_after(k, plan_reads(rest))) {
+            None => plan_top_refusal(cx.crossing(cross_before(cx.calls, k, rest, False), cross_before(cx.sys, k, rest, True)), st, first,
+                plan_after(k, plan_reads(rest))),
+            Some(done) => plan_top_refusal(cx, done, rest, k),
+        },
+        Branch(_, _, _) => top_whole_refusal(cx, st, b, k),
+        Call(_, _, _) => top_whole_refusal(cx, st, b, k),
+        Loop(_, _, _, _, _, _) => top_whole_refusal(cx, st, b, k),
+        Sys(_) => top_whole_refusal(cx, st, b, k),
+        Exit(_) => top_whole_refusal(cx, st, b, k),
+    }
+}
+
+// Why the spilling rung finds no plan for routine `r` at `saves`
+// callee-saved registers, folding or not.
+fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → String {
+    match r.scope() {
+        None => "its scope binds an id twice",
+        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
+            None => "its parameters do not fit the registers and stack words a routine takes",
+            Some(file) => {
+                let spare = ids_past(used);
+                let outs = Cons(call_result(r.results, spare), call_also(r.results));
+                let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
+                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs));
+                match plan_top(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)) {
+                    None => plan_top_refusal(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)),
+                    Some(p) => match r.plan_finish(saves, spare, p) {
+                        Some(_) => "nothing: the routine is planned",
+                        None => shared<Nat, String>(frame_need(shift_slots(p.places, places_spills_used(p.places))), λ (need: Nat) =>
+                            match need.leb(r.slot_cap()) {
+                                False => "its frame: it needs " ++ refusal_number(need) ++ " slots (the call saves' and the frame slots'), past the "
+                                    ++ refusal_number(r.slot_cap()) ++ " a routine has",
+                                True => "its answer: the words (" ++ refusal_numbers(outs) ++ ") do not all reach the result registers" ++ where_shown(p.file),
+                            }),
+                    },
+                }
+            },
+        },
+    }
+}
+
 fn plan_refusals(rs: List<Routine>, bound, most, k: Nat) → String {
     match rs {
         Nil => "nothing: every routine is planned",
         Cons(r, rest) => match r.plan(bound, most) {
             Some(_) => plan_refusals(rest, bound, most, k + 1),
-            None => "routine " ++ refusal_number(k) ++ ", with " ++ refusal_number(most) ++ " callee-saved registers, folding: "
-                ++ r.plan_refusal_at(bound, most, True),
+            None => "routine " ++ refusal_number(k) ++ ", with " ++ refusal_number(most) ++ " callee-saved registers, folding, spilling: "
+                ++ r.plan_spill_refusal_at(bound, most, True),
         },
     }
 }
 
 // Why `Program::plan` finds none: the first routine no rung of the ladder
 // plans, explained at its widest rung (every callee-saved register the
-// program allows, folding). `Body::shown` writes the routine's body to
+// program allows, folding, spilling to frame slots). `Body::shown` writes the routine's body to
 // read the report against.
 fn Program::plan_refusal(self p: Program) → String {
     plan_refusals(p.routines, p.routines.len(), match p.guards() { True => 5, False => 6 }, 0)
