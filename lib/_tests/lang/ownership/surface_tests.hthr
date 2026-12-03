@@ -226,7 +226,7 @@ owned fn forward_move(move xs: List<u8>) → List<u8> {
 }
 
 theorem forward_move_val(): forward_move(move [4, 5]) = [4, 5] { refl }
-theorem forward_move_checked(): owned::check_ok_with(forward_move::schema, forward_move::callees, forward_move::ir) = True { forward_move::checked }
+theorem forward_move_checked(): owned::check_prog_ok(forward_move::schema, forward_move::program, [True, True]) = True { forward_move::checked }
 
 // Moving the same buffer twice fails `checker.hthr` (`KGone`).
 // expect-error: `owned fn bad_use_after_move` refused: ownership / aliasing check failed: calling `take_buf`: `xs` is used after it was moved
