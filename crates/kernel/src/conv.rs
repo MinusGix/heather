@@ -73,7 +73,12 @@
 //! (docs/kernel/native-depth-budget-design.md §8).
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
+use std::sync::{
+    RwLock,
+    atomic::{AtomicUsize, Ordering},
+};
 use crate::rc::Rc;
 
 use crate::layer::Layer;
@@ -204,6 +209,12 @@ pub(crate) struct ClosedPairs {
     /// to ([`GlobalCtx::withheld`]), and a pair convertible by unfolding a
     /// definition is not one where that definition is withheld.
     withheld: Option<Rc<crate::term::Withheld>>,
+    /// Whether any entry stored in this L1 table depended on an unsealed
+    /// theorem proof (`crate::unseal`) or a withheld definition unfold
+    /// (`crate::withheld`). Once set, later entries in the same gate may have
+    /// leaned on an L1 hit and are kept in L1 only, never promoted to the
+    /// cross-gate [`SharedClosedPairs`] table.
+    has_recorded_side_effects: bool,
     pairs: crate::value::PtrMap<ClosedKey, (Kept, Kept)>,
 }
 
@@ -230,22 +241,648 @@ impl ClosedKey {
 /// never costs more later in a gate than it did earlier.
 const CLOSED_PAIRS_CAP: usize = 1 << 16;
 
+/// Entries a cross-gate [`SharedClosedPairs`] keeps across a linear Ψ lineage.
+const SHARED_CLOSED_PAIRS_CAP: usize = 1 << 16;
+
+/// Maximum entries stored in a single 64-bit hash bucket of [`SharedClosedPairs`].
+const SHARED_BUCKET_CAP: usize = 8;
+
+/// Maximum syntax nodes visited when computing the structural hash for
+/// [`SharedClosedPairs`]. Bounds hashing to O(1) even on deep or exponential DAGs.
+const SHARED_HASH_BUDGET: u32 = 48;
+
 /// The fuel a judgment has to have spent to be worth an entry: a pair of
 /// leaves is judged again for less than the table charges to keep it.
 const CLOSED_PAIR_WORTH: u64 = 8;
 
+fn withheld_eq(a: &Option<Rc<crate::term::Withheld>>, b: &Option<Rc<crate::term::Withheld>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+        _ => false,
+    }
+}
+
+/// Does an entry learned under `entry` serve a query under `query`?
+/// Withholding only removes δ-steps, so an entry proved under a restricted
+/// boundary also holds under an unrestricted (`None`) world; an unrestricted
+/// entry cannot serve a restricted world.
+fn withheld_serves(
+    entry: &Option<Rc<crate::term::Withheld>>,
+    query: &Option<Rc<crate::term::Withheld>>,
+) -> bool {
+    match (entry, query) {
+        (_, None) => true,
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+        (None, Some(_)) => false,
+    }
+}
+
 impl ClosedPairs {
     pub(crate) fn for_psi(psi: &GlobalCtx) -> ClosedPairs {
-        ClosedPairs { withheld: psi.withheld.clone(), pairs: HashMap::default() }
+        ClosedPairs {
+            withheld: psi.withheld.clone(),
+            has_recorded_side_effects: false,
+            pairs: HashMap::default(),
+        }
     }
 
     /// Is `psi`'s interface boundary the one the table was made under?
     fn serves(&self, psi: &GlobalCtx) -> bool {
-        match (&self.withheld, &psi.withheld) {
-            (None, None) => true,
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+        withheld_eq(&self.withheld, &psi.withheld)
+    }
+}
+
+/// Owned syntax kept by [`SharedClosedPairs`], retaining the `El` level for
+/// exact structural comparison across gates.
+enum SharedKept {
+    Ty(Rc<Type>),
+    El(Level, Rc<Term>),
+}
+
+impl SharedKept {
+    fn from_spelled(s: Spelled<'_>) -> SharedKept {
+        match s {
+            Spelled::Ty(t) => SharedKept::Ty(Rc::clone(t)),
+            Spelled::El(l, c) => SharedKept::El(*l, Rc::clone(c)),
+        }
+    }
+
+    fn eq_spelled(&self, s: Spelled<'_>) -> bool {
+        match (self, s) {
+            (SharedKept::Ty(a), Spelled::Ty(b)) => Rc::ptr_eq(a, b) || a == b,
+            (SharedKept::El(l1, a), Spelled::El(l2, b)) => l1 == l2 && (Rc::ptr_eq(a, b) || a == b),
             _ => false,
         }
+    }
+}
+
+struct SharedClosedEntry {
+    ha: u64,
+    hb: u64,
+    a: SharedKept,
+    b: SharedKept,
+    codes: bool,
+    level: Level,
+    layer: Layer,
+    /// `psi.consts()` when this entry was proved. Any query in the same
+    /// lineage with `psi.consts() >= judged_consts` has the exact same prefix
+    /// `bindings[0..judged_consts]`.
+    judged_consts: usize,
+    withheld: Option<Rc<crate::term::Withheld>>,
+}
+
+impl SharedClosedEntry {
+    fn matches(&self, a: Spelled<'_>, ha: u64, b: Spelled<'_>, hb: u64) -> bool {
+        (self.ha == ha && self.hb == hb && self.a.eq_spelled(a) && self.b.eq_spelled(b))
+            || (self.ha == hb && self.hb == ha && self.a.eq_spelled(b) && self.b.eq_spelled(a))
+    }
+}
+
+struct SharedClosedInner {
+    /// `consts` when this table was created. Every `GlobalCtx` sharing this
+    /// table has identical `bindings[0..base_consts]`.
+    base_consts: usize,
+    /// Committed constants past `base_consts` along the single linear lineage
+    /// that owns this table. Any `GlobalCtx::commit` at `at >= base_consts`
+    /// either appends here or verifies equality with the binding already at
+    /// `at - base_consts`; a divergent fork detaches to a fresh table.
+    committed: Vec<GlobalBinding>,
+    buckets: crate::value::PtrMap<u64, Vec<SharedClosedEntry>>,
+    total: usize,
+}
+
+/// Cross-gate L2 table of **constant-only closed** spelling pairs found
+/// convertible along one linear [`GlobalCtx`] commit lineage
+/// (`issues/conversion-closed-pairs-across-gates.md`).
+///
+/// Entries are restricted to pairs that:
+/// - are locally closed (`bound == 0 && !has_wk`),
+/// - mention no global variables (`global_var_bound == 0`, only constants), and
+/// - were proved without unsealing any sealed theorem or unfolding any
+///   withheld definition (so reusing an entry never omits an observational
+///   `crate::unseal` or `crate::withheld` note and never depends on
+///   `GlobalCtx::sealed`).
+///
+/// Keyed by a bounded structural hash (`SHARED_HASH_BUDGET`) and verified by
+/// authoritative `==`, so separately allocated equal `Rc` DAGs across gates
+/// hit seamlessly. Hits are promoted into the per-gate L1 [`ClosedPairs`].
+pub(crate) struct SharedClosedPairs {
+    max_judged: AtomicUsize,
+    len: AtomicUsize,
+    inner: RwLock<SharedClosedInner>,
+}
+
+impl SharedClosedPairs {
+    pub(crate) fn new(base_consts: usize) -> SharedClosedPairs {
+        SharedClosedPairs {
+            max_judged: AtomicUsize::new(0),
+            len: AtomicUsize::new(0),
+            inner: RwLock::new(SharedClosedInner {
+                base_consts,
+                committed: Vec::new(),
+                buckets: HashMap::default(),
+                total: 0,
+            }),
+        }
+    }
+
+    /// Record a commit of `binding` at position `at` (`== self.consts` before
+    /// the commit). Returns `true` if `self` stays on this shared lineage (either
+    /// extending it by one or matching an identical constant already committed
+    /// at `at`, as happens when `lift_proved` commits lifted lemmas into a
+    /// temporary `world` before committing the same bindings into `self.psi`).
+    /// Returns `false` if another fork committed a different binding at `at`,
+    /// telling the caller to detach to a fresh table.
+    pub(crate) fn advance_lineage(&self, at: usize, binding: &GlobalBinding) -> bool {
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let Some(rel) = at.checked_sub(inner.base_consts) else {
+            return false;
+        };
+        if rel == inner.committed.len() {
+            inner.committed.push(binding.clone());
+            true
+        } else if rel < inner.committed.len() {
+            &inner.committed[rel] == binding
+        } else {
+            false
+        }
+    }
+
+    /// Whether any entry in this table was judged at a `consts` strictly past
+    /// `at` (used by `GlobalCtx::seal_kept` for defensive detachment).
+    pub(crate) fn has_entry_past(&self, at: usize) -> bool {
+        self.max_judged.load(Ordering::Acquire) > at
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.len.load(Ordering::Acquire)
+    }
+
+    fn lookup(
+        &self,
+        psi: &GlobalCtx,
+        layer: Layer,
+        a: Spelled<'_>,
+        b: Spelled<'_>,
+        l: &Level,
+        codes: bool,
+    ) -> bool {
+        if self.len.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        if !a.const_only() || !b.const_only() {
+            return false;
+        }
+        let (hash, ha, hb) = hash_closed_pair(a, b, l, codes, layer);
+        let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let Some(bucket) = inner.buckets.get(&hash) else {
+            return false;
+        };
+        let consts = psi.consts();
+        bucket.iter().any(|e| {
+            e.codes == codes
+                && e.layer == layer
+                && e.level == *l
+                && e.judged_consts <= consts
+                && withheld_serves(&e.withheld, &psi.withheld)
+                && e.matches(a, ha, b, hb)
+        })
+    }
+
+    fn insert(
+        &self,
+        psi: &GlobalCtx,
+        layer: Layer,
+        a: Spelled<'_>,
+        b: Spelled<'_>,
+        l: &Level,
+        codes: bool,
+    ) {
+        if self.len.load(Ordering::Relaxed) >= SHARED_CLOSED_PAIRS_CAP {
+            return;
+        }
+        let (hash, ha, hb) = hash_closed_pair(a, b, l, codes, layer);
+        let consts = psi.consts();
+        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if inner.total >= SHARED_CLOSED_PAIRS_CAP {
+            return;
+        }
+        let bucket = inner.buckets.entry(hash).or_default();
+        for e in bucket.iter_mut() {
+            if e.codes == codes && e.layer == layer && e.level == *l && e.matches(a, ha, b, hb) {
+                if e.judged_consts <= consts && withheld_serves(&e.withheld, &psi.withheld) {
+                    return;
+                }
+                if withheld_eq(&e.withheld, &psi.withheld) && e.judged_consts > consts {
+                    e.judged_consts = consts;
+                    return;
+                }
+            }
+        }
+        if bucket.len() >= SHARED_BUCKET_CAP {
+            return;
+        }
+        bucket.push(SharedClosedEntry {
+            ha,
+            hb,
+            a: SharedKept::from_spelled(a),
+            b: SharedKept::from_spelled(b),
+            codes,
+            level: *l,
+            layer,
+            judged_consts: consts,
+            withheld: psi.withheld.clone(),
+        });
+        inner.total += 1;
+        self.len.store(inner.total, Ordering::Release);
+        self.max_judged.fetch_max(consts, Ordering::Release);
+    }
+}
+
+/// Unordered structural hash of a closed pair `(a, b)` with judgment metadata,
+/// alongside the two individual side hashes `(ha, hb)`.
+/// Guaranteed equal for any two `==` pairs (`a == a' && b == b'` or swapped).
+fn hash_closed_pair(a: Spelled<'_>, b: Spelled<'_>, l: &Level, codes: bool, layer: Layer) -> (u64, u64, u64) {
+    let ha = hash_spelled_bounded(a);
+    let hb = hash_spelled_bounded(b);
+    let mut h = crate::value::PtrHasher::default();
+    h.write_u64(ha ^ hb);
+    h.write_u64(ha.wrapping_add(hb));
+    l.hash(&mut h);
+    h.write_u8(u8::from(codes));
+    h.write_u8(layer as u8);
+    (h.finish(), ha, hb)
+}
+
+/// Split `budget` evenly between two children, rolling any unused budget from
+/// the first child into the second so a deep left child cannot starve a
+/// distinguishing right child.
+#[inline]
+fn hash_split2(
+    h: &mut crate::value::PtrHasher,
+    budget: &mut u32,
+    f1: impl FnOnce(&mut crate::value::PtrHasher, &mut u32),
+    f2: impl FnOnce(&mut crate::value::PtrHasher, &mut u32),
+) {
+    let b = *budget;
+    if b == 0 {
+        return;
+    }
+    let mut b1 = b.div_ceil(2);
+    let reserve = b - b1;
+    f1(h, &mut b1);
+    let mut b2 = reserve + b1;
+    f2(h, &mut b2);
+    *budget = b2;
+}
+
+fn hash_spelled_bounded(s: Spelled<'_>) -> u64 {
+    let mut h = crate::value::PtrHasher::default();
+    let mut budget = SHARED_HASH_BUDGET;
+    match s {
+        Spelled::Ty(t) => {
+            h.write_u8(0);
+            hash_type_bounded(t, &mut h, &mut budget);
+        }
+        Spelled::El(l, c) => {
+            h.write_u8(1);
+            l.hash(&mut h);
+            hash_term_bounded(c, &mut h, &mut budget);
+        }
+    }
+    h.finish()
+}
+
+fn hash_subst_bounded(s: &crate::term::LocalSubst, h: &mut crate::value::PtrHasher, budget: &mut u32) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    std::mem::discriminant(&s.tail).hash(h);
+    if let crate::term::SubstTail::Wk { len, ctx_var } = s.tail {
+        h.write_u32(len);
+        h.write_u32(ctx_var.key());
+    }
+    h.write_usize(s.terms.len());
+    for t in &s.terms {
+        if *budget == 0 {
+            break;
+        }
+        hash_term_bounded(t, h, budget);
+    }
+}
+
+fn hash_ctx_bounded(c: &LocalCtx, h: &mut crate::value::PtrHasher, budget: &mut u32) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    std::mem::discriminant(&c.base).hash(h);
+    if let crate::term::CtxBase::Var(g) = c.base {
+        h.write_u32(g.key());
+    }
+    h.write_usize(c.entries.len());
+    for e in c.entries.iter() {
+        if *budget == 0 {
+            break;
+        }
+        e.level.hash(h);
+        hash_type_bounded(&e.ty, h, budget);
+    }
+}
+
+fn hash_type_bounded(t: &Type, h: &mut crate::value::PtrHasher, budget: &mut u32) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    std::mem::discriminant(t).hash(h);
+    match t {
+        Type::Nat => {}
+        Type::Ty(l) | Type::Unit { level: l } | Type::Empty { level: l } | Type::SEmpty { level: l } => {
+            l.hash(h);
+        }
+        Type::El { level, tm } => {
+            level.hash(h);
+            hash_term_bounded(tm, h, budget);
+        }
+        Type::Squash { level, ty } => {
+            level.hash(h);
+            hash_type_bounded(ty, h, budget);
+        }
+        Type::Pi { dom_level, cod_level, dom, cod } => {
+            dom_level.hash(h);
+            cod_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(dom, h, b), |h, b| hash_type_bounded(cod, h, b));
+        }
+        Type::Sigma { fst_level, snd_level, fst, snd } => {
+            fst_level.hash(h);
+            snd_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(fst, h, b), |h, b| hash_type_bounded(snd, h, b));
+        }
+        Type::Sum { lhs_level, rhs_level, lhs, rhs } => {
+            lhs_level.hash(h);
+            rhs_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(lhs, h, b), |h, b| hash_type_bounded(rhs, h, b));
+        }
+        Type::W { shape_level, pos_level, shape, pos } => {
+            shape_level.hash(h);
+            pos_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(shape, h, b), |h, b| hash_type_bounded(pos, h, b));
+        }
+        Type::Id { level, ty, lhs, rhs } | Type::SEq { level, ty, lhs, rhs } => {
+            level.hash(h);
+            hash_split2(
+                h,
+                budget,
+                |h, b| hash_type_bounded(ty, h, b),
+                |h, b| hash_split2(h, b, |h, b1| hash_term_bounded(lhs, h, b1), |h, b2| hash_term_bounded(rhs, h, b2)),
+            );
+        }
+        Type::Vec { level, elem, len } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(len, h, b), |h, b| hash_type_bounded(elem, h, b));
+        }
+        Type::Fin { len } => {
+            hash_term_bounded(len, h, budget);
+        }
+        Type::Wf { level, shape, arity } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(shape, h, b), |h, b| hash_term_bounded(arity, h, b));
+        }
+        Type::DVec { level, len, fam } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(len, h, b), |h, b| hash_type_bounded(fam, h, b));
+        }
+        Type::IWf { sig, index } => {
+            sig.level.hash(h);
+            sig.idx_level.hash(h);
+            hash_term_bounded(index, h, budget);
+            hash_type_bounded(&sig.idx, h, budget);
+            hash_type_bounded(&sig.shape, h, budget);
+            hash_term_bounded(&sig.arity, h, budget);
+            hash_term_bounded(&sig.out, h, budget);
+            hash_term_bounded(&sig.child, h, budget);
+        }
+        Type::M { sig, index } => {
+            sig.level.hash(h);
+            sig.pos_level.hash(h);
+            sig.idx_level.hash(h);
+            hash_term_bounded(index, h, budget);
+            hash_type_bounded(&sig.idx, h, budget);
+            hash_type_bounded(&sig.shape, h, budget);
+            hash_type_bounded(&sig.pos, h, budget);
+            hash_term_bounded(&sig.next, h, budget);
+        }
+        Type::GlobalTy { var, subst } => {
+            h.write_u32(var.key());
+            hash_subst_bounded(subst, h, budget);
+        }
+        Type::UPi { num_vars, level, body } => {
+            h.write_u32(*num_vars);
+            level.hash(h);
+            hash_type_bounded(body, h, budget);
+        }
+        Type::CtxPi { level, body } => {
+            level.hash(h);
+            hash_type_bounded(body, h, budget);
+        }
+        Type::TyPi { ctx, arg_level, body_level, body } => {
+            arg_level.hash(h);
+            body_level.hash(h);
+            hash_ctx_bounded(ctx, h, budget);
+            hash_type_bounded(body, h, budget);
+        }
+        Type::CodeTy { ctx, level } => {
+            level.hash(h);
+            hash_ctx_bounded(ctx, h, budget);
+        }
+        Type::CodeTm { ctx, ty, level } => {
+            level.hash(h);
+            hash_ctx_bounded(ctx, h, budget);
+            hash_type_bounded(ty, h, budget);
+        }
+    }
+}
+
+fn hash_term_bounded(t: &Term, h: &mut crate::value::PtrHasher, budget: &mut u32) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    std::mem::discriminant(t).hash(h);
+    match t {
+        Term::Var(v) => h.write_u32(v.0),
+        Term::Zero | Term::TmNat => {}
+        Term::NatLit(n) => n.hash(h),
+        Term::Succ(inner) => hash_term_bounded(inner, h, budget),
+        Term::GlobalTm { var, subst } => {
+            h.write_u32(var.key());
+            hash_subst_bounded(subst, h, budget);
+        }
+        Term::TmTy(l)
+        | Term::TmUnit { level: l }
+        | Term::TmEmpty { level: l }
+        | Term::TmSEmpty { level: l }
+        | Term::Triv { level: l } => l.hash(h),
+        Term::TmSquash { level, ty } => {
+            level.hash(h);
+            hash_term_bounded(ty, h, budget);
+        }
+        Term::TmPi { dom_level, cod_level, dom, cod } => {
+            dom_level.hash(h);
+            cod_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(dom, h, b), |h, b| hash_term_bounded(cod, h, b));
+        }
+        Term::TmSigma { fst_level, snd_level, fst, snd } => {
+            fst_level.hash(h);
+            snd_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(fst, h, b), |h, b| hash_term_bounded(snd, h, b));
+        }
+        Term::TmSum { lhs_level, rhs_level, lhs, rhs } => {
+            lhs_level.hash(h);
+            rhs_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(lhs, h, b), |h, b| hash_term_bounded(rhs, h, b));
+        }
+        Term::TmW { shape_level, pos_level, shape, pos } => {
+            shape_level.hash(h);
+            pos_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(shape, h, b), |h, b| hash_term_bounded(pos, h, b));
+        }
+        Term::TmId { level, ty, lhs, rhs } | Term::TmSEq { level, ty, lhs, rhs } => {
+            level.hash(h);
+            hash_split2(
+                h,
+                budget,
+                |h, b| hash_term_bounded(ty, h, b),
+                |h, b| hash_split2(h, b, |h, b1| hash_term_bounded(lhs, h, b1), |h, b2| hash_term_bounded(rhs, h, b2)),
+            );
+        }
+        Term::TmVec { level, elem, len } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(len, h, b), |h, b| hash_term_bounded(elem, h, b));
+        }
+        Term::TmFin { len } => hash_term_bounded(len, h, budget),
+        Term::TmWf { level, shape, arity } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(shape, h, b), |h, b| hash_term_bounded(arity, h, b));
+        }
+        Term::TmDVec { level, len, fam } => {
+            level.hash(h);
+            hash_split2(h, budget, |h, b| hash_term_bounded(len, h, b), |h, b| hash_term_bounded(fam, h, b));
+        }
+        Term::TmIWf { level, idx_level, idx, shape, arity, out, child, index } => {
+            level.hash(h);
+            idx_level.hash(h);
+            hash_term_bounded(index, h, budget);
+            hash_term_bounded(idx, h, budget);
+            hash_term_bounded(shape, h, budget);
+            hash_term_bounded(arity, h, budget);
+            hash_term_bounded(out, h, budget);
+            hash_term_bounded(child, h, budget);
+        }
+        Term::TmM { level, pos_level, idx_level, idx, shape, pos, next, index } => {
+            level.hash(h);
+            pos_level.hash(h);
+            idx_level.hash(h);
+            hash_term_bounded(index, h, budget);
+            hash_term_bounded(idx, h, budget);
+            hash_term_bounded(shape, h, budget);
+            hash_term_bounded(pos, h, budget);
+            hash_term_bounded(next, h, budget);
+        }
+        Term::App { fun, arg, .. } | Term::AppAt { fun, arg } => {
+            hash_split2(h, budget, |h, b| hash_term_bounded(fun, h, b), |h, b| hash_term_bounded(arg, h, b));
+        }
+        Term::UApp { fun, levels } => {
+            h.write_usize(levels.len());
+            for l in levels {
+                l.hash(h);
+            }
+            hash_term_bounded(fun, h, budget);
+        }
+        Term::Lam { dom_level, cod_level, dom, body } => {
+            dom_level.hash(h);
+            cod_level.hash(h);
+            hash_split2(h, budget, |h, b| hash_type_bounded(dom, h, b), |h, b| hash_term_bounded(body, h, b));
+        }
+        Term::Pair { fst, snd, .. } | Term::PairAt { fst, snd, .. } => {
+            hash_split2(h, budget, |h, b| hash_term_bounded(fst, h, b), |h, b| hash_term_bounded(snd, h, b));
+        }
+        Term::Fst { pair, .. }
+        | Term::Snd { pair, .. }
+        | Term::FstAt { pair }
+        | Term::SndAt { pair } => hash_term_bounded(pair, h, budget),
+        Term::Inl { val, .. }
+        | Term::Inr { val, .. }
+        | Term::InlAt { val, .. }
+        | Term::InrAt { val, .. } => hash_term_bounded(val, h, budget),
+        Term::VecLit { level, width, bits, elem, .. } => {
+            level.hash(h);
+            h.write_u32(*width);
+            h.write_u64(*bits);
+            hash_type_bounded(elem, h, budget);
+        }
+        Term::VecItems { level, items, from, elem } => {
+            level.hash(h);
+            let live = &items[*from as usize..];
+            h.write_usize(live.len());
+            hash_type_bounded(elem, h, budget);
+            for item in live {
+                if *budget == 0 {
+                    break;
+                }
+                hash_term_bounded(item, h, budget);
+            }
+        }
+        Term::Supf { level, label, children, .. } => {
+            level.hash(h);
+            hash_term_bounded(label, h, budget);
+            hash_term_bounded(children, h, budget);
+        }
+        Term::Supi { label, children, .. } => {
+            hash_term_bounded(label, h, budget);
+            hash_term_bounded(children, h, budget);
+        }
+        Term::ElimNat { level, scrut, base, step, .. } => {
+            level.hash(h);
+            hash_term_bounded(scrut, h, budget);
+            hash_term_bounded(base, h, budget);
+            hash_term_bounded(step, h, budget);
+        }
+        Term::Case { scrut, case_l, case_r, .. } => {
+            hash_term_bounded(scrut, h, budget);
+            hash_term_bounded(case_l, h, budget);
+            hash_term_bounded(case_r, h, budget);
+        }
+        Term::ElimWf { scrut, step, .. } | Term::ElimIWf { scrut, step, .. } => {
+            hash_term_bounded(scrut, h, budget);
+            hash_term_bounded(step, h, budget);
+        }
+        Term::Refl { level, ty, tm }
+        | Term::SRefl { level, ty, tm }
+        | Term::Squash { level, ty, tm } => {
+            level.hash(h);
+            hash_type_bounded(ty, h, budget);
+            hash_term_bounded(tm, h, budget);
+        }
+        Term::J { proof, case, lhs, rhs, .. } => {
+            hash_term_bounded(proof, h, budget);
+            hash_term_bounded(case, h, budget);
+            hash_term_bounded(lhs, h, budget);
+            hash_term_bounded(rhs, h, budget);
+        }
+        Term::Out { index, scrut, .. } => {
+            hash_term_bounded(index, h, budget);
+            hash_term_bounded(scrut, h, budget);
+        }
+        Term::Corec { index, seed, .. } => {
+            hash_term_bounded(index, h, budget);
+            hash_term_bounded(seed, h, budget);
+        }
+        _ => {}
     }
 }
 
@@ -319,6 +956,16 @@ impl<'a> Spelled<'a> {
             Spelled::El(_, c) => crate::bounds::term_local_use(c),
         };
         u.bound == 0 && !u.has_wk
+    }
+
+    /// Does the spelling mention no global variable (only constants of Σ)?
+    /// Together with [`Spelled::closed`], this means the spelling denotes the
+    /// same type in every extension of Σ along the same commit lineage.
+    fn const_only(self) -> bool {
+        match self {
+            Spelled::Ty(t) => crate::bounds::global_bound_type(t) == 0,
+            Spelled::El(_, c) => crate::bounds::global_bound_term(c) == 0,
+        }
     }
 
     /// The node the spelling is: the type's, or the code's under the `El`
@@ -1207,6 +1854,11 @@ struct Conv<'v, D: Dom<'v>> {
     /// A debug build's second judgment of a [`ClosedPairs`] hit: it neither
     /// reads nor writes the table it is checking.
     rejudging: bool,
+    /// Thread-local unseal / withheld-unfold counts when this `Conv` began.
+    /// Used by [`Conv::closed_learn`] to ensure cross-gate shared pairs never
+    /// depend on an unrecorded sealed proof or withheld definition unfold.
+    unseals_at_start: u64,
+    withheld_at_start: u64,
     _dom: PhantomData<(&'v (), D)>,
 }
 
@@ -1224,6 +1876,8 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
             depth: 0,
             deferred: PremiseQueue::new(),
             rejudging: false,
+            unseals_at_start: crate::unseal::count(),
+            withheld_at_start: crate::withheld::count(),
             _dom: PhantomData,
         }
     }
@@ -2384,14 +3038,26 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
     }
 
     /// Is this pair of closed spellings already known convertible in
-    /// `env`'s Ψ ([`ClosedPairs`])?
+    /// `env`'s Ψ ([`ClosedPairs`] L1, or cross-gate [`SharedClosedPairs`] L2)?
     fn closed_known(&self, env: &Env<'v>, a: Spelled<'_>, b: Spelled<'_>, l: &Level, codes: bool) -> bool {
         if self.rejudging || !env.cache.belongs_to(&env.psi) {
             return false;
         }
+        let key = ClosedKey::new(env, a, b, l, codes);
         let known = {
             let closed = env.cache.closed.borrow();
-            closed.serves(&env.psi) && closed.pairs.contains_key(&ClosedKey::new(env, a, b, l, codes))
+            closed.serves(&env.psi) && closed.pairs.contains_key(&key)
+        };
+        let known = if known {
+            true
+        } else if env.psi.shared_closed.lookup(&env.psi, env.layer, a, b, l, codes) {
+            let mut closed = env.cache.closed.borrow_mut();
+            if closed.serves(&env.psi) && closed.pairs.len() < CLOSED_PAIRS_CAP {
+                closed.pairs.insert(key, (a.kept(), b.kept()));
+            }
+            true
+        } else {
+            false
         };
         #[cfg(debug_assertions)]
         if known && crate::checks::verify_this_skip() {
@@ -2445,12 +3111,23 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
         {
             return;
         }
-        let mut closed = env.cache.closed.borrow_mut();
-        if !closed.serves(&env.psi) {
-            return;
-        }
-        if closed.pairs.len() < CLOSED_PAIRS_CAP {
-            closed.pairs.insert(ClosedKey::new(env, a, b, l, codes), (a.kept(), b.kept()));
+        let had_side_effects = crate::unseal::count() != self.unseals_at_start
+            || crate::withheld::count() != self.withheld_at_start;
+        let can_share = {
+            let mut closed = env.cache.closed.borrow_mut();
+            if !closed.serves(&env.psi) {
+                return;
+            }
+            if had_side_effects {
+                closed.has_recorded_side_effects = true;
+            }
+            if closed.pairs.len() < CLOSED_PAIRS_CAP {
+                closed.pairs.insert(ClosedKey::new(env, a, b, l, codes), (a.kept(), b.kept()));
+            }
+            !closed.has_recorded_side_effects
+        };
+        if can_share && a.const_only() && b.const_only() {
+            env.psi.shared_closed.insert(&env.psi, env.layer, a, b, l, codes);
         }
     }
 

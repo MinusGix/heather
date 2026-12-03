@@ -265,3 +265,101 @@ fn codes_at_a_universe_are_walked_and_kept_as_codes() {
     let other = rt(nest_code(12, Term::TmUnit { level: zero() }));
     assert_eq!(codes(&psi, &tm_sum(&named, Term::TmNat), &tm_sum(&other, Term::TmNat), &cache), Err(NC));
 }
+
+/// `@pos^·`: a closed mention of the committed constant at position `pos`.
+fn konst(pos: u32) -> Term {
+    Term::GlobalTm { var: GlobalVar::constant(pos), subst: LocalSubst { tail: SubstTail::Empty, terms: vec![] } }
+}
+
+/// Committed signature: `@0 := Nat : Ty 0`, `@1 := Σ(_:Nat)^12. @0 : Ty 0`.
+fn committed_nest() -> GlobalCtx {
+    let ty0 = || Type::Ty(zero());
+    let mut psi = GlobalCtx::new(vec![]);
+    psi.commit(binding(ty0(), Level::constant(1), Some(Term::TmNat)));
+    psi.commit(binding(ty0(), Level::constant(1), Some(nest_code(12, konst(0)))));
+    psi
+}
+
+#[test]
+fn const_only_closed_pairs_hit_across_committed_gates_and_fresh_rcs() {
+    let mut psi = committed_nest();
+    let g = ctx(vec![]);
+    let named1 = rt(konst(1));
+    let a1 = sum(el(&named1), Type::Nat);
+    let b1 = sum(nest_type(12, Type::Nat), Type::Nat);
+    // Gate 1: learns the const-only pair into L1 and shared L2.
+    let cache1 = fresh(&psi);
+    assert_eq!(types(&psi, &g, &a1, &b1, 3, &cache1), Err(ConvError::OutOfFuel));
+    assert_eq!(types(&psi, &g, &a1, &b1, FUEL, &cache1), Ok(()));
+    assert!(psi.shared_closed.len() >= 1);
+
+    // Advance the linear commit lineage to gate 2 with a fresh GlobalCache
+    // and separately allocated equal `Rc` nodes (plus reversed argument order).
+    psi.commit(binding(Type::Nat, zero(), Some(Term::Zero)));
+    let cache2 = fresh(&psi);
+    let named2 = rt(konst(1));
+    let a2 = sum(el(&named2), Type::Nat);
+    let b2 = sum(nest_type(12, Type::Nat), Type::Nat);
+    assert_eq!(types(&psi, &g, &a2, &b2, 3, &cache2), Ok(()));
+    assert!(kept(&cache2) >= 1, "L2 hit should promote into per-gate L1");
+
+    let cache3 = fresh(&psi);
+    assert_eq!(types(&psi, &g, &b2, &a2, 3, &cache3), Ok(()));
+}
+
+#[test]
+fn identical_recommit_preserves_shared_lineage_while_divergent_fork_detaches() {
+    let mut psi = committed_nest();
+    let g = ctx(vec![]);
+    let a = sum(el(&rt(konst(1))), Type::Nat);
+    let b = sum(nest_type(12, Type::Nat), Type::Nat);
+    assert_eq!(types(&psi, &g, &a, &b, FUEL, &fresh(&psi)), Ok(()));
+
+    // Mirror `lift_proved`: a cloned world commits `aux`, then `psi` commits
+    // the exact same binding at the same index and stays on the shared table.
+    let aux = binding(Type::Nat, zero(), Some(Term::Zero));
+    let mut world = psi.clone();
+    world.commit(aux.clone());
+    let mut psi_same = psi.clone();
+    psi_same.commit(aux);
+    assert_eq!(types(&psi_same, &g, &a, &b, 3, &fresh(&psi_same)), Ok(()));
+
+    // A divergent fork commits a different binding at the same index: it must
+    // detach to a fresh table rather than share verdicts with the other branch.
+    let other = binding(Type::Nat, zero(), Some(Term::Succ(rt(Term::Zero))));
+    psi.commit(other);
+    assert_eq!(psi.shared_closed.len(), 0);
+    assert_eq!(types(&psi, &g, &a, &b, 3, &fresh(&psi)), Err(ConvError::OutOfFuel));
+}
+
+#[test]
+fn shared_closed_pairs_respect_prefix_withheld_and_retroactive_seal() {
+    let mut base = GlobalCtx::new(vec![]);
+    base.commit(binding(Type::Ty(zero()), Level::constant(1), Some(Term::TmNat)));
+    let mut extended = base.clone();
+    extended.commit(binding(Type::Ty(zero()), Level::constant(1), Some(nest_code(12, konst(0)))));
+
+    let g = ctx(vec![]);
+    let a = sum(el(&rt(konst(1))), Type::Nat);
+    let b = sum(nest_type(12, Type::Nat), Type::Nat);
+    assert_eq!(types(&extended, &g, &a, &b, FUEL, &fresh(&extended)), Ok(()));
+    assert!(extended.shared_closed.len() >= 1);
+
+    // Earlier prefix (`consts = 1`) must NOT hit an entry judged at `consts = 2`.
+    assert_eq!(types(&base, &g, &a, &b, FUEL, &fresh(&base)), Err(NC));
+
+    // A world withholding `@1` must NOT hit an entry learned without withholding.
+    let mut w = crate::term::Withheld::new();
+    w.insert(1, 1);
+    let gated = extended.withholding(Some(Rc::new(w)));
+    assert_eq!(types(&gated, &g, &a, &b, FUEL, &fresh(&gated)), Err(NC));
+
+    // Retroactive `seal_kept` on an opaque binding strictly below `max_judged`
+    // detaches to a fresh shared table.
+    let mut seal_world = committed_nest();
+    seal_world.commit(binding(Type::Nat, zero(), None));
+    assert_eq!(types(&seal_world, &g, &a, &b, FUEL, &fresh(&seal_world)), Ok(()));
+    assert!(seal_world.shared_closed.len() >= 1);
+    seal_world.seal(2, rt(Term::Zero));
+    assert_eq!(seal_world.shared_closed.len(), 0);
+}

@@ -15,10 +15,21 @@
 //! caller *must* consult it before reusing a judgment — that is its purpose.
 //! Recordings nest; an inner recording's indices are also the outer one's.
 
+use std::cell::Cell;
+
 use crate::recording::{self, Frames};
 
 thread_local! {
     static FRAMES: Frames = const { Frames::new(Vec::new()) };
+    static COUNT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Number of sealed proofs unsealed on this thread so far. Monotonic within
+/// a thread; used by `conv.rs` to verify that a conversion judgment opened no
+/// sealed proofs before sharing it across gates.
+#[inline]
+pub(crate) fn count() -> u64 {
+    COUNT.with(Cell::get)
 }
 
 /// Run `f`, and return the absolute Ψ indices of the sealed proofs it
@@ -56,6 +67,7 @@ pub fn observe(opened: &[usize]) {
 
 /// The sealed proof at absolute Ψ index `at` is being unsealed.
 pub(crate) fn note(at: usize) {
+    COUNT.with(|c| c.set(c.get().wrapping_add(1)));
     crate::stats::sealed_unfolds(1);
     recording::note(&FRAMES, [at]);
 }
