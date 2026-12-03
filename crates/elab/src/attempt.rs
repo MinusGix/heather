@@ -151,7 +151,8 @@ pub(super) struct DeclAttempt {
     /// a default met while `omega`/`bv_omega` re-elaborates an atom (a let
     /// equation's `xs.at(i)`, whose own proof is a default) is not searched
     /// again, or each search would meet the same equation and recurse
-    /// without end. Set and restored around the search, so no mark carries it.
+    /// without end (issues/arith-default-reelaborates-atoms.md). Set and
+    /// restored around the search, so no mark carries it.
     pub(super) in_arithmetic_default: Cell<bool>,
     /// Inside the redundant-motive probe (`elab_check_skel_slots`): a written
     /// motive nested under a probed one is not probed again there. Each
