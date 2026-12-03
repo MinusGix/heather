@@ -1,6 +1,6 @@
 ---
 title: owned fn: a write of a &mut sequence under an if, then a use of it, is refused
-status: open
+status: closed
 labels: [ownership,reflector]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -25,3 +25,7 @@ result, one the parameter, read whole).
 
 Wanted: the `if`'s join carries the sequence as the written parameter in
 both arms, so a conditional write followed by a use is accepted.
+
+## Log
+
+- 2026-12-03: -

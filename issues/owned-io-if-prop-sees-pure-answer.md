@@ -1,6 +1,6 @@
 ---
 title: owned fn: an if on a proposition about an I/O count sees the call's pure answer
-status: open
+status: closed
 labels: [ownership,io,elaboration]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -28,3 +28,7 @@ Wanted: `if k = 0` on an I/O count compiles. Either the reflector reads
 `decide_bit<P>()` from the proposition as written (before δ-reduction of
 `k`'s call), or the io calls are opaque to the condition's elaboration
 while staying transparent to measure proofs.
+
+## Log
+
+- 2026-12-03: -

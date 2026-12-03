@@ -10,6 +10,12 @@
 //! the block becomes the redex `(λ x: T. rest)(v)`, so the kernel checks `v`
 //! once however often `x` is used.
 //!
+//! Under a prefix generator ([`StatementElab::binds_lets`]) a computational
+//! `let` is a binder too, with its equation: `(λ x: T. λ h: x = v.
+//! rest)(v)(refl(v))` ([`binder_of`], [`binds_as_redex`]), so a reflector
+//! that turns the body into a program reads the value once, where it is
+//! written (docs/language/let-and-blocks-design.md §12).
+//!
 //! **Every written value reaches the kernel.** An alias's value is in the
 //! kernel's input only where a use spliced it, and the elaborator does not
 //! decide well-typedness itself: it leaves conversions — a `refl`'s two
