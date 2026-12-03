@@ -1,0 +1,147 @@
+// Isolated micro-solver 4: `bv_mod`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Bridges fixed-width `BitVec(n)` facts into the blackboard:
+//   1. Extracts `x.toNat() < Nat::pow(2, n)` (`BitVec::toNat_lt_pow`) for
+//      `BitVec` locals so `omega` automatically knows every word's range.
+//   2. Queues targeted `bitvec_nat` and `bitvec_resize` lemmas only when the
+//      corresponding `BitVec` operations appear in the goal or locals.
+//   3. Bridges `BitVec(n)` equality goals `a = b` into `a.toNat() = b.toNat()`
+//      via `BitVec::toNat_inj` when arithmetic/congruence closes the `Nat` side.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+fn has_any_bv(present: List<Nat>) → Tac<Bool> {
+    has_any_global(present, [
+        "BitVec",
+        "BitVec::toNat",
+        "BitVec::ofNat",
+        "BitVec::resize",
+        "BitVec::add",
+        "BitVec::sub",
+        "BitVec::mul",
+        "BitVec::band",
+        "BitVec::bor",
+        "BitVec::bxor",
+        "BitVec::shift_right",
+        "BitVec::shift_left",
+        "BitVec::eq_bit",
+        "BitVec::unsigned_lt_bit",
+    ])
+}
+
+// For every local `x: BitVec(n)`, emit `BitVec::toNat_lt_pow(n, x)` as a hint
+// so `omega` sees `x.toNat() < 2^n`.
+fn extract_bv_bounds(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HGlobal(r, _, args) => is_global(r, "BitVec").bind(λ is_bv => match is_bv {
+                True => match args {
+                    Cons(n_h, Nil) => lookup_opt("BitVec::toNat_lt_pow").bind(λ o => match o {
+                        Some(g) => extract_bv_bounds(rest, Cons(App(App(Global(g), Hd(n_h)), Local(h.ref)), acc)),
+                        None => extract_bv_bounds(rest, acc),
+                    }),
+                    _ => extract_bv_bounds(rest, acc),
+                },
+                False => extract_bv_bounds(rest, acc),
+            }),
+            _ => extract_bv_bounds(rest, acc),
+        })),
+    }
+}
+
+fn bv_lemmas_for(present: List<Nat>) → Tac<List<String>> {
+    has_any_global(present, ["BitVec::ofNat", "BitVec::toNat", "BitVec::eq_bit"]).bind(λ has_nat =>
+    has_global(present, "BitVec::resize").bind(λ has_res => {
+        let base: List<String> = match has_nat {
+            True => [
+                "BitVec::ofNat_toNat",
+                "BitVec::toNat_ofNat",
+                "BitVec::toNat_ofNat_mod",
+                "BitVec::toNat_add_of_lt",
+                "BitVec::ofNat_add",
+                "BitVec::ofNat_mul",
+                "BitVec::ofNat_sub",
+                "BitVec::zero_toNat",
+                "BitVec::eq_bit_nat",
+            ],
+            False => [],
+        };
+        let res: List<String> = match has_res {
+            True => [
+                "BitVec::resize_self",
+                "BitVec::resize_add",
+                "BitVec::resize_sub",
+                "BitVec::resize_mul",
+                "BitVec::resize_band",
+                "BitVec::resize_bor",
+                "BitVec::resize_bxor",
+                "BitVec::resize_shift_right",
+                "BitVec::resize_eq_bit",
+                "BitVec::resize_unsigned_lt_bit",
+            ],
+            False => [],
+        };
+        pure(base ++ res)
+    }))
+}
+
+// If the goal is an equality `a = b` at `BitVec(n)`, try proving
+// `a.toNat() = b.toNat()` via `BitVec::toNat_inj` + `omega`/`grind`.
+fn try_bv_toNat_inj(bb: Blackboard, target: Handle) → Tac<Option<Expr>> {
+    whnf_or(target).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(l, _) => infer(Hd(l)).bind(λ ic => match ic {
+            Refused(_) => pure(None),
+            Accepted(lty) => whnf_or(lty).bind(λ wlty => view(wlty).bind(λ lv => match lv {
+                HGlobal(r, _, _) => is_global(r, "BitVec").bind(λ is_bv => match is_bv {
+                    False => pure(None),
+                    True => lookup_opt("BitVec::toNat_inj").bind(λ o => match o {
+                        None => pure(None),
+                        Some(inj) => attempt(complete(apply(Global(inj), first_of<Expr>([
+                            complete(arith_with(bb.hints)),
+                            complete(ring_with(bb.hints)),
+                            complete(grind_using(bb.names, bb.hints)),
+                        ])))).bind(λ res => match res {
+                            Done(p) => pure(Some(p)),
+                            Failed(_, _) => pure(None),
+                        }),
+                    }),
+                }),
+                _ => pure(None),
+            })),
+        }),
+        _ => pure(None),
+    }))
+}
+
+fn bv_step(extra: List<String>, bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present => has_any_bv(present).bind(λ has_bv => match has_bv {
+        False => pure(SUnchanged),
+        True => extract_bv_bounds(g.locals, []).bind(λ bounds => bb_add_hints(bb, bounds).bind(λ hadd =>
+            bv_lemmas_for(present).bind(λ ls => bb_add_available_names(hadd.bb, ls ++ extra).bind(λ nadd =>
+                try_bv_toNat_inj(nadd.bb, g.target).bind(λ closed => match closed {
+                    Some(p) => pure(SClosed(p)),
+                    None => match hadd.changed || nadd.changed {
+                        True => pure(SAdded(bb_add_note(nadd.bb, Tried("bv_mod", "added BitVec bounds and lemmas")))),
+                        False => pure(SUnchanged),
+                    },
+                }))))),
+    })))
+}
+
+// `bv_mod_with(extra)`: BitVec solver plus extra domain lemmas.
+fn bv_mod_with(extra: List<String>) → Solver {
+    Solver("bv_mod", λ bb => bv_step(extra, bb))
+}
+
+// Default `bv_mod` pluggable solver.
+fn bv_mod() → Solver { bv_mod_with([]) }

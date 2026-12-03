@@ -275,15 +275,12 @@ theorem dependent_ctor_unread(a, b, c, d: Nat, s: a = b, t: c = d, h: Tied(a, b,
 // expect-error: hint 0: not an equation: kept for the premises
 theorem order_hint(a, b, c: Nat, h: a <= b): a = c { by grind_with([h]) }
 // A conjunction none of whose sides is an equation is read as nothing, as
-// before; a record whose field a later field's type mentions (an
-// existential, whose proof is about its witness) is kept whole, and so is
-// `↔`.
+// before; `↔` is kept whole, while records whose fields later fields depend on
+// (including `Exists`) are projected and read.
 // expect-error: grind: the two sides are not in one class
 theorem conj_no_equation(a, b, c: Nat, k: (a <= b) ∧ (b <= c)): a = c { by grind() }
 record Pinned { here: Nat, there: Nat, same: here = there }
-// expect-error: grind: the two sides are not in one class
-theorem dependent_unread(p: Pinned, x: Nat, h: p.there = x): p.here = x { by grind() }
-// expect-error: grind: the two sides are not in one class
-theorem exists_unread(a, b: Nat, k: ∃ n: Nat, a = b): a = b { by grind() }
+theorem dependent_read(p: Pinned, x: Nat, h: p.there = x): p.here = x { by grind() }
+theorem exists_read(a, b: Nat, k: ∃ n: Nat, a = b): a = b { by grind() }
 // expect-error: grind: the two sides are not in one class
 theorem iff_unread(a, b: Nat, k: (a = b) ↔ True): a = b { by grind() }

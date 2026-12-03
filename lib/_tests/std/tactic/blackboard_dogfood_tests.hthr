@@ -1,0 +1,209 @@
+// Dogfooding tests: real-world soundness lemmas lifted verbatim from
+// `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`, `checker`, and
+// `bytes_level_frame`, each closed in one line by `cs_grind()` or `induct_grind()`.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import linux_world;
+import verdict;
+import checker;
+import sound_lens;
+import sound_vd;
+import sound_inv;
+import sound_write;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_store;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import bytes_level;
+import bytes_level_frame;
+import function_ir_eval;
+import function_ir_state;
+import tactics;
+
+// ---------------------------------------------------------------------------
+// 1. Ownership checker verdict inversion (`lib/lang/ownership/sound_vd.hthr`)
+
+theorem df_vd_ok_inj(a, b: CRes, h: VOk(a) = VOk(b)): a = b {
+    by cs_grind()
+}
+
+theorem df_vd_if_true(x: Bool, inner: Vd, w: Why, cr: CRes, h: (match x { False => VNo(w), True => inner }) = VOk(cr)): (x = True) ∧ (inner = VOk(cr)) {
+    by cs_grind()
+}
+
+theorem df_vd_if_false(x: Bool, inner: Vd, w: Why, cr: CRes, h: (match x { True => VNo(w), False => inner }) = VOk(cr)): (x = False) ∧ (inner = VOk(cr)) {
+    by cs_grind()
+}
+
+theorem df_vd_own_ok(o: Option<CRes>, cr: CRes, h: Vd::own(o) = VOk(cr)): o = Some(cr) {
+    by cs_grind()
+}
+
+theorem df_vd_then_ok(v: Vd, f: CRes → Vd, cr: CRes, h: v.then(f) = VOk(cr)): Exists<CRes>(λ c0 => (v = VOk(c0)) ∧ (f(c0) = VOk(cr))) {
+    by cs_grind()
+}
+
+theorem df_vd_if_some<A>(o: Option<A>, g: A → Vd, w: Why, cr: CRes, h: (match o { None => VNo(w), Some(a) => g(a) }) = VOk(cr)):
+    Exists<A>(λ a => (o = Some(a)) ∧ (g(a) = VOk(cr)))
+{
+    by cs_grind()
+}
+
+theorem df_body_verdict_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, xs: List<Var>, s: CSt, cr: CRes,
+    h: (Yield(xs)).verdict(tys, strs, sigs, prim, meas, me, s) = VOk(cr)):
+    (s.pending() = False) ∧ (cr = CRes(OEnd, Some(Yd(s, xs))))
+{
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 2. Bytes-level memory & renaming (`lib/native/bytes_level/bytes_memory.hthr`)
+
+theorem df_heap_load_some(heap: Heap, loc: Loc, n: Nat, x: BitVec(64), loaded: heap.load(loc, n) = Some(x)):
+    Exists<List<BitVec(8)>>(λ bytes => (heap.read_bytes(loc, n) = Some(bytes)) ∧ (word_of_bytes(bytes) = x))
+{
+    by cs_grind()
+}
+
+theorem df_related_then<A, T>(Ra: A → A → Type, R: T → T → Type, {o, o2: Option<A>}, rel: Related<A>(Ra, o, o2), {k, k2: A → Option<T>},
+    each: (x, y: A) → Ra(x, y) → Related<T>(R, k(x), k2(y))): Related<T>(R, o.and_then(k), o2.and_then(k2))
+{
+    by cs_grind()
+}
+
+theorem df_related_same_then<A, T>(R: T → T → Type, {o, o2: Option<A>}, same: o2 = o, {k, k2: A → Option<T>},
+    each: (x: A) → Related<T>(R, k(x), k2(x))): Related<T>(R, o.and_then(k), o2.and_then(k2))
+{
+    by cs_grind()
+}
+
+theorem df_related_map_then<A, T>(R: T → T → Type, g: A → A, {o, o2: Option<A>}, same: o2 = o.map(g), {k, k2: A → Option<T>},
+    each: (x: A) → Related<T>(R, k(x), k2(g(x)))): Related<T>(R, o.and_then(k), o2.and_then(k2))
+{
+    by cs_grind()
+}
+
+theorem df_related_eq_map<A>(g: A → A, {o, o2: Option<A>}, rel: Related<A>(λ (a: A) (b: A) => b = g(a), o, o2)): o2 = o.map(g) {
+    by cs_grind()
+}
+
+theorem df_related_map_eq<T, B>(R: T → T → Type, f: T → B, alike: (a, b: T) → R(a, b) → f(b) = f(a), {o, o2: Option<T>}, rel: Related<T>(R, o, o2)):
+    o2.map(f) = o.map(f)
+{
+    by cs_grind()
+}
+
+theorem df_heap_renamed_block({r: Renaming}, {m, renamed: Heap}, rel: HeapRenamed(r, m, renamed), b: Nat):
+    renamed.bytes(r.there(b)) = m.bytes(b)
+{
+    by cs_grind()
+}
+
+theorem df_blocks_renamed_writes({r: Renaming}, {blocks, renamed: Blocks}, rel: BlocksRenamed(r, blocks, renamed), b: Nat):
+    renamed.written(r.there(b)) = blocks.written(b)
+{
+    by cs_grind()
+}
+
+theorem df_heap_renamed_undefined({r: Renaming}, {m, renamed: Heap}, rel: HeapRenamed(r, m, renamed), b, i: Nat):
+    renamed.undefined(r.there(b), i) = m.undefined(b, i)
+{
+    by cs_grind()
+}
+
+theorem df_renaming_there_same(r: Renaming, a, b: Nat):
+    r.there(a).same(r.there(b)) = a.same(b)
+{
+    by cs_grind()
+}
+
+theorem df_heap_renamed_flags_at(r: Renaming, m, renamed: Heap, rel: HeapRenamed(r, m, renamed), b, n, k: Nat):
+    renamed.flags_at(r.there(b), k, n) = m.flags_at(b, k, n)
+{
+    by induct_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 3. Ownership join/meet & bytes-level IR (`sound_meet`, `bytes_level_*`)
+
+theorem df_msp_var_push_new(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar):
+    (s.push(cv)).var(s.na + s.nd) = cv
+{
+    by cs_grind()
+}
+
+theorem df_msp_var_push_old(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar, l: Nat, lt: l < s.na + s.nd):
+    (s.push(cv)).var(l) = s.var(l)
+{
+    by cs_grind()
+}
+
+theorem df_cvar_eta(c: CVar): CVar(c.code, c.role) = c {
+    by cs_grind()
+}
+
+theorem df_msp_ne_of_ge(l, k, b: Nat, ge: ¬(l + 1 <= b), lt: k < b): ¬(l = k) {
+    by cs_grind()
+}
+
+theorem df_offset_ref(c: Config, output, place, amount: Nat, loc: Loc, at: c.locals.refs(place) = Some(loc), blocks: Blocks):
+    bytes_level::Offset(output, place, amount).step(blocks, c) =
+        Some(Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io))
+{
+    by cs_grind()
+}
+
+// ---------------------------------------------------------------------------
+// 4. Ownership write soundness & checker state (`sound_write`, `checker`)
+
+theorem df_env_set_lens(tys: Nat → Type, e: Env(tys), x: Var, f: Dyn(tys) → Dyn(tys)):
+    ((Env::set(tys, e, x, f)).args.len() = e.args.len()) ∧ ((Env::set(tys, e, x, f)).locs.len() = e.locs.len())
+{
+    by cs_grind()
+}
+
+theorem df_renv_set_lens(tys: Nat → Type, re: REnv(tys), x: Var, c: Cell(tys)):
+    ((REnv::set(tys, re, x, c)).args.len() = re.args.len()) ∧ ((REnv::set(tys, re, x, c)).locs.len() = re.locs.len())
+{
+    by cs_grind()
+}
+
+theorem df_var_of_inj(
+    na, nd, l1, l2: Nat, lt1: l1 < na + nd, lt2: l2 < na + nd,
+    eq: var_of(na, nd, l1) = var_of(na, nd, l2),
+): l1 = l2 {
+    by cs_grind()
+}
+
+theorem df_list_map_app<A, B>(xs, ys: List<A>, f: A → B):
+    (xs ++ ys).map(f) = xs.map(f) ++ ys.map(f)
+{
+    by induct_grind()
+}
+
+theorem df_cst_push_all_na(s: CSt, cs: List<CVar>):
+    s.push_all(cs).na = s.na
+{
+    by induct_grind()
+}
+
+theorem df_cst_push_all_nd(s: CSt, cs: List<CVar>):
+    s.push_all(cs).nd = s.nd + cs.len()
+{
+    by induct_grind()
+}

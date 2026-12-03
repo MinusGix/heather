@@ -25,6 +25,8 @@ import sound_lens;
 import sound_inv;
 import sound_stmt;
 import sound_view;
+import solver_push_inv;
+import solver_induct;
 
 // ---------------------------------------------------------------------------
 // Lens, selection-prefix, and `puts` helpers for `Write` & `Back`
@@ -32,10 +34,7 @@ import sound_view;
 theorem list_map_map<A, B, C>(xs: List<A>, f: A → B, g: B → C):
     (xs.map(f)).map(g) = xs.map(λ a => g(f(a)))
 {
-    match xs {
-        Nil => refl,
-        Cons(h, t) => cong_fn(λ r => Cons(g(f(h)), r), list_map_map(t, f, g)),
-    }
+    by induct_grind()
 }
 
 theorem sel_fit_write_at(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), xs: List<Sel>, x: Dyn(tys)):
@@ -296,19 +295,13 @@ theorem puts_with_p_drop_sub(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(ty
 theorem env_set_lens(tys: Nat → Type, e: Env(tys), x: Var, f: Dyn(tys) → Dyn(tys)):
     ((Env::set(tys, e, x, f)).args.len() = e.args.len()) ∧ ((Env::set(tys, e, x, f)).locs.len() = e.locs.len())
 {
-    match x {
-        Arg(i) => ⟨list_update_len(e.args, i, f), refl⟩,
-        Loc(k) => ⟨refl, list_update_len(e.locs, k, f)⟩,
-    }
+    by cs_grind()
 }
 
 theorem renv_set_lens(tys: Nat → Type, re: REnv(tys), x: Var, c: Cell(tys)):
     ((REnv::set(tys, re, x, c)).args.len() = re.args.len()) ∧ ((REnv::set(tys, re, x, c)).locs.len() = re.locs.len())
 {
-    match x {
-        Arg(i) => ⟨list_update_len(re.args, i, λ _ => c), refl⟩,
-        Loc(k) => ⟨refl, list_update_len(re.locs, k, λ _ => c)⟩,
-    }
+    by cs_grind()
 }
 
 theorem env_get_set_same(tys: Nat → Type, e: Env(tys), x: Var, f: Dyn(tys) → Dyn(tys),
@@ -347,27 +340,7 @@ theorem env_get_set_other(tys: Nat → Type, e: Env(tys), x, y: Var, f: Dyn(tys)
 }
 
 theorem var_of_inj(na, nd, l1, l2: Nat, lt1: l1 < na + nd, lt2: l2 < na + nd, eq: var_of(na, nd, l1) = var_of(na, nd, l2)): l1 = l2 {
-    match e1: (l1 + 1).leb(na) as λ b1 => (l1 + 1).leb(na) = b1 →
-        (match b1 { True => Arg(l1), False => Loc(na + nd - 1 - l1) }) = var_of(na, nd, l2) → l1 = l2
-    {
-        True => λ bt1 h => match e2: (l2 + 1).leb(na) as λ b2 => (l2 + 1).leb(na) = b2 →
-            Arg(l1) = (match b2 { True => Arg(l2), False => Loc(na + nd - 1 - l2) }) → l1 = l2
-        {
-            True => λ _ eq2 => cong_fn(λ v => match v { Arg(n) => n, Loc(_) => 0 }, eq2),
-            False => λ _ no => absurd(no),
-        }(refl, h),
-        False => λ bf1 h => match e2: (l2 + 1).leb(na) as λ b2 => (l2 + 1).leb(na) = b2 →
-            Loc(na + nd - 1 - l1) = (match b2 { True => Arg(l2), False => Loc(na + nd - 1 - l2) }) → l1 = l2
-        {
-            True => λ _ no => absurd(no),
-            False => λ bf2 eq2 => {
-                let ge1: (na <= l1) = { let nle = Nat::not_le_of_leb(l1 + 1, na, bf1); omega(nle) };
-                let ge2: (na <= l2) = { let nle = Nat::not_le_of_leb(l2 + 1, na, bf2); omega(nle) };
-                let ek: (na + nd - 1 - l1 = na + nd - 1 - l2) = cong_fn(λ v => match v { Loc(n) => n, Arg(_) => 0 }, eq2);
-                omega(ge1, ge2, lt1, lt2, ek)
-            },
-        }(refl, h),
-    }(refl, eq)
+    by cs_grind()
 }
 
 theorem env_lvl_set_same(tys: Nat → Type, s: CSt, e: Env(tys), ha: e.args.len() = s.na, hd: e.locs.len() = s.nd,

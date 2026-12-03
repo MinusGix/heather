@@ -3601,15 +3601,25 @@ impl Host<'_> {
             let pi = Type::Pi { dom_level: r.level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
             return Ok(run.issue(at, Held::Type(pi, Level::max(r.level, level))));
         }
-        let p = self.root_local_position(run, x)?;
-        let gamma = run.cx(at)?.gamma;
+        let not_local = || Fault::Ill("only a local of the goal's context (not a `let`) can be abstracted".into());
+        let (s, p) = match x {
+            RExpr::Local(id) if run.let_local(*id).is_none() => run.local(*id)?,
+            RExpr::Hd(hd) => match run.held(*hd)? {
+                (s, Held::Term(Term::Var(LocalVar(k)), ..)) => (s, run.len(s) - 1 - k as usize),
+                _ => return Err(not_local()),
+            },
+            _ => return Err(not_local()),
+        };
+        let to = run.join(s, at)?;
+        let ty = run.lift(at, to, |k| ty.shift_local(k))?;
+        let gamma = run.cx(to)?.gamma;
         let n = gamma.len();
         let entry = gamma.entries.get(p).expect("a local of the goal's context");
         let dom_level = entry.level.clone();
         let dom = Rc::new(entry.ty.shift_local((n - p) as u32));
         let cod = ty.apply_local(&crate::generalize::rename(&gamma, &[p], 1));
         let pi = Type::Pi { dom_level: dom_level.clone(), cod_level: level.clone(), dom, cod: Rc::new(cod) };
-        Ok(run.issue(at, Held::Type(pi, Level::max(dom_level, level))))
+        Ok(run.issue(to, Held::Type(pi, Level::max(dom_level, level))))
     }
 
     /// The position in the goal's context of the local `x` names: a
@@ -3950,20 +3960,6 @@ impl Host<'_> {
         }
         let span = run.span;
         let n = ind.ctors[0].fields.len();
-        // A field a later one's type mentions is the binder of its `Σ`'s
-        // second component; the tag (entry 0) is not a field.
-        let mut cur = self.goal_oracle().whnf_type(&cx.gamma, &record_ty).map_err(|_| Fault::Ill("ran out of fuel exposing the record".into()))?;
-        for step in 0..=n {
-            let Type::Sigma { snd, .. } = cur else { break };
-            let Some(rest) = crate::unification::strengthen_ty(&cx.gamma, &snd, 1) else {
-                if step == 0 {
-                    break;
-                }
-                let name = ind.ctors[0].fields[step - 1].0.clone().unwrap_or_else(|| format!("{}", step - 1));
-                return Err(Fault::Ill(format!("`{}`'s field `{name}` is mentioned by a later field's type", ind.name)));
-            };
-            cur = self.goal_oracle().whnf_type(&cx.gamma, &rest).map_err(|_| Fault::Ill("ran out of fuel exposing the record".into()))?;
-        }
         let mut out = Vec::with_capacity(n);
         for (idx, (name, _)) in ind.ctors[0].fields.iter().enumerate() {
             let (p, pty, plevel) = self
@@ -4932,16 +4928,22 @@ impl Host<'_> {
             RExpr::Pi(..) | RExpr::Equation(..) => Err(Fault::Ill("a `Pi` or an `Equation` stands for a type, not a term".into())),
             RExpr::Lam(x, body) => {
                 let (s, i) = run.local(*x)?;
-                if run.scopes[s].parent != Some(at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
+                let Some(parent) = run.scopes[s].parent else {
+                    return Err(Fault::Protocol(format!("`Lam` abstracts local {x}, which is not bound here")));
+                };
+                if !run.encloses(parent, at) || run.encloses(s, at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
                     return Err(Fault::Protocol(format!("`Lam` abstracts local {x}, which is not bound here")));
                 }
                 let b = self.reify(run, body, s)?;
                 let entry = run.scopes[s].cx.gamma.entries.get(i).expect("an opened local");
                 let dom = Rc::new(entry.ty.shift_global((run.world() - run.scopes[s].world) as u32));
                 let dom_level = entry.level.clone();
+                let term = Term::Lam { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom: Rc::clone(&dom), body: Rc::new(b.term) };
+                let ty = Type::Pi { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom, cod: Rc::new(b.ty) };
+                let k = (run.len(at) - run.len(parent)) as u32;
                 Ok(Reified {
-                    term: Term::Lam { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom: Rc::clone(&dom), body: Rc::new(b.term) },
-                    ty: Type::Pi { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom, cod: Rc::new(b.ty) },
+                    term: term.shift_local(k),
+                    ty: ty.shift_local(k),
                     level: Level::max(dom_level, b.level),
                 })
             }
@@ -5068,15 +5070,19 @@ impl Host<'_> {
             }
             RExpr::Pi(x, body) => {
                 let (s, i) = run.local(*x)?;
-                if run.scopes[s].parent != Some(at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
+                let Some(parent) = run.scopes[s].parent else {
+                    return Err(Fault::Protocol(format!("`Pi` abstracts local {x}, which is not bound here")));
+                };
+                if !run.encloses(parent, at) || run.encloses(s, at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
                     return Err(Fault::Protocol(format!("`Pi` abstracts local {x}, which is not bound here")));
                 }
                 let (cod, cod_level) = self.reify_ty(run, body, s)?;
                 let entry = run.scopes[s].cx.gamma.entries.get(i).expect("an opened local");
                 let dom = Rc::new(entry.ty.shift_global((run.world() - run.scopes[s].world) as u32));
                 let dom_level = entry.level.clone();
-                let level = Level::max(dom_level.clone(), cod_level.clone());
-                return Ok((Type::Pi { dom_level, cod_level, dom, cod: Rc::new(cod) }, level));
+                let k = (run.len(at) - run.len(parent)) as u32;
+                let ty = Type::Pi { dom_level: dom_level.clone(), cod_level: cod_level.clone(), dom, cod: Rc::new(cod) }.shift_local(k);
+                return Ok((ty, Level::max(dom_level, cod_level)));
             }
             RExpr::Equation(l, r) => {
                 let l = self.reify(run, l, at)?;
@@ -5315,22 +5321,35 @@ impl Host<'_> {
         // Each side searched under its own budget: a side whose calls unfold
         // far without the test (`emit(…).holds()` beside the program's
         // verdict) would otherwise spend the search before the side that
-        // holds it.
-        match &goal_ty {
-            Type::Id { lhs, rhs, .. } => {
-                for side in [lhs, rhs] {
-                    let mut budget = 256;
-                    crate::goal_combinators::co_occurrences(self, &cx, side, &scrut, &scrut, &mut budget, &mut pairs);
+        // holds it. Also inspect reverted hypotheses (`Pi.dom`) and any
+        // non-dependent codomain so `cases` reduces hypotheses reverted into
+        // the goal.
+        fn collect_co(elab: &Elaborator, cx: &Cx, ty: &Type, scrut: &Term, pairs: &mut Vec<(Term, Term)>) {
+            match ty {
+                Type::Id { lhs, rhs, .. } => {
+                    for side in [lhs, rhs] {
+                        let mut budget = 256;
+                        crate::goal_combinators::co_occurrences(elab, cx, side, scrut, scrut, &mut budget, pairs);
+                    }
                 }
-            }
-            Type::El { tm, .. } => {
-                for arg in crate::spelling::app_spine(tm).1 {
+                Type::El { tm, .. } => {
                     let mut budget = 256;
-                    crate::goal_combinators::co_occurrences(self, &cx, arg, &scrut, &scrut, &mut budget, &mut pairs);
+                    crate::goal_combinators::co_occurrences(elab, cx, tm, scrut, scrut, &mut budget, pairs);
+                    for arg in crate::spelling::app_spine(tm).1 {
+                        let mut budget = 256;
+                        crate::goal_combinators::co_occurrences(elab, cx, arg, scrut, scrut, &mut budget, pairs);
+                    }
                 }
+                Type::Pi { dom, cod, .. } => {
+                    collect_co(elab, cx, dom, scrut, pairs);
+                    if let Some(cod_plain) = crate::unification::strengthen_ty(&cx.gamma, cod, 1) {
+                        collect_co(elab, cx, &cod_plain, scrut, pairs);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
+        collect_co(self, &cx, &goal_ty, &scrut, &mut pairs);
         pairs.push((scrut.clone(), Term::Var(LocalVar(0))));
         // A goal that does not mention `e` is every branch's goal.
         let motive = goal_ty.abstract_local_with_all(&pairs).unwrap_or_else(|| goal_ty.shift_local(1));

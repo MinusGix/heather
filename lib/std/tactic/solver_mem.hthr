@@ -1,0 +1,217 @@
+// Isolated micro-solver 3: `mem_frame`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Translates byte-span containment (`Span::Within`), disjointness
+// (`Span::Disjoint`), and membership (`Span::has`) into linear arithmetic
+// endpoint inequalities for `omega`, queues span/memory-frame lemmas into the
+// blackboard, and closes span goals directly via endpoint arithmetic.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+fn apply_named(name: String, premise: Tac<Expr>) → Tac<Expr> {
+    lookup(name).bind(λ c => match c {
+        Refused(why) => fail("mem_frame: " ++ name ++ ": " ++ why, []),
+        Accepted(g) => apply(Global(g), premise),
+    })
+}
+
+fn has_any_span(present: List<Nat>) → Tac<Bool> {
+    has_any_global(present, [
+        "Span",
+        "Span::Disjoint",
+        "Span::Within",
+        "Span::has",
+        "Span::apart",
+        "Span::within",
+        "SpanSet",
+    ])
+}
+
+// Extract linear-arithmetic endpoint facts from `Span::Within`, `Span::Disjoint`,
+// and `Span::has` hypotheses so `omega` sees them directly.
+fn extract_span_facts(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => view(h.ty).bind(λ v => match v {
+            HGlobal(r, _, args) => is_global(r, "Span::Within").bind(λ is_w => match is_w {
+                True => match args {
+                    Cons(s, Cons(t, Nil)) => lookup_opt("Span::within_complete").bind(λ o => match o {
+                        Some(g) => extract_span_facts(rest, Cons(App(App(App(Global(g), Hd(s)), Hd(t)), Local(h.ref)), acc)),
+                        None => extract_span_facts(rest, acc),
+                    }),
+                    _ => extract_span_facts(rest, acc),
+                },
+                False => is_global(r, "Span::Disjoint").bind(λ is_d => match is_d {
+                    True => match args {
+                        Cons(s, Cons(t, Nil)) => lookup_opt("Span::apart_complete").bind(λ o => match o {
+                            Some(g) => extract_span_facts(rest, Cons(App(App(App(Global(g), Hd(s)), Hd(t)), Local(h.ref)), acc)),
+                            None => extract_span_facts(rest, acc),
+                        }),
+                        _ => extract_span_facts(rest, acc),
+                    },
+                    False => is_global(r, "Bool::IsTrue").bind(λ is_t => match is_t {
+                        True => match args {
+                            Cons(inner, Nil) => view(inner).bind(λ iv => match iv {
+                                HGlobal(ir, _, iargs) => is_global(ir, "Span::has").bind(λ is_h => match is_h {
+                                    True => match iargs {
+                                        Cons(s, Cons(x, Nil)) => lookup_opt("Span::has_low").bind(λ lo => lookup_opt("Span::has_high").bind(λ hi => {
+                                            let acc1 = match lo {
+                                                Some(gl) => Cons(App(App(App(Global(gl), Hd(s)), Hd(x)), Local(h.ref)), acc),
+                                                None => acc,
+                                            };
+                                            let acc2 = match hi {
+                                                Some(gh) => Cons(App(App(App(Global(gh), Hd(s)), Hd(x)), Local(h.ref)), acc1),
+                                                None => acc1,
+                                            };
+                                            extract_span_facts(rest, acc2)
+                                        })),
+                                        _ => extract_span_facts(rest, acc),
+                                    },
+                                    False => extract_span_facts(rest, acc),
+                                }),
+                                _ => extract_span_facts(rest, acc),
+                            }),
+                            _ => extract_span_facts(rest, acc),
+                        },
+                        False => extract_span_facts(rest, acc),
+                    }),
+                }),
+            }),
+            _ => extract_span_facts(rest, acc),
+        }),
+    }
+}
+
+// Unfold `Span::Disjoint` / `Span::Within` into `(x: Nat) → ...`, introduce
+// binders, and close directly with `omega` over `bb.hints` (which carry
+// `Span::apart_complete` / `Span::within_complete` endpoint inequalities).
+fn intro_and_omega(fuel: Nat, hints: List<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => arith_with(hints),
+        Succ(f) => goal().bind(λ g => whnf_or(g.target).bind(λ w => view(w).bind(λ v => match v {
+            HPi(_) => open(w, "h").bind(λ oc => match oc {
+                Refused(_) => arith_with(hints),
+                Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_and_omega(f, hints))
+                    .bind(λ p => pure(Lam(op.local.ref, p))),
+            }),
+            _ => arith_with(hints),
+        }))),
+    }
+}
+
+// Try applying any `Span::Within` local `w: s.Within(t)` to close `t.has(x).IsTrue()`.
+fn try_within_locals(ls: List<LocalInfo>, om: Tac<Expr>) → Tac<Option<Expr>> {
+    match ls {
+        Nil => pure(None),
+        Cons(h, rest) => attempt(complete(apply(Local(h.ref), first_of<Expr>([complete(assumption()), om])))).bind(λ o => match o {
+            Done(p) => pure(Some(p)),
+            Failed(_, _) => try_within_locals(rest, om),
+        }),
+    }
+}
+
+// Try to close a `Span::Disjoint`, `Span::Within`, or `Span::has` goal directly
+// by discharging its endpoint obligation with `omega` over `bb.hints` or
+// applying `Span::disjoint_within` / `Span::within_trans` / local `Within`.
+fn try_close_span_goal(bb: Blackboard, target: Handle, locals: List<LocalInfo>) → Tac<Option<Expr>> {
+    let om = complete(arith_with(bb.hints));
+    let sub_within = first_of<Expr>([
+        complete(assumption()),
+        complete(apply_named("Span::within_refl", fail("no premise", []))),
+        complete(apply_named("Span::within_of_ends", om)),
+    ]);
+    view(target).bind(λ v => match v {
+        HGlobal(r, _, args) => is_global(r, "Span::Disjoint").bind(λ is_d => match is_d {
+            True => attempt(first_of<Expr>([
+                complete(intro_and_omega(4, bb.hints)),
+                complete(apply_named("Span::disjoint_of_before", om)),
+                complete(apply_named("Span::disjoint_of_after", om)),
+                complete(apply_named("Span::disjoint_of_ordered", om)),
+                complete(apply_named("Span::apart_sound", om)),
+                complete(apply_named("Span::adjacent_disjoint", fail("no premise", []))),
+                complete(apply_named("Span::disjoint_symm", assumption())),
+                complete(apply_named("Span::disjoint_within", first_of<Expr>([complete(assumption()), sub_within]))),
+            ])).bind(λ o => match o { Done(p) => pure(Some(p)), Failed(_, _) => pure(None) }),
+            False => is_global(r, "Span::Within").bind(λ is_w => match is_w {
+                True => attempt(first_of<Expr>([
+                    complete(intro_and_omega(4, bb.hints)),
+                    complete(apply_named("Span::within_of_ends", om)),
+                    complete(apply_named("Span::within_sound", om)),
+                    complete(apply_named("Span::within_refl", fail("no premise", []))),
+                    complete(apply_named("Span::left_within", fail("no premise", []))),
+                    complete(apply_named("Span::right_within", fail("no premise", []))),
+                    complete(apply_named("Span::within_trans", sub_within)),
+                ])).bind(λ o => match o { Done(p) => pure(Some(p)), Failed(_, _) => pure(None) }),
+                False => is_global(r, "Bool::IsTrue").bind(λ is_t => match is_t {
+                    True => match args {
+                        Cons(inner, Nil) => view(inner).bind(λ iv => match iv {
+                            HGlobal(ir, _, _) => is_global(ir, "Span::has").bind(λ is_h => match is_h {
+                                True => try_within_locals(locals, om).bind(λ wo => match wo {
+                                    Some(p) => pure(Some(p)),
+                                    None => attempt(first_of<Expr>([
+                                        om,
+                                        complete(apply_named("Span::has_intro", om)),
+                                    ])).bind(λ o => match o {
+                                        Done(p) => pure(Some(p)),
+                                        Failed(_, _) => pure(None),
+                                    }),
+                                }),
+                                False => pure(None),
+                            }),
+                            _ => pure(None),
+                        }),
+                        _ => pure(None),
+                    },
+                    False => pure(None),
+                }),
+            }),
+        }),
+        _ => pure(None),
+    })
+}
+
+fn mem_step(extra_lemmas: List<String>, bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present => has_any_span(present).bind(λ has_sp => match has_sp {
+        False => match extra_lemmas {
+            Nil => pure(SUnchanged),
+            _ => bb_add_available_names(bb, extra_lemmas).bind(λ added => match added.changed {
+                True => pure(SAdded(bb_add_note(added.bb, Tried("mem_frame", "queued custom memory rules")))),
+                False => pure(SUnchanged),
+            }),
+        },
+        True => extract_span_facts(g.locals, []).bind(λ facts => bb_add_hints(bb, facts).bind(λ hadd =>
+            try_close_span_goal(hadd.bb, g.target, g.locals).bind(λ closed => match closed {
+                Some(p) => pure(SClosed(p)),
+                None => bb_add_available_names(hadd.bb, [
+                    "Span::within_refl",
+                    "Span::within_trans",
+                    "Span::disjoint_symm",
+                    "Span::disjoint_within",
+                    "Span::adjacent_disjoint",
+                    "Span::left_within",
+                    "Span::right_within",
+                    "Span::concat_has",
+                    "Span::split_has",
+                ] ++ extra_lemmas).bind(λ nadd => match hadd.changed || nadd.changed {
+                    True => pure(SAdded(bb_add_note(nadd.bb, Tried("mem_frame", "extracted span endpoint facts")))),
+                    False => pure(SUnchanged),
+                }),
+            }))),
+    })))
+}
+
+// `mem_frame_with(extra)`: span/endpoint solver plus domain memory-frame lemmas.
+fn mem_frame_with(extra: List<String>) → Solver {
+    Solver("mem_frame", λ bb => mem_step(extra, bb))
+}
+
+// Default `mem_frame` pluggable solver.
+fn mem_frame() → Solver { mem_frame_with([]) }

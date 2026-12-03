@@ -1,0 +1,321 @@
+// End-to-end tests for the Blackboard + pluggable CS micro-solvers:
+// `bool_reflect`, `adt_invert`, `inj_cancel`, `seq_frame`, `mem_frame`,
+// `bv_mod`, `push_inv` / `cs_grind`, and `induct_grind`
+// (docs/tactics/blackboard-solvers-design.md).
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_resize;
+import span_set;
+import omega;
+import ring;
+import tactic;
+import grind;
+import blackboard;
+import solver_bool;
+import solver_adt;
+import solver_inj;
+import solver_seq;
+import solver_mem;
+import solver_bv;
+import solver_push_inv;
+import solver_induct;
+
+// ===========================================================================
+// 1. `adt_invert`: hypothesis match inversion, constructor injection, absurd
+
+fn safe_inc(o: Option<Nat>) → Option<Nat> {
+    match o { None => None, Some(n) => Some(n + 1) }
+}
+
+fn safe_add(a, b: Option<Nat>) → Option<Nat> {
+    match a {
+        None => None,
+        Some(x) => match b {
+            None => None,
+            Some(y) => Some(x + y),
+        },
+    }
+}
+
+theorem adt_invert_single(o: Option<Nat>, y: Nat, h: safe_inc(o) = Some(y)): 1 <= y {
+    by cs_grind()
+}
+
+theorem adt_invert_two_step(a, b: Option<Nat>, r: Nat, h: safe_add(a, b) = Some(r)):
+    Exists<Nat>(λ x => a = Some(x)) {
+    // Invert `safe_add`: `None` branch dies by `absurd_at`, `Some(x)` gives witness.
+    match a {
+        None => by cs_grind(),
+        Some(x) => Exists(x, refl),
+    }
+}
+
+theorem adt_invert_two_step_arith(a, b: Option<Nat>, r: Nat, h: safe_add(a, b) = Some(r), ha: a = Some(3), hb: b = Some(4)):
+    r = 7 {
+    by cs_grind()
+}
+
+theorem adt_invert_impossible(y: Nat, h: safe_inc(None) = Some(y)): y = 999 {
+    by cs_grind()
+}
+
+theorem adt_invert_or_and(a, b: Nat, h: (a = 2 ∧ b = 5) ∨ (a = 3 ∧ b = 4)): a + b = 7 {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 2. `seq_frame`: List select-after-store, length/append/map, custom FrameRule
+
+theorem seq_update_len(xs: List<Nat>, i: Nat, v: Nat): xs.update(i, λ _ => v).len() = xs.len() {
+    by cs_grind()
+}
+
+theorem seq_update_other_lt(xs: List<Nat>, i, k, v: Nat, lt: k < i):
+    xs.update(i, λ _ => v).nth(k) = xs.nth(k) {
+    by cs_grind()
+}
+
+theorem seq_update_here(xs: List<Nat>, i, old, v: Nat, at: xs.nth(i) = Some(old)):
+    xs.update(i, λ _ => v).nth(i) = Some(v) {
+    by cs_grind()
+}
+
+theorem seq_append_map_len(xs, ys: List<Nat>, i, v: Nat, g: Nat → Nat):
+    (xs.update(i, λ _ => v) ++ ys).map(g).len() = xs.len() + ys.len() {
+    by cs_grind()
+}
+
+theorem seq_update_split_keys(xs: List<Nat>, i, k, old: Nat, at: xs.nth(i) = Some(old)):
+    xs.update(i, λ _ => old).nth(k) = xs.nth(k) {
+    by cs_grind()
+}
+
+// Custom domain map (modeled after `bytes_level_frame.hthr`'s `frame_at`/`frame_set`),
+// plugged into `seq_frame_with` without modifying `lib/std/tactic/`.
+fn slot_get(m: List<Option<Nat>>, k: Nat) → Option<Nat> {
+    match m {
+        Nil => None,
+        Cons(h, rest) => match k { Zero => h, Succ(j) => slot_get(rest, j) },
+    }
+}
+
+fn slot_set(m: List<Option<Nat>>, k: Nat, v: Option<Nat>) → List<Option<Nat>> {
+    match k {
+        Zero => match m { Nil => [v], Cons(_, rest) => Cons(v, rest) },
+        Succ(j) => match m { Nil => Cons(None, slot_set(Nil, j, v)), Cons(h, rest) => Cons(h, slot_set(rest, j, v)) },
+    }
+}
+
+theorem slot_get_set_same(m: List<Option<Nat>>, k: Nat, v: Option<Nat>):
+    slot_get(slot_set(m, k, v), k) = v {
+    match k {
+        Zero => match m { Nil => refl, Cons(_, _) => refl },
+        Succ(j) => match m { Nil => slot_get_set_same(Nil, j, v), Cons(_, rest) => slot_get_set_same(rest, j, v) },
+    }
+}
+
+theorem slot_get_set_other(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, ne: k ≠ j):
+    slot_get(slot_set(m, j, v), k) = slot_get(m, k) {
+    match k {
+        Zero => match j {
+            Zero => false_elim(ne(refl)),
+            Succ(_) => match m { Nil => refl, Cons(_, _) => refl },
+        },
+        Succ(k1) => match j {
+            Zero => match m { Nil => refl, Cons(_, _) => refl },
+            Succ(j1) => {
+                let ne1: k1 ≠ j1 = λ e => ne(cong_fn<Nat, Nat>(λ n => Succ(n), e));
+                match m {
+                    Nil => slot_get_set_other(Nil, k1, j1, v, ne1),
+                    Cons(_, rest) => slot_get_set_other(rest, k1, j1, v, ne1),
+                }
+            },
+        },
+    }
+}
+
+fn slot_solvers() → List<Solver> {
+    [
+        adt_invert(),
+        seq_frame_with([FrameRule("slot_set", ["slot_get_set_same", "slot_get_set_other"])]),
+        mem_frame(),
+        bv_mod(),
+    ]
+}
+
+theorem custom_frame_rule_two_writes(m: List<Option<Nat>>, k, j: Nat, v1, v2: Option<Nat>, lt: k < j):
+    slot_get(slot_set(slot_set(m, k, v1), j, v2), k) = v1 {
+    by push_inv_with(slot_solvers(), bb_empty(4))
+}
+
+// ===========================================================================
+// 3. `mem_frame`: Span containment, disjointness, endpoint extraction
+
+theorem mem_disjoint_ordered(a, n, b, m: Nat, sep: a + n <= b):
+    Span(a, n).Disjoint(Span(b, m)) {
+    by cs_grind()
+}
+
+theorem mem_within_ends(base, len, off, sub: Nat, fits: off + sub <= len):
+    Span(base + off, sub).Within(Span(base, len)) {
+    by cs_grind()
+}
+
+theorem mem_subspans_disjoint(s, t, s2, t2: Span, d: s.Disjoint(t), ws: s2.Within(s), wt: t2.Within(t)):
+    s2.Disjoint(t2) {
+    by cs_grind()
+}
+
+theorem mem_has_propagates(s, t: Span, x: Nat, w: s.Within(t), hx: s.has(x).IsTrue()):
+    t.has(x).IsTrue() {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 4. `bv_mod`: automatic `BitVec` range bounds, resize, `toNat_inj`
+
+theorem bv_auto_range(x: BitVec(8)): x.toNat() < 256 {
+    by cs_grind()
+}
+
+theorem bv_two_bytes_sum_bound(x, y: BitVec(8)): x.toNat() + y.toNat() < 512 {
+    by cs_grind()
+}
+
+theorem bv_add_no_overflow(x, y: BitVec(8), fits: x.toNat() + y.toNat() < 256):
+    x.add(y).toNat() = x.toNat() + y.toNat() {
+    by cs_grind()
+}
+
+theorem bv_resize_add_u32(a, b: BitVec(32)):
+    (a.resize(64).add(b.resize(64))).resize(32) = a.add(b) {
+    by cs_grind()
+}
+
+theorem bv_eq_from_toNat(a, b: BitVec(64), h: a.toNat() = b.toNat()): a = b {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 5. `push_inv` + Cross-solver cooperation (realistic ownership/machine step)
+
+record Machine { buf: List<Nat>, live: Span, scratch: Span, tag: BitVec(8) }
+
+record MachineInv(m: Machine, watch_idx: Nat, expected: Nat) {
+    len_ok: 4 <= m.buf.len(),
+    watched: m.buf.nth(watch_idx) = Some(expected),
+    spans_apart: m.live.Disjoint(m.scratch),
+    tag_bound: m.tag.toNat() < 256,
+}
+
+fn machine_write(m: Machine, idx, val: Nat, ok: Bool) → Option<Machine> {
+    match ok {
+        False => None,
+        True => Some(Machine(m.buf.update(idx, λ _ => val), m.live, m.scratch, m.tag)),
+    }
+}
+
+// All 4 theories (`adt_invert`, `seq_frame`, `mem_frame`, `bv_mod`) plus
+// `push_inv` cooperating on a 4-field invariant record in ONE line!
+theorem machine_write_preserves_inv(m, m2: Machine, idx, watch_idx, val, expected: Nat, ok: Bool,
+    step: machine_write(m, idx, val, ok) = Some(m2),
+    inv: MachineInv(m, watch_idx, expected),
+    apart_idx: watch_idx < idx):
+    MachineInv(m2, watch_idx, expected) {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 6. Custom pluggable `Solver` plugged into `push_inv_with`
+
+fn magic_tag(n: Nat) → Nat { n + 42 }
+
+theorem magic_tag_ge(n: Nat): 42 <= magic_tag(n) { omega }
+
+// A tiny isolated domain solver that proves `42 <= magic_tag(n)` whenever
+// `magic_tag` appears in the goal.
+fn magic_solver() → Solver {
+    Solver("magic", λ bb => goal().bind(λ g => context_global_ids(g).bind(λ present =>
+        has_global(present, "magic_tag").bind(λ hit => match hit {
+            False => pure(SUnchanged),
+            True => lookup_opt("magic_tag_ge").bind(λ o => match o {
+                None => pure(SUnchanged),
+                Some(lem) => attempt(complete(apply(Global(lem), fail("no premise", [])))).bind(λ res => match res {
+                    Done(p) => pure(SClosed(p)),
+                    Failed(_, _) => pure(SUnchanged),
+                }),
+            }),
+        }))))
+}
+
+theorem custom_solver_plugin(n: Nat): 42 <= magic_tag(n) ∧ (n + 1 = 1 + n) {
+    by push_inv_with(Cons(magic_solver(), default_solvers()), bb_empty(4))
+}
+
+// ===========================================================================
+// 7. `inj_cancel`: left-inverse / injectivity cancellation
+
+theorem inj_left_inv_standalone<A, B>(
+    f: A → B, g: B → A, law: (x: A) → g(f(x)) = x, a, b: A, h: f(a) = f(b),
+): a = b {
+    by cs_grind()
+}
+
+theorem inj_left_inv_reversed<A, B>(
+    f: A → B, g: B → A, law: (x: A) → x = g(f(x)), a, b: A, h: f(a) = f(b),
+): a = b {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 8. `induct_grind`: structural induction over `Nat` and `List<A>`
+
+fn rev_acc_test<A>(xs, acc: List<A>) → List<A> {
+    match xs {
+        Nil => acc,
+        Cons(x, rest) => rev_acc_test(rest, Cons(x, acc)),
+    }
+}
+
+theorem induct_nat_add_zero(n: Nat): n + 0 = n {
+    by induct_grind()
+}
+
+theorem induct_list_map_len<A, B>(f: A → B, xs: List<A>): xs.map(f).len() = xs.len() {
+    by induct_grind()
+}
+
+theorem induct_list_map_map<A, B, C>(f: A → B, g: B → C, xs: List<A>):
+    xs.map(f).map(g) = xs.map(λ x => g(f(x))) {
+    by induct_grind()
+}
+
+theorem induct_list_append_len<A>(xs, ys: List<A>): (xs ++ ys).len() = xs.len() + ys.len() {
+    by induct_grind()
+}
+
+theorem induct_rev_acc_len<A>(xs, acc: List<A>): rev_acc_test(xs, acc).len() = xs.len() + acc.len() {
+    by induct_grind()
+}
+
+// ===========================================================================
+// 9. Negative refusal control: `push_inv` pinpoints ONLY the failing field!
+
+record BadInv(a, b: Nat) {
+    first_ok: a = a,
+    second_missing: a < b,
+    third_ok: b + 0 = b,
+}
+
+// expect-error: push_inv: failed on field `second_missing`
+theorem bad_inv_reports_failing_field(a, b: Nat): BadInv(a, b) {
+    by push_inv()
+}

@@ -1,0 +1,766 @@
+// Blackboard and pluggable micro-solver coordinator
+// (docs/tactics/blackboard-solvers-design.md).
+//
+// Isolated theory solvers communicate through one shared `Blackboard`
+// (accumulated lemma names for E-matching, derived proof hints, and split /
+// unpack requests). The coordinator alternates fast closing (`assumption`,
+// `reflexivity`, `omega`, `ring`, `grind`) with solver propagation and bounded
+// case/hypothesis splitting, returning a kernel-checked proof term on success
+// or a structured per-branch failure report.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import pair;
+import tactic;
+import derive;
+import grind;
+
+// ---------------------------------------------------------------------------
+// Basic utilities shared across micro-solvers
+
+fn str_same(a, b: String) → Bool {
+    match string_eq_dec(a, b) { Inl(_) => True, Inr(_) => False }
+}
+
+fn str_in(xs: List<String>, x: String) → Bool {
+    match xs { Nil => False, Cons(h, rest) => str_same(h, x) || str_in(rest, x) }
+}
+
+fn str_add_unique(xs: List<String>, x: String) → List<String> {
+    match str_in(xs, x) { True => xs, False => Cons(x, xs) }
+}
+
+fn bb_nat_in(xs: List<Nat>, x: Nat) → Bool {
+    match xs { Nil => False, Cons(h, rest) => h.same(x) || bb_nat_in(rest, x) }
+}
+
+fn nat_add_unique(xs: List<Nat>, x: Nat) → List<Nat> {
+    match bb_nat_in(xs, x) { True => xs, False => Cons(x, xs) }
+}
+
+// `Defeq` without leaking hole solutions.
+fn defeq_clean(a, b: Expr) → Tac<Bool> {
+    mark().bind(λ m => defeq(a, b).bind(λ same => restore(m).bind(λ _ => pure(same))))
+}
+
+fn expr_in(xs: List<Expr>, e: Expr) → Tac<Bool> {
+    match xs {
+        Nil => pure(False),
+        Cons(h, rest) => defeq_clean(h, e).bind(λ same => match same {
+            True => pure(True),
+            False => expr_in(rest, e),
+        }),
+    }
+}
+
+// Lookup a global without failing if its module is not imported.
+fn lookup_opt(name: String) → Tac<Option<GlobalRef>> {
+    lookup(name).bind(λ c => match c { Accepted(g) => pure(Some(g)), Refused(_) => pure(None) })
+}
+
+// Filter a list of candidate lemma names to those resolvable in the current
+// module's scope.
+fn available_names(names: List<String>) → Tac<List<String>> {
+    match names {
+        Nil => pure([]),
+        Cons(n, rest) => lookup_opt(n).bind(λ o => available_names(rest).bind(λ more => match o {
+            Some(_) => pure(Cons(n, more)),
+            None => pure(more),
+        })),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Collecting referenced GlobalRef IDs from handles (exact, O(1) solver triggering)
+
+fn collect_handles_ids(hs: List<Handle>, acc: List<Nat>, go: Handle → List<Nat> → Tac<List<Nat>>) → Tac<List<Nat>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_handles_ids(rest, acc2, go)),
+    }
+}
+
+fn collect_global_ids(fuel: Nat, h: Handle, acc: List<Nat>) → Tac<List<Nat>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Handle) (a: List<Nat>) => collect_global_ids(f, x, a);
+            view(h).bind(λ v => match v {
+                HGlobal(g, _, args) => collect_handles_ids(args, nat_add_unique(acc, g.id), sub),
+                HEq(l, r) => collect_global_ids(f, l, acc).bind(λ acc2 => collect_global_ids(f, r, acc2)),
+                HCtor(ty, _, _, fs) => collect_handles_ids(fs, nat_add_unique(acc, ty.id), sub),
+                HLocal(_, args) => collect_handles_ids(args, acc, sub),
+                HField(of, _, args) => collect_global_ids(f, of, acc).bind(λ acc2 => collect_handles_ids(args, acc2, sub)),
+                HMatch(s) => collect_global_ids(f, s, acc),
+                HPi(d) => collect_global_ids(f, d, acc),
+                HLam(d) => collect_global_ids(f, d, acc),
+                _ => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(h2) => collect_global_ids(f, h2, acc),
+                    Refused(_) => pure(acc),
+                }),
+            })
+        },
+    }
+}
+
+fn collect_locals_global_ids(ls: List<LocalInfo>, acc: List<Nat>) → Tac<List<Nat>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(l, rest) => collect_global_ids(24, l.ty, acc).bind(λ acc2 => collect_locals_global_ids(rest, acc2)),
+    }
+}
+
+// All global IDs appearing in the goal target and its locals' types.
+fn context_global_ids(g: GoalInfo) → Tac<List<Nat>> {
+    collect_global_ids(24, g.target, []).bind(λ acc => collect_locals_global_ids(g.locals, acc))
+}
+
+// Does `name` resolve to a global present in `present`?
+fn has_global(present: List<Nat>, name: String) → Tac<Bool> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(False),
+        Some(g) => pure(bb_nat_in(present, g.id)),
+    })
+}
+
+fn has_any_global(present: List<Nat>, names: List<String>) → Tac<Bool> {
+    match names {
+        Nil => pure(False),
+        Cons(n, rest) => has_global(present, n).bind(λ hit => match hit {
+            True => pure(True),
+            False => has_any_global(present, rest),
+        }),
+    }
+}
+
+// Does `r` equal the global resolved by `name`?
+fn is_global(r: GlobalRef, name: String) → Tac<Bool> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(False),
+        Some(g) => pure(r.id.same(g.id)),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Blackboard state and pluggable Solver protocol
+
+record Blackboard {
+    names: List<String>,
+    hints: List<Expr>,
+    notes: List<Note>,
+    splits_left: Nat,
+    tried_splits: List<Expr>,
+    tried_substs: List<Expr>,
+    unpacked: List<Nat>,
+    injected: List<Nat>,
+    present: Option<List<Nat>>,
+}
+
+fn bb_empty(splits: Nat) → Blackboard { Blackboard([], [], [], splits, [], [], [], [], None) }
+
+fn bb_with(names: List<String>, hints: List<Expr>, splits: Nat) → Blackboard {
+    Blackboard(names, hints, [], splits, [], [], [], [], None)
+}
+
+fn bb_invalidate(bb: Blackboard) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None)
+}
+
+fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
+    match bb.present {
+        Some(_) => pure(bb),
+        None => context_global_ids(g).bind(λ ids =>
+            pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids)))),
+    }
+}
+
+fn bb_present(bb: Blackboard, g: GoalInfo) → Tac<List<Nat>> {
+    match bb.present {
+        Some(ids) => pure(ids),
+        None => context_global_ids(g),
+    }
+}
+
+record BBAdd { bb: Blackboard, changed: Bool }
+
+fn bb_add_name(bb: Blackboard, name: String) → BBAdd {
+    match str_in(bb.names, name) {
+        True => BBAdd(bb, False),
+        False => BBAdd(Blackboard(Cons(name, bb.names), bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True),
+    }
+}
+
+fn bb_add_names_go(bb: Blackboard, names: List<String>, changed: Bool) → BBAdd {
+    match names {
+        Nil => BBAdd(bb, changed),
+        Cons(n, rest) => {
+            let r = bb_add_name(bb, n);
+            bb_add_names_go(r.bb, rest, changed || r.changed)
+        },
+    }
+}
+
+fn bb_add_names(bb: Blackboard, names: List<String>) → BBAdd { bb_add_names_go(bb, names, False) }
+
+fn bb_add_available_names(bb: Blackboard, names: List<String>) → Tac<BBAdd> {
+    available_names(names).bind(λ avail => pure(bb_add_names(bb, avail)))
+}
+
+fn bb_add_hint(bb: Blackboard, h: Expr) → Tac<BBAdd> {
+    expr_in(bb.hints, h).bind(λ seen => match seen {
+        True => pure(BBAdd(bb, False)),
+        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True)),
+    })
+}
+
+fn bb_add_hints_go(bb: Blackboard, hs: List<Expr>, changed: Bool) → Tac<BBAdd> {
+    match hs {
+        Nil => pure(BBAdd(bb, changed)),
+        Cons(h, rest) => bb_add_hint(bb, h).bind(λ r => bb_add_hints_go(r.bb, rest, changed || r.changed)),
+    }
+}
+
+fn bb_add_hints(bb: Blackboard, hs: List<Expr>) → Tac<BBAdd> { bb_add_hints_go(bb, hs, False) }
+
+fn bb_add_note(bb: Blackboard, n: Note) → Blackboard {
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present)
+}
+
+fn bb_mark_split(bb: Blackboard, s: Expr) → Blackboard {
+    let left = match bb.splits_left { Zero => 0, Succ(k) => k };
+    Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
+}
+
+fn bb_mark_subst_expr(bb: Blackboard, from: Expr, n: Note) → Blackboard {
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, Cons(from, bb.tried_substs), bb.unpacked, bb.injected, None)
+}
+
+fn bb_mark_unpacked(bb: Blackboard, id: Nat) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, nat_add_unique(bb.unpacked, id), bb.injected, bb.present)
+}
+
+fn bb_mark_injected(bb: Blackboard, id: Nat) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, nat_add_unique(bb.injected, id), bb.present)
+}
+
+// What one micro-solver step returns.
+inductive SolverStep {
+    SClosed(proof: Expr),
+    SAdded(bb: Blackboard),
+    SSubst(var: LocalRef, rhs: Expr, eq_proof: Expr, var_on_left: Bool, why: String),
+    SSubstExpr(from: Expr, to: Expr, eq_proof: Expr, from_on_left: Bool, revert_hyps: List<LocalRef>, why: String),
+    SSplit(scrut: Expr, revert_hyps: List<LocalRef>, why: String),
+    SUnpack(hyp: LocalInfo, why: String),
+    SUnchanged,
+}
+
+// A pluggable, isolated micro-solver.
+record Solver { name: String, step: Blackboard → Tac<SolverStep> }
+
+// ---------------------------------------------------------------------------
+// Fast closing pass over the accumulated blackboard
+
+fn arith_with(facts: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => arith_at(g.target, facts).bind(λ c => match c {
+        Refused(why) => fail("omega: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+fn ring_with(facts: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => ring_at(g.target, facts).bind(λ c => match c {
+        Refused(why) => fail("ring: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    }))
+}
+
+// Try closing the goal directly with any derived hint in `bb.hints` whose
+// type is definitionally equal to `g.target` (e.g. an unpacked invariant field).
+fn try_hints_among(target: Handle, hs: List<Expr>) → Tac<Expr> {
+    match hs {
+        Nil => fail("hints: no hint matches the goal", []),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => try_hints_among(target, rest),
+            Accepted(ty) => defeq_clean(Hd(ty), Hd(target)).bind(λ same => match same {
+                True => pure(e),
+                False => try_hints_among(target, rest),
+            }),
+        }),
+    }
+}
+
+fn try_hints(hs: List<Expr>) → Tac<Expr> {
+    goal().bind(λ g => try_hints_among(g.target, hs))
+}
+
+fn try_fast_close(bb: Blackboard) → Tac<Expr> {
+    first_of<Expr>([
+        complete(assumption()),
+        complete(try_hints(bb.hints)),
+        complete(reflexivity()),
+        complete(arith_with(bb.hints)),
+    ])
+}
+
+fn try_apply_local_go(ls: List<LocalInfo>, premise: Tac<Expr>) → Tac<Expr> {
+    match ls {
+        Nil => fail("apply_local: no local implication matched the goal", []),
+        Cons(l, rest) => whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HPi(_) => attempt(complete(apply(Local(l.ref), premise))).bind(λ o => match o {
+                Done(p) => pure(p),
+                Failed(_, _) => try_apply_local_go(rest, premise),
+            }),
+            _ => try_apply_local_go(rest, premise),
+        })),
+    }
+}
+
+fn try_apply_locals(hints: List<Expr>) → Tac<Expr> {
+    let prem = first_of<Expr>([complete(assumption()), complete(try_hints(hints)), complete(reflexivity()), complete(arith_with(hints))]);
+    goal().bind(λ g => whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(_, _) => fail("apply_local: skipping equation goal", []),
+        _ => try_apply_local_go(g.locals, prem),
+    })))
+}
+
+fn try_full_close(bb: Blackboard) → Tac<Expr> {
+    first_of<Expr>([
+        complete(try_apply_locals(bb.hints)),
+        complete(ring_with(bb.hints)),
+        complete(grind_using(bb.names, bb.hints)),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// Running one propagation pass across all registered solvers
+
+inductive PendingAction {
+    ANone,
+    ASubst(solver: String, var: LocalRef, rhs: Expr, eq_proof: Expr, var_on_left: Bool, why: String),
+    ASubstExpr(solver: String, from: Expr, to: Expr, eq_proof: Expr, from_on_left: Bool, revert_hyps: List<LocalRef>, why: String),
+    AUnpack(solver: String, hyp: LocalInfo, why: String),
+    ASplit(solver: String, scrut: Expr, revert_hyps: List<LocalRef>, why: String),
+}
+
+// Priority: substituting an equality (`x = rhs` / `e = ctor`) > unpacking a
+// hypothesis (`And`/`Or`/`Exists`/dependent record) > splitting a match scrutinee.
+fn pick_action(cur: PendingAction, next: PendingAction) → PendingAction {
+    match cur {
+        ANone => next,
+        ASubst(_, _, _, _, _, _) => cur,
+        ASubstExpr(_, _, _, _, _, _, _) => match next {
+            ASubst(_, _, _, _, _, _) => next,
+            _ => cur,
+        },
+        AUnpack(_, _, _) => match next {
+            ASubst(_, _, _, _, _, _) => next,
+            ASubstExpr(_, _, _, _, _, _, _) => next,
+            _ => cur,
+        },
+        ASplit(_, _, _, _) => match next {
+            ASubst(_, _, _, _, _, _) => next,
+            ASubstExpr(_, _, _, _, _, _, _) => next,
+            AUnpack(_, _, _) => next,
+            _ => cur,
+        },
+    }
+}
+
+inductive PassOut {
+    PClosed(proof: Expr),
+    PProgress(bb: Blackboard),
+    PAction(bb: Blackboard, action: PendingAction),
+    PStuck(bb: Blackboard),
+}
+
+fn run_solvers_go(solvers: List<Solver>, bb: Blackboard, changed: Bool, action: PendingAction) → Tac<PassOut> {
+    match solvers {
+        Nil => match changed {
+            True => pure(PProgress(bb)),
+            False => match action {
+                ANone => pure(PStuck(bb)),
+                _ => pure(PAction(bb, action)),
+            },
+        },
+        Cons(s, rest) => s.step(bb).bind(λ st => match st {
+            SClosed(p) => pure(PClosed(p)),
+            SAdded(bb2) => run_solvers_go(rest, bb2, True, action),
+            SSubst(var, rhs, eq_p, lhs_var, why) => run_solvers_go(rest, bb, changed, pick_action(action, ASubst(s.name, var, rhs, eq_p, lhs_var, why))),
+            SSubstExpr(from, to, eq_p, lhs_from, revs, why) => expr_in(bb.tried_substs, from).bind(λ already => match already {
+                True => run_solvers_go(rest, bb, changed, action),
+                False => run_solvers_go(rest, bb, changed, pick_action(action, ASubstExpr(s.name, from, to, eq_p, lhs_from, revs, why))),
+            }),
+            SUnpack(hyp, why) => run_solvers_go(rest, bb, changed, pick_action(action, AUnpack(s.name, hyp, why))),
+            SSplit(scrut, revs, why) => expr_in(bb.tried_splits, scrut).bind(λ already => match already {
+                True => run_solvers_go(rest, bb, changed, action),
+                False => run_solvers_go(rest, bb, changed, pick_action(action, ASplit(s.name, scrut, revs, why))),
+            }),
+            SUnchanged => run_solvers_go(rest, bb, changed, action),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hypothesis reverting (so `cases` substitutes into reverted hypotheses)
+
+record Reverted { target: Handle, refs: List<LocalRef> }
+
+fn revert_hyps_go(target: Handle, rs: List<LocalRef>, kept: List<LocalRef>) → Tac<Reverted> {
+    match rs {
+        Nil => pure(Reverted(target, kept)),
+        Cons(r, rest) => revert_into(target, Local(r)).bind(λ c => match c {
+            Refused(_) => revert_hyps_go(target, rest, kept),
+            Accepted(t2) => revert_hyps_go(t2, rest, Cons(r, kept)),
+        }),
+    }
+}
+
+fn reopen_n(n: Nat, target: Handle, locals: List<LocalInfo>, k: Handle → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+    match n {
+        Zero => k(target, locals),
+        Succ(m) => open(target, "h").bind(λ c => match c {
+            Refused(_) => k(target, locals),
+            Accepted(op) => reopen_n(m, op.body, Cons(op.local, locals), k).bind(λ p => pure(Lam(op.local.ref, p))),
+        }),
+    }
+}
+
+fn app_locals(f: Expr, rs: List<LocalRef>) → Expr {
+    match rs { Nil => f, Cons(r, rest) => app_locals(App(f, Local(r)), rest) }
+}
+
+fn rev_refs(rs, acc: List<LocalRef>) → List<LocalRef> {
+    match rs { Nil => acc, Cons(r, rest) => rev_refs(rest, Cons(r, acc)) }
+}
+
+// ---------------------------------------------------------------------------
+// Per-branch proving with structured failure trace
+
+record BranchOut { proofs: List<Expr>, notes: List<Note>, all: Bool }
+
+fn branch_label(k: Nat) → String { "branch " ++ decimal_name(k + 2, k + 1) }
+
+fn prove_bb_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, t: Tac<Expr>, k: Nat) → Tac<BranchOut> {
+    match bs {
+        Nil => pure(BranchOut([], [], True)),
+        Cons(b, rest) => {
+            let sub = reopen_n(reopen, b.goal, b.locals ++ locals, λ tgt ls => focus(GoalInfo(tgt, ls), t));
+            attempt(sub).bind(λ o => prove_bb_branches(rest, locals, reopen, t, k + 1).bind(λ more => match o {
+                Done(p) => pure(BranchOut(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried(branch_label(k), "closed")), more.notes), more.all)),
+                Failed(msg, notes) => pure(BranchOut(more.proofs, Cons(At(Hd(b.goal), Tried(branch_label(k), msg)), under_all(notes) ++ more.notes), False)),
+            }))
+        },
+    }
+}
+
+// Transport the goal along `eq_proof` (`Local(var) = rhs` if `var_on_left`,
+// else `rhs = Local(var)`), proving the substituted goal `target[rhs/var]`
+// with `sub` and wrapping the result in `j`.
+theorem bb_subst_l<A>({a, b: A}, P: A → Type, eq: a = b, pb: P(b)): P(a) {
+    j(sym(eq), λ x _ => P(x), pb)
+}
+
+theorem bb_subst_r<A>({a, b: A}, P: A → Type, eq: a = b, pa: P(a)): P(b) {
+    j(eq, λ x _ => P(x), pa)
+}
+
+fn try_abstract_subst(tgt: Handle, from, to, eq_proof: Expr, from_on_left: Bool, locals: List<LocalInfo>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    abstract_over(tgt, from).bind(λ mc => match mc {
+        Refused(_) => fallback,
+        Accepted(motive) => as_type(App(Hd(motive), to)).bind(λ tc => match tc {
+            Refused(_) => fallback,
+            Accepted(new_target) => defeq_clean(Hd(new_target), Hd(tgt)).bind(λ unchanged => match unchanged {
+                True => fallback,
+                False => {
+                    let lem_name = match from_on_left { True => "blackboard::bb_subst_l", False => "blackboard::bb_subst_r" };
+                    lookup_opt(lem_name).bind(λ lo => match lo {
+                        None => fallback,
+                        Some(lem) => focus(GoalInfo(new_target, locals), sub).bind(λ p2 =>
+                            pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), eq_proof), p2))),
+                    })
+                },
+            }),
+        }),
+    })
+}
+
+// Unfold only the outermost head (up to `fuel` steps) until a `match` is
+// exposed, without diving into the match scrutinee (unlike `whnf_or`, which
+// would unfold `Nat::leb` inside `CSt::var` past the scrutinee we want to
+// rewrite).
+fn unfold_to_match(fuel: Nat, h: Handle) → Tac<Handle> {
+    match fuel {
+        Zero => pure(h),
+        Succ(f) => view(h).bind(λ v => match v {
+            HMatch(scrut) => view(scrut).bind(λ sv => match sv {
+                HCtor(_, _, _, _) => unfold(h).bind(λ sc => match sc {
+                    Accepted(h2) => unfold_to_match(f, h2),
+                    Refused(_) => next_spelling(Hd(h)).bind(λ sc2 => match sc2 {
+                        Accepted(h2) => unfold_to_match(f, h2),
+                        Refused(_) => pure(h),
+                    }),
+                }),
+                _ => pure(h),
+            }),
+            HGlobal(_, _, _) => unfold(h).bind(λ uc => match uc {
+                Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+                    HOther => unfold(h2).bind(λ u3 => match u3 {
+                        Accepted(h3) => unfold_to_match(f, h3),
+                        Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                            Accepted(h3) => unfold_to_match(f, h3),
+                            Refused(_) => pure(h),
+                        }),
+                    }),
+                    _ => unfold_to_match(f, h2),
+                }),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(h2) => unfold_to_match(f, h2),
+                    Refused(_) => pure(h),
+                }),
+            }),
+            HField(_, _, _) => unfold(h).bind(λ sc => match sc {
+                Accepted(h2) => unfold_to_match(f, h2),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc2 => match sc2 {
+                    Accepted(h2) => unfold_to_match(f, h2),
+                    Refused(_) => pure(h),
+                }),
+            }),
+            HOther => unfold(h).bind(λ sc => match sc {
+                Accepted(h2) => unfold_to_match(f, h2),
+                Refused(_) => pure(h),
+            }),
+            _ => pure(h),
+        }),
+    }
+}
+
+fn apply_subst_expr(from, to, eq_proof: Expr, from_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => {
+        let try_unfold = whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => unfold_to_match(8, r).bind(λ ur =>
+                as_type(Equation(Hd(l), Hd(ur))).bind(λ ecr => {
+                    let try_l = unfold_to_match(8, l).bind(λ ul =>
+                        as_type(Equation(Hd(ul), Hd(r))).bind(λ ecl => {
+                            let try_both = as_type(Equation(Hd(ul), Hd(ur))).bind(λ ecb => match ecb {
+                                Refused(_) => fallback,
+                                Accepted(eq_b) => try_abstract_subst(eq_b, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
+                            });
+                            match ecl {
+                                Refused(_) => try_both,
+                                Accepted(eq_l) => try_abstract_subst(eq_l, from, to, eq_proof, from_on_left, g.locals, sub, try_both),
+                            }
+                        }));
+                    match ecr {
+                        Refused(_) => try_l,
+                        Accepted(eq_r) => try_abstract_subst(eq_r, from, to, eq_proof, from_on_left, g.locals, sub, try_l),
+                    }
+                })),
+            _ => unfold_to_match(8, wt).bind(λ ut => try_abstract_subst(ut, from, to, eq_proof, from_on_left, g.locals, sub, fallback)),
+        }));
+        try_abstract_subst(g.target, from, to, eq_proof, from_on_left, g.locals, sub, try_unfold)
+    })
+}
+
+fn BBNil<A>() → List<A> { Nil }
+fn BBImp(A, B: Type) → Type { A → B }
+
+fn apply_subst_expr_revs(revs: List<LocalRef>, from, to, eq_proof: Expr, from_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    match revs {
+        Nil => apply_subst_expr(from, to, eq_proof, from_on_left, sub, fallback),
+        Cons(_, _) => goal().bind(λ g => revert_hyps_go(g.target, revs, []).bind(λ rv => {
+            let nrev = rv.refs.len();
+            let wrap = λ (p: Expr) => pure(app_locals(p, rev_refs(rv.refs, [])));
+            let inner = goal().bind(λ g2 => reopen_n(nrev, g2.target, g2.locals, λ tgt ls => focus(GoalInfo(tgt, ls), sub)));
+            let try_unfold_dom: Tac<Expr> = lookup_opt("blackboard::BBImp").bind(λ ilo => match ilo {
+                None => fail("no_imp", []),
+                Some(imp) => view(rv.target).bind(λ vt => match vt {
+                    HPi(dom) => whnf_or(dom).bind(λ wd => view(wd).bind(λ vd => match vd {
+                        HEq(l, r) => unfold_to_match(8, l).bind(λ ul =>
+                            as_type(App(App(Global(imp), Equation(Hd(ul), Hd(r))), Hd(g.target))).bind(λ pc => match pc {
+                                Refused(_) => fail("no_pi", []),
+                                Accepted(pi_h) => whnf_or(pi_h).bind(λ wpi => defeq_clean(Hd(wpi), Hd(rv.target)).bind(λ ok => match ok {
+                                    False => fail("not_defeq", []),
+                                    True => try_abstract_subst(wpi, from, to, eq_proof, from_on_left, g.locals, inner, fail("no_subst", []))
+                                        .bind(λ p => wrap(p)),
+                                })),
+                            })),
+                        _ => fail("not_eq", []),
+                    })),
+                    _ => fail("not_pi", []),
+                }),
+            });
+            attempt(try_abstract_subst(rv.target, from, to, eq_proof, from_on_left, g.locals, inner, fail("no_subst", []))).bind(λ o => match o {
+                Done(p) => wrap(p),
+                Failed(_, _) => attempt(try_unfold_dom).bind(λ o2 => match o2 {
+                    Done(p) => pure(p),
+                    Failed(_, _) => fallback,
+                }),
+            })
+        })),
+    }
+}
+
+fn BBListNil<A>(xs: List<A>, P: List<A> → Type) → Type { xs = [] → P([]) }
+fn BBListCons<A>(xs: List<A>, P: List<A> → Type) → Type { (x: A) → (rest: List<A>) → xs = Cons(x, rest) → P(Cons(x, rest)) }
+
+theorem bb_list_cases_eq<A>(xs: List<A>, P: List<A> → Type, nil: BBListNil<A>(xs, P), cons: BBListCons<A>(xs, P)): P(xs) {
+    (match xs as λ ys => xs = ys → P(ys) {
+        Nil => λ eq => nil(eq),
+        Cons(x, rest) => λ eq => cons(x, rest, eq),
+    })(refl)
+}
+
+// Fallback case split for `List<A>` scrutinees (since `cases` only splits
+// non-recursive inductives), providing `case : xs = []` / `xs = Cons(x, rest)`.
+fn split_list_cases(scrut: Expr, rv: Reverted, locals: List<LocalInfo>, sub: Tac<Expr>, sname, why: String, fallback: Tac<Expr>) → Tac<Expr> {
+    infer(scrut).bind(λ ic => match ic {
+        Refused(_) => fallback,
+        Accepted(ty) => whnf_or(ty).bind(λ wty => view(wty).bind(λ v => match v {
+            HGlobal(_, name, Cons(_, Nil)) => match str_same(name, "List") {
+                False => fallback,
+                True => abstract_over(rv.target, scrut).bind(λ mc => match mc {
+                    Refused(_) => fallback,
+                    Accepted(motive) => lookup_opt("blackboard::bb_list_cases_eq").bind(λ l_lem =>
+                        lookup_opt("blackboard::BBListNil").bind(λ l_nil =>
+                        lookup_opt("blackboard::BBListCons").bind(λ l_cons => match l_lem {
+                            None => fallback,
+                            Some(lem) => match l_nil {
+                                None => fallback,
+                                Some(nil_ty) => match l_cons {
+                                    None => fallback,
+                                    Some(cons_ty) => as_type(App(App(App(Global(nil_ty), Blank), scrut), Hd(motive))).bind(λ nc => match nc {
+                                        Refused(_) => fallback,
+                                        Accepted(nh) => as_type(App(App(App(Global(cons_ty), Blank), scrut), Hd(motive))).bind(λ cc => match cc {
+                                            Refused(_) => fallback,
+                                            Accepted(ch) => {
+                                                let nrev = rv.refs.len();
+                                                let prove_nil: Tac<Expr> = whnf_or(nh).bind(λ wnh => open(wnh, "case").bind(λ oc => match oc {
+                                                    Refused(w) => fail("list_cases: open nil: " ++ w, []),
+                                                    Accepted(op) => reopen_n(nrev, op.body, Cons(op.local, locals), λ tgt ls => focus(GoalInfo(tgt, ls), sub))
+                                                        .bind(λ p => pure(Lam(op.local.ref, p))),
+                                                }));
+                                                let prove_cons: Tac<Expr> = whnf_or(ch).bind(λ wch => open(wch, "x").bind(λ o1 => match o1 {
+                                                    Refused(w) => fail("list_cases: open cons x: " ++ w, []),
+                                                    Accepted(op1) => open(op1.body, "rest").bind(λ o2 => match o2 {
+                                                        Refused(w) => fail("list_cases: open cons rest: " ++ w, []),
+                                                        Accepted(op2) => open(op2.body, "case").bind(λ o3 => match o3 {
+                                                            Refused(w) => fail("list_cases: open cons eq: " ++ w, []),
+                                                            Accepted(op3) => reopen_n(nrev, op3.body, Cons(op3.local, Cons(op2.local, Cons(op1.local, locals))),
+                                                                λ tgt ls => focus(GoalInfo(tgt, ls), sub))
+                                                                .bind(λ p => pure(Lam(op1.local.ref, Lam(op2.local.ref, Lam(op3.local.ref, p))))),
+                                                        }),
+                                                    }),
+                                                }));
+                                                attempt(prove_nil).bind(λ on => attempt(prove_cons).bind(λ oc => match on {
+                                                    Done(pn) => match oc {
+                                                        Done(pc) => pure(app_locals(App(App(App(App(App(Global(lem), Blank), scrut), Hd(motive)), pn), pc), rev_refs(rv.refs, []))),
+                                                        Failed(msg, notes) => fail(sname ++ ": " ++ why ++ ", and not every branch closed",
+                                                            [At(scrut, Tried(sname, why)), At(Hd(nh), Tried("branch 1", "closed")), At(Hd(ch), Tried("branch 2", msg))] ++ under_all(notes)),
+                                                    },
+                                                    Failed(msg, notes) => fail(sname ++ ": " ++ why ++ ", and not every branch closed",
+                                                        [At(scrut, Tried(sname, why)), At(Hd(nh), Tried("branch 1", msg))] ++ under_all(notes)),
+                                                }))
+                                            },
+                                        }),
+                                    }),
+                                },
+                            },
+                        }))),
+                }),
+            },
+            _ => fallback,
+        })),
+    })
+}
+
+fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    apply_subst_expr(Local(var), rhs, eq_proof, var_on_left, sub, fallback)
+}
+
+// ---------------------------------------------------------------------------
+// Main blackboard fixpoint coordinator
+
+fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    match fuel {
+        Zero => attempt(first_of<Expr>([try_fast_close(bb), try_full_close(bb)])).bind(λ first => match first {
+            Done(p) => pure(p),
+            Failed(close_msg, close_notes) => fail("blackboard: step budget exhausted (" ++ close_msg ++ ")", bb.notes ++ close_notes),
+        }),
+        Succ(f) => attempt(try_fast_close(bb)).bind(λ fast => match fast {
+            Done(p) => pure(p),
+            Failed(_, _) => goal().bind(λ g_cur => bb_ensure_present(bb, g_cur).bind(λ bb_p =>
+            run_solvers_go(solvers, bb_p, False, ANone).bind(λ out => match out {
+                PClosed(p) => pure(p),
+                PProgress(bb2) => solve_loop(f, solvers, bb2),
+                PStuck(_) => attempt(try_full_close(bb_p)).bind(λ full => match full {
+                    Done(p) => pure(p),
+                    Failed(close_msg, close_notes) => fail("blackboard: saturated without closing (" ++ close_msg ++ ")", bb_p.notes ++ close_notes),
+                }),
+                PAction(bb2, act) => {
+                    let do_action = λ (close_notes: List<Note>) => match act {
+                        ANone => fail("blackboard: saturated without closing", bb2.notes ++ close_notes),
+                        ASubst(sname, var, rhs, eq_p, lhs_var, why) => {
+                            let bb3 = bb_invalidate(bb_mark_injected(bb_add_note(bb2, At(Local(var), Tried(sname, why))), var.id));
+                            apply_subst(var, rhs, eq_p, lhs_var, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
+                        },
+                        ASubstExpr(sname, from, to, eq_p, lhs_from, revs, why) => {
+                            let bb3 = bb_mark_subst_expr(bb2, from, At(from, Tried(sname, why)));
+                            apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
+                        },
+                        AUnpack(sname, hyp, why) => goal().bind(λ g => {
+                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id));
+                            cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                                Refused(_) => solve_loop(f, solvers, bb3),
+                                Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {
+                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                        Refused(w) => fail("blackboard: close after unpack: " ++ w, bo.notes),
+                                        Accepted(h) => pure(Hd(h)),
+                                    }),
+                                    False => fail("blackboard (" ++ sname ++ "): " ++ why ++ ", and not every branch closed", bo.notes),
+                                }),
+                            })
+                        }),
+                        ASplit(sname, scrut, revs, why) => match bb2.splits_left {
+                            Zero => fail("blackboard: split depth exhausted (" ++ why ++ ")", Cons(At(scrut, Tried(sname, "split limit reached")), bb2.notes ++ close_notes)),
+                            Succ(_) => goal().bind(λ g => {
+                                let bb3 = bb_mark_split(bb_add_note(bb2, At(scrut, Tried(sname, why))), scrut);
+                                revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
+                                    Refused(_) => split_list_cases(scrut, rv, g.locals, solve_loop(f, solvers, bb3), "blackboard (" ++ sname ++ ")", why, solve_loop(f, solvers, bb3)),
+                                    Accepted(sp) => {
+                                        let nrev = rv.refs.len();
+                                        prove_bb_branches(sp.branches, g.locals, nrev, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {
+                                            True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                                Refused(w) => fail("blackboard: close after split: " ++ w, bo.notes),
+                                                Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
+                                            }),
+                                            False => fail("blackboard (" ++ sname ++ "): " ++ why ++ ", and not every branch closed", Cons(At(scrut, Tried(sname, why)), bo.notes)),
+                                        })
+                                    },
+                                }))
+                            }),
+                        },
+                    };
+                    // Try full closing (`apply_local`, `ring`, `grind`) before
+                    // spending a case split, while skipping it before cheap
+                    // substs and unpacks.
+                    match act {
+                        ASplit(_, _, _, _) => attempt(try_full_close(bb2)).bind(λ full => match full {
+                            Done(p) => pure(p),
+                            Failed(_, close_notes) => do_action(close_notes),
+                        }),
+                        _ => do_action([]),
+                    }
+                },
+            }))),
+        }),
+    }
+}
+
+// Run the blackboard coordinator with `solvers` and initial state `bb`.
+fn solve_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    solve_loop(24, solvers, bb)
+}

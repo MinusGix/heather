@@ -38,6 +38,8 @@ import logic;
 import nat;
 import option;
 import omega;
+import solver_push_inv;
+import solver_induct;
 
 // ---------------------------------------------------------------------------
 // Which blocks a run may write
@@ -86,11 +88,7 @@ fn Heap::load(self heap: Heap, loc: Loc, n: Nat) → Option<BitVec(64)> {
 
 theorem Heap::load_some(self heap: Heap, loc: Loc, n: Nat, x: BitVec(64), loaded: heap.load(loc, n) = Some(x)):
     Exists<List<BitVec(8)>>(λ bytes => (heap.read_bytes(loc, n) = Some(bytes)) ∧ (word_of_bytes(bytes) = x)) {
-    (match heap.read_bytes(loc, n) as λ o => heap.read_bytes(loc, n) = o → (match o { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }) = Some(x) →
-            Exists<List<BitVec(8)>>(λ bytes => (heap.read_bytes(loc, n) = Some(bytes)) ∧ (word_of_bytes(bytes) = x)) {
-        None => λ _ none => absurd(none),
-        Some(bytes) => λ read some => Exists(bytes, ⟨read, Option::some_inj(word_of_bytes(bytes), x, some)⟩),
-    })(refl, loaded)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------
@@ -169,84 +167,54 @@ fn HeapAlike(r: Renaming, left, right: Option<Heap>) → Type { Related<Heap>(he
 // related values: the three ways a run's steps are chained.
 theorem related_then<A, T>(Ra: A → A → Type, R: T → T → Type, {o, o2: Option<A>}, rel: Related<A>(Ra, o, o2), {k, k2: A → Option<T>},
     each: (x, y: A) → Ra(x, y) → Related<T>(R, k(x), k2(y))): Related<T>(R, o.and_then(k), o2.and_then(k2)) {
-    (match o as λ a => (b: Option<A>) → Related<A>(Ra, a, b) → Related<T>(R, a.and_then(k), b.and_then(k2)) {
-        None => λ b => match b {
-            None => λ _ => trivial,
-            Some(_) => λ never => false_elim(never),
-        },
-        Some(x) => λ b => match b {
-            None => λ never => false_elim(never),
-            Some(y) => λ h => each(x, y, h),
-        },
-    })(o2, rel)
+    by cs_grind()
 }
 
 // The second the first renamed by `g`.
 theorem related_map_then<A, T>(R: T → T → Type, g: A → A, {o, o2: Option<A>}, same: o2 = o.map(g), {k, k2: A → Option<T>},
     each: (x: A) → Related<T>(R, k(x), k2(g(x)))): Related<T>(R, o.and_then(k), o2.and_then(k2)) {
-    rewrite(same, match o { None => trivial, Some(x) => each(x) })
+    by cs_grind()
 }
 
 // The second the first.
 theorem related_same_then<A, T>(R: T → T → Type, {o, o2: Option<A>}, same: o2 = o, {k, k2: A → Option<T>},
     each: (x: A) → Related<T>(R, k(x), k2(x))): Related<T>(R, o.and_then(k), o2.and_then(k2)) {
-    rewrite(same, match o { None => trivial, Some(x) => each(x) })
+    by cs_grind()
 }
 
 // Answers related by "the second is the first under `g`" are an equation.
 theorem related_eq_map<A>(g: A → A, {o, o2: Option<A>}, rel: Related<A>(λ (a: A) (b: A) => b = g(a), o, o2)): o2 = o.map(g) {
-    (match o as λ a => (b: Option<A>) → Related<A>(λ (x: A) (y: A) => y = g(x), a, b) → b = a.map(g) {
-        None => λ b => match b { None => λ _ => refl, Some(_) => λ never => false_elim(never) },
-        Some(_) => λ b => match b {
-            None => λ never => false_elim(never),
-            Some(_) => λ h => cong_fn<A, Option<A>>(λ v => Some(v), h),
-        },
-    })(o2, rel)
+    by cs_grind()
 }
 
 // What related answers say alike.
 theorem related_map_eq<T, B>(R: T → T → Type, f: T → B, alike: (a, b: T) → R(a, b) → f(b) = f(a), {o, o2: Option<T>}, rel: Related<T>(R, o, o2)):
     o2.map(f) = o.map(f) {
-    (match o as λ a => (b: Option<T>) → Related<T>(R, a, b) → b.map(f) = a.map(f) {
-        None => λ b => match b { None => λ _ => refl, Some(_) => λ never => false_elim(never) },
-        Some(x) => λ b => match b {
-            None => λ never => false_elim(never),
-            Some(y) => λ h => cong_fn<B, Option<B>>(λ v => Some(v), alike(x, y, h)),
-        },
-    })(o2, rel)
+    by cs_grind()
 }
 
 theorem Renaming::there_same(self r: Renaming, a, b: Nat): r.there(a).same(r.there(b)) = a.same(b) {
-    match a.eq_dec(b) {
-        Inl(equal) => trans(r.there(a).same_of_eq(r.there(b), cong_fn<Nat, Nat>(λ x => r.there(x), equal)), sym(a.same_of_eq(b, equal))),
-        Inr(differs) => trans(r.there(a).same_false_of(r.there(b), λ same =>
-                differs(trans(sym(r.back_there(a)), trans(cong_fn<Nat, Nat>(λ x => r.back(x), same), r.back_there(b))))),
-            sym(a.same_false_of(b, differs))),
-    }
+    by cs_grind()
 }
 
 theorem HeapRenamed::block({r: Renaming}, {m, renamed: Heap}, self rel: HeapRenamed(r, m, renamed), b: Nat):
     renamed.bytes(r.there(b)) = m.bytes(b) {
-    trans(rel.bytes(r.there(b)), cong_fn<Nat, List<BitVec(8)>>(λ x => m.bytes(x), r.back_there(b)))
+    by cs_grind()
 }
 
 theorem BlocksRenamed::writes({r: Renaming}, {blocks, renamed: Blocks}, self rel: BlocksRenamed(r, blocks, renamed), b: Nat):
     renamed.written(r.there(b)) = blocks.written(b) {
-    trans(rel.written(r.there(b)), cong_fn<Nat, Bool>(λ x => blocks.written(x), r.back_there(b)))
+    by cs_grind()
 }
 
 theorem HeapRenamed::undefined_there({r: Renaming}, {m, renamed: Heap}, self rel: HeapRenamed(r, m, renamed), b, i: Nat):
     renamed.undefined(r.there(b), i) = m.undefined(b, i) {
-    trans(rel.undefined(r.there(b), i), cong_fn<Nat, Bool>(λ x => m.undefined(x, i), r.back_there(b)))
+    by cs_grind()
 }
 
 theorem HeapRenamed::flags_at({r: Renaming}, {m, renamed: Heap}, self rel: HeapRenamed(r, m, renamed), b: Nat, n: Nat):
     (k: Nat) → renamed.flags_at(r.there(b), k, n) = m.flags_at(b, k, n) {
-    match n {
-        Zero => λ k => refl,
-        Succ(rest) => λ k => trans(cong_fn<Bool, List<Bool>>(λ x => Cons(x, renamed.flags_at(r.there(b), k + 1, rest)), rel.undefined_there(b, k)),
-            cong_fn<List<Bool>, List<Bool>>(λ l => Cons(m.undefined(b, k), l), rel.flags_at(b, rest, k + 1))),
-    }
+    by induct_grind()
 }
 
 theorem Pointer::rename_overlaps(self e: Pointer, r: Renaming, b, k, n: Nat): e.rename(r).overlaps(r.there(b), k, n) = e.overlaps(b, k, n) {
@@ -312,10 +280,7 @@ theorem rename_pointers_of(r: Renaming, b, k: Nat, slots: List<Slot>):
 }
 
 theorem rename_shadow_append(r: Renaming, xs, ys: List<Pointer>): rename_shadow(r, xs ++ ys) = rename_shadow(r, xs) ++ rename_shadow(r, ys) {
-    match xs {
-        Nil => refl,
-        Cons(e, rest) => cong_fn<List<Pointer>, List<Pointer>>(λ l => Cons(e.rename(r), l), rename_shadow_append(r, rest, ys)),
-    }
+    by induct_grind()
 }
 
 // Blocks set alike are renamed alike.
