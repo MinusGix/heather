@@ -45,8 +45,8 @@ use crate::term::{
     IWfSig, MSig, GlobalVar, LocalCtx, LocalLevel, LocalVar, Term, Type,
 };
 use crate::value::{
-    self, shift::Outer, Elim, Head, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo,
-    VMSig, VNeTy, VNeutral, VSubst, VTy, Val, ValueArena,
+    self, shift::Outer, Elim, Head, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VMSig, VNeTy,
+    VNeutral, VSubst, VTy, Val, ValueArena,
 };
 
 use crate::typing::ity::{ITy, Sel};
@@ -1696,12 +1696,11 @@ impl<'v> Dom<'v> for Values {
         let (ll, rl) = (lhs_level.clone(), rhs_level.clone());
         let (l, r) = (open_ty(env, lhs, 0), open_ty(env, rhs, 0));
         let v = open_tm(env, val, 0);
-        let ann = Some(env.arena.sum_ann(SumAnn {
+        let ann = SumAnnRef::Synthesized(env.arena.sum_ann(SumAnn {
             lhs_level: ll,
             rhs_level: rl,
             lhs: l,
             rhs: r,
-            origin: SumOrigin::Synthesized,
         }));
         Ok(TmC::value(
             env,
@@ -2339,25 +2338,9 @@ fn proj_elim<'v>(
     let (fl, sl) = (fst_level.clone(), snd_level.clone());
     let (ft, st) = (open_ty(env, fst_ty, 0), open_ty(env, snd_ty, 1));
     if first {
-        Elim::Fst {
-            ann: Some(SigAnn {
-                fst_level: fl,
-                snd_level: sl,
-                fst_ty: ft,
-                snd_ty: st,
-                origin: PairOrigin::Synthesized,
-            }),
-        }
+        Elim::Fst { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
     } else {
-        Elim::Snd {
-            ann: Some(SigAnn {
-                fst_level: fl,
-                snd_level: sl,
-                fst_ty: ft,
-                snd_ty: st,
-                origin: PairOrigin::Synthesized,
-            }),
-        }
+        Elim::Snd { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
     }
 }
 

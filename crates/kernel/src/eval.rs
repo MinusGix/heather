@@ -58,7 +58,7 @@ use crate::term::{
     Motives, Term, Type,
 };
 use crate::value::{
-    Elim, ElimSpine, Env, Head, Lookup, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo,
+    Elim, ElimSpine, Env, Head, Lookup, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo,
     VCorec, VIWfSig, VMSig, VNeTy, VNeutral, VTmIWf, VTmM,
     VSubst, VTail, VTy, Val, ValueArena, WIhSyntax,
 };
@@ -1643,19 +1643,6 @@ impl<'a, 'v> Eval<'a, 'v> {
         }
     }
 
-    /// The former a constructor's written type unfolds to
-    /// ([`Eval::ty_to_former`]); a closed annotation's is worked out once
-    /// for the arena ([`ValueArena::memo_former`]).
-    fn annotation_former(&mut self, ty: &Rc<Type>, env: &Env<'v>) -> Res<&'v VTy<'v>> {
-        if let Some(former) = self.arena.memo_former(ty, env) {
-            return Ok(former);
-        }
-        let evaluated = self.eval_ty(ty, env)?;
-        let former = self.ty_to_former(evaluated)?;
-        self.arena.cache_former(ty, env, former);
-        Ok(former)
-    }
-
     /// [`Eval::step_eval`] at a former that is not an elimination.
     #[inline(never)]
     fn step_intro(&mut self, t: &Term, env: &Env<'v>) -> Res<Work<'v>> {
@@ -1776,34 +1763,31 @@ impl<'a, 'v> Eval<'a, 'v> {
                 tm: tclo(env, tm),
             },
             Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => Val::Pair {
-                ann: Some(self.arena.sig_ann(SigAnn {
+                ann: PairAnn::Components(self.arena.sig_ann(SigAnn {
                     fst_level: fst_level.clone(),
                     snd_level: snd_level.clone(),
                     fst_ty: yclo(env, fst_ty),
                     snd_ty: yclo(env, snd_ty),
-                    origin: PairOrigin::Components,
                 })),
                 fst: tclo(env, fst),
                 snd: tclo(env, snd),
             },
             Term::Triv { level } => Val::Triv { level: level.clone() },
             Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => Val::Inl {
-                ann: Some(self.arena.sum_ann(SumAnn {
+                ann: SumAnnRef::Components(self.arena.sum_ann(SumAnn {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
                     lhs: yclo(env, lhs),
                     rhs: yclo(env, rhs),
-                    origin: SumOrigin::Components,
                 })),
                 val: tclo(env, val),
             },
             Term::Inr { lhs_level, rhs_level, lhs, rhs, val } => Val::Inr {
-                ann: Some(self.arena.sum_ann(SumAnn {
+                ann: SumAnnRef::Components(self.arena.sum_ann(SumAnn {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
                     lhs: yclo(env, lhs),
                     rhs: yclo(env, rhs),
-                    origin: SumOrigin::Components,
                 })),
                 val: tclo(env, val),
             },
@@ -1830,45 +1814,26 @@ impl<'a, 'v> Eval<'a, 'v> {
             // at every inner layer, and the cheap one: there is no type to
             // evaluate, no Σ to force, and the value is the two field closures
             // and nothing else.
-            Term::PairAt { ty: None, fst, snd } => {
-                Val::Pair { ann: None, fst: tclo(env, fst), snd: tclo(env, snd) }
-            }
-            Term::PairAt { ty: Some(ty), fst, snd } => {
-                let t = self.annotation_former(ty, env)?;
-                let VTy::Sigma { fst_level, snd_level, fst: fty, snd: sty } = &*t else {
-                    return Err(OutOfFuel);
-                };
-                let ann_ty = yclo(env, ty);
-                Val::Pair {
-                    ann: Some(self.arena.sig_ann(SigAnn {
-                        fst_level: fst_level.clone(),
-                        snd_level: snd_level.clone(),
-                        fst_ty: *fty,
-                        snd_ty: *sty,
-                        origin: PairOrigin::Checked(ann_ty),
-                    })),
-                    fst: tclo(env, fst),
-                    snd: tclo(env, snd),
-                }
-            }
+            // Checked intros (`pair@(T; a; b)`, `inl@(T; a)`, `inr@(T; b)`)
+            // keep `T` lazily as a [`TyClo`] without unfolding it during
+            // evaluation (`issues/kernel-word-op-interpretive-cost.md`):
+            // projections, `case`, and conversion never inspect a pair's or
+            // injection's annotation (just as `reduce.rs` never steps `T`),
+            // while typing validates `T` directly and readback reads `T` back
+            // verbatim.
+            Term::PairAt { ty, fst, snd } => Val::Pair {
+                ann: match ty {
+                    None => PairAnn::None,
+                    Some(ty) => PairAnn::Checked(yclo(env, ty)),
+                },
+                fst: tclo(env, fst),
+                snd: tclo(env, snd),
+            },
             Term::InlAt { ty, val } | Term::InrAt { ty, val } => {
                 let right = matches!(t, Term::InrAt { .. });
                 let ann = match ty {
-                    None => None,
-                    Some(ty) => {
-                        let s = self.annotation_former(ty, env)?;
-                        let VTy::Sum { lhs_level, rhs_level, lhs, rhs } = &*s else {
-                            return Err(OutOfFuel);
-                        };
-                        let ann_ty = yclo(env, ty);
-                        Some(self.arena.sum_ann(SumAnn {
-                            lhs_level: lhs_level.clone(),
-                            rhs_level: rhs_level.clone(),
-                            lhs: *lhs,
-                            rhs: *rhs,
-                            origin: SumOrigin::Checked(ann_ty),
-                        }))
-                    }
+                    None => SumAnnRef::None,
+                    Some(ty) => SumAnnRef::Checked(yclo(env, ty)),
                 };
                 let val = tclo(env, val);
                 if right { Val::Inr { ann, val } } else { Val::Inl { ann, val } }
@@ -2006,7 +1971,6 @@ impl<'a, 'v> Eval<'a, 'v> {
                         snd_level: snd_level.clone(),
                         fst_ty: yclo(env, fst_ty),
                         snd_ty: yclo(env, snd_ty),
-                        origin: PairOrigin::Components,
                     }),
                 };
                 e
@@ -2018,7 +1982,6 @@ impl<'a, 'v> Eval<'a, 'v> {
                         snd_level: snd_level.clone(),
                         fst_ty: yclo(env, fst_ty),
                         snd_ty: yclo(env, snd_ty),
-                        origin: PairOrigin::Components,
                     }),
                 };
                 e
@@ -4130,36 +4093,28 @@ mod tests {
         assert_eq!(ev.fuel(), spent);
     }
 
-    /// A constructor written with a closed type shares the former that
-    /// type unfolds to with every other constructor written at it, whatever
-    /// the environment; one whose type reads the environment has its own.
+    /// Checked intro annotations (`pair@(T; a; b)`, `inl@(T; a)`, `inr@(T; b)`)
+    /// are captured lazily as [`TyClo`] without unfolding `T` during term
+    /// evaluation, spending zero fuel even on open or computing `T`.
     #[test]
-    fn a_closed_annotation_is_unfolded_once() {
+    fn checked_intro_annotation_is_lazy_and_costs_zero_steps() {
         let arena = ValueArena::new();
         let mut ev = Eval::new(1 << 20, Defs::opaque(), CtxBase::Nil, &arena);
         let zero = arena.tm(TmClo::val(arena.val(Val::Zero)));
-        let sum = |lhs: Type| Rc::new(Type::Sum {
-            lhs_level: Level::Zero,
-            rhs_level: Level::Zero,
-            lhs: Rc::new(lhs),
-            rhs: Rc::new(Type::Nat),
+        let env = Env::empty().push(&arena, zero);
+        let open_ty = Rc::new(Type::El { level: Level::Zero, tm: Rc::new(Term::Var(LocalVar(0))) });
+        let pair_at = Rc::new(Term::PairAt {
+            ty: Some(Rc::clone(&open_ty)),
+            fst: Rc::new(Term::Zero),
+            snd: Rc::new(Term::Zero),
         });
-        let left = |ty: &Rc<Type>| Rc::new(Term::InlAt { ty: Some(Rc::clone(ty)), val: Rc::new(Term::Zero) });
-        let (here, there) = (Env::empty().push(&arena, zero), Env::empty().push(&arena, zero).push(&arena, zero));
-        // The address of the left summand's closure in the value built.
-        fn lhs_at<'v>(ev: &mut Eval<'_, 'v>, t: &Rc<Term>, env: &Env<'v>) -> usize {
-            let value = ev.eval_tm_ref(t, env).unwrap();
-            let Val::Inl { ann: Some(ann), .. } = value else { panic!("an annotated injection") };
-            std::ptr::from_ref(ann.lhs) as usize
-        }
-        let mut lhs_of = |t: &Rc<Term>, env| lhs_at(&mut ev, t, env);
-        let closed = left(&sum(Type::Nat));
-        assert_eq!(lhs_of(&closed, &here), lhs_of(&closed, &there));
-        // The same type written twice is two annotations: the memo is by
-        // the syntax, and promises nothing about its equals.
-        assert_ne!(lhs_of(&closed, &here), lhs_of(&left(&sum(Type::Nat)), &here));
-        let open = left(&sum(Type::El { level: Level::Zero, tm: Rc::new(Term::Var(LocalVar(0))) }));
-        assert_ne!(lhs_of(&open, &here), lhs_of(&open, &there));
+        let inl_at = Rc::new(Term::InlAt { ty: Some(Rc::clone(&open_ty)), val: Rc::new(Term::Zero) });
+        let inr_at = Rc::new(Term::InrAt { ty: Some(open_ty), val: Rc::new(Term::Zero) });
+        let before = ev.fuel();
+        assert!(matches!(ev.eval_tm_ref(&pair_at, &env).unwrap(), Val::Pair { ann: crate::value::PairAnn::Checked(_), .. }));
+        assert!(matches!(ev.eval_tm_ref(&inl_at, &env).unwrap(), Val::Inl { ann: crate::value::SumAnnRef::Checked(_), .. }));
+        assert!(matches!(ev.eval_tm_ref(&inr_at, &env).unwrap(), Val::Inr { ann: crate::value::SumAnnRef::Checked(_), .. }));
+        assert_eq!(ev.fuel(), before);
     }
 
     /// `(λx. x x)(λx. x x)` as a step body, applied to `ih` when `reads_ih`:

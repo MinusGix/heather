@@ -30,7 +30,7 @@ use crate::level::Level;
 use crate::term::{Branches, LocalCtx, Motives, Term, Type};
 
 use super::{
-    BitTy, Elim, Env, Head, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo, VCorec,
+    BitTy, Elim, Env, Head, PairAnn, PiAnn, SigAnn, SumAnn, SumAnnRef, TmClo, TyClo, VCorec,
     VIWfSig, VMSig, VNeTy, VNeutral, VSubst, VTmIWf, VTmM, VTy, Val, ValueArena,
 };
 
@@ -88,54 +88,49 @@ fn m_sig<'v>(sig: &VMSig<'v>, o: Outer<'v>) -> Rc<VMSig<'v>> {
     })
 }
 
-fn pair_origin<'v>(origin: PairOrigin<'v>, o: Outer<'v>) -> PairOrigin<'v> {
-    match origin {
-        PairOrigin::Components => PairOrigin::Components,
-        PairOrigin::Checked(ty) => PairOrigin::Checked(ty_clo(ty, o)),
-        PairOrigin::Synthesized => PairOrigin::Synthesized,
-    }
-}
-
-fn sum_origin<'v>(origin: SumOrigin<'v>, o: Outer<'v>) -> SumOrigin<'v> {
-    match origin {
-        SumOrigin::Components => SumOrigin::Components,
-        SumOrigin::Checked(ty) => SumOrigin::Checked(ty_clo(ty, o)),
-        SumOrigin::Synthesized => SumOrigin::Synthesized,
-    }
-}
-
 fn sig_ann<'v>(a: &Option<SigAnn<'v>>, o: Outer<'v>) -> Option<SigAnn<'v>> {
     a.as_ref().map(|a| SigAnn {
         fst_level: level(&a.fst_level, o),
         snd_level: level(&a.snd_level, o),
         fst_ty: ty_clo(a.fst_ty, o),
         snd_ty: ty_clo(a.snd_ty, o),
-        origin: pair_origin(a.origin, o),
     })
 }
 
-fn sig_ann_ref<'v>(a: Option<&'v SigAnn<'v>>, o: Outer<'v>) -> Option<&'v SigAnn<'v>> {
-    a.map(|a| {
-        o.arena.sig_ann(SigAnn {
-            fst_level: level(&a.fst_level, o),
-            snd_level: level(&a.snd_level, o),
-            fst_ty: ty_clo(a.fst_ty, o),
-            snd_ty: ty_clo(a.snd_ty, o),
-            origin: pair_origin(a.origin, o),
-        })
+fn shift_sig_ann<'v>(a: &'v SigAnn<'v>, o: Outer<'v>) -> &'v SigAnn<'v> {
+    o.arena.sig_ann(SigAnn {
+        fst_level: level(&a.fst_level, o),
+        snd_level: level(&a.snd_level, o),
+        fst_ty: ty_clo(a.fst_ty, o),
+        snd_ty: ty_clo(a.snd_ty, o),
     })
 }
 
-fn sum_ann_ref<'v>(a: Option<&'v SumAnn<'v>>, o: Outer<'v>) -> Option<&'v SumAnn<'v>> {
-    a.map(|a| {
-        o.arena.sum_ann(SumAnn {
-            lhs_level: level(&a.lhs_level, o),
-            rhs_level: level(&a.rhs_level, o),
-            lhs: ty_clo(a.lhs, o),
-            rhs: ty_clo(a.rhs, o),
-            origin: sum_origin(a.origin, o),
-        })
+fn shift_sum_ann<'v>(a: &'v SumAnn<'v>, o: Outer<'v>) -> &'v SumAnn<'v> {
+    o.arena.sum_ann(SumAnn {
+        lhs_level: level(&a.lhs_level, o),
+        rhs_level: level(&a.rhs_level, o),
+        lhs: ty_clo(a.lhs, o),
+        rhs: ty_clo(a.rhs, o),
     })
+}
+
+fn pair_ann<'v>(a: PairAnn<'v>, o: Outer<'v>) -> PairAnn<'v> {
+    match a {
+        PairAnn::None => PairAnn::None,
+        PairAnn::Components(s) => PairAnn::Components(shift_sig_ann(s, o)),
+        PairAnn::Checked(ty) => PairAnn::Checked(ty_clo(ty, o)),
+        PairAnn::Synthesized(s) => PairAnn::Synthesized(shift_sig_ann(s, o)),
+    }
+}
+
+fn sum_ann_ref<'v>(a: SumAnnRef<'v>, o: Outer<'v>) -> SumAnnRef<'v> {
+    match a {
+        SumAnnRef::None => SumAnnRef::None,
+        SumAnnRef::Components(s) => SumAnnRef::Components(shift_sum_ann(s, o)),
+        SumAnnRef::Checked(ty) => SumAnnRef::Checked(ty_clo(ty, o)),
+        SumAnnRef::Synthesized(s) => SumAnnRef::Synthesized(shift_sum_ann(s, o)),
+    }
 }
 
 fn ty_syn<'v>(t: &Rc<Type>, o: Outer<'v>) -> Rc<Type> {
@@ -714,7 +709,7 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
             tm: tm_clo(tm, o),
         },
         Val::Pair { ann, fst, snd } => Val::Pair {
-            ann: sig_ann_ref(*ann, o),
+            ann: pair_ann(*ann, o),
             fst: tm_clo(fst, o),
             snd: tm_clo(snd, o),
         },

@@ -14,12 +14,23 @@
 //! recording, so a recording can never change an answer. Only an
 //! elaborator world ever withholds, so the trusted check records nothing.
 
+use std::cell::Cell;
+
 use crate::recording::{self, Frames, Recording};
 use crate::reduce::Defs;
 use crate::term::GlobalVar;
 
 thread_local! {
     static FRAMES: Frames = const { Frames::new(Vec::new()) };
+    static COUNT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Number of withheld definitions unfolded on this thread so far. Monotonic
+/// within a thread; used by `conv.rs` to verify that a conversion judgment
+/// unfolded no withheld definitions before sharing it across gates.
+#[inline]
+pub(crate) fn count() -> u64 {
+    COUNT.with(Cell::get)
 }
 
 /// Run `f`, and return the absolute Ψ indices of the withheld definitions it
@@ -35,6 +46,7 @@ pub fn record<T>(f: impl FnOnce() -> T) -> (T, Vec<usize>) {
 /// Note that the withheld definition `var` of `defs`' world was unfolded.
 pub(crate) fn note(defs: Defs<'_>, var: GlobalVar) {
     let Some(at) = defs.absolute(var) else { return };
+    COUNT.with(|c| c.set(c.get().wrapping_add(1)));
     recording::note(&FRAMES, [at]);
 }
 

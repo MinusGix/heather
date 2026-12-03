@@ -2130,7 +2130,7 @@ impl GlobalBinding {
 /// compares it structurally, and it is only ever extended at declaration
 /// granularity. Appending to a shared context copies at most one bounded tail
 /// rather than the entire prefix.
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone)]
 pub struct GlobalCtx {
     pub bindings: GlobalBindings,
     /// Sealed proofs: the bodies of opaque bindings that may be unsealed at
@@ -2156,7 +2156,35 @@ pub struct GlobalCtx {
     /// while there is no variable, so a constant's statement and body were
     /// checked in Σ alone.
     consts: usize,
+    /// Cross-gate memo of convertible `const_only` closed pairs shared along
+    /// one linear `commit` lineage (`issues/conversion-closed-pairs-across-gates.md`).
+    /// Excluded from `PartialEq`/`Eq`/`Debug`; any divergent commit fork or
+    /// retroactive seal detaches to a fresh table.
+    pub(crate) shared_closed: std::sync::Arc<crate::conv::SharedClosedPairs>,
 }
+
+impl Default for GlobalCtx {
+    fn default() -> Self {
+        GlobalCtx {
+            bindings: GlobalBindings::default(),
+            sealed: SealedProofs::default(),
+            withheld: None,
+            consts: 0,
+            shared_closed: std::sync::Arc::new(crate::conv::SharedClosedPairs::new(0)),
+        }
+    }
+}
+
+impl PartialEq for GlobalCtx {
+    fn eq(&self, other: &Self) -> bool {
+        self.bindings == other.bindings
+            && self.sealed == other.sealed
+            && self.withheld == other.withheld
+            && self.consts == other.consts
+    }
+}
+
+impl Eq for GlobalCtx {}
 
 /// A Ψ with no boundary prints no boundary field, so the printed form a
 /// world without interfaces hashes to does not depend on the field
@@ -2611,7 +2639,13 @@ impl GlobalBindings {
 impl GlobalCtx {
     /// Ψ from its bindings, outermost first.
     pub fn new(bindings: Vec<GlobalBinding>) -> GlobalCtx {
-        GlobalCtx { bindings: GlobalBindings::new(bindings), sealed: SealedProofs::default(), withheld: None, consts: 0 }
+        GlobalCtx {
+            bindings: GlobalBindings::new(bindings),
+            sealed: SealedProofs::default(),
+            withheld: None,
+            consts: 0,
+            shared_closed: std::sync::Arc::new(crate::conv::SharedClosedPairs::new(0)),
+        }
     }
 
     /// `|Σ|`: the number of leading bindings that are constants.
@@ -2629,6 +2663,7 @@ impl GlobalCtx {
         if consts != self.consts {
             self.consts = consts;
             self.bindings.identity = Rc::new(());
+            self.shared_closed = std::sync::Arc::new(crate::conv::SharedClosedPairs::new(consts));
         }
         self
     }
@@ -2651,6 +2686,9 @@ impl GlobalCtx {
                 }),
                 "a constant committed with a global variable free in it"
             );
+        }
+        if !self.shared_closed.advance_lineage(self.consts, &b) {
+            self.shared_closed = std::sync::Arc::new(crate::conv::SharedClosedPairs::new(self.consts + 1));
         }
         self.bindings.push(b);
         self.consts += 1;
@@ -2739,6 +2777,9 @@ impl GlobalCtx {
     /// [`GlobalCtx::seal`] for a proof as kept, lazy or not.
     pub fn seal_kept(&mut self, at: usize, proof: Rc<SealedProof>) {
         if matches!(self.bindings.get(at), Some(GlobalBinding::Tm { body: None, .. })) {
+            if self.shared_closed.has_entry_past(at) {
+                self.shared_closed = std::sync::Arc::new(crate::conv::SharedClosedPairs::new(self.consts));
+            }
             self.sealed.push(at, proof);
         }
     }
@@ -2775,11 +2816,18 @@ impl GlobalCtx {
 
     /// The first `n` bindings of Ψ, sharing its full chunks.
     pub fn prefix(&self, n: usize) -> GlobalCtx {
+        let consts = self.consts.min(n);
+        let shared_closed = if n < self.consts {
+            std::sync::Arc::new(crate::conv::SharedClosedPairs::new(consts))
+        } else {
+            std::sync::Arc::clone(&self.shared_closed)
+        };
         GlobalCtx {
             bindings: self.bindings.prefix(n),
             sealed: self.sealed.prefix(n),
             withheld: self.withheld.clone(),
-            consts: self.consts.min(n),
+            consts,
+            shared_closed,
         }
     }
 

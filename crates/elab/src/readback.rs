@@ -39,7 +39,7 @@ use heather_kernel::term::{iwf_ih, nth, GlobalCtx, IWfSig, MSig, LocalCtx, Local
 
 use crate::refold::{self, Layout, WfElim};
 use heather_kernel::value::program::ContextProgram;
-use heather_kernel::value::{Elim, Env, Head, PairOrigin, SumOrigin, TmClo, TyClo, VTail, VTy, Val};
+use heather_kernel::value::{Elim, Env, Head, PairAnn, SumAnnRef, TmClo, TyClo, VTail, VTy, Val};
 
 /// One readback, at one Γ. Memoizes environment entries by identity, so a
 /// captured value shared by many closures (a stretch's continuation, the
@@ -274,9 +274,9 @@ impl<'v, 'g> Readback<'v, 'g> {
             Val::Refl { level, ty, tm } => Term::Refl { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::SRefl { level, ty, tm } => Term::SRefl { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Squash { level, ty, tm } => Term::Squash { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
-            Val::Pair { ann: None, fst, snd } => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
-            Val::Pair { ann: Some(ann), fst, snd } => match ann.origin {
-                PairOrigin::Components => Term::Pair {
+            Val::Pair { ann, fst, snd } => match ann {
+                PairAnn::None => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
+                PairAnn::Components(ann) => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -284,12 +284,12 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairOrigin::Checked(ty) => Term::PairAt {
+                PairAnn::Checked(ty) => Term::PairAt {
                     ty: Some(self.ty(ty, 0)?),
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairOrigin::Synthesized if self.convertible => Term::Pair {
+                PairAnn::Synthesized(ann) if self.convertible => Term::Pair {
                     fst_level: ann.fst_level.clone(),
                     snd_level: ann.snd_level.clone(),
                     fst_ty: self.ty(ann.fst_ty, 0)?,
@@ -297,51 +297,51 @@ impl<'v, 'g> Readback<'v, 'g> {
                     fst: self.tm(fst, 0)?,
                     snd: self.tm(snd, 0)?,
                 },
-                PairOrigin::Synthesized => return None,
+                PairAnn::Synthesized(_) => return None,
             },
-            Val::Inl { ann: None, val } => Term::InlAt { ty: None, val: self.tm(val, 0)? },
-            Val::Inl { ann: Some(ann), val } => match ann.origin {
-                SumOrigin::Components => Term::Inl {
+            Val::Inl { ann, val } => match ann {
+                SumAnnRef::None => Term::InlAt { ty: None, val: self.tm(val, 0)? },
+                SumAnnRef::Components(ann) => Term::Inl {
                     lhs_level: ann.lhs_level.clone(),
                     rhs_level: ann.rhs_level.clone(),
                     lhs: self.ty(ann.lhs, 0)?,
                     rhs: self.ty(ann.rhs, 0)?,
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Checked(ty) => Term::InlAt {
+                SumAnnRef::Checked(ty) => Term::InlAt {
                     ty: Some(self.ty(ty, 0)?),
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Synthesized if self.convertible => Term::Inl {
+                SumAnnRef::Synthesized(ann) if self.convertible => Term::Inl {
                     lhs_level: ann.lhs_level.clone(),
                     rhs_level: ann.rhs_level.clone(),
                     lhs: self.ty(ann.lhs, 0)?,
                     rhs: self.ty(ann.rhs, 0)?,
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Synthesized => return None,
+                SumAnnRef::Synthesized(_) => return None,
             },
-            Val::Inr { ann: None, val } => Term::InrAt { ty: None, val: self.tm(val, 0)? },
-            Val::Inr { ann: Some(ann), val } => match ann.origin {
-                SumOrigin::Components => Term::Inr {
+            Val::Inr { ann, val } => match ann {
+                SumAnnRef::None => Term::InrAt { ty: None, val: self.tm(val, 0)? },
+                SumAnnRef::Components(ann) => Term::Inr {
                     lhs_level: ann.lhs_level.clone(),
                     rhs_level: ann.rhs_level.clone(),
                     lhs: self.ty(ann.lhs, 0)?,
                     rhs: self.ty(ann.rhs, 0)?,
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Checked(ty) => Term::InrAt {
+                SumAnnRef::Checked(ty) => Term::InrAt {
                     ty: Some(self.ty(ty, 0)?),
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Synthesized if self.convertible => Term::Inr {
+                SumAnnRef::Synthesized(ann) if self.convertible => Term::Inr {
                     lhs_level: ann.lhs_level.clone(),
                     rhs_level: ann.rhs_level.clone(),
                     lhs: self.ty(ann.lhs, 0)?,
                     rhs: self.ty(ann.rhs, 0)?,
                     val: self.tm(val, 0)?,
                 },
-                SumOrigin::Synthesized => return None,
+                SumAnnRef::Synthesized(_) => return None,
             },
             Val::NatRun { program, tail } if self.convertible => {
                 let count = ContextProgram::repetition_count_up_to(program, u64::MAX)?;
@@ -1196,12 +1196,11 @@ mod tests {
         let nat_clo = arena.ty(TyClo::new(Env::empty(), nat()));
         let zero_clo = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let synth = Val::Pair {
-            ann: Some(arena.sig_ann(heather_kernel::value::SigAnn {
+            ann: PairAnn::Synthesized(arena.sig_ann(heather_kernel::value::SigAnn {
                 fst_level: Level::Zero,
                 snd_level: Level::Zero,
                 fst_ty: nat_clo,
                 snd_ty: nat_clo,
-                origin: PairOrigin::Synthesized,
             })),
             fst: zero_clo,
             snd: zero_clo,
