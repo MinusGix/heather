@@ -414,12 +414,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
         // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here a value no register takes under the
-        // bounds test's branch, issues/owned-wide-guarded-reads-cost.md), and
-        // the body by id.
+        // its widest rung refuses (here the frame: the bounds test's arm spills,
+        // and its slots pass the eight a routine has,
+        // issues/bytes-level-planner-limits.md), and the body by id.
         ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: ",
-            "no register takes", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots",
+            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);

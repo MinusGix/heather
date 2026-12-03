@@ -75,7 +75,16 @@ reach x86):
      `function_closes` / `function_runs_claim_kept` taking a wide bound in
      place of `slots <= 8` (`frame_words_few`, `saves_fit`).
   Pinned by `crossed_past_cap_why` in the probes and `wide24` in
-  crates/cli/tests/native_owned.rs.
+  crates/cli/tests/native_owned.rs (which needs 10 slots).
+
+  A smaller first step needs none of the new forms: the frame is opened
+  by `add rsp, imm8` (at most 128 bytes, sixteen words) and a slot is
+  reached by disp8 up to offset 120, so with all six callee-saved
+  registers saved there is room for ten slots, not eight. Raising the cap
+  to ten widens bounds only: `slot_cap`, FunctionIR's `slots <= 8`
+  (`frame_words_few`'s fourteen words become sixteen, and the
+  `prologue_moves_words` / `epilogue_moves_words` enumerations with it).
+  That brings `wide24` in; past ten slots needs items 1–3.
 - **Cost under the kernel.** A plan is a few hundred thousand kernel steps
   per small routine; a `refl` probe gets about a million. Real kernels are
   planned by the compiler (`compile-x86`), not in closed theorems.
@@ -101,4 +110,4 @@ trimmed after placement).
 - 2026-12-03: Frame slots: the planner's last rungs spill along a routine's top level (`plan_top`, `Top`), into the `Slot` place of [[bytes-level-frame-slot-place]]. The value stored is a whole word read later that no slot holds, the one read again furthest ahead. A store runs before a node finds no free register, or when the search fails. RAX (and an extra answer's register) holding a word read after a call is stored before that call. The header's `CallSlots` counts the call saves and the frame slots, with the frame slots numbered above the saves. `wide_n(15)` (sixteen live) and `twice` (an answer past a later call) now plan, lower and run. `crowd` (twenty live, four chained calls whose answers are all read after) runs at the spill rung's placement, which is pinned as a literal; the walk alone is about 0.8M kernel steps, and the full ladder doesn't fit a `refl`. `Program::plan_refusal` reports the spill rung too, naming a frame past its cap. Remaining: no spills inside arms or passes, the eight-slot cap, the loop cycle.
 - 2026-12-03: A return tuple's answer close: `scan` (`→ (kind: u64, next: u64)`, `next` a loop call's answer in one arm) is refused at routine 0, "its answer: the words (4, 5) cannot be moved to the result registers, where rdx holds 5"; `second_kind` (two calls of it) likewise. Both check, place and run (lib/_tests/lang/ownership/owned_multifn_tuples_tests.hthr). Listed above.
 - 2026-12-03: Arms and passes spill; moves are cycle-safe. `scan` and `second_kind` lower and run natively (`scan` with its certificate kernel-checked; the `refl` lowering of both is past the probe budget). A swap loop and swapped two-word answers lower (`swap`, `flip`). An arm and a pass past the registers lower and run (`arm_wide`, `pass_wide`, `pass_kept`, the last two at pinned placements). `mix4`, a SHA-like loop with twenty live words, runs natively. On the way, the emission stopped taking frame moves after a leaf's last instruction, so the moves heading a `no` arm are its own; and the rescue's spare register is chosen among those the moves do not write (the full result-register list left none). Remaining: the eight-slot cap (above).
-
+- 2026-12-03: Merged with master's inlined loops and staged certificate. The staged lemmas (bytes_level_staged.hthr, crates/cli/src/owned/staged.rs) follow the unified framed emission: `Body::emit_by_seq_of`, `Body::emit_by_branch_of` and `Body::emit_by_loop_of` are framed (a branch and a loop after the moves heading them), `Body::staged` is one framed walk, and `emit_whole_of` / `staged_framed` are gone. `scan` certifies on the merge. `wide24` (one bounds test, its loads in the arm) now spills in that arm and is refused at the frame ("it needs 10 slots … past the 8 a routine has"), no longer for want of a register in the arm ([[owned-wide-guarded-reads-cost]]).
