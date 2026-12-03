@@ -122,7 +122,7 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
 theorem cat_checked(): owned::check_prog_ok(cat::schema, cat::program, [True, True, True]) = True { cat::checked }
 theorem cat_placed(): owned::place_prog_ok(cat::schema, cat::program) = True { cat::placed }
 // Its lowering (`lowers`) is past one `refl`'s kernel budget, as its
-// compile-owned certificate is (issues/compile-owned-certificate-fuel-io.md).
+// compile-owned certificate is (issues/compile-owned-certificate-fuel.md).
 // Both chunks, read one at a time and written, then the end of the input.
 theorem cat_runs(): returns(cat::schema, cat::program, 16, [block(0), word(0), block(1), word(4), word(4)], [Nil, zeros(4)], piped())
     = Some(Returned([word(0)], [b(104), b(105), b(33)])) { refl }

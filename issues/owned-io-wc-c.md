@@ -14,8 +14,9 @@ examples/owned-native/filters.hthr has `cat` and `untab` and not it.
 What it ran into, each tried in a scratch module:
 
 - No division: the decimal digits come from subtracting powers of ten;
-  helpers (`pow10`, `digit_at`) are callees, which do not place
-  ([[owned-callees-not-in-program]]), and a loop nested in a `while` fails
+  helpers (`pow10`, `digit_at`) are callees (tried before callees were
+  spliced; a `&mut` one is reflected per use, [[owned-callees-not-in-program]]),
+  and a loop nested in a `while` fails
   in the reflector, so the speller is one phase-merged loop.
 - A words-only loop after the counting loop cannot read its total
   ([[owned-steps-loop-captures]]); making every later loop write the buffer

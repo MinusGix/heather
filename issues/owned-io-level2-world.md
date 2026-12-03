@@ -30,6 +30,6 @@ state its trace against the source.
 
 ## The I/O round's other follow-ups
 
-[[compile-owned-certificate-fuel-io]], [[owned-io-if-prop-sees-pure-answer]],
+[[compile-owned-certificate-fuel]], [[owned-io-if-prop-sees-pure-answer]],
 [[owned-mut-word-loop-state]], [[owned-callees-not-in-program]],
 [[owned-io-wc-c]], [[owned-io-fresh-buffers]], [[owned-io-argv]].

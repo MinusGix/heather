@@ -10,7 +10,7 @@
 //     printf 'a\tb\n' | ./cat
 //
 // `echo_once`'s ELF is certified; the loops' certificates outrun the
-// kernel's budget today (issues/compile-owned-certificate-fuel-io.md), so
+// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
 // those are built `--no-certify`: their bytes are the untrusted
 // evaluator's reading of the same lowering.
 //

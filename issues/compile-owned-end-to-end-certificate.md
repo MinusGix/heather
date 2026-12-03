@@ -43,4 +43,4 @@ machine's, and `native_owned.rs` asserts it.
 
 ## Log
 - 2026-12-03: The certificate states `<p>_end_to_end` (`ProgSpec`, `spec_end_to_end` in placement_sound.hthr) at the certified bytes, conditional on a specification; `native_owned.rs` pins it. Found the three obstructions above while trying to build a specification for the customer kernels (none of placement_sound_tests, placement_tests or owned_customers_tests discharges `prog_checked` for a concrete program either). Also found [[owned-nth-unwrap-or-unchecked-read]].
-- 2026-12-03: The I/O filters' certificates (cat, untab) run out of kernel fuel at `<p>_lowered`: [[compile-owned-certificate-fuel-io]].
+- 2026-12-03: Multi-routine programs (axpy, scale_add) are past the certificate's fuel; staging it by routine is [[compile-owned-certificate-fuel]], which this composition would build on. A program `owned::place_program` trims (placement_trim.hthr, a loop past eight words) is not `place`'s answer, so `<p>_end_to_end`'s `hplace` cannot hold for it: a trimmed program needs a refinement lemma from `place`'s program to the trimmed one before it composes.
