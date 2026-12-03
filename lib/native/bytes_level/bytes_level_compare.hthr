@@ -445,7 +445,7 @@ fn Routine::refused(self r: Routine, prog: Prog, k, bound: Nat, placement: List<
         Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
             None => [21],
             Some(file) => {
-                let asked = placement_slots(placement);
+                let asked = r.asked(placement);
                 let saves = placement_saves(placement);
                 let spare = ids_past(used);
                 let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);

@@ -317,6 +317,19 @@ fn frame_moves(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat
     }
 }
 
+// The words a placement's frame-slot moves reach: one past the highest
+// slot any names. A routine that makes no call asks this much frame.
+fn frame_need(placement: List<Place>) → Nat {
+    match placement {
+        Nil => 0,
+        Cons(place, rest) => match place {
+            Slot(k, _, _) => (k + 1).max(frame_need(rest)),
+            Into(_) => frame_need(rest), Folded => frame_need(rest), Saving(_) => frame_need(rest), CallSlots(_) => frame_need(rest),
+            Spilling(_) => frame_need(rest), Short(_) => frame_need(rest),
+        },
+    }
+}
+
 // What moves prove: from the file and frame map before to the ones after,
 // whatever facts ride along, at any heap and world.
 fn FrameMoves<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat,
