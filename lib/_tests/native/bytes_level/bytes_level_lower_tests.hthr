@@ -10,6 +10,7 @@
 import bytes_memory;
 import bytes_level;
 import bytes_level_lower;
+import bytes_level_frame;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -46,6 +47,22 @@ theorem no_callees<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spa
     λ f below args heap io a never => false_elim(never)
 }
 
+// A region's code from the routine's frame at `d`, of no slots, its theorem
+// `Body::emit_emits` from the empty frame map (`framed_emits_now`).
+theorem region_code<M>(body: Body, shallow: body.FitsBy(CallGuards::none().at, CallGuards::none().rooms, 0, 0), deeply: body.Fits(λ (_: Nat) => 0, 0, 0),
+    site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0), file: File, placement: List<Place>, before, after: Now):
+    MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, file, body.Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
+        body.emit(0, 0, [], 0, 0, Start, file, placement, 0)) {
+    framed_emits_now<M>(0, site, stack, spans, c, values, d, 0, s0, Start, file, body.Holds(spans, blocks, values, no_answers(), 0, before, after), before,
+        after, body.emit_by(CallGuards::none(), 0, 0, [], 0, 0, Start, file, [], placement, 0),
+        body.emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
+            λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d,
+            s0, frame, λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
+            λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], shallow, deeply, values, Start, file, [], placement, 0, before, after))
+}
+
 fn lowers(body: Body, placement: List<Place>) → Bool { lowered(body, placement).is_some() }
 
 // ---------------------------------------------------------------------------
@@ -59,14 +76,12 @@ theorem cells_lowers(): lowers(cells_body(), into([Rax, Rax, Rcx])) = True { ref
 
 theorem cells_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, two_in(), cells_body().Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
         lowered(cells_body(), into([Rax, Rax, Rcx]))) {
-    cells_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, two_in(), into([Rax, Rax, Rcx]), 0,
-        before, after)
+    region_code<M>(cells_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, two_in(), into([Rax, Rax, Rcx]), before,
+        after)
 }
 
 // Control: the reference's load put where the reference it reads through
@@ -89,14 +104,12 @@ theorem fill_lowers(): lowers(fill_body(), into([Rax, Rax, Rcx, Rdx, R8, R8])) =
 
 theorem fill_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, two_in(), fill_body().Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
         lowered(fill_body(), into([Rax, Rax, Rcx, Rdx, R8, R8]))) {
-    fill_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, two_in(),
-        into([Rax, Rax, Rcx, Rdx, R8, R8]), 0, before, after)
+    region_code<M>(fill_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, two_in(), into([Rax, Rax, Rcx, Rdx, R8, R8]), before,
+        after)
 }
 
 // ---------------------------------------------------------------------------
@@ -141,14 +154,12 @@ theorem swap_store_lowers(): lowers_in(swap_store_body(), into([Rax, Rcx, Rcx]))
 
 theorem swap_store_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, ref_words_in(), swap_store_body().Holds(spans, blocks, values, no_answers(), 0, before, after),
         before, after, lowered_in(swap_store_body(), into([Rax, Rcx, Rcx]))) {
-    swap_store_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, ref_words_in(), into([Rax, Rcx, Rcx]), 0,
-        before, after)
+    region_code<M>(swap_store_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, ref_words_in(), into([Rax, Rcx, Rcx]), before,
+        after)
 }
 
 fn load_swap_body() → Body { Leaf([Offset(3, 0, 2), Load(4, 32, 4, 3), Compute(ByteSwap(32, 5, 4))]) }
@@ -161,14 +172,12 @@ theorem load_swap_lowers(): lowers_in(load_swap_body(), into([Rcx, Rax, Rax])) =
 
 theorem load_swap_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, ref_words_in(), load_swap_body().Holds(spans, blocks, values, no_answers(), 0, before, after),
         before, after, lowered_in(load_swap_body(), into([Rcx, Rax, Rax]))) {
-    load_swap_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, ref_words_in(), into([Rcx, Rax, Rax]), 0,
-        before, after)
+    region_code<M>(load_swap_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, ref_words_in(), into([Rcx, Rax, Rax]), before,
+        after)
 }
 
 // Control: the same store from the 64-bit view. The swap's result is held
@@ -198,14 +207,12 @@ theorem larger_lowers(): lowers(larger_body(), into([Rax, Rcx, Rdx, Rax, Rax])) 
 
 theorem larger_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), values: Valuation(), d: Nat,
-    s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, two_in(), larger_body().Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
         lowered(larger_body(), into([Rax, Rcx, Rdx, Rax, Rax]))) {
-    larger_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨trivial, ⟨trivial, trivial⟩⟩, values, Start, two_in(),
-        into([Rax, Rcx, Rdx, Rax, Rax]), 0, before, after)
+    region_code<M>(larger_body(), ⟨trivial, ⟨trivial, trivial⟩⟩, ⟨trivial, ⟨trivial, trivial⟩⟩, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, two_in(), into([Rax, Rcx, Rdx, Rax, Rax]), before,
+        after)
 }
 
 // ---------------------------------------------------------------------------
@@ -263,23 +270,21 @@ fn after_slots(o: Option<Emitted>) → Option<List<Option<Held>>> {
 theorem write_forgets(): after_slots(lowered(write_body(), [])) = Some([Some(Held(2, Word)), None, None]) { refl }
 
 theorem write_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),     values: Valuation(), d: Nat, s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),     values: Valuation(), d: Nat, s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, two_in(), write_body().Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
         lowered(write_body(), [])) {
-    write_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, two_in(), [], 0, before, after)
+    region_code<M>(write_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, two_in(), [], before,
+        after)
 }
 
 theorem read_code<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),     values: Valuation(), d: Nat, s0: MachineState<M>, c: Ceiling<M>, before, after: Now):
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans),     values: Valuation(), d: Nat, s0: MachineState<M>, c: Ceiling<M>, frame: stack.BodyFrame(top, 0, d, 0, d, s0),
+    before, after: Now):
     MayEmitNow<M>(0, site, stack, spans, c, values, d, s0, Start, two_in(), read_body().Holds(spans, blocks, values, no_answers(), 0, before, after), before, after,
         lowered(read_body(), [])) {
-    read_body().emit_emits<M>(CallGuards::none(), 0, 0, site, laid, stack, top, spans, loan, blocks, lent, 0, 0, λ (_: Nat) => 0, 0, no_answers(),
-        λ _ _ _ _ _ never => false_elim(never), False, λ (_: Nat) (_: Nat) (_: Running<M, Io>) => False, no_callees<M>(site, stack, spans, top), c, 0, d, d,
-        s0, λ calls => false_elim(calls), λ never => false_elim(never), λ _ never => absurd(never), λ _ never => absurd(never), λ _ never => absurd(never),
-        λ callee below => false_elim(Nat::not_succ_le_zero(callee, below)), [], trivial, trivial, values, Start, two_in(), [], 0, before, after)
+    region_code<M>(read_body(), trivial, trivial, site, laid, stack, top, spans, loan, blocks, lent, values, d, s0, c, frame, two_in(), [], before,
+        after)
 }
 
 theorem unheld_sys_refused(): lowers(Sys(Write(5, 1, 0, 2)), []) = False { refl }

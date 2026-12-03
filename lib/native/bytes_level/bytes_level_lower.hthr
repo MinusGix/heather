@@ -3265,62 +3265,85 @@ theorem guarded_call_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.progr
     }
 }
 
-// A region's code: a leaf's nodes; a sequence's parts one after the other;
-// a branch as FunctionIR's conditional (the test of its bit, or of the
-// comparison the file knows it to be, the first arm, a jump to the join,
-// the second arm, the join, where only what both arms' files agree on
-// survives: `File::branch_test`, `File::meet`); a call as FunctionIR's,
-// lending no buffers, of a routine below `bound`, its frame's `slots`
-// call slots. `short` names the labels whose jumps take their short form.
-fn Body::emit_by(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) →
-    Option<Emitted> {
-    match body {
-        Leaf(instrs) => emit_instrs(saves, prog, file, instrs, placement, names),
-        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) {
-            None => None,
-            Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
+// A region's code is `Body::emit_by` (bytes_level_frame), at the frame;
+// these are its nodes' pieces. A call's code: FunctionIR's call, lending no
+// buffers, of a routine below `bound`, its frame's `slots` call slots,
+// behind the guard where `g` lists its callee.
+fn emit_call_by(g: CallGuards, slots: Nat, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>, spare: Nat, placement: List<Place>,
+    names, bound: Nat) → Option<Emitted> {
+    match g.guards(callee) {
+        False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []),
+        True => match g.need(callee).leb(guard_most()) {
+            False => None,
+            True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
+                call_also(results), placement, names, bound, [], []),
         },
-        Branch(condition, yes, no) => match file.branch_test(condition) {
-            None => None,
-            Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                file.know(Truth(condition)), placement, names + 2) {
-                None => None,
-                Some(left) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                    file.know(Falsity(condition)), left.placement, left.names) {
-                    None => None,
-                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                },
-            },
-        },
-        Call(callee, arguments, results) => match g.guards(callee) {
-            False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
-                [], []),
-            True => match g.need(callee).leb(guard_most()) {
-                False => None,
-                True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
-                    call_also(results), placement, names, bound, [], []),
-            },
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) => match state_registers(placement, typed_ids(parameters).len()) {
-            None => None,
-            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => None,
-                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                },
-            },
-        },
-        Sys(call) => emit_sys(saves, prog, file, call, placement, names),
-        Exit(status) => emit_exit(prog, file, status, placement, names),
     }
 }
 
-// The emission with no guard: every program with no cycle, and every
-// lemma about a region that calls no routine of its own cycle.
-fn Body::emit(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat) →
-    Option<Emitted> {
-    body.emit_by(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names)
+// A loop's code: the state's registers off the placement, the entry's
+// moves, the pass from the head (`pass_of`, its body's emission), the
+// close (`Emitted::plain_close`).
+fn emit_loop_by(pass_of: Prog → File → List<Place> → Option<Emitted>, saves: Nat, prog: Prog, file: File, inputs, parameters: List<Typed>, exit: Nat,
+    next, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>) → Option<Emitted> {
+    match state_registers(placement, typed_ids(parameters).len()) {
+        None => None,
+        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+            None => None,
+            Some(entry) => match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) {
+                None => None,
+                Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+            },
+        },
+    }
+}
+
+// Two passes that agree everywhere give one loop.
+theorem emit_loop_by_ext(pass_a, pass_b: Prog → File → List<Place> → Option<Emitted>,
+    same: (start: Prog) → (head: File) → (rest: List<Place>) → pass_a(start, head, rest) = pass_b(start, head, rest), saves: Nat, prog: Prog, file: File,
+    inputs, parameters: List<Typed>, exit: Nat, next, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
+    emit_loop_by(pass_a, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short) =
+        emit_loop_by(pass_b, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short) {
+    match state_registers(placement, typed_ids(parameters).len()) as λ o => (match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ _ => Option<Emitted> {
+            None => None,
+            Some(entry) => match pass_a(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ _ => Option<Emitted> {
+                None => None,
+                Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+            },
+        },
+    }) = (match o as λ _ => Option<Emitted> {
+        None => None,
+        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ _ => Option<Emitted> {
+            None => None,
+            Some(entry) => match pass_b(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ _ => Option<Emitted> {
+                None => None,
+                Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+            },
+        },
+    }) {
+        None => refl,
+        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ e => (match e as λ _ => Option<Emitted> {
+            None => None,
+            Some(entry) => match pass_a(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ _ => Option<Emitted> {
+                None => None,
+                Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+            },
+        }) = (match e as λ _ => Option<Emitted> {
+            None => None,
+            Some(entry) => match pass_b(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ _ => Option<Emitted> {
+                None => None,
+                Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+            },
+        }) {
+            None => refl,
+            Some(entry) => cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> {
+                    None => None,
+                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+                }, same(plain_head(prog, entry.code, names), entry.head, taken.rest)),
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3832,27 +3855,18 @@ theorem plain_close_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
     })(λ v => move_outputs_keeps<M>(v, nexts, pass.file, registers))
 }
 
-// The loop's code, as `Body::emit` checks it, from its body's emission at
-// every valuation (`inner_emits`, the region theorem at the pass's).
-theorem loop_heap_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, c: Ceiling<M>, g: CallGuards, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), values: Valuation(), spare, w: Nat, s0: MachineState<M>, short: List<Nat>, bound: Nat,
-    inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat,
-    before, after: Now,
+// The loop's code, as `emit_loop_by` checks it, from its pass's emission
+// at every valuation (`inner_emits`, the region theorem at the pass's).
+theorem loop_by_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, c: Ceiling<M>, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), values: Valuation(), spare, w: Nat,
+    s0: MachineState<M>, short: List<Nat>, pass_of: Prog → File → List<Place> → Option<Emitted>, inputs, parameters: List<Typed>, inner: Body, exit: Nat,
+    next, outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat, before, after: Now,
     inner_emits: (start: Prog) → (head: File) → (rest: List<Place>) → (v: Valuation()) → (from, to: Now) →
         MayEmitNow<M>(saves, site, stack, spans, c, v, w, s0, start, head, inner.Holds(spans, blocks, v, answers, spare, from, to), from, to,
-            inner.emit_by(g, saves, slots, short, bound, spare, start, head, rest, names + 4))):
+            pass_of(start, head, rest))):
     MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
         Body::Loop(inputs, parameters, inner, exit, next, outputs).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-        match state_registers(placement, typed_ids(parameters).len()) {
-            None => None,
-            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => None,
-                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                },
-            },
-        }) {
+        emit_loop_by(pass_of, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short)) {
     let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to);
     let facts = Body::Loop(inputs, parameters, inner, exit, next, outputs).Holds(spans, blocks, values, answers, spare, before, after);
     match state_registers(placement, typed_ids(parameters).len()) as λ o => MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts,
@@ -3860,7 +3874,7 @@ theorem loop_heap_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.
                 None => None,
                 Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
                     None => None,
-                    Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
+                    Some(entry) => match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) {
                         None => None,
                         Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
                     },
@@ -3871,14 +3885,13 @@ theorem loop_heap_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.
             MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers, e) →
             MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, match e {
                 None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
+                Some(entry) => match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) {
                     None => None,
                     Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
                 },
             }) {
             None => λ _ => trivial,
-            Some(entry) => λ entry_ok => (match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest,
-                    names + 4) as λ e =>
+            Some(entry) => λ entry_ok => (match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ e =>
                 ((v: Valuation()) → (from, to: Now) → MayEmitNow<M>(saves, site, stack, spans, c, v, w, s0, plain_head(prog, entry.code, names), entry.head,
                     Pass(v, from, to), from, to, e)) →
                 MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, match e {
@@ -3894,69 +3907,6 @@ theorem loop_heap_emits<M>(saves, slots: Nat, site: Site<M>, laid: site.program.
     }
 }
 
-// The branch: the generic conditional (`branch_emits_by`), the bit picking
-// the arm's facts, both arms at the ceiling.
-theorem branch_heap_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, c: Ceiling<M>, blocks: Blocks, values: Valuation(), answers: RoutineAnswers(), spare: Nat, d: Nat, s0: MachineState<M>, prog: Prog,
-    file: File, condition: Nat, yes, no: Body, before, after: Now, tested: Tested(file, condition), names: Nat, short: List<Nat>, left, right: Emitted,
-    yes_emits: EmitsNow<M>(saves, site, stack, spans, c, values, d, s0, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-        file.know(Truth(condition)), yes.Holds(spans, blocks, values, answers, spare, before, after), before, after, left),
-    no_emits: EmitsNow<M>(saves, site, stack, spans, c, values, d, s0, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-        file.know(Falsity(condition)), no.Holds(spans, blocks, values, answers, spare, before, after), before, after, right)):
-    EmitsNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
-        Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after),
-        before, after, Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)) {
-    let picked = λ (b: Bool) => match b {
-        True => yes.Holds(spans, blocks, values, answers, spare, before, after),
-        False => no.Holds(spans, blocks, values, answers, spare, before, after),
-    };
-    let bit = values(1, condition).head_bit();
-    branch_emits_claim<M, Now, Io>(saves, site, laid, stack, spans, now_in<M>(site.data, spans), NowWorld(), site.ceiling(stack, c),
-        c.count(), 0, values, d, s0, prog, file, condition, picked(bit) ∧ c.Under(after),
-        yes.Holds(spans, blocks, values, answers, spare, before, after) ∧ c.Under(after),
-        no.Holds(spans, blocks, values, answers, spare, before, after) ∧ c.Under(after), before, after,
-        tested, names, short, left, right, yes_emits, no_emits,
-        λ h clear => ⟨j(function_ir_lower_calls::not_false(bit, clear), λ b _ => picked(b), h.left), h.right⟩,
-        λ h set => ⟨j(function_ir_lower_calls::not_true(bit, set), λ b _ => picked(b), h.left), h.right⟩)
-}
-
-// A sequence: its parts through a state between, each at the ceiling, the
-// first's world after under it because the rest's extends it (`grows`),
-// `may_emit_claim_seq` cited as stated, and the sum read back to the
-// ceiling (`emits_now_ceiling`).
-theorem may_emit_now_seq<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, First, Rest: Now → Type, before, after: Now, done: Emitted,
-    grows: (mid: Now) → Rest(mid) → Extends(after.io.past, mid.io.past),
-    first_emits: (mid: Now) → EmitsNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file, First(mid), before, mid, done), out: Option<Emitted>,
-    rest_emits: (mid: Now) → MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, done.prog, done.file, Rest(mid), mid, after, out)):
-    MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
-        Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, after, out) {
-    let k = c.count();
-    let mem = now_in<M>(site.data, spans);
-    let kernel = site.ceiling(stack, c);
-    let First2 = λ (mid: Now) => First(mid) ∧ (Rest(mid) ∧ c.Under(after));
-    let Rest2 = λ (mid: Now) => Rest(mid) ∧ c.Under(after);
-    let first2 = λ (mid: Now) => emits_claim_weaken<M, Now, Io>(saves, site, stack, spans, mem, NowWorld(), kernel, k, 0, values, d, s0, prog, file,
-        First(mid) ∧ c.Under(mid), First2(mid), λ h => ⟨h.left, c.under_extends(after, mid, h.right.right, grows(mid, h.right.left))⟩, before, mid, done,
-        first_emits(mid));
-    (match out as λ o => ((mid: Now) → MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, done.prog, done.file, Rest(mid), mid, after, o)) →
-        MayEmitNow<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
-            Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, after, o) {
-        None => λ _ => trivial,
-        Some(e) => λ rest => {
-            let both = may_emit_claim_seq<M, Now, Io>(saves, site, stack, spans, mem, NowWorld(), kernel, k, 0, k, 0, values, d, s0, prog, file, First2, Rest2,
-                before, after, done, first2, Some(e), rest);
-            emits_now_ceiling<M>(saves, site, stack, spans, c, values, d, s0, prog, file,
-                Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, after, e, k + k,
-                emits_claim_weaken<M, Now, Io>(saves, site, stack, spans, mem, NowWorld(), kernel, k + k, 0 + 0, values, d, s0, prog, file,
-                    Exists<Now>(λ (mid: Now) => First2(mid) ∧ Rest2(mid)),
-                    Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)) ∧ c.Under(after),
-                    λ h => Exists(h.left.witness, ⟨⟨h.left.proof.left.left, ⟨h.left.proof.left.right, h.right⟩⟩, ⟨h.left.proof.left.right, h.right⟩⟩),
-                    before, after, e, both))
-        },
-    })(rest_emits)
-}
-
 // The frame a region's body runs in: FunctionIR's `Stack::CallFrame`
 // without a call's 24 bytes, which each call has from its own room (an
 // unguarded call's from the table, a guarded call's from its guard).
@@ -3968,166 +3918,61 @@ fn Stack::BodyFrame<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self 
 // The program's stop, laid out at the guards' label.
 record StopLaid<M>(site: Site<M>, stop: Nat) { name: Nat, named: stop = name + 1, before: Prog, within: before.stopped_at(stop).Within(site.program) }
 
-// A region's code meets its meaning at the ceiling `c`, for every heap
-// and world before and after: its calls against their callees' claims
-// (`callees`, each callee's escape the region's by `carries`), its frame
-// at `d` with `slots` call slots below it where it calls
-// (`Stack::BodyFrame`), the body's own offset `w`; a guarded call's guard
-// reads the floor (`floor`) and jumps to the stop (`stopping`), where the
-// region's escape holds (`spent`).
-theorem Body::emit_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
-    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
-    lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers), floored: Bool,
+// A call's code meets its meaning, at the ceiling `c`: unguarded,
+// FunctionIR's call from the room the table gives it (`call_now_emits`);
+// guarded, behind its guard (`guarded_call_emits`), the stop's escape the
+// region's (`spent`). Its frame at `d` with `slots` call slots below the
+// body's offset (`Stack::BodyFrame`); `carries` reads the callee's escape.
+theorem call_by_emits<M>(g: CallGuards, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, bound,
+    avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers), floored: Bool,
     spends: Nat → Nat → Running<M, Io> → Type,
-    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>, spare: Nat, d, w: Nat, s0: MachineState<M>,
-    framing: body.calls().IsTrue() → stack.BodyFrame(top, avail, d, slots, w, s0),
+    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>, spare, d: Nat, s0: MachineState<M>,
+    frame: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
     floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
         callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
     carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
-    short: List<Nat>):
-    body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
-    (before, after: Now) →
-    MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, body.Holds(spans, blocks, values, answers, spare, before, after), before, after,
-        body.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
-    match body {
-        Leaf(instrs) => λ shallow deeply values prog file placement names before after =>
-            may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, w, s0, prog, file, InstrsHold(spans, blocks, values, instrs, before.heap, after.heap) ∧
-                (after.io = before.io), before, after, emit_instrs(saves, prog, file, instrs, placement, names),
-                may_emit_linux_of_heap<M>(saves, site, stack, spans, values, w, s0, prog, file, InstrsHold(spans, blocks, values, instrs, before.heap, after.heap),
-                    before, after, emit_instrs(saves, prog, file, instrs, placement, names),
-                    emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, w, s0, instrs, prog, file, placement, names,
-                        before.heap, after.heap))),
-        Seq(first, rest) => λ shallow deeply values prog file placement names before after =>
-            (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) as λ o =>
-                ((mid: Now) → MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                    first.Holds(spans, blocks, values, answers, spare, before, mid), before, mid, o)) →
-                MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                    Body::Seq(first, rest).Holds(spans, blocks, values, answers, spare, before, after), before, after,
-                    match o { None => None, Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names) }) {
-                None => λ _ => trivial,
-                Some(done) => λ first_emits => may_emit_now_seq<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                    λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
-                    λ (mid: Now) => rest.Holds(spans, blocks, values, answers, spare, mid, after),
-                    before, after, done, λ mid h => rest.holds_extends(spans, blocks, answers, grows, spare, values, mid, after, h), first_emits,
-                    rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                    λ mid => Body::emit_emits<M>(rest, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, floored, spends,
-                        callees, c, spare, d, w, s0, λ x => framing(Bool::is_true_or_r(first.calls(), rest.calls(), x)), floor, guarding, stopping, spent, carries, short,
-                        shallow.right, deeply.right, values, done.prog, done.file, done.placement, done.names, mid, after)),
-            })(λ mid => Body::emit_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, floored, spends,
-                callees, c, spare, d, w, s0, λ x => framing(Bool::is_true_or_l(first.calls(), rest.calls(), x)), floor, guarding, stopping, spent, carries, short,
-                shallow.left, deeply.left, values, prog, file, placement, names, before, mid)),
-        Branch(condition, yes, no) => λ shallow deeply values prog file placement names before after =>
-            (match file.branch_test(condition) as λ o => MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                    Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after, match o {
-                        None => None,
-                        Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                            file.know(Truth(condition)), placement, names + 2) {
-                            None => None,
-                            Some(left) => match no.emit_by(g, saves, slots, short, bound, spare,
-                                left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement,
-                                left.names) {
-                                None => None,
-                                Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                    right.names)),
-                            },
-                        },
-                    }) {
-                None => trivial,
-                Some(tested) => {
-                    let yes_prog = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
-                    (match yes.emit_by(g, saves, slots, short, bound, spare, yes_prog, file.know(Truth(condition)), placement, names + 2) as λ o =>
-                        MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, yes_prog, file.know(Truth(condition)),
-                            yes.Holds(spans, blocks, values, answers, spare, before, after), before, after, o) →
-                        MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                            Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after, match o {
-                                None => None,
-                                Some(left) => match no.emit_by(g, saves, slots, short, bound, spare,
-                                    left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement,
-                                    left.names) {
-                                    None => None,
-                                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                        right.names)),
-                                },
-                            }) {
-                        None => λ _ => trivial,
-                        Some(left) => λ yes_emits => {
-                            let no_prog = left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2));
-                            (match no.emit_by(g, saves, slots, short, bound, spare, no_prog, file.know(Falsity(condition)), left.placement, left.names) as λ o =>
-                                MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, no_prog, file.know(Falsity(condition)),
-                                    no.Holds(spans, blocks, values, answers, spare, before, after), before, after, o) →
-                                MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                                    Body::Branch(condition, yes, no).Holds(spans, blocks, values, answers, spare, before, after), before, after, match o {
-                                        None => None,
-                                        Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known),
-                                            right.placement, right.names)),
-                                    }) {
-                                None => λ _ => trivial,
-                                Some(right) => λ no_emits => branch_heap_emits<M>(saves, site, laid, stack, spans, c, blocks, values, answers, spare, w, s0, prog,
-                                    file, condition, yes, no, before, after, tested, names, short, left, right, yes_emits, no_emits),
-                            })(Body::emit_emits<M>(no, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, floored, spends,
-                                callees, c, spare, d, w, s0, λ x => framing(Bool::is_true_or_r(yes.calls(), no.calls(), x)), floor, guarding, stopping, spent, carries,
-                                short, shallow.right, deeply.right, values, no_prog, file.know(Falsity(condition)), left.placement, left.names, before, after))
-                        },
-                    })(Body::emit_emits<M>(yes, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, floored, spends,
-                        callees, c, spare, d, w, s0, λ x => framing(Bool::is_true_or_l(yes.calls(), no.calls(), x)), floor, guarding, stopping, spent, carries, short,
-                        shallow.left, deeply.left, values, yes_prog, file.know(Truth(condition)), placement, names + 2, before, after))
-                },
-            }),
-        Call(callee, arguments, results) => λ shallow deeply values prog file placement names before after => {
-            let frame = framing(trivial);
-            let facts = Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after);
-            let unguarded = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
-                bound, [], []);
-            j(frame.right.right.left, λ x _ => MayEmitNow<M>(saves, site, stack, spans, c, values, x, s0, prog, file, facts, before, after,
-                    Body::Call(callee, arguments, results).emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names)),
-                (match among(g.at, callee) as λ b => among(g.at, callee) = b → (match b as λ _ => Type { True => True, False => g.rooms(callee) + 24 <= avail }) →
-                    MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file, facts, before, after, match b as λ _ => Option<Emitted> {
-                        False => unguarded,
-                        True => match g.need(callee).leb(guard_most()) {
-                            False => None,
-                            True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
-                                call_also(results), placement, names, bound, [], []),
-                        },
-                    }) {
-                    False => λ _ fit => call_now_emits<M>(saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, avail, answers, floored, spends, callees,
-                        c, blocks, values, spare, d, s0, frame.left, floor, frame.right.left, frame.right.right.right.left, frame.right.right.right.right, prog, file,
-                        callee, arguments, results, fit, λ below2 => carries(callee, below2, deeply(below2)), placement, names, before, after),
-                    True => λ guarded _ => match ok: g.need(callee).leb(guard_most()) {
-                        False => trivial,
-                        True => {
-                            let laid_stop = stopping(callee, guarded);
-                            j(sym(laid_stop.named), λ s _ => MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file, facts, before,
-                                    after, file.emit_call(slots, prog.guarded(g.need(callee), s), callee, typed_ids(arguments), call_result(results, spare),
-                                        call_also(results), placement, names, bound, [], [])),
-                                guarded_call_emits<M>(saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, answers, grows, floored, spends, callees, c,
-                                    blocks, values, spare, d, s0, frame.left, floor(guarding(callee, guarded)), frame.right.right.right.left, frame.right.right.right.right, prog, file,
-                                    callee, arguments, results, laid_stop.name, laid_stop.before,
-                                    j(laid_stop.named, λ s _ => laid_stop.before.stopped_at(s).Within(site.program), laid_stop.within),
-                                    g.need(callee).leb_sound(guard_most(), is_true_of_eq(g.need(callee).leb(guard_most()), ok)), before, after,
-                                    λ below args a answered short2 => spent(callee, guarded, args, before.heap, before.io, a, answered, below, deeply(below), short2),
-                                    λ below2 => carries(callee, below2, deeply(below2)), placement, names))
-                        },
-                    },
-                })(refl, shallow))
+    callee: Nat, arguments, results: List<Typed>, shallow: Body::Call(callee, arguments, results).FitsBy(g.at, g.rooms, bound, avail),
+    deeply: Body::Call(callee, arguments, results).Fits(deep, bound, deep_avail), values: Valuation(), prog: Prog, file: File, placement: List<Place>,
+    names: Nat, before, after: Now):
+    MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file,
+        Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after), before, after,
+        emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound)) {
+    let facts = Body::Call(callee, arguments, results).Holds(spans, blocks, values, answers, spare, before, after);
+    let unguarded = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+        bound, [], []);
+    (match among(g.at, callee) as λ b => among(g.at, callee) = b → (match b as λ _ => Type { True => True, False => g.rooms(callee) + 24 <= avail }) →
+        MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file, facts, before, after, match b as λ _ => Option<Emitted> {
+            False => unguarded,
+            True => match g.need(callee).leb(guard_most()) {
+                False => None,
+                True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
+                    call_also(results), placement, names, bound, [], []),
+            },
+        }) {
+        False => λ _ fit => call_now_emits<M>(saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, avail, answers, floored, spends, callees,
+            c, blocks, values, spare, d, s0, frame.left, floor, frame.right.left, frame.right.right.right.left, frame.right.right.right.right, prog, file,
+            callee, arguments, results, fit, λ below2 => carries(callee, below2, deeply(below2)), placement, names, before, after),
+        True => λ guarded _ => match ok: g.need(callee).leb(guard_most()) {
+            False => trivial,
+            True => {
+                let laid_stop = stopping(callee, guarded);
+                j(sym(laid_stop.named), λ s _ => MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, s0, prog, file, facts, before,
+                        after, file.emit_call(slots, prog.guarded(g.need(callee), s), callee, typed_ids(arguments), call_result(results, spare),
+                            call_also(results), placement, names, bound, [], [])),
+                    guarded_call_emits<M>(saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, answers, grows, floored, spends, callees, c,
+                        blocks, values, spare, d, s0, frame.left, floor(guarding(callee, guarded)), frame.right.right.right.left, frame.right.right.right.right, prog, file,
+                        callee, arguments, results, laid_stop.name, laid_stop.before,
+                        j(laid_stop.named, λ s _ => laid_stop.before.stopped_at(s).Within(site.program), laid_stop.within),
+                        g.need(callee).leb_sound(guard_most(), is_true_of_eq(g.need(callee).leb(guard_most()), ok)), before, after,
+                        λ below args a answered short2 => spent(callee, guarded, args, before.heap, before.io, a, answered, below, deeply(below), short2),
+                        λ below2 => carries(callee, below2, deeply(below2)), placement, names))
+            },
         },
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file placement names before after =>
-            loop_heap_emits<M>(saves, slots, site, laid, stack, spans, c, g, blocks, answers, grows, values, spare, w, s0, short, bound, inputs, parameters,
-                inner, exit, next, outputs, prog, file, placement, names, before, after,
-                λ start head rest v from to => Body::emit_emits<M>(inner, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                    answers, grows, floored, spends, callees, c, spare, d, w, s0, framing, floor, guarding, stopping, spent, carries, short, shallow, deeply, v, start, head, rest,
-                    names + 4, from, to)),
-        Sys(call) => λ shallow deeply values prog file placement names before after =>
-            may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, w, s0, prog, file, call.Lands(spans, blocks, values, before, after), before, after,
-                emit_sys(saves, prog, file, call, placement, names),
-                sys_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, w, s0, prog, file, call, placement, names, before, after)),
-        Exit(status) => λ shallow deeply values prog file placement names before after =>
-            may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, w, s0, prog, file, False, before, after,
-                emit_exit(prog, file, status, placement, names),
-                emit_exit_emits<M>(saves, site, stack, spans, values, w, s0, prog, file, status, placement, names, before, after)),
-    }
+    })(refl, shallow)
 }
 
 // A run stopped at `x` from a world: the stop's world extends it. Of the
@@ -4459,17 +4304,29 @@ theorem guarded_call_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slot
     }
 }
 
+// What a region's code proves of a run stopped at `x`, at a state `S` with
+// its clause `Mem` and world `World`: `StopsHeap` at `Now`.
+fn StopsBy<M, S>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    Mem: S → M → Type, World: S → Io → Type, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: S,
+    least: Nat, out: Emitted) → Type {
+    prog.Within(out.prog) ∧ (out.prog.Within(site.program) →
+        site.Claims(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, prog_len(prog),
+            λ (r: Running<M, Io>) => ((file.Represents(values, r.state.gprs) ∧ facts) ∧ stack.TrailedBy(saves, spans, Mem, d, s0, before, r.state)) ∧
+                World(before, r.io),
+            x.Reached(site, stack)))
+}
+
 // A branch stopped: the test, then the arm its bit picks, stopped.
-theorem branch_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, condition: Nat, Yes, No: Type, before: Now, least: Nat,
+theorem branch_stops_by<M, S>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, Mem: S → M → Type, World: S → Io → Type, values: Valuation(), d: Nat, s0: MachineState<M>, prog: Prog, file: File, condition: Nat, Yes, No: Type, before: S, least: Nat,
     tested: Tested(file, condition), names: Nat, short: List<Nat>, left, right: Emitted,
-    yes_goes: StopsHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+    yes_goes: StopsBy<M, S>(x, esc, saves, site, stack, spans, Mem, World, values, d, s0, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
         file.know(Truth(condition)), Yes, before, least, left),
-    no_goes: StopsHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
+    no_goes: StopsBy<M, S>(x, esc, saves, site, stack, spans, Mem, World, values, d, s0, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
         file.know(Falsity(condition)), No, before, least, right),
     left_within: prog.branched_by(tested.test, names + 1, shorts(short, names + 1)).Within(left.prog),
     right_within: left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)).Within(right.prog)):
-    StopsHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, match values(1, condition).head_bit() { True => Yes, False => No }, before, least,
+    StopsBy<M, S>(x, esc, saves, site, stack, spans, Mem, World, values, d, s0, prog, file, match values(1, condition).head_bit() { True => Yes, False => No }, before, least,
         Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)) {
     let test = tested.test;
     let else_name = names + 1;
@@ -4485,7 +4342,7 @@ theorem branch_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
         prog.within_step(left.prog, 0, jmp_item(short_jmp, join_name), Prog::within_trans(to_branch, left_within)));
     let picked = λ (b: Bool) => match b { True => Yes, False => No };
     let pre = λ (g: Gprs) (m: M) (w: Io) => ((file.Represents(values, g) ∧ picked(values(1, condition).head_bit())) ∧
-        (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, now_in<M>(site.data, spans), d, s0.memory, before, m))) ∧ NowWorld()(before, w);
+        (Kept(body_kept(saves), s0.gprs, g) ∧ stack.TrailBy(spans, Mem, d, s0.memory, before, m))) ∧ World(before, w);
     ⟨prog.within_step(right.prog, join_name, Block([]), Prog::within_trans(to_second, right_within)),
      λ within => {
         let program = site.program;
@@ -4507,7 +4364,7 @@ theorem branch_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
             pre, x.Reached(site, stack),
             site.claims_weaken(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, prog_len(branched),
                 λ (r: Running<M, Io>) => ((file.know(Truth(condition)).Represents(values, r.state.gprs) ∧ Yes) ∧
-                    stack.TrailedBy(saves, spans, now_in<M>(site.data, spans), d, s0, before, r.state)) ∧ NowWorld()(before, r.io),
+                    stack.TrailedBy(saves, spans, Mem, d, s0, before, r.state)) ∧ World(before, r.io),
                 x.Reached(site, stack),
                 λ (r: Running<M, Io>) => pre(r.state.gprs, r.state.memory, r.io) ∧ test.taken(r.state.gprs) = False,
                 x.Reached(site, stack),
@@ -4521,7 +4378,7 @@ theorem branch_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
                 λ t done => done),
             site.claims_weaken(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, prog_len(second),
                 λ (r: Running<M, Io>) => ((file.know(Falsity(condition)).Represents(values, r.state.gprs) ∧ No) ∧
-                    stack.TrailedBy(saves, spans, now_in<M>(site.data, spans), d, s0, before, r.state)) ∧ NowWorld()(before, r.io),
+                    stack.TrailedBy(saves, spans, Mem, d, s0, before, r.state)) ∧ World(before, r.io),
                 x.Reached(site, stack),
                 λ (r: Running<M, Io>) => pre(r.state.gprs, r.state.memory, r.io) ∧ test.taken(r.state.gprs) = True,
                 x.Reached(site, stack),
@@ -4753,30 +4610,21 @@ theorem plain_close_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
     })(λ v => move_outputs_keeps<M>(v, nexts, pass.file, registers))
 }
 
-// The loop's code stopped, as `Body::emit` checks it.
-theorem loop_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    spans: Spans, g: CallGuards, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes),
-    values: Valuation(), spare, w: Nat, s0: MachineState<M>, short: List<Nat>, bound: Nat,
+// The loop's code stopped, as `emit_loop_by` checks it.
+theorem loop_by_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    spans: Spans, blocks: Blocks, answers: RoutineAnswers(), grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes),
+    values: Valuation(), spare, w: Nat, s0: MachineState<M>, short: List<Nat>, pass_of: Prog → File → List<Place> → Option<Emitted>,
     inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, prog: Prog, file: File, placement: List<Place>, names: Nat,
     before: Now, cap: Nat, fuel: Nat, capped: fuel <= cap,
     inner_emits: (start: Prog) → (head: File) → (rest: List<Place>) → (v: Valuation()) → (from, to: Now) →
         MayEmitNow<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0, start, head, inner.Holds(spans, blocks, v, answers, spare, from, to), from, to,
-            inner.emit_by(g, saves, slots, short, bound, spare, start, head, rest, names + 4)),
+            pass_of(start, head, rest)),
     inner_goes: (start: Prog) → (head: File) → (rest: List<Place>) → (v: Valuation()) → (k: Nat) → k <= cap → (from: Now) →
         MayStopHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, start, head, inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from), from, x.least(k),
-            inner.emit_by(g, saves, slots, short, bound, spare, start, head, rest, names + 4))):
+            pass_of(start, head, rest))):
     MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
         Body::Loop(inputs, parameters, inner, exit, next, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
-        match state_registers(placement, typed_ids(parameters).len()) {
-            None => None,
-            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => None,
-                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                },
-            },
-        }) {
+        emit_loop_by(pass_of, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short)) {
     let Pass = λ (v: Valuation()) (from: Now) (to: Now) => inner.Holds(spans, blocks, v, answers, spare, from, to);
     let PassStops = λ (v: Valuation()) (k: Nat) (from: Now) => inner.Stops(spans, blocks, v, answers, goes, x, spare, k, from);
     let facts = Body::Loop(inputs, parameters, inner, exit, next, outputs).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
@@ -4785,7 +4633,7 @@ theorem loop_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
                 None => None,
                 Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
                     None => None,
-                    Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
+                    Some(entry) => match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) {
                         None => None,
                         Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
                     },
@@ -4796,14 +4644,13 @@ theorem loop_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
             MayPlainEntry<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers, e) →
             MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, facts, before, x.least(fuel), match e {
                 None => None,
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
+                Some(entry) => match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) {
                     None => None,
                     Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
                 },
             }) {
             None => λ _ => trivial,
-            Some(entry) => λ entry_ok => (match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest,
-                    names + 4) as λ e =>
+            Some(entry) => λ entry_ok => (match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) as λ e =>
                 ((v: Valuation()) → (from, to: Now) → MayEmitNow<M>(saves, site, stack, spans, x.ceiling(esc), v, w, s0, plain_head(prog, entry.code, names), entry.head,
                     Pass(v, from, to), from, to, e)) →
                 ((v: Valuation()) → (k: Nat) → k <= cap → (from: Now) → MayStopHeap<M>(x, esc, saves, site, stack, spans, v, w, s0, plain_head(prog, entry.code, names),
@@ -4821,58 +4668,6 @@ theorem loop_heap_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves, slots: 
                 λ v k le from => inner_goes(plain_head(prog, entry.code, names), entry.head, taken.rest, v, k, le, from)),
         })(plain_entry_sound<M>(saves, values, file, typed_ids(inputs), typed_ids(parameters), taken.registers)),
     }
-}
-
-// Code whose facts say it cannot be going: only its extent.
-theorem stops_of_absurd<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, Facts: Type, before, after: Now, least: Nat, out: Option<Emitted>,
-    emits: MayEmitLinux<M>(saves, site, stack, spans, values, d, s0, prog, file, Facts, before, after, out)):
-    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, False, before, least, out) {
-    (match out as λ o => MayEmitLinux<M>(saves, site, stack, spans, values, d, s0, prog, file, Facts, before, after, o) →
-        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, False, before, least, o) {
-        None => λ _ => trivial,
-        Some(emitted) => λ em => ⟨em.left, λ within r here resident held => false_elim(held.left.left.right)⟩,
-    })(emits)
-}
-
-// A sequence stopped: its first part stopped, or done and its rest stopped
-// from where the first left it, the count read off the worlds.
-theorem may_stop_seq<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d: Nat,
-    s0: MachineState<M>, prog: Prog, file: File, First: Type, Held, Rest: Now → Type, before: Now, least: Nat, done: Emitted,
-    first_emits: (mid: Now) → EmitsNow<M>(saves, site, stack, spans, x.ceiling(esc), values, d, s0, prog, file, Held(mid), before, mid, done),
-    grows: (mid: Now) → Rest(mid) → Extends(x.world().past, mid.io.past),
-    first_goes: StopsHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, First, before, least, done), out: Option<Emitted>,
-    rest_goes: (mid: Now) → MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, done.prog, done.file, Rest(mid), mid, least, out)):
-    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, First ∨ Exists<Now>(λ (mid: Now) => Held(mid) ∧ Rest(mid)), before, least, out) {
-    let linux = site.ceiling(stack, x.ceiling(esc));
-    (match out as λ o => ((mid: Now) → MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, done.prog, done.file, Rest(mid), mid, least, o)) →
-        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d, s0, prog, file, First ∨ Exists<Now>(λ (mid: Now) => Held(mid) ∧ Rest(mid)), before, least, o) {
-        None => λ _ => trivial,
-        Some(emitted) => λ rest => {
-            let tail: done.prog.Within(emitted.prog) = rest(before).left;
-            ⟨Prog::within_trans(first_goes.left, tail), λ within r here resident held =>
-                match held.left.left.right as λ _ => site.Performs(stack.writes, linux, x.Reached(site, stack), x.ceiling(esc).count(), least, r) {
-                    Inl(going) => first_goes.right(Prog::within_trans(tail, within))(r, here, resident,
-                        ⟨⟨⟨held.left.left.left, going⟩, held.left.right⟩, held.right⟩),
-                    Inr(ex) => {
-                        let mid = ex.witness;
-                        let pre = NowPre<M>(saves, site, stack, spans, values, d, s0, file, Held(mid) ∧ x.ceiling(esc).Under(mid), before);
-                        let both = site.claims_trans(stack.writes, linux, x.ceiling(esc).count(), 0, x.ceiling(esc).count(), least, prog_len(prog),
-                            prog_len(done.prog), pre, NowPre<M>(saves, site, stack, spans, values, d, s0, done.file, Rest(mid), mid), x.Reached(site, stack),
-                            site.claims_weaken(stack.writes, linux, x.ceiling(esc).count(), 0, prog_len(prog), pre,
-                                NowPost<M>(saves, site, stack, spans, values, d, s0, prog_len(done.prog), done.file, mid), pre,
-                                site.Arrived(prog_len(done.prog), NowPre<M>(saves, site, stack, spans, values, d, s0, done.file, Rest(mid), mid)),
-                                first_emits(mid).right(Prog::within_trans(tail, within)), λ u h => h,
-                                λ t arrived => ⟨arrived.left, ⟨⟨⟨arrived.right.left.left, ex.proof.right⟩, arrived.right.left.right⟩, arrived.right.right⟩⟩),
-                            rest(mid).right(within));
-                        site.claims_stop_exact(stack, x, esc, (x.ceiling(esc).count() + x.ceiling(esc).count()) + 0, least, prog_len(prog), pre, before,
-                            λ u h => h.right.left, site.claims_loosen(stack.writes, linux, x.ceiling(esc).count() + x.ceiling(esc).count(), 0 + least, 0, least,
-                                prog_len(prog), pre, x.Reached(site, stack), { omega }, both))(r, here, resident,
-                            ⟨⟨⟨held.left.left.left, ⟨ex.proof.left, grows(mid, ex.proof.right)⟩⟩, held.left.right⟩, held.right⟩)
-                    },
-                }⟩
-        },
-    })(rest_goes)
 }
 
 // Fewer steps claimed.
@@ -4956,187 +4751,62 @@ theorem sys_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Si
     }
 }
 
-// A region's code stopped at `x`: from its start, at the stop's ceiling,
-// the stop's state with at least `x.least` of the fuel its run was given,
-// at most `cap`, the routines it calls stopping with at least
-// `callee_least` from their entries, a CALL being one step more, or spent;
-// an exit by `exit_stops`. Its done parts are `Body::emit_emits` at the
-// same ceiling, their worlds under the stop's (`Body::stops_extends`).
-theorem Body::emit_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Type, g: CallGuards, saves, slots: Nat, site: Site<M>,
-    laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
-    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(),
-    grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes), floored: Bool, spends: Nat → Nat → Running<M, Io> → Type,
-    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), callee_least: Nat,
+// A call's code stopped at `x`: the routines it calls stopping with at
+// least `callee_least` from their entries, a CALL one step more, at least
+// the `x.least` of any fuel up to `cap` (`covered`); or spent.
+theorem call_by_stops<M>(x: Stop, esc: Running<M, Io> → Type, g: CallGuards, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, bound,
+    avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), goes: RoutineStops(), going: GoesExtend(x, goes), floored: Bool,
+    spends: Nat → Nat → Running<M, Io> → Type, callee_least: Nat,
     callees_stop: CalleesStop<M>(x, site, stack, spans, g.rooms, floored, top, bound, goes, callee_least, spends), cap: Nat,
-    covered: x.least(cap) <= 1 + callee_least, spare: Nat, d, w: Nat, s0: MachineState<M>,
-    framing: body.calls().IsTrue() → stack.BodyFrame(top, avail, d, slots, w, s0),
+    covered: x.least(cap) <= 1 + callee_least, spare, d: Nat, s0: MachineState<M>, frame: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
     floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
-    spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
-        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
     spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
         callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
     carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
-    short: List<Nat>):
-    body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
-    (fuel: Nat) → fuel <= cap → (before: Now) →
-    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-        before, x.least(fuel), body.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
-    let c = x.ceiling(esc);
-    match body {
-        Leaf(instrs) => λ shallow deeply values prog file placement names fuel capped before =>
-            stops_of_absurd<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                InstrsHold(spans, blocks, values, instrs, before.heap, before.heap) ∧ (before.io = before.io), before, before, x.least(fuel),
-                emit_instrs(saves, prog, file, instrs, placement, names),
-                may_emit_linux_of_heap<M>(saves, site, stack, spans, values, w, s0, prog, file, InstrsHold(spans, blocks, values, instrs, before.heap, before.heap),
-                    before, before, emit_instrs(saves, prog, file, instrs, placement, names),
-                    emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, w, s0, instrs, prog, file, placement, names,
-                        before.heap, before.heap))),
-        Seq(first, rest) => λ shallow deeply values prog file placement names fuel capped before => {
-            let first_framing = λ (y: first.calls().IsTrue()) => framing(Bool::is_true_or_l(first.calls(), rest.calls(), y));
-            (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) as λ o =>
-                ((mid: Now) → MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file,
-                    first.Holds(spans, blocks, values, answers, spare, before, mid), before, mid, o)) →
-                MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                    first.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), o) →
-                MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                    Body::Seq(first, rest).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
-                    match o { None => None, Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names) }) {
-                None => λ _ _ => trivial,
-                Some(done) => λ first_emits first_goes => may_stop_seq<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                    first.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-                    λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
-                    λ (mid: Now) => rest.Stops(spans, blocks, values, answers, goes, x, spare, fuel, mid), before, x.least(fuel), done, first_emits,
-                    λ mid h => rest.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, mid, h), first_goes,
-                    rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                    λ mid => Body::emit_stops<M>(rest, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
-                        grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, w, s0,
-                        λ y => framing(Bool::is_true_or_r(first.calls(), rest.calls(), y)), floor, guarding, stopping, spent, spent_stop, carries, short, shallow.right, deeply.right,
-                        values, done.prog, done.file, done.placement, done.names, fuel, capped, mid)),
-            })(λ mid => Body::emit_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, floored, spends,
-                    callees, c, spare, d, w, s0, first_framing, floor, guarding, stopping, spent, carries, short, shallow.left, deeply.left, values, prog, file, placement, names,
-                    before, mid),
-                Body::emit_stops<M>(first, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows, goes,
-                    going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, w, s0, first_framing, floor, guarding, stopping, spent, spent_stop,
-                    carries, short, shallow.left, deeply.left, values, prog, file, placement, names, fuel, capped, before))
-        },
-        Branch(condition, yes, no) => λ shallow deeply values prog file placement names fuel capped before =>
-            (match file.branch_test(condition) as λ o => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                    Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), match o {
-                        None => None,
-                        Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                            file.know(Truth(condition)), placement, names + 2) {
-                            None => None,
-                            Some(left) => match no.emit_by(g, saves, slots, short, bound, spare,
-                                left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement,
-                                left.names) {
-                                None => None,
-                                Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                    right.names)),
-                            },
-                        },
-                    }) {
-                None => trivial,
-                Some(tested) => {
-                    let yes_prog = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
-                    (match yes.emit_by(g, saves, slots, short, bound, spare, yes_prog, file.know(Truth(condition)), placement, names + 2) as λ o =>
-                        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, yes_prog, file.know(Truth(condition)),
-                            yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), o) →
-                        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                            Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), match o {
-                                None => None,
-                                Some(left) => match no.emit_by(g, saves, slots, short, bound, spare,
-                                    left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement,
-                                    left.names) {
-                                    None => None,
-                                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                        right.names)),
-                                },
-                            }) {
-                        None => λ _ => trivial,
-                        Some(left) => λ yes_goes => {
-                            let no_prog = left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2));
-                            (match no.emit_by(g, saves, slots, short, bound, spare, no_prog, file.know(Falsity(condition)), left.placement, left.names) as λ o =>
-                                MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, no_prog, file.know(Falsity(condition)),
-                                    no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), o) →
-                                MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file,
-                                    Body::Branch(condition, yes, no).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
-                                    match o {
-                                        None => None,
-                                        Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known),
-                                            right.placement, right.names)),
-                                    }) {
-                                None => λ _ => trivial,
-                                Some(right) => λ no_goes => branch_heap_stops<M>(x, esc, saves, site, laid, stack, spans, values, w, s0, prog, file, condition,
-                                    yes.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
-                                    no.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel), tested, names, short, left,
-                                    right, yes_goes, no_goes, yes_goes.left, no_goes.left),
-                            })(Body::emit_stops<M>(no, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows,
-                                goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, w, s0,
-                                λ y => framing(Bool::is_true_or_r(yes.calls(), no.calls(), y)), floor, guarding, stopping, spent, spent_stop, carries, short,
-                                shallow.right, deeply.right, values, no_prog, file.know(Falsity(condition)), left.placement, left.names, fuel, capped, before))
-                        },
-                    })(Body::emit_stops<M>(yes, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers, grows,
-                        goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, w, s0,
-                        λ y => framing(Bool::is_true_or_l(yes.calls(), no.calls(), y)), floor, guarding, stopping, spent, spent_stop, carries, short, shallow.left, deeply.left,
-                        values, yes_prog, file.know(Truth(condition)), placement, names + 2, fuel, capped, before))
+    callee: Nat, arguments, results: List<Typed>, shallow: Body::Call(callee, arguments, results).FitsBy(g.at, g.rooms, bound, avail),
+    deeply: Body::Call(callee, arguments, results).Fits(deep, bound, deep_avail), values: Valuation(), prog: Prog, file: File, placement: List<Place>,
+    names: Nat, fuel: Nat, capped: fuel <= cap, before: Now):
+    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file,
+        Body::Call(callee, arguments, results).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, x.least(fuel),
+        emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound)) {
+    let out = emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound);
+    let unguarded = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+        bound, [], []);
+    let Facts: Type = Body::Call(callee, arguments, results).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
+    may_stop_loosen<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts, before, 1 + callee_least, x.least(fuel),
+        { let mono = x.least_mono(fuel, cap, capped); omega }, out,
+        (match among(g.at, callee) as λ b => among(g.at, callee) = b →
+            (match b as λ _ => Type { True => True, False => g.rooms(callee) + 24 <= avail }) →
+            MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts, before, 1 + callee_least,
+                match b as λ _ => Option<Emitted> {
+                    False => unguarded,
+                    True => match g.need(callee).leb(guard_most()) {
+                        False => None,
+                        True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments),
+                            call_result(results, spare), call_also(results), placement, names, bound, [], []),
+                    },
+                }) {
+            False => λ _ fit => call_heap_stops<M>(x, esc, saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, avail, goes,
+                callee_least, floored, spends, callees_stop, blocks, values, spare, d, s0, frame.left, floor, frame.right.left, frame.right.right.right.left,
+                frame.right.right.right.right, prog, file, callee, arguments, results, fit, λ below2 => carries(callee, below2, deeply(below2)), placement, names, before),
+            True => λ guarded _ => match ok: g.need(callee).leb(guard_most()) {
+                False => trivial,
+                True => {
+                    let laid_stop = stopping(callee, guarded);
+                    j(sym(laid_stop.named), λ st _ => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts,
+                            before, 1 + callee_least, file.emit_call(slots, prog.guarded(g.need(callee), st), callee, typed_ids(arguments),
+                                call_result(results, spare), call_also(results), placement, names, bound, [], [])),
+                        guarded_call_stops<M>(x, esc, saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, goes, going, callee_least,
+                            floored, spends, callees_stop, blocks, values, spare, d, s0, frame.left, floor(guarding(callee, guarded)), frame.right.right.right.left,
+                            frame.right.right.right.right, prog, file, callee, arguments, results, laid_stop.name, laid_stop.before,
+                            j(laid_stop.named, λ st _ => laid_stop.before.stopped_at(st).Within(site.program), laid_stop.within),
+                            g.need(callee).leb_sound(guard_most(), is_true_of_eq(g.need(callee).leb(guard_most()), ok)), before,
+                            λ below args h short2 => spent_stop(callee, guarded, args, before.heap, before.io, h, below, deeply(below), short2),
+                            λ below2 => carries(callee, below2, deeply(below2)), placement, names))
                 },
-            }),
-        Call(callee, arguments, results) => λ shallow deeply values prog file placement names fuel capped before => {
-            let frame = framing(trivial);
-            let out = Body::Call(callee, arguments, results).emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names);
-            let unguarded = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
-                bound, [], []);
-            let Facts: Type = Body::Call(callee, arguments, results).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
-            may_stop_loosen<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, Facts, before, 1 + callee_least, x.least(fuel),
-                { let mono = x.least_mono(fuel, cap, capped); omega }, out,
-                j(frame.right.right.left, λ y _ => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, y, s0, prog, file, Facts, before,
-                        1 + callee_least, out),
-                    (match among(g.at, callee) as λ b => among(g.at, callee) = b →
-                        (match b as λ _ => Type { True => True, False => g.rooms(callee) + 24 <= avail }) →
-                        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts, before, 1 + callee_least,
-                            match b as λ _ => Option<Emitted> {
-                                False => unguarded,
-                                True => match g.need(callee).leb(guard_most()) {
-                                    False => None,
-                                    True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments),
-                                        call_result(results, spare), call_also(results), placement, names, bound, [], []),
-                                },
-                            }) {
-                        False => λ _ fit => call_heap_stops<M>(x, esc, saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, avail, goes,
-                            callee_least, floored, spends, callees_stop, blocks, values, spare, d, s0, frame.left, floor, frame.right.left, frame.right.right.right.left,
-                            frame.right.right.right.right, prog, file, callee, arguments, results, fit, λ below2 => carries(callee, below2, deeply(below2)), placement, names, before),
-                        True => λ guarded _ => match ok: g.need(callee).leb(guard_most()) {
-                            False => trivial,
-                            True => {
-                                let laid_stop = stopping(callee, guarded);
-                                j(sym(laid_stop.named), λ st _ => MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, s0, prog, file, Facts,
-                                        before, 1 + callee_least, file.emit_call(slots, prog.guarded(g.need(callee), st), callee, typed_ids(arguments),
-                                            call_result(results, spare), call_also(results), placement, names, bound, [], [])),
-                                    guarded_call_stops<M>(x, esc, saves, slots, site, laid, stack, top, spans, loan, g.rooms, bound, goes, going, callee_least,
-                                        floored, spends, callees_stop, blocks, values, spare, d, s0, frame.left, floor(guarding(callee, guarded)), frame.right.right.right.left,
-                                        frame.right.right.right.right, prog, file, callee, arguments, results, laid_stop.name, laid_stop.before,
-                                        j(laid_stop.named, λ st _ => laid_stop.before.stopped_at(st).Within(site.program), laid_stop.within),
-                                        g.need(callee).leb_sound(guard_most(), is_true_of_eq(g.need(callee).leb(guard_most()), ok)), before,
-                                        λ below args h short2 => spent_stop(callee, guarded, args, before.heap, before.io, h, below, deeply(below), short2), λ below2 => carries(callee, below2, deeply(below2)), placement,
-                                        names))
-                            },
-                        },
-                    })(refl, shallow)))
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file placement names fuel capped before =>
-            loop_heap_stops<M>(x, esc, saves, slots, site, laid, stack, spans, g, blocks, answers, grows, goes, going, values, spare, w, s0, short, bound,
-                inputs, parameters, inner, exit, next, outputs, prog, file, placement, names, before, cap, fuel, capped,
-                λ start head rest v from to => Body::emit_emits<M>(inner, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
-                    answers, grows, floored, spends, callees, c, spare, d, w, s0, framing, floor, guarding, stopping, spent, carries, short, shallow, deeply, v, start, head, rest,
-                    names + 4, from, to),
-                λ start head rest v k le from => Body::emit_stops<M>(inner, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
-                    bound, avail, deep, deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, w, s0, framing, floor, guarding,
-                    stopping, spent, spent_stop, carries, short, shallow, deeply, v, start, head, rest, names + 4, k, le, from)),
-        Sys(call) => λ shallow deeply values prog file placement names fuel capped before =>
-            sys_stops<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, call, placement, names, before, x.least(fuel)),
-        Exit(status) => λ shallow deeply values prog file placement names fuel capped before =>
-            exit_stops<M>(x, esc, saves, site, laid, stack, spans, values, w, s0, prog, file, status, placement, names, before, fuel),
-    }
+            },
+        })(refl, shallow))
 }

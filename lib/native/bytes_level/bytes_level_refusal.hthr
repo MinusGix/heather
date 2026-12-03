@@ -159,49 +159,6 @@ fn plain_close_refusal(pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Na
 
 fn branch_named(condition: Nat) → String { "the branch on " ++ refusal_number(condition) }
 
-// `Body::emit_by`'s first refusal, on the way to it.
-fn Body::refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>,
-    names: Nat) → String {
-    match b {
-        Leaf(is) => instrs_refusal(saves, prog, file, is, placement, names, 0),
-        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) {
-            None => first.refusal(g, saves, slots, short, bound, spare, prog, file, placement, names),
-            Some(done) => rest.refusal(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-        },
-        Branch(condition, yes, no) => match file.branch_test(condition) {
-            None => branch_named(condition) ++ ": its bit is in no register and no comparison is known for it" ++ where_shown(file),
-            Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                file.know(Truth(condition)), placement, names + 2) {
-                None => "in the first arm of " ++ branch_named(condition) ++ ": " ++ yes.refusal(g, saves, slots, short, bound, spare,
-                    prog.branched_by(tested.test, names + 1, shorts(short, names + 1)), file.know(Truth(condition)), placement, names + 2),
-                Some(left) => "in the second arm of " ++ branch_named(condition) ++ ": " ++ no.refusal(g, saves, slots, short, bound, spare,
-                    left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)), left.placement, left.names),
-            },
-        },
-        Call(callee, arguments, _) => match g.guards(callee) && !g.need(callee).leb(guard_most()) {
-            True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need(callee))
-                ++ ") does not fit a 32-bit compare",
-            False => file.call_refusal(slots, placement, callee, typed_ids(arguments), bound, [], []) ++ where_shown(file),
-        },
-        Loop(inputs, parameters, inner, exit, next, _) => match state_registers(placement, typed_ids(parameters).len()) {
-            None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words (it has "
-                ++ places_shown(placement.take(typed_ids(parameters).len())) ++ ")",
-            Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
-                    ++ registers_shown(taken.registers) ++ ")" ++ where_shown(file),
-                Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) {
-                    None => "in a loop's pass: " ++ inner.refusal(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head,
-                        taken.rest, names + 4),
-                    Some(pass) => plain_close_refusal(pass, saves, taken.registers, exit, typed_ids(next)),
-                },
-            },
-        },
-        Sys(call) => "the system call `" ++ call.shown() ++ "`: its words do not reach RDI, RSI and RDX, or a value in RAX, RCX or R11 has no free "
-            ++ "R8, R9 or R10 to keep it" ++ where_shown(file),
-        Exit(status) => "the exit: its status " ++ refusal_number(status) ++ " is in no register" ++ where_shown(file),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Frame-slot moves (bytes_level_frame)
 
@@ -270,31 +227,67 @@ fn framed_instrs_refusal(saves, slots: Nat, prog: Prog, file: File, frame: List<
     }
 }
 
-// A node emitted whole: its moves, then the node at the frame's room below
-// the live slots.
-fn Body::whole_refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → String {
-    match frame_moves(saves, slots, prog, file, frame, placement) {
-        None => "before " ++ b.shown() ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-        Some(moved) => b.refusal(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names),
-    }
-}
-
-// The refusal of `Body::emit_framed`.
-fn Body::framed_refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+// `Body::emit_by`'s first refusal, on the way to it: a leaf's, a
+// sequence's part's, or a node's moves or the node after them.
+fn Body::refusal(self b: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
     frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → String {
     match b {
         Leaf(is) => framed_instrs_refusal(saves, slots, prog, file, frame, is, placement, names, 0),
-        Seq(first, rest) => match first.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
-            None => first.framed_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-            Some(done) => rest.framed_refusal(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+        Seq(first, rest) => match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
+            None => first.refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+            Some(done) => rest.refusal(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
                 done.emitted.names),
         },
-        Branch(_, _, _) => b.whole_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Call(_, _, _) => b.whole_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Loop(_, _, _, _, _, _) => b.whole_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Sys(_) => b.whole_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Exit(_) => b.whole_refusal(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+        Branch(condition, yes, no) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before " ++ branch_named(condition) ++ ", " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => match moved.file.branch_test(condition) {
+                None => branch_named(condition) ++ ": its bit is in no register and no comparison is known for it" ++ frame_where(moved.file, moved.frame),
+                Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
+                    moved.file.know(Truth(condition)), moved.frame, moved.placement, names + 2) {
+                    None => "in the first arm of " ++ branch_named(condition) ++ ": " ++ yes.refusal(g, saves, slots, short, bound, spare,
+                        moved.prog.branched_by(tested.test, names + 1, shorts(short, names + 1)), moved.file.know(Truth(condition)), moved.frame,
+                        moved.placement, names + 2),
+                    Some(left) => "in the second arm of " ++ branch_named(condition) ++ ": " ++ no.refusal(g, saves, slots, short, bound, spare,
+                        left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), moved.file.know(Falsity(condition)), moved.frame,
+                        left.emitted.placement, left.emitted.names),
+                },
+            },
+        },
+        Call(callee, arguments, _) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before the call of routine " ++ refusal_number(callee) ++ ", " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => match g.guards(callee) && !g.need(callee).leb(guard_most()) {
+                True => "the guarded call of routine " ++ refusal_number(callee) ++ ": the room it needs (" ++ refusal_number(g.need(callee))
+                    ++ ") does not fit a 32-bit compare",
+                False => moved.file.call_refusal(frame_room(moved.frame, slots), moved.placement, callee, typed_ids(arguments), bound, [], [])
+                    ++ frame_where(moved.file, moved.frame),
+            },
+        },
+        Loop(inputs, parameters, inner, exit, next, _) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before a loop, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => match state_registers(moved.placement, typed_ids(parameters).len()) {
+                None => "a loop: the placement names no register for each of its " ++ refusal_number(typed_ids(parameters).len()) ++ " state words (it has "
+                    ++ places_shown(moved.placement.take(typed_ids(parameters).len())) ++ ")",
+                Some(taken) => match moved.file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+                    None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
+                        ++ registers_shown(taken.registers) ++ ")" ++ frame_where(moved.file, moved.frame),
+                    Some(entry) => match inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, plain_head(moved.prog, entry.code, names),
+                        entry.head, [], taken.rest, names + 4) {
+                        None => "in a loop's pass: " ++ inner.refusal(g, saves, frame_room(moved.frame, slots), short, bound, spare,
+                            plain_head(moved.prog, entry.code, names), entry.head, [], taken.rest, names + 4),
+                        Some(pass) => plain_close_refusal(pass.emitted, saves, taken.registers, exit, typed_ids(next)),
+                    },
+                },
+            },
+        },
+        Sys(call) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before the system call `" ++ call.shown() ++ "`, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => "the system call `" ++ call.shown() ++ "`: its words do not reach RDI, RSI and RDX, or a value in RAX, RCX or R11 has no free "
+                ++ "R8, R9 or R10 to keep it" ++ frame_where(moved.file, moved.frame),
+        },
+        Exit(status) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before the exit, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => "the exit: its status " ++ refusal_number(status) ++ " is in no register" ++ frame_where(moved.file, moved.frame),
+        },
     }
 }
 
@@ -312,9 +305,9 @@ fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k
                     let saves = placement_saves(placement);
                     let spare = ids_past(used);
                     let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
-                    match r.whole(spare).emit_framed_code(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file,
+                    match r.whole(spare).emit_code(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file,
                         placement_body(placement), names) {
-                        None => r.whole(spare).framed_refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, [],
+                        None => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, [],
                             placement_body(placement), names),
                         Some(body) => match body.file.move_results(r.outs(spare), result_registers()) {
                             None => "its answer: a word of it (" ++ refusal_numbers(typed_ids(r.results)) ++ ") is in no register" ++ where_shown(body.file),
