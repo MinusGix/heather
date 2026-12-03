@@ -1,0 +1,380 @@
+// Isolated micro-solver 2: `seq_frame`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Extensible select-after-store and sequence/map reasoning over `List`
+// (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`) plus
+// user-registered `FrameRule`s for custom map/store types (`frame_at` /
+// `frame_set`, `Locals`, `Env`, etc.). Only queues lemmas whose trigger
+// symbol actually appears in the goal or locals, and requests a `k.same(i)`
+// split when a select-after-store `xs.update(i, f).nth(k)` has undecided key
+// equality.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+// One extensible frame rule: when `trigger` appears in the goal or locals,
+// queue `lemmas` into the blackboard for E-matching.
+record FrameRule { trigger: String, lemmas: List<String> }
+
+// Built-in sequence/list rules.
+fn std_seq_rules() → List<FrameRule> {
+    [
+        FrameRule("List::update", [
+            "List::len_update",
+            "List::nth_update_other",
+            "List::nth_update_none",
+            "List::update_past",
+        ]),
+        FrameRule("List::append", [
+            "List::append_nil",
+            "List::append_assoc",
+            "List::len_append",
+            "List::nth_append_lt",
+            "List::nth_append_ge",
+            "List::nth_append_l",
+            "List::nth_append_r",
+        ]),
+        FrameRule("List::map", [
+            "List::len_map",
+            "List::nth_map",
+            "List::nth_map_some",
+            "List::map_id",
+            "List::map_append",
+        ]),
+        FrameRule("List::take", [
+            "List::take_zero",
+            "List::len_take",
+            "List::take_take",
+            "List::take_append_len",
+            "List::take_len",
+        ]),
+        FrameRule("List::drop", [
+            "List::drop_zero",
+            "List::len_drop",
+            "List::drop_drop",
+            "List::drop_take",
+            "List::nth_drop",
+        ]),
+        FrameRule("List::replicate", ["List::nth_replicate"]),
+        FrameRule("List::nth", ["List::nth_past_end", "List::nth_some_below"]),
+    ]
+}
+
+fn collect_rule_lemmas(present: List<Nat>, rules: List<FrameRule>, acc: List<String>) → Tac<List<String>> {
+    match rules {
+        Nil => pure(acc),
+        Cons(r, rest) => has_global(present, r.trigger).bind(λ hit => match hit {
+            True => collect_rule_lemmas(present, rest, acc ++ r.lemmas),
+            False => collect_rule_lemmas(present, rest, acc),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Detecting undecided select-after-store `List::nth(List::update(xs, i, f), k)`
+
+// Record a found `List::update(xs, i, f)` (after `whnf_or` reduces record projections).
+record UpdTerm { xs: Handle, i: Handle, f: Handle }
+
+// Record a found `List::nth(List::update(xs, i, f), k)` call.
+record UpdRead { xs: Handle, i: Handle, f: Handle, k: Handle }
+
+fn find_ur_in_handles(hs: List<Handle>, go: Handle → Tac<Option<UpdRead>>) → Tac<Option<UpdRead>> {
+    match hs {
+        Nil => pure(None),
+        Cons(h, rest) => go(h).bind(λ o => match o {
+            Some(p) => pure(Some(p)),
+            None => find_ur_in_handles(rest, go),
+        }),
+    }
+}
+
+// Inspect `h` as `List::update(xs, i, f)`, spelling one step (e.g. reducing
+// `Machine(update(...), ...).buf` -> `update(...)`) without unfolding `update`.
+fn as_update_term(upd_id: Nat, h: Handle) → Tac<Option<UpdTerm>> {
+    view(h).bind(λ v => match v {
+        HGlobal(g, _, uargs) => match g.id.same(upd_id) {
+            True => match uargs {
+                Cons(list_h, Cons(i_h, Cons(f_h, Nil))) => pure(Some(UpdTerm(list_h, i_h, f_h))),
+                _ => pure(None),
+            },
+            False => next_spelling(Hd(h)).bind(λ sc => match sc {
+                Refused(_) => pure(None),
+                Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+                    HGlobal(g2, _, uargs2) => match g2.id.same(upd_id) {
+                        True => match uargs2 {
+                            Cons(list_h, Cons(i_h, Cons(f_h, Nil))) => pure(Some(UpdTerm(list_h, i_h, f_h))),
+                            _ => pure(None),
+                        },
+                        False => pure(None),
+                    },
+                    _ => pure(None),
+                }),
+            }),
+        },
+        _ => next_spelling(Hd(h)).bind(λ sc => match sc {
+            Refused(_) => pure(None),
+            Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+                HGlobal(g2, _, uargs2) => match g2.id.same(upd_id) {
+                    True => match uargs2 {
+                        Cons(list_h, Cons(i_h, Cons(f_h, Nil))) => pure(Some(UpdTerm(list_h, i_h, f_h))),
+                        _ => pure(None),
+                    },
+                    False => pure(None),
+                },
+                _ => pure(None),
+            }),
+        }),
+    })
+}
+
+// Extract `(xs, i, f, k)` from `List::nth(e, k)` where `e` is (or spells to) `List::update(xs, i, f)`.
+fn match_nth_update(upd_id: Nat, args: List<Handle>) → Tac<Option<UpdRead>> {
+    match args {
+        Cons(xs_h, Cons(k_h, Nil)) => as_update_term(upd_id, xs_h).bind(λ o => match o {
+            Some(u) => pure(Some(UpdRead(u.xs, u.i, u.f, k_h))),
+            None => pure(None),
+        }),
+        _ => pure(None),
+    }
+}
+
+fn find_nth_update(fuel: Nat, nth_id, upd_id: Nat, h: Handle) → Tac<Option<UpdRead>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => {
+            let sub = λ (x: Handle) => find_nth_update(f, nth_id, upd_id, x);
+            view(h).bind(λ v => match v {
+                HGlobal(g, _, args) => match g.id.same(nth_id) {
+                    True => match_nth_update(upd_id, args).bind(λ hit => match hit {
+                        Some(p) => pure(Some(p)),
+                        None => find_ur_in_handles(args, sub),
+                    }),
+                    False => find_ur_in_handles(args, sub),
+                },
+                HEq(l, r) => find_nth_update(f, nth_id, upd_id, l).bind(λ o => match o {
+                    Some(p) => pure(Some(p)),
+                    None => find_nth_update(f, nth_id, upd_id, r),
+                }),
+                HCtor(_, _, _, fs) => find_ur_in_handles(fs, sub),
+                HLocal(_, args) => find_ur_in_handles(args, sub),
+                HField(of, _, args) => find_nth_update(f, nth_id, upd_id, of).bind(λ o => match o {
+                    Some(p) => pure(Some(p)),
+                    None => find_ur_in_handles(args, sub),
+                }),
+                _ => pure(None),
+            })
+        },
+    }
+}
+
+fn find_nth_update_locals(nth_id, upd_id: Nat, ls: List<LocalInfo>) → Tac<Option<UpdRead>> {
+    match ls {
+        Nil => pure(None),
+        Cons(l, rest) => find_nth_update(24, nth_id, upd_id, l.ty).bind(λ o => match o {
+            Some(p) => pure(Some(p)),
+            None => find_nth_update_locals(nth_id, upd_id, rest),
+        }),
+    }
+}
+
+// Find all `List::update(xs, i, f)` subterms (without unfolding `<=`/`len`/`update`)
+// so we can feed `List::len_update(xs, i, f)` directly to `omega` for inequality
+// goals like `4 <= m2.buf.len()`.
+fn collect_updates_in(hs: List<Handle>, acc: List<UpdTerm>, go: Handle → List<UpdTerm> → Tac<List<UpdTerm>>) → Tac<List<UpdTerm>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_updates_in(rest, acc2, go)),
+    }
+}
+
+fn collect_updates(fuel: Nat, upd_id: Nat, h: Handle, acc: List<UpdTerm>) → Tac<List<UpdTerm>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Handle) (a: List<UpdTerm>) => collect_updates(f, upd_id, x, a);
+            as_update_term(upd_id, h).bind(λ hit => match hit {
+                Some(u) => pure(Cons(u, acc)),
+                None => view(h).bind(λ v => match v {
+                    HGlobal(_, _, args) => collect_updates_in(args, acc, sub),
+                    HEq(l, r) => collect_updates(f, upd_id, l, acc).bind(λ acc2 => collect_updates(f, upd_id, r, acc2)),
+                    HCtor(_, _, _, fs) => collect_updates_in(fs, acc, sub),
+                    HLocal(_, args) => collect_updates_in(args, acc, sub),
+                    HField(of, _, args) => collect_updates(f, upd_id, of, acc).bind(λ acc2 => collect_updates_in(args, acc2, sub)),
+                    _ => pure(acc),
+                }),
+            })
+        },
+    }
+}
+
+fn len_update_hints(us: List<UpdTerm>, acc: List<Expr>) → Tac<List<Expr>> {
+    match us {
+        Nil => pure(acc),
+        Cons(u, rest) => lookup_opt("List::len_update").bind(λ o => match o {
+            None => pure(acc),
+            Some(lem) => {
+                let inst = App(App(App(App(Global(lem), Blank), Hd(u.xs)), Hd(u.i)), Hd(u.f));
+                len_update_hints(rest, Cons(inst, acc))
+            },
+        }),
+    }
+}
+
+// Extract `k = i` or `k ≠ i` from `case: k.same(i) = True/False` hypotheses.
+fn extract_same_hints(same_id: Nat, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => view(l).bind(λ vl => view(r).bind(λ vr => match vl {
+                HGlobal(g, _, Cons(a_h, Cons(b_h, Nil))) => match g.id.same(same_id) {
+                    False => extract_same_hints(same_id, rest, acc),
+                    True => match vr {
+                        HCtor(_, _, cname, Nil) => match str_same(cname, "True") {
+                            True => lookup_opt("Nat::same_sound").bind(λ o => match o {
+                                Some(lem) => extract_same_hints(same_id, rest, Cons(App(App(App(Global(lem), Hd(a_h)), Hd(b_h)), Local(h.ref)), acc)),
+                                None => extract_same_hints(same_id, rest, acc),
+                            }),
+                            False => match str_same(cname, "False") {
+                                True => lookup_opt("Nat::ne_of_same").bind(λ o => match o {
+                                    Some(lem) => extract_same_hints(same_id, rest, Cons(App(App(App(Global(lem), Hd(a_h)), Hd(b_h)), Local(h.ref)), acc)),
+                                    None => extract_same_hints(same_id, rest, acc),
+                                }),
+                                False => extract_same_hints(same_id, rest, acc),
+                            },
+                        },
+                        _ => extract_same_hints(same_id, rest, acc),
+                    },
+                },
+                _ => extract_same_hints(same_id, rest, acc),
+            })),
+            _ => extract_same_hints(same_id, rest, acc),
+        })),
+    }
+}
+
+// Derive concrete `List::nth_update_here` and `List::nth_update_other` hints
+// directly (avoiding higher-order E-matching over `f = λ _ => v` and reducing
+// record projections like `Machine(update(...)).buf`).
+fn derive_update_here_hints(nth_id: Nat, ur: UpdRead, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => view(l).bind(λ vl => view(r).bind(λ vr => match vl {
+                HGlobal(g, _, Cons(xs_h, Cons(i_h, Nil))) => match g.id.same(nth_id) {
+                    False => derive_update_here_hints(nth_id, ur, rest, acc),
+                    True => match vr {
+                        HCtor(_, _, _, Cons(x_h, Nil)) => defeq_clean(Hd(xs_h), Hd(ur.xs)).bind(λ sx =>
+                            defeq_clean(Hd(i_h), Hd(ur.i)).bind(λ si => match sx && si {
+                                False => derive_update_here_hints(nth_id, ur, rest, acc),
+                                True => lookup_opt("List::nth_update_here").bind(λ o => match o {
+                                    None => derive_update_here_hints(nth_id, ur, rest, acc),
+                                    Some(lem) => {
+                                        let inst = App(App(App(App(App(App(Global(lem), Blank), Hd(ur.xs)), Hd(ur.i)), Hd(ur.f)), Hd(x_h)), Local(h.ref));
+                                        derive_update_here_hints(nth_id, ur, rest, Cons(inst, acc))
+                                    },
+                                }),
+                            })),
+                        _ => derive_update_here_hints(nth_id, ur, rest, acc),
+                    },
+                },
+                _ => derive_update_here_hints(nth_id, ur, rest, acc),
+            })),
+            _ => derive_update_here_hints(nth_id, ur, rest, acc),
+        })),
+    }
+}
+
+fn derive_update_other_hint(bb: Blackboard, ur: UpdRead) → Tac<Option<Expr>> {
+    lookup_opt("Not").bind(λ onot => lookup_opt("List::nth_update_other").bind(λ olem => match onot {
+        None => pure(None),
+        Some(not_g) => match olem {
+            None => pure(None),
+            Some(lem) => as_type(App(Global(not_g), Equation(Hd(ur.k), Hd(ur.i)))).bind(λ tc => match tc {
+                Refused(_) => pure(None),
+                Accepted(ne_ty) => attempt(first_of<Expr>([
+                    complete(goal().bind(λ g => focus(GoalInfo(ne_ty, g.locals), try_hints(bb.hints)))),
+                    complete(goal().bind(λ g => focus(GoalInfo(ne_ty, g.locals), assumption()))),
+                    complete(goal().bind(λ g => focus(GoalInfo(ne_ty, g.locals), arith_with(bb.hints)))),
+                ])).bind(λ o => match o {
+                    Failed(_, _) => pure(None),
+                    Done(ne_p) => pure(Some(App(App(App(App(App(App(Global(lem), Blank), Hd(ur.xs)), Hd(ur.i)), Hd(ur.f)), Hd(ur.k)), ne_p))),
+                }),
+            }),
+        },
+    }))
+}
+
+fn handle_upd_read(bb: Blackboard, nth_id: Nat, locals: List<LocalInfo>, ur: UpdRead) → Tac<SolverStep> {
+    derive_update_here_hints(nth_id, ur, locals, []).bind(λ hs =>
+    derive_update_other_hint(bb, ur).bind(λ oother => {
+        let all_hs = match oother { Some(p) => Cons(p, hs), None => hs };
+        bb_add_hints(bb, all_hs).bind(λ hadd => match hadd.changed {
+            True => pure(SAdded(bb_add_note(hadd.bb, Tried("seq_frame", "derived List::nth_update hint")))),
+            False => defeq_clean(Hd(ur.k), Hd(ur.i)).bind(λ same_ki => match same_ki {
+                True => pure(SUnchanged),
+                False => lookup_opt("Nat::same").bind(λ same_opt => match same_opt {
+                    None => pure(SUnchanged),
+                    Some(same_ref) => {
+                        let test = App(App(Global(same_ref), Hd(ur.k)), Hd(ur.i));
+                        expr_in(bb.tried_splits, test).bind(λ seen => match seen {
+                            True => pure(SUnchanged),
+                            False => pure(SSplit(test, [], "split select-after-store key equality")),
+                        })
+                    },
+                }),
+            }),
+        })
+    }))
+}
+
+fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => context_global_ids(g).bind(λ present =>
+        lookup_opt("Nat::same").bind(λ osame =>
+            (match osame { Some(gs) => extract_same_hints(gs.id, g.locals, []), None => pure([]) }).bind(λ shs =>
+            bb_add_hints(bb, shs).bind(λ sadd => match sadd.changed {
+                True => pure(SAdded(bb_add_note(sadd.bb, Tried("seq_frame", "extracted Nat::same equation")))),
+                False => collect_rule_lemmas(present, rules, []).bind(λ wanted =>
+                    bb_add_available_names(sadd.bb, wanted).bind(λ added => match added.changed {
+                        True => pure(SAdded(bb_add_note(added.bb, Tried("seq_frame", "queued sequence/frame lemmas")))),
+                        False => lookup_opt("List::update").bind(λ oupd => match oupd {
+                            None => pure(SUnchanged),
+                            Some(gupd) => match bb_nat_in(present, gupd.id) {
+                                False => pure(SUnchanged),
+                                True => collect_updates(24, gupd.id, g.target, []).bind(λ us =>
+                                    len_update_hints(us, []).bind(λ lhs => bb_add_hints(added.bb, lhs).bind(λ ladd => match ladd.changed {
+                                        True => pure(SAdded(bb_add_note(ladd.bb, Tried("seq_frame", "derived List::len_update hint")))),
+                                        False => lookup_opt("List::nth").bind(λ onth => match onth {
+                                            None => pure(SUnchanged),
+                                            Some(gnth) => match bb_nat_in(present, gnth.id) {
+                                                False => pure(SUnchanged),
+                                                True => find_nth_update(24, gnth.id, gupd.id, g.target).bind(λ o => match o {
+                                                    Some(ur) => handle_upd_read(ladd.bb, gnth.id, g.locals, ur),
+                                                    None => find_nth_update_locals(gnth.id, gupd.id, g.locals).bind(λ o2 => match o2 {
+                                                        None => pure(SUnchanged),
+                                                        Some(ur) => handle_upd_read(ladd.bb, gnth.id, g.locals, ur),
+                                                    }),
+                                                }),
+                                            },
+                                        }),
+                                    }))),
+                            },
+                        }),
+                    })),
+            })))))
+}
+
+// `seq_frame_with(extra)`: built-in sequence/list rules plus domain rules.
+fn seq_frame_with(extra: List<FrameRule>) → Solver {
+    Solver("seq_frame", λ bb => seq_step(std_seq_rules() ++ extra, bb))
+}
+
+// Default `seq_frame` pluggable solver.
+fn seq_frame() → Solver { seq_frame_with([]) }

@@ -1,0 +1,285 @@
+// Isolated micro-solver 5 / top-level invariant driver: `push_inv` & `cs_grind`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Pushes multi-field invariant records (`InvAt`, `StageRel`, `Framed`, `And`,
+// user records) across a transition step:
+//   1. Introduces all leading `∀`/`→` binders.
+//   2. Unpacks record / conjunction hypotheses into `bb.hints` via `fields`
+//      (zero case-split overhead, works on dependent invariant records!).
+//   3. Splits `And` and 1-constructor invariant record goals field by field
+//      via `constructor`, solving each field independently with the blackboard
+//      and reporting *only* failing fields by field name!
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import derive;
+import grind;
+import blackboard;
+import solver_adt;
+import solver_seq;
+import solver_mem;
+import solver_bv;
+
+// The default CS micro-solver suite.
+fn default_solvers() → List<Solver> {
+    [adt_invert(), seq_frame(), mem_frame(), bv_mod()]
+}
+
+// ---------------------------------------------------------------------------
+// Unpacking 1-constructor record / conjunction hypotheses via `fields`
+
+fn is_primitive_carrier(name: String) → Bool {
+    str_same(name, "Nat")
+        || str_same(name, "Int")
+        || str_same(name, "Bool")
+        || str_same(name, "Char")
+        || str_same(name, "String")
+        || str_same(name, "List")
+        || str_same(name, "Option")
+        || str_same(name, "BitVec")
+        || str_same(name, "Span")
+        || str_same(name, "True")
+        || str_same(name, "False")
+}
+
+fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
+            Refused(_) => project_field_list(rest, Cons(Hd(fp.term), acc), sub),
+            Accepted(fty) => sub(Hd(fp.term), fty, Cons(Hd(fp.term), acc)).bind(λ acc2 =>
+                project_field_list(rest, acc2, sub)),
+        }),
+    }
+}
+
+// Recursively project fields of a 1-constructor record / `And` / `Pair`
+// hypothesis (up to depth `fuel`), collecting all leaf field proof handles.
+fn project_expr_fields(fuel: Nat, e: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Expr) (t: Handle) (a: List<Expr>) => project_expr_fields(f, x, t, a);
+            whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HGlobal(_, name, _) => match is_primitive_carrier(name) {
+                    True => pure(acc),
+                    False => fields(e).bind(λ c => match c {
+                        Refused(_) => pure(acc),
+                        Accepted(proj) => match proj.fields {
+                            Nil => pure(acc),
+                            Cons(fp, rest) => project_field_list(Cons(fp, rest), acc, sub),
+                        },
+                    }),
+                },
+                _ => pure(acc),
+            }))
+        },
+    }
+}
+
+fn unpack_record_hyps(bb: Blackboard, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => match bb_nat_in(bb.unpacked, h.ref.id) {
+            True => unpack_record_hyps(bb, rest, acc),
+            False => project_expr_fields(2, Local(h.ref), h.ty, acc).bind(λ acc2 => unpack_record_hyps(bb, rest, acc2)),
+        },
+    }
+}
+
+fn mark_all_unpacked(bb: Blackboard, ls: List<LocalInfo>) → Blackboard {
+    match ls {
+        Nil => bb,
+        Cons(h, rest) => mark_all_unpacked(bb_mark_unpacked(bb, h.ref.id), rest),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Splitting 1-constructor record / conjunction goals by field name
+
+fn field_label(names: List<String>, k: Nat) → String {
+    match names.nth(k) {
+        Some(n) => match n.chars {
+            Nil => "field #" ++ decimal_name(k + 2, k + 1),
+            _ => "field `" ++ n ++ "`",
+        },
+        None => "field #" ++ decimal_name(k + 2, k + 1),
+    }
+}
+
+fn ctor_field_names(ty: Handle) → Tac<List<String>> {
+    ctors(ty).bind(λ c => match c {
+        Accepted(Cons(ci, Nil)) => pure(ci.fields.map(λ fi => fi.name)),
+        _ => pure([]),
+    })
+}
+
+// Should we decompose a goal of type `w` into its constructor's fields?
+// Yes for `And`, `Pair`, `True`, and user invariant records (1 constructor,
+// not a primitive/data carrier like `Span` or `BitVec` or `Eq`).
+fn splittable_record_goal(w: Handle) → Tac<Bool> {
+    view(w).bind(λ v => match v {
+        HGlobal(_, name, _) => match is_primitive_carrier(name) {
+            True => pure(False),
+            False => ctors(w).bind(λ c => match c {
+                Accepted(Cons(ci, Nil)) => match ci.fields {
+                    Nil => pure(False),
+                    Cons(_, _) => pure(True),
+                },
+                _ => pure(False),
+            }),
+        },
+        _ => pure(False),
+    })
+}
+
+record FieldProveOut { proofs: List<Expr>, notes: List<Note>, failed: List<String>, all: Bool }
+
+fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<FieldProveOut> {
+    match bs {
+        Nil => pure(FieldProveOut([], [], [], True)),
+        Cons(b, rest) => attempt(focus(GoalInfo(b.goal, b.locals ++ locals), sub)).bind(λ o =>
+            prove_fields(rest, locals, fnames, k + 1, sub).bind(λ more => {
+                let lbl = field_label(fnames, k);
+                match o {
+                    Done(p) => pure(FieldProveOut(Cons(p, more.proofs), Cons(At(Hd(b.goal), Tried(lbl, "closed")), more.notes), more.failed, more.all)),
+                    Failed(msg, notes) => pure(FieldProveOut(more.proofs, Cons(At(Hd(b.goal), Tried(lbl, msg)), under_all(notes) ++ more.notes), Cons(lbl, more.failed), False)),
+                }
+            })),
+    }
+}
+
+fn join_names(xs: List<String>) → String {
+    match xs {
+        Nil => "",
+        Cons(a, rest) => match rest {
+            Nil => a,
+            Cons(_, _) => a ++ ", " ++ join_names(rest),
+        },
+    }
+}
+
+// Introduce all leading `∀`/`→` binders (stopping at `HEq` or non-`HPi`).
+fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => body,
+        Succ(f) => goal().bind(λ g => view(g.target).bind(λ v0 => match v0 {
+            HEq(_, _) => body,
+            HPi(_) => open(g.target, "h").bind(λ oc => match oc {
+                Refused(_) => body,
+                Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                    .bind(λ p => pure(Lam(op.local.ref, p))),
+            }),
+            _ => body,
+        })),
+    }
+}
+
+// Invert hypothesis matches / contradictions (`adt_invert`) once BEFORE
+// splitting a multi-field target record, so a step `f(s) = Some(s')` is
+// inverted once instead of N times across N invariant fields!
+fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
+    match inv_fuel {
+        Zero => cont(bb),
+        Succ(f) => adt_step(bb).bind(λ st => match st {
+            SClosed(p) => pure(p),
+            SAdded(bb2) => pre_invert_and_push(f, bb2, cont),
+            SUnchanged => cont(bb),
+            SSubst(var, rhs, eq_p, lhs_var, why) => {
+                let bb2 = bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id);
+                apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
+            },
+            SUnpack(hyp, why) => goal().bind(λ g => {
+                let bb2 = bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id);
+                cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                    Refused(_) => cont(bb2),
+                    Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                        True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                            Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
+                            Accepted(h) => pure(Hd(h)),
+                        }),
+                        False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", bo.notes),
+                    }),
+                })
+            }),
+            SSplit(scrut, revs, why) => match revs {
+                // Only pre-split hypothesis matches (non-empty `revs`); leave
+                // goal blockers for each field's solver.
+                Nil => cont(bb),
+                Cons(_, _) => match bb.splits_left {
+                    Zero => cont(bb),
+                    Succ(_) => goal().bind(λ g => {
+                        let bb2 = bb_mark_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
+                        revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
+                            Refused(_) => cont(bb2),
+                            Accepted(sp) => {
+                                let nrev = rv.refs.len();
+                                prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                        Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
+                                        Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
+                                    }),
+                                    False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", Cons(At(scrut, Tried("adt_invert", why)), bo.notes)),
+                                })
+                            },
+                        }))
+                    }),
+                },
+            },
+        }),
+    }
+}
+
+// Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
+// unpack invariant record hypotheses once, decompose record/conjunction goals
+// field-by-field, and solve leaves with `solve_with(solvers, bb)`.
+fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    match depth {
+        Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
+            bb_add_hints(bb, hfields).bind(λ hadd => solve_with(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
+        Succ(d) => intro_all(32, pre_invert_and_push(4, bb, λ bb_inv =>
+            goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
+                bb_add_hints(bb_inv, hfields).bind(λ hadd => {
+                    let bb2 = mark_all_unpacked(hadd.bb, g.locals);
+                    whnf_or(g.target).bind(λ w => splittable_record_goal(w).bind(λ can_split => match can_split {
+                        False => solve_with(solvers, bb2),
+                        True => constructor(w).bind(λ sc => match sc {
+                            Refused(_) => solve_with(solvers, bb2),
+                            Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
+                                prove_fields(sp.branches, g.locals, fnames, 0, push_inv_go(d, solvers, bb2)).bind(λ fo => match fo.all {
+                                    True => close(sp.id, fo.proofs).bind(λ cl => match cl {
+                                        Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
+                                        Accepted(h) => pure(Hd(h)),
+                                    }),
+                                    False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
+                                })),
+                        }),
+                    }))
+                }))))),
+    }
+}
+
+// `push_inv_with(solvers, bb)`: run the invariant-pushing driver with a custom
+// solver list and initial blackboard.
+fn push_inv_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    push_inv_go(6, solvers, bb)
+}
+
+// `push_inv()`: push an invariant record/conjunction across a step using the
+// default CS micro-solver suite.
+fn push_inv() → Tac<Expr> { push_inv_with(default_solvers(), bb_empty(4)) }
+
+// `cs_grind_with(names, hints)`: run the full blackboard + all 5 CS micro-
+// solvers with extra domain lemma names and proof hints.
+fn cs_grind_with(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    push_inv_with(default_solvers(), bb_with(names, hints, 4))
+}
+
+// `cs_grind()`: zero-argument entry point combining `push_inv`, `adt_invert`,
+// `seq_frame`, `mem_frame`, `bv_mod`, `grind`, `omega`, and `ring`.
+fn cs_grind() → Tac<Expr> { cs_grind_with([], []) }

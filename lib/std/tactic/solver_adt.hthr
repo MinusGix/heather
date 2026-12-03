@@ -1,0 +1,249 @@
+// Isolated micro-solver 1: `adt_invert`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Inverts algebraic-datatype hypotheses and kills impossible branches:
+//   1. `h: False` or `h: Ctor1(...) = Ctor2(...)` (even after `whnf`) -> `absurd_at` -> `SClosed`.
+//   2. `h: Ctor(a...) = Ctor(b...)` -> `inj_field` for each field -> `SAdded` hints.
+//   3. `h: lhs = rhs` where a side is stuck on a `match` -> `SSplit` on the hypothesis's
+//      scrutinee, reverting `h` so `cases` reduces `h` directly in every branch!
+//   4. `h: P ∧ Q`, `h: P ∨ Q`, `h: Exists(P)`, `h: Pair<A, B>` -> `SUnpack`.
+//   5. Goal stuck on a `match` (`goal_blocker`) -> `SSplit`.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+// Does `ty` look like a hypothesis worth unpacking (`And`, `Or`, `Exists`,
+// `Pair`)?
+fn is_unpackable_head(name: String) → Bool {
+    str_same(name, "And") || str_same(name, "Or") || str_same(name, "Exists") || str_same(name, "Pair")
+}
+
+// Collect `inj_field(Local(ref), k)` for `k = 0 .. n-1`.
+fn collect_inj_fields(ref: LocalRef, k, left: Nat, acc: List<Expr>) → Tac<List<Expr>> {
+    match left {
+        Zero => pure(acc),
+        Succ(m) => inj_field(Local(ref), k).bind(λ c => match c {
+            Refused(_) => collect_inj_fields(ref, k + 1, m, acc),
+            Accepted(h) => collect_inj_fields(ref, k + 1, m, Cons(Hd(h), acc)),
+        }),
+    }
+}
+
+// Inspect one equation hypothesis `h: l = r` for contradiction, injection, or
+// a blocking `match` inside `l` or `r`.
+fn check_eq_hyp(bb: Blackboard, target: Handle, h: LocalInfo, l, r: Handle) → Tac<SolverStep> {
+    whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+    view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
+        HCtor(ty1, c1, _, fs1) => match vr {
+            HCtor(ty2, c2, _, _) => match ty1.id.same(ty2.id) {
+                False => pure(SUnchanged),
+                True => match c1.same(c2) {
+                    False => absurd_at(Local(h.ref), target).bind(λ c => match c {
+                        Accepted(p) => pure(SClosed(Hd(p))),
+                        Refused(_) => pure(SUnchanged),
+                    }),
+                    True => match bb_nat_in(bb.injected, h.ref.id) {
+                        True => pure(SUnchanged),
+                        False => match fs1.len() {
+                            Zero => pure(SUnchanged),
+                            Succ(m) => collect_inj_fields(h.ref, 0, Succ(m), []).bind(λ eqs => bb_add_hints(bb_mark_injected(bb, h.ref.id), eqs).bind(λ added => match added.changed {
+                                True => pure(SAdded(bb_add_note(added.bb, At(Local(h.ref), Tried("adt_invert", "injected constructor fields"))))),
+                                False => pure(SUnchanged),
+                            })),
+                        },
+                    },
+                },
+            },
+            _ => blocker(64, r).bind(λ b => match b {
+                Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
+                None => pure(SUnchanged),
+            }),
+        },
+        _ => match vr {
+            HCtor(_, _, _, _) => blocker(64, l).bind(λ b => match b {
+                Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
+                None => pure(SUnchanged),
+            }),
+            _ => blocker_among([l, r], λ side => blocker(64, side)).bind(λ b => match b {
+                Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
+                None => pure(SUnchanged),
+            }),
+        },
+    }))))
+}
+
+// Pass 1 (fast): find any immediate contradiction (`False`, `Ctor1 = Ctor2`)
+// or constructor field injection before requesting any split or unpack.
+fn scan_fast(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<SolverStep> {
+    match ls {
+        Nil => pure(SUnchanged),
+        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HGlobal(_, name, _) => match str_same(name, "False") {
+                True => absurd_at(Local(h.ref), target).bind(λ c => match c {
+                    Accepted(p) => pure(SClosed(Hd(p))),
+                    Refused(_) => scan_fast(bb, target, rest),
+                }),
+                False => scan_fast(bb, target, rest),
+            },
+            HEq(l, r) => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+                view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
+                    HCtor(ty1, c1, _, fs1) => match vr {
+                        HCtor(ty2, c2, _, _) => match ty1.id.same(ty2.id) {
+                            False => scan_fast(bb, target, rest),
+                            True => match c1.same(c2) {
+                                False => absurd_at(Local(h.ref), target).bind(λ c => match c {
+                                    Accepted(p) => pure(SClosed(Hd(p))),
+                                    Refused(_) => scan_fast(bb, target, rest),
+                                }),
+                                True => match bb_nat_in(bb.injected, h.ref.id) {
+                                    True => scan_fast(bb, target, rest),
+                                    False => match fs1.len() {
+                                        Zero => scan_fast(bb, target, rest),
+                                        Succ(m) => collect_inj_fields(h.ref, 0, Succ(m), []).bind(λ eqs => bb_add_hints(bb_mark_injected(bb, h.ref.id), eqs).bind(λ added => match added.changed {
+                                            True => pure(SAdded(bb_add_note(added.bb, At(Local(h.ref), Tried("adt_invert", "injected constructor fields"))))),
+                                            False => scan_fast(bb, target, rest),
+                                        })),
+                                    },
+                                },
+                            },
+                        },
+                        _ => scan_fast(bb, target, rest),
+                    },
+                    _ => scan_fast(bb, target, rest),
+                })))),
+            _ => scan_fast(bb, target, rest),
+        })),
+    }
+}
+
+// Pass 2 (structural): unpack `And`/`Or`/`Exists`/`Pair` hypotheses or split
+// a blocking `match` inside a hypothesis equation.
+fn scan_structural(bb: Blackboard, target: Handle, ls: List<LocalInfo>) → Tac<SolverStep> {
+    match ls {
+        Nil => goal_blocker(target).bind(λ gb => match gb {
+            Some(s) => pure(SSplit(Hd(s), [], "split goal match")),
+            None => pure(SUnchanged),
+        }),
+        Cons(h, rest) => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HGlobal(_, name, _) => match is_unpackable_head(name) && !bb_nat_in(bb.unpacked, h.ref.id) {
+                True => pure(SUnpack(h, "unpack " ++ h.name ++ " (" ++ name ++ ")")),
+                False => scan_structural(bb, target, rest),
+            },
+            HEq(l, r) => check_eq_hyp(bb, target, h, l, r).bind(λ st => match st {
+                SUnchanged => scan_structural(bb, target, rest),
+                SSplit(scrut, revs, why) => expr_in(bb.tried_splits, scrut).bind(λ already => match already {
+                    True => scan_structural(bb, target, rest),
+                    False => pure(SSplit(scrut, revs, why)),
+                }),
+                _ => pure(st),
+            }),
+            _ => scan_structural(bb, target, rest),
+        })),
+    }
+}
+
+fn handles_mention_local(hs: List<Handle>, go: Handle → Tac<Bool>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => go(h).bind(λ b => match b { True => pure(True), False => handles_mention_local(rest, go) }),
+    }
+}
+
+// Does local `x` occur inside handle `h`?
+fn handle_mentions_local(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(True),
+        Succ(f) => {
+            let sub = λ (hs: List<Handle>) => handles_mention_local(hs, λ y => handle_mentions_local(f, x, y));
+            view(h).bind(λ v => match v {
+                HLocal(r, args) => match r.id.same(x) {
+                    True => pure(True),
+                    False => sub(args),
+                },
+                HGlobal(_, _, args) => sub(args),
+                HCtor(_, _, _, fs) => sub(fs),
+                HEq(l, r) => handle_mentions_local(f, x, l).bind(λ b => match b { True => pure(True), False => handle_mentions_local(f, x, r) }),
+                HField(of, _, args) => handle_mentions_local(f, x, of).bind(λ b => match b { True => pure(True), False => sub(args) }),
+                HMatch(s) => handle_mentions_local(f, x, s),
+                HPi(d) => handle_mentions_local(f, x, d),
+                HLam(d) => handle_mentions_local(f, x, d),
+                _ => pure(False),
+            })
+        },
+    }
+}
+
+// Check if an equation `eq_proof : l = r` defines a local variable `x` as a
+// constructor value (e.g. `Machine(...) = m2` or `m2 = Machine(...)`) where
+// `m2` appears in `target` and not in the constructor term — if so, request
+// `SSubst` so record projections `m2.buf`, `m2.live` immediately reduce!
+fn check_ctor_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) → Tac<SolverStep> {
+    whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+    view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
+        HLocal(x, Nil) => match vr {
+            HCtor(_, _, _, _) => match bb_nat_in(bb.injected, x.id) {
+                True => pure(SUnchanged),
+                False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
+                    False => pure(SUnchanged),
+                    True => handle_mentions_local(24, x.id, wr).bind(λ occurs => match occurs {
+                        True => pure(SUnchanged),
+                        False => pure(SSubst(x, Hd(wr), eq_proof, True, "substitute constructor equality")),
+                    }),
+                }),
+            },
+            _ => pure(SUnchanged),
+        },
+        HCtor(_, _, _, _) => match vr {
+            HLocal(x, Nil) => match bb_nat_in(bb.injected, x.id) {
+                True => pure(SUnchanged),
+                False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
+                    False => pure(SUnchanged),
+                    True => handle_mentions_local(24, x.id, wl).bind(λ occurs => match occurs {
+                        True => pure(SUnchanged),
+                        False => pure(SSubst(x, Hd(wl), eq_proof, False, "substitute constructor equality")),
+                    }),
+                }),
+            },
+            _ => pure(SUnchanged),
+        },
+        _ => pure(SUnchanged),
+    }))))
+}
+
+// Scan `bb.hints` for any injected constructor equality `Ctor(...) = x` or
+// `x = Ctor(...)` ready to substitute into `target`.
+fn scan_hint_substs(bb: Blackboard, target: Handle, hs: List<Expr>) → Tac<SolverStep> {
+    match hs {
+        Nil => pure(SUnchanged),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => scan_hint_substs(bb, target, rest),
+            Accepted(ty) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HEq(l, r) => check_ctor_subst(bb, target, e, l, r).bind(λ st => match st {
+                    SUnchanged => scan_hint_substs(bb, target, rest),
+                    _ => pure(st),
+                }),
+                _ => scan_hint_substs(bb, target, rest),
+            })),
+        }),
+    }
+}
+
+fn adt_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => scan_fast(bb, g.target, g.locals).bind(λ st => match st {
+        SUnchanged => scan_hint_substs(bb, g.target, bb.hints).bind(λ st2 => match st2 {
+            SUnchanged => scan_structural(bb, g.target, g.locals),
+            _ => pure(st2),
+        }),
+        _ => pure(st),
+    }))
+}
+
+// The `adt_invert` pluggable solver.
+fn adt_invert() → Solver { Solver("adt_invert", adt_step) }

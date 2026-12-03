@@ -4911,16 +4911,22 @@ impl Host<'_> {
             RExpr::Pi(..) | RExpr::Equation(..) => Err(Fault::Ill("a `Pi` or an `Equation` stands for a type, not a term".into())),
             RExpr::Lam(x, body) => {
                 let (s, i) = run.local(*x)?;
-                if run.scopes[s].parent != Some(at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
+                let Some(parent) = run.scopes[s].parent else {
+                    return Err(Fault::Protocol(format!("`Lam` abstracts local {x}, which is not bound here")));
+                };
+                if !run.encloses(parent, at) || run.encloses(s, at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
                     return Err(Fault::Protocol(format!("`Lam` abstracts local {x}, which is not bound here")));
                 }
                 let b = self.reify(run, body, s)?;
                 let entry = run.scopes[s].cx.gamma.entries.get(i).expect("an opened local");
                 let dom = Rc::new(entry.ty.shift_global((run.world() - run.scopes[s].world) as u32));
                 let dom_level = entry.level.clone();
+                let term = Term::Lam { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom: Rc::clone(&dom), body: Rc::new(b.term) };
+                let ty = Type::Pi { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom, cod: Rc::new(b.ty) };
+                let k = (run.len(at) - run.len(parent)) as u32;
                 Ok(Reified {
-                    term: Term::Lam { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom: Rc::clone(&dom), body: Rc::new(b.term) },
-                    ty: Type::Pi { dom_level: dom_level.clone(), cod_level: b.level.clone(), dom, cod: Rc::new(b.ty) },
+                    term: term.shift_local(k),
+                    ty: ty.shift_local(k),
                     level: Level::max(dom_level, b.level),
                 })
             }
@@ -5047,15 +5053,19 @@ impl Host<'_> {
             }
             RExpr::Pi(x, body) => {
                 let (s, i) = run.local(*x)?;
-                if run.scopes[s].parent != Some(at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
+                let Some(parent) = run.scopes[s].parent else {
+                    return Err(Fault::Protocol(format!("`Pi` abstracts local {x}, which is not bound here")));
+                };
+                if !run.encloses(parent, at) || run.encloses(s, at) || run.scopes[s].locals.len() != 1 || i < run.len(0) {
                     return Err(Fault::Protocol(format!("`Pi` abstracts local {x}, which is not bound here")));
                 }
                 let (cod, cod_level) = self.reify_ty(run, body, s)?;
                 let entry = run.scopes[s].cx.gamma.entries.get(i).expect("an opened local");
                 let dom = Rc::new(entry.ty.shift_global((run.world() - run.scopes[s].world) as u32));
                 let dom_level = entry.level.clone();
-                let level = Level::max(dom_level.clone(), cod_level.clone());
-                return Ok((Type::Pi { dom_level, cod_level, dom, cod: Rc::new(cod) }, level));
+                let k = (run.len(at) - run.len(parent)) as u32;
+                let ty = Type::Pi { dom_level: dom_level.clone(), cod_level: cod_level.clone(), dom, cod: Rc::new(cod) }.shift_local(k);
+                return Ok((ty, Level::max(dom_level, cod_level)));
             }
             RExpr::Equation(l, r) => {
                 let l = self.reify(run, l, at)?;

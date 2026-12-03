@@ -465,6 +465,26 @@ fn resolve_and_binder_discipline() {
          theorem t(a: Nat): a = 1 → a = 1 { by escape }",
     );
     assert!(msg.contains("local 1 is used outside its binder"), "{msg}");
+    // A `Lam` opened on an enclosing ancestor scope weakens cleanly into a
+    // descendant scope (as when `grind` opens a global's `Pi` inside `intro`/`cases`).
+    check(
+        "import bool;
+         import list;
+         import string;
+         import char;
+         theorem t(a: Nat, f: Nat → Nat): a = 1 → (Nat → Nat) {
+             by resolve(\"f\").bind(λ cf => match cf {
+                 Accepted(fh) => infer(Hd(fh)).bind(λ ct => match ct {
+                     Accepted(fty) => intro(open(fty, \"x\").bind(λ co => match co {
+                         Accepted(o) => Pure(Lam(o.local.ref, Local(o.local.ref))),
+                         Refused(why) => fail(why, Nil),
+                     })),
+                     Refused(why) => fail(why, Nil),
+                 }),
+                 Refused(why) => fail(why, Nil),
+             })
+         }",
+    );
 }
 
 /// A native tactic opens binders through the same protocol: `λ x. x`.
