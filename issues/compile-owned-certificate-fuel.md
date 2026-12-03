@@ -37,3 +37,6 @@ concatenates. Then drop `UNCERTIFIED` from the CLI test.
 
 - 2026-12-03: - 2026-12-03: The Linux I/O filters (examples/owned-native/filters.hthr): `echo_once` certifies; `cat` and `untab` (two routines, ~460–550 bytes) run out at `<p>_lowered` too, even with the placement and plan given as literals (`<p>_ps()` a literal `List<Place>`), so the lowering itself is past the budget; built `--no-certify` in native_owned.rs, and io_tests.hthr states `cat_runs` but not `cat_lowers`.
 - 2026-12-03: `<p>_ps()` is now always a literal: the probe reads the plan as numbers (`oc_places`) and the certificate writes it out (`places_literal`, crates/cli/src/owned.rs). Without that, a program whose plan needs the spill rung (frame slots, [[bytes-level-planner-limits]]) re-ran the planner's whole ladder in the kernel, about 2M steps a rung for `wide16`. `wide16` now certifies. That helps only the plan's cost; this issue's lowering cost stands.
+- 2026-12-03: `wide16` no longer certifies within the test's memory rail: its sixteen
+  reads are guarded joins now (issues/owned-nth-unwrap-or-unchecked-read.md,
+  issues/owned-wide-guarded-reads-cost.md), and it is built `--no-certify`.

@@ -37,14 +37,18 @@ level-2 specification of the program (docs/native/owned-native-cli.md §2).
 
 `wide16` keeps sixteen words live at once, more than the registers: the
 planner stores one to a frame slot and loads it back where it is added.
-`byte_at` and `wide24` are refused, each with its reason. `wide24` keeps
-twenty-four words live at once, past the registers and the eight frame slots
-a routine has, and the planner's own report says so. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed; the
-three length words it only carries are dropped, so it takes six
-(lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
-but their certificates are past the kernel's budget for one `refl`, so
-they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
+Each of its reads is guarded (a list shorter than sixteen reads zeros), and
+sixteen guards in a row put its certificate past what the kernel checks in
+a test's memory, so it needs `--no-certify` for now
+(issues/owned-wide-guarded-reads-cost.md). `byte_at`, `wide24` and `axpy`
+are refused, each with its reason. `wide24` keeps twenty-four words live at
+once under one bounds test, and the planner's own report says where it ran
+out of registers. `byte_at` takes a `Nat`, a word of no fixed width.
+`axpy`'s loop takes nine words, and its guarded reads read every length, so
+none can be dropped (issues/owned-loop-nine-words-guarded-reads.md).
+`scale_add` compiles, but its certificate is past the kernel's budget for
+one `refl`, so it needs `--no-certify` for now
+(issues/compile-owned-certificate-fuel.md).
 
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;

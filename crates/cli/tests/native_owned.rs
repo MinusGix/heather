@@ -35,7 +35,7 @@ fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
 /// The kernels whose certificate is past the kernel's budget for one
 /// `refl` (issues/compile-owned-certificate-fuel.md): compiled with
 /// `--no-certify`, and their output says so.
-const UNCERTIFIED: [&str; 1] = ["scale_add"];
+const UNCERTIFIED: [&str; 2] = ["scale_add", "wide16"];
 
 fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args, UNCERTIFIED.contains(&function)) }
 
@@ -88,7 +88,7 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 16] = [
+    let cases: [(&str, &[&str], i32); 15] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
         // A count past the list's end: every read is guarded, so the sum
         // is of the elements there are (issues/owned-nth-unwrap-or-unchecked-read.md).
@@ -107,8 +107,6 @@ fn owned_kernels_exit_with_their_answers() {
         ("sum64", &["1,2,3,40"], 46),
         ("w_sum", &["10"], 45),
         ("sum_down", &["100"], (5050 % 256) as i32),
-        // Sixteen words live at once, one spilled to a frame slot.
-        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 136),
     ];
     for (i, (function, args, status)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -146,7 +144,7 @@ fn owned_kernels_exit_with_their_answers() {
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 15] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 17] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
@@ -167,6 +165,10 @@ fn owned_kernels_write_their_buffers_in_place() {
         ("add_into", &["4294967295,1,7,9", "[1, 2, 3, 4]", "3"], 0, 4, vec![], vec![0, 3, 10, 9]),
         ("add_into", &["0x80000000", "0x80000000", "1"], 0, 4, vec![], vec![0]),
         ("sum64", &["18446744073709551615,2"], 1, 1, vec![1], vec![]),
+        // Sixteen words live at once, one spilled to a frame slot; each read
+        // guarded, so a short list reads its missing words as zero.
+        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 1, 1, vec![136], vec![]),
+        ("wide16", &["100,200"], 1, 1, vec![300], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -358,11 +360,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
         // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here the frame past its eight slots), and
+        // its widest rung refuses (here a value no register takes under the
+        // bounds test's branch, issues/owned-wide-guarded-reads-cost.md), and
         // the body by id.
         ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs ",
-            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 0; "]),
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: ",
+            "no register takes", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);

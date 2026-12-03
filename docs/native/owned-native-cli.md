@@ -59,8 +59,8 @@ against:
 
 ```
 error: `owned fn wide24` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …
-  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots (the call saves' and the frame slots'), past the 8 a routine has
-  routine 0's body, its values by id: 3 = const64 0; 4 = shl64 3, 3; 5 = offset 0 by 4; 6 = load8 at 5 (view 64); …
+  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: node `62 = shl64 61, 3`: no register takes 62 (every register it may take holds a value read later), where rax holds 36; …
+  routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; if 4 { … } else { 5 = const64 0; 6 = shl64 5, 3; 7 = offset 0 by 6; 8 = load8 at 7 (view 64); …
 ```
 
 The report is a diagnosis and nothing is proved of it. The planner is
@@ -173,7 +173,9 @@ The entry follows the bytes level's convention:
   fact, and a read or write under it is a plain one. The proven read
   `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`, its proof found from
   that test) is always a plain load. The checker still owes each plain read
-  its bound, and the guard is what pays it.
+  its bound, and the guard is what pays it. A guard is a join, and many in
+  a row cost the planner and the certificate more than their size
+  (issues/owned-wide-guarded-reads-cost.md).
 
 Everything around the certified bytes is plain Rust, outside the proof:
 

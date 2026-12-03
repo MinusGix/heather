@@ -2166,7 +2166,12 @@ fn reflect_nat_side(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handl
 fn reflect_cmp(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ah, bh: Handle, mk: Var → Var → Test) → Tac<ReflectedTest> {
     let wa <- nat_side_width(e, ah);
     let wb <- nat_side_width(e, bh);
-    let side = match wa { Some(w) => Some(w), None => wb };
+    // Without a word's `toNat`, a length on either side compares 64-bit
+    // words, the width a length is read at (`16 <= xs.len()`).
+    let la <- len_operand(ah);
+    let lb <- len_operand(bh);
+    let by_len = match la { Some(_) => Some(WBits(64)), None => match lb { Some(_) => Some(WBits(64)), None => None } };
+    let side = match wa { Some(w) => Some(w), None => match wb { Some(w) => Some(w), None => by_len } };
     let ra <- match side { Some(w) => reflect_nat_side(go, e, ah, w), None => go(e, ah) };
     let ol <- match side { Some(_) => len_operand(bh), None => pure(None) };
     match side {
