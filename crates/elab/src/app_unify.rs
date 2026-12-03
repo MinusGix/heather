@@ -343,8 +343,33 @@ impl AppUnify<'_> {
         if d != 0 {
             return None;
         }
-        let doms = self.app_domains(cx, t, span)?;
-        Some(doms.iter().map(|(dom, _)| matches!(&**dom, Type::Ty(_))).collect())
+        let (head, args) = spelling::app_spine(t);
+        if args.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut ty = self.infer_spine_head_ty(cx, head)?;
+        let mut pending: Vec<Rc<Term>> = Vec::with_capacity(args.len());
+        let mut out = Vec::with_capacity(args.len());
+        for a in args {
+            // `LocalSubst` never changes a `Type`'s outermost constructor, so
+            // while the telescope stays a syntactic Π we read `matches!(dom, Ty(_))`
+            // directly with zero substitutions; only a non-Π codomain flushes
+            // `pending` before calling `whnf`.
+            if !matches!(&*ty, Type::Pi { .. }) {
+                if !pending.is_empty() {
+                    ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                    pending.clear();
+                }
+                ty = Rc::new(self.whnf(cx, &ty, span).ok()?);
+            }
+            let Type::Pi { dom, cod, .. } = &*ty else {
+                return None;
+            };
+            out.push(matches!(&**dom, Type::Ty(_)));
+            pending.push(Rc::clone(a));
+            ty = Rc::clone(cod);
+        }
+        Some(out)
     }
 
     /// The domain, and its level, of every argument of the application spine
@@ -360,7 +385,7 @@ impl AppUnify<'_> {
         t: &Term,
         span: Span,
     ) -> Option<Vec<(Rc<Type>, Level)>> {
-        self.app_walk(cx, t, span).map(|(domains, _)| domains)
+        self.app_walk(cx, t, span, true, false).map(|(domains, _)| domains)
     }
 
     /// The type of the application spine `t` in `cx`, read the way
@@ -370,26 +395,127 @@ impl AppUnify<'_> {
     /// head's inference and the substitutions, never a check of the
     /// arguments.
     pub(crate) fn spine_type(&self, cx: &Cx, t: &Term, span: Span) -> Option<Type> {
-        self.app_walk(cx, t, span).map(|(_, ty)| ty)
+        self.app_walk(cx, t, span, false, true).map(|(_, ty)| (*ty).clone())
     }
 
-    fn app_walk(&self, cx: &Cx, t: &Term, span: Span) -> Option<(Vec<(Rc<Type>, Level)>, Type)> {
+    fn app_walk(
+        &self,
+        cx: &Cx,
+        t: &Term,
+        span: Span,
+        need_doms: bool,
+        need_ty: bool,
+    ) -> Option<(Vec<(Rc<Type>, Level)>, Rc<Type>)> {
         let (head, args) = spelling::app_spine(t);
-        let oracle = self.semantic_oracle();
-        let (mut ty, _) =
-            typing::infer_term(oracle.world(), 0, Layer::Prog, &cx.gamma, head, self.policy.fuel).ok()?;
-        let mut out = Vec::with_capacity(args.len());
+        let mut ty = self.infer_spine_head_ty(cx, head)?;
+        let mut pending: Vec<Rc<Term>> = Vec::with_capacity(args.len());
+        let mut out = if need_doms { Vec::with_capacity(args.len()) } else { Vec::new() };
         for a in args {
-            // A syntactic Π is read as it stands, as the kernel's fast path
-            // reads it; only a type that has to reduce is whnf'd.
-            let w = if matches!(ty, Type::Pi { .. }) { ty } else { self.whnf(cx, &ty, span).ok()? };
-            let Type::Pi { dom, cod, dom_level, .. } = w else {
+            // A syntactic Π is read as it stands, deferring argument
+            // substitutions until a domain is requested, a non-Π needs whnf,
+            // or the final result type is returned.
+            if !matches!(&*ty, Type::Pi { .. }) {
+                if !pending.is_empty() {
+                    ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
+                    pending.clear();
+                }
+                ty = Rc::new(self.whnf(cx, &ty, span).ok()?);
+            }
+            let Type::Pi { dom, cod, dom_level, .. } = &*ty else {
                 return None;
             };
-            out.push((dom, dom_level));
-            ty = cod.apply_local(&LocalSubst::id(&cx.gamma).extended(Rc::clone(a)));
+            if need_doms {
+                let dom_at = if pending.is_empty() {
+                    Rc::clone(dom)
+                } else {
+                    heather_kernel::subst::inst_local_ty_rc(dom, &cx.gamma, 0, &pending)
+                };
+                out.push((dom_at, dom_level.clone()));
+            }
+            pending.push(Rc::clone(a));
+            ty = Rc::clone(cod);
+        }
+        if need_ty && !pending.is_empty() {
+            ty = heather_kernel::subst::inst_local_ty_rc(&ty, &cx.gamma, 0, &pending);
         }
         Some((out, ty))
+    }
+
+    /// Infer the head of an application spine in `cx`, with O(1) fast paths
+    /// for locals and closed globals and a per-attempt memo for small heads
+    /// (notably dictionary/record projection chains like `K.add`, `hs.left`)
+    /// so unification does not repeatedly run `typing::infer_term` +
+    /// `Tc::materialize_in` on the same head.
+    fn infer_spine_head_ty(&self, cx: &Cx, head: &Term) -> Option<Rc<Type>> {
+        if let Term::Var(heather_kernel::term::LocalVar(i)) = head {
+            let pos = cx.gamma.entries.len().checked_sub(1 + *i as usize)?;
+            let entry = &cx.gamma.entries[pos];
+            let by = *i + 1;
+            let key = (Rc::as_ptr(&entry.ty) as usize, by);
+            if let Some((_, ty)) = self.attempt.weakened_entries.borrow().get(&key) {
+                return Some(Rc::clone(ty));
+            }
+            let ty = Rc::new(entry.ty.shift_local(by));
+            self.attempt
+                .weakened_entries
+                .borrow_mut()
+                .insert(key, (Rc::clone(&entry.ty), Rc::clone(&ty)));
+            return Some(ty);
+        }
+        let oracle = self.semantic_oracle();
+        let world = oracle.world();
+        if let Term::GlobalTm { var, subst } = head
+            && subst.terms.is_empty()
+            && matches!(subst.tail, SubstTail::Empty)
+            && world.spells(*var)
+            && let Some((_, GlobalBinding::Tm { ctx, layer, ty, .. })) = world.lookup(*var)
+            && *layer <= Layer::Prog
+            && ctx.entries.is_empty()
+            && matches!(ctx.base, heather_kernel::term::CtxBase::Nil)
+            && heather_kernel::subst::local_bound_ty(ty) == 0
+        {
+            return Some(match var.view() {
+                heather_kernel::term::GlobalRef::Const(_) => Rc::clone(ty),
+                heather_kernel::term::GlobalRef::Var(idx) => Rc::new(ty.shift_global(idx + 1)),
+            });
+        }
+        let hh = hash_spine_head(head);
+        let world_addr = world.bindings.identity_addr();
+        let sealed_len = world.sealed.len();
+        let gamma_addr = cx.gamma.entries.identity_addr();
+        let bucket_key = spine_head_bucket_key(world_addr, sealed_len, cx.gamma.base, gamma_addr, hh);
+        let world_id = world.bindings.identity();
+        let gamma_id = cx.gamma.entries.identity();
+        if let Some(hit) = self.attempt.spine_head_types.borrow().get(&bucket_key).and_then(|bucket| {
+            bucket.iter().find(|e| {
+                Rc::ptr_eq(&e.world_id, &world_id)
+                    && e.sealed_len == sealed_len
+                    && e.gamma_base == cx.gamma.base
+                    && e.gamma_id == gamma_id
+                    && e.head == *head
+            })
+            .map(|e| e.ty.clone())
+        }) {
+            return hit;
+        }
+        let inferred = typing::infer_term(world, 0, Layer::Prog, &cx.gamma, head, self.policy.fuel)
+            .ok()
+            .map(|(ty, _)| Rc::new(ty));
+        let mut cache = self.attempt.spine_head_types.borrow_mut();
+        if cache.len() < 4096 {
+            let bucket = cache.entry(bucket_key).or_default();
+            if bucket.len() < 8 {
+                bucket.push(crate::attempt::SpineHeadEntry {
+                    world_id,
+                    sealed_len,
+                    gamma_base: cx.gamma.base,
+                    gamma_id,
+                    head: head.clone(),
+                    ty: inferred.clone(),
+                });
+            }
+        }
+        inferred
     }
 
     /// [`unification::U::canonical_head`]: the weak head of a rigid term,
@@ -1120,4 +1246,113 @@ impl AppUnify<'_> {
         }
         None
     }
+}
+
+/// Bounded O(1) structural hash for any application-spine head (up to 32 nodes,
+/// split-budget across binary children). Guaranteed equal on any two `==` terms.
+fn hash_spine_head(t: &Term) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    fn mix(h: &mut u64, n: u64) {
+        *h = (h.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn split2(h: &mut u64, budget: &mut u32, f1: impl FnOnce(&mut u64, &mut u32), f2: impl FnOnce(&mut u64, &mut u32)) {
+        let b = *budget;
+        if b == 0 {
+            return;
+        }
+        let mut b1 = b.div_ceil(2);
+        let reserve = b - b1;
+        f1(h, &mut b1);
+        let mut b2 = reserve + b1;
+        f2(h, &mut b2);
+        *budget = b2;
+    }
+
+    fn walk(t: &Term, h: &mut u64, budget: &mut u32) {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let mut dh = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(t).hash(&mut dh);
+        mix(h, dh.finish());
+        match t {
+            Term::Var(v) => mix(h, u64::from(v.0)),
+            Term::GlobalTm { var, subst } => {
+                mix(h, u64::from(var.key()));
+                match subst.tail {
+                    SubstTail::Empty => mix(h, 0),
+                    SubstTail::Wk { len, ctx_var } => {
+                        mix(h, 1);
+                        mix(h, u64::from(len));
+                        mix(h, u64::from(ctx_var.key()));
+                    }
+                }
+                mix(h, subst.terms.len() as u64);
+                for arg in &subst.terms {
+                    if *budget == 0 {
+                        break;
+                    }
+                    walk(arg, h, budget);
+                }
+            }
+            Term::FstAt { pair }
+            | Term::SndAt { pair }
+            | Term::Fst { pair, .. }
+            | Term::Snd { pair, .. } => walk(pair, h, budget),
+            Term::UApp { fun, levels } => {
+                mix(h, levels.len() as u64);
+                let mut lh = std::collections::hash_map::DefaultHasher::new();
+                for l in levels {
+                    l.hash(&mut lh);
+                }
+                mix(h, lh.finish());
+                walk(fun, h, budget);
+            }
+            Term::AppAt { fun, arg } | Term::App { fun, arg, .. } => {
+                split2(h, budget, |h, b| walk(fun, h, b), |h, b| walk(arg, h, b));
+            }
+            Term::PairAt { fst, snd, .. } | Term::Pair { fst, snd, .. } => {
+                split2(h, budget, |h, b| walk(fst, h, b), |h, b| walk(snd, h, b));
+            }
+            Term::InlAt { val, .. }
+            | Term::InrAt { val, .. }
+            | Term::Inl { val, .. }
+            | Term::Inr { val, .. } => walk(val, h, budget),
+            Term::Lam { body, .. } => walk(body, h, budget),
+            Term::Succ(n) => walk(n, h, budget),
+            Term::NatLit(n) => {
+                let mut nh = std::collections::hash_map::DefaultHasher::new();
+                n.hash(&mut nh);
+                mix(h, nh.finish());
+            }
+            _ => {}
+        }
+    }
+
+    let mut h = 0u64;
+    let mut budget = 32u32;
+    walk(t, &mut h, &mut budget);
+    h.rotate_left(26)
+}
+
+fn spine_head_bucket_key(
+    world_addr: usize,
+    sealed_len: usize,
+    gamma_base: heather_kernel::term::CtxBase,
+    gamma_addr: usize,
+    head_hash: u64,
+) -> u64 {
+    let mut h = head_hash;
+    h = (h.rotate_left(5) ^ world_addr as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h = (h.rotate_left(5) ^ sealed_len as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let base_word = match gamma_base {
+        heather_kernel::term::CtxBase::Nil => 0,
+        heather_kernel::term::CtxBase::Var(g) => u64::from(g.key()) | (1 << 32),
+    };
+    h = (h.rotate_left(5) ^ base_word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h = (h.rotate_left(5) ^ gamma_addr as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h.rotate_left(26)
 }

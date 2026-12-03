@@ -7,7 +7,7 @@ use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::rc::Rc;
 use heather_kernel::subst::GlobalSubst;
-use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalRef, GlobalVar, LocalCtx, LocalSubst, LocalVar, Term, Type};
+use heather_kernel::term::{GlobalBinding, GlobalCtx, GlobalVar, LocalCtx, LocalSubst, LocalVar, Term, Type};
 
 use heather_syntax::{Decl, DeclKind, Expr, ExprKind, InstanceDecl, MatchForm, Span, Ty, TyKind};
 
@@ -1004,7 +1004,7 @@ impl DeclarationsMut<'_> {
         // Under a prefix generator (`runtime fn`), which reflects the lifted
         // loops as programs, a loop is given no fact it did not state.
         let free = self.scope.loop_methods.is_none();
-        let family = loops::lower(decl, self.0, ranges, free)?;
+        let family = loops::lower(decl, self.0, ranges, free, self.scope.let_redexes)?;
         // A `while` is spelled with the library's loop combinator, which
         // the module has to import (`Pass` alone would be refused as a
         // name that takes no type arguments, which says nothing).
@@ -2680,14 +2680,5 @@ impl Declarations<'_> {
 /// The Ψ positions of the free global references in `t`, a term scoped in a
 /// Ψ of length `scope`, each once and in order.
 fn global_positions(t: &Term, scope: usize) -> Vec<usize> {
-    let mut found = std::collections::BTreeSet::new();
-    let _ = t.reindex_global(&mut |r| {
-        let position = match r {
-            GlobalRef::Var(i) => scope.checked_sub(1 + i as usize),
-            GlobalRef::Const(p) => Some(p as usize),
-        };
-        found.extend(position);
-        Some(r)
-    });
-    found.into_iter().collect()
+    heather_kernel::subst::global_positions_tm(t, scope)
 }

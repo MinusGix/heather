@@ -95,6 +95,14 @@ ItemSlice {
 }
 ```
 
+The key is the item's name (each member's, for a group) and then its source
+text (`slice_source`). The name leads because an item the module's own
+lowering inserted may carry a span that does not spell it: a function's
+generated return record (`f#ret`, `return_tuples`) is keyed by its
+function's text, and once was keyed by the tuple's, which for a function
+with two `&mut` parameters is the bare answer type, the same for every such
+function (issues/decl-replay-prefix-generator-stale.md).
+
 The granularity is the elaborator's own unit of atomicity: an
 `Item::Decl` that belongs to a measure group (`ItemPlan::in_group`) is
 elaborated with its group in one `session_transaction`, so a mutual group

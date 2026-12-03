@@ -126,6 +126,12 @@ pub(super) struct DeclAttempt {
     /// and each reading walked and rebuilt its type; the readings now share
     /// everything below the root, which the kernel's memos key on.
     pub(super) weakened_entries: RefCell<std::collections::HashMap<(usize, u32), (Rc<Type>, Rc<Type>)>>,
+    /// [`crate::app_unify::AppUnify::infer_spine_head_ty`]'s memo: inferred
+    /// type of a small application-spine head (notably record/dictionary
+    /// projections like `K.add`, `hs.left`) under one oracle world and local
+    /// context, avoiding repeated `typing::infer_term` + `Tc::materialize_in`
+    /// walks during unification.
+    pub(super) spine_head_types: RefCell<std::collections::HashMap<u64, Vec<SpineHeadEntry>>>,
 
     /// Slot retained during an argument-slot ownership probe.
     pub(super) slot_probe_target: Cell<Option<Span>>,
@@ -174,6 +180,17 @@ pub(super) struct DeclAttempt {
     /// lookups inside one declaration do not rebuild and re-check the same
     /// dictionaries hundreds of times.
     pub(super) resolve_memo: RefCell<Vec<ResolveMemoEntry>>,
+}
+
+/// One cached inferred head type in [`DeclAttempt::spine_head_types`].
+#[derive(Clone)]
+pub(super) struct SpineHeadEntry {
+    pub(super) world_id: Rc<()>,
+    pub(super) sealed_len: usize,
+    pub(super) gamma_base: heather_kernel::term::CtxBase,
+    pub(super) gamma_id: heather_kernel::term::CtxEntriesIdentity,
+    pub(super) head: Term,
+    pub(super) ty: Option<Rc<Type>>,
 }
 
 /// One cached successful resolution in [`DeclAttempt::resolve_memo`].
@@ -231,6 +248,7 @@ impl DeclAttempt {
         self.char_literals.get_mut().clear();
         self.emitted_entries.get_mut().clear();
         self.weakened_entries.get_mut().clear();
+        self.spine_head_types.get_mut().clear();
         self.match_eq_wanted.get_mut().clear();
         self.match_eq_carried.get_mut().clear();
         self.resolve_memo.get_mut().clear();
@@ -251,6 +269,7 @@ impl DeclAttempt {
         self.char_literals.get_mut().clear();
         self.emitted_entries.get_mut().clear();
         self.weakened_entries.get_mut().clear();
+        self.spine_head_types.get_mut().clear();
         self.op_fallback_notes.get_mut().clear();
         self.check_notes.get_mut().clear();
         self.unmarked_receivers.get_mut().clear();
@@ -291,6 +310,7 @@ impl DeclAttempt {
             emitted_entries: _,
             // A function of the node and the distance alone: kept.
             weakened_entries: _,
+            spine_head_types: _,
             char_literals,
             slot_probe_target,
             motive_speculation,
@@ -367,6 +387,7 @@ impl DeclAttempt {
             // A weakening is a function of the node and the distance, and
             // names no slot: a probe's entries stand whatever it allocated.
             weakened_entries: _,
+            spine_head_types,
             char_literals,
             slot_probe_target,
             motive_speculation,
@@ -392,6 +413,7 @@ impl DeclAttempt {
         if goal_arena.restore(mark.goal_arena) {
             instance_matches.borrow_mut().clear();
             emitted_entries.borrow_mut().clear();
+            spine_head_types.borrow_mut().clear();
         }
         children_annotations.borrow_mut().truncate(mark.children_annotations);
         wf_slot_annotations.borrow_mut().truncate(mark.wf_slot_annotations);

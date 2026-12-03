@@ -1775,7 +1775,7 @@ pub struct CtxEntries(Option<Rc<CtxNode>>);
 /// Equality and hashing observe allocation identity, while the retained `Rc`
 /// makes that identity impossible for the allocator to reuse during the
 /// token's lifetime.
-pub(crate) struct CtxEntriesIdentity(Option<Rc<CtxNode>>);
+pub struct CtxEntriesIdentity(Option<Rc<CtxNode>>);
 
 impl Clone for CtxEntriesIdentity {
     fn clone(&self) -> Self {
@@ -1833,13 +1833,13 @@ impl CtxEntries {
     }
 
     /// An owning identity token for this persistent context spine.
-    pub(crate) fn identity(&self) -> CtxEntriesIdentity {
+    pub fn identity(&self) -> CtxEntriesIdentity {
         CtxEntriesIdentity(self.0.clone())
     }
 
     /// [`CtxEntries::identity`]'s address, without the token: 0 for the
     /// empty spine. A key built from it must hold the token alongside.
-    pub(crate) fn identity_addr(&self) -> usize {
+    pub fn identity_addr(&self) -> usize {
         self.0.as_ref().map_or(0, |n| Rc::as_ptr(n) as usize)
     }
 
@@ -2531,7 +2531,7 @@ impl GlobalBindings {
         }
     }
 
-    pub(crate) fn identity(&self) -> Rc<()> {
+    pub fn identity(&self) -> Rc<()> {
         Rc::clone(&self.identity)
     }
 
@@ -2542,7 +2542,7 @@ impl GlobalBindings {
 
     /// [`GlobalBindings::identity`]'s address, without the token. A key
     /// built from it must hold the token alongside.
-    pub(crate) fn identity_addr(&self) -> usize {
+    pub fn identity_addr(&self) -> usize {
         Rc::as_ptr(&self.identity) as usize
     }
 
