@@ -392,7 +392,7 @@ theorem frame_store_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
                         False => λ differ f => {
                             let ne: (k ≠ l) = k.ne_of_same(l, differ);
                             let apart: WordsApart(i, d + 8 * l) = match k.lt_or_ge(l) {
-                                Inl(lt) => Inl({ omega }),
+                                Inl(_) => Inl({ omega }),
                                 Inr(ge) => Inr({ let lt = Nat::lt_of_le_of_ne(l, k, ge, λ (h: l = k) => ne(sym(h))); omega }),
                             };
                             trans(stack.apart(s.memory, i, d + 8 * l, room, { omega }, apart, word), old(l, below, id2, f))
@@ -690,7 +690,7 @@ theorem stops_framed_never<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat,
     MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, False, before, frame, least, out) {
     match out {
         None => λ _ => trivial,
-        Some(e) => λ emits => ⟨emits.left, λ within r here resident held => false_elim(held.left.left.right)⟩,
+        Some(_) => λ emits => ⟨emits.left, λ within r here resident held => false_elim(held.left.left.right)⟩,
     }
 }
 
@@ -1176,7 +1176,7 @@ theorem framed_stops_heap<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
         MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * n, s0, prog, file, facts, before, least,
             match o { None => None, Some(e) => Some(e.emitted) }) {
         None => λ _ => trivial,
-        Some(e) => λ g => ⟨g.left, λ within => site.claims_weaken(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least,
+        Some(_) => λ g => ⟨g.left, λ within => site.claims_weaken(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least,
             prog_len(prog),
             λ (r: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, []))(r.state) ∧
                 FramedWorld()(Framed(before, []), r.io),
