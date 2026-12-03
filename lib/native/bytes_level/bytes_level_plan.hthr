@@ -875,7 +875,8 @@ fn RoutinePlan::placed(self rp: RoutinePlan, short: List<Nat>) → List<Place> {
 
 fn plan_header(r: Routine, body: List<Place>) → List<Place> {
     let saving: List<Place> = match places_saves_used(body) { Zero => Nil, Succ(m) => [Saving(m + 1)] };
-    let slots: List<Place> = match r.body.calls() { True => [CallSlots(places_spills_used(body).max(frame_need(body)))], False => Nil };
+    // A routine that spills sizes its frame whether or not it calls.
+    let slots: List<Place> = match r.body.calls() || !frame_need(body).same(0) { True => [CallSlots(places_spills_used(body).max(frame_need(body)))], False => Nil };
     saving ++ slots
 }
 

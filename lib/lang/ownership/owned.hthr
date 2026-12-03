@@ -1884,6 +1884,12 @@ record ReflectedIx { env: REnv, atom: Atom }
 
 // Reflect an index expression into an `Atom`, avoiding `WNat` literals when
 // closed and unwrapping `BitVec::toNat` so word indices place into `bytes_level`.
+// An index atom read `k` locals later: a local's position moves past them
+// (an argument's, below `na`, does not).
+fn Atom::shift_locs(self a: Atom, na, k: Nat) → Atom {
+    match a { Atom::Lit(_) => a, Atom::Var(w) => match (w + 1).leb(na) { True => a, False => Atom::Var(w + k) } }
+}
+
 fn reflect_index(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, ih: Handle) → Tac<ReflectedIx> {
     let ih1 <- unwrap_to_nat(ih);
     let on <- nat_of_handle(80, ih1);
@@ -3409,7 +3415,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                             let rv <- reflect_expr(f, rix.env, vh);
                                                             let dx = rv.env.locs.len() - rx.env.locs.len();
                                                             let vx = rx.var.shift(dx);
-                                                            let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
+                                                            let st = Stmt::Write(Place(vx, [SElem(rix.atom.shift_locs(rv.env.args.len(), rv.env.locs.len() - rix.env.locs.len()))]), rv.var);
                                                             pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
                                                         },
                                                         _ => fail("`owned`: `put` expects at least 3 arguments", []),
@@ -3427,7 +3433,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                         let rv <- reflect_expr(f, rix.env, op.body);
                                                                         let dx = rv.env.locs.len() - rx.env.locs.len();
                                                                         let vx = rx.var.shift(dx);
-                                                                        let st = Stmt::Write(Place(vx, [SElem(rix.atom)]), rv.var);
+                                                                        let st = Stmt::Write(Place(vx, [SElem(rix.atom.shift_locs(rv.env.args.len(), rv.env.locs.len() - rix.env.locs.len()))]), rv.var);
                                                                         pure(rv_plain(rv.env.emit_void(st), vx, rx.shape))
                                                                     },
                                                                 }
