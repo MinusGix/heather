@@ -146,21 +146,35 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     while done < go decreases go.toNat() {
         go := go - 1;
         buf[at.toNat()] := d;
-        if rest.eq_bit(0) {
-            if q.eq_bit(0) {
-                done := 18446744073709551615;
-            }
+        // Each local its own `if`: one join of many in a pass is more than
+        // the planner places (issues/bytes-level-plan-nested-join-in-pass.md).
+        // A place ends where `rest` (as the pass found it) is zero; the
+        // last where its tens are none too.
+        let was: u64 = rest;
+        if (was + q).eq_bit(0) {
+            done := 18446744073709551615;
+        }
+        if was.eq_bit(0) {
             at := at - 1;
+        }
+        if was.eq_bit(0) {
             rest := q;
+        } else {
+            rest := was - 1;
+        }
+        if was.eq_bit(0) {
             q := 0;
+        }
+        if was.eq_bit(0) {
             d := 48;
         } else {
-            rest := rest - 1;
             d := d + 1;
-            if d.eq_bit(58) {
-                d := 48;
-                q := q + 1;
-            }
+        }
+        // A carry: ten counted at this place (never as a place ends, which
+        // leaves `d` at 48).
+        if d.eq_bit(58) {
+            d := 48;
+            q := q + 1;
         }
     }
     // The newline, and the digits out.

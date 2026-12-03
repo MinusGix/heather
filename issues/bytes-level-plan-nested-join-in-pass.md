@@ -30,3 +30,7 @@ branch plans (what filters.hthr's `wc_c` does).
 
 Wanted: an arm's values read after its join placed in one register in both
 arms (a move at the end of the arm that differs), not dropped.
+
+## Log
+
+- 2026-12-03: Also met without nesting: since owned's `let`s are binders, an `if` that assigns several locals is reflected as one join with all of them as outputs. In wc_c's digit loop a pass's `if rest == 0 { at, rest, q, d := … } else { rest, d := … }` (five outputs with `done`) left most of the joined values in no register after the join ("its bit is in no register and no comparison is known for it" at the next `if`, though the planner knew the comparison: what it compares was dropped). wc_c now writes each local in its own `if` (one or two outputs each), which plans.
