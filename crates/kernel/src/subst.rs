@@ -2740,7 +2740,7 @@ pub(crate) fn apply_local_ty_rc(ty: &Rc<Type>, delta: &LocalSubst) -> Rc<Type> {
 /// `ty.apply_local(&LocalSubst::id(ctx).shift_local(by).extended(args...))` on
 /// an `Rc<Type>`, preserving node identity when untouched at the root and
 /// avoiding constructing `LocalSubst::id(ctx)`.
-pub(crate) fn inst_local_ty_rc(
+pub fn inst_local_ty_rc(
     ty: &Rc<Type>,
     ctx: impl Into<CtxShape>,
     by: u32,
@@ -2752,7 +2752,7 @@ pub(crate) fn inst_local_ty_rc(
 }
 
 /// Owned-`Type` counterpart of [`inst_local_ty_rc`].
-pub(crate) fn inst_local_ty(
+pub fn inst_local_ty(
     ty: &Type,
     ctx: impl Into<CtxShape>,
     by: u32,
@@ -3087,6 +3087,115 @@ pub fn global_var_bound_tm(t: &Rc<Term>) -> u32 {
 /// [`global_var_bound_tm`] for a type.
 pub fn global_var_bound_ty(t: &Rc<Type>) -> u32 {
     bounds::global_bound_type(t)
+}
+
+/// Read-only DAG walk collecting every absolute Ψ position referenced free by
+/// `t` in a global scope of length `scope` (constants at their position, free
+/// global variables at `scope - 1 - index`).
+///
+/// Unlike [`Term::reindex_global`], this skips already-visited shared `Rc`
+/// nodes keyed only on `(ptr, at.global)` — and on `ptr` alone whenever
+/// `global_bound == 0` — so a shared type/term occurring across many local or
+/// universe binder depths is scanned once, with zero syntax allocation.
+struct GlobalPositions {
+    scope: usize,
+    found: crate::value::PtrMap<usize, ()>,
+    visited_const: crate::value::PtrMap<usize, ()>,
+    visited_open: crate::value::PtrMap<(usize, u32), ()>,
+    changes: Changes,
+}
+
+impl GlobalPositions {
+    #[inline]
+    fn see(&mut self, v: GlobalVar, at: Depths) {
+        let pos = match v.view() {
+            crate::term::GlobalRef::Var(i) => {
+                if i < at.global {
+                    return;
+                }
+                self.scope.checked_sub(1 + (i - at.global) as usize)
+            }
+            crate::term::GlobalRef::Const(p) => Some(p as usize),
+        };
+        if let Some(p) = pos {
+            self.found.insert(p, ());
+        }
+    }
+}
+
+impl Mapper for GlobalPositions {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "global_positions";
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.see(var, at);
+        None
+    }
+
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.see(var, at);
+        None
+    }
+
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        if let CtxBase::Var(g) = base {
+            self.see(g, at);
+        }
+        None
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        if let SubstTail::Wk { ctx_var, .. } = tail {
+            self.see(ctx_var, at);
+        }
+        None
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if bounds::global_bound_type(t) == 0 {
+            self.visited_const.insert(ptr, ()).is_some()
+        } else {
+            self.visited_open.insert((ptr, at.global), ()).is_some()
+        }
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if bounds::global_bound_term(t) == 0 {
+            self.visited_const.insert(ptr, ()).is_some()
+        } else {
+            self.visited_open.insert((ptr, at.global), ()).is_some()
+        }
+    }
+}
+
+/// Sorted, deduplicated absolute Ψ positions referenced free by `t` in a global
+/// context of length `scope`.
+pub fn global_positions_tm(t: &Term, scope: usize) -> Vec<usize> {
+    let mut m = GlobalPositions {
+        scope,
+        found: crate::value::PtrMap::default(),
+        visited_const: crate::value::PtrMap::default(),
+        visited_open: crate::value::PtrMap::default(),
+        changes: Changes::default(),
+    };
+    let _ = map_term_opt(t, &mut m, Depths::default());
+    debug_assert_eq!(m.changes, Changes::default());
+    let mut out: Vec<usize> = m.found.into_keys().collect();
+    out.sort_unstable();
+    out
 }
 
 /// Number of innermost local binders unused by `t` (`u32::MAX` if locally
@@ -3462,6 +3571,46 @@ mod tests {
         };
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| Some(i * 10))), Some(t(0, 10)));
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| (i == 0).then_some(5))), None);
+    }
+
+    #[test]
+    fn global_positions_tm_matches_reindex_global_across_shared_dags_and_binders() {
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let c2 = rt(Term::GlobalTm { var: GlobalVar::constant(2), subst: empty.clone() });
+        let c5 = rt(Term::GlobalTm { var: GlobalVar::constant(5), subst: empty.clone() });
+        let v0 = rt(Term::GlobalTm { var: GlobalVar::index(0), subst: empty.clone() });
+        let v1 = rt(Term::GlobalTm { var: GlobalVar::index(1), subst: empty });
+        // Shared const-only DAG appearing under multiple local depths.
+        let shared_const = rt(Term::AppAt { fun: Rc::clone(&c2), arg: Rc::clone(&c5) });
+        // Shared open DAG appearing both outside and inside a global binder (`CtxLam`).
+        let shared_open = rt(Term::AppAt { fun: Rc::clone(&v0), arg: Rc::clone(&v1) });
+        let under_local = rt(Term::Lam {
+            dom_level: Level::Zero,
+            cod_level: Level::Zero,
+            dom: Rc::new(Type::Nat),
+            body: Rc::clone(&shared_const),
+        });
+        let under_global = rt(Term::CtxLam {
+            level: Level::Zero,
+            body: Rc::clone(&shared_open),
+        });
+        let root = Term::AppAt {
+            fun: rt(Term::AppAt { fun: Rc::clone(&shared_const), arg: under_local }),
+            arg: rt(Term::AppAt { fun: Rc::clone(&shared_open), arg: under_global }),
+        };
+        let scope: usize = 10;
+        let mut expected = std::collections::BTreeSet::new();
+        let _ = root.reindex_global(&mut |r| {
+            let pos = match r {
+                crate::term::GlobalRef::Var(i) => scope.checked_sub(1 + i as usize),
+                crate::term::GlobalRef::Const(p) => Some(p as usize),
+            };
+            expected.extend(pos);
+            Some(r)
+        });
+        let expected: Vec<usize> = expected.into_iter().collect();
+        assert_eq!(global_positions_tm(&root, scope), expected);
+        assert_eq!(expected, vec![2, 5, 8, 9]);
     }
 }
 
