@@ -1417,6 +1417,13 @@ fn REnv::know(self e: REnv, f: Option<Inside>) → REnv {
     }
 }
 
+fn has_inside(fs: List<Inside>, i, x: AVar) → Bool {
+    match fs {
+        Nil => False,
+        Cons(f, rest) => match f.ix.same(i) { True => match f.seq.same(x) { True => True, False => has_inside(rest, i, x) }, False => has_inside(rest, i, x) },
+    }
+}
+
 // Whether an enclosing test said index `i` is below sequence `x`'s length:
 // a total read or write there needs no guard of its own (the test is its
 // bound), so it compiles to a plain load or store.
@@ -1427,12 +1434,6 @@ fn REnv::knows_inside(self e: REnv, i, x: Var) → Bool {
     has_inside(e.facts, ai, ax)
 }
 
-fn has_inside(fs: List<Inside>, i, x: AVar) → Bool {
-    match fs {
-        Nil => False,
-        Cons(f, rest) => match f.ix.same(i) { True => match f.seq.same(x) { True => True, False => has_inside(rest, i, x) }, False => has_inside(rest, i, x) },
-    }
-}
 
 // What a bound `let`'s local reads as: its value (a call's answer).
 fn let_val(e: REnv, b: LetBind) → ReflectedVal {
