@@ -1,0 +1,1176 @@
+// The bytes level's frame slots (issues/bytes-level-frame-slot-place.md): a
+// routine body's values kept in its frame between uses, where its registers
+// run out.
+//
+// - The place: `Slot(index, register, load)` in a body's placement is a
+//   move before what follows it, not a node's place: `load` false stores
+//   `register`'s word into slot `index` of the frame (`MOV [rsp + 8k], r`),
+//   `load` true reloads the slot into `register` (`MOV r, [rsp + 8k]`). A
+//   store needs the register to hold a whole word of some id; a reload
+//   needs the slot to hold one, and a register the body may write.
+// - The frame map: which id each slot holds (`frame_at`), the moves its
+//   only writers (`frame_set`). Slot `k` is the word at `d + 8k`, `d` the
+//   body's frame (`Stack::BodyFrame`), beside the call slots: one frame of
+//   `slots` words, the call slots its lowest. A call spills at most the
+//   slots below the lowest one live (`frame_room`), and everything else a
+//   body emits is proved with its trail there, so it never stores over a
+//   live slot.
+// - The clause: a region is proved at the state `Framed`, `Now` and the
+//   frame map, its memory clause the heap's injection and every live slot
+//   holding its id's word (`Stack::FrameHolds`), its trail at the top of
+//   the frame (`EmitsFramed`). Every region `Body::emit_by` emits is lifted
+//   to it (`lift_emits`): run from its own state, the region's trail lies
+//   below the live slots, so they hold after it by the frame rule
+//   (`Stack::wrote_in_frame`); its trail widens into the frame's.
+// - Where moves go: before each node of a body's sequence and each
+//   instruction of a leaf along it (`Body::emit_framed`); a branch, call,
+//   loop, system call or exit is emitted whole by `Body::emit_by`, the frame
+//   map kept across it. A move anywhere else is no place that node takes,
+//   and its emission refuses it.
+import bytes_memory;
+import bytes_level;
+import bytes_level_lower;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_state;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_reads;
+import function_ir_lower_calls;
+import linux_world;
+import linux_calls;
+import linux_x86_64_io;
+import x86_64;
+import x86_64_block;
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_fetched_code;
+import x86_64_layout;
+import x86_64_store;
+import x86_64_stack;
+import x86_64_kept;
+import x86_64_asm;
+import x86_64_asm_runs;
+import x86_64_stack_runs;
+import bitvec;
+import bitvec_signed;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+import omega;
+
+// ---------------------------------------------------------------------------
+// The frame map
+
+fn frame_head(frame: List<Option<Nat>>) → Option<Nat> { match frame { Nil => None, Cons(slot, _) => slot } }
+
+fn frame_tail(frame: List<Option<Nat>>) → List<Option<Nat>> { match frame { Nil => [], Cons(_, rest) => rest } }
+
+// The id slot `k` holds, if any.
+fn frame_at(frame: List<Option<Nat>>, k: Nat) → Option<Nat> {
+    match k { Zero => frame_head(frame), Succ(j) => frame_at(frame_tail(frame), j) }
+}
+
+// Slot `k` holding `slot`, every other as it was.
+fn frame_set(frame: List<Option<Nat>>, k: Nat, slot: Option<Nat>) → List<Option<Nat>> {
+    match k { Zero => Cons(slot, frame_tail(frame)), Succ(j) => Cons(frame_head(frame), frame_set(frame_tail(frame), j, slot)) }
+}
+
+// The slots below the lowest live one, at most `n`: what a call may spill
+// into, and where every other region's trail lies.
+fn frame_room(frame: List<Option<Nat>>, n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(m) => match frame_head(frame) { Some(_) => 0, None => frame_room(frame_tail(frame), m) + 1 },
+    }
+}
+
+theorem frame_at_nil(k: Nat): frame_at([], k) = None {
+    match k { Zero => refl, Succ(j) => frame_at_nil(j) }
+}
+
+theorem frame_at_set(k: Nat): (frame: List<Option<Nat>>) → (slot: Option<Nat>) → (j: Nat) →
+    frame_at(frame_set(frame, k, slot), j) = match k.same(j) { True => slot, False => frame_at(frame, j) } {
+    match k {
+        Zero => λ frame slot j => match j { Zero => refl, Succ(_) => refl },
+        Succ(i) => λ frame slot j => match j { Zero => refl, Succ(l) => frame_at_set(i, frame_tail(frame), slot, l) },
+    }
+}
+
+theorem frame_room_le(n: Nat): (frame: List<Option<Nat>>) → frame_room(frame, n) <= n {
+    match n {
+        Zero => λ frame => trivial,
+        Succ(m) => λ frame => match frame_head(frame) as λ o => (match o { Some(_) => 0, None => frame_room(frame_tail(frame), m) + 1 }) <= Succ(m) {
+            Some(_) => trivial,
+            None => { let r = frame_room(frame_tail(frame), m); let ih: r <= m = frame_room_le(m, frame_tail(frame)); let le: r + 1 <= Succ(m) = { omega }; le },
+        },
+    }
+}
+
+// A live slot below `n` lies at or above the room.
+theorem frame_room_below(n: Nat): (k: Nat) → (frame: List<Option<Nat>>) → (id: Nat) → k < n → frame_at(frame, k) = Some(id) → frame_room(frame, n) <= k {
+    match n {
+        Zero => λ k frame id small found => trivial,
+        Succ(m) => λ k => match k {
+            Zero => λ frame id small found =>
+                j(sym(found), λ o _ => (match o { Some(_) => 0, None => frame_room(frame_tail(frame), m) + 1 }) <= 0, trivial),
+            Succ(l) => λ frame id small found =>
+                match frame_head(frame) as λ o => (match o { Some(_) => 0, None => frame_room(frame_tail(frame), m) + 1 }) <= Succ(l) {
+                    Some(_) => trivial,
+                    None => {
+                        let r = frame_room(frame_tail(frame), m);
+                        let ih: r <= l = frame_room_below(m, l, frame_tail(frame), id, { omega }, found);
+                        let le: r + 1 <= Succ(l) = { omega };
+                        le
+                    },
+                },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The clause
+
+record Framed { now: Now, frame: List<Option<Nat>> }
+
+// Every live slot below `n` holds its id's word.
+fn Stack::FrameHolds<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), values: Valuation(), d, n: Nat,
+    frame: List<Option<Nat>>, memory: M) → Type {
+    (k: Nat) → k < n → (id: Nat) → frame_at(frame, k) = Some(id) → read_word(data, memory, stack.at(d + 8 * k)) = Some(values(64, id))
+}
+
+fn Stack::framed_in<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), spans: Spans, values: Valuation(), d, n: Nat) →
+    Framed → M → Type {
+    λ (st: Framed) (memory: M) => Injected<M>(data, spans, st.now.heap, memory) ∧ stack.FrameHolds(values, d, n, st.frame, memory)
+}
+
+fn FramedWorld() → Framed → Io → Type { λ (st: Framed) (w: Io) => NowWorld()(st.now, w) }
+
+theorem Stack::frame_holds_nil<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), values: Valuation(), d, n: Nat,
+    memory: M): stack.FrameHolds(values, d, n, [], memory) {
+    λ k small id found => absurd(trans(sym(found), frame_at_nil(k)))
+}
+
+// The live slots are stable under the stores of a region whose trail lies
+// below them, inside the loan.
+theorem Loan::frame_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
+    self loan: Loan<M>(fetch, data, stack, top, spans), values: Valuation(), d, n, x: Nat, frame: List<Option<Nat>>, room: x <= frame_room(frame, n),
+    fits: d + 8 * n <= top): stack.StableIn(d + 8 * x, spans, λ (m: M) => stack.FrameHolds(values, d, n, frame, m)) {
+    let word = λ (k: Nat) (small: k < n) (id: Nat) (found: frame_at(frame, k) = Some(id)) => {
+        let below = frame_room_below(n, k, frame, id, small, found);
+        loan.stable_word(d + 8 * x, d + 8 * k, { omega }, { omega }, Some(values(64, id)))
+    };
+    ⟨λ memory own low w held => λ k small id found => word(k, small, id, found).left(memory, own, low, w, held(k, small, id, found)),
+     λ memory b at written inside bytes stored held => λ k small id found =>
+        word(k, small, id, found).right(memory, b, at, written, inside, bytes, stored, held(k, small, id, found))⟩
+}
+
+// What a region's code proves at the frame: `EmitsClaim` at `Framed`, the
+// trail at the frame's top, at the ceiling.
+fn EmitsFramed<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(), d, n: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, facts: Type, before, after: Framed, out: Emitted) → Type {
+    EmitsClaim<M, Framed, Io>(saves, site, stack, spans, stack.framed_in(spans, values, d, n), FramedWorld(), site.ceiling(stack, c), c.count(), 0,
+        values, d + 8 * n, s0, prog, file, facts ∧ c.Under(after.now), before, after, out)
+}
+
+// The pre- and postconditions it is made of.
+fn FramedPre<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    file: File, facts: Type, now: Framed) → MachineState<M> → Type {
+    λ (s: MachineState<M>) => (file.Represents(values, s.gprs) ∧ facts) ∧
+        stack.TrailedBy(saves, spans, stack.framed_in(spans, values, d, n), d + 8 * n, s0, now, s)
+}
+
+fn FramedPost<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    to: Nat, file: File, now: Framed) → Running<M, Io> → Type {
+    site.Arrived(to, λ (t: Running<M, Io>) => (file.Represents(values, t.state.gprs) ∧
+        stack.TrailedBy(saves, spans, stack.framed_in(spans, values, d, n), d + 8 * n, s0, now, t.state)) ∧ FramedWorld()(now, t.io))
+}
+
+// A region emitted at the frame: its code and the frame map it leaves.
+record FEmitted { emitted: Emitted, frame: List<Option<Nat>> }
+
+fn MayEmitFramed<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(), d, n: Nat,
+    s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, frame: List<Option<Nat>>, after: Now, out: Option<FEmitted>) → Type {
+    out.All(λ (e: FEmitted) => EmitsFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, Framed(before, frame),
+        Framed(after, e.frame), e.emitted))
+}
+
+// A region stopped, at the frame (`StopsHeap`'s).
+fn StopsFramed<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Framed, least: Nat, out: Emitted) → Type {
+    prog.Within(out.prog) ∧ (out.prog.Within(site.program) →
+        site.Claims(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, prog_len(prog),
+            λ (r: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, before)(r.state) ∧ FramedWorld()(before, r.io),
+            x.Reached(site, stack)))
+}
+
+fn MayStopFramed<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, frame: List<Option<Nat>>, least: Nat,
+    out: Option<FEmitted>) → Type {
+    out.All(λ (e: FEmitted) => StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, Framed(before, frame), least,
+        e.emitted))
+}
+
+// ---------------------------------------------------------------------------
+// The lift
+
+// A region proved with its trail at `d + 8x`, from whatever state it starts
+// in that keeps what the body keeps, is proved at the frame: its trail
+// widens into the frame's, and the live slots, at or above `x`, hold
+// across it.
+theorem lift_emits<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), c: Ceiling<M>, values: Valuation(), d, n, x: Nat, s0: MachineState<M>, prog: Prog,
+    file: File, facts: Type, before, after: Now, frame: List<Option<Nat>>, out: Emitted, room: x <= frame_room(frame, n), fits: d + 8 * n <= top,
+    inner: (s: MachineState<M>) → Kept(body_kept(saves), s0.gprs, s.gprs) →
+        EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * x, s, prog, file, facts, before, after, out)):
+    EmitsFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, Framed(before, frame), Framed(after, frame), out) {
+    let mem = stack.framed_in(spans, values, d, n);
+    let most = frame_room_le(n, frame);
+    let kernel = site.ceiling(stack, c);
+    ⟨inner(s0, kept_refl(body_kept(saves), s0.gprs)).left, λ within r here resident held => {
+        let kept: Kept(body_kept(saves), s0.gprs, r.state.gprs) = held.left.right.left;
+        let wrote: stack.WroteIn(d + 8 * n, spans, s0.memory, r.state.memory) = held.left.right.right.left;
+        let slots_held: stack.FrameHolds(values, d, n, frame, r.state.memory) = held.left.right.right.right.right;
+        let p = inner(r.state, kept).right(within)(r, here, resident, ⟨⟨held.left.left, ⟨kept_refl(body_kept(saves), r.state.gprs),
+            ⟨stack.wrote_in_refl(d + 8 * x, spans, r.state.memory), held.left.right.right.right.left⟩⟩⟩, held.right⟩);
+        site.performs_weaken(stack.writes, kernel,
+            NowPost<M>(saves, site, stack, spans, values, d + 8 * x, r.state, prog_len(out.prog), out.file, after),
+            FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(out.prog), out.file, Framed(after, frame)),
+            λ t arrived => {
+                let inner_wrote: stack.WroteIn(d + 8 * x, spans, r.state.memory, t.state.memory) = arrived.right.left.right.right.left;
+                ⟨arrived.left, ⟨⟨arrived.right.left.left, ⟨kept_trans(body_kept(saves), s0.gprs, r.state.gprs, t.state.gprs, kept, arrived.right.left.right.left),
+                    ⟨stack.wrote_in_trans(d + 8 * n, spans, s0.memory, r.state.memory, t.state.memory, wrote,
+                        stack.wrote_in_widen(d + 8 * x, d + 8 * n, { omega }, spans, spans, spans.within_self(), r.state.memory, t.state.memory, inner_wrote)),
+                     ⟨arrived.right.left.right.right.right,
+                      stack.wrote_in_frame(d + 8 * x, spans, loan.frame_stable(values, d, n, x, frame, room, fits), r.state.memory, t.state.memory,
+                        inner_wrote, slots_held)⟩⟩⟩⟩, arrived.right.right⟩⟩
+            }, c.count())(0, r, p)
+    }⟩
+}
+
+// The same of a region stopped: its goal has no trail.
+theorem lift_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n, room: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, frame: List<Option<Nat>>, least: Nat,
+    out: Emitted,
+    inner: (s: MachineState<M>) → Kept(body_kept(saves), s0.gprs, s.gprs) →
+        StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * room, s, prog, file, facts, before, least, out)):
+    StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, Framed(before, frame), least, out) {
+    ⟨inner(s0, kept_refl(body_kept(saves), s0.gprs)).left, λ within r here resident held =>
+        inner(r.state, held.left.right.left).right(within)(r, here, resident, ⟨⟨held.left.left, ⟨kept_refl(body_kept(saves), r.state.gprs),
+            ⟨stack.wrote_in_refl(d + 8 * room, spans, r.state.memory), held.left.right.right.right.left⟩⟩⟩, held.right⟩)⟩
+}
+
+// ---------------------------------------------------------------------------
+// The moves
+
+record Moved { prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place> }
+
+// One move, the rest of the placement after it: slot `k` must be in the
+// frame and addressable by a byte displacement.
+fn frame_step(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr, load: Bool, rest: List<Place>) →
+    Option<Moved> {
+    match (k + 1).leb(slots) {
+        False => None,
+        True => match (k + 1).leb(16) {
+            False => None,
+            True => match load {
+                False => match file.at(register) {
+                    None => None,
+                    Some(held) => match held.kind {
+                        Word => Some(Moved(At(prog, 0, Spill(StackStore(register, slot_offset(k)))), file, frame_set(frame, k, Some(held.id)), rest)),
+                        Bit => None, Narrow(_) => None, Low(_) => None,
+                    },
+                },
+                True => match frame_at(frame, k) {
+                    None => None,
+                    Some(id) => match register.apart(body_kept(saves)) {
+                        False => None,
+                        True => Some(Moved(At(prog, 0, Reload(StackLoad(register, slot_offset(k)))), file.write(register, Some(Held(id, Word))), frame,
+                            rest)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// The moves heading a placement, in order.
+fn frame_moves(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>) → Option<Moved> {
+    match placement {
+        Nil => Some(Moved(prog, file, frame, [])),
+        Cons(place, rest) => match place {
+            Slot(k, register, load) => match frame_step(saves, slots, prog, file, frame, k, register, load, rest) {
+                None => None,
+                Some(moved) => frame_moves(saves, slots, moved.prog, moved.file, moved.frame, rest),
+            },
+            Into(_) => Some(Moved(prog, file, frame, placement)),
+            Folded => Some(Moved(prog, file, frame, placement)),
+            Saving(_) => Some(Moved(prog, file, frame, placement)),
+            CallSlots(_) => Some(Moved(prog, file, frame, placement)),
+            Spilling(_) => Some(Moved(prog, file, frame, placement)),
+            Short(_) => Some(Moved(prog, file, frame, placement)),
+        },
+    }
+}
+
+// What moves prove: from the file and frame map before to the ones after,
+// whatever facts ride along, at any heap and world.
+fn FrameMoves<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat,
+    s0: MachineState<M>, facts: Type, prog: Prog, file: File, frame: List<Option<Nat>>, moved: Moved) → Type {
+    prog.Within(moved.prog) ∧ (moved.prog.Within(site.program) → (now: Now) →
+        site.Moves(stack.writes, prog_len(prog), prog_len(moved.prog),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, moved.file, facts, Framed(now, moved.frame))))
+}
+
+fn MayFrameMoves<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat,
+    s0: MachineState<M>, facts: Type, prog: Prog, file: File, frame: List<Option<Nat>>, out: Option<Moved>) → Type {
+    out.All(λ (moved: Moved) => FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, moved))
+}
+
+// A store: the slot's word is the register's, which the file says is the
+// id's; every other slot is apart from it.
+theorem frame_store_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr,
+    stored: Held, inside: k + 1 <= n, small: k + 1 <= 16, held_at: file.at(register) = Some(stored), whole: stored.kind = Word, rest: List<Place>,
+    facts: Type):
+    FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame,
+        Moved(At(prog, 0, Spill(StackStore(register, slot_offset(k)))), file, frame_set(frame, k, Some(stored.id)), rest)) {
+    let id = stored.id;
+    let store = StackStore(register, slot_offset(k));
+    let i = d + 8 * k;
+    let lr = loan.room;
+    ⟨prog.within_then(0, Spill(store)), λ within now =>
+        site.moves_spill(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame_set(frame, k, Some(id)))),
+            λ s held => {
+                let kept: Kept(body_kept(saves), s0.gprs, s.gprs) = held.right.left;
+                let rsp: (read_gpr(Rsp, s.gprs) = stack.at(d)) = trans(kept.left, rsp0);
+                let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(i)) = stack.slot_address(d, k, s.gprs, rsp, { omega });
+                let room: (i + 8 <= stack.size) = { omega };
+                let word = read_gpr(register, s.gprs);
+                let rep: (values(64, id) = word) = j(whole, λ kd _ => match kd as λ _ => Type {
+                        Word => values(64, stored.id) = word,
+                        Bit => values(1, stored.id).zero_extend(63) = word,
+                        Narrow(width) => values(width, stored.id).resize(64) = word,
+                        Low(width) => word.resize(width) = values(width, stored.id),
+                    }, j(held_at, λ o _ => SlotRep(values, o, word), held.left.left.left(register)));
+                let memory = stack.writes.store(s.memory, stack.at(i), word_bytes(word));
+                let old: stack.FrameHolds(values, d, n, frame, s.memory) = held.right.right.right.right;
+                let slots_after: stack.FrameHolds(values, d, n, frame_set(frame, k, Some(id)), memory) = λ l below id2 found => {
+                    let found2: ((match k.same(l) { True => Some(id), False => frame_at(frame, l) }) = Some(id2)) =
+                        trans(sym(frame_at_set(k, frame, Some(id), l)), found);
+                    (match k.same(l) as λ b => k.same(l) = b → (match b { True => Some(id), False => frame_at(frame, l) }) = Some(id2) →
+                        read_word(site.data, memory, stack.at(d + 8 * l)) = Some(values(64, id2)) {
+                        True => λ same f => {
+                            let e: (k = l) = k.same_sound(l, same);
+                            let ids: (id = id2) = cong_fn<Option<Nat>, Nat>(λ o => match o { None => id, Some(v) => v }, f);
+                            j(e, λ m _ => read_word(site.data, memory, stack.at(d + 8 * m)) = Some(values(64, id2)),
+                                trans(stack.stored(s.memory, i, room, word),
+                                    cong_fn<BitVec(64), Option<BitVec(64)>>(λ w => Some(w),
+                                        trans(sym(rep), cong_fn<Nat, BitVec(64)>(λ v => values(64, v), ids)))))
+                        },
+                        False => λ differ f => {
+                            let ne: (k ≠ l) = k.ne_of_same(l, differ);
+                            let apart: WordsApart(i, d + 8 * l) = match k.lt_or_ge(l) {
+                                Inl(lt) => Inl({ omega }),
+                                Inr(ge) => Inr({ let lt = Nat::lt_of_le_of_ne(l, k, ge, λ (h: l = k) => ne(sym(h))); omega }),
+                            };
+                            trans(stack.apart(s.memory, i, d + 8 * l, room, { omega }, apart, word), old(l, below, id2, f))
+                        },
+                    })(refl, found2)
+                };
+                Exists(i, ⟨address, ⟨room,
+                    j(sym(address), λ a _ => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame_set(frame, k, Some(id))))(
+                            MachineState(s.gprs, s.flags, next_rip(s.rip, 5), stack.writes.store(s.memory, a, word_bytes(word)))),
+                        ⟨held.left, ⟨kept, ⟨stack.wrote_in_trans(d + 8 * n, spans, s0.memory, s.memory, memory, held.right.right.left,
+                                stack.wrote_in_word(d + 8 * n, spans, s.memory, i, { omega }, word)),
+                            ⟨loan.stable_injected(d + 8 * n, fits, now.heap, s.memory, i, { omega }, word, held.right.right.right.left), slots_after⟩⟩⟩⟩)⟩⟩)
+            })⟩
+}
+
+// A reload: the slot's word is the id's, and the register written is one
+// the body may write.
+theorem frame_reload_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr,
+    id: Nat, inside: k + 1 <= n, small: k + 1 <= 16, found: frame_at(frame, k) = Some(id), apart: register.apart(body_kept(saves)).IsTrue(),
+    rest: List<Place>, facts: Type):
+    FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame,
+        Moved(At(prog, 0, Reload(StackLoad(register, slot_offset(k)))), file.write(register, Some(Held(id, Word))), frame, rest)) {
+    let load = StackLoad(register, slot_offset(k));
+    let i = d + 8 * k;
+    let lr = loan.room;
+    ⟨prog.within_then(0, Reload(load)), λ within now =>
+        site.moves_reload(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file.write(register, Some(Held(id, Word))), facts, Framed(now, frame)),
+            λ s held => {
+                let kept: Kept(body_kept(saves), s0.gprs, s.gprs) = held.right.left;
+                let rsp: (read_gpr(Rsp, s.gprs) = stack.at(d)) = trans(kept.left, rsp0);
+                let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(i)) = stack.slot_address(d, k, s.gprs, rsp, { omega });
+                let room: (i + 8 <= stack.size) = { omega };
+                let word = values(64, id);
+                let read: (read_word(site.data, s.memory, stack.at(i)) = Some(word)) = held.right.right.right.right(k, { omega }, id, found);
+                Exists(i, ⟨address, ⟨room, Exists(word, ⟨read,
+                    ⟨⟨file.represents_write(values, s.gprs, register, Some(Held(id, Word)), word, held.left.left, refl), held.left.right⟩,
+                     ⟨kept_trans(body_kept(saves), s0.gprs, s.gprs, write_gpr(register, word, s.gprs), kept, kept_write(body_kept(saves), register, word, s.gprs, apart)),
+                      held.right.right⟩⟩⟩)⟩⟩)
+            })⟩
+}
+
+// No move: the placement as it is.
+theorem frame_moves_none<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, values: Valuation(), d, n: Nat,
+    s0: MachineState<M>, facts: Type, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>):
+    FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, Moved(prog, file, frame, placement)) {
+    ⟨prog.within_self(), λ within now => site.moves_refl(stack.writes, prog_len(prog),
+        FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
+        FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)), λ s held => held)⟩
+}
+
+theorem frame_step_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, facts: Type, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat,
+    register: Gpr, load: Bool, rest: List<Place>):
+    MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, frame_step(saves, n, prog, file, frame, k, register, load, rest)) {
+    match inside_ok: (k + 1).leb(n) {
+        False => trivial,
+        True => match small_ok: (k + 1).leb(16) {
+            False => trivial,
+            True => {
+                let inside: (k + 1 <= n) = (k + 1).leb_sound(n, is_true_of_eq((k + 1).leb(n), inside_ok));
+                let small: (k + 1 <= 16) = (k + 1).leb_sound(16, is_true_of_eq((k + 1).leb(16), small_ok));
+                match load {
+                    False => match held_at: file.at(register) {
+                        None => trivial,
+                        Some(held) => match whole: held.kind {
+                            Word => frame_store_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, prog, file, frame, k, register,
+                                held, inside, small, held_at, whole, rest, facts),
+                            Bit => trivial, Narrow(_) => trivial, Low(_) => trivial,
+                        },
+                    },
+                    True => match found: frame_at(frame, k) {
+                        None => trivial,
+                        Some(id) => match ap: register.apart(body_kept(saves)) {
+                            False => trivial,
+                            True => frame_reload_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, prog, file, frame, k,
+                                register, id, inside, small, found, is_true_of_eq(register.apart(body_kept(saves)), ap), rest, facts),
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+theorem frame_moves_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+    spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
+    rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, facts: Type, placement: List<Place>):
+    (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
+    MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, frame_moves(saves, n, prog, file, frame, placement)) {
+    let none = λ (prog: Prog) (file: File) (frame: List<Option<Nat>>) (placement: List<Place>) =>
+        frame_moves_none<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, placement);
+    let Pre = λ (file: File) (frame: List<Option<Nat>>) (now: Now) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame));
+    match placement {
+        Nil => λ prog file frame => none(prog, file, frame, []),
+        Cons(place, rest) => λ prog file frame => match place {
+            Slot(k, register, load) =>
+                (match frame_step(saves, n, prog, file, frame, k, register, load, rest) as λ o =>
+                    MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, o) →
+                    MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, match o {
+                        None => None,
+                        Some(moved) => frame_moves(saves, n, moved.prog, moved.file, moved.frame, rest),
+                    }) {
+                    None => λ _ => trivial,
+                    Some(moved) => λ first => (match frame_moves(saves, n, moved.prog, moved.file, moved.frame, rest) as λ o =>
+                        MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, moved.prog, moved.file, moved.frame, o) →
+                        MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, o) {
+                        None => λ _ => trivial,
+                        Some(last) => λ second => ⟨Prog::within_trans(first.left, second.left), λ within now =>
+                            site.moves_trans(stack.writes, prog_len(prog), prog_len(moved.prog), prog_len(last.prog), Pre(file, frame, now),
+                                Pre(moved.file, moved.frame, now), Pre(last.file, last.frame, now),
+                                first.right(Prog::within_trans(second.left, within))(now), second.right(within)(now))⟩,
+                    })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts, rest, moved.prog, moved.file,
+                        moved.frame)),
+                })(frame_step_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts, prog, file, frame, k, register, load,
+                    rest)),
+            Into(_) => none(prog, file, frame, Cons(place, rest)),
+            Folded => none(prog, file, frame, Cons(place, rest)),
+            Saving(_) => none(prog, file, frame, Cons(place, rest)),
+            CallSlots(_) => none(prog, file, frame, Cons(place, rest)),
+            Spilling(_) => none(prog, file, frame, Cons(place, rest)),
+            Short(_) => none(prog, file, frame, Cons(place, rest)),
+        },
+    }
+}
+
+// A region after moves: the moves, then the region from the file and frame
+// map they leave.
+theorem moves_then_emits<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(),
+    d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, frame: List<Option<Nat>>, facts: Type, before: Now, after: Framed, out: Emitted,
+    moved: Moved, moves: FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after.now), prog, file, frame, moved),
+    rest: EmitsFramed<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, facts, Framed(before, moved.frame), after, out)):
+    EmitsFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, Framed(before, frame), after, out) {
+    ⟨Prog::within_trans(moves.left, rest.left), λ within =>
+        site.claims_after_moves(stack.writes, site.ceiling(stack, c), c.count(), 0, prog_len(prog), prog_len(moved.prog),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts ∧ c.Under(after.now), Framed(before, frame)),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, moved.file, facts ∧ c.Under(after.now), Framed(before, moved.frame)),
+            λ (w: Io) => NowWorld()(before, w), FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(out.prog), out.file, after),
+            moves.right(Prog::within_trans(rest.left, within))(before), rest.right(within))⟩
+}
+
+theorem moves_then_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, frame: List<Option<Nat>>, facts: Type, before: Now, least: Nat,
+    out: Emitted, moved: Moved, moves: FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, moved),
+    rest: StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, moved.prog, moved.file, facts, Framed(before, moved.frame), least, out)):
+    StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, Framed(before, frame), least, out) {
+    ⟨Prog::within_trans(moves.left, rest.left), λ within =>
+        site.claims_after_moves(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least, prog_len(prog), prog_len(moved.prog),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, frame)),
+            FramedPre<M>(saves, site, stack, spans, values, d, n, s0, moved.file, facts, Framed(before, moved.frame)),
+            λ (w: Io) => NowWorld()(before, w), x.Reached(site, stack),
+            moves.right(Prog::within_trans(rest.left, within))(before), rest.right(within))⟩
+}
+
+// ---------------------------------------------------------------------------
+// Sequences at the frame
+
+// `may_emit_now_seq` at the frame: the first part leaves the frame map the
+// second starts from.
+theorem may_emit_framed_seq<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(),
+    d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, First, Rest: Now → Type, before, after: Now, frame0, frame1: List<Option<Nat>>,
+    done: Emitted, grows: (mid: Now) → Rest(mid) → Extends(after.io.past, mid.io.past),
+    first_emits: (mid: Now) → EmitsFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, First(mid), Framed(before, frame0),
+        Framed(mid, frame1), done),
+    out: Option<FEmitted>,
+    rest_emits: (mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, done.prog, done.file, Rest(mid), mid, frame1, after, out)):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+        Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, frame0, after, out) {
+    let kernel = site.ceiling(stack, c);
+    let k = c.count();
+    (match out as λ o => ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, done.prog, done.file, Rest(mid), mid, frame1,
+            after, o)) →
+        MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+            Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, frame0, after, o) {
+        None => λ _ => trivial,
+        Some(e) => λ rest => ⟨Prog::within_trans(first_emits(before).left, rest(before).left), λ within r here resident held => {
+            let ex = held.left.left.right.left;
+            let mid = ex.witness;
+            let under_after: c.Under(after) = held.left.left.right.right;
+            let under_mid: c.Under(mid) = c.under_extends(after, mid, under_after, grows(mid, ex.proof.left.right));
+            let pre1 = λ (u: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, First(mid) ∧ c.Under(mid),
+                Framed(before, frame0))(u.state) ∧ FramedWorld()(Framed(before, frame0), u.io);
+            let between = λ (u: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, done.file, Rest(mid) ∧ c.Under(after),
+                Framed(mid, frame1))(u.state) ∧ FramedWorld()(Framed(mid, frame1), u.io);
+            let goal = FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(e.emitted.prog), e.emitted.file, Framed(after, e.frame));
+            let both = site.claims_trans(stack.writes, kernel, k, 0, k, 0, prog_len(prog), prog_len(done.prog), pre1, between, goal,
+                site.claims_weaken(stack.writes, kernel, k, 0, prog_len(prog), pre1,
+                    FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(done.prog), done.file, Framed(mid, frame1)), pre1,
+                    site.Arrived(prog_len(done.prog), between), first_emits(mid).right(Prog::within_trans(rest(mid).left, within)), λ u h => h,
+                    λ t arrived => ⟨arrived.left, ⟨⟨⟨arrived.right.left.left, ⟨ex.proof.left.right, under_after⟩⟩, arrived.right.left.right⟩,
+                        arrived.right.right⟩⟩),
+                rest(mid).right(within));
+            site.claims_ceiling(stack, c, k + k, 0, prog_len(prog), pre1, goal,
+                λ u h t arrived => c.under_len(after, t.io, arrived.right.right.left, under_after), both)(r, here, resident,
+                ⟨⟨⟨held.left.left.left, ⟨ex.proof.left.left, under_mid⟩⟩, held.left.right⟩, held.right⟩)
+        }⟩,
+    })(rest_emits)
+}
+
+// `may_stop_seq` at the frame.
+theorem may_stop_framed_seq<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, First: Type, Held, Rest: Now → Type, before: Now,
+    frame0, frame1: List<Option<Nat>>, least: Nat, done: Emitted,
+    first_emits: (mid: Now) → EmitsFramed<M>(saves, site, stack, spans, x.ceiling(esc), values, d, n, s0, prog, file, Held(mid), Framed(before, frame0),
+        Framed(mid, frame1), done),
+    grows: (mid: Now) → Rest(mid) → Extends(x.world().past, mid.io.past),
+    first_goes: StopsFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, First, Framed(before, frame0), least, done),
+    out: Option<FEmitted>,
+    rest_goes: (mid: Now) → MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, done.prog, done.file, Rest(mid), mid, frame1, least, out)):
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, First ∨ Exists<Now>(λ (mid: Now) => Held(mid) ∧ Rest(mid)), before,
+        frame0, least, out) {
+    let c = x.ceiling(esc);
+    let linux = site.ceiling(stack, c);
+    (match out as λ o => ((mid: Now) → MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, done.prog, done.file, Rest(mid), mid, frame1,
+            least, o)) →
+        MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, First ∨ Exists<Now>(λ (mid: Now) => Held(mid) ∧ Rest(mid)),
+            before, frame0, least, o) {
+        None => λ _ => trivial,
+        Some(e) => λ rest => {
+            let tail: done.prog.Within(e.emitted.prog) = rest(before).left;
+            ⟨Prog::within_trans(first_goes.left, tail), λ within r here resident held =>
+                match held.left.left.right as λ _ => site.Performs(stack.writes, linux, x.Reached(site, stack), c.count(), least, r) {
+                    Inl(going) => first_goes.right(Prog::within_trans(tail, within))(r, here, resident, ⟨⟨⟨held.left.left.left, going⟩, held.left.right⟩, held.right⟩),
+                    Inr(ex) => {
+                        let mid = ex.witness;
+                        let pre = λ (u: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, Held(mid) ∧ c.Under(mid),
+                            Framed(before, frame0))(u.state) ∧ FramedWorld()(Framed(before, frame0), u.io);
+                        let between = λ (u: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, done.file, Rest(mid),
+                            Framed(mid, frame1))(u.state) ∧ FramedWorld()(Framed(mid, frame1), u.io);
+                        let both = site.claims_trans(stack.writes, linux, c.count(), 0, c.count(), least, prog_len(prog), prog_len(done.prog), pre, between,
+                            x.Reached(site, stack),
+                            site.claims_weaken(stack.writes, linux, c.count(), 0, prog_len(prog), pre,
+                                FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(done.prog), done.file, Framed(mid, frame1)), pre,
+                                site.Arrived(prog_len(done.prog), between), first_emits(mid).right(Prog::within_trans(tail, within)), λ u h => h,
+                                λ t arrived => ⟨arrived.left, ⟨⟨⟨arrived.right.left.left, ex.proof.right⟩, arrived.right.left.right⟩, arrived.right.right⟩⟩),
+                            rest(mid).right(within));
+                        site.claims_stop_exact(stack, x, esc, c.count() + c.count(), least, prog_len(prog), pre, before, λ u h => h.right.left,
+                            site.claims_loosen(stack.writes, linux, c.count() + c.count(), 0 + least, 0, least, prog_len(prog), pre, x.Reached(site, stack),
+                                { omega }, both))(r, here, resident,
+                            ⟨⟨⟨held.left.left.left, ⟨ex.proof.left, grows(mid, ex.proof.right)⟩⟩, held.left.right⟩, held.right⟩)
+                    },
+                }⟩
+        },
+    })(rest_goes)
+}
+
+// Weaker facts, at the frame.
+theorem may_emit_framed_weaken<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(),
+    d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts, stronger: Type, implies: stronger → facts, before: Now, frame: List<Option<Nat>>,
+    after: Now, out: Option<FEmitted>):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, out) →
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, stronger, before, frame, after, out) {
+    match out {
+        None => λ _ => trivial,
+        Some(e) => λ emits => emits_claim_weaken<M, Framed, Io>(saves, site, stack, spans, stack.framed_in(spans, values, d, n), FramedWorld(),
+            site.ceiling(stack, c), c.count(), 0, values, d + 8 * n, s0, prog, file, facts ∧ c.Under(after), stronger ∧ c.Under(after),
+            λ h => ⟨implies(h.left), h.right⟩, Framed(before, frame), Framed(after, e.frame), e.emitted, emits),
+    }
+}
+
+theorem may_moves_then_emits<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(),
+    d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, frame: List<Option<Nat>>, facts: Type, before, after: Now, out: Option<FEmitted>,
+    moved: Moved, moves: FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after), prog, file, frame, moved)):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, facts, before, moved.frame, after, out) →
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, out) {
+    match out {
+        None => λ _ => trivial,
+        Some(e) => λ rest => moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, Framed(after, e.frame),
+            e.emitted, moved, moves, rest),
+    }
+}
+
+theorem may_moves_then_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, frame: List<Option<Nat>>, facts: Type, before: Now, least: Nat,
+    out: Option<FEmitted>, moved: Moved, moves: FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, moved)):
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, moved.prog, moved.file, facts, before, moved.frame, least, out) →
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, before, frame, least, out) {
+    match out {
+        None => λ _ => trivial,
+        Some(e) => λ rest => moves_then_stops<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, frame, facts, before, least, e.emitted,
+            moved, moves, rest),
+    }
+}
+
+// A region that never stops, at the frame: its code extends the program
+// as its emission's theorem says, and its facts are false.
+theorem stops_framed_never<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    c: Ceiling<M>, values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, frame: List<Option<Nat>>,
+    after: Now, least: Nat, out: Option<FEmitted>):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, out) →
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, False, before, frame, least, out) {
+    match out {
+        None => λ _ => trivial,
+        Some(e) => λ emits => ⟨emits.left, λ within r here resident held => false_elim(held.left.left.right)⟩,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The emission
+
+// A node emitted whole: the moves heading its placement, then
+// `Body::emit_by` with the calls spilling below the lowest live slot.
+fn Body::emit_whole(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → Option<FEmitted> {
+    match frame_moves(saves, slots, prog, file, frame, placement) {
+        None => None,
+        Some(moved) => match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) {
+            None => None,
+            Some(e) => Some(FEmitted(e, moved.frame)),
+        },
+    }
+}
+
+// A leaf: the moves heading each instruction's placement, then it.
+fn emit_framed_instrs(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat) →
+    Option<FEmitted> {
+    match frame_moves(saves, slots, prog, file, frame, placement) {
+        None => None,
+        Some(moved) => match instrs {
+            Nil => Some(FEmitted(Emitted(moved.prog, moved.file, moved.placement, names), moved.frame)),
+            Cons(instr, rest) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+                None => None,
+                Some(e) => emit_framed_instrs(saves, slots, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+            },
+        },
+    }
+}
+
+// A body at its frame of `slots` words, its map `frame` before: along its
+// sequence and its leaves, moves before each part; every other node whole.
+fn Body::emit_framed(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    frame: List<Option<Nat>>, placement: List<Place>, names: Nat) → Option<FEmitted> {
+    match body {
+        Leaf(instrs) => emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+        Seq(first, rest) => match first.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) {
+            None => None,
+            Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                done.emitted.names),
+        },
+        Branch(condition, yes, no) => Body::Branch(condition, yes, no).emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+        Call(callee, arguments, results) => Body::Call(callee, arguments, results).emit_whole(g, saves, slots, short, bound, spare, prog, file, frame,
+            placement, names),
+        Loop(inputs, parameters, inner, exit, next, outputs) => Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_whole(g, saves, slots, short,
+            bound, spare, prog, file, frame, placement, names),
+        Sys(call) => Body::Sys(call).emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+        Exit(status) => Body::Exit(status).emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+    }
+}
+
+// A routine body's code: from an empty frame map.
+fn Body::emit_framed_code(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    placement: List<Place>, names: Nat) → Option<Emitted> {
+    match body.emit_framed(g, saves, slots, short, bound, spare, prog, file, [], placement, names) { None => None, Some(e) => Some(e.emitted) }
+}
+
+// The frame a region from the body's frame runs in, its slots fewer: where
+// the body's state keeps the stack pointer.
+theorem Stack::body_frame_at<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), saves, top, avail, d, slots: Nat,
+    s0: MachineState<M>, frame: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0), x: Nat, le: x <= slots, s: MachineState<M>,
+    kept: Kept(body_kept(saves), s0.gprs, s.gprs)): stack.BodyFrame(top, avail, d, x, d + 8 * x, s) {
+    let size = frame.right.right.right.left;
+    let room = frame.right.right.right.right;
+    ⟨trans(kept.left, frame.left), ⟨frame.right.left, ⟨refl, ⟨{ omega }, { omega }⟩⟩⟩⟩
+}
+
+// A leaf at the frame: each instruction lifted from its own theorem
+// (`Instr::emit_emits`), its trail at the frame's bottom.
+theorem emit_framed_instrs_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+    top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), c: Ceiling<M>,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, instrs: List<Instr>):
+    (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (before, after: Now) →
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file,
+        InstrsHold(spans, blocks, values, instrs, before.heap, after.heap) ∧ (after.io = before.io), before, frame, after,
+        emit_framed_instrs(saves, n, prog, file, frame, instrs, placement, names)) {
+    match instrs {
+        Nil => λ prog file frame placement names before after => {
+            let facts = InstrsHold(spans, blocks, values, [], before.heap, after.heap) ∧ (after.io = before.io);
+            (match frame_moves(saves, n, prog, file, frame, placement) as λ o =>
+                MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after), prog, file, frame, o) →
+                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, match o {
+                    None => None,
+                    Some(moved) => Some(FEmitted(Emitted(moved.prog, moved.file, moved.placement, names), moved.frame)),
+                }) {
+                None => λ _ => trivial,
+                Some(moved) => λ moves => may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after,
+                    Some(FEmitted(Emitted(moved.prog, moved.file, moved.placement, names), moved.frame)), moved, moves,
+                    lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, moved.prog, moved.file, facts, before, after, moved.frame,
+                        Emitted(moved.prog, moved.file, moved.placement, names), trivial, fits,
+                        λ s kept => may_emit_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, moved.prog, moved.file,
+                            facts, before, after, Some(Emitted(moved.prog, moved.file, moved.placement, names)),
+                            may_emit_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
+                                InstrsHold(spans, blocks, values, [], before.heap, after.heap), before, after,
+                                Some(Emitted(moved.prog, moved.file, moved.placement, names)),
+                                emit_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s, [], moved.prog, moved.file,
+                                    moved.placement, names, before.heap, after.heap))))),
+            })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), placement, prog, file,
+                frame))
+        },
+        Cons(instr, rest) => λ prog file frame placement names before after => {
+            let facts = InstrsHold(spans, blocks, values, Cons(instr, rest), before.heap, after.heap) ∧ (after.io = before.io);
+            let First = λ (mid: Now) => instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io);
+            let Rest = λ (mid: Now) => InstrsHold(spans, blocks, values, rest, mid.heap, after.heap) ∧ (after.io = mid.io);
+            let parts = λ (h: facts) => {
+                let mid = Now(h.left.witness, before.io);
+                let lens = cong_fn<Io, Nat>(λ w => w.past.len(), h.right);
+                let r: Exists<Now>(λ (m: Now) => (First(m) ∧ Rest(m)) ∧ Between(before, m, after)) = Exists(mid, ⟨⟨⟨h.left.proof.left, refl⟩, ⟨h.left.proof.right, h.right⟩⟩,
+                    ⟨before.io.past.len().le_refl(), j(sym(lens), λ v _ => before.io.past.len() <= v, before.io.past.len().le_refl())⟩⟩);
+                r
+            };
+            (match frame_moves(saves, n, prog, file, frame, placement) as λ o =>
+                MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts ∧ c.Under(after), prog, file, frame, o) →
+                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, frame, after, match o {
+                    None => None,
+                    Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+                        None => None,
+                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                    },
+                }) {
+                None => λ _ => trivial,
+                Some(moved) => λ moves => {
+                    let out = match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+                        None => None,
+                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                    };
+                    may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, frame, facts, before, after, out, moved, moves,
+                        may_emit_framed_weaken<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file,
+                            Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), facts, parts, before, moved.frame, after, out,
+                            (match instr.emit(saves, moved.prog, moved.file, moved.placement, names) as λ o =>
+                                ((mid: Now) → (s: MachineState<M>) → MayEmitHeap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
+                                    instr.Holds(spans, blocks, values, before.heap, mid.heap), before.heap, mid.heap, o)) →
+                                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file,
+                                    Exists<Now>(λ (mid: Now) => (First(mid) ∧ Rest(mid)) ∧ Between(before, mid, after)), before, moved.frame, after, match o {
+                                        None => None,
+                                        Some(e) => emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                                    }) {
+                                None => λ _ => trivial,
+                                Some(e) => λ first => may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, n, s0, moved.prog, moved.file, First, Rest,
+                                    before, after, moved.frame, moved.frame, e,
+                                    λ mid h => j(h.right, λ w _ => Extends(after.io.past, w.past), extends_refl(after.io.past)),
+                                    λ mid => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, n, 0, s0, moved.prog, moved.file,
+                                        instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io), before, mid, moved.frame, e, trivial,
+                                        fits, λ s kept => emits_now_of_linux<M>(saves, site, stack, spans, c, values, d + 8 * 0, s, moved.prog, moved.file,
+                                            instr.Holds(spans, blocks, values, before.heap, mid.heap) ∧ (mid.io = before.io), before, mid, e,
+                                            emits_linux_of_heap<M>(saves, site, stack, spans, values, d + 8 * 0, s, moved.prog, moved.file,
+                                                instr.Holds(spans, blocks, values, before.heap, mid.heap), before, mid, e, first(mid, s)))),
+                                    emit_framed_instrs(saves, n, e.prog, e.file, moved.frame, rest, e.placement, e.names),
+                                    λ mid => emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, n, s0, rsp0, fits,
+                                        rest, e.prog, e.file, moved.frame, e.placement, e.names, mid, after)),
+                            })(λ mid s => instr.emit_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, values, d + 8 * 0, s, moved.prog,
+                                moved.file, moved.placement, names, before.heap, mid.heap))))
+                },
+            })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, n, s0, rsp0, fits, facts ∧ c.Under(after), placement, prog, file,
+                frame))
+        },
+    }
+}
+
+// A node emitted whole, at the frame: its moves, then `Body::emit_emits`
+// at the frame below the lowest live slot, from the state the moves leave,
+// lifted.
+theorem Body::emit_whole_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers), floored: Bool,
+    spends: Nat → Nat → Running<M, Io> → Type,
+    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>, spare: Nat, d: Nat, s0: MachineState<M>,
+    frame_at_start: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+    short: List<Nat>, shallow: body.FitsBy(g.at, g.rooms, bound, avail), deeply: body.Fits(deep, bound, deep_avail), values: Valuation(), prog: Prog,
+    file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, before, after: Now):
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, body.Holds(spans, blocks, values, answers, spare, before, after), before,
+        frame, after, body.emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
+    let facts = body.Holds(spans, blocks, values, answers, spare, before, after);
+    let room = frame_at_start.right.right.right.right;
+    let fits: (d + 8 * slots <= top) = { omega };
+    (match frame_moves(saves, slots, prog, file, frame, placement) as λ o =>
+        MayFrameMoves<M>(saves, site, stack, spans, values, d, slots, s0, facts ∧ c.Under(after), prog, file, frame, o) →
+        MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, facts, before, frame, after, match o {
+            None => None,
+            Some(moved) => match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) {
+                None => None,
+                Some(e) => Some(FEmitted(e, moved.frame)),
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(moved) => λ moves => {
+            let x = frame_room(moved.frame, slots);
+            let below: (x <= slots) = frame_room_le(slots, moved.frame);
+            may_moves_then_emits<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, frame, facts, before, after,
+                match body.emit_by(g, saves, x, short, bound, spare, moved.prog, moved.file, moved.placement, names) {
+                    None => None,
+                    Some(e) => Some(FEmitted(e, moved.frame)),
+                }, moved, moves,
+                (match body.emit_by(g, saves, x, short, bound, spare, moved.prog, moved.file, moved.placement, names) as λ o =>
+                    ((s: MachineState<M>) → Kept(body_kept(saves), s0.gprs, s.gprs) →
+                        MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * x, s, moved.prog, moved.file, facts, before, after, o)) →
+                    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, moved.prog, moved.file, facts, before, moved.frame, after, match o {
+                        None => None,
+                        Some(e) => Some(FEmitted(e, moved.frame)),
+                    }) {
+                    None => λ _ => trivial,
+                    Some(e) => λ inner => lift_emits<M>(saves, site, stack, top, spans, loan, c, values, d, slots, x, s0, moved.prog, moved.file, facts, before,
+                        after, moved.frame, e, x.le_refl(), fits, inner),
+                })(λ s kept => Body::emit_emits<M>(body, g, saves, x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
+                    grows, floored, spends, callees, c, spare, d, d + 8 * x, s,
+                    λ _ => stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, x, below, s, kept),
+                    λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, carries, short,
+                    shallow, deeply, values, moved.prog, moved.file, moved.placement, names, before, after)))
+        },
+    })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, fits, facts ∧ c.Under(after), placement,
+        prog, file, frame))
+}
+
+// A region's code at the frame meets its meaning: `Body::emit_emits`, with
+// frame moves along its sequence and leaves.
+theorem Body::emit_framed_emits<M>(self body: Body, g: CallGuards, saves, slots: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+    stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks,
+    lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers), floored: Bool,
+    spends: Nat → Nat → Running<M, Io> → Type,
+    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>, spare: Nat, d: Nat, s0: MachineState<M>,
+    frame_at_start: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → c.esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → c.esc(t),
+    short: List<Nat>):
+    body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
+    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (before, after: Now) →
+    MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file, body.Holds(spans, blocks, values, answers, spare, before, after), before,
+        frame, after, body.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
+    let room = frame_at_start.right.right.right.right;
+    let fits: (d + 8 * slots <= top) = { omega };
+    match body {
+        Leaf(instrs) => λ shallow deeply values prog file frame placement names before after =>
+            emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, slots, s0, frame_at_start.left, fits, instrs,
+                prog, file, frame, placement, names, before, after),
+        Seq(first, rest) => λ shallow deeply values prog file frame placement names before after =>
+            (match first.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
+                ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    first.Holds(spans, blocks, values, answers, spare, before, mid), before, frame, mid, o)) →
+                MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    Body::Seq(first, rest).Holds(spans, blocks, values, answers, spare, before, after), before, frame, after, match o {
+                        None => None,
+                        Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                            done.emitted.placement, done.emitted.names),
+                    }) {
+                None => λ _ => trivial,
+                Some(done) => λ first_emits => may_emit_framed_seq<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
+                    λ (mid: Now) => rest.Holds(spans, blocks, values, answers, spare, mid, after), before, after, frame, done.frame, done.emitted,
+                    λ mid h => rest.holds_extends(spans, blocks, answers, grows, spare, values, mid, after, h), λ mid => first_emits(mid),
+                    rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                        done.emitted.names),
+                    λ mid => Body::emit_framed_emits<M>(rest, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                        answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short,
+                        shallow.right, deeply.right, values, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement, done.emitted.names, mid,
+                        after)),
+            })(λ mid => Body::emit_framed_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.left,
+                deeply.left, values, prog, file, frame, placement, names, before, mid)),
+        Branch(condition, yes, no) => λ shallow deeply values prog file frame placement names before after =>
+            Body::Branch(condition, yes, no).emit_whole_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                deep_avail, answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow,
+                deeply, values, prog, file, frame, placement, names, before, after),
+        Call(callee, arguments, results) => λ shallow deeply values prog file frame placement names before after =>
+            Body::Call(callee, arguments, results).emit_whole_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                deep_avail, answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow,
+                deeply, values, prog, file, frame, placement, names, before, after),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file frame placement names before after =>
+            Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_whole_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent,
+                bound, avail, deep, deep_avail, answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent,
+                carries, short, shallow, deeply, values, prog, file, frame, placement, names, before, after),
+        Sys(call) => λ shallow deeply values prog file frame placement names before after =>
+            Body::Sys(call).emit_whole_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
+                grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow, deeply, values,
+                prog, file, frame, placement, names, before, after),
+        Exit(status) => λ shallow deeply values prog file frame placement names before after =>
+            Body::Exit(status).emit_whole_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
+                grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow, deeply, values,
+                prog, file, frame, placement, names, before, after),
+    }
+}
+
+// A node emitted whole, stopped: `Body::emit_stops` lifted.
+theorem Body::emit_whole_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Type, g: CallGuards, saves, slots: Nat, site: Site<M>,
+    laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat,
+    answers: RoutineAnswers(), grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes), floored: Bool,
+    spends: Nat → Nat → Running<M, Io> → Type,
+    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), callee_least: Nat,
+    callees_stop: CalleesStop<M>(x, site, stack, spans, g.rooms, floored, top, bound, goes, callee_least, spends), cap: Nat,
+    covered: x.least(cap) <= 1 + callee_least, spare: Nat, d: Nat, s0: MachineState<M>,
+    frame_at_start: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+    short: List<Nat>, shallow: body.FitsBy(g.at, g.rooms, bound, avail), deeply: body.Fits(deep, bound, deep_avail), values: Valuation(), prog: Prog,
+    file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat, fuel: Nat, capped: fuel <= cap, before: Now):
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file, body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+        before, frame, x.least(fuel), body.emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
+    let facts = body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before);
+    let room = frame_at_start.right.right.right.right;
+    let fits: (d + 8 * slots <= top) = { omega };
+    (match frame_moves(saves, slots, prog, file, frame, placement) as λ o =>
+        MayFrameMoves<M>(saves, site, stack, spans, values, d, slots, s0, facts, prog, file, frame, o) →
+        MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file, facts, before, frame, x.least(fuel), match o {
+            None => None,
+            Some(moved) => match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) {
+                None => None,
+                Some(e) => Some(FEmitted(e, moved.frame)),
+            },
+        }) {
+        None => λ _ => trivial,
+        Some(moved) => λ moves => {
+            let room_x = frame_room(moved.frame, slots);
+            let below: (room_x <= slots) = frame_room_le(slots, moved.frame);
+            may_moves_then_stops<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file, frame, facts, before, x.least(fuel),
+                match body.emit_by(g, saves, room_x, short, bound, spare, moved.prog, moved.file, moved.placement, names) {
+                    None => None,
+                    Some(e) => Some(FEmitted(e, moved.frame)),
+                }, moved, moves,
+                (match body.emit_by(g, saves, room_x, short, bound, spare, moved.prog, moved.file, moved.placement, names) as λ o =>
+                    ((s: MachineState<M>) → Kept(body_kept(saves), s0.gprs, s.gprs) →
+                        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * room_x, s, moved.prog, moved.file, facts, before, x.least(fuel), o)) →
+                    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, moved.prog, moved.file, facts, before, moved.frame,
+                        x.least(fuel), match o {
+                            None => None,
+                            Some(e) => Some(FEmitted(e, moved.frame)),
+                        }) {
+                    None => λ _ => trivial,
+                    Some(e) => λ inner => lift_stops<M>(x, esc, saves, site, stack, spans, values, d, slots, room_x, s0, moved.prog, moved.file, facts, before,
+                        moved.frame, x.least(fuel), e, inner),
+                })(λ s kept => Body::emit_stops<M>(body, x, esc, g, saves, room_x, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                    deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, d + 8 * room_x, s,
+                    λ _ => stack.body_frame_at(saves, top, avail, d, slots, s0, frame_at_start, room_x, below, s, kept),
+                    λ fl gp k => floor(fl, gp, kept_trans(body_kept(saves), s0.gprs, s.gprs, gp, kept, k)), guarding, stopping, spent, spent_stop, carries,
+                    short, shallow, deeply, values, moved.prog, moved.file, moved.placement, names, fuel, capped, before)))
+        },
+    })(frame_moves_moves<M>(saves, site, laid, stack, top, spans, loan, values, d, slots, s0, frame_at_start.left, fits, facts, placement, prog, file, frame))
+}
+
+// A region's code at the frame, stopped: `Body::emit_stops`, with frame
+// moves along its sequence and leaves.
+theorem Body::emit_framed_stops<M>(self body: Body, x: Stop, esc: Running<M, Io> → Type, g: CallGuards, saves, slots: Nat, site: Site<M>,
+    laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans,
+    loan: Loan<M>(site.fetch, site.data, stack, top, spans), blocks: Blocks, lent: blocks.Lent(spans), bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat,
+    answers: RoutineAnswers(), grows: AnswersExtend(answers), goes: RoutineStops(), going: GoesExtend(x, goes), floored: Bool,
+    spends: Nat → Nat → Running<M, Io> → Type,
+    callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), callee_least: Nat,
+    callees_stop: CalleesStop<M>(x, site, stack, spans, g.rooms, floored, top, bound, goes, callee_least, spends), cap: Nat,
+    covered: x.least(cap) <= 1 + callee_least, spare: Nat, d: Nat, s0: MachineState<M>,
+    frame_at_start: stack.BodyFrame(top, avail, d, slots, d + 8 * slots, s0),
+    floor: floored.IsTrue() → (gp: Gprs) → Kept(body_kept(saves), s0.gprs, gp) → read_gpr(Rbp, gp) = stack.low,
+    guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
+    stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
+    spent: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → (a: Answer) → answers(callee, args, heap, io, a) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    spent_stop: (callee: Nat) → g.guards(callee) = True → (args: List<Value>) → (heap: Heap) → (io: Io) → goes(callee, args, heap, io) →
+        callee + 1 <= bound → deep(callee) + 24 <= deep_avail → d < 24 + g.rooms(callee) → (t: Running<M, Io>) → site.SpentExit(stack)(t) → esc(t),
+    carries: (callee: Nat) → callee + 1 <= bound → deep(callee) + 24 <= deep_avail → (count: Nat) → count <= 2 → (t: Running<M, Io>) → spends(callee, (d - 8 * count) - 8)(t) → esc(t),
+    short: List<Nat>):
+    body.FitsBy(g.at, g.rooms, bound, avail) → body.Fits(deep, bound, deep_avail) → (values: Valuation()) → (prog: Prog) → (file: File) →
+    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) → (fuel: Nat) → fuel <= cap → (before: Now) →
+    MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file, body.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+        before, frame, x.least(fuel), body.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
+    let c = x.ceiling(esc);
+    let room = frame_at_start.right.right.right.right;
+    let fits: (d + 8 * slots <= top) = { omega };
+    match body {
+        Leaf(instrs) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            stops_framed_never<M>(x, esc, saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                InstrsHold(spans, blocks, values, instrs, before.heap, before.heap) ∧ (before.io = before.io), before, frame, before, x.least(fuel),
+                emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names),
+                emit_framed_instrs_emits<M>(saves, site, laid, stack, top, spans, loan, blocks, lent, c, values, d, slots, s0, frame_at_start.left, fits, instrs,
+                    prog, file, frame, placement, names, before, before)),
+        Seq(first, rest) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            (match first.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
+                ((mid: Now) → MayEmitFramed<M>(saves, site, stack, spans, c, values, d, slots, s0, prog, file,
+                    first.Holds(spans, blocks, values, answers, spare, before, mid), before, frame, mid, o)) →
+                MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file,
+                    first.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel), o) →
+                MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file,
+                    Body::Seq(first, rest).Stops(spans, blocks, values, answers, goes, x, spare, fuel, before), before, frame, x.least(fuel), match o {
+                        None => None,
+                        Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                            done.emitted.placement, done.emitted.names),
+                    }) {
+                None => λ _ _ => trivial,
+                Some(done) => λ first_emits first_goes => may_stop_framed_seq<M>(x, esc, saves, site, stack, spans, values, d, slots, s0, prog, file,
+                    first.Stops(spans, blocks, values, answers, goes, x, spare, fuel, before),
+                    λ (mid: Now) => first.Holds(spans, blocks, values, answers, spare, before, mid),
+                    λ (mid: Now) => rest.Stops(spans, blocks, values, answers, goes, x, spare, fuel, mid), before, frame, done.frame, x.least(fuel),
+                    done.emitted, λ mid => first_emits(mid),
+                    λ mid h => rest.stops_extends(spans, blocks, answers, grows, goes, x, going, spare, values, fuel, mid, h), first_goes,
+                    rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                        done.emitted.names),
+                    λ mid => Body::emit_framed_stops<M>(rest, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                        deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start,
+                        floor, guarding, stopping, spent, spent_stop, carries, short, shallow.right, deeply.right, values, done.emitted.prog, done.emitted.file,
+                        done.frame, done.emitted.placement, done.emitted.names, fuel, capped, mid)),
+            })(λ mid => Body::emit_framed_emits<M>(first, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                    answers, grows, floored, spends, callees, c, spare, d, s0, frame_at_start, floor, guarding, stopping, spent, carries, short, shallow.left,
+                    deeply.left, values, prog, file, frame, placement, names, before, mid),
+                Body::emit_framed_stops<M>(first, x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                    answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start, floor,
+                    guarding, stopping, spent, spent_stop, carries, short, shallow.left, deeply.left, values, prog, file, frame, placement, names, fuel, capped,
+                    before)),
+        Branch(condition, yes, no) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            Body::Branch(condition, yes, no).emit_whole_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep,
+                deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start, floor,
+                guarding, stopping, spent, spent_stop, carries, short, shallow, deeply, values, prog, file, frame, placement, names, fuel, capped, before),
+        Call(callee, arguments, results) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            Body::Call(callee, arguments, results).emit_whole_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail,
+                deep, deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start,
+                floor, guarding, stopping, spent, spent_stop, carries, short, shallow, deeply, values, prog, file, frame, placement, names, fuel, capped, before),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_whole_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks,
+                lent, bound, avail, deep, deep_avail, answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d,
+                s0, frame_at_start, floor, guarding, stopping, spent, spent_stop, carries, short, shallow, deeply, values, prog, file, frame, placement, names,
+                fuel, capped, before),
+        Sys(call) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            Body::Sys(call).emit_whole_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start, floor, guarding,
+                stopping, spent, spent_stop, carries, short, shallow, deeply, values, prog, file, frame, placement, names, fuel, capped, before),
+        Exit(status) => λ shallow deeply values prog file frame placement names fuel capped before =>
+            Body::Exit(status).emit_whole_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail,
+                answers, grows, goes, going, floored, spends, callees, callee_least, callees_stop, cap, covered, spare, d, s0, frame_at_start, floor, guarding,
+                stopping, spent, spent_stop, carries, short, shallow, deeply, values, prog, file, frame, placement, names, fuel, capped, before),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Back to the region judgements
+
+// From the empty frame map, a region at the frame is one at `Now` with its
+// trail at the frame's top: no slot is live before, and what is live after
+// is forgotten.
+theorem framed_emits_now<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, c: Ceiling<M>, values: Valuation(),
+    d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before, after: Now, out: Option<FEmitted>,
+    emits: MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, [], after, out)):
+    MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * n, s0, prog, file, facts, before, after,
+        match out { None => None, Some(e) => Some(e.emitted) }) {
+    (match out as λ o => MayEmitFramed<M>(saves, site, stack, spans, c, values, d, n, s0, prog, file, facts, before, [], after, o) →
+        MayEmitNow<M>(saves, site, stack, spans, c, values, d + 8 * n, s0, prog, file, facts, before, after, match o { None => None, Some(e) => Some(e.emitted) }) {
+        None => λ _ => trivial,
+        Some(e) => λ em => ⟨em.left, λ within => site.claims_weaken(stack.writes, site.ceiling(stack, c), c.count(), 0, prog_len(prog),
+            λ (r: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts ∧ c.Under(after), Framed(before, []))(r.state) ∧
+                FramedWorld()(Framed(before, []), r.io),
+            FramedPost<M>(saves, site, stack, spans, values, d, n, s0, prog_len(e.emitted.prog), e.emitted.file, Framed(after, e.frame)),
+            NowPre<M>(saves, site, stack, spans, values, d + 8 * n, s0, file, facts ∧ c.Under(after), before),
+            NowPost<M>(saves, site, stack, spans, values, d + 8 * n, s0, prog_len(e.emitted.prog), e.emitted.file, after),
+            em.right(within),
+            λ r h => ⟨⟨h.left.left, ⟨h.left.right.left, ⟨h.left.right.right.left, ⟨h.left.right.right.right,
+                stack.frame_holds_nil(values, d, n, r.state.memory)⟩⟩⟩⟩, h.right⟩,
+            λ t a => ⟨a.left, ⟨⟨a.right.left.left, ⟨a.right.left.right.left, ⟨a.right.left.right.right.left, a.right.left.right.right.right.left⟩⟩⟩,
+                a.right.right⟩⟩)⟩,
+    })(emits)
+}
+
+theorem framed_stops_heap<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans,
+    values: Valuation(), d, n: Nat, s0: MachineState<M>, prog: Prog, file: File, facts: Type, before: Now, least: Nat, out: Option<FEmitted>,
+    goes: MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, before, [], least, out)):
+    MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * n, s0, prog, file, facts, before, least,
+        match out { None => None, Some(e) => Some(e.emitted) }) {
+    (match out as λ o => MayStopFramed<M>(x, esc, saves, site, stack, spans, values, d, n, s0, prog, file, facts, before, [], least, o) →
+        MayStopHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * n, s0, prog, file, facts, before, least,
+            match o { None => None, Some(e) => Some(e.emitted) }) {
+        None => λ _ => trivial,
+        Some(e) => λ g => ⟨g.left, λ within => site.claims_weaken(stack.writes, site.ceiling(stack, x.ceiling(esc)), x.ceiling(esc).count(), least,
+            prog_len(prog),
+            λ (r: Running<M, Io>) => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(before, []))(r.state) ∧
+                FramedWorld()(Framed(before, []), r.io),
+            x.Reached(site, stack), NowPre<M>(saves, site, stack, spans, values, d + 8 * n, s0, file, facts, before), x.Reached(site, stack),
+            g.right(within),
+            λ r h => ⟨⟨h.left.left, ⟨h.left.right.left, ⟨h.left.right.right.left, ⟨h.left.right.right.right,
+                stack.frame_holds_nil(values, d, n, r.state.memory)⟩⟩⟩⟩, h.right⟩,
+            λ t a => a)⟩,
+    })(goes)
+}
