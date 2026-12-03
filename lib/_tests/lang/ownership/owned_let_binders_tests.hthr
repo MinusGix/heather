@@ -165,3 +165,32 @@ theorem untab_count_checked(): owned::check_prog_ok(untab_count::schema, untab_c
 theorem untab_count_placed(): owned::place_prog_ok(untab_count::schema, untab_count::program) = True { untab_count::placed }
 theorem untab_count_runs(): ran(untab_count::schema, untab_count::program, [block(0), word(3), word(3)], [[9, 98, 9]])
     = Some(Ran([word(32)], [[32, 98, 32]])) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Long sequential read-modify-write loop body: stays linear in `m` rather
+// than blowing up exponentially in kernel evaluation / conversion
+// (issues/owned-fn-long-body-elaboration-cost.md).
+
+owned fn wide_writes(w: &mut List<u64>, n: u64) {
+    for i in 0..n {
+        w[0] := w.nth(0).unwrap_or(0) + i;
+        w[1] := w.nth(1).unwrap_or(0) + i;
+        w[2] := w.nth(2).unwrap_or(0) + i;
+        w[3] := w.nth(3).unwrap_or(0) + i;
+        w[4] := w.nth(4).unwrap_or(0) + i;
+        w[5] := w.nth(5).unwrap_or(0) + i;
+        w[6] := w.nth(6).unwrap_or(0) + i;
+        w[7] := w.nth(7).unwrap_or(0) + i;
+        w[8] := w.nth(8).unwrap_or(0) + i;
+        w[9] := w.nth(9).unwrap_or(0) + i;
+        w[10] := w.nth(10).unwrap_or(0) + i;
+        w[11] := w.nth(11).unwrap_or(0) + i;
+        w[12] := w.nth(12).unwrap_or(0) + i;
+        w[13] := w.nth(13).unwrap_or(0) + i;
+        w[14] := w.nth(14).unwrap_or(0) + i;
+        w[15] := w.nth(15).unwrap_or(0) + i;
+    }
+}
+
+theorem wide_writes_checked(): owned::check_prog_ok(wide_writes::schema, wide_writes::program, [True, True]) = True { wide_writes::checked }
+theorem wide_writes_placed(): owned::place_prog_ok(wide_writes::schema, wide_writes::program) = True { wide_writes::placed }

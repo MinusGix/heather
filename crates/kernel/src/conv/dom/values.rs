@@ -405,6 +405,173 @@ mod tests {
         assert!(delta.syntax_eq_memo_hits >= n as u64);
     }
 
+    /// Comparing a redex-bound `let` chain (`(λ w. …)(f w w)`) against an
+    /// `Rc`-shared DAG spelling (`f(w, w)`) must stay linear in `n`: `Eval`
+    /// interns shared `Rc<Term>` closures via `ValueArena::tm_syn` and reuses
+    /// bound argument closures via `ValueArena::tm_arg`
+    /// (`issues/owned-fn-long-body-elaboration-cost.md`).
+    #[test]
+    fn shared_dag_vs_redex_chain_converts_in_linear_fuel() {
+        let nat = Rc::new(Type::Nat);
+        let nat_to_nat = Rc::new(Type::Pi {
+            dom_level: Level::Zero,
+            cod_level: Level::Zero,
+            dom: Rc::clone(&nat),
+            cod: Rc::clone(&nat),
+        });
+        let f_ty = Rc::new(Type::Pi {
+            dom_level: Level::Zero,
+            cod_level: Level::Zero,
+            dom: Rc::clone(&nat),
+            cod: Rc::clone(&nat_to_nat),
+        });
+        // Γ = (f : Nat -> Nat -> Nat, w0 : Nat)
+        let gamma = LocalCtx::nil()
+            .extended(f_ty, Level::Zero)
+            .extended(Rc::clone(&nat), Level::Zero);
+        let psi = crate::term::GlobalCtx::default();
+
+        // RHS: `Rc`-shared DAG of depth 24 (`2^24` tree nodes).
+        let n = 24usize;
+        let f_rhs = Rc::new(Term::Var(LocalVar(1)));
+        let mut rhs = Rc::new(Term::Var(LocalVar(0)));
+        for _ in 0..n {
+            let app1 = Rc::new(Term::AppAt { fun: Rc::clone(&f_rhs), arg: Rc::clone(&rhs) });
+            rhs = Rc::new(Term::AppAt { fun: app1, arg: rhs });
+        }
+
+        // LHS: `n`-deep redex chain `(λ w1. (λ w2. … w_n)(f w1 w1))(f w0 w0)`.
+        let mut lhs = Rc::new(Term::Var(LocalVar(0)));
+        for k in (0..n).rev() {
+            // Inside `k` binders, `f` is at index `1 + k`, current `w` at `0`.
+            let f_k = Rc::new(Term::Var(LocalVar(1 + k as u32)));
+            let w_k = Rc::new(Term::Var(LocalVar(0)));
+            let step = Rc::new(Term::AppAt {
+                fun: Rc::new(Term::AppAt { fun: f_k, arg: Rc::clone(&w_k) }),
+                arg: w_k,
+            });
+            lhs = Rc::new(Term::AppAt {
+                fun: Rc::new(Term::Lam {
+                    dom_level: Level::Zero,
+                    cod_level: Level::Zero,
+                    dom: Rc::clone(&nat),
+                    body: lhs,
+                }),
+                arg: step,
+            });
+        }
+
+        // Without DAG closure sharing + Var canonicalization, 2^24 > 16M nodes
+        // would exhaust 50_000 fuel immediately.
+        assert_eq!(
+            crate::conv::conv_term(
+                &psi,
+                &gamma,
+                crate::layer::Layer::Prog,
+                &lhs,
+                &rhs,
+                &Type::Nat,
+                &Level::Zero,
+                50_000,
+            ),
+            Ok(())
+        );
+    }
+
+    /// `Env::scope_id` prevents a `Unit`-irrelevance memo verdict in one
+    /// binder branch from leaking into a sibling `Nat` branch that shares the
+    /// exact same `Rc<Term>` and `Env::identity(depth)`.
+    #[test]
+    fn memo_does_not_leak_unit_verdict_into_sibling_nat_branch() {
+        let unit = Rc::new(Type::Unit { level: Level::Zero });
+        let nat = Rc::new(Type::Nat);
+        let mk_branch_ty = |dom: &Rc<Type>| {
+            let fn_ty = Rc::new(Type::Pi {
+                dom_level: Level::Zero,
+                cod_level: Level::Zero,
+                dom: Rc::clone(dom),
+                cod: Rc::clone(dom),
+            });
+            Rc::new(Type::Pi {
+                dom_level: Level::Zero,
+                cod_level: Level::Zero,
+                dom: fn_ty,
+                cod: Rc::new(Type::Pi {
+                    dom_level: Level::Zero,
+                    cod_level: Level::Zero,
+                    dom: Rc::clone(dom),
+                    cod: Rc::new(Type::Pi {
+                        dom_level: Level::Zero,
+                        cod_level: Level::Zero,
+                        dom: Rc::clone(dom),
+                        cod: Rc::clone(dom),
+                    }),
+                }),
+            })
+        };
+        let unit_branch_ty = mk_branch_ty(&unit);
+        let nat_branch_ty = mk_branch_ty(&nat);
+        let pair_ty = Type::Sigma {
+            fst_level: Level::Zero,
+            snd_level: Level::Zero,
+            fst: Rc::clone(&unit_branch_ty),
+            snd: Rc::clone(&nat_branch_ty),
+        };
+        // Shared `Rc<Term>` bodies `f(x)` (`Var(2) Var(1)`) and `f(y)` (`Var(2) Var(0)`).
+        let fx = Rc::new(Term::AppAt {
+            fun: Rc::new(Term::Var(LocalVar(2))),
+            arg: Rc::new(Term::Var(LocalVar(1))),
+        });
+        let fy = Rc::new(Term::AppAt {
+            fun: Rc::new(Term::Var(LocalVar(2))),
+            arg: Rc::new(Term::Var(LocalVar(0))),
+        });
+        let wrap = |dom: &Rc<Type>, body: &Rc<Term>| {
+            let fn_ty = Rc::new(Type::Pi {
+                dom_level: Level::Zero,
+                cod_level: Level::Zero,
+                dom: Rc::clone(dom),
+                cod: Rc::clone(dom),
+            });
+            Rc::new(Term::Lam {
+                dom_level: Level::Zero,
+                cod_level: Level::Zero,
+                dom: fn_ty,
+                body: Rc::new(Term::Lam {
+                    dom_level: Level::Zero,
+                    cod_level: Level::Zero,
+                    dom: Rc::clone(dom),
+                    body: Rc::new(Term::Lam {
+                        dom_level: Level::Zero,
+                        cod_level: Level::Zero,
+                        dom: Rc::clone(dom),
+                        body: Rc::clone(body),
+                    }),
+                }),
+            })
+        };
+        // LHS: `(λ f x y: Unit. f x, λ f x y: Nat. f x)`
+        // RHS: `(λ f x y: Unit. f y, λ f x y: Nat. f y)`
+        // First component converts by `Unit` irrelevance; second MUST fail.
+        let lhs = Term::PairAt { fst: wrap(&unit, &fx), snd: wrap(&nat, &fx), ty: None };
+        let rhs = Term::PairAt { fst: wrap(&unit, &fy), snd: wrap(&nat, &fy), ty: None };
+        let psi = crate::term::GlobalCtx::default();
+        let gamma = LocalCtx::nil();
+        assert_eq!(
+            crate::conv::conv_term(
+                &psi,
+                &gamma,
+                crate::layer::Layer::Prog,
+                &lhs,
+                &rhs,
+                &pair_ty,
+                &Level::Zero,
+                10_000,
+            ),
+            Err(crate::conv::ConvError::NotConvertible),
+        );
+    }
+
     #[test]
     fn independently_allocated_exponential_nat_dags_convert() {
         assert_eq!(compare_nat_runs(doubling_nat(1, 64), doubling_nat(1, 64), 80), Ok(()));
@@ -622,6 +789,7 @@ fn run<'v, T>(
 ) -> R<T> {
     let defs = cv.defs(env);
     let mut ev = Eval::new(cv.fuel, defs, env.gamma.base, env.arena);
+    ev.set_scope(env.scope_id);
     ev.reserve_depth(cv.depth);
     let out = f(&mut ev);
     cv.fuel = ev.fuel();
@@ -954,6 +1122,11 @@ impl<'v> Dom<'v> for Values {
         // it, where its handle's address does not — the handle is rebuilt
         // along the way, and keying on it makes the same pair miss on
         // nearly every δ-step.
+        //
+        // When a closure has no pending binders (`home == sat`), follow
+        // `Term::Var` indirections to the shared non-`Val` closure bound in
+        // its environment (e.g. a redex-bound `let` read at multiple sites in
+        // a body).
         Some((
             a.clo as *const TmClo<'v> as usize,
             a.home,
