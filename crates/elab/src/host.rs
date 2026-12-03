@@ -5716,17 +5716,24 @@ impl HostMut<'_> {
                 // one that a binder hides, the declaration is elaborated
                 // again with every `let` an alias, as everywhere else
                 // (docs/language/let-and-blocks-design.md §12).
+                //
+                // Only `owned`'s reflector reads redexes so far; `runtime`'s
+                // still matches the substituted shapes (a `let` buffer, a
+                // field read before a call), so its declarations keep every
+                // `let` an alias (issues/runtime-reflector-let-binders.md).
                 let outer = me.scope.loop_methods.replace(Vec::new());
-                let bound = me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d)));
-                let elaborated = match bound {
-                    Ok(()) => Ok(()),
-                    Err(e) => {
-                        if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
-                            eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                let elaborated = match prefix == "owned" {
+                    false => me.elab_decl(d),
+                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
+                        Ok(()) => Ok(()),
+                        Err(e) => {
+                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                            }
+                            me.scope.loop_methods = Some(Vec::new());
+                            me.elab_decl(d)
                         }
-                        me.scope.loop_methods = Some(Vec::new());
-                        me.elab_decl(d)
-                    }
+                    },
                 };
                 let methods = std::mem::replace(&mut me.scope.loop_methods, outer).unwrap_or_default();
                 elaborated?;

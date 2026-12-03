@@ -85,6 +85,8 @@ pub struct ModuleDelta {
 /// members' slices are empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemSlice {
+    /// The key: the names the item declares, then `\0`, then its text
+    /// ([`ItemSlice::text`]).
     pub source: String,
     /// Byte offset of the item in its source: every span inside the slice
     /// is relative to it when the slice is replayed at another position.
@@ -96,6 +98,13 @@ pub struct ItemSlice {
     /// absolute Ψ index, ascending (`heather_kernel::unseal`). The item's
     /// slice replays only while every one of them is unchanged.
     pub unsealed: Vec<usize>,
+}
+
+impl ItemSlice {
+    /// The item's source text, without the names its key leads with.
+    pub fn text(&self) -> &str {
+        self.source.split_once('\0').map_or(&self.source, |(_, t)| t)
+    }
 }
 
 /// What a sliced pass did with the previous delta's items.

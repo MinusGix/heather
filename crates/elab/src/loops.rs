@@ -246,6 +246,10 @@ struct Lift<'a> {
     methods: Vec<String>,
     /// Counted loops lifted so far, for their tests' private names.
     next_if: usize,
+    /// Whether a `while`'s body runs inside its test's `True` arm rather
+    /// than above the test: under `DynamicScope::let_redexes`, where the
+    /// body's `let`s are binders that run where they stand.
+    tested_body: bool,
     loops: usize,
     next: usize,
     parts: Vec<Part>,
@@ -1052,13 +1056,17 @@ impl Lift<'_> {
         let args = |at: Span| -> Vec<Expr> {
             captures.iter().map(|(n, _)| var(n, at)).chain(vars.iter().map(|v| var(v, at))).chain(found(at)).collect()
         };
-        // The body runs in the condition's `True` arm, in SSA form (the
-        // `decreases` lowering deshadows on its own, `alpha::deshadow`), and
-        // the match's equation is about the parameters, which the obligation
-        // compares. Not above the match: under a prefix generator the body's
-        // `let`s are kernel binders the reflector runs where they stand
-        // (`DynamicScope::let_redexes`), and a pass's `io::read` must not run
-        // when the test says the loop is done.
+        // The body runs before the condition's match, in SSA form, so the
+        // condition placed after its `let`s still reads the parameters (the
+        // `decreases` lowering deshadows on its own, `alpha::deshadow`). Hoisted
+        // above the match, the lets are what every arm sees; the `False` arm
+        // ignores them (the body is pure), and the match's equation is about
+        // the parameters, which the obligation compares.
+        //
+        // Under `DynamicScope::let_redexes` the body goes inside the `True`
+        // arm instead: there its `let`s are kernel binders the reflector
+        // runs where they stand, and a pass's `io::read` must not run when
+        // the test says the loop is done.
         let mut again = body.clone();
         let end = again.result.span;
         // The self-call by its base name: a member recurses under it, and a
@@ -1075,9 +1083,15 @@ impl Lift<'_> {
         }
         let telescope: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
         crate::alpha::ssa(&mut again, &telescope);
-        let pass = Expr { kind: ExprKind::Block(Box::new(again)), span: body.span };
-        let tested = self.tested(cond, pass, &|| state_of(span), span);
-        let again = Block { stmts: vec![], result: Box::new(tested), ons: vec![], span };
+        let again = if self.tested_body {
+            let pass = Expr { kind: ExprKind::Block(Box::new(again)), span: body.span };
+            let tested = self.tested(cond, pass, &|| state_of(span), span);
+            Block { stmts: vec![], result: Box::new(tested), ons: vec![], span }
+        } else {
+            let next = std::mem::replace(&mut *again.result, var("", end));
+            *again.result = self.tested(cond, next, &|| state_of(span), span);
+            again
+        };
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
@@ -2817,7 +2831,10 @@ fn contains_loop(e: &Expr) -> bool {
 /// `free`: whether a loop is given the facts it cannot change
 /// ([`Lift::free_facts`]); not under a prefix generator, which reflects the
 /// lifted loops as programs and has no parameter that is a proof yet.
-pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool) -> R<Family> {
+///
+/// `tested_body`: whether a `while`'s body goes inside its test
+/// ([`Lift::tested_body`]).
+pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool, tested_body: bool) -> R<Family> {
     // A `decreases` function's loops are lifted as any are (a loop nested
     // in a loop is one, in the function the outer loop lifts to); its
     // equation is the measure lowering's own `f_unfold`, not §7.1's.
@@ -2829,6 +2846,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
         ranges,
         methods: Vec::new(),
         next_if: 0,
+        tested_body,
         loops: count_loops(&decl.body),
         next: 0,
         parts: Vec::new(),
