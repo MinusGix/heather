@@ -451,7 +451,35 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
 /// and calls the entry; then the program's certified bytes,
 /// the entry's label among them. The answers are left where the entry
 /// leaves them: RAX and RDX are System V's first two.
-pub fn assembly(symbol: &str, lowered: &Lowered, about: &[String]) -> String {
+/// The entry's narrow words, as `(word index, bytes)`: a word parameter
+/// of fewer than eight bytes. System V leaves the bits above such an
+/// argument unspecified; the bytes level reads a narrow word as zero above
+/// its width, so the shim clears them.
+pub fn narrow_words(params: &[Param]) -> Vec<(usize, u8)> {
+    let mut at = 0;
+    let mut narrow = Vec::new();
+    for p in params {
+        if let Layout::Word(b) = p.layout && b < 8 { narrow.push((at, b)); }
+        at += p.layout.kinds().len();
+    }
+    narrow
+}
+
+/// A register's name at a width, by x86 register number.
+fn register_at(reg: u8, bytes: u8) -> String {
+    const LOW: [&str; 8] = ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di"];
+    match (reg, bytes) {
+        (8.., 4) => format!("r{reg}d"),
+        (8.., 2) => format!("r{reg}w"),
+        (8.., _) => format!("r{reg}b"),
+        (_, 4) => format!("e{}", LOW[reg as usize]),
+        (_, 2) => LOW[reg as usize].to_string(),
+        (0..=3, _) => format!("{}l", &LOW[reg as usize][..1]),
+        (_, _) => format!("{}l", LOW[reg as usize]),
+    }
+}
+
+pub fn assembly(symbol: &str, lowered: &Lowered, narrow: &[(usize, u8)], about: &[String]) -> String {
     let mut out = String::new();
     for line in about { writeln!(out, "# {line}").unwrap(); }
     out.push_str("\t.intel_syntax noprefix\n\t.text\n");
@@ -461,6 +489,16 @@ pub fn assembly(symbol: &str, lowered: &Lowered, about: &[String]) -> String {
     // seventh word: the last word first, each push moving the rest up.
     let stacked = lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len());
     for _ in 0..stacked { writeln!(out, "\tpush qword ptr [rsp + {}]", 48 + 8 * stacked).unwrap(); }
+    for &(word, bytes) in narrow {
+        let (ext, ptr) = match bytes { 4 => ("mov", "dword"), 2 => ("movzx", "word"), _ => ("movzx", "byte") };
+        match ARGUMENT_REGISTERS.get(word) {
+            Some(&reg) => writeln!(out, "\t{ext} {}, {}", register_at(reg, 4), register_at(reg, bytes)).unwrap(),
+            None => {
+                let at = 8 * (word - ARGUMENT_REGISTERS.len());
+                writeln!(out, "\t{ext} eax, {ptr} ptr [rsp + {at}]\n\tmov qword ptr [rsp + {at}], rax").unwrap();
+            }
+        }
+    }
     writeln!(out, "\tmovabs rax, {}\n\tmov rbp, rsp\n\tsub rbp, rax", lowered.budget).unwrap();
     writeln!(out, "\tcall .L{symbol}_entry").unwrap();
     if stacked > 0 { writeln!(out, "\tadd rsp, {}", 8 * stacked).unwrap(); }
@@ -564,21 +602,39 @@ mod tests {
     #[test]
     fn the_shim_loads_the_stack_words_only_when_there_are_any() {
         let mut lowered = Lowered { bytes: vec![0x90, 0xc3], program_len: 2, labels: vec![1], parameters: vec![false; 6], results: vec![false], budget: 4096 };
-        let text = assembly("f", &lowered, &["about".into()]);
+        let text = assembly("f", &lowered, &[], &["about".into()]);
         assert!(!text.contains("push qword") && !text.contains("add rsp"), "{text}");
         assert!(text.contains(".Lf_program:\n\t.byte 0x90\n.Lf_entry:\n\t.byte 0xc3"), "{text}");
         lowered.labels = vec![0];
-        let text = assembly("f", &lowered, &[]);
+        let text = assembly("f", &lowered, &[], &[]);
         assert_eq!(text.matches(".Lf_entry:").count(), 1, "{text}");
         // The eighth (at +64 past six saves and the return address) first,
         // then the seventh, which that push moved to +64.
         lowered.parameters = vec![false; 8];
-        let text = assembly("f", &lowered, &[]);
+        let text = assembly("f", &lowered, &[], &[]);
         assert_eq!(text.matches("\tpush qword ptr [rsp + 64]\n").count(), 2, "{text}");
         assert!(text.contains("\tadd rsp, 16\n"), "{text}");
         lowered.parameters = vec![false; 7];
-        let text = assembly("f", &lowered, &[]);
+        let text = assembly("f", &lowered, &[], &[]);
         assert!(text.contains("\tpush qword ptr [rsp + 56]\n") && text.contains("\tadd rsp, 8\n"), "{text}");
+    }
+
+    // A narrow word is cleared above its width, in its register or in the
+    // stack copy the shim pushes; a sequence's words are left alone.
+    #[test]
+    fn the_shim_clears_narrow_words() {
+        let narrow = |l: Layout| Param { name: "x".into(), layout: l, mode: Mode::Read };
+        let params = [seq("a", 4, Mode::Read), narrow(Layout::Word(4)), narrow(Layout::Word(1)), narrow(Layout::Word(2)), narrow(Layout::Word(8)),
+            seq("b", 1, Mode::Read), narrow(Layout::Word(4))];
+        assert_eq!(narrow_words(&params), [(2, 4), (3, 1), (4, 2), (8, 4)]);
+        let lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 8], results: vec![false], budget: 4096 };
+        let text = assembly("f", &lowered, &[(2, 4), (3, 1), (4, 2), (5, 1), (6, 4)], &[]);
+        for line in ["\tmov edx, edx\n", "\tmovzx ecx, cl\n", "\tmovzx r8d, r8w\n", "\tmovzx r9d, r9b\n",
+            "\tmov eax, dword ptr [rsp + 0]\n\tmov qword ptr [rsp + 0], rax\n"] {
+            assert!(text.contains(line), "missing {line:?}:\n{text}");
+        }
+        assert_eq!(register_at(7, 1), "dil");
+        assert_eq!(register_at(6, 2), "si");
     }
 
     #[test]
