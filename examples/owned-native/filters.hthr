@@ -5,14 +5,11 @@
 // world an empty buffer:
 //
 //     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
-//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
-//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1
 //     printf 'a\tb\n' | ./cat
 //
-// `echo_once`'s ELF is certified; the loops' certificates outrun the
-// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
-// those are built `--no-certify`: their bytes are the untrusted
-// evaluator's reading of the same lowering.
+// Each ELF is certified (the loops routine by routine).
 //
 // A read answers at most `n` bytes, so an answer past `n` is a failure (an
 // errno negated). The loops run until the input ends (`2^64 - 1` passes at

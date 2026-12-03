@@ -16,13 +16,13 @@ use heather_cli::{loader, semantic::{SemanticSession, SessionSnapshot}};
 mod allocator;
 mod answers;
 mod elf;
-mod emission;
-mod labels;
-mod lowered;
+pub(crate) mod emission;
+pub(crate) mod labels;
+pub(crate) mod lowered;
 mod parts;
 mod support;
 use support::SUPPORT;
-mod verified;
+pub(crate) mod verified;
 
 /// An immutable, `Send + Sync` snapshot of an `Elaborator` + `SemanticSession`
 /// after loading an ordered prefix of `(module_name, sha256(src))` modules.

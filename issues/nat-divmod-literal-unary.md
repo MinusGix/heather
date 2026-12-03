@@ -25,3 +25,7 @@ over machine-sized literals and wants a `refl` will meet the same wall.
 Wanted: `divmod` over two literals folded the way `sub` is (`Nat::ldiv`
 in nat.hthr is a logarithmic one to build on), or `%` / `/` designated at a
 logarithmic definition with `divmod_spec` kept as its law.
+
+## Log
+
+- 2026-12-03: Looked at fixing at the root. `/` and `%` are `divmod`'s (nat.hthr ~518), and `div_mul_add_mod` / `mod_lt` (~789) read that definition; the logarithmic `Nat::ldiv` (~2157) and its spec (`ldiv_spec`, `ldiv_div` / `ldiv_mod` by `div_mod_unique`) sit after ~1400 lines of lemmas that themselves use `/` and `%`. Redefining `/` at `ldiv` therefore means moving `ldiv`, its spec and the lemmas the spec needs ahead of `divmod`'s laws, then re-deriving those laws from `ldiv_spec` — a reorder of most of nat.hthr, not a local change, so it is left for its own round. A kernel case is out (crates/kernel/DESIGN.md: a state machine's cost is answered in the library). The hot path is fixed: placement spells literal words `lit_word` (BitVec), and the remaining `%` / `/` on native paths take small counts or ids; `Int` already divides by `ldiv`. Callers that need a big literal quotient by `refl` should write `ldiv` and rewrite by `ldiv_div` / `ldiv_mod`.
