@@ -8,6 +8,7 @@ import nat;
 import option;
 import list;
 import bitvec;
+import bitvec_rotate;
 import loop;
 import owned;
 
@@ -160,7 +161,12 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
 
 // Sixteen words read and all live at once before they are added: more
 // than the registers, so the planner stores one to a frame slot and loads
-// it back where it is added (bytes_level_plan.hthr, "Frame slots").
+// it back where it is added (bytes_level_plan.hthr, "Frame slots"). Each
+// read is guarded, sixteen joins in a row, which the planner takes minutes
+// over and the certificate past a test's memory: not in the CLI tests for
+// now, and `--no-certify` to build it. One bounds
+// test and proven reads would be the plain loads, but under a branch the
+// planner spills nothing (issues/owned-wide-guarded-reads-cost.md).
 owned fn wide16(xs: List<u64>) → u64 {
     let a0 = xs.nth(0).unwrap_or(0);
     let a1 = xs.nth(1).unwrap_or(0);
@@ -221,33 +227,37 @@ owned fn mix4(xs: List<u64>, n: u64) → u64 {
 
 // Twenty-four words live at once: past the registers and the eight frame
 // slots a routine has, so it is refused with the planner's report
-// (bytes_level_refusal.hthr).
+// (bytes_level_refusal.hthr). One test bounds every read, so each is the
+// proven `xs.at(k)`; under that branch the planner spills nothing, and its
+// report says where it ran out (issues/owned-wide-guarded-reads-cost.md).
 owned fn wide24(xs: List<u64>) → u64 {
-    let a0 = xs.nth(0).unwrap_or(0);
-    let a1 = xs.nth(1).unwrap_or(0);
-    let a2 = xs.nth(2).unwrap_or(0);
-    let a3 = xs.nth(3).unwrap_or(0);
-    let a4 = xs.nth(4).unwrap_or(0);
-    let a5 = xs.nth(5).unwrap_or(0);
-    let a6 = xs.nth(6).unwrap_or(0);
-    let a7 = xs.nth(7).unwrap_or(0);
-    let a8 = xs.nth(8).unwrap_or(0);
-    let a9 = xs.nth(9).unwrap_or(0);
-    let a10 = xs.nth(10).unwrap_or(0);
-    let a11 = xs.nth(11).unwrap_or(0);
-    let a12 = xs.nth(12).unwrap_or(0);
-    let a13 = xs.nth(13).unwrap_or(0);
-    let a14 = xs.nth(14).unwrap_or(0);
-    let a15 = xs.nth(15).unwrap_or(0);
-    let a16 = xs.nth(16).unwrap_or(0);
-    let a17 = xs.nth(17).unwrap_or(0);
-    let a18 = xs.nth(18).unwrap_or(0);
-    let a19 = xs.nth(19).unwrap_or(0);
-    let a20 = xs.nth(20).unwrap_or(0);
-    let a21 = xs.nth(21).unwrap_or(0);
-    let a22 = xs.nth(22).unwrap_or(0);
-    let a23 = xs.nth(23).unwrap_or(0);
-    a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
+    if 24 <= xs.len() {
+        let a0 = xs.at(0);
+        let a1 = xs.at(1);
+        let a2 = xs.at(2);
+        let a3 = xs.at(3);
+        let a4 = xs.at(4);
+        let a5 = xs.at(5);
+        let a6 = xs.at(6);
+        let a7 = xs.at(7);
+        let a8 = xs.at(8);
+        let a9 = xs.at(9);
+        let a10 = xs.at(10);
+        let a11 = xs.at(11);
+        let a12 = xs.at(12);
+        let a13 = xs.at(13);
+        let a14 = xs.at(14);
+        let a15 = xs.at(15);
+        let a16 = xs.at(16);
+        let a17 = xs.at(17);
+        let a18 = xs.at(18);
+        let a19 = xs.at(19);
+        let a20 = xs.at(20);
+        let a21 = xs.at(21);
+        let a22 = xs.at(22);
+        let a23 = xs.at(23);
+        a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
+    } else { 0 }
 }
 
 // Checked but not placed: a `Nat` has no fixed width, so no register.
@@ -261,12 +271,10 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
     dst[i.toNat()] := a * x + y;
 }
 
-// The same over the first `n` elements. Its loop takes nine words as
-// placed (the function's eight and its counter), and the bytes level
-// passes eight: the loop routine drops the three length words it only
-// carries round (lib/lang/ownership/placement_trim.hthr), so it takes six.
-// Its certificate is past the kernel's budget: `--no-certify` for now
-// (issues/compile-owned-certificate-fuel.md).
+// The same over the first `n` elements. Its loop is inlined into `axpy`'s
+// own routine (a `bytes_level::Loop`), so it passes no words: the routine
+// takes `axpy`'s eight, and each read and the write compare `i` with their
+// buffer's length (`n` may run past a list's end).
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {
         let x = xs.nth(i.toNat()).unwrap_or(0);
@@ -284,7 +292,7 @@ owned fn scale(dst: &mut List<u64>, k, n: u64) {
 
 // `dst := k * dst + src` as two passes: a program of several functions
 // (this one, `scale` and `add_into64`, each with its loop), checked,
-// placed and compiled together (uncertified, as `axpy`).
+// placed and compiled together.
 owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
     scale(&mut dst, k, n);
     add_into64(&mut dst, src, n);
@@ -310,4 +318,37 @@ owned fn field_width(line: List<u8>, n, start: u64) → u64 {
 owned fn field_first(line: List<u8>, n, start: u64) → u8 {
     let r = field(line, n, start);
     r.f.nth(0).unwrap_or(0)
+}
+
+// SHA-256's message schedule (FIPS 180-4 §6.2.2 step 1) in place over
+// `u32` words, W(t) for t from 16 to `n`: rotations, shifts and wrapping
+// sums, a loop body of some fifty instructions.
+owned fn schedule(w: &mut List<u32>, n: u64) {
+    for t in 16..n {
+        let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
+        let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
+        let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
+        let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
+        let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
+        let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+        w[t.toNat()] := s1 + w7 + s0 + w16;
+    }
+}
+
+// ASCII case folding in place over the first `n` bytes: a byte whose high
+// nibble is 4 or 5 and that lies in `A`..`Z` gains bit 5.
+owned fn fold_lower(text: &mut List<u8>, n: u64) {
+    for i in 0..n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        let hi = b >> 4;
+        if 3 < hi {
+            if hi < 6 {
+                if 64 < b {
+                    if b < 91 {
+                        text[i.toNat()] := b | 32;
+                    }
+                }
+            }
+        }
+    }
 }

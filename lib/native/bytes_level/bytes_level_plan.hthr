@@ -112,6 +112,7 @@ import function_ir_lower_reads;
 import function_ir_lower_calls;
 import x86_64;
 import x86_64_kept;
+import x86_64_store;
 import x86_64_asm;
 import x86_64_memory_contract;
 
@@ -233,6 +234,35 @@ fn plan_hard(b: Body) → List<Nat> {
         Loop(_, _, inner, exit, _, _) => Cons(exit, plan_hard(inner)),
         Sys(_) => Nil,
         Exit(status) => [status],
+    }
+}
+
+// Whether a body has a loop in it.
+fn Body::loops_in(self b: Body) → Bool {
+    match b {
+        Leaf(_) => False,
+        Seq(first, rest) => first.loops_in() || rest.loops_in(),
+        Branch(_, yes, no) => yes.loops_in() || no.loops_in(),
+        Call(_, _, _) => False,
+        Loop(_, _, _, _, _, _) => True,
+        Sys(_) => False,
+        Exit(_) => False,
+    }
+}
+
+// The ids read after a loop: a loop's exit leaves only its outputs known
+// (`plain_close`), so a constant folded before it is gone after, where a
+// register's value is stored to the frame and reloaded. No constant read
+// there is folded (`PlanCx::hard`).
+fn plan_loop_crossed(b: Body) → List<Nat> {
+    match b {
+        Leaf(_) => Nil,
+        Seq(first, rest) => plan_loop_crossed(first) ++ plan_loop_crossed(rest) ++ (match first.loops_in() { True => plan_reads(rest), False => Nil }),
+        Branch(_, yes, no) => plan_loop_crossed(yes) ++ plan_loop_crossed(no),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _, _, _) => plan_loop_crossed(inner),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
     }
 }
 
@@ -373,7 +403,9 @@ fn plan_candidates(cx: PlanCx, id: Nat) → List<Gpr> {
     let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
     let free = caller.filter(λ (r: Gpr) => reserved.spare(r)) ++ caller.filter(λ (r: Gpr) => !reserved.spare(r));
     let all0 = match crosses && cx.sure { True => kept_pool(cx.saves) ++ free, False => free ++ kept_pool(cx.saves) };
-    let all = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
+    let all1 = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
+    // R12 and R13 last: a store's base cannot be either (`store_base_plain`).
+    let all = all1.filter(λ (r: Gpr) => store_base_plain(r)) ++ all1.filter(λ (r: Gpr) => !store_base_plain(r));
     let wanted: List<Gpr> = match hint_of(cx.hints, id) {
         None => all,
         Some(w) => match crosses && w.same(Rax) { True => all, False => Cons(w, all.filter(λ (r: Gpr) => !r.same(w))) },
@@ -445,15 +477,16 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
 }
 
 // A loop's state registers: each input's own register where it is free,
-// else a register holding no input. A parameter read after a call in the
-// pass (`past`) takes a callee-saved register first, and not RAX.
+// else a register holding no input, RAX last (a store in the pass wants it
+// free). A parameter read after a call in the pass (`past`) takes a
+// callee-saved register first, and not RAX.
 fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => False, Some(held) => held.id.same(id) } }
 
 fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r) { None => True, Some(held) => !ids.any_bit(λ (x: Nat) => x.same(held.id)) } }
 
 fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses, sys: Bool, taken: List<Gpr>) → List<Gpr> {
-    let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
-    let pool = caller ++ kept_pool(cx.saves);
+    // RAX last of all: a store or a call in the pass wants it free.
+    let pool = not_rax(plan_pool()) ++ kept_pool(cx.saves) ++ (match crosses { True => Nil, False => [Rax] });
     let mine = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_id(file, r, x));
     let free = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_none_of(file, r, all));
     let ordered = match crosses && cx.sure {
@@ -835,12 +868,20 @@ fn Top::save_clobbered(self st: Top, saves: Nat, rs: List<Gpr>, live: Reads()) �
 fn call_writes(results: List<Typed>) → List<Gpr> { Cons(Rax, answer_registers().take(call_also(results).len())) }
 
 // A node emitted whole: what it reads reloaded, a call's clobbered words
-// stored, then the node as `plan_body` plans it, with what the frame holds
-// not read after it.
+// stored (before a loop, whose pass is planned with registers only and may
+// take any register, every word read after it; before a system call, the
+// words read after it in the registers its arguments move into or Linux
+// clobbers), then the node as
+// `plan_body` plans it, with what the frame holds not read after it.
 fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     shared<List<Nat>, Option<Top>>(plan_reads(b), λ (reads: List<Nat>) => match st.reload_all(cx, reads, reads, plan_after(k, reads), Nil) {
         None => None,
-        Some(ready) => match (match b { Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k), _ => Some(ready) }) {
+        Some(ready) => match (match b {
+                Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k),
+                Loop(_, _, _, _, _, _) => ready.save_clobbered(cx.saves, full_pool(cx.saves), k),
+                Sys(_) => ready.save_clobbered(cx.saves, sys_registers() ++ [Rax, Rcx, R11], k),
+                _ => Some(ready),
+            }) {
             None => None,
             Some(saved) => plan_body(cx, saved.file, b, unframed(k, saved.frame)).map(λ (p: Plan) => saved.then(p)),
         },
@@ -1101,7 +1142,8 @@ fn RoutinePlan::placed(self rp: RoutinePlan, short: List<Nat>) → List<Place> {
 
 fn plan_header(r: Routine, body: List<Place>) → List<Place> {
     let saving: List<Place> = match places_saves_used(body) { Zero => Nil, Succ(m) => [Saving(m + 1)] };
-    let slots: List<Place> = match r.body.calls() { True => [CallSlots(places_spills_used(body).max(frame_need(body)))], False => Nil };
+    // A routine that spills sizes its frame whether or not it calls.
+    let slots: List<Place> = match r.body.calls() || !frame_need(body).same(0) { True => [CallSlots(places_spills_used(body).max(frame_need(body)))], False => Nil };
     saving ++ slots
 }
 
@@ -1133,7 +1175,7 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil);
+                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil);
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),
@@ -1155,19 +1197,45 @@ fn plan_ladder(r: Routine, bound: Nat, tries: List<Pair<Nat, Bool>>, spill: Bool
     }
 }
 
+// Whether a body holds a loop (an inlined loop function's region).
+fn Body::loops(self body: Body) → Bool {
+    match body {
+        Leaf(_) => False,
+        Seq(first, rest) => first.loops() || rest.loops(),
+        Branch(_, yes, no) => yes.loops() || no.loops(),
+        Call(_, _, _) => False,
+        Loop(_, _, _, _, _, _) => True,
+        Sys(_) => False,
+        Exit(_) => False,
+    }
+}
+
 // A routine that calls is planned with every callee-saved register it may
 // save, so values read after a call take them; one that does not first
 // with none (it needs them only for room). Each with folding, then
 // without. Where no rung plans in registers alone, every callee-saved
 // register and frame slots for the rest. `most`: six, or five in a program
-// that guards (RBP is its floor).
-fn Routine::plan(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
+// that guards (RBP is its floor). A routine holding a loop tries the
+// spilling rungs first: values live across the loop are stored before it,
+// which the register-only rungs rarely manage, and trying them first costs
+// a checker (refl) the whole failed walk.
+fn Routine::plan_registers(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
     match (match r.body.calls() {
         True => plan_ladder(r, bound, [Pair(most, True), Pair(most, False), Pair(0, True), Pair(0, False)], False),
         False => plan_ladder(r, bound, [Pair(0, True), Pair(0, False), Pair(most, True), Pair(most, False)], False),
     }) {
         Some(rp) => Some(rp),
         None => plan_ladder(r, bound, [Pair(most, True), Pair(most, False)], True),
+    }
+}
+
+fn Routine::plan(self r: Routine, bound, most: Nat) → Option<RoutinePlan> {
+    match r.body.loops() {
+        True => match plan_ladder(r, bound, [Pair(most, True), Pair(most, False)], True) {
+            Some(rp) => Some(rp),
+            None => r.plan_registers(bound, most),
+        },
+        False => r.plan_registers(bound, most),
     }
 }
 

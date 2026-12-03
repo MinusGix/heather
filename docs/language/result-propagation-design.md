@@ -52,9 +52,16 @@ substitution, so ordinary deferred arguments incur no new type traversal.
 
 ## Deliberate boundaries
 
-- This slice implements Result propagation. Option propagation and a generic
-  propagation protocol are separate decisions, not inferred from constructor
-  spellings. `map_err` is explicit; there is no From-style error conversion.
+- Result propagation, and Option propagation in a function whose written
+  result type is an `Option` (`fn f(…) → Option<T>`, `crates/syntax/src/try_lower.rs`
+  `block_returning`): there `e?` is `Option::and_then(e, λ v => K[v])`, so a
+  `None` returns `None`. The written result type chooses, not the operand's
+  type; a λ body inside such a function keeps Result propagation, since its
+  result type is not written. A generic propagation protocol is a separate
+  decision. `map_err` is explicit; there is no From-style error conversion.
+  The checked call `f?(args)` (docs/proof-guide.md, "Proof-taking calls") is
+  a different form, a `?` tight against both callee and `(`, and composes
+  with this one: `xs.at?(i)?`.
 - A non-tail match with a written dependent motive cannot simply reuse that
   motive after its continuation changes the result type. It is refused with
   a suggestion to use a Result-returning helper. Ordinary inferred motives

@@ -111,6 +111,37 @@ inductive Node {
     Apply(op: Operation, width: Nat, output: Nat, left: Nat, right: Nat),
 }
 
+// A node as numbers: its tag, then its fields in order (a table read's
+// entries counted), for a tool to read back and state as a literal
+// (`write-elf`'s spelled source, `compile-owned`'s routines).
+fn Node::spelled_node(self node: Node) → List<Nat> {
+    match node {
+        Const(width, output, value) => [0, width, output, value],
+        Move(width, output, source) => [1, width, output, source],
+        Add(width, output, left, right) => [2, width, output, left, right],
+        Sub(width, output, left, right) => [3, width, output, left, right],
+        BitAnd(width, output, left, right) => [4, width, output, left, right],
+        BitOr(width, output, left, right) => [5, width, output, left, right],
+        BitXor(width, output, left, right) => [6, width, output, left, right],
+        ShiftLeft(width, output, value, amount) => [7, width, output, value, amount],
+        LogicalShiftRight(width, output, value, amount) => [8, width, output, value, amount],
+        ArithmeticShiftRight(width, output, value, amount) => [9, width, output, value, amount],
+        UnsignedLessThan(width, output, left, right) => [10, width, output, left, right],
+        SignedLessThan(width, output, left, right) => [11, width, output, left, right],
+        Equal(width, output, left, right) => [12, width, output, left, right],
+        BufferLoad(output, buffer, index) => [13, output, buffer, index],
+        BufferStore(output, buffer, index, value) => [14, output, buffer, index, value],
+        Resize(from, to, output, source) => [15, from, to, output, source],
+        SignResize(from, to, output, source) => [16, from, to, output, source],
+        TableRead(width, output, bits, index, entries) => Cons(17, Cons(width, Cons(output, Cons(bits, Cons(index, Cons(entries.len(), entries)))))),
+        WideLoad(bytes, output, buffer, index) => [18, bytes, output, buffer, index],
+        WideStore(bytes, output, buffer, index, value) => [19, bytes, output, buffer, index, value],
+        ByteSwap(width, output, source) => [20, width, output, source],
+        RotateRight(width, output, value, amount) => [21, width, output, value, amount],
+        Apply(op, width, output, left, right) => [22, op.code(), width, output, left, right],
+    }
+}
+
 record Region {
     inputs: Ports,
     nodes: List<Node>,

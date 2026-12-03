@@ -677,6 +677,21 @@ fn strip_lent(call: &Expr) -> Expr {
     c
 }
 
+/// `f?(args)`'s marker around the call it checks (`try_lower::CHECKED`).
+fn checked_call(call: Expr) -> Expr {
+    let span = call.span;
+    Expr {
+        kind: ExprKind::App {
+            head: Box::new(Expr { kind: ExprKind::Var(crate::try_lower::CHECKED.into()), span }),
+            args: vec![call],
+            named: Vec::new(),
+            explicit: false,
+            goal_oriented: false,
+        },
+        span,
+    }
+}
+
 fn op_call(sym: &str, fixity: OpFixity, args: Vec<Expr>, span: Span) -> Expr {
     let head = Expr { kind: ExprKind::OpSymbol { symbol: sym.to_string(), fixity }, span };
     Expr {
@@ -3937,7 +3952,7 @@ impl Parser {
         let body = if self.propagation_count != propagation_start {
             crate::try_lower::reject_type(&result)?;
             for p in &params { crate::try_lower::reject_type(&p.ty)?; }
-            crate::try_lower::block(body, &mut self.next_hygienic)?
+            crate::try_lower::block_returning(body, &result, &mut self.next_hygienic)?
         } else { body };
         crate::try_lower::validate_decrease_labels(&body, decreases.is_some())?;
         crate::try_lower::reject_bind_in_type(&result)?;
@@ -4127,7 +4142,7 @@ impl Parser {
         let body = Block { stmts: Vec::new(), result: Box::new(value), ons: Vec::new(), span: vspan };
         let body = if self.propagation_count != propagation_start {
             crate::try_lower::reject_type(&result)?;
-            crate::try_lower::block(body, &mut self.next_hygienic)?
+            crate::try_lower::block_returning(body, &result, &mut self.next_hygienic)?
         } else { body };
         let (tyvars, params) = self.splice_sections(&name, name_span, tyvars, params, leading, &result)?;
         Ok(Decl {
@@ -7072,6 +7087,22 @@ impl Parser {
                     let span = e.span.join(end);
                     e = op_call("⁻¹", OpFixity::Postfix, vec![e], span);
                 }
+                // `f?(args)` — a checked call: the `?` sits tight between the
+                // callee and its tight `(`, so it is never postfix
+                // propagation (`(f?)(args)`, which would need the callee to
+                // be a `Result`). `f?(args)?` composes: the outer `?` is the
+                // propagation of the `Option` this call returns.
+                TokKind::Hole(None) if self.at_checked_call() => {
+                    self.bump();
+                    self.bump();
+                    let (args, named, end) = self.call_args()?;
+                    let span = e.span.join(end);
+                    let call = Expr {
+                        kind: ExprKind::App { head: Box::new(e), args, named, explicit: false, goal_oriented: false },
+                        span,
+                    };
+                    e = checked_call(call);
+                }
                 TokKind::Hole(None) if self.tight(self.pos) => {
                     if self.propagation_depth == 0 {
                         return self.err("postfix `?` needs an enclosing function or lambda body");
@@ -7099,6 +7130,11 @@ impl Parser {
                     let (tyargs, member_end) = self
                         .try_tyargs()
                         .map_or_else(|| (Vec::new(), fsp), |(args, end)| (args, end));
+                    // `x.m?(args)`: the checked method call.
+                    let checked = self.at_checked_call();
+                    if checked {
+                        self.bump();
+                    }
                     let (args, named, end) = if matches!(self.peek(), TokKind::LParen) {
                         self.bump();
                         let (args, named, end) = self.call_args()?;
@@ -7117,6 +7153,9 @@ impl Parser {
                         },
                         span,
                     };
+                    if checked {
+                        e = checked_call(e);
+                    }
                 }
                 // `Impl(add, BinNat)::refines` — a member of an *applied*
                 // owner's namespace (docs/native/repr-access-spellings-design.md §4).
@@ -7271,6 +7310,15 @@ impl Parser {
     /// list, so it cannot steal the outer's `>` — and the outer parse, which
     /// used to die on exactly that theft, completes
     /// (issues/comparison-inside-type-arguments.md).
+    /// At `?(` written tight against what precedes it and against its `(`:
+    /// a checked call `f?(args)`.
+    fn at_checked_call(&self) -> bool {
+        matches!(self.peek(), TokKind::Hole(None))
+            && self.tight(self.pos)
+            && matches!(self.nth(1), TokKind::LParen)
+            && self.tight(self.pos + 1)
+    }
+
     fn tight(&self, idx: usize) -> bool {
         match (idx.checked_sub(1).and_then(|i| self.toks.get(i)), self.toks.get(idx)) {
             (Some(prev), Some(here)) => prev.span.end == here.span.start,

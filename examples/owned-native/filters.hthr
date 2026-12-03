@@ -1,27 +1,28 @@
 // Linux filters as `owned fn`s (lib/lang/ownership/io.hthr): each reads
 // real standard input and writes real standard output through a buffer the
-// caller passes, and answers its exit status. `heather compile-owned`
-// writes each as a static ELF (docs/native/owned-native-cli.md §6), the
-// world an empty buffer:
+// caller passes, and answers its exit status. The world (`io::World`) is a
+// capability with no words at run time: it is not an argument.
+// `heather compile-owned` writes each as a static ELF
+// (docs/native/owned-native-cli.md §6):
 //
-//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
-//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
-//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
+//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:64
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:1
+//     heather compile-owned filters.hthr wc_c --elf wc_c --arg zeros:4096
 //     printf 'a\tb\n' | ./cat
 //
-// `echo_once`'s ELF is certified; the loops' certificates outrun the
-// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
-// those are built `--no-certify`: their bytes are the untrusted
-// evaluator's reading of the same lowering.
+// Each ELF is certified (the loops routine by routine).
 //
 // A read answers at most `n` bytes, so an answer past `n` is a failure (an
 // errno negated). The loops run until the input ends (`2^64 - 1` passes at
-// most).
+// most): each pass counts `left` down first, outside every branch, and a
+// branch that ends the loop sets `stop` past it (`while stop < left`), so
+// the measure's decrease is the count's and needs no proof by hand.
 //
 // crates/cli/tests/native_owned.rs pipes bytes through them. A count is
-// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`), not an `if` on a
-// proposition, which would see the calls' pure answers
-// (issues/owned-io-if-prop-sees-pure-answer.md).
+// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`) or a proposition
+// (`k = 0`) alike: each call's `let` is a binder, read once, so a test sees
+// the call's count, not its pure answer.
 import bool;
 import nat;
 import option;
@@ -30,27 +31,30 @@ import bitvec;
 import loop;
 import owned;
 import io;
+import linux_world;
 
 // `cat`: standard input to standard output, a buffer at a time. Status 1
 // when a read or a write fails, or a write is short.
 owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, n);
         if k.eq_bit(0) {
-            left := 0;
+            stop := 18446744073709551615;
         } else {
             if n.unsigned_lt_bit(k) {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 let put = io::write(&mut w, 1, buf, k);
                 if put.eq_bit(k) {
-                    left := left - 1;
+                    stop := 0;
                 } else {
                     status := 1;
-                    left := 0;
+                    stop := 18446744073709551615;
                 }
             }
         }
@@ -59,32 +63,129 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
 }
 
 // `expand -t 1`, a byte at a time: each tab of standard input becomes a
-// space on standard output. The byte is written back whether or not it
-// changed (a write of `buf` under an `if` is refused when `buf` is used
-// after it: issues/owned-conditional-write-then-use.md).
+// space on standard output, written in place under an `if` before the
+// buffer is written out.
 owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k.eq_bit(1) {
-            let b = buf.nth(0).unwrap_or(0);
-            buf[0] := if b = 9 { 32 } else { b };
+            if buf.nth(0).unwrap_or(0) = 9 { buf[0] := 32; }
             let put = io::write(&mut w, 1, buf, 1);
             if put.eq_bit(1) {
-                left := left - 1;
+                stop := 0;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         } else {
             if k.eq_bit(0) {
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         }
+    }
+    status
+}
+
+// `wc -c`: the bytes of standard input counted, and the count written in
+// decimal and a newline. Status 1 when a read fails or the write is short
+// (the count so far is written all the same). `buf` takes the reads and
+// then the digits, so it wants 21 bytes at least.
+//
+// Three loops in a row, none inside another (a loop in another's pass
+// keeps only the words it carries: issues/owned-nested-loop-pass-words.md),
+// and no division in the fragment: the digits are counted against the
+// powers of ten, then `rest` is counted down to zero with `d` the digit
+// it leaves and `q` the tens passed, which the next place counts down in
+// turn; every pass stores `d` at `at` as it leaves them, so a place's last
+// store is its digit. The store ends the pass: a guarded write (`at` may
+// be past `buf`) is a join, and a join first in a pass loses the words
+// carried across it (issues/bytes-level-plan-nested-join-in-pass.md).
+owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
+    let mut total: u64 = 0;
+    let mut status: u64 = 0;
+    let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
+    while stop < left decreases left.toNat() {
+        left := left - 1;
+        let k: u64 = io::read(&mut w, 0, &mut buf, 18446744073709551615);
+        if k.eq_bit(0) {
+            stop := 18446744073709551615;
+        } else {
+            if (9223372036854775807: u64).unsigned_lt_bit(k) {
+                status := 1;
+                stop := 18446744073709551615;
+            } else {
+                total := total + k;
+            }
+        }
+    }
+    // The count's digits: `len` of them, the powers of ten up to it.
+    let mut len: u64 = 1;
+    let mut p: u64 = 10;
+    let most: u64 = 19;
+    for _i in 0..most {
+        if p <= total {
+            len := len + 1;
+        }
+        p := p * 10;
+    }
+    // Written from the last place back: `rest` counted down with `d`
+    // the digit it leaves (stored after each pass's count, the last store
+    // the place's digit; the first place's 0 before any) and `q` the tens
+    // passed, until a place's tens are none.
+    let mut rest: u64 = total;
+    let mut q: u64 = 0;
+    let mut d: u8 = 48;
+    let mut at: u64 = len - 1;
+    let mut go: u64 = 18446744073709551615;
+    let mut done: u64 = 0;
+    buf[at.toNat()] := d;
+    while done < go decreases go.toNat() {
+        go := go - 1;
+        // Each local its own `if`: one join of many in a pass is more than
+        // the planner places (issues/bytes-level-plan-nested-join-in-pass.md).
+        // A place ends where `rest` (as the pass found it) is zero; the
+        // last where its tens are none too.
+        let was: u64 = rest;
+        if (was + q).eq_bit(0) {
+            done := 18446744073709551615;
+        }
+        if was.eq_bit(0) {
+            at := at - 1;
+        }
+        if was.eq_bit(0) {
+            rest := q;
+        } else {
+            rest := was - 1;
+        }
+        if was.eq_bit(0) {
+            q := 0;
+        }
+        if was.eq_bit(0) {
+            d := 48;
+        } else {
+            d := d + 1;
+        }
+        // A carry: ten counted at this place (never as a place ends, which
+        // leaves `d` at 48).
+        if d.eq_bit(58) {
+            d := 48;
+            q := q + 1;
+        }
+        buf[at.toNat()] := d;
+    }
+    // The newline, and the digits out.
+    buf[len.toNat()] := 10;
+    let put = io::write(&mut w, 1, buf, len + 1);
+    if !put.eq_bit(len + 1) {
+        status := 1;
     }
     status
 }

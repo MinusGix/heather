@@ -2369,14 +2369,14 @@ fn typed(arguments: &[String]) -> String {
 
 /// Bytes a piece of the published code is cut at, at least: about a
 /// quarter of a declaration's fuel at the cost of an assembled byte.
-const PIECE: usize = 256;
+pub(crate) const PIECE: usize = 256;
 
 /// A piece of the published code: how many items from the end it starts,
 /// how many items it has, and the byte it starts at.
-pub(super) struct Piece { pub back: usize, pub count: usize, pub start: usize }
+pub(crate) struct Piece { pub back: usize, pub count: usize, pub start: usize }
 
 /// Pieces of whole items, about `size` bytes each, from the end.
-pub(super) fn cut_pieces(lens: &[u64], size: usize) -> Vec<Piece> {
+pub(crate) fn cut_pieces(lens: &[u64], size: usize) -> Vec<Piece> {
     let mut at: usize = lens.iter().sum::<u64>() as usize;
     let mut back = 0;
     let mut pieces = Vec::new();
@@ -2409,7 +2409,7 @@ fn read_items(numbers: &[u64]) -> Result<Vec<(u64, String)>, String> {
 }
 
 /// [`read_items`], each immediate spelled by `word` from its width and value.
-pub(super) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String) -> Result<Vec<(u64, String)>, String> {
+pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String) -> Result<Vec<(u64, String)>, String> {
     let mut at = numbers.iter().copied();
     let mut next = || at.next().ok_or_else(|| "the code's numbers end early".to_string());
     let bad = || "the code's numbers are malformed".to_string();

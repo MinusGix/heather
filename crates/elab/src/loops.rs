@@ -110,6 +110,21 @@ pub(crate) fn has_numeral_range(decl: &Decl) -> bool {
     found
 }
 
+/// Does the declaration's body hold a `for` over a range whose bounds are
+/// not both numerals (`0..xs.len()`), which [`Ranges::Counted`] may count?
+pub(crate) fn has_bounded_range(decl: &Decl) -> bool {
+    let e = Expr { kind: ExprKind::Block(Box::new(decl.body.clone())), span: decl.body.span };
+    let mut found = false;
+    crate::surface::walk_expr(&e, &mut |x| {
+        if let Some((iter, ..)) = loop_parts(x)
+            && let Some((lo, hi)) = range_parts(iter)
+        {
+            found |= !(matches!(lo.kind, ExprKind::Num(_)) && matches!(hi.kind, ExprKind::Num(_)));
+        }
+    });
+    found
+}
+
 /// Does the declaration's body hold a lowered loop?
 pub(crate) fn has_loop(decl: &Decl) -> bool {
     let e = Expr { kind: ExprKind::Block(Box::new(decl.body.clone())), span: decl.body.span };
@@ -246,6 +261,10 @@ struct Lift<'a> {
     methods: Vec<String>,
     /// Counted loops lifted so far, for their tests' private names.
     next_if: usize,
+    /// Whether a `while`'s body runs inside its test's `True` arm rather
+    /// than above the test: under `DynamicScope::let_redexes`, where the
+    /// body's `let`s are binders that run where they stand.
+    tested_body: bool,
     loops: usize,
     next: usize,
     parts: Vec<Part>,
@@ -520,8 +539,10 @@ impl<'a> Lift<'a> {
         (
             format!("{}#{step}", self.decl.name),
             format!("{}#{state}", self.decl.name),
-            format!("{}::{step}", self.decl.name),
-            format!("{}::{state}", self.decl.name),
+            // A loop inside a lifted loop's own function (`f#run`) is
+            // designed under `f::run`, a name a lookup resolves.
+            format!("{}::{step}", self.decl.name.replace('#', "::")),
+            format!("{}::{state}", self.decl.name.replace('#', "::")),
         )
     }
 
@@ -1058,6 +1079,11 @@ impl Lift<'_> {
         // above the match, the lets are what every arm sees; the `False` arm
         // ignores them (the body is pure), and the match's equation is about
         // the parameters, which the obligation compares.
+        //
+        // Under `DynamicScope::let_redexes` the body goes inside the `True`
+        // arm instead: there its `let`s are kernel binders the reflector
+        // runs where they stand, and a pass's `io::read` must not run when
+        // the test says the loop is done.
         let mut again = body.clone();
         let end = again.result.span;
         // The self-call by its base name: a member recurses under it, and a
@@ -1074,8 +1100,15 @@ impl Lift<'_> {
         }
         let telescope: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
         crate::alpha::ssa(&mut again, &telescope);
-        let next = std::mem::replace(&mut *again.result, var("", end));
-        *again.result = self.tested(cond, next, &|| state_of(span), span);
+        let again = if self.tested_body {
+            let pass = Expr { kind: ExprKind::Block(Box::new(again)), span: body.span };
+            let tested = self.tested(cond, pass, &|| state_of(span), span);
+            Block { stmts: vec![], result: Box::new(tested), ons: vec![], span }
+        } else {
+            let next = std::mem::replace(&mut *again.result, var("", end));
+            *again.result = self.tested(cond, next, &|| state_of(span), span);
+            again
+        };
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
@@ -2086,6 +2119,11 @@ impl Lift<'_> {
 pub(crate) enum Ranges {
     Lists,
     Words,
+    /// A range whose bound is a `Nat` (`0..xs.len()`) counts `Nat`s as a
+    /// recursion under the test `i < hi`, as a range of words does, so the
+    /// body reads the bound as a fact (`xs.at(i)`'s `i < xs.len()`). Tried
+    /// only where reading it as a list is refused.
+    Counted,
 }
 
 /// `a..b` as the parser writes it in a `for` header (§17): `List::range(b)`
@@ -2271,6 +2309,14 @@ fn is_bytes(t: &Ty) -> bool {
 }
 
 /// Whether a type is spelled as a 64-bit word.
+fn is_nat_ty(t: &Ty) -> bool {
+    match &t.kind {
+        TyKind::Nat => true,
+        TyKind::Named { name, args } => args.is_empty() && name.rsplit("::").next() == Some("Nat"),
+        _ => false,
+    }
+}
+
 fn is_u64(t: &Ty) -> bool {
     match &t.kind {
         TyKind::Named { name, args } => args.is_empty() && name.rsplit("::").next() == Some("u64"),
@@ -2306,7 +2352,7 @@ impl Lift<'_> {
                 continue;
             }
             let t = self.infer(typed, b)?;
-            if !is_word_ty(&t) {
+            if !(is_word_ty(&t) || (self.ranges == Ranges::Counted && is_nat_ty(&t))) {
                 return None;
             }
             found.get_or_insert(t);
@@ -2420,7 +2466,9 @@ impl Lift<'_> {
                 let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
                 return self.lift_steps_over(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap, Some((r.name.clone(), r.ty.clone())));
             }
-            let lowered = self.lift_steps(span, body, &captures, &names, &tys, &bit, next, init, &counted, &gap)?;
+            // A loop inside is written first, as for the span's loop above.
+            let body = self.nested(body, scope, &[(x.name.clone(), word.clone())])?;
+            let lowered = self.lift_steps(span, &body, &captures, &names, &tys, &bit, next, init, &counted, &gap)?;
             // The state's fields are read back by name; with no local but
             // the count, nothing reads it.
             return Ok((lowered.0, if vars.is_empty() { Shape::Single } else { Shape::Record }, None));
@@ -2587,9 +2635,10 @@ impl Lift<'_> {
             },
             span,
         };
-        let measure = Expr {
-            kind: ExprKind::Dot { recv: Box::new(op("-", vec![hi.clone(), i.clone()], span)), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] },
-            span,
+        let gap = op("-", vec![hi.clone(), i.clone()], span);
+        let measure = match is_nat_ty(&word) {
+            true => gap,
+            false => Expr { kind: ExprKind::Dot { recv: Box::new(gap), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span },
         };
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
@@ -2815,7 +2864,10 @@ fn contains_loop(e: &Expr) -> bool {
 /// `free`: whether a loop is given the facts it cannot change
 /// ([`Lift::free_facts`]); not under a prefix generator, which reflects the
 /// lifted loops as programs and has no parameter that is a proof yet.
-pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool) -> R<Family> {
+///
+/// `tested_body`: whether a `while`'s body goes inside its test
+/// ([`Lift::tested_body`]).
+pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool, tested_body: bool) -> R<Family> {
     // A `decreases` function's loops are lifted as any are (a loop nested
     // in a loop is one, in the function the outer loop lifts to); its
     // equation is the measure lowering's own `f_unfold`, not §7.1's.
@@ -2827,6 +2879,7 @@ pub(crate) fn lower(decl: &Decl, tys: &dyn BinderTys, ranges: Ranges, free: bool
         ranges,
         methods: Vec::new(),
         next_if: 0,
+        tested_body,
         loops: count_loops(&decl.body),
         next: 0,
         parts: Vec::new(),

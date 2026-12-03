@@ -59,8 +59,8 @@ against:
 
 ```
 error: `owned fn wide24` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …
-  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots (the call saves' and the frame slots'), past the 8 a routine has
-  routine 0's body, its values by id: 3 = const64 0; 4 = shl64 3, 3; 5 = offset 0 by 4; 6 = load8 at 5 (view 64); …
+  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: node `62 = shl64 61, 3`: no register takes 62 (every register it may take holds a value read later), where rax holds 36; …
+  routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; if 4 { … } else { 5 = const64 0; 6 = shl64 5, 3; 7 = offset 0 by 6; 8 = load8 at 7 (view 64); …
 ```
 
 The report is a diagnosis and nothing is proved of it. The planner is
@@ -73,7 +73,9 @@ Before anything is written, the kernel checks a certificate module. It
 is written beside the first output as `<stem>_certificate.hthr`, and
 `heather check -L lib/std -L lib -L <source dir>` rechecks it. It states:
 
-- `<p>_placed`: `owned::place_program(schema, program) = Some(<p>_q())`;
+- `<p>_placed`: `owned::place_program(schema, program) = Some(<p>_q())`,
+  the placed program written out a routine a definition (`<p>_r<k>`), so
+  nothing after it places the program again;
 - `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its plan `<p>_ps()`
   with the start code for the budget, and without it. The plan is the one
   the untrusted evaluator found, written out as a literal: the kernel does
@@ -101,6 +103,46 @@ is written beside the first output as `<stem>_certificate.hthr`, and
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
 output.
+
+**Staged: no theorem grows with the program.** `<p>_lowers` and
+`<p>_bytes` are not one `refl` each (a lowering of a few routines is past
+a declaration's kernel fuel). The certificate states the lowering a piece
+at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
+`lib/native/bytes_level/bytes_level_staged.hthr`):
+
+- the code as a literal cut into definitions (`<p>_at_<c>`), and each
+  routine's emission its own theorem at the code before it
+  (`<p>_emits_<k>`; a routine's emission never reads the code before it),
+  joined from the back (`emit_routines_cons_of`,
+  `emit_routines_guarded_cons_of`) into `<p>_emitted_0`;
+- a routine longer than a part (`staged::PART` instructions) a part at a
+  time: its body's nodes as definitions built from their children's
+  (`<p>_k<k>_n<i>`), each part's emission a `refl` at the literal state
+  (code, register file, frame, placement's rest, label counter) the parts
+  before it left (`<p>_k<k>_t<i>`), composed by one lemma per construct of
+  the framed emission (`Body::emit_by`, one walk whose frame map reaches
+  into branch arms and loop passes): `Body::emit_by_seq_of`,
+  `emit_framed_instrs_append_of`, `Body::emit_by_branch_of` and
+  `Body::emit_by_loop_of` (each after the frame moves heading the node),
+  `Routine::emit_of` / `Routine::emit_by_of` and `Routine::emit_body_by_of`
+  around it. A record a step makes on the way (the frame's moves, a
+  branch's test, a loop's entry) is `Option::get` at the step's own call,
+  so only the parts' states are literals the probe reads (`oc_parts`,
+  `Body::staged`);
+- validity a routine at a time (`routines_valid_cons_of`), the layout by
+  `compile-x86`'s label table checked a stretch at a time, and the bytes a
+  piece at a time (`native::labels`);
+- `Program::lower` and `Program::lower_started` from those
+  (`Program::lower_plain_emitted`, `Program::lower_guarded_emitted`,
+  `Program::lower_of_plain`, `Program::lower_of_guarded`,
+  `Program::lower_started_of_lower`).
+
+Each statement's cost is that of one routine's opening and close, one
+part, one stretch of the table or one piece of bytes, so a program's
+certificate grows by statements, not by the fuel of any one. What still
+reads a whole routine is its scope check and slot cap (linear walks, at
+the routine's own theorem), and `<p>_placed` reads the whole program's
+placement once.
 
 **What `<p>_end_to_end` does not give:** a specification itself. The
 `owned fn` type schema (`owned::schema_strs`) models shapes, not data: a
@@ -145,26 +187,35 @@ The entry follows the bytes level's convention:
 - A sequence parameter is two words: its first element's address and its
   element count. A record parameter is its address, with fields packed in
   order. A word parameter is itself.
-- At most eight words. A lifted loop takes its function's words and its
-  own counter, so a loop in a function of eight words takes nine as
-  placed; `owned::place_program` then drops the words such a loop only
-  carries round (a sequence's length its pass never reads,
-  lib/lang/ownership/placement_trim.hthr), which is how `axpy` compiles.
-  A routine that reads more than eight words is refused at the plan.
-- The certificate's budget. Its `refl` theorems run the whole lowering
-  and assembly in the kernel, and a program past a few small routines
-  (`axpy` with its loop, `scale_add`'s five routines) runs out of fuel:
-  `compile-owned` refuses to write it unless given `--no-certify`
-  (issues/compile-owned-certificate-fuel.md).
+- At most eight words, for an entry or a called function. A loop is no
+  routine of its own: `place` inlines each call of a loop function into
+  its caller's routine as a `bytes_level::Loop` (`Callee::Inline`,
+  placement.hthr), so a loop's state stays in its caller's registers and
+  frame slots and passes no words. A routine that reads more than eight
+  words is refused at the plan.
+- An `owned fn`'s own size. The certificate is staged (§2), so the
+  programs it certifies are bounded by what an `owned fn` elaborates: a
+  loop body of a dozen independent writes is past the 8 GiB rail before
+  `compile-owned` runs (issues/owned-fn-long-body-elaboration-cost.md).
 - A narrow word (`u8`, `u16`, `u32`) is read as zero above its width.
   System V leaves those bits unspecified, so the `.s` shim clears them,
   in the argument register or in the stack copy it pushes. A narrow
   answer comes back zero above its width, as C's `uint32_t` return expects.
-- Every element read is in bounds. The checker owes each read its bound,
-  and that bound is the specification's precondition: the code loads
-  without a check. `xs.nth(i).unwrap_or(0)` with `i` past the list answers
-  0 in the source but reads past the buffer natively
-  (issues/owned-nth-unwrap-or-unchecked-read.md).
+- Element reads and writes are total where the source is, and unchecked
+  where the source proves the bound. The total forms, `xs.nth(i).unwrap_or(d)`,
+  `xs[i] := v` and `xs.update(i, f)`, reflect to a length read and a join on
+  `i < len`: the read or write in one arm, the default or nothing in the
+  other. Natively that is a compare and a load or store, so an index past
+  the list answers `d` (or leaves the list alone) as the source does:
+  `sum_words` at `--arg 1,2 --arg 100000` exits 3
+  (issues/owned-nth-unwrap-or-unchecked-read.md). Under a test the program
+  already makes, `if i.toNat() < xs.len() { … }`, that test is a known
+  fact, and a read or write under it is a plain one. The proven read
+  `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`, its proof found from
+  that test) is always a plain load. The checker still owes each plain read
+  its bound, and the guard is what pays it. A guard is a join, and many in
+  a row cost the planner and the certificate more than their size
+  (issues/owned-wide-guarded-reads-cost.md).
 
 Everything around the certified bytes is plain Rust, outside the proof:
 
@@ -208,14 +259,17 @@ An `owned fn` that calls `io::read`, `io::write` or `io::exit`
 (lib/lang/ownership/io.hthr, docs/language/ownership-design.md §3.4) is
 compiled like any other: each call is the bytes level's system call (or
 exit) in the ELF, so the program reads the process's real standard input
-and writes its real standard output. The world capability is an empty
-buffer (`--arg zeros:0`), and a buffer is pre-allocated by its argument
-(`zeros:4096`); a count past the buffer's length is cut to it.
+and writes its real standard output. The world (`io::World`, `linux_world`'s
+`Io`) is checked as an exclusive `&mut` loan like any written parameter,
+then erased from the published program (`owned`'s `erase_world`): it is
+no argument and takes no register or stack word. A buffer is
+pre-allocated by its argument (`zeros:4096`); a count past the buffer's
+length is cut to it.
 
 ```
-heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:64
 printf 'hello\n' | ./echo_once; echo $?          # hello, 0
-heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
 ./cat < input > copy                                 # byte for byte
 ```
 
@@ -226,19 +280,17 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 
   `n.unsigned_lt_bit(k)`); an `if` on a proposition about it is refused
   (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
   its count, so an answer past it is an errno, negated.
-- **Certificates.** `echo_once` (straight-line) is certified as in §2.
-  `cat` and `untab` loop, and their certificates run out of kernel fuel at
-  `<p>_lowered` (`issues/compile-owned-certificate-fuel.md`), so they
-  are built `--no-certify`: their bytes are the untrusted evaluator's
-  reading of the same placement, plan and lowering. Nothing in either
+- **Certificates.** `echo_once`, `cat`, `untab` and `wc_c` are certified
+  as in §2, the looping ones routine by routine. Nothing in any of them
   states the source function's I/O meaning
   (`issues/owned-io-level2-world.md`).
 - **Not yet.** A program cannot allocate (`issues/owned-io-fresh-buffers.md`),
   or read its `argc`/`argv` (`issues/owned-io-argv.md`). A helper `owned fn`
   that writes the buffer is reflected once per use of its result, so it can
   run twice (`issues/owned-callees-not-in-program.md`): `untab` works a byte
-  at a time instead. `wc -c` is blocked on reflector and planner limits
-  (`issues/owned-io-wc-c.md`).
+  at a time instead. A loop inside another loop's pass loses the outer
+  words it does not carry (`issues/owned-nested-loop-pass-words.md`):
+  `wc_c` (`wc -c`) writes its digits with three loops in a row.
 
 `crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
 pipes bytes through each ELF and checks its standard output byte for

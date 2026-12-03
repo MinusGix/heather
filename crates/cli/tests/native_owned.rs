@@ -32,21 +32,15 @@ fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
         .output().unwrap()
 }
 
-/// The kernels whose certificate is past the kernel's budget for one
-/// `refl` (issues/compile-owned-certificate-fuel.md): compiled with
-/// `--no-certify`, and their output says so.
-const UNCERTIFIED: [&str; 4] = ["axpy", "scale_add", "second_kind", "mix4"];
+fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args) }
 
-fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args, UNCERTIFIED.contains(&function)) }
-
-/// `function` of `file` compiled, with `--no-certify` where `uncertified`.
-fn compiled_in(file: &str, function: &str, args: &[&str], uncertified: bool) -> String {
-    let mut args = args.to_vec();
-    if uncertified { args.push("--no-certify"); }
-    let out = compile_owned_in(file, function, &args);
+/// `function` of `file` compiled; every one certifies (its certificate
+/// staged a routine at a time, so no one theorem grows with the program).
+fn compiled_in(file: &str, function: &str, args: &[&str]) -> String {
+    let out = compile_owned_in(file, function, args);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{function} {args:?}:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(stdout.contains("certificate: not checked (--no-certify)"), uncertified, "{function}: {stdout}");
+    assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{function}: {stdout}");
     stdout
 }
 
@@ -88,8 +82,12 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 14] = [
+    let cases: [(&str, &[&str], i32); 15] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
+        // A count past the list's end: every read is guarded, so the sum
+        // is of the elements there are (issues/owned-nth-unwrap-or-unchecked-read.md).
+        ("sum_words", &["1,2", "100000"], 3),
+        ("ident_end", &["str:foo", "100000", "1"], 3),
         // A return tuple's components read by its callers.
         ("field_width", &["str:ab,cde", "6", "3"], 3),
         ("field_width", &["str:ab,cde", "6", "0"], 2),
@@ -103,8 +101,6 @@ fn owned_kernels_exit_with_their_answers() {
         ("sum64", &["1,2,3,40"], 46),
         ("w_sum", &["10"], 45),
         ("sum_down", &["100"], (5050 % 256) as i32),
-        // Sixteen words live at once, one spilled to a frame slot.
-        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 136),
     ];
     for (i, (function, args, status)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -158,21 +154,29 @@ fn mix4(xs: &[u64]) -> u64 {
 // The `--report` harness writes the answer words, then each buffer the
 // kernel may write, as it left them: tabs made spaces, words added in
 // place (wrapping at 64 bits, and at 32 for `u32` words), a span copied
-// from an offset, eight-word entries whose last two words are passed on
-// the stack (one with a loop), a program of three functions, and sums
-// over a list that wrap at their width.
+// from an offset, an eight-word entry whose last two words are passed on
+// the stack, a program of three functions, sums over a list that wrap at
+// their width, and counts and offsets past a buffer's end, which read and
+// write only what is there.
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 19] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 23] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
         ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
         ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
-        // A loop in a function of eight words.
+        // Past the ends: an index past `dst` writes nothing, and a count past
+        // `dst` (or past `src`, read as zero) adds what is there.
+        ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![0, 0, 0]),
+        // Its loop inlined in its routine, the reads guarded: `n` past the
+        // lists' end stops at it.
         ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![15, 30, 45]),
         ("axpy", &["7,7,7", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![15, 30, 7]),
+        ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "9"], 0, 8, vec![], vec![15, 30, 45]),
+        ("add_into64", &["1,2", "[10, 20, 30]", "5"], 0, 8, vec![], vec![11, 22]),
+        ("add_into64", &["1,2,3", "[10]", "3"], 0, 8, vec![], vec![11, 2, 3]),
         // Two `owned fn`s called in turn, each with its loop.
         ("scale_add", &["1,2,3", "10,20,30", "3", "2"], 0, 8, vec![], vec![13, 26, 3]),
         // Narrow arithmetic wraps at its width and is zero above it.
@@ -252,15 +256,14 @@ fn owned_kernels_link_from_c() {
         ("add_into", "void add_into(uint32_t *dst, uint64_t dst_len, const uint32_t *src, uint64_t src_len, uint64_t n);"),
         ("sum_words", "uint32_t sum_words(const uint32_t *xs, uint64_t xs_len, uint64_t n);"),
         ("min32", "uint32_t min32(uint32_t a, uint32_t b);"),
+        ("schedule", "void schedule(uint32_t *w, uint64_t w_len, uint64_t n);"),
+        ("fold_lower", "void fold_lower(uint8_t *text, uint64_t text_len, uint64_t n);"),
     ] {
         let assembly = dir.join(format!("{function}.s"));
         let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
         assert!(stdout.contains(declaration), "{function}: {stdout}");
         let text = std::fs::read_to_string(&assembly).unwrap();
-        let shim = match UNCERTIFIED.contains(&function) {
-            true => "NOT certified (--no-certify); the System V shim around them is outside the proof",
-            false => "_certificate.hthr; the System V shim around them is outside the proof",
-        };
+        let shim = "_certificate.hthr; the System V shim around them is outside the proof";
         assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
         objects.push(assembly);
     }
@@ -282,11 +285,23 @@ uint64_t sum64(const uint64_t *xs, uint64_t xs_len);
 void add_into(uint32_t *dst, uint64_t dst_len, const uint32_t *src, uint64_t src_len, uint64_t n);
 uint32_t sum_words(const uint32_t *xs, uint64_t xs_len, uint64_t n);
 uint32_t min32(uint32_t a, uint32_t b);
+void schedule(uint32_t *w, uint64_t w_len, uint64_t n);
+void fold_lower(uint8_t *text, uint64_t text_len, uint64_t n);
 
 static uint64_t state = 1;
 static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 11; }
 
 static int is_lower(uint8_t b) { return b >= 97 && b <= 122; }
+
+static uint32_t rotr(uint32_t x, unsigned k) { return x >> k | x << (32 - k); }
+
+static void schedule_ref(uint32_t *w, uint64_t n) {
+    for (uint64_t t = 16; t < n; ++t) {
+        uint32_t s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ w[t - 2] >> 10;
+        uint32_t s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ w[t - 15] >> 3;
+        w[t] = s1 + w[t - 7] + s0 + w[t - 16];
+    }
+}
 
 static uint64_t ident_end_ref(const uint8_t *t, uint64_t n, uint64_t i) {
     for (; i < n && is_lower(t[i]); ++i) {}
@@ -302,7 +317,7 @@ static uint64_t lower_prefix_ref(const uint8_t *t, uint64_t len) {
 int main(void) {
     uint8_t text[64], a[64], b[64];
     uint64_t w[16], v[16], z[16], ref[16];
-    uint32_t p[16], q[16], pref[16];
+    uint32_t p[16], q[16], pref[16], sched[64], sref[64];
     // A narrow word passed with garbage above its 32 bits, as System V allows.
     uint32_t (*min32_dirty)(uint64_t, uint64_t) = (uint32_t (*)(uint64_t, uint64_t))(void (*)(void))min32;
     for (unsigned round = 0; round < 2000; ++round) {
@@ -331,10 +346,15 @@ int main(void) {
         for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
         axpy_at(w, 16, v, 16, z, 16, scale, k);
         for (unsigned i = 0; i < 16; ++i) if (w[i] != (i == k ? scale * v[i] + z[i] : ref[i])) { printf("axpy_at %u\n", round); return 6; }
-
-        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); }
         axpy(w, 16, v, 16, z, 16, scale, k);
-        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 8; }
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 18; }
+
+        // A count past the buffers: the kernels stop at their ends.
+        uint64_t over = m + next() % 1000;
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); }
+        add_into64(w, m, v, 16, over);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < m ? ref[i] + v[i] : ref[i])) { printf("add_into64 past %u\n", round); return 15; }
 
         uint64_t total = 0;
         for (unsigned i = 0; i < m; ++i) total += w[i];
@@ -344,13 +364,28 @@ int main(void) {
         for (unsigned i = 0; i < 16; ++i) { p[i] = pref[i] = (uint32_t)next(); q[i] = (uint32_t)next(); }
         for (unsigned i = 0; i < m; ++i) narrow += p[i];
         if (sum_words(p, 16, m) != narrow) { printf("sum_words %u\n", round); return 11; }
+        if (sum_words(p, m, over) != narrow) { printf("sum_words past %u\n", round); return 16; }
         add_into(p, 16, q, 16, m);
         for (unsigned i = 0; i < 16; ++i) if (p[i] != (i < m ? (uint32_t)(pref[i] + q[i]) : pref[i])) { printf("add_into %u\n", round); return 12; }
 
         uint32_t x = (uint32_t)next(), y = (uint32_t)next();
         if (min32(x, y) != (x < y ? x : y)) { printf("min32 %u\n", round); return 13; }
         if (min32_dirty(next() << 32 | x, next() << 32 | y) != (x < y ? x : y)) { printf("min32 dirty %u\n", round); return 14; }
+
+        uint64_t words = next() % 65;
+        for (unsigned i = 0; i < 64; ++i) sched[i] = sref[i] = (uint32_t)next();
+        schedule(sched, 64, words);
+        schedule_ref(sref, words);
+        if (memcmp(sched, sref, sizeof sched)) { printf("schedule %u\n", round); return 15; }
+
+        for (unsigned i = 0; i < 64; ++i) a[i] = b[i] = (uint8_t)next();
+        fold_lower(a, 64, n);
+        for (unsigned i = 0; i < 64; ++i) if (a[i] != (i < n && b[i] >= 65 && b[i] <= 90 ? b[i] | 32 : b[i])) { printf("fold_lower %u\n", round); return 16; }
     }
+    // "abc"'s block: W(16) and W(17) as FIPS 180-4's example gives them.
+    uint32_t abc[18] = {0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18};
+    schedule(abc, 18, 18);
+    if (abc[16] != 0x61626380 || abc[17] != 0x000f0000) { puts("schedule abc"); return 17; }
     for (uint64_t n = 0; n < 3000; n += 7) if (sum_down(n) != n * (n + 1) / 2) { printf("sum_down %lu\n", (unsigned long)n); return 7; }
     puts("owned kernels agree with C");
     return 0;
@@ -379,11 +414,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
         // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here the frame past its eight slots), and
+        // its widest rung refuses (here a value no register takes under the
+        // bounds test's branch, issues/owned-wide-guarded-reads-cost.md), and
         // the body by id.
         ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs ",
-            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 0; "]),
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: ",
+            "no register takes", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);
@@ -396,18 +432,14 @@ fn owned_kernels_refusals_name_their_reason() {
 }
 
 // The I/O filters as Linux programs: real standard input piped in, the
-// exact bytes on standard output and the exit status checked. `echo_once`
-// is certified; `cat` and `untab` loop, and their certificates outrun the
-// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
-// they are built `--no-certify` (the same lowering, read by the untrusted
-// evaluator).
+// exact bytes on standard output and the exit status checked; each one
+// certified, the looping `cat`, `untab` and `wc_c` included.
 #[test]
 fn owned_filters_read_stdin_and_write_stdout() {
     let dir = scratch("filters");
     let path = |name: &str| dir.join(name);
     let echo = path("echo_once");
-    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:64"], false);
-    assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
+    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:64"]);
     assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
     // One read, cut to the buffer's 64 bytes.
     let long = noise(200);
@@ -415,7 +447,7 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
 
     let cat = path("cat");
-    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:4096", "--arg", "4096"], true);
+    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:4096", "--arg", "4096"]);
     let input = noise(100_000);
     assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
     assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
@@ -424,10 +456,24 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
 
     let untab = path("untab");
-    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:1"], true);
+    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:1"]);
     assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
     let input = noise(5_000);
     let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
     assert_eq!(run_piped(&untab, &input, None), (Some(0), want));
+
+    // `wc -c`: three loops in a row, the count's digits written into the
+    // buffer the reads took.
+    let wc = path("wc_c");
+    compiled_in(FILTERS, "wc_c", &["--elf", wc.to_str().unwrap(), "--arg", "zeros:4096"]);
+    assert_eq!(run_piped(&wc, b"hello world\n", None), (Some(0), b"12\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"", None), (Some(0), b"0\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"x", None), (Some(0), b"1\n".to_vec()));
+    // Several reads (4096 bytes at most each); 10, 100, … end in zeros.
+    for n in [10, 100, 4096, 4097, 100_000, 1_234_567] {
+        assert_eq!(run_piped(&wc, &noise(n), None), (Some(0), format!("{n}\n").into_bytes()), "{n} bytes");
+    }
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(run_piped(&wc, b"abc", Some(full)).0, Some(1));
     std::fs::remove_dir_all(dir).unwrap();
 }

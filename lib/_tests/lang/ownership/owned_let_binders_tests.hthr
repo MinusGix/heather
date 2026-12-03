@@ -1,0 +1,196 @@
+// `owned fn`'s `let`s as binders (docs/language/let-and-blocks-design.md §12):
+// a prefix generator's declaration keeps each computational `let` as a
+// kernel redex `(λ x. body)(v)`, and `owned`'s reflector reads it with
+// `tactic::redex`, so a value bound once is reflected once, where it stands.
+//
+// 1. A `&mut` helper called once whose result is used twice runs once
+//    (issues/owned-callees-not-in-program.md): a helper that is not
+//    idempotent shows it.
+// 2. A `let` chain reflects each value once, however often it is read
+//    (issues/owned-reflector-let-sharing.md): no duplicated reads or
+//    operations.
+// 3. A `&mut` buffer written in one arm of an `if` and used after it
+//    (issues/owned-conditional-write-then-use.md).
+//
+// The I/O cases (a read's count tested by a proposition, and read three
+// times with the read run once) are in io_tests.hthr, section 4.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+import placement;
+import bytes_memory;
+import bytes_level;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and counts of its statements.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ b => b.same(0)), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// The words a run answers, and the blocks it leaves (the first writable).
+record Ran { words: List<x86_64_call_contract::Value>, blocks: List<List<u8>> }
+
+fn ran(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<Ran> {
+    runs(ds, fs, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => Ran(a.words, a.heap.blocks))
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// How many of a body's statements `p` picks, on every path.
+fn Body::count(self b: body::Body, p: body::Stmt → Bool) → Nat {
+    match b {
+        Ret(_) => 0,
+        Yield(_) => 0,
+        Jump(_) => 0,
+        Do(s, rest) => (match p(s) { True => 1, False => 0 }) + rest.count(p),
+        Join(_, y, n, rest) => y.count(p) + n.count(p) + rest.count(p),
+    }
+}
+
+fn is_call(s: body::Stmt) → Bool { match s { Call(_, _, _) => True, _ => False } }
+
+fn is_read(s: body::Stmt) → Bool { match s { Read(_) => True, _ => False } }
+
+fn is_op(s: body::Stmt) → Bool { match s { Op(_, _, _) => True, _ => False } }
+
+// ---------------------------------------------------------------------------
+// 1. A helper that adds one to a byte in place, called once, its buffer read
+// twice after. Run once per read, the byte would go up by two and the
+// answer by more.
+
+owned fn bump(xs: &mut List<u8>) {
+    xs[0] := xs.nth(0).unwrap_or(0) + 1;
+}
+
+owned fn bump_once(xs: &mut List<u8>) → u8 {
+    bump(&mut xs);
+    xs.nth(0).unwrap_or(0) + xs.nth(0).unwrap_or(0)
+}
+
+theorem bump_once_val(): bump_once([5]).value = 12 { refl }
+theorem bump_once_after(): bump_once([5]).after = [6] { refl }
+theorem bump_once_closure(): bump_once::program.len() = 2 { refl }
+theorem bump_once_calls(): (bump_once::program.nth(0)).map(λ (f: body::Func) => f.body.count(is_call)) = Some(1) { refl }
+theorem bump_once_checked(): owned::check_prog_ok(bump_once::schema, bump_once::program, [True, True]) = True { bump_once::checked }
+theorem bump_once_placed(): owned::place_prog_ok(bump_once::schema, bump_once::program) = True { bump_once::placed }
+theorem bump_once_runs(): ran(bump_once::schema, bump_once::program, [block(0), word(1)], [[5]]) = Some(Ran([word(12)], [[6]])) { refl }
+
+// The helper's result bound by a `let` and read in two places, one of them
+// under an `if`: still one call.
+owned fn bump_then_test(xs: &mut List<u8>, k: u8) → u8 {
+    bump(&mut xs);
+    let b = xs.nth(0).unwrap_or(0);
+    if b = k { xs.nth(0).unwrap_or(0) } else { b + 100 }
+}
+
+theorem bump_then_test_hit(): bump_then_test([5], 6).value = 6 { refl }
+theorem bump_then_test_miss(): bump_then_test([5], 5).value = 106 { refl }
+theorem bump_then_test_calls(): (bump_then_test::program.nth(0)).map(λ (f: body::Func) => f.body.count(is_call)) = Some(1) { refl }
+theorem bump_then_test_runs(): ran(bump_then_test::schema, bump_then_test::program, [block(0), word(1), word(6)], [[5]])
+    = Some(Ran([word(6)], [[6]])) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Sharing. A byte read once and tested three times: one read.
+
+owned fn classify(text: List<u8>, i: u64) → u64 {
+    let b = text.nth(i.toNat()).unwrap_or(0);
+    if b = 32 { 1 } else { if b = 9 { 1 } else { if b < 32 { 2 } else { 0 } } }
+}
+
+theorem classify_tab(): classify([65, 9], 1) = 1 { refl }
+theorem classify_reads(): classify::ir.body.count(is_read) = 1 { refl }
+theorem classify_checked(): owned::check_ok(classify::schema, classify::ir) = True { classify::checked }
+theorem classify_placed(): owned::place_ok(classify::schema, classify::ir) = True { classify::placed }
+
+// A chain of doublings, each read twice: four additions, not fifteen
+// (a substituted chain doubles at each `let`).
+owned fn doublings(x: u64) → u64 {
+    let a = x + x;
+    let b = a + a;
+    let c = b + b;
+    c + c
+}
+
+theorem doublings_val(): doublings(1) = 16 { refl }
+theorem doublings_ops(): doublings::ir.body.count(is_op) = 4 { refl }
+theorem doublings_checked(): owned::check_ok(doublings::schema, doublings::ir) = True { doublings::checked }
+
+// ---------------------------------------------------------------------------
+// 3. A conditional write, then a use of the buffer: no dummy `else` write.
+
+owned fn untab_at(buf: &mut List<u8>, at: u64) → u8 {
+    if buf.nth(at.toNat()).unwrap_or(0) = 9 { buf[at.toNat()] := 32; }
+    buf.nth(at.toNat()).unwrap_or(0)
+}
+
+theorem untab_at_tab(): untab_at([97, 9], 1).value = 32 { refl }
+theorem untab_at_after(): untab_at([97, 9], 1).after = [97, 32] { refl }
+theorem untab_at_other(): untab_at([97, 9], 0).value = 97 { refl }
+theorem untab_at_checked(): owned::check_ok(untab_at::schema, untab_at::ir) = True { untab_at::checked }
+theorem untab_at_placed(): owned::place_ok(untab_at::schema, untab_at::ir) = True { untab_at::placed }
+theorem untab_at_runs(): ran(untab_at::schema, [untab_at::ir], [block(0), word(2), word(1)], [[97, 9]]) = Some(Ran([word(32)], [[97, 32]])) { refl }
+
+// A whole buffer: the loop writes some bytes, and the function reads the
+// buffer after it.
+owned fn untab_count(buf: &mut List<u8>, n: u64) → u8 {
+    for i in 0..n {
+        if buf.nth(i.toNat()).unwrap_or(0) = 9 {
+            buf[i.toNat()] := 32;
+        }
+    }
+    buf.nth(0).unwrap_or(0)
+}
+
+theorem untab_count_after(): untab_count([9, 98, 9], 3).after = [32, 98, 32] { refl }
+theorem untab_count_val(): untab_count([9, 98, 9], 3).value = 32 { refl }
+theorem untab_count_checked(): owned::check_prog_ok(untab_count::schema, untab_count::program, [True, True]) = True { untab_count::checked }
+theorem untab_count_placed(): owned::place_prog_ok(untab_count::schema, untab_count::program) = True { untab_count::placed }
+theorem untab_count_runs(): ran(untab_count::schema, untab_count::program, [block(0), word(3), word(3)], [[9, 98, 9]])
+    = Some(Ran([word(32)], [[32, 98, 32]])) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Long sequential read-modify-write loop body: stays linear in `m` rather
+// than blowing up exponentially in kernel evaluation / conversion
+// (issues/owned-fn-long-body-elaboration-cost.md).
+
+owned fn wide_writes(w: &mut List<u64>, n: u64) {
+    for i in 0..n {
+        w[0] := w.nth(0).unwrap_or(0) + i;
+        w[1] := w.nth(1).unwrap_or(0) + i;
+        w[2] := w.nth(2).unwrap_or(0) + i;
+        w[3] := w.nth(3).unwrap_or(0) + i;
+        w[4] := w.nth(4).unwrap_or(0) + i;
+        w[5] := w.nth(5).unwrap_or(0) + i;
+        w[6] := w.nth(6).unwrap_or(0) + i;
+        w[7] := w.nth(7).unwrap_or(0) + i;
+        w[8] := w.nth(8).unwrap_or(0) + i;
+        w[9] := w.nth(9).unwrap_or(0) + i;
+        w[10] := w.nth(10).unwrap_or(0) + i;
+        w[11] := w.nth(11).unwrap_or(0) + i;
+        w[12] := w.nth(12).unwrap_or(0) + i;
+        w[13] := w.nth(13).unwrap_or(0) + i;
+        w[14] := w.nth(14).unwrap_or(0) + i;
+        w[15] := w.nth(15).unwrap_or(0) + i;
+    }
+}
+
+theorem wide_writes_checked(): owned::check_prog_ok(wide_writes::schema, wide_writes::program, [True, True]) = True { wide_writes::checked }
+theorem wide_writes_placed(): owned::place_prog_ok(wide_writes::schema, wide_writes::program) = True { wide_writes::placed }

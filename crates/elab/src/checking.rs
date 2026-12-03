@@ -59,7 +59,7 @@ impl Checking<'_> {
     /// The decision procedures a `decreases` obligation defaults to:
     /// `omega`, then `bv_omega` where the obligation is over the `toNat` of
     /// a word. `omega`'s refusal is the diagnosis.
-    fn elab_measure_search(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
+    pub(crate) fn elab_measure_search(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
         let tactic = |name: &str| Expr { kind: ExprKind::Var(name.into()), span };
         let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
         let stuck = match self.elab_check(cx, &tactic("omega"), expected, lvl) {
@@ -1172,6 +1172,44 @@ impl Checking<'_> {
                     "`require` is only valid inside a pointwise `within W for x { … }` block",
                     e.span,
                 )
+            }
+            // `\0let_eqs(x̄, e)`: a lifted `decreases` obligation `e`, stated
+            // over the values of the `let`s it reads, at a call where a
+            // `let` of `x̄` may be a kernel binder (`statements::binder_of`):
+            // the goal rewritten along each such `let`'s equation
+            // `__let_eq_x : x = v` (later first), and `e` checked there. An
+            // alias `x` is its value already and needs none.
+            ExprKind::App { head, args, .. }
+                if matches!(&head.kind, ExprKind::Var(name) if name == crate::measure::LET_EQS) && !args.is_empty() =>
+            {
+                let (proof, lets) = args.split_last().expect("not empty");
+                // Only the equations whose local the goal reads, after the
+                // rewrites before: `rewrite` refuses one that finds nothing.
+                // Each type is scoped in its own prefix of Γ.
+                let n = cx.names.len();
+                let mut reading: Vec<(Type, usize)> = vec![(expected.clone(), n)];
+                let mut along: Vec<Expr> = Vec::new();
+                for x in lets.iter().rev() {
+                    let ExprKind::Var(name) = &x.kind else { continue };
+                    let eq = format!("__let_eq_{name}");
+                    let (Some(at_x), Some(at_eq)) = (cx.names.lookup(name), cx.names.lookup(&eq)) else { continue };
+                    if at_eq != at_x + 1 {
+                        continue;
+                    }
+                    let read = reading.iter().any(|(ty, len)| *len > at_x && ty.mentions_local(&Term::Var(heather_kernel::term::LocalVar((len - 1 - at_x) as u32))));
+                    if !read {
+                        continue;
+                    }
+                    if let Some(entry) = cx.gamma.entries.get(at_eq) {
+                        reading.push(((*entry.ty).clone(), at_eq));
+                    }
+                    along.push(Expr { kind: ExprKind::Var(eq), span: x.span });
+                }
+                if along.is_empty() {
+                    return self.elab_check(cx, proof, expected, lvl);
+                }
+                along.push(proof.clone());
+                Rewrites(self).elab_rewrite(cx, &along, &[], expected, lvl, e.span)
             }
             // `rewrite(h, …, e)` rewrites the goal along equations, writing
             // `j`'s motive by abstracting each left side

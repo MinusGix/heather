@@ -1,0 +1,120 @@
+// Probes of the checked call `f?(args)` / `x.m?(args)` (docs/proof-guide.md,
+// "Proof-taking calls"): the call with the proof it leaves out decided at run
+// time, `Option::checked(λ h => f(args, h))`. A solver-default proof
+// (`List::at`'s `h: i < xs.len() := infer`) and a trailing explicit one
+// (`safe_div`'s `h: 0 < b`); literal and neutral arguments, an open element
+// type, checking and inference positions, a scrutinee, nesting, composition
+// with postfix `?` in a function returning an `Option` and, through `ok_or`,
+// a `Result`; and refusals (docs/testing-generated-terms.md). Tests, not
+// library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import list; import option; import result; import option_result;
+
+fn safe_div(a, b: Nat, h: 0 < b) → Nat { a / b }
+
+// A custom proof-taking function with a solver default.
+fn second<A>(xs: List<A>, h: 1 < xs.len() := infer) → A { xs.at(1) }
+
+// ---------------------------------------------------------------------------
+// Method form, at a solver-default proof.
+
+fn at_opt(xs: List<Nat>, i: Nat) → Option<Nat> { xs.at?(i) }
+theorem at_inside(): at_opt([5, 6, 7], 1) = Some(6) { refl }
+theorem at_last(): at_opt([5, 6, 7], 2) = Some(7) { refl }
+theorem at_outside(): at_opt([5, 6, 7], 3) = None { refl }
+theorem at_empty(): at_opt([], 0) = None { refl }
+
+// The literal receiver and index, inline.
+theorem at_literal(): [1, 2, 3].at?(0) = Some(1) { refl }
+
+// An open element type.
+fn at_any<A>(xs: List<A>, i: Nat) → Option<A> { xs.at?(i) }
+theorem at_any_bool(): at_any([True, False], 1) = Some(False) { refl }
+
+// The qualified spelling of the same call.
+fn at_qualified(xs: List<Nat>, i: Nat) → Option<Nat> { List::at?(xs, i) }
+theorem at_qualified_inside(): at_qualified([4, 9], 1) = Some(9) { refl }
+
+// Checking position: an argument whose type is written.
+fn or_zero(o: Option<Nat>) → Nat { o.unwrap_or(0) }
+fn at_argument(xs: List<Nat>, i: Nat) → Nat { or_zero(xs.at?(i)) }
+theorem at_argument_inside(): at_argument([3, 4], 0) = 3 { refl }
+theorem at_argument_outside(): at_argument([3, 4], 5) = 0 { refl }
+
+// A scrutinee.
+fn head_or(xs: List<Nat>, d: Nat) → Nat { match xs.at?(0) { None => d, Some(v) => v } }
+theorem head_or_cons(): head_or([8], 1) = 8 { refl }
+theorem head_or_nil(): head_or([], 1) = 1 { refl }
+
+// Nested: the inner call's `Option` decides the outer index.
+fn at_at(xs, ys: List<Nat>) → Option<Nat> { xs.at?(ys.at?(0).unwrap_or(0)) }
+theorem at_at_inside(): at_at([7, 8], [1]) = Some(8) { refl }
+theorem at_at_outside(): at_at([7, 8], [2]) = None { refl }
+
+// Under a guard that already proves the bound the check still runs: the
+// sugar asks for the decision, not for a proof.
+fn under_guard(xs: List<Nat>, i: Nat) → Nat { if i < xs.len() { xs.at?(i).unwrap_or(9) } else { 0 } }
+theorem under_guard_inside(): under_guard([2, 3], 1) = 3 { refl }
+
+// A custom function's solver-default proof.
+fn second_opt(xs: List<Nat>) → Option<Nat> { second?(xs) }
+theorem second_inside(): second_opt([1, 2, 3]) = Some(2) { refl }
+theorem second_outside(): second_opt([1]) = None { refl }
+
+// ---------------------------------------------------------------------------
+// Plain form, at a trailing explicit proof.
+
+fn div_opt(a, b: Nat) → Option<Nat> { safe_div?(a, b) }
+theorem div_nonzero(): div_opt(7, 2) = Some(3) { refl }
+theorem div_zero(): div_opt(7, 0) = None { refl }
+
+// A method chain on the result.
+fn div_succ(a: Nat) → Option<Nat> { safe_div?(100, a).map(λ q => q + 1) }
+theorem div_succ_zero(): div_succ(0) = None { refl }
+theorem div_succ_fifty(): div_succ(50) = Some(3) { refl }
+
+// ---------------------------------------------------------------------------
+// Composition with postfix `?`.
+
+// In a function returning an `Option`, `?` propagates its `None`.
+fn sum_two(xs: List<Nat>, i, j: Nat) → Option<Nat> {
+    let a = xs.at?(i)?;
+    let b = xs.at?(j)?;
+    Some(a + b)
+}
+theorem sum_two_inside(): sum_two([1, 2, 4], 0, 2) = Some(5) { refl }
+theorem sum_two_first_outside(): sum_two([1, 2, 4], 3, 0) = None { refl }
+theorem sum_two_second_outside(): sum_two([1, 2, 4], 0, 3) = None { refl }
+
+// Inline, in an argument.
+fn plus_one(xs: List<Nat>, i: Nat) → Option<Nat> { Some(xs.at?(i)? + 1) }
+theorem plus_one_inside(): plus_one([4], 0) = Some(5) { refl }
+theorem plus_one_outside(): plus_one([4], 1) = None { refl }
+
+// In a function returning a `Result`, through `ok_or`.
+fn quotient(a, b: Nat) → Result<Nat, String> {
+    let q = safe_div?(a, b).ok_or("division by zero")?;
+    Ok(q * 2)
+}
+theorem quotient_ok(): quotient(9, 3) = Ok(6) { refl }
+theorem quotient_err(): quotient(9, 0) = Err("division by zero") { refl }
+
+// A λ body keeps `Result` propagation inside a function returning an `Option`.
+fn first_ok(rs: List<Result<Nat, Nat>>) → Option<Nat> {
+    let f = λ (r: Result<Nat, Nat>) => r.map(λ v => v + 1);
+    match rs.at?(0) { None => None, Some(r) => match f(r) { Ok(v) => Some(v), Err(_) => None } }
+}
+theorem first_ok_some(): first_ok([Ok(1)]) = Some(2) { refl }
+
+// ---------------------------------------------------------------------------
+// Refusals, each naming its reason.
+
+fn plain(n: Nat) → Nat { n + 1 }
+
+// expect-error: this call leaves none out
+fn no_proof(n: Nat) → Option<Nat> { plain?(n) }
+
+// In a function returning an `Option`, `?` takes an `Option`: a `Result`
+// is not propagated there.
+// expect-error: this has type `Result<Nat, Nat>`, but `Option<Nat>` is expected here
+fn result_question_in_option(r: Result<Nat, Nat>) → Option<Nat> { Some(r?) }

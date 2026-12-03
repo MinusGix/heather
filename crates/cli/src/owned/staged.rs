@@ -1,0 +1,836 @@
+//! `compile-owned`'s certificate stated a piece at a time
+//! (lib/native/bytes_level/bytes_level_staged.hthr), so no declaration
+//! evaluates more than one piece of the lowering whatever the program's
+//! size (issues/compile-owned-certificate-fuel.md):
+//!
+//! - the placed program as a literal, a routine a definition
+//!   (`{p}_r{k}`), checked against placement once (`{p}_placed`);
+//! - each routine's emission at the literal code before it
+//!   (`{p}_emits_{k}`), its body a `Seq` part at a time where the routine is
+//!   long (`{p}_e{k}_s{i}`, `Body::emit_by_seq_of`), joined from the
+//!   back (`emit_routines_cons_of`) into the whole emission (`{p}_emitted_0`);
+//! - validity a routine at a time (`routines_valid_cons_of`);
+//! - the code's layout by a label table checked a stretch at a time, and its
+//!   bytes a piece at a time (`native::labels`, as `compile-x86` states its
+//!   code);
+//! - `Program::lower` and `Program::lower_started` from those
+//!   (`Program::lower_plain_emitted`, `Program::lower_guarded_emitted`,
+//!   `Program::lower_started_of_lower`).
+//!
+//! Every literal is the untrusted evaluator's reading (the probe's
+//! `oc_routines`, `oc_emits`, `oc_parts`); a wrong one is a statement the
+//! kernel refuses.
+
+use std::collections::BTreeSet;
+
+use crate::native::{emission, labels, lowered::Reader, verified};
+
+/// Items between the literal's cuts at most, so the label table's pass is
+/// a stretch at a time (as `compile-x86` cuts it).
+const STRETCH: usize = 32;
+
+/// Seq parts a routine's body is stated in, at most this many
+/// instructions each: past it, a part is its own statement.
+pub(super) const PART: usize = 24;
+
+/// What the probe read of each routine's emission: its items (name, item
+/// literal) and their lengths, its placement's rest's length after it, and
+/// the label counter after it.
+pub(super) struct Emit { pub items: Vec<(u64, String)>, pub lens: Vec<u64>, pub rest: usize, pub names: u64 }
+
+/// A body as a tree, its nodes' literals built from their children's.
+pub(super) enum Bd {
+    Leaf(Vec<String>),
+    Seq(Box<Bd>, Box<Bd>),
+    Branch(u64, Box<Bd>, Box<Bd>),
+    Loop { inputs: String, parameters: String, inner: Box<Bd>, exit: u64, next: String, outputs: String },
+    /// A call, a system call or an exit: its literal.
+    Other(String),
+}
+
+impl Bd {
+    fn literal(&self) -> String {
+        match self {
+            Bd::Leaf(is) => format!("bytes_level::Leaf([{}])", is.join(", ")),
+            Bd::Seq(a, b) => format!("bytes_level::Seq({}, {})", a.literal(), b.literal()),
+            Bd::Branch(c, a, b) => format!("bytes_level::Branch({c}, {}, {})", a.literal(), b.literal()),
+            Bd::Loop { inputs, parameters, inner, exit, next, outputs } =>
+                format!("bytes_level::Loop({inputs}, {parameters}, {}, {exit}, {next}, {outputs})", inner.literal()),
+            Bd::Other(text) => text.clone(),
+        }
+    }
+}
+
+/// A state the probe spelled (`Emitted::spelled`): items from the routine's
+/// start, the file's literal, the placement's rest's length, the counter.
+#[derive(Clone)]
+pub(super) struct St { pub items: usize, pub file: String, pub rest: usize, pub names: u64 }
+
+/// How a part is stated (`Body::staged`), with the state and the frame
+/// map each part leaves.
+pub(super) enum Stage {
+    /// One `refl`; the state after and its frame.
+    Whole(St, String),
+    Seq(Box<Stage>, Box<Stage>),
+    /// A leaf's first instructions (the state after them and its frame),
+    /// then the rest.
+    Chunk(St, String, Box<Stage>),
+    /// A branch's arms, then the state after the join and its frame.
+    Branch(Box<Stage>, Box<Stage>, St, String),
+    /// A loop's pass, then the state after the close and its frame (the
+    /// frame the moves heading the loop left).
+    Loop(Box<Stage>, St, String),
+}
+
+/// A long routine's parts: its saves, slots, spare id and short labels, its
+/// body with its answer, and the parts.
+pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub short: Vec<u64>, pub whole: Bd, pub stage: Stage }
+
+/// Everything the staged certificate states.
+pub(super) struct Staging {
+    pub routines: Vec<(String, String, String)>,
+    pub emits: Vec<Emit>,
+    pub parts: Vec<Option<Parts>>,
+    pub cyclic: Option<Cyclic>,
+    pub places: Vec<String>,
+}
+
+/// A program with a cycle: its guards and room table as literals, and the
+/// stop's two items after the routines.
+pub(super) struct Cyclic { pub guards: Vec<Vec<u64>>, pub rooms: Vec<u64>, pub stop: Vec<(u64, String)>, pub stop_lens: Vec<u64> }
+
+fn bad(what: &str) -> String { format!("the probe's {what} did not read back (a defect of `compile-owned`)") }
+
+fn join(numbers: &[u64]) -> String { numbers.iter().map(u64::to_string).collect::<Vec<_>>().join(", ") }
+
+// ---------------------------------------------------------------------------
+// Reading the probe
+
+/// A counted list of typed ids (`typed_spelled`).
+fn typed(r: &mut Reader<'_>) -> Result<String, String> {
+    let count = r.next()?;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        let id = r.next()?;
+        out.push(format!("Typed({id}, {})", match r.next()? { 0 => "WordKind", 1 => "RefKind", _ => return Err(bad("routines")) }));
+    }
+    Ok(format!("[{}]", out.join(", ")))
+}
+
+fn instr(r: &mut Reader<'_>) -> Result<String, String> {
+    let mut fields = |n: usize| -> Result<String, String> { Ok(join(&(0..n).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?)) };
+    Ok(match fields(1)?.parse::<u64>().map_err(|_| bad("routines"))? {
+        0 => return Ok(format!("bytes_level::Compute({})", r.next_node()?)),
+        1 => format!("bytes_level::Load({})", fields(4)?),
+        2 => format!("bytes_level::Store({})", fields(4)?),
+        3 => format!("bytes_level::LoadRef({})", fields(2)?),
+        4 => format!("bytes_level::StoreRef({})", fields(2)?),
+        5 => format!("bytes_level::Offset({})", fields(3)?),
+        6 => format!("bytes_level::Copy({})", fields(3)?),
+        _ => return Err(bad("routines")),
+    })
+}
+
+trait NodeReader { fn next_node(&mut self) -> Result<String, String>; }
+impl NodeReader for Reader<'_> {
+    /// The node as the CLI's reader spells it, its constructor (and an
+    /// operation's) qualified: the certificate imports modules that share
+    /// their names.
+    fn next_node(&mut self) -> Result<String, String> {
+        let node = self.node()?;
+        Ok(match node.strip_prefix("Apply(") {
+            Some(rest) => format!("function_ir::Apply(function_ir_operation::{rest}"),
+            None => format!("function_ir::{node}"),
+        })
+    }
+}
+
+/// A body (`Body::spelled`).
+fn body(r: &mut Reader<'_>) -> Result<Bd, String> {
+    Ok(match r.next()? {
+        0 => {
+            let count = r.next()? as usize;
+            Bd::Leaf((0..count).map(|_| instr(r)).collect::<Result<Vec<_>, _>>()?)
+        }
+        1 => {
+            let first = body(r)?;
+            Bd::Seq(Box::new(first), Box::new(body(r)?))
+        }
+        2 => {
+            let condition = r.next()?;
+            let yes = body(r)?;
+            Bd::Branch(condition, Box::new(yes), Box::new(body(r)?))
+        }
+        3 => {
+            let callee = r.next()?;
+            let arguments = typed(r)?;
+            Bd::Other(format!("bytes_level::Call({callee}, {arguments}, {})", typed(r)?))
+        }
+        4 => {
+            let inputs = typed(r)?;
+            let parameters = typed(r)?;
+            let inner = Box::new(body(r)?);
+            let exit = r.next()?;
+            let next = typed(r)?;
+            Bd::Loop { inputs, parameters, inner, exit, next, outputs: typed(r)? }
+        }
+        5 => {
+            let call = match r.next()? { 0 => "Read", 1 => "Write", _ => return Err(bad("routines")) };
+            let fields = (0..4).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?;
+            Bd::Other(format!("bytes_level::Sys(bytes_level::{call}({}))", join(&fields)))
+        }
+        6 => Bd::Other(format!("bytes_level::Exit({})", r.next()?)),
+        _ => return Err(bad("routines")),
+    })
+}
+
+/// The routines (`oc_routines`: each counted, `Routine::spelled`): each one's
+/// parameters, body and results literals.
+pub(super) fn routines(numbers: &[u64]) -> Result<Vec<(String, String, String)>, String> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < numbers.len() {
+        let len = numbers[at] as usize;
+        let slice = numbers.get(at + 1..at + 1 + len).ok_or_else(|| bad("routines"))?;
+        let mut r = Reader { numbers: slice, at: 0 };
+        let parameters = typed(&mut r)?;
+        let b = body(&mut r)?.literal();
+        let results = typed(&mut r)?;
+        if r.at != slice.len() { return Err(bad("routines")); }
+        out.push((parameters, b, results));
+        at += 1 + len;
+    }
+    Ok(out)
+}
+
+fn items(numbers: &[u64]) -> Result<Vec<(u64, String)>, String> {
+    verified::read_items_with(numbers, &|width, n| format!("@bitvec::BitVec::ofNat({width}, {n})"))
+}
+
+/// Each routine's emission (`oc_emits`): its items' count, its rest's
+/// length, the counter after it, its numbers' count, the lengths, the
+/// numbers.
+pub(super) fn emits(numbers: &[u64], routines: usize) -> Result<Vec<Emit>, String> {
+    let mut out = Vec::new();
+    let mut at = numbers;
+    for _ in 0..routines {
+        let [count, rest, names, len, tail @ ..] = at else { return Err(bad("emission")) };
+        let (count, len) = (*count as usize, *len as usize);
+        if tail.len() < count + len { return Err(bad("emission")); }
+        let lens = tail[..count].to_vec();
+        let read = items(&tail[count..count + len])?;
+        if read.len() != count { return Err(bad("emission")); }
+        out.push(Emit { items: read, lens, rest: *rest as usize, names: *names });
+        at = &tail[count + len..];
+    }
+    if !at.is_empty() { return Err(bad("emission")); }
+    Ok(out)
+}
+
+/// The stop's items (`oc_stop`: count, lengths, numbers).
+pub(super) fn stop(numbers: &[u64]) -> Result<(Vec<(u64, String)>, Vec<u64>), String> {
+    let [count, tail @ ..] = numbers else { return Err(bad("stop")) };
+    let count = *count as usize;
+    let lens = tail.get(..count).ok_or_else(|| bad("stop"))?.to_vec();
+    let read = items(&tail[count..])?;
+    if read.len() != count { return Err(bad("stop")); }
+    Ok((read, lens))
+}
+
+/// Counted lists, one after another.
+pub(super) fn lists(numbers: &[u64]) -> Result<Vec<Vec<u64>>, String> {
+    let mut out = Vec::new();
+    let mut at = numbers;
+    while let [len, tail @ ..] = at {
+        let len = *len as usize;
+        out.push(tail.get(..len).ok_or_else(|| bad("guards"))?.to_vec());
+        at = &tail[len..];
+    }
+    Ok(out)
+}
+
+/// A file (`File::spelled`): sixteen slots, each 0 for none or 1, the id and
+/// the kind; then the known facts, counted.
+fn file(r: &mut Reader<'_>) -> Result<String, String> {
+    let mut slots = Vec::new();
+    for _ in 0..16 {
+        slots.push(match r.next()? {
+            0 => "None".to_string(),
+            1 => {
+                let id = r.next()?;
+                let kind = match r.next()? {
+                    0 => "function_ir_lower::Word".to_string(),
+                    1 => "function_ir_lower::Bit".to_string(),
+                    2 => format!("function_ir_lower::Narrow({})", r.next()?),
+                    3 => format!("function_ir_lower::Low({})", r.next()?),
+                    _ => return Err(bad("file")),
+                };
+                format!("Some(function_ir_lower::Held({id}, {kind}))")
+            }
+            _ => return Err(bad("file")),
+        });
+    }
+    // `Two(low, high)` four deep, the register's index bits from the low.
+    let mut level: Vec<String> = slots;
+    while level.len() > 1 { level = level.chunks(2).map(|pair| format!("function_ir_lower::Two({}, {})", pair[0], pair[1])).collect(); }
+    let count = r.next()?;
+    let mut known = Vec::new();
+    for _ in 0..count {
+        known.push(match r.next()? {
+            0 => format!("function_ir_lower::Constant({}, {})", r.next()?, r.next()?),
+            1 => {
+                let id = r.next()?;
+                let op = match r.next()? { 0 => "function_ir_lower::Below", 1 => "function_ir_lower::Less", 2 => "function_ir_lower::Same", _ => return Err(bad("file")) };
+                format!("function_ir_lower::Compared({id}, {op}, {}, {})", r.next()?, r.next()?)
+            }
+            2 => format!("function_ir_lower::Truth({})", r.next()?),
+            3 => format!("function_ir_lower::Falsity({})", r.next()?),
+            4 => format!("function_ir_lower::Offset({}, {}, {})", r.next()?, r.next()?, r.next()?),
+            _ => return Err(bad("file")),
+        });
+    }
+    Ok(format!("function_ir_lower::File({}, [{}])", level[0], known.join(", ")))
+}
+
+/// A frame map: counted, each 0 for none or 1 and the id.
+fn frame(r: &mut Reader<'_>) -> Result<String, String> {
+    let count = r.next()?;
+    let mut out = Vec::new();
+    for _ in 0..count {
+        out.push(match r.next()? { 0 => "None".to_string(), 1 => format!("Some({})", r.next()?), _ => return Err(bad("frame")) });
+    }
+    Ok(format!("[{}]", out.join(", ")))
+}
+
+fn st(r: &mut Reader<'_>) -> Result<St, String> {
+    let items = r.next()? as usize;
+    let file = file(r)?;
+    let rest = r.next()? as usize;
+    Ok(St { items, file, rest, names: r.next()? })
+}
+
+/// A part's state after a 1 (a 0: its emission failed), with its frame.
+fn state_of(r: &mut Reader<'_>) -> Result<(St, String), String> {
+    if r.next()? != 1 { return Err(bad("parts (a part's emission failed)")); }
+    let s = st(r)?;
+    Ok((s, frame(r)?))
+}
+
+fn stage(r: &mut Reader<'_>, node: &Bd) -> Result<Stage, String> {
+    let tag = r.next()?;
+    Ok(match (tag, node) {
+        (0, _) => { let (s, f) = state_of(r)?; Stage::Whole(s, f) }
+        (1, Bd::Seq(a, b)) => {
+            let first = stage(r, a)?;
+            Stage::Seq(Box::new(first), Box::new(stage(r, b)?))
+        }
+        (2, Bd::Leaf(is)) if is.len() > PART => {
+            let (s, f) = state_of(r)?;
+            let rest = Bd::Leaf(is[PART..].to_vec());
+            Stage::Chunk(s, f, Box::new(stage(r, &rest)?))
+        }
+        (3, Bd::Branch(_, yes, no)) => {
+            let y = stage(r, yes)?;
+            let n = stage(r, no)?;
+            let (s, f) = state_of(r)?;
+            Stage::Branch(Box::new(y), Box::new(n), s, f)
+        }
+        (4, Bd::Loop { inner, .. }) => { let i = stage(r, inner)?; let (s, f) = state_of(r)?; Stage::Loop(Box::new(i), s, f) }
+        (9, _) => return Err(bad("parts (a part's emission failed)")),
+        _ => return Err(bad("parts")),
+    })
+}
+
+/// Each routine's parts (`oc_parts`), `None` where it is short.
+pub(super) fn parts(numbers: &[u64], routines: usize) -> Result<Vec<Option<Parts>>, String> {
+    let mut out = Vec::new();
+    let mut at = numbers;
+    for _ in 0..routines {
+        let [len, tail @ ..] = at else { return Err(bad("parts")) };
+        let len = *len as usize;
+        let slice = tail.get(..len).ok_or_else(|| bad("parts"))?;
+        at = &tail[len..];
+        let mut r = Reader { numbers: slice, at: 0 };
+        if r.next()? == 0 { out.push(None); continue; }
+        let (saves, slots, spare) = (r.next()?, r.next()?, r.next()?);
+        let count = r.next()? as usize;
+        let short = (0..count).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?;
+        let whole = body(&mut r)?;
+        let stage = stage(&mut r, &whole)?;
+        if r.at != slice.len() { return Err(bad("parts")); }
+        out.push(Some(Parts { saves, slots, spare, short, whole, stage }));
+    }
+    if !at.is_empty() { return Err(bad("parts")); }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// The statements
+
+/// The staged definitions and theorems, replacing the one-`refl` lowering:
+/// `{p}_q`, `{p}_ps`, `{p}_code`, `{p}_started`, and the theorems
+/// `{p}_placed`, `{p}_lowers`, `{p}_lowered` and `{p}_bytes` the rest of the
+/// certificate names. `bytes` are the program's and the start's, as
+/// written; `program_len` where the start begins.
+pub(super) fn state(p: &str, s: &Staging, bytes: &[u8], program_len: usize, budget: u64) -> Result<String, String> {
+    let n = s.routines.len();
+    let mut t = String::new();
+    // The states the long routines' parts leave, for their code cuts and
+    // placement rests.
+    let mut states: Vec<Vec<&St>> = vec![Vec::new(); n];
+    for (k, parts) in s.parts.iter().enumerate() {
+        if let Some(parts) = parts { stage_states(&parts.stage, &mut states[k]); }
+    }
+    let mut rest_lens: BTreeSet<usize> = states.iter().flatten().map(|st| st.rest).collect();
+    rest_lens.retain(|&len| len <= s.places.len());
+    for &len in &rest_lens {
+        t.push_str(&format!("fn {p}_pl_{len}() → List<function_ir_lower::Place> {{ [{}] }}\n", s.places[s.places.len() - len..].join(", ")));
+    }
+    let pl = |len: usize| format!("{p}_pl_{len}()");
+    // The long routines' bodies as definitions of their parts, then the
+    // placed program.
+    let mut bodies: Vec<Option<String>> = Vec::new();
+    let mut defs_by_routine: Vec<Option<(String, String)>> = vec![None; n];
+    for (k, parts) in s.parts.iter().enumerate() {
+        if let Some(parts) = parts {
+            let mut staging = Gen { p, k, g: String::new(), saves: 0, slots: 0, short: String::new(), bound: n, spare: 0, start: 0,
+                at: &|_| String::new(), pl: &pl, defs: String::new(), thms: String::new(), next: 0 };
+            let whole = staging.node(&parts.whole);
+            let (body, _) = children(&staging.defs, &whole)?;
+            t.push_str(&staging.defs);
+            defs_by_routine[k] = Some((whole, body));
+        }
+    }
+    for (k, (params, b, results)) in s.routines.iter().enumerate() {
+        let b = match &defs_by_routine[k] { Some((_, body)) => format!("{body}()"), None => b.clone() };
+        bodies.push(defs_by_routine[k].as_ref().map(|(whole, _)| whole.clone()));
+        t.push_str(&format!("fn {p}_r{k}() → bytes_level::Routine {{\n    bytes_level::Routine({params}, {b}, {results})\n}}\n"));
+    }
+    for k in (0..=n).rev() {
+        let list = if k == n { "Nil".to_string() } else { format!("Cons({p}_r{k}(), {p}_rs_{}())", k + 1) };
+        t.push_str(&format!("fn {p}_rs_{k}() → List<bytes_level::Routine> {{ {list} }}\n"));
+    }
+    t.push_str(&format!("fn {p}_q() → bytes_level::Program {{ bytes_level::Program({p}_rs_0()) }}\n"));
+    t.push_str(&format!("fn {p}_ps() → List<function_ir_lower::Place> {{ [{}] }}\n", s.places.join(", ")));
+    // The placement's rest before each routine.
+    let mut rests = vec![format!("{p}_ps()")];
+    for (k, e) in s.emits.iter().enumerate() {
+        if e.rest > s.places.len() { return Err(bad("emission")); }
+        t.push_str(&format!("fn {p}_rest_{}() → List<function_ir_lower::Place> {{ [{}] }}\n", k + 1, s.places[s.places.len() - e.rest..].join(", ")));
+        rests.push(format!("{p}_rest_{}()", k + 1));
+    }
+
+    // The code: each routine's items, then the stop's.
+    let mut items: Vec<(u64, String)> = Vec::new();
+    let mut lens: Vec<u64> = Vec::new();
+    let mut ends = Vec::new();
+    for e in &s.emits {
+        items.extend(e.items.iter().cloned());
+        lens.extend(&e.lens);
+        ends.push(items.len());
+    }
+    let emitted = items.len();
+    if let Some(c) = &s.cyclic {
+        items.extend(c.stop.iter().cloned());
+        lens.extend(&c.stop_lens);
+    }
+    let count = items.len();
+    let offsets = labels::offsets(&lens);
+    if offsets[count] as usize != program_len || bytes.len() < program_len { return Err(bad("lengths")); }
+    let pieces = verified::cut_pieces(&lens, verified::PIECE);
+    let mut cuts: BTreeSet<usize> = ends.iter().copied().collect();
+    cuts.insert(emitted);
+    cuts.insert(count);
+    for k in (0..count).step_by(STRETCH) { cuts.insert(k); }
+    cuts.extend(labels::piece_cuts(&pieces, count));
+    // A long routine's parts end where the literal is cut too.
+    let starts: Vec<usize> = std::iter::once(0).chain(ends.iter().copied()).collect();
+    for (k, sts) in states.iter().enumerate() { for st in sts { cuts.insert(starts[k] + st.items); } }
+    cuts.remove(&0);
+    let at = |c: usize| if c == 0 { "Start".to_string() } else { format!("{p}_at_{c}()") };
+    // `verdict` (imported for the end-to-end theorems) declares its own `Prog`.
+    t.push_str(&emission::code(p, &items, &cuts).replace("() → Prog {", "() → x86_64_asm::Prog {"));
+    t.push_str(&format!("fn {p}_budget() → Nat {{ {budget} }}\n"));
+
+    // The emission, a routine at a time, joined from the back.
+    let first_names = if s.cyclic.is_some() { n as u64 + 1 } else { n as u64 };
+    let names_before = |k: usize| if k == 0 { first_names } else { s.emits[k - 1].names };
+    let guards_of = |k: usize| format!("CallGuards(guards_at({p}_guards(), {k}), room_table({p}_rooms()), {})", n + 1);
+    if let Some(c) = &s.cyclic {
+        let guards: Vec<String> = c.guards.iter().map(|g| format!("[{}]", join(g))).collect();
+        t.push_str(&format!("fn {p}_guards() → List<List<Nat>> {{ [{}] }}\nfn {p}_rooms() → List<Nat> {{ [{}] }}\n", guards.join(", "), join(&c.rooms)));
+    }
+    t.push_str(&format!("\ntheorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}\n"));
+    for k in 0..n {
+        let e = &s.emits[k];
+        let (before, after) = (at(starts[k]), at(ends[k]));
+        let out = format!("Emitted({after}, File::empty(), {}, {})", rests[k + 1], e.names);
+        let emit = match &s.cyclic {
+            None => format!("{p}_r{k}().emit({before}, {k}, {n}, {}, {})", rests[k], names_before(k)),
+            Some(_) => format!("{p}_r{k}().emit_by({}, {before}, {k}, {n}, {}, {})", guards_of(k), rests[k], names_before(k)),
+        };
+        let proof = match &s.parts[k] {
+            None => "refl".to_string(),
+            Some(parts) => {
+                let g = match &s.cyclic { None => "CallGuards::none()".to_string(), Some(_) => guards_of(k) };
+                let whole = bodies[k].clone().ok_or_else(|| bad("parts"))?;
+                let (text, proof) = parts_text(p, k, parts, &whole, &g, s.cyclic.is_some(), &before, starts[k], &at, &pl, &rests[k], names_before(k), n,
+                    &out)?;
+                t.push_str(&text);
+                proof
+            }
+        };
+        t.push_str(&format!("theorem {p}_emits_{k}(): {emit} = Some({out}) {{ {proof} }}\n"));
+    }
+    let last = at(emitted);
+    let final_out = format!("Some(Emitted({last}, File::empty(), {}, {}))", rests[n], names_before(n));
+    for k in (0..=n).rev() {
+        let (call, lemma) = match &s.cyclic {
+            None => (format!("emit_routines({}, {p}_rs_{k}(), {k}, {n}, {}, {})", at(if k == 0 { 0 } else { ends[k - 1] }), rests[k], names_before(k)),
+                "emit_routines_cons_of".to_string()),
+            Some(_) => (format!("emit_routines_guarded({}, {p}_rs_{k}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {})",
+                at(if k == 0 { 0 } else { ends[k - 1] }), n + 1, rests[k], names_before(k)), "emit_routines_guarded_cons_of".to_string()),
+        };
+        let proof = if k == n { "refl".to_string() } else {
+            let before = at(if k == 0 { 0 } else { ends[k - 1] });
+            let mid = format!("Emitted({}, File::empty(), {}, {})", at(ends[k]), rests[k + 1], names_before(k + 1));
+            match &s.cyclic {
+                None => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
+                    k + 1, rests[k], names_before(k), k + 1),
+                Some(_) => format!("{lemma}({before}, {p}_r{k}(), {p}_rs_{}(), {p}_guards(), room_table({p}_rooms()), {}, {k}, {n}, {}, {}, {mid}, {p}_emits_{k}(), {final_out}, {p}_emitted_{}())",
+                    k + 1, n + 1, rests[k], names_before(k), k + 1),
+            }
+        };
+        t.push_str(&format!("theorem {p}_emitted_{k}(): {call} = {final_out} {{ {proof} }}\n"));
+    }
+
+    // Validity, a routine at a time.
+    let sigs = format!("program_signatures({p}_rs_0())");
+    for k in 0..n { t.push_str(&format!("theorem {p}_valid_{k}(): {p}_r{k}().valid({sigs}) = True {{ refl }}\n")); }
+    for k in (0..=n).rev() {
+        let proof = if k == n { "refl".to_string() } else {
+            format!("routines_valid_cons_of({sigs}, {p}_r{k}(), {p}_rs_{}(), {p}_valid_{k}(), {p}_valids_{}())", k + 1, k + 1)
+        };
+        t.push_str(&format!("theorem {p}_valids_{k}(): routines_valid({sigs}, {p}_rs_{k}()) = True {{ {proof} }}\n"));
+    }
+
+    // The layout, by a table of the labels checked a stretch at a time.
+    let length = offsets[count];
+    t.push_str(&labels::table(p, &items, &offsets));
+    t.push_str(&labels::layout(p, &offsets, &cuts));
+    t.push_str(&format!("theorem {p}_holes(): {p}_code().no_holes().IsTrue() {{ trivial }}
+theorem {p}_reads(): {p}_code().blocks_read_own().IsTrue() {{ trivial }}
+theorem {p}_laid(): {p}_code().laid_out() = True {{
+    eq_true_of_is_true({p}_code().laid_out(), {p}_table().laid_out_of({p}_code(), {length}, {p}_checked_{count}(), {p}_holes(), {p}_reads()))
+}}
+theorem {p}_settled(): rooms_settled({p}_q().routines, program_guards({p}_q().routines), routine_rooms({p}_q().routines)) = True {{ refl }}
+"));
+    let names_after = names_before(n);
+    match &s.cyclic {
+        None => t.push_str(&format!("theorem {p}_acyclic(): any_guard(program_guards({p}_q().routines)) = False {{ refl }}
+theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
+    {p}_q().lower_of_plain({p}_ps(), {p}_code(), {p}_settled(), {p}_acyclic(),
+        {p}_q().lower_plain_emitted({p}_ps(), {p}_code(), {rest}, {names_after}, {p}_valids_0(), {p}_emitted_0(), {p}_laid()))
+}}
+", rest = rests[n])),
+        Some(_) => t.push_str(&format!("theorem {p}_cyclic(): any_guard(program_guards({p}_q().routines)) = True {{ refl }}
+theorem {p}_guards_is(): program_guards({p}_q().routines) = {p}_guards() {{ refl }}
+theorem {p}_rooms_is(): rooms_rounds({p}_q().routines, program_guards({p}_q().routines), {p}_q().routines.len() + 1) = {p}_rooms() {{ refl }}
+theorem {p}_stopped(): {last}.stopped_at({stop}) = {p}_code() {{ refl }}
+theorem {p}_lowers(): {p}_q().lower({p}_ps()) = Some({p}_code()) {{
+    j({p}_stopped(), λ c _ => {p}_q().lower({p}_ps()) = Some(c),
+        {p}_q().lower_of_guarded({p}_ps(), {last}.stopped_at({stop}), {p}_settled(), {p}_cyclic(), {p}_valids_0(),
+            {p}_q().lower_guarded_emitted({p}_ps(), {p}_guards(), {p}_rooms(), {last}, {rest}, {names_after}, {p}_guards_is(), {p}_rooms_is(),
+                {p}_emitted_0(), j(sym({p}_stopped()), λ c _ => c.laid_out() = True, {p}_laid()))))
+}}
+", stop = n + 1, rest = rests[n])),
+    }
+    t.push_str(&format!("fn {p}_started() → Started {{ Started({p}_code(), start_code({p}_code(), 0, {p}_budget())) }}
+theorem {p}_fits(): start_fits({p}_q(), {p}_code(), 0, {p}_budget()) = True {{ refl }}
+theorem {p}_lowered(): {p}_q().lower_started({p}_ps(), 0, {p}_budget()) = Some({p}_started()) {{
+    {p}_q().lower_started_of_lower({p}_ps(), 0, {p}_budget(), {p}_code(), {p}_lowers(), {p}_fits())
+}}
+"));
+
+    // The bytes, a piece at a time, then the start's after them.
+    let pieces_text = labels::byte_pieces(p, &pieces, &bytes[..program_len], count, &offsets)
+        .replace(&format!("theorem {p}_bytes():"), &format!("theorem {p}_code_bytes():"));
+    t.push_str(&pieces_text);
+    let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
+    t.push_str(&format!("theorem {p}_bytes(): assemble(no_fills(), {p}_started().program, {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()) = [{literal}] {{
+    trans(cong_fn<List<BitVec(8)>, List<Nat>>(λ c => (c ++ {p}_started().start).map(λ (b: BitVec(8)) => b.toNat()), {p}_upto_0_is()), refl)
+}}
+"));
+    Ok(t)
+}
+
+/// A long routine's emission from its parts' (`Body::staged_framed`): each
+/// node it states is a definition built from its children's
+/// (`{p}_k{k}_n{i}`, a long leaf's lists `{p}_k{k}_l{i}_{c}`), each part's
+/// emission its own statement at the state the parts before it left
+/// (`{p}_k{k}_t{i}`), composed by the library's lemmas up to the routine's.
+struct Gen<'a> {
+    p: &'a str,
+    k: usize,
+    /// The guards, saves, slots, short labels, bound and spare id every part
+    /// shares, as the statements write them after the receiver.
+    g: String,
+    saves: u64,
+    slots: u64,
+    short: String,
+    bound: usize,
+    spare: u64,
+    start: usize,
+    at: &'a dyn Fn(usize) -> String,
+    pl: &'a dyn Fn(usize) -> String,
+    defs: String,
+    thms: String,
+    next: usize,
+}
+
+/// A state's inputs as a part's statement writes them.
+#[derive(Clone)]
+struct In { prog: String, file: String, frame: String, placement: String, names: u64 }
+
+impl Gen<'_> {
+    fn fresh(&mut self) -> usize { self.next += 1; self.next - 1 }
+
+    fn emitted(&self, s: &St) -> String {
+        format!("function_ir_lower_structured::Emitted({}, {}, {}, {})", (self.at)(self.start + s.items), s.file, (self.pl)(s.rest), s.names)
+    }
+
+    fn input(&self, s: &St, frame: &str) -> In {
+        In { prog: (self.at)(self.start + s.items), file: s.file.clone(), frame: frame.to_string(), placement: (self.pl)(s.rest), names: s.names }
+    }
+
+    /// A body node as a definition; its name.
+    fn node(&mut self, b: &Bd) -> String {
+        let i = self.fresh();
+        let name = format!("{}_k{}_n{i}", self.p, self.k);
+        let literal = match b {
+            Bd::Seq(a, c) => format!("bytes_level::Seq({}(), {}())", self.node(a), self.node(c)),
+            Bd::Branch(cond, y, n) => format!("bytes_level::Branch({cond}, {}(), {}())", self.node(y), self.node(n)),
+            Bd::Loop { inputs, parameters, inner, exit, next, outputs } =>
+                format!("bytes_level::Loop({inputs}, {parameters}, {}(), {exit}, {next}, {outputs})", self.node(inner)),
+            Bd::Leaf(is) if is.len() > PART => format!("bytes_level::Leaf({}())", self.list(is)),
+            _ => b.literal(),
+        };
+        self.defs.push_str(&format!("fn {name}() → bytes_level::Body {{ {literal} }}\n"));
+        name
+    }
+
+    /// A long leaf's instructions as its first `PART` then the rest; the
+    /// list's name.
+    fn list(&mut self, is: &[String]) -> String {
+        let i = self.fresh();
+        let name = format!("{}_k{}_l{i}", self.p, self.k);
+        let literal = if is.len() > PART {
+            let head = format!("{}_k{}_h{i}", self.p, self.k);
+            self.defs.push_str(&format!("fn {head}() → List<bytes_level::Instr> {{ [{}] }}\n", is[..PART].join(", ")));
+            format!("{head}() ++ {}()", self.list(&is[PART..]))
+        } else {
+            format!("[{}]", is.join(", "))
+        };
+        self.defs.push_str(&format!("fn {name}() → List<bytes_level::Instr> {{ {literal} }}\n"));
+        name
+    }
+
+    fn common(&self, slots: &str) -> String {
+        format!("{}, {}, {slots}, {}, {}, {}", self.g, self.saves, self.short, self.bound, self.spare)
+    }
+
+    fn theorem(&mut self, statement: String, proof: String) -> String {
+        let i = self.fresh();
+        let name = format!("{}_k{}_t{i}", self.p, self.k);
+        self.thms.push_str(&format!("theorem {name}(): {statement} {{ {proof} }}\n"));
+        name
+    }
+
+    /// The node `n` (its definition `name`, its tree `b`) emitted from `x`
+    /// at a frame of `slots` words, as `stage` states it: the theorem, the
+    /// state after (`FEmitted`) and the inputs it leaves.
+    fn framed(&mut self, name: &str, b: &Bd, stage: &Stage, x: &In, slots: &str, leaf: Option<&str>) -> Result<(String, String, In), String> {
+        let c = self.common(slots);
+        let args = |x: &In| format!("{}, {}, {}, {}, {}", x.prog, x.file, x.frame, x.placement, x.names);
+        let lhs = format!("{name}().emit_by({c}, {})", args(x));
+        // The moves heading a branch or a loop, named at their own call.
+        let moves = format!("frame_moves({}, {slots}, {}, {}, {}, {})", self.saves, x.prog, x.file, x.frame, x.placement);
+        let m = format!("{moves}.get(trivial)");
+        Ok(match (stage, b) {
+            (Stage::Whole(s, f), _) => {
+                let out = format!("FEmitted({}, {f})", self.emitted(s));
+                (self.theorem(format!("{lhs} = Some({out})"), "refl".into()), out, self.input(s, f))
+            }
+            (Stage::Seq(a, rest), Bd::Seq(ba, brest)) => {
+                let (na, nb) = children(&self.defs, name)?;
+                let (ta, oa, xa) = self.framed(&na, ba, a, x, slots, None)?;
+                let (tb, ob, xb) = self.framed(&nb, brest, rest, &xa, slots, None)?;
+                let proof = format!("Body::emit_by_seq_of({na}(), {nb}(), {c}, {}, {oa}, {ta}(), Some({ob}), {tb}())", args(x));
+                (self.theorem(format!("{lhs} = Some({ob})"), proof), ob, xb)
+            }
+            (Stage::Chunk(s, f, rest), Bd::Leaf(is)) => {
+                // The node's list is `head() ++ rest()` (`Gen::list`).
+                let list = leaf.map(str::to_string).unwrap_or_else(|| leaf_list(&self.defs, name));
+                let (head, tail) = split_list(&self.defs, &list)?;
+                let mid = format!("FEmitted({}, {f})", self.emitted(s));
+                let here = self.theorem(format!("emit_framed_instrs({}, {slots}, {}, {}, {}, {head}(), {}, {}) = Some({mid})",
+                    self.saves, x.prog, x.file, x.frame, x.placement, x.names), "refl".into());
+                let i = self.fresh();
+                let rest_name = format!("{}_k{}_n{i}", self.p, self.k);
+                self.defs.push_str(&format!("fn {rest_name}() → bytes_level::Body {{ bytes_level::Leaf({tail}()) }}\n"));
+                let xm = self.input(s, f);
+                let (tr, out, xo) = self.framed(&rest_name, &Bd::Leaf(is[PART..].to_vec()), rest, &xm, slots, Some(&tail))?;
+                let proof = format!("emit_framed_instrs_append_of({}, {slots}, {head}(), {tail}(), {}, {}, {}, {}, {}, {mid}, {here}(), Some({out}), {tr}())",
+                    self.saves, x.prog, x.file, x.frame, x.placement, x.names);
+                (self.theorem(format!("{lhs} = Some({out})"), proof), out, xo)
+            }
+            (Stage::Branch(sy, sn, s, f), Bd::Branch(cond, by, bn)) => {
+                let (ny, nn) = children(&self.defs, name)?;
+                let test = format!("({m}.file).branch_test({cond})");
+                let n = x.names;
+                let xy = In { prog: format!("({m}.prog).branched_by({test}.get(trivial).test, {}, shorts({}, {}))", n + 1, self.short, n + 1),
+                    file: format!("({m}.file).know(function_ir_lower::Truth({cond}))"), frame: format!("{m}.frame"), placement: format!("{m}.placement"),
+                    names: n + 2 };
+                let (ty, left, xl) = self.framed(&ny, by, sy, &xy, slots, None)?;
+                let xn = In { prog: format!("{}.else_label_by({}, {}, shorts({}, {}))", xl.prog, n + 1, n + 2, self.short, n + 2),
+                    file: format!("({m}.file).know(function_ir_lower::Falsity({cond}))"), frame: format!("{m}.frame"), placement: xl.placement.clone(),
+                    names: xl.names };
+                let (tn, right, _) = self.framed(&nn, bn, sn, &xn, slots, None)?;
+                let out = format!("FEmitted({}, {f})", self.emitted(s));
+                let proof = format!("Body::emit_by_branch_of({cond}, {ny}(), {nn}(), {c}, {}, {m}, {moves}.get_some(trivial), {test}.get(trivial), {test}.get_some(trivial), {left}, {ty}(), {right}, {tn}())",
+                    args(x));
+                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
+            }
+            (Stage::Loop(si, s, f), Bd::Loop { inputs, parameters, inner, exit, next, outputs }) => {
+                let ni = only_child(&self.defs, name)?;
+                let taken = format!("state_registers({m}.placement, typed_ids({parameters}).len())");
+                let t = format!("{taken}.get(trivial)");
+                let entry = format!("({m}.file).plain_entry({}, typed_ids({inputs}), typed_ids({parameters}), {t}.registers)", self.saves);
+                let e = format!("{entry}.get(trivial)");
+                // The pass runs below the lowest live slot of the map the
+                // moves left, the loop's frame after (`f`).
+                let room = format!("frame_room({f}, {slots})");
+                let xi = In { prog: format!("plain_head({m}.prog, {e}.code, {})", x.names), file: format!("{e}.head"), frame: "[]".to_string(),
+                    placement: format!("{t}.rest"), names: x.names + 4 };
+                let (ti, pass, _) = self.framed(&ni, inner, si, &xi, &room, None)?;
+                let done = self.emitted(s);
+                let closed = self.theorem(format!("({pass}).emitted.plain_close({}, {t}.registers, {exit}, typed_ids({next}), typed_ids({outputs}), {}, {}) = Some({done})",
+                    self.saves, x.names, self.short), "refl".into());
+                let out = format!("FEmitted({done}, {f})");
+                let proof = format!("Body::emit_by_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {c}, {}, {m}, {moves}.get_some(trivial), {t}, {taken}.get_some(trivial), {e}, {entry}.get_some(trivial), {pass}, {ti}(), Some({done}), {closed}())",
+                    args(x));
+                (self.theorem(format!("{lhs} = Some({out})"), proof), out, self.input(s, f))
+            }
+            _ => return Err(bad("parts (the walk and the body disagree)")),
+        })
+    }
+}
+
+/// The states a stage's parts leave, in order.
+fn stage_states<'s>(stage: &'s Stage, out: &mut Vec<&'s St>) {
+    match stage {
+        Stage::Whole(s, _) => out.push(s),
+        Stage::Seq(a, b) => { stage_states(a, out); stage_states(b, out); }
+        Stage::Chunk(s, _, rest) => { out.push(s); stage_states(rest, out); }
+        Stage::Branch(y, n, s, _) => { stage_states(y, out); stage_states(n, out); out.push(s); }
+        Stage::Loop(i, s, _) => { stage_states(i, out); out.push(s); }
+    }
+}
+
+/// The definition text of `name` (`fn name() → … { literal }`).
+fn definition<'d>(defs: &'d str, name: &str) -> Result<&'d str, String> {
+    let head = format!("fn {name}() → ");
+    let at = defs.find(&head).ok_or_else(|| bad("parts (a definition)"))?;
+    let line = defs[at..].lines().next().unwrap_or("");
+    let open = line.find("{ ").ok_or_else(|| bad("parts (a definition)"))?;
+    Ok(line[open + 2..].trim_end_matches(" }"))
+}
+
+/// The children's names of a node defined from them.
+fn children(defs: &str, name: &str) -> Result<(String, String), String> {
+    let calls = called(definition(defs, name)?);
+    match calls.as_slice() { [a, b] => Ok((a.clone(), b.clone())), _ => Err(bad("parts (a node's children)")) }
+}
+
+fn only_child(defs: &str, name: &str) -> Result<String, String> {
+    let calls = called(definition(defs, name)?);
+    match calls.as_slice() { [a] => Ok(a.clone()), _ => Err(bad("parts (a loop's body)")) }
+}
+
+/// The names a literal calls (`name()`), in order.
+fn called(literal: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, _) in literal.match_indices("()") {
+        let start = literal[..i].rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |s| s + 1);
+        let word = &literal[start..i];
+        if !word.is_empty() && word.contains("_k") { out.push(word.to_string()); }
+    }
+    out
+}
+
+/// A long leaf node's list's name.
+fn leaf_list(defs: &str, name: &str) -> String {
+    definition(defs, name).ok().map(called).and_then(|c| c.into_iter().next()).unwrap_or_default()
+}
+
+/// A long list's head and rest (`head() ++ rest()`).
+fn split_list(defs: &str, list: &str) -> Result<(String, String), String> {
+    let calls = called(definition(defs, list)?);
+    match calls.as_slice() { [h, t] => Ok((h.clone(), t.clone())), _ => Err(bad("parts (a long leaf)")) }
+}
+
+/// Routine `k`'s emission from its parts: its body's definitions and the
+/// parts' theorems, then the routine's (`Routine::emit_of` or
+/// `Routine::emit_by_of`, `Routine::emit_body_by_of`); the routine's body's
+/// the proof of `{p}_emits_{k}`'s statement.
+#[allow(clippy::too_many_arguments)]
+fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: bool, before: &str, start: usize, at: &dyn Fn(usize) -> String,
+    pl: &dyn Fn(usize) -> String, rest: &str, names: u64, bound: usize, out: &str) -> Result<(String, String), String> {
+    let short = format!("[{}]", join(&parts.short));
+    let mut staging = Gen { p, k, g: g.to_string(), saves: parts.saves, slots: parts.slots, short, bound, spare: parts.spare, start, at, pl,
+        defs: String::new(), thms: String::new(), next: 0 };
+    // The body's definitions again (printed before the routine's literal):
+    // the same names, as `Gen::node` numbers them in the same order.
+    let again = staging.node(&parts.whole);
+    if again != whole { return Err(bad("parts")); }
+    let printed = std::mem::take(&mut staging.defs);
+    let r = format!("{p}_r{k}()");
+    let file = format!("input_file(word_ports(typed_ids({r}.parameters)), parameter_registers())");
+    let x = In { prog: format!("function_opened({before}, {k}, {r}.loads(), {}, {})", parts.slots, parts.saves), file: format!("{file}.get(trivial)"),
+        frame: "[]".to_string(), placement: format!("placement_body({rest})"), names };
+    let printed_len = printed.len();
+    staging.defs = printed;
+    let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.slots.to_string(), None)?;
+    // Definitions made on the way (a long leaf's rest as a node) come first.
+    let made = staging.defs.split_off(printed_len);
+    let used = format!("{r}.scope()");
+    let asked = format!("{r}.asked({rest})");
+    // The spare id as the probe found it, `ids_past(scope)`: the closing and
+    // the body's theorems state it as a numeral, and only the routine's own
+    // (`emit_of`, which walks the scope for `get_some` anyway) meets it by
+    // conversion. Computed in the closing as well, a long routine's scope
+    // walk put that one theorem past the kernel's budget (wc_c).
+    let spare = parts.spare;
+    let closed = staging.theorem(format!("{r}.closing({asked}, placement_saves({rest}), {spare}, ({fout}).emitted) = Some({out})"),
+        "refl".into());
+    let body = staging.theorem(
+        format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}) = Some({out})",
+            x.file),
+        format!("{r}.emit_body_by_of({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {spare}, {}, placement_body({rest}), {names}, {fout}, {framed}(), Some({out}), {closed}())",
+            x.file));
+    // The spare id's numeral is the scope's (one walk, a stage of its
+    // own), and the body's theorem is moved along it to the form `emit_of`
+    // takes; left to conversion there, the kernel unfolds the emission
+    // instead.
+    let spared = staging.theorem(format!("ids_past({used}.get(trivial)) = {spare}"), "refl".into());
+    let at = |s: &str| format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {s}, {}, placement_body({rest}), {names}) = Some({out})",
+        x.file);
+    let body = staging.theorem(at(&format!("ids_past({used}.get(trivial))")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
+    let proof = match guarded {
+        false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), Some({out}), {body}())",
+            x.file),
+        true => format!("{r}.emit_by_of({g}, {before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), refl, Some({out}), {body}())",
+            x.file),
+    };
+    Ok((format!("{made}{}", staging.thms), proof))
+}

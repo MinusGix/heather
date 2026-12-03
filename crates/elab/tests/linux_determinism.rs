@@ -21,14 +21,26 @@ struct FormsFixture {
 fn forms_base() -> &'static FormsFixture {
     static FORMS_BASE: OnceLock<FormsFixture> = OnceLock::new();
     FORMS_BASE.get_or_init(|| {
-        let verdicts = Arc::new(heather_cache::Cache::in_process());
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
+        let (store, rejected) = heather_cache::Cache::open(decl_cache.clone());
+        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+            eprintln!("decl-cache: {msg}");
+        }
+        let store = Arc::new(store);
         let mut elab = checker();
-        elab.set_gate(Arc::clone(&verdicts) as Arc<dyn heather_elab::gate::KernelGate>);
+        elab.set_gate(Arc::clone(&store) as Arc<dyn heather_elab::gate::KernelGate>);
         let library = elab.semantic_image();
         let forms_delta = elab
             .elab_module_delta("x86_64_step_forms", FORMS, ModuleDependencyIdentity::default())
             .expect("x86_64_step_forms");
         let forms_image = elab.semantic_image();
+        if let Err(err) = store.save() {
+            eprintln!("decl-cache: could not write {}: {err}", decl_cache.display());
+        }
+        // Fork into an in-memory verdict cache so mutation controls never save
+        // mutated verdicts to disk while still reusing unchanged prefix hits.
+        let verdicts = Arc::new(store.fork());
         FormsFixture { verdicts, library, forms_delta, forms_image }
     })
 }
@@ -37,14 +49,23 @@ fn determinism_delta() -> &'static ModuleDelta {
     static DET_DELTA: OnceLock<ModuleDelta> = OnceLock::new();
     DET_DELTA.get_or_init(|| {
         let fx = forms_base();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
+        let (store, _) = heather_cache::Cache::open(decl_cache.clone());
+        let store = Arc::new(store);
         let mut elab = fx.forms_image.elaborator();
-        elab.set_gate(Arc::clone(&fx.verdicts) as Arc<dyn heather_elab::gate::KernelGate>);
-        elab.elab_module_delta(
-            "linux_x86_64_determinism",
-            DETERMINISM,
-            ModuleDependencyIdentity::default(),
-        )
-        .expect("linux_x86_64_determinism")
+        elab.set_gate(Arc::clone(&store) as Arc<dyn heather_elab::gate::KernelGate>);
+        let delta = elab
+            .elab_module_delta(
+                "linux_x86_64_determinism",
+                DETERMINISM,
+                ModuleDependencyIdentity::default(),
+            )
+            .expect("linux_x86_64_determinism");
+        if let Err(err) = store.save() {
+            eprintln!("decl-cache: could not write {}: {err}", decl_cache.display());
+        }
+        delta
     })
 }
 

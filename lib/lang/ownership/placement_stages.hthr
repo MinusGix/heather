@@ -277,8 +277,8 @@ theorem lit_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
     }
 }
 
-theorem stage_lit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks): StageLit(tys, strs, fns, prim, call, blocks) {
-    λ w n e next o hp => (match w as λ w2 => (Stmt::Lit(w2, n)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::Lit(w2, n), e, next, o) {
+theorem stage_lit(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks): StageLit(tys, strs, fns, prim, how, call, blocks) {
+    λ w n e next o hp => (match w as λ w2 => (Stmt::Lit(w2, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o) → LeafGoal(tys, strs, fns, call, blocks, Stmt::Lit(w2, n), e, next, o) {
         WNat => λ hp2 => absurd(hp2),
         WBits(b) => λ hp2 => (match sz: (WBits(b)).size() as λ z => (match z {
                     None => None,
@@ -364,7 +364,7 @@ theorem death_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
     }
 }
 
-theorem stage_death(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), blocks: Blocks): StageDeath(tys, strs, fns, prim, call, blocks) {
+theorem stage_death(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks): StageDeath(tys, strs, fns, prim, how, call, blocks) {
     λ p e next o hp => j(Option::some_inj(SOut(leaf(Nil), e, next), o, hp), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Death(p), e, next, o2),
         death_goal(tys, strs, fns, call, blocks, p, e, next))
 }

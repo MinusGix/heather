@@ -1,6 +1,6 @@
 ---
 title: owned fn: nth(i).unwrap_or(d) compiles to an unchecked read
-status: open
+status: closed
 labels: [ownership,native,soundness]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -32,3 +32,21 @@ precondition.
 A compiled `owned fn` answers as its source does for an index past a
 list it reads, or the surface spelling that compiles to an unchecked read
 is a distinct one whose bound the caller states.
+
+## Log
+
+- 2026-12-03: Fixed. The reflector (`lib/lang/ownership/owned.hthr`) reads
+  `xs.nth(i).unwrap_or(d)` as a guarded read: a `Len`, then a `Join` on
+  `i < len` whose yes arm reads and whose no arm yields the default. It
+  reads `xs[i] := v` and `xs.update(i, f)` as a guarded write, which leaves
+  the list as it was past its end. A test the program already makes,
+  `if i < xs.len()` (or `i.toNat() < xs.len()`), is a known fact in its yes
+  arm, so a read or write under it stays a plain one. The proven read
+  `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`) reflects to a plain
+  `Read`. `sum_words` with `--arg 1,2 --arg 100000` now gives an ELF that
+  exits 3, with a kernel-checked certificate
+  (`crates/cli/tests/native_owned.rs`). The reads are pinned by shape and by
+  bytes-level runs past the end in
+  `lib/_tests/lang/ownership/indexing_tests.hthr`. Cost: `axpy`'s loop now
+  keeps its three length words and takes nine
+  (issues/owned-loop-nine-words-guarded-reads.md).

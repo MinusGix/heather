@@ -50,7 +50,22 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   proposition params via locals, computation, and `evidence theorem` rules;
   `lt: i < xs.len() := omega` (or `:= positivity`, `:= by t`) runs the tactic
   at each call in the caller's hypotheses, so callers omit routine bounds
-  (override by name: `f(xs, i, lt := h)`).
+  (override by name: `f(xs, i, lt := h)`). A `:= infer` goal that no
+  instance or local answers and that is `Nat`/word linear arithmetic
+  falls back to `omega` then `bv_omega`, as `decreases` does.
+- **Proof-taking calls:** `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`)
+  finds its bound under `if i < xs.len()`, in `for i in 0..xs.len()` (the
+  range's test is a fact in the body), and from `i < n` with `n <= xs.len()`;
+  `xs[i]` with a `Nat` index is the same read. An `owned fn` compiles it to an
+  unchecked load (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
+  Without a proof write the **checked call** `xs.at?(i)` / `f?(args)`: the
+  `?` tight between callee and `(` decides the proof the call leaves out (a
+  solver default, or a trailing `h: P`) at run time,
+  `if h: P { Some(f(args, h)) } else { None }` (`Option::checked`). It
+  composes with postfix `?`, which in a function returning an `Option`
+  propagates `None` (`let v = xs.at?(i)?;`), and in one returning a `Result`
+  goes through `.ok_or(e)?` (`import option_result`). `f(args, ?)` is not this: `?` in an argument
+  is a goal hole.
 - **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
   duplicated into every use. Use for reused proofs instead of `let`.
 - **Subgoals & holes:** `suffices [h:] P by justify;` (block statement); `?hole`

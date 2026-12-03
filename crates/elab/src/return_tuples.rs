@@ -130,7 +130,15 @@ fn lower_ty(
             for f in &mut fields {
                 lower_ty(d, &mut f.ty, next, records, views)?;
             }
-            let (record, applied) = record_of(d, &name, fields, *dependent, t.span)?;
+            let (mut record, applied) = record_of(d, &name, fields, *dependent, t.span)?;
+            // The record is an item of its own, and a cached module replays
+            // an item whose source text is unchanged (its span's,
+            // docs/infrastructure/declaration-slice-replay-design.md §3): the
+            // record's text is its function's, which names it and spells its
+            // fields, not the tuple's (`u8`, the flat tuple of a function
+            // with two `&mut` parameters, is any such function's)
+            // (issues/decl-replay-prefix-generator-stale.md).
+            record.span = d.span;
             records.push(record);
             *t = applied;
             Ok(())

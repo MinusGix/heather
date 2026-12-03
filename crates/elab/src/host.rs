@@ -3822,7 +3822,28 @@ impl Host<'_> {
     fn redex_request(&self, run: &mut Run, h: u64) -> Result<(u64, u64), Fault> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
-        let t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        let mut t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        // An unused alias's discard, `(λ _. λ b. b)(v)(rest)`
+        // (`statements::Discard::around`): `rest` is not under its binder,
+        // and `v` is dropped, so the redex is `rest`'s. Read through, rather
+        // than leaving `View` to contract the discard and, with it, every
+        // `let` redex at the head of `rest` (the state fields a loop's
+        // result leaves unread put one before the rest of a block).
+        while let Some(rest) = discarded(&t) {
+            t = rest;
+        }
+        // A bound `let` with its equation, `(λ x. λ h. b)(v)(refl)`
+        // (`statements::binder_of`): the `let`'s redex is the inner one, and
+        // its body the λ that opens `x`, then `h`.
+        let t = match &*t {
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg }
+                if matches!(&**arg, Term::Refl { .. })
+                    && matches!(&**fun, Term::App { fun: inner, .. } | Term::AppAt { fun: inner, .. } if matches!(&**inner, Term::Lam { body, .. } if matches!(&**body, Term::Lam { .. }))) =>
+            {
+                Rc::clone(fun)
+            }
+            _ => t,
+        };
         let (fun, arg, dom) = match &*t {
             Term::App { fun, arg, dom, dom_level, .. } if matches!(&**fun, Term::Lam { .. }) => {
                 (fun, arg, Some(((**dom).clone(), dom_level.clone())))
@@ -5697,8 +5718,32 @@ impl HostMut<'_> {
                 // `mut self` method (crates/elab/src/loops.rs), declared
                 // under the same prefix: its generator runs over each
                 // before the declaration's own, which calls them.
+                //
+                // Its computational `let`s are kernel binders, redexes the
+                // generator's reflector reads once (`DynamicScope::let_redexes`).
+                // Where a type or a proof in the body needs to see through
+                // one that a binder hides, the declaration is elaborated
+                // again with every `let` an alias, as everywhere else
+                // (docs/language/let-and-blocks-design.md §12).
+                //
+                // Only `owned`'s reflector reads redexes so far; `runtime`'s
+                // still matches the substituted shapes (a `let` buffer, a
+                // field read before a call), so its declarations keep every
+                // `let` an alias (issues/runtime-reflector-let-binders.md).
                 let outer = me.scope.loop_methods.replace(Vec::new());
-                let elaborated = me.elab_decl(d);
+                let elaborated = match prefix == "owned" {
+                    false => me.elab_decl(d),
+                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
+                        Ok(()) => Ok(()),
+                        Err(e) => {
+                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                            }
+                            me.scope.loop_methods = Some(Vec::new());
+                            me.elab_decl(d)
+                        }
+                    },
+                };
                 let methods = std::mem::replace(&mut me.scope.loop_methods, outer).unwrap_or_default();
                 elaborated?;
                 for m in methods {
@@ -5787,6 +5832,16 @@ impl HostMut<'_> {
 }
 
 /// The name a prefix is written with: `P` of `P` or of `P(args)`.
+/// `(λ _. λ b. b)(v)(rest)`, a discarded value around `rest`
+/// (`statements::Discard::around`): `rest`.
+fn discarded(t: &Rc<Term>) -> Option<Rc<Term>> {
+    let (Term::App { fun, arg, .. } | Term::AppAt { fun, arg }) = &**t else { return None };
+    let (Term::App { fun: keep, .. } | Term::AppAt { fun: keep, .. }) = &**fun else { return None };
+    let Term::Lam { body, .. } = &**keep else { return None };
+    let Term::Lam { body: identity, .. } = &**body else { return None };
+    matches!(&**identity, Term::Var(LocalVar(0))).then(|| Rc::clone(arg))
+}
+
 fn prefix_name(generator: &Expr) -> String {
     use heather_syntax::ast::ExprKind;
     match &generator.kind {

@@ -768,7 +768,7 @@ fn spell_checked(
     let base = gamma.entries.len() as u32;
     let mut t = t;
     for _ in 0..PASSES {
-        if crate::subst::count_checked_spellings(&t, all) == 0 {
+        if !crate::subst::has_checked_spelling(&t, all) {
             return Ok(t);
         }
         let tc = Tc::with_mode(fuel, TcMode::Spell { all, record: RefCell::new(HashMap::new()) });
@@ -840,7 +840,7 @@ fn spell_checked_ty(
     let base = gamma.entries.len() as u32;
     let mut t = t;
     for _ in 0..PASSES {
-        if crate::subst::count_checked_spellings_ty(&t, all) == 0 {
+        if !crate::subst::has_checked_spelling_ty(&t, all) {
             return Ok(t);
         }
         let tc = Tc::with_mode(fuel, TcMode::Spell { all, record: RefCell::new(HashMap::new()) });
@@ -1610,7 +1610,7 @@ impl TcMode {
     /// description and rewriting it agree.
     #[inline]
     fn eager(&self) -> bool {
-        matches!(self, TcMode::Oracle | TcMode::Spell { .. })
+        matches!(self, TcMode::Oracle | TcMode::Spell { all: true, .. })
     }
 
     /// The spelling record, on the quote-boundary translation's checker.
@@ -1627,6 +1627,13 @@ impl TcMode {
     #[inline]
     fn spell_all(&self) -> bool {
         !matches!(self, TcMode::Spell { all: false, .. })
+    }
+
+    /// Whether eliminator checked spellings (`app@`, `fst@`, `snd@`) are
+    /// recorded on this checker.
+    #[inline]
+    fn spells_elims(&self) -> bool {
+        matches!(self, TcMode::Spell { all: true, .. })
     }
 
     /// [`locate_refusal`]'s slot, on its checker.
@@ -2267,7 +2274,7 @@ impl Tc {
     /// form.
     fn view_at(&self, env: &Env, t: &Rc<Type>) -> R<(ITy, TyForm)> {
         let t = ITy::Syn(Rc::clone(t));
-        let form = self.view(env, &t, !self.mode.eager())?;
+        let form = self.view(env, &t, !self.mode.eager() && self.mode.spellings().is_none())?;
         Ok((t, form))
     }
 
@@ -2330,11 +2337,12 @@ impl Tc {
     /// view. A bare spelling has no [`ITy`] behind the borrow, so one is
     /// built; that clone is on the `@` path only.
     fn view_expected_v(&self, env: &Env, t: ITyRef) -> R<TyForm> {
+        let lazy = !self.mode.eager() && self.mode.spellings().is_none();
         match t.as_ity() {
-            Some(t) => self.view_v(env, t),
+            Some(t) => self.view(env, t, lazy),
             None => {
                 let t = ITy::Owned(t.as_syn().expect("not a selection").clone());
-                self.view_v(env, &t)
+                self.view(env, &t, lazy)
             }
         }
     }
@@ -2368,7 +2376,13 @@ impl Tc {
     /// shared by the family type at every binder depth of an eliminator's
     /// step, and its premises are judged once per gate, not per occurrence.
     fn iwf_sig_wf(&self, env: &Env, sig: &Rc<IWfSig>) -> R {
-        if self.mode.spellings().is_some() || !crate::bounds::iwf_sig_locally_closed(sig) {
+        let spelling_free = self.mode.spellings().is_none()
+            || (!crate::subst::has_checked_spelling_ty(&sig.idx, self.mode.spell_all())
+                && !crate::subst::has_checked_spelling_ty(&sig.shape, self.mode.spell_all())
+                && !crate::subst::has_checked_spelling(&sig.arity, self.mode.spell_all())
+                && !crate::subst::has_checked_spelling(&sig.out, self.mode.spell_all())
+                && !crate::subst::has_checked_spelling(&sig.child, self.mode.spell_all()));
+        if !spelling_free || !crate::bounds::iwf_sig_locally_closed(sig) {
             return self.iwf_sig_premises(env, sig);
         }
         let key = SigScope::of(env, sig);
@@ -2512,7 +2526,7 @@ impl Tc {
     /// closed-type memo (module docs, §The typing memo): a locally closed
     /// type's level is inferred once per gate, whatever Γ it recurs in.
     fn ty_check(&self, env: &Env, t: &Rc<Type>, l: &Level) -> R {
-        if self.mode.spellings().is_some() || !closed_memo_candidate(t) {
+        if !closed_memo_candidate(t) {
             return self.ty_check_syn(env, t, l);
         }
         let key = TyScope::of(env, t);
@@ -2531,9 +2545,14 @@ impl Tc {
                 level
             }
             Some(ClosedTy::Open) => return self.ty_check_syn(env, t, l),
-            // Met once before: decide whether it is closed, and judge it.
+            // Met once before: decide whether it is closed (and spelling-free
+            // under a spelling checker, since `TyScope` omits Γ's depth), and
+            // judge it.
             Some(ClosedTy::Seen) => {
-                let level = if crate::bounds::type_locally_closed(t) {
+                let cacheable = crate::bounds::type_locally_closed(t)
+                    && (self.mode.spellings().is_none()
+                        || !crate::subst::has_checked_spelling_ty(t, self.mode.spell_all()));
+                let level = if cacheable {
                     let level = self.ty_infer(env, t)?;
                     ClosedTy::Level(level)
                 } else {
@@ -2830,7 +2849,7 @@ impl Tc {
         if self.mode.refused_slot().is_some() {
             return self.tm_check_noting(env, t, ty, l);
         }
-        if self.mode.spellings().is_none() && check_memoized(t) {
+        if check_memoized(t) {
             return self.tm_check_memo(env, t, ty, l);
         }
         self.tm_check_inner(env, t, ty, l)
@@ -2870,7 +2889,7 @@ impl Tc {
     #[cold]
     #[inline(never)]
     fn tm_check_noting(&self, env: &Env, t: &Rc<Term>, ty: ITyRef, l: &Level) -> R {
-        let verdict = if self.mode.spellings().is_none() && check_memoized(t) {
+        let verdict = if check_memoized(t) {
             self.tm_check_memo(env, t, ty, l)
         } else {
             self.tm_check_inner(env, t, ty, l)
@@ -2931,13 +2950,20 @@ impl Tc {
     #[inline(never)]
     fn tm_check_memo(&self, env: &Env, t: &Rc<Term>, ty: ITyRef, l: &Level) -> R {
         // A check is strengthened only when the expected type is syntax
-        // within the same `k` entries: it is half the judgment.
-        let strong = self.strengthened(env, t).filter(|(_, k)| {
-            ty.as_syn().is_some_and(|e| {
-                let u = crate::bounds::type_ref_local_use(e);
-                !u.has_wk && u.bound <= *k
+        // within the same `k` entries: it is half the judgment. Under a
+        // spelling checker, keep only the exact scope (which fixes Γ's depth
+        // and therefore guarantees every checked spelling inside `t` at that
+        // depth was already recorded).
+        let strong = if self.mode.spellings().is_some() {
+            None
+        } else {
+            self.strengthened(env, t).filter(|(_, k)| {
+                ty.as_syn().is_some_and(|e| {
+                    let u = crate::bounds::type_ref_local_use(e);
+                    !u.has_wk && u.bound <= *k
+                })
             })
-        });
+        };
         let scope = strong.map_or_else(|| Scope::of(env, t), |(s, _)| s);
         let hit = self.judged.borrow().get(&scope).is_some_and(|j| {
             j.checked.iter().any(|(held, level)| level == l && same_expected(held, ty))
@@ -3180,7 +3206,7 @@ impl Tc {
     fn tm_infer(&self, env: &Env, t: &Rc<Term>) -> R<(ITy, Level)> {
         #[cfg(feature = "value-metrics")]
         let _frame = self.diag_enter(t, "infer");
-        if self.mode.spellings().is_none() && infer_memoized(t) {
+        if infer_memoized(t) {
             return self.tm_infer_memo(env, t);
         }
         self.tm_infer_fresh(env, t)
@@ -3190,7 +3216,7 @@ impl Tc {
     /// forms; outlined as [`Tc::tm_check_memo`] is.
     #[inline(never)]
     fn tm_infer_memo(&self, env: &Env, t: &Rc<Term>) -> R<(ITy, Level)> {
-        let strong = self.strengthened(env, t);
+        let strong = if self.mode.spellings().is_some() { None } else { self.strengthened(env, t) };
         let exact = Scope::of(env, t);
         let hit = {
             let judged = self.judged.borrow();
@@ -3504,7 +3530,7 @@ impl Tc {
         let (mut ty, mut level) = self.tm_infer(env, head)?;
         let mut pending: Option<(Rc<Type>, Vec<Rc<Term>>)> = None;
         for &(node, arg) in spine.iter().rev() {
-            if self.mode.spellings().is_none() {
+            if !self.mode.spells_elims() {
                 let pi = match &pending {
                     Some((base, _)) => Some(Rc::clone(base)),
                     None => match &ty {

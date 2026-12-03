@@ -230,8 +230,11 @@ An `owned fn` reads standard input and writes standard output through `io::read`
   io::World` is a capability threaded through each call, so two equal calls are two terms and an
   unused answer is not dropped (the reflector sees `let`s substituted,
   `issues/owned-reflector-let-sharing.md`); it reflects each call once, keyed by its text. `World` is
-  a byte sequence, an empty buffer at run time, because a lifted loop cannot carry a `&mut` word
-  (`issues/owned-mut-word-loop-state.md`). A count is tested with a `Bool` (`k.eq_bit(0)`): an `if` on
+  `linux_world`'s `Io`, so `io::read` and `io::write` mean the call put to a world (a test runs an
+  `owned fn` on `Io::of(World::piped(..))` and reads `Io::sent`). The reflector checks the world as
+  an exclusive loan like any written parameter, then erases it from the published program
+  (`erase_world` in owned.hthr: its parameters, the arguments and holders that pass it, their
+  write-backs), so a compiled function passes it in no register or stack word. A count is tested with a `Bool` (`k.eq_bit(0)`): an `if` on
   a proposition sees the call's pure answer, which the reflector refuses
   (`issues/owned-io-if-prop-sees-pure-answer.md`).
 - **Checking.** A read's buffer is an exclusive loan (written), a write's a shared one (read);
@@ -248,13 +251,13 @@ An `owned fn` reads standard input and writes standard output through `io::read`
 - **What is proved.** The bytes level runs a world statement against an `Io`; nothing ties
   `io::read`'s pure body to the compiled program's I/O (`issues/owned-io-level2-world.md`). A
   compiled I/O program's guarantee is its `compile-owned` certificate
-  (docs/native/owned-native-cli.md §6); a looping filter's certificate is past the kernel's budget
-  today (`issues/compile-owned-certificate-fuel.md`).
-- **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`), run as ELFs on
+  (docs/native/owned-native-cli.md §6), staged a routine and a part at a time so the looping
+  filters certify too (§2 there).
+- **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`, `wc_c`), run as ELFs on
   real pipes by crates/cli/tests/native_owned.rs, and lib/_tests/lang/ownership/io_tests.hthr (the
   same at the bytes level against `World::piped`). Not yet: a `&mut` helper called once per use of its result
   (`issues/owned-callees-not-in-program.md`),
-  `wc -c` (`issues/owned-io-wc-c.md`), allocation (`issues/owned-io-fresh-buffers.md`) and
+  a loop inside another's pass that reads outer words after it (`issues/owned-nested-loop-pass-words.md`), allocation (`issues/owned-io-fresh-buffers.md`) and
   `argc`/`argv` (`issues/owned-io-argv.md`). Reflector limits met on the way:
   `issues/owned-conditional-write-then-use.md`, `issues/owned-steps-loop-captures.md`.
 

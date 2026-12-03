@@ -2740,7 +2740,7 @@ pub(crate) fn apply_local_ty_rc(ty: &Rc<Type>, delta: &LocalSubst) -> Rc<Type> {
 /// `ty.apply_local(&LocalSubst::id(ctx).shift_local(by).extended(args...))` on
 /// an `Rc<Type>`, preserving node identity when untouched at the root and
 /// avoiding constructing `LocalSubst::id(ctx)`.
-pub(crate) fn inst_local_ty_rc(
+pub fn inst_local_ty_rc(
     ty: &Rc<Type>,
     ctx: impl Into<CtxShape>,
     by: u32,
@@ -2752,7 +2752,7 @@ pub(crate) fn inst_local_ty_rc(
 }
 
 /// Owned-`Type` counterpart of [`inst_local_ty_rc`].
-pub(crate) fn inst_local_ty(
+pub fn inst_local_ty(
     ty: &Type,
     ctx: impl Into<CtxShape>,
     by: u32,
@@ -3087,6 +3087,115 @@ pub fn global_var_bound_tm(t: &Rc<Term>) -> u32 {
 /// [`global_var_bound_tm`] for a type.
 pub fn global_var_bound_ty(t: &Rc<Type>) -> u32 {
     bounds::global_bound_type(t)
+}
+
+/// Read-only DAG walk collecting every absolute Ψ position referenced free by
+/// `t` in a global scope of length `scope` (constants at their position, free
+/// global variables at `scope - 1 - index`).
+///
+/// Unlike [`Term::reindex_global`], this skips already-visited shared `Rc`
+/// nodes keyed only on `(ptr, at.global)` — and on `ptr` alone whenever
+/// `global_bound == 0` — so a shared type/term occurring across many local or
+/// universe binder depths is scanned once, with zero syntax allocation.
+struct GlobalPositions {
+    scope: usize,
+    found: crate::value::PtrMap<usize, ()>,
+    visited_const: crate::value::PtrMap<usize, ()>,
+    visited_open: crate::value::PtrMap<(usize, u32), ()>,
+    changes: Changes,
+}
+
+impl GlobalPositions {
+    #[inline]
+    fn see(&mut self, v: GlobalVar, at: Depths) {
+        let pos = match v.view() {
+            crate::term::GlobalRef::Var(i) => {
+                if i < at.global {
+                    return;
+                }
+                self.scope.checked_sub(1 + (i - at.global) as usize)
+            }
+            crate::term::GlobalRef::Const(p) => Some(p as usize),
+        };
+        if let Some(p) = pos {
+            self.found.insert(p, ());
+        }
+    }
+}
+
+impl Mapper for GlobalPositions {
+    const LOCAL_OP: bool = false;
+    const NAME: &'static str = "global_positions";
+    const VERIFY_SKIPS: bool = false;
+
+    fn changes(&mut self) -> &mut Changes {
+        &mut self.changes
+    }
+
+    fn global_ty(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Type>> {
+        self.see(var, at);
+        None
+    }
+
+    fn global_tm(&mut self, var: GlobalVar, _subst: &LocalSubst, at: Depths) -> Option<Reference<Term>> {
+        self.see(var, at);
+        None
+    }
+
+    fn ctx_base(&mut self, base: CtxBase, at: Depths) -> Option<(CtxBase, CtxEntries)> {
+        if let CtxBase::Var(g) = base {
+            self.see(g, at);
+        }
+        None
+    }
+
+    fn tail(&mut self, tail: SubstTail, at: Depths) -> Option<(SubstTail, Vec<Rc<Term>>)> {
+        if let SubstTail::Wk { ctx_var, .. } = tail {
+            self.see(ctx_var, at);
+        }
+        None
+    }
+
+    fn skip_ty(&mut self, t: &Rc<Type>, at: Depths) -> bool {
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if bounds::global_bound_type(t) == 0 {
+            self.visited_const.insert(ptr, ()).is_some()
+        } else {
+            self.visited_open.insert((ptr, at.global), ()).is_some()
+        }
+    }
+
+    fn skip_tm(&mut self, t: &Rc<Term>, at: Depths) -> bool {
+        if Rc::strong_count(t) <= 1 {
+            return false;
+        }
+        let ptr = Rc::as_ptr(t) as usize;
+        if bounds::global_bound_term(t) == 0 {
+            self.visited_const.insert(ptr, ()).is_some()
+        } else {
+            self.visited_open.insert((ptr, at.global), ()).is_some()
+        }
+    }
+}
+
+/// Sorted, deduplicated absolute Ψ positions referenced free by `t` in a global
+/// context of length `scope`.
+pub fn global_positions_tm(t: &Term, scope: usize) -> Vec<usize> {
+    let mut m = GlobalPositions {
+        scope,
+        found: crate::value::PtrMap::default(),
+        visited_const: crate::value::PtrMap::default(),
+        visited_open: crate::value::PtrMap::default(),
+        changes: Changes::default(),
+    };
+    let _ = map_term_opt(t, &mut m, Depths::default());
+    debug_assert_eq!(m.changes, Changes::default());
+    let mut out: Vec<usize> = m.found.into_keys().collect();
+    out.sort_unstable();
+    out
 }
 
 /// Number of innermost local binders unused by `t` (`u32::MAX` if locally
@@ -3463,6 +3572,46 @@ mod tests {
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| Some(i * 10))), Some(t(0, 10)));
         assert_eq!(t(0, 1).reindex_global(&mut |r| r.map_var(|i| (i == 0).then_some(5))), None);
     }
+
+    #[test]
+    fn global_positions_tm_matches_reindex_global_across_shared_dags_and_binders() {
+        let empty = LocalSubst { tail: SubstTail::Empty, terms: vec![] };
+        let c2 = rt(Term::GlobalTm { var: GlobalVar::constant(2), subst: empty.clone() });
+        let c5 = rt(Term::GlobalTm { var: GlobalVar::constant(5), subst: empty.clone() });
+        let v0 = rt(Term::GlobalTm { var: GlobalVar::index(0), subst: empty.clone() });
+        let v1 = rt(Term::GlobalTm { var: GlobalVar::index(1), subst: empty });
+        // Shared const-only DAG appearing under multiple local depths.
+        let shared_const = rt(Term::AppAt { fun: Rc::clone(&c2), arg: Rc::clone(&c5) });
+        // Shared open DAG appearing both outside and inside a global binder (`CtxLam`).
+        let shared_open = rt(Term::AppAt { fun: Rc::clone(&v0), arg: Rc::clone(&v1) });
+        let under_local = rt(Term::Lam {
+            dom_level: Level::Zero,
+            cod_level: Level::Zero,
+            dom: Rc::new(Type::Nat),
+            body: Rc::clone(&shared_const),
+        });
+        let under_global = rt(Term::CtxLam {
+            level: Level::Zero,
+            body: Rc::clone(&shared_open),
+        });
+        let root = Term::AppAt {
+            fun: rt(Term::AppAt { fun: Rc::clone(&shared_const), arg: under_local }),
+            arg: rt(Term::AppAt { fun: Rc::clone(&shared_open), arg: under_global }),
+        };
+        let scope: usize = 10;
+        let mut expected = std::collections::BTreeSet::new();
+        let _ = root.reindex_global(&mut |r| {
+            let pos = match r {
+                crate::term::GlobalRef::Var(i) => scope.checked_sub(1 + i as usize),
+                crate::term::GlobalRef::Const(p) => Some(p as usize),
+            };
+            expected.extend(pos);
+            Some(r)
+        });
+        let expected: Vec<usize> = expected.into_iter().collect();
+        assert_eq!(global_positions_tm(&root, scope), expected);
+        assert_eq!(expected, vec![2, 5, 8, 9]);
+    }
 }
 
 // -- restoring a value's identity (issues/elaborated-let-sharing-lost.md) --------
@@ -3628,7 +3777,6 @@ struct RebuildChecked<'a> {
     /// application and as projections without annotations.
     all: bool,
     replaced: u64,
-    seen: u64,
     changes: Changes,
     /// Shared-node memo, enabled whenever `spelled` contains no `None`
     /// (ambiguous shared node that must be split into distinct `Rc`s).
@@ -3656,7 +3804,6 @@ impl Mapper for RebuildChecked<'_> {
             if !crate::term::vec_lit_in_range(*width, *bits) {
                 return None;
             }
-            self.seen += 1;
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let (zero, one) = (sub_tm(zero, self, at), sub_tm(one, self, at));
@@ -3666,7 +3813,6 @@ impl Mapper for RebuildChecked<'_> {
         // deep as the literal is long, which a reader of components asks for.
         if let Term::VecItems { level, elem, items, from } = &**t {
             let live = crate::term::vec_items_live(items, *from)?;
-            self.seen += 1;
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let live: Vec<Rc<Term>> = live.iter().map(|item| sub_tm(item, self, at)).collect();
@@ -3684,7 +3830,6 @@ impl Mapper for RebuildChecked<'_> {
         {
             return None;
         }
-        self.seen += 1;
         let key = (Rc::as_ptr(t) as usize, self.base + at.local);
         let Some(spelled) = self.spelled.get(&key)?.clone() else {
             // Viewed at two formers: the node is shared between places
@@ -3753,28 +3898,11 @@ pub(crate) fn rebuild_checked_spellings(
         base,
         all,
         replaced: 0,
-        seen: 0,
         changes: Changes::default(),
         memo: (!has_splits).then(NodeMemo::default),
     };
     let out = sub_tm(t, &mut m, Depths::default());
     (out, m.replaced)
-}
-
-/// How many checked spellings `t` holds, anywhere.
-pub(crate) fn count_checked_spellings(t: &Rc<Term>, all: bool) -> u64 {
-    let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked {
-        spelled: &empty,
-        base: 0,
-        all,
-        replaced: 0,
-        seen: 0,
-        changes: Changes::default(),
-        memo: Some(NodeMemo::default()),
-    };
-    let _ = sub_tm(t, &mut m, Depths::default());
-    m.seen
 }
 
 /// [`rebuild_checked_spellings`] over a type.
@@ -3790,7 +3918,6 @@ pub(crate) fn rebuild_checked_spellings_ty(
         base,
         all,
         replaced: 0,
-        seen: 0,
         changes: Changes::default(),
         memo: (!has_splits).then(NodeMemo::default),
     };
@@ -3798,31 +3925,178 @@ pub(crate) fn rebuild_checked_spellings_ty(
     (out, m.replaced)
 }
 
-/// [`count_checked_spellings`] over a type.
-pub(crate) fn count_checked_spellings_ty(t: &Rc<Type>, all: bool) -> u64 {
-    let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked {
-        spelled: &empty,
-        base: 0,
-        all,
-        replaced: 0,
-        seen: 0,
-        changes: Changes::default(),
-        memo: Some(NodeMemo::default()),
+/// Iterative, pointer-deduplicated scan for whether any node reachable from
+/// the worklist holds a checked spelling (or packed vector literal) that
+/// [`RebuildChecked`] would rewrite. Generated from `shape.rs` so no child is
+/// missed, short-circuits on the first match, and visits each shared `Rc` at
+/// most once regardless of binder depth.
+macro_rules! scan_field {
+    ($scan:ident, $f:ident, ty $([$u:expr, $g:expr, $l:expr])?) => { $scan.push_ty($f); };
+    ($scan:ident, $f:ident, other_ty) => { $scan.push_ty($f); };
+    ($scan:ident, $f:ident, opt_ty) => { if let Some(ty) = $f { $scan.push_ty(ty); } };
+    ($scan:ident, $f:ident, tm $([$u:expr, $g:expr, $l:expr])?) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, spine) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, other_tm) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, other_ctx) => {
+        for e in &$f.entries {
+            $scan.push_ty(&e.ty);
+        }
     };
-    let _ = sub_ty(t, &mut m, Depths::default());
-    m.seen
+    ($scan:ident, $f:ident, iwf_sig) => {
+        $scan.push_ty(&$f.idx);
+        $scan.push_ty(&$f.shape);
+        $scan.push_tm(&$f.arity);
+        $scan.push_tm(&$f.out);
+        $scan.push_tm(&$f.child);
+    };
+    ($scan:ident, $f:ident, m_sig) => {
+        $scan.push_ty(&$f.idx);
+        $scan.push_ty(&$f.shape);
+        $scan.push_ty(&$f.pos);
+        $scan.push_tm(&$f.next);
+    };
+    ($scan:ident, $f:ident, motives) => {
+        $scan.push_ty(&$f.ty_motive);
+        $scan.push_ty(&$f.tm_motive);
+    };
+    ($scan:ident, $f:ident, branches) => {
+        for br in rec::branch_terms($f) {
+            $scan.push_tm(br);
+        }
+    };
+    ($scan:ident, $f:ident, lv) => { let _ = $f; };
+    ($scan:ident, $f:ident, lv_under[$u:expr]) => { let _ = $f; };
+    ($scan:ident, $f:ident, levels) => { let _ = $f; };
+    ($scan:ident, $f:ident, copy) => { let _ = $f; };
+}
+
+macro_rules! scan_match {
+    (
+        $Enum:ident, $val:ident, $scan:ident, { $($extra:tt)* }
+        @shape
+        $( $Variant:ident { $( $field:ident : $kind:ident $( [ $($arg:expr),* ] )? ),* $(,)? } )*
+    ) => {
+        match $val {
+            $($extra)*
+            $(
+                $Enum::$Variant { $( $field ),* } => {
+                    $( scan_field!($scan, $field, $kind $( [ $($arg),* ] )? ); )*
+                }
+            )*
+        }
+    };
+}
+
+struct SpellingScan<'a> {
+    all: bool,
+    seen_ty: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    seen_tm: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    todo_ty: Vec<&'a Rc<Type>>,
+    todo_tm: Vec<&'a Rc<Term>>,
+}
+
+impl<'a> SpellingScan<'a> {
+    fn new(all: bool) -> Self {
+        Self {
+            all,
+            seen_ty: Default::default(),
+            seen_tm: Default::default(),
+            todo_ty: Vec::new(),
+            todo_tm: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push_ty(&mut self, t: &'a Rc<Type>) {
+        if self.seen_ty.insert(Rc::as_ptr(t) as usize) {
+            self.todo_ty.push(t);
+        }
+    }
+
+    #[inline]
+    fn push_tm(&mut self, t: &'a Rc<Term>) {
+        if self.seen_tm.insert(Rc::as_ptr(t) as usize) {
+            self.todo_tm.push(t);
+        }
+    }
+
+    fn run(&mut self) -> bool {
+        loop {
+            if let Some(t) = self.todo_tm.pop() {
+                match &**t {
+                    Term::PairAt { .. } | Term::InlAt { .. } | Term::InrAt { .. } => return true,
+                    Term::FstAt { .. } | Term::SndAt { .. } | Term::AppAt { .. } if self.all => return true,
+                    Term::VecLit { width, bits, .. } if crate::term::vec_lit_in_range(*width, *bits) => {
+                        return true;
+                    }
+                    Term::VecItems { items, from, .. }
+                        if crate::term::vec_items_live(items, *from).is_some() =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+                let val: &'a Term = t;
+                crate::shape::term_shape!(scan_match! { Term, val, self, {
+                    Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                    Term::Succ(n) => self.push_tm(n),
+                    Term::BoxTy(ty) => self.push_ty(ty),
+                    Term::BoxTm(tm) => self.push_tm(tm),
+                    Term::GlobalTm { subst, .. } => {
+                        for arg in &subst.terms {
+                            self.push_tm(arg);
+                        }
+                    }
+                    Term::VecItems { elem, items, from, .. } => {
+                        self.push_ty(elem);
+                        if let Some(live) = items.get(*from as usize..) {
+                            for item in live {
+                                self.push_tm(item);
+                            }
+                        }
+                    }
+                } });
+            } else if let Some(t) = self.todo_ty.pop() {
+                let val: &'a Type = t;
+                crate::shape::type_shape!(scan_match! { Type, val, self, {
+                    Type::Nat | Type::Ty(_) => {}
+                    Type::GlobalTy { subst, .. } => {
+                        for arg in &subst.terms {
+                            self.push_tm(arg);
+                        }
+                    }
+                } });
+            } else {
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether `t` holds any checked spelling (all forms if `all`, or introductions
+/// and packed vector literals only if `!all`).
+pub(crate) fn has_checked_spelling(t: &Rc<Term>, all: bool) -> bool {
+    let mut scan = SpellingScan::new(all);
+    scan.push_tm(t);
+    scan.run()
+}
+
+/// [`has_checked_spelling`] over a type.
+pub(crate) fn has_checked_spelling_ty(t: &Rc<Type>, all: bool) -> bool {
+    let mut scan = SpellingScan::new(all);
+    scan.push_ty(t);
+    scan.run()
 }
 
 /// Whether `t` holds a checked spelling anywhere — the cheap question a caller
 /// asks before paying for [`crate::typing::spell_checked_in_code`].
 pub fn holds_checked_spelling(t: &Rc<Term>) -> bool {
-    count_checked_spellings(t, true) > 0
+    has_checked_spelling(t, true)
 }
 
 /// [`holds_checked_spelling`] over a type.
 pub fn holds_checked_spelling_ty(t: &Rc<Type>) -> bool {
-    count_checked_spellings_ty(t, true) > 0
+    has_checked_spelling_ty(t, true)
 }
 
 /// 1 + the largest free local de Bruijn index of `t` (0 when it is locally

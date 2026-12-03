@@ -268,10 +268,12 @@ fn going2(r: level2::Ran(tys())) → Bool { match r { Going(_) => True, Done(_) 
 
 fn goingb(r: x86_64_call_contract::Ran<x86_64_call_contract::Answer>) → Bool { match r { Going(_) => True, Done(_) => False, Exited(_, _) => False, Stuck(_) => False } }
 
-// One fuel short of the loop's last turn, both are going: the fuels meet
-// exactly here, since the loop calls nothing (§25 on fuel).
+// One fuel short of level 2's last turn, level 2 is going while the bytes
+// level is done: the loop is inlined in its caller, so the call costs the
+// bytes level no fuel, and the bytes level's run is done wherever level
+// 2's is (`placement_sound` asks no more; §25 on fuel).
 theorem nl_going(): Pair(going2(run2(nl_fns(), nl_world(), 6, 1, [obj(0), word(6)], heap1(text()))), goingb(runb(nl_fns(), none_written(), 6, 1, [obj(0), word(6)], heap1(text()))))
-    = Pair(True, True) { refl }
+    = Pair(True, False) { refl }
 
 // ---------------------------------------------------------------------------
 // 2. copy_window: a function that lends a window to write
@@ -633,7 +635,7 @@ fn after_death() → Option<level2::Heap(tys())> {
     }
 }
 
-theorem death_breaks_rel(): Pair((Death(whole(Arg(0)))).place(tys(), PCx(strs(), sigs_of(Nil), no_prim()), PEnv(1, [owner_slot()]), 2).is_some(),
+theorem death_breaks_rel(): Pair((Death(whole(Arg(0)))).place(tys(), PCx(strs(), sigs_of(Nil), no_prim(), λ _ => Plain), PEnv(1, [owner_slot()]), 2).is_some(),
         Pair(value_lower(tys(), strs(), ident(), heap1(text()), obj(0)).is_some(), after_death().map(λ (h: level2::Heap(tys())) => value_lower(tys(), strs(), ident(), h, obj(0)).is_some())))
     = Pair(True, Pair(True, Some(False))) { refl }
 
@@ -684,9 +686,14 @@ fn kept_written_f() → Func {
         Join(TLt(Arg(0), Arg(0)), Jump([Arg(0)]), seq([Stmt::Lit(WBits(64), 5), Stmt::Write(whole(Arg(0)), Loc(0))], Ret([Arg(0)])), Ret([Arg(0)])))
 }
 
+// Its caller, which the loop is inlined in.
+fn kept_written_call() → Func { Func(Sig([word_p()], [word_r()]), seq([Stmt::Call(0, [Arg(0)], 1)], Ret([Loc(0)]))) }
+
+fn kept_written_fns() → List<Func> { [kept_written_f(), kept_written_call()] }
+
 theorem kept_parameter_as_written(): Pair(why([kept_written_f()], 0),
-        Pair(l2_seen([kept_written_f()], 0, run2([kept_written_f()], λ _ _ => Nil, 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words),
-            b_seen(runb([kept_written_f()], none_written(), 3, 0, [word(2)], Nil)).and_then(λ (s: Seen) => s.words)))
+        Pair(l2_seen(kept_written_fns(), 1, run2(kept_written_fns(), λ _ _ => Nil, 4, 1, [word(2)], Nil)).and_then(λ (s: Seen) => s.words),
+            b_seen(runb(kept_written_fns(), none_written(), 4, 1, [word(2)], Nil)).and_then(λ (s: Seen) => s.words)))
     = Pair(None, Pair(Some([x86_64_call_contract::Word(BitVec::ofNat(5))]), Some([x86_64_call_contract::Word(BitVec::ofNat(5))]))) { refl }
 
 // P7: an index into elements wider than a byte is scaled by the size's
@@ -709,8 +716,11 @@ fn loop_view_f() → Func {
         seq([View(whole(Arg(0)), Reading)], Join(TLt(Arg(1), Arg(1)), Jump([Arg(0), Arg(1)]), Ret([Loc(0)]), Ret([Loc(0)]))))
 }
 
+// Its caller: the loop is placed where it is inlined.
+fn loop_view_call() → Func { Func(Sig([rd(0), word_p()], [Result(buf_s(), OView(0, Nil))]), seq([Stmt::Call(0, [Arg(0), Arg(1)], 1)], Ret([Loc(0)]))) }
+
 theorem loop_view_outside(): Pair(why([loop_view_f()], 0), Pair((loop_view_f()).fragment(tys(), strs(), sigs_of([loop_view_f()]), prim_or_past(no_prim(), 1)),
-        (placed([loop_view_f()])).is_some()))
+        (placed([loop_view_f(), loop_view_call()])).is_some()))
     = Pair(None, Pair(False, False)) { refl }
 
 // C2 (`PlaceComplete`): a view of a word is checked, but `place` gives a
@@ -848,7 +858,7 @@ theorem rec_views_checked(): Pair(why_r(rec_fns(), 0), why_r(rec_fns(), 1)) = Pa
 theorem rec_views_in_fragment(): rec_fns().map(λ (f: Func) => f.fragment(tysr(), strsr(), sigs_r(rec_fns()), prim_or_past(no_prim(), 2))) = [True, True] { refl }
 
 // The view's slot is the record's reference alone.
-theorem rec_view_slot_one(): (Stmt::View(whole(Arg(0)), Reading)).place(tysr(), PCx(strsr(), sigs_r(rec_fns()), no_prim()), PEnv(1, [PSlot(pt_s(), [ref_id(0)])]), 1)
+theorem rec_view_slot_one(): (Stmt::View(whole(Arg(0)), Reading)).place(tysr(), PCx(strsr(), sigs_r(rec_fns()), no_prim(), λ _ => Plain), PEnv(1, [PSlot(pt_s(), [ref_id(0)])]), 1)
     .map(λ (o: SOut) => o.env.vars) = Some([PSlot(pt_s(), [ref_id(0)]), PSlot(pt_s(), [ref_id(0)])]) { refl }
 
 fn pt(a, b: Nat) → Dyn(tysr()) { Dyn(pt_s(), Pair(BitVec::ofNat(a), BitVec::ofNat(b))) }

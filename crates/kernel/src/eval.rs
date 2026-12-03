@@ -312,6 +312,10 @@ pub struct Eval<'a, 'v> {
     /// the replays are gone. Off by default: opaque evaluation is what the
     /// δ-lazy rendezvous in conversion needs (see `step_elim`).
     transparent: bool,
+    /// `conv::Env::scope_id` for the active `Γ` branch (`0` outside conversion),
+    /// scoping `ValueArena::tm_syn` so shared-DAG closures never alias across
+    /// unrelated binder branches.
+    scope_id: u64,
     /// Work done, for `crate::stats` (`docs/infrastructure/instrumentation-design.md` §2).
     /// Plain fields rather than thread-locals: the fuel decrement is the
     /// kernel's hottest line and a counter beside `fuel` costs what `fuel -=
@@ -372,6 +376,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             owned_elims,
             depth: 0,
             transparent: false,
+            scope_id: 0,
             steps: 0,
             delta_steps: 0,
             drives: 0,
@@ -389,6 +394,10 @@ impl<'a, 'v> Eval<'a, 'v> {
     /// (`conv/dom/values.rs`), and the two interleave on one native stack.
     pub fn reserve_depth(&mut self, frames: u32) {
         self.depth = frames;
+    }
+
+    pub(crate) fn set_scope(&mut self, scope_id: u64) {
+        self.scope_id = scope_id;
     }
 
     fn vclo(&self, value: &'v Val<'v>) -> &'v TmClo<'v> {
@@ -917,7 +926,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             self.arena.ty(TyClo::new(*env, Rc::clone(body)))
         };
         let tclo = |env: &Env<'v>, body: &Rc<Term>| {
-            self.arena.tm(TmClo::syn(*env, Rc::clone(body)))
+            self.arena.tm_syn(self.scope_id, *env, body)
         };
         let v = match t {
             Type::Nat => VTy::Nat,
@@ -1458,7 +1467,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                 };
                 if let Val::Lam { body, .. } = f {
                     self.spend()?;
-                    let arg = self.arena.tm(TmClo::syn(*env, Rc::clone(arg)));
+                    let arg = self.arena.tm_arg(self.scope_id, *env, arg);
                     return Ok(Work::Apply1(*body, arg));
                 }
                 let e = self.elim_of(t, env);
@@ -1650,7 +1659,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             self.arena.ty(TyClo::new(*env, Rc::clone(body)))
         };
         let tclo = |env: &Env<'v>, body: &Rc<Term>| {
-            self.arena.tm(TmClo::syn(*env, Rc::clone(body)))
+            self.arena.tm_syn(self.scope_id, *env, body)
         };
         let v = match t {
 
@@ -1935,7 +1944,7 @@ impl<'a, 'v> Eval<'a, 'v> {
             self.arena.ty(TyClo::new(*env, Rc::clone(body)))
         };
         let tclo = |env: &Env<'v>, body: &Rc<Term>| {
-            self.arena.tm(TmClo::syn(*env, Rc::clone(body)))
+            self.arena.tm_syn(self.scope_id, *env, body)
         };
         match t {
             Term::App { dom_level, cod_level, dom, cod, arg, .. } => {
@@ -1946,14 +1955,14 @@ impl<'a, 'v> Eval<'a, 'v> {
                         dom: yclo(env, dom),
                         cod: yclo(env, cod),
                     }),
-                    arg: tclo(env, arg),
+                    arg: self.arena.tm_arg(self.scope_id, *env, arg),
                 };
                 e
             }
             // app@ stores no Π, and the evaluator does not view the head's
             // type to invent one (docs/elaborator/app-by-head-type-design.md §5).
             Term::AppAt { arg, .. } => {
-                Elim::App { ann: None, arg: tclo(env, arg) }
+                Elim::App { ann: None, arg: self.arena.tm_arg(self.scope_id, *env, arg) }
             }
             Term::UApp { levels, .. } => {
                 Elim::UApp { levels: levels.clone() }

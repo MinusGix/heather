@@ -94,19 +94,26 @@ fn marked_lists_are_the_loaders_closures() {
                 None => (&words[..], &[][..]),
             };
             let want = closure(&lib, &lib_files, roots, minus, as_loaded);
-            // The entries: `("name", include_str!("rel")),`, one a line.
+            // The entries: `("name", "lib/…/name.hthr"),` for `as-loaded`
+            // manifests (loaded at run time, no `include_str!`), or
+            // `("name", include_str!("rel")),` for embedded test fixtures.
             let mut have = Vec::new();
             for entry in lines[i + 2..].iter().take_while(|l| l.trim() != "];") {
                 let entry = entry.trim();
                 let name = entry.split('"').nth(1).unwrap_or_default().to_string();
-                let rel = entry.split("include_str!(\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or_default();
-                let path = file.parent().unwrap().join(rel).canonicalize().ok();
-                // An `as-loaded` entry also names its file from the repo
-                // root, which must be the file it includes.
-                if as_loaded {
+                let path = if as_loaded {
+                    assert!(
+                        !entry.contains("include_str!"),
+                        "{}:{}: `as-loaded` manifest entry for `{name}` must not use `include_str!`",
+                        file.display(),
+                        i + 1
+                    );
                     let at = entry.split('"').nth(3).unwrap_or_default();
-                    assert_eq!(root.join(at).canonicalize().ok(), path, "{}:{}: `{name}` names {at}", file.display(), i + 1);
-                }
+                    root.join(at).canonicalize().ok()
+                } else {
+                    let rel = entry.split("include_str!(\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or_default();
+                    file.parent().unwrap().join(rel).canonicalize().ok()
+                };
                 have.push((name, path));
             }
             let want: Vec<(String, Option<PathBuf>)> =

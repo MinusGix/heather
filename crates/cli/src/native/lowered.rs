@@ -12,7 +12,7 @@
 /// Statements and nodes a printed subtree holds before it is a definition.
 const LIMIT: usize = 48;
 
-pub(super) struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     pub numbers: &'a [u64],
     pub at: usize,
 }
