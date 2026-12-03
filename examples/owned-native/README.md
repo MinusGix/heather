@@ -47,7 +47,8 @@ they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
 
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
-`docs/native/owned-native-cli.md` §6): `echo_once`, `cat` and `untab`.
+`docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
+`wc_c` (`wc -c`).
 
 ```sh
 heather compile-owned examples/owned-native/filters.hthr cat --elf cat \

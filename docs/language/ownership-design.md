@@ -253,11 +253,11 @@ An `owned fn` reads standard input and writes standard output through `io::read`
   compiled I/O program's guarantee is its `compile-owned` certificate
   (docs/native/owned-native-cli.md §6); a looping filter's certificate is past the kernel's budget
   today (`issues/compile-owned-certificate-fuel.md`).
-- **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`), run as ELFs on
+- **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`, `wc_c`), run as ELFs on
   real pipes by crates/cli/tests/native_owned.rs, and lib/_tests/lang/ownership/io_tests.hthr (the
   same at the bytes level against `World::piped`). Not yet: a `&mut` helper called once per use of its result
   (`issues/owned-callees-not-in-program.md`),
-  `wc -c` (`issues/owned-io-wc-c.md`), allocation (`issues/owned-io-fresh-buffers.md`) and
+  a loop inside another's pass that reads outer words after it (`issues/owned-nested-loop-pass-words.md`), allocation (`issues/owned-io-fresh-buffers.md`) and
   `argc`/`argv` (`issues/owned-io-argv.md`). Reflector limits met on the way:
   `issues/owned-conditional-write-then-use.md`, `issues/owned-steps-loop-captures.md`.
 

@@ -230,7 +230,7 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096 --n
   (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
   its count, so an answer past it is an errno, negated.
 - **Certificates.** `echo_once` (straight-line) is certified as in §2.
-  `cat` and `untab` loop, and their certificates run out of kernel fuel at
+  `cat`, `untab` and `wc_c` loop, and their certificates run out of kernel fuel at
   `<p>_lowered` (`issues/compile-owned-certificate-fuel.md`), so they
   are built `--no-certify`: their bytes are the untrusted evaluator's
   reading of the same placement, plan and lowering. Nothing in either
@@ -240,8 +240,9 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096 --n
   or read its `argc`/`argv` (`issues/owned-io-argv.md`). A helper `owned fn`
   that writes the buffer is reflected once per use of its result, so it can
   run twice (`issues/owned-callees-not-in-program.md`): `untab` works a byte
-  at a time instead. `wc -c` is blocked on reflector and planner limits
-  (`issues/owned-io-wc-c.md`).
+  at a time instead. A loop inside another loop's pass loses the outer
+  words it does not carry (`issues/owned-nested-loop-pass-words.md`):
+  `wc_c` (`wc -c`) writes its digits with three loops in a row.
 
 `crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
 pipes bytes through each ELF and checks its standard output byte for

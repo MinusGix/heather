@@ -365,7 +365,7 @@ fn owned_kernels_refusals_name_their_reason() {
 
 // The I/O filters as Linux programs: real standard input piped in, the
 // exact bytes on standard output and the exit status checked. `echo_once`
-// is certified; `cat` and `untab` loop, and their certificates outrun the
+// is certified; `cat`, `untab` and `wc_c` loop, and their certificates outrun the
 // kernel's budget today (issues/compile-owned-certificate-fuel.md), so
 // they are built `--no-certify` (the same lowering, read by the untrusted
 // evaluator).
@@ -397,5 +397,19 @@ fn owned_filters_read_stdin_and_write_stdout() {
     let input = noise(5_000);
     let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
     assert_eq!(run_piped(&untab, &input, None), (Some(0), want));
+
+    // `wc -c`: three loops in a row, the count's digits written into the
+    // buffer the reads took.
+    let wc = path("wc_c");
+    compiled_in(FILTERS, "wc_c", &["--elf", wc.to_str().unwrap(), "--arg", "zeros:4096"], true);
+    assert_eq!(run_piped(&wc, b"hello world\n", None), (Some(0), b"12\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"", None), (Some(0), b"0\n".to_vec()));
+    assert_eq!(run_piped(&wc, b"x", None), (Some(0), b"1\n".to_vec()));
+    // Several reads (4096 bytes at most each); 10, 100, … end in zeros.
+    for n in [10, 100, 4096, 4097, 100_000, 1_234_567] {
+        assert_eq!(run_piped(&wc, &noise(n), None), (Some(0), format!("{n}\n").into_bytes()), "{n} bytes");
+    }
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(run_piped(&wc, b"abc", Some(full)).0, Some(1));
     std::fs::remove_dir_all(dir).unwrap();
 }

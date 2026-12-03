@@ -738,7 +738,14 @@ fn source_params(src: &str, name: &str) -> Option<Vec<String>> {
         }
         pieces.last_mut().unwrap().push(c);
     }
-    let names: Vec<String> = pieces.iter().map(|piece| {
+    // The world (`io::World`, `&mut io::World`) is erased from the program
+    // (owned.hthr's `erase_world`), so it names no parameter here.
+    let is_world = |piece: &str| {
+        let ty = piece.split_once(':').map(|(_, t)| t.trim()).unwrap_or("");
+        let ty = ty.strip_prefix("&mut ").unwrap_or(ty).trim();
+        ty == "io::World" || ty == "World"
+    };
+    let names: Vec<String> = pieces.iter().filter(|piece| !is_world(piece)).map(|piece| {
         let piece = piece.trim();
         let piece = piece.strip_prefix("move ").or_else(|| piece.strip_prefix("mut ")).unwrap_or(piece);
         piece.split(':').next().unwrap_or("").trim().to_string()
@@ -754,6 +761,8 @@ mod tests {
     fn parameter_names_are_read_off_the_source() {
         let src = "owned fn ident_end(text: List<u8>, n, start: u64) → u64 {\n}\nowned fn f(dst: &mut List<u64>, move xs: Map<u8, u8>) {}\n";
         assert_eq!(source_params(src, "ident_end"), Some(vec!["text".into(), "n".into(), "start".into()]));
+        let io = "owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {\n}\n";
+        assert_eq!(source_params(io, "wc_c"), Some(vec!["buf".into()]));
         assert_eq!(source_params(src, "f"), Some(vec!["dst".into(), "xs".into()]));
         assert_eq!(source_params(src, "end"), None);
     }
