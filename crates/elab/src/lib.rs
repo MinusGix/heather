@@ -1917,7 +1917,11 @@ fn slice_names(file: &heather_syntax::File, idx: usize, plan: &ItemPlan) -> Vec<
 
 fn slice_source(file: &heather_syntax::File, src: &str, idx: usize, plan: &ItemPlan) -> String {
     let span_of = |i: usize| lint::item_span(&file.items[i]);
-    match plan.in_group.get(&idx) {
+    // The item's name(s) first: an item the module's lowering generated
+    // (`f#ret`, `return_tuples`) may carry a span that does not spell its
+    // name, and a renamed declaration must not replay the old one's slice.
+    let names = slice_names(file, idx, plan).join("\n");
+    let text = match plan.in_group.get(&idx) {
         Some(&g) if plan.groups[g][0] == idx => plan.groups[g]
             .iter()
             .map(|&i| {
@@ -1930,7 +1934,8 @@ fn slice_source(file: &heather_syntax::File, src: &str, idx: usize, plan: &ItemP
             let sp = span_of(idx);
             src[sp.start..sp.end].to_string()
         }
-    }
+    };
+    format!("{names}\0{text}")
 }
 
 /// The refusal of a declaration's own name used as a value. A declaration

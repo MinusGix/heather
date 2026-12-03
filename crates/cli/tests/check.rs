@@ -669,6 +669,93 @@ fn an_edited_module_replays_its_unchanged_declarations_from_the_previous_image()
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Check `source` as `name.hthr` in a scratch directory with the cache at
+/// `cache`, `-L` the library's `std` (for a module that imports it).
+fn check_cached(sources: &std::path::Path, cache: &std::path::Path, name: &str, source: &str) -> Output {
+    std::fs::create_dir_all(sources).unwrap();
+    let file = sources.join(format!("{name}.hthr"));
+    std::fs::write(&file, source).unwrap();
+    let std_dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/std");
+    heather(&["check", "-L", std_dir, "--cache-dir", &cache.display().to_string(), &file.display().to_string()])
+}
+
+/// A function with two `&mut` parameters returns a generated record
+/// (`f#ret`, `return_tuples`), an item of its own before the function. Its
+/// slice is keyed by its function's text and name, not by the tuple's (a
+/// flat tuple's text is the bare answer type, `Nat`, the same for any such
+/// function): renamed, the function's record is elaborated again rather
+/// than replayed under the old name
+/// (issues/decl-replay-prefix-generator-stale.md).
+#[test]
+fn an_edited_module_elaborates_a_renamed_functions_return_record_again() {
+    let cache = cache_dir("slice-return-record");
+    let sources = cache_dir("slice-return-record-sources");
+    let module = |f: &str| {
+        format!(
+            "fn swap_add(a: &mut Nat, b: &mut Nat) → Nat {{\n    let t = a;\n    a := b;\n    b := t;\n    a + b\n}}\n\n\
+             fn {f}(a: &mut Nat, b: &mut Nat) → Nat {{ a + b }}\n\n\
+             theorem {f}_value(): {f}(1, 2).value = 3 {{}}\n"
+        )
+    };
+    let first = check_cached(&sources, &cache, "return_record", &module("first"));
+    assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
+    // Before: "unknown type `second#ret`", `first#ret`'s slice replayed.
+    let renamed = check_cached(&sources, &cache, "return_record", &module("second"));
+    assert_eq!(renamed.status.code(), Some(0), "{}", String::from_utf8_lossy(&renamed.stderr));
+    let out = String::from_utf8_lossy(&renamed.stdout).to_string();
+    assert!(out.contains("(cache)") && !out.contains(" 0 declarations replayed after an edit"), "the unchanged `swap_add` and its record replay: {out}");
+    let _ = std::fs::remove_dir_all(sources);
+    let _ = std::fs::remove_dir_all(cache);
+}
+
+/// A prefix generator that reads a sibling declaration (`lookup` and its
+/// value) is run again when that sibling changes: an edit to the sibling
+/// breaks the replayed prefix, so neither the generator's declarations nor
+/// a theorem about them replay from the previous image
+/// (issues/decl-replay-prefix-generator-stale.md).
+#[test]
+fn a_prefix_generator_sees_an_edited_sibling_it_reads() {
+    let cache = cache_dir("slice-generator-sibling");
+    let sources = cache_dir("slice-generator-sibling-sources");
+    let module = |v: u32| {
+        format!(
+            "import logic;\nimport nat;\nimport list;\nimport option;\nimport string;\nimport tactic;\n\n\
+             fn reads_base(name: String) → Tac<List<Decl>> {{\n\
+             \x20   lookup(\"base\").bind(λ c => match c {{\n\
+             \x20       Refused(why) => fail(why, []),\n\
+             \x20       Accepted(b) => as_type(Equation(Expr::App(Global(b), NatLit(0)), Expr::App(Global(b), NatLit(0)))).bind(λ t => match t {{\n\
+             \x20           Refused(why) => fail(why, []),\n\
+             \x20           Accepted(eq) => view(eq).bind(λ v => match v {{\n\
+             \x20               HEq(lhs, _) => whnf(lhs).bind(λ w => match w {{\n\
+             \x20                   Refused(why) => fail(why, []),\n\
+             \x20                   Accepted(h) => infer(NatLit(0)).bind(λ n => match n {{\n\
+             \x20                       Refused(why) => fail(why, []),\n\
+             \x20                       Accepted(nat) => pure([Decl(AsValue, name ++ \"::base\", [], Hd(nat), Hd(h))]),\n\
+             \x20                   }}),\n\
+             \x20               }}),\n\
+             \x20               _ => fail(\"not an equation\", []),\n\
+             \x20           }}),\n\
+             \x20       }}),\n\
+             \x20   }})\n\
+             }}\n\n\
+             fn base(u: Nat) → Nat {{ {v} }}\n\n\
+             reads_base fn user(n: Nat) → Nat {{ n }}\n\n\
+             fn user_base_value() → Nat {{ user::base }}\n\n\
+             theorem user_base(): user_base_value() = {v} {{}}\n"
+        )
+    };
+    let first = check_cached(&sources, &cache, "generator_sibling", &module(1));
+    assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
+    // Only `base` and the theorem's statement change in the text: `user`'s
+    // own text is the same, and its generator must still run again.
+    let edited = check_cached(&sources, &cache, "generator_sibling", &module(2));
+    assert_eq!(edited.status.code(), Some(0), "{}", String::from_utf8_lossy(&edited.stderr));
+    let out = String::from_utf8_lossy(&edited.stdout).to_string();
+    assert!(out.contains("(cache)") && !out.contains(" 0 declarations replayed after an edit"), "the imports and the generator replay: {out}");
+    let _ = std::fs::remove_dir_all(sources);
+    let _ = std::fs::remove_dir_all(cache);
+}
+
 /// `heather check --only` (`docs/infrastructure/check-only-design.md`): needs `--cache` and a
 /// previous image; elaborates the named declarations over a replayed
 /// prefix, prints the reserved `(only)` line, labels the timings run row,
