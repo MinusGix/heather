@@ -23,9 +23,16 @@ import blackboard;
 // queue `lemmas` into the blackboard for E-matching.
 record FrameRule { trigger: String, lemmas: List<String> }
 
+theorem seq_unwrap_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
+theorem seq_unwrap_none<A>(d: A): (None).unwrap_or(d) = d { refl }
+
 // Built-in sequence/list rules.
 fn std_seq_rules() → List<FrameRule> {
     [
+        FrameRule("Option::unwrap_or", [
+            "solver_seq::seq_unwrap_some",
+            "solver_seq::seq_unwrap_none",
+        ]),
         FrameRule("List::update", [
             "List::len_update",
             "List::nth_update_other",
@@ -335,6 +342,175 @@ fn handle_upd_read(bb: Blackboard, nth_id: Nat, locals: List<LocalInfo>, ur: Upd
     }))
 }
 
+// ---------------------------------------------------------------------------
+// Arithmetic reduction of `List::nth(Cons(h, t), idx)` via `omega`
+
+theorem seq_nth_cons_zero<A>(h: A, t: List<A>, idx: Nat, eq0: idx = 0): (Cons(h, t)).nth(idx) = Some(h) {
+    j(sym(eq0), λ k _ => (Cons(h, t)).nth(k) = Some(h), refl)
+}
+
+theorem seq_nth_cons_pos<A>(h: A, t: List<A>, idx: Nat, pos: 1 <= idx): (Cons(h, t)).nth(idx) = t.nth(idx - 1) {
+    (match idx as λ n => 1 <= n → (Cons(h, t)).nth(n) = t.nth(n - 1) {
+        Zero => λ no => false_elim(no),
+        Succ(k) => λ _ => cong_fn(λ m => t.nth(m), sym(k.sub_zero())),
+    })(pos)
+}
+
+record ConsNth { hd: Handle, tl: Handle, idx: Handle }
+
+fn collect_cn_handles(hs: List<Handle>, acc: List<ConsNth>, go: Handle → List<ConsNth> → Tac<List<ConsNth>>) → Tac<List<ConsNth>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_cn_handles(rest, acc2, go)),
+    }
+}
+
+// Find `List::nth(Cons(hd, tl), idx)` calls in `h` (stepping through
+// `next_spelling` on record projections like `s.push(cv).locs`).
+fn collect_cons_nth(fuel: Nat, nth_id: Nat, h: Handle, acc: List<ConsNth>) → Tac<List<ConsNth>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Handle) (a: List<ConsNth>) => collect_cons_nth(f, nth_id, x, a);
+            view(h).bind(λ v => match v {
+                HGlobal(g, _, args) => match g.id.same(nth_id) {
+                    True => match args {
+                        Cons(xs_h, Cons(idx_h, Nil)) => whnf_or(xs_h).bind(λ wxs => view(wxs).bind(λ vxs => match vxs {
+                            HCtor(_, _, cname, Cons(hd_h, Cons(tl_h, Nil))) => match str_same(cname, "Cons") {
+                                True => collect_cn_handles(args, Cons(ConsNth(hd_h, tl_h, idx_h), acc), sub),
+                                False => collect_cn_handles(args, acc, sub),
+                            },
+                            _ => collect_cn_handles(args, acc, sub),
+                        })),
+                        _ => collect_cn_handles(args, acc, sub),
+                    },
+                    False => collect_cn_handles(args, acc, sub),
+                },
+                HEq(l, r) => collect_cons_nth(f, nth_id, l, acc).bind(λ acc2 => collect_cons_nth(f, nth_id, r, acc2)),
+                HCtor(_, _, _, fs) => collect_cn_handles(fs, acc, sub),
+                HLocal(_, args) => collect_cn_handles(args, acc, sub),
+                HField(of, _, args) => collect_cons_nth(f, nth_id, of, acc).bind(λ acc2 => collect_cn_handles(args, acc2, sub)),
+                HMatch(s) => view(s).bind(λ sv => match sv {
+                    HCtor(_, _, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                        Accepted(h2) => collect_cons_nth(f, nth_id, h2, acc),
+                        Refused(_) => collect_cons_nth(f, nth_id, s, acc),
+                    }),
+                    _ => collect_cons_nth(f, nth_id, s, acc),
+                }),
+                _ => pure(acc),
+            })
+        },
+    }
+}
+
+fn try_omega_prop(locals: List<LocalInfo>, hints: List<Expr>, prop_e: Expr) → Tac<Option<Expr>> {
+    as_type(prop_e).bind(λ tc => match tc {
+        Refused(_) => pure(None),
+        Accepted(ph) => attempt(focus(GoalInfo(ph, locals), arith_with(hints))).bind(λ o => match o {
+            Done(pf) => pure(Some(pf)),
+            Failed(_, _) => pure(None),
+        }),
+    })
+}
+
+// Emit definitional equations `f = reduced` for `Nat` record projections (e.g.
+// `s.push(cv).na = s.na`, `s.push(cv).nd = s.nd + 1`) appearing inside an
+// arithmetic index, so `omega` sees right through record updates.
+theorem seq_proj_eq_nat(a, b: Nat, h: a = b): a = b { h }
+
+fn collect_pe_handles(hs: List<Handle>, acc: List<Expr>, go: Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => collect_pe_handles(rest, acc2, go)),
+    }
+}
+
+fn try_refl_proj(locals: List<LocalInfo>, h, h2: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+    as_type(Equation(Hd(h), Hd(h2))).bind(λ tc => match tc {
+        Refused(_) => pure(acc),
+        Accepted(eq_ty) => attempt(focus(GoalInfo(eq_ty, locals), reflexivity())).bind(λ o => match o {
+            Done(pf) => lookup_opt("solver_seq::seq_proj_eq_nat").bind(λ lo => match lo {
+                None => pure(acc),
+                Some(lem) => infer(App(App(App(Global(lem), Hd(h)), Hd(h2)), pf)).bind(λ ic => match ic {
+                    Refused(_) => pure(acc),
+                    Accepted(_) => pure(Cons(App(App(App(Global(lem), Hd(h)), Hd(h2)), pf), acc)),
+                }),
+            }),
+            Failed(_, _) => pure(acc),
+        }),
+    })
+}
+
+fn collect_proj_eqs(fuel: Nat, locals: List<LocalInfo>, h: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Handle) (a: List<Expr>) => collect_proj_eqs(f, locals, x, a);
+            view(h).bind(λ v => match v {
+                HField(of, _, Nil) => whnf(h).bind(λ sc => match sc {
+                    Refused(_) => collect_proj_eqs(f, locals, of, acc),
+                    Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, of, acc2)),
+                }),
+                HGlobal(_, _, Cons(arg, Nil)) => view(arg).bind(λ va => match va {
+                    HLocal(_, Nil) => pure(acc),
+                    _ => whnf(h).bind(λ sc => match sc {
+                        Refused(_) => collect_proj_eqs(f, locals, arg, acc),
+                        Accepted(h2) => try_refl_proj(locals, h, h2, acc).bind(λ acc2 => collect_proj_eqs(f, locals, arg, acc2)),
+                    }),
+                }),
+                HGlobal(_, _, args) => collect_pe_handles(args, acc, sub),
+                HCtor(_, _, _, fs) => collect_pe_handles(fs, acc, sub),
+                HLocal(_, args) => collect_pe_handles(args, acc, sub),
+                HField(of, _, args) => collect_proj_eqs(f, locals, of, acc).bind(λ acc2 => collect_pe_handles(args, acc2, sub)),
+                _ => pure(acc),
+            })
+        },
+    }
+}
+
+fn cons_nth_hints(locals: List<LocalInfo>, hints: List<Expr>, items: List<ConsNth>, acc: List<Expr>) → Tac<List<Expr>> {
+    match items {
+        Nil => pure(acc),
+        Cons(cn, rest) => collect_proj_eqs(10, locals, cn.idx, []).bind(λ peqs => {
+            let h2 = peqs ++ hints;
+            try_omega_prop(locals, h2, Equation(Hd(cn.idx), NatLit(0))).bind(λ o0 => match o0 {
+                Some(pf0) => lookup_opt("solver_seq::seq_nth_cons_zero").bind(λ lo => match lo {
+                    None => cons_nth_hints(locals, hints, rest, acc),
+                    Some(lem) => cons_nth_hints(locals, hints, rest, Cons(App(App(App(App(App(Global(lem), Blank), Hd(cn.hd)), Hd(cn.tl)), Hd(cn.idx)), pf0), acc)),
+                }),
+                None => lookup_opt("Nat::Le").bind(λ ole => match ole {
+                    None => cons_nth_hints(locals, hints, rest, acc),
+                    Some(le_ref) => try_omega_prop(locals, h2, App(App(Global(le_ref), NatLit(1)), Hd(cn.idx))).bind(λ op => match op {
+                        Some(pfp) => lookup_opt("solver_seq::seq_nth_cons_pos").bind(λ lo => match lo {
+                            None => cons_nth_hints(locals, hints, rest, acc),
+                            Some(lem) => cons_nth_hints(locals, hints, rest, Cons(App(App(App(App(App(Global(lem), Blank), Hd(cn.hd)), Hd(cn.tl)), Hd(cn.idx)), pfp), peqs ++ acc)),
+                        }),
+                        None => cons_nth_hints(locals, hints, rest, acc),
+                    }),
+                }),
+            })
+        }),
+    }
+}
+
+fn try_cons_nth_step(bb: Blackboard, g: GoalInfo, fallback: Tac<SolverStep>) → Tac<SolverStep> {
+    match str_in(bb.names, "solver_seq::seq_unwrap_some") {
+        True => fallback,
+        False => lookup_opt("List::nth").bind(λ onth => match onth {
+            None => fallback,
+            Some(gnth) => collect_cons_nth(24, gnth.id, g.target, []).bind(λ cns => match cns {
+                Nil => fallback,
+                Cons(_, _) => cons_nth_hints(g.locals, bb.hints, cns, []).bind(λ chs =>
+                    bb_add_hints(bb, chs).bind(λ cadd => match cadd.changed {
+                        True => bb_add_available_names(cadd.bb, ["solver_seq::seq_unwrap_some", "solver_seq::seq_unwrap_none"]).bind(λ uadd =>
+                            pure(SAdded(bb_add_note(uadd.bb, Tried("seq_frame", "reduced Cons.nth via omega"))))),
+                        False => fallback,
+                    })),
+            }),
+        }),
+    }
+}
+
 fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
     goal().bind(λ g => context_global_ids(g).bind(λ present =>
         lookup_opt("Nat::same").bind(λ osame =>
@@ -344,7 +520,7 @@ fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
                 False => collect_rule_lemmas(present, rules, []).bind(λ wanted =>
                     bb_add_available_names(sadd.bb, wanted).bind(λ added => match added.changed {
                         True => pure(SAdded(bb_add_note(added.bb, Tried("seq_frame", "queued sequence/frame lemmas")))),
-                        False => lookup_opt("List::update").bind(λ oupd => match oupd {
+                        False => try_cons_nth_step(added.bb, g, lookup_opt("List::update").bind(λ oupd => match oupd {
                             None => pure(SUnchanged),
                             Some(gupd) => match bb_nat_in(present, gupd.id) {
                                 False => pure(SUnchanged),
@@ -366,7 +542,7 @@ fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
                                         }),
                                     }))),
                             },
-                        }),
+                        })),
                     })),
             })))))
 }

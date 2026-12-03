@@ -20,6 +20,7 @@ import tactic;
 import derive;
 import grind;
 import blackboard;
+import solver_bool;
 import solver_adt;
 import solver_seq;
 import solver_mem;
@@ -27,8 +28,10 @@ import solver_bv;
 
 // The default CS micro-solver suite.
 fn default_solvers() → List<Solver> {
-    [adt_invert(), seq_frame(), mem_frame(), bv_mod()]
+    [bool_reflect(), adt_invert(), seq_frame(), mem_frame(), bv_mod()]
 }
+
+theorem pi_mk_exists<A>(P: A → Type, w: A, pf: P(w)): Exists<A>(P) { Exists(w, pf) }
 
 // ---------------------------------------------------------------------------
 // Unpacking 1-constructor record / conjunction hypotheses via `fields`
@@ -121,10 +124,10 @@ fn ctor_field_names(ty: Handle) → Tac<List<String>> {
 
 // Should we decompose a goal of type `w` into its constructor's fields?
 // Yes for `And`, `Pair`, `True`, and user invariant records (1 constructor,
-// not a primitive/data carrier like `Span` or `BitVec` or `Eq`).
+// not `Exists` and not a primitive/data carrier like `Span` or `BitVec` or `Eq`).
 fn splittable_record_goal(w: Handle) → Tac<Bool> {
     view(w).bind(λ v => match v {
-        HGlobal(_, name, _) => match is_primitive_carrier(name) {
+        HGlobal(_, name, _) => match str_same(name, "Exists") || is_primitive_carrier(name) {
             True => pure(False),
             False => ctors(w).bind(λ c => match c {
                 Accepted(Cons(ci, Nil)) => match ci.fields {
@@ -135,6 +138,66 @@ fn splittable_record_goal(w: Handle) → Tac<Bool> {
             }),
         },
         _ => pure(False),
+    })
+}
+
+// Collect candidate witness expressions for `Exists<A>(P)`:
+// 1. Constructor payload fields from `case : e = Ctor(w...)` equations (e.g. `r`
+//    in `v = VOk(r)`, `bytes` in `read_bytes(...) = Some(bytes)`), newest first.
+// 2. Plain named locals `Local(w.ref)`.
+fn ctor_field_exprs(fs: List<Handle>, acc: List<Expr>) → List<Expr> {
+    match fs { Nil => acc, Cons(f, rest) => ctor_field_exprs(rest, Cons(Hd(f), acc)) }
+}
+
+fn collect_exists_cands(ls: List<LocalInfo>, ctor_acc: List<Expr>, loc_acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(ctor_acc ++ loc_acc),
+        Cons(l, rest) => {
+            let loc2 = match unwritten(l.name) { True => loc_acc, False => Cons(Local(l.ref), loc_acc) };
+            whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HEq(a, b) => whnf_or(b).bind(λ wb => view(wb).bind(λ vb => match vb {
+                    HCtor(_, _, _, fs) => collect_exists_cands(rest, ctor_field_exprs(fs, ctor_acc), loc2),
+                    _ => whnf_or(a).bind(λ wa => view(wa).bind(λ va => match va {
+                        HCtor(_, _, _, fs) => collect_exists_cands(rest, ctor_field_exprs(fs, ctor_acc), loc2),
+                        _ => collect_exists_cands(rest, ctor_acc, loc2),
+                    })),
+                })),
+                _ => collect_exists_cands(rest, ctor_acc, loc2),
+            }))
+        },
+    }
+}
+
+fn try_exists_witnesses(ty_h, pred_h: Handle, mk_ex: GlobalRef, all_locals: List<LocalInfo>, cands: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    match cands {
+        Nil => fallback,
+        Cons(cand, rest) => infer(cand).bind(λ ic => match ic {
+            Refused(_) => try_exists_witnesses(ty_h, pred_h, mk_ex, all_locals, rest, sub, fallback),
+            Accepted(cty) => defeq_clean(Hd(cty), Hd(ty_h)).bind(λ same_ty => match same_ty {
+                False => try_exists_witnesses(ty_h, pred_h, mk_ex, all_locals, rest, sub, fallback),
+                True => as_type(App(Hd(pred_h), cand)).bind(λ tc => match tc {
+                    Refused(_) => try_exists_witnesses(ty_h, pred_h, mk_ex, all_locals, rest, sub, fallback),
+                    Accepted(sub_ty) => attempt(focus(GoalInfo(sub_ty, all_locals), sub)).bind(λ o => match o {
+                        Done(pf) => pure(App(App(App(App(Global(mk_ex), Blank), Hd(pred_h)), cand), pf)),
+                        Failed(_, _) => try_exists_witnesses(ty_h, pred_h, mk_ex, all_locals, rest, sub, fallback),
+                    }),
+                }),
+            }),
+        }),
+    }
+}
+
+fn try_exists_goal(w: Handle, locals: List<LocalInfo>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    view(w).bind(λ v => match v {
+        HGlobal(_, name, Cons(ty_h, Cons(pred_h, Nil))) => match str_same(name, "Exists") {
+            False => fallback,
+            True => lookup_opt("solver_push_inv::pi_mk_exists").bind(λ lo => match lo {
+                None => fallback,
+                Some(mk_ex) => collect_exists_cands(locals, [], []).bind(λ cands =>
+                    try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub, fallback)),
+            }),
+        },
+        _ => fallback,
     })
 }
 
@@ -186,80 +249,90 @@ fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
 fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
     match inv_fuel {
         Zero => cont(bb),
-        Succ(f) => adt_step(bb).bind(λ st => match st {
-            SClosed(p) => pure(p),
-            SAdded(bb2) => pre_invert_and_push(f, bb2, cont),
-            SUnchanged => cont(bb),
-            SSubst(var, rhs, eq_p, lhs_var, why) => {
-                let bb2 = bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id);
-                apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
-            },
-            SUnpack(hyp, why) => goal().bind(λ g => {
-                let bb2 = bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id);
-                cases(Local(hyp.ref), g.target).bind(λ c => match c {
-                    Refused(_) => cont(bb2),
-                    Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
-                        True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                            Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
-                            Accepted(h) => pure(Hd(h)),
-                        }),
-                        False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", bo.notes),
-                    }),
-                })
-            }),
-            SSplit(scrut, revs, why) => match revs {
-                // Only pre-split hypothesis matches (non-empty `revs`); leave
-                // goal blockers for each field's solver.
-                Nil => cont(bb),
-                Cons(_, _) => match bb.splits_left {
-                    Zero => cont(bb),
-                    Succ(_) => goal().bind(λ g => {
-                        let bb2 = bb_mark_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
-                        revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                            Refused(_) => cont(bb2),
-                            Accepted(sp) => {
-                                let nrev = rv.refs.len();
-                                prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
-                                    True => close(sp.id, bo.proofs).bind(λ cl => match cl {
-                                        Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
-                                        Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
-                                    }),
-                                    False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", Cons(At(scrut, Tried("adt_invert", why)), bo.notes)),
-                                })
-                            },
-                        }))
-                    }),
+        Succ(f) => bool_hyp_step(bb).bind(λ bst => match bst {
+            SAdded(bb_b) => pre_invert_and_push(f, bb_b, cont),
+            _ => adt_step(bb).bind(λ st => match st {
+                SClosed(p) => pure(p),
+                SAdded(bb2) => pre_invert_and_push(f, bb2, cont),
+                SUnchanged => cont(bb),
+                SSubst(var, rhs, eq_p, lhs_var, why) => {
+                    let bb2 = bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id);
+                    apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
                 },
-            },
+                SSubstExpr(from, to, eq_p, lhs_from, why) => {
+                    let bb2 = Blackboard(bb.names, bb.hints, Cons(At(from, Tried("adt_invert", why)), bb.notes), bb.splits_left, Cons(from, bb.tried_splits), bb.unpacked, bb.injected);
+                    apply_subst_expr(from, to, eq_p, lhs_from, pre_invert_and_push(f, bb2, cont), cont(bb2))
+                },
+                SUnpack(hyp, why) => goal().bind(λ g => {
+                    let bb2 = bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id);
+                    cases(Local(hyp.ref), g.target).bind(λ c => match c {
+                        Refused(_) => cont(bb2),
+                        Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                            True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
+                                Accepted(h) => pure(Hd(h)),
+                            }),
+                            False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", bo.notes),
+                        }),
+                    })
+                }),
+                SSplit(scrut, revs, why) => match revs {
+                    // Only pre-split hypothesis matches (non-empty `revs`); leave
+                    // goal blockers for each field's solver.
+                    Nil => cont(bb),
+                    Cons(_, _) => match bb.splits_left {
+                        Zero => cont(bb),
+                        Succ(_) => goal().bind(λ g => {
+                            let bb2 = bb_mark_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
+                            revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
+                                Refused(_) => cont(bb2),
+                                Accepted(sp) => {
+                                    let nrev = rv.refs.len();
+                                    prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                                        True => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                                            Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
+                                            Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
+                                        }),
+                                        False => fail("push_inv (adt_invert): " ++ why ++ ", and not every branch closed", Cons(At(scrut, Tried("adt_invert", why)), bo.notes)),
+                                    })
+                                },
+                            }))
+                        }),
+                    },
+                },
+            }),
         }),
     }
 }
 
 // Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
 // unpack invariant record hypotheses once, decompose record/conjunction goals
-// field-by-field, and solve leaves with `solve_with(solvers, bb)`.
+// field-by-field, synthesize `Exists` witnesses, and solve leaves with
+// `solve_with(solvers, bb)`.
 fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
     match depth {
         Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
             bb_add_hints(bb, hfields).bind(λ hadd => solve_with(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
-        Succ(d) => intro_all(32, pre_invert_and_push(4, bb, λ bb_inv =>
+        Succ(d) => intro_all(32, pre_invert_and_push(8, bb, λ bb_inv =>
             goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
                 bb_add_hints(bb_inv, hfields).bind(λ hadd => {
                     let bb2 = mark_all_unpacked(hadd.bb, g.locals);
-                    whnf_or(g.target).bind(λ w => splittable_record_goal(w).bind(λ can_split => match can_split {
-                        False => solve_with(solvers, bb2),
-                        True => constructor(w).bind(λ sc => match sc {
-                            Refused(_) => solve_with(solvers, bb2),
-                            Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
-                                prove_fields(sp.branches, g.locals, fnames, 0, push_inv_go(d, solvers, bb2)).bind(λ fo => match fo.all {
-                                    True => close(sp.id, fo.proofs).bind(λ cl => match cl {
-                                        Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
-                                        Accepted(h) => pure(Hd(h)),
-                                    }),
-                                    False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
-                                })),
-                        }),
-                    }))
+                    try_exists_goal(g.target, g.locals, push_inv_go(d, solvers, bb2),
+                        whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, push_inv_go(d, solvers, bb2),
+                            splittable_record_goal(w).bind(λ can_split => match can_split {
+                                False => solve_with(solvers, bb2),
+                                True => constructor(w).bind(λ sc => match sc {
+                                    Refused(_) => solve_with(solvers, bb2),
+                                    Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
+                                        prove_fields(sp.branches, g.locals, fnames, 0, push_inv_go(d, solvers, bb2)).bind(λ fo => match fo.all {
+                                            True => close(sp.id, fo.proofs).bind(λ cl => match cl {
+                                                Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
+                                                Accepted(h) => pure(Hd(h)),
+                                            }),
+                                            False => fail("push_inv: failed on " ++ join_names(fo.failed), fo.notes),
+                                        })),
+                                }),
+                            }))))
                 }))))),
     }
 }
@@ -272,14 +345,14 @@ fn push_inv_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
 
 // `push_inv()`: push an invariant record/conjunction across a step using the
 // default CS micro-solver suite.
-fn push_inv() → Tac<Expr> { push_inv_with(default_solvers(), bb_empty(4)) }
+fn push_inv() → Tac<Expr> { push_inv_with(default_solvers(), bb_empty(5)) }
 
-// `cs_grind_with(names, hints)`: run the full blackboard + all 5 CS micro-
+// `cs_grind_with(names, hints)`: run the full blackboard + all 6 CS micro-
 // solvers with extra domain lemma names and proof hints.
 fn cs_grind_with(names: List<String>, hints: List<Expr>) → Tac<Expr> {
-    push_inv_with(default_solvers(), bb_with(names, hints, 4))
+    push_inv_with(default_solvers(), bb_with(names, hints, 5))
 }
 
-// `cs_grind()`: zero-argument entry point combining `push_inv`, `adt_invert`,
-// `seq_frame`, `mem_frame`, `bv_mod`, `grind`, `omega`, and `ring`.
+// `cs_grind()`: zero-argument entry point combining `push_inv`, `bool_reflect`,
+// `adt_invert`, `seq_frame`, `mem_frame`, `bv_mod`, `grind`, `omega`, and `ring`.
 fn cs_grind() → Tac<Expr> { cs_grind_with([], []) }

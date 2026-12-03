@@ -227,6 +227,7 @@ inductive SolverStep {
     SClosed(proof: Expr),
     SAdded(bb: Blackboard),
     SSubst(var: LocalRef, rhs: Expr, eq_proof: Expr, var_on_left: Bool, why: String),
+    SSubstExpr(from: Expr, to: Expr, eq_proof: Expr, from_on_left: Bool, why: String),
     SSplit(scrut: Expr, revert_hyps: List<LocalRef>, why: String),
     SUnpack(hyp: LocalInfo, why: String),
     SUnchanged,
@@ -280,8 +281,30 @@ fn try_fast_close(bb: Blackboard) → Tac<Expr> {
     ])
 }
 
+fn try_apply_local_go(ls: List<LocalInfo>, premise: Tac<Expr>) → Tac<Expr> {
+    match ls {
+        Nil => fail("apply_local: no local implication matched the goal", []),
+        Cons(l, rest) => whnf_or(l.ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HPi(_) => attempt(complete(apply(Local(l.ref), premise))).bind(λ o => match o {
+                Done(p) => pure(p),
+                Failed(_, _) => try_apply_local_go(rest, premise),
+            }),
+            _ => try_apply_local_go(rest, premise),
+        })),
+    }
+}
+
+fn try_apply_locals(hints: List<Expr>) → Tac<Expr> {
+    let prem = first_of<Expr>([complete(assumption()), complete(try_hints(hints)), complete(reflexivity()), complete(arith_with(hints))]);
+    goal().bind(λ g => whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(_, _) => fail("apply_local: skipping equation goal", []),
+        _ => try_apply_local_go(g.locals, prem),
+    })))
+}
+
 fn try_full_close(bb: Blackboard) → Tac<Expr> {
     first_of<Expr>([
+        complete(try_apply_locals(bb.hints)),
         complete(ring_with(bb.hints)),
         complete(grind_using(bb.names, bb.hints)),
     ])
@@ -293,22 +316,29 @@ fn try_full_close(bb: Blackboard) → Tac<Expr> {
 inductive PendingAction {
     ANone,
     ASubst(solver: String, var: LocalRef, rhs: Expr, eq_proof: Expr, var_on_left: Bool, why: String),
+    ASubstExpr(solver: String, from: Expr, to: Expr, eq_proof: Expr, from_on_left: Bool, why: String),
     AUnpack(solver: String, hyp: LocalInfo, why: String),
     ASplit(solver: String, scrut: Expr, revert_hyps: List<LocalRef>, why: String),
 }
 
-// Priority: substituting a local equality (`x = rhs`) > unpacking a hypothesis
-// (`And`/`Or`/`Exists`) > splitting a match scrutinee.
+// Priority: substituting an equality (`x = rhs` / `e = ctor`) > unpacking a
+// hypothesis (`And`/`Or`/`Exists`/dependent record) > splitting a match scrutinee.
 fn pick_action(cur: PendingAction, next: PendingAction) → PendingAction {
     match cur {
         ANone => next,
         ASubst(_, _, _, _, _, _) => cur,
+        ASubstExpr(_, _, _, _, _, _) => match next {
+            ASubst(_, _, _, _, _, _) => next,
+            _ => cur,
+        },
         AUnpack(_, _, _) => match next {
             ASubst(_, _, _, _, _, _) => next,
+            ASubstExpr(_, _, _, _, _, _) => next,
             _ => cur,
         },
         ASplit(_, _, _, _) => match next {
             ASubst(_, _, _, _, _, _) => next,
+            ASubstExpr(_, _, _, _, _, _) => next,
             AUnpack(_, _, _) => next,
             _ => cur,
         },
@@ -335,6 +365,10 @@ fn run_solvers_go(solvers: List<Solver>, bb: Blackboard, changed: Bool, action: 
             SClosed(p) => pure(PClosed(p)),
             SAdded(bb2) => run_solvers_go(rest, bb2, True, action),
             SSubst(var, rhs, eq_p, lhs_var, why) => run_solvers_go(rest, bb, changed, pick_action(action, ASubst(s.name, var, rhs, eq_p, lhs_var, why))),
+            SSubstExpr(from, to, eq_p, lhs_from, why) => expr_in(bb.tried_splits, from).bind(λ already => match already {
+                True => run_solvers_go(rest, bb, changed, action),
+                False => run_solvers_go(rest, bb, changed, pick_action(action, ASubstExpr(s.name, from, to, eq_p, lhs_from, why))),
+            }),
             SUnpack(hyp, why) => run_solvers_go(rest, bb, changed, pick_action(action, AUnpack(s.name, hyp, why))),
             SSplit(scrut, revs, why) => expr_in(bb.tried_splits, scrut).bind(λ already => match already {
                 True => run_solvers_go(rest, bb, changed, action),
@@ -409,21 +443,42 @@ theorem bb_subst_r<A>({a, b: A}, P: A → Type, eq: a = b, pa: P(a)): P(b) {
     j(eq, λ x _ => P(x), pa)
 }
 
-fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
-    goal().bind(λ g => abstract_over(g.target, Local(var)).bind(λ mc => match mc {
+fn try_abstract_subst(tgt: Handle, from, to, eq_proof: Expr, from_on_left: Bool, locals: List<LocalInfo>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    abstract_over(tgt, from).bind(λ mc => match mc {
         Refused(_) => fallback,
-        Accepted(motive) => as_type(App(Hd(motive), rhs)).bind(λ tc => match tc {
+        Accepted(motive) => as_type(App(Hd(motive), to)).bind(λ tc => match tc {
             Refused(_) => fallback,
-            Accepted(new_target) => {
-                let lem_name = match var_on_left { True => "blackboard::bb_subst_l", False => "blackboard::bb_subst_r" };
-                lookup_opt(lem_name).bind(λ lo => match lo {
-                    None => fallback,
-                    Some(lem) => focus(GoalInfo(new_target, g.locals), sub).bind(λ p2 =>
-                        pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), eq_proof), p2))),
-                })
-            },
+            Accepted(new_target) => defeq_clean(Hd(new_target), Hd(tgt)).bind(λ unchanged => match unchanged {
+                True => fallback,
+                False => {
+                    let lem_name = match from_on_left { True => "blackboard::bb_subst_l", False => "blackboard::bb_subst_r" };
+                    lookup_opt(lem_name).bind(λ lo => match lo {
+                        None => fallback,
+                        Some(lem) => focus(GoalInfo(new_target, locals), sub).bind(λ p2 =>
+                            pure(App(App(App(App(App(App(Global(lem), Blank), Blank), Blank), Hd(motive)), eq_proof), p2))),
+                    })
+                },
+            }),
         }),
-    }))
+    })
+}
+
+fn apply_subst_expr(from, to, eq_proof: Expr, from_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => {
+        let try_whnf = whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
+                as_type(Equation(Hd(wl), Hd(wr))).bind(λ ec => match ec {
+                    Refused(_) => fallback,
+                    Accepted(eq_h) => try_abstract_subst(eq_h, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
+                }))),
+            _ => try_abstract_subst(wt, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
+        }));
+        try_abstract_subst(g.target, from, to, eq_proof, from_on_left, g.locals, sub, try_whnf)
+    })
+}
+
+fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    apply_subst_expr(Local(var), rhs, eq_proof, var_on_left, sub, fallback)
 }
 
 // ---------------------------------------------------------------------------
@@ -444,13 +499,16 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                     Done(p) => pure(p),
                     Failed(close_msg, close_notes) => fail("blackboard: saturated without closing (" ++ close_msg ++ ")", bb.notes ++ close_notes),
                 }),
-                PAction(bb2, act) => attempt(try_full_close(bb2)).bind(λ full => match full {
-                    Done(p) => pure(p),
-                    Failed(close_msg, close_notes) => match act {
-                        ANone => fail("blackboard: saturated without closing (" ++ close_msg ++ ")", bb2.notes ++ close_notes),
+                PAction(bb2, act) => {
+                    let do_action = λ (close_notes: List<Note>) => match act {
+                        ANone => fail("blackboard: saturated without closing", bb2.notes ++ close_notes),
                         ASubst(sname, var, rhs, eq_p, lhs_var, why) => {
                             let bb3 = bb_mark_injected(bb_add_note(bb2, At(Local(var), Tried(sname, why))), var.id);
                             apply_subst(var, rhs, eq_p, lhs_var, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
+                        },
+                        ASubstExpr(sname, from, to, eq_p, lhs_from, why) => {
+                            let bb3 = Blackboard(bb2.names, bb2.hints, Cons(At(from, Tried(sname, why)), bb2.notes), bb2.splits_left, Cons(from, bb2.tried_splits), bb2.unpacked, bb2.injected);
+                            apply_subst_expr(from, to, eq_p, lhs_from, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
                         },
                         AUnpack(sname, hyp, why) => goal().bind(λ g => {
                             let bb3 = bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id);
@@ -484,8 +542,18 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                                 }))
                             }),
                         },
-                    },
-                }),
+                    };
+                    // Only spend a full `grind` attempt before a goal-side case split
+                    // (avoiding 2k-request `grind` calls before cheap substs, unpacks,
+                    // or hypothesis inversions).
+                    match act {
+                        ASplit(_, _, Nil, _) => attempt(try_full_close(bb2)).bind(λ full => match full {
+                            Done(p) => pure(p),
+                            Failed(_, close_notes) => do_action(close_notes),
+                        }),
+                        _ => do_action([]),
+                    }
+                },
             }),
         }),
     }

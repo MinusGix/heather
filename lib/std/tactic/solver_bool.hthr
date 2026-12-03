@@ -1,0 +1,232 @@
+// Isolated micro-solver: `bool_reflect`
+// (docs/tactics/blackboard-solvers-design.md).
+//
+// Bridges `Bool` decisions and connectives to propositions and arithmetic:
+//   1. Unpacks `(!x) = True/False`, `(a && b) = True`, `(a || b) = False`.
+//   2. Reflects `a.leb(b) = True/False` into `a <= b` / `¬(a <= b)` for `omega`.
+//   3. Reflects `a.same(b) = True/False` into `a = b` / `a ≠ b` for `grind`/`omega`.
+//   4. Splits undecided `Nat::leb` / `Nat::same` decisions in the goal (including
+//      inside `match`es exposed by shallow `next_spelling`, stopping *before*
+//      unfolding `Nat::leb` or `Nat::same` into recursive `Nat` matches).
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+// Explicit-argument reflection wrappers (always resolvable when `solver_bool`
+// is imported, avoiding implicit-argument mismatches).
+theorem br_not_true(b: Bool, h: !b = True): b = False { Bool::not_true_split(h) }
+theorem br_not_false(b: Bool, h: !b = False): b = True { Bool::not_false_split(h) }
+theorem br_and_left(a, b: Bool, h: (a && b) = True): a = True { a.and_true_parts(b, h).left }
+theorem br_and_right(a, b: Bool, h: (a && b) = True): b = True { a.and_true_parts(b, h).right }
+theorem br_or_left(a, b: Bool, h: (a || b) = False): a = False { a.or_false_parts(b, h).left }
+theorem br_or_right(a, b: Bool, h: (a || b) = False): b = False { a.or_false_parts(b, h).right }
+theorem br_sym<A>({a, b: A}, h: a = b): b = a { sym(h) }
+
+fn br_apply2(name: String, a, b: Expr) → Tac<Option<Expr>> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(None),
+        Some(g) => pure(Some(App(App(Global(g), a), b))),
+    })
+}
+
+fn br_apply3(name: String, a, b, c: Expr) → Tac<Option<Expr>> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(None),
+        Some(g) => pure(Some(App(App(App(Global(g), a), b), c))),
+    })
+}
+
+fn br_sym_expr(h: Expr) → Tac<Expr> {
+    lookup_opt("solver_bool::br_sym").bind(λ o => match o {
+        None => pure(h),
+        Some(g) => pure(App(App(App(App(Global(g), Blank), Blank), Blank), h)),
+    })
+}
+
+// Is `h` the `Bool` constructor `False` (`Some(False)`) or `True` (`Some(True)`)?
+fn bool_const_of(h: Handle) → Tac<Option<Bool>> {
+    whnf_or(h).bind(λ w => view(w).bind(λ v => match v {
+        HCtor(ty, idx, _, Nil) => is_global(ty, "Bool").bind(λ is_b => match is_b {
+            False => pure(None),
+            True => match idx { Zero => pure(Some(False)), Succ(_) => pure(Some(True)) },
+        }),
+        _ => pure(None),
+    }))
+}
+
+fn opt_cons<A>(o: Option<A>, xs: List<A>) → List<A> {
+    match o { None => xs, Some(x) => Cons(x, xs) }
+}
+
+// Derive propositional / arithmetic facts from an equation `eq_proof : lhs = rhs`
+// where `rhs` is `val` (`True` or `False`).
+fn reflect_bool_side(lhs: Handle, val: Bool, eq_proof: Expr) → Tac<List<Expr>> {
+    view(lhs).bind(λ v => match v {
+        HGlobal(r, _, [x]) => is_global(r, "Bool::not").bind(λ is_n => match is_n {
+            False => pure([]),
+            True => {
+                let lem = match val { True => "solver_bool::br_not_true", False => "solver_bool::br_not_false" };
+                br_apply2(lem, Hd(x), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+            },
+        }),
+        HGlobal(r, _, [a, b]) => is_global(r, "Bool::and").bind(λ is_and => match is_and {
+            True => match val {
+                False => pure([]),
+                True => br_apply3("solver_bool::br_and_left", Hd(a), Hd(b), eq_proof).bind(λ o1 =>
+                    br_apply3("solver_bool::br_and_right", Hd(a), Hd(b), eq_proof).bind(λ o2 =>
+                        pure(opt_cons(o1, opt_cons(o2, []))))),
+            },
+            False => is_global(r, "Bool::or").bind(λ is_or => match is_or {
+                True => match val {
+                    True => pure([]),
+                    False => br_apply3("solver_bool::br_or_left", Hd(a), Hd(b), eq_proof).bind(λ o1 =>
+                        br_apply3("solver_bool::br_or_right", Hd(a), Hd(b), eq_proof).bind(λ o2 =>
+                            pure(opt_cons(o1, opt_cons(o2, []))))),
+                },
+                False => is_global(r, "Nat::leb").bind(λ is_leb => match is_leb {
+                    True => {
+                        let lem = match val { True => "Nat::le_of_leb", False => "Nat::not_le_of_leb" };
+                        br_apply3(lem, Hd(a), Hd(b), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+                    },
+                    False => is_global(r, "Nat::same").bind(λ is_same => match is_same {
+                        True => {
+                            let lem = match val { True => "Nat::same_sound", False => "Nat::ne_of_same" };
+                            br_apply3(lem, Hd(a), Hd(b), eq_proof).bind(λ o => pure(opt_cons(o, [])))
+                        },
+                        False => pure([]),
+                    }),
+                }),
+            }),
+        }),
+        _ => pure([]),
+    })
+}
+
+fn reflect_eq_expr(eq_proof: Expr, ty: Handle) → Tac<List<Expr>> {
+    whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(l, r) => bool_const_of(r).bind(λ cr => match cr {
+            Some(bv) => reflect_bool_side(l, bv, eq_proof),
+            None => bool_const_of(l).bind(λ cl => match cl {
+                Some(bv) => br_sym_expr(eq_proof).bind(λ rev => reflect_bool_side(r, bv, rev)),
+                None => pure([]),
+            }),
+        }),
+        _ => pure([]),
+    }))
+}
+
+fn reflect_locals(ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => reflect_eq_expr(Local(h.ref), h.ty).bind(λ more => reflect_locals(rest, more ++ acc)),
+    }
+}
+
+fn reflect_hints(hs: List<Expr>, acc: List<Expr>) → Tac<List<Expr>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => reflect_hints(rest, acc),
+            Accepted(ty) => reflect_eq_expr(e, ty).bind(λ more => reflect_hints(rest, more ++ acc)),
+        }),
+    }
+}
+
+// Fast hypothesis-only reflection pass (used by `pre_invert_and_push` as well
+// as `bool_reflect`).
+fn bool_hyp_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => reflect_locals(g.locals, []).bind(λ from_ls =>
+        reflect_hints(bb.hints, from_ls).bind(λ facts => match facts {
+            Nil => pure(SUnchanged),
+            Cons(_, _) => bb_add_hints(bb, facts).bind(λ added => match added.changed {
+                True => pure(SAdded(bb_add_note(added.bb, Tried("bool_reflect", "derived boolean/comparison facts")))),
+                False => pure(SUnchanged),
+            }),
+        })))
+}
+
+// ---------------------------------------------------------------------------
+// Finding undecided `Nat::leb` / `Nat::same` decisions in the goal
+
+fn is_nat_decision(r: GlobalRef) → Tac<Bool> {
+    is_global(r, "Nat::leb").bind(λ b1 => match b1 {
+        True => pure(True),
+        False => is_global(r, "Nat::same"),
+    })
+}
+
+fn find_in_list(hs: List<Handle>, go: Handle → Tac<Option<Handle>>) → Tac<Option<Handle>> {
+    match hs {
+        Nil => pure(None),
+        Cons(h, rest) => go(h).bind(λ o => match o {
+            Some(x) => pure(Some(x)),
+            None => find_in_list(rest, go),
+        }),
+    }
+}
+
+// Find an untried `Nat::leb` or `Nat::same` term inside `h`, stepping through
+// `next_spelling` (up to `spell_fuel` steps) on non-decision globals so calls
+// like `CSt::var(...)` expose `match (l + 1).leb(s.na) { ... }` WITHOUT ever
+// unfolding `Nat::leb` or `Nat::same` itself!
+fn find_decision(fuel: Nat, spell_fuel: Nat, tried: List<Expr>, h: Handle) → Tac<Option<Handle>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => {
+            let sub = λ (x: Handle) => find_decision(f, spell_fuel, tried, x);
+            view(h).bind(λ v => match v {
+                HGlobal(r, _, args) => is_nat_decision(r).bind(λ hit => match hit {
+                    True => expr_in(tried, Hd(h)).bind(λ seen => match seen {
+                        True => pure(None),
+                        False => pure(Some(h)),
+                    }),
+                    False => find_in_list(args, sub).bind(λ o => match o {
+                        Some(x) => pure(Some(x)),
+                        None => match spell_fuel {
+                            Zero => pure(None),
+                            Succ(sf) => unfold(h).bind(λ uc => match uc {
+                                Accepted(h2) => find_decision(f, sf, tried, h2),
+                                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                                    Accepted(h2) => find_decision(f, sf, tried, h2),
+                                    Refused(_) => pure(None),
+                                }),
+                            }),
+                        },
+                    }),
+                }),
+                HEq(l, r) => find_decision(f, spell_fuel, tried, l).bind(λ o => match o {
+                    Some(x) => pure(Some(x)),
+                    None => find_decision(f, spell_fuel, tried, r),
+                }),
+                HMatch(scrut) => find_decision(f, spell_fuel, tried, scrut),
+                HCtor(_, _, _, fs) => find_in_list(fs, sub),
+                HLocal(_, args) => find_in_list(args, sub),
+                HField(of, _, args) => find_decision(f, spell_fuel, tried, of).bind(λ o => match o {
+                    Some(x) => pure(Some(x)),
+                    None => find_in_list(args, sub),
+                }),
+                _ => pure(None),
+            })
+        },
+    }
+}
+
+fn bool_step(bb: Blackboard) → Tac<SolverStep> {
+    bool_hyp_step(bb).bind(λ st => match st {
+        SUnchanged => goal().bind(λ g => find_decision(20, 4, bb.tried_splits, g.target).bind(λ o => match o {
+            Some(dec) => pure(SSplit(Hd(dec), [], "split Nat comparison")),
+            None => pure(SUnchanged),
+        })),
+        _ => pure(st),
+    })
+}
+
+// The `bool_reflect` pluggable solver.
+fn bool_reflect() → Solver { Solver("bool_reflect", bool_step) }
