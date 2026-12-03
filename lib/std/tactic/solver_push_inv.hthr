@@ -22,13 +22,14 @@ import grind;
 import blackboard;
 import solver_bool;
 import solver_adt;
+import solver_inj;
 import solver_seq;
 import solver_mem;
 import solver_bv;
 
 // The default CS micro-solver suite.
 fn default_solvers() → List<Solver> {
-    [bool_reflect(), adt_invert(), seq_frame(), mem_frame(), bv_mod()]
+    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame(), mem_frame(), bv_mod()]
 }
 
 theorem pi_mk_exists<A>(P: A → Type, w: A, pf: P(w)): Exists<A>(P) { Exists(w, pf) }
@@ -50,13 +51,46 @@ fn is_primitive_carrier(name: String) → Bool {
         || str_same(name, "False")
 }
 
+fn is_data_field_type(name: String) → Bool {
+    str_same(name, "Nat")
+        || str_same(name, "Int")
+        || str_same(name, "Bool")
+        || str_same(name, "Char")
+        || str_same(name, "String")
+        || str_same(name, "List")
+        || str_same(name, "Option")
+        || str_same(name, "BitVec")
+        || str_same(name, "Span")
+        || str_same(name, "True")
+}
+
+fn is_skippable_field(e: Expr, wty: Handle) → Tac<Bool> {
+    view(wty).bind(λ v => match v {
+        HGlobal(_, name, _) => pure(is_data_field_type(name)),
+        HPi(_) => check_cancel_law(e, wty).bind(λ co => match co {
+            Some(_) => pure(True),
+            None => open(wty, "x").bind(λ oc => match oc {
+                Refused(_) => pure(False),
+                Accepted(op) => whnf_or(op.body).bind(λ wb => view(wb).bind(λ vb => match vb {
+                    HGlobal(_, name, _) => pure(is_data_field_type(name)),
+                    _ => pure(False),
+                })),
+            }),
+        }),
+        _ => pure(False),
+    })
+}
+
 fn project_field_list(fs: List<FieldProj>, acc: List<Expr>, sub: Expr → Handle → List<Expr> → Tac<List<Expr>>) → Tac<List<Expr>> {
     match fs {
         Nil => pure(acc),
         Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
             Refused(_) => project_field_list(rest, Cons(Hd(fp.term), acc), sub),
-            Accepted(fty) => sub(Hd(fp.term), fty, Cons(Hd(fp.term), acc)).bind(λ acc2 =>
-                project_field_list(rest, acc2, sub)),
+            Accepted(fty) => whnf_or(fty).bind(λ wty => is_skippable_field(Hd(fp.term), wty).bind(λ skip => match skip {
+                True => project_field_list(rest, acc, sub),
+                False => sub(Hd(fp.term), wty, Cons(Hd(fp.term), acc)).bind(λ acc2 =>
+                    project_field_list(rest, acc2, sub)),
+            })),
         }),
     }
 }
@@ -227,7 +261,8 @@ fn join_names(xs: List<String>) → String {
     }
 }
 
-// Introduce all leading `∀`/`→` binders (stopping at `HEq` or non-`HPi`).
+// Introduce all leading `∀`/`→` binders (stopping at `HEq` or non-`HPi`,
+// beta-reducing `HOther` motives like `(λ n => (k: Nat) → ...)(Succ(n'))`).
 fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
     match fuel {
         Zero => body,
@@ -238,6 +273,14 @@ fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
                 Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
                     .bind(λ p => pure(Lam(op.local.ref, p))),
             }),
+            HOther => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => match vw {
+                HPi(_) => open(wt, "h").bind(λ oc => match oc {
+                    Refused(_) => body,
+                    Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                        .bind(λ p => pure(Lam(op.local.ref, p))),
+                }),
+                _ => body,
+            })),
             _ => body,
         })),
     }
@@ -249,22 +292,24 @@ fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
 fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
     match inv_fuel {
         Zero => cont(bb),
-        Succ(f) => bool_hyp_step(bb).bind(λ bst => match bst {
+        Succ(f) => attempt(first_of<Expr>([complete(assumption()), complete(reflexivity())])).bind(λ done => match done {
+            Done(p) => pure(p),
+            Failed(_, _) => bool_hyp_step(bb).bind(λ bst => match bst {
             SAdded(bb_b) => pre_invert_and_push(f, bb_b, cont),
             _ => adt_step(bb).bind(λ st => match st {
                 SClosed(p) => pure(p),
                 SAdded(bb2) => pre_invert_and_push(f, bb2, cont),
                 SUnchanged => cont(bb),
                 SSubst(var, rhs, eq_p, lhs_var, why) => {
-                    let bb2 = bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id);
+                    let bb2 = bb_invalidate(bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id));
                     apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
                 },
                 SSubstExpr(from, to, eq_p, lhs_from, why) => {
-                    let bb2 = Blackboard(bb.names, bb.hints, Cons(At(from, Tried("adt_invert", why)), bb.notes), bb.splits_left, Cons(from, bb.tried_splits), bb.unpacked, bb.injected);
+                    let bb2 = bb_mark_subst_expr(bb, from, At(from, Tried("adt_invert", why)));
                     apply_subst_expr(from, to, eq_p, lhs_from, pre_invert_and_push(f, bb2, cont), cont(bb2))
                 },
                 SUnpack(hyp, why) => goal().bind(λ g => {
-                    let bb2 = bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id);
+                    let bb2 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id));
                     cases(Local(hyp.ref), g.target).bind(λ c => match c {
                         Refused(_) => cont(bb2),
                         Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
@@ -301,6 +346,7 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                     },
                 },
             }),
+        }),
         }),
     }
 }

@@ -154,14 +154,35 @@ record Blackboard {
     notes: List<Note>,
     splits_left: Nat,
     tried_splits: List<Expr>,
+    tried_substs: List<Expr>,
     unpacked: List<Nat>,
     injected: List<Nat>,
+    present: Option<List<Nat>>,
 }
 
-fn bb_empty(splits: Nat) → Blackboard { Blackboard([], [], [], splits, [], [], []) }
+fn bb_empty(splits: Nat) → Blackboard { Blackboard([], [], [], splits, [], [], [], [], None) }
 
 fn bb_with(names: List<String>, hints: List<Expr>, splits: Nat) → Blackboard {
-    Blackboard(names, hints, [], splits, [], [], [])
+    Blackboard(names, hints, [], splits, [], [], [], [], None)
+}
+
+fn bb_invalidate(bb: Blackboard) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None)
+}
+
+fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
+    match bb.present {
+        Some(_) => pure(bb),
+        None => context_global_ids(g).bind(λ ids =>
+            pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids)))),
+    }
+}
+
+fn bb_present(bb: Blackboard, g: GoalInfo) → Tac<List<Nat>> {
+    match bb.present {
+        Some(ids) => pure(ids),
+        None => context_global_ids(g),
+    }
 }
 
 record BBAdd { bb: Blackboard, changed: Bool }
@@ -169,7 +190,7 @@ record BBAdd { bb: Blackboard, changed: Bool }
 fn bb_add_name(bb: Blackboard, name: String) → BBAdd {
     match str_in(bb.names, name) {
         True => BBAdd(bb, False),
-        False => BBAdd(Blackboard(Cons(name, bb.names), bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.unpacked, bb.injected), True),
+        False => BBAdd(Blackboard(Cons(name, bb.names), bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True),
     }
 }
 
@@ -192,7 +213,7 @@ fn bb_add_available_names(bb: Blackboard, names: List<String>) → Tac<BBAdd> {
 fn bb_add_hint(bb: Blackboard, h: Expr) → Tac<BBAdd> {
     expr_in(bb.hints, h).bind(λ seen => match seen {
         True => pure(BBAdd(bb, False)),
-        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.unpacked, bb.injected), True)),
+        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True)),
     })
 }
 
@@ -206,20 +227,24 @@ fn bb_add_hints_go(bb: Blackboard, hs: List<Expr>, changed: Bool) → Tac<BBAdd>
 fn bb_add_hints(bb: Blackboard, hs: List<Expr>) → Tac<BBAdd> { bb_add_hints_go(bb, hs, False) }
 
 fn bb_add_note(bb: Blackboard, n: Note) → Blackboard {
-    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, bb.unpacked, bb.injected)
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present)
 }
 
 fn bb_mark_split(bb: Blackboard, s: Expr) → Blackboard {
     let left = match bb.splits_left { Zero => 0, Succ(k) => k };
-    Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.unpacked, bb.injected)
+    Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
+}
+
+fn bb_mark_subst_expr(bb: Blackboard, from: Expr, n: Note) → Blackboard {
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, Cons(from, bb.tried_substs), bb.unpacked, bb.injected, None)
 }
 
 fn bb_mark_unpacked(bb: Blackboard, id: Nat) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, nat_add_unique(bb.unpacked, id), bb.injected)
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, nat_add_unique(bb.unpacked, id), bb.injected, bb.present)
 }
 
 fn bb_mark_injected(bb: Blackboard, id: Nat) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.unpacked, nat_add_unique(bb.injected, id))
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, nat_add_unique(bb.injected, id), bb.present)
 }
 
 // What one micro-solver step returns.
@@ -365,7 +390,7 @@ fn run_solvers_go(solvers: List<Solver>, bb: Blackboard, changed: Bool, action: 
             SClosed(p) => pure(PClosed(p)),
             SAdded(bb2) => run_solvers_go(rest, bb2, True, action),
             SSubst(var, rhs, eq_p, lhs_var, why) => run_solvers_go(rest, bb, changed, pick_action(action, ASubst(s.name, var, rhs, eq_p, lhs_var, why))),
-            SSubstExpr(from, to, eq_p, lhs_from, why) => expr_in(bb.tried_splits, from).bind(λ already => match already {
+            SSubstExpr(from, to, eq_p, lhs_from, why) => expr_in(bb.tried_substs, from).bind(λ already => match already {
                 True => run_solvers_go(rest, bb, changed, action),
                 False => run_solvers_go(rest, bb, changed, pick_action(action, ASubstExpr(s.name, from, to, eq_p, lhs_from, why))),
             }),
@@ -463,17 +488,67 @@ fn try_abstract_subst(tgt: Handle, from, to, eq_proof: Expr, from_on_left: Bool,
     })
 }
 
+// Unfold only the outermost head (up to `fuel` steps) until a `match` is
+// exposed, without diving into the match scrutinee (unlike `whnf_or`, which
+// would unfold `Nat::leb` inside `CSt::var` past the scrutinee we want to
+// rewrite).
+fn unfold_to_match(fuel: Nat, h: Handle) → Tac<Handle> {
+    match fuel {
+        Zero => pure(h),
+        Succ(f) => view(h).bind(λ v => match v {
+            HMatch(scrut) => view(scrut).bind(λ sv => match sv {
+                HCtor(_, _, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(h2) => unfold_to_match(f, h2),
+                    Refused(_) => pure(h),
+                }),
+                _ => pure(h),
+            }),
+            HGlobal(_, _, _) => unfold(h).bind(λ uc => match uc {
+                Accepted(h2) => view(h2).bind(λ v2 => match v2 {
+                    HOther => next_spelling(Hd(h)).bind(λ sc => match sc {
+                        Accepted(h3) => unfold_to_match(f, h3),
+                        Refused(_) => pure(h),
+                    }),
+                    _ => unfold_to_match(f, h2),
+                }),
+                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Accepted(h2) => unfold_to_match(f, h2),
+                    Refused(_) => pure(h),
+                }),
+            }),
+            HField(_, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                Accepted(h2) => unfold_to_match(f, h2),
+                Refused(_) => pure(h),
+            }),
+            _ => pure(h),
+        }),
+    }
+}
+
 fn apply_subst_expr(from, to, eq_proof: Expr, from_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => {
-        let try_whnf = whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
-            HEq(l, r) => whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
-                as_type(Equation(Hd(wl), Hd(wr))).bind(λ ec => match ec {
-                    Refused(_) => fallback,
-                    Accepted(eq_h) => try_abstract_subst(eq_h, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
-                }))),
-            _ => try_abstract_subst(wt, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
+        let try_unfold = whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+            HEq(l, r) => unfold_to_match(8, r).bind(λ ur =>
+                as_type(Equation(Hd(l), Hd(ur))).bind(λ ecr => {
+                    let try_l = unfold_to_match(8, l).bind(λ ul =>
+                        as_type(Equation(Hd(ul), Hd(r))).bind(λ ecl => {
+                            let try_both = as_type(Equation(Hd(ul), Hd(ur))).bind(λ ecb => match ecb {
+                                Refused(_) => fallback,
+                                Accepted(eq_b) => try_abstract_subst(eq_b, from, to, eq_proof, from_on_left, g.locals, sub, fallback),
+                            });
+                            match ecl {
+                                Refused(_) => try_both,
+                                Accepted(eq_l) => try_abstract_subst(eq_l, from, to, eq_proof, from_on_left, g.locals, sub, try_both),
+                            }
+                        }));
+                    match ecr {
+                        Refused(_) => try_l,
+                        Accepted(eq_r) => try_abstract_subst(eq_r, from, to, eq_proof, from_on_left, g.locals, sub, try_l),
+                    }
+                })),
+            _ => unfold_to_match(8, wt).bind(λ ut => try_abstract_subst(ut, from, to, eq_proof, from_on_left, g.locals, sub, fallback)),
         }));
-        try_abstract_subst(g.target, from, to, eq_proof, from_on_left, g.locals, sub, try_whnf)
+        try_abstract_subst(g.target, from, to, eq_proof, from_on_left, g.locals, sub, try_unfold)
     })
 }
 
@@ -492,26 +567,27 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
         }),
         Succ(f) => attempt(try_fast_close(bb)).bind(λ fast => match fast {
             Done(p) => pure(p),
-            Failed(_, _) => run_solvers_go(solvers, bb, False, ANone).bind(λ out => match out {
+            Failed(_, _) => goal().bind(λ g_cur => bb_ensure_present(bb, g_cur).bind(λ bb_p =>
+            run_solvers_go(solvers, bb_p, False, ANone).bind(λ out => match out {
                 PClosed(p) => pure(p),
                 PProgress(bb2) => solve_loop(f, solvers, bb2),
-                PStuck(_) => attempt(try_full_close(bb)).bind(λ full => match full {
+                PStuck(_) => attempt(try_full_close(bb_p)).bind(λ full => match full {
                     Done(p) => pure(p),
-                    Failed(close_msg, close_notes) => fail("blackboard: saturated without closing (" ++ close_msg ++ ")", bb.notes ++ close_notes),
+                    Failed(close_msg, close_notes) => fail("blackboard: saturated without closing (" ++ close_msg ++ ")", bb_p.notes ++ close_notes),
                 }),
                 PAction(bb2, act) => {
                     let do_action = λ (close_notes: List<Note>) => match act {
                         ANone => fail("blackboard: saturated without closing", bb2.notes ++ close_notes),
                         ASubst(sname, var, rhs, eq_p, lhs_var, why) => {
-                            let bb3 = bb_mark_injected(bb_add_note(bb2, At(Local(var), Tried(sname, why))), var.id);
+                            let bb3 = bb_invalidate(bb_mark_injected(bb_add_note(bb2, At(Local(var), Tried(sname, why))), var.id));
                             apply_subst(var, rhs, eq_p, lhs_var, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
                         },
                         ASubstExpr(sname, from, to, eq_p, lhs_from, why) => {
-                            let bb3 = Blackboard(bb2.names, bb2.hints, Cons(At(from, Tried(sname, why)), bb2.notes), bb2.splits_left, Cons(from, bb2.tried_splits), bb2.unpacked, bb2.injected);
+                            let bb3 = bb_mark_subst_expr(bb2, from, At(from, Tried(sname, why)));
                             apply_subst_expr(from, to, eq_p, lhs_from, solve_loop(f, solvers, bb3), solve_loop(f, solvers, bb3))
                         },
                         AUnpack(sname, hyp, why) => goal().bind(λ g => {
-                            let bb3 = bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id);
+                            let bb3 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb2, At(Local(hyp.ref), Tried(sname, why))), hyp.ref.id));
                             cases(Local(hyp.ref), g.target).bind(λ c => match c {
                                 Refused(_) => solve_loop(f, solvers, bb3),
                                 Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {
@@ -543,18 +619,18 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                             }),
                         },
                     };
-                    // Only spend a full `grind` attempt before a goal-side case split
-                    // (avoiding 2k-request `grind` calls before cheap substs, unpacks,
-                    // or hypothesis inversions).
+                    // Try full closing (`apply_local`, `ring`, `grind`) before
+                    // spending a case split, while skipping it before cheap
+                    // substs and unpacks.
                     match act {
-                        ASplit(_, _, Nil, _) => attempt(try_full_close(bb2)).bind(λ full => match full {
+                        ASplit(_, _, _, _) => attempt(try_full_close(bb2)).bind(λ full => match full {
                             Done(p) => pure(p),
                             Failed(_, close_notes) => do_action(close_notes),
                         }),
                         _ => do_action([]),
                     }
                 },
-            }),
+            }))),
         }),
     }
 }

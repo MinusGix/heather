@@ -172,43 +172,30 @@ fn find_in_list(hs: List<Handle>, go: Handle → Tac<Option<Handle>>) → Tac<Op
     }
 }
 
-// Find an untried `Nat::leb` or `Nat::same` term inside `h`, stepping through
-// `next_spelling` (up to `spell_fuel` steps) on non-decision globals so calls
-// like `CSt::var(...)` expose `match (l + 1).leb(s.na) { ... }` WITHOUT ever
-// unfolding `Nat::leb` or `Nat::same` itself!
-fn find_decision(fuel: Nat, spell_fuel: Nat, tried: List<Expr>, h: Handle) → Tac<Option<Handle>> {
+// Find an untried `Nat::leb` or `Nat::same` term appearing directly in `h`
+// (without unfolding arbitrary functions; match-blocked comparisons inside
+// definitions like `CSt::var` are exposed by `adt_invert`'s `outer_blocker`).
+fn find_decision(fuel: Nat, tried: List<Expr>, h: Handle) → Tac<Option<Handle>> {
     match fuel {
         Zero => pure(None),
         Succ(f) => {
-            let sub = λ (x: Handle) => find_decision(f, spell_fuel, tried, x);
+            let sub = λ (x: Handle) => find_decision(f, tried, x);
             view(h).bind(λ v => match v {
                 HGlobal(r, _, args) => is_nat_decision(r).bind(λ hit => match hit {
                     True => expr_in(tried, Hd(h)).bind(λ seen => match seen {
                         True => pure(None),
                         False => pure(Some(h)),
                     }),
-                    False => find_in_list(args, sub).bind(λ o => match o {
-                        Some(x) => pure(Some(x)),
-                        None => match spell_fuel {
-                            Zero => pure(None),
-                            Succ(sf) => unfold(h).bind(λ uc => match uc {
-                                Accepted(h2) => find_decision(f, sf, tried, h2),
-                                Refused(_) => next_spelling(Hd(h)).bind(λ sc => match sc {
-                                    Accepted(h2) => find_decision(f, sf, tried, h2),
-                                    Refused(_) => pure(None),
-                                }),
-                            }),
-                        },
-                    }),
+                    False => find_in_list(args, sub),
                 }),
-                HEq(l, r) => find_decision(f, spell_fuel, tried, l).bind(λ o => match o {
+                HEq(l, r) => find_decision(f, tried, l).bind(λ o => match o {
                     Some(x) => pure(Some(x)),
-                    None => find_decision(f, spell_fuel, tried, r),
+                    None => find_decision(f, tried, r),
                 }),
-                HMatch(scrut) => find_decision(f, spell_fuel, tried, scrut),
+                HMatch(scrut) => find_decision(f, tried, scrut),
                 HCtor(_, _, _, fs) => find_in_list(fs, sub),
                 HLocal(_, args) => find_in_list(args, sub),
-                HField(of, _, args) => find_decision(f, spell_fuel, tried, of).bind(λ o => match o {
+                HField(of, _, args) => find_decision(f, tried, of).bind(λ o => match o {
                     Some(x) => pure(Some(x)),
                     None => find_in_list(args, sub),
                 }),
@@ -220,7 +207,7 @@ fn find_decision(fuel: Nat, spell_fuel: Nat, tried: List<Expr>, h: Handle) → T
 
 fn bool_step(bb: Blackboard) → Tac<SolverStep> {
     bool_hyp_step(bb).bind(λ st => match st {
-        SUnchanged => goal().bind(λ g => find_decision(20, 4, bb.tried_splits, g.target).bind(λ o => match o {
+        SUnchanged => goal().bind(λ g => find_decision(20, bb.tried_splits, g.target).bind(λ o => match o {
             Some(dec) => pure(SSplit(Hd(dec), [], "split Nat comparison")),
             None => pure(SUnchanged),
         })),

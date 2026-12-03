@@ -124,7 +124,7 @@ fn try_bv_toNat_inj(bb: Blackboard, target: Handle) → Tac<Option<Expr>> {
 }
 
 fn bv_step(extra: List<String>, bb: Blackboard) → Tac<SolverStep> {
-    goal().bind(λ g => context_global_ids(g).bind(λ present => has_any_bv(present).bind(λ has_bv => match has_bv {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present => has_any_bv(present).bind(λ has_bv => match has_bv {
         False => pure(SUnchanged),
         True => extract_bv_bounds(g.locals, []).bind(λ bounds => bb_add_hints(bb, bounds).bind(λ hadd =>
             bv_lemmas_for(present).bind(λ ls => bb_add_available_names(hadd.bb, ls ++ extra).bind(λ nadd =>

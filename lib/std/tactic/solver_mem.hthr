@@ -179,7 +179,7 @@ fn try_close_span_goal(bb: Blackboard, target: Handle, locals: List<LocalInfo>) 
 }
 
 fn mem_step(extra_lemmas: List<String>, bb: Blackboard) → Tac<SolverStep> {
-    goal().bind(λ g => context_global_ids(g).bind(λ present => has_any_span(present).bind(λ has_sp => match has_sp {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present => has_any_span(present).bind(λ has_sp => match has_sp {
         False => match extra_lemmas {
             Nil => pure(SUnchanged),
             _ => bb_add_available_names(bb, extra_lemmas).bind(λ added => match added.changed {

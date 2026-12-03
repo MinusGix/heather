@@ -1,6 +1,6 @@
 # Blackboard and Pluggable Micro-Solvers
 
-Status: **built (first round, 2026-12-03)**. Extends
+Status: **built (rounds 1–2, 2026-12-03)**. Extends
 `docs/tactics/grind-design.md` and `lib/std/tactic/grind.hthr` without changing
 the kernel or expanding the trusted base.
 
@@ -10,19 +10,25 @@ Computer-science verification proofs (`lib/lang/ownership/sound*.hthr`,
 `placement_*.hthr`, `bytes_level_*.hthr`) are mostly combinations of a few
 routine micro-theories:
 
-1. inverting `Option` / `Result` / `Bool` / enum equations in hypotheses,
-2. select-after-store and length/map/append reasoning over lists, maps and
+1. reflecting `Bool` comparisons (`Nat::leb`, `Nat::same`, `&&`, `||`, `!`) into
+   propositional/arithmetic facts for `omega` and `grind`,
+2. inverting `Option` / `Result` / `Bool` / enum equations in hypotheses and
+   rewriting blocking `match` scrutinees in goals,
+3. left-inverse / injectivity cancellation (`g(f(x)) = x`, `f(a) = f(b) → a = b`),
+4. select-after-store and length/map/append reasoning over lists, maps and
    record updates,
-3. byte-span containment and disjointness over endpoints,
-4. `BitVec` width/resize/`toNat` bounds, and
-5. pushing a multi-field invariant record (`InvAt`, `StageRel`, `Framed`)
-   across a transition step.
+5. byte-span containment and disjointness over endpoints,
+6. `BitVec` width/resize/`toNat` bounds,
+7. pushing a multi-field invariant record (`InvAt`, `StageRel`, `Framed`)
+   across a transition step, and
+8. structural induction over `Nat` and `List<A>` with automatic accumulator /
+   state generalization.
 
 Because Heather's kernel checks every proof term produced by a `Tac<Expr>`,
 domain-specific solvers are completely untrusted and cheap to add. Rather than
 growing one monolithic tactic, we separate **coordination** (the blackboard)
 from **isolated, pluggable theory solvers** that communicate through the goal's
-hypotheses, derived lemma facts, and case-split suggestions.
+hypotheses, derived lemma facts, and structural actions.
 
 ## 2. Architecture
 
@@ -35,8 +41,13 @@ hypotheses, derived lemma facts, and case-split suggestions.
   contributed by solvers;
 - `notes: List<Note>` — structured provenance/diagnostic notes;
 - `splits_left: Nat` — remaining case-split depth;
-- `tried_splits: List<String>` — rendered keys of scrutinees already split,
-  preventing redundant splits.
+- `tried_splits: List<Expr>` — scrutinees already split, preventing redundant
+  splits;
+- `tried_substs: List<Expr>` — scrutinees already rewritten via `SSubstExpr`;
+- `unpacked: List<Nat>` / `injected: List<Nat>` — local IDs already destructured
+  or injected;
+- `present: Option<List<Nat>>` — per-goal cached set of resolved `GlobalRef.id`s
+  appearing in the goal and locals, invalidated only on structural changes.
 
 Each pluggable micro-solver is a value of:
 
@@ -53,18 +64,23 @@ returning one of:
 - `SAdded(bb: Blackboard)` — the solver contributed new lemma names, derived
   hints, or facts to the blackboard (triggering another round);
 - `SSubst(var: LocalRef, rhs: Expr, eq_proof: Expr, var_on_left: Bool, why: String)` —
-  substitutes a local variable equal to a constructor value (e.g. `m2 = Machine(...)`
-  from inverting `step(m) = Some(m2)`) into the goal via `abstract_over` + `j`, so
-  record projections (`m2.buf`, `m2.live`) reduce immediately before splitting fields;
+  substitutes a local variable equal to a constructor value, another local
+  (`x = y`), or an acyclic expression (`x = rhs`, `!occurs(x, rhs)`) into the
+  goal via `abstract_over` + `j`;
+- `SSubstExpr(from: Expr, to: Expr, eq_proof: Expr, from_on_left: Bool, why: String)` —
+  rewrites a compound blocking scrutinee (e.g. `p.lower(placement) = Some(prog)`
+  or `(l + 1).leb(s.na) = False`) in the goal using targeted one-sided
+  `unfold_to_match`, avoiding unnecessary case splits or unfolding opaque
+  hypotheses;
 - `SSplit(scrut: Expr, revert_hyps: List<LocalRef>, why: String)` — the solver
-  identified a blocking scrutinee (e.g. a `match` stuck inside a *hypothesis*
-  `h: step(s) = Some(s')`, reverting `h` so `cases` reduces it in every branch, or a
-  key-equality test `k.same(i)` in select-after-store);
+  identified a blocking scrutinee (e.g. a `match` stuck inside a hypothesis
+  `h: step(s) = Some(s')`, reverting `h` so `cases` reduces it in every branch,
+  or a key-equality test `k.same(i)` in select-after-store);
 - `SUnpack(hyp: LocalInfo, why: String)` — the solver identified a hypothesis
-  to destructure in place (`And`, `Or`, `Exists`, `Pair`);
+  to destructure in place (`And`, `Or`, `Exists`, `Pair`, or dependent records);
 - `SUnchanged` — nothing new in this theory for the current state.
 
-Solvers trigger by resolved `GlobalRef.id` (`context_global_ids` + `has_global`)
+Solvers trigger by cached resolved `GlobalRef.id` (`bb_present` + `has_global`)
 rather than string matching, so they are unambiguous across modules and skip
 theories not present in the goal.
 
@@ -77,44 +93,59 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
 2. **Solver propagation pass:** run each registered `Solver` in order:
    - `SClosed(p)` returns immediately.
    - `SAdded(bb')` merges new hints/names and loops back to step 1.
-   - `SSubst` / `SUnpack` / `SSplit` are recorded as pending structural actions
-     (priority: `SSubst` > `SUnpack` > `SSplit`) while cheaper pure propagators
-     finish first.
-3. **Full close pass:** before taking a structural split/unpack, try `ring` and
-   `grind_using(bb.names, bb.hints)` against the accumulated blackboard.
-4. **Structural step:** if propagation saturated without closing, apply the
-   highest-priority pending action:
-   - **`SSubst`**: transports the goal along `eq_proof` via `abstract_over` +
-     `bb_subst_l`/`bb_subst_r`.
-   - **`SUnpack`**: splits `And` / `Or` / `Exists` / `Pair` hypotheses via `cases`.
-   - **`SSplit`**: reverts `revert_hyps`, splits via `cases`, re-opens reverted
-     hypotheses in every branch, and reassembles with `close`.
+   - Structural actions are prioritized: `SSubst` > `SSubstExpr` > `SUnpack` >
+     `SSplit`, while cheaper pure propagators finish first.
+3. **Full close pass:** before spending a case split (`ASplit`) or when
+   propagation saturates, try `try_apply_locals`, `ring`, and
+   `grind_using(bb.names, bb.hints)` against the accumulated blackboard (skipping
+   it before cheap `SSubst` / `SSubstExpr` / `SUnpack` steps).
+4. **Structural step:** apply the highest-priority pending action.
 5. **Structured failure:** if no action closes the goal, fail with the
    per-branch / per-solver trace (the stuck state is the interface; see
    `issues/tactics-differential-counterexample-diagnostics.md` for future
    counterexample extraction).
 
-*(Host fix landed alongside this round: `crates/elab/src/host.rs` now weakens
+*(Host fix landed alongside round 1: `crates/elab/src/host.rs` weakens
 `RExpr::Lam` and `RExpr::Pi` from any enclosing scope `parent` into `at` via
 `shift_local`, matching `RExpr::Hd`/`Local`, so motives built by `grind`'s
 `dep_motive` from a global's `Pi` type reify cleanly inside `cases` branches.)*
 
-## 3. The Five Built-in CS Micro-Solvers
+## 3. Built-in CS Micro-Solvers & Drivers
 
 | Module | Entry | Responsibility |
 |---|---|---|
-| `solver_adt.hthr` | `adt_invert` | Scans hypotheses for `Ctor1 = Ctor2` contradictions (`absurd_at`), `Ctor(a…) = Ctor(b…)` equalities (`inj_field`), `e = Ctor(…)` where `e` is stuck on a `match` (`SSplit` on the *hypothesis* scrutinee!), and record/conjunction hypotheses (`fields`). |
-| `solver_seq.hthr` | `seq_frame` | Recognizes `List` (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`), `Option` (`map`, `and_then`, `unwrap_or`), and extensible user `FrameRule` records (e.g. `frame_at`/`frame_set`, `Locals::get`/`set`, `Env::get`/`set`), queuing relevant select-after-store/length lemmas and requesting `k1.same(k2)` splits when key equality is undecided. |
+| `solver_bool.hthr` | `bool_reflect` | Unpacks `!b`, `a && b = True`, `a || b = False`; reflects `Nat::leb` into `<=`/`¬<=` and `Nat::same` into `=`/`≠`; splits undecided `Nat::leb`/`Nat::same` comparisons syntactically without unfolding `Nat::leb`/`Nat::same` into recursive `Nat` matches. |
+| `solver_adt.hthr` | `adt_invert` | Scans hypotheses for `Ctor1 = Ctor2` contradictions (`absurd_at`), `Ctor(a…) = Ctor(b…)` equalities (`inj_field`), general local equalities (`x = Ctor(...)`, `x = y`, `x = rhs`), goal-side blocking-scrutinee rewrites (`SSubstExpr` checked *before* unfolding hypothesis equations), `e = Ctor(…)` hypothesis inversion (`SSplit`), nested-match/combinator peeling (`Bool::then`, `Option::map`, `Option::and_then`, nested `HMatch`), and forward modus ponens. |
+| `solver_inj.hthr` | `inj_cancel` | Detects 1-binder left-inverse / cancellation laws `(x: A) → g(f(x)) = x` (or reversed) in locals, 1-level record fields (e.g. `Renaming::back_there`), and hints; whenever `h : f(a) = f(b)` appears in locals or hints, directly derives `a = b` via `trans(sym(law(a)), trans(cong_fn(g, h), law(b)))` without inserting `g(f(a))` into `grind`'s E-graph (preventing `back_there`/`there_back` E-matching cycles). |
+| `solver_seq.hthr` | `seq_frame` | Handles `List` (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`), `Option` (`map`, `and_then`, `unwrap_or`), concrete `Cons.nth` reduction with hole-free proofs, and extensible user `FrameRule` records, queuing relevant select-after-store/length lemmas and requesting `k1.same(k2)` splits when key equality is undecided. |
 | `solver_mem.hthr` | `mem_frame` | Handles `Span` and `SpanSet` (`has`, `Within`, `Disjoint`, `within`, `apart`, `adjacent_disjoint`, `left_within`, `right_within`, `disjoint_within`, `disjoint_symm`, `within_trans`, `packed_*`), discharging endpoint obligations directly via `omega` and extensible with custom memory-frame rules. |
 | `solver_bv.hthr` | `bv_mod` | Bridges `BitVec(w)` terms (`toNat`, `ofNat`, `resize`, `add`/`sub`/`mul`/`band`/`bor`/`bxor`/`shift_right`/`shift_left`, `eq_bit`, `unsigned_lt_bit`) with `omega` and `grind` by contributing `toNat < 2^w` bounds and `bitvec_resize` / `bitvec_nat` lemmas into the blackboard. |
-| `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces all `∀`/`→` binders, recursively unpacks `∧` / record hypotheses, splits `∧` / record goals field by field via `constructor`, runs the full blackboard on each field, and reports *only* failing fields by field name/index. |
+| `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces leading `∀`/`→` binders (including beta-reducing motive redexes), runs pre-inversion (`pre_invert_and_push`) with fast `assumption`/`refl` short-circuiting, recursively unpacks non-data record/conjunction hypotheses, synthesizes `Exists` witnesses, splits `∧`/record goals field by field via `constructor`, and reports *only* failing fields by name/index. |
+| `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat` and `List<A>`: prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. |
 
 ## 4. Extending with Domain Rules
 
 A library (such as `lib/lang/ownership/` or `lib/native/bytes_level/`) does not
 need to modify `lib/std/tactic/`. It can:
 
-- pass domain lemma names/hints via `cs_grind_with(names, hints)`,
+- pass domain lemma names/hints via `cs_grind_with(names, hints)` or
+  `induct_grind_with(names, hints)`,
 - register custom select-after-store `FrameRule`s for its own map/store types
   via `seq_frame_with(rules)`, or
 - plug a completely custom `Solver` into `push_inv_with(solvers, bb)`.
+
+## 5. Dogfooding Coverage
+
+Verified one-line `by cs_grind()` / `by induct_grind()` proofs of real-world
+soundness lemmas live in:
+
+- `lib/_tests/std/tactic/blackboard_solvers_tests.hthr` — unit and integration
+  suite covering all 7 solvers + `induct_grind` + custom plugins + failing-field
+  refusal control.
+- `lib/_tests/std/tactic/blackboard_dogfood_tests.hthr` — 29 real-world lemmas
+  lifted verbatim from `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`,
+  `checker`, and `bytes_level_frame`.
+- `lib/_tests/std/tactic/blackboard_staged_dogfood_tests.hthr` — 4 real-world
+  staged lowering lemmas lifted verbatim from `bytes_level_staged`
+  (`routines_valid_cons_of`, `Option::get_some`, `Program::lower_of_plain`,
+  `Program::lower_of_guarded`).

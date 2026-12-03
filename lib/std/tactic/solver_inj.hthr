@@ -1,0 +1,478 @@
+// Isolated micro-solver: `inj_cancel`
+// (docs/tactics/blackboard-solvers-design.md).
+//
+// Detects 1-binder left-inverse / cancellation laws in the local context,
+// 1-level record fields (e.g. `r.back_there : (b: Nat) → r.back(r.there(b)) = b`
+// from `Renaming`), or blackboard hints:
+//   `law : (x: A) → g(f(x)) = x`   (or `x = g(f(x))`)
+// Whenever an equation `h : f(a) = f(b)` appears in `g.locals` or `bb.hints`
+// (such as `Nat::same_sound(r.there(a), r.there(b), case)` derived by
+// `bool_reflect`), `inj_cancel` directly derives `a = b` via
+// `trans(sym(law(a)), trans(cong_fn(g, h), law(b)))` and adds that ground
+// equality to `bb.hints` — avoiding E-matching cycles between mutually inverse
+// laws (`back_there` / `there_back`) in `grind`.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+
+theorem inj_left_inv_lr<A, B>(
+    g: B → A, {fa, fb: B}, {a, b: A},
+    la: g(fa) = a, lb: g(fb) = b, h: fa = fb,
+): a = b {
+    trans(sym(la), trans(cong_fn(g, h), lb))
+}
+
+theorem inj_left_inv_rl<A, B>(
+    g: B → A, {fa, fb: B}, {a, b: A},
+    la: a = g(fa), lb: b = g(fb), h: fa = fb,
+): a = b {
+    trans(la, trans(cong_fn(g, h), sym(lb)))
+}
+
+// Scope-free pattern for a fixed leading argument (never holds a `Handle`
+// across `open`/`cases` binder scopes).
+inductive ArgPat {
+    APVar(id: Nat),
+    APGlobal(id: Nat),
+}
+
+// Pattern for the inner injective function `f` in `g(f(x)) = x`:
+// `prefix` holds any fixed leading arguments (e.g. `[r]` in `Renaming::there(r, x)`).
+inductive FnPat {
+    FGlobal(ref: GlobalRef, name: String, prefix: List<ArgPat>),
+    FLocal(ref: LocalRef, prefix: List<ArgPat>),
+    FField(of: ArgPat, name: String, prefix: List<ArgPat>),
+}
+
+record CancelLaw { proof: Expr, pat: FnPat, oriented_lr: Bool }
+
+record SplitLast<A> { init: List<A>, last: A }
+
+fn split_last<A>(xs: List<A>) → Option<SplitLast<A>> {
+    match xs {
+        Nil => None,
+        Cons(a, rest) => match rest {
+            Nil => Some(SplitLast([], a)),
+            Cons(_, _) => match split_last(rest) {
+                None => None,
+                Some(sl) => Some(SplitLast(Cons(a, sl.init), sl.last)),
+            },
+        },
+    }
+}
+
+fn is_local_var(x_id: Nat, h: Handle) → Tac<Bool> {
+    view(h).bind(λ v => match v {
+        HLocal(r, Nil) => pure(r.id.same(x_id)),
+        _ => pure(False),
+    })
+}
+
+fn handle_to_arg_pat(h: Handle) → Tac<Option<ArgPat>> {
+    view(h).bind(λ v => match v {
+        HLocal(r, Nil) => pure(Some(APVar(r.id))),
+        HGlobal(g, _, Nil) => pure(Some(APGlobal(g.id))),
+        _ => pure(None),
+    })
+}
+
+fn handles_to_arg_pats(hs: List<Handle>) → Tac<Option<List<ArgPat>>> {
+    match hs {
+        Nil => pure(Some([])),
+        Cons(h, rest) => handle_to_arg_pat(h).bind(λ o => match o {
+            None => pure(None),
+            Some(p) => handles_to_arg_pats(rest).bind(λ o2 => match o2 {
+                None => pure(None),
+                Some(ps) => pure(Some(Cons(p, ps))),
+            }),
+        }),
+    }
+}
+
+fn extract_inner_pat_view(x_id: Nat, v: Head) → Tac<Option<FnPat>> {
+    match v {
+        HGlobal(g, name, args) => match split_last(args) {
+            None => pure(None),
+            Some(sl) => is_local_var(x_id, sl.last).bind(λ ok => match ok {
+                False => pure(None),
+                True => handles_to_arg_pats(sl.init).bind(λ po => match po {
+                    None => pure(None),
+                    Some(ps) => pure(Some(FGlobal(g, name, ps))),
+                }),
+            }),
+        },
+        HLocal(r, args) => match split_last(args) {
+            None => pure(None),
+            Some(sl) => is_local_var(x_id, sl.last).bind(λ ok => match ok {
+                False => pure(None),
+                True => handles_to_arg_pats(sl.init).bind(λ po => match po {
+                    None => pure(None),
+                    Some(ps) => pure(Some(FLocal(r, ps))),
+                }),
+            }),
+        },
+        HField(of, name, args) => match split_last(args) {
+            None => pure(None),
+            Some(sl) => is_local_var(x_id, sl.last).bind(λ ok => match ok {
+                False => pure(None),
+                True => handle_to_arg_pat(of).bind(λ ofo => match ofo {
+                    None => pure(None),
+                    Some(ofp) => handles_to_arg_pats(sl.init).bind(λ po => match po {
+                        None => pure(None),
+                        Some(ps) => pure(Some(FField(ofp, name, ps))),
+                    }),
+                }),
+            }),
+        },
+        _ => pure(None),
+    }
+}
+
+// Extract the inner `FnPat` from `f(x)` where the last argument is `Local(x_id)`.
+fn extract_inner_pat(x_id: Nat, inner: Handle) → Tac<Option<FnPat>> {
+    view(inner).bind(λ v => extract_inner_pat_view(x_id, v).bind(λ o => match o {
+        Some(p) => pure(Some(p)),
+        None => whnf_or(inner).bind(λ wi => view(wi).bind(λ vw => extract_inner_pat_view(x_id, vw))),
+    }))
+}
+
+fn extract_outer_arg_view(v: Head) → Option<Handle> {
+    match v {
+        HGlobal(_, _, args) => match split_last(args) { None => None, Some(sl) => Some(sl.last) },
+        HLocal(_, args) => match split_last(args) { None => None, Some(sl) => Some(sl.last) },
+        HField(_, _, args) => match split_last(args) { None => None, Some(sl) => Some(sl.last) },
+        _ => None,
+    }
+}
+
+// Extract `inner` from an outer application `g(..., inner)`.
+fn extract_outer_arg(outer: Handle) → Tac<Option<Handle>> {
+    view(outer).bind(λ v => match extract_outer_arg_view(v) {
+        Some(inner) => pure(Some(inner)),
+        None => whnf_or(outer).bind(λ wo => view(wo).bind(λ vw => pure(extract_outer_arg_view(vw)))),
+    })
+}
+
+fn match_cancel_side(x_id: Nat, side: Handle) → Tac<Option<FnPat>> {
+    extract_outer_arg(side).bind(λ o => match o {
+        None => pure(None),
+        Some(inner) => extract_inner_pat(x_id, inner),
+    })
+}
+
+// Check if `law_proof : ty` is a 1-binder cancellation law `(x: A) → g(f(x)) = x`
+// (or `x = g(f(x))`).
+fn check_cancel_law(law_proof: Expr, ty: Handle) → Tac<Option<CancelLaw>> {
+    whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+        HPi(_) => open(wt, "x").bind(λ oc => match oc {
+            Refused(_) => pure(None),
+            Accepted(op) => whnf_or(op.body).bind(λ wb => view(wb).bind(λ vb => match vb {
+                HEq(l, r) => is_local_var(op.local.ref.id, r).bind(λ r_is_x => match r_is_x {
+                    True => match_cancel_side(op.local.ref.id, l).bind(λ op_pat => match op_pat {
+                        Some(p) => pure(Some(CancelLaw(law_proof, p, True))),
+                        None => pure(None),
+                    }),
+                    False => is_local_var(op.local.ref.id, l).bind(λ l_is_x => match l_is_x {
+                        True => match_cancel_side(op.local.ref.id, r).bind(λ op_pat => match op_pat {
+                            Some(p) => pure(Some(CancelLaw(law_proof, p, False))),
+                            None => pure(None),
+                        }),
+                        False => pure(None),
+                    }),
+                }),
+                _ => pure(None),
+            })),
+        }),
+        _ => pure(None),
+    }))
+}
+
+fn collect_laws_fields(fs: List<FieldProj>, acc: List<CancelLaw>) → Tac<List<CancelLaw>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(fp, rest) => infer(Hd(fp.term)).bind(λ ic => match ic {
+            Refused(_) => collect_laws_fields(rest, acc),
+            Accepted(ty) => check_cancel_law(Hd(fp.term), ty).bind(λ o => match o {
+                None => collect_laws_fields(rest, acc),
+                Some(law) => collect_laws_fields(rest, Cons(law, acc)),
+            }),
+        }),
+    }
+}
+
+fn is_inj_primitive(name: String) → Bool {
+    str_same(name, "Nat")
+        || str_same(name, "Int")
+        || str_same(name, "Bool")
+        || str_same(name, "Char")
+        || str_same(name, "String")
+        || str_same(name, "List")
+        || str_same(name, "Option")
+        || str_same(name, "BitVec")
+        || str_same(name, "Span")
+        || str_same(name, "True")
+        || str_same(name, "False")
+}
+
+fn collect_laws_locals(ls: List<LocalInfo>, acc: List<CancelLaw>) → Tac<List<CancelLaw>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => match unwritten(h.name) {
+            True => collect_laws_locals(rest, acc),
+            False => check_cancel_law(Local(h.ref), h.ty).bind(λ o => match o {
+                Some(law) => collect_laws_locals(rest, Cons(law, acc)),
+                None => whnf_or(h.ty).bind(λ wt => view(wt).bind(λ v => match v {
+                    HGlobal(_, name, _) => match is_inj_primitive(name) {
+                        True => collect_laws_locals(rest, acc),
+                        False => fields(Local(h.ref)).bind(λ fc => match fc {
+                            Refused(_) => collect_laws_locals(rest, acc),
+                            Accepted(proj) => collect_laws_fields(proj.fields, acc).bind(λ acc2 =>
+                                collect_laws_locals(rest, acc2)),
+                        }),
+                    },
+                    _ => collect_laws_locals(rest, acc),
+                })),
+            }),
+        },
+    }
+}
+
+fn collect_laws_hints(hs: List<Expr>, acc: List<CancelLaw>) → Tac<List<CancelLaw>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => collect_laws_hints(rest, acc),
+            Accepted(ty) => check_cancel_law(e, ty).bind(λ o => match o {
+                None => collect_laws_hints(rest, acc),
+                Some(law) => collect_laws_hints(rest, Cons(law, acc)),
+            }),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Matching applications `f(arg)` against a `FnPat`
+
+fn match_arg_pat(p: ArgPat, h: Handle) → Tac<Bool> {
+    view(h).bind(λ v => match p {
+        APVar(id) => match v { HLocal(r, Nil) => pure(r.id.same(id)), _ => pure(False) },
+        APGlobal(id) => match v { HGlobal(g, _, Nil) => pure(g.id.same(id)), _ => pure(False) },
+    })
+}
+
+fn match_arg_pats(ps: List<ArgPat>, hs: List<Handle>) → Tac<Bool> {
+    match ps {
+        Nil => match hs { Nil => pure(True), Cons(_, _) => pure(False) },
+        Cons(p, pr) => match hs {
+            Nil => pure(False),
+            Cons(h, hr) => match_arg_pat(p, h).bind(λ ok => match ok {
+                False => pure(False),
+                True => match_arg_pats(pr, hr),
+            }),
+        },
+    }
+}
+
+fn match_pat_head(pat: FnPat, v: Head) → Tac<Option<Handle>> {
+    match pat {
+        FGlobal(g, name, pref) => match v {
+            HGlobal(g2, _, args) => match g.id.same(g2.id) {
+                False => pure(None),
+                True => match split_last(args) {
+                    None => pure(None),
+                    Some(sl) => match_arg_pats(pref, sl.init).bind(λ ok => match ok {
+                        True => pure(Some(sl.last)),
+                        False => pure(None),
+                    }),
+                },
+            },
+            HField(of2, name2, args) => match str_same(name, name2) {
+                False => pure(None),
+                True => match pref {
+                    Cons(of1, rest_pref) => match split_last(args) {
+                        None => pure(None),
+                        Some(sl) => match_arg_pat(of1, of2).bind(λ ok1 => match ok1 {
+                            False => pure(None),
+                            True => match_arg_pats(rest_pref, sl.init).bind(λ ok2 => match ok2 {
+                                True => pure(Some(sl.last)),
+                                False => pure(None),
+                            }),
+                        }),
+                    },
+                    Nil => pure(None),
+                },
+            },
+            _ => pure(None),
+        },
+        FLocal(r, pref) => match v {
+            HLocal(r2, args) => match r.id.same(r2.id) {
+                False => pure(None),
+                True => match split_last(args) {
+                    None => pure(None),
+                    Some(sl) => match_arg_pats(pref, sl.init).bind(λ ok => match ok {
+                        True => pure(Some(sl.last)),
+                        False => pure(None),
+                    }),
+                },
+            },
+            _ => pure(None),
+        },
+        FField(of, name, pref) => match v {
+            HField(of2, name2, args) => match str_same(name, name2) {
+                False => pure(None),
+                True => match split_last(args) {
+                    None => pure(None),
+                    Some(sl) => match_arg_pat(of, of2).bind(λ ok1 => match ok1 {
+                        False => pure(None),
+                        True => match_arg_pats(pref, sl.init).bind(λ ok2 => match ok2 {
+                            True => pure(Some(sl.last)),
+                            False => pure(None),
+                        }),
+                    }),
+                },
+            },
+            HGlobal(_, name2, Cons(of2, rest_args)) => match str_same(name, name2) {
+                False => pure(None),
+                True => match split_last(rest_args) {
+                    None => pure(None),
+                    Some(sl) => match_arg_pat(of, of2).bind(λ ok1 => match ok1 {
+                        False => pure(None),
+                        True => match_arg_pats(pref, sl.init).bind(λ ok2 => match ok2 {
+                            True => pure(Some(sl.last)),
+                            False => pure(None),
+                        }),
+                    }),
+                },
+            },
+            _ => pure(None),
+        },
+    }
+}
+
+fn match_pat_handle(pat: FnPat, h: Handle) → Tac<Option<Handle>> {
+    view(h).bind(λ v => match v {
+        HOther => whnf(h).bind(λ wc => match wc {
+            Refused(_) => pure(None),
+            Accepted(wh) => view(wh).bind(λ vw => match_pat_head(pat, vw)),
+        }),
+        _ => match_pat_head(pat, v).bind(λ o => match o {
+            Some(arg) => pure(Some(arg)),
+            None => match v {
+                HGlobal(_, _, Cons(_, _)) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Refused(_) => pure(None),
+                    Accepted(h2) => view(h2).bind(λ v2 => match_pat_head(pat, v2)),
+                }),
+                HField(_, _, _) => next_spelling(Hd(h)).bind(λ sc => match sc {
+                    Refused(_) => pure(None),
+                    Accepted(h2) => view(h2).bind(λ v2 => match_pat_head(pat, v2)),
+                }),
+                _ => pure(None),
+            },
+        }),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Deriving `a = b` from `eq_proof : f(a) = f(b)` and `law : (x: A) → g(f(x)) = x`
+
+fn build_inj_eq(law: CancelLaw, a, b: Handle, eq_proof: Expr) → Tac<Option<Expr>> {
+    let la = App(law.proof, Hd(a));
+    let lb = App(law.proof, Hd(b));
+    let lem_name = match law.oriented_lr {
+        True => "solver_inj::inj_left_inv_lr",
+        False => "solver_inj::inj_left_inv_rl",
+    };
+    lookup_opt(lem_name).bind(λ lo => match lo {
+        None => pure(None),
+        Some(lem) => infer(la).bind(λ ic => match ic {
+            Refused(_) => pure(None),
+            Accepted(ty_la) => whnf_or(ty_la).bind(λ wty => view(wty).bind(λ v => match v {
+                HEq(l, r) => {
+                    let g_fa = match law.oriented_lr { True => l, False => r };
+                    extract_outer_arg(g_fa).bind(λ io => match io {
+                        None => pure(None),
+                        Some(inner) => abstract_over(g_fa, Hd(inner)).bind(λ ac => match ac {
+                            Refused(_) => pure(None),
+                            Accepted(g_lam) => {
+                                let cand = App(App(App(App(App(App(App(App(App(App(
+                                    Global(lem), Blank), Blank), Hd(g_lam)), Blank), Blank), Blank), Blank), la), lb), eq_proof);
+                                infer(cand).bind(λ pc => match pc {
+                                    Refused(_) => pure(None),
+                                    Accepted(_) => pure(Some(cand)),
+                                })
+                            },
+                        }),
+                    })
+                },
+                _ => pure(None),
+            })),
+        }),
+    })
+}
+
+fn try_laws_on_eq(laws: List<CancelLaw>, l, r: Handle, eq_proof: Expr, acc: List<Expr>) → Tac<List<Expr>> {
+    match laws {
+        Nil => pure(acc),
+        Cons(law, rest) => match_pat_handle(law.pat, l).bind(λ oa => match oa {
+            None => try_laws_on_eq(rest, l, r, eq_proof, acc),
+            Some(a) => match_pat_handle(law.pat, r).bind(λ ob => match ob {
+                None => try_laws_on_eq(rest, l, r, eq_proof, acc),
+                Some(b) => build_inj_eq(law, a, b, eq_proof).bind(λ po => match po {
+                    None => try_laws_on_eq(rest, l, r, eq_proof, acc),
+                    Some(pf) => try_laws_on_eq(rest, l, r, eq_proof, Cons(pf, acc)),
+                }),
+            }),
+        }),
+    }
+}
+
+fn derive_from_eq_expr(laws: List<CancelLaw>, eq_proof: Expr, ty: Handle, acc: List<Expr>) → Tac<List<Expr>> {
+    whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+        HEq(l, r) => try_laws_on_eq(laws, l, r, eq_proof, acc),
+        _ => pure(acc),
+    }))
+}
+
+fn derive_from_locals(laws: List<CancelLaw>, ls: List<LocalInfo>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => derive_from_eq_expr(laws, Local(h.ref), h.ty, acc).bind(λ acc2 =>
+            derive_from_locals(laws, rest, acc2)),
+    }
+}
+
+fn derive_from_hints(laws: List<CancelLaw>, hs: List<Expr>, acc: List<Expr>) → Tac<List<Expr>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => derive_from_hints(laws, rest, acc),
+            Accepted(ty) => derive_from_eq_expr(laws, e, ty, acc).bind(λ acc2 =>
+                derive_from_hints(laws, rest, acc2)),
+        }),
+    }
+}
+
+fn inj_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => collect_laws_locals(g.locals, []).bind(λ l1 =>
+        collect_laws_hints(bb.hints, l1).bind(λ laws => match laws {
+            Nil => pure(SUnchanged),
+            Cons(_, _) => derive_from_locals(laws, g.locals, []).bind(λ d1 =>
+                derive_from_hints(laws, bb.hints, d1).bind(λ derived => match derived {
+                    Nil => pure(SUnchanged),
+                    Cons(_, _) => bb_add_hints(bb, derived).bind(λ added => match added.changed {
+                        True => pure(SAdded(bb_add_note(added.bb, Tried("inj_cancel", "derived argument equality from left-inverse cancellation")))),
+                        False => pure(SUnchanged),
+                    }),
+                })),
+        })))
+}
+
+// The `inj_cancel` pluggable solver.
+fn inj_cancel() → Solver { Solver("inj_cancel", inj_step) }

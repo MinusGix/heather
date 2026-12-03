@@ -1,5 +1,6 @@
-// End-to-end tests for the Blackboard + 5 pluggable CS micro-solvers:
-// `adt_invert`, `seq_frame`, `mem_frame`, `bv_mod`, and `push_inv` / `cs_grind`
+// End-to-end tests for the Blackboard + pluggable CS micro-solvers:
+// `bool_reflect`, `adt_invert`, `inj_cancel`, `seq_frame`, `mem_frame`,
+// `bv_mod`, `push_inv` / `cs_grind`, and `induct_grind`
 // (docs/tactics/blackboard-solvers-design.md).
 import logic;
 import bool;
@@ -18,11 +19,14 @@ import ring;
 import tactic;
 import grind;
 import blackboard;
+import solver_bool;
 import solver_adt;
+import solver_inj;
 import solver_seq;
 import solver_mem;
 import solver_bv;
 import solver_push_inv;
+import solver_induct;
 
 // ===========================================================================
 // 1. `adt_invert`: hypothesis match inversion, constructor injection, absurd
@@ -257,7 +261,53 @@ theorem custom_solver_plugin(n: Nat): 42 <= magic_tag(n) ∧ (n + 1 = 1 + n) {
 }
 
 // ===========================================================================
-// 7. Negative refusal control: `push_inv` pinpoints ONLY the failing field!
+// 7. `inj_cancel`: left-inverse / injectivity cancellation
+
+theorem inj_left_inv_standalone<A, B>(
+    f: A → B, g: B → A, law: (x: A) → g(f(x)) = x, a, b: A, h: f(a) = f(b),
+): a = b {
+    by cs_grind()
+}
+
+theorem inj_left_inv_reversed<A, B>(
+    f: A → B, g: B → A, law: (x: A) → x = g(f(x)), a, b: A, h: f(a) = f(b),
+): a = b {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 8. `induct_grind`: structural induction over `Nat` and `List<A>`
+
+fn rev_acc_test<A>(xs, acc: List<A>) → List<A> {
+    match xs {
+        Nil => acc,
+        Cons(x, rest) => rev_acc_test(rest, Cons(x, acc)),
+    }
+}
+
+theorem induct_nat_add_zero(n: Nat): n + 0 = n {
+    by induct_grind()
+}
+
+theorem induct_list_map_len<A, B>(f: A → B, xs: List<A>): xs.map(f).len() = xs.len() {
+    by induct_grind()
+}
+
+theorem induct_list_map_map<A, B, C>(f: A → B, g: B → C, xs: List<A>):
+    xs.map(f).map(g) = xs.map(λ x => g(f(x))) {
+    by induct_grind()
+}
+
+theorem induct_list_append_len<A>(xs, ys: List<A>): (xs ++ ys).len() = xs.len() + ys.len() {
+    by induct_grind()
+}
+
+theorem induct_rev_acc_len<A>(xs, acc: List<A>): rev_acc_test(xs, acc).len() = xs.len() + acc.len() {
+    by induct_grind()
+}
+
+// ===========================================================================
+// 9. Negative refusal control: `push_inv` pinpoints ONLY the failing field!
 
 record BadInv(a, b: Nat) {
     first_ok: a = a,

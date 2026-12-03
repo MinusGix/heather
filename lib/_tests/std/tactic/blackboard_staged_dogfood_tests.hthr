@@ -1,0 +1,53 @@
+// Dogfooding tests for staged bytes-level lowering lemmas lifted verbatim from
+// `lib/native/bytes_level/bytes_level_staged.hthr`, each closed in one line by
+// `cs_grind()`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_frame;
+import bytes_level_routines;
+import bytes_level_start;
+import bytes_level_staged;
+import function_ir;
+import function_ir_lower;
+import function_ir_lower_structured;
+import function_ir_lower_calls;
+import x86_64_asm;
+import x86_64_asm_runs;
+import tactics;
+
+theorem df_staged_routines_valid_cons(
+    signatures: Nat → Option<Signature>, r: Routine, rest: List<Routine>,
+    here: r.valid(signatures) = True,
+    after: routines_valid(signatures, rest) = True,
+): routines_valid(signatures, Cons(r, rest)) = True {
+    by cs_grind()
+}
+
+theorem df_staged_option_get_some<A>(o: Option<A>, h: o.is_some().IsTrue()):
+    o = Some(o.get(h)) {
+    by cs_grind()
+}
+
+theorem df_staged_lower_of_plain(
+    p: Program, placement: List<Place>, whole: Prog,
+    settled: rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) = True,
+    acyclic: any_guard(program_guards(p.routines)) = False,
+    plain: p.lower_plain(placement) = Some(whole),
+): p.lower(placement) = Some(whole) {
+    by cs_grind()
+}
+
+theorem df_staged_lower_of_guarded(
+    p: Program, placement: List<Place>, whole: Prog,
+    settled: rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) = True,
+    cyclic: any_guard(program_guards(p.routines)) = True,
+    valid: p.valid() = True,
+    guarded: p.lower_guarded(placement) = Some(whole),
+): p.lower(placement) = Some(whole) {
+    by cs_grind()
+}
