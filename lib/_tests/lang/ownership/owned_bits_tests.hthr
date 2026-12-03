@@ -170,15 +170,27 @@ fn abc_block() → List<u32> { [0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 theorem schedule_spec(): schedule(abc_block() ++ [0, 0], 18).after = (Sha2::sha256()).extend(2, abc_block().rev()).rev() { refl }
 theorem schedule_words(): (Sha2::sha256()).extend(2, abc_block().rev()).rev() = abc_block() ++ [0x61626380, 0x000f0000] { refl }
 
-// One word of the schedule, the loop's body without its write: placed and
-// lowered. Its bytes-level run is not a `refl` within the kernel's fuel:
-// `bytes_level::run` keeps each id's word as a function of the width
-// over the ids it reads, so a deep chain of settled operations is evaluated
-// again at every read (issues/bytes-level-run-valuation-sharing.md); the
-// σ functions above, a third of it each, run. Each `let` runs where it
-// stands, once (a binder the reflector reads), so each word is read next
-// to its use: four reads first would keep them all live across the σs,
-// which the kernel's `lowers` run pays for in fuel.
+// "abc"'s block as the bytes a `&mut List<u32>` lays out (little-endian
+// words), and with the two words the schedule writes past it.
+fn abc_bytes() → List<u8> {
+    [0x80, 0x63, 0x62, 0x61, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18, 0, 0, 0]
+}
+fn abc18() → List<u8> { abc_bytes() ++ [0, 0, 0, 0, 0, 0, 0, 0] }
+fn abc18_after() → List<u8> { abc_bytes() ++ [0x80, 0x63, 0x62, 0x61, 0x00, 0x00, 0x0f, 0x00] }
+
+// The loop on the bytes level writes W(16) and W(17) (`schedule_words`):
+// its run costs a constant per pass (each node's word is evaluated once a
+// pass, issues/bytes-level-run-valuation-sharing.md).
+theorem schedule_runs():
+    runs(schedule::schema, schedule::program, λ b => b.same(0), 16, [block(0), word(18), word(18)], [abc18()])
+    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) { refl }
+
+// One word of the schedule, the loop's body without its write: placed,
+// lowered, and run on the bytes level (W(16) of "abc"). Each `let` runs
+// where it stands, once (a binder the reflector reads), so each word is
+// read next to its use: four reads first would keep them all live across
+// the σs, which the kernel's `lowers` run pays for in fuel.
 owned fn schedule_word(w: List<u32>, t: u64) → u32 {
     let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
     let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
@@ -193,6 +205,9 @@ theorem schedule_word_spec(): schedule_word(abc_block(), 16) = (Sha2::sha256()).
 theorem schedule_word_checked(): owned::check_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::checked }
 theorem schedule_word_placed(): owned::place_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::placed }
 theorem schedule_word_lowers(): lowers(schedule_word::schema, [schedule_word::ir]) = True { refl }
+theorem schedule_word_runs():
+    runs(schedule_word::schema, [schedule_word::ir], λ _ => False, 8, [block(0), word(16), word(16)], [abc_bytes()])
+    = Some(x86_64_call_contract::Answer([word(0x61626380)], x86_64_memory_contract::Heap([abc_bytes()], Nil, Nil), io0())) { refl }
 
 // ---------------------------------------------------------------------------
 // 3. Byte scanners that mask.

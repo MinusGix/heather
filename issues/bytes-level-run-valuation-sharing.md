@@ -1,6 +1,6 @@
 ---
 title: bytes_level::run re-evaluates each word at every read: a deep chain of settled operations is out of kernel fuel
-status: open
+status: closed
 labels: [native,performance,kernel-eval]
 area: heather-in-heather
 created: 2026-12-03
@@ -37,3 +37,7 @@ constant fuel by conversion").
 Expected cost shape after a fix: linear in the instructions run, as the
 untrusted evaluator (`crates/run`) already is (`heather eval` answers the
 same runs at once).
+
+## Log
+
+- 2026-12-03: Re-measured on current master: no longer exponential. `schedule_word` (one σ0/σ1 step) runs by `refl` in 44–66k steps, the whole schedule loop at ~28k steps a pass (linear in passes), and a loop-carried `a := a + a` at ~6k steps an iteration (linear). The kernel evaluator's memoized thunks share the valuation's reads. The exponential still seen with a straight-line chain of lets comes from the owned reflector inlining lets before `run` sees them ([[owned-reflector-let-sharing]]), not from `run`. Pinned by `schedule_runs` (18 words, 16 passes, the bytes level's answer against `Sha2::extend`'s) and `schedule_word_runs` in lib/_tests/lang/ownership/owned_bits_tests.hthr.
