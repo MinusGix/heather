@@ -1,0 +1,235 @@
+// Trimming a placed loop's dead parameter words
+// (issues/owned-lifted-loop-words-past-eight.md): after `place`, a routine
+// that is one loop (`Func::place`'s shape for a function with a `Jump`) and
+// takes more words than the bytes level passes (`parameter_registers()`,
+// eight) loses each parameter word its loop only carries round unchanged
+// and never reads, and every call of it stops passing that word.
+//
+// The words this finds are a sequence's length beside its reference where
+// the loop reads elements and never the length (`axpy`'s three buffers): a
+// lifted loop takes its function's words and its own counter, so a
+// function of eight words could not loop at all.
+//
+// A position `j` of the loop's state, one of the routine's parameters, is
+// dead where:
+// - the pass reads its parameter id at most as the source of the copy into
+//   its own next-state id (the carry `Leave::jump`/`Leave::ret` emit);
+// - nothing in the pass reads that next-state id, and only copies bind it;
+// - the routine answers no output at that position;
+// - the routine's own parameter is read by nothing but the loop's inputs.
+// The position goes from the loop's inputs, parameters, next state and
+// outputs, the copies binding its next-state id go, and the parameter goes
+// from the routine and from the arguments of every call of it.
+//
+// This is outside `place`'s proofs (placement_seam, placement_body): a
+// program it changes runs as `place`'s did on every argument the entry is
+// given, since a dropped word is never read, but no theorem states that
+// yet. A program whose routines all take eight words or fewer is
+// unchanged (`trim_words` is the identity on it), so everything `place`
+// already covers keeps its program exactly.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import function_ir;
+import function_ir_eval;
+import bytes_level;
+
+// The most words a routine takes (`parameter_registers()`: six argument
+// registers and two loaded from the stack).
+fn words_passed() → Nat { 8 }
+
+fn has_id(ids: List<Nat>, id: Nat) → Bool { match ids { Nil => False, Cons(k, rest) => k.same(id) || has_id(rest, id) } }
+
+fn typed_ids_of(ts: List<Typed>) → List<Nat> { ts.map(λ (t: Typed) => t.id) }
+
+// What an instruction reads, and what it binds.
+fn Instr::read_ids(self instr: Instr) → List<Nat> {
+    match instr {
+        Compute(node) => node.reads(),
+        Load(_, _, _, place) => [place],
+        Store(_, _, place, value) => [place, value],
+        LoadRef(_, place) => [place],
+        StoreRef(place, value) => [place, value],
+        Offset(_, place, amount) => [place, amount],
+        Copy(target, source, length) => [target, source, length],
+    }
+}
+
+fn Instr::bound_id(self instr: Instr) → Option<Nat> {
+    match instr {
+        Compute(node) => Some(node_output(node).id),
+        Load(_, _, output, _) => Some(output),
+        Store(_, _, _, _) => None,
+        LoadRef(output, _) => Some(output),
+        StoreRef(_, _) => None,
+        Offset(output, _, _) => Some(output),
+        Copy(_, _, _) => None,
+    }
+}
+
+// A plain copy: a word's move or a reference's offset by a word.
+fn Instr::copy_into(self instr: Instr) → Option<Nat> {
+    match instr {
+        Compute(node) => match node { Move(_, output, _) => Some(output), _ => None },
+        Offset(output, _, _) => Some(output),
+        _ => None,
+    }
+}
+
+fn instrs_reads(is: List<Instr>) → List<Nat> { match is { Nil => Nil, Cons(i, rest) => i.read_ids() ++ instrs_reads(rest) } }
+
+fn SysCall::read_ids(self call: SysCall) → List<Nat> {
+    match call { Read(fd, buf, len, _) => [fd, buf, len], Write(fd, buf, len, _) => [fd, buf, len] }
+}
+
+// Every id a region reads, at any depth.
+fn Body::read_ids(self b: Body) → List<Nat> {
+    match b {
+        Leaf(is) => instrs_reads(is),
+        Seq(first, rest) => first.read_ids() ++ rest.read_ids(),
+        Branch(c, yes, no) => Cons(c, yes.read_ids() ++ no.read_ids()),
+        Call(_, args, _) => typed_ids_of(args),
+        Loop(inputs, _, body, exit, next, _) => typed_ids_of(inputs) ++ body.read_ids() ++ Cons(exit, typed_ids_of(next)),
+        Sys(call) => call.read_ids(),
+        Exit(status) => [status],
+    }
+}
+
+// The region without the instructions binding `drop`; a carry `p → n`
+// (its copy reading `p` into `n`) is not counted as a read of `p` where `n`
+// is dropped.
+fn Instr::kept(self instr: Instr, drop: List<Nat>) → Bool {
+    match instr.bound_id() { Some(id) => !has_id(drop, id), None => True }
+}
+
+fn Body::without(self b: Body, drop: List<Nat>) → Body {
+    match b {
+        Leaf(is) => Leaf(is.filter(λ i => i.kept(drop))),
+        Seq(first, rest) => Seq(first.without(drop), rest.without(drop)),
+        Branch(c, yes, no) => Branch(c, yes.without(drop), no.without(drop)),
+        Call(g, args, results) => Call(g, args, results),
+        Loop(inputs, ps, body, exit, next, outs) => Loop(inputs, ps, body.without(drop), exit, next, outs),
+        Sys(call) => Sys(call),
+        Exit(status) => Exit(status),
+    }
+}
+
+// Every instruction binding `id` is a copy.
+fn instrs_copy_only(is: List<Instr>, id: Nat) → Bool {
+    is.all_bit(λ i => match i.bound_id() { Some(b) => !b.same(id) || i.copy_into().is_some(), None => True })
+}
+
+fn Body::copy_only(self b: Body, id: Nat) → Bool {
+    match b {
+        Leaf(is) => instrs_copy_only(is, id),
+        Seq(first, rest) => first.copy_only(id) && rest.copy_only(id),
+        Branch(_, yes, no) => yes.copy_only(id) && no.copy_only(id),
+        Call(_, _, results) => !has_id(typed_ids_of(results), id),
+        Loop(_, ps, body, _, _, outs) => !has_id(typed_ids_of(ps), id) && !has_id(typed_ids_of(outs), id) && body.copy_only(id),
+        Sys(call) => match call { Read(_, _, _, r) => !r.same(id), Write(_, _, _, r) => !r.same(id) },
+        Exit(_) => True,
+    }
+}
+
+// The positions of `xs` kept (`keep` true), in order.
+fn keep_at<A>(xs: List<A>, keep: List<Bool>) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => match keep { Nil => xs, Cons(k, kr) => match k { True => Cons(x, keep_at(rest, kr)), False => keep_at(rest, kr) } },
+    }
+}
+
+// A routine trimmed: its new self, and which of its parameters it keeps.
+record Trimmed { routine: Routine, keep: List<Bool> }
+
+fn trim_none(r: Routine) → Trimmed { Trimmed(r, r.parameters.map(λ _ => True)) }
+
+// Position `j`'s parameter, next-state and output ids and the routine's
+// parameter id: dead as the module comment says. The pass is read without
+// the copies into `n` (so its own carry is no read of `p`).
+fn dead_at(pass: Body, results: List<Nat>, inputs_rest: List<Nat>, p, n, o, input: Nat) → Bool {
+    let bare = pass.without([n]).read_ids();
+    pass.copy_only(n) && !has_id(bare, p) && !has_id(bare, n) && !has_id(results, o) && !has_id(inputs_rest, input)
+}
+
+// Which of the routine's parameters (`inputs`, the loop's first inputs) are
+// kept: the live ones.
+fn dead_positions(pass: Body, results: List<Nat>, inputs: List<Nat>, ps, nx, outs: List<Typed>, j: Nat) → List<Bool> {
+    match inputs {
+        Nil => Nil,
+        Cons(input, rest) => match ps.nth(j) {
+            None => Nil,
+            Some(p) => match nx.nth(j) {
+                None => Nil,
+                Some(n) => match outs.nth(j) {
+                    None => Nil,
+                    Some(o) => Cons(!dead_at(pass, results, rest, p.id, n.id, o.id, input),
+                        dead_positions(pass, results, rest, ps, nx, outs, j + 1)),
+                },
+            },
+        },
+    }
+}
+
+fn same_prefix(xs, ys: List<Nat>) → Bool {
+    match xs { Nil => True, Cons(a, xr) => match ys { Nil => False, Cons(b, yr) => a.same(b) && same_prefix(xr, yr) } }
+}
+
+// A loop routine of more than `words_passed()` words, trimmed.
+fn Routine::trim(self r: Routine) → Trimmed {
+    match words_passed().leb(r.parameters.len()) && !words_passed().same(r.parameters.len()) {
+        False => trim_none(r),
+        True => match r.body {
+            Seq(head, lp) => match lp {
+                Loop(inputs, ps, pass, exit, nx, outs) => {
+                    let pids = typed_ids_of(r.parameters);
+                    match same_prefix(pids, typed_ids_of(inputs)) && head.read_ids().all_bit(λ k => !has_id(pids, k)) {
+                        False => trim_none(r),
+                        True => {
+                            let np = pids.len();
+                            let keep0 = dead_positions(pass, typed_ids_of(r.results), pids, ps, nx, outs, 0);
+                            let keep_state = keep0 ++ inputs.drop(np).map(λ _ => True);
+                            let dropped = keep_at(typed_ids_of(nx), keep_state.map(λ k => !k));
+                            Trimmed(Routine(keep_at(r.parameters, keep0),
+                                Seq(head, Loop(keep_at(inputs, keep_state), keep_at(ps, keep_state), pass.without(dropped), exit,
+                                    keep_at(nx, keep_state), keep_at(outs, keep_state))),
+                                r.results), keep0)
+                        },
+                    }
+                },
+                _ => trim_none(r),
+            },
+            _ => trim_none(r),
+        },
+    }
+}
+
+// Every call of a routine passes only what it keeps (`keeps(g)`).
+fn Body::passing(self b: Body, keeps: Nat → List<Bool>) → Body {
+    match b {
+        Leaf(is) => Leaf(is),
+        Seq(first, rest) => Seq(first.passing(keeps), rest.passing(keeps)),
+        Branch(c, yes, no) => Branch(c, yes.passing(keeps), no.passing(keeps)),
+        Call(g, args, results) => Call(g, keep_at(args, keeps(g)), results),
+        Loop(inputs, ps, body, exit, next, outs) => Loop(inputs, ps, body.passing(keeps), exit, next, outs),
+        Sys(call) => Sys(call),
+        Exit(status) => Exit(status),
+    }
+}
+
+// The program with each routine but the entry (whose words are the
+// caller's convention) trimmed, and every call adjusted.
+fn trim_words(p: Program) → Program {
+    let ts = p.routines.map(λ r => r.trim());
+    let keeps = λ (g: Nat) => match g {
+        Zero => (p.routines.nth(0).map(λ r => r.parameters.map(λ _ => True))).unwrap_or(Nil),
+        Succ(_) => (ts.nth(g).map(λ t => t.keep)).unwrap_or(Nil),
+    };
+    let rs = match ts {
+        Nil => Nil,
+        Cons(_, rest) => Cons(p.routines.nth(0).unwrap_or(Routine(Nil, Leaf(Nil), Nil)), rest.map(λ t => t.routine)),
+    };
+    Program(rs.map(λ r => Routine(r.parameters, r.body.passing(keeps), r.results)))
+}

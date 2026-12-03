@@ -4,7 +4,10 @@
 loop test under `&&`, and again leaving by `break`), a lower-case prefix and a
 checksum by `for x in xs` over a list, in-place word adds over `u64` and `u32`
 (the `u32` one wraps at 2^32), tabs to spaces, sums by loop and by recursion, a
-span copy, a `u32` sum that wraps, a `u32` minimum, and an eight-word update. `heather compile-owned` places, plans and lowers each
+span copy, a `u32` sum that wraps, a `u32` minimum, an eight-word update and
+its loop (`axpy`), a program of three functions (`scale_add` calling `scale`
+and `add_into64`), and a field scanner returning a tuple whose view names its
+bounds (`field`, read by `field_width` and `field_first`). `heather compile-owned` places, plans and lowers each
 one through the bytes level. It kernel-checks a certificate for the bytes,
 then writes a static Linux ELF or a System V `.s` file
 (`docs/native/owned-native-cli.md`).
@@ -32,8 +35,11 @@ certificate is written beside the output as `<stem>_certificate.hthr`.
 The certificate also states the composed `EndToEnd` at the bytes, for every
 level-2 specification of the program (docs/native/owned-native-cli.md §2).
 
-`byte_at`, `axpy` and `wide16` are refused, each with its reason. `wide16`
+`byte_at` and `wide16` are refused, each with its reason. `wide16`
 keeps sixteen words live at once, and the planner's own report names the node
 no register takes and what each register holds. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop would take nine words
-(issues/owned-lifted-loop-words-past-eight.md).
+`Nat`, a word of no fixed width. `axpy`'s loop takes nine words as placed; the
+three length words it only carries are dropped, so it takes six
+(lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
+but their certificates are past the kernel's budget for one `refl`, so
+they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
