@@ -304,9 +304,9 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                     let bb2 = bb_invalidate(bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id));
                     apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
                 },
-                SSubstExpr(from, to, eq_p, lhs_from, why) => {
+                SSubstExpr(from, to, eq_p, lhs_from, revs, why) => {
                     let bb2 = bb_mark_subst_expr(bb, from, At(from, Tried("adt_invert", why)));
-                    apply_subst_expr(from, to, eq_p, lhs_from, pre_invert_and_push(f, bb2, cont), cont(bb2))
+                    apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, pre_invert_and_push(f, bb2, cont), cont(bb2))
                 },
                 SUnpack(hyp, why) => goal().bind(λ g => {
                     let bb2 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id));
@@ -330,7 +330,7 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                         Succ(_) => goal().bind(λ g => {
                             let bb2 = bb_mark_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
                             revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                                Refused(_) => cont(bb2),
+                                Refused(_) => split_list_cases(scrut, rv, g.locals, pre_invert_and_push(f, bb2, cont), "push_inv (adt_invert)", why, cont(bb2)),
                                 Accepted(sp) => {
                                     let nrev = rv.refs.len();
                                     prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {

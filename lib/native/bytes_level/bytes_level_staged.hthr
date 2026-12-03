@@ -43,6 +43,7 @@ import list;
 import logic;
 import nat;
 import option;
+import solver_push_inv;
 
 // ---------------------------------------------------------------------------
 // A routine as numbers, for a tool to read back and state as a literal
@@ -105,10 +106,7 @@ theorem emit_routines_cons_of(prog: Prog, r: Routine, rest: List<Routine>, k, bo
     here: r.emit(prog, k, bound, placement, names) = Some(mid), out: Option<Emitted>,
     after: emit_routines(mid.prog, rest, k + 1, bound, mid.placement, mid.names) = out):
     emit_routines(prog, Cons(r, rest), k, bound, placement, names) = out {
-    j(sym(here), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(e) => emit_routines(e.prog, rest, k + 1, bound, e.placement, e.names),
-    }) = out, after)
+    by cs_grind()
 }
 
 theorem emit_routines_guarded_cons_of(prog: Prog, r: Routine, rest: List<Routine>, guards: List<List<Nat>>, rooms: Nat → Nat, stop, k, bound: Nat,
@@ -116,17 +114,14 @@ theorem emit_routines_guarded_cons_of(prog: Prog, r: Routine, rest: List<Routine
     here: r.emit_by(CallGuards(guards_at(guards, k), rooms, stop), prog, k, bound, placement, names) = Some(mid), out: Option<Emitted>,
     after: emit_routines_guarded(mid.prog, rest, guards, rooms, stop, k + 1, bound, mid.placement, mid.names) = out):
     emit_routines_guarded(prog, Cons(r, rest), guards, rooms, stop, k, bound, placement, names) = out {
-    j(sym(here), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(e) => emit_routines_guarded(e.prog, rest, guards, rooms, stop, k + 1, bound, e.placement, e.names),
-    }) = out, after)
+    by cs_grind()
 }
 
 // Validity a routine at a time, every routine's signature read from the
 // whole program.
 theorem routines_valid_cons_of(signatures: Nat → Option<Signature>, r: Routine, rest: List<Routine>, here: r.valid(signatures) = True,
     after: routines_valid(signatures, rest) = True): routines_valid(signatures, Cons(r, rest)) = True {
-    j(sym(here), λ b _ => (b && routines_valid(signatures, rest)) = True, after)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------
@@ -154,11 +149,7 @@ theorem Body::emit_framed_seq_of(first, rest: Body, g: CallGuards, saves, slots:
     after: rest.emit_framed(g, saves, slots, short, bound, spare, mid.emitted.prog, mid.emitted.file, mid.frame, mid.emitted.placement,
         mid.emitted.names) = out):
     Body::Seq(first, rest).emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) = out {
-    j(sym(here), λ o _ => (match o as λ _ => Option<FEmitted> {
-        None => None,
-        Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
-            done.emitted.names),
-    }) = out, after)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +164,7 @@ theorem Body::emit_framed_seq_of(first, rest: Body, g: CallGuards, saves, slots:
 // only the states the parts leave are literals.
 
 theorem Option::get_some<A>(self o: Option<A>): (h: o.is_some().IsTrue()) → o = Some(o.get(h)) {
-    match o { None => λ h => false_elim(h), Some(_) => λ _ => refl }
+    by cs_grind()
 }
 
 // A routine from its body's emission: the scope and the input file it
@@ -183,12 +174,7 @@ theorem Routine::emit_of(self r: Routine, prog: Prog, k, bound: Nat, placement: 
     body: r.emit_body(r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
         placement_body(placement), names) = out):
     r.emit(prog, k, bound, placement, names) = out {
-    let inner = j(sym(opened), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(f) => r.emit_body(r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), f,
-            placement_body(placement), names),
-    }) = out, body);
-    j(sym(scoped), λ o _ => (match o as λ _ => Option<Emitted> { None => None, Some(u) => r.emit_in(u, prog, k, bound, placement, names) }) = out, inner)
+    by cs_grind()
 }
 
 theorem Routine::emit_by_of(self r: Routine, g: CallGuards, prog: Prog, k, bound: Nat, placement: List<Place>, names: Nat, used: List<Nat>,
@@ -197,30 +183,7 @@ theorem Routine::emit_by_of(self r: Routine, g: CallGuards, prog: Prog, k, bound
     body: r.emit_body_by(g, r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
         placement_body(placement), names) = out):
     r.emit_by(g, prog, k, bound, placement, names) = out {
-    let saved = j(sym(few), λ b _ => (match b as λ _ => Option<Emitted> {
-        False => None,
-        True => r.emit_body_by(g, r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), file,
-            placement_body(placement), names),
-    }) = out, body);
-    let inner = j(sym(opened), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(f) => match placement_saves(placement).leb(5) {
-            False => None,
-            True => r.emit_body_by(g, r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(used), f,
-                placement_body(placement), names),
-        },
-    }) = out, saved);
-    j(sym(scoped), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(u) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
-            None => None,
-            Some(f) => match placement_saves(placement).leb(5) {
-                False => None,
-                True => r.emit_body_by(g, r.asked(placement), placement_saves(placement), placement_short(placement), prog, k, bound, ids_past(u), f,
-                    placement_body(placement), names),
-            },
-        },
-    }) = out, inner)
+    by cs_grind()
 }
 
 // A node framed whole: its frame's moves, then its emission in the room
@@ -229,15 +192,7 @@ theorem Body::emit_whole_of(self body: Body, g: CallGuards, saves, slots: Nat, s
     frame: List<Option<Nat>>, placement: List<Place>, names: Nat, moved: Moved, moves: frame_moves(saves, slots, prog, file, frame, placement) = Some(moved),
     e: Emitted, emitted: body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) = Some(e)):
     body.emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) = Some(FEmitted(e, moved.frame)) {
-    let inner = j(sym(emitted), λ o _ => (match o as λ _ => Option<FEmitted> { None => None, Some(x) => Some(FEmitted(x, moved.frame)) })
-        = Some(FEmitted(e, moved.frame)), refl);
-    j(sym(moves), λ o _ => (match o as λ _ => Option<FEmitted> {
-        None => None,
-        Some(m) => match body.emit_by(g, saves, frame_room(m.frame, slots), short, bound, spare, m.prog, m.file, m.placement, names) {
-            None => None,
-            Some(x) => Some(FEmitted(x, m.frame)),
-        },
-    }) = Some(FEmitted(e, moved.frame)), inner)
+    by cs_grind()
 }
 
 // A leaf's first instructions framed, without the moves that would head the
@@ -311,10 +266,7 @@ theorem Body::emit_by_seq_of(first, rest: Body, g: CallGuards, saves, slots: Nat
     here: first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) = Some(mid), out: Option<Emitted>,
     after: rest.emit_by(g, saves, slots, short, bound, spare, mid.prog, mid.file, mid.placement, mid.names) = out):
     Body::Seq(first, rest).emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) = out {
-    j(sym(here), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-    }) = out, after)
+    by cs_grind()
 }
 
 theorem emit_instrs_append_of(saves: Nat, head, tail: List<Instr>, prog: Prog, file: File, placement: List<Place>, names: Nat, mid: Emitted,
@@ -351,25 +303,7 @@ theorem Body::emit_by_branch_of(condition: Nat, yes, no: Body, g: CallGuards, sa
         file.know(Falsity(condition)), left.placement, left.names) = Some(right)):
     Body::Branch(condition, yes, no).emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names)
         = Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)) {
-    let joined = Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names));
-    let arms = λ (l: Emitted) => match no.emit_by(g, saves, slots, short, bound, spare, l.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-        file.know(Falsity(condition)), l.placement, l.names) {
-        None => None,
-        Some(r) => Some(Emitted(r.prog.join_label(names + 2), l.file.meet(r.file, file.known), r.placement, r.names)),
-    };
-    let second = j(sym(there), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(r) => Some(Emitted(r.prog.join_label(names + 2), left.file.meet(r.file, file.known), r.placement, r.names)),
-    }) = joined, refl);
-    let first = j(sym(here), λ o _ => (match o as λ _ => Option<Emitted> { None => None, Some(l) => arms(l) }) = joined, second);
-    j(sym(test), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(t) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(t.test, names + 1, shorts(short, names + 1)),
-            file.know(Truth(condition)), placement, names + 2) {
-            None => None,
-            Some(l) => arms(l),
-        },
-    }) = joined, first)
+    by cs_grind()
 }
 
 theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, g: CallGuards, saves, slots: Nat,
@@ -380,20 +314,7 @@ theorem Body::emit_by_loop_of(inputs, parameters: List<Typed>, inner: Body, exit
         = Some(pass),
     out: Option<Emitted>, closed: pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short) = out):
     Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) = out {
-    let closing = λ (t: LoopTaken) (o: Option<Emitted>) => match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(p) => p.plain_close(saves, t.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-    };
-    let emitting = λ (t: LoopTaken) (o: Option<PlainEntry>) => match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(e) => closing(t, inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, e.code, names), e.head, t.rest, names + 4)),
-    };
-    let third = j(sym(passed), λ o _ => closing(taken, o) = out, closed);
-    let second = j(sym(entered), λ o _ => emitting(taken, o) = out, third);
-    j(sym(took), λ o _ => (match o as λ _ => Option<Emitted> {
-        None => None,
-        Some(t) => emitting(t, file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), t.registers)),
-    }) = out, second)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------
@@ -404,22 +325,7 @@ theorem Program::lower_plain_emitted(self p: Program, placement: List<Place>, wh
     valid: p.valid() = True,
     emitted: emit_routines(Start, p.routines, 0, p.routines.len(), placement, p.routines.len()) = Some(Emitted(whole, File::empty(), rest, names)),
     laid: whole.laid_out() = True): p.lower_plain(placement) = Some(whole) {
-    let tail: ((match whole.laid_out() as λ _ => Option<Prog> { False => None, True => Some(whole) }) = Some(whole)) =
-        j(sym(laid), λ b _ => (match b as λ _ => Option<Prog> { False => None, True => Some(whole) }) = Some(whole), refl);
-    let emits: ((match emit_routines(Start, p.routines, 0, p.routines.len(), placement, p.routines.len()) as λ _ => Option<Prog> {
-        None => None,
-        Some(out) => match out.prog.laid_out() as λ _ => Option<Prog> { False => None, True => Some(out.prog) },
-    }) = Some(whole)) = j(sym(emitted), λ o _ => (match o as λ _ => Option<Prog> {
-        None => None,
-        Some(out) => match out.prog.laid_out() as λ _ => Option<Prog> { False => None, True => Some(out.prog) },
-    }) = Some(whole), tail);
-    j(sym(valid), λ b _ => (match b as λ _ => Option<Prog> {
-        False => None,
-        True => match emit_routines(Start, p.routines, 0, p.routines.len(), placement, p.routines.len()) as λ _ => Option<Prog> {
-            None => None,
-            Some(out) => match out.prog.laid_out() as λ _ => Option<Prog> { False => None, True => Some(out.prog) },
-        },
-    }) = Some(whole), emits)
+    by cs_grind()
 }
 
 // With a cycle: the routines emitted under the program's guards and table
@@ -454,62 +360,21 @@ theorem Program::lower_guarded_emitted(self p: Program, placement: List<Place>, 
 theorem Program::lower_of_plain(self p: Program, placement: List<Place>, whole: Prog,
     settled: rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) = True,
     acyclic: any_guard(program_guards(p.routines)) = False, plain: p.lower_plain(placement) = Some(whole)): p.lower(placement) = Some(whole) {
-    let cyc: ((match any_guard(program_guards(p.routines)) as λ _ => Option<Prog> {
-        False => p.lower_plain(placement),
-        True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-    }) = Some(whole)) = j(sym(acyclic), λ c _ => (match c as λ _ => Option<Prog> {
-        False => p.lower_plain(placement),
-        True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-    }) = Some(whole), plain);
-    j(sym(settled), λ b _ => (match b as λ _ => Option<Prog> {
-        False => None,
-        True => match any_guard(program_guards(p.routines)) as λ _ => Option<Prog> {
-            False => p.lower_plain(placement),
-            True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-        },
-    }) = Some(whole), cyc)
+    by cs_grind()
 }
 
 theorem Program::lower_of_guarded(self p: Program, placement: List<Place>, whole: Prog,
     settled: rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) = True,
     cyclic: any_guard(program_guards(p.routines)) = True, valid: p.valid() = True, guarded: p.lower_guarded(placement) = Some(whole)):
     p.lower(placement) = Some(whole) {
-    let checked: ((match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) }) = Some(whole)) =
-        j(sym(valid), λ v _ => (match v as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) }) = Some(whole), guarded);
-    let cyc: ((match any_guard(program_guards(p.routines)) as λ _ => Option<Prog> {
-        False => p.lower_plain(placement),
-        True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-    }) = Some(whole)) = j(sym(cyclic), λ c _ => (match c as λ _ => Option<Prog> {
-        False => p.lower_plain(placement),
-        True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-    }) = Some(whole), checked);
-    j(sym(settled), λ b _ => (match b as λ _ => Option<Prog> {
-        False => None,
-        True => match any_guard(program_guards(p.routines)) as λ _ => Option<Prog> {
-            False => p.lower_plain(placement),
-            True => match p.valid() as λ _ => Option<Prog> { False => None, True => p.lower_guarded(placement) },
-        },
-    }) = Some(whole), cyc)
+    by cs_grind()
 }
 
 // The start after the lowered whole, where it fits.
 theorem Program::lower_started_of_lower(self p: Program, placement: List<Place>, entry, budget: Nat, program: Prog,
     lowered: p.lower(placement) = Some(program), fits: start_fits(p, program, entry, budget) = True):
     p.lower_started(placement, entry, budget) = Some(Started(program, start_code(program, entry, budget))) {
-    let started: ((match start_fits(p, program, entry, budget) as λ _ => Option<Started> {
-        False => None,
-        True => Some(Started(program, start_code(program, entry, budget))),
-    }) = Some(Started(program, start_code(program, entry, budget)))) = j(sym(fits), λ b _ => (match b as λ _ => Option<Started> {
-        False => None,
-        True => Some(Started(program, start_code(program, entry, budget))),
-    }) = Some(Started(program, start_code(program, entry, budget))), refl);
-    j(sym(lowered), λ o _ => (match o as λ _ => Option<Started> {
-        None => None,
-        Some(prog) => match start_fits(p, prog, entry, budget) as λ _ => Option<Started> {
-            False => None,
-            True => Some(Started(prog, start_code(prog, entry, budget))),
-        },
-    }) = Some(Started(program, start_code(program, entry, budget))), started)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------

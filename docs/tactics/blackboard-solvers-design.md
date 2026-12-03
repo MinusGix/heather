@@ -134,10 +134,34 @@ need to modify `lib/std/tactic/`. It can:
   via `seq_frame_with(rules)`, or
 - plug a completely custom `Solver` into `push_inv_with(solvers, bb)`.
 
-## 5. Dogfooding Coverage
+## 5. Production Library Usage & Dogfooding Coverage
 
-Verified one-line `by cs_grind()` / `by induct_grind()` proofs of real-world
-soundness lemmas live in:
+`cs_grind()` and `induct_grind()` are used directly in production library proofs
+(importing only `solver_push_inv` / `solver_induct` to keep module closures
+minimal):
+
+- `lib/native/bytes_level/bytes_level_staged.hthr` — 15 staging lemmas
+  (`emit_routines_cons_of`, `emit_routines_guarded_cons_of`,
+  `routines_valid_cons_of`, `Body::emit_framed_seq_of`, `Option::get_some`,
+  `Routine::emit_of`, `Routine::emit_by_of`, `Body::emit_whole_of`,
+  `Body::emit_by_seq_of`, `Body::emit_by_branch_of`, `Body::emit_by_loop_of`,
+  `Program::lower_plain_emitted`, `Program::lower_of_plain`,
+  `Program::lower_of_guarded`, `Program::lower_started_of_lower`).
+- `lib/native/bytes_level/bytes_memory.hthr` — 12 memory & renaming lemmas
+  (`Heap::load_some`, `related_then`, `related_map_then`, `related_same_then`,
+  `related_eq_map`, `related_map_eq`, `Renaming::there_same`,
+  `HeapRenamed::block`, `BlocksRenamed::writes`, `HeapRenamed::undefined_there`,
+  `HeapRenamed::flags_at`, `rename_shadow_append`).
+- `lib/lang/ownership/sound_vd.hthr` — 8 verdict-inversion lemmas
+  (`vd_then_ok`, `vd_ok_inj`, `vd_own_ok`, `vd_if_true`, `vd_if_false`,
+  `vd_if_some`, `vd_if_nil`, `body_verdict_yield`).
+- `lib/lang/ownership/sound_meet.hthr` — 5 checker-state lemmas
+  (`list_map_len_ms`, `msp_var_push_new`, `msp_var_push_old`, `cvar_eta`,
+  `msp_ne_of_ge`).
+- `lib/lang/ownership/sound_write.hthr` — 4 write-soundness lemmas
+  (`list_map_map`, `env_set_lens`, `renv_set_lens`, `var_of_inj`).
+
+Test suites:
 
 - `lib/_tests/std/tactic/blackboard_solvers_tests.hthr` — unit and integration
   suite covering all 7 solvers + `induct_grind` + custom plugins + failing-field
@@ -146,6 +170,4 @@ soundness lemmas live in:
   lifted verbatim from `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`,
   `checker`, and `bytes_level_frame`.
 - `lib/_tests/std/tactic/blackboard_staged_dogfood_tests.hthr` — 4 real-world
-  staged lowering lemmas lifted verbatim from `bytes_level_staged`
-  (`routines_valid_cons_of`, `Option::get_some`, `Program::lower_of_plain`,
-  `Program::lower_of_guarded`).
+  staged lowering lemmas lifted verbatim from `bytes_level_staged`.

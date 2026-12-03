@@ -25,6 +25,8 @@ import sound_inv;
 import sound_stmt;
 import sound_call_spec;
 import sound_call_post;
+import solver_push_inv;
+import solver_induct;
 
 // ---------------------------------------------------------------------------
 // `CSt::push_all`
@@ -36,34 +38,20 @@ theorem msp_add_zero(n: Nat): n + 0 = n { omega }
 theorem msp_not_lt_zero(k: Nat, h: k < 0): False { omega(h) }
 
 theorem list_map_len_ms<A, B>(xs: List<A>, f: A → B): (xs.map(f)).len() = xs.len() {
-    match xs { Nil => refl, Cons(_, rest) => cong_fn(λ k => Succ(k), list_map_len_ms(rest, f)) }
+    by induct_grind()
 }
 theorem msp_lt_of_succ_lt(k, n: Nat, h: Succ(k) < Succ(n)): k < n { omega(h) }
 
 theorem msp_var_push_new(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar):
     (s.push(cv)).var(s.na + s.nd) = cv
 {
-    let n = s.na + s.nd;
-    have f1: ((n + 1).leb(s.na) = False) = Nat::leb_false(n + 1, s.na, { omega });
-    have eq0: (s.na + (s.nd + 1) - 1 - n = 0) = { omega };
-    trans(j(sym(f1), λ b _ => (match b { True => s.args.nth(n).unwrap_or(CVar(SWord(WNat), KGone)), False => (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - n).unwrap_or(CVar(SWord(WNat), KGone)) }) = (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - n).unwrap_or(CVar(SWord(WNat), KGone)), refl),
-        cong_fn(λ k => (Cons(cv, s.locs)).nth(k).unwrap_or(CVar(SWord(WNat), KGone)), eq0))
+    by cs_grind()
 }
 
 theorem msp_var_push_old(s: CSt, al: (s.args.len() = s.na) ∧ (s.locs.len() = s.nd), cv: CVar, l: Nat, lt: l < s.na + s.nd):
     (s.push(cv)).var(l) = s.var(l)
 {
-    match eb: (l + 1).leb(s.na) as λ c => (l + 1).leb(s.na) = c →
-        (match c { True => s.args.nth(l).unwrap_or(CVar(SWord(WNat), KGone)), False => (Cons(cv, s.locs)).nth(s.na + (s.nd + 1) - 1 - l).unwrap_or(CVar(SWord(WNat), KGone)) }) =
-        (match c { True => s.args.nth(l).unwrap_or(CVar(SWord(WNat), KGone)), False => s.locs.nth(s.na + s.nd - 1 - l).unwrap_or(CVar(SWord(WNat), KGone)) })
-    {
-        True => λ _ => refl,
-        False => λ ef => {
-            have ge: (s.na <= l) = { have nle = Nat::not_le_of_leb(l + 1, s.na, ef); omega(nle) };
-            have eq_i: (s.na + (s.nd + 1) - 1 - l = Succ(s.na + s.nd - 1 - l)) = { omega(ge, lt) };
-            cong_fn(λ k => (Cons(cv, s.locs)).nth(k).unwrap_or(CVar(SWord(WNat), KGone)), eq_i)
-        },
-    }(refl)
+    by cs_grind()
 }
 
 theorem cst_push_all_parts(cs: List<CVar>): (s: CSt) →
@@ -124,9 +112,9 @@ theorem cst_var_push_all_new(cs: List<CVar>): (s: CSt) → ((s.args.len() = s.na
 // ---------------------------------------------------------------------------
 // `CSt::met_roles`: the roles of the levels from before the join
 
-theorem cvar_eta(c: CVar): CVar(c.code, c.role) = c { match c { CVar(_, _) => refl } }
+theorem cvar_eta(c: CVar): CVar(c.code, c.role) = c { by cs_grind() }
 
-theorem msp_ne_of_ge(l, k, b: Nat, ge: ¬(l + 1 <= b), lt: k < b): ¬(l = k) { λ eq => { have nle = ge; omega(nle, lt, eq) } }
+theorem msp_ne_of_ge(l, k, b: Nat, ge: ¬(l + 1 <= b), lt: k < b): ¬(l = k) { by cs_grind() }
 
 fn MRParts(s, t: CSt) → Type {
     (t.na = s.na) ∧ (t.nd = s.nd) ∧ (t.views = s.views) ∧ (t.nobj = s.nobj) ∧ (t.non_fresh = s.non_fresh) ∧ (t.wrote = s.wrote)

@@ -18,54 +18,37 @@ import linux_world;
 import verdict;
 import checker;
 import sound_lens;
+import solver_push_inv;
 
 theorem vd_then_ok(v: Vd, f: CRes → Vd, cr: CRes, h: v.then(f) = VOk(cr)): Exists<CRes>(λ c0 => (v = VOk(c0)) ∧ (f(c0) = VOk(cr))) {
-    (match v as λ x => x.then(f) = VOk(cr) → Exists<CRes>(λ c0 => (x = VOk(c0)) ∧ (f(c0) = VOk(cr))) {
-        VOk(c0) => λ e => Exists(c0, ⟨refl, e⟩),
-        VNo(_) => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 theorem vd_ok_inj(a, b: CRes, h: VOk(a) = VOk(b)): a = b {
-    cong_fn(λ (v: Vd) => match v { VOk(r) => r, VNo(_) => a }, h)
+    by cs_grind()
 }
 
 theorem vd_own_ok(o: Option<CRes>, cr: CRes, h: Vd::own(o) = VOk(cr)): o = Some(cr) {
-    (match o as λ x => Vd::own(x) = VOk(cr) → x = Some(cr) {
-        Some(r) => λ e => cong_fn(λ z => Some(z), vd_ok_inj(r, cr, e)),
-        None => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 // A verdict that passes a test, refusing where it fails.
 theorem vd_if_true(x: Bool, inner: Vd, w: Why, cr: CRes, h: (match x { False => VNo(w), True => inner }) = VOk(cr)): (x = True) ∧ (inner = VOk(cr)) {
-    (match x as λ b => (match b { False => VNo(w), True => inner }) = VOk(cr) → (b = True) ∧ (inner = VOk(cr)) {
-        True => λ e => ⟨refl, e⟩,
-        False => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 theorem vd_if_false(x: Bool, inner: Vd, w: Why, cr: CRes, h: (match x { True => VNo(w), False => inner }) = VOk(cr)): (x = False) ∧ (inner = VOk(cr)) {
-    (match x as λ b => (match b { True => VNo(w), False => inner }) = VOk(cr) → (b = False) ∧ (inner = VOk(cr)) {
-        False => λ e => ⟨refl, e⟩,
-        True => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 theorem vd_if_some<A>(o: Option<A>, g: A → Vd, w: Why, cr: CRes, h: (match o { None => VNo(w), Some(a) => g(a) }) = VOk(cr)):
     Exists<A>(λ a => (o = Some(a)) ∧ (g(a) = VOk(cr)))
 {
-    (match o as λ x => (match x { None => VNo(w), Some(a) => g(a) }) = VOk(cr) → Exists<A>(λ a => (x = Some(a)) ∧ (g(a) = VOk(cr))) {
-        Some(a) => λ e => Exists(a, ⟨refl, e⟩),
-        None => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 theorem vd_if_nil<A>(xs: List<A>, inner: Vd, w: Why, cr: CRes, h: (match xs { Nil => inner, Cons(_, _) => VNo(w) }) = VOk(cr)): (xs = Nil) ∧ (inner = VOk(cr)) {
-    (match xs as λ x => (match x { Nil => inner, Cons(_, _) => VNo(w) }) = VOk(cr) → (x = Nil) ∧ (inner = VOk(cr)) {
-        Nil => λ e => ⟨refl, e⟩,
-        Cons(_, _) => λ e => absurd(e),
-    })(h)
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------
@@ -84,8 +67,7 @@ theorem body_verdict_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig
     h: (Yield(xs)).verdict(tys, strs, sigs, prim, meas, me, s) = VOk(cr)):
     (s.pending() = False) ∧ (cr = CRes(OEnd, Some(Yd(s, xs))))
 {
-    have p2 = bool_then_some(!s.pending(), Some(CRes(OEnd, Some(Yd(s, xs)))), cr, vd_own_ok((!s.pending()).then(Some(CRes(OEnd, Some(Yd(s, xs))))), cr, h));
-    ⟨bool_not_true(s.pending(), p2.left), sym(Option::some_inj(CRes(OEnd, Some(Yd(s, xs))), cr, p2.right))⟩
+    by cs_grind()
 }
 
 theorem body_verdict_jump(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, xs: List<Var>, s: CSt, cr: CRes,
