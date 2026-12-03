@@ -121,18 +121,61 @@ fn strengthen(t: &Hx, cut: u32) -> Option<Hx> {
         memo.insert(key, out.clone());
         out
     }
-    go(t, cut, &mut Nodes::new()).map(|t| (*t).clone())
+    go(t, cut, &mut Nodes::default()).map(|t| (*t).clone())
 }
+
+/// Fast non-cryptographic hasher for internal pointer/integer tables (none of
+/// which are iterated, so iteration order never enters the output).
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl std::hash::Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ (b as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (self.0.rotate_left(5) ^ i).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FxBuildHasher = std::hash::BuildHasherDefault<FxHasher>;
+type FxMap<K, V> = std::collections::HashMap<K, V, FxBuildHasher>;
+type FxSet<K> = std::collections::HashSet<K, FxBuildHasher>;
 
 /// A rewrite's results by node address and the binder depth it is met at,
 /// so that a rewrite of a shared node runs once (`Hx` is a DAG: the
 /// translation shares what the kernel term shares). Addresses are those of
 /// nodes alive for the whole rewrite.
-type Nodes<T> = std::collections::HashMap<(usize, u32), T>;
+type Nodes<T> = FxMap<(usize, u32), T>;
 
 /// Every node of `roots`, a shared node once.
 fn each_node<'t>(roots: impl IntoIterator<Item = &'t Hx>, f: &mut dyn FnMut(&'t Hx)) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: FxSet<*const Hx> = FxSet::default();
     let mut todo: Vec<&Hx> = roots.into_iter().collect();
     while let Some(t) = todo.pop() {
         if !seen.insert(t as *const Hx) {
@@ -245,12 +288,12 @@ fn permute_lams(t: &Hx, order: &[usize]) -> Option<Hx> {
         memo.insert(key, out.clone());
         out
     }
-    let mut out = go(body, len, len, &new_of, 0, &mut Nodes::new());
+    let mut out = go(body, len, len, &new_of, 0, &mut Nodes::default());
     for new in (0..len).rev() {
         let old = order[new];
         // Its domain is under the old binders before it, all of which come
         // before it in the new order too.
-        let dom = go(doms[old], old, new, &new_of, 0, &mut Nodes::new());
+        let dom = go(doms[old], old, new, &new_of, 0, &mut Nodes::default());
         out = Rc::new(Hx::Lam(dom, out));
     }
     Some((*out).clone())
@@ -295,21 +338,21 @@ struct Tr<'a> {
 struct Memo {
     ids: Vec<u32>,
     /// Contexts by (enclosing context, the address of the domain whose
-    /// canonical element the binder holds, or 0 for none), with that domain
-    /// to check the address against.
-    interned: std::collections::HashMap<(u32, usize), (Option<Type>, u32)>,
+    /// canonical element the binder holds, or 0 for none), keeping the domain
+    /// `Rc` alive so its address cannot be reused.
+    interned: FxMap<(u32, usize), (Option<Rc<Type>>, u32)>,
     next: u32,
-    tms: std::collections::HashMap<(usize, u32), (Term, Hx)>,
-    tys: std::collections::HashMap<(usize, u32), (Type, Hx)>,
+    tms: FxMap<(usize, u32), (Rc<Term>, Hx)>,
+    tys: FxMap<(usize, u32), (Rc<Type>, Hx)>,
 }
 
 impl Memo {
-    fn push(&mut self, canonical: Option<&Type>) {
+    fn push(&mut self, canonical: Option<&Rc<Type>>) {
         let parent = self.ids.last().copied().unwrap_or(0);
-        let key = (parent, canonical.map_or(0, |d| d as *const Type as usize));
+        let key = (parent, canonical.map_or(0, |d| Rc::as_ptr(d) as usize));
         let id = match self.interned.get(&key) {
-            Some((seen, id)) if seen.as_ref() == canonical => *id,
-            _ => {
+            Some((_, id)) => *id,
+            None => {
                 self.next += 1;
                 self.interned.insert(key, (canonical.cloned(), self.next));
                 self.next
@@ -431,8 +474,9 @@ impl Tr<'_> {
     /// element: the branch's body, which never names the bound payload
     /// (`under` prints it as the canonical element), out from under its
     /// binder. `None` when the body names it after all.
-    fn singleton_branch(&self, dom: &Type, branch: &Term) -> Option<R<Hx>> {
-        if let Err(e) = self.canon(&self.close(dom)?)? {
+    fn singleton_branch(&self, dom: &Rc<Type>, branch: &Rc<Term>) -> Option<R<Hx>> {
+        let closed = self.close(dom)?;
+        if let Err(e) = self.canon(&closed)? {
             return Some(Err(e));
         }
         let body = match self.bound(dom, || self.tm(branch)) {
@@ -448,15 +492,15 @@ impl Tr<'_> {
     /// `IsTrue(inr x)` under a branch whose payload `x` is a singleton is a
     /// closed singleton only once `x` is its canonical element. Heather's η
     /// sees that; Rocq does not, so the exporter must (design §5.3).
-    fn close(&self, t: &Type) -> Option<Type> {
-        if local_bound_ty(&Rc::new(t.clone())) == 0 {
-            return Some(t.clone());
+    fn close(&self, t: &Rc<Type>) -> Option<Rc<Type>> {
+        if local_bound_ty(t) == 0 {
+            return Some(Rc::clone(t));
         }
         let ctx = self.ctx.borrow();
         if ctx.iter().all(Option::is_none) {
             return None;
         }
-        let mut t = t.clone();
+        let mut t = (**t).clone();
         for entry in ctx.iter().rev() {
             t = match entry {
                 Some((_, c)) => t.inst_top(0, c),
@@ -466,16 +510,18 @@ impl Tr<'_> {
                     (a == t.inst_top(0, &Term::Succ(Rc::new(Term::Zero)))).then_some(a)?
                 }
             };
-            if local_bound_ty(&Rc::new(t.clone())) == 0 {
-                return Some(t);
+            let rc = Rc::new(t);
+            if local_bound_ty(&rc) == 0 {
+                return Some(rc);
             }
+            t = (*rc).clone();
         }
         None
     }
 
     /// Translate under one binder whose domain is `dom` (`None` when the
     /// exporter does not have it at hand).
-    fn under<T>(&self, dom: Option<&Type>, f: impl FnOnce() -> R<T>) -> R<T> {
+    fn under<T>(&self, dom: Option<&Rc<Type>>, f: impl FnOnce() -> R<T>) -> R<T> {
         let written = dom;
         let dom = dom.and_then(|d| self.close(d));
         let entry = match dom.as_ref().and_then(|d| Some((self.canon(d)?, self.canon_term(d)?))) {
@@ -491,13 +537,19 @@ impl Tr<'_> {
     }
 
     /// `fun (x : dom) => cod` for a type family.
-    fn lam_ty(&self, dom: &Type, cod: &Type) -> R<Hx> {
+    fn lam_ty(&self, dom: &Rc<Type>, cod: &Rc<Type>) -> R<Hx> {
         Ok(lam(self.ty(dom)?, self.under(Some(dom), || self.ty(cod))?))
     }
 
     /// `fun (x : dom) => f()`, with `f` translated under the binder.
-    fn bound(&self, dom: &Type, f: impl FnOnce() -> R<Hx>) -> R<Hx> {
+    fn bound(&self, dom: &Rc<Type>, f: impl FnOnce() -> R<Hx>) -> R<Hx> {
         Ok(lam(self.ty(dom)?, self.under(Some(dom), f)?))
+    }
+
+    /// [`Self::bound`] for a freshly constructed binder domain.
+    fn bound_val(&self, dom: Type, f: impl FnOnce() -> R<Hx>) -> R<Hx> {
+        let dom = Rc::new(dom);
+        self.bound(&dom, f)
     }
 
     /// `n` binders the prelude constant's type determines, none of them at
@@ -532,16 +584,18 @@ impl Tr<'_> {
         Ok((Hx::Pi(Rc::new(dom.clone()), Rc::new(ty)), body.map(|b| lam(dom, b))))
     }
 
-    fn ty(&self, t: &Type) -> R<Hx> {
-        let key = (t as *const Type as usize, self.memo.borrow().at(local_bound_ty(&Rc::new(t.clone())) == 0));
-        if let Some((seen, out)) = self.memo.borrow().tys.get(&key) {
-            if seen == t {
-                return Ok(out.clone());
-            }
+    fn ty(&self, t: &Rc<Type>) -> R<Hx> {
+        let key = (Rc::as_ptr(t) as usize, self.memo.borrow().at(local_bound_ty(t) == 0));
+        if let Some((_, out)) = self.memo.borrow().tys.get(&key) {
+            return Ok(out.clone());
         }
         let out = self.ty_node(t)?;
-        self.memo.borrow_mut().tys.insert(key, (t.clone(), out.clone()));
+        self.memo.borrow_mut().tys.insert(key, (Rc::clone(t), out.clone()));
         Ok(out)
+    }
+
+    fn ty_ref(&self, t: &Type) -> R<Hx> {
+        self.ty(&Rc::new(t.clone()))
     }
 
     fn ty_node(&self, t: &Type) -> R<Hx> {
@@ -610,8 +664,8 @@ impl Tr<'_> {
     /// eta-long (`squashEta`): every two such terms are equal in Heather,
     /// and Rocq's record over an SProp field has no η to see it, while two
     /// eta-long ones convert by irrelevance of the field (design §5.3).
-    fn tm_at_ty(&self, t: &Term, ty: &Type) -> R<Hx> {
-        let squash = match ty {
+    fn tm_at_ty(&self, t: &Rc<Term>, ty: &Rc<Type>) -> R<Hx> {
+        let squash = match &**ty {
             Type::Squash { level, ty } => Some((level, self.ty(ty))),
             Type::El { tm, .. } => match &**tm {
                 Term::TmSquash { level, ty } => Some((level, self.tm(ty))),
@@ -621,21 +675,23 @@ impl Tr<'_> {
         };
         let out = self.tm(t)?;
         match squash {
-            Some((level, a)) if !matches!(t, Term::Squash { .. }) => konst("squashEta", &[level], vec![a?, out]),
+            Some((level, a)) if !matches!(&**t, Term::Squash { .. }) => konst("squashEta", &[level], vec![a?, out]),
             _ => Ok(out),
         }
     }
 
-    fn tm(&self, t: &Term) -> R<Hx> {
-        let key = (t as *const Term as usize, self.memo.borrow().at(local_bound(&Rc::new(t.clone())) == 0));
-        if let Some((seen, out)) = self.memo.borrow().tms.get(&key) {
-            if seen == t {
-                return Ok(out.clone());
-            }
+    fn tm(&self, t: &Rc<Term>) -> R<Hx> {
+        let key = (Rc::as_ptr(t) as usize, self.memo.borrow().at(local_bound(t) == 0));
+        if let Some((_, out)) = self.memo.borrow().tms.get(&key) {
+            return Ok(out.clone());
         }
         let out = self.tm_node(t)?;
-        self.memo.borrow_mut().tms.insert(key, (t.clone(), out.clone()));
+        self.memo.borrow_mut().tms.insert(key, (Rc::clone(t), out.clone()));
         Ok(out)
+    }
+
+    fn tm_ref(&self, t: &Term) -> R<Hx> {
+        self.tm(&Rc::new(t.clone()))
     }
 
     fn tm_node(&self, t: &Term) -> R<Hx> {
@@ -680,9 +736,9 @@ impl Tr<'_> {
                 "elimNat",
                 &[level],
                 vec![
-                    self.bound(&Type::Nat, || self.ty(motive))?,
+                    self.bound_val(Type::Nat, || self.ty(motive))?,
                     self.tm(base)?,
-                    self.bound(&Type::Nat, || self.bound(motive, || self.tm(step)))?,
+                    self.bound_val(Type::Nat, || self.bound(motive, || self.tm(step)))?,
                     self.tm(scrut)?,
                 ],
             )?,
@@ -701,7 +757,7 @@ impl Tr<'_> {
                             lhs: Rc::new(lhs.shift_local(1)),
                             rhs: Rc::new(Term::Var(LocalVar(0))),
                         };
-                        self.bound(&id, || self.ty(motive))
+                        self.bound_val(id, || self.ty(motive))
                     })?,
                     self.tm(case)?,
                     self.tm(rhs)?,
@@ -714,7 +770,7 @@ impl Tr<'_> {
                 konst(
                     "elimSEmpty",
                     &[level, scrut_level],
-                    vec![self.bound(&Type::SEmpty { level: scrut_level.clone() }, || self.ty(motive))?, self.tm(scrut)?],
+                    vec![self.bound_val(Type::SEmpty { level: scrut_level.clone() }, || self.ty(motive))?, self.tm(scrut)?],
                 )?
             }
             Term::Squash { level, ty, tm } => konst("squash", &[level], vec![self.ty(ty)?, self.tm(tm)?])?,
@@ -723,7 +779,7 @@ impl Tr<'_> {
                 &[src_level, dst_level],
                 vec![
                     self.ty(src_ty)?,
-                    self.bound(&Type::Squash { level: src_level.clone(), ty: src_ty.clone() }, || self.ty(motive))?,
+                    self.bound_val(Type::Squash { level: src_level.clone(), ty: src_ty.clone() }, || self.ty(motive))?,
                     self.bound(src_ty, || self.tm(case))?,
                     self.tm(scrut)?,
                 ],
@@ -752,14 +808,14 @@ impl Tr<'_> {
                 if !heather_kernel::term::vec_lit_in_range(*width, *bits) {
                     return refuse("vector literal out of range");
                 }
-                self.tm(&heather_kernel::term::vec_lit_chain(level, elem, zero, one, *width, *bits))?
+                self.tm(&Rc::new(heather_kernel::term::vec_lit_chain(level, elem, zero, one, *width, *bits)))?
             }
             // Likewise a vector-items node.
             Term::VecItems { level, elem, items, from } => {
                 let Some(live) = heather_kernel::term::vec_items_live(items, *from) else {
                     return refuse("vector literal out of range");
                 };
-                self.tm(&heather_kernel::term::vec_items_chain(level, elem, live))?
+                self.tm(&Rc::new(heather_kernel::term::vec_items_chain(level, elem, live)))?
             }
             // ---- checked spellings: the components are the target's to infer ----
             Term::PairAt { ty, fst, snd } => self.at_ty(ty, "pair", 2, vec![self.tm(fst)?, self.tm(snd)?])?,
@@ -774,7 +830,7 @@ impl Tr<'_> {
                 konst(
                     "elimEmpty",
                     &[level, scrut_level],
-                    vec![self.bound(&Type::Empty { level: scrut_level.clone() }, || self.ty(motive))?, self.tm(scrut)?],
+                    vec![self.bound_val(Type::Empty { level: scrut_level.clone() }, || self.ty(motive))?, self.tm(scrut)?],
                 )?
             }
             Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => {
@@ -784,14 +840,14 @@ impl Tr<'_> {
                 konst("inr", &[lhs_level, rhs_level], vec![self.ty(lhs)?, self.ty(rhs)?, self.tm(val)?])?
             }
             Term::Case { lhs_level, rhs_level, motive_level, lhs, rhs, motive, case_l, case_r, scrut } => {
-                let motive = self.bound(
-                    &Type::Sum { lhs_level: lhs_level.clone(), rhs_level: rhs_level.clone(), lhs: lhs.clone(), rhs: rhs.clone() },
+                let motive = self.bound_val(
+                    Type::Sum { lhs_level: lhs_level.clone(), rhs_level: rhs_level.clone(), lhs: lhs.clone(), rhs: rhs.clone() },
                     || self.ty(motive),
                 )?;
                 // A side whose payload is a closed singleton is stated at its
                 // canonical element (`caseL`/`caseR`/`caseLR`, design §5.3):
                 // Rocq has no unit η to convert `M (inl x)` with it.
-                let side = |dom: &Type, branch: &Term| -> R<Option<(Hx, Hx, Hx)>> {
+                let side = |dom: &Rc<Type>, branch: &Rc<Term>| -> R<Option<(Hx, Hx, Hx)>> {
                     let Some(closed) = self.close(dom) else { return Ok(None) };
                     let (Some(c), Some(e), Some(b)) = (self.canon(&closed), self.eta(&closed), self.singleton_branch(dom, branch)) else {
                         return Ok(None);
@@ -852,11 +908,11 @@ impl Tr<'_> {
                     dom: Rc::new(pos.shift_local(1)),
                     cod: Rc::new(motive.inst_top(3, &f_y)),
                 };
-                let step = self.bound(shape, || self.bound(&f_ty, || self.bound(&ih_ty, || self.tm(step))))?;
+                let step = self.bound(shape, || self.bound_val(f_ty, || self.bound_val(ih_ty, || self.tm(step))))?;
                 konst(
                     "elimW",
                     &[shape_level, pos_level, motive_level],
-                    vec![self.ty(shape)?, self.lam_ty(shape, pos)?, self.bound(&w, || self.ty(motive))?, step, self.tm(scrut)?],
+                    vec![self.ty(shape)?, self.lam_ty(shape, pos)?, self.bound_val(w, || self.ty(motive))?, step, self.tm(scrut)?],
                 )?
             }
             Term::Supf { level, shape, label, children, .. } => self.wf_supf(level, shape, label, children)?,
@@ -1081,7 +1137,8 @@ pub fn export(src: &Source) -> Vec<Exported> {
 /// the next, and each translation shares only within its own.
 #[derive(Default)]
 struct Interned {
-    nodes: std::collections::HashMap<Node, Rc<Hx>>,
+    nodes: FxMap<Node, Rc<Hx>>,
+    memo: FxMap<usize, Rc<Hx>>,
 }
 
 /// A node by its interned children's addresses, or a leaf.
@@ -1091,44 +1148,74 @@ enum Node {
     Lam(usize, usize),
     App(usize, usize),
     Proj(u8, usize),
+    Var(u32),
+    Sort(Lvl),
+    Global(usize),
+    Hole,
     Leaf(Hx),
 }
 
 impl Interned {
-    fn node(&mut self, t: &Hx, memo: &mut std::collections::HashMap<usize, Rc<Hx>>) -> Rc<Hx> {
-        if let Some(out) = memo.get(&(t as *const Hx as usize)) {
+    fn node(&mut self, t: &Hx) -> Rc<Hx> {
+        let ptr = t as *const Hx as usize;
+        if let Some(out) = self.memo.get(&ptr) {
             return out.clone();
         }
         let addr = |r: &Rc<Hx>| Rc::as_ptr(r) as usize;
-        let (key, rebuilt) = match t {
+        let out = match t {
             Hx::Pi(a, b) | Hx::Lam(a, b) | Hx::App(a, b) => {
-                let (a, b) = (self.node(a, memo), self.node(b, memo));
+                let (a, b) = (self.node(a), self.node(b));
                 let key = match t {
                     Hx::Pi(..) => Node::Pi(addr(&a), addr(&b)),
                     Hx::Lam(..) => Node::Lam(addr(&a), addr(&b)),
                     _ => Node::App(addr(&a), addr(&b)),
                 };
-                let rebuilt = match t {
-                    Hx::Pi(..) => Hx::Pi(a, b),
-                    Hx::Lam(..) => Hx::Lam(a, b),
-                    _ => Hx::App(a, b),
-                };
-                (key, rebuilt)
+                if let Some(hit) = self.nodes.get(&key) {
+                    hit.clone()
+                } else {
+                    let rebuilt = match t {
+                        Hx::Pi(..) => Hx::Pi(a, b),
+                        Hx::Lam(..) => Hx::Lam(a, b),
+                        _ => Hx::App(a, b),
+                    };
+                    let rc = Rc::new(rebuilt);
+                    self.nodes.insert(key, rc.clone());
+                    rc
+                }
             }
             Hx::Proj(i, p) => {
-                let p = self.node(p, memo);
-                (Node::Proj(*i, addr(&p)), Hx::Proj(*i, p))
+                let p = self.node(p);
+                let key = Node::Proj(*i, addr(&p));
+                if let Some(hit) = self.nodes.get(&key) {
+                    hit.clone()
+                } else {
+                    let rc = Rc::new(Hx::Proj(*i, p));
+                    self.nodes.insert(key, rc.clone());
+                    rc
+                }
             }
-            leaf => (Node::Leaf(leaf.clone()), leaf.clone()),
+            Hx::Var(v) => self.nodes.entry(Node::Var(*v)).or_insert_with(|| Rc::new(Hx::Var(*v))).clone(),
+            Hx::Sort(l) => self.nodes.entry(Node::Sort(*l)).or_insert_with(|| Rc::new(Hx::Sort(*l))).clone(),
+            Hx::Global(g) => self.nodes.entry(Node::Global(*g)).or_insert_with(|| Rc::new(Hx::Global(*g))).clone(),
+            Hx::Hole => self.nodes.entry(Node::Hole).or_insert_with(|| Rc::new(Hx::Hole)).clone(),
+            leaf => {
+                let key = Node::Leaf(leaf.clone());
+                if let Some(hit) = self.nodes.get(&key) {
+                    hit.clone()
+                } else {
+                    let rc = Rc::new(leaf.clone());
+                    self.nodes.insert(key, rc.clone());
+                    rc
+                }
+            }
         };
-        let out = self.nodes.entry(key).or_insert_with(|| Rc::new(rebuilt)).clone();
-        memo.insert(t as *const Hx as usize, out.clone());
+        self.memo.insert(ptr, out.clone());
         out
     }
 
     fn decl(&mut self, d: Decl) -> Decl {
-        let mut memo = std::collections::HashMap::new();
-        let mut f = |t: &Hx| (*self.node(t, &mut memo)).clone();
+        self.memo.clear();
+        let mut f = |t: &Hx| (*self.node(t)).clone();
         Decl {
             ty: f(&d.ty),
             body: d.body.as_ref().map(&mut f),
@@ -1575,7 +1662,7 @@ fn print_run<'e>(p: &mut Printer, decls: impl Iterator<Item = &'e Exported> + Cl
                 }
             }
         }
-        let memo = RefCell::new(Nodes::new());
+        let memo = RefCell::new(Nodes::default());
         let mut fix = |t: &Hx| (*rocq_minors(t, &recs, &mut memo.borrow_mut())).clone();
         rocq = decls
             // The memo is keyed by node address, so it reads the

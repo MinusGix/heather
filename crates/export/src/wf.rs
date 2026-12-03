@@ -248,11 +248,11 @@ impl Tr<'_> {
     /// Translate a piece of a definition this module writes, which sits
     /// under `depth` binders the translation did not enter itself.
     fn ty_at(&self, depth: u32, t: &Type) -> R<Hx> {
-        self.at_depth(depth, || self.ty(t))
+        self.at_depth(depth, || self.ty_ref(t))
     }
 
     fn tm_at(&self, depth: u32, t: &Term) -> R<Hx> {
-        self.at_depth(depth, || self.tm(t))
+        self.at_depth(depth, || self.tm_ref(t))
     }
 
     fn at_depth<T>(&self, depth: u32, f: impl FnOnce() -> R<T>) -> R<T> {
@@ -435,7 +435,7 @@ impl Tr<'_> {
             self.wf.by_tag.borrow_mut().insert(tag, Rc::clone(&d));
             self.wf.created_tags.borrow_mut().push(tag);
         }
-        let decl = tr.wf_inductive(&d, tr.ty(&ty)?)?;
+        let decl = tr.wf_inductive(&d, tr.ty_ref(&ty)?)?;
         let mut fresh = self.wf.fresh.borrow_mut();
         fresh.push(Aux { name: key, ty: decl.ty, body: None, inductive: decl.inductive });
         fresh.extend(decl.after);
@@ -599,8 +599,8 @@ impl Tr<'_> {
         let args = out
             .iter()
             .map(|a| match a {
-                Some(Arg::Ty(t, _)) => self.ty(t),
-                Some(Arg::Tm(t)) => self.tm(t),
+                Some(Arg::Ty(t, _)) => self.ty_ref(t),
+                Some(Arg::Tm(t)) => self.tm_ref(t),
                 None => refuse("Wf parameter that no field of the instance determines"),
             })
             .collect::<R<Vec<_>>>()?;
@@ -614,7 +614,7 @@ impl Tr<'_> {
     }
 
     /// `⟦sup_f(a; cs)⟧ = D::supf# args a cs`.
-    pub(crate) fn wf_supf(&self, level: &Level, shape: &Type, label: &Term, children: &Term) -> R<Hx> {
+    pub(crate) fn wf_supf(&self, level: &Level, shape: &Type, label: &Rc<Term>, children: &Rc<Term>) -> R<Hx> {
         let (d, mut args) = self.recognise(level, shape)?;
         args.push(self.tm(label)?);
         args.push(self.tm(children)?);
@@ -630,9 +630,9 @@ impl Tr<'_> {
         motive_level: &Level,
         shape: &Rc<Type>,
         arity: &Rc<Term>,
-        motive: &Type,
-        step: &Term,
-        scrut: &Term,
+        motive: &Rc<Type>,
+        step: &Rc<Term>,
+        scrut: &Rc<Term>,
     ) -> R<Hx> {
         let (d, mut args) = self.recognise(level, shape)?;
         let ml = lvl(motive_level)?.0;
@@ -641,8 +641,8 @@ impl Tr<'_> {
         }
         let wf = Type::Wf { level: level.clone(), shape: Rc::clone(shape), arity: Rc::clone(arity) };
         let (cs_ty, ih_ty) = telescope(level, motive_level, &wf, arity, motive);
-        args.push(self.bound(&wf, || self.ty(motive))?);
-        args.push(self.bound(shape, || self.bound(&cs_ty, || self.bound(&ih_ty, || self.tm(step))))?);
+        args.push(self.bound_val(wf, || self.ty(motive))?);
+        args.push(self.bound(shape, || self.bound_val(cs_ty, || self.bound_val(ih_ty, || self.tm(step))))?);
         args.push(self.tm(scrut)?);
         Ok(app(Hx::Named(d.elim_key(ml), vec![]), args))
     }
@@ -722,7 +722,7 @@ impl Tr<'_> {
         let chain = if d.summands.len() == 1 { self.supf_arm(d, 0, 0, None)? } else { self.supf_chain(d, 0)? };
         let body = app(chain, vec![Hx::Var(0)]);
         let body = lam(self.ty_at(d.np(), &d.shape)?, lam(self.ty_at(d.np() + 1, &cs_ty)?, body));
-        Ok(Aux { name: d.supf_key(), ty: self.ty(&ty)?, body: Some(self.param_lams(d, body)?), inductive: None })
+        Ok(Aux { name: d.supf_key(), ty: self.ty_ref(&ty)?, body: Some(self.param_lams(d, body)?), inductive: None })
     }
 
     /// The case at spine node `j`, in (Δ, a, cs, r_1 … r_t) for the `t`
@@ -885,7 +885,7 @@ impl Tr<'_> {
         let rec = Hx::Named(format!("{}::rec", d.key), vec![ml + 1]);
         let np = d.np();
         let body = lam(self.ty_at(np, &m_ty)?, lam(self.ty_at(np + 1, &step_ty)?, lam(self.ty_at(np + 2, &d.wf_at(2))?, app(rec, rec_args))));
-        Ok(Aux { name: d.elim_key(ml), ty: self.ty(&ty)?, body: Some(self.param_lams(d, body)?), inductive: None })
+        Ok(Aux { name: d.elim_key(ml), ty: self.ty_ref(&ty)?, body: Some(self.param_lams(d, body)?), inductive: None })
     }
 
     /// The minor premise for constructor `k`, in (Δ, M, step, t):

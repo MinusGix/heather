@@ -371,6 +371,11 @@ pub struct ValueArena<'v> {
     /// (`eval/probe.rs`): each takes the block of reserved levels at its
     /// depth, so no probe reads another's variables as its own.
     probe_depth: Cell<u32>,
+    /// Monotonic counter assigning a distinct id to each `Γ`/`Ψ` branch in
+    /// conversion (`conv::Env::scope_id`), preventing conversion memo hits
+    /// from crossing between unrelated binder branches that share an
+    /// `Env::identity(depth)` closure.
+    scope_gen: Cell<u64>,
     /// Closed closures' values, by [`TmClo::closed_ident`]
     /// ([`ValueArena::memo_closed`]); kept, like a closure's own memo, for
     /// the query, and alive by the same argument as `transducers`' keys.
@@ -433,6 +438,14 @@ pub struct ValueArena<'v> {
     /// ([`ValueArena::subject`]). The entry holds the node, so its address
     /// stays its own while the arena lives.
     subjects: RefCell<FewMap<(usize, u32), (Rc<Term>, &'v TmClo<'v>)>>,
+    /// Shared-DAG syntactic term closures (`ValueArena::tm_syn`): when a
+    /// compound `Rc<Term>` has `strong_count > 1`, intern `(scope_id,
+    /// env.ident(), Rc::as_ptr(body))` to one arena `TmClo` so evaluation
+    /// forces shared DAG subterms once and conversion's memo hits on every
+    /// reuse within the same `Γ` branch (while distinct `Γ` branches get
+    /// distinct `TmClo`s via `scope_id`). The arena-owned `TmClo::Syn`
+    /// retains `Rc::clone(body)` for `'v`, preventing pointer ABA.
+    shared_syn: RefCell<PtrMap<(u64, (usize, u32, u32), usize), &'v TmClo<'v>>>,
     /// The two eliminations [`ValueArena::subject`] pends, made once.
     projections: [Cell<Option<&'v Elim<'v>>>; 2],
     /// An evaluation run's emptied continuation and owned-elimination stacks,
@@ -943,6 +956,7 @@ impl<'v> ValueArena<'v> {
             forced: (Cell::new(0), Cell::new(0)),
             fold_classes: RefCell::new(PtrMap::default()),
             probe_depth: Cell::new(0),
+            scope_gen: Cell::new(0),
             closed_values: RefCell::new(PtrMap::default()),
             closed_any: Cell::new(false),
             bit_types: RefCell::new(PtrMap::default()),
@@ -954,6 +968,7 @@ impl<'v> ValueArena<'v> {
             shared_apps: RefCell::new(ValueCache::new()),
             vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
+            shared_syn: RefCell::new(PtrMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
             stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
@@ -981,6 +996,7 @@ impl<'v> ValueArena<'v> {
                 forced: (Cell::new(0), Cell::new(0)),
                 fold_classes: RefCell::new(PtrMap::default()),
                 probe_depth: Cell::new(0),
+            scope_gen: Cell::new(0),
                 closed_values: RefCell::new(PtrMap::default()),
                 closed_any: Cell::new(false),
                 bit_types: RefCell::new(PtrMap::default()),
@@ -992,6 +1008,7 @@ impl<'v> ValueArena<'v> {
                 shared_apps: RefCell::new(ValueCache::new()),
                 vars: RefCell::new(Vec::new()),
             subjects: RefCell::new(FewMap::default()),
+            shared_syn: RefCell::new(PtrMap::default()),
             projections: [Cell::new(None), Cell::new(None)],
             stacks: RefCell::new((Vec::new(), Vec::new())),
             tally: Tally::default(),
@@ -1065,6 +1082,43 @@ impl<'v> ValueArena<'v> {
     /// walked its whole spine again: the type of a record's `k`-th field
     /// cost `k²` eliminations to describe, per query
     /// (`issues/projection-description-quadratic.md`).
+    /// Allocate a 0-binder syntactic term closure (e.g. an application
+    /// argument or constructor field): if `body` is a `Term::Var` already
+    /// bound to a non-`Val` closure in `env`, reuse that closure directly
+    /// instead of allocating an indirection wrapper; otherwise intern shared
+    /// DAG subterms via [`Self::tm_syn`].
+    #[inline]
+    pub fn tm_arg(&'v self, scope_id: u64, env: Env<'v>, body: &Rc<Term>) -> &'v TmClo<'v> {
+        if let Term::Var(x) = &**body
+            && let Lookup::Bound(c) = env.lookup(self, x.0)
+            && !matches!(c, TmClo::Val(_))
+        {
+            return c;
+        }
+        self.tm_syn(scope_id, env, body)
+    }
+
+    /// Allocate a syntactic term closure, interning compound `Rc`-shared DAG
+    /// nodes (`Rc::strong_count(body) > 1`) per `(scope_id, env.ident(),
+    /// Rc::as_ptr(body))` so shared subterms evaluate once and conversion's
+    /// memo hits on reuse within the same `Γ` branch without aliasing across
+    /// unrelated binder branches.
+    #[inline]
+    pub fn tm_syn(&'v self, scope_id: u64, env: Env<'v>, body: &Rc<Term>) -> &'v TmClo<'v> {
+        if Rc::strong_count(body) > 1
+            && !matches!(&**body, Term::Var(_) | Term::Zero)
+        {
+            let key = (scope_id, env.ident(), Rc::as_ptr(body) as usize);
+            if let Some(&c) = self.shared_syn.borrow().get(&key) {
+                return c;
+            }
+            let c = self.tm(TmClo::syn(env, Rc::clone(body)));
+            self.shared_syn.borrow_mut().insert(key, c);
+            return c;
+        }
+        self.tm(TmClo::syn(env, Rc::clone(body)))
+    }
+
     pub(crate) fn subject(&'v self, t: &Rc<Term>, depth: u32) -> &'v TmClo<'v> {
         if let Term::Var(v) = &**t {
             if let Some(level) = v.to_level(depth) {
@@ -1226,6 +1280,13 @@ impl<'v> ValueArena<'v> {
 
     pub(crate) fn set_probe_depth(&self, depth: u32) {
         self.probe_depth.set(depth);
+    }
+
+    #[inline]
+    pub(crate) fn next_scope_id(&self) -> u64 {
+        let next = self.scope_gen.get().wrapping_add(1);
+        self.scope_gen.set(next);
+        next
     }
 
     /// The decided bit criterion for `elem`, if it has been decided; the
