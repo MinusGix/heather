@@ -633,9 +633,13 @@ theorem emit_functions_next(last: Function, earlier: List<Function>, placement: 
 // A place: its register's index, or 16 folded; a function's count of saves,
 // 17 and the count (at most six); its count of call slots, 24 and the count
 // (at most eight); what a call saves, 33 and the mask (at most 255); a label
-// whose jumps are short, 289 and its name.
+// whose jumps are short, 289 and twice its name; a bytes-level frame move,
+// 290 and twice `32 * index + 2 * register + load`.
 fn Place::number(self place: Place) → Nat {
-    match place { Into(register) => register.index(), Folded => 16, Saving(count) => 17 + count, CallSlots(count) => 24 + count, Spilling(mask) => 33 + mask, Short(name) => 289 + name }
+    match place {
+        Into(register) => register.index(), Folded => 16, Saving(count) => 17 + count, CallSlots(count) => 24 + count, Spilling(mask) => 33 + mask, Short(name) => 289 + 2 * name,
+        Slot(index, register, load) => 290 + 2 * (32 * index + 2 * register.index() + match load { True => 1, False => 0 }),
+    }
 }
 
 // ---------------------------------------------------------------------------

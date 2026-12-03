@@ -126,14 +126,14 @@ fn call_saves(placement: List<Place>) → List<Gpr> {
             Into(_) => saved_registers(),
             Folded => saved_registers(),
             Saving(_) => saved_registers(),
-            CallSlots(_) => saved_registers(), Short(_) => saved_registers(),
+            CallSlots(_) => saved_registers(), Short(_) => saved_registers(), Slot(_, _, _) => saved_registers(),
         },
     }
 }
 fn after_saves(placement: List<Place>) → List<Place> {
     match placement {
         Nil => [],
-        Cons(place, rest) => match place { Spilling(_) => rest, Into(_) => placement, Folded => placement, Saving(_) => placement, CallSlots(_) => placement, Short(_) => placement },
+        Cons(place, rest) => match place { Spilling(_) => rest, Into(_) => placement, Folded => placement, Saving(_) => placement, CallSlots(_) => placement, Short(_) => placement, Slot(_, _, _) => placement },
     }
 }
 
@@ -1326,7 +1326,7 @@ fn File::emit_table(self file: File, saves: Nat, prog: Prog, nodes: List<Node>, 
                 Into(destination) => lowered.table_into(saves, prog, table, destination, rest, names),
                 Folded => None,
                 Saving(_) => None,
-                CallSlots(_) => None, Short(_) => None,
+                CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                 Spilling(_) => None,
             },
         },
@@ -1377,7 +1377,7 @@ fn File::emit_wide(self file: File, saves: Nat, prog: Prog, homes: List<Lent>, n
         Cons(place, rest) => match place {
             Folded => None,
             Saving(_) => None,
-            CallSlots(_) => None, Short(_) => None,
+            CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
             Spilling(_) => None,
             Into(destination) => match file.wide_from(saves, prog, homes, wide, destination, rest, names) {
                 None => None,
@@ -1458,7 +1458,7 @@ fn File::emit_wide_store(self file: File, saves: Nat, prog: Prog, homes: List<Le
                 Into(destination) => lowered.wide_store_from(saves, prog, homes, store, destination, rest, names),
                 Folded => None,
                 Saving(_) => None,
-                CallSlots(_) => None, Short(_) => None,
+                CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                 Spilling(_) => None,
             },
         },
@@ -1609,9 +1609,9 @@ fn loop_registers(n: Nat, placement: List<Place>) → Option<LoopRegisters> {
                 Cons(flag, rest) => match counter {
                     Folded => None,
                     Saving(_) => None,
-                    CallSlots(_) => None, Short(_) => None,
+                    CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                     Spilling(_) => None,
-                    Into(c) => match flag { Folded => None, Saving(_) => None, CallSlots(_) => None, Short(_) => None, Spilling(_) => None, Into(f) => Some(LoopRegisters([], c, f, rest)) },
+                    Into(c) => match flag { Folded => None, Saving(_) => None, CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None, Spilling(_) => None, Into(f) => Some(LoopRegisters([], c, f, rest)) },
                 },
             },
         },
@@ -1620,7 +1620,7 @@ fn loop_registers(n: Nat, placement: List<Place>) → Option<LoopRegisters> {
             Cons(place, after) => match place {
                 Folded => None,
                 Saving(_) => None,
-                CallSlots(_) => None, Short(_) => None,
+                CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                 Spilling(_) => None,
                 Into(register) => match loop_registers(m, after) {
                     None => None,
@@ -1778,7 +1778,7 @@ fn until_registers(n: Nat, placement: List<Place>) → Option<UntilRegisters> {
             Cons(place, after) => match place {
                 Folded => None,
                 Saving(_) => None,
-                CallSlots(_) => None, Short(_) => None,
+                CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                 Spilling(_) => None,
                 Into(register) => match until_registers(m, after) {
                     None => None,
@@ -2019,7 +2019,7 @@ theorem File::emit_table_grows(self file: File, saves: Nat, prog: Prog, nodes: L
                 Into(destination) => lowered.table_into_grows(saves, prog, table, destination, rest, names),
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
             },
         },
@@ -2074,7 +2074,7 @@ theorem File::emit_wide_grows(self file: File, saves: Nat, prog: Prog, homes: Li
         Cons(place, rest) => match place {
             Folded => trivial,
             Saving(_) => trivial,
-            CallSlots(_) => trivial, Short(_) => trivial,
+            CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
             Spilling(_) => trivial,
             Into(destination) => (match file.wide_from(saves, prog, homes, wide, destination, rest, names) as λ e => Grows(prog, e) →
                 Grows(prog, match e {
@@ -2137,7 +2137,7 @@ theorem File::emit_wide_store_grows(self file: File, saves: Nat, prog: Prog, hom
                 Into(destination) => lowered.wide_store_from_grows(saves, prog, store, destination, rest, names, homes),
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
             },
         },
@@ -2156,7 +2156,7 @@ theorem emit_quiet_leaf_grows(saves: Nat, prog: Prog, file: File, nodes: List<No
             Cons(place, rest) => match place as λ q => Grows(prog, file.emit_load(saves, prog, homes, load, Cons(q, rest), names)) {
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
                 Into(destination) => file.load_from_grows(saves, prog, load, destination, rest, names, homes),
             },
@@ -2215,7 +2215,7 @@ theorem emit_leaf_grows(saves: Nat, prog: Prog, file: File, nodes: List<Node>, p
             Cons(place, rest) => match place as λ q => Grows(prog, file.emit_store(saves, prog, homes, store, Cons(q, rest), names)) {
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
                 Into(destination) => file.store_from_grows(saves, prog, store, destination, rest, names, homes),
             },
@@ -2839,7 +2839,7 @@ theorem File::emit_wide_emits<M>(self file: File, saves: Nat, site: Site<M>, lai
             MayEmitIn<M>(saves, site, stack, values, d, s0, prog, file, facts, file.emit_wide(saves, prog, homes, nodes, wide, Cons(q, rest), names)) {
             Folded => trivial,
             Saving(_) => trivial,
-            CallSlots(_) => trivial, Short(_) => trivial,
+            CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
             Spilling(_) => trivial,
             Into(destination) => (match file.wide_from(saves, prog, homes, wide, destination, rest, names) as λ e =>
                 MayEmitIn<M>(saves, site, stack, values, d, s0, prog, file, loads, e) →
@@ -3025,7 +3025,7 @@ theorem File::emit_table_emits<M>(self file: File, saves: Nat, site: Site<M>, la
                     Into(destination) => lowered.table_into(saves, prog, table, destination, rest, names),
                     Folded => None,
                     Saving(_) => None,
-                    CallSlots(_) => None, Short(_) => None,
+                    CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                     Spilling(_) => None,
                 },
             },
@@ -3038,7 +3038,7 @@ theorem File::emit_table_emits<M>(self file: File, saves: Nat, site: Site<M>, la
                     front, keeps, table, parts, destination, rest, names),
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
             },
         },
@@ -3108,7 +3108,7 @@ theorem emit_quiet_leaf_emits<M>(saves: Nat, site: Site<M>, laid: site.program.l
                     file.emit_load(saves, prog, homes, load, Cons(q, rest), names)) {
                     Folded => trivial,
                     Saving(_) => trivial,
-                    CallSlots(_) => trivial, Short(_) => trivial,
+                    CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                     Spilling(_) => trivial,
                     Into(destination) => file.load_from_emits<M>(saves, site, laid, stack, lending, values, d, s0, lent, prog, load, destination, rest,
                         names, homes),
@@ -4055,7 +4055,7 @@ theorem File::emit_wide_store_runs<M>(self file: File, saves: Nat, site: Site<M>
                     Into(destination) => lowered.wide_store_from(saves, prog, homes, store, destination, rest, names),
                     Folded => None,
                     Saving(_) => None,
-                    CallSlots(_) => None, Short(_) => None,
+                    CallSlots(_) => None, Short(_) => None, Slot(_, _, _) => None,
                     Spilling(_) => None,
                 },
             },
@@ -4068,7 +4068,7 @@ theorem File::emit_wide_store_runs<M>(self file: File, saves: Nat, site: Site<M>
                     keeps, store, destination, rest, names, written, before, after, homes),
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
             },
         },
@@ -4140,7 +4140,7 @@ theorem emit_leaf_runs<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out
                         after, file.emit_store(saves, prog, homes, store, Cons(q, rest), names)) {
                         Folded => trivial,
                         Saving(_) => trivial,
-                        CallSlots(_) => trivial, Short(_) => trivial,
+                        CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                         Spilling(_) => trivial,
                         Into(destination) => file.store_from_runs<M>(saves, site, laid, stack, top, lending, loan, values, d, s0, prog, store,
                             destination, rest, names, allowed(store.buffer, leaf_store_stores(nodes, store, found)), before, after, homes),
@@ -8400,16 +8400,16 @@ fn Function::emit_body(self function: Function, asked, saves: Nat, short: List<N
 // of its nodes come after. Untrusted like every place: the body's code is
 // checked to leave the registers the count does not cover.
 fn placement_saves(placement: List<Place>) → Nat {
-    match placement { Nil => 0, Cons(place, _) => match place { Saving(count) => count, CallSlots(_) => 0, Short(_) => 0, Into(_) => 0, Folded => 0, Spilling(_) => 0 } }
+    match placement { Nil => 0, Cons(place, _) => match place { Saving(count) => count, CallSlots(_) => 0, Short(_) => 0, Slot(_, _, _) => 0, Into(_) => 0, Folded => 0, Spilling(_) => 0 } }
 }
 fn slots_head(placement: List<Place>) → Nat {
-    match placement { Nil => 8, Cons(place, _) => match place { CallSlots(count) => count, Short(_) => 8, Saving(_) => 8, Into(_) => 8, Folded => 8, Spilling(_) => 8 } }
+    match placement { Nil => 8, Cons(place, _) => match place { CallSlots(count) => count, Short(_) => 8, Slot(_, _, _) => 8, Saving(_) => 8, Into(_) => 8, Folded => 8, Spilling(_) => 8 } }
 }
 fn placement_after_saves(placement: List<Place>) → List<Place> {
-    match placement { Nil => [], Cons(place, rest) => match place { Saving(_) => rest, CallSlots(_) => placement, Short(_) => placement, Into(_) => placement, Folded => placement, Spilling(_) => placement } }
+    match placement { Nil => [], Cons(place, rest) => match place { Saving(_) => rest, CallSlots(_) => placement, Short(_) => placement, Slot(_, _, _) => placement, Into(_) => placement, Folded => placement, Spilling(_) => placement } }
 }
 fn placement_after_slots(placement: List<Place>) → List<Place> {
-    match placement { Nil => [], Cons(place, rest) => match place { CallSlots(_) => rest, Short(_) => placement, Saving(_) => placement, Into(_) => placement, Folded => placement, Spilling(_) => placement } }
+    match placement { Nil => [], Cons(place, rest) => match place { CallSlots(_) => rest, Short(_) => placement, Slot(_, _, _) => placement, Saving(_) => placement, Into(_) => placement, Folded => placement, Spilling(_) => placement } }
 }
 
 // The call slots a function's placement asks for, after its saves: what
@@ -8423,14 +8423,14 @@ fn placement_slots(placement: List<Place>) → Nat { slots_head(placement_after_
 fn shorts_head(placement: List<Place>) → List<Nat> {
     match placement {
         Nil => [],
-        Cons(place, rest) => match place { Short(name) => Cons(name, shorts_head(rest)), CallSlots(_) => [], Saving(_) => [], Into(_) => [], Folded => [],
+        Cons(place, rest) => match place { Short(name) => Cons(name, shorts_head(rest)), Slot(_, _, _) => [], CallSlots(_) => [], Saving(_) => [], Into(_) => [], Folded => [],
             Spilling(_) => [] },
     }
 }
 fn placement_after_shorts(placement: List<Place>) → List<Place> {
     match placement {
         Nil => [],
-        Cons(place, rest) => match place { Short(_) => placement_after_shorts(rest), CallSlots(_) => placement, Saving(_) => placement, Into(_) => placement,
+        Cons(place, rest) => match place { Short(_) => placement_after_shorts(rest), Slot(_, _, _) => placement, CallSlots(_) => placement, Saving(_) => placement, Into(_) => placement,
             Folded => placement, Spilling(_) => placement },
     }
 }
@@ -8817,7 +8817,7 @@ fn places_saves(places: List<Place>) → Nat {
             Into(register) => register.save_rank().max(places_saves(rest)),
             Folded => places_saves(rest),
             Saving(_) => places_saves(rest),
-            CallSlots(_) => places_saves(rest), Short(_) => places_saves(rest),
+            CallSlots(_) => places_saves(rest), Short(_) => places_saves(rest), Slot(_, _, _) => places_saves(rest),
             Spilling(_) => places_saves(rest),
         },
     }
@@ -8834,7 +8834,7 @@ fn places_slots(places: List<Place>) → Nat {
             Into(_) => places_slots(rest),
             Folded => places_slots(rest),
             Saving(_) => places_slots(rest),
-            CallSlots(_) => places_slots(rest), Short(_) => places_slots(rest),
+            CallSlots(_) => places_slots(rest), Short(_) => places_slots(rest), Slot(_, _, _) => places_slots(rest),
         },
     }
 }
@@ -9502,7 +9502,7 @@ theorem emit_leaf_quiet(saves: Nat, prog: Prog, file: File, nodes: List<Node>, p
                         Into(_) => trivial,
                         Folded => trivial,
                         Saving(_) => trivial,
-                        CallSlots(_) => trivial, Short(_) => trivial,
+                        CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                         Spilling(_) => trivial,
                     },
                 },
@@ -9513,7 +9513,7 @@ theorem emit_leaf_quiet(saves: Nat, prog: Prog, file: File, nodes: List<Node>, p
             Cons(place, rest) => match place as λ p => Quiets(nodes_quiet(nodes), file.emit_store(saves, prog, [], store, Cons(p, rest), names)) {
                 Folded => trivial,
                 Saving(_) => trivial,
-                CallSlots(_) => trivial, Short(_) => trivial,
+                CallSlots(_) => trivial, Short(_) => trivial, Slot(_, _, _) => trivial,
                 Spilling(_) => trivial,
                 Into(_) => trivial,
             },

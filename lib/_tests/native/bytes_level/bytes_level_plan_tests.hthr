@@ -94,7 +94,7 @@ fn agrees(p: Program, f: Nat, args: List<Nat>) → Bool {
 
 // What a routine's plan begins with, as numbers: a count of saves as 100
 // and the count, of call slots as 200 and the count.
-fn header_code(q: Place) → Nat { match q { Saving(n) => 100 + n, CallSlots(n) => 200 + n, Into(_) => 0, Folded => 0, Spilling(_) => 0, Short(_) => 0 } }
+fn header_code(q: Place) → Nat { match q { Saving(n) => 100 + n, CallSlots(n) => 200 + n, Into(_) => 0, Folded => 0, Spilling(_) => 0, Short(_) => 0, Slot(_, _, _) => 0 } }
 
 fn headers(p: Program) → Option<List<List<Nat>>> {
     p.plan_parts().map(λ (parts: List<RoutinePlan>) => parts.map(λ (rp: RoutinePlan) => rp.header.map(λ (q: Place) => header_code(q))))

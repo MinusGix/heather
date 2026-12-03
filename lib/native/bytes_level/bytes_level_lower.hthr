@@ -946,7 +946,7 @@ theorem Place::destination_apart(self p: Place, saves: Nat, register: Gpr, named
         Saving(_) => absurd(named),
         CallSlots(_) => absurd(named),
         Spilling(_) => absurd(named),
-        Short(_) => absurd(named),
+        Short(_) => absurd(named), Slot(_, _, _) => absurd(named),
     }
 }
 
@@ -1905,7 +1905,7 @@ fn state_registers(placement: List<Place>, count: Nat) → Option<LoopTaken> {
                 Saving(_) => None,
                 CallSlots(_) => None,
                 Spilling(_) => None,
-                Short(_) => None,
+                Short(_) => None, Slot(_, _, _) => None,
             },
         },
     }
