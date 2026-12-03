@@ -1486,11 +1486,17 @@ impl Checking<'_> {
                 // fact, facts restated untried); where it is refused, the
                 // careful one is the answer, and its failure the diagnosis.
                 // The refused attempt's named atom lists go with it.
+                if checked.is_err() && self.attempt.goal_arena.restart_requested() {
+                    return checked;
+                }
                 if checked.is_err() && generated.retry {
                     self.pass.warnings.borrow_mut().truncate(mark.0);
                     self.attempt.goal_arena.rollback(mark.1);
                     generated = generate(true, &opaque, &wrapped)?;
                     checked = self.generated_scope(|me| me.elab_check(cx, &parse(&generated.source)?, expected, lvl));
+                    if checked.is_err() && self.attempt.goal_arena.restart_requested() {
+                        return checked;
+                    }
                 }
                 // Each side condition alone, in the context its bundle had.
                 let side = |obligation: &bv_omega::Obligation, prelude: &str| -> Result<Result<(), ElabError>, ElabError> {
@@ -1517,7 +1523,10 @@ impl Checking<'_> {
                 // Sums met where a fact was left out because they may wrap
                 // (§5.2): the refusal says so.
                 let mut sums: Vec<(String, String)> = Vec::new();
-                while checked.is_err() && rounds < bv_omega::ATOM_ROUNDS {
+                while checked.is_err()
+                    && !self.attempt.goal_arena.restart_requested()
+                    && rounds < bv_omega::ATOM_ROUNDS
+                {
                     let mut more = Vec::new();
                     // A sum or difference a fact mentions, left out because
                     // it may wrap, is kept whole and read through its wrap.
@@ -2016,17 +2025,8 @@ impl Checking<'_> {
         self.0.scoped_cell(|s| &s.omega_only, narrowing.map(Rc::new), || self.elab_omega(cx, "omega", expected, lvl, span))
     }
 
-    fn omega_memo_eligible(cx: &Cx, expected: &Type) -> bool {
-        use heather_kernel::subst::{global_var_bound_tm, global_var_bound_ty};
-        if global_var_bound_ty(&Rc::new(expected.clone())) != 0 {
-            return false;
-        }
-        if cx.gamma.entries.iter().any(|e| global_var_bound_ty(&e.ty) != 0) {
-            return false;
-        }
-        cx.aliases.iter_inner().all(|a| {
-            global_var_bound_tm(&a.term) == 0 && global_var_bound_ty(&Rc::new(a.ty.clone())) == 0
-        })
+    fn omega_memo_eligible(_cx: &Cx, expected: &Type) -> bool {
+        heather_kernel::subst::global_var_bound_ty(&Rc::new(expected.clone())) == 0
     }
 
     fn omega_memo_hit(
@@ -2037,6 +2037,10 @@ impl Checking<'_> {
         lvl: &Level,
         span: Span,
     ) -> R<Option<Term>> {
+        let n = cx.gamma.entries.len();
+        let expected_rc = Rc::new(expected.clone());
+        let cur_bound = heather_kernel::subst::local_bound_ty(&expected_rc);
+        let unused = heather_kernel::subst::unused_innermost_ty(expected) as usize;
         let matched = {
             let memo = self.memos.omega_memo.borrow();
             let cur_sealed_len = self.psi.sealed.len();
@@ -2045,11 +2049,31 @@ impl Checking<'_> {
             for e in memo.iter().rev() {
                 if e.kind != kind
                     || e.level != *lvl
-                    || e.gamma.entries.len() != cx.gamma.entries.len()
-                    || e.aliases.len() != cx.aliases.len()
                     || e.sealed_len != cur_sealed_len
                     || cur_consts < e.consts
                 {
+                    continue;
+                }
+                let d = e.suffix.len();
+                if n < d {
+                    continue;
+                }
+                // Unique candidate shift pinned by `local_bound_ty`:
+                // - if `e.expected_bound == 0`, `shift_local` is a no-op, so only `shift == 0` can match;
+                // - otherwise `cur_bound == e.expected_bound + shift`.
+                let shift = if cur_bound == e.expected_bound {
+                    0usize
+                } else if e.expected_bound > 0 && cur_bound > e.expected_bound {
+                    let s = (cur_bound - e.expected_bound) as usize;
+                    if s > unused || s > n - d {
+                        continue;
+                    }
+                    s
+                } else {
+                    continue;
+                };
+                let end = n - shift;
+                if d > 0 && cx.gamma.entries[end - 1] != e.suffix[d - 1] {
                     continue;
                 }
                 let withheld_ok = match (&e.withheld, &self.psi.withheld) {
@@ -2060,36 +2084,33 @@ impl Checking<'_> {
                 if !withheld_ok || self.psi.bindings.common_shared_prefix(&e.anchor) < e.consts {
                     continue;
                 }
-                if e.expected != *expected || e.gamma != cx.gamma {
+                if !(0..d).all(|j| cx.gamma.entries[end - d + j] == e.suffix[j]) {
                     continue;
                 }
-                if !cx.names.iter_inner().eq(e.names.iter().rev().map(String::as_str)) {
-                    continue;
+                let expected_ok = if shift == 0 {
+                    e.expected == *expected
+                } else {
+                    e.expected.shift_local(shift as u32) == *expected
+                };
+                if expected_ok {
+                    found = Some((shift as u32, e.proof.clone(), e.deps.clone(), e.reports.clone()));
+                    break;
                 }
-                let aliases_ok = cx
-                    .aliases
-                    .iter_inner()
-                    .zip(e.aliases.iter())
-                    .all(|(a, (d, t, ty, l))| {
-                        a.depth == *d && a.level == *l && a.ty == *ty && a.term == *t
-                    });
-                if !aliases_ok {
-                    continue;
-                }
-                found = Some((e.proof.clone(), e.deps.clone(), e.reports.clone()));
-                break;
             }
             found
         };
-        let Some((proof, deps, reports)) = matched else {
+        let Some((shift, proof, deps, reports)) = matched else {
             return Ok(None);
         };
-        let term = self.attempt.goal_arena.replay_transparent(&proof).map_err(|()| {
+        let mut term = self.attempt.goal_arena.replay_transparent(&proof).map_err(|()| {
             ElabError::Elab {
                 msg: "internal: restarting declaration to reserve a slot for `omega`'s atoms".into(),
                 span,
             }
         })?;
+        if shift > 0 {
+            term = term.shift_local(shift);
+        }
         if !deps.is_empty() {
             let mut dd = self.attempt.direct_dependencies.borrow_mut();
             for d in deps {
@@ -2113,9 +2134,36 @@ impl Checking<'_> {
         dep_mark: usize,
         omega_mark: usize,
     ) {
+        use heather_kernel::subst::{global_var_bound_ty, local_bound_ty};
         let Some(proof) = self.attempt.goal_arena.capture_transparent(term) else {
             return;
         };
+        let n = cx.gamma.entries.len();
+        let expected_bound = local_bound_ty(&Rc::new(expected.clone()));
+        let mut d = (expected_bound.max(proof.local_bound()) as usize).min(n);
+        // Transitive closure: if a kept binder at `start + j` mentions index
+        // `b >= j`, extend the suffix left by `b - j` binders so the suffix is
+        // completely self-contained regardless of outer binders.
+        loop {
+            let start = n - d;
+            let mut grown = d;
+            for j in 0..d {
+                let b = local_bound_ty(&cx.gamma.entries[start + j].ty) as usize;
+                if b > j {
+                    grown = grown.max(d + (b - j));
+                }
+            }
+            grown = grown.min(n);
+            if grown == d {
+                break;
+            }
+            d = grown;
+        }
+        if (n - d..n).any(|i| global_var_bound_ty(&cx.gamma.entries[i].ty) != 0) {
+            return;
+        }
+        let suffix: Vec<heather_kernel::term::CtxEntry> =
+            (n - d..n).map(|i| cx.gamma.entries[i].clone()).collect();
         let deps = self.attempt.direct_dependencies.borrow().since(dep_mark);
         let reports = self.pass.omega_reports.borrow()[omega_mark..].to_vec();
         let entry = crate::lifetimes::OmegaMemoEntry {
@@ -2124,14 +2172,9 @@ impl Checking<'_> {
             consts: self.psi.consts(),
             sealed_len: self.psi.sealed.len(),
             withheld: self.psi.withheld.clone(),
-            gamma: cx.gamma.clone(),
-            names: cx.names.iter().map(str::to_string).collect(),
-            aliases: cx
-                .aliases
-                .iter_inner()
-                .map(|a| (a.depth, Rc::clone(&a.term), a.ty.clone(), a.level.clone()))
-                .collect(),
+            suffix,
             expected: expected.clone(),
+            expected_bound,
             level: lvl.clone(),
             proof,
             deps,

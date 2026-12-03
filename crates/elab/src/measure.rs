@@ -193,6 +193,10 @@ pub(crate) struct FoundGoal {
 /// recover a complete annotation.
 #[derive(Clone)]
 pub(crate) struct Binder {
+    /// Walk-local identity assigned at construction so a cached telescope
+    /// (`CachedMeasureContext`) can match shared `scope` prefixes in O(1)
+    /// without deep AST comparisons. Never reaches emitted terms or hashes.
+    pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) ty: Option<Ty>,
     /// A block `let` (the walk's own shared scrutinee among them) is an
@@ -203,6 +207,24 @@ pub(crate) struct Binder {
     /// with no value, and for a `let` whose value calls a member (it has no
     /// meaning outside the body).
     pub(crate) value: Option<Expr>,
+}
+
+impl Binder {
+    pub(crate) fn new(name: String, ty: Option<Ty>, value: Option<Expr>) -> Self {
+        thread_local! {
+            static NEXT_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(1) };
+        }
+        let id = NEXT_ID.with(|c| {
+            let n = c.get();
+            c.set(n.wrapping_add(1).max(1));
+            n
+        });
+        Self { id, name, ty, value }
+    }
+
+    pub(crate) fn with_value(&self, value: Option<Expr>) -> Self {
+        Self::new(self.name.clone(), self.ty.clone(), value)
+    }
 }
 
 /// The smallest spellable dependent telescope for a goal and its evidence.
@@ -1564,11 +1586,7 @@ fn remaining_ons(ons: &[OnStmt], moved: &[&str]) -> Vec<OnStmt> {
 fn scope_of(decl: &Decl) -> Vec<Binder> {
     decl.params
         .iter()
-        .map(|p| Binder {
-            name: p.name.clone(),
-            ty: Some(p.ty.clone()),
-            value: None,
-        })
+        .map(|p| Binder::new(p.name.clone(), Some(p.ty.clone()), None))
         .collect()
 }
 
@@ -1627,7 +1645,7 @@ pub(crate) fn method_calls_as_calls(decl: &Decl, name: &str, tys: &dyn BinderTys
     let mut scope = scope_of(decl);
     for s in &decl.body.stmts {
         if let Stmt::Let { name, ty: Some(ty), .. } = s {
-            scope.push(Binder { name: name.clone(), ty: Some(ty.clone()), value: None });
+            scope.push(Binder::new(name.clone(), Some(ty.clone()), None));
         }
     }
     let mut collect = |e: &Expr| {
@@ -1635,7 +1653,7 @@ pub(crate) fn method_calls_as_calls(decl: &Decl, name: &str, tys: &dyn BinderTys
             if let ExprKind::Block(b) = &x.kind {
                 for s in &b.stmts {
                     if let Stmt::Let { name, ty: Some(ty), .. } = s {
-                        scope.push(Binder { name: name.clone(), ty: Some(ty.clone()), value: None });
+                        scope.push(Binder::new(name.clone(), Some(ty.clone()), None));
                     }
                 }
             }
@@ -2599,7 +2617,7 @@ impl<'a> Rewrite<'a> {
                     self.found_values.iter().rev().find(|(at, n, sp, _)| *at == i && *n == b.name && *sp == v.span)
                 });
                 match rewritten {
-                    Some((.., v)) => Binder { value: Some(v.clone()), ..b.clone() },
+                    Some((.., v)) => b.with_value(Some(v.clone())),
                     None => b.clone(),
                 }
             })
@@ -2685,7 +2703,7 @@ impl<'a> Rewrite<'a> {
                 if ty.and_then(|t| self.tys.ctor_fields(t, name)).is_some_and(|f| f.is_empty()) {
                     return;
                 }
-                self.scope.push(Binder { name: name.clone(), ty: ty.cloned(), value: None });
+                self.scope.push(Binder::new(name.clone(), ty.cloned(), None));
             },
             Pat::Ctor { name, args, .. } => {
                 let fields = ty
@@ -2798,7 +2816,7 @@ impl<'a> Rewrite<'a> {
             || self.ons.iter().any(|o| mentions_context(&o.expr, &name))
         { name.push('_'); }
         let value = (!self.members.iter().any(|m| mentions_context(scrut, &m.name))).then(|| scrut.clone());
-        self.scope.push(Binder { name: name.clone(), ty: Some(ty), value });
+        self.scope.push(Binder::new(name.clone(), Some(ty), value));
         self.scrut_aliases.push((name.clone(), scrut.clone()));
         Some(name)
     }
@@ -2941,7 +2959,7 @@ impl<'a> Rewrite<'a> {
             },
             ExprKind::Lam { binders, body } => {
                 let n = self.scope.len();
-                self.scope.extend(binders.iter().map(|b| Binder { name: b.name.clone(), ty: b.ty.clone(), value: None }));
+                self.scope.extend(binders.iter().map(|b| Binder::new(b.name.clone(), b.ty.clone(), None)));
                 let body = self.expr(body);
                 self.scope.truncate(n);
                 ExprKind::Lam {
@@ -3030,7 +3048,7 @@ impl<'a> Rewrite<'a> {
                                 _ => None,
                             }.unwrap_or_else(|| (**scrut).clone());
                             let ty = pattern_expr(a, span).map(|p| eq_ty(stated.clone(), p, span));
-                            self.scope.push(Binder { name: eq.clone(), ty, value: None });
+                            self.scope.push(Binder::new(eq.clone(), ty, None));
                         }
                         let mut arm = a.clone();
                         arm.body = self.expr(&a.body);
@@ -3215,11 +3233,7 @@ impl<'a> Rewrite<'a> {
     fn arm(&mut self, a: &Arm, eqbind: Option<&str>, scrut: Option<&Ty>) -> Arm {
         let n = self.scope.len();
         self.bind_arm(a, scrut);
-        self.scope.extend(eqbind.map(|e| Binder {
-            name: e.to_string(),
-            ty: None,
-            value: None,
-        }));
+        self.scope.extend(eqbind.map(|e| Binder::new(e.to_string(), None, None)));
         let body = self.expr(&a.body);
         self.scope.truncate(n);
         Arm {
@@ -3243,7 +3257,7 @@ impl<'a> Rewrite<'a> {
         // An opaque `let` is a binder of its type to every query after it:
         // its value (a proof found once) is not elaborated again by each.
         let value = (!opaque && !self.members.iter().any(|m| mentions_context(expr, &m.name))).then(|| expr.clone());
-        Binder { name: name.to_string(), ty: inferred, value }
+        Binder::new(name.to_string(), inferred, value)
     }
 
     fn stmt(&mut self, s: &Stmt) -> Stmt {
@@ -3287,11 +3301,7 @@ impl<'a> Rewrite<'a> {
             }
             Stmt::LetCode { name, expr, span } => {
                 let expr = self.expr(expr);
-                self.scope.push(Binder {
-                    name: name.clone(),
-                    ty: None,
-                    value: None,
-                });
+                self.scope.push(Binder::new(name.clone(), None, None));
                 Stmt::LetCode {
                     name: name.clone(),
                     expr,
@@ -4616,7 +4626,7 @@ impl Respell<'_> {
                 || mentions_context(whole, &name)
                 || self.rw.ons.iter().any(|o| mentions_context(&o.expr, &name))
             { name.push('_'); }
-            self.rw.scope.push(Binder { name: name.clone(), ty: Some(ty), value: Some(scrut.clone()) });
+            self.rw.scope.push(Binder::new(name.clone(), Some(ty), Some(scrut.clone())));
             Some(name)
         } else {
             None
@@ -4633,7 +4643,7 @@ impl Respell<'_> {
             if let Some(eq) = eqbind {
                 // About the scrutinee itself, as `Rewrite::expr` states it.
                 let ty = pattern_expr(a, span).map(|p| eq_ty((*scrut).clone(), p, span));
-                self.rw.scope.push(Binder { name: eq.to_string(), ty, value: None });
+                self.rw.scope.push(Binder::new(eq.to_string(), ty, None));
             }
             let inner = self.walk(&a.body, At::Result);
             self.rw.scope.truncate(depth);
@@ -5017,7 +5027,7 @@ impl Respell<'_> {
             self.rw.bind_arm(a, scrut_ty.as_ref());
             if let Some(h) = &eq_any {
                 let ty = pattern_expr(a, span).map(|p| eq_ty(stated.clone(), p, span));
-                self.rw.scope.push(Binder { name: h.to_string(), ty, value: None });
+                self.rw.scope.push(Binder::new(h.to_string(), ty, None));
             }
             let saved_lets = std::mem::take(&mut self.lets);
             let saved_anchors = self.anchors.replace((rebind(&ra.body), a.body.clone()));

@@ -119,6 +119,15 @@ pub(crate) struct CapturedProof {
     slots: Vec<CapturedSlot>,
 }
 
+impl CapturedProof {
+    /// 1 + the largest free local de Bruijn index referenced by the captured
+    /// proof term (including any local arguments passed to its transparent
+    /// slots).
+    pub(crate) fn local_bound(&self) -> u32 {
+        heather_kernel::subst::local_bound(&Rc::new(self.term.clone()))
+    }
+}
+
 /// Where [`GoalArena::allocate_transparent`] put a value.
 pub(super) enum Named {
     /// The slot's reference.
