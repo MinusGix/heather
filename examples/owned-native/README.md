@@ -32,8 +32,10 @@ certificate is written beside the output as `<stem>_certificate.hthr`.
 The certificate also states the composed `EndToEnd` at the bytes, for every
 level-2 specification of the program (docs/native/owned-native-cli.md §2).
 
-`byte_at`, `axpy` and `wide16` are refused, each with its reason. `wide16`
-keeps sixteen words live at once, and the planner's own report names the node
-no register takes and what each register holds. `byte_at` takes a
+`wide16` keeps sixteen words live at once, more than the registers: the
+planner stores one to a frame slot and loads it back where it is added.
+`byte_at`, `axpy` and `wide24` are refused, each with its reason. `wide24`
+keeps twenty-four words live at once, past the registers and the eight frame
+slots a routine has, and the planner's own report says so. `byte_at` takes a
 `Nat`, a word of no fixed width. `axpy`'s loop would take nine words
 (issues/owned-lifted-loop-words-past-eight.md).

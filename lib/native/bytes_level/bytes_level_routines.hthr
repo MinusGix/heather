@@ -101,27 +101,43 @@ fn Routine::outs(self r: Routine, spare: Nat) → List<Port> {
 // Its parameters past the sixth, loaded from above its return address.
 fn Routine::loads(self r: Routine) → Nat { typed_ids(r.parameters).drop(6).len() }
 
+// How many values a body may bind: its nodes, a call's results, a loop's
+// parameters and outputs, a system call's one. A count, not a check: the
+// cap below reads it where `Routine::scope` would cost a scope walk at
+// every read of the frame.
+fn Body::width(self b: Body) → Nat {
+    match b {
+        Leaf(is) => is.len(),
+        Seq(first, rest) => first.width() + rest.width(),
+        Branch(_, yes, no) => yes.width() + no.width(),
+        Call(_, _, results) => results.len(),
+        Loop(_, parameters, body, _, _, outputs) => (parameters.len() + outputs.len()) + body.width(),
+        Sys(_) => 1,
+        Exit(_) => 0,
+    }
+}
+
 // Its frame: the slots its placement asks (a call's saves and the frame
 // slots, bytes_level_frame), at most its cap, and its saves. A routine that
-// makes no call has frame slots only where it binds enough ids that its
-// values may outnumber the registers (fifteen), so a small leaf's room
-// stays its saves'.
+// makes no call has frame slots only where its parameters and what its body
+// may bind reach fifteen (its values may outnumber the registers), so a
+// small leaf's room stays its saves'.
 fn Routine::slot_cap(self r: Routine) → Nat {
     match r.body.calls() {
         True => 8,
-        False => match r.scope() { None => 0, Some(used) => match (15).leb(used.len()) { True => 8, False => 0 } },
+        False => match (15).leb(r.parameters.len() + r.body.width()) { True => 8, False => 0 },
     }
 }
 
 theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= 8 {
     match r.body.calls() as λ b => (match b {
         True => 8,
-        False => match r.scope() { None => 0, Some(used) => match (15).leb(used.len()) { True => 8, False => 0 } },
+        False => match (15).leb(r.parameters.len() + r.body.width()) { True => 8, False => 0 },
     }) <= 8 {
         True => Nat::le_refl(8),
-        False => match r.scope() as λ o => (match o { None => 0, Some(used) => match (15).leb(used.len()) { True => 8, False => 0 } }) <= 8 {
-            None => trivial,
-            Some(used) => match (15).leb(used.len()) as λ b => (match b { True => 8, False => 0 }) <= 8 { True => Nat::le_refl(8), False => trivial },
+        False => match (15).leb(r.parameters.len() + r.body.width()) as λ b => (match b { True => 8, False => 0 }) <= 8 {
+            True => Nat::le_refl(8),
+            False => trivial,
         },
     }
 }

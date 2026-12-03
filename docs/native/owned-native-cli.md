@@ -50,8 +50,8 @@ the refused routine's body with its values by id, to read the report
 against:
 
 ```
-error: `owned fn wide16` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …
-  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding: node `60 = shl64 59, 3`: no register takes 60 (every register it may take holds a value read later), where rax holds 34; rcx holds 6; … and it knows 59 is 14; …
+error: `owned fn wide24` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …
+  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots (the call saves' and the frame slots'), past the 8 a routine has
   routine 0's body, its values by id: 3 = const64 0; 4 = shl64 3, 3; 5 = offset 0 by 4; 6 = load8 at 5 (view 64); …
 ```
 
@@ -66,8 +66,11 @@ is written beside the first output as `<stem>_certificate.hthr`, and
 `heather check -L lib/std -L lib -L <source dir>` rechecks it. It states:
 
 - `<p>_placed`: `owned::place_program(schema, program) = Some(<p>_q())`;
-- `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its own plan with the
-  start code for the budget, and without it;
+- `<p>_lowered`, `<p>_lowers`: `<p>_q()` lowers at its plan `<p>_ps()`
+  with the start code for the budget, and without it. The plan is the one
+  the untrusted evaluator found, written out as a literal: the kernel does
+  not run the planner again (a spilling plan's search is past a `refl`'s
+  budget), and the lowering checks every place it is given;
 - `<p>_bytes`: `assemble(no_fills(), program, start)` is the literal
   written;
 - `<p>_runs`: `lower_started_runs` at those bytes. From the start code,
