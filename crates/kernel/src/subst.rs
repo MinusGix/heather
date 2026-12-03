@@ -3777,7 +3777,6 @@ struct RebuildChecked<'a> {
     /// application and as projections without annotations.
     all: bool,
     replaced: u64,
-    seen: u64,
     changes: Changes,
     /// Shared-node memo, enabled whenever `spelled` contains no `None`
     /// (ambiguous shared node that must be split into distinct `Rc`s).
@@ -3805,7 +3804,6 @@ impl Mapper for RebuildChecked<'_> {
             if !crate::term::vec_lit_in_range(*width, *bits) {
                 return None;
             }
-            self.seen += 1;
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let (zero, one) = (sub_tm(zero, self, at), sub_tm(one, self, at));
@@ -3815,7 +3813,6 @@ impl Mapper for RebuildChecked<'_> {
         // deep as the literal is long, which a reader of components asks for.
         if let Term::VecItems { level, elem, items, from } = &**t {
             let live = crate::term::vec_items_live(items, *from)?;
-            self.seen += 1;
             self.replaced += 1;
             let elem = sub_ty(elem, self, at);
             let live: Vec<Rc<Term>> = live.iter().map(|item| sub_tm(item, self, at)).collect();
@@ -3833,7 +3830,6 @@ impl Mapper for RebuildChecked<'_> {
         {
             return None;
         }
-        self.seen += 1;
         let key = (Rc::as_ptr(t) as usize, self.base + at.local);
         let Some(spelled) = self.spelled.get(&key)?.clone() else {
             // Viewed at two formers: the node is shared between places
@@ -3902,28 +3898,11 @@ pub(crate) fn rebuild_checked_spellings(
         base,
         all,
         replaced: 0,
-        seen: 0,
         changes: Changes::default(),
         memo: (!has_splits).then(NodeMemo::default),
     };
     let out = sub_tm(t, &mut m, Depths::default());
     (out, m.replaced)
-}
-
-/// How many checked spellings `t` holds, anywhere.
-pub(crate) fn count_checked_spellings(t: &Rc<Term>, all: bool) -> u64 {
-    let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked {
-        spelled: &empty,
-        base: 0,
-        all,
-        replaced: 0,
-        seen: 0,
-        changes: Changes::default(),
-        memo: Some(NodeMemo::default()),
-    };
-    let _ = sub_tm(t, &mut m, Depths::default());
-    m.seen
 }
 
 /// [`rebuild_checked_spellings`] over a type.
@@ -3939,7 +3918,6 @@ pub(crate) fn rebuild_checked_spellings_ty(
         base,
         all,
         replaced: 0,
-        seen: 0,
         changes: Changes::default(),
         memo: (!has_splits).then(NodeMemo::default),
     };
@@ -3947,31 +3925,178 @@ pub(crate) fn rebuild_checked_spellings_ty(
     (out, m.replaced)
 }
 
-/// [`count_checked_spellings`] over a type.
-pub(crate) fn count_checked_spellings_ty(t: &Rc<Type>, all: bool) -> u64 {
-    let empty = std::collections::HashMap::new();
-    let mut m = RebuildChecked {
-        spelled: &empty,
-        base: 0,
-        all,
-        replaced: 0,
-        seen: 0,
-        changes: Changes::default(),
-        memo: Some(NodeMemo::default()),
+/// Iterative, pointer-deduplicated scan for whether any node reachable from
+/// the worklist holds a checked spelling (or packed vector literal) that
+/// [`RebuildChecked`] would rewrite. Generated from `shape.rs` so no child is
+/// missed, short-circuits on the first match, and visits each shared `Rc` at
+/// most once regardless of binder depth.
+macro_rules! scan_field {
+    ($scan:ident, $f:ident, ty $([$u:expr, $g:expr, $l:expr])?) => { $scan.push_ty($f); };
+    ($scan:ident, $f:ident, other_ty) => { $scan.push_ty($f); };
+    ($scan:ident, $f:ident, opt_ty) => { if let Some(ty) = $f { $scan.push_ty(ty); } };
+    ($scan:ident, $f:ident, tm $([$u:expr, $g:expr, $l:expr])?) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, spine) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, other_tm) => { $scan.push_tm($f); };
+    ($scan:ident, $f:ident, other_ctx) => {
+        for e in &$f.entries {
+            $scan.push_ty(&e.ty);
+        }
     };
-    let _ = sub_ty(t, &mut m, Depths::default());
-    m.seen
+    ($scan:ident, $f:ident, iwf_sig) => {
+        $scan.push_ty(&$f.idx);
+        $scan.push_ty(&$f.shape);
+        $scan.push_tm(&$f.arity);
+        $scan.push_tm(&$f.out);
+        $scan.push_tm(&$f.child);
+    };
+    ($scan:ident, $f:ident, m_sig) => {
+        $scan.push_ty(&$f.idx);
+        $scan.push_ty(&$f.shape);
+        $scan.push_ty(&$f.pos);
+        $scan.push_tm(&$f.next);
+    };
+    ($scan:ident, $f:ident, motives) => {
+        $scan.push_ty(&$f.ty_motive);
+        $scan.push_ty(&$f.tm_motive);
+    };
+    ($scan:ident, $f:ident, branches) => {
+        for br in rec::branch_terms($f) {
+            $scan.push_tm(br);
+        }
+    };
+    ($scan:ident, $f:ident, lv) => { let _ = $f; };
+    ($scan:ident, $f:ident, lv_under[$u:expr]) => { let _ = $f; };
+    ($scan:ident, $f:ident, levels) => { let _ = $f; };
+    ($scan:ident, $f:ident, copy) => { let _ = $f; };
+}
+
+macro_rules! scan_match {
+    (
+        $Enum:ident, $val:ident, $scan:ident, { $($extra:tt)* }
+        @shape
+        $( $Variant:ident { $( $field:ident : $kind:ident $( [ $($arg:expr),* ] )? ),* $(,)? } )*
+    ) => {
+        match $val {
+            $($extra)*
+            $(
+                $Enum::$Variant { $( $field ),* } => {
+                    $( scan_field!($scan, $field, $kind $( [ $($arg),* ] )? ); )*
+                }
+            )*
+        }
+    };
+}
+
+struct SpellingScan<'a> {
+    all: bool,
+    seen_ty: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    seen_tm: std::collections::HashSet<usize, std::hash::BuildHasherDefault<crate::value::PtrHasher>>,
+    todo_ty: Vec<&'a Rc<Type>>,
+    todo_tm: Vec<&'a Rc<Term>>,
+}
+
+impl<'a> SpellingScan<'a> {
+    fn new(all: bool) -> Self {
+        Self {
+            all,
+            seen_ty: Default::default(),
+            seen_tm: Default::default(),
+            todo_ty: Vec::new(),
+            todo_tm: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push_ty(&mut self, t: &'a Rc<Type>) {
+        if self.seen_ty.insert(Rc::as_ptr(t) as usize) {
+            self.todo_ty.push(t);
+        }
+    }
+
+    #[inline]
+    fn push_tm(&mut self, t: &'a Rc<Term>) {
+        if self.seen_tm.insert(Rc::as_ptr(t) as usize) {
+            self.todo_tm.push(t);
+        }
+    }
+
+    fn run(&mut self) -> bool {
+        loop {
+            if let Some(t) = self.todo_tm.pop() {
+                match &**t {
+                    Term::PairAt { .. } | Term::InlAt { .. } | Term::InrAt { .. } => return true,
+                    Term::FstAt { .. } | Term::SndAt { .. } | Term::AppAt { .. } if self.all => return true,
+                    Term::VecLit { width, bits, .. } if crate::term::vec_lit_in_range(*width, *bits) => {
+                        return true;
+                    }
+                    Term::VecItems { items, from, .. }
+                        if crate::term::vec_items_live(items, *from).is_some() =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+                let val: &'a Term = t;
+                crate::shape::term_shape!(scan_match! { Term, val, self, {
+                    Term::TmNat | Term::Zero | Term::NatLit(_) | Term::Var(_) | Term::TmTy(_) => {}
+                    Term::Succ(n) => self.push_tm(n),
+                    Term::BoxTy(ty) => self.push_ty(ty),
+                    Term::BoxTm(tm) => self.push_tm(tm),
+                    Term::GlobalTm { subst, .. } => {
+                        for arg in &subst.terms {
+                            self.push_tm(arg);
+                        }
+                    }
+                    Term::VecItems { elem, items, from, .. } => {
+                        self.push_ty(elem);
+                        if let Some(live) = items.get(*from as usize..) {
+                            for item in live {
+                                self.push_tm(item);
+                            }
+                        }
+                    }
+                } });
+            } else if let Some(t) = self.todo_ty.pop() {
+                let val: &'a Type = t;
+                crate::shape::type_shape!(scan_match! { Type, val, self, {
+                    Type::Nat | Type::Ty(_) => {}
+                    Type::GlobalTy { subst, .. } => {
+                        for arg in &subst.terms {
+                            self.push_tm(arg);
+                        }
+                    }
+                } });
+            } else {
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether `t` holds any checked spelling (all forms if `all`, or introductions
+/// and packed vector literals only if `!all`).
+pub(crate) fn has_checked_spelling(t: &Rc<Term>, all: bool) -> bool {
+    let mut scan = SpellingScan::new(all);
+    scan.push_tm(t);
+    scan.run()
+}
+
+/// [`has_checked_spelling`] over a type.
+pub(crate) fn has_checked_spelling_ty(t: &Rc<Type>, all: bool) -> bool {
+    let mut scan = SpellingScan::new(all);
+    scan.push_ty(t);
+    scan.run()
 }
 
 /// Whether `t` holds a checked spelling anywhere — the cheap question a caller
 /// asks before paying for [`crate::typing::spell_checked_in_code`].
 pub fn holds_checked_spelling(t: &Rc<Term>) -> bool {
-    count_checked_spellings(t, true) > 0
+    has_checked_spelling(t, true)
 }
 
 /// [`holds_checked_spelling`] over a type.
 pub fn holds_checked_spelling_ty(t: &Rc<Type>) -> bool {
-    count_checked_spellings_ty(t, true) > 0
+    has_checked_spelling_ty(t, true)
 }
 
 /// 1 + the largest free local de Bruijn index of `t` (0 when it is locally

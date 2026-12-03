@@ -11,6 +11,7 @@ name = "heather_export"
 heather-kernel-lib = { path = "../kernel-lib" }
 
 [dev-dependencies]
+heather-cache = { path = "../cache" }
 heather-elab-lib = { path = "../elab-lib" }
 heather-cli = { path = "../cli" }
 
