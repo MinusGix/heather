@@ -1,8 +1,10 @@
 # `owned fn` kernels, compiled to native code
 
-`kernels.hthr` holds small `owned fn` kernels: a lexer's identifier scan, an
-in-place word add, tabs to spaces, sums by loop and by recursion, a span copy,
-a `u32` sum that wraps, and an eight-word update. `heather compile-owned` places, plans and lowers each
+`kernels.hthr` holds small `owned fn` kernels: a lexer's identifier scan (its
+loop test under `&&`, and again leaving by `break`), a lower-case prefix and a
+checksum by `for x in xs` over a list, in-place word adds over `u64` and `u32`
+(the `u32` one wraps at 2^32), tabs to spaces, sums by loop and by recursion, a
+span copy, a `u32` sum that wraps, a `u32` minimum, and an eight-word update. `heather compile-owned` places, plans and lowers each
 one through the bytes level. It kernel-checks a certificate for the bytes,
 then writes a static Linux ELF or a System V `.s` file
 (`docs/native/owned-native-cli.md`).
@@ -27,6 +29,11 @@ A sequence parameter is passed as its address and its element count. The
 certificate is written beside the output as `<stem>_certificate.hthr`.
 `heather check -L lib/std -L lib -L examples/owned-native` rechecks it.
 
-`byte_at` and `axpy` are refused, each with its reason. `byte_at` takes a
+The certificate also states the composed `EndToEnd` at the bytes, for every
+level-2 specification of the program (docs/native/owned-native-cli.md §2).
+
+`byte_at`, `axpy` and `wide16` are refused, each with its reason. `wide16`
+keeps sixteen words live at once, and the planner's own report names the node
+no register takes and what each register holds. `byte_at` takes a
 `Nat`, a word of no fixed width. `axpy`'s loop would take nine words
 (issues/owned-lifted-loop-words-past-eight.md).
