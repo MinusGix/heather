@@ -325,7 +325,7 @@ cli_images_warmup() {
 # the loader checks the same files, so the gate's images are its images
 # (issues/native-tests-share-the-gate-store.md). An unfiltered run needs no
 # warm-up for them: the runner holds them until the gate's build step has
-# built lib/native's, lib/_tests/native's and lib/lang/lexer's closures
+# built lib/native's, lib/_tests/native's, lib/lang/lexer's and lib/lang/ownership's closures
 # (`PREREQUISITES` in run-test-targets.mjs), which it builds first, four at
 # a time. A focused run builds just those closures the same way, each
 # module in a build worker under its own rails; what is left to a test's
@@ -345,7 +345,7 @@ native_warmup() {
     ulimit -v 6291456
     ulimit -t 300
     HEATHER_KERNEL_WORKERS=1 "$heather" check --cache --cache-dir "$STORE_ROOT/cli-check-images" "${stale[@]}" \
-      --build-jobs 3 --build-only lib/native lib/_tests/native lib/lang/lexer > /dev/null
+      --build-jobs 3 --build-only lib/native lib/_tests/native lib/lang/lexer lib/lang/ownership > /dev/null
   ) || echo "native warmup did not finish; the native tests report why"
 }
 
