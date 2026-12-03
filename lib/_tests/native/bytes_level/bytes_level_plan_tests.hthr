@@ -159,7 +159,7 @@ theorem wide_means(): meant(wide_program(), 0, [2, 5]) = Some(93) { refl }
 
 // The constants are folded (each an `ADD`'s immediate), and three
 // callee-saved registers hold what the nine caller-saved ones cannot.
-theorem wide_header(): headers(wide_program()) = Some([[103]]) { refl }
+theorem wide_header(): headers(wide_program()) = Some([[105]]) { refl }
 
 theorem wide_folds(): folds(wide_program()) = Some(11) { refl }
 
@@ -220,7 +220,7 @@ theorem keep_valid(): keep_program().valid() = True { refl }
 // The values that cross a call are made in three callee-saved registers
 // and kept there through both calls, which save nothing (`Spilling(0)`,
 // no call slots: `CallSlots(0)` is 200).
-theorem keep_header(): headers(keep_program()) = Some([[], [103, 200]]) { refl }
+theorem keep_header(): headers(keep_program()) = Some([[], [105, 200]]) { refl }
 
 theorem keep_agrees(): agrees(keep_program(), 1, [3, 4]) = True { refl }
 
@@ -286,7 +286,7 @@ fn rotate_program() → Program { Program([rotate()]) }
 
 theorem rotate_valid(): rotate_program().valid() = True { refl }
 
-theorem rotate_header(): headers(rotate_program()) = Some([[103]]) { refl }
+theorem rotate_header(): headers(rotate_program()) = Some([[105]]) { refl }
 
 theorem rotate_agrees(): agrees(rotate_program(), 0, [5, 10]) = True { refl }
 
@@ -402,7 +402,7 @@ theorem twice_means(): meant(twice_program(), 1, [3, 4]) = Some(14) { refl }
 theorem twice_unplanned(): twice().plan_at(2, 6, True).is_none() = True { refl }
 
 theorem twice_why(): twice().plan_refusal_at(2, 6, True) =
-    "node `4 = add64 2, 3`: no register takes 4 (the lowering refuses it in each free one: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, rbx, rbp; no register holds what it reads: 2), where rax holds 3; " { refl }
+    "node `4 = add64 2, 3`: no register takes 4 (the lowering refuses it in each free one: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r14, r15, rbx, r12, r13, rbp; no register holds what it reads: 2), where rax holds 3; " { refl }
 
 theorem twice_spills(): slot_moves(twice().plan(2, 6)) = Some([2, 102]) { refl }
 
@@ -464,21 +464,22 @@ theorem crowd_valid(): crowd_program().valid() = True { refl }
 theorem crowd_means(): meant(crowd_program(), 1, [2, 5]) = Some(1374) { refl }
 
 // The spill rung's placement, written out: `add2`'s answer in RAX; then
-// six callee-saved registers and five slots, the eighteen values made in
-// registers until they run out and stored to slots 0 to 4 as later ones
-// take RSI, each reloaded into RDX where the chain reads it; each call's
-// answer stored to a slot before the next call (`Spilling(0)`: the calls
-// save nothing, what crosses them is in callee-saved registers).
+// six callee-saved registers and six slots (R12 and R13 taken last: a
+// store's base cannot be either), the eighteen values made in registers
+// until they run out and stored to slots 1 to 5 as later ones take RSI,
+// each reloaded into RDX where the chain reads it; the first two calls
+// saving what crosses them (`Spilling(1)`), and each call's answer stored
+// to a slot before the next call.
 fn crowd_places() → List<Place> {
     [
-        Into(Rax), Saving(6), CallSlots(5), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(Rcx), Folded, Into(Rdx), Folded,
-        Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rbp),
-        Folded, Slot(0, Rsi, False), Into(Rsi), Folded, Slot(1, Rsi, False), Into(Rsi), Folded, Slot(2, Rsi, False), Into(Rsi), Folded,
-        Slot(3, Rsi, False), Into(Rsi), Folded, Slot(4, Rsi, False), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
-        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, Rdx, True), Into(Rcx), Slot(2, Rdx, True), Into(Rcx),
-        Slot(3, Rdx, True), Into(Rcx), Slot(4, Rdx, True), Into(R15), Spilling(0), Slot(0, Rcx, True), Slot(0, Rax, False), Spilling(0),
-        Slot(1, Rax, False), Spilling(0), Slot(0, Rcx, True), Slot(2, Rax, False), Spilling(0), Slot(0, Rcx, True), Slot(1, Rdx, True), Into(Rcx),
-        Slot(2, Rdx, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rax)
+        Into(Rax), Saving(6), CallSlots(6), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rcx), Folded, Into(Rdx), Folded,
+        Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded,
+        Into(Rbp), Folded, Slot(1, Rsi, False), Into(Rsi), Folded, Slot(2, Rsi, False), Into(Rsi), Folded, Slot(3, Rsi, False), Into(Rsi), Folded,
+        Slot(4, Rsi, False), Into(Rsi), Folded, Slot(5, Rsi, False), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
+        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(2, Rdx, True), Into(Rcx), Slot(3, Rdx, True), Into(Rcx),
+        Slot(4, Rdx, True), Into(Rcx), Slot(5, Rdx, True), Into(Rcx), Spilling(1), Slot(1, Rdx, True), Slot(1, Rax, False), Spilling(1), Slot(2,
+        Rax, False), Spilling(0), Slot(1, Rcx, True), Slot(3, Rax, False), Spilling(0), Slot(1, Rcx, True), Slot(2, Rdx, True), Into(Rcx), Slot(3,
+        Rdx, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rax)
     ]
 }
 
