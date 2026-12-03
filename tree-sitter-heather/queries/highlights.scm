@@ -13,7 +13,7 @@
 [
   "import" "export" "inductive" "codata" "record" "class" "instance" "designation"
   "datarepr" "impl" "fn" "theorem" "axiom" "meta" "evidence" "requires" "assuming" "section" "generate" "def" "extends" "decreases" "decreasing" "with"
-  "for" "at" "prefix" "postfix" "mk" "let" "mut" "have" "split" "on" "match" "if"
+  "for" "at" "prefix" "postfix" "mk" "let" "mut" "move" "have" "split" "on" "match" "if"
   "else" "as" "code" "calc" "self" "infer" "squash_ind" "by"
 ] @keyword
 
@@ -78,6 +78,8 @@
 
 (call_expression function: (identifier) @function)
 (call_expression function: (qualified_identifier) @function)
+(checked_call_expression function: (identifier) @function)
+(checked_call_expression function: (qualified_identifier) @function)
 (explicit_call_expression (qualified_identifier) @function)
 (head_call_expression (identifier) @function)
 (head_call_expression (qualified_identifier) @function)

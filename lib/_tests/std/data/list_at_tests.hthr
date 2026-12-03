@@ -1,0 +1,69 @@
+// Probes of the proven read `List::at(i, h: i < xs.len() := infer)`: the
+// bound found where the read is written, under an `if h:` and a plain `if`,
+// from a `n <= xs.len()` precondition and `i < n`, in a `for i in
+// 0..xs.len()` (whose test is a fact in the body), nested under a loop's own
+// guard, through `xs[i]`, and refused where nothing in scope bounds the index
+// (docs/testing-generated-terms.md). Tests, not library: nothing outside
+// lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import nat; import option; import list; import loop;
+
+// Under an `if h:`, the evidence is in scope by name.
+fn named_guard(xs: List<Nat>, i: Nat) → Nat { if h: i < xs.len() { xs.at(i) } else { 0 } }
+theorem named_guard_inside(): named_guard([5, 6, 7], 1) = 6 { refl }
+theorem named_guard_outside(): named_guard([5, 6, 7], 3) = 0 { refl }
+
+// Under a plain `if`, the test is a fact all the same.
+fn plain_guard(xs: List<Nat>, i: Nat) → Nat { if i < xs.len() { xs.at(i) } else { 0 } }
+theorem plain_guard_inside(): plain_guard([5, 6, 7], 2) = 7 { refl }
+
+// From a precondition on a prefix length.
+fn prefix_read(xs: List<Nat>, n, i: Nat, hn: n <= xs.len(), hi: i < n) → Nat { xs.at(i) }
+theorem prefix_read_value(): prefix_read([4, 5, 6], 2, 1, known, known) = 5 { refl }
+
+// `xs[i]` with a `Nat` index is the same read, at `i + 1 <= xs.len()` too.
+fn index_read(xs: List<Nat>, i: Nat, hi: i + 1 <= xs.len()) → Nat { xs[i] }
+theorem index_read_value(): index_read([4, 5, 6], 2, known) = 6 { refl }
+
+// An open element type.
+fn first_of<A>(xs: List<A>, d: A) → A { if 0 < xs.len() { xs.at(0) } else { d } }
+theorem first_of_bool(): first_of([False, True], True) = False { refl }
+
+// The proof passed by name, as a solver default is.
+fn by_name(xs: List<Nat>, i: Nat, h: i < xs.len()) → Nat { xs.at(i, h := h) }
+
+// The proven read is the total one.
+theorem at_is_nth(xs: List<Nat>, i: Nat, h: i < xs.len()): xs.nth(i) = Some(xs.at(i)) { xs.at_nth(i, h) }
+
+// ---------------------------------------------------------------------------
+// Loops: a counted range's test is a fact in its body.
+
+fn total(xs: List<Nat>) → Nat {
+    let mut acc: Nat = 0;
+    for i in 0..xs.len() {
+        acc := acc + xs.at(i);
+    }
+    acc
+}
+theorem total_value(): total([5, 6, 7]) = 18 { refl }
+theorem total_empty(): total([]) = 0 { refl }
+
+// A second list's bound from a guard inside the loop, the first's from the
+// range.
+fn dot(xs, ys: List<Nat>) → Nat {
+    let mut acc: Nat = 0;
+    for i in 0..xs.len() {
+        if i < ys.len() { acc := acc + xs[i] * ys[i]; }
+    }
+    acc
+}
+theorem dot_value(): dot([1, 2, 3], [10, 20]) = 50 { refl }
+
+// ---------------------------------------------------------------------------
+// Refusals, each naming its reason.
+
+// expect-error: no instance for `i < len(xs)`
+fn unbounded(xs: List<Nat>, i: Nat) → Nat { xs.at(i) }
+
+// The guard on the wrong list proves nothing about this one.
+// expect-error: no instance for `i < len(ys)`
+fn other_list(xs, ys: List<Nat>, i: Nat) → Nat { if i < xs.len() { ys.at(i) } else { 0 } }

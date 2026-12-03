@@ -151,13 +151,17 @@ owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
 theorem axpy_val(): axpy([0, 0], [1, 2], [10, 20], 3, 2).after = [13, 26] { refl }
 theorem axpy_checked(): owned::check_prog_ok(axpy::schema, axpy::program, [True, True]) = True { axpy::checked }
 theorem axpy_placed(): owned::place_prog_ok(axpy::schema, axpy::program) = True { axpy::placed }
-// The function takes eight words; its loop, nine words of state, is inlined
-// in it, and the loop function's own routine is the stub, taking none.
+// The function takes eight words; its loop, inlined in it, takes none of
+// its own (the loop function's routine is the stub). Its reads and its
+// write are total (`nth(i).unwrap_or(0)`, `dst[i] :=`), so each compares
+// `i` with its buffer's length inside the inlined loop: no ninth word.
 theorem axpy_widths(): widths(axpy::schema, axpy::program) = [8, 0] { refl }
 theorem axpy_runs(): leaves(axpy::schema, axpy::program, [block(0), word(2), block(1), word(2), block(2), word(2), word(3), word(2)],
     [le64(0) ++ le64(0), le64(1) ++ le64(2), le64(10) ++ le64(20)])
     = Some([le64(13) ++ le64(26), le64(1) ++ le64(2), le64(10) ++ le64(20)]) { refl }
-theorem axpy_lowers(): lowers(axpy::schema, axpy::program) = True { refl }
+// It lowers too, but its guarded loop's lowering is past a refl's budget
+// here; `compile-owned` certifies it (crates/cli/tests/native_owned.rs'
+// `axpy` cases, examples/owned-native/kernels.hthr).
 
 // ---------------------------------------------------------------------------
 // 3. Return tuples: a view paired with the words that delimit it.

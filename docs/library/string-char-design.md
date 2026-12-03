@@ -92,13 +92,13 @@ implementation had to find a spelling for:
   container's decider needs to require. `Nat`, `Char` and `List<A>` given
   `DecEq<A>` register it; `Decide<xs = ys>` at `List<A>` does not, for
   `issues/instance-binder-occurrence-through-binder-types.md`.
-- `String::nth` is `s.chars.at(i)`: the total `Fin`-indexed read is a fact
-  about every list, so it lives in `list.hthr` as `List::at`, and the string
+- `String::nth` is `s.chars.at_fin(i)`: the total `Fin`-indexed read is a fact
+  about every list, so it lives in `list.hthr` as `List::at_fin`, and the string
   projects into it. A version recursing on the `String` itself was tried and
   rejected: the scrutinee is a projection, so it needs a `decreases` measure,
   which may not carry a `self` and leaves the recursion stuck at a neutral
   tail (`String(chars := Cons(c, rest)).nth(FS(k))` did not reduce to
-  `String(chars := rest).nth(k)`). Through `List::at` every step reduces.
+  `String(chars := rest).nth(k)`). Through `List::at_fin` every step reduces.
 
 ## 3. Literals
 

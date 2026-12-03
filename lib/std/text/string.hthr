@@ -29,9 +29,9 @@ fn String::len(self s: String) → Nat { string_len(s) }
 // ---------------------------------------------------------------------------
 // Indexing. `nth` takes a `Fin(s.len())`, so no partial index appears in the
 // specification at all: out of range is unwritable rather than an `Option`.
-// The lookup itself is `List::at`, the total `Fin`-indexed read every list
+// The lookup itself is `List::at_fin`, the total `Fin`-indexed read every list
 // has; `s.len()` is `s.chars.len()` by definition, so the index carries over.
-fn String::nth(self s: String, i: Fin(s.len())) → Char { s.chars.at(i) }
+fn String::nth(self s: String, i: Fin(s.len())) → Char { s.chars.at_fin(i) }
 
 fn String::take(self s: String, n: Nat) → String { String(s.chars.take(n)) }
 

@@ -21,6 +21,10 @@ use crate::ast::*;
 use crate::parser::ParseError;
 type R<T> = Result<T, ParseError>;
 pub(crate) const TRY: &str = "\0result-propagate";
+/// The marker of a checked call `f?(args)` / `x.m?(args)`: the call, with the
+/// proof it leaves out decided at run time (`Option::checked`). The elaborator
+/// expands it (`crates/elab/src/inference.rs`, `elab_checked_call`).
+pub const CHECKED: &str = "\0checked-call";
 /// The marker of a nested bind `(<- e)`, the parser's private head.
 pub(crate) const BIND: &str = "\0bind";
 /// The prelude call a bind lowers to (`crates/elab/src/prelude.hthr`).
@@ -53,6 +57,18 @@ const PROPAGATE: Protocol = Protocol {
     wrap: "result::Ok",
     map: Some("result::Result::map"),
     and_then: "result::Result::and_then",
+};
+
+/// Postfix `?` in a function that returns an `Option`: a `None` returns
+/// `None` (the declared result type chooses, `block_returning`). A λ body
+/// inside it keeps [`PROPAGATE`]: its result type is not written.
+const PROPAGATE_OPTION: Protocol = Protocol {
+    marker: TRY,
+    slot: "#try",
+    what: "postfix `?`",
+    wrap: "Option::Some",
+    map: Some("Option::map"),
+    and_then: "Option::and_then",
 };
 
 const BINDING: Protocol = Protocol {
@@ -293,7 +309,12 @@ impl Lower {
         let span = e.span;
         if let ExprKind::Lam { binders, body } = &mut e.kind {
             for binder in binders { if let Some(t) = &binder.ty { reject_type(t)?; } }
-            **body = self.scope((**body).clone())?;
+            // A λ body propagates `Result`s whatever its function returns.
+            let outer = self.p;
+            if outer.marker == TRY { self.p = PROPAGATE; }
+            let lowered = self.scope((**body).clone());
+            self.p = outer;
+            **body = lowered?;
             return Ok(plug(k,slot,&e));
         }
         if !self.p.contains(&e) { return Ok(plug(k,slot,&e)); }
@@ -389,7 +410,14 @@ impl Lower {
     }
 }
 
-pub(crate) fn block(mut b: Block, next: &mut usize) -> R<Block> {
+/// [`block`] for a declaration whose result type is written: a function
+/// returning an `Option` propagates its `None`s.
+pub(crate) fn block_returning(b: Block, result: &Ty, next: &mut usize) -> R<Block> {
+    let option = matches!(&result.kind, TyKind::Named { name, .. } if name == "Option" || name == "option::Option");
+    block_with(b, next, if option { PROPAGATE_OPTION } else { PROPAGATE })
+}
+
+fn block_with(mut b: Block, next: &mut usize, p: Protocol) -> R<Block> {
     let e = Expr { kind:ExprKind::Block(Box::new(b.clone())),span:b.span };
     if !contains(&e) { return Ok(b); }
     let ons = std::mem::take(&mut b.ons);
@@ -398,7 +426,7 @@ pub(crate) fn block(mut b: Block, next: &mut usize) -> R<Block> {
         if let OnTarget::Stmt(t) = &on.target { reject_type(t)?; }
     }
     let e = Expr { kind:ExprKind::Block(Box::new(b.clone())),span:b.span };
-    let mut lower = Lower { next:*next, p:PROPAGATE };
+    let mut lower = Lower { next:*next, p };
     let lowered = lower.scope(e);
     *next = lower.next;
     let lowered = lowered?;
