@@ -36,3 +36,7 @@ with a native_owned.rs case.
 
 Blockers: [[owned-callees-not-in-program]], [[owned-steps-loop-captures]],
 [[owned-conditional-write-then-use]]; context [[owned-io-level2-world]].
+
+## Log
+
+- 2026-12-03: Two blockers closed: [[owned-callees-not-in-program]] (a `&mut` helper is now called once per call, its result bound) and [[owned-conditional-write-then-use]]. Left: [[owned-steps-loop-captures]], the checker refusal of a write indexed by a loop's word result, the planner's registers, and narrowing.

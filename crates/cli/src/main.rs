@@ -227,9 +227,9 @@ pub(crate) const USAGE: &str = "usage: heather check [-L <dir>]... [--no-daemon 
                      \x20      heather eval <file.hthr> <term> [--type <type>] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--limit <n>] [--kernel-workers <n>]\n\
                      \x20      heather fmt [--check] <file-or-dir>...\n\
                      \x20      heather sat <file.cnf>\n\
-                     \x20      heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]\n\
-                     \x20      heather reflect <file.hthr> <function> -o <output.hthr> [-L <dir>]... [--cache-dir <dir>] [--kernel-workers <n>]\n\
-                     \x20      heather warm-native <file.hthr>... (--cache-dir <dir> [--through <module> | --unbuilt] | --list) [-L <dir>]... [--kernel-workers <n>]\n\
+                     \x20      heather compile-x86 <file.hthr> <function> -o <output.s> [--symbol <name>] [--entry <module>::<function>]... [--stack <bytes>] [--explain-optimizer[=all]] [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--timings <file.tsv>] [--kernel-workers <n>]\n\
+                     \x20      heather reflect <file.hthr> <function> -o <output.hthr> [--support-dir <dir>] [-L <dir>]... [--cache-dir <dir>] [--kernel-workers <n>]\n\
+                     \x20      heather warm-native <file.hthr>... (--cache-dir <dir> [--through <module> | --unbuilt] | --list) [--support-dir <dir>] [-L <dir>]... [--kernel-workers <n>]\n\
                      \x20      heather write-elf <file.hthr> [<program>] -o <output> [-L <dir>]... [--cache-dir <dir>] [--accept-stale-images] [--world <dir>]\n\
                      \x20      heather compile-owned <file.hthr> <function> [--elf <output>] [--asm <output.s>] [--symbol <name>] [--stack <bytes>] [--arg <value>]... [--report] [--run] [--no-certify] [-L <dir>]... [--cache | --cache-dir <dir>] [--accept-stale-images] [--kernel-workers <n>]\n\
                      \x20      heather linked-exports <generated dir> [--check | --rows]\n\

@@ -29,7 +29,7 @@ fn tree(var: &str, pairs: &[(u64, u64)]) -> String {
 }
 
 /// Where each item starts, and where the last one ends.
-pub(super) fn offsets(lens: &[u64]) -> Vec<u64> {
+pub(crate) fn offsets(lens: &[u64]) -> Vec<u64> {
     let mut offsets = Vec::with_capacity(lens.len() + 1);
     offsets.push(0);
     for len in lens { offsets.push(offsets.last().unwrap() + len); }
@@ -112,7 +112,7 @@ pub(super) fn link(items: &[(u64, String)], offsets: &[u64], bytes: &mut [u8]) -
 
 /// The table, `{p}_table()`: what the certificate checks the layout and the
 /// bytes by.
-pub(super) fn table(p: &str, items: &[(u64, String)], offsets: &[u64]) -> String {
+pub(crate) fn table(p: &str, items: &[(u64, String)], offsets: &[u64]) -> String {
     let mut named: Vec<(u64, usize)> = items.iter().enumerate().filter(|(_, (name, _))| *name != 0).map(|(i, (name, _))| (*name, i)).collect();
     named.sort_unstable();
     let index: Vec<(u64, u64)> = named.iter().map(|&(name, i)| (name, i as u64)).collect();
@@ -129,7 +129,7 @@ fn {p}_table() → LabelTable {{ LabelTable(λ n => {p}_index_of(n), λ n => {p}
 /// The pass at each cut of the literal, `{p}_checked_{c}`: the program's
 /// first `c` items, `c` deep, ending where they end. `cuts` are the
 /// literal's (`emission::code`).
-pub(super) fn layout(p: &str, offsets: &[u64], cuts: &BTreeSet<usize>) -> String {
+pub(crate) fn layout(p: &str, offsets: &[u64], cuts: &BTreeSet<usize>) -> String {
     let mut text = String::new();
     let mut earlier = 0;
     for &cut in cuts.iter().filter(|&&cut| cut > 0) {
@@ -145,7 +145,7 @@ pub(super) fn layout(p: &str, offsets: &[u64], cuts: &BTreeSet<usize>) -> String
 }
 
 /// Where each piece's window ends, in items: the literal must be cut there.
-pub(super) fn piece_cuts(pieces: &[Piece], items: usize) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn piece_cuts(pieces: &[Piece], items: usize) -> impl Iterator<Item = usize> + '_ {
     pieces.iter().map(move |piece| items - piece.back)
 }
 
@@ -161,7 +161,7 @@ pub(super) fn piece_cuts(pieces: &[Piece], items: usize) -> impl Iterator<Item =
 /// elaborator, which made the pieces' definitions most of their cost, while
 /// the kernel reads `ofNat` at a numeral as one word either way
 /// (issues/native-certificate-literal-cost.md).
-pub(super) fn byte_pieces(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64]) -> String {
+pub(crate) fn byte_pieces(p: &str, pieces: &[Piece], bytes: &[u8], items: usize, offsets: &[u64]) -> String {
     let mut text = String::new();
     let mut end = bytes.len();
     let length = offsets[items];

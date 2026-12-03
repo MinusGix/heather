@@ -34,10 +34,12 @@ opt-level = 3
 # binaries only drive the optimized libraries, and at opt-level 3 they cost
 # 5-9x the CPU of opt-level 0 (issues/fresh-container-compile-cost.md).
 
-# The same sources as heather-elab, compiled for its unit tests
-# (crates/elab-unit/Cargo.toml).
-[profile.dev.package.heather-elab-unit]
-opt-level = 3
+# `heather-elab-unit` (crates/elab-unit/Cargo.toml) compiles the same sources
+# solely for its ~300 unit tests. Leaving it at profile.dev's opt-level 0 cuts
+# its cold build from ~45s to ~28s and its 1-line incremental rebuild from
+# ~12.7s to ~5.9s while the unit tests still finish in ~2.7s (vs 0.7s at O3).
+# Stack-frame bounds for the optimized decoder are checked against
+# `heather-elab-lib` (opt-level 3) via `crates/elab/tests/slice_replay.rs`.
 
 [profile.dev.package.heather-syntax]
 opt-level = 3

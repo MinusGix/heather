@@ -19,8 +19,9 @@ first, each module's imports in the order it writes them, the common
 prelude's ahead of them where the loader adds it. The entries between
 `&[` and `];` are this script's to write. With the word `as-loaded` in the
 marker the list holds the common prelude itself too, and each entry is
-`("name", "lib/…/name.hthr", include_str!("…"))`: a list checked as the
-loader checks the files, so its images are the library gate's.
+`("name", "lib/…/name.hthr")` (no `include_str!`): a manifest loaded from disk
+at run time and checked as the loader checks the files, so its images are the
+library gate's without tying `lib/` edits to Rust recompilation.
 
     scripts/lib-closures            # list the stale lists and orphans; exit 1 if any
     scripts/lib-closures --fix      # rewrite the stale lists in place
@@ -258,7 +259,7 @@ def entries(lib, file, spec, indent):
         rel = os.path.relpath(lib.path(name), file.parent)
         if loaded:
             at = lib.path(name).relative_to(ROOT)
-            out.append(f'{indent}("{name}", "{at}", include_str!("{rel}")),')
+            out.append(f'{indent}("{name}", "{at}"),')
         else:
             out.append(f'{indent}("{name}", include_str!("{rel}")),')
     return out

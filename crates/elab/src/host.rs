@@ -3833,6 +3833,18 @@ impl Host<'_> {
         let (at, held) = run.held(h)?;
         let Held::Term(t, ..) = held else { return Err(Fault::Ill(format!("handle {h} stands for a type, not a term"))) };
         let t = Rc::new(run.committed_tm(&t).ok_or_else(|| Fault::Ill("it mentions a hole nothing has solved".into()))?);
+        // A bound `let` with its equation, `(λ x. λ h. b)(v)(refl)`
+        // (`statements::binder_of`): the `let`'s redex is the inner one, and
+        // its body the λ that opens `x`, then `h`.
+        let t = match &*t {
+            Term::App { fun, arg, .. } | Term::AppAt { fun, arg }
+                if matches!(&**arg, Term::Refl { .. })
+                    && matches!(&**fun, Term::App { fun: inner, .. } | Term::AppAt { fun: inner, .. } if matches!(&**inner, Term::Lam { body, .. } if matches!(&**body, Term::Lam { .. }))) =>
+            {
+                Rc::clone(fun)
+            }
+            _ => t,
+        };
         let (fun, arg, dom) = match &*t {
             Term::App { fun, arg, dom, dom_level, .. } if matches!(&**fun, Term::Lam { .. }) => {
                 (fun, arg, Some(((**dom).clone(), dom_level.clone())))
@@ -5716,8 +5728,32 @@ impl HostMut<'_> {
                 // `mut self` method (crates/elab/src/loops.rs), declared
                 // under the same prefix: its generator runs over each
                 // before the declaration's own, which calls them.
+                //
+                // Its computational `let`s are kernel binders, redexes the
+                // generator's reflector reads once (`DynamicScope::let_redexes`).
+                // Where a type or a proof in the body needs to see through
+                // one that a binder hides, the declaration is elaborated
+                // again with every `let` an alias, as everywhere else
+                // (docs/language/let-and-blocks-design.md §12).
+                //
+                // Only `owned`'s reflector reads redexes so far; `runtime`'s
+                // still matches the substituted shapes (a `let` buffer, a
+                // field read before a call), so its declarations keep every
+                // `let` an alias (issues/runtime-reflector-let-binders.md).
                 let outer = me.scope.loop_methods.replace(Vec::new());
-                let elaborated = me.elab_decl(d);
+                let elaborated = match prefix == "owned" {
+                    false => me.elab_decl(d),
+                    true => match me.scoped(|s| &mut s.let_redexes, true, |me| me.session_transaction(|me| me.elab_decl(d))) {
+                        Ok(()) => Ok(()),
+                        Err(e) => {
+                            if std::env::var_os("HEATHER_LET_REDEX_TRACE").is_some() {
+                                eprintln!("let-redex: `{label}` elaborated again with aliases: {}", e.message());
+                            }
+                            me.scope.loop_methods = Some(Vec::new());
+                            me.elab_decl(d)
+                        }
+                    },
+                };
                 let methods = std::mem::replace(&mut me.scope.loop_methods, outer).unwrap_or_default();
                 elaborated?;
                 for m in methods {

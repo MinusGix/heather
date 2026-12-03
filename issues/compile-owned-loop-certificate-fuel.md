@@ -1,6 +1,6 @@
 ---
 title: compile-owned: a loop kernel's lowering certificate is out of kernel fuel (SHA-256 schedule, a case folder)
-status: open
+status: closed
 labels: [ownership,native,certificate,performance]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -30,3 +30,7 @@ Wanted: the certificate split into stage theorems the way
 put together), so its cost is per routine rather than per program; or the
 lowering's own cost on a long leaf measured and cut ([[bytes-level-run-valuation-sharing]]
 is the bytes level's run, not this).
+
+## Log
+
+- 2026-12-03: Done with [[compile-owned-certificate-fuel]]: a loop routine is staged per pass (`Body::emit_by_loop_of`: taken, entry, the inner body's emission at the plain head, the close) and per Seq / leaf chunk within it. The SHA-256 message schedule (`schedule` in examples/owned-native/kernels.hthr) and the case folder (`fold_lower`) compile with certificates and are linked against C references in crates/cli/tests/native_owned.rs (W16..W63 of "abc").

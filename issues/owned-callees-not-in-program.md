@@ -1,6 +1,6 @@
 ---
 title: owned fn: a &mut helper called once is reflected (and run) once per use of its result
-status: open
+status: closed
 labels: [ownership,native]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -35,3 +35,7 @@ Wanted: a call with `&mut` arguments reflected once and shared by key (as
 calls), and a test with a non-idempotent helper whose result buffer is
 used twice. (The same `untab` then also hits the planner: no registers for
 the loop's routine, eight state words with the world.)
+
+## Log
+
+- 2026-12-03: -

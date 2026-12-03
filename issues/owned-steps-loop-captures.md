@@ -32,3 +32,7 @@ so it is unaffected.
 
 Wanted: `Loop::steps` loops capture the outer values they read (the
 loop's free terms, reflected once outside) as lifted loops do.
+
+## Log
+
+- 2026-12-03: Still reproduces with a prefix generator's `let`s as binders (docs/language/let-and-blocks-design.md §12, [[owned-reflector-let-sharing]] closed): `seqK` above still fails with "local variable out of scope during reflection"; the `Loop::steps` node's captures are the gap, not let sharing.

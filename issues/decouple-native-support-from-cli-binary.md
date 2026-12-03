@@ -1,11 +1,11 @@
 ---
 title: Decouple native proof support from the core CLI binary
-status: open
+status: closed
 labels: [compiler,x86,architecture,performance]
 area: heather-in-heather
 code: crates/cli/src/native/support.rs:2 @ e7870e2
 created: 2026-09-21
-updated: 2026-09-21
+updated: 2026-12-03
 ---
 
 The native commands compile 34 Heather library modules (the closure of `function_ir_compile` since B2) into the `heather`
@@ -58,3 +58,13 @@ into Rust.
 - 2026-09-21: Filed after observing that routine `lib/` edits rebuild
   `heather`. Decision for now is to defer implementation, but avoid treating
   the current embedding as the intended core architecture.
+- 2026-12-03: Closed. Removed all 98 `include_str!` entries from
+  `crates/cli/src/native/support.rs` (keeping the `// lib-closure: as-loaded`
+  `(name, path)` manifest verified by `scripts/lib-closures` and
+  `crates/cli/tests/lib_closures.rs`). Added runtime discovery
+  (`--support-dir` -> `HEATHER_LIB_DIR` -> `<exe>/../share/heather/lib` ->
+  `<cwd>/lib`) with daemon forwarding, content-mismatch and ambiguity
+  substitution refusals, `scripts/linked` support-corpus cache keying, tests in
+  `crates/cli/src/native/support.rs` and `crates/cli/tests/native.rs`, and
+  documentation in `docs/native/support-library-discovery.md`. Verified zero
+  recompilation/relinking of `heather` on edits to `lib/`.

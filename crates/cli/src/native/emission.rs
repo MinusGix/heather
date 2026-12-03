@@ -488,7 +488,7 @@ pub(super) fn byte_reads(p: &str, spans: &[Span]) -> (String, Vec<(String, std::
 
 /// The program's literal: a definition `{p}_at_{k}` of its first `k` items
 /// at each cut, each on the one before, and `{p}_code()`, the whole.
-pub(super) fn code(p: &str, items: &[(u64, String)], cuts: &BTreeSet<usize>) -> String {
+pub(crate) fn code(p: &str, items: &[(u64, String)], cuts: &BTreeSet<usize>) -> String {
     let program = |k: usize| if k == 0 { "Start".to_string() } else { format!("{p}_at_{k}()") };
     let mut code = String::new();
     let mut earlier = 0;

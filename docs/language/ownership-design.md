@@ -248,8 +248,8 @@ An `owned fn` reads standard input and writes standard output through `io::read`
 - **What is proved.** The bytes level runs a world statement against an `Io`; nothing ties
   `io::read`'s pure body to the compiled program's I/O (`issues/owned-io-level2-world.md`). A
   compiled I/O program's guarantee is its `compile-owned` certificate
-  (docs/native/owned-native-cli.md §6); a looping filter's certificate is past the kernel's budget
-  today (`issues/compile-owned-certificate-fuel.md`).
+  (docs/native/owned-native-cli.md §6), staged a routine and a part at a time so the looping
+  filters certify too (§2 there).
 - **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`), run as ELFs on
   real pipes by crates/cli/tests/native_owned.rs, and lib/_tests/lang/ownership/io_tests.hthr (the
   same at the bytes level against `World::piped`). Not yet: a `&mut` helper called once per use of its result

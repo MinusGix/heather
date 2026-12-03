@@ -321,6 +321,13 @@ pub(crate) struct DynamicScope {
     /// (`crates/elab/src/loops.rs`), which the generator runs over too.
     /// `None` everywhere else.
     pub(crate) loop_methods: Option<Vec<String>>,
+    /// While a declaration under a prefix generator is elaborated: a
+    /// computational block `let` is a kernel binder, the redex
+    /// `(λ x. rest)(v)`, rather than an alias spliced at each use, so the
+    /// generator's reflector meets its value once and its uses as the local
+    /// (`statements::binds_as_redex`; docs/language/let-and-blocks-design.md
+    /// §12). `false` everywhere else.
+    pub(crate) let_redexes: bool,
     /// The declaration being elaborated, if its recursion plan is
     /// [`recursion::RecursionPlan::Misplaced`]: its recursion name, the
     /// parameter, and the refusal a self-call lowered on it raises
@@ -478,6 +485,7 @@ impl DynamicScope {
         let DynamicScope {
             member_owner: _,
             loop_methods: _,
+            let_redexes: _,
             misplaced_recursion,
             recursion_at_top: _,
             recursion_at_top_surface: _,

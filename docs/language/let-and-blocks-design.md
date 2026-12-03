@@ -1068,3 +1068,72 @@ binds only the hypotheses its combination uses. Both now discard their
 uncited arguments around the proof. Parameter defaults are the one sibling
 left, since a default is checked only at a call that uses it
 (issues/parameter-default-unchecked-at-declaration.md).
+
+## 12. Addendum: a prefix generator's `let`s are binders, 2026-12-03
+
+§4.4's aliasing is invisible to a reader of the elaborated term: a `let`
+used twice is its value twice. A prefix generator that turns a body into a
+program (`owned fn`, lib/lang/ownership/owned.hthr) reads that term, so a
+value bound once ran once per use: a `&mut` helper whose result was read
+twice was called twice (issues/owned-callees-not-in-program.md), an `if` on
+`k = 0` after `let k = io::read(…)` saw the pure model's answer
+(issues/owned-io-if-prop-sees-pure-answer.md), and nested `let`s duplicated
+exponentially (issues/owned-reflector-let-sharing.md).
+
+**The rule.** While an `owned fn` declaration is elaborated
+(`HostMut::elab_prefixed`, `DynamicScope::let_redexes`), a block's
+*computational* `let` is a kernel redex
+
+```text
+(λ x: T. λ __let_eq_x: x = v. body)(v)(refl(v))
+```
+
+(`statements::binder_of`, `HaveValue::redex`). The rest of the block is
+elaborated under `x` with the equation in scope, and a reader asks
+`tactic::redex` for the value and the body rather than `view`ing the
+contractum. A `let` is computational when its type is data (not a type, a
+proposition, a function or an equality: `StatementElab::is_data_type`), it
+carries no instance dictionary, and none of these holds
+(`statements::binds_as_redex`):
+
+- its name starts with `__` (a lowering's own `let`, there for a proof to
+  see through: `__dec_scrut_N`, `__if_bit`, `__while_h`);
+- it renames a local, or its value is a place (`x`, `x.f.g`) or a literal;
+- its value is an exiting `for`'s loop (`xs.for_in(…)`), read by
+  `.state(init)` and the `Return` match as the one loop they spell;
+- its value is a record literal or update (`s with { … }`), a `&mut`
+  record's new value written back field by field where it is used.
+
+A `&mut` method or path call's threaded result binds the same way, its
+places and answer read off the binder (`Threaded::bind_parts`).
+
+**Proofs that need the value.** Inside the body `x` is opaque; the
+equation is how a proof sees through it. A `decreases` obligation lifted
+out of the body (`measure.rs`) is stated over the values (substituted), so
+at the call site its proof is wrapped as `\0let_eqs(names…, proof)`
+(`measure::along_let_eqs`), which checks it rewritten by each equation
+whose local the goal mentions (`checking.rs`). A theorem stays in alias
+mode (`elab_decl_one`). Any other failure in binder mode elaborates the
+declaration again with every `let` an alias, as before
+(`HEATHER_LET_REDEX_TRACE=1` names the declarations that fell back).
+
+Only the `owned` prefix takes this mode so far: `runtime fn`'s reflector
+still matches the substituted shapes (a `let` buffer, a field read before
+a call), so its declarations keep every `let` an alias
+(issues/runtime-reflector-let-binders.md).
+
+**Where a `let` stands is where it runs.** A lifted `while`
+(`loops.rs`, `lift_while`) used to place its body's `let`s above the
+condition's `match` ("the body is pure"): harmless while they were
+aliases, wrong as binders, where a pass's `io::read` would run after the
+loop is done. In binder mode the body now sits in the condition's `True`
+arm (`Lift::tested_body`); outside it the body stays above. Likewise a
+reader that reflects source order sees the reads where they are written:
+`owned_bits_tests.hthr`'s `schedule_word` writes each read next to its use.
+
+**The reflector's side.** `owned` reflects a redex's value once, whole (a
+call's written places and answer, an `if`'s assigned locals) and binds it
+to its local (`open_let`, `LetBind`); an `if`'s arms are read past their
+own `let`s (`peel_lets`). Two `let`s are contracted instead of bound: one
+of the tail self-call (`let #path = f(&mut x, …)`, read as a `Jump`) and
+the exiting `for` above.

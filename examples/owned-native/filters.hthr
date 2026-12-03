@@ -5,23 +5,20 @@
 // world an empty buffer:
 //
 //     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
-//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
-//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1
 //     printf 'a\tb\n' | ./cat
 //
-// `echo_once`'s ELF is certified; the loops' certificates outrun the
-// kernel's budget today (issues/compile-owned-certificate-fuel.md), so
-// those are built `--no-certify`: their bytes are the untrusted
-// evaluator's reading of the same lowering.
+// Each ELF is certified (the loops routine by routine).
 //
 // A read answers at most `n` bytes, so an answer past `n` is a failure (an
 // errno negated). The loops run until the input ends (`2^64 - 1` passes at
 // most).
 //
 // crates/cli/tests/native_owned.rs pipes bytes through them. A count is
-// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`), not an `if` on a
-// proposition, which would see the calls' pure answers
-// (issues/owned-io-if-prop-sees-pure-answer.md).
+// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`) or a proposition
+// (`k = 0`) alike: each call's `let` is a binder, read once, so a test sees
+// the call's count, not its pure answer.
 import bool;
 import nat;
 import option;
@@ -59,17 +56,15 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
 }
 
 // `expand -t 1`, a byte at a time: each tab of standard input becomes a
-// space on standard output. The byte is written back whether or not it
-// changed (a write of `buf` under an `if` is refused when `buf` is used
-// after it: issues/owned-conditional-write-then-use.md).
+// space on standard output, written in place under an `if` before the
+// buffer is written out.
 owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
     let mut status: u64 = 0;
     while 0 < left decreases left.toNat() {
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k.eq_bit(1) {
-            let b = buf.nth(0).unwrap_or(0);
-            buf[0] := if b = 9 { 32 } else { b };
+            if buf.nth(0).unwrap_or(0) = 9 { buf[0] := 32; }
             let put = io::write(&mut w, 1, buf, 1);
             if put.eq_bit(1) {
                 left := left - 1;
