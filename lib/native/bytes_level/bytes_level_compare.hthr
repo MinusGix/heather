@@ -104,7 +104,7 @@ fn placed_nodes(s: Scope, nodes: List<Node>, old: List<Place>, next: Nat, reads:
 
 // A call's places: its spill mask, where the old placement has one.
 fn call_places(old: List<Place>) → List<Place> {
-    match old { Nil => [], Cons(p, _) => match p { Spilling(m) => [Spilling(m)], Into(_) => [], Folded => [], Saving(_) => [], CallSlots(_) => [], Short(_) => [] } }
+    match old { Nil => [], Cons(p, _) => match p { Spilling(m) => [Spilling(m)], Into(_) => [], Folded => [], Saving(_) => [], CallSlots(_) => [], Short(_) => [], Slot(_, _, _) => [] } }
 }
 
 // The old loop's registers: the state's, the counter's, the flag's.
@@ -208,12 +208,13 @@ fn renamed_header(header: List<Place>, labels: Labels) → List<Place> {
             Saving(c) => Cons(Saving(c), renamed_header(rest, labels)),
             CallSlots(c) => Cons(CallSlots(c), renamed_header(rest, labels)),
             Spilling(m) => Cons(Spilling(m), renamed_header(rest, labels)),
+            Slot(k, r, load) => Cons(Slot(k, r, load), renamed_header(rest, labels)),
         },
     }
 }
 
 fn place_register(p: Place) → Option<Gpr> {
-    match p { Into(r) => Some(r), Folded => None, Saving(_) => None, CallSlots(_) => None, Spilling(_) => None, Short(_) => None }
+    match p { Into(r) => Some(r), Folded => None, Saving(_) => None, CallSlots(_) => None, Spilling(_) => None, Short(_) => None, Slot(_, _, _) => None }
 }
 
 fn used_in(places: List<Place>, r: Gpr) → Bool {
@@ -444,7 +445,7 @@ fn Routine::refused(self r: Routine, prog: Prog, k, bound: Nat, placement: List<
         Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
             None => [21],
             Some(file) => {
-                let asked = placement_slots(placement);
+                let asked = r.asked(placement);
                 let saves = placement_saves(placement);
                 let spare = ids_past(used);
                 let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);

@@ -389,7 +389,7 @@ fn {p}_frames_spelled() → List<Nat> {{ {src}().bodies().frames_spelled() }}
 fn {p}_lowered_spelled() → List<Nat> {{ {src}().spelled() }}
 fn {p}_first() → List<Nat> {{ [{src}().main_names(), {src}().procedures.len(), {src}().functions.len()] }}
 fn {p}_bodies() → List<Nat> {{ {src}().procedures.procedures_shapes({src}().main_end_names()) }}
-fn {p}_place_number(place: Place) → Nat {{ match place {{ Into(register) => register.index(), Folded => 16, Saving(count) => 17 + count, CallSlots(count) => 24 + count, Spilling(mask) => 33 + mask, Short(name) => 289 + name }} }}
+fn {p}_place_number(place: Place) → Nat {{ match place {{ Into(register) => register.index(), Folded => 16, Saving(count) => 17 + count, CallSlots(count) => 24 + count, Spilling(mask) => 33 + mask, Short(name) => 289 + 2 * name, Slot(index, register, load) => 290 + 2 * (32 * index + 2 * register.index() + match load {{ True => 1, False => 0 }}) }} }}
 fn {p}_plan_row(plan: List<Place>) → List<Nat> {{ Cons(plan.len(), plan.map({p}_place_number)) }}
 fn {p}_plans(functions: List<Function>) → List<Nat> {{ match functions {{ Nil => [], Cons(last, earlier) => {p}_plans(earlier) ++ {p}_plan_row(last.plan()) }} }}
 fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
@@ -446,7 +446,7 @@ fn {p}_places() → List<Nat> {{ {p}_plans({src}().functions) }}
             for &n in plan {
                 places.push(match n {
                     16 => "Folded".to_string(),
-                    n if n >= 289 => format!("Short({})", n - 289),
+                    n if n >= 289 => verified::high_place(n - 289),
                     n if n >= 33 => format!("Spilling({})", n - 33),
                     n if n >= 24 => format!("CallSlots({})", n - 24),
                     n if n >= 17 => format!("Saving({})", n - 17),

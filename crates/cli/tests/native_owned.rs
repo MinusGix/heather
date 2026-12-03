@@ -88,7 +88,7 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 13] = [
+    let cases: [(&str, &[&str], i32); 14] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
         // A return tuple's components read by its callers.
         ("field_width", &["str:ab,cde", "6", "3"], 3),
@@ -103,6 +103,8 @@ fn owned_kernels_exit_with_their_answers() {
         ("sum64", &["1,2,3,40"], 46),
         ("w_sum", &["10"], 45),
         ("sum_down", &["100"], (5050 % 256) as i32),
+        // Sixteen words live at once, one spilled to a frame slot.
+        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 136),
     ];
     for (i, (function, args, status)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -344,11 +346,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
-        // The planner's own report (bytes_level_refusal.hthr): the routine, the
-        // node no register takes, what each register holds, and the body by id.
-        ("wide16", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding: node `",
-            "`: no register takes ", "where rax holds ", "routine 0's body, its values by id: 3 = const64 0; "]),
+        // The planner's own report (bytes_level_refusal.hthr): the routine, why
+        // its widest rung refuses (here the frame past its eight slots), and
+        // the body by id.
+        ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs ",
+            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 0; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);

@@ -130,9 +130,9 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
     acc
 }
 
-// Sixteen words read and all live at once before they are added: placed,
-// but more than the registers the planner has, so it is refused with the
-// planner's report (bytes_level_refusal.hthr).
+// Sixteen words read and all live at once before they are added: more
+// than the registers, so the planner stores one to a frame slot and loads
+// it back where it is added (bytes_level_plan.hthr, "Frame slots").
 owned fn wide16(xs: List<u64>) → u64 {
     let a0 = xs.nth(0).unwrap_or(0);
     let a1 = xs.nth(1).unwrap_or(0);
@@ -151,6 +151,37 @@ owned fn wide16(xs: List<u64>) → u64 {
     let a14 = xs.nth(14).unwrap_or(0);
     let a15 = xs.nth(15).unwrap_or(0);
     a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
+}
+
+// Twenty-four words live at once: past the registers and the eight frame
+// slots a routine has, so it is refused with the planner's report
+// (bytes_level_refusal.hthr).
+owned fn wide24(xs: List<u64>) → u64 {
+    let a0 = xs.nth(0).unwrap_or(0);
+    let a1 = xs.nth(1).unwrap_or(0);
+    let a2 = xs.nth(2).unwrap_or(0);
+    let a3 = xs.nth(3).unwrap_or(0);
+    let a4 = xs.nth(4).unwrap_or(0);
+    let a5 = xs.nth(5).unwrap_or(0);
+    let a6 = xs.nth(6).unwrap_or(0);
+    let a7 = xs.nth(7).unwrap_or(0);
+    let a8 = xs.nth(8).unwrap_or(0);
+    let a9 = xs.nth(9).unwrap_or(0);
+    let a10 = xs.nth(10).unwrap_or(0);
+    let a11 = xs.nth(11).unwrap_or(0);
+    let a12 = xs.nth(12).unwrap_or(0);
+    let a13 = xs.nth(13).unwrap_or(0);
+    let a14 = xs.nth(14).unwrap_or(0);
+    let a15 = xs.nth(15).unwrap_or(0);
+    let a16 = xs.nth(16).unwrap_or(0);
+    let a17 = xs.nth(17).unwrap_or(0);
+    let a18 = xs.nth(18).unwrap_or(0);
+    let a19 = xs.nth(19).unwrap_or(0);
+    let a20 = xs.nth(20).unwrap_or(0);
+    let a21 = xs.nth(21).unwrap_or(0);
+    let a22 = xs.nth(22).unwrap_or(0);
+    let a23 = xs.nth(23).unwrap_or(0);
+    a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
 }
 
 // Checked but not placed: a `Nat` has no fixed width, so no register.

@@ -103,10 +103,12 @@ export const PREREQUISITES = new Map([["library", {
   // write-elf's tests, and since `compile-x86` keys its bundled library as
   // the loader does, the compile-x86 tests and the `heather` binary's
   // native tests, which share the gate's store
-  // (issues/native-tests-share-the-gate-store.md).
+  // (issues/native-tests-share-the-gate-store.md). `compile-owned`
+  // (native_owned) reads the same store and the ownership modules besides:
+  // cold, its first child builds that closure itself, past the rail.
   readers: ["native_cat", "native_tools", "native_utf8", "heather", "native", "native_binary_search",
-    "native_branches", "native_linked", "native_own_rule", "native_program", "native_recursion", "native_sort"],
-  built: ["lib/native", "lib/_tests/native", "lib/lang/lexer"],
+    "native_branches", "native_linked", "native_own_rule", "native_owned", "native_program", "native_recursion", "native_sort"],
+  built: ["lib/native", "lib/_tests/native", "lib/lang/lexer", "lib/lang/ownership"],
   store: "cli-check-images",
 }]]);
 const PROBE_SECONDS = 10;

@@ -15,8 +15,10 @@
 //! The bytes are read on the untrusted evaluator (as `heather eval` reads,
 //! `function_ir_source::Reads`), then stated in a certificate module the
 //! kernel checks before anything is written: that the function places to a
-//! program `q`, that `q.lower_started(q.plan(), 0, budget)` is the program
-//! and start code whose assembly is the literal bytes written, and, at
+//! program `q`, that `q.lower_started(ps, 0, budget)` is the program and
+//! start code whose assembly is the literal bytes written (`ps` the plan
+//! `q.plan()` the untrusted evaluator read, written out: the planner is not
+//! re-run in the kernel, and the lowering checks every place), and, at
 //! them, the lowering's theorems: `lower_started_runs` (the whole process
 //! from the start code meets the program's meaning or stops spent,
 //! `StartRuns`) and `lower_program_tracks` (every routine meets its meaning
@@ -164,7 +166,7 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
             o.function, root.name));
     }
     let program = if names_it("List<body::Func>", &format!("{f}::program")) { format!("{f}::program") } else { format!("[{f}::ir]") };
-    let defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget };
+    let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None };
 
     let probe = defs.probe();
     elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
@@ -177,10 +179,14 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
         let kinds = read(reads, "oc_kinds")?;
         let shapes = read(reads, "oc_params")?;
         let bytes = read(reads, "oc_bytes")?;
-        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names).map(Ok)
+        let places = places_literal(&read(reads, "oc_places")?)?;
+        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names).map(|l| Ok((l, places)))
     })?;
     let (lowered, params, results) = match read_out {
-        Ok(read) => read,
+        Ok((read, places)) => {
+            defs.places = Some(places);
+            read
+        }
         Err(stage) => {
             let said = refusal(&o.function, &stage, &names, o.budget);
             // The planner's or the lowering's own report, where one of them
@@ -386,19 +392,23 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// The definitions the probe and the certificate share.
-struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64 }
+/// `places`: the plan written out, once the probe has read it (the
+/// certificate's); `None` plans in the module (the probe's and the refusal
+/// report's, read on the untrusted evaluator).
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String> }
 
 impl Defs<'_> {
     fn head(&self, p: &str, extra: &[&str]) -> String {
         let mut text = format!("import {};\n", self.root);
         for module in IMPORTS.iter().chain(extra) { text.push_str(&format!("import {module};\n")); }
-        let Defs { schema, program, budget, .. } = self;
+        let Defs { schema, program, budget, places, .. } = self;
+        let places = match places { Some(literal) => format!("[{literal}]"), None => format!("{p}_q().plan().unwrap_or(Nil)") };
         text.push_str(&format!("\n\
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
 fn {p}_fs() → List<body::Func> {{ {program} }}\n\
 fn {p}_budget() → Nat {{ {budget} }}\n\
 fn {p}_q() → bytes_level::Program {{ owned::place_program({p}_ds(), {p}_fs()).unwrap_or(bytes_level::Program(Nil)) }}\n\
-fn {p}_ps() → List<function_ir_lower::Place> {{ {p}_q().plan().unwrap_or(Nil) }}\n\
+fn {p}_ps() → List<function_ir_lower::Place> {{ {places} }}\n\
 fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget()).unwrap_or(Started(Start, Nil)) }}\n"));
         text
     }
@@ -406,7 +416,7 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
     /// The reads: each stage's verdict, then the lowering's shape, the
     /// entry's words, the source's parameters and the bytes.
     fn probe(&self) -> String {
-        let mut text = self.head("oc", &[]);
+        let mut text = self.head("oc", &["x86_64"]);
         text.push_str(r#"
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
 
@@ -482,6 +492,20 @@ fn oc_params() → List<Nat> {
     }
 }
 
+// The plan, place by place: `[0, r]` `Into`, `[1]` `Folded`, `[2, n]`
+// `Saving`, `[3, n]` `CallSlots`, `[4, mask]` `Spilling`, `[5, name]`
+// `Short`, `[6, k, r, load]` `Slot` (`r` a register's index).
+fn oc_place(q: function_ir_lower::Place) → List<Nat> {
+    match q {
+        Into(r) => [0, r.index()], Folded => [1], Saving(n) => [2, n], CallSlots(n) => [3, n], Spilling(m) => [4, m], Short(n) => [5, n],
+        Slot(k, r, load) => [6, k, r.index(), oc_bool(load)],
+    }
+}
+
+fn oc_place_codes(ps: List<function_ir_lower::Place>) → List<Nat> { match ps { Nil => Nil, Cons(q, rest) => oc_place(q) ++ oc_place_codes(rest) } }
+
+fn oc_places() → List<Nat> { oc_place_codes(oc_ps()) }
+
 fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_started().start).map(λ (b: BitVec(8)) => b.toNat()) }
 "#);
         text
@@ -495,7 +519,8 @@ fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_star
 // (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
 //\n\
 // - `{p}_placed`: the function's program places to `{p}_q()` (owned::place_program).\n\
-// - `{p}_lowered`: `{p}_q()` lowers at its register plan with its start code for a\n\
+// - `{p}_lowered`: `{p}_q()` lowers at its register plan `{p}_ps()` (the planner's, written\n\
+//   out: an untrusted claim the lowering checks place by place) with its start code for a\n\
 //   stack budget of {budget} bytes (`Program::lower_started`), and `{p}_lowers` without it.\n\
 // - `{p}_bytes`: the program's and the start code's bytes are the literal written.\n\
 // - `{p}_runs`: the whole process from the start code meets the program's meaning or\n\
@@ -550,6 +575,29 @@ theorem {p}_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), spec: ProgSpec(tys
 
 /// The lowering's reads, put together and held to each other: the entry's
 /// words must be its source parameters' layouts, in order.
+/// The probe's plan (`oc_places`) as the certificate's literal.
+fn places_literal(codes: &[u64]) -> Result<String, String> {
+    const GPRS: [&str; 16] = ["Rax", "Rcx", "Rdx", "Rbx", "Rsp", "Rbp", "Rsi", "Rdi", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"];
+    let gpr = |n: u64| GPRS.get(n as usize).copied().ok_or_else(|| format!("the plan names register {n}"));
+    let mut places = Vec::new();
+    let mut at = codes;
+    while let Some((&tag, rest)) = at.split_first() {
+        let (place, rest) = match (tag, rest) {
+            (0, [r, rest @ ..]) => (format!("Into({})", gpr(*r)?), rest),
+            (1, rest) => ("Folded".to_string(), rest),
+            (2, [n, rest @ ..]) => (format!("Saving({n})"), rest),
+            (3, [n, rest @ ..]) => (format!("CallSlots({n})"), rest),
+            (4, [m, rest @ ..]) => (format!("Spilling({m})"), rest),
+            (5, [n, rest @ ..]) => (format!("Short({n})"), rest),
+            (6, [k, r, load, rest @ ..]) => (format!("Slot({k}, {}, {})", gpr(*r)?, if *load == 1 { "True" } else { "False" }), rest),
+            _ => return Err(format!("the plan's codes do not read as places at {at:?}")),
+        };
+        places.push(place);
+        at = rest;
+    }
+    Ok(places.join(", "))
+}
+
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
     -> Result<(Lowered, Vec<Param>, Vec<Layout>), String> {
     let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
@@ -726,6 +774,15 @@ mod tests {
 
     // The library's report is read where the planner or the lowering
     // refused, not where `refusal` already says it all.
+    #[test]
+    fn plans_are_read_as_place_literals() {
+        assert_eq!(places_literal(&[0, 0, 1, 2, 6, 3, 5, 4, 127, 5, 9, 6, 2, 15, 1, 6, 0, 1, 0]).unwrap(),
+            "Into(Rax), Folded, Saving(6), CallSlots(5), Spilling(127), Short(9), Slot(2, R15, True), Slot(0, Rcx, False)");
+        assert!(places_literal(&[6, 1]).is_err());
+        assert!(places_literal(&[0, 16]).is_err());
+        assert_eq!(places_literal(&[]).unwrap(), "");
+    }
+
     #[test]
     fn refusal_reports_are_read_for_the_planner_and_the_lowering() {
         assert!(needs_report(&[2, 1, 3, 4]));

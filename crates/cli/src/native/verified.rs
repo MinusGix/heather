@@ -1428,7 +1428,7 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
                 // A label whose jumps are short, what a call saves (a
                 // mask), a function's count of call slots and its count of
                 // saves (`Place::number`).
-                n if n >= 289 => format!("Short({})", n - 289),
+                n if n >= 289 => high_place(n - 289),
                 n if n >= 33 => format!("Spilling({})", n - 33),
                 n if n >= 24 => format!("CallSlots({})", n - 24),
                 n if n >= 17 => format!("Saving({})", n - 17),
@@ -1437,6 +1437,18 @@ fn {prefix}_top_lens(p: Prog, d: Nat, after: List<Nat>) → List<Nat> {{
         }
     }
     Ok(Placed { fork, placement, starts_at, saves, slots })
+}
+
+/// A place numbered 289 and above (`Place::number`): a short label at even
+/// offsets, a bytes-level frame move at odd ones.
+pub(crate) fn high_place(m: u64) -> String {
+    if m % 2 == 0 {
+        return format!("Short({})", m / 2);
+    }
+    let code = m / 2;
+    let load = if code % 2 == 1 { "True" } else { "False" };
+    let register = GPRS.get(((code / 2) % 16) as usize).copied().unwrap_or("Rax");
+    format!("Slot({}, {register}, {load})", code / 32)
 }
 
 /// How many levels past the first the recursions of `program` (stated at

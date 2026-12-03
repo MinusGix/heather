@@ -20,10 +20,14 @@
 // - Several of them as one program, and a recursion (a program that
 //   guards, which saves at most five).
 // - Short jumps (`Program::lower_planned_short`) run as the near ones do.
-// - The refusal reports: sixteen values live at once is refused, and the
-//   planner's report names the node and the registers; a hand placement's
-//   refusal names the routine, the node and its place; a call's answer
-//   lost to a later call is named as lost.
+// - Frame slots (bytes_level_frame): sixteen values live at once, more
+//   than the registers, spill one to the frame; a call's answer read after
+//   a later call is stored before it; and `crowd`, twenty values live
+//   at once and four chained calls whose answers are all read after.
+// - The refusal reports: the planner's report names the node and the
+//   registers; a hand placement's refusal names the routine, the node and
+//   its place; a call's answer lost to a later call is named as lost; a
+//   reload from a slot past the frame, and a frame past its cap, are named.
 //
 // The programs are small on purpose: the planner runs in the kernel here,
 // and a probe gets about a million steps.
@@ -85,6 +89,25 @@ fn ran(code: Option<Prog>, f: Nat, args: List<Nat>) → Option<Nat> {
 
 fn ran_planned(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned(), f, args) }
 
+// The spill rung alone (`plan_with` at six callee-saved registers,
+// folding, spilling), routine by routine: one walk each, where `plan`
+// first tries the rungs in registers alone.
+fn spill_parts(rs: List<Routine>, bound: Nat) → Option<List<Place>> {
+    match rs {
+        Nil => Some(Nil),
+        Cons(r, rest) => match r.plan_with(bound, 6, True, True) {
+            None => None,
+            Some(rp) => spill_parts(rest, bound).map(λ (qs: List<Place>) => rp.placed([]) ++ qs),
+        },
+    }
+}
+
+fn spill_planned(p: Program) → Option<List<Place>> { spill_parts(p.routines, p.routines.len()) }
+
+fn ran_spilled(p: Program, f: Nat, args: List<Nat>) → Option<Nat> {
+    match spill_planned(p) { None => None, Some(ps) => ran(p.lower(ps), f, args) }
+}
+
 fn ran_short(p: Program, f: Nat, args: List<Nat>) → Option<Nat> { ran(p.lower_planned_short(), f, args) }
 
 // The two agree, and the meaning has an answer.
@@ -94,7 +117,7 @@ fn agrees(p: Program, f: Nat, args: List<Nat>) → Bool {
 
 // What a routine's plan begins with, as numbers: a count of saves as 100
 // and the count, of call slots as 200 and the count.
-fn header_code(q: Place) → Nat { match q { Saving(n) => 100 + n, CallSlots(n) => 200 + n, Into(_) => 0, Folded => 0, Spilling(_) => 0, Short(_) => 0 } }
+fn header_code(q: Place) → Nat { match q { Saving(n) => 100 + n, CallSlots(n) => 200 + n, Into(_) => 0, Folded => 0, Spilling(_) => 0, Short(_) => 0, Slot(_, _, _) => 0 } }
 
 fn headers(p: Program) → Option<List<List<Nat>>> {
     p.plan_parts().map(λ (parts: List<RoutinePlan>) => parts.map(λ (rp: RoutinePlan) => rp.header.map(λ (q: Place) => header_code(q))))
@@ -142,15 +165,28 @@ theorem wide_folds(): folds(wide_program()) = Some(11) { refl }
 
 theorem wide_runs(): ran_planned(wide_program(), 0, [2, 5]) = Some(93) { refl }
 
-// Control: fifteen sums and `b` are more than the fifteen registers. At
-// its widest rung (six callee-saved registers, folding) the planner finds
-// no plan. (The ladder's other rungs are narrower; `Program::plan` tries
-// them too, past the kernel's budget for a probe.)
+// Fifteen sums and `b` are more than the fifteen registers. At its widest
+// rung in registers alone (six callee-saved registers, folding) the planner
+// finds no plan; spilling, it stores one value to a frame slot and loads it
+// back where it is read (one store, one reload), and the code runs.
 fn too_wide() → Routine { wide_n(15) }
 
-theorem too_wide_valid(): Program([too_wide()]).valid() = True { refl }
+fn too_wide_program() → Program { Program([too_wide()]) }
+
+theorem too_wide_valid(): too_wide_program().valid() = True { refl }
 
 theorem too_wide_unplanned(): too_wide().plan_at(1, 6, True).is_none() = True { refl }
+
+fn slot_moves(o: Option<RoutinePlan>) → Option<List<Nat>> {
+    o.map(λ (rp: RoutinePlan) => rp.body.filter(λ (q: Place) => match q { Slot(_, _, _) => True, _ => False }).map(λ (q: Place) =>
+        match q { Slot(k, _, load) => match load { True => 100 + k, False => k }, _ => 0 }))
+}
+
+theorem too_wide_spills(): slot_moves(too_wide().plan_with(1, 6, True, True)) = Some([0, 100]) { refl }
+
+theorem too_wide_means(): meant(too_wide_program(), 0, [2, 5]) = Some(155) { refl }
+
+theorem too_wide_runs(): ran_spilled(too_wide_program(), 0, [2, 5]) = Some(155) { refl }
 
 // `wide` itself at the rung with no callee-saved register: the report
 // names the value that found no register and what each register holds.
@@ -346,11 +382,12 @@ theorem keep_rax_refused(): keep_program().lower(keep_rax_places()).is_none() = 
 theorem keep_rax_why(): keep_program().refusal(keep_rax_places()).take(45) = "routine 1: node 1 of a leaf, `9 = add64 8, 2`" { refl }
 
 // ---------------------------------------------------------------------------
-// 9. A limit the planner reports (issues/bytes-level-planner-limits.md):
-//    `twice(a, b)` calls `add2` twice and adds the answers. The first
-//    answer is in RAX, which the second call's answer takes; the bytes
-//    level has no step that moves it, so the planner finds no register for
-//    the sum, and says the first answer is in none.
+// 9. A call's answer past a later call: `twice(a, b)` calls `add2` twice
+//    and adds the answers. The first answer is in RAX, which the second
+//    call's answer takes, so no rung in registers alone plans it; spilling,
+//    the first answer is stored to a frame slot before the second call and
+//    reloaded for the sum. The frame: two slots for the call's saves (`a`
+//    and `b`, read by the second call), the answer's slot above them.
 
 fn twice() → Routine {
     Routine([word_id(0), word_id(1)],
@@ -362,7 +399,138 @@ fn twice_program() → Program { Program([add2(), twice()]) }
 
 theorem twice_means(): meant(twice_program(), 1, [3, 4]) = Some(14) { refl }
 
-theorem twice_unplanned(): twice_program().plan().is_none() = True { refl }
+theorem twice_unplanned(): twice().plan_at(2, 6, True).is_none() = True { refl }
 
-theorem twice_why(): twice_program().lower_planned_refusal() =
-    "the planner: routine 1, with 6 callee-saved registers, folding: node `4 = add64 2, 3`: no register takes 4 (the lowering refuses it in each free one: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, rbx, rbp; no register holds what it reads: 2), where rax holds 3; " { refl }
+theorem twice_why(): twice().plan_refusal_at(2, 6, True) =
+    "node `4 = add64 2, 3`: no register takes 4 (the lowering refuses it in each free one: rax, rcx, rdx, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, rbx, rbp; no register holds what it reads: 2), where rax holds 3; " { refl }
+
+theorem twice_spills(): slot_moves(twice().plan(2, 6)) = Some([2, 102]) { refl }
+
+theorem twice_header(): headers(twice_program()) = Some([[], [203]]) { refl }
+
+theorem twice_runs(): ran_planned(twice_program(), 1, [3, 4]) = Some(14) { refl }
+
+theorem twice_lowers(): twice_program().lower_planned_refusal() = "the lowering: nothing: the program lowers" { refl }
+
+// A hand placement reloading from a slot past the frame: the lowering's
+// report names the move and the frame.
+fn twice_past_frame() → List<Place> {
+    match twice_program().plan() {
+        None => [],
+        Some(ps) => ps.map(λ (q: Place) => match q { Slot(k, r, load) => match load { True => Slot(k + 1, r, load), False => q }, _ => q }),
+    }
+}
+
+theorem twice_past_frame_refused(): twice_program().lower(twice_past_frame()).is_none() = True { refl }
+
+theorem twice_past_frame_why(): twice_program().refusal(twice_past_frame()) =
+    "routine 1: before node 0 of a leaf, the frame move `reload rcx from frame slot 3`: slot 3 is outside the routine's frame of 3 slots (`CallSlots` sizes it), where rax holds 3; and in the frame slot 2 holds 2; " { refl }
+
+// ---------------------------------------------------------------------------
+// 10. Pressure and calls together: `crowd(a, b)` makes eighteen values
+//     `a + i`, all live with `a` and `b` (twenty at once) until the
+//     chain that sums them into `s`; then four chained calls of `add2`,
+//     `c1 = add2(s, a)`, `c2 = add2(c1, b)`, `c3 = add2(s, c2)`,
+//     `c4 = add2(c1, c3)`, each answer read after the calls that follow
+//     it; its answer adds the four and three of the eighteen values. Five
+//     values wait in frame slots at the widest point; each answer is stored
+//     before the next call and loaded back where it is read.
+
+fn crowd_values(i: Nat) → List<Instr> {
+    match i { Zero => [], Succ(j) => crowd_values(j) ++ [Compute(Const(64, 300 + i, i)), Compute(Add(64, 200 + i, 0, 300 + i))] }
+}
+
+// `s = v1 + v2`, then each next `v` added: ids 401 on.
+fn crowd_sum(k, n: Nat) → List<Instr> {
+    match n { Zero => [], Succ(m) => Cons(Compute(Add(64, 400 + k + 1, 400 + k, 200 + k + 1)), crowd_sum(k + 1, m)) }
+}
+
+fn crowd() → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf(crowd_values(18) ++ [Compute(Add(64, 401, 201, 202))] ++ crowd_sum(1, 16)),
+            Seq(Call(0, [word_id(417), word_id(0)], [word_id(501)]),
+                Seq(Call(0, [word_id(501), word_id(1)], [word_id(502)]),
+                    Seq(Call(0, [word_id(417), word_id(502)], [word_id(503)]),
+                        Seq(Call(0, [word_id(501), word_id(503)], [word_id(504)]),
+                            Leaf([Compute(Add(64, 601, 501, 502)), Compute(Add(64, 602, 601, 503)), Compute(Add(64, 603, 602, 504)),
+                                Compute(Add(64, 604, 603, 201)), Compute(Add(64, 605, 604, 202)), Compute(Add(64, 606, 605, 203))])))))),
+        [word_id(606)])
+}
+
+fn crowd_program() → Program { Program([add2(), crowd()]) }
+
+theorem crowd_valid(): crowd_program().valid() = True { refl }
+
+theorem crowd_means(): meant(crowd_program(), 1, [2, 5]) = Some(1374) { refl }
+
+// The spill rung's placement, written out: `add2`'s answer in RAX; then
+// six callee-saved registers and five slots, the eighteen values made in
+// registers until they run out and stored to slots 0 to 4 as later ones
+// take RSI, each reloaded into RDX where the chain reads it; each call's
+// answer stored to a slot before the next call (`Spilling(0)`: the calls
+// save nothing, what crosses them is in callee-saved registers).
+fn crowd_places() → List<Place> {
+    [
+        Into(Rax), Saving(6), CallSlots(5), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(Rcx), Folded, Into(Rdx), Folded,
+        Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11), Folded, Into(Rax), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rbp),
+        Folded, Slot(0, Rsi, False), Into(Rsi), Folded, Slot(1, Rsi, False), Into(Rsi), Folded, Slot(2, Rsi, False), Into(Rsi), Folded,
+        Slot(3, Rsi, False), Into(Rsi), Folded, Slot(4, Rsi, False), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
+        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, Rdx, True), Into(Rcx), Slot(2, Rdx, True), Into(Rcx),
+        Slot(3, Rdx, True), Into(Rcx), Slot(4, Rdx, True), Into(R15), Spilling(0), Slot(0, Rcx, True), Slot(0, Rax, False), Spilling(0),
+        Slot(1, Rax, False), Spilling(0), Slot(0, Rcx, True), Slot(2, Rax, False), Spilling(0), Slot(0, Rcx, True), Slot(1, Rdx, True), Into(Rcx),
+        Slot(2, Rdx, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rax)
+    ]
+}
+
+theorem crowd_planned(): spill_planned(crowd_program()) = Some(crowd_places()) { refl }
+
+theorem crowd_runs(): ran(crowd_program().lower(crowd_places()), 1, [2, 5]) = Some(1374) { refl }
+
+theorem crowd_runs_other(): ran(crowd_program().lower(crowd_places()), 1, [1000, 77]) = meant(crowd_program(), 1, [1000, 77]) { refl }
+
+// The frame's limit: eight slots, the call saves' and the frame slots'
+// together (the frame's saves sit above them, a byte's displacement from
+// RSP). `crossed(n)` makes `n` values `a + i`, calls `add2(a, b)` twice
+// and adds both answers and the `n` values: `a`, `b` and the `n` values
+// cross both calls, the first answer the second. At the rung with no
+// callee-saved register, the calls save `n + 2` words and the first
+// answer waits in a slot above them: five values fill the eight slots,
+// six need nine.
+fn crossers(n: Nat) → List<Instr> {
+    match n { Zero => [], Succ(j) => crossers(j) ++ [Compute(Const(64, 300 + n, n)), Compute(Add(64, 200 + n, 0, 300 + n))] }
+}
+
+fn cross_sum(k, n: Nat) → List<Instr> {
+    match n { Zero => [], Succ(m) => Cons(Compute(Add(64, 700 + k + 1, 700 + k, 200 + k + 1)), cross_sum(k + 1, m)) }
+}
+
+fn crossed(n: Nat) → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf(crossers(n)),
+            Seq(Call(0, [word_id(0), word_id(1)], [word_id(501)]),
+                Seq(Call(0, [word_id(0), word_id(1)], [word_id(502)]),
+                    Leaf([Compute(Add(64, 700, 501, 502))] ++ cross_sum(0, n))))),
+        [word_id(700 + n)])
+}
+
+fn crossed_program(n: Nat) → Program { Program([add2(), crossed(n)]) }
+
+// Both routines at the rung with no callee-saved register, spilling.
+fn unsaved_places(n: Nat) → Option<List<Place>> {
+    match add2().plan_with(2, 0, True, True) {
+        None => None,
+        Some(callee) => crossed(n).plan_with(2, 0, True, True).map(λ (rp: RoutinePlan) => callee.placed([]) ++ rp.placed([])),
+    }
+}
+
+theorem crossed_means(): meant(crossed_program(5), 1, [2, 5]) = Some(39) { refl }
+
+// Seven call saves (`a`, `b` and the five; 127 is their mask) in slots 0
+// to 6, the first answer stored to slot 7.
+theorem crossed_fills(): unsaved_places(5).map(λ (ps: List<Place>) => places_shown(ps)) = Some(
+    "rax, 8 call slots, folded, rcx, folded, rdx, folded, r8, folded, r9, folded, r10, spilling 127, store rax to frame slot 7, spilling 115, reload rsi from frame slot 7, rsi, rcx, rcx, rcx, rcx, rax") { refl }
+
+theorem crossed_full_runs(): match unsaved_places(5) { None => None, Some(ps) => ran(crossed_program(5).lower(ps), 1, [2, 5]) } = Some(39) { refl }
+
+theorem crossed_past_cap_why(): crossed(6).plan_spill_refusal_at(2, 0, True) =
+    "its frame: it needs 9 slots (the call saves' and the frame slots'), past the 8 a routine has" { refl }
