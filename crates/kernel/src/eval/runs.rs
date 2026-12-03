@@ -30,7 +30,7 @@ use crate::rc::Rc;
 
 use crate::value::algebra::{AffineTree, FoldClass, Increment, Proj};
 use crate::value::program::ContextProgram;
-use crate::value::{Elim, SigAnn, TmClo, VTy, Val};
+use crate::value::{Elim, PairOrigin, SigAnn, TmClo, VTy, Val};
 
 use super::{Eval, Frame, Res, Work};
 
@@ -193,7 +193,13 @@ impl<'a, 'v> Eval<'a, 'v> {
                     return Ok(None);
                 };
                 self.vclo(self.arena.val(Val::Pair {
-                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
+                    ann: Some(self.arena.sig_ann(SigAnn {
+                        fst_level,
+                        snd_level,
+                        fst_ty,
+                        snd_ty,
+                        origin: PairOrigin::Synthesized,
+                    })),
                     fst: fst_v,
                     snd: snd_v,
                 }))
@@ -222,6 +228,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                     snd_level: snd_level.clone(),
                     fst_ty,
                     snd_ty,
+                    origin: PairOrigin::Synthesized,
                 }),
             };
             let next_ty = match step {
@@ -234,7 +241,13 @@ impl<'a, 'v> Eval<'a, 'v> {
             let elim = match step {
                 Proj::Fst => fst_elim,
                 Proj::Snd => Elim::Snd {
-                    ann: Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty }),
+                    ann: Some(SigAnn {
+                        fst_level,
+                        snd_level,
+                        fst_ty,
+                        snd_ty,
+                        origin: PairOrigin::Synthesized,
+                    }),
                 },
             };
             cur = self.arena.tm(TmClo::elim(cur, self.arena.elim_cell(elim)));

@@ -30,8 +30,8 @@ use crate::level::Level;
 use crate::term::{Branches, LocalCtx, Motives, Term, Type};
 
 use super::{
-    BitTy, Elim, Env, Head, PiAnn, VCorec, VIWfSig, VMSig, VTmIWf, VTmM, SigAnn, SumAnn, TmClo, TyClo, VNeTy, VNeutral, VSubst, VTy,
-    Val, ValueArena,
+    BitTy, Elim, Env, Head, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo, VCorec,
+    VIWfSig, VMSig, VNeTy, VNeutral, VSubst, VTmIWf, VTmM, VTy, Val, ValueArena,
 };
 
 /// How far to weaken: `univs` new universe variables, `globals` new global
@@ -88,21 +88,53 @@ fn m_sig<'v>(sig: &VMSig<'v>, o: Outer<'v>) -> Rc<VMSig<'v>> {
     })
 }
 
+fn pair_origin<'v>(origin: PairOrigin<'v>, o: Outer<'v>) -> PairOrigin<'v> {
+    match origin {
+        PairOrigin::Components => PairOrigin::Components,
+        PairOrigin::Checked(ty) => PairOrigin::Checked(ty_clo(ty, o)),
+        PairOrigin::Synthesized => PairOrigin::Synthesized,
+    }
+}
+
+fn sum_origin<'v>(origin: SumOrigin<'v>, o: Outer<'v>) -> SumOrigin<'v> {
+    match origin {
+        SumOrigin::Components => SumOrigin::Components,
+        SumOrigin::Checked(ty) => SumOrigin::Checked(ty_clo(ty, o)),
+        SumOrigin::Synthesized => SumOrigin::Synthesized,
+    }
+}
+
 fn sig_ann<'v>(a: &Option<SigAnn<'v>>, o: Outer<'v>) -> Option<SigAnn<'v>> {
     a.as_ref().map(|a| SigAnn {
         fst_level: level(&a.fst_level, o),
         snd_level: level(&a.snd_level, o),
         fst_ty: ty_clo(a.fst_ty, o),
         snd_ty: ty_clo(a.snd_ty, o),
+        origin: pair_origin(a.origin, o),
     })
 }
 
-fn sum_ann<'v>(a: &Option<SumAnn<'v>>, o: Outer<'v>) -> Option<SumAnn<'v>> {
-    a.as_ref().map(|a| SumAnn {
-        lhs_level: level(&a.lhs_level, o),
-        rhs_level: level(&a.rhs_level, o),
-        lhs: ty_clo(a.lhs, o),
-        rhs: ty_clo(a.rhs, o),
+fn sig_ann_ref<'v>(a: Option<&'v SigAnn<'v>>, o: Outer<'v>) -> Option<&'v SigAnn<'v>> {
+    a.map(|a| {
+        o.arena.sig_ann(SigAnn {
+            fst_level: level(&a.fst_level, o),
+            snd_level: level(&a.snd_level, o),
+            fst_ty: ty_clo(a.fst_ty, o),
+            snd_ty: ty_clo(a.snd_ty, o),
+            origin: pair_origin(a.origin, o),
+        })
+    })
+}
+
+fn sum_ann_ref<'v>(a: Option<&'v SumAnn<'v>>, o: Outer<'v>) -> Option<&'v SumAnn<'v>> {
+    a.map(|a| {
+        o.arena.sum_ann(SumAnn {
+            lhs_level: level(&a.lhs_level, o),
+            rhs_level: level(&a.rhs_level, o),
+            lhs: ty_clo(a.lhs, o),
+            rhs: ty_clo(a.rhs, o),
+            origin: sum_origin(a.origin, o),
+        })
     })
 }
 
@@ -682,16 +714,16 @@ pub fn val<'v>(v: &'v Val<'v>, o: Outer<'v>) -> &'v Val<'v> {
             tm: tm_clo(tm, o),
         },
         Val::Pair { ann, fst, snd } => Val::Pair {
-            ann: sig_ann(ann, o),
+            ann: sig_ann_ref(*ann, o),
             fst: tm_clo(fst, o),
             snd: tm_clo(snd, o),
         },
         Val::Triv { level: l } => Val::Triv { level: level(l, o) },
         Val::Inl { ann, val: v } => {
-            Val::Inl { ann: sum_ann(ann, o), val: tm_clo(v, o) }
+            Val::Inl { ann: sum_ann_ref(*ann, o), val: tm_clo(v, o) }
         }
         Val::Inr { ann, val: v } => {
-            Val::Inr { ann: sum_ann(ann, o), val: tm_clo(v, o) }
+            Val::Inr { ann: sum_ann_ref(*ann, o), val: tm_clo(v, o) }
         }
         Val::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Val::Sup {
             shape_level: level(shape_level, o),

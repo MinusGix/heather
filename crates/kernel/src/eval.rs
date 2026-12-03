@@ -58,7 +58,8 @@ use crate::term::{
     Motives, Term, Type,
 };
 use crate::value::{
-    Elim, ElimSpine, Env, Head, Lookup, PiAnn, VCorec, VIWfSig, VMSig, VTmIWf, VTmM, SigAnn, SumAnn, TmClo, TyClo, VNeTy, VNeutral,
+    Elim, ElimSpine, Env, Head, Lookup, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo,
+    VCorec, VIWfSig, VMSig, VNeTy, VNeutral, VTmIWf, VTmM,
     VSubst, VTail, VTy, Val, ValueArena, WIhSyntax,
 };
 use crate::value::algebra::{AffineTree, FoldClass};
@@ -1775,32 +1776,35 @@ impl<'a, 'v> Eval<'a, 'v> {
                 tm: tclo(env, tm),
             },
             Term::Pair { fst_level, snd_level, fst_ty, snd_ty, fst, snd } => Val::Pair {
-                ann: Some(SigAnn {
+                ann: Some(self.arena.sig_ann(SigAnn {
                     fst_level: fst_level.clone(),
                     snd_level: snd_level.clone(),
                     fst_ty: yclo(env, fst_ty),
                     snd_ty: yclo(env, snd_ty),
-                }),
+                    origin: PairOrigin::Components,
+                })),
                 fst: tclo(env, fst),
                 snd: tclo(env, snd),
             },
             Term::Triv { level } => Val::Triv { level: level.clone() },
             Term::Inl { lhs_level, rhs_level, lhs, rhs, val } => Val::Inl {
-                ann: Some(SumAnn {
+                ann: Some(self.arena.sum_ann(SumAnn {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
                     lhs: yclo(env, lhs),
                     rhs: yclo(env, rhs),
-                }),
+                    origin: SumOrigin::Components,
+                })),
                 val: tclo(env, val),
             },
             Term::Inr { lhs_level, rhs_level, lhs, rhs, val } => Val::Inr {
-                ann: Some(SumAnn {
+                ann: Some(self.arena.sum_ann(SumAnn {
                     lhs_level: lhs_level.clone(),
                     rhs_level: rhs_level.clone(),
                     lhs: yclo(env, lhs),
                     rhs: yclo(env, rhs),
-                }),
+                    origin: SumOrigin::Components,
+                })),
                 val: tclo(env, val),
             },
 
@@ -1834,13 +1838,15 @@ impl<'a, 'v> Eval<'a, 'v> {
                 let VTy::Sigma { fst_level, snd_level, fst: fty, snd: sty } = &*t else {
                     return Err(OutOfFuel);
                 };
+                let ann_ty = yclo(env, ty);
                 Val::Pair {
-                    ann: Some(SigAnn {
+                    ann: Some(self.arena.sig_ann(SigAnn {
                         fst_level: fst_level.clone(),
                         snd_level: snd_level.clone(),
                         fst_ty: *fty,
                         snd_ty: *sty,
-                    }),
+                        origin: PairOrigin::Checked(ann_ty),
+                    })),
                     fst: tclo(env, fst),
                     snd: tclo(env, snd),
                 }
@@ -1854,12 +1860,14 @@ impl<'a, 'v> Eval<'a, 'v> {
                         let VTy::Sum { lhs_level, rhs_level, lhs, rhs } = &*s else {
                             return Err(OutOfFuel);
                         };
-                        Some(SumAnn {
+                        let ann_ty = yclo(env, ty);
+                        Some(self.arena.sum_ann(SumAnn {
                             lhs_level: lhs_level.clone(),
                             rhs_level: rhs_level.clone(),
                             lhs: *lhs,
                             rhs: *rhs,
-                        })
+                            origin: SumOrigin::Checked(ann_ty),
+                        }))
                     }
                 };
                 let val = tclo(env, val);
@@ -1998,6 +2006,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                         snd_level: snd_level.clone(),
                         fst_ty: yclo(env, fst_ty),
                         snd_ty: yclo(env, snd_ty),
+                        origin: PairOrigin::Components,
                     }),
                 };
                 e
@@ -2009,6 +2018,7 @@ impl<'a, 'v> Eval<'a, 'v> {
                         snd_level: snd_level.clone(),
                         fst_ty: yclo(env, fst_ty),
                         snd_ty: yclo(env, snd_ty),
+                        origin: PairOrigin::Components,
                     }),
                 };
                 e

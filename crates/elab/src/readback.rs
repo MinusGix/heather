@@ -39,7 +39,7 @@ use heather_kernel::term::{iwf_ih, nth, GlobalCtx, IWfSig, MSig, LocalCtx, Local
 
 use crate::refold::{self, Layout, WfElim};
 use heather_kernel::value::program::ContextProgram;
-use heather_kernel::value::{Elim, Env, Head, TmClo, TyClo, VTail, VTy, Val};
+use heather_kernel::value::{Elim, Env, Head, PairOrigin, SumOrigin, TmClo, TyClo, VTail, VTy, Val};
 
 /// One readback, at one Γ. Memoizes environment entries by identity, so a
 /// captured value shared by many closures (a stretch's continuation, the
@@ -52,11 +52,16 @@ pub(crate) struct Readback<'v, 'g> {
     /// an `elim_Wf` hypothesis as calls of the definition it came from
     /// ([`Self::in_world`]).
     world: Option<&'g GlobalCtx>,
+    /// Allow convertible (rather than exact reducer-spelling) readback for
+    /// fast-path synthesized values (`PairOrigin::Synthesized`, `BitRun`,
+    /// `NatRun`) in probing callers that only inspect head shape
+    /// (`SemanticOracle::whnf_term_probing`).
+    convertible: bool,
 }
 
 impl<'v, 'g> Readback<'v, 'g> {
     pub(crate) fn new(gamma: &'g LocalCtx) -> Self {
-        Self { gamma, len: gamma.entries.len() as u32, entries: HashMap::new(), world: None }
+        Self { gamma, len: gamma.entries.len() as u32, entries: HashMap::new(), world: None, convertible: false }
     }
 
     /// This reader over `world`, the value's: an `elim_Wf` induction
@@ -65,6 +70,14 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// as the reducer spells it, a copy of the definition's whole step.
     pub(crate) fn in_world(self, world: &'g GlobalCtx) -> Self {
         Self { world: Some(world), ..self }
+    }
+
+    /// Relax the spelling contract from "exact reducer reduct" to "a syntax
+    /// convertible to the value", allowing fast-path synthesized pairs,
+    /// injections, `BitRun`s, and `NatRun`s to read back without invoking the
+    /// substitution reducer.
+    pub(crate) fn convertible(self) -> Self {
+        Self { convertible: true, ..self }
     }
 
     /// The type former at the head of `v`, its children as syntax; `None`
@@ -166,15 +179,95 @@ impl<'v, 'g> Readback<'v, 'g> {
     /// syntax ([`Self::head`] for terms: `SemanticOracle::whnf_term`).
     /// `None` for anything that is not a constructor read back here.
     ///
-    /// An annotated pair or injection declines: its value is the same
-    /// whether the syntax was the component form or the checked spelling
-    /// `pair@(T; a; b)` (`eval.rs`, the checked spellings), so the value does
-    /// not say which of the two the reducer's reduct carries. The
-    /// unannotated spelling has one source and reads back as itself. A
-    /// literal declines too: a run at the head stands for both `n` and
+    /// Annotated pairs and injections carry their [`PairOrigin`] / [`SumOrigin`]
+    /// so readback reproduces the exact spelling (`pair` vs `pair@(T; ..)`,
+    /// `inl`/`inr` vs `inl@`/`inr@(T; ..)`) that the reducer would return;
+    /// values synthesized by fast paths (`Origin::Synthesized`) still decline.
+    /// A literal declines too: a run at the head stands for both `n` and
     /// `Succ(…)`, and the reducer keeps whichever it met.
     pub(crate) fn term_head(&mut self, v: &Val<'v>) -> Option<Term> {
         Some(match v {
+            Val::TmNat => Term::TmNat,
+            Val::TmTy(l) => Term::TmTy(l.clone()),
+            Val::TmUnit { level } => Term::TmUnit { level: level.clone() },
+            Val::TmEmpty { level } => Term::TmEmpty { level: level.clone() },
+            Val::TmSEmpty { level } => Term::TmSEmpty { level: level.clone() },
+            Val::TmSquash { level, ty } => Term::TmSquash {
+                level: level.clone(),
+                ty: self.tm(ty, 0)?,
+            },
+            Val::TmPi { dom_level, cod_level, dom, cod } => Term::TmPi {
+                dom_level: dom_level.clone(),
+                cod_level: cod_level.clone(),
+                dom: self.tm(dom, 0)?,
+                cod: self.tm(cod, 1)?,
+            },
+            Val::TmSigma { fst_level, snd_level, fst, snd } => Term::TmSigma {
+                fst_level: fst_level.clone(),
+                snd_level: snd_level.clone(),
+                fst: self.tm(fst, 0)?,
+                snd: self.tm(snd, 1)?,
+            },
+            Val::TmW { shape_level, pos_level, shape, pos } => Term::TmW {
+                shape_level: shape_level.clone(),
+                pos_level: pos_level.clone(),
+                shape: self.tm(shape, 0)?,
+                pos: self.tm(pos, 1)?,
+            },
+            Val::TmWf { level, shape, arity } => Term::TmWf {
+                level: level.clone(),
+                shape: self.tm(shape, 0)?,
+                arity: self.tm(arity, 1)?,
+            },
+            Val::TmDVec { level, len, fam } => Term::TmDVec {
+                level: level.clone(),
+                len: self.tm(len, 0)?,
+                fam: self.tm(fam, 1)?,
+            },
+            Val::TmIWf(w) => Term::TmIWf {
+                level: w.level.clone(),
+                idx_level: w.idx_level.clone(),
+                idx: self.tm(w.idx, 0)?,
+                shape: self.tm(w.shape, 0)?,
+                arity: self.tm(w.arity, 1)?,
+                out: self.tm(w.out, 1)?,
+                child: self.tm(w.child, 2)?,
+                index: self.tm(w.index, 0)?,
+            },
+            Val::TmM(m) => Term::TmM {
+                level: m.level.clone(),
+                pos_level: m.pos_level.clone(),
+                idx_level: m.idx_level.clone(),
+                idx: self.tm(m.idx, 0)?,
+                shape: self.tm(m.shape, 1)?,
+                pos: self.tm(m.pos, 2)?,
+                next: self.tm(m.next, 3)?,
+                index: self.tm(m.index, 0)?,
+            },
+            Val::TmId { level, ty, lhs, rhs } => Term::TmId {
+                level: level.clone(),
+                ty: self.tm(ty, 0)?,
+                lhs: self.tm(lhs, 0)?,
+                rhs: self.tm(rhs, 0)?,
+            },
+            Val::TmSEq { level, ty, lhs, rhs } => Term::TmSEq {
+                level: level.clone(),
+                ty: self.tm(ty, 0)?,
+                lhs: self.tm(lhs, 0)?,
+                rhs: self.tm(rhs, 0)?,
+            },
+            Val::TmSum { lhs_level, rhs_level, lhs, rhs } => Term::TmSum {
+                lhs_level: lhs_level.clone(),
+                rhs_level: rhs_level.clone(),
+                lhs: self.tm(lhs, 0)?,
+                rhs: self.tm(rhs, 0)?,
+            },
+            Val::TmVec { level, elem, len } => Term::TmVec {
+                level: level.clone(),
+                elem: self.tm(elem, 0)?,
+                len: self.tm(len, 0)?,
+            },
+            Val::TmFin { len } => Term::TmFin { len: self.tm(len, 0)? },
             Val::Zero => Term::Zero,
             Val::Triv { level } => Term::Triv { level: level.clone() },
             Val::Succ(p) => Term::Succ(self.tm(p, 0)?),
@@ -182,8 +275,103 @@ impl<'v, 'g> Readback<'v, 'g> {
             Val::SRefl { level, ty, tm } => Term::SRefl { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Squash { level, ty, tm } => Term::Squash { level: level.clone(), ty: self.ty(ty, 0)?, tm: self.tm(tm, 0)? },
             Val::Pair { ann: None, fst, snd } => Term::PairAt { ty: None, fst: self.tm(fst, 0)?, snd: self.tm(snd, 0)? },
+            Val::Pair { ann: Some(ann), fst, snd } => match ann.origin {
+                PairOrigin::Components => Term::Pair {
+                    fst_level: ann.fst_level.clone(),
+                    snd_level: ann.snd_level.clone(),
+                    fst_ty: self.ty(ann.fst_ty, 0)?,
+                    snd_ty: self.ty(ann.snd_ty, 1)?,
+                    fst: self.tm(fst, 0)?,
+                    snd: self.tm(snd, 0)?,
+                },
+                PairOrigin::Checked(ty) => Term::PairAt {
+                    ty: Some(self.ty(ty, 0)?),
+                    fst: self.tm(fst, 0)?,
+                    snd: self.tm(snd, 0)?,
+                },
+                PairOrigin::Synthesized if self.convertible => Term::Pair {
+                    fst_level: ann.fst_level.clone(),
+                    snd_level: ann.snd_level.clone(),
+                    fst_ty: self.ty(ann.fst_ty, 0)?,
+                    snd_ty: self.ty(ann.snd_ty, 1)?,
+                    fst: self.tm(fst, 0)?,
+                    snd: self.tm(snd, 0)?,
+                },
+                PairOrigin::Synthesized => return None,
+            },
             Val::Inl { ann: None, val } => Term::InlAt { ty: None, val: self.tm(val, 0)? },
+            Val::Inl { ann: Some(ann), val } => match ann.origin {
+                SumOrigin::Components => Term::Inl {
+                    lhs_level: ann.lhs_level.clone(),
+                    rhs_level: ann.rhs_level.clone(),
+                    lhs: self.ty(ann.lhs, 0)?,
+                    rhs: self.ty(ann.rhs, 0)?,
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Checked(ty) => Term::InlAt {
+                    ty: Some(self.ty(ty, 0)?),
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Synthesized if self.convertible => Term::Inl {
+                    lhs_level: ann.lhs_level.clone(),
+                    rhs_level: ann.rhs_level.clone(),
+                    lhs: self.ty(ann.lhs, 0)?,
+                    rhs: self.ty(ann.rhs, 0)?,
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Synthesized => return None,
+            },
             Val::Inr { ann: None, val } => Term::InrAt { ty: None, val: self.tm(val, 0)? },
+            Val::Inr { ann: Some(ann), val } => match ann.origin {
+                SumOrigin::Components => Term::Inr {
+                    lhs_level: ann.lhs_level.clone(),
+                    rhs_level: ann.rhs_level.clone(),
+                    lhs: self.ty(ann.lhs, 0)?,
+                    rhs: self.ty(ann.rhs, 0)?,
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Checked(ty) => Term::InrAt {
+                    ty: Some(self.ty(ty, 0)?),
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Synthesized if self.convertible => Term::Inr {
+                    lhs_level: ann.lhs_level.clone(),
+                    rhs_level: ann.rhs_level.clone(),
+                    lhs: self.ty(ann.lhs, 0)?,
+                    rhs: self.ty(ann.rhs, 0)?,
+                    val: self.tm(val, 0)?,
+                },
+                SumOrigin::Synthesized => return None,
+            },
+            Val::NatRun { program, tail } if self.convertible => {
+                let count = ContextProgram::repetition_count_up_to(program, u64::MAX)?;
+                match &*self.tm(tail, 0)? {
+                    Term::Zero => Term::NatLit(Numeral::from_u64(count)),
+                    _ => return None,
+                }
+            }
+            Val::BitRun { level, ty, width, bits, tail_len, tail } if self.convertible => {
+                // When the residual length is zero (`Vec(T, 0) ≡ Unit`), any
+                // tail — forced `Triv` or an unforced thunk of type `Unit` —
+                // converts to `Triv` by `Unit`-η, so the whole run is `VecLit`.
+                let empty_tail = match self.tm(tail_len, 0).as_deref() {
+                    Some(Term::Zero) => true,
+                    Some(Term::NatLit(n)) if n.is_zero() => true,
+                    _ => matches!(self.tm(tail, 0).as_deref(), Some(Term::Triv { .. })),
+                };
+                if empty_tail {
+                    Term::VecLit {
+                        level: level.clone(),
+                        elem: self.ty(ty.elem, 0)?,
+                        zero: self.tm(ty.zero, 0)?,
+                        one: self.tm(ty.one, 0)?,
+                        width: *width,
+                        bits: *bits,
+                    }
+                } else {
+                    return None;
+                }
+            }
             Val::Sup { shape_level, pos_level, shape_ty, pos_ty, label, children } => Term::Sup {
                 shape_level: shape_level.clone(),
                 pos_level: pos_level.clone(),
@@ -236,13 +424,18 @@ impl<'v, 'g> Readback<'v, 'g> {
                 Some(Rc::new(under_ty(&body, k, &sigma)))
             }
             TyClo::El { level, tm, .. } => Some(Rc::new(Type::El { level: (*level).clone(), tm: self.tm(tm, k)? })),
-            TyClo::Val(v) if k == 0 => Some(Rc::new(self.head(v)?)),
-            TyClo::Vec { level, elem, len, .. } if k == 0 => Some(Rc::new(Type::Vec {
-                level: (*level).clone(),
-                elem: self.ty(elem, 0)?,
-                len: self.tm(len, 0)?,
-            })),
-            _ => None,
+            TyClo::Val(v) => {
+                let t = self.head(v)?;
+                Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
+            }
+            TyClo::Vec { level, elem, len, .. } => {
+                let t = Type::Vec {
+                    level: (*level).clone(),
+                    elem: self.ty(elem, 0)?,
+                    len: self.tm(len, 0)?,
+                };
+                Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
+            }
         }
     }
 
@@ -258,12 +451,15 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(Rc::new(under_tm(&body, k, &sigma)))
             }
-            TmClo::Val(v) if k == 0 => Some(Rc::new(self.val(v)?)),
-            TmClo::Elim { head, elim, .. } if k == 0 => {
-                let head = self.tm(head, 0)?;
-                Some(Rc::new(self.elim(head, elim)?))
+            TmClo::Val(v) => {
+                let t = self.val(v)?;
+                Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
             }
-            _ => None,
+            TmClo::Elim { head, elim, .. } => {
+                let head = self.tm(head, 0)?;
+                let t = self.elim(head, elim)?;
+                Some(Rc::new(if k == 0 { t } else { t.shift_local(k) }))
+            }
         }
     }
 
@@ -348,6 +544,7 @@ impl<'v, 'g> Readback<'v, 'g> {
                 }
                 Some(out)
             }
+            other if self.convertible => self.term_head(other),
             _ => None,
         }
     }
@@ -942,32 +1139,114 @@ mod tests {
         assert_eq!(read, reducer);
     }
 
-    /// An annotated pair's value does not say which spelling it came from,
-    /// so it declines and the caller keeps the reducer.
+    /// Annotated pairs and injections carry their origin (`Components` vs
+    /// `Checked`) and read back identically to the reducer's spelling; a
+    /// `Synthesized` annotation (e.g. from a bit-run fast path) still declines.
     #[test]
-    fn an_annotated_pair_declines() {
+    fn annotated_pairs_and_injections_read_back_with_exact_spelling() {
         let nat = || Rc::new(Type::Nat);
-        let pair = Term::Pair {
-            fst_level: Level::Zero,
-            snd_level: Level::Zero,
-            fst_ty: nat(),
-            snd_ty: nat(),
-            fst: Rc::new(Term::Var(LocalVar(0))),
-            snd: Rc::new(Term::Var(LocalVar(0))),
-        };
-        let redex = Term::App {
-            fun: Rc::new(Term::Lam { dom_level: Level::Zero, cod_level: Level::Zero, dom: nat(), body: Rc::new(pair) }),
+        let sigma = || Rc::new(Type::Sigma { fst_level: Level::Zero, snd_level: Level::Zero, fst: nat(), snd: nat() });
+        let sum = || Rc::new(Type::Sum { lhs_level: Level::Zero, rhs_level: Level::Zero, lhs: nat(), rhs: nat() });
+        let v0 = || Rc::new(Term::Var(LocalVar(0)));
+        let wrap_app = |body: Term, cod: Rc<Type>| Term::App {
+            fun: Rc::new(Term::Lam { dom_level: Level::Zero, cod_level: Level::Zero, dom: nat(), body: Rc::new(body) }),
             dom_level: Level::Zero,
             cod_level: Level::Zero,
             dom: nat(),
-            cod: Rc::new(Type::Sigma { fst_level: Level::Zero, snd_level: Level::Zero, fst: nat(), snd: nat() }),
+            cod,
             arg: Rc::new(Term::Zero),
         };
+        let cases = [
+            wrap_app(
+                Term::Pair {
+                    fst_level: Level::Zero,
+                    snd_level: Level::Zero,
+                    fst_ty: nat(),
+                    snd_ty: nat(),
+                    fst: v0(),
+                    snd: v0(),
+                },
+                sigma(),
+            ),
+            wrap_app(Term::PairAt { ty: Some(sigma()), fst: v0(), snd: v0() }, sigma()),
+            wrap_app(
+                Term::Inl { lhs_level: Level::Zero, rhs_level: Level::Zero, lhs: nat(), rhs: nat(), val: v0() },
+                sum(),
+            ),
+            wrap_app(Term::InlAt { ty: Some(sum()), val: v0() }, sum()),
+            wrap_app(
+                Term::Inr { lhs_level: Level::Zero, rhs_level: Level::Zero, lhs: nat(), rhs: nat(), val: v0() },
+                sum(),
+            ),
+            wrap_app(Term::InrAt { ty: Some(sum()), val: v0() }, sum()),
+        ];
         let world = GlobalCtx::new(Vec::new());
+        let defs = Defs::transparent(&world);
+        for redex in cases {
+            let arena = ValueArena::new();
+            let value = eval::whnf_value(&arena, &Rc::new(redex.clone()), &one_nat(), defs, FUEL).unwrap();
+            let read = Readback::new(&one_nat())
+                .term_head(&value)
+                .expect("component and checked annotations read back");
+            let reducer = reduce::whnf_term_delta(&redex, &one_nat(), defs, FUEL).unwrap();
+            assert_eq!(read, reducer);
+        }
+        // A synthesized annotation (not produced by evaluating Pair/PairAt) declines.
         let arena = ValueArena::new();
-        let value = eval::whnf_value(&arena, &Rc::new(redex), &one_nat(), Defs::transparent(&world), FUEL).unwrap();
-        assert!(matches!(&*value, Val::Pair { ann: Some(_), .. }));
-        assert!(Readback::new(&one_nat()).term_head(&value).is_none());
+        let nat_clo = arena.ty(TyClo::new(Env::empty(), nat()));
+        let zero_clo = arena.tm(TmClo::val(arena.val(Val::Zero)));
+        let synth = Val::Pair {
+            ann: Some(arena.sig_ann(heather_kernel::value::SigAnn {
+                fst_level: Level::Zero,
+                snd_level: Level::Zero,
+                fst_ty: nat_clo,
+                snd_ty: nat_clo,
+                origin: PairOrigin::Synthesized,
+            })),
+            fst: zero_clo,
+            snd: zero_clo,
+        };
+        // Exact readback declines a synthesized annotation; convertible probing
+        // readback spells it as `Term::Pair` without invoking the reducer.
+        assert!(Readback::new(&one_nat()).term_head(&synth).is_none());
+        assert!(matches!(
+            Readback::new(&one_nat()).convertible().term_head(&synth),
+            Some(Term::Pair { .. })
+        ));
+    }
+
+    /// Child-bearing type-code constructors (`TmPi`, `TmSigma`, `TmSum`,
+    /// `TmVec`, `TmWf`, etc.) read back identically to the reducer's spelling.
+    #[test]
+    fn type_code_constructors_read_back_as_the_reducers_reduct() {
+        let nat = || Rc::new(Type::Nat);
+        let tm_nat = || Rc::new(Term::TmNat);
+        let v0 = || Rc::new(Term::Var(LocalVar(0)));
+        let wrap_app = |body: Term| Term::App {
+            fun: Rc::new(Term::Lam { dom_level: Level::Zero, cod_level: Level::constant(1), dom: nat(), body: Rc::new(body) }),
+            dom_level: Level::Zero,
+            cod_level: Level::constant(1),
+            dom: nat(),
+            cod: Rc::new(Type::Ty(Level::Zero)),
+            arg: Rc::new(Term::Zero),
+        };
+        let cases = [
+            wrap_app(Term::TmPi { dom_level: Level::Zero, cod_level: Level::Zero, dom: tm_nat(), cod: tm_nat() }),
+            wrap_app(Term::TmSigma { fst_level: Level::Zero, snd_level: Level::Zero, fst: tm_nat(), snd: tm_nat() }),
+            wrap_app(Term::TmSum { lhs_level: Level::Zero, rhs_level: Level::Zero, lhs: tm_nat(), rhs: tm_nat() }),
+            wrap_app(Term::TmVec { level: Level::Zero, elem: tm_nat(), len: v0() }),
+            wrap_app(Term::TmWf { level: Level::Zero, shape: tm_nat(), arity: v0() }),
+            wrap_app(Term::TmFin { len: v0() }),
+        ];
+        let world = GlobalCtx::new(Vec::new());
+        let defs = Defs::transparent(&world);
+        for redex in cases {
+            let arena = ValueArena::new();
+            let value = eval::whnf_value(&arena, &Rc::new(redex.clone()), &one_nat(), defs, FUEL).unwrap();
+            let read = Readback::new(&one_nat()).term_head(&value).expect("type code reads back");
+            let reducer = reduce::whnf_term_delta(&redex, &one_nat(), defs, FUEL).unwrap();
+            assert_eq!(read, reducer);
+        }
     }
 
     /// A stuck head has no former to read: the caller keeps the reducer.
