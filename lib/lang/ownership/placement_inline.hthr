@@ -230,7 +230,7 @@ fn BindsAt(a, b: Locals, o: Option<Pair<Typed, Value>>, id: Nat) → Type {
     match o { None => a.Same(b, id), Some(p) => Exists<Locals>(λ b1 => (a.bind(p.fst, p.snd) = Some(b1)) ∧ b1.Same(b, id)) }
 }
 
-theorem bound_absent(vs: List<Typed>): (xs: List<Value>) → (id: Nat) → typed_ids(vs).any_bit(λ y => y.same(id)) = False → bound_value(vs, xs, id) = None {
+theorem bound_absent(vs: List<Typed>): (xs: List<Value>) → (id: Nat) → typed_id_list(vs).any_bit(λ y => y.same(id)) = False → bound_value(vs, xs, id) = None {
     match vs {
         Nil => λ xs id _ => refl,
         Cons(v, rest) => λ xs id h => {
@@ -256,7 +256,7 @@ theorem binds_at_widen(a, a1, b: Locals, id: Nat, aa: a.Same(a1, id), o: Option<
     }(at)
 }
 
-theorem bind_values_at(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_ids(vs)) = True → (id: Nat) →
+theorem bind_values_at(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_id_list(vs)) = True → (id: Nat) →
     BindsAt(a, b, bound_value(vs, xs, id), id)
 {
     match vs {
@@ -275,7 +275,7 @@ theorem bind_values_at(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) �
                         True => {
                             let eq = Nat::same_sound(v.id, id, hs);
                             let none: (bound_value(rest, xr, id) = None) = bound_absent(rest, xr, id,
-                                j(eq, λ y _ => typed_ids(rest).any_bit(λ z => z.same(y)) = False, Bool::not_true_split(dd.left)));
+                                j(eq, λ y _ => typed_id_list(rest).any_bit(λ z => z.same(y)) = False, Bool::not_true_split(dd.left)));
                             Exists(a1, ⟨hb, j(none, λ q _ => BindsAt(a1, b, q, id), ih)⟩)
                         },
                         False => binds_at_widen(a, a1, b, id, a.bind_other(v, x, a1, hb, id, λ eq => absurd(trans(sym(hs), j(eq, λ y _ => y.same(id) = True, Nat::same_self(id))))),
@@ -347,7 +347,7 @@ theorem zero_leaf(blocks: Blocks, is: List<Instr>): (zn: List<Nat>) → zero_ids
 theorem il_ne_of(a, b: Nat, h: a.same(b) = False): a ≠ b { λ e => absurd(trans(sym(h), j(e, λ y _ => a.same(y) = True, Nat::same_self(a)))) }
 
 // A list with its ids none twice binds an id at its place.
-theorem il_bound_nth(vs: List<Typed>): (xs: List<Value>) → Nat::distinct(typed_ids(vs)) = True → (i: Nat) → (v: Typed) → vs.nth(i) = Some(v) → (x: Value) →
+theorem il_bound_nth(vs: List<Typed>): (xs: List<Value>) → Nat::distinct(typed_id_list(vs)) = True → (i: Nat) → (v: Typed) → vs.nth(i) = Some(v) → (x: Value) →
     xs.nth(i) = Some(x) → bound_value(vs, xs, v.id) = Some(Pair(v, x))
 {
     match vs {
@@ -367,9 +367,9 @@ theorem il_bound_nth(vs: List<Typed>): (xs: List<Value>) → Nat::distinct(typed
                 },
                 Succ(i1) => λ v e x ex => {
                     let dd = Bool::and_true_split(d);
-                    let notin: (typed_ids(rest).any_bit(λ y => y.same(v0.id)) = False) = Bool::not_true_split(dd.left);
-                    let mv: Mem(v.id, typed_ids(rest)) = List::mem_map(rest, v, λ (t: Typed) => t.id, List::nth_mem(rest, i1, v, e));
-                    let ne: (v.id.same(v0.id) = False) = List::any_bit_refute(typed_ids(rest), λ y => y.same(v0.id), notin, v.id, mv);
+                    let notin: (typed_id_list(rest).any_bit(λ y => y.same(v0.id)) = False) = Bool::not_true_split(dd.left);
+                    let mv: Mem(v.id, typed_id_list(rest)) = List::mem_map(rest, v, λ (t: Typed) => t.id, List::nth_mem(rest, i1, v, e));
+                    let ne: (v.id.same(v0.id) = False) = List::any_bit_refute(typed_id_list(rest), λ y => y.same(v0.id), notin, v.id, mv);
                     let ne2: (v0.id.same(v.id) = False) = Nat::same_false_of(v0.id, v.id, λ q => absurd(trans(sym(ne), j(q, λ y _ => y.same(v0.id) = True, Nat::same_self(v0.id)))));
                     (match hs: v0.id.same(v.id) as λ c => (match c { True => Some(Pair(v0, x0)), False => bound_value(rest, xr, v.id) }) = Some(Pair(v, x)) {
                         True => absurd(trans(sym(hs), ne2)),
@@ -449,7 +449,7 @@ theorem il_read_zeros(ts: List<Typed>): (l: Locals) → ((t: Typed) → Mem(t, t
 }
 
 // A list with its ids none twice reads back what it bound.
-theorem il_read_bind(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_ids(vs)) = True →
+theorem il_read_bind(vs: List<Typed>): (xs: List<Value>) → (a, b: Locals) → bind_values(vs, xs, a) = Some(b) → Nat::distinct(typed_id_list(vs)) = True →
     read_values(vs, b) = Some(xs)
 {
     match vs {
@@ -575,7 +575,7 @@ theorem il_index_of(ts: List<Typed>): (id, i: Nat) → index_of_id(ts, id) = Som
     }
 }
 
-theorem il_any_nth(ts: List<Typed>): (id: Nat) → typed_ids(ts).any_bit(λ (y: Nat) => y.same(id)) = True →
+theorem il_any_nth(ts: List<Typed>): (id: Nat) → typed_id_list(ts).any_bit(λ (y: Nat) => y.same(id)) = True →
     Exists<Nat>(λ i => Exists<Typed>(λ t => (ts.nth(i) = Some(t)) ∧ (t.id = id)))
 {
     match ts {
@@ -641,9 +641,9 @@ theorem il_routes(outs, res: List<Typed>): (rets, got: List<Typed>) → routes(o
 }
 
 // An id below `next` and none of the call's results is none of the checked outputs.
-theorem il_absent_got(rets: List<Typed>, next, id: Nat, lt: id < next, nr: typed_ids(rets).any_bit(λ (y: Nat) => y.same(id)) = False, got: List<Typed>):
-    got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_ids(rets).any_bit(λ (y: Nat) => y.same(t.id))) = True →
-    typed_ids(got).any_bit(λ (y: Nat) => y.same(id)) = False
+theorem il_absent_got(rets: List<Typed>, next, id: Nat, lt: id < next, nr: typed_id_list(rets).any_bit(λ (y: Nat) => y.same(id)) = False, got: List<Typed>):
+    got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_id_list(rets).any_bit(λ (y: Nat) => y.same(t.id))) = True →
+    typed_id_list(got).any_bit(λ (y: Nat) => y.same(id)) = False
 {
     match got {
         Nil => λ _ => refl,
@@ -654,7 +654,7 @@ theorem il_absent_got(rets: List<Typed>, next, id: Nat, lt: id < next, nr: typed
                     let e: (t.id = id) = Nat::same_sound(t.id, id, hs);
                     match Bool::or_true_split(hh.left) {
                         Inl(a) => { let le = Nat::leb_sound(next, t.id, Bool::is_true_of_eq(a)); false_elim(omega(le, lt, e)) },
-                        Inr(b) => absurd(trans(sym(nr), j(e, λ y _ => typed_ids(rets).any_bit(λ (z: Nat) => z.same(y)) = True, b))),
+                        Inr(b) => absurd(trans(sym(nr), j(e, λ y _ => typed_id_list(rets).any_bit(λ (z: Nat) => z.same(y)) = True, b))),
                     }
                 },
                 False => il_absent_got(rets, next, id, lt, nr, rest, hh.right),
@@ -677,14 +677,14 @@ theorem il_words_from_len(n, k: Nat): words_from(n, k).len() = k {
     match k { Zero => refl, Succ(k0) => cong_fn(λ (x: Nat) => Succ(x), il_words_from_len(n + 1, k0)) }
 }
 
-theorem il_zero_ids_of(ts: List<Typed>): (is: List<Instr>) → placement::zeros(ts) = Some(is) → zero_ids(is) = Some(typed_ids(ts)) {
+theorem il_zero_ids_of(ts: List<Typed>): (is: List<Instr>) → placement::zeros(ts) = Some(is) → zero_ids(is) = Some(typed_id_list(ts)) {
     match ts {
         Nil => λ is e => j(Option::some_inj(Nil, is, e), λ q _ => zero_ids(q) = Some(Nil), refl),
         Cons(t, rest) => λ is e => match hk: t.kind {
             WordKind => {
                 let m = Option::map_split(e);
                 let ih = il_zero_ids_of(rest, m.witness, m.proof.left);
-                j(m.proof.right, λ q _ => zero_ids(q) = Some(typed_ids(Cons(t, rest))),
+                j(m.proof.right, λ q _ => zero_ids(q) = Some(typed_id_list(Cons(t, rest))),
                     cong_fn(λ (o: Option<List<Nat>>) => o.map(λ (ids: List<Nat>) => Cons(t.id, ids)), ih))
             },
             RefKind => absurd(e),
@@ -712,11 +712,11 @@ theorem il_distinct_split(xs: List<Nat>): (ys: List<Nat>) → Nat::distinct(xs +
     }
 }
 
-theorem il_unlisted_below(base, k, id: Nat, lt: id < base): listed(typed_ids(words_from(base, k)), id) = False {
-    match hl: listed(typed_ids(words_from(base, k)), id) {
+theorem il_unlisted_below(base, k, id: Nat, lt: id < base): listed(typed_id_list(words_from(base, k)), id) = False {
+    match hl: listed(typed_id_list(words_from(base, k)), id) {
         False => refl,
         True => {
-            let mi = List::mem_map_inv(words_from(base, k), λ (t: Typed) => t.id, id, il_mem_listed(typed_ids(words_from(base, k)), id, hl));
+            let mi = List::mem_map_inv(words_from(base, k), λ (t: Typed) => t.id, id, il_mem_listed(typed_id_list(words_from(base, k)), id, hl));
             let wf = il_words_from_mem(base, k, mi.witness, mi.proof.left);
             let ge = wf.right;
             let eq = mi.proof.right;
@@ -844,9 +844,9 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         have ec1: (zl0.witness = c1) = Option::some_inj(zl0.witness, c1, trans(sym(zl0.proof.left), ri1));
                                         let z1: ZeroLeaf(C0, c1, zn) = j(ec1, λ q _ => ZeroLeaf(C0, q, zn), zl0.proof.right);
                                         // The region's leaf.
-                                        let zl = zero_leaf(blocks, is, typed_ids(zw), il_zero_ids_of(zw, is, hw), c);
+                                        let zl = zero_leaf(blocks, is, typed_id_list(zw), il_zero_ids_of(zw, is, hw), c);
                                         let d1 = zl.witness;
-                                        let zd: ZeroLeaf(c, d1, typed_ids(zw)) = zl.proof.right;
+                                        let zd: ZeroLeaf(c, d1, typed_id_list(zw)) = zl.proof.right;
                                         have nb: (next <= base) = Nat::le_trans(next, past_ids(next, lps), base, past_ids_ge(lps, next), body_past_ge(inner, past_ids(next, lps)));
                                         have same_c: (id: Nat) → id < base → c.locals.Same(d1.locals, id) = λ id lt => zd.right.right.right(id, il_unlisted_below(base, k, id, lt));
                                         have ag1: Locals::Agree(c.locals, d1.locals, next) = λ t lt => sym(c.locals.read_same(d1.locals, t.id, t.kind, same_c(t.id, Nat::le_trans(Succ(t.id), next, base, lt, nb))));
@@ -857,13 +857,13 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         };
                                         have rp: (read_values(passed, d1.locals) = Some(cr.args)) = trans(read_values_agree(c.locals, d1.locals, next, ag1, passed, pbelow), cr.read);
                                         have rz: (read_values(zw, d1.locals) = Some(zvals(zw.len()))) = il_read_zeros(zw, d1.locals, λ t m => ⟨(il_words_from_mem(base, k, t, m)).left,
-                                            zd.right.right.left(t.id, il_listed_mem(typed_ids(zw), t.id, List::mem_map(zw, t, λ (u: Typed) => u.id, m)))⟩);
+                                            zd.right.right.left(t.id, il_listed_mem(typed_id_list(zw), t.id, List::mem_map(zw, t, λ (u: Typed) => u.id, m)))⟩);
                                         have rin: (read_values(passed ++ zw, d1.locals) = Some(cr.args ++ zvals(zw.len()))) = read_append(d1.locals, passed, zw, cr.args, zvals(zw.len()), rp, rz);
                                         have eins: (ins = params ++ zn.map(word_id)) = il_typed_same_eq(ins, params ++ zn.map(word_id), tS);
-                                        have dP: (Nat::distinct(typed_ids(params)) = True) = il_distinct_left(typed_ids(params), zn, dPZ);
+                                        have dP: (Nat::distinct(typed_id_list(params)) = True) = il_distinct_left(typed_id_list(params), zn, dPZ);
                                         have rpar: (read_values(params, c1.locals) = Some(cr.args)) = trans(sym(il_read_keep(l0, c1.locals, params, λ t m =>
                                                 l0.read_same(c1.locals, t.id, t.kind, z1.right.right.right(t.id,
-                                                    il_distinct_split(typed_ids(params), zn, dPZ, t.id, List::mem_map(params, t, λ (u: Typed) => u.id, m)))))),
+                                                    il_distinct_split(typed_id_list(params), zn, dPZ, t.id, List::mem_map(params, t, λ (u: Typed) => u.id, m)))))),
                                             il_read_bind(params, cr.args, Locals::empty(), l0, bind0, dP));
                                         have rzn: (read_values(zn.map(word_id), c1.locals) = Some(zvals((zn.map(word_id)).len()))) = il_read_zeros(zn.map(word_id), c1.locals, λ t m => {
                                             let mi = List::mem_map_inv(zn, word_id, t, m);
@@ -903,7 +903,7 @@ theorem inline_body_runs(params: List<Typed>, body: bytes_level::Body, res, pass
                                         have bindL: (bind_values(rets, words, c.locals) = Some(cr.locals)) = j(e_words, λ q _ => bind_values(rets, q, c.locals) = Some(cr.locals), cr.bound);
                                         have rres3: (read_values(res, lr.locals) = Some(words)) = j(lr.lands, λ q _ => read_values(res, q.locals) = Some(words), rres);
                                         have alike: (id: Nat) → id < next → cr.locals.Same(L3, id) = λ id lt => {
-                                            have eq: (bound_value(o.fst, lr.end.state, id) = bound_value(rets, words, id)) = match hr: typed_ids(rets).any_bit(λ (y: Nat) => y.same(id)) {
+                                            have eq: (bound_value(o.fst, lr.end.state, id) = bound_value(rets, words, id)) = match hr: typed_id_list(rets).any_bit(λ (y: Nat) => y.same(id)) {
                                                 False => trans(bound_absent(o.fst, lr.end.state, id, il_absent_got(rets, next, id, lt, hr, o.fst, aG)), sym(bound_absent(rets, words, id, hr))),
                                                 True => {
                                                     let an = il_any_nth(rets, id, hr);

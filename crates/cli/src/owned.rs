@@ -564,7 +564,7 @@ fn oc_guard(k: Nat) → CallGuards {
 fn oc_part(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::Place>, names: Nat) → List<Nat> {
     match r.scope() {
         None => [0],
-        Some(used) => match input_file(word_ports(placement::typed_ids(r.parameters)), parameter_registers()) {
+        Some(used) => match input_file(word_ports(typed_ids(r.parameters)), parameter_registers()) {
             None => [0],
             Some(file) => {
                 let saves = placement_saves(placement);

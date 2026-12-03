@@ -679,7 +679,7 @@ fn zeros(ts: List<Typed>) → Option<List<Instr>> {
 
 fn Nat::distinct(xs: List<Nat>) → Bool { match xs { Nil => True, Cons(x, rest) => !rest.any_bit(λ y => y.same(x)) && Nat::distinct(rest) } }
 
-fn typed_ids(ts: List<Typed>) → List<Nat> { ts.map(λ (t: Typed) => t.id) }
+fn typed_id_list(ts: List<Typed>) → List<Nat> { ts.map(λ (t: Typed) => t.id) }
 
 // The ids a leaf of zero words binds: each node a `Const(64, id, 0)`.
 fn zero_ids(is: List<Instr>) → Option<List<Nat>> {
@@ -771,8 +771,8 @@ fn body_past(t: Nat, b: bytes_level::Body) → Nat {
 // parameters and zeros none twice, the outputs none twice; the call's
 // arguments below `next`, its results none twice.
 fn inlines(params: List<Typed>, zn: List<Nat>, ins, outs, passed, rets: List<Typed>, next: Nat) → Bool {
-    typed_same(ins, params ++ zn.map(word_id)) && Nat::distinct(typed_ids(params) ++ zn) && Nat::distinct(typed_ids(outs)) &&
-        passed.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) && Nat::distinct(typed_ids(rets))
+    typed_same(ins, params ++ zn.map(word_id)) && Nat::distinct(typed_id_list(params) ++ zn) && Nat::distinct(typed_id_list(outs)) &&
+        passed.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) && Nat::distinct(typed_id_list(rets))
 }
 
 // Each result the routine answers, by its place: the output of its id, of
@@ -796,8 +796,8 @@ fn routes(outs, res, rets, got: List<Typed>) → Bool {
 // twice, every one below `next` a result of the call, and each answered
 // result routed (`routes`).
 fn outs_ok(outs, res, rets, got: List<Typed>, next: Nat) → Bool {
-    kinds_alike(got, outs) && Nat::distinct(typed_ids(got)) &&
-        got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_ids(rets).any_bit(λ (y: Nat) => y.same(t.id))) && routes(outs, res, rets, got)
+    kinds_alike(got, outs) && Nat::distinct(typed_id_list(got)) &&
+        got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_id_list(rets).any_bit(λ (y: Nat) => y.same(t.id))) && routes(outs, res, rets, got)
 }
 
 // A loop routine's body inlined at a call from `passed` into `rets`: its
