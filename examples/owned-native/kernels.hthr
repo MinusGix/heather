@@ -11,25 +11,63 @@ import bitvec;
 import loop;
 import owned;
 
-// Where the identifier starting at `start` ends: a lexer's scanner.
+// Where the identifier starting at `start` ends: a lexer's scanner, its
+// loop test of several comparisons under `&&`.
 owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
-    let mut end: u64 = n;
+    while i < n && 97 <= text.nth(i.toNat()).unwrap_or(0) && text.nth(i.toNat()).unwrap_or(0) <= 122 decreases (n - i).toNat() {
+        i := i + 1;
+    }
+    i
+}
+
+fn is_lower(b: u8) → Bool { 97 <= b && b <= 122 }
+
+// The same scanner leaving through `break`, its test a `Bool` helper under `!`.
+owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
+    let mut i: u64 = start;
     while i < n decreases (n - i).toNat() {
         let b = text.nth(i.toNat()).unwrap_or(0);
-        if b < 97 {
-            end := i;
-            i := n;
-        } else {
-            if 122 < b {
-                end := i;
-                i := n;
-            } else {
-                i := i + 1;
-            }
-        }
+        if !is_lower(b) { break; }
+        i := i + 1;
     }
-    end
+    i
+}
+
+// How many bytes of `text` are lower-case before the first that is not:
+// `for b in text` over the whole list, left by `break`.
+owned fn lower_prefix(text: List<u8>) → u64 {
+    let mut k: u64 = 0;
+    for b in text {
+        if !is_lower(b) { break; }
+        k := k + 1;
+    }
+    k
+}
+
+// A checksum of 64-bit words: `for x in xs`, wrapping at 64 bits.
+owned fn sum64(xs: List<u64>) → u64 {
+    let mut acc: u64 = 0;
+    for x in xs {
+        acc := acc + x;
+    }
+    acc
+}
+
+// `dst[i] += src[i]` over `u32` words, in place: each add settled back to
+// 32 bits, so it wraps at 2^32.
+owned fn add_into(dst: &mut List<u32>, src: List<u32>, n: u64) {
+    for i in 0..n {
+        let a = dst.nth(i.toNat()).unwrap_or(0);
+        let b = src.nth(i.toNat()).unwrap_or(0);
+        dst[i.toNat()] := a + b;
+    }
+}
+
+// The smaller of two `u32` words: a comparison of narrow parameters, which
+// the `.s` shim passes zero above 32 bits whatever the caller left there.
+owned fn min32(a, b: u32) → u32 {
+    if a < b { a } else { b }
 }
 
 // `dst[i] += src[i]` over `u64` words, in place.
@@ -90,6 +128,29 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
         acc := acc + xs.nth(i.toNat()).unwrap_or(0);
     }
     acc
+}
+
+// Sixteen words read and all live at once before they are added: placed,
+// but more than the registers the planner has, so it is refused with the
+// planner's report (bytes_level_refusal.hthr).
+owned fn wide16(xs: List<u64>) → u64 {
+    let a0 = xs.nth(0).unwrap_or(0);
+    let a1 = xs.nth(1).unwrap_or(0);
+    let a2 = xs.nth(2).unwrap_or(0);
+    let a3 = xs.nth(3).unwrap_or(0);
+    let a4 = xs.nth(4).unwrap_or(0);
+    let a5 = xs.nth(5).unwrap_or(0);
+    let a6 = xs.nth(6).unwrap_or(0);
+    let a7 = xs.nth(7).unwrap_or(0);
+    let a8 = xs.nth(8).unwrap_or(0);
+    let a9 = xs.nth(9).unwrap_or(0);
+    let a10 = xs.nth(10).unwrap_or(0);
+    let a11 = xs.nth(11).unwrap_or(0);
+    let a12 = xs.nth(12).unwrap_or(0);
+    let a13 = xs.nth(13).unwrap_or(0);
+    let a14 = xs.nth(14).unwrap_or(0);
+    let a15 = xs.nth(15).unwrap_or(0);
+    a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
 }
 
 // Checked but not placed: a `Nat` has no fixed width, so no register.

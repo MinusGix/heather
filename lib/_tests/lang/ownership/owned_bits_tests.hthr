@@ -1,0 +1,264 @@
+// Bitwise, shift and rotate kernels written with `owned fn`
+// (issues/ownership-bitwise-shift-prims.md): SHA-256's building blocks
+// (FIPS 180-4 §4.1.2), its message schedule over `&mut List<u32>`, and
+// byte scanners that mask. Each is reflected into `body::Func`, checked,
+// placed, run on `bytes_level::run` and lowered at the planner's plan, and
+// each agrees with `lib/std/crypto/sha2.hthr` where that says what it means.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import bitvec_rotate;
+import loop;
+import tactic;
+import owned;
+import sha2;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// A word answer, nothing in memory.
+fn answers(n: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(n)], x86_64_memory_contract::Heap(Nil, Nil, Nil), io0()))
+}
+
+// ---------------------------------------------------------------------------
+// 1. SHA-256's functions on `u32` (§4.1.2), spelled as `sha2.hthr` spells
+//    them: `&`, `.bxor`, `.complement()` (reflected as the xor with all
+//    ones), `.rotr(k)` (the shift pair and an or at 64 bits, settled to
+//    32) and `>>`.
+
+owned fn sha_ch(x, y, z: u32) → u32 {
+    (x & y).bxor(x.complement() & z)
+}
+
+owned fn sha_maj(x, y, z: u32) → u32 {
+    (x & y).bxor(x & z).bxor(y & z)
+}
+
+owned fn big_sigma0(x: u32) → u32 {
+    x.rotr(2).bxor(x.rotr(13)).bxor(x.rotr(22))
+}
+
+owned fn big_sigma1(x: u32) → u32 {
+    x.rotr(6).bxor(x.rotr(11)).bxor(x.rotr(25))
+}
+
+owned fn small_sigma0(x: u32) → u32 {
+    x.rotr(7).bxor(x.rotr(18)).bxor(x >> 3)
+}
+
+owned fn small_sigma1(x: u32) → u32 {
+    x.rotr(17).bxor(x.rotr(19)).bxor(x >> 10)
+}
+
+// They are the specification's (`Sha2::sha256()`'s counts).
+theorem ch_spec(x, y, z: u32): sha_ch(x, y, z) = x.ch(y, z) { refl }
+theorem maj_spec(x, y, z: u32): sha_maj(x, y, z) = x.maj(y, z) { refl }
+theorem sha256_counts(): Pair(Pair((Sha2::sha256()).big0, (Sha2::sha256()).big1), Pair((Sha2::sha256()).small0, (Sha2::sha256()).small1))
+    = Pair(Pair(Sha2Counts(2, 13, 22), Sha2Counts(6, 11, 25)), Pair(Sha2Counts(7, 18, 3), Sha2Counts(17, 19, 10))) { refl }
+theorem big_sigma0_spec(x: u32): big_sigma0(x) = Sha2Counts(2, 13, 22).big(x) { refl }
+theorem big_sigma1_spec(x: u32): big_sigma1(x) = Sha2Counts(6, 11, 25).big(x) { refl }
+theorem small_sigma0_spec(x: u32): small_sigma0(x) = Sha2Counts(7, 18, 3).small(x) { refl }
+theorem small_sigma1_spec(x: u32): small_sigma1(x) = Sha2Counts(17, 19, 10).small(x) { refl }
+
+theorem ch_checked(): owned::check_ok(sha_ch::schema, sha_ch::ir) = True { sha_ch::checked }
+theorem ch_placed(): owned::place_ok(sha_ch::schema, sha_ch::ir) = True { sha_ch::placed }
+theorem maj_checked(): owned::check_ok(sha_maj::schema, sha_maj::ir) = True { sha_maj::checked }
+theorem maj_placed(): owned::place_ok(sha_maj::schema, sha_maj::ir) = True { sha_maj::placed }
+theorem big_sigma0_checked(): owned::check_ok(big_sigma0::schema, big_sigma0::ir) = True { big_sigma0::checked }
+theorem big_sigma0_placed(): owned::place_ok(big_sigma0::schema, big_sigma0::ir) = True { big_sigma0::placed }
+theorem big_sigma1_checked(): owned::check_ok(big_sigma1::schema, big_sigma1::ir) = True { big_sigma1::checked }
+theorem big_sigma1_placed(): owned::place_ok(big_sigma1::schema, big_sigma1::ir) = True { big_sigma1::placed }
+theorem small_sigma0_checked(): owned::check_ok(small_sigma0::schema, small_sigma0::ir) = True { small_sigma0::checked }
+theorem small_sigma0_placed(): owned::place_ok(small_sigma0::schema, small_sigma0::ir) = True { small_sigma0::placed }
+theorem small_sigma1_checked(): owned::check_ok(small_sigma1::schema, small_sigma1::ir) = True { small_sigma1::checked }
+theorem small_sigma1_placed(): owned::place_ok(small_sigma1::schema, small_sigma1::ir) = True { small_sigma1::placed }
+
+// A rotation's reflection: one `Op`, its amount carried.
+theorem big_sigma0_ir(): big_sigma0::ir.body = Do(Stmt::Op(PRotr(2), Arg(0), Arg(0)), Do(Stmt::Op(PRotr(13), Arg(0), Arg(0)),
+    Do(Stmt::Op(PXor, Var::Loc(1), Var::Loc(0)), Do(Stmt::Op(PRotr(22), Arg(0), Arg(0)),
+    Do(Stmt::Op(PXor, Var::Loc(1), Var::Loc(0)), Ret([Var::Loc(0)])))))) { refl }
+
+// The first round of SHA-256 on its initial hash value, at the bytes
+// level: a = H0, b = H1, c = H2, e = H4, f = H5, g = H6. Each answer is the
+// specification's word, zero above bit 32.
+fn h0() → Nat { 0x6a09e667 }
+fn h1() → Nat { 0xbb67ae85 }
+fn h2() → Nat { 0x3c6ef372 }
+fn h4() → Nat { 0x510e527f }
+fn h5() → Nat { 0x9b05688c }
+fn h6() → Nat { 0x1f83d9ab }
+
+fn w32(n: Nat) → BitVec(32) { BitVec::ofNat(n) }
+
+theorem ch_runs(): runs(sha_ch::schema, [sha_ch::ir], λ _ => False, 8, [word(h4()), word(h5()), word(h6())], Nil) = answers(0x1f85c98c) { refl }
+theorem ch_value(): (w32(h4()).ch(w32(h5()), w32(h6()))).toNat() = 0x1f85c98c { refl }
+theorem maj_runs(): runs(sha_maj::schema, [sha_maj::ir], λ _ => False, 8, [word(h0()), word(h1()), word(h2())], Nil)
+    = answers((w32(h0()).maj(w32(h1()), w32(h2()))).toNat()) { refl }
+theorem maj_value(): (w32(h0()).maj(w32(h1()), w32(h2()))).toNat() = 0x3a6fe667 { refl }
+theorem big_sigma0_runs(): runs(big_sigma0::schema, [big_sigma0::ir], λ _ => False, 8, [word(h0())], Nil) = answers(0xce20b47e) { refl }
+theorem big_sigma0_value(): (Sha2Counts(2, 13, 22).big(w32(h0()))).toNat() = 0xce20b47e { refl }
+theorem big_sigma1_runs(): runs(big_sigma1::schema, [big_sigma1::ir], λ _ => False, 8, [word(h4())], Nil) = answers(0x3587272b) { refl }
+theorem big_sigma1_value(): (Sha2Counts(6, 11, 25).big(w32(h4()))).toNat() = 0x3587272b { refl }
+theorem small_sigma0_runs(): runs(small_sigma0::schema, [small_sigma0::ir], λ _ => False, 8, [word(0x61626380)], Nil)
+    = answers((Sha2Counts(7, 18, 3).small(w32(0x61626380))).toNat()) { refl }
+theorem small_sigma1_runs(): runs(small_sigma1::schema, [small_sigma1::ir], λ _ => False, 8, [word(0x18)], Nil)
+    = answers((Sha2Counts(17, 19, 10).small(w32(0x18))).toNat()) { refl }
+
+theorem ch_lowers(): lowers(sha_ch::schema, [sha_ch::ir]) = True { refl }
+theorem maj_lowers(): lowers(sha_maj::schema, [sha_maj::ir]) = True { refl }
+theorem big_sigma0_lowers(): lowers(big_sigma0::schema, [big_sigma0::ir]) = True { refl }
+theorem big_sigma1_lowers(): lowers(big_sigma1::schema, [big_sigma1::ir]) = True { refl }
+theorem small_sigma0_lowers(): lowers(small_sigma0::schema, [small_sigma0::ir]) = True { refl }
+theorem small_sigma1_lowers(): lowers(small_sigma1::schema, [small_sigma1::ir]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 2. The message schedule (§6.2.2 step 1), in place over `&mut List<u32>`:
+//    W(t) = σ1(W(t−2)) + W(t−7) + σ0(W(t−15)) + W(t−16), for t from 16 to
+//    `n`. The loop is lifted as a function of the program.
+
+owned fn schedule(w: &mut List<u32>, n: u64) {
+    for t in 16..n {
+        let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
+        let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
+        let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
+        let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
+        let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
+        let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+        w[t.toNat()] := s1 + w7 + s0 + w16;
+    }
+}
+
+theorem schedule_checked(): owned::check_prog_ok(schedule::schema, schedule::program, [True, True]) = True { schedule::checked }
+theorem schedule_placed(): owned::place_prog_ok(schedule::schema, schedule::program) = True { schedule::placed }
+
+// "abc"'s block (`sha2_tests.hthr`): its next two words are the
+// specification's W(16) and W(17).
+fn abc_block() → List<u32> { [0x61626380, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x18] }
+
+theorem schedule_spec(): schedule(abc_block() ++ [0, 0], 18).after = (Sha2::sha256()).extend(2, abc_block().rev()).rev() { refl }
+theorem schedule_words(): (Sha2::sha256()).extend(2, abc_block().rev()).rev() = abc_block() ++ [0x61626380, 0x000f0000] { refl }
+
+// One word of the schedule, the loop's body without its write: placed and
+// lowered. Its bytes-level run is not a `refl` within the kernel's fuel:
+// `bytes_level::run` keeps each id's word as a function of the width
+// over the ids it reads, so a deep chain of settled operations is evaluated
+// again at every read (issues/bytes-level-run-valuation-sharing.md); the
+// σ functions above, a third of it each, run.
+owned fn schedule_word(w: List<u32>, t: u64) → u32 {
+    let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
+    let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
+    let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
+    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
+    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
+    let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+    s1 + w7 + s0 + w16
+}
+
+theorem schedule_word_spec(): schedule_word(abc_block(), 16) = (Sha2::sha256()).next_word(abc_block().rev()) { refl }
+theorem schedule_word_checked(): owned::check_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::checked }
+theorem schedule_word_placed(): owned::place_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::placed }
+theorem schedule_word_lowers(): lowers(schedule_word::schema, [schedule_word::ir]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 3. Byte scanners that mask.
+//
+// UTF-8 code points: a byte starts one unless it is a continuation byte,
+// `10xxxxxx`, which its top two bits say (`b & 0xC0`).
+
+owned fn code_points(text: List<u8>, n: u64) → u64 {
+    let mut count: u64 = 0;
+    for i in 0..n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if 0 < (b & 192).bxor(128) {
+            count := count + 1;
+        }
+    }
+    count
+}
+
+// "aé€" : 61 | c3 a9 | e2 82 ac — three code points in six bytes.
+fn utf8_src() → List<u8> { [0x61, 0xc3, 0xa9, 0xe2, 0x82, 0xac] }
+
+theorem code_points_val(): code_points(utf8_src(), 6) = 3 { refl }
+theorem code_points_checked(): owned::check_prog_ok(code_points::schema, code_points::program, [True, True]) = True { code_points::checked }
+theorem code_points_placed(): owned::place_prog_ok(code_points::schema, code_points::program) = True { code_points::placed }
+theorem code_points_lowers(): lowers(code_points::schema, code_points::program) = True { refl }
+
+theorem code_points_runs():
+    runs(code_points::schema, code_points::program, λ _ => False, 8, [block(0), word(6), word(6)], [utf8_src()])
+    = Some(x86_64_call_contract::Answer([word(3)], x86_64_memory_contract::Heap([utf8_src()], Nil, Nil), io0())) { refl }
+
+// ASCII case folding in place (a loop of seven passes with four joins in
+// each wants more call fuel than eight): an upper-case letter gains bit 5
+// (`b | 0x20`); a byte's class is its high nibble (`b >> 4`), 4 or 5 for
+// `@`..`_`.
+
+owned fn fold_lower(text: &mut List<u8>, n: u64) {
+    for i in 0..n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        let hi = b >> 4;
+        if 3 < hi {
+            if hi < 6 {
+                if 64 < b {
+                    if b < 91 {
+                        text[i.toNat()] := b | 32;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "Hi, OK!" → "hi, ok!"
+fn hi_src() → List<u8> { [72, 105, 44, 32, 79, 75, 33] }
+fn hi_folded() → List<u8> { [104, 105, 44, 32, 111, 107, 33] }
+
+theorem fold_lower_val(): fold_lower(hi_src(), 7).after = hi_folded() { refl }
+theorem fold_lower_checked(): owned::check_prog_ok(fold_lower::schema, fold_lower::program, [True, True]) = True { fold_lower::checked }
+theorem fold_lower_placed(): owned::place_prog_ok(fold_lower::schema, fold_lower::program) = True { fold_lower::placed }
+theorem fold_lower_lowers(): lowers(fold_lower::schema, fold_lower::program) = True { refl }
+
+theorem fold_lower_runs():
+    runs(fold_lower::schema, fold_lower::program, λ b => b.same(0), 16, [block(0), word(7), word(7)], [hi_src()])
+    = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([hi_folded()], Nil, Nil), io0())) { refl }
+
+// ---------------------------------------------------------------------------
+// 4. Refusals: a shift's amount is an immediate, so a variable amount is
+//    refused by name (a follow-up: issues/ownership-bitwise-shift-prims.md).
+
+// expect-error: the amount of `shift_right` must be a constant
+owned fn bad_shift(x: u32, k: Nat) → u32 {
+    x >> k
+}

@@ -51,3 +51,40 @@ theorem ownership_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(t
     end_to_end_at<M>(tys, strs, w, pres, need, prim, reaches, fs, sl, laid, placement_sound(tys, strs, w, prim), check_sound(tys), pc, placed, hplace,
         placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks)
 }
+
+// ---------------------------------------------------------------------------
+// A program's specification, bundled
+
+// What `ownership_end_to_end` takes of a program besides its placement and
+// lowering: the level-2 program `prog_of_list` makes of its functions (the
+// world each function means, the preconditions, the measures, the histories
+// each reaches), the structures' laws and layouts, and the program checked
+// against them (`prog_checked`). A client that has these for a list of
+// functions has `EndToEnd` at every placement of them that lowers
+// (`spec_end_to_end`); `heather compile-owned`'s certificate states that at
+// the bytes it writes (crates/cli/src/owned.rs).
+record ProgSpec(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat → Bool) {
+    w: Callees(tys),
+    pres: Pres(tys),
+    need: Nat → Option<Need(tys)>,
+    reaches: Nat → List<Dyn(tys)> → List<Exchange> → Type,
+    laws: StrsLaws(tys, strs),
+    laid: Strs::Laid(tys, strs),
+    checked: prog_checked(tys, prog_of_list(tys, strs, fs, w, pres, need, prim, reaches)),
+}
+
+// The level-2 program a specification states.
+fn ProgSpec::prog(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat → Bool, self s: ProgSpec(tys, strs, fs, prim)) → verdict::Prog(tys) {
+    prog_of_list(tys, strs, fs, s.w, s.pres, s.need, prim, s.reaches)
+}
+
+// `ownership_end_to_end` from a specification.
+theorem spec_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat → Bool, s: ProgSpec(tys, strs, fs, prim),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, ProgSpec::prog(tys, strs, fs, prim, s), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    ownership_end_to_end<M>(tys, strs, s.w, s.pres, s.need, prim, s.reaches, fs, s.laws, s.laid, s.checked, placed, hplace, placement, program, lowered,
+        fetch, data, last, origin, stack, top, spans, blocks)
+}
