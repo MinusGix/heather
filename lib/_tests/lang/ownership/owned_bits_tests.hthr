@@ -175,14 +175,17 @@ theorem schedule_words(): (Sha2::sha256()).extend(2, abc_block().rev()).rev() = 
 // `bytes_level::run` keeps each id's word as a function of the width
 // over the ids it reads, so a deep chain of settled operations is evaluated
 // again at every read (issues/bytes-level-run-valuation-sharing.md); the
-// σ functions above, a third of it each, run.
+// σ functions above, a third of it each, run. Each `let` runs where it
+// stands, once (a binder the reflector reads), so each word is read next
+// to its use: four reads first would keep them all live across the σs,
+// which the kernel's `lowers` run pays for in fuel.
 owned fn schedule_word(w: List<u32>, t: u64) → u32 {
     let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
+    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
     let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
     let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
-    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
-    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
     let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
     s1 + w7 + s0 + w16
 }
 

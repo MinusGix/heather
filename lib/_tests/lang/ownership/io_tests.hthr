@@ -141,8 +141,9 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     while 0 < left decreases left.toNat() {
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k.eq_bit(1) {
-            let c = buf.nth(0).unwrap_or(0);
-            buf[0] := if c = 9 { 32 } else { c };
+            // A write in one arm and the buffer used after the `if`
+            // (issues/owned-conditional-write-then-use.md).
+            if buf.nth(0).unwrap_or(0) = 9 { buf[0] := 32; }
             let put = io::write(&mut w, 1, buf, 1);
             if put.eq_bit(1) {
                 left := left - 1;
@@ -168,12 +169,39 @@ theorem untab_runs(): returns(untab::schema, untab::program, 64, [block(0), word
     = Some(Returned([word(0)], [b(97), b(32), b(98)])) { refl }
 
 // ---------------------------------------------------------------------------
-// 4. A count tested by a proposition: the `if` sees through the call to its
-// pure answer (`io::answer`), which the reflector refuses
-// (issues/owned-io-if-prop-sees-pure-answer.md); `k.eq_bit(0)` is the test.
+// 4. A count tested by a proposition (`k = 0`, not `k.eq_bit(0)`): the
+// `let` is a binder the reflector reads once, so the test reads the call's
+// count, not `io::answer`, the pure reading's
+// (issues/owned-io-if-prop-sees-pure-answer.md).
 
-// expect-error: this reads `io::read`'s or `io::write`'s pure answer, not the call's
 owned fn empty_by_prop(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let k: u64 = io::read(&mut w, 0, &mut buf, 8);
     if k = 0 { 1 } else { 0 }
 }
+
+theorem empty_by_prop_checked(): owned::check_ok(empty_by_prop::schema, empty_by_prop::ir) = True { empty_by_prop::checked }
+theorem empty_by_prop_placed(): owned::place_ok(empty_by_prop::schema, empty_by_prop::ir) = True { empty_by_prop::placed }
+theorem empty_by_prop_some(): returns(empty_by_prop::schema, [empty_by_prop::ir], 16, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], piped())
+    = Some(Returned([word(0)], Nil)) { refl }
+theorem empty_by_prop_none(): returns(empty_by_prop::schema, [empty_by_prop::ir], 16, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], empty())
+    = Some(Returned([word(1)], Nil)) { refl }
+
+// The count read three times (a proposition, the write's count, the
+// answer) and the read run once: run twice, the second read would take
+// "!" and the write would echo it, its count 1.
+owned fn echo_count(w: &mut io::World, buf: &mut List<u8>) → u64 {
+    let k: u64 = io::read(&mut w, 0, &mut buf, 8);
+    if k = 0 {
+        0
+    } else {
+        let _ = io::write(&mut w, 1, buf, k);
+        k
+    }
+}
+
+theorem echo_count_checked(): owned::check_ok(echo_count::schema, echo_count::ir) = True { echo_count::checked }
+theorem echo_count_placed(): owned::place_ok(echo_count::schema, echo_count::ir) = True { echo_count::placed }
+theorem echo_count_runs(): returns(echo_count::schema, [echo_count::ir], 16, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], piped())
+    = Some(Returned([word(2)], [b(104), b(105)])) { refl }
+theorem echo_count_empty(): returns(echo_count::schema, [echo_count::ir], 16, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], empty())
+    = Some(Returned([word(0)], Nil)) { refl }

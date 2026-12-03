@@ -1052,12 +1052,13 @@ impl Lift<'_> {
         let args = |at: Span| -> Vec<Expr> {
             captures.iter().map(|(n, _)| var(n, at)).chain(vars.iter().map(|v| var(v, at))).chain(found(at)).collect()
         };
-        // The body runs before the condition's match, in SSA form, so the
-        // condition placed after its `let`s still reads the parameters (the
-        // `decreases` lowering deshadows on its own, `alpha::deshadow`). Hoisted
-        // above the match, the lets are what every arm sees; the `False` arm
-        // ignores them (the body is pure), and the match's equation is about
-        // the parameters, which the obligation compares.
+        // The body runs in the condition's `True` arm, in SSA form (the
+        // `decreases` lowering deshadows on its own, `alpha::deshadow`), and
+        // the match's equation is about the parameters, which the obligation
+        // compares. Not above the match: under a prefix generator the body's
+        // `let`s are kernel binders the reflector runs where they stand
+        // (`DynamicScope::let_redexes`), and a pass's `io::read` must not run
+        // when the test says the loop is done.
         let mut again = body.clone();
         let end = again.result.span;
         // The self-call by its base name: a member recurses under it, and a
@@ -1074,8 +1075,9 @@ impl Lift<'_> {
         }
         let telescope: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
         crate::alpha::ssa(&mut again, &telescope);
-        let next = std::mem::replace(&mut *again.result, var("", end));
-        *again.result = self.tested(cond, next, &|| state_of(span), span);
+        let pass = Expr { kind: ExprKind::Block(Box::new(again)), span: body.span };
+        let tested = self.tested(cond, pass, &|| state_of(span), span);
+        let again = Block { stmts: vec![], result: Box::new(tested), ons: vec![], span };
         self.parts.push(Part::Decl(Decl {
             kind: DeclKind::Fn,
             is_meta: false,
