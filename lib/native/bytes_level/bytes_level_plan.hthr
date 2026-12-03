@@ -237,6 +237,35 @@ fn plan_hard(b: Body) → List<Nat> {
     }
 }
 
+// Whether a body has a loop in it.
+fn Body::loops_in(self b: Body) → Bool {
+    match b {
+        Leaf(_) => False,
+        Seq(first, rest) => first.loops_in() || rest.loops_in(),
+        Branch(_, yes, no) => yes.loops_in() || no.loops_in(),
+        Call(_, _, _) => False,
+        Loop(_, _, _, _, _, _) => True,
+        Sys(_) => False,
+        Exit(_) => False,
+    }
+}
+
+// The ids read after a loop: a loop's exit leaves only its outputs known
+// (`plain_close`), so a constant folded before it is gone after, where a
+// register's value is stored to the frame and reloaded. No constant read
+// there is folded (`PlanCx::hard`).
+fn plan_loop_crossed(b: Body) → List<Nat> {
+    match b {
+        Leaf(_) => Nil,
+        Seq(first, rest) => plan_loop_crossed(first) ++ plan_loop_crossed(rest) ++ (match first.loops_in() { True => plan_reads(rest), False => Nil }),
+        Branch(_, yes, no) => plan_loop_crossed(yes) ++ plan_loop_crossed(no),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _, _, _) => plan_loop_crossed(inner),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
+    }
+}
+
 // Every read but a branch's or a loop's bit: what a folded comparison
 // cannot serve.
 fn plan_plain_reads(b: Body) → List<Nat> {
@@ -908,7 +937,7 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(whole)), reads_from(plan_plain_reads(whole) ++ outs));
+                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs));
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),

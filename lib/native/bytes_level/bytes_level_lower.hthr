@@ -2028,9 +2028,14 @@ fn keep_port(slot: Option<Held>) → List<Port> {
     }
 }
 
-fn sys_kept(file: File) → List<Port> { keep_port(file.at(Rax)) ++ (keep_port(file.at(Rcx)) ++ keep_port(file.at(R11))) }
-
+// As many as there are free spares: the rest is forgotten with what Linux
+// clobbers (`sys_after`), a value the planner reads after the call having
+// been stored to the frame before it (`top_whole`).
 fn sys_spares(file: File) → List<Gpr> { [R8, R9, R10].filter(λ (r: Gpr) => file.at(r).is_none()) }
+
+fn sys_kept(file: File) → List<Port> {
+    (keep_port(file.at(Rax)) ++ (keep_port(file.at(Rcx)) ++ keep_port(file.at(R11)))).take(sys_spares(file).len())
+}
 
 fn sys_entries(file: File, call: SysCall) → List<Port> { sys_kept(file) ++ ArgumentMove::ports(file.call_moves(call.words())) }
 
