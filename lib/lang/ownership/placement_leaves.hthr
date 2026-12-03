@@ -599,13 +599,43 @@ theorem op_lowers(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level
     j(sym(dw.proof), λ d _ => OpLowers(tys, strs, inj, h, b, op, d, dy), base)
 }
 
-// The 64-bit operation on two words zero-extended, read back at their
-// width, is the operation at the width (bitvec_resize.hthr).
-theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (Width::op(WBits(64), op, x.resize(64), y.resize(64))).resize(b) = Width::op(WBits(b), op, x, y) {
-    match op as λ o => (Width::op(WBits(64), o, x.resize(64), y.resize(64))).resize(b) = Width::op(WBits(b), o, x, y) {
+// The 64-bit word an operation's nodes leave at their top
+// (`Prim::nodes`): the operation at 64 bits, but for a rotation, the shift
+// pair at the word's width and their or.
+fn Prim::wide(self op: Prim, bits: Nat, x, y: BitVec(64)) → BitVec(64) {
+    match op {
+        PRotr(k) => x.shift_right(k).bor(x.shift_left(bits - k)),
+        PAdd => Width::op(WBits(64), op, x, y), PSub => Width::op(WBits(64), op, x, y), PMul => Width::op(WBits(64), op, x, y),
+        PAnd => Width::op(WBits(64), op, x, y), POr => Width::op(WBits(64), op, x, y), PXor => Width::op(WBits(64), op, x, y),
+        PShl(_) => Width::op(WBits(64), op, x, y), PShr(_) => Width::op(WBits(64), op, x, y),
+    }
+}
+
+// The 64-bit word on two words zero-extended, read back at their width, is
+// the operation at the width (bitvec_resize.hthr): an add, a subtract, a
+// product and a left shift are right in their low bits; an and, an or, an
+// xor and a right shift keep a zero-extended word zero-extended, so reading
+// it back is the round trip; a rotation is its shift pair, each half read
+// back, and an or read back is the or of what is.
+theorem op_settles(b: Nat, op: Prim, fits: b <= 64, x, y: BitVec(b)): (op.wide(b, x.resize(64), y.resize(64))).resize(b) = Width::op(WBits(b), op, x, y) {
+    let back = λ (z: BitVec(b)) => BitVec::resize_round_trip(b, 64, fits, z);
+    match op as λ o => (o.wide(b, x.resize(64), y.resize(64))).resize(b) = Width::op(WBits(b), o, x, y) {
         PAdd => BitVec::resize_add(b, 64, fits, x, y),
         PSub => BitVec::resize_sub(b, 64, fits, x, y),
         PMul => BitVec::resize_mul(b, 64, fits, x, y),
+        PAnd => trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_band(b, 64, fits, x, y)), back(x.band(y))),
+        POr => trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_bor(b, 64, fits, x, y)), back(x.bor(y))),
+        PXor => trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_bxor(b, 64, fits, x, y)), back(x.bxor(y))),
+        PShl(k) => BitVec::resize_shift_left(b, 64, fits, x, k),
+        PShr(k) => trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_shift_right(b, 64, fits, x, k)), back(x.shift_right(k))),
+        PRotr(k) => {
+            let hi: ((x.resize(64).shift_right(k)).resize(b) = x.shift_right(k)) =
+                trans(cong_fn(λ (z: BitVec(64)) => z.resize(b), BitVec::resize_shift_right(b, 64, fits, x, k)), back(x.shift_right(k)));
+            let lo: ((x.resize(64).shift_left(b - k)).resize(b) = x.shift_left(b - k)) = BitVec::resize_shift_left(b, 64, fits, x, b - k);
+            trans(BitVec::resize_bor_narrow(b, 64, fits, x.resize(64).shift_right(k), x.resize(64).shift_left(b - k)),
+                trans(cong_fn(λ (z: BitVec(b)) => z.bor((x.resize(64).shift_left(b - k)).resize(b)), hi),
+                    cong_fn(λ (z: BitVec(b)) => x.shift_right(k).bor(z), lo)))
+        },
     }
 }
 
@@ -626,6 +656,13 @@ theorem node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat):
         PMul => NodeRan(value := λ w => ws(w, ta).mul(ws(w, tb)), step := refl, at64 := refl),
         PAdd => NodeRan(value := λ w => ws(w, ta).add(ws(w, tb)), step := refl, at64 := refl),
         PSub => NodeRan(value := λ w => ws(w, ta).sub(ws(w, tb)), step := refl, at64 := refl),
+        PAnd => NodeRan(value := λ w => ws(w, ta).band(ws(w, tb)), step := refl, at64 := refl),
+        POr => NodeRan(value := λ w => ws(w, ta).bor(ws(w, tb)), step := refl, at64 := refl),
+        PXor => NodeRan(value := λ w => ws(w, ta).bxor(ws(w, tb)), step := refl, at64 := refl),
+        PShl(k) => NodeRan(value := λ w => ws(w, ta).shift_left(k), step := refl, at64 := refl),
+        PShr(k) => NodeRan(value := λ w => ws(w, ta).shift_right(k), step := refl, at64 := refl),
+        // Not what placement emits for a rotation (`Prim::nodes`).
+        PRotr(k) => NodeRan(value := λ w => ws(w, ta).rotr(k), step := refl, at64 := refl),
     }
 }
 
@@ -639,50 +676,127 @@ record OpRan(blocks: Blocks, c: Config, is: List<Instr>, next, out: Nat, r: BitV
     word: l2.word(out) = r,
 }
 
-// The node, then its settling: at 64 bits nothing, else the two `Resize`s,
-// which leave the node's word read at the width, zero-extended.
-theorem op_runs(blocks: Blocks, c: Config, op: Prim, b, next, ta, tb: Nat):
-    OpRan(blocks, c, Cons(Compute(op.node64(next, ta, tb)), settle(b, next, next + 1)), next, settled(b, next, next + 1),
-        (Width::op(WBits(64), op, c.locals.word(ta), c.locals.word(tb))).resize(b).resize(64))
+// One node: its output set, nothing under it touched.
+theorem one_node_runs(blocks: Blocks, c: Config, op: Prim, next, ta, tb: Nat):
+    OpRan(blocks, c, [Compute(op.node64(next, ta, tb))], next, next, Width::op(WBits(64), op, c.locals.word(ta), c.locals.word(tb)))
 {
     let nr = node_runs(blocks, c, op, next, ta, tb);
-    let r = Width::op(WBits(64), op, c.locals.word(ta), c.locals.word(tb));
-    let w1 = Valuation::set(c.locals.words, next, nr.value);
-    let c1 = Config(Locals(w1, c.locals.refs), c.memory, c.io);
-    let first: ((rest: List<Instr>) → (run_instrs(blocks, Cons(Compute(op.node64(next, ta, tb)), rest), c) = run_instrs(blocks, rest, c1))) =
-        λ rest => cong_fn(λ (q: Option<Config>) => q.and_then(λ (after: Config) => run_instrs(blocks, rest, after)), nr.step);
-    let a1: Locals::Agree(c.locals, c1.locals, next) = Locals::agree_set(c.locals, next, nr.value, next, Nat::le_refl(next));
-    let r1: (w1(64, next) = r) = trans(Valuation::set_here(c.locals.words, next, nr.value, 64), nr.at64);
-    match h64: b.same(64) as λ q => OpRan(blocks, c, Cons(Compute(op.node64(next, ta, tb)), match q { True => Nil, False => [Compute(Resize(64, b, next + 1, next)), Compute(Resize(b, 64, next + 1 + 1, next + 1))] }),
-            next, match q { True => next, False => next + 1 + 1 }, r.resize(b).resize(64)) {
+    OpRan(l2 := Locals(Valuation::set(c.locals.words, next, nr.value), c.locals.refs),
+        run := cong_fn(λ (q: Option<Config>) => q.and_then(λ (after: Config) => run_instrs(blocks, Nil, after)), nr.step),
+        agree := Locals::agree_set(c.locals, next, nr.value, next, Nat::le_refl(next)), past := Nat::le_refl(next),
+        word := trans(Valuation::set_here(c.locals.words, next, nr.value, 64), nr.at64))
+}
+
+// A rotation's three nodes: the shift right, the shift left, their or. The
+// second reads the operand after the first has set `next`, so the operand
+// must lie under it.
+theorem rotr_nodes_run(blocks: Blocks, c: Config, k, bits, next, ta: Nat, lt: ta < next):
+    OpRan(blocks, c, [Compute(LogicalShiftRight(64, next, ta, k)), Compute(ShiftLeft(64, next + 1, ta, bits - k)), Compute(BitOr(64, next + 1 + 1, next, next + 1))],
+        next, next + 1 + 1, c.locals.word(ta).shift_right(k).bor(c.locals.word(ta).shift_left(bits - k)))
+{
+    let ws = c.locals.words;
+    let v1 = λ (w: Nat) => ws(w, ta).shift_right(k);
+    let w1 = Valuation::set(ws, next, v1);
+    let v2 = λ (w: Nat) => w1(w, ta).shift_left(bits - k);
+    let w2 = Valuation::set(w1, next + 1, v2);
+    let v3 = λ (w: Nat) => w2(w, next).bor(w2(w, next + 1));
+    let w3 = Valuation::set(w2, next + 1 + 1, v3);
+    let l1 = Locals(w1, c.locals.refs);
+    let l2 = Locals(w2, c.locals.refs);
+    let l3 = Locals(w3, c.locals.refs);
+    let a1: Locals::Agree(c.locals, l1, next) = Locals::agree_set(c.locals, next, v1, next, Nat::le_refl(next));
+    let a2: Locals::Agree(l1, l2, next) = Locals::agree_set(l1, next + 1, v2, next, { omega });
+    let a3: Locals::Agree(l2, l3, next) = Locals::agree_set(l2, next + 1 + 1, v3, next, { omega });
+    let ta1: (w1(64, ta) = ws(64, ta)) = Valuation::set_other(ws, next, v1, 64, ta, λ e => { omega(lt, e) });
+    let at_next: (w2(64, next) = ws(64, ta).shift_right(k)) =
+        trans(Valuation::set_other(w1, next + 1, v2, 64, next, λ e => { omega(e) }), Valuation::set_here(ws, next, v1, 64));
+    let at_next1: (w2(64, next + 1) = ws(64, ta).shift_left(bits - k)) =
+        trans(Valuation::set_here(w1, next + 1, v2, 64), cong_fn(λ (z: BitVec(64)) => z.shift_left(bits - k), ta1));
+    OpRan(l2 := l3, run := refl,
+        agree := Locals::agree_trans(c.locals, l1, l3, next, a1, Locals::agree_trans(l1, l2, l3, next, a2, a3)),
+        past := Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
+        word := trans(Valuation::set_here(w2, next + 1 + 1, v3, 64),
+            trans(cong_fn(λ (z: BitVec(64)) => z.bor(w2(64, next + 1)), at_next), cong_fn(λ (z: BitVec(64)) => ws(64, ta).shift_right(k).bor(z), at_next1))))
+}
+
+// An operation's nodes: its top id, at or past `next`, holds `Prim::wide`.
+theorem nodes_run(blocks: Blocks, c: Config, op: Prim, bits, next, ta, tb: Nat, lt: ta < next):
+    OpRan(blocks, c, op.nodes(bits, next, ta, tb), next, op.top(next), op.wide(bits, c.locals.word(ta), c.locals.word(tb)))
+{
+    match op as λ o => OpRan(blocks, c, o.nodes(bits, next, ta, tb), next, o.top(next), o.wide(bits, c.locals.word(ta), c.locals.word(tb))) {
+        PRotr(k) => rotr_nodes_run(blocks, c, k, bits, next, ta, lt),
+        PAdd => one_node_runs(blocks, c, PAdd, next, ta, tb),
+        PSub => one_node_runs(blocks, c, PSub, next, ta, tb),
+        PMul => one_node_runs(blocks, c, PMul, next, ta, tb),
+        PAnd => one_node_runs(blocks, c, PAnd, next, ta, tb),
+        POr => one_node_runs(blocks, c, POr, next, ta, tb),
+        PXor => one_node_runs(blocks, c, PXor, next, ta, tb),
+        PShl(k) => one_node_runs(blocks, c, PShl(k), next, ta, tb),
+        PShr(k) => one_node_runs(blocks, c, PShr(k), next, ta, tb),
+    }
+}
+
+// Settling the word at `src` to `b` bits (`settle`): at 64 bits nothing,
+// else the two `Resize`s, which leave it read at the width, zero-extended.
+theorem settle_runs(blocks: Blocks, c: Config, b, src: Nat, r: BitVec(64), at: c.locals.word(src) = r):
+    OpRan(blocks, c, settle(b, src, src + 1), src, settled(b, src, src + 1), r.resize(b).resize(64))
+{
+    let ws = c.locals.words;
+    match h64: b.same(64) as λ q => OpRan(blocks, c, match q { True => Nil, False => [Compute(Resize(64, b, src + 1, src)), Compute(Resize(b, 64, src + 1 + 1, src + 1))] },
+            src, match q { True => src, False => src + 1 + 1 }, r.resize(b).resize(64)) {
         True => {
             let b64: (b = 64) = b.same_sound(64, h64);
             let back: (r = r.resize(b).resize(64)) = j(sym(b64), λ x _ => r = r.resize(x).resize(64),
                 sym(trans(BitVec::resize_self(64, r.resize(64)), BitVec::resize_self(64, r))));
-            OpRan(l2 := c1.locals, run := first(Nil), agree := a1, past := Nat::le_refl(next), word := trans(r1, back))
+            OpRan(l2 := c.locals, run := refl, agree := Locals::agree_refl(c.locals, src), past := Nat::le_refl(src), word := trans(at, back))
         },
         False => {
-            let v2 = λ (w: Nat) => BitVec::ofNat(w1(64, next).toNat(), n := w);
-            let w2 = Valuation::set(w1, next + 1, v2);
-            let v3 = λ (w: Nat) => BitVec::ofNat(w2(b, next + 1).toNat(), n := w);
-            let w3 = Valuation::set(w2, next + 1 + 1, v3);
-            let a2: Locals::Agree(c1.locals, Locals(w2, c.locals.refs), next) = Locals::agree_set(c1.locals, next + 1, v2, next, { omega });
-            let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next) = Locals::agree_set(Locals(w2, c.locals.refs), next + 1 + 1, v3, next, { omega });
-            let at3: (w3(64, next + 1 + 1) = BitVec::ofNat(w2(b, next + 1).toNat(), n := 64)) = Valuation::set_here(w2, next + 1 + 1, v3, 64);
-            let at2: (w2(b, next + 1) = BitVec::ofNat(w1(64, next).toNat(), n := b)) = Valuation::set_here(w1, next + 1, v2, b);
-            OpRan(l2 := Locals(w3, c.locals.refs), run := first([Compute(Resize(64, b, next + 1, next)), Compute(Resize(b, 64, next + 1 + 1, next + 1))]),
-                agree := Locals::agree_trans(c.locals, c1.locals, Locals(w3, c.locals.refs), next, a1,
-                    Locals::agree_trans(c1.locals, Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), next, a2, a3)),
-                past := Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
-                word := trans(at3, cong_fn(λ (z: BitVec(b)) => z.resize(64), trans(at2, cong_fn(λ (z: BitVec(64)) => z.resize(b), r1)))))
+            let v2 = λ (w: Nat) => BitVec::ofNat(ws(64, src).toNat(), n := w);
+            let w2 = Valuation::set(ws, src + 1, v2);
+            let v3 = λ (w: Nat) => BitVec::ofNat(w2(b, src + 1).toNat(), n := w);
+            let w3 = Valuation::set(w2, src + 1 + 1, v3);
+            let a2: Locals::Agree(c.locals, Locals(w2, c.locals.refs), src) = Locals::agree_set(c.locals, src + 1, v2, src, { omega });
+            let a3: Locals::Agree(Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), src) = Locals::agree_set(Locals(w2, c.locals.refs), src + 1 + 1, v3, src, { omega });
+            let at3: (w3(64, src + 1 + 1) = BitVec::ofNat(w2(b, src + 1).toNat(), n := 64)) = Valuation::set_here(w2, src + 1 + 1, v3, 64);
+            let at2: (w2(b, src + 1) = BitVec::ofNat(ws(64, src).toNat(), n := b)) = Valuation::set_here(ws, src + 1, v2, b);
+            OpRan(l2 := Locals(w3, c.locals.refs), run := refl,
+                agree := Locals::agree_trans(c.locals, Locals(w2, c.locals.refs), Locals(w3, c.locals.refs), src, a2, a3),
+                past := Nat::le_succ_r(src, src + 1, Nat::le_succ_r(src, src, Nat::le_refl(src))),
+                word := trans(at3, cong_fn(λ (z: BitVec(b)) => z.resize(64), trans(at2, cong_fn(λ (z: BitVec(64)) => z.resize(b), at)))))
         },
     }
+}
+
+// An operation's code (`op_code`): its nodes, then their top settled.
+theorem op_runs(blocks: Blocks, c: Config, op: Prim, b, next, ta, tb: Nat, lt: ta < next):
+    OpRan(blocks, c, op_code(op, b, next, ta, tb), next, op_id(op, b, next), (op.wide(b, c.locals.word(ta), c.locals.word(tb))).resize(b).resize(64))
+{
+    let nr = nodes_run(blocks, c, op, b, next, ta, tb, lt);
+    let c1 = Config(nr.l2, c.memory, c.io);
+    let sr = settle_runs(blocks, c1, b, op.top(next), op.wide(b, c.locals.word(ta), c.locals.word(tb)), nr.word);
+    OpRan(l2 := sr.l2, run := run_then(blocks, op.nodes(b, next, ta, tb), settle(b, op.top(next), op.top(next) + 1), c, c1, Config(sr.l2, c.memory, c.io), nr.run, sr.run),
+        agree := Locals::agree_trans(c.locals, nr.l2, sr.l2, next, nr.agree, agree_mono(nr.l2, sr.l2, next, op.top(next), sr.agree, nr.past)),
+        past := Nat::le_trans(next, op.top(next), op_id(op, b, next), nr.past, sr.past), word := sr.word)
+}
+
+// A word slot's id.
+theorem word_mem(s: PSlot, t: Typed, w: s.word() = Some(t)): Mem(t, s.ids) {
+    (match s.ids as λ ids => (match ids { Cons(t0, rest) => match rest { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }, Nil => None }) = Some(t) → Mem(t, ids) {
+        Nil => λ never => absurd(never),
+        Cons(t0, rest) => λ g => (match rest as λ r => (match r { Nil => match t0.kind { WordKind => Some(t0), RefKind => None }, Cons(_, _) => None }) = Some(t) → Mem(t, Cons(t0, r)) {
+            Cons(_, _) => λ never => absurd(never),
+            Nil => λ g2 => (match t0.kind as λ kd => (match kd { WordKind => Some(t0), RefKind => None }) = Some(t) → Mem(t, [t0]) {
+                RefKind => λ never => absurd(never),
+                WordKind => λ g3 => Inl(sym(Option::some_inj(t0, t, g3))),
+            })(g2),
+        })(g),
+    })(w)
 }
 
 theorem op_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, op: Prim, a, b: Var, e: PEnv, next: Nat,
     sa, sb: PSlot, ga: e.get(a) = Some(sa), gb: e.get(b) = Some(sb), ta, tb: Typed, wa: sa.word() = Some(ta), wb: sb.word() = Some(tb),
     bits, s: Nat, sz: (WBits(bits)).size() = Some(s), fits: bits <= 64, ca: sa.code = SWord(WBits(bits)), cb: sb.code = SWord(WBits(bits))):
-    LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, op_out(e, WBits(bits), op.node64(next, ta.id, tb.id), next))
+    LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, op_out(e, WBits(bits), op, ta.id, tb.id, next))
 {
     λ act inj m c rel => {
         let isa = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, ga);
@@ -695,13 +809,14 @@ theorem op_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Cal
         let vb: (Mach::val(tys, strs, m, b) = Some(dy)) = cong_fn(λ (v: level2::Value(tys)) => Value::get(tys, strs, m.heap, v, Nil), wsb.plain);
         let r = Dyn::words<Dyn(tys)>(tys, dx, dy, op_fn(tys, op));
         let ol = op_lowers(tys, strs, inj, m.heap, bits, s, sz, op, dx, dy, trans(wsa.code, ca), trans(wsb.code, cb));
-        let out = settled(bits, next, next + 1);
-        let orun = op_runs(blocks, c, op, bits, next, ta.id, tb.id);
+        let out = op_id(op, bits, next);
+        let lt: (ta.id < next) = slot_below(e, next, rel.below, a, sa, ga, ta, word_mem(sa, ta, wa));
+        let orun = op_runs(blocks, c, op, bits, next, ta.id, tb.id, lt);
         let xa: (c.locals.word(ta.id) = ol.x.resize(64)) = trans(wsa.word, ol.vx);
         let yb: (c.locals.word(tb.id) = ol.y.resize(64)) = trans(wsb.word, ol.vy);
-        let wide: (Width::op(WBits(64), op, c.locals.word(ta.id), c.locals.word(tb.id)) = Width::op(WBits(64), op, ol.x.resize(64), ol.y.resize(64))) =
-            trans(cong_fn(λ (z: BitVec(64)) => Width::op(WBits(64), op, z, c.locals.word(tb.id)), xa), cong_fn(λ (z: BitVec(64)) => Width::op(WBits(64), op, ol.x.resize(64), z), yb));
-        let settles: ((Width::op(WBits(64), op, c.locals.word(ta.id), c.locals.word(tb.id))).resize(bits).resize(64) = (Width::op(WBits(bits), op, ol.x, ol.y)).resize(64)) =
+        let wide: (op.wide(bits, c.locals.word(ta.id), c.locals.word(tb.id)) = op.wide(bits, ol.x.resize(64), ol.y.resize(64))) =
+            trans(cong_fn(λ (z: BitVec(64)) => op.wide(bits, z, c.locals.word(tb.id)), xa), cong_fn(λ (z: BitVec(64)) => op.wide(bits, ol.x.resize(64), z), yb));
+        let settles: ((op.wide(bits, c.locals.word(ta.id), c.locals.word(tb.id))).resize(bits).resize(64) = (Width::op(WBits(bits), op, ol.x, ol.y)).resize(64)) =
             cong_fn(λ (z: BitVec(bits)) => z.resize(64), trans(cong_fn(λ (z: BitVec(64)) => z.resize(bits), wide), op_settles(bits, op, fits, ol.x, ol.y)));
         let rv: (read_values([word_id(out)], orun.l2) = Some([x86_64_call_contract::Word((Width::op(WBits(bits), op, ol.x, ol.y)).resize(64))])) =
             cong_fn(λ (y: BitVec(64)) => Some([x86_64_call_contract::Word(y)]), trans(orun.word, settles));
@@ -738,7 +853,7 @@ theorem size_le64(b, s: Nat, si: SizeIs(b, s)): b <= 64 {
 theorem op_found(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, op: Prim, a, b: Var, e: PEnv, next: Nat, o: SOut,
     sa, sb: PSlot, ga: e.get(a) = Some(sa), gb: e.get(b) = Some(sb), w: Width, ca: sa.code = SWord(w), s: Nat, sized: w.size() = Some(s),
     ta, tb: Typed, wa: sa.word() = Some(ta), wb: sb.word() = Some(tb), same: sb.code.same(sa.code) = True,
-    oe: Some(op_out(e, w, op.node64(next, ta.id, tb.id), next)) = Some(o)): LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, o)
+    oe: Some(op_out(e, w, op, ta.id, tb.id, next)) = Some(o)): LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, o)
 {
     let sc = Width::size_cases(w, s, sized);
     let bits = sc.witness;
@@ -747,13 +862,13 @@ theorem op_found(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
     let ca2: (sa.code = SWord(WBits(bits))) = trans(ca, cong_fn(λ (x: Width) => SWord(x), wb2));
     let cb2: (sb.code = SWord(WBits(bits))) = trans(Shape::same_eq(sb.code, sa.code, same), ca2);
     let g = op_goal(tys, strs, fns, call, blocks, op, a, b, e, next, sa, sb, ga, gb, ta, tb, wa, wb, bits, s, sz, size_le64(bits, s, sc.proof.right), ca2, cb2);
-    let g2 = j(sym(wb2), λ x _ => LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, op_out(e, x, op.node64(next, ta.id, tb.id), next)), g);
-    j(Option::some_inj(op_out(e, w, op.node64(next, ta.id, tb.id), next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, o2), g2)
+    let g2 = j(sym(wb2), λ x _ => LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, op_out(e, x, op, ta.id, tb.id, next)), g);
+    j(Option::some_inj(op_out(e, w, op, ta.id, tb.id, next), o, oe), λ o2 _ => LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, o2), g2)
 }
 
 // `place`'s `Op`, its tests one by one (`PEnv::op`).
 fn op_t5(e: PEnv, op: Prim, sa, sb: PSlot, w: Width, ta, tb: Typed, next: Nat) → Option<SOut> {
-    match sb.code.same(sa.code) { False => None, True => Some(op_out(e, w, op.node64(next, ta.id, tb.id), next)) }
+    match sb.code.same(sa.code) { False => None, True => Some(op_out(e, w, op, ta.id, tb.id, next)) }
 }
 fn op_t4(e: PEnv, op: Prim, sa, sb: PSlot, w: Width, ta: Typed, next: Nat) → Option<SOut> { match sb.word() { None => None, Some(tb) => op_t5(e, op, sa, sb, w, ta, tb, next) } }
 fn op_t3(e: PEnv, op: Prim, sa, sb: PSlot, w: Width, next: Nat) → Option<SOut> { match sa.word() { None => None, Some(ta) => op_t4(e, op, sa, sb, w, ta, next) } }
@@ -778,7 +893,7 @@ theorem stage_op(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), la
                             Some(ta) => (match wb: sb.word() as λ q => (match q as λ _ => Option<SOut> { None => None, Some(tb) => op_t5(e, op, sa, sb, w, ta, tb, next) }) = Some(o) → G {
                                 None => λ never => absurd(never),
                                 Some(tb) => (match hsame: sb.code.same(sa.code) as λ q => (match q as λ _ => Option<SOut> {
-                                        False => None, True => Some(op_out(e, w, op.node64(next, ta.id, tb.id), next)) }) = Some(o) → G {
+                                        False => None, True => Some(op_out(e, w, op, ta.id, tb.id, next)) }) = Some(o) → G {
                                     False => λ never => absurd(never),
                                     True => λ oe => op_found(tys, strs, fns, call, blocks, op, a, b, e, next, o, sa, sb, ga, gb, w, ca, s, hz, ta, tb, wa, wb, hsame, oe),
                                 }),

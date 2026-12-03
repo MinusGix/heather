@@ -1,11 +1,11 @@
 ---
 title: owned fn / body: bitwise and shift operations (&, |, ^, <<, >>, rotate) for SHA-256 and byte scanners
-status: open
+status: closed
 labels: [ownership,placement,native]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 `body.hthr`'s `Prim` has `PAdd`, `PSub` and `PMul` only, so an `owned fn`
@@ -44,3 +44,7 @@ compares the 64-bit views, zero-extended), and so are narrow `+ - *` since
 - **[[placement-narrow-word-arithmetic]]** owns the settling of a narrow
   operation (`settle`, `op_settles`). Assumed here: only that a new `Prim`
   enters as one more case of `Prim::node64` and `op_settles`.
+
+## Log
+
+- 2026-12-03: Done. `Prim` has `PAnd`, `POr`, `PXor`, `PShl(k)`, `PShr(k)`, `PRotr(k)`; a shift or rotation reads its first operand alone (the reflector passes the word twice) and its amount is an immediate. Meaning (`body.hthr`): `BitVec::prim` at `WBits(_)`; at `WNat`, which no surface spelling reaches and placement refuses, `Nat::prim` (a fuelled bitwise fold, `x * 2^k`, `x / 2^k`). Reflector (`owned.hthr`): `&`, `|`, `bxor`, `<<`, `>>`, `rotr`, `rotl` (as `rotr(n − k)`, refused past the width), and `complement` (the xor with an all-ones literal); a variable amount is refused by name ([[ownership-variable-shift-amount]]). `checker_diag`'s `op_str` spells them. Placement: one 64-bit node settled like an add for and/or/xor/shifts; a rotation is FIPS 180-4's shift pair at the word's width and an or, at 64 bits (`Prim::nodes`, `Prim::top`), then settled: the lowering has no rotate and a narrow rotation is not one of its 64-bit view. Proofs: `op_settles` is stated over `Prim::wide` (the 64-bit word the nodes leave) and gains a case per prim, the rotation through the new `BitVec::low_bits_bor` / `resize_bor_narrow`; `op_runs` is `nodes_run` (one node, or `rotr_nodes_run`, which needs the operand below `next`: `slot_below`) then `settle_runs`; `OpBinds` and `place_complete` take `op_id`. `placement_sound`, `ownership_end_to_end` and `place_complete` report no axioms. Found on the way: a literal's word was `n % 2^bits`, which the kernel runs linearly in `n` ([[nat-divmod-literal-unary]]); placement now spells it `lit_word` (`BitVec::ofNat(n).toNat()`). Dogfood (`lib/_tests/lang/ownership/owned_bits_tests.hthr`): Ch, Maj, Σ0, Σ1, σ0, σ1 as `owned fn`s, each equal to `sha2.hthr`'s by `refl`, checked, placed, run on the bytes level against the specification's words for round one, and lowered; `compile-owned` certifies them and their ELFs answer the same. The message schedule over `&mut List<u32>` is checked, placed and equal to `Sha2::extend` on "abc"; natively it gives W(16)..W(63) of "abc" exactly; its bytes-level `refl` run and its certificate are out of kernel fuel ([[bytes-level-run-valuation-sharing]], [[compile-owned-loop-certificate-fuel]]). Byte scanners: a UTF-8 code point counter (`b & 0xC0`) and an in-place ASCII case folder (`b >> 4`, `b | 0x20`), placed, run and lowered. Raw-IR tests in `placement_tests.hthr` (every width, the rotation's nodes, a u8 rotation that is not the 64-bit one's low byte).
