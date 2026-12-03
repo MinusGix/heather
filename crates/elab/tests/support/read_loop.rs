@@ -18,6 +18,7 @@ pub const READ_LOOP: &[(&str, &str)] = &[
     ("linux_calls", include_str!("../../../../lib/std/os/linux/linux_calls.hthr")),
     ("linux_x86_64_entry", include_str!("../../../../lib/std/os/linux/linux_x86_64_entry.hthr")),
     ("x86_64_store", include_str!("../../../../lib/std/arch/x86_64/x86_64_store.hthr")),
+    ("result", include_str!("../../../../lib/std/core/result.hthr")),
     ("dec_set", include_str!("../../../../lib/std/data/set/dec_set.hthr")),
     ("span_set", include_str!("../../../../lib/std/data/set/span_set.hthr")),
     ("memory", include_str!("../../../../lib/std/machine/memory.hthr")),

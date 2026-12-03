@@ -64,7 +64,7 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   `if h: P { Some(f(args, h)) } else { None }` (`Option::checked`). It
   composes with postfix `?`, which in a function returning an `Option`
   propagates `None` (`let v = xs.at?(i)?;`), and in one returning a `Result`
-  goes through `.ok_or(e)?`. `f(args, ?)` is not this: `?` in an argument
+  goes through `.ok_or(e)?` (`import option_result`). `f(args, ?)` is not this: `?` in an argument
   is a goal hole.
 - **Opaque local (`have`):** `have h: T = e;` lowers to a β-redex so `e` is not
   duplicated into every use. Use for reused proofs instead of `let`.

@@ -2,7 +2,6 @@
 
 import logic;
 import bool;
-import result;
 
 inductive Option<A> { None, Some(v: A) }
 
@@ -115,10 +114,4 @@ theorem Option::and_then_ext<A, B>(o: Option<A>, f, g: A → Option<B>, same: (v
 // (`if h: P { Some(f(h)) } else { None }`).
 fn Option::checked<P: Decide, T>(f: P → T) → Option<T> {
     if h: P { Some(f(h)) } else { None }
-}
-
-// The `Option` as a `Result`, `None` becoming the error `e`: how a checked
-// call propagates in a function returning a `Result`, `xs.at?(i).ok_or(e)?`.
-fn Option::ok_or<A, E>(self o: Option<A>, e: E) → Result<A, E> {
-    match o { None => Err(e), Some(v) => Ok(v) }
 }

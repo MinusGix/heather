@@ -8,7 +8,7 @@
 // a `Result`; and refusals (docs/testing-generated-terms.md). Tests, not
 // library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
-import logic; import bool; import nat; import list; import option; import result;
+import logic; import bool; import nat; import list; import option; import result; import option_result;
 
 fn safe_div(a, b: Nat, h: 0 < b) → Nat { a / b }
 
