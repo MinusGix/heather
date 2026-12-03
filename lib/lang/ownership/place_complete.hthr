@@ -853,7 +853,11 @@ fn Stmt::codes_by(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             SNamed(k) => match strs(k).kind { Sequence(q) => cd(n).is_word() && cd(v).same(q.elem), Opaque => False, Record(_) => False },
         },
         Call(g, xs, n) => Shape::same_list(xs.map(cd), (sigs(g)).param_codes()) && n.same((body::Sig::ret_codes(sigs(g))).len()),
-        Death(_) => True,
+        Death(_) => True,        Sys(op) => match op {
+            SRead(fd, buf, n) => cd(fd).same(SWord(WBits(64))) && Shape::is_seq(tys, strs, cd(buf)) && cd(n).same(SWord(WBits(64))),
+            SWrite(fd, buf, n) => cd(fd).same(SWord(WBits(64))) && Shape::is_seq(tys, strs, cd(buf)) && cd(n).same(SWord(WBits(64))),
+            SExit(status) => cd(status).same(SWord(WBits(64))),
+        },
     }
 }
 
@@ -870,7 +874,7 @@ fn Stmt::pushes_by(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat 
         Take(p) => [(Shape::steps_ok(tys, strs, p.steps, cd(p.root))).unwrap_or(SWord(WNat))],
         Fresh(c, _, _) => [c],
         Call(g, _, _) => body::Sig::ret_codes(sigs(g)),
-        Death(_) => Nil,
+        Death(_) => Nil,        Sys(_) => [SWord(WBits(64))],
     }
 }
 
@@ -1940,6 +1944,7 @@ theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         View(p, md) => λ f _ => pc_st_view(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, md, f),
         Take(p) => λ f _ => pc_st_take(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, p.root, p.steps, f),
         Stmt::Fresh(_, _, _) => λ never _ => absurd(never),
+        Stmt::Sys(_) => λ never _ => absurd(never),
         Stmt::Call(g, xs, n) => λ f c => pc_st_call(tys, strs, sigs, prim, sig, e, ce, rel, cs, next, g, xs, n, f, c),
         Death(_) => λ f _ => {
             let ec: (Nil<Shape> = cs) = Option::some_inj(Nil<Shape>, cs, f);
@@ -2368,6 +2373,7 @@ theorem pc_push_eq(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
             False => λ f => sym(Option::some_inj(body::Sig::ret_codes(sigs(g)), cs, f)),
         },
         Death(_) => λ f => sym(Option::some_inj(Nil<Shape>, cs, f)),
+        Stmt::Sys(_) => λ never => absurd(never),
     })(hf)
 }
 
@@ -4151,6 +4157,8 @@ theorem pc_v_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
         Stmt::Fresh(c, n, v) => λ h2 => pc_v_fresh(tys, strs, sigs, prim, mo, s, wf, nx, c, n, v, h2),
         Stmt::Call(g, xs, n) => λ h2 => pc_v_call(tys, strs, sigs, prim, mo, s, wf, nx, g, xs, n, h2),
         Death(p) => λ h2 => pc_v_death(tys, strs, sigs, prim, mo, s, wf, nx, p.root, p.steps, h2),
+        Stmt::Sys(op) => λ h2 => j(sym(SysOp::verdict_st(op, tys, strs, sigs, prim, mo, s, nx, h2)), λ t _ => Grows(s, t, [SWord(WBits(64))]),
+            pc_next_push(s, s, SWord(WBits(64)), KPlain, Nil, checker::Next(s.push(CVar(SWord(WBits(64)), KPlain)), Nil), refl, pc_grows_refl(s, wf))),
     })(h)
 }
 
@@ -4159,11 +4167,16 @@ theorem pc_code_ok_by(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, s: 
     match st {
         Op(_, _, _) => refl, Stmt::Lit(_, _) => refl, Stmt::Read(_) => refl, Stmt::Write(_, _) => refl, Stmt::Back(_, _) => refl, Stmt::Len(_, _) => refl,
         View(_, _) => refl, Take(_) => refl, Stmt::Fresh(_, _, _) => refl, Stmt::Call(_, _, _) => refl, Death(_) => refl,
+        Stmt::Sys(op) => match op { SRead(_, _, _) => refl, SWrite(_, _, _) => refl, SExit(_) => refl },
     }
 }
 
 theorem pc_cong2<A, B, C>(f: A → B → C, {a1, a2: A}, {b1, b2: B}, e1: a1 = a2, e2: b1 = b2): f(a1, b1) = f(a2, b2) {
     j(e1, λ x _ => f(a1, b1) = f(x, b2), j(e2, λ y _ => f(a1, b1) = f(a1, y), refl))
+}
+
+theorem pc_cong3<A, B, C, D>(f: A → B → C → D, {a1, a2: A}, {b1, b2: B}, {c1, c2: C}, e1: a1 = a2, e2: b1 = b2, e3: c1 = c2): f(a1, b1, c1) = f(a2, b2, c2) {
+    j(e1, λ x _ => f(a1, b1, c1) = f(x, b2, c2), j(e2, λ y _ => f(a1, b1, c1) = f(a1, y, c2), j(e3, λ z _ => f(a1, b1, c1) = f(a1, b1, z), refl)))
 }
 
 theorem pc_codes_by_ext(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, cd1, cd2: Var → Shape, e: (x: Var) → cd1(x) = cd2(x), st: Stmt):
@@ -4184,6 +4197,11 @@ theorem pc_codes_by_ext(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, c
         }, e(n), e(v)),
         Stmt::Call(g, xs, n) => cong_fn(λ (l: List<Shape>) => Shape::same_list(l, (sigs(g)).param_codes()) && n.same((body::Sig::ret_codes(sigs(g))).len()), List::map_ext(xs, cd1, cd2, e)),
         Death(_) => refl,
+        Stmt::Sys(op) => match op {
+            SRead(fd, buf, n) => pc_cong3(λ (a: Shape) (b: Shape) (c: Shape) => a.same(SWord(WBits(64))) && Shape::is_seq(tys, strs, b) && c.same(SWord(WBits(64))), e(fd), e(buf), e(n)),
+            SWrite(fd, buf, n) => pc_cong3(λ (a: Shape) (b: Shape) (c: Shape) => a.same(SWord(WBits(64))) && Shape::is_seq(tys, strs, b) && c.same(SWord(WBits(64))), e(fd), e(buf), e(n)),
+            SExit(st) => cong_fn(λ (a: Shape) => a.same(SWord(WBits(64))), e(st)),
+        },
     }
 }
 
@@ -4202,6 +4220,7 @@ theorem pc_pushes_ext(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, cd1
         Stmt::Fresh(_, _, _) => refl,
         Stmt::Call(_, _, _) => refl,
         Death(_) => refl,
+        Stmt::Sys(_) => refl,
     }
 }
 

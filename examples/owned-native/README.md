@@ -43,3 +43,17 @@ three length words it only carries are dropped, so it takes six
 (lib/lang/ownership/placement_trim.hthr). `axpy` and `scale_add` compile,
 but their certificates are past the kernel's budget for one `refl`, so
 they need `--no-certify` for now (issues/compile-owned-certificate-fuel.md).
+
+`filters.hthr` holds Linux filters that read real standard input and write
+real standard output (`io::read`, `io::write`, `io::exit`;
+`docs/native/owned-native-cli.md` §6): `echo_once`, `cat` and `untab`.
+
+```sh
+heather compile-owned examples/owned-native/filters.hthr cat --elf cat \
+    --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+printf 'a\tb\n' | ./cat
+```
+
+`echo_once` is certified; the looping filters are built `--no-certify`
+until their certificates fit the kernel's budget
+(issues/compile-owned-certificate-fuel.md).

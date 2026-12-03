@@ -219,6 +219,45 @@ reserved status 139 (`Site::SpentAt`) in a world whose history is a prefix of on
   rsum`: `rsum(10)` exits 55 within its budget, stops spent (139) at 200 bytes, and is refused
   statically at 16 (it needs 120). `--deep` is a probe translation (FunctionIR's levels erased).
 
+### 3.4 Linux I/O: world statements (`io.hthr`)
+
+An `owned fn` reads standard input and writes standard output through `io::read`, `io::write` and
+`io::exit` (lib/lang/ownership/io.hthr), each a **world statement** `Stmt::Sys(SysOp)` of the IR
+(`SRead(fd, buf, n)`, `SWrite(fd, buf, n)`, `SExit(status)`; its one value the answer word):
+
+- **Surface.** `io::read(&mut w, fd, &mut buf, n)`, `io::write(&mut w, fd, buf, n)`,
+  `io::exit(&mut w, status)`, every word a `u64` and the buffer a `List<u8>`. The world `w: &mut
+  io::World` is a capability threaded through each call, so two equal calls are two terms and an
+  unused answer is not dropped (the reflector sees `let`s substituted,
+  `issues/owned-reflector-let-sharing.md`); it reflects each call once, keyed by its text. `World` is
+  a byte sequence, an empty buffer at run time, because a lifted loop cannot carry a `&mut` word
+  (`issues/owned-mut-word-loop-state.md`). A count is tested with a `Bool` (`k.eq_bit(0)`): an `if` on
+  a proposition sees the call's pure answer, which the reflector refuses
+  (`issues/owned-io-if-prop-sees-pure-answer.md`).
+- **Checking.** A read's buffer is an exclusive loan (written), a write's a shared one (read);
+  `SysOp::verdict` and `sys_sound` (sound_call.hthr) carry it through `check_sound`, still axiom-free.
+- **Meaning.** The pure meaning gives a world statement the word zero, and level 2 (run.hthr) stops
+  at one (`Going(m.io)`), so `SafeAt` never sees the I/O; measured functions refuse world statements,
+  while an `owned fn`'s program measures nothing, so every function of it may do I/O.
+- **Placement.** placement.hthr places a world statement as the bytes level's `SysCall::Read` /
+  `SysCall::Write` / `Exit`, the count cut to the buffer's length first (`UnsignedLessThan` and a
+  `Branch`), so every window lies in its buffer; `placement_sound` and `ownership_end_to_end` stay
+  axiom-free. `place_complete`'s fragment leaves world statements out (`place_why` fault 12 where a
+  word is not a `u64` or the buffer not bytes). The register planner keeps values that cross a system
+  call out of the registers it touches and its spares (R8–R10).
+- **What is proved.** The bytes level runs a world statement against an `Io`; nothing ties
+  `io::read`'s pure body to the compiled program's I/O (`issues/owned-io-level2-world.md`). A
+  compiled I/O program's guarantee is its `compile-owned` certificate
+  (docs/native/owned-native-cli.md §6); a looping filter's certificate is past the kernel's budget
+  today (`issues/compile-owned-certificate-fuel.md`).
+- **Programs.** examples/owned-native/filters.hthr (`echo_once`, `cat`, `untab`), run as ELFs on
+  real pipes by crates/cli/tests/native_owned.rs, and lib/_tests/lang/ownership/io_tests.hthr (the
+  same at the bytes level against `World::piped`). Not yet: a `&mut` helper called once per use of its result
+  (`issues/owned-callees-not-in-program.md`),
+  `wc -c` (`issues/owned-io-wc-c.md`), allocation (`issues/owned-io-fresh-buffers.md`) and
+  `argc`/`argv` (`issues/owned-io-argv.md`). Reflector limits met on the way:
+  `issues/owned-conditional-write-then-use.md`, `issues/owned-steps-loop-captures.md`.
+
 ---
 
 ## 4. Process Guardrails (Anti-Spiral Rules)

@@ -506,6 +506,10 @@ fn Stmt::fragment(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
             False => Some((sigs(g)).results.map(λ r => r.code) ++ (sigs(g)).written().map(λ i => (sigs(g)).params.nth(i).map(λ p => p.code).unwrap_or(SWord(WNat)))),
         },
         Death(_) => Some(Nil),
+        // Not yet in the fragment `place_complete` covers (§3.4): `place`
+        // places a world statement over byte buffers, which this walk does
+        // not yet speak of (issues/owned-io-level2-world.md).
+        Stmt::Sys(_) => None,
     }
 }
 

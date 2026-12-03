@@ -32,3 +32,7 @@ label, given the program-wide tables `routine_rooms`, `program_guards`,
 the placement), a lemma composes the stages into `p.lower(ps) =
 Some(prog)`, and `<p>_bytes` likewise assembles per routine and
 concatenates. Then drop `UNCERTIFIED` from the CLI test.
+
+## Log
+
+- 2026-12-03: - 2026-12-03: The Linux I/O filters (examples/owned-native/filters.hthr): `echo_once` certifies; `cat` and `untab` (two routines, ~460–550 bytes) run out at `<p>_lowered` too, even with the placement and plan given as literals (`<p>_ps()` a literal `List<Place>`), so the lowering itself is past the budget; built `--no-certify` in native_owned.rs, and io_tests.hthr states `cat_runs` but not `cat_lowers`.

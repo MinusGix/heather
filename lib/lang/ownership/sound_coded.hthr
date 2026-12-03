@@ -379,6 +379,17 @@ theorem lit_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
     coded_pushed(tys, s, nx.st, e, Dyn(SWord(w), Width::of_nat(w, n)), cd, pt)
 }
 
+// A world statement binds a `u64` word in both.
+theorem sys_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, op: SysOp,
+    s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
+    hv: (Sys(op)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
+    StmtCoded(tys, s, nx.st, e, Env::push(tys, e, Dyn(SWord(WBits(64)), Width::of_nat(WBits(64), 0))))
+{
+    have pt: Pushed(s, SWord(WBits(64)), nx.st) = j(sym(SysOp::verdict_st(op, tys, strs, sigs, prim, mo, s, nx, hv)), λ t _ => Pushed(s, SWord(WBits(64)), t),
+        pushed_of(s, s, same_refl(s), CVar(SWord(WBits(64)), KPlain)));
+    coded_pushed(tys, s, nx.st, e, Dyn(SWord(WBits(64)), Width::of_nat(WBits(64), 0)), cd, pt)
+}
+
 theorem read_coded(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, p: Place,
     s: CSt, nx: checker::Next, e: Env(tys), cd: CodedAll(tys, s, e),
     hv: (Read(p)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx)):
@@ -1187,5 +1198,6 @@ theorem stmt_coded(tys: Nat → Type, p: Prog(tys), pc: Prog::Coded(tys, p), mo:
         Fresh(c0, n, v) => λ c h => fresh_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, c0, n, v, s, nx, e, cd, c, h),
         Call(g, xs, n) => λ c h => call_coded(tys, p, pc, mo, g, xs, n, s, nx, e, wf, cd, c, h),
         Death(pl) => λ _ h => death_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, pl, s, nx, e, cd, h),
+        Sys(op) => λ _ h => sys_coded(tys, p.strs, λ g => (p.fns(g)).sig, p.prim, mo, op, s, nx, e, cd, h),
     })(cok, hv)
 }

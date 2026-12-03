@@ -36,7 +36,7 @@ import store;
 import atom;
 import steps;
 import shape;
-import body::{Var, Place, Mode, Prim, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
+import body::{Var, Place, Mode, Prim, SysOp, Stmt, Test, Body, PMode, Origin, Result, Sig, Func};
 import checker;
 import checker_diag;
 import bytes_level;
@@ -89,6 +89,8 @@ fn schema_strs(ds: List<TypeDesc>) → Strs(schema_tys()) {
 }
 
 fn nat_s() → Shape { SWord(WNat) }
+
+fn u64_s() → Shape { SWord(WBits(64)) }
 
 fn check_ok_with(ds: List<TypeDesc>, callees: List<Sig>, f: Func) → Bool {
     let strs = schema_strs(ds);
@@ -1302,6 +1304,178 @@ fn emit_call(e: REnv, cid: Nat, csig: Sig, xs: List<Var>) → CallOut {
     CallOut(e_done, nat_range(nr).map(λ k => Loc(n_ret - 1 - k)), wargs)
 }
 
+// Open `k` extra binders on a match arm (e.g. `if h: ...` convoy equation).
+fn open_extra(k: Nat, h: Handle) → Tac<Handle> {
+    match k {
+        Zero => pure(h),
+        Succ(k1) => {
+            let co <- open(h, "_");
+            match co {
+                Refused(why) => fail(why, []),
+                Accepted(o) => open_extra(k1, o.body),
+            }
+        },
+    }
+}
+
+fn open_arms(k: Nat, xs: List<ArmInfo>) → Tac<List<Handle>> {
+    match xs { Nil => pure(Nil), Cons(a, rest) => { let b <- open_extra(k, a.body); let bs <- open_arms(k, rest); pure(Cons(b, bs)) } }
+}
+
+// A term's structure as text, its locals by id: two reads of one term (the
+// surface's `let`s are substituted, and each `match` arm is opened afresh)
+// spell the same key. A λ is opened, so a term under one never matches.
+fn render_all(fuel: Nat, hs: List<Handle>) → Tac<String> {
+    match fuel {
+        Zero => pure("…"),
+        Succ(f) => match hs {
+            Nil => pure(""),
+            Cons(h, rest) => {
+                let v <- view(h);
+                let here <- match v as λ _ => Tac<String> {
+                    HGlobal(_, n, args) => { let a <- render_all(f, args); pure(n ++ "(" ++ a ++ ")") },
+                    HLocal(x, args) => { let a <- render_all(f, args); pure("#" ++ nat_key(x.id) ++ "(" ++ a ++ ")") },
+                    HField(r, n, args) => { let a <- render_all(f, Cons(r, args)); pure("." ++ n ++ "(" ++ a ++ ")") },
+                    HLit(n) => pure(nat_key(n)),
+                    HCtor(_, _, n, args) => { let a <- render_all(f, args); pure(n ++ "{" ++ a ++ "}") },
+                    HEq(a, b) => { let x <- render_all(f, [a, b]); pure("eq(" ++ x ++ ")") },
+                    HMatch(sc) => {
+                        let ca <- arms(h);
+                        match ca {
+                            Refused(_) => pure("?match"),
+                            Accepted(mi) => {
+                                let x <- render_all(f, Cons(sc, mi.args));
+                                let bodies <- open_arms(1 + mi.args.len(), mi.arms);
+                                let ar <- render_all(f, bodies);
+                                pure("match(" ++ x ++ "){" ++ ar ++ "}" ++ shapes_key(mi.path.map(λ k => SNamed(k))))
+                            },
+                        }
+                    },
+                    HLam(_) => {
+                        let co <- open(h, "z");
+                        match co { Refused(_) => pure("?λ"), Accepted(o) => { let b <- render_all(f, [o.body]); pure("λ#" ++ nat_key(o.local.ref.id) ++ "." ++ b) } }
+                    },
+                    _ => pure("?"),
+                };
+                let more <- render_all(f, rest);
+                pure(here ++ "," ++ more)
+            },
+        },
+    }
+}
+
+fn render(h: Handle) → Tac<String> { render_all(64, [h]) }
+
+fn find_memo(ms: List<MemoEnt>, key: String) → Option<MemoEnt> {
+    match ms { Nil => None, Cons(m, rest) => match str_same(m.key, key) { True => Some(m), False => find_memo(rest, key) } }
+}
+
+fn memo_val(e: REnv, m: MemoEnt) → ReflectedVal {
+    let nl = e.locs.len();
+    rv_parts(e, m.shape, m.parts.map(λ a => a.var(nl)), m.shapes)
+}
+
+fn remember(rv: ReflectedVal, key: String) → ReflectedVal {
+    let nl = rv.env.locs.len();
+    let vs = match rv.parts { Nil => [rv.var], Cons(_, _) => rv.parts };
+    let shs = match rv.parts { Nil => [rv.shape], Cons(_, _) => rv.pshapes };
+    let e2 = rv.env.with_memo(Cons(MemoEnt(key, vs.map(λ v => avar_of(v, nl)), shs, rv.shape), rv.env.memo));
+    ReflectedVal(e2, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes)
+}
+
+// A variable's shape, as the reflector bound it.
+fn REnv::var_shape(self e: REnv, v: Var) → Shape {
+    (match v { Arg(i) => e.args.nth(i), Loc(j) => e.locs.nth(j) }).map(λ (b: BLocal) => b.shape).unwrap_or(nat_s())
+}
+
+// Which of `io`'s `read`, `write` and `exit` (io.hthr) a callee is: 1, 2,
+// 3, or 0 for none; 4 is `io::answer`, the pure reading's answer, which
+// only a route that saw past a call reaches. By the resolved global, so a user's own `read` is a call
+// as any other; only a module that imports `io` can name these.
+fn io_kind(g: GlobalRef, gn: String) → Tac<Nat> {
+    let bn = base_name(gn);
+    let is = λ (q: String) (k: Nat) => lookup(q).bind(λ c => match c {
+        Accepted(r) => pure(match r.id.same(g.id) { True => k, False => 0 }),
+        Refused(_) => pure(0),
+    });
+    match str_same(bn, "read") {
+        True => is("io::read", 1),
+        False => match str_same(bn, "write") {
+            True => is("io::write", 2),
+            False => match str_same(bn, "exit") {
+                True => is("io::exit", 3),
+                False => match str_same(bn, "answer") { True => is("io::answer", 4), False => pure(0) },
+            },
+        },
+    }
+}
+
+// The world statement of an `io` call (`io_kind`) on its reflected
+// arguments, the world first.
+fn io_op(kind: Nat, xs: List<Var>) → Option<SysOp> {
+    match xs {
+        Cons(_, ys) => match ys {
+            Cons(a, rest) => match rest {
+                Nil => match kind.same(3) { True => Some(SExit(a)), False => None },
+                Cons(b, r2) => match r2 {
+                    Cons(c, Nil) => match kind.same(1) {
+                        True => Some(SRead(a, b, c)),
+                        False => match kind.same(2) { True => Some(SWrite(a, b, c)), False => None },
+                    },
+                    _ => None,
+                },
+            },
+            Nil => None,
+        },
+        Nil => None,
+    }
+}
+
+// An `io` call as a world statement (§3.4). The call's value (its `u64`
+// answer) and its `.after`s (the world, and a read's buffer, which it
+// writes in place) are projections of one term, reflected once each: the
+// statement is emitted at the first and remembered by the call's text for
+// the rest. Two calls are never one term, since each takes the world the
+// one before it answered (`io::World`), so none is shared and none dropped.
+fn reflect_io_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, kind: Nat, gn: String, args: List<Handle>, proj_depth: Nat, want_after: Bool) → Tac<ReflectedVal> {
+    let _ <- match kind.same(4) {
+        True => fail<Bool>("`owned`: this reads `io::read`'s or `io::write`'s pure answer, not the call's: an `if` on a proposition about a count (`k = 0`, `k < n`) sees through the call (issues/owned-io-if-prop-sees-pure-answer.md); test it with a `Bool` (`k.eq_bit(0)`, `k.unsigned_lt_bit(n)`)", []),
+        False => pure(True),
+    };
+    let a <- render_all(64, args);
+    let key = "io:" ++ gn ++ "(" ++ a ++ ")";
+    let pick = match want_after { False => "#v", True => "#" ++ nat_key(proj_depth) };
+    match find_memo(e.memo, key ++ pick) {
+        Some(m) => pure(memo_val(e, m)),
+        None => match find_memo(e.memo, key ++ "#v") {
+            Some(_) => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
+            None => {
+                let ra <- reflect_expr_args(go, e, args);
+                match io_op(kind, ra.vars) {
+                    None => fail("`owned`: `" ++ gn ++ "` takes the world, a descriptor, a buffer and a count (an exit, the world and its status)", []),
+                    Some(op) => {
+                        let e1 = ra.env.emit(Stmt::Sys(op), u64_s());
+                        let wv = (ra.vars.nth(0)).unwrap_or(Arg(0)).shift(1);
+                        let r0 = remember(rv_plain(e1, Loc(0), u64_s()), key ++ "#v");
+                        let r1 = remember(rv_plain(r0.env, wv, u64_s()), key ++ "#0");
+                        let r2 = match op {
+                            SRead(_, buf, _) => {
+                                let bsh = r1.env.var_shape(buf.shift(1));
+                                remember(rv_plain(r1.env, buf.shift(1), bsh), key ++ "#1")
+                            },
+                            _ => r1,
+                        };
+                        match find_memo(r2.env.memo, key ++ pick) {
+                            Some(m) => pure(memo_val(r2.env, m)),
+                            None => fail("`owned`: `.after` projection out of range on `" ++ gn ++ "`", []),
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
 // A program's calls renumbered by `m` (a callee's program spliced into its
 // caller's: its index `j` is the caller's `m(j)`).
 fn Stmt::renumber(self st: Stmt, m: Nat → Nat) → Stmt { match st { Call(g, xs, n) => Stmt::Call(m(g), xs, n), _ => st } }
@@ -1374,6 +1548,10 @@ fn callee_of(e: REnv, callee_g: GlobalRef, gn: String, csig: Sig) → Tac<Callee
 }
 
 fn reflect_user_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_g: GlobalRef, gn: String, args: List<Handle>, proj_depth: Nat, want_after: Bool) → Tac<ReflectedVal> {
+    let kind <- io_kind(callee_g, gn);
+    match kind {
+    Succ(_) => reflect_io_call(go, e, kind, gn, args, proj_depth, want_after),
+    Zero => {
     let cs <- callee_sig_of(e.tbl, callee_g, gn);
     let ra <- reflect_expr_args(go, e.with_tbl(cs.tbl), args);
     let ce <- callee_of(ra.env, callee_g, gn, cs.sig);
@@ -1406,6 +1584,8 @@ fn reflect_user_call(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, callee_
                 _ => fail("`owned`: call to `" ++ gn ++ "` returned no single value", []),
             },
         },
+    }
+    },
     }
 }
 
@@ -1829,20 +2009,6 @@ fn reflect_cond(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, scrut: Handl
     }
 }
 
-// Open `k` extra binders on a match arm (e.g. `if h: ...` convoy equation).
-fn open_extra(k: Nat, h: Handle) → Tac<Handle> {
-    match k {
-        Zero => pure(h),
-        Succ(k1) => {
-            let co <- open(h, "_");
-            match co {
-                Refused(why) => fail(why, []),
-                Accepted(o) => open_extra(k1, o.body),
-            }
-        },
-    }
-}
-
 // The two arms of a `Bool`/`Decidable` match, opened, the `True` arm first.
 record TwoArms { yes: Handle, no: Handle, path: List<Nat> }
 
@@ -1906,8 +2072,6 @@ inductive RetConv {
     // A return tuple's components, as `TuplePlan` lays them out.
     RTuple(plan: TuplePlan),
 }
-
-fn u64_s() → Shape { SWord(WBits(64)) }
 
 // A `for` step's leaf: whether it goes round, and the state.
 record FoldLeaf { again: Bool, state: Handle }
@@ -2035,54 +2199,6 @@ fn loop_answer(rm: ReflectedMany) → Tac<ReflectedBody> {
         },
     }
 }
-
-fn open_arms(k: Nat, xs: List<ArmInfo>) → Tac<List<Handle>> {
-    match xs { Nil => pure(Nil), Cons(a, rest) => { let b <- open_extra(k, a.body); let bs <- open_arms(k, rest); pure(Cons(b, bs)) } }
-}
-
-// A term's structure as text, its locals by id: two reads of one term (the
-// surface's `let`s are substituted, and each `match` arm is opened afresh)
-// spell the same key. A λ is opened, so a term under one never matches.
-fn render_all(fuel: Nat, hs: List<Handle>) → Tac<String> {
-    match fuel {
-        Zero => pure("…"),
-        Succ(f) => match hs {
-            Nil => pure(""),
-            Cons(h, rest) => {
-                let v <- view(h);
-                let here <- match v as λ _ => Tac<String> {
-                    HGlobal(_, n, args) => { let a <- render_all(f, args); pure(n ++ "(" ++ a ++ ")") },
-                    HLocal(x, args) => { let a <- render_all(f, args); pure("#" ++ nat_key(x.id) ++ "(" ++ a ++ ")") },
-                    HField(r, n, args) => { let a <- render_all(f, Cons(r, args)); pure("." ++ n ++ "(" ++ a ++ ")") },
-                    HLit(n) => pure(nat_key(n)),
-                    HCtor(_, _, n, args) => { let a <- render_all(f, args); pure(n ++ "{" ++ a ++ "}") },
-                    HEq(a, b) => { let x <- render_all(f, [a, b]); pure("eq(" ++ x ++ ")") },
-                    HMatch(sc) => {
-                        let ca <- arms(h);
-                        match ca {
-                            Refused(_) => pure("?match"),
-                            Accepted(mi) => {
-                                let x <- render_all(f, Cons(sc, mi.args));
-                                let bodies <- open_arms(1 + mi.args.len(), mi.arms);
-                                let ar <- render_all(f, bodies);
-                                pure("match(" ++ x ++ "){" ++ ar ++ "}" ++ shapes_key(mi.path.map(λ k => SNamed(k))))
-                            },
-                        }
-                    },
-                    HLam(_) => {
-                        let co <- open(h, "z");
-                        match co { Refused(_) => pure("?λ"), Accepted(o) => { let b <- render_all(f, [o.body]); pure("λ#" ++ nat_key(o.local.ref.id) ++ "." ++ b) } }
-                    },
-                    _ => pure("?"),
-                };
-                let more <- render_all(f, rest);
-                pure(here ++ "," ++ more)
-            },
-        },
-    }
-}
-
-fn render(h: Handle) → Tac<String> { render_all(64, [h]) }
 
 // A window bound's variable: a parameter, a component reflected, or a
 // literal word bound here.
@@ -2637,23 +2753,6 @@ fn loop_parts(splain: List<Bool>, results, written: List<Var>) → List<Var> {
             False => match written { Cons(w, wr) => Cons(w, loop_parts(rest, results, wr)), Nil => Nil },
         },
     }
-}
-
-fn find_memo(ms: List<MemoEnt>, key: String) → Option<MemoEnt> {
-    match ms { Nil => None, Cons(m, rest) => match str_same(m.key, key) { True => Some(m), False => find_memo(rest, key) } }
-}
-
-fn memo_val(e: REnv, m: MemoEnt) → ReflectedVal {
-    let nl = e.locs.len();
-    rv_parts(e, m.shape, m.parts.map(λ a => a.var(nl)), m.shapes)
-}
-
-fn remember(rv: ReflectedVal, key: String) → ReflectedVal {
-    let nl = rv.env.locs.len();
-    let vs = match rv.parts { Nil => [rv.var], Cons(_, _) => rv.parts };
-    let shs = match rv.parts { Nil => [rv.shape], Cons(_, _) => rv.pshapes };
-    let e2 = rv.env.with_memo(Cons(MemoEnt(key, vs.map(λ v => avar_of(v, nl)), shs, rv.shape), rv.env.memo));
-    ReflectedVal(e2, rv.var, rv.shape, rv.win_len, rv.parts, rv.pshapes)
 }
 
 // A call of a function returning a tuple, reflected once: its components
@@ -3467,6 +3566,9 @@ fn qk_take(p: Place) → Stmt { Stmt::Take(p) }
 fn qk_fresh(c: Shape, n, v: Var) → Stmt { Stmt::Fresh(c, n, v) }
 fn qk_call(g: Nat, xs: List<Var>, n: Nat) → Stmt { Stmt::Call(g, xs, n) }
 fn qk_death(p: Place) → Stmt { Stmt::Death(p) }
+fn qk_sys_read(fd, buf, n: Var) → Stmt { Stmt::Sys(SRead(fd, buf, n)) }
+fn qk_sys_write(fd, buf, n: Var) → Stmt { Stmt::Sys(SWrite(fd, buf, n)) }
+fn qk_sys_exit(status: Var) → Stmt { Stmt::Sys(SExit(status)) }
 fn qk_tlt(a, b: Var) → Test { TLt(a, b) }
 fn qk_tle(a, b: Var) → Test { TLe(a, b) }
 fn qk_teq(a, b: Var) → Test { TEq(a, b) }
@@ -3546,6 +3648,9 @@ record QRefs {
     func_list_t: GlobalRef,
     check_prog_ok_r: GlobalRef,
     place_prog_ok_r: GlobalRef,
+    sys_read: GlobalRef,
+    sys_write: GlobalRef,
+    sys_exit: GlobalRef,
 }
 
 fn need_ref(name: String) → Tac<GlobalRef> {
@@ -3620,12 +3725,15 @@ fn load_qrefs() → Tac<QRefs> {
     let func_list_t <- need_ref("owned::qk_func_list_t");
     let check_prog_ok_r <- need_ref("owned::check_prog_ok");
     let place_prog_ok_r <- need_ref("owned::place_prog_ok");
+    let sys_read <- need_ref("owned::qk_sys_read");
+    let sys_write <- need_ref("owned::qk_sys_write");
+    let sys_exit <- need_ref("owned::qk_sys_exit");
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
         sview, stake, sfresh, scall, sdeath, tlt, tle, teq, bret, byield, bdo, bjoin, bjump,
         func_t, schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
-        bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r))
+        bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, sys_read, sys_write, sys_exit))
 }
 
 fn ap1(f: Expr, a: Expr) → Expr { Expr::App(f, a) }
@@ -3715,6 +3823,11 @@ fn q_stmt(q: QRefs, s: Stmt) → Expr {
         Stmt::Fresh(c, n, v) => ap3(Global(q.sfresh), q_shape(q, c), q_var(q, n), q_var(q, v)),
         Stmt::Call(g, xs, n) => ap3(Global(q.scall), NatLit(g), q_list(q, λ v => q_var(q, v), xs), NatLit(n)),
         Stmt::Death(p) => ap1(Global(q.sdeath), q_place(q, p)),
+        Stmt::Sys(op) => match op {
+            SRead(fd, buf, n) => ap3(Global(q.sys_read), q_var(q, fd), q_var(q, buf), q_var(q, n)),
+            SWrite(fd, buf, n) => ap3(Global(q.sys_write), q_var(q, fd), q_var(q, buf), q_var(q, n)),
+            SExit(st) => ap1(Global(q.sys_exit), q_var(q, st)),
+        },
     }
 }
 

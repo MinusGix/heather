@@ -82,6 +82,10 @@
 //   statement of the checker's code rule here would make `PlaceComplete`
 //   owe a lemma tying the two. Each is marked.
 //
+// - **A world statement** (§3.4) is the bytes level's system call or exit on
+//   its words' ids and its buffer's reference, its count cut to the
+//   buffer's length; it binds a `u64` word, the call's result.
+//
 // Ids are numbered once per routine from one counter, so no id is bound
 // twice along any path (`Body::fresh`).
 import logic;
@@ -603,6 +607,54 @@ fn PEnv::write_word(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, 
     }
 }
 
+// A `u64` word variable's id.
+fn PEnv::u64_id(self e: PEnv, x: Var) → Option<Nat> {
+    match e.get(x) { None => None, Some(s) => match s.code.same(SWord(WBits(64))) { False => None, True => s.word().map(λ t => t.id) } }
+}
+
+// A byte sequence's reference and length ids.
+fn PEnv::bytes_ids(tys: Nat → Type, strs: Strs(tys), self e: PEnv, x: Var) → Option<Pair<Nat, Nat>> {
+    match e.get(x) {
+        None => None,
+        Some(s) => match Shape::layout(tys, strs, s.code) {
+            LSeq(_, size, _) => match size.same(1) {
+                False => None,
+                True => match s.ids { Cons(r, rest) => match rest { Cons(l, _) => match r.kind { RefKind => Some(Pair(r.id, l.id)), WordKind => None }, Nil => None }, Nil => None },
+            },
+            _ => None,
+        },
+    }
+}
+
+// A world statement's code (§3.4): the bytes level's system call or exit.
+// The count is cut to the buffer's length (the lesser of the two, at
+// `next + 2`, by a branch on their comparison at `next + 1`), so the window
+// lies in the buffer; the result is `next`.
+// The words and buffer of a read or a write, then the call `mk` makes of
+// their ids.
+fn PEnv::sys_io(tys: Nat → Type, strs: Strs(tys), self e: PEnv, fd, buf, n: Var, next: Nat, mk: Nat → Nat → Nat → SysCall) → Option<bytes_level::Body> {
+    match e.u64_id(fd) {
+        None => None,
+        Some(f) => match e.bytes_ids(tys, strs, buf) {
+            None => None,
+            Some(b) => match e.u64_id(n) {
+                None => None,
+                Some(k) => Some(bytes_level::Seq(leaf([Compute(UnsignedLessThan(64, next + 1, b.snd, k))]),
+                    bytes_level::Seq(Branch(next + 1, leaf([Compute(Move(64, next + 2, b.snd))]), leaf([Compute(Move(64, next + 2, k))])),
+                        bytes_level::Sys(mk(f, b.fst, next + 2))))),
+            },
+        },
+    }
+}
+
+fn SysOp::code(self op: SysOp, tys: Nat → Type, strs: Strs(tys), e: PEnv, next: Nat) → Option<bytes_level::Body> {
+    match op {
+        SRead(fd, buf, n) => e.sys_io(tys, strs, fd, buf, n, next, λ f b k => SysCall::Read(f, b, k, next)),
+        SWrite(fd, buf, n) => e.sys_io(tys, strs, fd, buf, n, next, λ f b k => SysCall::Write(f, b, k, next)),
+        SExit(status) => e.u64_id(status).map(λ t => bytes_level::Seq(bytes_level::Exit(t), leaf([Compute(Const(64, next, 0))]))),
+    }
+}
+
 // A literal's word at its width, read as a natural: the literal modulo
 // 2^bits, computed through the word rather than by `%`, which the kernel
 // runs in time linear in the literal (SHA-256's constants are 32-bit).
@@ -675,6 +727,7 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
             },
         },
         Death(_) => Some(SOut(leaf(Nil), e, next)),
+        Stmt::Sys(op) => op.code(tys, strs, e, next).map(λ c => SOut(c, e.push(PSlot(SWord(WBits(64)), [word_id(next)])), next + 3)),
     }
 }
 

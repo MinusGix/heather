@@ -66,6 +66,20 @@ inductive Mode { Reading, Writing }
 // first operand alone: the reflector passes the word twice.
 inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat) }
 
+// A world statement (docs/language/ownership-design.md §3.4): the bytes
+// level's `read`, `write` and `exit` (bytes_level's `SysCall` and `Exit`).
+// `fd`, `n` and `status` are `u64` words and `buf` a sequence of bytes; a
+// count is cut to `buf`'s length. Each binds a `u64` word: the count (or the
+// errno negated) of a read or a write, and for an exit a word nothing reads.
+inductive SysOp {
+    // Up to `n` bytes from descriptor `fd` into `buf` from its start.
+    SRead(fd: Var, buf: Var, n: Var),
+    // The first `n` bytes of `buf` to descriptor `fd`.
+    SWrite(fd: Var, buf: Var, n: Var),
+    // The process ends with `status`.
+    SExit(status: Var),
+}
+
 inductive Stmt {
     // A word primitive on two variables of one width.
     Op(op: Prim, a: Var, b: Var),
@@ -95,6 +109,11 @@ inductive Stmt {
     Call(g: Nat, args: List<Var>, n: Nat),
     // A death of a place.
     Death(p: Place),
+    // A world statement. **The meaning does not speak of the world**: here it
+    // binds the word zero (a `u64`), and level 2 stops at it with the world
+    // so far (`run.hthr`), so no theorem reads past one; the bytes level runs
+    // it (§3.4).
+    Sys(op: SysOp),
 }
 
 // A join's test, as the source's `if h: a < b` decides it.
@@ -385,6 +404,7 @@ fn Stmt::eval(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys), w: Call
         Fresh(c, n, v) => k(Env::push(tys, e, Dyn::fresh(tys, strs, c, Env::get(tys, e, n), Env::get(tys, e, v)))),
         Call(g, args, n) => k(Env::push_all(tys, e, Dyn::take_n(tys, w(g, args.map(λ x => Env::get(tys, e, x))), n))),
         Death(_) => k(e),
+        Sys(_) => k(Env::push(tys, e, Dyn(SWord(WBits(64)), Width::of_nat(WBits(64), 0)))),
     }
 }
 
@@ -429,7 +449,7 @@ theorem Stmt::eval_is(self s: Stmt, R: Type, tys: Nat → Type, strs: Strs(tys),
 {
     match s as λ x => x.eval(R, tys, strs, w, e, k) = k(x.eval(Env(tys), tys, strs, w, e, λ y => y)) {
         Op(_, _, _) => refl, Lit(_, _) => refl, Read(_) => refl, Write(_, _) => refl, Back(_, _) => refl, Len(_, _) => refl, View(_, _) => refl,
-        Take(_) => refl, Fresh(_, _, _) => refl, Call(_, _, _) => refl, Death(_) => refl,
+        Take(_) => refl, Fresh(_, _, _) => refl, Call(_, _, _) => refl, Death(_) => refl, Sys(_) => refl,
     }
 }
 

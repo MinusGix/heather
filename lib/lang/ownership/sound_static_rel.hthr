@@ -710,6 +710,7 @@ theorem nw_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         Fresh(_, _, _) => and_then_p(NWN(s), e, λ gn _ e1 => map_p(NWN(s), e1, λ gv _ => ⟨refl, λ l h => h⟩)),
         Call(g, xs, _) => nw_call(s, tys, strs, sigs, prim, mo, g, xs, nx, e),
         Death(p) => nw_death(s, p, nx, e),
+        Sys(_) => map_p(NWN(s), e, λ rs _ => ⟨refl, λ l h => h⟩),
     }
 }
 

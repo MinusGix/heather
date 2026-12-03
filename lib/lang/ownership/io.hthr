@@ -1,0 +1,68 @@
+// Linux I/O for `owned fn`s (docs/language/ownership-design.md §3.4;
+// docs/native/owned-native-cli.md §6): `io::read`, `io::write` and
+// `io::exit` on descriptors, `u64` counts and byte buffers. The reflector
+// (`owned.hthr`) turns each call into a world statement (`body::Sys`), which
+// placement lowers to the bytes level's system call or exit
+// (bytes_level's `SysCall::Read`, `SysCall::Write`, `Exit`), so a compiled
+// `owned fn` reads real standard input and writes real standard output.
+//
+// - **The world is a capability** (`World`, taken `&mut`), as `Io` is for
+//   ordinary functions (docs/language/effects-capabilities-design.md §1):
+//   every call takes the world the one before it answered. The surface is
+//   pure and a `let` is substituted, so without it two equal calls would be
+//   one term, and a call whose answer is unused would vanish. With it each
+//   call is its own term, in the order the world threads them, and the
+//   function's final world (a written parameter) reaches every one. At run
+//   time it is a buffer nobody reads.
+// - **A count is tested with a `Bool`** (`k.eq_bit(0)`,
+//   `n.unsigned_lt_bit(k)`). An `if` on a proposition about it (`k = 0`)
+//   reaches the reflector with the call reduced to its pure answer
+//   (`answer`), which it refuses (issues/owned-io-if-prop-sees-pure-answer.md).
+// - **Descriptors are literals** (`0`, `1`, `2`).
+// - **Ownership says what each may touch**: a read writes into `buf`, so it
+//   takes `buf: &mut List<u8>` (an exclusive loan); a write only reads it,
+//   so it takes `buf: List<u8>` (a shared loan).
+// - **A count is cut to the buffer's length**: `n` past `buf.len()` reads or
+//   writes `buf.len()` bytes, so every window lies in its buffer. Both start
+//   at the buffer's first byte.
+// - **The answer** is the bytes level's: the count moved (`0` at the end of
+//   input), or the errno negated (a word at or above `2^63`).
+// - **These definitions are the pure reading**, where the world answers
+//   nothing: a read is the end of input (`0`, `buf` unchanged), a write
+//   writes nothing (`0`), and an exit answers its status; the ownership
+//   meaning (`body.hthr`) likewise gives every world statement the word
+//   zero. No theorem ties these bodies to a compiled program's I/O: level 2
+//   stops at a world statement and the bytes level runs it (`run.hthr`,
+//   §3.4), so what is proved of an I/O program is the bytes level's
+//   certificate (issues/owned-io-level2-world.md).
+import bitvec;
+import list;
+
+// The world, as an `owned fn` threads it: a capability with no content of
+// its own. It is a byte sequence because a lifted loop carries a `&mut`
+// sequence and not yet a `&mut` word
+// (issues/owned-mut-word-loop-state.md); at run time it is an empty buffer
+// (`--arg zeros:0`).
+def World: Type = List<u8>;
+
+// What the world answers a call: a word that depends on the world (so that
+// no answer is a constant), zero in the pure reading. A route that sees
+// past `read` or `write` (an `if` on a proposition, today: §3.4) is left
+// with this `match` on the world, which the reflector refuses, never with a
+// literal it would compile.
+fn answer(w: World) → u64 { match w { Nil => 0, Cons(_, _) => 0 } }
+
+// Up to `n` bytes (at most `buf.len()`) from descriptor `fd` into `buf`
+// from its start; the count read (`0` at the end of input), or the errno
+// negated.
+fn read(w: &mut World, fd: u64, buf: &mut List<u8>, n: u64) → u64 { answer(w) }
+
+// The first `n` bytes (at most `buf.len()`) of `buf` to descriptor `fd`;
+// the count written, or the errno negated.
+fn write(w: &mut World, fd: u64, buf: List<u8>, n: u64) → u64 { answer(w) }
+
+// The process ends with `status` (its low byte is the exit code). Its value
+// is `status`, so `io::exit(&mut w, c)` can end a function's body or an
+// arm, and `let _ = io::exit(&mut w, c);` a path mid-body (the world after
+// it reaches the end, so it is not dropped).
+fn exit(w: &mut World, status: u64) → u64 { status }

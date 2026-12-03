@@ -56,7 +56,9 @@
 //   planner does). A value in a callee-saved register needs no save.
 // - **A loop's state** is held where each input already is, where that is
 //   free, else in a register holding no input; a parameter read after a
-//   call in the pass takes a callee-saved register first, and never RAX.
+//   call in the pass takes a callee-saved register first, and never RAX;
+//   one read after a system call in the pass takes R8–R10 and the
+//   registers Linux's call clobbers or reads last, as a value does.
 // - **The header** (`RoutinePlan`): `Saving(n)` where the plan uses the
 //   first `n` callee-saved registers, and `CallSlots(n)` for the most
 //   registers one call saves (a smaller frame).
@@ -126,6 +128,14 @@ fn not_rax(rs: List<Gpr>) → List<Gpr> { rs.filter(λ (r: Gpr) => !r.same(Rax))
 fn last_of(rs: List<Gpr>, last: List<Gpr>) → List<Gpr> {
     rs.filter(λ (r: Gpr) => last.spare(r)) ++ rs.filter(λ (r: Gpr) => !last.spare(r))
 }
+
+// The spares a system call moves what RAX, RCX and R11 hold into
+// (`sys_spares`, bytes_level_lower.hthr).
+fn sys_spare_registers() → List<Gpr> { [R8, R9, R10] }
+
+// `rs` for a value read after a system call: the spares the call needs,
+// then the registers it touches, moved to the end.
+fn sys_last(rs: List<Gpr>) → List<Gpr> { last_of(last_of(rs, sys_spare_registers()), sys_touched()) }
 
 // ---------------------------------------------------------------------------
 // What is read
@@ -353,8 +363,8 @@ fn plan_candidates(cx: PlanCx, id: Nat) → List<Gpr> {
     let reserved = hint_registers(cx.hints);
     let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
     let free = caller.filter(λ (r: Gpr) => reserved.spare(r)) ++ caller.filter(λ (r: Gpr) => !reserved.spare(r));
-    let ordered = match reads_has(cx.sys, id) { True => last_of(free, sys_touched()), False => free };
-    let all = match crosses && cx.sure { True => kept_pool(cx.saves) ++ ordered, False => ordered ++ kept_pool(cx.saves) };
+    let all0 = match crosses && cx.sure { True => kept_pool(cx.saves) ++ free, False => free ++ kept_pool(cx.saves) };
+    let all = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
     let wanted: List<Gpr> = match hint_of(cx.hints, id) {
         None => all,
         Some(w) => match crosses && w.same(Rax) { True => all, False => Cons(w, all.filter(λ (r: Gpr) => !r.same(w))) },
@@ -432,25 +442,27 @@ fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => F
 
 fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r) { None => True, Some(held) => !ids.any_bit(λ (x: Nat) => x.same(held.id)) } }
 
-fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses: Bool, taken: List<Gpr>) → List<Gpr> {
+fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses, sys: Bool, taken: List<Gpr>) → List<Gpr> {
     let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
     let pool = caller ++ kept_pool(cx.saves);
     let mine = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_id(file, r, x));
     let free = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_none_of(file, r, all));
-    match crosses && cx.sure {
+    let ordered = match crosses && cx.sure {
         True => kept_pool(cx.saves).filter(λ (r: Gpr) => taken.spare(r) && (holds_id(file, r, x) || holds_none_of(file, r, all))) ++ mine ++ free,
         False => mine ++ free,
-    }
+    };
+    match sys { True => sys_last(ordered), False => ordered }
 }
 
-fn plan_state(cx: PlanCx, file: File, all, ins, ps: List<Nat>, past: Reads(), taken: List<Gpr>) → Option<List<Gpr>> {
+fn plan_state(cx: PlanCx, file: File, all, ins, ps: List<Nat>, past, sys_past: Reads(), taken: List<Gpr>) → Option<List<Gpr>> {
     match ins {
         Nil => Some(Nil),
         Cons(x, rest) => {
             let crosses = match ps { Nil => False, Cons(p, _) => reads_has(past, p) };
-            match plan_state_order(cx, file, all, x, crosses, taken) {
+            let sys = match ps { Nil => False, Cons(p, _) => reads_has(sys_past, p) };
+            match plan_state_order(cx, file, all, x, crosses, sys, taken) {
                 Nil => None,
-                Cons(r, _) => plan_state(cx, file, all, rest, ps.drop(1), past, Cons(r, taken)).map(λ (rs: List<Gpr>) => Cons(r, rs)),
+                Cons(r, _) => plan_state(cx, file, all, rest, ps.drop(1), past, sys_past, Cons(r, taken)).map(λ (rs: List<Gpr>) => Cons(r, rs)),
             }
         },
     }
@@ -531,7 +543,8 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
         },
         // The next words wanted in the state's registers.
         Loop(inputs, parameters, inner, exit, next, outputs) =>
-            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)), Nil) {
+            match plan_state(cx, file, typed_ids(inputs), typed_ids(inputs), typed_ids(parameters), reads_from(plan_past(inner, False)),
+                    reads_from(plan_past(inner, True)), Nil) {
                 None => None,
                 Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
                     None => None,
