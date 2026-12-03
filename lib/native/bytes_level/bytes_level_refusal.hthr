@@ -139,7 +139,7 @@ fn instrs_refusal(saves: Nat, prog: Prog, file: File, is: List<Instr>, placement
 // The loop's close (`Emitted::plain_close`), saying which test refuses.
 fn plain_close_refusal(pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next: List<Nat>) → String {
     let edge = "the end of a loop's pass: ";
-    match pass.file.move_outputs(word_ports(next), registers) {
+    match pass.file.move_safe(word_ports(next), registers) {
         None => edge ++ "a next word (" ++ refusal_numbers(next) ++ ") cannot be moved into the state's registers (" ++ registers_shown(registers) ++ ")"
             ++ where_shown(pass.file),
         Some(moves) => match moves.file.outputs_check(word_ports(next), registers) {
@@ -212,11 +212,11 @@ fn frame_moves_refusal(saves, slots: Nat, prog: Prog, file: File, frame: List<Op
 
 fn framed_instrs_refusal(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, is: List<Instr>, placement: List<Place>, names, at: Nat) →
     String {
-    match frame_moves(saves, slots, prog, file, frame, placement) {
-        None => "before node " ++ refusal_number(at) ++ " of a leaf, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
-        Some(moved) => match is {
-            Nil => "no node of the leaf refuses",
-            Cons(i, rest) => match i.emit(saves, moved.prog, moved.file, moved.placement, names) {
+    match is {
+        Nil => "no node of the leaf refuses",
+        Cons(i, rest) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => "before node " ++ refusal_number(at) ++ " of a leaf, " ++ frame_moves_refusal(saves, slots, prog, file, frame, placement),
+            Some(moved) => match i.emit(saves, moved.prog, moved.file, moved.placement, names) {
                 None => "node " ++ refusal_number(at) ++ " of a leaf, `" ++ i.shown() ++ "`, " ++ (match i.binds() {
                     None => "which binds nothing",
                     Some(_) => place_named(moved.placement, saves),
@@ -309,7 +309,7 @@ fn Routine::refusal(self r: Routine, g: CallGuards, guarded: Bool, prog: Prog, k
                         placement_body(placement), names) {
                         None => r.whole(spare).refusal(g, saves, r.slots(asked), placement_short(placement), bound, spare, opened, file, [],
                             placement_body(placement), names),
-                        Some(body) => match body.file.move_results(r.outs(spare), result_registers()) {
+                        Some(body) => match body.file.move_answers(r.outs(spare), result_registers()) {
                             None => "its answer: a word of it (" ++ refusal_numbers(typed_ids(r.results)) ++ ") is in no register" ++ where_shown(body.file),
                             Some(_) => "its answer: the moves into the result registers lose a word of it or write a callee-saved register it does not save"
                                 ++ where_shown(body.file),
@@ -465,8 +465,8 @@ fn plan_body_refusal(cx: PlanCx, file: File, b: Body, k: Reads()) → String {
                 Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
                     None => "a loop's entry: its inputs (" ++ refusal_numbers(typed_ids(inputs)) ++ ") do not all reach the state's registers ("
                         ++ registers_shown(rs) ++ ")" ++ where_shown(file),
-                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil))), entry.head, inner, plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
-                        None => "in a loop's pass: " ++ plan_body_refusal(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil))), entry.head, inner,
+                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)), Cons(exit, typed_ids(next))), entry.head, inner, plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
+                        None => "in a loop's pass: " ++ plan_body_refusal(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)), Cons(exit, typed_ids(next))), entry.head, inner,
                             plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))),
                         Some(pass) => plain_close_refusal(Emitted(Start, pass.file, Nil, 0), cx.saves, rs, exit, typed_ids(next)),
                     },
@@ -489,10 +489,10 @@ fn Routine::plan_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool) → 
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs));
+                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil);
                 match plan_body(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_body_refusal(cx, file, r.whole(spare), plan_after(NatMap::empty(), outs)),
-                    Some(p) => match p.file.move_results(r.outs(spare), result_registers()) {
+                    Some(p) => match p.file.move_answers(r.outs(spare), result_registers()) {
                         None => "its answer: the words (" ++ refusal_numbers(outs) ++ ") cannot be moved to the result registers" ++ where_shown(p.file),
                         Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) {
                             False => "its answer: the words (" ++ refusal_numbers(outs) ++ ") do not all reach the result registers" ++ where_shown(moves.file),
@@ -576,7 +576,7 @@ fn Routine::plan_spill_refusal_at(self r: Routine, bound, saves: Nat, fold: Bool
                 let spare = ids_past(used);
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs));
+                    reads_from(plan_hard(r.whole(spare))), reads_from(plan_plain_reads(r.whole(spare)) ++ outs), Nil);
                 match plan_top(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)) {
                     None => plan_top_refusal(cx, Top(Nil, file, Nil), r.whole(spare), plan_after(NatMap::empty(), outs)),
                     Some(p) => match r.plan_finish(saves, spare, p) {

@@ -397,11 +397,11 @@ fn instr_shown(instr: Instr) → List<Nat> {
 
 fn instrs_refused(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, instrs: List<Instr>, placement: List<Place>, names: Nat,
     at: Nat) → List<Nat> {
-    match frame_moves(saves, slots, prog, file, frame, placement) {
-        None => [10, at, 17],
-        Some(moved) => match instrs {
-            Nil => [],
-            Cons(instr, rest) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
+    match instrs {
+        Nil => [],
+        Cons(instr, rest) => match frame_moves(saves, slots, prog, file, frame, placement) {
+            None => [10, at, 17],
+            Some(moved) => match instr.emit(saves, moved.prog, moved.file, moved.placement, names) {
                 None => [10, at] ++ instr_shown(instr),
                 Some(first) => instrs_refused(saves, slots, first.prog, first.file, moved.frame, rest, first.placement, first.names, at + 1),
             },

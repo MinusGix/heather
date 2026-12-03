@@ -34,6 +34,34 @@ owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
     i
 }
 
+// A lexer's step answering two words: the token's kind (1 a run of
+// lower-case letters, 2 any other byte, 0 at the end) and where the next
+// starts. Its arms leave both answers in the result registers: the one
+// ending in a call stores the call's answer to a frame slot while the kind
+// takes RAX (bytes_level_plan.hthr, "Branches at the top level").
+owned fn scan(text: List<u8>, n, i: u64) → (kind: u64, next: u64) {
+    if i < n {
+        let b = text.nth(i.toNat()).unwrap_or(0);
+        if 97 <= b && b <= 122 {
+            let mut j: u64 = i;
+            while j < n && 97 <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= 122 decreases (n - j).toNat() {
+                j := j + 1;
+            }
+            (1, j)
+        } else {
+            (2, i + 1)
+        }
+    } else {
+        (0, i)
+    }
+}
+
+// A lexer's driver: the kind of the second token, through `scan` twice.
+owned fn second_kind(text: List<u8>, n: u64) → u64 {
+    let t = scan(text, n, 0);
+    scan(text, n, t.next).kind
+}
+
 // How many bytes of `text` are lower-case before the first that is not:
 // `for b in text` over the whole list, left by `break`.
 owned fn lower_prefix(text: List<u8>) → u64 {
@@ -151,6 +179,44 @@ owned fn wide16(xs: List<u64>) → u64 {
     let a14 = xs.nth(14).unwrap_or(0);
     let a15 = xs.nth(15).unwrap_or(0);
     a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
+}
+
+// A SHA-like round per word: four state words and twelve chained
+// temporaries, all live at once with the state, the count and the buffer
+// (twenty words in the loop's pass, more than the registers), folded back
+// into the state. The pass stores to frame slots and loads back
+// (bytes_level_plan.hthr, "Loops at the top level").
+owned fn mix4(xs: List<u64>, n: u64) → u64 {
+    let mut a: u64 = 1;
+    let mut b: u64 = 2;
+    let mut c: u64 = 3;
+    let mut d: u64 = 4;
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        let w = xs.nth(i.toNat()).unwrap_or(0);
+        let t0 = a + w;
+        let t1 = b.bxor(t0);
+        let t2 = c + t1;
+        let t3 = d.bxor(t2);
+        let t4 = t0 + t3;
+        let t5 = t1.bxor(t4);
+        let t6 = t2 + t5;
+        let t7 = t3.bxor(t6);
+        let t8 = t4 + t7;
+        let t9 = t5.bxor(t8);
+        let t10 = t6 + t9;
+        let t11 = t7.bxor(t10);
+        let na = (a + t11).bxor(t3) + t7;
+        let nb = (b + t10).bxor(t2) + t6;
+        let nc = (c + t9).bxor(t1) + t5;
+        let nd = (d + t8).bxor(t0) + t4;
+        a := na;
+        b := nb;
+        c := nc;
+        d := nd;
+        i := i + 1;
+    }
+    a.bxor(b).bxor(c).bxor(d)
 }
 
 // Twenty-four words live at once: past the registers and the eight frame

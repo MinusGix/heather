@@ -24,6 +24,11 @@
 //   than the registers, spill one to the frame; a call's answer read after
 //   a later call is stored before it; and `crowd`, twenty values live
 //   at once and four chained calls whose answers are all read after.
+// - Cycles: a loop whose next state swaps two words, and a routine
+//   answering its callee's two answers swapped, moved through a spare
+//   register (`File::move_safe`).
+// - Frame slots inside a branch arm: an arm past the registers walked as
+//   the top level is.
 // - The refusal reports: the planner's report names the node and the
 //   registers; a hand placement's refusal names the routine, the node and
 //   its place; a call's answer lost to a later call is named as lost; a
@@ -534,3 +539,145 @@ theorem crossed_full_runs(): match unsaved_places(5) { None => None, Some(ps) =>
 
 theorem crossed_past_cap_why(): crossed(6).plan_spill_refusal_at(2, 0, True) =
     "its frame: it needs 9 slots (the call saves' and the frame slots'), past the 8 a routine has" { refl }
+
+// ---------------------------------------------------------------------------
+// 11. Cycles among the wanted registers (`File::move_safe`): `swap(n, x, y)`
+//     runs a loop whose next state is its state with `x` and `y` swapped,
+//     each in the other's register, and answers `2x + y` from the last
+//     state; `flip(a, b)` answers a callee's two answers swapped, each in
+//     the other's result register. Moved in order, the first move writes
+//     the register the second reads; the moves copy that word into a spare
+//     register first.
+
+fn swap() → Routine {
+    Routine([word_id(0), word_id(1), word_id(2)],
+        Seq(Loop([word_id(0), word_id(1), word_id(2)], [word_id(30), word_id(31), word_id(32)],
+                Leaf([Compute(Const(64, 41, 1)), Compute(Sub(64, 42, 30, 41)), Compute(Const(64, 44, 0)), Compute(Equal(64, 45, 42, 44))]),
+                45, [word_id(42), word_id(32), word_id(31)], [word_id(60), word_id(61), word_id(62)]),
+            Leaf([Compute(Add(64, 63, 61, 61)), Compute(Add(64, 64, 63, 62))])),
+        [word_id(64)])
+}
+
+fn swap_program() → Program { Program([swap()]) }
+
+theorem swap_valid(): swap_program().valid() = True { refl }
+
+theorem swap_means(): meant(swap_program(), 0, [1, 10, 3]) = Some(16) ∧ meant(swap_program(), 0, [2, 10, 3]) = Some(23) { ⟨refl, refl⟩ }
+
+theorem swap_once(): agrees(swap_program(), 0, [1, 10, 3]) = True { refl }
+
+theorem swap_twice(): agrees(swap_program(), 0, [2, 10, 3]) = True { refl }
+
+theorem swap_thrice(): agrees(swap_program(), 0, [3, 10, 3]) = True { refl }
+
+// `two(a, b)` answers `(a + b, a)`; `flip(a, b)` answers them swapped.
+fn two() → Routine { Routine([word_id(0), word_id(1)], Leaf([Compute(Add(64, 2, 0, 1))]), [word_id(2), word_id(0)]) }
+
+fn flip() → Routine { Routine([word_id(0), word_id(1)], Call(0, [word_id(0), word_id(1)], [word_id(10), word_id(11)]), [word_id(11), word_id(10)]) }
+
+fn flip_program() → Program { Program([two(), flip()]) }
+
+theorem flip_valid(): flip_program().valid() = True { refl }
+
+theorem flip_means(): meant(flip_program(), 1, [3, 4]) = Some(3) { refl }
+
+theorem flip_agrees(): agrees(flip_program(), 1, [3, 4]) = True { refl }
+
+// ---------------------------------------------------------------------------
+// 12. Frame slots inside a branch arm: `arm_wide(a, b, c)` is `a + b` where
+//     `c` is zero, else `too_wide`'s fifteen sums (more than the registers):
+//     the arm is walked as the top level is, storing one sum to a frame
+//     slot and loading it back, and the join keeps the answer in RAX.
+
+fn arm_wide() → Routine {
+    Routine([word_id(0), word_id(1), word_id(95)],
+        Seq(Leaf([Compute(Const(64, 96, 0)), Compute(Equal(64, 97, 95, 96))]),
+            Branch(97, Leaf([Compute(Add(64, 90, 0, 1))]), wide_body(15))),
+        [word_id(90)])
+}
+
+fn arm_wide_program() → Program { Program([arm_wide()]) }
+
+theorem arm_wide_valid(): arm_wide_program().valid() = True { refl }
+
+theorem arm_wide_means(): meant(arm_wide_program(), 0, [2, 5, 0]) = Some(7) ∧ meant(arm_wide_program(), 0, [2, 5, 1]) = Some(155) { ⟨refl, refl⟩ }
+
+theorem arm_wide_unplanned(): arm_wide().plan_at(1, 6, True).is_none() = True { refl }
+
+theorem arm_wide_spills(): slot_moves(arm_wide().plan_with(1, 6, True, True)) = Some([0, 100]) { refl }
+
+theorem arm_wide_near(): ran_spilled(arm_wide_program(), 0, [2, 5, 0]) = Some(7) { refl }
+
+theorem arm_wide_far(): ran_spilled(arm_wide_program(), 0, [2, 5, 1]) = Some(155) { refl }
+
+// ---------------------------------------------------------------------------
+// 13. Frame slots inside a loop's pass: `pass_wide(n, a, b)` runs `n`
+//     passes of `a := 15a + 120 + b` (`too_wide`'s fifteen sums, more than
+//     the registers, with the count beside them). The pass is walked as the
+//     top level is, from an empty map; its slots are numbered below those
+//     live around the loop (`flatten_slots`).
+
+fn pass_wide() → Routine {
+    Routine([word_id(200), word_id(201), word_id(202)],
+        Loop([word_id(200), word_id(201), word_id(202)], [word_id(300), word_id(0), word_id(1)],
+            Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])),
+            304, [word_id(302), word_id(90), word_id(1)], [word_id(400), word_id(401), word_id(402)]),
+        [word_id(401)])
+}
+
+fn pass_wide_program() → Program { Program([pass_wide()]) }
+
+theorem pass_wide_valid(): pass_wide_program().valid() = True { refl }
+
+theorem pass_wide_means(): meant(pass_wide_program(), 0, [1, 2, 5]) = Some(155) ∧ meant(pass_wide_program(), 0, [2, 2, 5]) = Some(2450) { ⟨refl, refl⟩ }
+
+theorem pass_wide_unplanned(): pass_wide().plan_at(1, 6, True).is_none() = True { refl }
+
+// The spill rung's placement, written out (the planner's walk over this
+// pass is past a `refl`'s budget; `heather eval` of
+// `spill_planned(pass_wide_program())` gives it): the state in RDI, RSI and
+// RDX, every callee-saved register, the count stored to slot 0 and a sum
+// to slot 1 as the sums run out of registers, each loaded back where it is
+// read.
+fn pass_wide_places() → List<Place> {
+    [
+        Saving(6), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10), Folded, Into(R11),
+        Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded, Into(Rbp), Folded,
+        Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx),
+        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rsi),
+        Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded
+    ]
+}
+
+theorem pass_wide_once(): ran(pass_wide_program().lower(pass_wide_places()), 0, [1, 2, 5]) = Some(155) { refl }
+
+theorem pass_wide_twice(): ran(pass_wide_program().lower(pass_wide_places()), 0, [2, 2, 5]) = Some(2450) { refl }
+
+// `pass_kept(n, a, b, c)` adds `c`, read after the loop and not carried
+// through it: stored before the loop, in a slot above the pass's two.
+fn pass_kept() → Routine {
+    Routine([word_id(200), word_id(201), word_id(202), word_id(203)],
+        Seq(Loop([word_id(200), word_id(201), word_id(202)], [word_id(300), word_id(0), word_id(1)],
+                Seq(wide_body(15), Leaf([Compute(Const(64, 301, 1)), Compute(Sub(64, 302, 300, 301)), Compute(Const(64, 303, 0)), Compute(Equal(64, 304, 302, 303))])),
+                304, [word_id(302), word_id(90), word_id(1)], [word_id(400), word_id(401), word_id(402)]),
+            Leaf([Compute(Add(64, 500, 401, 203))])),
+        [word_id(500)])
+}
+
+fn pass_kept_program() → Program { Program([pass_kept()]) }
+
+theorem pass_kept_means(): meant(pass_kept_program(), 0, [2, 2, 5, 7]) = Some(2457) { refl }
+
+// Its placement, written out as `pass_wide`'s: `c` stored to slot 2
+// before the loop and loaded back after it.
+fn pass_kept_places() → List<Place> {
+    [
+        Saving(6), Slot(2, Rcx, False), Into(Rdi), Into(Rsi), Into(Rdx), Folded, Into(Rcx), Folded, Into(R8), Folded, Into(R9), Folded, Into(R10),
+        Folded, Into(R11), Folded, Into(Rax), Folded, Into(R12), Folded, Into(R13), Folded, Into(R14), Folded, Into(R15), Folded, Into(Rbx), Folded,
+        Into(Rbp), Folded, Slot(0, Rdi, False), Into(Rdi), Folded, Slot(1, Rdi, False), Into(Rdi), Folded, Into(Rsi), Into(Rcx), Into(Rcx), Into(Rcx),
+        Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Into(Rcx), Slot(1, R8, True), Into(Rcx), Into(Rcx), Into(Rcx),
+        Into(Rsi), Into(Rcx), Slot(0, R8, True), Into(Rdi), Folded, Folded, Slot(2, Rcx, True), Into(Rax)
+    ]
+}
+
+theorem pass_kept_runs(): ran(pass_kept_program().lower(pass_kept_places()), 0, [2, 2, 5, 7]) = Some(2457) { refl }

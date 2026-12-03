@@ -500,7 +500,7 @@ theorem lower_spends_tracks_at<M>(p: Program, program: Prog, fetch: FetchAccess<
 // Its answer's words into their registers, refused where the moves lose
 // one or touch a register the body keeps; then the frame closed and RET.
 fn Routine::closing(self r: Routine, asked, saves, spare: Nat, body: Emitted) → Option<Emitted> {
-    match body.file.move_results(r.outs(spare), result_registers()) {
+    match body.file.move_answers(r.outs(spare), result_registers()) {
         None => None,
         Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
@@ -1211,7 +1211,7 @@ theorem emit_instrs_grows(saves: Nat, instrs: List<Instr>): (prog: Prog) → (fi
 
 theorem plain_close_grows(pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next, outputs: List<Nat>, names: Nat, short: List<Nat>, start: Prog,
     grown: start.Within(pass.prog)): Grows(start, pass.plain_close(saves, registers, exit, next, outputs, names, short)) {
-    match pass.file.move_outputs(word_ports(next), registers) {
+    match pass.file.move_safe(word_ports(next), registers) {
         None => trivial,
         Some(moves) => match moves.file.outputs_check(word_ports(next), registers) && leaves_all(moves.code, body_kept(saves)) {
             False => trivial,
@@ -1290,14 +1290,7 @@ theorem frame_moves_grows(saves, slots: Nat, placement: List<Place>): (prog: Pro
 theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
     (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
     match instrs {
-        Nil => λ prog file frame placement names =>
-            (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
-                None => None,
-                Some(moved) => Some(FEmitted(Emitted(moved.prog, moved.file, moved.placement, names), moved.frame)),
-            }) {
-                None => λ _ => trivial,
-                Some(_) => λ w => w,
-            })(frame_moves_grows(saves, slots, placement, prog, file, frame)),
+        Nil => λ prog file frame placement names => prog.within_self(),
         Cons(instr, rest) => λ prog file frame placement names =>
             (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
                 None => None,
@@ -1597,7 +1590,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, r.closing(asked, saves, ids_past(used), body)) {
     let outs = r.outs(ids_past(used));
     let grown: At(prog, k + 1, Block([])).Within(body.prog) = Prog::within_trans(label_opened(prog, k, r.loads(), r.slots(asked), saves), grew);
-    (match body.file.move_results(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
+    (match body.file.move_answers(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
         MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, match moved {
             None => None,
             Some(moves) => match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) {
@@ -1629,7 +1622,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
                      }⟩
                 },
             })(λ ok => Bool::is_true_and(moves.file.outputs_check(outs, result_registers()), leaves_all(moves.code, body_kept(saves)), ok)),
-    })(λ values => move_results_keeps<M>(values, outs, body.file, result_registers()))
+    })(λ values => move_answers_keeps<M>(values, outs, body.file, result_registers()))
 }
 
 theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<Signature>, used: List<Nat>, scope: r.scope() = Some(used), asked, saves: Nat,

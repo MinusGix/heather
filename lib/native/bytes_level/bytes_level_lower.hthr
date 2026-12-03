@@ -1911,12 +1911,163 @@ fn state_registers(placement: List<Place>, count: Nat) → Option<LoopTaken> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Moves into wanted registers, cycles broken
+//
+// `File::move_outputs` moves each word into its register in order, so a
+// word held in an earlier word's register is overwritten before it is read:
+// a loop whose next state swaps two state words, or answers each in the
+// other's register. Where the plain order loses a word, each word a move
+// would overwrite while a later move still reads it is first copied into a
+// spare register (`File::rescue`): one the file holds nothing in, caller-
+// saved and none of the targets. Every step is `File::place`, so the moves
+// keep the file (`move_safe_keeps`); the users check the file after.
+
+// The registers a word is rescued into, RAX last.
+fn rescue_pool() → List<Gpr> { [R11, R10, R9, R8, Rdi, Rsi, Rdx, Rcx, Rax] }
+
+fn ports_read(entries: List<Port>, id: Nat) → Bool { entries.any_bit(λ (p: Port) => p.id.same(id)) }
+
+// A register of `pool` the file holds nothing in, none of `targets`.
+fn spare_in(file: File, pool, targets: List<Gpr>) → Option<Gpr> {
+    match pool {
+        Nil => None,
+        Cons(r, rest) => match targets.spare(r) && file.at(r).is_none() { True => Some(r), False => spare_in(file, rest, targets) },
+    }
+}
+
+// Each register a move writes, where it holds a word a later move reads,
+// copied into a spare register first.
+fn File::rescue(self file: File, entries: List<Port>, registers, targets: List<Gpr>) → Option<Lowered> {
+    match entries {
+        Nil => Some(Lowered([], file)),
+        Cons(_, rest) => match registers {
+            Nil => Some(Lowered([], file)),
+            Cons(register, later) => match file.at(register) {
+                None => file.rescue(rest, later, targets),
+                Some(held) => match ports_read(rest, held.id) {
+                    False => file.rescue(rest, later, targets),
+                    True => match spare_in(file, rescue_pool(), targets) {
+                        None => None,
+                        Some(spare) => match file.place(held, spare) {
+                            None => None,
+                            Some(copied) => copied.then_option(copied.file.rescue(rest, later, targets)),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+theorem File::rescue_keeps<M>(values: Valuation(), entries: List<Port>, targets: List<Gpr>):
+    (file: File) → (registers: List<Gpr>) → MayKeep<M>(values, file, True, file.rescue(entries, registers, targets)) {
+    match entries {
+        Nil => λ file registers s represents _ => represents,
+        Cons(_, rest) => λ file registers => match registers {
+            Nil => λ s represents _ => represents,
+            Cons(register, later) => match file.at(register) {
+                None => File::rescue_keeps<M>(values, rest, targets, file, later),
+                Some(held) => match ports_read(rest, held.id) {
+                    False => File::rescue_keeps<M>(values, rest, targets, file, later),
+                    True => match spare_in(file, rescue_pool(), targets) {
+                        None => trivial,
+                        Some(spare) => (match file.place(held, spare) as λ placed => MayKeep<M>(values, file, True, placed) →
+                            MayKeep<M>(values, file, True, match placed {
+                                None => None,
+                                Some(copied) => copied.then_option(copied.file.rescue(rest, later, targets)),
+                            }) {
+                            None => λ _ => trivial,
+                            Some(copied) => λ copied_keeps => then_option_keeps<M>(values, file, True, copied, copied_keeps,
+                                copied.file.rescue(rest, later, targets), File::rescue_keeps<M>(values, rest, targets, copied.file, later)),
+                        })(file.place_keeps<M>(values, held, spare)),
+                    },
+                },
+            },
+        },
+    }
+}
+
+// The rescues, then the plain order: the spare register is none of those
+// the moves write.
+fn File::move_rescued(self file: File, entries: List<Port>, registers: List<Gpr>) → Option<Lowered> {
+    match file.rescue(entries, registers, registers.take(entries.len())) {
+        None => None,
+        Some(saved) => saved.then_option(saved.file.move_outputs(entries, registers)),
+    }
+}
+
+theorem File::move_rescued_keeps<M>(self file: File, values: Valuation(), entries: List<Port>, registers: List<Gpr>):
+    MayKeep<M>(values, file, True, file.move_rescued(entries, registers)) {
+    (match file.rescue(entries, registers, registers.take(entries.len())) as λ o => MayKeep<M>(values, file, True, o) → MayKeep<M>(values, file, True, match o {
+        None => None,
+        Some(saved) => saved.then_option(saved.file.move_outputs(entries, registers)),
+    }) {
+        None => λ _ => trivial,
+        Some(saved) => λ saved_keeps => then_option_keeps<M>(values, file, True, saved, saved_keeps, saved.file.move_outputs(entries, registers),
+            move_outputs_keeps<M>(values, entries, saved.file, registers)),
+    })(File::rescue_keeps<M>(values, entries, registers.take(entries.len()), file, registers))
+}
+
+// The plain order where it loses nothing, else the rescued one.
+fn File::move_safe(self file: File, entries: List<Port>, registers: List<Gpr>) → Option<Lowered> {
+    match file.move_outputs(entries, registers) {
+        None => file.move_rescued(entries, registers),
+        Some(moved) => match moved.file.outputs_check(entries, registers) { True => Some(moved), False => file.move_rescued(entries, registers) },
+    }
+}
+
+theorem move_safe_keeps<M>(values: Valuation(), entries: List<Port>, file: File, registers: List<Gpr>):
+    MayKeep<M>(values, file, True, file.move_safe(entries, registers)) {
+    let rescued = file.move_rescued_keeps<M>(values, entries, registers);
+    (match file.move_outputs(entries, registers) as λ o => MayKeep<M>(values, file, True, o) → MayKeep<M>(values, file, True, match o {
+        None => file.move_rescued(entries, registers),
+        Some(moved) => match moved.file.outputs_check(entries, registers) { True => Some(moved), False => file.move_rescued(entries, registers) },
+    }) {
+        None => λ _ => rescued,
+        Some(moved) => λ kept => match moved.file.outputs_check(entries, registers) as λ c => MayKeep<M>(values, file, True, match c {
+            True => Some(moved),
+            False => file.move_rescued(entries, registers),
+        }) {
+            True => kept,
+            False => rescued,
+        },
+    })(move_outputs_keeps<M>(values, entries, file, registers))
+}
+
+// A routine's answers: FunctionIR's order or its reverse
+// (`File::move_results`), else the rescued order.
+fn File::move_answers(self file: File, outs: List<Port>, registers: List<Gpr>) → Option<Lowered> {
+    match file.move_results(outs, registers) {
+        None => file.move_rescued(outs, registers),
+        Some(moved) => match moved.file.outputs_check(outs, registers) { True => Some(moved), False => file.move_rescued(outs, registers) },
+    }
+}
+
+theorem move_answers_keeps<M>(values: Valuation(), outs: List<Port>, file: File, registers: List<Gpr>):
+    MayKeep<M>(values, file, True, file.move_answers(outs, registers)) {
+    let rescued = file.move_rescued_keeps<M>(values, outs, registers);
+    (match file.move_results(outs, registers) as λ o => MayKeep<M>(values, file, True, o) → MayKeep<M>(values, file, True, match o {
+        None => file.move_rescued(outs, registers),
+        Some(moved) => match moved.file.outputs_check(outs, registers) { True => Some(moved), False => file.move_rescued(outs, registers) },
+    }) {
+        None => λ _ => rescued,
+        Some(moved) => λ kept => match moved.file.outputs_check(outs, registers) as λ c => MayKeep<M>(values, file, True, match c {
+            True => Some(moved),
+            False => file.move_rescued(outs, registers),
+        }) {
+            True => kept,
+            False => rescued,
+        },
+    })(move_results_keeps<M>(values, outs, file, registers))
+}
+
 // The entry: the inputs moved into the state's registers, and the file a
 // pass starts from (its parameters there, nothing else).
 record PlainEntry { code: List<Instruction>, head: File }
 
 fn File::plain_entry(self file: File, saves: Nat, inputs, parameters: List<Nat>, registers: List<Gpr>) → Option<PlainEntry> {
-    match file.move_outputs(word_ports(inputs), registers) {
+    match file.move_safe(word_ports(inputs), registers) {
         None => None,
         Some(moves) => match moves.file.outputs_check(word_ports(inputs), registers) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
@@ -1954,7 +2105,7 @@ fn plain_head(prog: Prog, code: List<Instruction>, names: Nat) → Prog { At(At(
 // outputs in those registers.
 fn Emitted::plain_close(self pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next, outputs: List<Nat>, names: Nat, short: List<Nat>) →
     Option<Emitted> {
-    match pass.file.move_outputs(word_ports(next), registers) {
+    match pass.file.move_safe(word_ports(next), registers) {
         None => None,
         Some(moves) => match moves.file.outputs_check(word_ports(next), registers) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
@@ -3773,7 +3924,7 @@ fn MayPlainEntry<M>(saves: Nat, values: Valuation(), file: File, inputs, paramet
 
 theorem plain_entry_sound<M>(saves: Nat, values: Valuation(), file: File, inputs, parameters: List<Nat>, registers: List<Gpr>):
     MayPlainEntry<M>(saves, values, file, inputs, parameters, registers, file.plain_entry(saves, inputs, parameters, registers)) {
-    (match file.move_outputs(word_ports(inputs), registers) as λ o => MayKeep<M>(values, file, True, o) →
+    (match file.move_safe(word_ports(inputs), registers) as λ o => MayKeep<M>(values, file, True, o) →
         MayPlainEntry<M>(saves, values, file, inputs, parameters, registers, match o {
             None => None,
             Some(moves) => match moves.file.outputs_check(word_ports(inputs), registers) && leaves_all(moves.code, body_kept(saves)) {
@@ -3796,7 +3947,7 @@ theorem plain_entry_sound<M>(saves: Nat, values: Valuation(), file: File, inputs
                 })(λ v g placed => input_file_represents(v, g, word_ports(parameters), registers, placed))
             },
         },
-    })(move_outputs_keeps<M>(values, word_ports(inputs), file, registers))
+    })(move_safe_keeps<M>(values, word_ports(inputs), file, registers))
 }
 
 // After the pass, as `Emitted::plain_close` checks it.
@@ -3817,7 +3968,7 @@ theorem plain_close_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
         words_of(values, typed_ids(outputs)), after));
     let nexts = word_ports(typed_ids(next));
     let outs = word_ports(typed_ids(outputs));
-    (match pass.file.move_outputs(nexts, registers) as λ o => ((v: Valuation()) → MayKeep<M>(v, pass.file, True, o)) →
+    (match pass.file.move_safe(nexts, registers) as λ o => ((v: Valuation()) → MayKeep<M>(v, pass.file, True, o)) →
         MayEmitNow<M>(saves, site, stack, spans, c, values, w, s0, prog, file, facts, before, after, match o {
             None => None,
             Some(moves) => match moves.file.outputs_check(nexts, registers) && leaves_all(moves.code, body_kept(saves)) {
@@ -3852,7 +4003,7 @@ theorem plain_close_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
                 }
             },
         },
-    })(λ v => move_outputs_keeps<M>(v, nexts, pass.file, registers))
+    })(λ v => move_safe_keeps<M>(v, nexts, pass.file, registers))
 }
 
 // The loop's code, as `emit_loop_by` checks it, from its pass's emission
@@ -4572,7 +4723,7 @@ theorem plain_close_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
     let facts: Type = PassesStop(Pass, PassStops, parameters, exit, next, x.ZeroAt(), fuel, words_of(values, typed_ids(inputs)), before);
     let nexts = word_ports(typed_ids(next));
     let outs = word_ports(typed_ids(outputs));
-    (match pass.file.move_outputs(nexts, registers) as λ o => ((v: Valuation()) → MayKeep<M>(v, pass.file, True, o)) →
+    (match pass.file.move_safe(nexts, registers) as λ o => ((v: Valuation()) → MayKeep<M>(v, pass.file, True, o)) →
         MayStopHeap<M>(x, esc, saves, site, stack, spans, values, w, s0, prog, file, facts, before, x.least(fuel), match o {
             None => None,
             Some(moves) => match moves.file.outputs_check(nexts, registers) && leaves_all(moves.code, body_kept(saves)) {
@@ -4607,7 +4758,7 @@ theorem plain_close_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, 
                 }
             },
         },
-    })(λ v => move_outputs_keeps<M>(v, nexts, pass.file, registers))
+    })(λ v => move_safe_keeps<M>(v, nexts, pass.file, registers))
 }
 
 // The loop's code stopped, as `emit_loop_by` checks it.
