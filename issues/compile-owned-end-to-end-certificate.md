@@ -1,5 +1,5 @@
 ---
-title: compile-owned: state the composed EndToEnd in the certificate once its premises are proved
+title: compile-owned: a level-2 specification of an owned fn, so the certificate's EndToEnd reaches the source
 status: open
 labels: [ownership,native,certificate]
 area: heather-in-heather
@@ -7,24 +7,40 @@ milestone: [nh-ownership]
 created: 2026-12-02
 updated: 2026-12-03
 ---
-
 `heather compile-owned` (crates/cli/src/owned.rs, docs/native/owned-native-cli.md §2)
-certifies the bytes it writes against the bytes level: `<p>_placed`
-(`owned::place_program` answers `<p>_q()`), `<p>_bytes` (the literal is
-`Program::lower_started`'s assembly), `<p>_runs` (`lower_started_runs`,
-`StartRuns`) and `<p>_tracks` (`lower_program_tracks`,
-`LowerProgramSpends`). What it does not state is the source function's
-meaning at those bytes: placement_seam's `end_to_end_at` composes the
-lowering's theorem with `placement_sound` and `check_sound`, but takes
-`PlacementSoundAll` and `CheckSound` as premises (and the program's
-`prog_of_list` instance: its callees' specifications, needs and reaches).
+certifies the bytes it writes against the bytes level (`<p>_runs`,
+`<p>_tracks`), and states the composed `EndToEnd` at those bytes:
+`<p>_end_to_end`, by `placement_sound::spec_end_to_end` (which is
+`ownership_end_to_end`), for every `ProgSpec` of the function's program under
+which `place` answers `<p>_q()`. Zero axioms. What is missing is a
+`ProgSpec` for an `owned fn`'s program, and three things stand in the way:
 
-Wanted, once those are discharged: the certificate instantiates
-`end_to_end_at` at `<p>_placed` and `<p>_lowers` for the function's own
-`prog_of_list`, so `compile-owned`'s output is certified against the
-`owned fn`'s source meaning, and `native_owned.rs` asserts the claim.
-Until then the certificate's header says the composition is outside it.
+1. **A lawful schema.** `owned::schema_strs` models shapes only: a list's
+   `get` is its default element and a record field's `get` ignores `set`, so
+   `StrsLaws` is false at it (`owned_schema_unlawful`,
+   lib/_tests/lang/ownership/placement_sound_tests.hthr). Wanted: a
+   data-carrying schema of the same `TypeDesc`s (a `List<Word(w)>` for
+   `DList`, a product for `DRecord`, windows), its `StrsLaws` and
+   `Strs::Laid` proved for every `ds`, and `place` answering the same
+   program at it (by `refl` per program, or a lemma that `place` reads only
+   layouts and sharing).
+2. **A pinned world.** `Prog::Pinned` asks `w(g, ds) = fns(g).denote(w, …)`
+   at every `ds`. For a call-free body `denote` at any world is one; a
+   loop's `Jump` makes it a fixpoint, which needs a measure that decreases
+   at every `ds`, not only under the precondition.
+3. **Measures and the owed residuals.** `owned` checks with no function
+   measured (`meas = λ _ => False`), so `need` is `None` and `EndClause`
+   (which asks `p.need(g) = Some(…)`) says nothing. The `decreases` measure
+   the surface loop already proves would have to be carried into the IR as a
+   `Need`, the program checked with it, and each function's `Due` (its
+   `RMeasure`, `Inside`, `RLen`, … residuals) discharged under `pres`. A
+   precondition of the form `pres(g, args) := d.Due(…)` works where `Due`
+   reads no `RPre` (no calls).
+
+Done when the certificate instantiates `<p>_end_to_end` at a `ProgSpec` it
+builds for the function, so the statement has no hypothesis left but the
+machine's, and `native_owned.rs` asserts it.
 
 ## Log
-
-- 2026-12-03: - 2026-12-03: The I/O filters' certificates (cat, untab) run out of kernel fuel at `<p>_lowered`: [[compile-owned-certificate-fuel-io]].
+- 2026-12-03: The certificate states `<p>_end_to_end` (`ProgSpec`, `spec_end_to_end` in placement_sound.hthr) at the certified bytes, conditional on a specification; `native_owned.rs` pins it. Found the three obstructions above while trying to build a specification for the customer kernels (none of placement_sound_tests, placement_tests or owned_customers_tests discharges `prog_checked` for a concrete program either). Also found [[owned-nth-unwrap-or-unchecked-read]].
+- 2026-12-03: The I/O filters' certificates (cat, untab) run out of kernel fuel at `<p>_lowered`: [[compile-owned-certificate-fuel-io]].

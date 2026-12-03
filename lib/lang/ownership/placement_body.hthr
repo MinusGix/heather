@@ -538,6 +538,16 @@ theorem bs_settled_past(bits, next: Nat): next <= settled(bits, next, next + 1) 
     }
 }
 
+theorem bs_op_id_past(op: Prim, bits, next: Nat): next <= op_id(op, bits, next) {
+    let top: (next <= op.top(next)) = match op as λ o => next <= o.top(next) {
+        PRotr(_) => Nat::le_succ_r(next, next + 1, Nat::le_succ_r(next, next, Nat::le_refl(next))),
+        PAdd => Nat::le_refl(next), PSub => Nat::le_refl(next), PMul => Nat::le_refl(next),
+        PAnd => Nat::le_refl(next), POr => Nat::le_refl(next), PXor => Nat::le_refl(next),
+        PShl(_) => Nat::le_refl(next), PShr(_) => Nat::le_refl(next),
+    };
+    Nat::le_trans(next, op.top(next), op_id(op, bits, next), top, bs_settled_past(bits, op.top(next)))
+}
+
 theorem bs_op_binds(e: PEnv, op: Prim, sa, sb: PSlot, next: Nat, o: SOut, g: e.op(op, sa, sb, next) = Some(o)): OpBinds(e, next, o) {
     match hc: sa.code {
         SNamed(_) => absurd(g),
@@ -549,8 +559,8 @@ theorem bs_op_binds(e: PEnv, op: Prim, sa, sb: PSlot, next: Nat, o: SOut, g: e.o
                     None => absurd(g),
                     Some(tb) => match hq: sb.code.same(SWord(w)) {
                         False => absurd(g),
-                        True => j(Option::some_inj(op_out(e, w, op.node64(next, ta.id, tb.id), next), o, g), λ x _ => OpBinds(e, next, x),
-                            OpBinds(c := SWord(w), id := settled(w.bits(), next, next + 1), env := refl, past := bs_settled_past(w.bits(), next), below := refl)),
+                        True => j(Option::some_inj(op_out(e, w, op, ta.id, tb.id, next), o, g), λ x _ => OpBinds(e, next, x),
+                            OpBinds(c := SWord(w), id := op_id(op, w.bits(), next), env := refl, past := bs_op_id_past(op, w.bits(), next), below := refl)),
                     },
                 },
             },
@@ -588,7 +598,7 @@ theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Na
         },
         Stmt::Lit(w, n) => match hz: w.size() {
             None => absurd(g),
-            Some(_) => j(Option::some_inj(SOut(leaf([Compute(Const(64, next, (BitVec::ofNat(n, n := w.bits())).toNat()))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1), o, g),
+            Some(_) => j(Option::some_inj(SOut(leaf([Compute(Const(64, next, lit_word(w.bits(), n)))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1), o, g),
                 λ x _ => PlaceOk(e, next, x), PlaceOk(grows := bs_le_succ(next), from := bs_push_slot(e, next, next, SWord(w), Nat::le_refl(next)))),
         },
         Stmt::Read(p) => bs_read_place(tys, strs, e, p, next, o, g),
@@ -2148,7 +2158,7 @@ theorem bs_shape_place(tys: Nat → Type, cx: PCx(tys), sig: Sig, st: Stmt, e: P
         },
         Stmt::Lit(w, n) => match hz: w.size() {
             None => absurd(g),
-            Some(_) => j(Option::some_inj(SOut(leaf([Compute(Const(64, next, (BitVec::ofNat(n, n := w.bits())).toNat()))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1), o, g),
+            Some(_) => j(Option::some_inj(SOut(leaf([Compute(Const(64, next, lit_word(w.bits(), n)))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1), o, g),
                 λ x _ => ArgShape(tys, strs, sig, x.env), bs_shape_push(tys, strs, sig, e, a, PSlot(SWord(w), [word_id(next)]))),
         },
         Stmt::Read(p) => bs_shape_read(tys, strs, sig, e, a, p, next, o, g),

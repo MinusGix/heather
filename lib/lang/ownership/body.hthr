@@ -44,6 +44,7 @@ import nat;
 import option;
 import list;
 import bitvec;
+import bitvec_rotate;
 import span_set;
 import store;
 import atom;
@@ -60,7 +61,10 @@ record Place { root: Var, steps: List<Step> }
 
 inductive Mode { Reading, Writing }
 
-inductive Prim { PAdd, PSub, PMul }
+// A word primitive. A shift or rotate carries its amount, an immediate as
+// in FunctionIR (`ShiftLeft(width, out, value, amount)`), and reads its
+// first operand alone: the reflector passes the word twice.
+inductive Prim { PAdd, PSub, PMul, PAnd, POr, PXor, PShl(k: Nat), PShr(k: Nat), PRotr(k: Nat) }
 
 // A world statement (docs/language/ownership-design.md §3.4): the bytes
 // level's `read`, `write` and `exit` (bytes_level's `SysCall` and `Exit`).
@@ -225,10 +229,45 @@ fn Dyn::fresh(tys: Nat → Type, strs: Strs(tys), c: Shape, n, v: Dyn(tys)) → 
 // ---------------------------------------------------------------------------
 // Words
 
+// A natural's bits, two at a time through `f`, for `fuel` bits (a
+// natural has no more bits than its value): the bitwise operations at
+// `WNat`, which no surface spelling reaches (`&`, `|` and the shifts are
+// designated at `BitVec(n)` only) and placement refuses (no size).
+fn Nat::bitwise(f: Bool → Bool → Bool, fuel, x, y: Nat) → Nat {
+    match fuel {
+        Zero => 0,
+        Succ(k) => {
+            let low: Nat = match f(x.mod(2).same(1), y.mod(2).same(1)) { True => 1, False => 0 };
+            low + 2 * Nat::bitwise(f, k, x.half(), y.half())
+        },
+    }
+}
+
+fn Nat::prim(op: Prim, x, y: Nat) → Nat {
+    match op {
+        PAdd => x + y, PSub => x - y, PMul => x * y,
+        PAnd => Nat::bitwise(λ p q => p && q, x + y, x, y),
+        POr => Nat::bitwise(λ p q => p || q, x + y, x, y),
+        PXor => Nat::bitwise(λ p q => p.xor(q), x + y, x, y),
+        PShl(k) => x * 2.pow(k),
+        PShr(k) => x.div(2.pow(k)),
+        // A natural has no width to rotate within.
+        PRotr(k) => x.div(2.pow(k)),
+    }
+}
+
+fn BitVec::prim({n: Nat}, op: Prim, x, y: BitVec(n)) → BitVec(n) {
+    match op {
+        PAdd => x + y, PSub => x - y, PMul => x * y,
+        PAnd => x.band(y), POr => x.bor(y), PXor => x.bxor(y),
+        PShl(k) => x.shift_left(k), PShr(k) => x.shift_right(k), PRotr(k) => x.rotr(k),
+    }
+}
+
 fn Width::op(w: Width, op: Prim, a, b: Word(w)) → Word(w) {
     (match w as λ v => Word(v) → Word(v) → Word(v) {
-        WNat => λ x y => match op { PAdd => x + y, PSub => x - y, PMul => x * y },
-        WBits(_) => λ x y => match op { PAdd => x + y, PSub => x - y, PMul => x * y },
+        WNat => λ x y => Nat::prim(op, x, y),
+        WBits(_) => λ x y => BitVec::prim(op, x, y),
     })(a, b)
 }
 

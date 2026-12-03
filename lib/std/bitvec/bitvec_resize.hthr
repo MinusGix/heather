@@ -425,6 +425,28 @@ theorem BitVec::init_bor(n: Nat): (x, y: BitVec(n + 1)) → x.bor(y).init() = x.
     }
 }
 
+// The low bits of an or are the or of the low bits, so narrowing an or is
+// the or narrowed: what a narrow rotation, spelled as a shift pair and an
+// or in a wider register, reads back at its width.
+theorem BitVec::low_bits_bor(n, extra: Nat): (x, y: BitVec(n + extra)) →
+    BitVec::low_bits(n, extra, x.bor(y)) = BitVec::low_bits(n, extra, x).bor(BitVec::low_bits(n, extra, y))
+{
+    match extra {
+        Zero => λ x y => refl,
+        Succ(k, ih) => λ x y => trans(cong_fn(λ (z: BitVec(n + k)) => BitVec::low_bits(n, k, z), BitVec::init_bor(n + k, x, y)),
+            ih(x.init(), y.init())),
+    }
+}
+
+theorem BitVec::resize_bor_narrow(n, m: Nat, fits: n <= m, x, y: BitVec(m)): x.bor(y).resize(n) = x.resize(n).bor(y.resize(n)) {
+    let low: ((u, v: BitVec(n + (m - n))) → u.bor(v).resize(n) = u.resize(n).bor(v.resize(n))) = λ u v =>
+        trans(BitVec::resize_low_bits(n, m - n, u.bor(v)),
+        trans(BitVec::low_bits_bor(n, m - n, u, v),
+        trans(cong_fn(λ (z: BitVec(n)) => z.bor(BitVec::low_bits(n, m - n, v)), sym(BitVec::resize_low_bits(n, m - n, u))),
+            cong_fn(λ (z: BitVec(n)) => u.resize(n).bor(z), sym(BitVec::resize_low_bits(n, m - n, v))))));
+    j(n.le_add(m, fits), λ w _ => (u, v: BitVec(w)) → u.bor(v).resize(n) = u.resize(n).bor(v.resize(n)), low)(x, y)
+}
+
 theorem BitVec::shift_left_one_bor(n: Nat): (x, y: BitVec(n)) → x.bor(y).shift_left_one() = x.shift_left_one().bor(y.shift_left_one()) {
     match n {
         Zero => λ x y => refl,

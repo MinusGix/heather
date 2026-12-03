@@ -21,9 +21,9 @@
 //! from the start code meets the program's meaning or stops spent,
 //! `StartRuns`) and `lower_program_tracks` (every routine meets its meaning
 //! at its label, `LowerProgramSpends`, which is what the `.s` file's callers
-//! rely on). The composed `EndToEnd` (placement_seam.hthr) still takes
-//! `PlacementSoundAll` and `CheckSound` as premises; the certificate states
-//! the placement equation it would be instantiated at.
+//! rely on), and the composed `EndToEnd` (placement_seam.hthr) at them for
+//! every level-2 specification of the program that places to the same
+//! program (`placement_sound::spec_end_to_end`).
 //! A certificate that reaches an axiom is refused (`native::refuse_assumptions`).
 //! What the ELF's headers, argument prelude and `--report` harness and the
 //! `.s` file's System V shim do is outside the proof (`heather_cli::owned_image`).
@@ -40,6 +40,14 @@ use heather_elab::{function_ir_source, Elaborator};
 const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
     "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "function_ir_lower", "x86_64_asm", "x86_64_asm_runs", "x86_64_fetch",
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
+/// What the certificate imports besides: the composed theorem
+/// (`placement_sound::spec_end_to_end`) and the level-2 names it states.
+/// Loaded only when the certificate is checked.
+const CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
+    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound"];
+/// What a refusal's report imports besides (`bytes_level_refusal`), read
+/// only when the planner or the lowering refuses.
+const REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
@@ -120,7 +128,8 @@ fn options(args: &[String]) -> Result<Options, String> {
 
 fn compile(args: &[String]) -> Result<ExitCode, String> {
     let o = options(args)?;
-    let sources = loader::load_with(&o.source, &o.search, IMPORTS).map_err(|e| e.msg)?;
+    let imports: Vec<&str> = IMPORTS.iter().chain(REFUSAL_IMPORTS).chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
+    let sources = loader::load_with(&o.source, &o.search, &imports).map_err(|e| e.msg)?;
     let canonical = o.source.canonicalize().map_err(|e| format!("{}: {e}", o.source.display()))?;
     let root = sources.iter().find(|m| m.path == canonical).ok_or("the file is not in its own closure")?;
 
@@ -161,17 +170,32 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
     elab.elab_module_source(PROBE, &probe).map_err(|e| format!("the probe for `{f}` was refused (a defect of `compile-owned`):\n{}", e.render(&probe)))?;
     let names = source_params(&root.src, o.function.rsplit("::").next().unwrap());
     let read = |reads: &function_ir_source::Reads<'_, '_>, name: &str| reads.numbers(&format!("{PROBE}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
-    let (lowered, params, results) = function_ir_source::with_reads(&elab, |reads| -> Result<_, String> {
+    let read_out = function_ir_source::with_reads(&elab, |reads| -> Result<_, String> {
         let stage = read(reads, "oc_stage")?;
-        if stage.first() != Some(&0) {
-            return Err(refusal(&o.function, &stage, &names, o.budget));
-        }
+        if stage.first() != Some(&0) { return Ok(Err(stage)); }
         let layout = read(reads, "oc_layout")?;
         let kinds = read(reads, "oc_kinds")?;
         let shapes = read(reads, "oc_params")?;
         let bytes = read(reads, "oc_bytes")?;
-        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names)
+        lowered_of(&layout, &kinds, &shapes, bytes, o.budget, &names).map(Ok)
     })?;
+    let (lowered, params, results) = match read_out {
+        Ok(read) => read,
+        Err(stage) => {
+            let said = refusal(&o.function, &stage, &names, o.budget);
+            // The planner's or the lowering's own report, where one of them
+            // refused (bytes_level_refusal.hthr): the routine, the way down
+            // to the node, and what each register held.
+            let report = if needs_report(&stage) {
+                refusal_report(&mut elab, &defs)
+                    .unwrap_or_else(|e| format!("\n  (the refusal report could not be read: {e})"))
+            } else {
+                String::new()
+            };
+            save(&verdicts);
+            return Err(said + &report);
+        }
+    };
     let signature = image::signature(&o.function, &params, &results);
     let routines = lowered.labels.len();
     println!("`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
@@ -228,9 +252,9 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
         crate::native::refuse_assumptions(&elab, &module, &unchecked)?;
         if let Some(path) = &certificate_path {
             std::fs::write(path, &certificate_text).map_err(|e| format!("{}: {e}", path.display()))?;
-            println!("certificate: {} (kernel-checked: placed, lowered with its start, the bytes, `StartRuns` and `LowerProgramSpends` at them)", path.display());
+            println!("certificate: {} (kernel-checked: placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them)", path.display());
         } else {
-            println!("certificate: kernel-checked (placed, lowered with its start, the bytes, `StartRuns` and `LowerProgramSpends` at them); name an output to keep it");
+            println!("certificate: kernel-checked (placed, lowered with its start, the bytes, `StartRuns`, `LowerProgramSpends` and `EndToEnd` at them); name an output to keep it");
         }
     } else {
         save(&verdicts);
@@ -246,10 +270,11 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
             },
             format!("signature: {signature}"),
             format!("C: {declaration}"),
+            "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
             format!("stack: the shim sets the floor {} bytes below the stack pointer; a guarded call with no room left exits the process with status {}.",
                 o.budget, SPENT_STATUS),
         ];
-        let text = image::assembly(symbol, &lowered, &about);
+        let text = image::assembly(symbol, &lowered, &image::narrow_words(&params), &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("wrote {} (`{symbol}`: {declaration})", path.display());
     }
@@ -300,6 +325,56 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
 
 fn results_words(lowered: &Lowered) -> usize { lowered.results.len() }
 
+/// Whether `stage` is a refusal the library's report explains: the
+/// planner's (but not an entry past eight words, which `refusal` says
+/// better) or the lowering's.
+fn needs_report(stage: &[u64]) -> bool {
+    match stage {
+        [2, _, arities @ ..] => !arities.iter().any(|&n| n > image::MAX_WORDS as u64),
+        [3, ..] => true,
+        _ => false,
+    }
+}
+
+/// `Program::lower_planned_refusal` (bytes_level_refusal.hthr) of the placed
+/// program, and the refused routine's body as the report names its ids,
+/// read on the untrusted evaluator.
+fn refusal_report(elab: &mut Elaborator, defs: &Defs<'_>) -> Result<String, String> {
+    let mut text = defs.head("ocr", REFUSAL_IMPORTS);
+    text.push_str(r#"
+fn ocr_text(s: String) → List<Nat> { function_ir_refusal::bytes_numbers(utf8::encode(s)) }
+fn ocr_why() → List<Nat> { ocr_text(ocr_q().lower_planned_refusal()) }
+// The first routine the planner refuses (the lowering's report names its
+// routine itself), and its body as the report reads ids.
+fn ocr_at(rs: List<bytes_level::Routine>, bound, most, k: Nat) → Nat {
+    match rs { Nil => 0, Cons(r, rest) => match r.plan(bound, most) { None => k, Some(_) => ocr_at(rest, bound, most, k + 1) } }
+}
+fn ocr_routine() → Nat { ocr_at(ocr_q().routines, ocr_q().routines.len(), match ocr_q().guards() { True => 5, False => 6 }, 0) }
+fn ocr_routines() → List<Nat> { [ocr_routine()] }
+fn ocr_body() → List<Nat> {
+    ocr_text(match ocr_q().routines.nth(ocr_routine()) { None => "", Some(r) => r.body.shown() })
+}
+"#);
+    let module = "heather_owned_refusal";
+    elab.elab_module_source(module, &text).map_err(|e| e.render(&text))?;
+    let said = |bytes: Vec<u64>| String::from_utf8_lossy(&bytes.iter().map(|&b| b as u8).collect::<Vec<u8>>()).trim_end().to_string();
+    function_ir_source::with_reads(elab, |reads| -> Result<String, String> {
+        let read = |name: &str| reads.numbers(&format!("{module}::{name}")).map_err(|e| format!("reading `{name}`: {e}"));
+        let why = said(read("ocr_why")?);
+        let (planner, why) = match (why.strip_prefix("the planner: "), why.strip_prefix("the lowering: ")) {
+            (Some(rest), _) => (true, rest.to_string()),
+            (_, Some(rest)) => (false, rest.to_string()),
+            _ => (false, why.clone()),
+        };
+        let mut out = format!("\n  {} report (bytes_level_refusal.hthr): {why}", if planner { "the planner's" } else { "the lowering's" });
+        if planner {
+            let routine = read("ocr_routines")?.first().copied().unwrap_or(0);
+            out += &format!("\n  routine {routine}'s body, its values by id: {}", said(read("ocr_body")?));
+        }
+        Ok(out)
+    })
+}
+
 /// `spent_status()` (x86_64_call_contract): the stop's exit status.
 const SPENT_STATUS: u8 = 139;
 
@@ -314,9 +389,9 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64 }
 
 impl Defs<'_> {
-    fn head(&self, p: &str) -> String {
+    fn head(&self, p: &str, extra: &[&str]) -> String {
         let mut text = format!("import {};\n", self.root);
-        for module in IMPORTS { text.push_str(&format!("import {module};\n")); }
+        for module in IMPORTS.iter().chain(extra) { text.push_str(&format!("import {module};\n")); }
         let Defs { schema, program, budget, .. } = self;
         text.push_str(&format!("\n\
 fn {p}_ds() → List<owned::TypeDesc> {{ {schema} }}\n\
@@ -331,7 +406,7 @@ fn {p}_started() → Started {{ {p}_q().lower_started({p}_ps(), 0, {p}_budget())
     /// The reads: each stage's verdict, then the lowering's shape, the
     /// entry's words, the source's parameters and the bytes.
     fn probe(&self) -> String {
-        let mut text = self.head("oc");
+        let mut text = self.head("oc", &[]);
         text.push_str(r#"
 fn oc_bool(b: Bool) → Nat { match b { True => 1, False => 0 } }
 
@@ -427,13 +502,19 @@ fn oc_bytes() → List<Nat> { assemble(no_fills(), oc_started().program, oc_star
 //   stops spent (`lower_started_runs`, `Site::StartRuns`).\n\
 // - `{p}_tracks`: every routine meets its meaning at its label (`lower_program_tracks`,\n\
 //   `LowerProgramSpends`): what a caller of the `.s` file's entry relies on.\n\
+// - `{p}_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at these bytes: for\n\
+//   every level-2 specification of the function's program (`ProgSpec`: its world,\n\
+//   preconditions, measures, lawful structures, checked) under which it places to\n\
+//   `{p}_q()`, the code returns the source's answer or stops spent out of room\n\
+//   (`spec_end_to_end`: `placement_sound` and `check_sound`, no premise of either left).\n\
 //\n\
 // Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
-// the `.s` file's System V shim, and the composed `EndToEnd` (placement_seam.hthr),\n\
-// which takes `PlacementSoundAll` and `CheckSound` as premises at `{p}_placed`.\n\
+// and the `.s` file's System V shim. Not stated here: a specification itself. The\n\
+// owned schema (`owned::schema_strs`) models shapes, not data, so it has no `StrsLaws`\n\
+// (placement_sound_tests' `owned_schema_unlawful`); issues/compile-owned-end-to-end-certificate.md.\n\
 //\n\
 // Recheck: heather check {recheck} <this file>\n");
-        text.push_str(&self.head(p));
+        text.push_str(&self.head(p, CERT_IMPORTS));
         let literal = bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ");
         text.push_str(&format!(r#"
 theorem {p}_placed(): owned::place_program({p}_ds(), {p}_fs()) = Some({p}_q()) {{ refl }}
@@ -451,6 +532,14 @@ theorem {p}_runs<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<B
 theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     top: Nat, spans: Spans, blocks: Blocks): LowerProgramSpends<M>({p}_q(), {p}_started().program, fetch, data, last, origin, stack, top, spans, blocks) {{
     lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
+}}
+
+theorem {p}_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), spec: ProgSpec(tys, strs, {p}_fs(), λ _ => False),
+    hplace: place(tys, strs, λ _ => False, {p}_fs()) = Some({p}_q()),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, ProgSpec::prog(tys, strs, {p}_fs(), λ _ => False, spec), {p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks) {{
+    spec_end_to_end<M>(tys, strs, {p}_fs(), λ _ => False, spec, {p}_q(), hplace, {p}_ps(), {p}_started().program, {p}_lowers(),
+        fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
         text
@@ -631,5 +720,16 @@ mod tests {
         assert!(said.contains("found no registers for its function 1"), "{said}");
         let said = refusal("f", &[4, 9000, 1, 1], &names, 4096);
         assert!(said.contains("raise --stack to at least 9000"), "{said}");
+    }
+
+    // The library's report is read where the planner or the lowering
+    // refused, not where `refusal` already says it all.
+    #[test]
+    fn refusal_reports_are_read_for_the_planner_and_the_lowering() {
+        assert!(needs_report(&[2, 1, 3, 4]));
+        assert!(needs_report(&[3, 1]));
+        assert!(!needs_report(&[2, 0, 8, 9]));
+        assert!(!needs_report(&[1, 0, 1, 1, 1, 0]));
+        assert!(!needs_report(&[4, 9000, 1, 1]));
     }
 }

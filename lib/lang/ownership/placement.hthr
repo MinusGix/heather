@@ -414,9 +414,36 @@ fn PEnv::locate(tys: Nat → Type, strs: Strs(tys), self e: PEnv, p: Place, next
 // ---------------------------------------------------------------------------
 // Statements
 
-// An operation's 64-bit node.
+// An operation's 64-bit node. A rotation's is the 64-bit rotation, which
+// is not what placement emits (`Prim::nodes`): the lowering has no rotate
+// (issues/x86-narrow-and-rotate-forms.md) and a narrow rotation is not one
+// of its 64-bit view.
 fn Prim::node64(self op: Prim, out, a, b: Nat) → Node {
-    match op { PAdd => Add(64, out, a, b), PSub => Sub(64, out, a, b), PMul => Apply(Mul, 64, out, a, b) }
+    match op {
+        PAdd => Add(64, out, a, b), PSub => Sub(64, out, a, b), PMul => Apply(Mul, 64, out, a, b),
+        PAnd => BitAnd(64, out, a, b), POr => BitOr(64, out, a, b), PXor => BitXor(64, out, a, b),
+        PShl(k) => ShiftLeft(64, out, a, k), PShr(k) => LogicalShiftRight(64, out, a, k),
+        PRotr(k) => RotateRight(64, out, a, k),
+    }
+}
+
+// The 64-bit nodes of an operation at `bits`, ids from `next`; the last,
+// at `op.top(next)`, holds the 64-bit word that is then settled. A
+// rotation of a narrow word is not a rotation of its 64-bit view, so it is
+// FIPS 180-4's shift pair at the word's width (`BitVec::rotr`'s own
+// definition) and an or, each at 64 bits: the bits the left shift puts above
+// the width are what settling drops.
+fn Prim::nodes(self op: Prim, bits, next, a, b: Nat) → List<Instr> {
+    match op {
+        PRotr(k) => [Compute(LogicalShiftRight(64, next, a, k)), Compute(ShiftLeft(64, next + 1, a, bits - k)), Compute(BitOr(64, next + 1 + 1, next, next + 1))],
+        PAdd => [Compute(op.node64(next, a, b))], PSub => [Compute(op.node64(next, a, b))], PMul => [Compute(op.node64(next, a, b))],
+        PAnd => [Compute(op.node64(next, a, b))], POr => [Compute(op.node64(next, a, b))], PXor => [Compute(op.node64(next, a, b))],
+        PShl(_) => [Compute(op.node64(next, a, b))], PShr(_) => [Compute(op.node64(next, a, b))],
+    }
+}
+
+fn Prim::top(self op: Prim, next: Nat) → Nat {
+    match op { PRotr(_) => next + 1 + 1, PAdd => next, PSub => next, PMul => next, PAnd => next, POr => next, PXor => next, PShl(_) => next, PShr(_) => next }
 }
 
 // A word of `bits` bits from the 64-bit word at `src`, its ids from
@@ -437,10 +464,15 @@ record PCx(tys: Nat → Type) { strs: Strs(tys), sigs: Nat → Sig, prim: Nat �
 
 fn leaf(instrs: List<Instr>) → bytes_level::Body { Leaf(instrs) }
 
-// A word operation's code and slot: the 64-bit node at `next`, then
-// settled to the word's width (`settle`).
-fn op_out(e: PEnv, w: Width, nd: Node, next: Nat) → SOut {
-    SOut(leaf(Cons(Compute(nd), settle(w.bits(), next, next + 1))), e.push(PSlot(SWord(w), [word_id(settled(w.bits(), next, next + 1))])), settled(w.bits(), next, next + 1) + 1)
+// A word operation's code: its 64-bit nodes from `next`, then the top one
+// settled to the word's width (`settle`); and the id that holds it.
+fn op_code(op: Prim, bits, next, a, b: Nat) → List<Instr> { op.nodes(bits, next, a, b) ++ settle(bits, op.top(next), op.top(next) + 1) }
+
+fn op_id(op: Prim, bits, next: Nat) → Nat { settled(bits, op.top(next), op.top(next) + 1) }
+
+// A word operation's code and slot.
+fn op_out(e: PEnv, w: Width, op: Prim, a, b, next: Nat) → SOut {
+    SOut(leaf(op_code(op, w.bits(), next, a, b)), e.push(PSlot(SWord(w), [word_id(op_id(op, w.bits(), next))])), op_id(op, w.bits(), next) + 1)
 }
 
 // An operation on two word slots of one code with a size.
@@ -455,7 +487,7 @@ fn PEnv::op(self e: PEnv, op: Prim, sa, sb: PSlot, next: Nat) → Option<SOut> {
                     None => None,
                     // Interim (§25.8, F4): goes when the run is stuck at a code mismatch.
                     // Level 2 reads the second at the first's code.
-                    Some(tb) => match sb.code.same(sa.code) { False => None, True => Some(op_out(e, w, op.node64(next, ta.id, tb.id), next)) },
+                    Some(tb) => match sb.code.same(sa.code) { False => None, True => Some(op_out(e, w, op, ta.id, tb.id, next)) },
                 },
             },
         },
@@ -623,13 +655,18 @@ fn SysOp::code(self op: SysOp, tys: Nat → Type, strs: Strs(tys), e: PEnv, next
     }
 }
 
+// A literal's word at its width, read as a natural: the literal modulo
+// 2^bits, computed through the word rather than by `%`, which the kernel
+// runs in time linear in the literal (SHA-256's constants are 32-bit).
+fn lit_word(bits, n: Nat) → Nat { (BitVec::ofNat(n, n := bits)).toNat() }
+
 fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Nat) → Option<SOut> {
     let strs = cx.strs;
     match st {
         Op(op, a, b) => match e.get(a) { None => None, Some(sa) => match e.get(b) { None => None, Some(sb) => e.op(op, sa, sb, next) } },
         Stmt::Lit(w, n) => match w.size() {
             None => None,
-            Some(_) => Some(SOut(leaf([Compute(Const(64, next, (BitVec::ofNat(n, n := w.bits())).toNat()))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),
+            Some(_) => Some(SOut(leaf([Compute(Const(64, next, lit_word(w.bits(), n)))]), e.push(PSlot(SWord(w), [word_id(next)])), next + 1)),
         },
         Stmt::Read(p) => e.read_place(tys, strs, p, next),
         Stmt::Write(p, v) => match e.get(v) { None => None, Some(sv) => e.write_word(tys, strs, p, sv, next) },

@@ -32,14 +32,33 @@ the program is then `[<name>::ir]`. Each stage is the library's:
 | Stage | Library | A refusal says |
 |---|---|---|
 | placement | `owned::place_program` | the first construct outside the fragment `place` covers, by `place_why` (§3) |
-| register plan | `Program::plan` (bytes_level_plan.hthr) | the routine the planner gave up on, or a routine taking more than eight words |
-| lowering | `Program::lower` | whether the table of stack room by routine settled |
+| register plan | `Program::plan` (bytes_level_plan.hthr) | the routine the planner gave up on, or a routine taking more than eight words; then the planner's report (below) |
+| lowering | `Program::lower` | whether the table of stack room by routine settled; then the lowering's report (below) |
 | start | `Program::lower_started` (bytes_level_start.hthr) | the stack the entry needs against `--stack` |
 
 The probe module (`heather_owned_probe`, written by `Defs::probe`) states
 each stage's verdict, the layout, the entry's words and the bytes as
 `List<Nat>`. They are read on the untrusted evaluator
 (`function_ir_source::Reads`), as `heather eval` reads them.
+
+Where the planner or the lowering refuses, a second module reads the
+library's own report, `Program::lower_planned_refusal`
+(`lib/native/bytes_level/bytes_level_refusal.hthr`), as UTF-8 bytes, as
+`compile-x86` reads `function_ir_refusal`'s. It names the routine, the way
+down to the node, call, branch or loop edge that refused, the node and its
+ids, and what each register held there. For the planner it also writes
+the refused routine's body with its values by id, to read the report
+against:
+
+```
+error: `owned fn wide16` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …
+  the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding: node `60 = shl64 59, 3`: no register takes 60 (every register it may take holds a value read later), where rax holds 34; rcx holds 6; … and it knows 59 is 14; …
+  routine 0's body, its values by id: 3 = const64 0; 4 = shl64 3, 3; 5 = offset 0 by 4; 6 = load8 at 5 (view 64); …
+```
+
+The report is a diagnosis and nothing is proved of it. The planner is
+untrusted search, so a plan it cannot find is usually a gap in the
+planner, not in the program.
 
 ## 2. The certificate
 
@@ -58,17 +77,34 @@ is written beside the first output as `<stem>_certificate.hthr`, and
 - `<p>_tracks`: `lower_program_tracks` at the program's bytes. Every
   routine meets its meaning at its label (`LowerProgramSpends`), which is
   what a caller of the `.s` entry relies on.
+- `<p>_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at the
+  program's bytes, by `placement_sound::spec_end_to_end`, which is
+  `ownership_end_to_end` (`placement_sound` and `check_sound`, with no
+  premise of either left). It is stated for every level-2 specification
+  of the function's program under which that program places to `<p>_q()`.
+  A specification (`ProgSpec`) is the world each function means, its
+  preconditions, measures and reached histories, lawful and laid-out
+  structures, and the program checked against them (`prog_checked`).
+  Entered with its room, the code then returns an answer that lowers the
+  source function's, or it stops spent out of room.
 
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
 output.
 
-**Not yet composed:** `EndToEnd` (placement_seam.hthr), which connects the
-source function's meaning (level 2, `check_sound`) to the bytes level
-(`placement_sound`). It takes `PlacementSoundAll` and `CheckSound` as
-premises, and both are still proved elsewhere. The certificate states the
-placement equation `end_to_end_at` would be instantiated at, so wiring it
-is one more theorem once those premises are discharged
+**What `<p>_end_to_end` does not give:** a specification itself. The
+`owned fn` type schema (`owned::schema_strs`) models shapes, not data: a
+list's element read is its default whatever was written. So it has no
+`StrsLaws`, and no specification can be stated at it
+(`owned_schema_unlawful`, `lib/_tests/lang/ownership/placement_sound_tests.hthr`).
+`owned` also checks its programs with no function measured, so their
+`need` is `None`, and `EndToEnd`'s clause asks a measure. A specification
+of an `owned fn`'s program needs three things: a schema whose sequences
+and records hold their values (with `place` answering the same program at
+it), a world that meets each function's pin (a fixpoint for a loop's
+`Jump`), and the measures and preconditions the checker's residuals are
+discharged under. Until those exist, `<p>_end_to_end` is a theorem about
+the certified bytes that is one specification short of the source
 (issues/compile-owned-end-to-end-certificate.md).
 
 ## 3. Placement refusals: `place_why`
@@ -102,6 +138,15 @@ The entry follows the bytes level's convention:
 - At most eight words. A lifted loop takes its function's words and its
   own, so a function that uses all eight cannot have a loop
   (issues/owned-lifted-loop-words-past-eight.md).
+- A narrow word (`u8`, `u16`, `u32`) is read as zero above its width.
+  System V leaves those bits unspecified, so the `.s` shim clears them,
+  in the argument register or in the stack copy it pushes. A narrow
+  answer comes back zero above its width, as C's `uint32_t` return expects.
+- Every element read is in bounds. The checker owes each read its bound,
+  and that bound is the specification's precondition: the code loads
+  without a check. `xs.nth(i).unwrap_or(0)` with `i` past the list answers
+  0 in the source but reads past the buffer natively
+  (issues/owned-nth-unwrap-or-unchecked-read.md).
 
 Everything around the certified bytes is plain Rust, outside the proof:
 
@@ -118,8 +163,8 @@ Everything around the certified bytes is plain Rust, outside the proof:
   reads the report back by parameter name.
 - **`.s`** (`--asm`): a System V function. It saves RBP, RBX and R12–R15,
   pushes the caller's seventh and eighth words again above the entry's
-  return address, sets the floor `--stack` bytes below the stack pointer,
-  and calls the entry. The file states the C declaration; at most two
+  return address, clears narrow words above their width, sets the floor
+  `--stack` bytes below the stack pointer, and calls the entry. The file states the C declaration; at most two
   answer words (RAX, RDX).
 
 `--stack` (default 1 MiB) is both the static check's budget

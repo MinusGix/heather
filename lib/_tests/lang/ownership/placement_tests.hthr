@@ -974,3 +974,45 @@ theorem narrow_lowers(): [8, 16, 32].map(λ (b: Nat) => [PAdd, PSub, PMul].map(�
     = [[True, True, True], [True, True, True], [True, True, True]] { refl }
 
 theorem carry_lowers(): lowers_to_bytes(placed([carry_r()])) = True { refl }
+
+// ---------------------------------------------------------------------------
+// Bitwise, shift and rotate operations
+// (issues/ownership-bitwise-shift-prims.md): `&`, `|`, `^` and a right
+// shift keep a zero-extended word zero-extended, a left shift is right in
+// its low bits, and each is settled like an add; a rotation is the shift
+// pair at the word's width and an or, at 64 bits, then settled. A shift or
+// rotation reads its first operand alone.
+
+def bit_ops: List<Prim> = [PAnd, POr, PXor, PShl(3), PShr(3), PRotr(7)];
+
+theorem bits_checked(): [8, 16, 32, 64].map(λ (b: Nat) => bit_ops.map(λ (op: Prim) => why([narrow_r(b, op)], 0)))
+    = [[None, None, None, None, None, None], [None, None, None, None, None, None], [None, None, None, None, None, None], [None, None, None, None, None, None]] { refl }
+
+theorem bits_in_fragment(): [8, 16, 32, 64].map(λ (b: Nat) => in_fragment(bit_ops.map(λ (op: Prim) => narrow_r(b, op))))
+    = [[True, True, True, True, True, True], [True, True, True, True, True, True], [True, True, True, True, True, True], [True, True, True, True, True, True]] { refl }
+
+// A `u32` rotation: the shift right, the shift left by 32 − 7, their or,
+// settled; at `u64` the same three nodes, by 64 − 7, unsettled.
+theorem rotr_placed(): Pair((placed([narrow_r(32, PRotr(7))])).map(λ (q: Program) => q.routines.map(λ (r: Routine) => r.body)),
+        (placed([narrow_r(64, PRotr(7))])).map(λ (q: Program) => q.routines.map(λ (r: Routine) => r.body)))
+    = Pair(Some([bytes_level::Seq(Leaf([Compute(LogicalShiftRight(64, 3, 0, 7)), Compute(ShiftLeft(64, 4, 0, 25)), Compute(BitOr(64, 5, 3, 4)),
+            Compute(Resize(64, 32, 6, 5)), Compute(Resize(32, 64, 7, 6))]), Leaf([Compute(Move(64, 2, 7))]))]),
+        Some([bytes_level::Seq(Leaf([Compute(LogicalShiftRight(64, 3, 0, 7)), Compute(ShiftLeft(64, 4, 0, 57)), Compute(BitOr(64, 5, 3, 4))]),
+            Leaf([Compute(Move(64, 2, 5))]))])) { refl }
+
+// u8: 0xF0 & 0x3C = 0x30, 0xF0 | 0x0F = 0xFF, 0xFF ^ 0x0F = 0xF0;
+// 0x81 << 3 = 0x08 (the high bits gone), 0x81 >> 3 = 0x10, and 0x81
+// rotated right by 7 is 0x03 (a narrow rotation, not the 64-bit one's
+// low byte).
+theorem bits_u8(): Pair(Pair(narrow_at(8, PAnd, 0xF0, 0x3C), Pair(narrow_at(8, POr, 0xF0, 0x0F), narrow_at(8, PXor, 0xFF, 0x0F))),
+        Pair(narrow_at(8, PShl(3), 0x81, 0), Pair(narrow_at(8, PShr(3), 0x81, 0), narrow_at(8, PRotr(7), 0x81, 0))))
+    = Pair(Pair(both(0x30), Pair(both(0xFF), both(0xF0))), Pair(both(0x08), Pair(both(0x10), both(0x03)))) { refl }
+
+// u16 and u32 rotations, a u32 shift out of the top, and a u64 rotation
+// (the 64-bit pair, nothing to settle).
+theorem rotr_wide(): Pair(Pair(narrow_at(16, PRotr(4), 0x8001, 0), narrow_at(32, PRotr(8), 0x12345678, 0)),
+        Pair(narrow_at(32, PShl(1), 0x80000001, 0), narrow_at(64, PRotr(1), 1, 0)))
+    = Pair(Pair(both(0x1800), both(0x78123456)), Pair(both(2), both(Nat::pow(2, 63)))) { refl }
+
+theorem bits_lowers(): [8, 16, 32, 64].map(λ (b: Nat) => bit_ops.map(λ (op: Prim) => lowers_to_bytes(placed([narrow_r(b, op)]))))
+    = [[True, True, True, True, True, True], [True, True, True, True, True, True], [True, True, True, True, True, True], [True, True, True, True, True, True]] { refl }
