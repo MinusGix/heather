@@ -995,7 +995,7 @@ impl DeclarationsMut<'_> {
         // Under a prefix generator (`runtime fn`), which reflects the lifted
         // loops as programs, a loop is given no fact it did not state.
         let free = self.scope.loop_methods.is_none();
-        let family = loops::lower(decl, self.0, ranges, free)?;
+        let family = loops::lower(decl, self.0, ranges, free, self.scope.let_redexes)?;
         // A `while` is spelled with the library's loop combinator, which
         // the module has to import (`Pass` alone would be refused as a
         // name that takes no type arguments, which says nothing).

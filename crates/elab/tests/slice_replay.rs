@@ -97,7 +97,7 @@ fn slices_partition_the_delta() {
     let mut psi = 0;
     let mut events = 0;
     for (item, text) in items.iter().zip([ADD, DOUBLE, ADD_ZERO_A, DOUBLE_ZERO, TRIPLE]) {
-        assert_eq!(item.source, text);
+        assert_eq!(item.text(), text);
         assert_eq!(item.psi.start, psi, "contiguous Ψ ranges");
         assert_eq!(item.events.start, events, "contiguous event ranges");
         psi = item.psi.end;
@@ -158,9 +158,9 @@ fn an_unopened_sealed_proof_edit_replays_the_declarations_after_it() {
 #[test]
 fn an_opened_sealed_proof_edit_re_elaborates_its_openers() {
     let (_, previous) = fresh(1, &module(&[ADD, WIT_REC, WIT_A, OPENER, DOUBLE, TRIPLE]));
-    let opener = previous.items().iter().find(|i| i.source == OPENER).expect("the opener's slice");
+    let opener = previous.items().iter().find(|i| i.text() == OPENER).expect("the opener's slice");
     assert!(!opener.unsealed.is_empty(), "the opener records the proof it opened");
-    let others = previous.items().iter().filter(|i| i.source != OPENER);
+    let others = previous.items().iter().filter(|i| i.text() != OPENER);
     assert!(others.clone().all(|i| i.unsealed.is_empty()), "nothing else opens a proof");
     let edited = module(&[ADD, WIT_REC, WIT_B, OPENER, DOUBLE, TRIPLE]);
     same_as_fresh(&previous, &edited, SliceReport { replayed: 4, elaborated: 2, forced: 0 }, "opened sealed proof");
@@ -307,9 +307,9 @@ fn a_mutual_group_is_one_slice_keyed_by_every_member() {
         .check_module_delta("m", &src, ModuleDependencyIdentity::default())
         .unwrap_or_else(|errs| panic!("the group checks: {}", errs[0].render(&src)));
     // Six import items precede `add`.
-    let ev_at = previous.items().iter().position(|i| i.source.starts_with("fn ev")).expect("ev's slice");
+    let ev_at = previous.items().iter().position(|i| i.text().starts_with("fn ev")).expect("ev's slice");
     assert_eq!(ev_at, 7);
-    assert!(previous.items()[ev_at].source.contains("fn od"), "the group's slice names both members");
+    assert!(previous.items()[ev_at].text().contains("fn od"), "the group's slice names both members");
     assert!(previous.items()[ev_at + 1].psi.is_empty(), "the second member's own slice is empty");
     for (edited, expect, shape) in [
         // Unchanged: the group replays as one, its second member as an empty slice.

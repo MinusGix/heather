@@ -187,14 +187,17 @@ theorem schedule_runs():
     = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) { refl }
 
 // One word of the schedule, the loop's body without its write: placed,
-// lowered, and run on the bytes level (W(16) of "abc").
+// lowered, and run on the bytes level (W(16) of "abc"). Each `let` runs
+// where it stands, once (a binder the reflector reads), so each word is
+// read next to its use: four reads first would keep them all live across
+// the σs, which the kernel's `lowers` run pays for in fuel.
 owned fn schedule_word(w: List<u32>, t: u64) → u32 {
     let w2 = w.nth((t - 2).toNat()).unwrap_or(0);
+    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
     let w7 = w.nth((t - 7).toNat()).unwrap_or(0);
     let w15 = w.nth((t - 15).toNat()).unwrap_or(0);
-    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
-    let s1 = w2.rotr(17).bxor(w2.rotr(19)).bxor(w2 >> 10);
     let s0 = w15.rotr(7).bxor(w15.rotr(18)).bxor(w15 >> 3);
+    let w16 = w.nth((t - 16).toNat()).unwrap_or(0);
     s1 + w7 + s0 + w16
 }
 

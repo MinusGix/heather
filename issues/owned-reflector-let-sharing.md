@@ -1,6 +1,6 @@
 ---
 title: owned fn: the reflector sees lets substituted, so shared values are reflected twice
-status: open
+status: closed
 labels: [ownership,tactics,sharing]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -38,3 +38,4 @@ argument and body), so a reflector binds the value once. Related:
   (arithmetic, a word test's operands) still duplicate; the host-level
   `View::Let` remains the real fix.
 - 2026-12-03: - 2026-12-03: Two more reflector limits met by the Linux I/O filters, filed apart: [[owned-steps-loop-captures]] (a words-only loop cannot read an earlier lifted loop's result) and [[owned-conditional-write-then-use]].
+- 2026-12-03: -
