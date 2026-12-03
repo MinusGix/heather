@@ -148,13 +148,7 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
         buf[at.toNat()] := d;
         if rest.eq_bit(0) {
             if q.eq_bit(0) {
-                // The last place written: the newline, and the digits out.
                 done := 18446744073709551615;
-                buf[len.toNat()] := 10;
-                let put = io::write(&mut w, 1, buf, len + 1);
-                if !put.eq_bit(len + 1) {
-                    status := 1;
-                }
             }
             at := at - 1;
             rest := q;
@@ -168,6 +162,12 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
                 q := q + 1;
             }
         }
+    }
+    // The newline, and the digits out.
+    buf[len.toNat()] := 10;
+    let put = io::write(&mut w, 1, buf, len + 1);
+    if !put.eq_bit(len + 1) {
+        status := 1;
     }
     status
 }

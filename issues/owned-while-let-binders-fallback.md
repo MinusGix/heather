@@ -1,6 +1,6 @@
 ---
 title: "owned: after a loop with a state record, later lets reach the reflector substituted (a let-bound write after it is refused)"
-status: open
+status: closed
 labels: [ownership,io,elaborator]
 area: heather-in-heather
 milestone: [nh-ownership]
