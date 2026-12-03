@@ -1,12 +1,13 @@
 // Linux filters as `owned fn`s (lib/lang/ownership/io.hthr): each reads
 // real standard input and writes real standard output through a buffer the
-// caller passes, and answers its exit status. `heather compile-owned`
-// writes each as a static ELF (docs/native/owned-native-cli.md §6), the
-// world an empty buffer:
+// caller passes, and answers its exit status. The world (`io::World`) is a
+// capability with no words at run time: it is not an argument.
+// `heather compile-owned` writes each as a static ELF
+// (docs/native/owned-native-cli.md §6):
 //
-//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
-//     heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
-//     heather compile-owned filters.hthr untab --elf untab --arg zeros:0 --arg zeros:1 --no-certify
+//     heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:64
+//     heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096 --no-certify
+//     heather compile-owned filters.hthr untab --elf untab --arg zeros:1 --no-certify
 //     printf 'a\tb\n' | ./cat
 //
 // `echo_once`'s ELF is certified; the loops' certificates outrun the
@@ -16,7 +17,9 @@
 //
 // A read answers at most `n` bytes, so an answer past `n` is a failure (an
 // errno negated). The loops run until the input ends (`2^64 - 1` passes at
-// most).
+// most): each pass counts `left` down first, outside every branch, and a
+// branch that ends the loop sets `stop` past it (`while stop < left`), so
+// the measure's decrease is the count's and needs no proof by hand.
 //
 // crates/cli/tests/native_owned.rs pipes bytes through them. A count is
 // tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`), not an `if` on a
@@ -30,27 +33,30 @@ import bitvec;
 import loop;
 import owned;
 import io;
+import linux_world;
 
 // `cat`: standard input to standard output, a buffer at a time. Status 1
 // when a read or a write fails, or a write is short.
 owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, n);
         if k.eq_bit(0) {
-            left := 0;
+            stop := 18446744073709551615;
         } else {
             if n.unsigned_lt_bit(k) {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 let put = io::write(&mut w, 1, buf, k);
                 if put.eq_bit(k) {
-                    left := left - 1;
+                    stop := 0;
                 } else {
                     status := 1;
-                    left := 0;
+                    stop := 18446744073709551615;
                 }
             }
         }
@@ -64,25 +70,27 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
 // after it: issues/owned-conditional-write-then-use.md).
 owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k.eq_bit(1) {
             let b = buf.nth(0).unwrap_or(0);
             buf[0] := if b = 9 { 32 } else { b };
             let put = io::write(&mut w, 1, buf, 1);
             if put.eq_bit(1) {
-                left := left - 1;
+                stop := 0;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         } else {
             if k.eq_bit(0) {
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         }
     }

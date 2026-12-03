@@ -805,8 +805,10 @@ fn Top::save_clobbered(self st: Top, saves: Nat, rs: List<Gpr>, live: Reads()) �
 fn call_writes(results: List<Typed>) → List<Gpr> { Cons(Rax, answer_registers().take(call_also(results).len())) }
 
 // A node emitted whole: what it reads reloaded, a call's clobbered words
-// stored (and before a loop, whose pass is planned with registers only and
-// may take any register, every word read after it), then the node as
+// stored (before a loop, whose pass is planned with registers only and may
+// take any register, every word read after it; before a system call, the
+// words read after it in the registers its arguments move into or Linux
+// clobbers), then the node as
 // `plan_body` plans it, with what the frame holds not read after it.
 fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     shared<List<Nat>, Option<Top>>(plan_reads(b), λ (reads: List<Nat>) => match st.reload_all(cx, reads, reads, plan_after(k, reads), Nil) {
@@ -814,6 +816,7 @@ fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
         Some(ready) => match (match b {
                 Call(_, _, results) => ready.save_clobbered(cx.saves, call_writes(results), k),
                 Loop(_, _, _, _, _, _) => ready.save_clobbered(cx.saves, full_pool(cx.saves), k),
+                Sys(_) => ready.save_clobbered(cx.saves, sys_registers() ++ [Rax, Rcx, R11], k),
                 _ => Some(ready),
             }) {
             None => None,

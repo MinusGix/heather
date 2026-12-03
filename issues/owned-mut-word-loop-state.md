@@ -20,3 +20,7 @@ against the bytes level's eight-word limit for a loop
 Wanted: a lifted loop takes a `&mut` word as a written parameter (state
 word in, written back), and `io::World` becomes a zero- or one-word
 capability. Related: [[owned-io-level2-world]].
+
+## Log
+
+- 2026-12-03: 2026-12-03: Moot for the world: `io::World` is `linux_world`'s `Io` and is erased from the published program (owned.hthr's `erase_world`), so it takes no words at all, and loops are inlined into their callers (no eight-word loop wall). A lifted loop still cannot carry a `&mut` *word* as state in general; see the reflector work in this round.

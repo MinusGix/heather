@@ -51,7 +51,7 @@ real standard output (`io::read`, `io::write`, `io::exit`;
 
 ```sh
 heather compile-owned examples/owned-native/filters.hthr cat --elf cat \
-    --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+    --arg zeros:4096 --arg 4096 --no-certify
 printf 'a\tb\n' | ./cat
 ```
 

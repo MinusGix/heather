@@ -230,8 +230,11 @@ An `owned fn` reads standard input and writes standard output through `io::read`
   io::World` is a capability threaded through each call, so two equal calls are two terms and an
   unused answer is not dropped (the reflector sees `let`s substituted,
   `issues/owned-reflector-let-sharing.md`); it reflects each call once, keyed by its text. `World` is
-  a byte sequence, an empty buffer at run time, because a lifted loop cannot carry a `&mut` word
-  (`issues/owned-mut-word-loop-state.md`). A count is tested with a `Bool` (`k.eq_bit(0)`): an `if` on
+  `linux_world`'s `Io`, so `io::read` and `io::write` mean the call put to a world (a test runs an
+  `owned fn` on `Io::of(World::piped(..))` and reads `Io::sent`). The reflector checks the world as
+  an exclusive loan like any written parameter, then erases it from the published program
+  (`erase_world` in owned.hthr: its parameters, the arguments and holders that pass it, their
+  write-backs), so a compiled function passes it in no register or stack word. A count is tested with a `Bool` (`k.eq_bit(0)`): an `if` on
   a proposition sees the call's pure answer, which the reflector refuses
   (`issues/owned-io-if-prop-sees-pure-answer.md`).
 - **Checking.** A read's buffer is an exclusive loan (written), a write's a shared one (read);

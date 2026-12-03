@@ -1416,8 +1416,8 @@ fn REnv::var_shape(self e: REnv, v: Var) → Shape {
 }
 
 // Which of `io`'s `read`, `write` and `exit` (io.hthr) a callee is: 1, 2,
-// 3, or 0 for none; 4 is `io::answer`, the pure reading's answer, which
-// only a route that saw past a call reaches. By the resolved global, so a user's own `read` is a call
+// 3, or 0 for none; 4 is `io::read_answer` or `io::write_answer`, a call's
+// answer, which only a route that saw past the call reaches. By the resolved global, so a user's own `read` is a call
 // as any other; only a module that imports `io` can name these.
 fn io_kind(g: GlobalRef, gn: String) → Tac<Nat> {
     let bn = base_name(gn);
@@ -1431,7 +1431,10 @@ fn io_kind(g: GlobalRef, gn: String) → Tac<Nat> {
             True => is("io::write", 2),
             False => match str_same(bn, "exit") {
                 True => is("io::exit", 3),
-                False => match str_same(bn, "answer") { True => is("io::answer", 4), False => pure(0) },
+                False => match str_same(bn, "read_answer") {
+                    True => is("io::read_answer", 4),
+                    False => match str_same(bn, "write_answer") { True => is("io::write_answer", 4), False => pure(0) },
+                },
             },
         },
     }
@@ -3960,7 +3963,169 @@ fn refuse(name: String, tbl: List<TypeEntry>, fs: List<Func>, units: List<Unit>,
     fail(refusal_msg(name, tbl, fs, units, pf, labels), [])
 }
 
-fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → Tac<List<Decl>> {
+// ---------------------------------------------------------------------------
+// The world erased (io.hthr's `World`, `linux_world`'s `Io`)
+//
+// The reflected program threads the world as any `&mut` parameter, and is
+// checked so: an exclusive loan each call takes and answers back. The world
+// statements (`Sys`) do not read it, so it carries nothing a run needs: the
+// published program drops it, its parameters, the arguments and results
+// that pass it, the holders a call binds for it and their write-backs, and
+// renumbers what is left. A compiled function then passes it in no
+// register or stack word.
+
+fn is_world_entry(e: TypeEntry) → Bool {
+    str_same(base_name(e.key), "Io") && (match e.desc { DOpaque(_) => True, _ => False })
+}
+
+fn world_shape(tbl: List<TypeEntry>) → Shape → Bool {
+    λ sh => match sh { SWord(_) => False, SNamed(k) => tbl.nth(k).map(λ e => is_world_entry(e)).unwrap_or(False) }
+}
+
+// How many of the first `n` flags are set.
+fn set_below(bs: List<Bool>, n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(m) => match bs { Nil => 0, Cons(b, rest) => (match b { True => 1, False => 0 }) + set_below(rest, m) },
+    }
+}
+
+// Which parameters and locals (newest first) hold the world.
+record WEnv { args: List<Bool>, locs: List<Bool> }
+
+fn WEnv::is(self e: WEnv, v: Var) → Bool { match v { Arg(i) => e.args.nth(i).unwrap_or(False), Loc(j) => e.locs.nth(j).unwrap_or(False) } }
+
+fn WEnv::var(self e: WEnv, v: Var) → Var { match v { Arg(i) => Arg(i.sub(set_below(e.args, i))), Loc(j) => Loc(j.sub(set_below(e.locs, j))) } }
+
+// An atom reads `args ++ locs` (`Env::ixs`).
+fn WEnv::atom(self e: WEnv, a: Atom) → Atom {
+    match a {
+        Atom::Lit(_) => a,
+        Atom::Var(w) => {
+            let na = e.args.len();
+            match (w + 1).leb(na) {
+                True => Atom::Var(w.sub(set_below(e.args, w))),
+                False => Atom::Var(na.sub(set_below(e.args, na)) + (w.sub(na)).sub(set_below(e.locs, w.sub(na)))),
+            }
+        },
+    }
+}
+
+fn WEnv::step(self e: WEnv, st: Step) → Step {
+    match st {
+        SField(_) => st,
+        SElem(a) => SElem(e.atom(a)),
+        SWindow(lo, n) => SWindow(e.atom(lo), e.atom(n)),
+        SKey(i, g) => SKey(e.atom(i), e.atom(g)),
+        SVariant(_) => st,
+    }
+}
+
+fn WEnv::place(self e: WEnv, p: Place) → Place { Place(e.var(p.root), p.steps.map(λ (st: Step) => e.step(st))) }
+
+fn WEnv::vars(self e: WEnv, xs: List<Var>) → List<Var> { (xs.filter(λ (x: Var) => !e.is(x))).map(λ (x: Var) => e.var(x)) }
+
+fn WEnv::push(self e: WEnv, b: Bool) → WEnv { WEnv(e.args, Cons(b, e.locs)) }
+
+// Values bound in order, the last newest.
+fn WEnv::push_all(self e: WEnv, bs: List<Bool>) → WEnv { match bs { Nil => e, Cons(b, rest) => (e.push(b)).push_all(rest) } }
+
+fn WEnv::test(self e: WEnv, t: Test) → Test {
+    match t { TLt(a, b) => TLt(e.var(a), e.var(b)), TLe(a, b) => TLe(e.var(a), e.var(b)), TEq(a, b) => TEq(e.var(a), e.var(b)) }
+}
+
+fn WEnv::sys(self e: WEnv, op: SysOp) → SysOp {
+    match op { SRead(fd, buf, n) => SRead(e.var(fd), e.var(buf), e.var(n)), SWrite(fd, buf, n) => SWrite(e.var(fd), e.var(buf), e.var(n)), SExit(c) => SExit(e.var(c)) }
+}
+
+// What a call binds: its results' codes, then its written parameters'.
+fn sig_ret_codes(s: Sig) → List<Shape> {
+    s.results.map(λ (r: Result) => r.code) ++ s.written().map(λ (i: Nat) => s.params.nth(i).map(λ (p: body::Param) => p.code).unwrap_or(SWord(WNat)))
+}
+
+record WStmt { stmts: List<Stmt>, env: WEnv }
+
+fn erase_stmt(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, st: Stmt) → WStmt {
+    match st {
+        Op(op, a, b) => WStmt([Op(op, e.var(a), e.var(b))], e.push(False)),
+        Lit(_, _) => WStmt([st], e.push(False)),
+        Read(p) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([Read(e.place(p))], e.push(False)) },
+        Write(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Write(e.place(p), e.var(v))], e) },
+        Back(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Back(e.place(p), e.var(v))], e) },
+        Len(p, w) => WStmt([Len(e.place(p), w)], e.push(False)),
+        View(p, m) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([View(e.place(p), m)], e.push(False)) },
+        Take(p) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([Take(e.place(p))], e.push(False)) },
+        Fresh(c, n, v) => WStmt([Fresh(c, e.var(n), e.var(v))], e.push(False)),
+        Call(g, xs, n) => {
+            let flags = (sig_ret_codes(sigs(g)).take(n)).map(isw);
+            WStmt([Stmt::Call(g, e.vars(xs), n.sub(set_below(flags, n)))], e.push_all(flags))
+        },
+        Death(p) => match e.is(p.root) { True => WStmt(Nil, e), False => WStmt([Death(e.place(p))], e) },
+        Sys(op) => WStmt([Sys(e.sys(op))], e.push(False)),
+    }
+}
+
+// A body erased, and which of the values it yields to its join held the
+// world.
+record WBody { body: Body, ys: Option<List<Bool>> }
+
+fn erase_body(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, b: Body) → WBody {
+    match b {
+        Ret(xs) => WBody(Ret(e.vars(xs)), None),
+        Yield(xs) => WBody(Yield(e.vars(xs)), Some(xs.map(λ (x: Var) => e.is(x)))),
+        Jump(xs) => WBody(Jump(e.vars(xs)), None),
+        Do(st, rest) => {
+            let o = erase_stmt(sigs, isw, e, st);
+            let r = erase_body(sigs, isw, o.env, rest);
+            WBody(seq(o.stmts, r.body), r.ys)
+        },
+        Join(t, yes, no, rest) => {
+            let ey = erase_body(sigs, isw, e, yes);
+            let en = erase_body(sigs, isw, e, no);
+            let flags = match ey.ys { Some(fs) => fs, None => en.ys.unwrap_or(Nil) };
+            let r = erase_body(sigs, isw, e.push_all(flags), rest);
+            WBody(Join(e.test(t), ey.body, en.body, r.body), r.ys)
+        },
+    }
+}
+
+fn erase_origin(pw: List<Bool>, o: Origin) → Origin {
+    let e = WEnv(pw, Nil);
+    match o {
+        OFresh => OFresh,
+        OParam(i) => OParam(i.sub(set_below(pw, i))),
+        OView(i, steps) => OView(i.sub(set_below(pw, i)), steps.map(λ (st: Step) => e.step(st))),
+    }
+}
+
+fn erase_sig(isw: Shape → Bool, s: Sig) → Sig {
+    let pw = s.params.map(λ (p: body::Param) => isw(p.code));
+    Sig((s.params.filter(λ (p: body::Param) => !isw(p.code))),
+        (s.results.filter(λ (r: Result) => !isw(r.code))).map(λ (r: Result) => Result(r.code, erase_origin(pw, r.origin))))
+}
+
+fn erase_func(sigs: Nat → Sig, isw: Shape → Bool, f: Func) → Func {
+    Func(erase_sig(isw, f.sig), (erase_body(sigs, isw, WEnv(f.sig.params.map(λ (p: body::Param) => isw(p.code)), Nil), f.body)).body)
+}
+
+// The program with the world erased: every function's, by the program's
+// own signatures before it.
+fn erase_world(tbl: List<TypeEntry>, fs: List<Func>) → List<Func> {
+    let isw = world_shape(tbl);
+    fs.map(λ (f: Func) => erase_func(prog_sigs(fs), isw, f))
+}
+
+fn erased_units(us: List<Unit>, es: List<Func>) → List<Unit> {
+    match us {
+        Nil => Nil,
+        Cons(u, rest) => match es {
+            Nil => us,
+            Cons(g, more) => Cons(Unit(g.sig, u.body.map(λ (_: Body) => g.body), u.name), erased_units(rest, more)),
+        },
+    }
+}
+
+fn publish_erased(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → Tac<List<Decl>> {
     let ds = table_descs(tbl);
     let fs = Cons(f, units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
     let local = Cons(True, units.map(λ u => u.body.is_some()));
@@ -4012,6 +4177,21 @@ fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → T
                     }
                 },
             }
+        },
+    }
+}
+
+// The program checked as reflected (the world an exclusive loan), then
+// published with the world erased (`erase_world`), and checked again so.
+fn publish(name: String, tbl: List<TypeEntry>, f: Func, units: List<Unit>) → Tac<List<Decl>> {
+    let ds = table_descs(tbl);
+    let fs = Cons(f, units.map(λ u => Func(u.sig, u.body.unwrap_or(Ret(Nil)))));
+    let local = Cons(True, units.map(λ u => u.body.is_some()));
+    match prog_refusal(ds, fs, local) {
+        Some(pf) => refuse(name, tbl, fs, units, pf),
+        None => {
+            let es = erase_world(tbl, fs);
+            publish_erased(name, tbl, es.nth(0).unwrap_or(f), erased_units(units, es.drop(1)))
         },
     }
 }

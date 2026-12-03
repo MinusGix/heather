@@ -80,38 +80,42 @@ theorem echo_once_checked(): owned::check_ok(echo_once::schema, echo_once::ir) =
 theorem echo_once_placed(): owned::place_ok(echo_once::schema, echo_once::ir) = True { echo_once::placed }
 theorem echo_once_lowers(): lowers(echo_once::schema, [echo_once::ir]) = True { refl }
 // The first chunk only (one read), cut to nothing past the buffer's length.
-theorem echo_once_runs(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], piped())
+theorem echo_once_runs(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(8)], [zeros(8)], piped())
     = Some(Ended(0, [b(104), b(105)])) { refl }
-theorem echo_once_cut(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(0), block(1), word(1)], [Nil, zeros(1)], piped())
+theorem echo_once_cut(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(1)], [zeros(1)], piped())
     = Some(Ended(0, [b(104)])) { refl }
-theorem echo_once_empty(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(0), block(1), word(8)], [Nil, zeros(8)], empty())
+theorem echo_once_empty(): exits(echo_once::schema, [echo_once::ir], 8, [block(0), word(8)], [zeros(8)], empty())
     = Some(Ended(7, Nil)) { refl }
 
-// Its pure reading: the world answers nothing, so the read is the end of
-// the input and the exit's status is the answer.
-theorem echo_once_pure(buf: List<u8>): echo_once(Nil, buf).value = 7 { refl }
+// The source function's own meaning against the same worlds
+// (`io::World` is `linux_world`'s `Io`): what it wrote and its status.
+theorem echo_once_meaning(): Pair(echo_once(piped(), zeros(8)).value, Io::sent(echo_once(piped(), zeros(8)).w, Io::stdout()))
+    = Pair(0, [b(104), b(105)]) { refl }
+theorem echo_once_meaning_empty(): echo_once(empty(), zeros(8)).value = 7 { refl }
 
 // ---------------------------------------------------------------------------
 // 2. `cat`: a loop of reads and writes, a buffer at a time.
 
 owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, n);
         if k.eq_bit(0) {
-            left := 0;
+            stop := 18446744073709551615;
         } else {
             if n.unsigned_lt_bit(k) {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 let put = io::write(&mut w, 1, buf, k);
                 if put.eq_bit(k) {
-                    left := left - 1;
+                    stop := 0;
                 } else {
                     status := 1;
-                    left := 0;
+                    stop := 18446744073709551615;
                 }
             }
         }
@@ -124,38 +128,43 @@ theorem cat_placed(): owned::place_prog_ok(cat::schema, cat::program) = True { c
 // Its lowering (`lowers`) is past one `refl`'s kernel budget, as its
 // compile-owned certificate is (issues/compile-owned-certificate-fuel.md).
 // Both chunks, read one at a time and written, then the end of the input.
-theorem cat_runs(): returns(cat::schema, cat::program, 16, [block(0), word(0), block(1), word(4), word(4)], [Nil, zeros(4)], piped())
+theorem cat_runs(): returns(cat::schema, cat::program, 16, [block(0), word(4), word(4)], [zeros(4)], piped())
     = Some(Returned([word(0)], [b(104), b(105), b(33)])) { refl }
 // A buffer of one byte: each read is cut to one ("h" of "hi").
-theorem cat_runs_by_one(): returns(cat::schema, cat::program, 64, [block(0), word(0), block(1), word(1), word(1)], [Nil, zeros(1)], piped())
+theorem cat_runs_by_one(): returns(cat::schema, cat::program, 64, [block(0), word(1), word(1)], [zeros(1)], piped())
     = Some(Returned([word(0)], [b(104), b(33)])) { refl }
-theorem cat_empty(): returns(cat::schema, cat::program, 16, [block(0), word(0), block(1), word(4), word(4)], [Nil, zeros(4)], empty())
+theorem cat_empty(): returns(cat::schema, cat::program, 16, [block(0), word(4), word(4)], [zeros(4)], empty())
     = Some(Returned([word(0)], Nil)) { refl }
+// The source function against the same world: what it wrote, and its status.
+theorem cat_meaning(): Pair(cat(piped(), zeros(4), 4).value, Io::sent(cat(piped(), zeros(4), 4).w, Io::stdout()))
+    = Pair(0, [b(104), b(105), b(33)]) { refl }
 
 // ---------------------------------------------------------------------------
 // 3. `untab`, a byte at a time: a buffer written between a read and a write.
 
 owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
+    let mut stop: u64 = 0;
     let mut status: u64 = 0;
-    while 0 < left decreases left.toNat() {
+    while stop < left decreases left.toNat() {
+        left := left - 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
         if k.eq_bit(1) {
             let c = buf.nth(0).unwrap_or(0);
             buf[0] := if c = 9 { 32 } else { c };
             let put = io::write(&mut w, 1, buf, 1);
             if put.eq_bit(1) {
-                left := left - 1;
+                stop := 0;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         } else {
             if k.eq_bit(0) {
-                left := 0;
+                stop := 18446744073709551615;
             } else {
                 status := 1;
-                left := 0;
+                stop := 18446744073709551615;
             }
         }
     }
@@ -164,12 +173,12 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
 
 theorem untab_checked(): owned::check_prog_ok(untab::schema, untab::program, [True, True]) = True { untab::checked }
 theorem untab_placed(): owned::place_prog_ok(untab::schema, untab::program) = True { untab::placed }
-theorem untab_runs(): returns(untab::schema, untab::program, 64, [block(0), word(0), block(1), word(1)], [Nil, zeros(1)], tabbed())
+theorem untab_runs(): returns(untab::schema, untab::program, 64, [block(0), word(1)], [zeros(1)], tabbed())
     = Some(Returned([word(0)], [b(97), b(32), b(98)])) { refl }
 
 // ---------------------------------------------------------------------------
 // 4. A count tested by a proposition: the `if` sees through the call to its
-// pure answer (`io::answer`), which the reflector refuses
+// answer (`io::read_answer`), which the reflector refuses
 // (issues/owned-io-if-prop-sees-pure-answer.md); `k.eq_bit(0)` is the test.
 
 // expect-error: this reads `io::read`'s or `io::write`'s pure answer, not the call's

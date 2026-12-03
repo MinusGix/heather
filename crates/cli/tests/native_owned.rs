@@ -374,7 +374,7 @@ fn owned_filters_read_stdin_and_write_stdout() {
     let dir = scratch("filters");
     let path = |name: &str| dir.join(name);
     let echo = path("echo_once");
-    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:64"], false);
+    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:64"], false);
     assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
     assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
     // One read, cut to the buffer's 64 bytes.
@@ -383,7 +383,7 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
 
     let cat = path("cat");
-    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:4096", "--arg", "4096"], true);
+    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:4096", "--arg", "4096"], true);
     let input = noise(100_000);
     assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
     assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
@@ -392,7 +392,7 @@ fn owned_filters_read_stdin_and_write_stdout() {
     assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
 
     let untab = path("untab");
-    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:0", "--arg", "zeros:1"], true);
+    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:1"], true);
     assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
     let input = noise(5_000);
     let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();

@@ -208,14 +208,17 @@ An `owned fn` that calls `io::read`, `io::write` or `io::exit`
 (lib/lang/ownership/io.hthr, docs/language/ownership-design.md §3.4) is
 compiled like any other: each call is the bytes level's system call (or
 exit) in the ELF, so the program reads the process's real standard input
-and writes its real standard output. The world capability is an empty
-buffer (`--arg zeros:0`), and a buffer is pre-allocated by its argument
-(`zeros:4096`); a count past the buffer's length is cut to it.
+and writes its real standard output. The world (`io::World`, `linux_world`'s
+`Io`) is checked as an exclusive `&mut` loan like any written parameter,
+then erased from the published program (`owned`'s `erase_world`): it is
+no argument and takes no register or stack word. A buffer is
+pre-allocated by its argument (`zeros:4096`); a count past the buffer's
+length is cut to it.
 
 ```
-heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:0 --arg zeros:64
+heather compile-owned filters.hthr echo_once --elf echo_once --arg zeros:64
 printf 'hello\n' | ./echo_once; echo $?          # hello, 0
-heather compile-owned filters.hthr cat --elf cat --arg zeros:0 --arg zeros:4096 --arg 4096 --no-certify
+heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096 --no-certify
 ./cat < input > copy                                 # byte for byte
 ```
 
