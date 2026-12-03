@@ -38,8 +38,9 @@ level-2 specification of the program (docs/native/owned-native-cli.md §2).
 `wide16` keeps sixteen words live at once, more than the registers: the
 planner stores one to a frame slot and loads it back where it is added.
 Each of its reads is guarded (a list shorter than sixteen reads zeros), and
-sixteen guards in a row put its certificate past what the kernel checks in
-a test's memory, so it needs `--no-certify` for now
+sixteen guards in a row take the planner minutes and put its certificate
+past what the kernel checks in a test's memory, so it needs `--no-certify`
+for now
 (issues/owned-wide-guarded-reads-cost.md). `byte_at`, `wide24` and `axpy`
 are refused, each with its reason. `wide24` keeps twenty-four words live at
 once under one bounds test, and the planner's own report says where it ran

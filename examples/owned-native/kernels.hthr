@@ -133,8 +133,9 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
 // Sixteen words read and all live at once before they are added: more
 // than the registers, so the planner stores one to a frame slot and loads
 // it back where it is added (bytes_level_plan.hthr, "Frame slots"). Each
-// read is guarded, sixteen joins in a row, and its certificate is past what
-// the kernel checks in a test's memory: `--no-certify` for now. One bounds
+// read is guarded, sixteen joins in a row, which the planner takes minutes
+// over and the certificate past a test's memory: not in the CLI tests for
+// now, and `--no-certify` to build it. One bounds
 // test and proven reads would be the plain loads, but under a branch the
 // planner spills nothing (issues/owned-wide-guarded-reads-cost.md).
 owned fn wide16(xs: List<u64>) → u64 {

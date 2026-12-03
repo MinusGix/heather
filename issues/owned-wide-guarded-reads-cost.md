@@ -13,9 +13,11 @@ join each. `examples/owned-native/kernels.hthr`'s straight-line kernels pay
 for many of them in a row:
 
 - `wide16` (sixteen `xs.nth(k).unwrap_or(0)`) still plans and lowers, but
-  its certificate exhausts the test's 8 GiB rail, so it is built
-  `--no-certify` (it certified while the reads were unchecked,
-  issues/compile-owned-certificate-fuel.md).
+  `compile-owned --no-certify` takes about nine minutes of a release build
+  (2026-12-03), nearly all of it planning, and its certificate exhausts the
+  test's 8 GiB rail. It certified, in seconds, while the reads were
+  unchecked (issues/compile-owned-certificate-fuel.md), and it has left
+  `crates/cli/tests/native_owned.rs` for now.
 - `wide24` in the same form exhausted memory while planning, before any
   certificate. It now reads under one bounds test,
   `if 24 <= xs.len() { … xs.at(k) … }`, so each read is the proven plain
@@ -37,5 +39,5 @@ gaps, either of which brings the kernels back:
 ## Done when
 
 `wide16` certifies again (back in `crates/cli/tests/native_owned.rs`'s
-exit cases, off its `UNCERTIFIED` list), and `wide24`'s refusal is the
+exit cases), and `wide24`'s refusal is the
 frame's eight slots again.

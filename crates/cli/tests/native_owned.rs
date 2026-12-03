@@ -35,7 +35,7 @@ fn compile_owned_in(file: &str, function: &str, args: &[&str]) -> Output {
 /// The kernels whose certificate is past the kernel's budget for one
 /// `refl` (issues/compile-owned-certificate-fuel.md): compiled with
 /// `--no-certify`, and their output says so.
-const UNCERTIFIED: [&str; 2] = ["scale_add", "wide16"];
+const UNCERTIFIED: [&str; 1] = ["scale_add"];
 
 fn compiled(function: &str, args: &[&str]) -> String { compiled_in(KERNELS, function, args, UNCERTIFIED.contains(&function)) }
 
@@ -144,7 +144,7 @@ fn owned_kernels_exit_with_their_answers() {
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 17] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 15] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
@@ -165,10 +165,6 @@ fn owned_kernels_write_their_buffers_in_place() {
         ("add_into", &["4294967295,1,7,9", "[1, 2, 3, 4]", "3"], 0, 4, vec![], vec![0, 3, 10, 9]),
         ("add_into", &["0x80000000", "0x80000000", "1"], 0, 4, vec![], vec![0]),
         ("sum64", &["18446744073709551615,2"], 1, 1, vec![1], vec![]),
-        // Sixteen words live at once, one spilled to a frame slot; each read
-        // guarded, so a short list reads its missing words as zero.
-        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 1, 1, vec![136], vec![]),
-        ("wide16", &["100,200"], 1, 1, vec![300], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
