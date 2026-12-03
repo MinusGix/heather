@@ -352,8 +352,8 @@ struct Reader<'a> {
     terms: Vec<Rc<Term>>,
     types: Vec<Rc<Type>>,
     /// The lowest stack address a node was decoded at, for the frame-cost
-    /// tests.
-    #[cfg(test)]
+    /// checks when enabled (`low_water != 0`). Compiled out in release builds.
+    #[cfg(debug_assertions)]
     low_water: usize,
 }
 
@@ -371,8 +371,8 @@ impl<'a> Reader<'a> {
             span_offset: 0,
             terms: Vec::new(),
             types: Vec::new(),
-            #[cfg(test)]
-            low_water: usize::MAX,
+            #[cfg(debug_assertions)]
+            low_water: 0,
         })
     }
 
@@ -474,8 +474,8 @@ impl<'a> Reader<'a> {
             return Err(ModuleImageDecodeError::DepthBudget);
         }
         self.depth += 1;
-        #[cfg(test)]
-        {
+        #[cfg(debug_assertions)]
+        if self.low_water != 0 {
             let here = 0_u8;
             self.low_water = self.low_water.min(std::hint::black_box(&here) as *const u8 as usize);
         }
@@ -2715,8 +2715,8 @@ fn get_slice(r: &mut Reader<'_>) -> Result<crate::module_delta::ItemSlice, Modul
 /// The stack one nesting level of decoding stands on, at most. `node` is the
 /// only recursion the decoder has, so a thread with `max_depth` of these
 /// (plus [`DECODE_BASE_BYTES`]) answers `DepthBudget` before it can overflow.
-/// Measured by `tests::every_nesting_level_fits_the_decoders_frame_bound`,
-/// which fails when a level outgrows it;
+/// Measured by `every_nesting_level_fits_the_decoders_frame_bound` in
+/// `crates/elab/tests/slice_replay.rs`, which fails when a level outgrows it;
 /// the deepest shape today is a surface block's `let`, at about 2.5 KiB.
 /// A kernel term level was 16 KiB until its children were decoded through
 /// [`term_rc`]/[`type_rc`], out of line, so that the one large match holds
@@ -2895,13 +2895,16 @@ fn decode_delta_here(
     Ok(delta)
 }
 
-#[cfg(test)]
-mod tests {
+/// Decoder/encoder stack-frame checks invoked by integration tests
+/// (`crates/elab/tests/slice_replay.rs`) so they measure `heather-elab-lib`'s
+/// optimized (`opt-level = 3`) frames rather than `heather-elab-unit`'s
+/// unoptimized dev frames.
+#[doc(hidden)]
+pub mod stack_checks {
     use super::*;
-    use crate::Elaborator;
 
     /// Deep spines through each recursive path of the decoder, for the stack
-    /// tests below. Each returns the spine's image and its depth in nodes.
+    /// checks below. Each returns the spine's image and its depth in nodes.
     mod deep {
         use super::*;
 
@@ -2965,11 +2968,12 @@ mod tests {
         std::thread::Builder::new().stack_size(256 << 20).spawn(f).unwrap().join().unwrap()
     }
 
-    #[test]
-    fn every_nesting_level_fits_the_decoders_frame_bound() {
+    pub fn check_every_nesting_level_fits_frame_bound() {
+        #[cfg(debug_assertions)]
         on_large_stack(|| {
             for (name, bytes, depth, decode) in deep::spines(ModuleImageLimits::default().max_depth - 1) {
                 let mut r = Reader::new(&bytes, ModuleImageLimits::default()).unwrap();
+                r.low_water = usize::MAX;
                 let top = 0_u8;
                 let top = std::hint::black_box(&top) as *const u8 as usize;
                 decode(&mut r).unwrap();
@@ -2983,8 +2987,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn the_depth_budget_holds_on_a_small_callers_stack() {
+    pub fn check_depth_budget_holds_on_small_callers_stack() {
         let limits = ModuleImageLimits::default();
         let (at_budget, over_budget) = on_large_stack(move || (deep::spines(limits.max_depth - 1), deep::spines(limits.max_depth + 2)));
         // A quarter of a megabyte: far below what any spine needs natively.
@@ -3005,17 +3008,18 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 
-    /// The writer recurses through a term's children three frames a level
-    /// while it numbers them ([`Writer::canonical_term`]), on its caller's
-    /// stack. Every spine at the depth budget, the deepest a reader takes,
-    /// encodes on half the 8 MiB a main thread has.
-    #[test]
-    fn the_depth_budget_encodes_on_half_a_main_threads_stack() {
+    pub fn check_depth_budget_encodes_on_half_main_stack() {
         let limits = ModuleImageLimits::default();
         std::thread::Builder::new().stack_size(4 << 20).spawn(move || {
             assert!(!deep::spines(limits.max_depth - 1).is_empty());
         }).unwrap().join().unwrap();
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Elaborator;
 
     /// A term whose every level uses the one below twice: `2^levels` nodes
     /// as a tree, `levels` as allocated.

@@ -509,3 +509,20 @@ fn registry_layers_are_not_copied_per_declaration() {
         assert!(layer_copies(sites) < N as u64 / 2, "{pass} copied registry layers per declaration:\n{sites}");
     }
 }
+
+/// Measured against `heather-elab-lib` (`opt-level = 3`), where production
+/// decoding runs, so `heather-elab-unit` can stay unoptimized for fast rebuilds.
+#[test]
+fn every_nesting_level_fits_the_decoders_frame_bound() {
+    heather_elab::module_image_stack_checks::check_every_nesting_level_fits_frame_bound();
+}
+
+#[test]
+fn the_depth_budget_holds_on_a_small_callers_stack() {
+    heather_elab::module_image_stack_checks::check_depth_budget_holds_on_small_callers_stack();
+}
+
+#[test]
+fn the_depth_budget_encodes_on_half_a_main_threads_stack() {
+    heather_elab::module_image_stack_checks::check_depth_budget_encodes_on_half_main_stack();
+}
