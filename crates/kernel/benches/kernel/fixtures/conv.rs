@@ -263,10 +263,9 @@ fn vec_items_values() -> Family {
 /// sides: conversion has to remember the pairs it has already compared to
 /// stay linear.
 ///
-/// It does not today: `syntax_eq_nodes` grows as n² (work slope 2.0), because
-/// each eliminator's closures are compared by a syntactic `==` whose pair
-/// memo lives for that one call (`issues/conversion-neutral-dag-syntax-memo.md`).
-/// The band records the exponent; it becomes `(0.80, 1.35)` when fixed.
+/// Linear since `Conv` shares one query-scoped [`crate::syntax_eq::PairMemo`]
+/// across `ty_eq_fast` / `tm_identity_fast` calls
+/// (`issues/conversion-neutral-dag-syntax-memo.md`).
 fn shared_neutral_dag() -> Family {
     fn build(n: u64) -> Rc<Term> {
         let mut t = Rc::new(Term::Var(LocalVar(0)));
@@ -299,7 +298,7 @@ fn shared_neutral_dag() -> Family {
         name: "conv/shared-neutral-dag",
         what: "tₙ ≡ tₙ' — two separately built neutral DAGs, 2ⁿ as trees, n as DAGs",
         unit: "DAG levels",
-        expect_slope: Some((1.40, 2.10)),
+        expect_slope: Some((0.80, 1.35)),
         cases,
     }
 }

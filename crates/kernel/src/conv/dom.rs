@@ -780,11 +780,11 @@ pub(super) trait Dom<'v>: Sized {
     /// Syntactic equality of two type sub-structures, as a fast path only:
     /// `false` must always be safe (the caller falls back to a full
     /// comparison).
-    fn ty_eq_fast(a: &Self::TyC, b: &Self::TyC) -> bool;
+    fn ty_eq_fast(a: &Self::TyC, b: &Self::TyC, memo: &mut crate::syntax_eq::PairMemo) -> bool;
     /// Scoped pointer identity of two term sub-structures, for the general
     /// reflexivity shortcut. It must imply that the two carriers denote the
     /// same term in their present scope.
-    fn tm_identity_fast(env: &Env<'v>, a: &Self::TmC, b: &Self::TmC) -> bool;
+    fn tm_identity_fast(env: &Env<'v>, a: &Self::TmC, b: &Self::TmC, memo: &mut crate::syntax_eq::PairMemo) -> bool;
     /// If both weak heads expose compressed repetitions of the same unary
     /// constructor context, cancel their equal outer prefix and return the
     /// residual sub-structures. `None` means only that this domain has no
@@ -1975,12 +1975,12 @@ impl<'v> Dom<'v> for Syn {
     }
 
     #[inline]
-    fn ty_eq_fast(a: &Rc<Type>, b: &Rc<Type>) -> bool {
+    fn ty_eq_fast(a: &Rc<Type>, b: &Rc<Type>, _memo: &mut crate::syntax_eq::PairMemo) -> bool {
         Rc::ptr_eq(a, b)
     }
 
     #[inline]
-    fn tm_identity_fast(_env: &Env<'v>, a: &Rc<Term>, b: &Rc<Term>) -> bool {
+    fn tm_identity_fast(_env: &Env<'v>, a: &Rc<Term>, b: &Rc<Term>, _memo: &mut crate::syntax_eq::PairMemo) -> bool {
         Rc::ptr_eq(a, b)
     }
 

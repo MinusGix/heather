@@ -91,6 +91,18 @@ impl Default for PairMemo {
     }
 }
 
+impl Drop for PairMemo {
+    #[inline]
+    fn drop(&mut self) {
+        if self.nodes > 0 {
+            crate::stats::syntax_eq_nodes(self.nodes);
+        }
+        if self.hits > 0 {
+            crate::stats::syntax_eq_memo_hits(self.hits);
+        }
+    }
+}
+
 impl PairMemo {
     #[inline(always)]
     fn contains(&self, key: &(usize, usize)) -> bool {
@@ -125,7 +137,18 @@ impl PairMemo {
         self.many.get_or_insert_with(|| Box::new(PtrMap::default())).insert(key, ());
     }
 
-    /// Compare `a` and `b` with a fresh memo, reporting its work once.
+    /// Compare `a` and `b` using this memo, sharing previously proven equal
+    /// `Rc` node pairs across calls within the same arena lifetime.
+    ///
+    /// **Caller invariant**: every `Rc` node reachable from `a` and `b` must
+    /// remain alive until `self` is dropped so no recorded address can be freed
+    /// and reused (ABA).
+    #[inline]
+    pub(crate) fn eq_with<T: SharedEq + ?Sized>(&mut self, a: &T, b: &T) -> bool {
+        a.shared_eq(b, self)
+    }
+
+    /// Compare `a` and `b` with a fresh memo, reporting its work once on drop.
     #[inline]
     fn run<T: SharedEq + ?Sized>(a: &T, b: &T) -> bool {
         if a.fast_ne(b) {
@@ -135,14 +158,7 @@ impl PairMemo {
             return eq;
         }
         let mut m = PairMemo::default();
-        let eq = a.shared_eq(b, &mut m);
-        if m.nodes > 0 {
-            crate::stats::syntax_eq_nodes(m.nodes);
-        }
-        if m.hits > 0 {
-            crate::stats::syntax_eq_memo_hits(m.hits);
-        }
-        eq
+        a.shared_eq(b, &mut m)
     }
 }
 

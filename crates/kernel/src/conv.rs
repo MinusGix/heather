@@ -1177,6 +1177,12 @@ struct Conv<'v, D: Dom<'v>> {
     /// unfolding, whose closures are fresh on every step — see the same-head arm of
     /// [`Conv::tm_w`] for that case.
     memo: VerdictMemo<D::MemoKey>,
+    /// Query-scoped structural-equality memo shared across syntactic closure
+    /// comparisons in `D::ty_eq_fast` / `D::tm_identity_fast`
+    /// (`issues/conversion-neutral-dag-syntax-memo.md`). Every `Rc` node
+    /// compared through it lives in `ValueArena<'v>`, which outlives `Conv<'v, D>`,
+    /// so recorded pointer pairs cannot suffer ABA reuse.
+    syntax_memo: crate::syntax_eq::PairMemo,
     /// Does Ψ contain any definition at all? Decided once, because when it
     /// does not — every fixture that only declares — the δ-lazy stage below
     /// has nothing to find, and paying for it is a visible constant. Telescope
@@ -1214,6 +1220,7 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
             fuel,
             has_defs,
             memo: VerdictMemo::new(),
+            syntax_memo: crate::syntax_eq::PairMemo::default(),
             depth: 0,
             deferred: PremiseQueue::new(),
             rejudging: false,
@@ -1352,7 +1359,7 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
     /// here than in [`Conv::tm`].
     fn ty(&mut self, env: &Env<'v>, a: &D::TyC, b: &D::TyC, l: &Level) -> R {
         self.spend()?;
-        if D::ty_eq_fast(a, b) {
+        if D::ty_eq_fast(a, b, &mut self.syntax_memo) {
             return Ok(());
         }
         self.descend()?;
@@ -2047,7 +2054,7 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
     /// compare type-directed.
     fn tm(&mut self, env: &Env<'v>, a: &D::TmC, b: &D::TmC, ty: &D::TyC, l: &Level) -> R {
         self.spend()?;
-        if D::tm_identity_fast(env, a, b) {
+        if D::tm_identity_fast(env, a, b, &mut self.syntax_memo) {
             return Ok(());
         }
         let key = D::tm_memo_key(env, a, b);
@@ -2469,7 +2476,7 @@ impl<'v, D: Dom<'v>> Conv<'v, D> {
         let result = (|| {
             loop {
                 self.spend()?;
-                if D::tm_identity_fast(env, &a, &b) {
+                if D::tm_identity_fast(env, &a, &b, &mut self.syntax_memo) {
                     return Ok(());
                 }
                 let key = D::tm_memo_key(env, &a, &b);

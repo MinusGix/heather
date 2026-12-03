@@ -45,8 +45,8 @@ use crate::term::{
     IWfSig, MSig, GlobalVar, LocalCtx, LocalLevel, LocalVar, Term, Type,
 };
 use crate::value::{
-    self, shift::Outer, Elim, Head, PiAnn, SigAnn, SumAnn, TmClo, TyClo, VMSig, VNeTy, VNeutral,
-    VSubst, VTy, Val, ValueArena,
+    self, shift::Outer, Elim, Head, PairOrigin, PiAnn, SigAnn, SumAnn, SumOrigin, TmClo, TyClo,
+    VMSig, VNeTy, VNeutral, VSubst, VTy, Val, ValueArena,
 };
 
 use crate::typing::ity::{ITy, Sel};
@@ -150,9 +150,10 @@ mod tests {
         let other_home = TyC { clo, home: 1, sat: 3 };
         let other_sat = TyC { clo, home: 2, sat: 4 };
 
-        assert!(Values::ty_eq_fast(&a, &same));
-        assert!(!Values::ty_eq_fast(&a, &other_home));
-        assert!(!Values::ty_eq_fast(&a, &other_sat));
+        let mut memo = crate::syntax_eq::PairMemo::default();
+        assert!(Values::ty_eq_fast(&a, &same, &mut memo));
+        assert!(!Values::ty_eq_fast(&a, &other_home, &mut memo));
+        assert!(!Values::ty_eq_fast(&a, &other_sat, &mut memo));
     }
 
     #[test]
@@ -164,10 +165,11 @@ mod tests {
         let held = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let rho = value::Env::empty().push(&arena, held);
         let a = TyC { clo: arena.ty(TyClo::new(rho, body())), home: 2, sat: 3 };
+        let mut memo = crate::syntax_eq::PairMemo::default();
 
         // Distinct closures, same environment spine, α-equal bodies: a hit.
         let equal = TyC { clo: arena.ty(TyClo::new(rho, body())), home: 2, sat: 3 };
-        assert!(Values::ty_eq_fast(&a, &equal));
+        assert!(Values::ty_eq_fast(&a, &equal, &mut memo));
 
         // A different environment need not denote the same type, even with
         // an equal body — and equal *content* under a different spine node
@@ -180,33 +182,34 @@ mod tests {
             home: 2,
             sat: 3,
         };
-        assert!(!Values::ty_eq_fast(&a, &other_env));
+        assert!(!Values::ty_eq_fast(&a, &other_env, &mut memo));
 
         // An identity environment has no spine to differ in: built twice,
         // by its length or by pushing each variable, it is one environment.
         let pushed = value::Env::empty().push(&arena, arena.var(LocalLevel(0)));
         let id = TyC { clo: arena.ty(TyClo::new(pushed, body())), home: 2, sat: 3 };
         let again = TyC { clo: arena.ty(TyClo::new(value::Env::identity(1), body())), home: 2, sat: 3 };
-        assert!(Values::ty_eq_fast(&id, &again));
-        assert!(!Values::ty_eq_fast(&a, &id));
+        assert!(Values::ty_eq_fast(&id, &again, &mut memo));
+        assert!(!Values::ty_eq_fast(&a, &id, &mut memo));
 
         // A different body is never a hit; scope metadata still gates.
         let other_body = TyC { clo: arena.ty(TyClo::new(rho, Rc::new(Type::Nat))), home: 2, sat: 3 };
-        assert!(!Values::ty_eq_fast(&a, &other_body));
+        assert!(!Values::ty_eq_fast(&a, &other_body, &mut memo));
         let other_scope = TyC { clo: arena.ty(TyClo::new(rho, body())), home: 2, sat: 4 };
-        assert!(!Values::ty_eq_fast(&a, &other_scope));
+        assert!(!Values::ty_eq_fast(&a, &other_scope, &mut memo));
 
         // The term side takes the same shortcut.
         let t = || Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(0)))));
         let rho = value::Env::empty().push(&arena, arena.var(LocalLevel(0)));
         let ta = TmC { clo: arena.tm(TmClo::syn(rho, t())), home: 2, sat: 3 };
         let tb = TmC { clo: arena.tm(TmClo::syn(rho, t())), home: 2, sat: 3 };
-        assert!(tm_identity(&arena, &ta, &tb));
+        assert!(tm_identity(&arena, &ta, &tb, &mut memo));
     }
 
     #[test]
     fn weakened_closure_is_the_same_closure() {
         let arena = value::ValueArena::new();
+        let mut memo = crate::syntax_eq::PairMemo::default();
         // `S(x0)` in `ρ = (z)` against `S(x1)` in `ρ, y`: one value, `S(z)`.
         let z = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let rho = value::Env::empty().push(&arena, z);
@@ -214,31 +217,32 @@ mod tests {
         let succ = |v| Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(v)))));
         let short = TmC { clo: arena.tm(TmClo::syn(rho, succ(0))), home: 1, sat: 1 };
         let long = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), succ(1))), home: 1, sat: 1 };
-        assert!(tm_identity(&arena, &short, &long));
-        assert!(tm_identity(&arena, &long, &short));
+        assert!(tm_identity(&arena, &short, &long, &mut memo));
+        assert!(tm_identity(&arena, &long, &short, &mut memo));
 
         // The longer body reading the new entry is another value.
         let reads_new = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), succ(0))), home: 1, sat: 1 };
-        assert!(!tm_identity(&arena, &short, &reads_new));
+        assert!(!tm_identity(&arena, &short, &reads_new, &mut memo));
         // So is an extension of a different environment, entry for entry
         // the same values or not: the prefix is compared by identity.
         let other = value::Env::empty().push(&arena, z).push(&arena, y);
         let elsewhere = TmC { clo: arena.tm(TmClo::syn(other, succ(1))), home: 1, sat: 1 };
-        assert!(!tm_identity(&arena, &short, &elsewhere));
+        assert!(!tm_identity(&arena, &short, &elsewhere, &mut memo));
 
         // Pending binders stay fixed: under one, `x0` is that binder on
         // both sides and `x1` is the capture, renumbered past the new entry.
         let pair = |a, b| Rc::new(Term::AppAt { fun: Rc::new(Term::Var(LocalVar(a))), arg: Rc::new(Term::Var(LocalVar(b))) });
         let under = TmC { clo: arena.tm(TmClo::syn(rho, pair(0, 1))), home: 1, sat: 2 };
         let under_long = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), pair(0, 2))), home: 1, sat: 2 };
-        assert!(tm_identity(&arena, &under, &under_long));
+        assert!(tm_identity(&arena, &under, &under_long, &mut memo));
         let shifted_bound = TmC { clo: arena.tm(TmClo::syn(rho.push(&arena, y), pair(1, 2))), home: 1, sat: 2 };
-        assert!(!tm_identity(&arena, &under, &shifted_bound));
+        assert!(!tm_identity(&arena, &under, &shifted_bound, &mut memo));
     }
 
     #[test]
     fn term_identity_fast_path_is_scope_sensitive() {
         let arena = value::ValueArena::new();
+        let mut memo = crate::syntax_eq::PairMemo::default();
         let body = Term::Succ(Rc::new(Term::Zero));
         let clo = arena.tm(TmClo::syn(value::Env::empty(), Rc::new(body)));
         let a = TmC { clo, home: 2, sat: 3 };
@@ -246,9 +250,9 @@ mod tests {
         let other_home = TmC { clo, home: 1, sat: 3 };
         let other_sat = TmC { clo, home: 2, sat: 4 };
 
-        assert!(tm_identity(&arena, &a, &same));
-        assert!(!tm_identity(&arena, &a, &other_home));
-        assert!(!tm_identity(&arena, &a, &other_sat));
+        assert!(tm_identity(&arena, &a, &same, &mut memo));
+        assert!(!tm_identity(&arena, &a, &other_home, &mut memo));
+        assert!(!tm_identity(&arena, &a, &other_sat, &mut memo));
 
         let psi = crate::term::GlobalCtx::default();
         let gamma = LocalCtx::nil();
@@ -265,6 +269,7 @@ mod tests {
     #[test]
     fn suspended_identity_counts_pending_binders_and_only_reads_used_captures() {
         let arena = ValueArena::new();
+        let mut memo = crate::syntax_eq::PairMemo::default();
         let z = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let same_z = arena.tm(TmClo::val(arena.val(Val::Zero)));
         let x = arena.var(LocalLevel(0));
@@ -280,11 +285,11 @@ mod tests {
         // Under two pending binders x3 reads captured index 1; x1 is a
         // pending binder. Captured index 0 is unused and may differ.
         let a = mk(rho(z, x), 4);
-        assert!(tm_identity(&arena, &a, &mk(rho(same_z, y), 4)));
-        assert!(!tm_identity(&arena, &a, &mk(rho(y, x), 4)));
-        assert!(!tm_identity(&arena, &a, &mk(rho(same_z, y), 3)));
-        assert!(!clo_identity(&arena, a.clo, mk(rho(same_z, y), 4).clo, 1, &mut 64));
-        assert!(!clo_identity(&arena, a.clo, mk(rho(same_z, y), 4).clo, 2, &mut 0));
+        assert!(tm_identity(&arena, &a, &mk(rho(same_z, y), 4), &mut memo));
+        assert!(!tm_identity(&arena, &a, &mk(rho(y, x), 4), &mut memo));
+        assert!(!tm_identity(&arena, &a, &mk(rho(same_z, y), 3), &mut memo));
+        assert!(!clo_identity(&arena, a.clo, mk(rho(same_z, y), 4).clo, 1, &mut 64, &mut memo));
+        assert!(!clo_identity(&arena, a.clo, mk(rho(same_z, y), 4).clo, 2, &mut 0, &mut memo));
     }
 
     /// Only the captures a body reads are compared, so two spines of
@@ -294,6 +299,7 @@ mod tests {
     #[test]
     fn suspended_identity_ignores_spine_length_past_the_used_captures() {
         let arena = ValueArena::new();
+        let mut memo = crate::syntax_eq::PairMemo::default();
         let x = arena.var(LocalLevel(0));
         let y = arena.var(LocalLevel(1));
         let short = value::Env::empty().push(&arena, x);
@@ -301,25 +307,25 @@ mod tests {
         let mk = |env, body: &Rc<Term>| TmC { clo: arena.tm(TmClo::syn(env, Rc::clone(body))), home: 1, sat: 2 };
         // x0 is the pending binder: no capture is read.
         let pending = Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(0)))));
-        assert!(tm_identity(&arena, &mk(short, &pending), &mk(long, &pending)));
+        assert!(tm_identity(&arena, &mk(short, &pending), &mk(long, &pending), &mut memo));
         // x1 reads capture 0, the same `x` on both sides.
         let inner = Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(1)))));
-        assert!(tm_identity(&arena, &mk(short, &inner), &mk(long, &inner)));
+        assert!(tm_identity(&arena, &mk(short, &inner), &mk(long, &inner), &mut memo));
         // x2 reads capture 1, which only the long spine has.
         let outer = Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(2)))));
-        assert!(!tm_identity(&arena, &mk(short, &outer), &mk(long, &outer)));
+        assert!(!tm_identity(&arena, &mk(short, &outer), &mk(long, &outer), &mut memo));
         // An empty tail records no length: a reference to a closed global
         // is one value under either spine.
         let gamma = LocalCtx::nil();
         let empty = Rc::new(Term::GlobalTm { var: GlobalVar::index(0), subst: crate::term::LocalSubst::id(&gamma) });
-        assert!(clo_identity(&arena, &TmClo::syn(short, Rc::clone(&empty)), &TmClo::syn(long, empty), 0, &mut 64));
+        assert!(clo_identity(&arena, &TmClo::syn(short, Rc::clone(&empty)), &TmClo::syn(long, empty), 0, &mut 64, &mut memo));
         // A weakening counts the spine's length, whatever it reads.
         let wk = crate::term::LocalSubst {
             tail: crate::term::SubstTail::Wk { len: 0, ctx_var: GlobalVar::index(0) },
             terms: Vec::new(),
         };
         let tail = Rc::new(Term::GlobalTm { var: GlobalVar::index(1), subst: wk });
-        assert!(!clo_identity(&arena, &TmClo::syn(short, Rc::clone(&tail)), &TmClo::syn(long, tail), 0, &mut 64));
+        assert!(!clo_identity(&arena, &TmClo::syn(short, Rc::clone(&tail)), &TmClo::syn(long, tail), 0, &mut 64, &mut memo));
     }
 
     #[test]
@@ -327,6 +333,7 @@ mod tests {
         let psi = crate::term::GlobalCtx::default();
         let gamma = LocalCtx::nil();
         let arena = ValueArena::new();
+        let mut memo = crate::syntax_eq::PairMemo::default();
         let env = Env::new(&arena, &psi, &gamma, crate::layer::Layer::Prog);
         let rho = value::Env::empty();
         let program = || value::program::ContextProgram::run((), NonZeroU64::new(u64::MAX).unwrap());
@@ -351,16 +358,51 @@ mod tests {
             fold(head(), Level::Zero, motive(), arena.tm(TmClo::syn(rho, Rc::new(Term::Succ(Rc::new(Term::Zero))))), step()),
             fold(head(), Level::Zero, motive(), base(), arena.tm(TmClo::syn(rho, Rc::new(Term::Var(LocalVar(0)))))),
         ] {
-            assert!(!tm_identity(&arena, &a, &different));
+            assert!(!tm_identity(&arena, &a, &different, &mut memo));
         }
         // Captures in a motive still count *outside* its one pending binder.
         let ty = Rc::new(Type::El { level: Level::Zero, tm: Rc::new(Term::Var(LocalVar(1))) });
         let m1 = arena.ty(TyClo::new(rho.push(&arena, arena.var(LocalLevel(0))), Rc::clone(&ty)));
         let m2 = arena.ty(TyClo::new(rho.push(&arena, arena.var(LocalLevel(1))), ty));
-        assert!(!ty_clo_identity(&arena, m1, m2, 1, &mut 64));
+        assert!(!ty_clo_identity(&arena, m1, m2, 1, &mut 64, &mut memo));
         let shifted = rho.with_gshift(1);
         let t = Rc::new(Term::GlobalTm { var: GlobalVar::index(0), subst: crate::term::LocalSubst::id(&gamma) });
-        assert!(!clo_identity(&arena, &TmClo::syn(rho, Rc::clone(&t)), &TmClo::syn(shifted, t), 0, &mut 64));
+        assert!(!clo_identity(&arena, &TmClo::syn(rho, Rc::clone(&t)), &TmClo::syn(shifted, t), 0, &mut 64, &mut memo));
+    }
+
+    #[test]
+    fn query_scoped_syntax_memo_keeps_shared_neutral_dag_linear() {
+        fn build(n: usize) -> Rc<Term> {
+            let mut t = Rc::new(Term::Var(LocalVar(0)));
+            for _ in 0..n {
+                t = Rc::new(Term::ElimNat {
+                    level: Level::Zero,
+                    motive: Rc::new(Type::Nat),
+                    base: Rc::clone(&t),
+                    step: Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(0))))),
+                    scrut: t,
+                });
+            }
+            t
+        }
+        let n = 64usize;
+        let (lhs, rhs) = (build(n), build(n));
+        let gamma = LocalCtx::nil().extended(Rc::new(Type::Nat), Level::Zero);
+        let psi = crate::term::GlobalCtx::default();
+        let before = crate::stats::snapshot();
+        assert_eq!(
+            crate::conv::conv_term(&psi, &gamma, crate::layer::Layer::Prog, &lhs, &rhs, &Type::Nat, &Level::Zero, 10_000),
+            Ok(())
+        );
+        let delta = crate::stats::snapshot().since(&before);
+        // Without a query-scoped PairMemo, 64 levels visited ~10,000 syntax_eq_nodes (O(n^2)).
+        // With one, each DAG level is visited O(1) times (~8*n).
+        assert!(
+            delta.syntax_eq_nodes < (n as u64) * 16,
+            "expected linear syntax_eq_nodes for {n}-level DAG, got {}",
+            delta.syntax_eq_nodes
+        );
+        assert!(delta.syntax_eq_memo_hits >= n as u64);
     }
 
     #[test]
@@ -627,12 +669,17 @@ fn spine_head<'v>(arena: &'v ValueArena<'v>, n: &VNeutral<'v>) -> &'v Val<'v> {
 /// Scoped identity for terms, including bounded congruence of suspended
 /// Nat folds and the syntactic closures that use their hypotheses. The
 /// same pending binders must be opened on both sides.
-fn tm_identity<'v>(arena: &'v ValueArena<'v>, a: &TmC<'v>, b: &TmC<'v>) -> bool {
+fn tm_identity<'v>(
+    arena: &'v ValueArena<'v>,
+    a: &TmC<'v>,
+    b: &TmC<'v>,
+    memo: &mut crate::syntax_eq::PairMemo,
+) -> bool {
     a.home == b.home && a.sat == b.sat
         && (std::ptr::eq(a.clo, b.clo)
             || match (a.clo.as_syn(), b.clo.as_syn()) {
                 (Some((e1, b1)), Some((e2, b2))) => {
-                    value::Env::ptr_eq(e1, e2) && (Rc::ptr_eq(b1, b2) || b1 == b2)
+                    value::Env::ptr_eq(e1, e2) && (Rc::ptr_eq(b1, b2) || memo.eq_with(b1, b2))
                 }
                 _ => false,
             }
@@ -644,7 +691,7 @@ fn tm_identity<'v>(arena: &'v ValueArena<'v>, a: &TmC<'v>, b: &TmC<'v>) -> bool 
             // path. Look through captures only for a branch with pending
             // binders or for an explicitly suspended elimination.
             || (a.sat > a.home || matches!((a.clo, b.clo), (TmClo::Elim { .. }, TmClo::Elim { .. })))
-                && clo_identity(arena, a.clo, b.clo, a.sat - a.home, &mut 64))
+                && clo_identity(arena, a.clo, b.clo, a.sat - a.home, &mut 64, memo))
 }
 
 /// The most entries one environment may extend the other by for
@@ -689,6 +736,8 @@ fn weakened_identity<'v>(e1: &value::Env<'v>, b1: &Rc<Term>, e2: &value::Env<'v>
         return false;
     }
     let shifted = sb.shift_local_above(k, pending);
+    // `shifted` is a freshly allocated temporary dropped on return, so it
+    // must use a local `PairMemo` rather than `Conv::syntax_memo` (ABA guard).
     shifted == **lb
 }
 
@@ -696,7 +745,14 @@ fn weakened_identity<'v>(e1: &value::Env<'v>, b1: &Rc<Term>, e2: &value::Env<'v>
 // hypotheses can denote the same fold without forcing its literal scrutinee.
 // `pending` binders are in the syntax but not yet in the captured environment.
 // A miss always falls back to ordinary conversion.
-fn clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TmClo<'v>, b: &TmClo<'v>, pending: u32, budget: &mut u32) -> bool {
+fn clo_identity<'v>(
+    arena: &'v ValueArena<'v>,
+    a: &TmClo<'v>,
+    b: &TmClo<'v>,
+    pending: u32,
+    budget: &mut u32,
+    memo: &mut crate::syntax_eq::PairMemo,
+) -> bool {
     if std::ptr::eq(a, b) { return true; }
     if *budget == 0 { return false; }
     *budget -= 1;
@@ -704,31 +760,31 @@ fn clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TmClo<'v>, b: &TmClo<'v>, pen
         if let Some((rho, body)) = a.as_syn()
             && let Term::Var(v) = &**body
             && let value::Lookup::Bound(x) = rho.lookup(arena, v.0)
-        { return clo_identity(arena, x, b, 0, budget); }
+        { return clo_identity(arena, x, b, 0, budget, memo); }
         if let Some((rho, body)) = b.as_syn()
             && let Term::Var(v) = &**body
             && let value::Lookup::Bound(y) = rho.lookup(arena, v.0)
-        { return clo_identity(arena, a, y, 0, budget); }
+        { return clo_identity(arena, a, y, 0, budget, memo); }
     }
     match (a, b) {
         (TmClo::Syn { env: e1, body: b1, .. }, TmClo::Syn { env: e2, body: b2, .. }) => {
-            (Rc::ptr_eq(b1, b2) || b1 == b2)
+            (Rc::ptr_eq(b1, b2) || memo.eq_with(b1, b2))
                 && (value::Env::ptr_eq(e1, e2) || match &**b1 {
                     Term::Var(v) if v.0 < pending => true,
                     Term::Var(v) => match (e1.lookup(arena, v.0 - pending), e2.lookup(arena, v.0 - pending)) {
-                        (value::Lookup::Bound(x), value::Lookup::Bound(y)) => clo_identity(arena, x, y, 0, budget),
+                        (value::Lookup::Bound(x), value::Lookup::Bound(y)) => clo_identity(arena, x, y, 0, budget, memo),
                         (value::Lookup::Base(x), value::Lookup::Base(y)) => x == y,
                         _ => false,
                     },
                     Term::AppAt { fun, arg } => {
                         // Only the captures this application reads matter;
                         // unused predecessor slots can differ legitimately.
-                        clo_identity(arena, &TmClo::syn(*e1, Rc::clone(fun)), &TmClo::syn(*e2, Rc::clone(fun)), pending, budget)
-                            && clo_identity(arena, &TmClo::syn(*e1, Rc::clone(arg)), &TmClo::syn(*e2, Rc::clone(arg)), pending, budget)
+                        clo_identity(arena, &TmClo::syn(*e1, Rc::clone(fun)), &TmClo::syn(*e2, Rc::clone(fun)), pending, budget, memo)
+                            && clo_identity(arena, &TmClo::syn(*e1, Rc::clone(arg)), &TmClo::syn(*e2, Rc::clone(arg)), pending, budget, memo)
                     }
                     _ => {
                         let u = crate::bounds::term_local_use(b1);
-                        env_identity(arena, e1, e2, u.bound.saturating_sub(pending), u.has_wk, budget)
+                        env_identity(arena, e1, e2, u.bound.saturating_sub(pending), u.has_wk, budget, memo)
                     }
                 })
         }
@@ -736,16 +792,16 @@ fn clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TmClo<'v>, b: &TmClo<'v>, pen
             (Val::Zero, Val::Zero) => true,
             (Val::NatRun { program: p1, tail: t1 }, Val::NatRun { program: p2, tail: t2 }) => {
                 value::program::ContextProgram::equivalent_fast(p1, p2)
-                    && clo_identity(arena, t1, t2, 0, budget)
+                    && clo_identity(arena, t1, t2, 0, budget, memo)
             }
             _ => false,
         },
         (TmClo::Elim { head: h1, elim: e1, .. }, TmClo::Elim { head: h2, elim: e2, .. }) if pending == 0 => {
-            clo_identity(arena, h1, h2, 0, budget) && (std::ptr::eq::<Elim<'v>>(*e1, *e2) || match (&**e1, &**e2) {
+            clo_identity(arena, h1, h2, 0, budget, memo) && (std::ptr::eq::<Elim<'v>>(*e1, *e2) || match (&**e1, &**e2) {
                 (Elim::ElimNat { level: l1, motive: m1, base: z1, step: s1 },
                  Elim::ElimNat { level: l2, motive: m2, base: z2, step: s2 }) => {
-                    l1 == l2 && ty_clo_identity(arena, m1, m2, 1, budget)
-                        && clo_identity(arena, z1, z2, 0, budget) && clo_identity(arena, s1, s2, 2, budget)
+                    l1 == l2 && ty_clo_identity(arena, m1, m2, 1, budget, memo)
+                        && clo_identity(arena, z1, z2, 0, budget, memo) && clo_identity(arena, s1, s2, 2, budget, memo)
                 }
                 _ => false,
             })
@@ -754,14 +810,21 @@ fn clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TmClo<'v>, b: &TmClo<'v>, pen
     }
 }
 
-fn ty_clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TyClo<'v>, b: &TyClo<'v>, pending: u32, budget: &mut u32) -> bool {
+fn ty_clo_identity<'v>(
+    arena: &'v ValueArena<'v>,
+    a: &TyClo<'v>,
+    b: &TyClo<'v>,
+    pending: u32,
+    budget: &mut u32,
+    memo: &mut crate::syntax_eq::PairMemo,
+) -> bool {
     if std::ptr::eq(a, b) { return true; }
     match (a.as_syn(), b.as_syn()) {
         (Some((e1, b1)), Some((e2, b2))) => {
-            (Rc::ptr_eq(b1, b2) || b1 == b2)
+            (Rc::ptr_eq(b1, b2) || memo.eq_with(b1, b2))
                 && (value::Env::ptr_eq(e1, e2) || {
                     let u = crate::bounds::type_local_use(b1);
-                    env_identity(arena, e1, e2, u.bound.saturating_sub(pending), u.has_wk, budget)
+                    env_identity(arena, e1, e2, u.bound.saturating_sub(pending), u.has_wk, budget, memo)
                 })
         }
         _ => false,
@@ -772,7 +835,15 @@ fn ty_clo_identity<'v>(arena: &'v ValueArena<'v>, a: &TyClo<'v>, b: &TyClo<'v>, 
 // length past them, unless the body holds a weakening `wk^k_g`: it counts
 // the whole environment's length (`bounds.rs`), so then the lengths must
 // agree too.
-fn env_identity<'v>(arena: &'v ValueArena<'v>, a: &value::Env<'v>, b: &value::Env<'v>, used: u32, tail: bool, budget: &mut u32) -> bool {
+fn env_identity<'v>(
+    arena: &'v ValueArena<'v>,
+    a: &value::Env<'v>,
+    b: &value::Env<'v>,
+    used: u32,
+    tail: bool,
+    budget: &mut u32,
+    memo: &mut crate::syntax_eq::PairMemo,
+) -> bool {
     if a.gshift() != b.gshift() { return false; }
     if a.len() != b.len() && (tail || used > a.len().min(b.len())) { return false; }
     if value::Env::ptr_eq(a, b) { return true; }
@@ -780,7 +851,7 @@ fn env_identity<'v>(arena: &'v ValueArena<'v>, a: &value::Env<'v>, b: &value::En
         if *budget == 0 { return false; }
         *budget -= 1;
         match (a.lookup(arena, i), b.lookup(arena, i)) {
-            (value::Lookup::Bound(x), value::Lookup::Bound(y)) => clo_identity(arena, x, y, 0, budget),
+            (value::Lookup::Bound(x), value::Lookup::Bound(y)) => clo_identity(arena, x, y, 0, budget, memo),
             _ => false,
         }
     })
@@ -1625,12 +1696,19 @@ impl<'v> Dom<'v> for Values {
         let (ll, rl) = (lhs_level.clone(), rhs_level.clone());
         let (l, r) = (open_ty(env, lhs, 0), open_ty(env, rhs, 0));
         let v = open_tm(env, val, 0);
+        let ann = Some(env.arena.sum_ann(SumAnn {
+            lhs_level: ll,
+            rhs_level: rl,
+            lhs: l,
+            rhs: r,
+            origin: SumOrigin::Synthesized,
+        }));
         Ok(TmC::value(
             env,
             env.arena.val(if left {
-                Val::Inl { ann: Some(SumAnn { lhs_level: ll, rhs_level: rl, lhs: l, rhs: r }), val: v }
+                Val::Inl { ann, val: v }
             } else {
-                Val::Inr { ann: Some(SumAnn { lhs_level: ll, rhs_level: rl, lhs: l, rhs: r }), val: v }
+                Val::Inr { ann, val: v }
             }),
         ))
     }
@@ -1666,13 +1744,13 @@ impl<'v> Dom<'v> for Values {
     /// the same object — or syntactic closures over the *same* environment
     /// with α-equal bodies (evaluation is a function of the pair) — are
     /// definitionally the same type.
-    fn ty_eq_fast(a: &TyC<'v>, b: &TyC<'v>) -> bool {
+    fn ty_eq_fast(a: &TyC<'v>, b: &TyC<'v>, memo: &mut crate::syntax_eq::PairMemo) -> bool {
         a.home == b.home
             && a.sat == b.sat
             && (std::ptr::eq(a.clo, b.clo)
                 || match (a.clo.as_syn(), b.clo.as_syn()) {
                     (Some((e1, b1)), Some((e2, b2))) => {
-                        value::Env::ptr_eq(e1, e2) && (Rc::ptr_eq(b1, b2) || b1 == b2)
+                        value::Env::ptr_eq(e1, e2) && (Rc::ptr_eq(b1, b2) || memo.eq_with(b1, b2))
                     }
                     _ => false,
                 })
@@ -1702,8 +1780,8 @@ impl<'v> Dom<'v> for Values {
         (closed(b1) && closed(b2)).then(|| (Rc::clone(b1), Rc::clone(b2)))
     }
 
-    fn tm_identity_fast(env: &Env<'v>, a: &TmC<'v>, b: &TmC<'v>) -> bool {
-        tm_identity(env.arena, a, b)
+    fn tm_identity_fast(env: &Env<'v>, a: &TmC<'v>, b: &TmC<'v>, memo: &mut crate::syntax_eq::PairMemo) -> bool {
+        tm_identity(env.arena, a, b, memo)
     }
 
     fn cancel_nat_prefix(
@@ -2261,9 +2339,25 @@ fn proj_elim<'v>(
     let (fl, sl) = (fst_level.clone(), snd_level.clone());
     let (ft, st) = (open_ty(env, fst_ty, 0), open_ty(env, snd_ty, 1));
     if first {
-        Elim::Fst { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
+        Elim::Fst {
+            ann: Some(SigAnn {
+                fst_level: fl,
+                snd_level: sl,
+                fst_ty: ft,
+                snd_ty: st,
+                origin: PairOrigin::Synthesized,
+            }),
+        }
     } else {
-        Elim::Snd { ann: Some(SigAnn { fst_level: fl, snd_level: sl, fst_ty: ft, snd_ty: st }) }
+        Elim::Snd {
+            ann: Some(SigAnn {
+                fst_level: fl,
+                snd_level: sl,
+                fst_ty: ft,
+                snd_ty: st,
+                origin: PairOrigin::Synthesized,
+            }),
+        }
     }
 }
 
