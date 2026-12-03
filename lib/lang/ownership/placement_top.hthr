@@ -330,9 +330,9 @@ theorem routine_call_of(r: Routine, blocks: Blocks, calls: Calls(), fuel: Nat, a
 // The fuel induction
 
 // The body's simulation from no frames (placement_body), its stages from the calls related.
-theorem sim_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool): SimAll(tys, strs, fns, prim) {
+theorem sim_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee): SimAll(tys, strs, fns, prim, how) {
     λ call calls blocks lower act me sig tail rp lo hi lv msig placed fuel b e next out g inj m c rel hn av ash y yld rsat a ran fb =>
-        body_sim_nil(tys, strs, fns, prim, call, calls, blocks, act, me, sig, tail, rp, lo, hi, stages_of(tys, strs, sl, laid, fns, prim, call, calls, blocks, lower), lv, msig, placed,
+        body_sim_nil(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, stages_of(tys, strs, sl, laid, fns, prim, how, call, calls, blocks, lower), lv, msig, placed,
             fuel, b, e, next, out, g, inj, m, c, rel, hn, av, ash, y, yld, rsat, a, ran, fb)
 }
 

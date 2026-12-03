@@ -1524,7 +1524,7 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
 // ---------------------------------------------------------------------------
 // The call `place` emits
 
-record CallPlaced(tys: Nat → Type, prim: Nat → Bool, sig: Sig, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut, strs: Strs(tys)) {
+record CallPlaced(tys: Nat → Type, prim: Nat → Bool, how: Nat → Callee, sig: Sig, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut, strs: Strs(tys)) {
     np: prim(g) = False,
     passed: List<Typed>,
     ca: e.call_args(sig.params, xs) = Some(passed),
@@ -1533,11 +1533,11 @@ record CallPlaced(tys: Nat → Type, prim: Nat → Bool, sig: Sig, g: Nat, xs: L
     ws: Pair<List<PSlot>, Nat>,
     wsl: e.written_slots(sig.params, xs, sig.written(), rs.snd) = Some(ws),
     nn: n = rs.fst.len() + ws.fst.len(),
-    oe: o = SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd),
+    tail: call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd) = Some(o),
 }
 
-theorem call_placed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut,
-    hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o)): CallPlaced(tys, prim, (fns(g)).sig, g, xs, n, e, next, o, strs)
+theorem call_placed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut,
+    hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o)): CallPlaced(tys, prim, how, (fns(g)).sig, g, xs, n, e, next, o, strs)
 {
     let sg = (fns(g)).sig;
     (match np: prim(g) as λ b => (match b {
@@ -1550,12 +1550,12 @@ theorem call_placed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
                         None => None,
                         Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
                             False => None,
-                            True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
+                            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
                         },
                     },
                 },
             },
-        }) = Some(o) → CallPlaced(tys, prim, sg, g, xs, n, e, next, o, strs) {
+        }) = Some(o) → CallPlaced(tys, prim, how, sg, g, xs, n, e, next, o, strs) {
         True => λ f => absurd(f),
         False => λ h1 => (match ca: e.call_args(sg.params, xs) as λ z => (match z {
                 None => None,
@@ -1565,11 +1565,11 @@ theorem call_placed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
                         None => None,
                         Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
                             False => None,
-                            True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
+                            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
                         },
                     },
                 },
-            }) = Some(o) → CallPlaced(tys, prim, sg, g, xs, n, e, next, o, strs) {
+            }) = Some(o) → CallPlaced(tys, prim, how, sg, g, xs, n, e, next, o, strs) {
             None => λ f => absurd(f),
             Some(passed) => λ h2 => (match rsl: Result::slots(tys, strs, sg.results, next) as λ z => (match z {
                     None => None,
@@ -1577,32 +1577,41 @@ theorem call_placed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
                         None => None,
                         Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
                             False => None,
-                            True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
+                            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
                         },
                     },
-                }) = Some(o) → CallPlaced(tys, prim, sg, g, xs, n, e, next, o, strs) {
+                }) = Some(o) → CallPlaced(tys, prim, how, sg, g, xs, n, e, next, o, strs) {
                 None => λ f => absurd(f),
                 Some(rs) => λ h3 => (match wsl: e.written_slots(sg.params, xs, sg.written(), rs.snd) as λ z => (match z {
                         None => None,
                         Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
                             False => None,
-                            True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
+                            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
                         },
-                    }) = Some(o) → CallPlaced(tys, prim, sg, g, xs, n, e, next, o, strs) {
+                    }) = Some(o) → CallPlaced(tys, prim, how, sg, g, xs, n, e, next, o, strs) {
                     None => λ f => absurd(f),
                     Some(ws) => λ h4 => (match nn: n.same(rs.fst.len() + ws.fst.len()) as λ b => (match b {
                             False => None,
-                            True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
-                        }) = Some(o) → CallPlaced(tys, prim, sg, g, xs, n, e, next, o, strs) {
+                            True => call_tail(how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
+                        }) = Some(o) → CallPlaced(tys, prim, how, sg, g, xs, n, e, next, o, strs) {
                         False => λ f => absurd(f),
                         True => λ h5 => CallPlaced(np := np, passed := passed, ca := ca, rs := rs, rsl := rsl, ws := ws, wsl := wsl,
                             nn := Nat::same_sound(n, rs.fst.len() + ws.fst.len(), nn),
-                            oe := sym(Option::some_inj(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd), o, h5))),
+                            tail := h5),
                     })(h4),
                 })(h3),
             })(h2),
         })(h1),
     })(hp)
+}
+
+// A plain call's code is the call.
+theorem CallPlaced::plain({tys: Nat → Type}, {prim: Nat → Bool}, {how: Nat → Callee}, {sig: Sig}, {g: Nat}, {xs: List<Var>}, {n: Nat}, {e: PEnv}, {next: Nat}, {o: SOut}, {strs: Strs(tys)},
+    self cp: CallPlaced(tys, prim, how, sig, g, xs, n, e, next, o, strs), plain: how(g) = Plain):
+    o = SOut(bytes_level::Call(g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst)), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd)
+{
+    sym(Option::some_inj(SOut(bytes_level::Call(g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst)), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd), o,
+        trans(cong_fn(λ (c: Callee) => call_tail(c, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd), sym(plain)), cp.tail)))
 }
 
 theorem drop_len_nil<A>(xs: List<A>): xs.drop(xs.len()) = Nil { match xs { Nil => refl, Cons(_, t) => drop_len_nil(t) } }
@@ -1656,9 +1665,9 @@ theorem new_cells(tys: Nat → Type, sig: Sig, en: REnv(tys), xs: List<Var>, res
 // The stage
 
 // A done call: the bytes level's `CallRan`, and the relation after.
-theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, calls: Calls(), blocks: Blocks, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat,
+theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, calls: Calls(), blocks: Blocks, g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat,
     o: SOut, act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next),
-    cp: CallPlaced(tys, prim, (fns(g)).sig, g, xs, n, e, next, o, strs), ao: ArgsOut(tys, strs, inj, m.heap, m.env, (fns(g)).sig.params, xs, cp.passed, c.locals),
+    cp: CallPlaced(tys, prim, how, (fns(g)).sig, g, xs, n, e, next, o, strs), ao: ArgsOut(tys, strs, inj, m.heap, m.env, (fns(g)).sig.params, xs, cp.passed, c.locals),
     a: level2::Answer(tys), a2: x86_64_call_contract::Answer, cr: calls(g, ao.args, c.memory, m.io) = x86_64_call_contract::Done(a2),
     ar: AnswerRel(tys, strs, (fns(g)).sig, inj, m.heap, a, a2)):
     Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => CallRan(calls, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), c, c2) ∧
@@ -1767,26 +1776,20 @@ fn CallGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(
     }
 }
 
-// `StageCall` with its pattern unqualified: the seam's `bytes_level::Call(g2,
-// args, rs)` arm matches no constructor (a qualified constructor pattern
-// matches nothing), so the seam's statement asks `False` of every placed call.
-fn StageCallFixed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks) → Type {
-    (g: Nat) → (xs: List<Var>) → (n: Nat) → (e: PEnv) → (next: Nat) → (o: SOut) → (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim), e, next) = Some(o) →
-        CallsLower(tys, strs, fns, prim, call, blocks, calls) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
-        CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, o)
-}
-
-theorem stage_call(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks): StageCallFixed(tys, strs, fns, prim, call, calls, blocks) {
-    λ g xs n e next o hp cl act inj m c rel => {
+// The call's level-2 step against the bytes level's call, its arguments
+// and results as `place` laid them out (`CallPlaced`), whatever code
+// `place` then emits for it (`call_tail`).
+theorem call_out(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks,
+    g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut, cp: CallPlaced(tys, prim, how, (fns(g)).sig, g, xs, n, e, next, o, strs),
+    cl: CallsLower(tys, strs, fns, prim, how, call, blocks, calls), act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)):
+    CallOut(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd)
+{
         let sig = (fns(g)).sig;
-        let cp = call_placed(tys, strs, fns, prim, g, xs, n, e, next, o, hp);
         let ao = args_rel(tys, strs, inj, m.heap, c.memory, rel.injects, e, m.env, c.locals, rel.na, rel.holds, rel.good, sig.params, xs, cp.passed, cp.ca);
         let vals = vals_of(tys, m.env, xs);
         let lend = Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs));
         have run_is: ((k: Mach(tys) → level2::Ran(tys)) → (Stmt::Call(g, xs, n)).run(tys, strs, fns, call, act, m, k) = call_k(tys, sig, call, g, n, m, k, lend)) = λ k => refl;
-        let o2 = SOut(bytes_level::Call(g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst)), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd);
-        let goal: CallOut(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst),
-            cp.ws.snd) = match el: Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs)) {
+match el: Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs)) {
             None => Inl(Exists(level2::Stuck, ⟨λ k => trans(run_is(k), cong_fn(λ (z: Option<List<level2::Value(tys)>>) => call_k(tys, sig, call, g, n, m, k, z), el)), refl⟩)),
             Some(vs) => {
                 have li = lend_inv(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs), vals, vs, ao.pass, el);
@@ -1805,22 +1808,38 @@ theorem stage_call(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
                             trans(cong_fn(λ (r: level2::Ran(tys)) => call_k2(tys, sig, n, m, k, vs, r), ec),
                                 cong_fn(λ (v: List<level2::Value(tys)>) => k(Mach(a.heap, REnv::push_all(tys, m.env, Cell::results(tys, sig, sig.results, Value::slots(tys, sig, v, a.results), n)), a.io)),
                                     li.left)));
-                        Inr(Exists(m2, ⟨steps, done_goal(tys, strs, fns, prim, calls, blocks, g, xs, n, e, next, o, act, inj, m, c, rel, cp, ao, a, a2, clr.proof.left, clr.proof.right)⟩))
+                        Inr(Exists(m2, ⟨steps, done_goal(tys, strs, fns, prim, how, calls, blocks, g, xs, n, e, next, o, act, inj, m, c, rel, cp, ao, a, a2, clr.proof.left, clr.proof.right)⟩))
                     },
                     Exited(st, io2) => Inl(Exists(level2::Exited(st, io2), ⟨λ k => trans(rk(k), cong_fn(λ (r: level2::Ran(tys)) => call_k2(tys, sig, n, m, k, vs, r), ec)), refl⟩)),
                     Going(io2) => Inl(Exists(level2::Going(io2), ⟨λ k => trans(rk(k), cong_fn(λ (r: level2::Ran(tys)) => call_k2(tys, sig, n, m, k, vs, r), ec)), refl⟩)),
                     Stuck => Inl(Exists(level2::Stuck, ⟨λ k => trans(rk(k), cong_fn(λ (r: level2::Ran(tys)) => call_k2(tys, sig, n, m, k, vs, r), ec)), refl⟩)),
                 }
             },
-        };
+        }
+}
+
+// `StageCall` with its pattern unqualified: the seam's `bytes_level::Call(g2,
+// args, rs)` arm matches no constructor (a qualified constructor pattern
+// matches nothing), so the seam's statement asks `False` of every placed call.
+fn StageCallFixed(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks) → Type {
+    (g: Nat) → (xs: List<Var>) → (n: Nat) → (e: PEnv) → (next: Nat) → (o: SOut) → (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o) →
+        how(g) = Plain → CallsLower(tys, strs, fns, prim, how, call, blocks, calls) → (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
+        CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, o)
+}
+
+theorem stage_call(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks): StageCallFixed(tys, strs, fns, prim, how, call, calls, blocks) {
+    λ g xs n e next o hp plain cl act inj m c rel => {
+        let cp = call_placed(tys, strs, fns, prim, how, g, xs, n, e, next, o, hp);
+        let o2 = SOut(bytes_level::Call(g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst)), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd);
+        let goal = call_out(tys, strs, fns, prim, how, call, calls, blocks, g, xs, n, e, next, o, cp, cl, act, inj, m, c, rel);
         let goal2: CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, o2) = goal;
-        j(sym(cp.oe), λ q _ => CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, q), goal2)
+        j(sym(cp.plain(plain)), λ q _ => CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, q), goal2)
     }
 }
 
 // The seam's own statement.
-theorem stage_call_seam(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, call: Caller(tys), calls: Calls(), blocks: Blocks):
-    StageCall(tys, strs, fns, prim, call, calls, blocks)
+theorem stage_call_seam(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks):
+    StageCall(tys, strs, fns, prim, how, call, calls, blocks)
 {
-    stage_call(tys, strs, fns, prim, call, calls, blocks)
+    stage_call(tys, strs, fns, prim, how, call, calls, blocks)
 }

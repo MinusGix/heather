@@ -460,7 +460,13 @@ fn settled(bits, src, next: Nat) → Nat { match bits.same(64) { True => src, Fa
 // environment after, the next id.
 record SOut { code: bytes_level::Body, env: PEnv, next: Nat }
 
-record PCx(tys: Nat → Type) { strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool }
+// How `place` answers a call: a call of the callee's own routine
+// (`Plain`), the callee's loop inlined as a region (`Inline`, its routine
+// placed at a shallower context: `place_how`), or not at all (a loop
+// function nested past the depth `place` inlines).
+inductive Callee { Plain, Inline(r: Routine), Refused }
+
+record PCx(tys: Nat → Type) { strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, how: Nat → Callee }
 
 fn leaf(instrs: List<Instr>) → bytes_level::Body { Leaf(instrs) }
 
@@ -660,6 +666,158 @@ fn SysOp::code(self op: SysOp, tys: Nat → Type, strs: Strs(tys), e: PEnv, next
 // runs in time linear in the literal (SHA-256's constants are 32-bit).
 fn lit_word(bits, n: Nat) → Nat { (BitVec::ofNat(n, n := bits)).toNat() }
 
+// ---------------------------------------------------------------------------
+// A loop inlined at its call
+
+fn zeros(ts: List<Typed>) → Option<List<Instr>> {
+    match ts {
+        Nil => Some(Nil),
+        Cons(t, rest) => match t.kind { WordKind => zeros(rest).map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None },
+    }
+}
+
+fn Nat::distinct(xs: List<Nat>) → Bool { match xs { Nil => True, Cons(x, rest) => !rest.any_bit(λ y => y.same(x)) && Nat::distinct(rest) } }
+
+fn typed_ids(ts: List<Typed>) → List<Nat> { ts.map(λ (t: Typed) => t.id) }
+
+// The ids a leaf of zero words binds: each node a `Const(64, id, 0)`.
+fn zero_ids(is: List<Instr>) → Option<List<Nat>> {
+    match is {
+        Nil => Some(Nil),
+        Cons(i, rest) => match i {
+            Compute(node) => match node {
+                Const(w, id, v) => match w.same(64) && v.same(0) { True => zero_ids(rest).map(λ ids => Cons(id, ids)), False => None },
+                _ => None,
+            },
+            _ => None,
+        },
+    }
+}
+
+// Two lists of ids, the same ids of the same kinds.
+fn typed_same(a, b: List<Typed>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xs) => match b { Nil => False, Cons(y, ys) => x.id.same(y.id) && x.kind.same(y.kind) && typed_same(xs, ys) },
+    }
+}
+
+// Two lists of ids of the same kinds, position by position.
+fn kinds_alike(a, b: List<Typed>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xs) => match b { Nil => False, Cons(y, ys) => x.kind.same(y.kind) && kinds_alike(xs, ys) },
+    }
+}
+
+// `k` word ids from `next`.
+fn words_from(next, k: Nat) → List<Typed> { match k { Zero => Nil, Succ(k0) => Cons(word_id(next), words_from(next + 1, k0)) } }
+
+fn index_of_id(ts: List<Typed>, id: Nat) → Option<Nat> {
+    match ts { Nil => None, Cons(t, rest) => match t.id.same(id) { True => Some(0), False => index_of_id(rest, id).map(λ i => Succ(i)) } }
+}
+
+// A loop's outputs at its call: an output the routine answers (its
+// `results` at position `j`) into the call's `j`th result, any other into
+// a fresh id from `next`, of its kind.
+fn outs_into(outs, res, rets: List<Typed>, next: Nat) → Pair<List<Typed>, Nat> {
+    match outs {
+        Nil => Pair(Nil, next),
+        Cons(o, rest) => match index_of_id(res, o.id).and_then(λ j => rets.nth(j)) {
+            Some(t) => { let p = outs_into(rest, res, rets, next); Pair(Cons(t, p.fst), p.snd) },
+            None => { let p = outs_into(rest, res, rets, next + 1); Pair(Cons(Typed(next, o.kind), p.fst), p.snd) },
+        },
+    }
+}
+
+// Past every id a region binds (the planner's scopes: a loop's pass binds
+// its ids in the scope the loop is in too, `Body::fresh`), at least `t`.
+fn past_id(t, id: Nat) → Nat { match t.leb(id) { True => id + 1, False => t } }
+
+fn past_ids(t: Nat, ts: List<Typed>) → Nat { match ts { Nil => t, Cons(x, rest) => past_ids(past_id(t, x.id), rest) } }
+
+fn Instr::past(self instr: Instr, t: Nat) → Nat {
+    match instr {
+        Compute(node) => past_id(t, node_output(node).id),
+        Load(_, _, output, _) => past_id(t, output),
+        Store(_, _, _, _) => t,
+        LoadRef(output, _) => past_id(t, output),
+        StoreRef(_, _) => t,
+        Offset(output, _, _) => past_id(t, output),
+        Copy(_, _, _) => t,
+    }
+}
+
+fn instrs_past(t: Nat, is: List<Instr>) → Nat { match is { Nil => t, Cons(i, rest) => instrs_past(i.past(t), rest) } }
+
+fn sys_past(t: Nat, call: SysCall) → Nat { match call { SysCall::Read(_, _, _, r) => past_id(t, r), SysCall::Write(_, _, _, r) => past_id(t, r) } }
+
+fn body_past(t: Nat, b: bytes_level::Body) → Nat {
+    match b {
+        Leaf(is) => instrs_past(t, is),
+        bytes_level::Seq(first, rest) => body_past(body_past(t, first), rest),
+        Branch(_, yes, no) => body_past(body_past(t, yes), no),
+        bytes_level::Call(_, _, results) => past_ids(t, results),
+        bytes_level::Loop(_, parameters, inner, _, _, outputs) => past_ids(body_past(past_ids(t, parameters), inner), outputs),
+        bytes_level::Sys(call) => sys_past(t, call),
+        bytes_level::Exit(_) => t,
+    }
+}
+
+// What inlining a loop routine at a call takes of it: its body a leaf of
+// zero words then one loop whose inputs are its parameters and those
+// zeros (`Func::place`'s shape for a function with a `Jump`), the ids none
+// twice, every result among the loop's outputs; the call's arguments and
+// results of the routine's kinds, below `next` and its results none twice.
+fn Routine::inlines(self r: Routine, zn: List<Nat>, ins, outs, passed, rets: List<Typed>, next: Nat) → Bool {
+    typed_same(ins, r.parameters ++ zn.map(word_id)) && Nat::distinct(typed_ids(r.parameters) ++ zn) && Nat::distinct(typed_ids(outs)) &&
+        Nat::distinct(typed_ids(r.results)) && r.results.all_bit(λ (t: Typed) => outs.any_bit(λ (o: Typed) => o.id.same(t.id) && o.kind.same(t.kind))) &&
+        kinds_alike(passed, r.parameters) && passed.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) &&
+        kinds_alike(rets, r.results) && rets.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) && Nat::distinct(typed_ids(rets))
+}
+
+// A loop routine inlined at a call of it from `passed` into `rets`: its
+// zeros into fresh words from `next`, its loop from the arguments and those
+// zeros, unchanged within (a loop's pass binds its own parameters afresh:
+// nothing of the caller's ids reaches it), its outputs into the call's
+// results where the routine answers them and fresh ids past the zeros
+// elsewhere (`outs_into`). The code and the next fresh id.
+fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
+    match r.body {
+        bytes_level::Seq(first, second) => match first {
+            Leaf(zs) => match second {
+                bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match zero_ids(zs) {
+                    None => None,
+                    Some(zn) => match r.inlines(zn, ins, outs, passed, rets, next) {
+                        False => None,
+                        True => {
+                            // Past the loop's own ids, which its pass binds in
+                            // the caller's scope too.
+                            let base = body_past(past_ids(next, lps), inner);
+                            let zw = words_from(base, zn.len());
+                            let o = outs_into(outs, r.results, rets, base + zn.len());
+                            zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst)), o.snd))
+                        },
+                    },
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+// A call's code once its arguments and results are placed: a call of the
+// callee's routine, or its loop inlined, the environment after either way.
+fn call_tail(how: Callee, g: Nat, passed, rets: List<Typed>, env: PEnv, next: Nat) → Option<SOut> {
+    match how {
+        Plain => Some(SOut(bytes_level::Call(g, passed, rets), env, next)),
+        Inline(r) => r.inline(passed, rets, next).map(λ (o: Pair<bytes_level::Body, Nat>) => SOut(o.fst, env, o.snd)),
+        Refused => None,
+    }
+}
+
 fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Nat) → Option<SOut> {
     let strs = cx.strs;
     match st {
@@ -719,7 +877,7 @@ fn Stmt::place(self st: Stmt, tys: Nat → Type, cx: PCx(tys), e: PEnv, next: Na
                             None => None,
                             Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
                                 False => None,
-                                True => Some(SOut(bytes_level::Call(g, passed, PSlot::returned(rs.fst, ws.fst)), e.push_all(rs.fst ++ ws.fst), ws.snd)),
+                                True => call_tail(cx.how(g), g, passed, PSlot::returned(rs.fst, ws.fst), e.push_all(rs.fst ++ ws.fst), ws.snd),
                             },
                         },
                     },
@@ -771,13 +929,6 @@ fn ret_values(rs: List<PSlot>, nres: Nat) → List<Typed> {
 
 fn PEnv::gets(self e: PEnv, xs: List<Var>) → Option<List<PSlot>> {
     match xs { Nil => Some(Nil), Cons(x, rest) => e.get(x).and_then(λ s => e.gets(rest).map(λ ss => Cons(s, ss))) }
-}
-
-fn zeros(ts: List<Typed>) → Option<List<Instr>> {
-    match ts {
-        Nil => Some(Nil),
-        Cons(t, rest) => match t.kind { WordKind => zeros(rest).map(λ is => Cons(Compute(Const(64, t.id, 0)), is)), RefKind => None },
-    }
 }
 
 // The zero word a reference's copy adds, where a reference is copied.
@@ -1105,9 +1256,17 @@ fn Func::place(self f: Func, tys: Nat → Type, cx: PCx(tys)) → Option<Routine
     }
 }
 
-// A program: each function a routine, by its index.
+// A program: each function a routine, by its index; a loop function (one
+// whose body has a `Jump`) is inlined where it is called (`Callee::Inline`)
+// and its own slot holds a routine that answers nothing (`loop_stub`): no
+// placed code calls it.
+fn loop_stub() → Routine { Routine(Nil, Leaf(Nil), Nil) }
+
 fn place_all(tys: Nat → Type, cx: PCx(tys), fs: List<Func>) → Option<List<Routine>> {
-    match fs { Nil => Some(Nil), Cons(f, rest) => f.place(tys, cx).and_then(λ r => place_all(tys, cx, rest).map(λ rs => Cons(r, rs))) }
+    match fs {
+        Nil => Some(Nil),
+        Cons(f, rest) => (match body_jumps(f.body) { True => Some(loop_stub()), False => f.place(tys, cx) }).and_then(λ r => place_all(tys, cx, rest).map(λ rs => Cons(r, rs))),
+    }
 }
 
 // The calls `place` refuses: a primitive's, and one past the program's
@@ -1115,6 +1274,29 @@ fn place_all(tys: Nat → Type, cx: PCx(tys), fs: List<Func>) → Option<List<Ro
 // routine: P3).
 fn prim_or_past(prim: Nat → Bool, count: Nat) → Nat → Bool { λ g => prim(g) || count.leb(g) }
 
+fn func_at(fs: List<Func>, g: Nat) → Func { fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil))) }
+
+fn sigs_at(fs: List<Func>) → Nat → Sig { λ g => (func_at(fs, g)).sig }
+
+// How each call is answered, inlining loops `d` deep: a call of a loop
+// function is its routine placed with loops inlined one less deep, a loop
+// nested deeper is refused.
+fn place_how(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>, d: Nat) → Nat → Callee {
+    λ g => match body_jumps((func_at(fs, g)).body) {
+        False => Plain,
+        True => match d {
+            Zero => Refused,
+            Succ(d0) => match (func_at(fs, g)).place(tys, PCx(strs, sigs_at(fs), prim, place_how(tys, strs, prim, fs, d0))) { None => Refused, Some(r) => Inline(r) },
+        },
+    }
+}
+
+// The context every function is placed in: loops inlined as deep as there
+// are functions.
+fn place_cx(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>) → PCx(tys) {
+    PCx(strs, sigs_at(fs), prim_or_past(prim, fs.len()), place_how(tys, strs, prim_or_past(prim, fs.len()), fs, fs.len()))
+}
+
 fn place(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>) → Option<Program> {
-    place_all(tys, PCx(strs, λ g => (fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)))).sig, prim_or_past(prim, fs.len())), fs).map(λ rs => Program(rs))
+    place_all(tys, place_cx(tys, strs, prim, fs), fs).map(λ rs => Program(rs))
 }

@@ -8,9 +8,9 @@
 // - **Loops** (`while`, counted `for`, `let mut`): each loop becomes a function
 //   of the program, a `Jump` to itself, which the function calls; a function
 //   with loops publishes `<name>::program` (itself first, then its loops),
-//   checked and placed together (`check_prog_ok`, `place_prog_ok`). A loop
-//   routine of more than eight words drops what it only carries after
-//   placement (`place_program`, `placement_trim.hthr`).
+//   checked and placed together (`check_prog_ok`, `place_prog_ok`). Placement
+//   inlines each loop where it is called, a `bytes_level::Loop` region in its
+//   caller (`place_how`), so a loop's state is not a call's eight words.
 // - **Calls of other `owned fn`s** (`callee_of`): the callee is reflected
 //   again from its declaration (`reflect_decl_with`, its types in the
 //   caller's table) and its program spliced in after the caller's callees,
@@ -41,7 +41,6 @@ import checker;
 import checker_diag;
 import bytes_level;
 import placement;
-import placement_trim;
 import tactic;
 
 // ---------------------------------------------------------------------------
@@ -147,11 +146,9 @@ fn check_prog_ok(ds: List<TypeDesc>, fs: List<Func>, local: List<Bool>) → Bool
     match prog_refusal(ds, fs, local) { None => True, Some(_) => False }
 }
 
-// The program placed, each loop routine of more than eight words without
-// the words it only carries (`placement_trim`; the identity where every
-// routine takes eight or fewer).
+// The program placed: each loop inlined where it is called (`place_how`).
 fn place_program(ds: List<TypeDesc>, fs: List<Func>) → Option<bytes_level::Program> {
-    place(schema_tys(), schema_strs(ds), λ _ => False, fs).map(trim_words)
+    place(schema_tys(), schema_strs(ds), λ _ => False, fs)
 }
 
 fn place_prog_ok(ds: List<TypeDesc>, fs: List<Func>) → Bool { (place_program(ds, fs)).is_some() }

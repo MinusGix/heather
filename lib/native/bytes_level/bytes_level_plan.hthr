@@ -112,6 +112,7 @@ import function_ir_lower_reads;
 import function_ir_lower_calls;
 import x86_64;
 import x86_64_kept;
+import x86_64_store;
 import x86_64_asm;
 import x86_64_memory_contract;
 
@@ -371,7 +372,9 @@ fn plan_candidates(cx: PlanCx, id: Nat) → List<Gpr> {
     let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
     let free = caller.filter(λ (r: Gpr) => reserved.spare(r)) ++ caller.filter(λ (r: Gpr) => !reserved.spare(r));
     let all0 = match crosses && cx.sure { True => kept_pool(cx.saves) ++ free, False => free ++ kept_pool(cx.saves) };
-    let all = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
+    let all1 = match reads_has(cx.sys, id) { True => sys_last(all0), False => all0 };
+    // R12 and R13 last: a store's base cannot be either (`store_base_plain`).
+    let all = all1.filter(λ (r: Gpr) => store_base_plain(r)) ++ all1.filter(λ (r: Gpr) => !store_base_plain(r));
     let wanted: List<Gpr> = match hint_of(cx.hints, id) {
         None => all,
         Some(w) => match crosses && w.same(Rax) { True => all, False => Cons(w, all.filter(λ (r: Gpr) => !r.same(w))) },
@@ -443,15 +446,16 @@ fn plan_instrs(cx: PlanCx, file: File, is: List<Instr>, k: Reads()) → Option<P
 }
 
 // A loop's state registers: each input's own register where it is free,
-// else a register holding no input. A parameter read after a call in the
-// pass (`past`) takes a callee-saved register first, and not RAX.
+// else a register holding no input, RAX last (a store in the pass wants it
+// free). A parameter read after a call in the pass (`past`) takes a
+// callee-saved register first, and not RAX.
 fn holds_id(file: File, r: Gpr, id: Nat) → Bool { match file.at(r) { None => False, Some(held) => held.id.same(id) } }
 
 fn holds_none_of(file: File, r: Gpr, ids: List<Nat>) → Bool { match file.at(r) { None => True, Some(held) => !ids.any_bit(λ (x: Nat) => x.same(held.id)) } }
 
 fn plan_state_order(cx: PlanCx, file: File, all: List<Nat>, x: Nat, crosses, sys: Bool, taken: List<Gpr>) → List<Gpr> {
-    let caller = match crosses { True => not_rax(plan_pool()), False => plan_pool() };
-    let pool = caller ++ kept_pool(cx.saves);
+    // RAX last of all: a store or a call in the pass wants it free.
+    let pool = not_rax(plan_pool()) ++ kept_pool(cx.saves) ++ (match crosses { True => Nil, False => [Rax] });
     let mine = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_id(file, r, x));
     let free = pool.filter(λ (r: Gpr) => taken.spare(r) && holds_none_of(file, r, all));
     let ordered = match crosses && cx.sure {
