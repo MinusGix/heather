@@ -136,6 +136,11 @@ pub(super) struct DeclAttempt {
     /// reads through constructor values too. Set and restored around the
     /// fold itself, so no mark carries it.
     pub(super) folding_for_motive: Cell<bool>,
+    /// Inside a checked call's probe (`f?(args)`, `Inference::elab_checked_call`):
+    /// the span of the call whose left-out solver proof is wanted, and,
+    /// once its obligation is met, the parameter's name, its goal and level.
+    /// Set and taken around the probe itself, so no mark carries it.
+    pub(super) checked_probe: RefCell<Option<(Span, Option<(String, Type, Level)>)>>,
     /// Inside the redundant-motive probe (`elab_check_skel_slots`): a written
     /// motive nested under a probed one is not probed again there. Each
     /// probe re-elaborates and kernel-checks its whole match, so probing at
@@ -290,6 +295,7 @@ impl DeclAttempt {
             slot_probe_target,
             motive_speculation,
             folding_for_motive: _,
+            checked_probe: _,
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,
@@ -365,6 +371,7 @@ impl DeclAttempt {
             slot_probe_target,
             motive_speculation,
             folding_for_motive: _,
+            checked_probe: _,
             motive_redundancy_probe,
             match_eq_next,
             match_eq_wanted,

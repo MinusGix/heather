@@ -74,6 +74,101 @@ impl Inference<'_> {
         ))
     }
 
+    /// `f?(args)` / `x.m?(args)`: the call, with the proof it leaves out
+    /// decided at run time — `Option::checked(λ h => f(args, h))`, which is
+    /// `if h: P { Some(f(args, h)) } else { None }` (`lib/std/core/option.hthr`).
+    ///
+    /// `P` is the callee's, instantiated at `args`, so a probe of the call
+    /// finds it: the goal of the solver parameter the call leaves to its
+    /// default (`h: i < xs.len() := infer`), met before anything searches for
+    /// it, or else the domain of the function an under-applied call returns
+    /// (`safe_div(a, b)` of `safe_div(a, b: Nat, h: 0 < b)`). The call is
+    /// then elaborated again under a binder of type `P`, passed the binder by
+    /// name or position, and `Option::checked` is applied to the λ: its `P`
+    /// and `T` are read off the λ's type, never inferred from its body.
+    fn elab_checked_call(&self, cx: &Cx, call: &Expr, span: Span) -> R<(Term, Type, Level)> {
+        let refuse = |why: &str| err(format!("a checked call `f?(args)` {why}"), span);
+        if !matches!(&call.kind, ExprKind::App { .. } | ExprKind::Dot { .. }) {
+            return refuse("checks a call");
+        }
+        let probed: Option<(Option<String>, Type, Level)> = self.probe(|| {
+            // A checked call inside another's arguments probes its own call;
+            // the outer probe's target is put back after it.
+            let outer = self.attempt.checked_probe.replace(Some((call.span, None)));
+            let inferred = self.elab_infer(cx, call);
+            let found = self.attempt.checked_probe.replace(outer).and_then(|(_, f)| f);
+            if let Some((name, goal, level)) = found {
+                return Some((Some(name), goal, level));
+            }
+            let (_, ty, _) = inferred.ok()?;
+            match self.whnf(cx, &ty, call.span).ok()? {
+                Type::Pi { dom_level, dom, .. } => Some((None, (*dom).clone(), dom_level)),
+                _ => None,
+            }
+        });
+        let Some((name, prop, prop_level)) = probed else {
+            // The call as written, for its own error; or, when it elaborates,
+            // the reason it is not a checked call.
+            self.elab_infer(cx, call)?;
+            return refuse(
+                "decides the proof its callee takes after `args`, and this call leaves none out: \
+                 the callee needs a proof parameter, `h: P` or `h: P := infer`, after the arguments written",
+            );
+        };
+        const PROOF: &str = "#checked-proof";
+        const BODY: &str = "#checked-body";
+        let proof = Expr { kind: ExprKind::Var(PROOF.into()), span };
+        let mut applied = call.clone();
+        match (&mut applied.kind, name) {
+            (ExprKind::App { named, .. } | ExprKind::Dot { named, .. }, Some(name)) => {
+                named.push(heather_syntax::NamedArg { name, name_span: span, expr: proof, span })
+            }
+            (ExprKind::App { args, .. }, None) => args.push(proof),
+            (ExprKind::Dot { args, .. }, None) => args.get_or_insert_with(Vec::new).push(proof),
+            _ => unreachable!("a call, checked above"),
+        }
+        let mut under = cx.clone();
+        under.push(PROOF.into(), prop.clone(), prop_level.clone());
+        let (body, body_ty, body_level) = self.elab_infer(&under, &applied)?;
+        if body_ty.unshift_local(1).is_none() {
+            return refuse("returns a type that mentions the proof it checks; `Option` cannot hold it");
+        }
+        let prop = Rc::new(prop);
+        let lam = Term::Lam {
+            dom_level: prop_level.clone(),
+            cod_level: body_level.clone(),
+            dom: Rc::clone(&prop),
+            body: Rc::new(body),
+        };
+        let fn_ty = Type::Pi {
+            dom_level: prop_level.clone(),
+            cod_level: body_level.clone(),
+            dom: prop,
+            cod: Rc::new(body_ty),
+        };
+        let mut outer = cx.clone();
+        outer.push(BODY.into(), fn_ty, Level::max(prop_level, body_level));
+        let checked = Expr {
+            kind: ExprKind::App {
+                head: Box::new(Expr { kind: ExprKind::Var("Option::checked".into()), span }),
+                args: vec![Expr { kind: ExprKind::Var(BODY.into()), span }],
+                named: Vec::new(),
+                explicit: false,
+                goal_oriented: false,
+            },
+            span,
+        };
+        let (tm, ty, level) = self.elab_infer(&outer, &checked).map_err(|e| match e {
+            crate::ElabError::Elab { msg, span } if msg.contains("Option::checked") => crate::ElabError::Elab {
+                msg: format!("{msg} (a checked call `f?(args)` is `Option::checked`, from `import option`)"),
+                span,
+            },
+            other => other,
+        })?;
+        let subst = LocalSubst::id(&cx.gamma).extended(Rc::new(lam));
+        Ok((tm.apply_local(&subst), ty.apply_local(&subst), level))
+    }
+
     fn elab_squash_ind(
         &self,
         cx: &Cx,
@@ -540,6 +635,12 @@ impl Inference<'_> {
                 },
                 level,
             ));
+        }
+        if let ExprKind::App { head, args, .. } = &e.kind
+            && args.len() == 1
+            && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::CHECKED)
+        {
+            return self.elab_checked_call(cx, &args[0], e.span);
         }
         if let ExprKind::App {
             head,

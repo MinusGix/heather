@@ -1654,6 +1654,18 @@ impl application::ImplicitApplicationElab for Elaborator {
                 application::ObligationProgress::Blocked
             });
         };
+        // A checked call's probe (`f?(args)`): the proof this call leaves to
+        // its solver is the one the check decides, so its goal is the
+        // probe's answer and nothing is searched for it.
+        if let Some((target, found)) = &mut *self.attempt.checked_probe.borrow_mut()
+            && *target == span
+            && found.is_none()
+            && let Some(param) = params.get(obligation.param)
+            && !param.name.starts_with('#')
+        {
+            *found = Some((param.name.clone(), goal.clone(), obligation.dom_level.clone()));
+            return Err(ElabError::Elab { msg: "a checked call's probe stops at its proof".into(), span });
+        }
         let written = params.get(obligation.param).and_then(|p| p.solver.as_deref());
         // A class goal is displayed as written (`Monoid<A>`, layer 2 §7). A
         // proposition is displayed as this call instantiated it: `0 < 5`, not

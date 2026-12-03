@@ -1,0 +1,124 @@
+// Element reads and writes in `owned fn`s (docs/native/owned-native-cli.md
+// §4; issues/owned-nth-unwrap-or-unchecked-read.md): the total forms,
+// `xs.nth(i).unwrap_or(d)` and `xs[i] := v`, reflect to a length compare and
+// a guarded read or write, since the index may be past the end; the proven
+// read `xs.at(i)`, and a total form under a test that already bounds the
+// index, reflect to the plain read the bound makes safe. Pinned by the shape
+// of the reflected body (its joins and length reads), and run on the bytes
+// level inside and past the end. Tests, not library: nothing outside
+// lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+import bytes_memory;
+import bytes_level;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a body's joins and length reads, and a bytes-level run.
+
+fn joins(b: body::Body) → Nat {
+    match b { Ret(_) => 0, Yield(_) => 0, Jump(_) => 0, Do(_, rest) => joins(rest), Join(_, y, n, rest) => 1 + joins(y) + joins(n) + joins(rest) }
+}
+
+fn lens(b: body::Body) → Nat {
+    match b {
+        Ret(_) => 0, Yield(_) => 0, Jump(_) => 0,
+        Do(s, rest) => match s { Len(_, _) => 1 + lens(rest), _ => lens(rest) },
+        Join(_, y, n, rest) => lens(y) + lens(n) + lens(rest),
+    }
+}
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// The words a one-function program answers, and the blocks it leaves.
+fn answer(ds: List<owned::TypeDesc>, f: body::Func, writable: Nat → Bool, args: List<x86_64_call_contract::Value>,
+        blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, [f]).unwrap_or(Program(Nil)), Blocks(writable), 8, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn bytes() → List<u8> { [10, 20, 30] }
+
+fn reads(ds: List<owned::TypeDesc>, f: body::Func, i: Nat) → Option<x86_64_call_contract::Answer> {
+    answer(ds, f, λ _ => False, [block(0), word(3), word(i)], [bytes()])
+}
+
+fn read_out(out: Nat) → Option<x86_64_call_contract::Answer> {
+    Some(x86_64_call_contract::Answer([word(out)], x86_64_memory_contract::Heap([bytes()], Nil, Nil), io0()))
+}
+
+// ---------------------------------------------------------------------------
+// The total read: a compare, then the read or the default.
+
+owned fn nth_total(xs: List<u8>, i: u64) → u8 { xs.nth(i.toNat()).unwrap_or(7) }
+
+theorem nth_total_value(): nth_total(bytes(), 1) = 20 { refl }
+theorem nth_total_past(): nth_total(bytes(), 3) = 7 { refl }
+theorem nth_total_joins(): joins(nth_total::ir.body) = 1 { refl }
+theorem nth_total_lens(): lens(nth_total::ir.body) = 1 { refl }
+theorem nth_total_checked(): owned::check_ok(nth_total::schema, nth_total::ir) = True { nth_total::checked }
+theorem nth_total_placed(): owned::place_ok(nth_total::schema, nth_total::ir) = True { nth_total::placed }
+theorem nth_total_runs_inside(): reads(nth_total::schema, nth_total::ir, 2) = read_out(30) { refl }
+theorem nth_total_runs_past(): reads(nth_total::schema, nth_total::ir, 3) = read_out(7) { refl }
+theorem nth_total_runs_far(): reads(nth_total::schema, nth_total::ir, 100000) = read_out(7) { refl }
+
+// A literal index is guarded as well: the list may be shorter.
+owned fn nth_first(xs: List<u8>) → u8 { xs.nth(0).unwrap_or(9) }
+theorem nth_first_joins(): joins(nth_first::ir.body) = 1 { refl }
+
+// ---------------------------------------------------------------------------
+// The proven read: the guard is the program's own test, and the read under
+// it is plain — one join and one length read in all.
+
+owned fn at_guarded(xs: List<u8>, i: u64) → u8 {
+    if i.toNat() < xs.len() { xs.at(i.toNat()) } else { 5 }
+}
+
+theorem at_guarded_value(): at_guarded(bytes(), 0) = 10 { refl }
+theorem at_guarded_past(): at_guarded(bytes(), 3) = 5 { refl }
+theorem at_guarded_joins(): joins(at_guarded::ir.body) = 1 { refl }
+theorem at_guarded_lens(): lens(at_guarded::ir.body) = 1 { refl }
+theorem at_guarded_checked(): owned::check_ok(at_guarded::schema, at_guarded::ir) = True { at_guarded::checked }
+theorem at_guarded_runs_inside(): reads(at_guarded::schema, at_guarded::ir, 1) = read_out(20) { refl }
+theorem at_guarded_runs_past(): reads(at_guarded::schema, at_guarded::ir, 4) = read_out(5) { refl }
+
+// The total read under the same test is the same program: the test is a
+// known fact, so no second compare.
+owned fn nth_guarded(xs: List<u8>, i: u64) → u8 {
+    if i.toNat() < xs.len() { xs.nth(i.toNat()).unwrap_or(0) } else { 5 }
+}
+
+theorem nth_guarded_joins(): joins(nth_guarded::ir.body) = 1 { refl }
+theorem nth_guarded_lens(): lens(nth_guarded::ir.body) = 1 { refl }
+theorem nth_guarded_runs_past(): reads(nth_guarded::schema, nth_guarded::ir, 9) = read_out(5) { refl }
+
+// ---------------------------------------------------------------------------
+// The total write: a compare, then the write or nothing.
+
+owned fn put_total(xs: &mut List<u8>, i: u64) { xs[i.toNat()] := 1; }
+
+theorem put_total_joins(): joins(put_total::ir.body) = 1 { refl }
+theorem put_total_lens(): lens(put_total::ir.body) = 1 { refl }
+theorem put_total_checked(): owned::check_ok(put_total::schema, put_total::ir) = True { put_total::checked }
+
+// Past the end the list is unchanged.
+theorem put_total_runs_past():
+    answer(put_total::schema, put_total::ir, λ _ => True, [block(0), word(3), word(3)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([bytes()], Nil, Nil), io0())) { refl }
+theorem put_total_runs_inside():
+    answer(put_total::schema, put_total::ir, λ _ => True, [block(0), word(3), word(1)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([[10, 1, 30]], Nil, Nil), io0())) { refl }

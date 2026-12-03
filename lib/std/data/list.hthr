@@ -1302,7 +1302,7 @@ fn List::at<A>(self xs: List<A>, i: Nat, h: i < xs.len() := infer) → A { xs.at
 theorem List::at_nth<A>(self xs: List<A>): (i: Nat) → (h: i < xs.len()) → xs.nth(i) = Some(xs.at(i, h := h)) {
     match xs {
         Nil => λ i below => false_elim(below),
-        Cons(head, tail) => λ i => match i {
+        Cons(_, tail) => λ i => match i {
             Zero => λ _ => refl,
             Succ(k) => λ below => tail.at_nth(k, below),
         },
