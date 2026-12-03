@@ -1080,7 +1080,7 @@ twice was called twice (issues/owned-callees-not-in-program.md), an `if` on
 (issues/owned-io-if-prop-sees-pure-answer.md), and nested `let`s duplicated
 exponentially (issues/owned-reflector-let-sharing.md).
 
-**The rule.** While a prefix generator's declaration is elaborated
+**The rule.** While an `owned fn` declaration is elaborated
 (`HostMut::elab_prefixed`, `DynamicScope::let_redexes`), a block's
 *computational* `let` is a kernel redex
 
@@ -1117,11 +1117,17 @@ mode (`elab_decl_one`). Any other failure in binder mode elaborates the
 declaration again with every `let` an alias, as before
 (`HEATHER_LET_REDEX_TRACE=1` names the declarations that fell back).
 
+Only the `owned` prefix takes this mode so far: `runtime fn`'s reflector
+still matches the substituted shapes (a `let` buffer, a field read before
+a call), so its declarations keep every `let` an alias
+(issues/runtime-reflector-let-binders.md).
+
 **Where a `let` stands is where it runs.** A lifted `while`
 (`loops.rs`, `lift_while`) used to place its body's `let`s above the
 condition's `match` ("the body is pure"): harmless while they were
 aliases, wrong as binders, where a pass's `io::read` would run after the
-loop is done. The body now sits in the condition's `True` arm. Likewise a
+loop is done. In binder mode the body now sits in the condition's `True`
+arm (`Lift::tested_body`); outside it the body stays above. Likewise a
 reader that reflects source order sees the reads where they are written:
 `owned_bits_tests.hthr`'s `schedule_word` writes each read next to its use.
 
