@@ -50,8 +50,12 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 5] = [
+    let cases: [(&str, &[&str], i32); 8] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
+        // A return tuple's components read by its callers.
+        ("field_width", &["str:ab,cde", "6", "3"], 3),
+        ("field_width", &["str:ab,cde", "6", "0"], 2),
+        ("field_first", &["str:ab,cde", "6", "3"], 99),
         ("ident_end", &["str:foo bar", "7", "4"], 7),
         ("ident_end", &["str:lexer", "5", "0"], 5),
         ("w_sum", &["10"], 45),
@@ -80,17 +84,23 @@ fn owned_kernels_exit_with_their_answers() {
 
 // The `--report` harness writes the answer words, then each buffer the
 // kernel may write, as it left them: tabs made spaces, words added in
-// place (wrapping at 64 bits), a span copied from an offset, and an
-// eight-word entry whose last two words are passed on the stack.
+// place (wrapping at 64 bits), a span copied from an offset, eight-word
+// entries whose last two words are passed on the stack (one with a loop),
+// and a program of three functions.
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 7] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 10] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
         ("copy_span", &["zeros:5", "1,2,3,4,5", "4", "1"], 1, 1, vec![4], vec![0, 2, 3, 4, 0]),
         ("axpy_at", &["zeros:3", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![0, 0, 45]),
+        // A loop in a function of eight words.
+        ("axpy", &["zeros:3", "1,2,3", "10,20,30", "5", "3"], 0, 8, vec![], vec![15, 30, 45]),
+        ("axpy", &["7,7,7", "1,2,3", "10,20,30", "5", "2"], 0, 8, vec![], vec![15, 30, 7]),
+        // Two `owned fn`s called in turn, each with its loop.
+        ("scale_add", &["1,2,3", "10,20,30", "3", "2"], 0, 8, vec![], vec![13, 26, 3]),
         // Narrow arithmetic wraps at its width and is zero above it.
         ("sum_words", &["4294967295,2,7", "3"], 1, 1, vec![8], vec![]),
         ("sum_words", &["100,200", "1"], 1, 1, vec![100], vec![]),
@@ -131,7 +141,7 @@ fn owned_kernels_stop_spent_when_the_stack_runs_out() {
 
 // The `.s` files, linked into a C program and called with its own
 // buffers: each kernel against a C reference over edge cases and a
-// pseudo-random sweep, an eight-word call among them.
+// pseudo-random sweep, eight-word calls among them (one with a loop).
 #[test]
 fn owned_kernels_link_from_c() {
     let dir = scratch("link");
@@ -143,6 +153,7 @@ fn owned_kernels_link_from_c() {
         ("sum_down", "uint64_t sum_down(uint64_t n);"),
         ("copy_span", "uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);"),
         ("axpy_at", "void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);"),
+        ("axpy", "void axpy(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t n);"),
     ] {
         let assembly = dir.join(format!("{function}.s"));
         let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
@@ -162,6 +173,7 @@ void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t s
 uint64_t sum_down(uint64_t n);
 uint64_t copy_span(uint8_t *dst, uint64_t dst_len, const uint8_t *src, uint64_t src_len, uint64_t n, uint64_t i);
 void axpy_at(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t i);
+void axpy(uint64_t *dst, uint64_t dst_len, const uint64_t *xs, uint64_t xs_len, const uint64_t *ys, uint64_t ys_len, uint64_t a, uint64_t n);
 
 static uint64_t state = 1;
 static uint64_t next(void) { state = state * UINT64_C(6364136223846793005) + 1; return state >> 11; }
@@ -198,6 +210,10 @@ int main(void) {
         for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
         axpy_at(w, 16, v, 16, z, 16, scale, k);
         for (unsigned i = 0; i < 16; ++i) if (w[i] != (i == k ? scale * v[i] + z[i] : ref[i])) { printf("axpy_at %u\n", round); return 6; }
+
+        for (unsigned i = 0; i < 16; ++i) { w[i] = ref[i] = next(); v[i] = next(); z[i] = next(); }
+        axpy(w, 16, v, 16, z, 16, scale, k);
+        for (unsigned i = 0; i < 16; ++i) if (w[i] != (i < k ? scale * v[i] + z[i] : ref[i])) { printf("axpy %u\n", round); return 8; }
     }
     for (uint64_t n = 0; n < 3000; n += 7) if (sum_down(n) != n * (n + 1) / 2) { printf("sum_down %lu\n", (unsigned long)n); return 7; }
     puts("owned kernels agree with C");
@@ -219,9 +235,8 @@ fn owned_kernels_refusals_name_their_reason() {
     let dir = scratch("refused");
     let out_path = dir.join("out");
     let out = out_path.to_str().unwrap();
-    let cases: [(&str, Vec<&str>, &[&str]); 7] = [
+    let cases: [(&str, Vec<&str>, &[&str]); 6] = [
         ("byte_at", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
-        ("axpy", vec!["--asm", out], &["its function 1: a loop or a callee takes 9 words", "at most eight"]),
         ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
         ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
         ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),

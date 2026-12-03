@@ -103,13 +103,51 @@ owned fn axpy_at(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, i: u64) {
     dst[i.toNat()] := a * x + y;
 }
 
-// The same over the first `n` elements: refused, since its loop would take
-// nine words (the function's eight and its counter) and the bytes level
-// passes at most eight.
+// The same over the first `n` elements. Its loop takes nine words as
+// placed (the function's eight and its counter), and the bytes level
+// passes eight: the loop routine drops the three length words it only
+// carries round (lib/lang/ownership/placement_trim.hthr), so it takes six.
 owned fn axpy(dst: &mut List<u64>, xs: List<u64>, ys: List<u64>, a, n: u64) {
     for i in 0..n {
         let x = xs.nth(i.toNat()).unwrap_or(0);
         let y = ys.nth(i.toNat()).unwrap_or(0);
         dst[i.toNat()] := a * x + y;
     }
+}
+
+// `dst[i] *= k` over the first `n` elements.
+owned fn scale(dst: &mut List<u64>, k, n: u64) {
+    for i in 0..n {
+        dst[i.toNat()] := k * dst.nth(i.toNat()).unwrap_or(0);
+    }
+}
+
+// `dst := k * dst + src` as two passes: a program of several functions
+// (this one, `scale` and `add_into64`, each with its loop), checked,
+// placed and compiled together.
+owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
+    scale(&mut dst, k, n);
+    add_into64(&mut dst, src, n);
+}
+
+// A comma-separated field from `start`: its bounds and the window
+// between them, a view of `line` (a return tuple whose last component
+// names the two before it).
+owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) {
+    let mut i: u64 = start;
+    while i < n && !(line.nth(i.toNat()).unwrap_or(0) = 44) decreases (n - i).toNat() {
+        i := i + 1;
+    }
+    (start, i, line[start.toNat()..i.toNat()])
+}
+
+// The field's width and its first byte, read from `field`'s components.
+owned fn field_width(line: List<u8>, n, start: u64) → u64 {
+    let r = field(line, n, start);
+    r.hi - r.lo
+}
+
+owned fn field_first(line: List<u8>, n, start: u64) → u8 {
+    let r = field(line, n, start);
+    r.f.nth(0).unwrap_or(0)
 }

@@ -25,8 +25,15 @@ cc main.c add_into64.s                   # void add_into64(uint64_t *dst, uint64
 ## 1. The pipeline
 
 The function's published declarations are `<name>::schema` and
-`<name>::program`. A function without loops publishes `<name>::ir`, and
-the program is then `[<name>::ir]`. Each stage is the library's:
+`<name>::program`. A function without loops or `owned fn` callees
+publishes `<name>::ir`, and the program is then `[<name>::ir]`. The
+program is the function's whole ordered closure: itself, its loops, and
+every `owned fn` it calls with that function's own loops and callees
+after it, each once (`scale_add` in examples/owned-native/kernels.hthr is
+three functions and their loops), so a program of several functions
+compiles as one. A function returning a tuple answers its components as
+its results (a window view's length word before it). Each stage is the
+library's:
 
 | Stage | Library | A refusal says |
 |---|---|---|
@@ -99,8 +106,11 @@ The entry follows the bytes level's convention:
   element count. A record parameter is its address, with fields packed in
   order. A word parameter is itself.
 - At most eight words. A lifted loop takes its function's words and its
-  own, so a function that uses all eight cannot have a loop
-  (issues/owned-lifted-loop-words-past-eight.md).
+  own counter, so a loop in a function of eight words takes nine as
+  placed; `owned::place_program` then drops the words such a loop only
+  carries round (a sequence's length its pass never reads,
+  lib/lang/ownership/placement_trim.hthr), which is how `axpy` compiles.
+  A routine that reads more than eight words is refused at the plan.
 
 Everything around the certified bytes is plain Rust, outside the proof:
 

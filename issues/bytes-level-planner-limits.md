@@ -4,7 +4,7 @@ status: open
 labels: [native,x86,planner,bytes-level]
 area: heather-in-heather
 created: 2026-12-01
-updated: 2026-12-02
+updated: 2026-12-03
 milestone: [nh-ownership]
 blocked-by: [bytes-level-frame-slot-place]
 ---
@@ -43,6 +43,12 @@ reach x86):
   insert, and a call's `Spilling` mask cannot restore an answer register.
   The program has to compute from the answer (or `Copy` it) before the next
   call. Pinned by `twice_why` in the probes.
+- **Some two-word answers after a call in one arm** (a scanner's return
+  tuple `(kind, next)`, `next` a loop call's answer): the planner reports
+  "its answer: the words (4, 5) cannot be moved to the result registers,
+  where rdx holds 5". Pinned by `scan`
+  and `second_kind` in `lib/_tests/lang/ownership/owned_multifn_tuples_tests.hthr`,
+  which check, place and run but do not lower.
 - **A loop whose next words are a cycle of its state words** (`next = [s1,
   s0]`): the close moves one after another, so one of the cycle's moves
   clobbers another's source. `PlanCx::avoid` keeps fresh next words out of
@@ -55,7 +61,8 @@ Probes: `lib/_tests/native/bytes_level/bytes_level_plan_tests.hthr`.
 Related: [[function-ir-values-in-kept-registers]], [[planner-branch-output-from-call]]
 (the FunctionIR planner's counterparts), [[bytes-level-translation]] (item 5's
 entry 6, the refusal report), [[owned-lifted-loop-words-past-eight]] (a
-routine of nine words, which no plan can take).
+routine of nine words, which no plan can take; a loop's dead words are now
+trimmed after placement).
 
 ## Log
 
@@ -68,3 +75,4 @@ routine of nine words, which no plan can take).
   next word placed in a later state word's register (`PlanCx::avoid`); a hinted
   register was tried twice. The ownership customers (owned_customers, surface,
   placement probes) plan and lower as before.
+- 2026-12-03: A return tuple's answer close: `scan` (`→ (kind: u64, next: u64)`, `next` a loop call's answer in one arm) is refused at routine 0, "its answer: the words (4, 5) cannot be moved to the result registers, where rdx holds 5"; `second_kind` (two calls of it) likewise. Both check, place and run (lib/_tests/lang/ownership/owned_multifn_tuples_tests.hthr). Listed above.

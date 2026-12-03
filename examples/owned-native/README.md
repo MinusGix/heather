@@ -2,7 +2,10 @@
 
 `kernels.hthr` holds small `owned fn` kernels: a lexer's identifier scan, an
 in-place word add, tabs to spaces, sums by loop and by recursion, a span copy,
-a `u32` sum that wraps, and an eight-word update. `heather compile-owned` places, plans and lowers each
+a `u32` sum that wraps, an eight-word update and its loop (`axpy`), a
+program of three functions (`scale_add` calling `scale` and `add_into64`),
+and a field scanner returning a tuple whose view names its bounds
+(`field`, read by `field_width` and `field_first`). `heather compile-owned` places, plans and lowers each
 one through the bytes level. It kernel-checks a certificate for the bytes,
 then writes a static Linux ELF or a System V `.s` file
 (`docs/native/owned-native-cli.md`).
@@ -27,6 +30,7 @@ A sequence parameter is passed as its address and its element count. The
 certificate is written beside the output as `<stem>_certificate.hthr`.
 `heather check -L lib/std -L lib -L examples/owned-native` rechecks it.
 
-`byte_at` and `axpy` are refused, each with its reason. `byte_at` takes a
-`Nat`, a word of no fixed width. `axpy`'s loop would take nine words
-(issues/owned-lifted-loop-words-past-eight.md).
+`byte_at` is refused, with its reason: it takes a `Nat`, a word of no
+fixed width. `axpy`'s loop takes nine words as placed; the three length
+words it only carries are dropped, so it takes six
+(lib/lang/ownership/placement_trim.hthr).
