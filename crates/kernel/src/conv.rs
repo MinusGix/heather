@@ -1551,6 +1551,10 @@ struct Env<'v> {
     /// `(univs, globals, locals)`. Read by [`Dom::embed_ty_at`], which has to
     /// carry a recursor's stored environment across exactly that telescope.
     tele: (u32, u32, u32),
+    /// Monotonic id for this `Γ`/`Ψ` branch (`ValueArena::next_scope_id`),
+    /// bumped whenever `in_ctx`, `push_entry`, or `push_tele` changes the
+    /// ambient binder types.
+    scope_id: u64,
 }
 
 /// A persistent list of value-domain entry types: `Env<'v>` is cloned once per
@@ -1629,6 +1633,7 @@ impl<'v> Env<'v> {
             vtys: TyEnv::empty(),
             vbase: gamma.entries.len() as u32,
             tele: (0, 0, 0),
+            scope_id: 0,
         }
     }
 
@@ -1666,7 +1671,16 @@ impl<'v> Env<'v> {
     /// variables, at levels of its own.
     fn in_ctx(&self, gamma: LocalCtx, layer: Layer) -> Env<'v> {
         let vbase = gamma.entries.len() as u32;
-        Env { gamma, len: vbase, layer, vtys: TyEnv::empty(), vbase, tele: (0, 0, 0), ..self.clone() }
+        Env {
+            gamma,
+            len: vbase,
+            layer,
+            vtys: TyEnv::empty(),
+            vbase,
+            tele: (0, 0, 0),
+            scope_id: self.arena.next_scope_id(),
+            ..self.clone()
+        }
     }
 
     /// `Γ, x : T @ l`. Reached through [`Dom::push_entry`], never directly:
@@ -1689,6 +1703,7 @@ impl<'v> Env<'v> {
             e.gamma.entries.push(CtxEntry { ty, level });
         }
         e.len += 1;
+        e.scope_id = self.arena.next_scope_id();
         e
     }
 
@@ -1717,6 +1732,7 @@ impl<'v> Env<'v> {
             vtys,
             vbase: self.vbase,
             tele: (tu, tg, 0),
+            scope_id: self.arena.next_scope_id(),
         }
     }
 
