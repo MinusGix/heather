@@ -553,7 +553,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(tm, m2, gamma, d)
             }
             (
-                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }), fst, snd },
+                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }), fst, snd },
                 Term::Pair {
                     fst_level: b1,
                     snd_level: b2,
@@ -591,7 +591,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(val, v2, gamma, d)
             }
             (
-                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }), fst, snd },
+                Val::Pair { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }), fst, snd },
                 Term::PairAt { ty: Some(ty), fst: f2, snd: s2 },
             ) => {
                 let Type::Sigma { fst_level: b1, snd_level: b2, fst: ft2, snd: st2 } =
@@ -608,11 +608,11 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.lazy_tm(snd, s2, gamma, d)
             }
             (
-                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }), val },
+                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
                 Term::InlAt { ty: Some(ty), val: v2 },
             )
             | (
-                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }), val },
+                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
                 Term::InrAt { ty: Some(ty), val: v2 },
             ) => {
                 let Type::Sum { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2 } =
@@ -630,11 +630,11 @@ impl<'a, 'v> Agree<'a, 'v> {
 
             (Val::Triv { level: a }, Term::Triv { level: b }) => self.lev(a, b, "⟨⟩ level"),
             (
-                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }), val },
+                Val::Inl { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
                 Term::Inl { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2, val: v2 },
             )
             | (
-                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs }), val },
+                Val::Inr { ann: Some(SumAnn { lhs_level: a1, rhs_level: a2, lhs, rhs, .. }), val },
                 Term::Inr { lhs_level: b1, rhs_level: b2, lhs: l2, rhs: r2, val: v2 },
             ) => {
                 self.lev(a1, b1, "inj lhs level")?;
@@ -838,7 +838,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 self.ne(&prefix, fun, gamma, depth)
             }
             (
-                Elim::Fst { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }) },
+                Elim::Fst { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }) },
                 Term::Fst {
                     fst_level: b1,
                     snd_level: b2,
@@ -848,7 +848,7 @@ impl<'a, 'v> Agree<'a, 'v> {
                 },
             )
             | (
-                Elim::Snd { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty }) },
+                Elim::Snd { ann: Some(SigAnn { fst_level: a1, snd_level: a2, fst_ty, snd_ty, .. }) },
                 Term::Snd {
                     fst_level: b1,
                     snd_level: b2,

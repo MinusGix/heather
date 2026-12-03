@@ -28,7 +28,7 @@ use crate::rc::Rc;
 use crate::level::Level;
 use crate::term::Term;
 use crate::value::{
-    BitTy, Elim, Env, SigAnn, SumAnn, TmClo, TyClo, VTy, Val, BIT_RUN_WIDTH_CAP,
+    BitTy, Elim, Env, PairOrigin, SigAnn, SumAnn, SumOrigin, TmClo, TyClo, VTy, Val, BIT_RUN_WIDTH_CAP,
 };
 
 use super::{Eval, OutOfFuel, Res, Work};
@@ -68,7 +68,13 @@ impl<'v> Sigma<'v> {
     fn proj(&self, first: bool) -> Elim<'v> {
         let (fst_level, snd_level) = (self.level.clone(), self.level.clone());
         let (fst_ty, snd_ty) = (self.fst, self.snd);
-        let ann = Some(SigAnn { fst_level, snd_level, fst_ty, snd_ty });
+        let ann = Some(SigAnn {
+            fst_level,
+            snd_level,
+            fst_ty,
+            snd_ty,
+            origin: PairOrigin::Synthesized,
+        });
         if first { Elim::Fst { ann } } else { Elim::Snd { ann } }
     }
 }
@@ -175,16 +181,23 @@ impl<'v> Eval<'_, 'v> {
             return Ok(None);
         };
         let zero = self.vclo(self.arena.val(Val::Inl {
-            ann: Some(SumAnn {
+            ann: Some(self.arena.sum_ann(SumAnn {
                 lhs_level: lhs_level.clone(),
                 rhs_level: rhs_level.clone(),
                 lhs,
                 rhs,
-            }),
+                origin: SumOrigin::Synthesized,
+            })),
             val: zero,
         }));
         let one = self.vclo(self.arena.val(Val::Inr {
-            ann: Some(SumAnn { lhs_level, rhs_level, lhs, rhs }),
+            ann: Some(self.arena.sum_ann(SumAnn {
+                lhs_level,
+                rhs_level,
+                lhs,
+                rhs,
+                origin: SumOrigin::Synthesized,
+            })),
             val: one,
         }));
         Ok(Some(self.arena.bit_ty(BitTy { elem, zero, one })))
@@ -232,12 +245,13 @@ impl<'v> Eval<'_, 'v> {
                     return Ok(None);
                 };
                 Ok(Some(self.vclo(self.arena.val(Val::Pair {
-                    ann: Some(SigAnn {
+                    ann: Some(self.arena.sig_ann(SigAnn {
                         fst_level,
                         snd_level,
                         fst_ty: fst,
                         snd_ty: snd,
-                    }),
+                        origin: PairOrigin::Synthesized,
+                    })),
                     fst: head,
                     snd: rest,
                 }))))

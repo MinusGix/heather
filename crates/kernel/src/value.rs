@@ -457,6 +457,8 @@ pub struct ValueArena<'v> {
     elims: Region<ElimNode<'v>>,
     terms: Region<TmClo<'v>>,
     types: Region<TyClo<'v>>,
+    sig_anns: Region<SigAnn<'v>>,
+    sum_anns: Region<SumAnn<'v>>,
 }
 
 /// One of a [`ValueArena`]'s typed regions: a `typed_arena::Arena` made at
@@ -970,6 +972,8 @@ impl<'v> ValueArena<'v> {
             elims: Region::new(),
             terms: Region::new(),
             types: Region::new(),
+            sig_anns: Region::new(),
+            sum_anns: Region::new(),
         }
     }
 
@@ -1008,6 +1012,8 @@ impl<'v> ValueArena<'v> {
                 elims: Region::new(),
                 terms: Region::new(),
                 types: Region::new(),
+                sig_anns: Region::new(),
+                sum_anns: Region::new(),
             }
         }
         #[cfg(not(feature = "value-metrics"))]
@@ -1167,6 +1173,18 @@ impl<'v> ValueArena<'v> {
     #[inline]
     pub fn vty(&'v self, value: VTy<'v>) -> &'v VTy<'v> {
         self.vtys.alloc(&self.tally, value)
+    }
+
+    /// A Σ annotation for an annotated pair value, born in this region.
+    #[inline]
+    pub fn sig_ann(&'v self, ann: SigAnn<'v>) -> &'v SigAnn<'v> {
+        self.sig_anns.alloc(&self.tally, ann)
+    }
+
+    /// A sum annotation for an annotated injection value, born in this region.
+    #[inline]
+    pub fn sum_ann(&'v self, ann: SumAnn<'v>) -> &'v SumAnn<'v> {
+        self.sum_anns.alloc(&self.tally, ann)
     }
 
     #[inline]
@@ -2059,22 +2077,21 @@ pub enum Val<'v> {
     Pair {
         /// `None` for an unannotated `pair@(a; b)` — the spelling the
         /// elaborator writes at every inner layer of a constructor value
-        /// (design §2.1, §3.8). Nothing reads a pair value's Σ annotation;
-        /// it exists because the component spelling carries one and the
-        /// differential oracle compares the two.
-        ann: Option<SigAnn<'v>>,
+        /// (design §2.1, §3.8). Stored behind an arena pointer so `Val` stays
+        /// within 56 bytes while carrying [`PairOrigin`] for readback.
+        ann: Option<&'v SigAnn<'v>>,
         fst: &'v TmClo<'v>,
         snd: &'v TmClo<'v>,
     },
     Triv { level: Level },
     Inl {
         /// `None` for an unannotated `inl@(a)`; see [`Val::Pair`].
-        ann: Option<SumAnn<'v>>,
+        ann: Option<&'v SumAnn<'v>>,
         val: &'v TmClo<'v>,
     },
     Inr {
         /// `None` for an unannotated `inr@(b)`; see [`Val::Pair`].
-        ann: Option<SumAnn<'v>>,
+        ann: Option<&'v SumAnn<'v>>,
         val: &'v TmClo<'v>,
     },
     Sup {
@@ -2256,12 +2273,13 @@ impl<'v> Val<'v> {
             ),
         };
         Val::Pair {
-            ann: Some(SigAnn {
+            ann: Some(arena.sig_ann(SigAnn {
                 fst_level: level.clone(),
                 snd_level: level.clone(),
                 fst_ty: ty.elem,
                 snd_ty: arena.ty_vec(level.clone(), ty.elem, rest_len),
-            }),
+                origin: PairOrigin::Synthesized,
+            })),
             fst: head,
             snd: rest,
         }
@@ -2385,12 +2403,30 @@ impl<'v> Iterator for ElimSpineIter<'v> {
 /// state and not a convention about which of four are `None`, and so that
 /// `Option<SigAnn>` rides in the reference's niche and costs `Val` no
 /// size.
+/// Which syntactic form produced a [`SigAnn`] on a [`Val::Pair`].
+/// Lets the elaborator's readback (`crates/elab/src/readback.rs`) reproduce
+/// the exact weak-head reduct of `reduce::whnf_term_delta` without falling
+/// back to small-step substitution reduction
+/// (`issues/small-step-reducer-on-computed-terms.md`).
+#[derive(Clone, Copy)]
+pub enum PairOrigin<'v> {
+    /// From `Term::Pair { fst_level, snd_level, fst_ty, snd_ty, .. }`.
+    Components,
+    /// From `Term::PairAt { ty: Some(ty), .. }`: holds the unreduced type
+    /// annotation closure.
+    Checked(&'v TyClo<'v>),
+    /// Synthesized by the machine (e.g. `BitRun::unfold`, `Nat` runs, or
+    /// `Elim::Fst`/`Elim::Snd`): not a written pair syntax node.
+    Synthesized,
+}
+
 #[derive(Clone)]
 pub struct SigAnn<'v> {
     pub fst_level: Level,
     pub snd_level: Level,
     pub fst_ty: &'v TyClo<'v>,
     pub snd_ty: &'v TyClo<'v>,
+    pub origin: PairOrigin<'v>,
 }
 
 /// An `IWf` signature as a value carries it ([`VTy::IWf`], [`Val::Supi`],
@@ -2467,12 +2503,25 @@ pub struct VCorec<'v> {
 }
 
 /// A sum's annotation as a value carries; see [`SigAnn`].
+/// Which syntactic form produced a [`SumAnn`] on a [`Val::Inl`]/[`Val::Inr`];
+/// see [`PairOrigin`].
+#[derive(Clone, Copy)]
+pub enum SumOrigin<'v> {
+    /// From `Term::Inl` / `Term::Inr`.
+    Components,
+    /// From `Term::InlAt { ty: Some(ty), .. }` / `Term::InrAt { ty: Some(ty), .. }`.
+    Checked(&'v TyClo<'v>),
+    /// Synthesized by the machine (e.g. bit injections in `eval/bits.rs`).
+    Synthesized,
+}
+
 #[derive(Clone)]
 pub struct SumAnn<'v> {
     pub lhs_level: Level,
     pub rhs_level: Level,
     pub lhs: &'v TyClo<'v>,
     pub rhs: &'v TyClo<'v>,
+    pub origin: SumOrigin<'v>,
 }
 
 /// A Π's annotation as an application elimination carries; see

@@ -861,7 +861,7 @@ impl<'v> Values for KernelValues<'_, '_, 'v> {
         };
         let fst = self.arena.tm(TmClo::val(force(fst)?));
         let snd = self.arena.tm(TmClo::val(force(snd)?));
-        Ok(self.arena.tm(TmClo::val(self.arena.val(Val::Pair { ann: ann.clone(), fst, snd }))))
+        Ok(self.arena.tm(TmClo::val(self.arena.val(Val::Pair { ann: *ann, fst, snd }))))
     }
 }
 

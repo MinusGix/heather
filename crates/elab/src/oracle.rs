@@ -216,6 +216,7 @@ struct WhnfTmEntry {
     gamma_len: u32,
     fuel: u64,
     declined: u64,
+    probing: bool,
     result: Result<Term, OutOfFuel>,
 }
 
@@ -607,7 +608,7 @@ impl SemanticOracle {
     /// here after the type probe, so a stuck encoding has to be as cheap as
     /// the stuck type was.
     pub(crate) fn whnf_term(&self, gamma: &LocalCtx, term: &Term) -> Result<Term, OutOfFuel> {
-        self.whnf_term_spelling(gamma, term, self.fuel)
+        self.whnf_term_spelling(gamma, term, self.fuel, false)
     }
 
     /// [`Self::whnf_term`] for a caller that reads the reduct's shape and
@@ -618,12 +619,12 @@ impl SemanticOracle {
     /// answered `OutOfFuel` for a head the reducer could not reach, after
     /// the reducer had spent all its fuel finding that out.
     pub(crate) fn whnf_term_probing(&self, gamma: &LocalCtx, term: &Term) -> Result<Term, OutOfFuel> {
-        self.whnf_term_spelling(gamma, term, self.fuel.min(DECLINED_SPELLING_STEPS))
+        self.whnf_term_spelling(gamma, term, self.fuel.min(DECLINED_SPELLING_STEPS), true)
     }
 
     /// [`Self::whnf_term`], with the reducer's budget for a canonical head
     /// the readback declined.
-    fn whnf_term_spelling(&self, gamma: &LocalCtx, term: &Term, declined: u64) -> Result<Term, OutOfFuel> {
+    fn whnf_term_spelling(&self, gamma: &LocalCtx, term: &Term, declined: u64, probing: bool) -> Result<Term, OutOfFuel> {
         let _phase = crate::stats::guard(crate::stats::Timer::ElabWhnf);
         let defs = Defs::transparent(&self.world);
         if term_head_may_compute(term) {
@@ -634,7 +635,7 @@ impl SemanticOracle {
                 let mut budget = 48u32;
                 let h = hash_term_bounded(
                     term,
-                    mix(mix(glen as u64, self.fuel), declined),
+                    mix(mix(glen as u64, self.fuel), declined ^ u64::from(probing)),
                     &mut budget,
                 );
                 let hit = ORACLE_MEMO.with(|cell| {
@@ -649,6 +650,7 @@ impl SemanticOracle {
                             e.gamma_len == glen
                                 && e.fuel == self.fuel
                                 && e.declined == declined
+                                && e.probing == probing
                                 && *e.term == *term
                         })
                         .map(|e| e.result.clone())
@@ -661,7 +663,7 @@ impl SemanticOracle {
                 None
             };
 
-            let res = self.whnf_term_compute(&tm_rc, term, gamma, defs, declined);
+            let res = self.whnf_term_compute(&tm_rc, term, gamma, defs, declined, probing);
 
             if let Some((glen, h)) = hash {
                 let cap = if const_only { MAX_CONST_WHNF_TM } else { MAX_EXACT_WHNF_TM };
@@ -679,6 +681,7 @@ impl SemanticOracle {
                         gamma_len: glen,
                         fuel: self.fuel,
                         declined,
+                        probing,
                         result: res.clone(),
                     });
                     tables.whnf_tm_count += 1;
@@ -696,6 +699,7 @@ impl SemanticOracle {
         gamma: &LocalCtx,
         defs: Defs<'_>,
         declined: u64,
+        probing: bool,
     ) -> Result<Term, OutOfFuel> {
         let arena = ValueArena::new();
         let probe = eval::whnf_value(&arena, tm_rc, gamma, defs, self.fuel);
@@ -723,6 +727,12 @@ impl SemanticOracle {
                         Readback::new(gamma).term_head(canonical)
                     });
                     return Ok(read);
+                }
+                None if probing => {
+                    if let Some(read) = Readback::new(gamma).in_world(&self.world).convertible().term_head(canonical) {
+                        return Ok(read);
+                    }
+                    false
                 }
                 None => false,
             },
