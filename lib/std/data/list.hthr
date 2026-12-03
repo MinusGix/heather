@@ -1270,10 +1270,42 @@ instance<A: DecEq>(xs, ys: List<A>) Decide<xs = ys> { dec := List::list_eq_dec(x
 
 // ---------------------------------------------------------------------------
 
-fn List::at<A>(self xs: List<A>, i: Fin(xs.len())) → A {
+// The total read at a `Fin` index: out of range is unwritable.
+fn List::at_fin<A>(self xs: List<A>, i: Fin(xs.len())) → A {
     match xs {
         Nil => match i {},
-        Cons(head, tail) => match i { FZ => head, FS(k) => tail.at(k) },
+        Cons(head, tail) => match i { FZ => head, FS(k) => tail.at_fin(k) },
+    }
+}
+
+// The read below a proof that the index is inside (`List::at`).
+fn List::at_below<A>(self xs: List<A>) → (i: Nat) → i < xs.len() → A {
+    match xs {
+        Nil => λ i below => false_elim(below),
+        Cons(head, tail) => λ i => match i {
+            Zero => λ _ => head,
+            Succ(k) => λ below => tail.at_below(k, below),
+        },
+    }
+}
+
+// The read at index `i` below a proof that it is inside. Its proof is a
+// solver default (`:= infer`): a caller under `if i < xs.len()`, in a
+// `for i in 0..xs.len()`, or with `i < n` and `n <= xs.len()` in scope
+// omits it, and a caller without one writes `xs.at?(i)` for the checked
+// `Option<A>`. `xs[i]` with a non-`Fin` index is this read. An `owned fn`
+// compiles it to an unchecked load; `xs.nth(i).unwrap_or(d)`, total, to a
+// compare and a load (docs/native/owned-native-cli.md §4).
+fn List::at<A>(self xs: List<A>, i: Nat, h: i < xs.len() := infer) → A { xs.at_below(i, h) }
+
+// The proven read is the total one.
+theorem List::at_nth<A>(self xs: List<A>): (i: Nat) → (h: i < xs.len()) → xs.nth(i) = Some(xs.at(i, h := h)) {
+    match xs {
+        Nil => λ i below => false_elim(below),
+        Cons(head, tail) => λ i => match i {
+            Zero => λ _ => refl,
+            Succ(k) => λ below => tail.at_nth(k, below),
+        },
     }
 }
 

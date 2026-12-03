@@ -975,8 +975,11 @@ impl DeclarationsMut<'_> {
         // needs its index to be one (docs/language/sequencing-surface-design.md §21):
         // read at `Nat` first, which every range read before, and at `u64`
         // where that is refused.
+        // A range bounded by a `Nat` (`0..xs.len()`) is read last as a
+        // count under its test (`Ranges::Counted`), where the body needs the
+        // bound as a fact (`xs.at(i)`).
         let lists = self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Lists));
-        match lists {
+        let lists = match lists {
             Ok(()) => Ok(()),
             Err(e) if loops::has_numeral_range(decl) => {
                 self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Words)).map_err(|w| match (e, w) {
@@ -988,6 +991,12 @@ impl DeclarationsMut<'_> {
                 })
             }
             Err(e) => Err(e),
+        };
+        match lists {
+            Err(e) if loops::has_bounded_range(decl) => {
+                self.session_transaction(|me| DeclarationsMut(me).elab_loop_family(decl, loops::Ranges::Counted)).map_err(|_| e)
+            }
+            other => other,
         }
     }
 

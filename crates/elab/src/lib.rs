@@ -1711,6 +1711,16 @@ impl application::ImplicitApplicationElab for Elaborator {
             // before its `x` was solved); it takes the spelled goal too. A
             // nested search's lines were spelled where its own refusal was
             // made, so each goal is spelled once.
+            // A proposition the search does not answer that is an order
+            // of naturals, or reads words (`i < xs.len()`, `i.toNat() <
+            // n`), is linear arithmetic over the hypotheses in scope: a
+            // solver default answers it as `decreases` does, by `omega`,
+            // then `bv_omega` (docs/language/ownership-design.md's
+            // obligations, `List::at`'s bound under a loop's test).
+            None if let Some(term) = arithmetic_default(self, cx, &goal, &obligation.dom_level, span) => {
+                sols[obligation.slot] = Sol::Solved(Rc::new(term));
+                Ok(application::ObligationProgress::Solved)
+            }
             None => {
                 let mut trace = trace;
                 let spelled = if trace.first().is_some_and(|top| {
@@ -3936,4 +3946,30 @@ fn recursion_at_top_hoisted(decl: &Decl, dec: usize, ind: &inductive::Inductive)
         span: decl.body.span,
     };
     Some(lowered)
+}
+
+/// A solver default's arithmetic fallback: `omega` (then `bv_omega`
+/// over words) at `goal` where it is an order of naturals or reads
+/// words, possibly under `∥…∥`; `None`, with nothing left behind,
+/// where it is not one or the search refuses it.
+fn arithmetic_default(elab: &Elaborator, cx: &Cx, goal: &Type, lvl: &Level, span: Span) -> Option<Term> {
+    let arithmetic = |ty: &Type| bv_omega::is_nat_relation(elab, cx, ty) || bv_omega::mentions_word(elab, ty);
+    let inner = match goal {
+        Type::Squash { ty, .. } => (**ty).clone(),
+        other => other.clone(),
+    };
+    let shaped = arithmetic(&inner)
+        || elab.whnf(cx, &inner, span).ok().is_some_and(|w| arithmetic(&w));
+    if !shaped {
+        return None;
+    }
+    let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
+    match checking::Checking(elab).elab_measure_search(cx, goal, lvl, span) {
+        Ok(term) => Some(term),
+        Err(_) => {
+            elab.pass.warnings.borrow_mut().truncate(mark.0);
+            elab.attempt.goal_arena.rollback(mark.1);
+            None
+        }
+    }
 }

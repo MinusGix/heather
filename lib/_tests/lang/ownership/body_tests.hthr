@@ -173,19 +173,11 @@ theorem put_elem_pin<T>(xs: List<T>, i: Nat, x: T): (d: T) →
 // writes it once: one library lemma per site.
 theorem List::nil_not_below<A>(i: Nat, inside: i < List::len(Nil<A>)): False { omega(inside) }
 
-theorem List::below_tail<A>(h: A, t: List<A>, k: Nat, inside: Succ(k) < List::len(Cons(h, t))): k < t.len() { omega(inside) }
-
-fn List::at_below<A>(self xs: List<A>) → (i: Nat) → i < xs.len() → A {
-    match xs {
-        Nil => λ i inside => false_elim(List::nil_not_below<A>(i, inside)),
-        Cons(h, t) => λ i => match i { Zero => λ _ => h, Succ(k) => λ inside => t.at_below(k, List::below_tail(h, t, k, inside)) },
-    }
-}
-
+// The accessor is the library's `List::at_below` (`List::at`'s read).
 theorem List::at_below_total<A>(self xs: List<A>): (i: Nat) → (inside: i < xs.len()) → (d: A) → xs.at_below(i, inside) = xs.nth(i).unwrap_or(d) {
     match xs {
         Nil => λ i inside d => false_elim(List::nil_not_below<A>(i, inside)),
-        Cons(h, t) => λ i => match i { Zero => λ _ _ => refl, Succ(k) => λ inside d => t.at_below_total(k, List::below_tail(h, t, k, inside), d) },
+        Cons(h, t) => λ i => match i { Zero => λ _ _ => refl, Succ(k) => λ inside d => t.at_below_total(k, inside, d) },
     }
 }
 
