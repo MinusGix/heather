@@ -149,6 +149,11 @@ fn CSt::binds(self s: CSt, tys: Nat → Type, strs: Strs(tys), ns: Names, ls: Li
         Fresh(_, _, _) => ["a new buffer"],
         Call(g, xs, n) => repeat_str(ns.callee(g) ++ "(" ++ vars_str(s, ls, xs) ++ ")", n),
         Death(_) => Nil,
+        Sys(op) => [match op {
+            SRead(fd, buf, n) => "io::read(" ++ vars_str(s, ls, [fd, buf, n]) ++ ")",
+            SWrite(fd, buf, n) => "io::write(" ++ vars_str(s, ls, [fd, buf, n]) ++ ")",
+            SExit(status) => "io::exit(" ++ s.label(ls, status) ++ ")",
+        }],
     }
 }
 
@@ -350,6 +355,11 @@ fn CSt::stmt_cause(self s: CSt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
                 _ => s.move_cause(l),
             },
             None => COther,
+        },
+        Sys(op) => match op {
+            SRead(fd, buf, n) => match (s.read_vars(tys, strs, [fd, n])).is_none() { True => s.reads_cause(tys, strs, [fd, n]), False => s.access_cause(Place(buf, Nil), Writing) },
+            SWrite(fd, buf, n) => s.reads_cause(tys, strs, [fd, buf, n]),
+            SExit(status) => s.reads_cause(tys, strs, [status]),
         },
     }
 }

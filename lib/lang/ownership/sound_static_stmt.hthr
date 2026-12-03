@@ -3002,5 +3002,7 @@ theorem stmt_static(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim:
         Fresh(c, k, v) => λ _ _ h => fresh_static(tys, strs, sigs, prim, mo, sg, s, ok, c, k, v, nx, h),
         Call(g, xs, k) => λ c _ h => call_static(tys, strs, sigs, prim, mo, sg, s, ok, g, xs, k, nx, c, h),
         Death(p) => λ _ _ h => death_static(tys, strs, sigs, prim, mo, sg, s, ok, p, nx, h),
+        Sys(op) => λ _ _ h => post_at(tys, strs, sg, s, s.push(CVar(SWord(WBits(64)), KPlain)), nx, sym(SysOp::verdict_st(op, tys, strs, sigs, prim, mo, s, nx, h)),
+            step_push_plain(tys, strs, sg, s, ok, SWord(WBits(64)))),
     }(cok, wb, hv)
 }

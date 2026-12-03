@@ -30,7 +30,9 @@
 //   primitive or a function outside the fragment (`c` = the callee), 10 a
 //   place whose steps are not laid out (an index that is not a word
 //   variable, a field of a sequence, a window of a sequence without one),
-//   11 a value with no layout here (`c` = 0 for a `Nat` word).
+//   11 a value with no layout here (`c` = 0 for a `Nat` word), 12 a world
+//   statement (`io::read`, `io::write`, `io::exit`) whose words are not
+//   `u64`s or whose buffer is not a sequence of bytes.
 // - kind 5: a `Yield` with no join to yield to, or a body too deep to walk.
 import logic;
 import bool;
@@ -95,7 +97,16 @@ fn why_stmt(st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, pri
         Stmt::Fresh(_, _, _) => [8, 0],
         Stmt::Call(g, _, _) => [9, g],
         Death(_) => [10, 0],
+        Stmt::Sys(_) => [12, 0],
     }
+}
+
+// A world statement `place` places (`SysOp::code`): its words `u64`s and
+// its buffer a sequence of bytes.
+fn why_sys(op: SysOp, tys: Nat → Type, strs: Strs(tys), e: CEnv) → Bool {
+    let u = λ (x: Var) => match e.get(x) { Some(c) => c.same(SWord(WBits(64))), None => False };
+    let bytes = λ (x: Var) => match e.get(x) { Some(c) => match Shape::layout(tys, strs, c) { LSeq(_, size, _) => size.same(1), _ => False }, None => False };
+    match op { SRead(fd, buf, n) => u(fd) && bytes(buf) && u(n), SWrite(fd, buf, n) => u(fd) && bytes(buf) && u(n), SExit(st) => u(st) }
 }
 
 record WhyAt { at: Nat, fault: Option<List<Nat>> }
@@ -118,6 +129,12 @@ fn why_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), sigs: Na
                     False => WhyAt(at, Some([5, at, 0, 0])),
                     True => why_go(f, fr.rest, tys, strs, sigs, prim, outer, fr.env.push_all(os.map(λ x => e.get(x).unwrap_or(SWord(WNat)))), at),
                 },
+            },
+            // A world statement is not in `place_complete`'s fragment (§28),
+            // but `place` places it: walked past where it is placed.
+            Do(Stmt::Sys(op), rest) => match why_sys(op, tys, strs, e) {
+                False => WhyAt(at, Some([4, at, 12, 0])),
+                True => why_go(f, rest, tys, strs, sigs, prim, frames, e.push_all([SWord(WBits(64))]), at + 1),
             },
             Do(s, rest) => match s.fragment(tys, strs, sigs, prim, e) {
                 None => WhyAt(at, Some(Cons(4, Cons(at, why_stmt(s, tys, strs, sigs, prim, e))))),
