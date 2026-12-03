@@ -119,15 +119,16 @@ at a time (`crates/cli/src/owned/staged.rs`, the lemmas in
   time: its body's nodes as definitions built from their children's
   (`<p>_k<k>_n<i>`), each part's emission a `refl` at the literal state
   (code, register file, frame, placement's rest, label counter) the parts
-  before it left (`<p>_k<k>_t<i>`), composed by one lemma per construct:
-  `Body::emit_framed_seq_of`, `emit_framed_instrs_append_of` and
-  `Body::emit_whole_of` along the framed body, `Body::emit_by_seq_of`,
-  `emit_instrs_append_of`, `Body::emit_by_branch_of` and
-  `Body::emit_by_loop_of` within a node, `Routine::emit_of` /
-  `Routine::emit_by_of` and `Routine::emit_body_by_of` around it. A record
-  a step makes on the way (a branch's test, a loop's entry) is
-  `Option::get` at the step's own call, so only the parts' states are
-  literals the probe reads (`oc_parts`, `Body::staged_framed`);
+  before it left (`<p>_k<k>_t<i>`), composed by one lemma per construct of
+  the framed emission (`Body::emit_by`, one walk whose frame map reaches
+  into branch arms and loop passes): `Body::emit_by_seq_of`,
+  `emit_framed_instrs_append_of`, `Body::emit_by_branch_of` and
+  `Body::emit_by_loop_of` (each after the frame moves heading the node),
+  `Routine::emit_of` / `Routine::emit_by_of` and `Routine::emit_body_by_of`
+  around it. A record a step makes on the way (the frame's moves, a
+  branch's test, a loop's entry) is `Option::get` at the step's own call,
+  so only the parts' states are literals the probe reads (`oc_parts`,
+  `Body::staged`);
 - validity a routine at a time (`routines_valid_cons_of`), the layout by
   `compile-x86`'s label table checked a stretch at a time, and the bytes a
   piece at a time (`native::labels`);

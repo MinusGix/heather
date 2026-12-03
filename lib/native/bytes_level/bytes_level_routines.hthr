@@ -500,7 +500,7 @@ theorem lower_spends_tracks_at<M>(p: Program, program: Prog, fetch: FetchAccess<
 // Its answer's words into their registers, refused where the moves lose
 // one or touch a register the body keeps; then the frame closed and RET.
 fn Routine::closing(self r: Routine, asked, saves, spare: Nat, body: Emitted) → Option<Emitted> {
-    match body.file.move_results(r.outs(spare), result_registers()) {
+    match body.file.move_answers(r.outs(spare), result_registers()) {
         None => None,
         Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
@@ -511,7 +511,7 @@ fn Routine::closing(self r: Routine, asked, saves, spare: Nat, body: Emitted) �
 
 fn Routine::emit_body_by(self r: Routine, g: CallGuards, asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat, file: File,
     placement: List<Place>, names: Nat) → Option<Emitted> {
-    match r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    match r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) {
         None => None,
         Some(body) => r.closing(asked, saves, spare, body),
@@ -704,7 +704,7 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     k, bound, avail: Nat, deep: Nat → Nat, deep_avail: Nat, answers: RoutineAnswers(), grows: AnswersExtend(answers),
     spends: Nat → Nat → Running<M, Io> → Type, callees: CalleesReturn<M>(site, stack, spans, g.rooms, floored, top, bound, answers, spends), c: Ceiling<M>,
     prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(spare), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
@@ -734,11 +734,11 @@ theorem routine_runs<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     function_runs_claim_kept<M, Now, Io>(slots, saves, r.slots_few(asked), site, laid, stack, top, spans, now_in<M>(site.data, spans), NowWorld(),
         site.ceiling(stack, c), c.count(), 0, loan, now_in_stable<M>(stack, top, spans, loan), k, prog, file, typed_ids(r.parameters),
         call_result(r.results, spare), call_also(r.results), body, facts ∧ c.Under(after), values, d, before, after, s0,
-        λ x1 rsp_x1 kept1 => r.whole(spare).emit_framed_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
+        λ x1 rsp_x1 kept1 => r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
             λ (e: Emitted) => EmitsNow<M>(saves, site, stack, spans, c, values, d + 8 * slots, x1, opened, file, facts, before, after, e), body, emitted,
             framed_emits_now<M>(saves, site, stack, spans, c, values, d, slots, x1, opened, file, facts, before, after,
-                r.whole(spare).emit_framed(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
-                r.whole(spare).emit_framed_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
+                r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
+                r.whole(spare).emit_emits<M>(g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, avail, deep, deep_avail, answers,
                     grows, floored, spends, callees, c, spare, d, x1, ⟨rsp_x1, ⟨room, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
                     λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s0.gprs, x1.gprs, kept1), floor0(fl))),
                     guarding, stopping, spent, carries, short, ⟨shallow, trivial⟩, ⟨deeply, trivial⟩, values, opened, file, [], placement, names, before, after))),
@@ -783,7 +783,7 @@ theorem routine_body<M>(r: Routine, spare, asked, saves: Nat, short: List<Nat>, 
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(spare), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
@@ -883,7 +883,7 @@ theorem routine_returns<M>(r: Routine, sigs: Nat → Option<Signature>, used: Li
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_framed_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     moves: Lowered, keeps: (values: Valuation()) → Keeps<M>(values, body.file, True, moves),
     placed: moves.file.outputs_check(r.outs(ids_past(used)), result_registers()).IsTrue(), leaves: leaves_all(moves.code, body_kept(saves)).IsTrue(),
@@ -976,7 +976,7 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
     guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(), stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop),
     room: Nat → Nat → Nat, k, bound, cap: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+    emitted: r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
         placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog), moves: Lowered,
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
@@ -1026,12 +1026,12 @@ theorem routine_stops<M>(x: Stop, r: Routine, spare, asked, saves: Nat, short: L
         let framed: (size <= room(k, cap)) = deeply.left;
         let floor0: stack.Floored(floored, s.state.gprs) = held.right.right;
         let body_claims = λ (x1: MachineState<M>) (rsp_x1: read_gpr(Rsp, x1.gprs) = stack.at(d)) (kept1: Kept(callee_kept(), s.state.gprs, x1.gprs)) =>
-            r.whole(spare).emit_framed_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
+            r.whole(spare).emit_code(g, saves, slots, short, bound, spare, opened, file, placement, names).all_some(
                 λ (e: Emitted) => StopsHeap<M>(x, esc, saves, site, stack, spans, values, d + 8 * slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
                     e), body, emitted,
                 framed_stops_heap<M>(x, esc, saves, site, stack, spans, values, d, slots, x1, opened, file, facts, Now(heap, io), x.least(fuel),
-                r.whole(spare).emit_framed(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
-                r.whole(spare).emit_framed_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, g.rooms(k) - size,
+                r.whole(spare).emit_by(g, saves, slots, short, bound, spare, opened, file, [], placement, names),
+                r.whole(spare).emit_stops<M>(x, esc, g, saves, slots, site, laid, stack, top, spans, loan, blocks, lent, bound, g.rooms(k) - size,
                     rooms_below(room, cap), room(k, cap) - size, answers, grows, goes, going, floored, spends_at<M>(site, stack, rooms_below(room, cap)),
                     callees, least, callees_stop, fuel, covered, spare, d, x1, ⟨rsp_x1, ⟨room_d, ⟨refl, ⟨fits_body, under_slots⟩⟩⟩⟩,
                     λ fl gp kept => trans(kept_rbp(saves, few_saves(fl), x1.gprs, gp, kept), trans(kept_callee_rbp(s.state.gprs, x1.gprs, kept1), floor0(fl))),
@@ -1085,7 +1085,7 @@ theorem routine_stops_at<M>(r: Routine, sigs: Nat → Option<Signature>, used: L
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, roomy: r.RoomyBy(g, g.rooms(k), bound, asked, saves),
     deeply: (cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, asked, saves), prog: Prog, file: File, placement: List<Place>, names: Nat,
     body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_framed_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog), moves: Lowered,
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
@@ -1211,7 +1211,7 @@ theorem emit_instrs_grows(saves: Nat, instrs: List<Instr>): (prog: Prog) → (fi
 
 theorem plain_close_grows(pass: Emitted, saves: Nat, registers: List<Gpr>, exit: Nat, next, outputs: List<Nat>, names: Nat, short: List<Nat>, start: Prog,
     grown: start.Within(pass.prog)): Grows(start, pass.plain_close(saves, registers, exit, next, outputs, names, short)) {
-    match pass.file.move_outputs(word_ports(next), registers) {
+    match pass.file.move_safe(word_ports(next), registers) {
         None => trivial,
         Some(moves) => match moves.file.outputs_check(word_ports(next), registers) && leaves_all(moves.code, body_kept(saves)) {
             False => trivial,
@@ -1227,140 +1227,6 @@ theorem plain_close_grows(pass: Emitted, saves: Nat, registers: List<Gpr>, exit:
             },
         },
     }
-}
-
-theorem Body::emit_by_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat): (prog: Prog) → (file: File) →
-    (placement: List<Place>) → (names: Nat) → Grows(prog, body.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
-    match body {
-        Leaf(instrs) => λ prog file placement names => emit_instrs_grows(saves, instrs, prog, file, placement, names),
-        Seq(first, rest) => λ prog file placement names =>
-            (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) as λ e => Grows(prog, e) → Grows(prog, match e {
-                None => None,
-                Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-            }) {
-                None => λ _ => trivial,
-                Some(done) => λ grown => grows_trans(prog, done, grown, rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement,
-                    done.names), rest.emit_by_grows(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names)),
-            })(first.emit_by_grows(g, saves, slots, short, bound, spare, prog, file, placement, names)),
-        Branch(condition, yes, no) => λ prog file placement names =>
-            match file.branch_test(condition) as λ t => Grows(prog, match t {
-                    None => None,
-                    Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                        file.know(Truth(condition)), placement, names + 2) {
-                        None => None,
-                        Some(left) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                            file.know(Falsity(condition)), left.placement, left.names) {
-                            None => None,
-                            Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                        },
-                    },
-                }) {
-                None => trivial,
-                Some(tested) => {
-                    let test = tested.test;
-                    let branched = prog.branched_by(test, names + 1, shorts(short, names + 1));
-                    (match yes.emit_by(g, saves, slots, short, bound, spare, branched, file.know(Truth(condition)), placement, names + 2) as λ y =>
-                        Grows(branched, y) → Grows(prog, match y {
-                            None => None,
-                            Some(left) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                                file.know(Falsity(condition)), left.placement, left.names) {
-                                None => None,
-                                Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                    right.names)),
-                            },
-                        }) {
-                        None => λ _ => trivial,
-                        Some(left) => λ yes_grown => {
-                            let second = left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2));
-                            (match no.emit_by(g, saves, slots, short, bound, spare, second, file.know(Falsity(condition)), left.placement, left.names) as λ n =>
-                                Grows(second, n) → Grows(prog, match n {
-                                    None => None,
-                                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                        right.names)),
-                                }) {
-                                None => λ _ => trivial,
-                                Some(right) => λ no_grown => {
-                                    let to_branch = prog.within_step(prog.tested(test), 0, jcc_item(shorts(short, names + 1), test.cc(), names + 1),
-                                        prog.within_then(0, Block([test.instruction()])));
-                                    let to_second = prog.within_step(At(left.prog, 0, jmp_item(shorts(short, names + 2), names + 2)), names + 1, Block([]),
-                                        prog.within_step(left.prog, 0, jmp_item(shorts(short, names + 2), names + 2), Prog::within_trans(to_branch, yes_grown)));
-                                    prog.within_step(right.prog, names + 2, Block([]), Prog::within_trans(to_second, no_grown))
-                                },
-                            })(no.emit_by_grows(g, saves, slots, short, bound, spare, second, file.know(Falsity(condition)), left.placement, left.names))
-                        },
-                    })(yes.emit_by_grows(g, saves, slots, short, bound, spare, branched, file.know(Truth(condition)), placement, names + 2))
-                },
-            },
-        Call(callee, arguments, results) => λ prog file placement names => {
-            let guarded = prog.guarded(g.need(callee), g.stop);
-            let at_guarded = file.emit_call(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
-                bound, [], []);
-            match g.guards(callee) as λ b => Grows(prog, match b {
-                False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
-                    [], []),
-                True => match g.need(callee).leb(guard_most()) { False => None, True => at_guarded },
-            }) {
-                False => file.emit_call_grows(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
-                    bound, [], []),
-                True => match g.need(callee).leb(guard_most()) as λ b => Grows(prog, match b { False => None, True => at_guarded }) {
-                    False => trivial,
-                    True => grows_trans(prog, Emitted(guarded, file, placement, names), Exists(4, refl), at_guarded,
-                        file.emit_call_grows(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
-                            bound, [], [])),
-                },
-            }
-        },
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ prog file placement names =>
-            match state_registers(placement, typed_ids(parameters).len()) {
-                None => trivial,
-                Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
-                    None => trivial,
-                    Some(entry) => (match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) as
-                        λ e => Grows(plain_head(prog, entry.code, names), e) → Grows(prog, match e {
-                            None => None,
-                            Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                        }) {
-                        None => λ _ => trivial,
-                        Some(pass) => λ grown => {
-                            let into_head: prog.Within(plain_head(prog, entry.code, names)) = Exists(2, refl);
-                            plain_close_grows(pass, saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short, prog,
-                                Prog::within_trans(into_head, grown))
-                        },
-                    })(inner.emit_by_grows(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4)),
-                },
-            },
-        Sys(call) => λ prog file placement names => match file.move_outputs(sys_entries(file, call), sys_targets(file, call)) as λ o => Grows(prog, match o {
-                None => None,
-                Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
-                    (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) {
-                    False => None,
-                    True => Some(Emitted(sys_prog(prog, moves.code, call), sys_after(moves.file.write(Rax, None), call.result()), placement, names)),
-                },
-            }) {
-            None => trivial,
-            Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
-                (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) as λ v => Grows(prog, match v {
-                False => None,
-                True => Some(Emitted(sys_prog(prog, moves.code, call), sys_after(moves.file.write(Rax, None), call.result()), placement, names)),
-            }) {
-                False => trivial,
-                True => Exists(3, refl),
-            },
-        },
-        Exit(status) => λ prog file placement names => match file.find(Held(status, Word)) as λ o => Grows(prog, match o {
-                None => None,
-                Some(found) => Some(Emitted(At(At(prog, 0, Block(exit_code(found.register))), 0, Syscall), file, placement, names)),
-            }) {
-            None => trivial,
-            Some(found) => Exists(2, refl),
-        },
-    }
-}
-
-// The emission with no guard.
-theorem Body::emit_grows(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>,
-    names: Nat): Grows(prog, body.emit(saves, slots, short, bound, spare, prog, file, placement, names)) {
-    body.emit_by_grows(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names)
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,14 +1290,7 @@ theorem frame_moves_grows(saves, slots: Nat, placement: List<Place>): (prog: Pro
 theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) →
     (placement: List<Place>) → (names: Nat) → FramedGrows(prog, emit_framed_instrs(saves, slots, prog, file, frame, instrs, placement, names)) {
     match instrs {
-        Nil => λ prog file frame placement names =>
-            (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
-                None => None,
-                Some(moved) => Some(FEmitted(Emitted(moved.prog, moved.file, moved.placement, names), moved.frame)),
-            }) {
-                None => λ _ => trivial,
-                Some(_) => λ w => w,
-            })(frame_moves_grows(saves, slots, placement, prog, file, frame)),
+        Nil => λ prog file frame placement names => prog.within_self(),
         Cons(instr, rest) => λ prog file frame placement names =>
             (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
                 None => None,
@@ -1454,66 +1313,244 @@ theorem emit_framed_instrs_grows(saves, slots: Nat, instrs: List<Instr>): (prog:
     }
 }
 
-theorem Body::emit_whole_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    frame: List<Option<Nat>>, placement: List<Place>, names: Nat):
-    FramedGrows(prog, body.emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
-    (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) → FramedGrows(prog, match o {
-        None => None,
-        Some(moved) => match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) {
-            None => None,
-            Some(e) => Some(FEmitted(e, moved.frame)),
-        },
-    }) {
+theorem framed_as_grows(prog: Prog, out: Option<Emitted>, frame: List<Option<Nat>>, grown: Grows(prog, out)): FramedGrows(prog, framed_as(out, frame)) {
+    (match out as λ o => Grows(prog, o) → FramedGrows(prog, framed_as(o, frame)) {
         None => λ _ => trivial,
-        Some(moved) => λ w => (match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement,
-            names) as λ o => Grows(moved.prog, o) → FramedGrows(prog, match o { None => None, Some(e) => Some(FEmitted(e, moved.frame)) }) {
+        Some(_) => λ w => w,
+    })(grown)
+}
+
+theorem fe_emitted_grows(prog: Prog, out: Option<FEmitted>, grown: FramedGrows(prog, out)): Grows(prog, fe_emitted(out)) {
+    (match out as λ o => FramedGrows(prog, o) → Grows(prog, fe_emitted(o)) {
+        None => λ _ => trivial,
+        Some(_) => λ w => w,
+    })(grown)
+}
+
+// A node after the moves heading its placement.
+theorem after_moves_grows(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, node: Moved → Option<FEmitted>,
+    each: (moved: Moved) → FramedGrows(moved.prog, node(moved))):
+    FramedGrows(prog, match frame_moves(saves, slots, prog, file, frame, placement) { None => None, Some(moved) => node(moved) }) {
+    (match frame_moves(saves, slots, prog, file, frame, placement) as λ o => MovedGrows(prog, o) →
+        FramedGrows(prog, match o { None => None, Some(moved) => node(moved) }) {
+        None => λ _ => trivial,
+        Some(moved) => λ w => (match node(moved) as λ o => FramedGrows(moved.prog, o) → FramedGrows(prog, o) {
             None => λ _ => trivial,
             Some(_) => λ w2 => Prog::within_trans(w, w2),
-        })(body.emit_by_grows(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names)),
+        })(each(moved)),
     })(frame_moves_grows(saves, slots, placement, prog, file, frame))
 }
 
-theorem Body::emit_framed_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat): (prog: Prog) → (file: File) →
-    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) →
-    FramedGrows(prog, body.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
-    match body {
-        Leaf(instrs) => λ prog file frame placement names => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
-        Seq(first, rest) => λ prog file frame placement names =>
-            (match first.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o => FramedGrows(prog, o) →
-                FramedGrows(prog, match o {
-                    None => None,
-                    Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
-                        done.emitted.placement, done.emitted.names),
-                }) {
-                None => λ _ => trivial,
-                Some(done) => λ w => (match rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
-                    done.emitted.placement, done.emitted.names) as λ o => FramedGrows(done.emitted.prog, o) → FramedGrows(prog, o) {
-                    None => λ _ => trivial,
-                    Some(_) => λ w2 => Prog::within_trans(w, w2),
-                })(rest.emit_framed_grows(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
-                    done.emitted.names)),
-            })(first.emit_framed_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
-        Branch(condition, yes, no) => λ prog file frame placement names =>
-            Body::Branch(condition, yes, no).emit_whole_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Call(callee, arguments, results) => λ prog file frame placement names =>
-            Body::Call(callee, arguments, results).emit_whole_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ prog file frame placement names =>
-            Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_whole_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement,
-                names),
-        Sys(call) => λ prog file frame placement names => Body::Sys(call).emit_whole_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement,
-            names),
-        Exit(status) => λ prog file frame placement names => Body::Exit(status).emit_whole_grows(g, saves, slots, short, bound, spare, prog, file, frame,
-            placement, names),
+theorem emit_call_by_grows(g: CallGuards, slots: Nat, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>, spare: Nat,
+    placement: List<Place>, names, bound: Nat): Grows(prog, emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound)) {
+    let guarded = prog.guarded(g.need(callee), g.stop);
+    let at_guarded = file.emit_call(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+        bound, [], []);
+    match g.guards(callee) as λ b => Grows(prog, match b {
+        False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
+            [], []),
+        True => match g.need(callee).leb(guard_most()) { False => None, True => at_guarded },
+    }) {
+        False => file.emit_call_grows(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+            bound, [], []),
+        True => match g.need(callee).leb(guard_most()) as λ b => Grows(prog, match b { False => None, True => at_guarded }) {
+            False => trivial,
+            True => grows_trans(prog, Emitted(guarded, file, placement, names), Exists(4, refl), at_guarded,
+                file.emit_call_grows(slots, guarded, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names,
+                    bound, [], [])),
+        },
     }
 }
 
-theorem Body::emit_framed_code_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
-    placement: List<Place>, names: Nat): Grows(prog, body.emit_framed_code(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
-    (match body.emit_framed(g, saves, slots, short, bound, spare, prog, file, [], placement, names) as λ o => FramedGrows(prog, o) →
-        Grows(prog, match o { None => None, Some(e) => Some(e.emitted) }) {
-        None => λ _ => trivial,
-        Some(_) => λ w => w,
-    })(body.emit_framed_grows(g, saves, slots, short, bound, spare, prog, file, [], placement, names))
+theorem emit_loop_by_grows(pass_of: Prog → File → List<Place> → Option<Emitted>,
+    pass_grows: (start: Prog) → (head: File) → (rest: List<Place>) → Grows(start, pass_of(start, head, rest)), saves: Nat, prog: Prog, file: File,
+    inputs, parameters: List<Typed>, exit: Nat, next, outputs: List<Typed>, placement: List<Place>, names: Nat, short: List<Nat>):
+    Grows(prog, emit_loop_by(pass_of, saves, prog, file, inputs, parameters, exit, next, outputs, placement, names, short)) {
+    match state_registers(placement, typed_ids(parameters).len()) {
+        None => trivial,
+        Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) {
+            None => trivial,
+            Some(entry) => (match pass_of(plain_head(prog, entry.code, names), entry.head, taken.rest) as
+                λ e => Grows(plain_head(prog, entry.code, names), e) → Grows(prog, match e {
+                    None => None,
+                    Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
+                }) {
+                None => λ _ => trivial,
+                Some(pass) => λ grown => {
+                    let into_head: prog.Within(plain_head(prog, entry.code, names)) = Exists(2, refl);
+                    plain_close_grows(pass, saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short, prog,
+                        Prog::within_trans(into_head, grown))
+                },
+            })(pass_grows(plain_head(prog, entry.code, names), entry.head, taken.rest)),
+        },
+    }
+}
+
+theorem emit_branch_by_grows(yes_of, no_of: Prog → File → List<Place> → Nat → Option<FEmitted>,
+    yes_grows: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → FramedGrows(p, yes_of(p, f, pl, nm)),
+    no_grows: (p: Prog) → (f: File) → (pl: List<Place>) → (nm: Nat) → FramedGrows(p, no_of(p, f, pl, nm)), prog: Prog, file: File, condition: Nat,
+    placement: List<Place>, names: Nat, short: List<Nat>): FramedGrows(prog, emit_branch_by(yes_of, no_of, prog, file, condition, placement, names, short)) {
+    let joined = λ (left: FEmitted) (right: FEmitted) => Some(FEmitted(Emitted(right.emitted.prog.join_label(names + 2),
+        left.emitted.file.meet(right.emitted.file, file.known), right.emitted.placement, right.emitted.names), frame_meet(left.frame, right.frame)));
+    match file.branch_test(condition) as λ t => FramedGrows(prog, match t as λ _ => Option<FEmitted> {
+            None => None,
+            Some(tested) => match yes_of(prog.branched_by(tested.test, names + 1, shorts(short, names + 1)), file.know(Truth(condition)), placement,
+                names + 2) as λ _ => Option<FEmitted> {
+                None => None,
+                Some(left) => match no_of(left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)),
+                    left.emitted.placement, left.emitted.names) as λ _ => Option<FEmitted> {
+                    None => None,
+                    Some(right) => joined(left, right),
+                },
+            },
+        }) {
+        None => trivial,
+        Some(tested) => {
+            let test = tested.test;
+            let branched = prog.branched_by(test, names + 1, shorts(short, names + 1));
+            (match yes_of(branched, file.know(Truth(condition)), placement, names + 2) as λ y =>
+                FramedGrows(branched, y) → FramedGrows(prog, match y as λ _ => Option<FEmitted> {
+                    None => None,
+                    Some(left) => match no_of(left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)), file.know(Falsity(condition)),
+                        left.emitted.placement, left.emitted.names) as λ _ => Option<FEmitted> {
+                        None => None,
+                        Some(right) => joined(left, right),
+                    },
+                }) {
+                None => λ _ => trivial,
+                Some(left) => λ yes_grown => {
+                    let second = left.emitted.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2));
+                    (match no_of(second, file.know(Falsity(condition)), left.emitted.placement, left.emitted.names) as λ n =>
+                        FramedGrows(second, n) → FramedGrows(prog, match n as λ _ => Option<FEmitted> {
+                            None => None,
+                            Some(right) => joined(left, right),
+                        }) {
+                        None => λ _ => trivial,
+                        Some(right) => λ no_grown => {
+                            let to_branch = prog.within_step(prog.tested(test), 0, jcc_item(shorts(short, names + 1), test.cc(), names + 1),
+                                prog.within_then(0, Block([test.instruction()])));
+                            let to_second = prog.within_step(At(left.emitted.prog, 0, jmp_item(shorts(short, names + 2), names + 2)), names + 1, Block([]),
+                                prog.within_step(left.emitted.prog, 0, jmp_item(shorts(short, names + 2), names + 2), Prog::within_trans(to_branch, yes_grown)));
+                            prog.within_step(right.emitted.prog, names + 2, Block([]), Prog::within_trans(to_second, no_grown))
+                        },
+                    })(no_grows(second, file.know(Falsity(condition)), left.emitted.placement, left.emitted.names))
+                },
+            })(yes_grows(branched, file.know(Truth(condition)), placement, names + 2))
+        },
+    }
+}
+
+theorem emit_sys_grows(saves: Nat, prog: Prog, file: File, call: SysCall, placement: List<Place>, names: Nat):
+    Grows(prog, emit_sys(saves, prog, file, call, placement, names)) {
+    match file.move_outputs(sys_entries(file, call), sys_targets(file, call)) as λ o => Grows(prog, match o {
+            None => None,
+            Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
+                (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) {
+                False => None,
+                True => Some(Emitted(sys_prog(prog, moves.code, call), sys_after(moves.file.write(Rax, None), call.result()), placement, names)),
+            },
+        }) {
+        None => trivial,
+        Some(moves) => match moves.file.outputs_check(word_ports(call.words()), sys_registers()) &&
+            (leaves_all(moves.code, body_kept(saves)) && sys_clear(saves)) as λ v => Grows(prog, match v {
+            False => None,
+            True => Some(Emitted(sys_prog(prog, moves.code, call), sys_after(moves.file.write(Rax, None), call.result()), placement, names)),
+        }) {
+            False => trivial,
+            True => Exists(3, refl),
+        },
+    }
+}
+
+theorem emit_exit_grows(prog: Prog, file: File, status: Nat, placement: List<Place>, names: Nat): Grows(prog, emit_exit(prog, file, status, placement, names)) {
+    match file.find(Held(status, Word)) as λ o => Grows(prog, match o {
+            None => None,
+            Some(found) => Some(Emitted(At(At(prog, 0, Block(exit_code(found.register))), 0, Syscall), file, placement, names)),
+        }) {
+        None => trivial,
+        Some(found) => Exists(2, refl),
+    }
+}
+
+theorem Body::emit_by_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat): (prog: Prog) → (file: File) →
+    (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) →
+    FramedGrows(prog, body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)) {
+    match body {
+        Leaf(instrs) => λ prog file frame placement names => emit_framed_instrs_grows(saves, slots, instrs, prog, file, frame, placement, names),
+        Seq(first, rest) => λ prog file frame placement names =>
+            (match first.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o => FramedGrows(prog, o) →
+                FramedGrows(prog, match o {
+                    None => None,
+                    Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                        done.emitted.placement, done.emitted.names),
+                }) {
+                None => λ _ => trivial,
+                Some(done) => λ w => (match rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                    done.emitted.placement, done.emitted.names) as λ o => FramedGrows(done.emitted.prog, o) → FramedGrows(prog, o) {
+                    None => λ _ => trivial,
+                    Some(_) => λ w2 => Prog::within_trans(w, w2),
+                })(rest.emit_by_grows(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame, done.emitted.placement,
+                    done.emitted.names)),
+            })(first.emit_by_grows(g, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
+        Branch(condition, yes, no) => λ prog file frame placement names =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => emit_branch_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    moved.prog, moved.file, condition, moved.placement, names, short),
+                λ moved => emit_branch_by_grows(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => yes.emit_by_grows(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => no.emit_by_grows(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    moved.prog, moved.file, condition, moved.placement, names, short)),
+        Call(callee, arguments, results) => λ prog file frame placement names =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
+                    moved.placement, names, bound), moved.frame),
+                λ moved => framed_as_grows(moved.prog, emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results,
+                    spare, moved.placement, names, bound), moved.frame,
+                    emit_call_by_grows(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement, names,
+                        bound))),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ prog file frame placement names =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_loop_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) =>
+                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
+                λ moved => framed_as_grows(moved.prog, emit_loop_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) =>
+                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame,
+                    emit_loop_by_grows(
+                        λ (p: Prog) (f: File) (pl: List<Place>) =>
+                            fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                        λ p f pl => fe_emitted_grows(p, inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4),
+                            inner.emit_by_grows(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                        saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short))),
+        Sys(call) => λ prog file frame placement names =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_sys(saves, moved.prog, moved.file, call, moved.placement, names), moved.frame),
+                λ moved => framed_as_grows(moved.prog, emit_sys(saves, moved.prog, moved.file, call, moved.placement, names), moved.frame,
+                    emit_sys_grows(saves, moved.prog, moved.file, call, moved.placement, names))),
+        Exit(status) => λ prog file frame placement names =>
+            after_moves_grows(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_exit(moved.prog, moved.file, status, moved.placement, names), moved.frame),
+                λ moved => framed_as_grows(moved.prog, emit_exit(moved.prog, moved.file, status, moved.placement, names), moved.frame,
+                    emit_exit_grows(moved.prog, moved.file, status, moved.placement, names))),
+    }
+}
+
+theorem Body::emit_code_grows(self body: Body, g: CallGuards, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File,
+    placement: List<Place>, names: Nat): Grows(prog, body.emit_code(g, saves, slots, short, bound, spare, prog, file, placement, names)) {
+    fe_emitted_grows(prog, body.emit_by(g, saves, slots, short, bound, spare, prog, file, [], placement, names),
+        body.emit_by_grows(g, saves, slots, short, bound, spare, prog, file, [], placement, names))
+}
+
+// The emission with no guard.
+theorem Body::emit_grows(self body: Body, saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog, file: File, placement: List<Place>,
+    names: Nat): Grows(prog, body.emit(saves, slots, short, bound, spare, prog, file, placement, names)) {
+    body.emit_code_grows(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names)
 }
 
 // ---------------------------------------------------------------------------
@@ -1545,7 +1582,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     few_saves: floored.IsTrue() → saves <= 5, guarding: (callee: Nat) → g.guards(callee) = True → floored.IsTrue(),
     stopping: (callee: Nat) → g.guards(callee) = True → StopLaid<M>(site, g.stop), room: Nat → Nat → Nat,
     over: (f: Nat) → (p: Nat) → g.rooms(f) <= room(f, p), k, bound: Nat, prog: Prog, file: File, placement: List<Place>, names: Nat, body: Emitted,
-    emitted: r.whole(ids_past(used)).emit_framed_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
+    emitted: r.whole(ids_past(used)).emit_code(g, saves, r.slots(asked), short, bound, ids_past(used), function_opened(prog, k, r.loads(), r.slots(asked), saves),
         file, placement, names) = Some(body),
     grew: function_opened(prog, k, r.loads(), r.slots(asked), saves).Within(body.prog),
     entered: (values: Valuation()) → (g: Gprs) → PortsAt(values, word_ports(typed_ids(r.parameters)), parameter_registers(), g) → file.Represents(values, g),
@@ -1553,7 +1590,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
     MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, r.closing(asked, saves, ids_past(used), body)) {
     let outs = r.outs(ids_past(used));
     let grown: At(prog, k + 1, Block([])).Within(body.prog) = Prog::within_trans(label_opened(prog, k, r.loads(), r.slots(asked), saves), grew);
-    (match body.file.move_results(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
+    (match body.file.move_answers(outs, result_registers()) as λ moved => ((values: Valuation()) → MayKeep<M>(values, body.file, True, moved)) →
         MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog, match moved {
             None => None,
             Some(moves) => match moves.file.outputs_check(outs, result_registers()) && leaves_all(moves.code, body_kept(saves)) {
@@ -1585,7 +1622,7 @@ theorem Routine::closing_returns<M>(self r: Routine, sigs: Nat → Option<Signat
                      }⟩
                 },
             })(λ ok => Bool::is_true_and(moves.file.outputs_check(outs, result_registers()), leaves_all(moves.code, body_kept(saves)), ok)),
-    })(λ values => move_results_keeps<M>(values, outs, body.file, result_registers()))
+    })(λ values => move_answers_keeps<M>(values, outs, body.file, result_registers()))
 }
 
 theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<Signature>, used: List<Nat>, scope: r.scope() = Some(used), asked, saves: Nat,
@@ -1600,223 +1637,134 @@ theorem Routine::emit_body_by_returns<M>(self r: Routine, sigs: Nat → Option<S
         r.emit_body_by(g, asked, saves, short, prog, k, bound, ids_past(used), file, placement, names)) {
     let spare = ids_past(used);
     let opened = function_opened(prog, k, r.loads(), r.slots(asked), saves);
-    (match r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
-        (r.whole(spare).emit_framed_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
+    (match r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) as λ e =>
+        (r.whole(spare).emit_code(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names) = e) → Grows(opened, e) →
         MayRoutineReturn<M>(site, stack, spans, g, floored, room, top, blocks, sigs, k, bound, r, prog,
             match e { None => None, Some(body) => r.closing(asked, saves, spare, body) }) {
         None => λ _ _ => trivial,
         Some(body) => λ emitted grown => r.closing_returns<M>(sigs, used, scope, asked, saves, short, site, laid, stack, top, spans, loan, blocks, lent, g,
             floored, few_saves, guarding, stopping, room, over, k, bound, prog, file, placement, names, body, emitted, grown, entered, few),
-    })(refl, r.whole(spare).emit_framed_code_grows(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
+    })(refl, r.whole(spare).emit_code_grows(g, saves, r.slots(asked), short, bound, spare, opened, file, placement, names))
 }
 
 // With no guard, the emission is the plain one whatever the table and the
 // stop: a call is guarded only where `g` lists its callee.
-theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (saves, slots: Nat) → (short: List<Nat>) → (bound, spare: Nat) →
-    (prog: Prog) → (file: File) → (placement: List<Place>) → (names: Nat) →
-    body.emit_by(g, saves, slots, short, bound, spare, prog, file, placement, names) = body.emit(saves, slots, short, bound, spare, prog, file, placement, names) {
-    match body {
-        Leaf(_) => λ saves slots short bound spare prog file placement names => refl,
-        Seq(first, rest) => λ saves slots short bound spare prog file placement names =>
-            trans(cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                }, first.emit_by_plain(g, plain, saves, slots, short, bound, spare, prog, file, placement, names)),
-                match first.emit(saves, slots, short, bound, spare, prog, file, placement, names) as λ o => (match o {
-                    None => None,
-                    Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                }) = (match o as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(done) => rest.emit(saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                }) {
-                    None => refl,
-                    Some(done) => rest.emit_by_plain(g, plain, saves, slots, short, bound, spare, done.prog, done.file, done.placement, done.names),
-                }),
-        Branch(condition, yes, no) => λ saves slots short bound spare prog file placement names => match file.branch_test(condition) as λ t => (match t {
-                None => None,
-                Some(tested) => match yes.emit_by(g, saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                    file.know(Truth(condition)), placement, names + 2) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(left) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                        file.know(Falsity(condition)), left.placement, left.names) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                    },
-                },
-            }) = (match t as λ _ => Option<Emitted> {
-                None => None,
-                Some(tested) => match yes.emit(saves, slots, short, bound, spare, prog.branched_by(tested.test, names + 1, shorts(short, names + 1)),
-                    file.know(Truth(condition)), placement, names + 2) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(left) => match no.emit(saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2, shorts(short, names + 2)),
-                        file.know(Falsity(condition)), left.placement, left.names) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                    },
-                },
-            }) {
-            None => refl,
-            Some(tested) => {
-                let branched = prog.branched_by(tested.test, names + 1, shorts(short, names + 1));
-                let second = λ (left: Emitted) => match no.emit_by(g, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2,
-                        shorts(short, names + 2)), file.know(Falsity(condition)), left.placement, left.names) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                };
-                let second_plain = λ (left: Emitted) => match no.emit(saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2,
-                        shorts(short, names + 2)), file.know(Falsity(condition)), left.placement, left.names) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement, right.names)),
-                };
-                trans(cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> { None => None, Some(left) => second(left) },
-                        yes.emit_by_plain(g, plain, saves, slots, short, bound, spare, branched, file.know(Truth(condition)), placement, names + 2)),
-                    match yes.emit(saves, slots, short, bound, spare, branched, file.know(Truth(condition)), placement, names + 2) as λ o =>
-                        (match o { None => None, Some(left) => second(left) }) = (match o as λ _ => Option<Emitted> { None => None, Some(left) => second_plain(left) }) {
-                        None => refl,
-                        Some(left) => cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> {
-                                None => None,
-                                Some(right) => Some(Emitted(right.prog.join_label(names + 2), left.file.meet(right.file, file.known), right.placement,
-                                    right.names)),
-                            }, no.emit_by_plain(g, plain, saves, slots, short, bound, spare, left.prog.else_label_by(names + 1, names + 2,
-                                shorts(short, names + 2)), file.know(Falsity(condition)), left.placement, left.names)),
-                    })
-            },
+theorem emit_call_by_plain(g: CallGuards, plain: g.at = [], slots: Nat, prog: Prog, file: File, callee: Nat, arguments, results: List<Typed>, spare: Nat,
+    placement: List<Place>, names, bound: Nat):
+    emit_call_by(g, slots, prog, file, callee, arguments, results, spare, placement, names, bound) =
+        emit_call_by(CallGuards::none(), slots, prog, file, callee, arguments, results, spare, placement, names, bound) {
+    j(sym(plain), λ l _ => (match among(l, callee) as λ _ => Option<Emitted> {
+        False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
+            [], []),
+        True => match g.need(callee).leb(guard_most()) as λ _ => Option<Emitted> {
+            False => None,
+            True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
+                call_also(results), placement, names, bound, [], []),
         },
-        Call(callee, arguments, results) => λ saves slots short bound spare prog file placement names =>
-            j(sym(plain), λ l _ => (match among(l, callee) as λ _ => Option<Emitted> {
-                False => file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound,
-                    [], []),
-                True => match g.need(callee).leb(guard_most()) as λ _ => Option<Emitted> {
-                    False => None,
-                    True => file.emit_call(slots, prog.guarded(g.need(callee), g.stop), callee, typed_ids(arguments), call_result(results, spare),
-                        call_also(results), placement, names, bound, [], []),
-                },
-            }) = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []),
-                refl),
-        Loop(inputs, parameters, inner, exit, next, outputs) => λ saves slots short bound spare prog file placement names =>
-            match state_registers(placement, typed_ids(parameters).len()) as λ o => (match o {
-                None => None,
-                Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest,
-                        names + 4) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                    },
-                },
-            }) = (match o as λ _ => Option<Emitted> {
-                None => None,
-                Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(entry) => match inner.emit(saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                    },
-                },
-            }) {
-                None => refl,
-                Some(taken) => match file.plain_entry(saves, typed_ids(inputs), typed_ids(parameters), taken.registers) as λ o => (match o {
-                    None => None,
-                    Some(entry) => match inner.emit_by(g, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest,
-                        names + 4) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                    },
-                }) = (match o as λ _ => Option<Emitted> {
-                    None => None,
-                    Some(entry) => match inner.emit(saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest, names + 4) as λ _ => Option<Emitted> {
-                        None => None,
-                        Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                    },
-                }) {
-                    None => refl,
-                    Some(entry) => cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> {
-                            None => None,
-                            Some(pass) => pass.plain_close(saves, taken.registers, exit, typed_ids(next), typed_ids(outputs), names, short),
-                        }, inner.emit_by_plain(g, plain, saves, slots, short, bound, spare, plain_head(prog, entry.code, names), entry.head, taken.rest,
-                            names + 4)),
-                },
-            },
-        Sys(_) => λ saves slots short bound spare prog file placement names => refl,
-        Exit(_) => λ saves slots short bound spare prog file placement names => refl,
-    }
+    }) = file.emit_call(slots, prog, callee, typed_ids(arguments), call_result(results, spare), call_also(results), placement, names, bound, [], []),
+        refl)
 }
 
-// With no guard, the framed emission is the plain one.
-
-theorem Body::emit_whole_plain(self body: Body, g: CallGuards, plain: g.at = [], saves, slots: Nat, short: List<Nat>, bound, spare: Nat, prog: Prog,
-    file: File, frame: List<Option<Nat>>, placement: List<Place>, names: Nat):
-    body.emit_whole(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) =
-        body.emit_whole(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) {
-    match frame_moves(saves, slots, prog, file, frame, placement) as λ o => (match o as λ _ => Option<FEmitted> {
-        None => None,
-        Some(moved) => match body.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names) as
-            λ _ => Option<FEmitted> {
-            None => None,
-            Some(e) => Some(FEmitted(e, moved.frame)),
-        },
-    }) = (match o as λ _ => Option<FEmitted> {
-        None => None,
-        Some(moved) => match body.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file,
-            moved.placement, names) as λ _ => Option<FEmitted> {
-            None => None,
-            Some(e) => Some(FEmitted(e, moved.frame)),
-        },
-    }) {
+// Nodes that agree after every move agree.
+theorem after_moves_ext(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place>, a, b: Moved → Option<FEmitted>,
+    same: (moved: Moved) → a(moved) = b(moved)):
+    (match frame_moves(saves, slots, prog, file, frame, placement) as λ _ => Option<FEmitted> { None => None, Some(moved) => a(moved) }) =
+        (match frame_moves(saves, slots, prog, file, frame, placement) as λ _ => Option<FEmitted> { None => None, Some(moved) => b(moved) }) {
+    match frame_moves(saves, slots, prog, file, frame, placement) as λ o =>
+        (match o as λ _ => Option<FEmitted> { None => None, Some(moved) => a(moved) }) =
+            (match o as λ _ => Option<FEmitted> { None => None, Some(moved) => b(moved) }) {
         None => refl,
-        Some(moved) => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => match o as λ _ => Option<FEmitted> {
-                None => None,
-                Some(e) => Some(FEmitted(e, moved.frame)),
-            }, body.emit_by_plain(g, plain, saves, frame_room(moved.frame, slots), short, bound, spare, moved.prog, moved.file, moved.placement, names)),
+        Some(moved) => same(moved),
     }
 }
 
-theorem Body::emit_framed_plain(self body: Body, g: CallGuards, plain: g.at = []): (saves, slots: Nat) → (short: List<Nat>) → (bound, spare: Nat) →
+theorem Body::emit_by_plain(self body: Body, g: CallGuards, plain: g.at = []): (saves, slots: Nat) → (short: List<Nat>) → (bound, spare: Nat) →
     (prog: Prog) → (file: File) → (frame: List<Option<Nat>>) → (placement: List<Place>) → (names: Nat) →
-    body.emit_framed(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) =
-        body.emit_framed(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) {
+    body.emit_by(g, saves, slots, short, bound, spare, prog, file, frame, placement, names) =
+        body.emit_by(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) {
     match body {
         Leaf(_) => λ saves slots short bound spare prog file frame placement names => refl,
         Seq(first, rest) => λ saves slots short bound spare prog file frame placement names =>
             trans(cong_fn<Option<FEmitted>, Option<FEmitted>>(λ o => match o as λ _ => Option<FEmitted> {
                     None => None,
-                    Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                    Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
                         done.emitted.placement, done.emitted.names),
-                }, first.emit_framed_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
-                match first.emit_framed(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
+                }, first.emit_by_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names)),
+                match first.emit_by(CallGuards::none(), saves, slots, short, bound, spare, prog, file, frame, placement, names) as λ o =>
                     (match o as λ _ => Option<FEmitted> {
                         None => None,
-                        Some(done) => rest.emit_framed(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                        Some(done) => rest.emit_by(g, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
                             done.emitted.placement, done.emitted.names),
                     }) = (match o as λ _ => Option<FEmitted> {
                         None => None,
-                        Some(done) => rest.emit_framed(CallGuards::none(), saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file,
+                        Some(done) => rest.emit_by(CallGuards::none(), saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file,
                             done.frame, done.emitted.placement, done.emitted.names),
                     }) {
                     None => refl,
-                    Some(done) => rest.emit_framed_plain(g, plain, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
+                    Some(done) => rest.emit_by_plain(g, plain, saves, slots, short, bound, spare, done.emitted.prog, done.emitted.file, done.frame,
                         done.emitted.placement, done.emitted.names),
                 }),
         Branch(condition, yes, no) => λ saves slots short bound spare prog file frame placement names =>
-            Body::Branch(condition, yes, no).emit_whole_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+            after_moves_ext(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => emit_branch_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    moved.prog, moved.file, condition, moved.placement, names, short),
+                λ (moved: Moved) => emit_branch_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) =>
+                        yes.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) =>
+                        no.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    moved.prog, moved.file, condition, moved.placement, names, short),
+                λ moved => emit_branch_by_ext(
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => yes.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) => no.emit_by(g, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) =>
+                        yes.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ (p: Prog) (f: File) (pl: List<Place>) (nm: Nat) =>
+                        no.emit_by(CallGuards::none(), saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => yes.emit_by_plain(g, plain, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    λ p f pl nm => no.emit_by_plain(g, plain, saves, slots, short, bound, spare, p, f, moved.frame, pl, nm),
+                    moved.prog, moved.file, condition, moved.placement, names, short)),
         Call(callee, arguments, results) => λ saves slots short bound spare prog file frame placement names =>
-            Body::Call(callee, arguments, results).emit_whole_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+            after_moves_ext(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_call_by(g, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare,
+                    moved.placement, names, bound), moved.frame),
+                λ (moved: Moved) => framed_as(emit_call_by(CallGuards::none(), frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments,
+                    results, spare, moved.placement, names, bound), moved.frame),
+                λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
+                    emit_call_by_plain(g, plain, frame_room(moved.frame, slots), moved.prog, moved.file, callee, arguments, results, spare, moved.placement,
+                        names, bound))),
         Loop(inputs, parameters, inner, exit, next, outputs) => λ saves slots short bound spare prog file frame placement names =>
-            Body::Loop(inputs, parameters, inner, exit, next, outputs).emit_whole_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame,
-                placement, names),
-        Sys(call) => λ saves slots short bound spare prog file frame placement names =>
-            Body::Sys(call).emit_whole_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names),
-        Exit(status) => λ saves slots short bound spare prog file frame placement names =>
-            Body::Exit(status).emit_whole_plain(g, plain, saves, slots, short, bound, spare, prog, file, frame, placement, names),
+            after_moves_ext(saves, slots, prog, file, frame, placement,
+                λ (moved: Moved) => framed_as(emit_loop_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) =>
+                        fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
+                λ (moved: Moved) => framed_as(emit_loop_by(
+                    λ (p: Prog) (f: File) (pl: List<Place>) =>
+                        fe_emitted(inner.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                    saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short), moved.frame),
+                λ moved => cong_fn<Option<Emitted>, Option<FEmitted>>(λ o => framed_as(o, moved.frame),
+                    emit_loop_by_ext(
+                        λ (p: Prog) (f: File) (pl: List<Place>) =>
+                            fe_emitted(inner.emit_by(g, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                        λ (p: Prog) (f: File) (pl: List<Place>) =>
+                            fe_emitted(inner.emit_by(CallGuards::none(), saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                        λ p f pl => cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
+                            inner.emit_by_plain(g, plain, saves, frame_room(moved.frame, slots), short, bound, spare, p, f, [], pl, names + 4)),
+                        saves, moved.prog, moved.file, inputs, parameters, exit, next, outputs, moved.placement, names, short))),
+        Sys(_) => λ saves slots short bound spare prog file frame placement names => refl,
+        Exit(_) => λ saves slots short bound spare prog file frame placement names => refl,
     }
 }
 
-theorem Body::emit_framed_code_plain(self body: Body, g: CallGuards, plain: g.at = [], saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
+theorem Body::emit_code_plain(self body: Body, g: CallGuards, plain: g.at = [], saves, slots: Nat, short: List<Nat>, bound, spare: Nat,
     prog: Prog, file: File, placement: List<Place>, names: Nat):
-    body.emit_framed_code(g, saves, slots, short, bound, spare, prog, file, placement, names) =
-        body.emit_framed_code(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names) {
-    cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => match o as λ _ => Option<Emitted> { None => None, Some(e) => Some(e.emitted) },
-        body.emit_framed_plain(g, plain, saves, slots, short, bound, spare, prog, file, [], placement, names))
+    body.emit_code(g, saves, slots, short, bound, spare, prog, file, placement, names) =
+        body.emit_code(CallGuards::none(), saves, slots, short, bound, spare, prog, file, placement, names) {
+    cong_fn<Option<FEmitted>, Option<Emitted>>(λ o => fe_emitted(o),
+        body.emit_by_plain(g, plain, saves, slots, short, bound, spare, prog, file, [], placement, names))
 }
 
 theorem Routine::emit_body_plain(self r: Routine, g: CallGuards, plain: g.at = [], asked, saves: Nat, short: List<Nat>, prog: Prog, k, bound, spare: Nat,
@@ -1824,7 +1772,7 @@ theorem Routine::emit_body_plain(self r: Routine, g: CallGuards, plain: g.at = [
     r.emit_body_by(g, asked, saves, short, prog, k, bound, spare, file, placement, names) = r.emit_body(asked, saves, short, prog, k, bound, spare, file,
         placement, names) {
     cong_fn<Option<Emitted>, Option<Emitted>>(λ o => match o { None => None, Some(body) => r.closing(asked, saves, spare, body) },
-        r.whole(spare).emit_framed_code_plain(g, plain, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
+        r.whole(spare).emit_code_plain(g, plain, saves, r.slots(asked), short, bound, spare, function_opened(prog, k, r.loads(), r.slots(asked), saves), file,
             placement, names))
 }
 

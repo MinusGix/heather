@@ -70,9 +70,11 @@
 //   jumps only.
 //
 // - **Frame slots** (the ladder's last rungs, `plan_top`): along a
-//   routine's top level, a value no register can keep is stored to a frame
-//   slot and reloaded where it is read, and a call's answer read after a
-//   later call is stored before it (see "Frame slots" below).
+//   routine's top level, inside branch arms and inside loop passes, a
+//   value no register can keep is stored to a frame slot and reloaded
+//   where it is read, and a call's answer read after a later call is
+//   stored before it (see "Frame slots", "Branches at the top level" and
+//   "Loops at the top level" below).
 //
 // Each routine is planned along a ladder (`Routine::plan`): with as many
 // callee-saved registers as the lowering allows or none, each with folding
@@ -82,13 +84,11 @@
 // `Program::plan_refusal`, and why the lowering refuses a plan by
 // `Program::refusal` (bytes_level_refusal.hthr).
 //
-// What the planner cannot do (issues/bytes-level-planner-limits.md): spill
-// inside a branch's arm or a loop's pass (those are planned in registers
-// alone, what they read reloaded before them); grow a frame past eight
-// slots, the call saves' and the frame slots' together
-// (`Routine::slot_cap`); and close a loop whose next words are a cycle of
-// its own state words, which needs a move the sequential close does not
-// make.
+// What the planner cannot do (issues/bytes-level-planner-limits.md): grow a
+// frame past eight slots, the call saves' and the frame slots' together
+// (`Routine::slot_cap`), which needs the disp32 stack forms. A loop whose
+// next words are a cycle of its state words closes through a spare
+// register (`File::move_safe`), with no help from the planner.
 //
 // Liveness is by id: an id is read later where any construct still to be
 // lowered reads it (ids are bound once along a path: `Body::fresh`).
@@ -327,26 +327,28 @@ fn cross_before(cross, k: Reads(), rest: Body, sys: Bool) → Reads() {
 record PlanCx {
     hints: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, bound: Nat, spare: Nat, saves: Nat,
     calls: Reads(), sys: Reads(), escape: Reads(), sure: Bool, fold: Bool,
-    hard: Reads(), plain: Reads(),
+    hard: Reads(), plain: Reads(), pinned: List<Nat>,
 }
 
 fn PlanCx::hinted(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>) → PlanCx {
-    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain)
+    PlanCx(hs ++ cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned)
 }
 
 fn PlanCx::crossing(self cx: PlanCx, calls, sys: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, calls, sys, cx.escape, cx.sure, cx.fold, cx.hard, cx.plain, cx.pinned)
 }
 
 // Inside a branch arm, `k` read after the branch.
 fn PlanCx::arm(self cx: PlanCx, k: Reads()) → PlanCx {
-    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.plain)
+    PlanCx(cx.hints, cx.avoid, cx.bound, cx.spare, cx.saves, cx.calls, cx.sys, k, False, cx.fold, cx.hard, cx.plain, cx.pinned)
 }
 
-// Inside a loop's pass: its own hints and registers to avoid, and nothing
-// from outside it read after (a pass sees its parameters only).
-fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>) → PlanCx {
-    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain)
+// Inside a loop's pass: its own hints and registers to avoid, nothing
+// from outside it read after (a pass sees its parameters only), and its
+// exit bit and next words (`pinned`) never stored to a slot: its close
+// reads them after its last node, where no reload can go.
+fn PlanCx::pass(self cx: PlanCx, hs: List<Pair<Nat, Gpr>>, avoid: List<Pair<Nat, List<Gpr>>>, pinned: List<Nat>) → PlanCx {
+    PlanCx(hs, avoid, cx.bound, cx.spare, cx.saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), cx.sure, cx.fold, cx.hard, cx.plain, pinned)
 }
 
 // Words moved one after another into `rs` (`File::move_outputs`: a loop's
@@ -588,7 +590,8 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
                 None => None,
                 Some(rs) => match file.plain_entry(cx.saves, typed_ids(inputs), typed_ids(parameters), rs) {
                     None => None,
-                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil))),
+                    Some(entry) => match plan_body(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)),
+                            Cons(exit, typed_ids(next))),
                             entry.head, inner,
                             plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))) {
                         None => None,
@@ -607,7 +610,7 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
 //
 // Where the registers run out, the last rung of the ladder spills: along
 // the routine's top level (its sequence, between a leaf's nodes, before
-// each other node: where `Body::emit_framed` reads frame moves) a value
+// each other node: where `Body::emit_by` reads frame moves) a value
 // read later that no register can keep is stored to a frame slot
 // (`Slot(k, r, False)`), and reloaded (`Slot(k, r, True)`) before the node
 // that reads it.
@@ -617,8 +620,11 @@ fn plan_body(cx: PlanCx, file: File, b: Body, k: Reads()) → Option<Plan> {
 // - **Before a call**: a word read after it in RAX (or an extra answer's
 //   register), which the call writes, is stored: a call's answer read
 //   after a later call.
-// - **Before any other node**: what it reads is reloaded, since a branch's
-//   arms and a loop's pass are planned with registers only.
+// - **Before any other node**: what it reads is reloaded. A branch's arms
+//   are walked with slots of their own (a join in registers alone that
+//   loses a value read after is only found lossy at the routine's end); a
+//   loop's pass is planned in registers as `plan_body` plans it, and
+//   walked with slots where that fails (the sections after this one).
 // The walk numbers slots from zero and moves them above the most
 // registers one call saves (`CallSlots` counts both): a call's saves go
 // below the lowest live slot.
@@ -736,7 +742,7 @@ fn Top::reload(self st: Top, cx: PlanCx, id: Nat, keep: List<Nat>, live: Reads()
         Some(k) => shared<List<Gpr>, Option<Top>>(plan_candidates(cx, id), λ (rs: List<Gpr>) =>
             match st.reload_in(cx.saves, k, keep, unframed(live, st.frame), rs) {
                 Some(done) => Some(done),
-                None => match st.spill(cx.saves, keep, live, rest) {
+                None => match st.spill(cx.saves, keep ++ cx.pinned, live, rest) {
                     None => None,
                     Some(spilled) => spilled.reload_in(cx.saves, k, keep, unframed(live, spilled.frame), rs),
                 },
@@ -766,16 +772,44 @@ fn Top::place(self st: Top, cx: PlanCx, i: Instr, after: Reads(), cands: List<Gp
     shared<Reads(), Option<Top>>(unframed(after, st.frame), λ (free: Reads()) => match fuel {
         Zero => plan_try(cx.saves, st.file, i, free, cands).map(λ (p: Plan) => st.then(p)),
         Succ(more) => match crowded(st.file, cands, free) {
-            True => match st.spill(cx.saves, keep, after, rest) {
+            True => match st.spill(cx.saves, keep ++ cx.pinned, after, rest) {
                 None => plan_try(cx.saves, st.file, i, free, cands).map(λ (p: Plan) => st.then(p)),
                 Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more),
             },
             False => match plan_try(cx.saves, st.file, i, free, cands) {
                 Some(p) => Some(st.then(p)),
-                None => match st.spill(cx.saves, keep, after, rest) { None => None, Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more) },
+                None => match st.spill(cx.saves, keep ++ cx.pinned, after, rest) { None => None, Some(spilled) => spilled.place(cx, i, after, cands, keep, rest, more) },
             },
         },
     })
+}
+
+// Inside a branch arm, a value read after the branch whose wanted register
+// holds another word read later, which no other register or slot holds:
+// that word stored first, so the value takes its register and the arms
+// agree on it (a call's answer in RAX read after another answer wanted
+// there).
+fn Top::clear_hint(self st: Top, cx: PlanCx, id: Nat, after: Reads()) → Option<Top> {
+    match !cx.sure && reads_has(cx.escape, id) {
+        False => Some(st),
+        True => match hint_of(cx.hints, id) {
+            None => Some(st),
+            Some(w) => match reads_has(cx.calls, id) && w.same(Rax) {
+                True => Some(st),
+                False => match st.file.at(w) {
+                    None => Some(st),
+                    Some(held) => match held.kind {
+                        Word => match !held.id.same(id) && !ids_has(cx.pinned, held.id) && (reads_has(after, held.id) && (!frame_holds(st.frame, held.id)
+                                && !st.file.holds_elsewhere(held.id, w, full_pool(cx.saves)))) {
+                            False => Some(st),
+                            True => match st.move(cx.saves, frame_free(st.frame, after, 0), w, False) { None => Some(st), Some(stored) => Some(stored) },
+                        },
+                        Bit => Some(st), Narrow(_) => Some(st), Low(_) => Some(st),
+                    },
+                },
+            },
+        },
+    }
 }
 
 // A node's value: folded as `plan_value` would, else placed.
@@ -784,7 +818,7 @@ fn Top::value(self st: Top, cx: PlanCx, i: Instr, after: Reads(), last: Bool, ke
         None => emit_instrs(cx.saves, Start, st.file, [i], [Into(Rax)], 0).map(λ (out: Emitted) => st.then(Plan([Into(Rax)], out.file))),
         Some(t) => match plan_fold(cx, st.file, i, t.id, last) {
             Some(p) => Some(st.then(p)),
-            None => st.place(cx, i, after, plan_candidates(cx, t.id), keep, rest, 2),
+            None => match st.clear_hint(cx, t.id, after) { None => None, Some(cleared) => cleared.place(cx, i, after, plan_candidates(cx, t.id), keep, rest, 2) },
         },
     }
 }
@@ -854,6 +888,202 @@ fn top_whole(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Branches at the top level
+//
+// A branch's arms are walked as the top level is, each storing and
+// reloading as it needs, from the frame the moves before the branch leave;
+// the join keeps the registers and the slots both arms agree on
+// (`File::meet`, `frame_meet`). The emission takes every move heading a
+// branch before its test, the `yes` arm's leading moves with them, so the
+// `no` arm is walked from the state those leave, where the test must still
+// find its bit. The arms go yes-then-no, then no-then-yes, as `plan_body`'s
+// do; where neither join keeps everything read after, each word read after
+// or in the arms is stored first and the arms walked again.
+
+fn lead_slots(ps: List<Place>) → List<Place> {
+    match ps { Nil => Nil, Cons(p, rest) => match p { Slot(_, _, _) => Cons(p, lead_slots(rest)), _ => Nil } }
+}
+
+// The frame moves `ps` lead with, by the lowering's own step.
+fn Top::moves(self st: Top, saves: Nat, ps: List<Place>) → Option<Top> {
+    match ps {
+        Nil => Some(st),
+        Cons(p, rest) => match p { Slot(k, r, load) => match st.move(saves, k, r, load) { None => None, Some(next) => next.moves(saves, rest) }, _ => Some(st) },
+    }
+}
+
+// Each word in `rs` that `live` reads and no slot holds, stored.
+fn Top::save_live(self st: Top, saves: Nat, rs: List<Gpr>, live: Reads()) → Option<Top> {
+    match rs {
+        Nil => Some(st),
+        Cons(r, rest) => match st.file.at(r) {
+            None => st.save_live(saves, rest, live),
+            Some(held) => match held.kind {
+                Word => match reads_has(live, held.id) && !frame_holds(st.frame, held.id) {
+                    False => st.save_live(saves, rest, live),
+                    True => match st.move(saves, frame_free(st.frame, live, 0), r, False) { None => None, Some(next) => next.save_live(saves, rest, live) },
+                },
+                Bit => st.save_live(saves, rest, live), Narrow(_) => st.save_live(saves, rest, live), Low(_) => st.save_live(saves, rest, live),
+            },
+        },
+    }
+}
+
+// What an arm leaves for after the branch, in a register or a slot,
+// survives the join.
+fn top_keeps(arm, joined: Top, k: Reads(), pool: List<Gpr>) → Bool {
+    hints_from(arm.file, k, pool).all_bit(λ (h: Pair<Nat, Gpr>) => held_in(joined.file, h.fst, pool) || frame_holds(joined.frame, h.fst))
+        && frame_ids(arm.frame).all_bit(λ (id: Nat) => !reads_has(k, id) || (held_in(joined.file, id, pool) || frame_holds(joined.frame, id)))
+}
+
+// An arm's walk (`PlanCx → Top → Option<Top>`)
+// runs from its own state with its own hints. The `yes` arm walked, and the state before the test its leading moves
+// leave.
+record Yes { arm: Top, from: Top }
+
+fn top_yes(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, condition: Nat) → Option<Yes> {
+    match walk(cx, Top(Nil, st.file.know(Truth(condition)), st.frame)) {
+        None => None,
+        Some(py) => match st.moves(cx.saves, lead_slots(py.places)) {
+            None => None,
+            Some(from) => match from.file.branch_test(condition) { None => None, Some(_) => Some(Yes(py, from)) },
+        },
+    }
+}
+
+fn top_no(cx: PlanCx, walk: PlanCx → Top → Option<Top>, from: Top, condition: Nat) → Option<Top> { walk(cx, Top(Nil, from.file.know(Falsity(condition)), from.frame)) }
+
+record TopArms { top: Option<Top>, lossless: Bool }
+
+fn top_join(st: Top, y: Yes, pn: Top, k: Reads(), pool: List<Gpr>) → TopArms {
+    shared<Top, TopArms>(Top(st.places ++ y.arm.places ++ pn.places, y.arm.file.meet(pn.file, y.from.file.known), frame_meet(y.arm.frame, pn.frame)),
+        λ (joined: Top) => TopArms(Some(joined), top_keeps(y.arm, joined, k, pool) && top_keeps(pn, joined, k, pool)))
+}
+
+fn top_forward(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>) → TopArms {
+    match top_yes(cx, yes, st, condition) {
+        None => TopArms(None, False),
+        Some(y) => match top_no(cx.hinted(hints_from(y.arm.file, k, pool)), no, y.from, condition) {
+            None => TopArms(None, False),
+            Some(pn) => top_join(st, y, pn, k, pool),
+        },
+    }
+}
+
+// `no` first, then `yes` wanting what it leaves where it is; `no` again
+// from the state `yes`'s leading moves leave, where it has some.
+fn top_backward(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>) → TopArms {
+    match top_no(cx, no, st, condition) {
+        None => TopArms(None, False),
+        Some(first) => match top_yes(cx.hinted(hints_from(first.file, k, pool)), yes, st, condition) {
+            None => TopArms(None, False),
+            Some(y) => match lead_slots(y.arm.places) {
+                Nil => top_join(st, y, first, k, pool),
+                Cons(_, _) => match top_no(cx.hinted(hints_from(y.arm.file, k, pool)), no, y.from, condition) {
+                    None => TopArms(None, False),
+                    Some(pn) => top_join(st, y, pn, k, pool),
+                },
+            },
+        },
+    }
+}
+
+fn top_arms(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k: Reads(), pool: List<Gpr>) → TopArms {
+    shared<TopArms, TopArms>(top_forward(cx, yes, no, st, condition, k, pool), λ (f: TopArms) => match f.lossless {
+        True => f,
+        False => shared<TopArms, TopArms>(top_backward(cx, yes, no, st, condition, k, pool), λ (b: TopArms) =>
+            match b.lossless || f.top.is_none() { True => b, False => f }),
+    })
+}
+
+// `live`: what the arms or anything after the branch read.
+fn top_branch(cx: PlanCx, yes, no: PlanCx → Top → Option<Top>, st: Top, condition: Nat, k, live: Reads()) → Option<Top> {
+    shared<List<Gpr>, Option<Top>>(full_pool(cx.saves), λ (pool: List<Gpr>) => match st.file.branch_test(condition) {
+        None => None,
+        Some(_) => shared<PlanCx, Option<Top>>(cx.arm(k), λ (acx: PlanCx) =>
+            shared<TopArms, Option<Top>>(top_arms(acx, yes, no, st, condition, k, pool), λ (first: TopArms) => match first.lossless {
+                True => first.top,
+                False => match st.save_live(cx.saves, pool, live) {
+                    None => first.top,
+                    Some(saved) => shared<TopArms, Option<Top>>(top_arms(acx, yes, no, saved, condition, k, pool), λ (again: TopArms) =>
+                        match again.lossless || first.top.is_none() { True => again.top, False => first.top }),
+                },
+            })),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Loops at the top level
+//
+// A loop leaves only its outputs in the registers, and its pass starts
+// from its parameters alone, so a word read after the loop survives it in
+// a frame slot: each one no slot holds is stored before the loop. Its
+// state is chosen as `plan_body`'s, and its pass walked as the top level
+// is, from the empty map: the pass runs below the lowest slot live around
+// it (`frame_room`), so its slots are marked one level deeper
+// (`mark_slots`, by `slot_level`), and the routine's end numbers each
+// level's slots below the level around it (`flatten_slots`).
+
+fn slot_level() → Nat { 65536 }
+
+fn mark_slots(ps: List<Place>) → List<Place> {
+    ps.map(λ (p: Place) => match p { Slot(k, r, load) => Slot(slot_level() + k, r, load), _ => p })
+}
+
+// The words level `level`'s slots reach, and the deepest level.
+fn level_need(ps: List<Place>, level: Nat) → Nat {
+    match ps {
+        Nil => 0,
+        Cons(p, rest) => (match p {
+            Slot(k, _, _) => match k.div(slot_level()).same(level) { True => k.mod(slot_level()) + 1, False => 0 },
+            _ => 0,
+        }).max(level_need(rest, level)),
+    }
+}
+
+fn deepest(ps: List<Place>) → Nat {
+    match ps { Nil => 0, Cons(p, rest) => (match p { Slot(k, _, _) => k.div(slot_level()), _ => 0 }).max(deepest(rest)) }
+}
+
+// The words the levels from `level` to `depth` reach together.
+fn below_need(ps: List<Place>, level, depth: Nat) → Nat {
+    match depth { Zero => level_need(ps, level), Succ(d) => match level.leb(d) { True => level_need(ps, level) + below_need(ps, level + 1, d), False => level_need(ps, level) } }
+}
+
+// Each level's slots past the levels deeper than it: a pass's below the
+// slots live around it.
+fn flatten_slots(ps: List<Place>) → List<Place> {
+    shared<Nat, List<Place>>(deepest(ps), λ (depth: Nat) =>
+        ps.map(λ (p: Place) => match p {
+            Slot(k, r, load) => Slot(k.mod(slot_level()) + below_need(ps, k.div(slot_level()) + 1, depth), r, load),
+            _ => p,
+        }))
+}
+
+fn top_loop(cx: PlanCx, walk: PlanCx → Top → Option<Top>, st: Top, inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>,
+    k: Reads()) → Option<Top> {
+    shared<List<Nat>, Option<Top>>(typed_ids(inputs), λ (ins: List<Nat>) => match st.reload_all(cx, ins, ins, plan_after(k, ins), Nil) {
+        None => None,
+        Some(ready) => match ready.save_live(cx.saves, full_pool(cx.saves), reads_forget(k, cx.pinned)) {
+            None => None,
+            Some(saved) => match plan_state(cx, saved.file, ins, ins, typed_ids(parameters), reads_from(plan_past(inner, False)),
+                    reads_from(plan_past(inner, True)), Nil) {
+                None => None,
+                Some(rs) => match saved.file.plain_entry(cx.saves, ins, typed_ids(parameters), rs) {
+                    None => None,
+                    Some(entry) => match walk(cx.pass(hints_zip(typed_ids(next), rs), Cons(Pair(exit, rs), moves_avoid(typed_ids(next), rs, Nil)),
+                            Cons(exit, typed_ids(next))), Top(Nil, entry.head, Nil)) {
+                        None => None,
+                        Some(pass) => (Emitted(Start, pass.file, Nil, 0)).plain_close(cx.saves, rs, exit, typed_ids(next), typed_ids(outputs), 0, Nil)
+                            .map(λ (out: Emitted) => Top(saved.places ++ into_all(rs) ++ mark_slots(pass.places), out.file, saved.frame)),
+                    },
+                },
+            },
+        },
+    })
+}
+
 // A body's places at the top level, `k` read after it.
 fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
     match b {
@@ -863,9 +1093,17 @@ fn plan_top(cx: PlanCx, st: Top, b: Body, k: Reads()) → Option<Top> {
             None => None,
             Some(done) => plan_top(cx, done, rest, k),
         },
-        Branch(_, _, _) => top_whole(cx, st, b, k),
+        Branch(condition, yes, no) => match top_branch(cx, λ (acx: PlanCx) (t: Top) => plan_top(acx, t, yes, k),
+                λ (acx: PlanCx) (t: Top) => plan_top(acx, t, no, k), st, condition, k, plan_after(k, plan_reads(b))) {
+            Some(done) => Some(done),
+            None => top_whole(cx, st, b, k),
+        },
         Call(_, _, _) => top_whole(cx, st, b, k),
-        Loop(_, _, _, _, _, _) => top_whole(cx, st, b, k),
+        Loop(inputs, parameters, inner, exit, next, outputs) => match top_whole(cx, st, b, k) {
+            Some(done) => Some(done),
+            None => top_loop(cx, λ (pcx: PlanCx) (t: Top) => plan_top(pcx, t, inner, plan_after(NatMap::empty(), Cons(exit, typed_ids(next)))), st, inputs,
+                parameters, inner, exit, next, outputs, k),
+        },
         Sys(_) => top_whole(cx, st, b, k),
         Exit(_) => top_whole(cx, st, b, k),
     }
@@ -913,11 +1151,11 @@ fn plan_header(r: Routine, body: List<Place>) → List<Place> {
 // callee-saved registers the rung does not save left alone, the slots
 // shifted past the call saves', and the frame within the routine's cap.
 fn Routine::plan_finish(self r: Routine, saves, spare: Nat, p: Top) → Option<RoutinePlan> {
-    match p.file.move_results(r.outs(spare), result_registers()) {
+    match p.file.move_answers(r.outs(spare), result_registers()) {
         None => None,
         Some(moves) => match moves.file.outputs_check(r.outs(spare), result_registers()) && leaves_all(moves.code, body_kept(saves)) {
             False => None,
-            True => shared<List<Place>, Option<RoutinePlan>>(shift_slots(p.places, places_spills_used(p.places)), λ (body: List<Place>) =>
+            True => shared<List<Place>, Option<RoutinePlan>>(shift_slots(flatten_slots(p.places), places_spills_used(p.places)), λ (body: List<Place>) =>
                 match frame_need(body).leb(r.slot_cap()) { False => None, True => Some(RoutinePlan(plan_header(r, body), body)) }),
         },
     }
@@ -937,7 +1175,7 @@ fn Routine::plan_with(self r: Routine, bound, saves: Nat, fold, spill: Bool) →
                 let outs = Cons(call_result(r.results, spare), call_also(r.results));
                 let whole = r.whole(spare);
                 let cx = PlanCx(hints_zip(outs, result_registers()), moves_avoid(outs, result_registers(), Nil), bound, spare, saves, NatMap::empty(), NatMap::empty(), NatMap::empty(), True, fold,
-                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs));
+                    reads_from(plan_hard(whole) ++ plan_loop_crossed(whole)), reads_from(plan_plain_reads(whole) ++ outs), Nil);
                 let walked: Option<Top> = match spill {
                     False => plan_body(cx, file, whole, plan_after(NatMap::empty(), outs)).map(λ (p: Plan) => Top(p.places, p.file, Nil)),
                     True => plan_top(cx, Top(Nil, file, Nil), whole, plan_after(NatMap::empty(), outs)),

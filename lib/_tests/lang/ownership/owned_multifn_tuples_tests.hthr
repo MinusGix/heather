@@ -256,7 +256,9 @@ theorem scan_val(): scan(src(), 9, 0).next = 3 ∧ scan(src(), 9, 3).kind = 2 �
 theorem scan_checked(): owned::check_prog_ok(scan::schema, scan::program, [True, True]) = True { scan::checked }
 theorem scan_placed(): owned::place_prog_ok(scan::schema, scan::program) = True { scan::placed }
 theorem scan_runs(): answers(scan::schema, scan::program, [block(0), word(9), word(9), word(4)], [src()]) = Some([word(1), word(7)]) { refl }
-// theorem scan_lowers(): lowers(scan::schema, scan::program) = True { refl }
+// Its lowering, and `second_kind`'s, is past a `refl`'s budget;
+// `heather compile-owned` lowers and runs both (crates/cli/tests/native_owned.rs),
+// `scan`'s certified end to end.
 
 // A lexer's driver: the kind of the token after the first.
 owned fn second_kind(text: List<u8>, n: u64) → u64 {

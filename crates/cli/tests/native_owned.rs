@@ -128,6 +128,29 @@ fn owned_kernels_exit_with_their_answers() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// `mix4`'s reference (examples/owned-native/kernels.hthr): four state words
+/// mixed with each word through twelve chained temporaries.
+fn mix4(xs: &[u64]) -> u64 {
+    let (mut a, mut b, mut c, mut d) = (1u64, 2u64, 3u64, 4u64);
+    for &w in xs {
+        let t0 = a.wrapping_add(w);
+        let t1 = b ^ t0;
+        let t2 = c.wrapping_add(t1);
+        let t3 = d ^ t2;
+        let t4 = t0.wrapping_add(t3);
+        let t5 = t1 ^ t4;
+        let t6 = t2.wrapping_add(t5);
+        let t7 = t3 ^ t6;
+        let t8 = t4.wrapping_add(t7);
+        let t9 = t5 ^ t8;
+        let t10 = t6.wrapping_add(t9);
+        let t11 = t7 ^ t10;
+        (a, b, c, d) = ((a.wrapping_add(t11) ^ t3).wrapping_add(t7), (b.wrapping_add(t10) ^ t2).wrapping_add(t6),
+            (c.wrapping_add(t9) ^ t1).wrapping_add(t5), (d.wrapping_add(t8) ^ t0).wrapping_add(t4));
+    }
+    a ^ b ^ c ^ d
+}
+
 // The `--report` harness writes the answer words, then each buffer the
 // kernel may write, as it left them: tabs made spaces, words added in
 // place (wrapping at 64 bits, and at 32 for `u32` words), a span copied
@@ -138,7 +161,7 @@ fn owned_kernels_exit_with_their_answers() {
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 18] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 23] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
@@ -164,6 +187,15 @@ fn owned_kernels_write_their_buffers_in_place() {
         ("add_into", &["4294967295,1,7,9", "[1, 2, 3, 4]", "3"], 0, 4, vec![], vec![0, 3, 10, 9]),
         ("add_into", &["0x80000000", "0x80000000", "1"], 0, 4, vec![], vec![0]),
         ("sum64", &["18446744073709551615,2"], 1, 1, vec![1], vec![]),
+        // A lexer's step answering two words, each arm leaving them in the
+        // result registers (one of its arms ends in its loop's call), and
+        // its driver calling it twice.
+        ("scan", &["str:foo bar_9", "9", "4"], 2, 1, vec![1, 7], vec![]),
+        ("scan", &["str:foo bar_9", "9", "3"], 2, 1, vec![2, 4], vec![]),
+        ("scan", &["str:foo bar_9", "9", "9"], 2, 1, vec![0, 9], vec![]),
+        ("second_kind", &["str:foo bar_9", "9"], 1, 1, vec![2], vec![]),
+        // Twenty words live in a loop's pass: some wait in frame slots.
+        ("mix4", &["5,6,7,1000000007", "4"], 1, 8, vec![mix4(&[5, 6, 7, 1_000_000_007])], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -382,12 +414,12 @@ fn owned_kernels_refusals_name_their_reason() {
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
         // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here a value no register takes under the
-        // bounds test's branch, issues/owned-wide-guarded-reads-cost.md), and
-        // the body by id.
+        // its widest rung refuses (here the frame: the bounds test's arm spills,
+        // and its slots pass the eight a routine has,
+        // issues/bytes-level-planner-limits.md), and the body by id.
         ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: in the second arm of the branch on 4: ",
-            "no register takes", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
+            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots",
+            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);

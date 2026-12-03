@@ -552,7 +552,7 @@ fn oc_emits_from(rs: List<bytes_level::Routine>, k: Nat, placement: List<functio
 fn oc_emits() → List<Nat> {
     oc_emits_from(oc_q().routines, 0, oc_ps(), match oc_cyclic() { False => oc_q().routines.len(), True => oc_q().routines.len() + 1 })
 }
-// Each routine's parts where its body is long (`Body::staged_framed`):
+// Each routine's parts where its body is long (`Body::staged`):
 // counted, 0 for none, else its saves, slots, spare id, short labels
 // (counted), its body with its answer (`Routine::whole`) and the parts.
 fn oc_guard(k: Nat) → CallGuards {
@@ -573,7 +573,7 @@ fn oc_part(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::P
                 let whole = r.whole(ids_past(used));
                 match whole.size().leb(PART_LIMIT) {
                     True => [0],
-                    False => [1, saves, slots, ids_past(used), short.len()] ++ (short ++ (whole.spelled() ++ whole.staged_framed(oc_guard(k), saves, slots,
+                    False => [1, saves, slots, ids_past(used), short.len()] ++ (short ++ (whole.spelled() ++ whole.staged(oc_guard(k), saves, slots,
                         short, oc_q().routines.len(), ids_past(used), function_opened(Start, k, r.loads(), slots, saves), file, [],
                         placement_body(placement), names, PART_LIMIT))),
                 }

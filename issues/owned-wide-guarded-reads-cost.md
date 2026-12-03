@@ -41,3 +41,8 @@ gaps, either of which brings the kernels back:
 `wide16` certifies again (back in `crates/cli/tests/native_owned.rs`'s
 exit cases), and `wide24`'s refusal is the
 frame's eight slots again.
+
+## Log
+
+- 2026-12-03: The first gap is closed: the planner spills inside a branch's arms (the frame-spilling branch, [[bytes-level-planner-limits]]). `wide24`'s refusal is the frame's again: "its frame: it needs 10 slots (the call saves' and the frame slots'), past the 8 a routine has" (crates/cli/tests/native_owned.rs pins it). Ten slots fit the frame's imm8 opening with every callee-saved register, so raising the cap to ten (bounds only, no new instruction forms) would compile it. `wide16` is unchanged here (its cost is the guarded reads' joins).
+
