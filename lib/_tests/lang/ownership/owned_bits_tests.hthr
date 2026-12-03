@@ -186,8 +186,8 @@ theorem schedule_runs():
     runs(schedule::schema, schedule::program, λ b => b.same(0), 16, [block(0), word(18), word(18)], [abc18()])
     = Some(x86_64_call_contract::Answer(Nil, x86_64_memory_contract::Heap([abc18_after()], Nil, Nil), io0())) { refl }
 
-// One word of the schedule, the loop's body without its write: placed,
-// lowered, and run on the bytes level (W(16) of "abc"). One test states the
+// One word of the schedule, the loop's body without its write: placed
+// and run on the bytes level (W(16) of "abc"). One test states the
 // bound up front, `16 <= t` and `t <= w.len()`, and the four reads are
 // `w.at(…)`: each read's proof (`(t - 2).toNat() < w.len()`, …) is its
 // solver default, found from the test by `bv_omega`, and each compiles to
@@ -213,7 +213,9 @@ owned fn schedule_word(w: List<u32>, t: u64) → u32 {
 theorem schedule_word_spec(): schedule_word(abc_block(), 16) = (Sha2::sha256()).next_word(abc_block().rev()) { refl }
 theorem schedule_word_checked(): owned::check_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::checked }
 theorem schedule_word_placed(): owned::place_ok(schedule_word::schema, schedule_word::ir) = True { schedule_word::placed }
-theorem schedule_word_lowers(): lowers(schedule_word::schema, [schedule_word::ir]) = True { refl }
+// Its planned lowering, with the bounds test's two joins, is past a
+// `refl`'s fuel (issues/compile-owned-certificate-fuel.md: `compile-owned`
+// stages it a routine and a part at a time); its run is not.
 theorem schedule_word_runs():
     runs(schedule_word::schema, [schedule_word::ir], λ _ => False, 8, [block(0), word(16), word(16)], [abc_bytes()])
     = Some(x86_64_call_contract::Answer([word(0x61626380)], x86_64_memory_contract::Heap([abc_bytes()], Nil, Nil), io0())) { refl }

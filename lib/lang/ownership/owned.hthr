@@ -1434,7 +1434,6 @@ fn REnv::knows_inside(self e: REnv, i, x: Var) → Bool {
     has_inside(e.facts, ai, ax)
 }
 
-
 // What a bound `let`'s local reads as: its value (a call's answer).
 fn let_val(e: REnv, b: LetBind) → ReflectedVal {
     let nl = e.locs.len();
