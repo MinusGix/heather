@@ -43,6 +43,7 @@ import placement_inject;
 import placement_stages;
 import placement_body_defs;
 import placement_body;
+import placement_inline_stage;
 import bytes_memory;
 import bytes_level;
 import bytes_level_scope;
@@ -1022,12 +1023,12 @@ theorem rets_true(b: body::Body): RetsSat(λ (_: List<Var>) => True, b) {
 // The body's simulation from an empty stack of frames (placement_body's
 // `body_sim_nil`, the stages given by the calls related), as a routine uses it.
 fn SimAll(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee) → Type<1> {
-    (call: Caller(tys)) → (calls: Calls()) → (blocks: Blocks) → CallsLower(tys, strs, fns, prim, how, call, blocks, calls) →
+    (call: Caller(tys)) → (calls: Calls()) → (blocks: Blocks) → (fb: Nat) → Lowers(tys, strs, fns, prim, how, call, blocks, calls, fb) →
     (act: Act) → (me: Nat) → (sig: Sig) → (tail: Leave) → (rp: List<Var> → Type) → (lo, hi: Nat) → LeaveIn(tail, lo, hi) → (fns(me)).sig = sig →
     sig.params.all_bit(λ (p: Param) => p.placed()) = True → (fuel: Nat) → (b: body::Body) → (e: PEnv) → (next: Nat) → (out: BOut) →
     place_go(fuel, b, tys, stage_cx(tys, strs, fns, prim, how), sig, tail, Nil, e, next) = Some(out) →
     (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) → hi <= next → EnvAvoids(e, lo, hi) →
-    ArgShape(tys, strs, sig, e) → (y, yld: Yld(tys)) → RetsSat(rp, b) → (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) → (fb: Nat) →
+    ArgShape(tys, strs, sig, e) → (y, yld: Yld(tys)) → RetsSat(rp, b) → (a: level2::Answer(tys)) → run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a) →
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
         (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, sig, tail, rp, inj, m.heap, a, c2)) ∨
             (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, m.heap, a, c2)) ∨
@@ -1708,7 +1709,7 @@ fn LoopResult(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
 // From a pass's state related to level 2's call of the function at fuel
 // `k`, the loop's passes from there end, as level 2's run does.
 fn LoopClaim(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat) → Type {
-    ((k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls)) →
+    ((k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1)) →
     (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) →
     HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
     (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) →
@@ -1774,7 +1775,7 @@ fn PassEnds(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat →
 }
 
 theorem pass_body(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, k: Nat,
-    lower: CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls),
+    lower: Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls, k),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs), wl: WritesLent(tys, inj, blocks, f.sig.params, vs),
     ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -1807,14 +1808,14 @@ theorem pass_body(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
                 (((reach_exits(f.body, Nil) = True) ∧ JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)) ∨
                     YieldEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, inj, h, pr.witness,
                         lp.orr.next, lp.o.frames, lp.o.next, a, c2)))) =
-        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
+        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
             loop_tail(lp.qs, lp.qr, lp.nx), λ (_: List<Var>) => True, lp.qr.next, lp.nx.next + 1,
             leave_in_loop(lp.qs, lp.qr, lp.nx, fresh_all_ascend(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq), rn),
             cong_fn(λ (ff: Func) => ff.sig, fg), placed, place_fuel(f), f.body,
             PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.o, lp.go, inj, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(pr.witness, hb, io),
             pr.proof.right, le_hi, avoids, bs_entry_shape(tys, strs, f.sig, lp.zr.next, lp.qs, lp.qs_eq),
             λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-            rets_true(f.body), a, ran, k);
+            rets_true(f.body), a, ran);
     Exists(pr.witness, ⟨pr.proof.left, Exists(bs.witness, ⟨bs.proof.left, match bs.proof.right {
         Inl(rc) => Inl(rc.right),
         Inr(rest) => match rest { Inl(jc) => Inr(jc.right), Inr(ye) => absurd(ye.ran) },
@@ -1865,7 +1866,7 @@ theorem pass_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Na
 theorem pass_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, fg: fns(g) = f, np: prim0(g) = False, nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
     inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
     run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    lower: (k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     ih: (k1: Nat) → Succ(k1) = k → LoopClaim(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k1),
     je: JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)): LoopResult(tys, strs, fns, prim, how, w, prim0, f, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
 {
@@ -1989,7 +1990,7 @@ theorem ids_of_mem(ss: List<PSlot>): (t: Typed) → Mem(t, PSlot::ids_of(ss)) �
 // A straight routine: its body's path ends at a `Ret`.
 theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how),
     f: Func, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), nj: body_jumps(f.body) = False,
-    g: Nat, fg: fns(g) = f, call: Caller(tys), calls: Calls(), blocks: Blocks, lower: CallsLower(tys, strs, fns, prim, how, call, blocks, calls), fuel: Nat,
+    g: Nat, fg: fns(g) = f, call: Caller(tys), calls: Calls(), blocks: Blocks, fuel: Nat, lower: Lowers(tys, strs, fns, prim, how, call, blocks, calls, fuel),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
     wl: WritesLent(tys, inj, blocks, f.sig.params, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -2010,10 +2011,10 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
     let l = er.witness;
     let avoids: EnvAvoids(PEnv(f.sig.params.len(), ps.fst), ps.snd, rs.next) = λ k s e t mm => Inl((rng.right(k, s, e, t, mm)).right);
     let lv = leave_in_ret(rs, ps.snd, fresh_all_ascend(tys, strs, f.sig.placed_codes(), ps.snd, rs, ph.fresh), rr);
-    let bs = sim(call, calls, blocks, lower, act, g, f.sig, TRet(rs.ids), λ (_: List<Var>) => True, ps.snd, rs.next, lv, cong_fn(λ (ff: Func) => ff.sig, fg), ph.placed,
+    let bs = sim(call, calls, blocks, fuel, lower, act, g, f.sig, TRet(rs.ids), λ (_: List<Var>) => True, ps.snd, rs.next, lv, cong_fn(λ (ff: Func) => ff.sig, fg), ph.placed,
         place_fuel(f), f.body, PEnv(f.sig.params.len(), ps.fst), rs.next, o, sg.proof.left, inj, m, Config(l, hb, io), er.proof.right.left, Nat::le_refl(rs.next), avoids,
         bs_entry_shape(tys, strs, f.sig, 0, ps, ph.many), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-        rets_true(f.body), a, ran, fuel);
+        rets_true(f.body), a, ran);
     let c2 = bs.witness;
     j(sg.proof.right, λ q _ => RoutineGoal(tys, strs, f.sig, q, blocks, calls, fuel, args, hb, io, inj, h, a), match bs.proof.right {
         Inl(rc) => {
@@ -2034,7 +2035,7 @@ theorem routine_straight(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, 
 theorem routine_loop(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
     f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), jumps: body_jumps(f.body) = True,
     nk: loop_kept(f) = None, blocks: Blocks, calls: Calls(), k: Nat,
-    lower: (k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
     wl: WritesLent(tys, inj, blocks, f.sig.params, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -2299,7 +2300,7 @@ fn LoopResultK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat 
 }
 
 fn LoopClaimK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, k: Nat) → Type {
-    ((k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls)) →
+    ((k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1)) →
     (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) → (args: List<x86_64_call_contract::Value>) →
     HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, f.sig.params, vs) →
     (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, f.sig.params) →
@@ -2318,7 +2319,7 @@ fn PassEndsK(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
 }
 
 theorem pass_body_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, sim: SimAll(tys, strs, fns, prim, how), fg: fns(g) = f, placed: f.sig.params.all_bit(λ (p: Param) => p.placed()) = True, kf: KeptFacts(f, ks), k: Nat,
-    lower: CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls),
+    lower: Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k), blocks, calls, k),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs), wl: WritesLent(tys, inj, blocks, f.sig.params, vs),
     ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -2351,14 +2352,14 @@ theorem pass_body_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
                 (((reach_exits(f.body, Nil) = True) ∧ JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)) ∨
                     YieldEnd(tys, strs, blocks, Act(Value::lent(tys, f.sig.params, vs), h.len()), λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, inj, h, pr.witness,
                         lp.orr.next, lp.o.frames, lp.o.next, a, c2)))) =
-        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
+        sim(Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower, Act(Value::lent(tys, f.sig.params, vs), h.len()), g, f.sig,
             loop_tail(lp.qs, lp.qr, lp.nx), rpk(f.sig.results.len(), ks), lp.qr.next, lp.nx.next + 1,
             leave_in_loop(lp.qs, lp.qr, lp.nx, fresh_all_ascend(tys, strs, f.sig.params.map(λ p => p.code) ++ loop_rcodes(f), lp.qr.next, lp.nx, lp.nx_eq), rn),
             cong_fn(λ (ff: Func) => ff.sig, fg), placed, place_fuel(f), f.body,
             PEnv(f.sig.params.len(), lp.qs.fst), lp.orr.next, lp.o, lp.go, inj, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io), Config(pr.witness, hb, io),
             pr.proof.right, le_hi, avoids, bs_entry_shape(tys, strs, f.sig, lp.zr.next, lp.qs, lp.qs_eq),
             λ (_: List<Cell(tys)>) (_: Mach(tys)) => level2::Stuck, λ (_: List<Cell(tys)>) (m2: Mach(tys)) => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-            kf.rets, a, ran, k);
+            kf.rets, a, ran);
     Exists(pr.witness, ⟨pr.proof.left, Exists(bs.witness, ⟨bs.proof.left, match bs.proof.right {
         Inl(rc) => Inl(rc.right),
         Inr(rest) => match rest { Inl(jc) => Inr(jc.right), Inr(ye) => absurd(ye.ran) },
@@ -2368,7 +2369,7 @@ theorem pass_body_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
 theorem pass_jump_k(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, w: body::Callees(tys), prim0: Nat → Bool, f: Func, ks: List<Nat>, g: Nat, blocks: Blocks, calls: Calls(), ps: Pair<List<PSlot>, Nat>, r: Routine, lp: LoopPlaced(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r), nx1, nx2: Ids, fg: fns(g) = f, np: prim0(g) = False, nf: NxFacts(tys, stage_cx(tys, strs, fns, prim, how), f, ps, r, lp, nx1, nx2), k: Nat, args, rz: List<x86_64_call_contract::Value>, hb: x86_64_memory_contract::Heap, io: Io,
     inj: Nat → Nat, h: level2::Heap(tys), a: level2::Answer(tys), l: Locals, pl: pass_locals(PSlot::ids_of(lp.qs.fst) ++ lp.qr.ids, args ++ rz) = Some(l), c2: Config,
     run2: bytes_level::Body::run(lp.o.code, blocks, calls, k, Config(l, hb, io)) = x86_64_call_contract::Done(c2),
-    lower: (k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     ih: (k1: Nat) → Succ(k1) = k → LoopClaimK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k1),
     je: JumpEnd(tys, strs, fns, Run::calls(tys, strs, fns, w, prim0, k), blocks, g, loop_tail(lp.qs, lp.qr, lp.nx), inj, h, a, c2)): LoopResultK(tys, strs, fns, prim, how, w, prim0, f, ks, g, blocks, calls, ps, r, lp, nx1, nx2, k, args, rz, hb, io, inj, h, a)
 {
@@ -2582,7 +2583,7 @@ theorem many_len(tys: Nat → Type, strs: Strs(tys), cs: List<Param>): (n: Nat) 
 theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
     f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), jumps: body_jumps(f.body) = True,
     ks: List<Nat>, kp: loop_kept(f) = Some(ks), blocks: Blocks, calls: Calls(), k: Nat,
-    lower: (k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
     wl: WritesLent(tys, inj, blocks, f.sig.params, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -2692,7 +2693,7 @@ theorem routine_kept(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
 // with the answers related.
 theorem routine_sound(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, sim: SimAll(tys, strs, fns, prim, how), w: body::Callees(tys), prim0: Nat → Bool,
     f: Func, g: Nat, fg: fns(g) = f, np: prim0(g) = False, r: Routine, pl: f.place(tys, stage_cx(tys, strs, fns, prim, how)) = Some(r), blocks: Blocks, calls: Calls(), k: Nat,
-    lower: (k1: Nat) → k1 <= k → CallsLower(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls),
+    lower: (k1: Nat) → k1 <= k → Lowers(tys, strs, fns, prim, how, Run::calls(tys, strs, fns, w, prim0, k1), blocks, calls, k1),
     vs: List<level2::Value(tys)>, h: level2::Heap(tys), io: Io, inj: Nat → Nat, hb: x86_64_memory_contract::Heap, args: List<x86_64_call_contract::Value>,
     hi: HeapInjects(tys, strs, inj, h, hb), low: values_lower(tys, strs, inj, h, vs) = Some(args), fit: ArgsFit(tys, strs, h, vs),
     wl: WritesLent(tys, inj, blocks, f.sig.params, vs), ds: List<Dyn(tys)>, ra: Value::ReadAll(tys, strs, h, h.len(), vs, ds), cod: Dyn::Coded(tys, ds, f.sig.params),
@@ -2700,7 +2701,7 @@ theorem routine_sound(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
     RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a)
 {
     match bj: body_jumps(f.body) as λ _ => RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a) {
-        False => routine_straight(tys, strs, fns, prim, how, sim, f, r, pl, bj, g, fg, Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, lower(k, Nat::le_refl(k)), k,
+        False => routine_straight(tys, strs, fns, prim, how, sim, f, r, pl, bj, g, fg, Run::calls(tys, strs, fns, w, prim0, k), calls, blocks, k, lower(k, Nat::le_refl(k)),
             vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),
         True => match kp: loop_kept(f) as λ _ => RoutineGoal(tys, strs, f.sig, r, blocks, calls, k, args, hb, io, inj, h, a) {
             None => routine_loop(tys, strs, fns, prim, how, sim, w, prim0, f, g, fg, np, r, pl, bj, kp, blocks, calls, k, lower, vs, h, io, inj, hb, args, hi, low, fit, wl, ds, ra, cod, a, ran),

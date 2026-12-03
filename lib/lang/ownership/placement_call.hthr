@@ -1781,7 +1781,7 @@ fn CallGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(
 // `place` then emits for it (`call_tail`).
 theorem call_out(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks,
     g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut, cp: CallPlaced(tys, prim, how, (fns(g)).sig, g, xs, n, e, next, o, strs),
-    cl: CallsLower(tys, strs, fns, prim, how, call, blocks, calls), act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)):
+    cl: CallLowerAt(tys, strs, fns, call, blocks, calls, g), act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)):
     CallOut(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd)
 {
         let sig = (fns(g)).sig;
@@ -1798,7 +1798,7 @@ match el: Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env
                 match ec: call(g, vs, m.heap, m.io) {
                     Done(a) => {
                         have ec2: (call(g, vals, m.heap, m.io) = level2::Done(a)) = j(li.left, λ v _ => call(g, v, m.heap, m.io) = level2::Done(a), ec);
-                        let clr = cl(g, cp.np, vals, m.heap, m.io, inj, c.memory, ao.args, rel.injects, ao.lowers,
+                        let clr = cl(vals, m.heap, m.io, inj, c.memory, ao.args, rel.injects, ao.lowers,
                             args_fit(tys, strs, inj, m.heap, c.memory, rel.injects, m.env, sig.params, xs, cp.passed, c.locals, ao),
                             writes_lent(tys, strs, inj, blocks, act, m.heap, c.memory, rel.injects, m.env, sig.params, xs, cp.passed, c.locals, ao, li.right, rel.writes),
                             ao.ds, ao.read_all, ao.coded, a, ec2);
@@ -1831,7 +1831,7 @@ theorem stage_call(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
     λ g xs n e next o hp plain cl act inj m c rel => {
         let cp = call_placed(tys, strs, fns, prim, how, g, xs, n, e, next, o, hp);
         let o2 = SOut(bytes_level::Call(g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst)), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd);
-        let goal = call_out(tys, strs, fns, prim, how, call, calls, blocks, g, xs, n, e, next, o, cp, cl, act, inj, m, c, rel);
+        let goal = call_out(tys, strs, fns, prim, how, call, calls, blocks, g, xs, n, e, next, o, cp, cl(g, cp.np, plain), act, inj, m, c, rel);
         let goal2: CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, o2) = goal;
         j(sym(cp.plain(plain)), λ q _ => CallGoal(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, q), goal2)
     }

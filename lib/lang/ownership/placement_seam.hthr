@@ -222,9 +222,11 @@ fn ran_lowers(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h:
 }
 
 // `placement_sound`'s type: a placed program's run tracks level 2's, from
-// related inputs, at one fuel more.
+// related inputs, at one fuel more, entered at a function with no loop (a
+// loop function's code is inlined at each of its calls, its own routine a
+// stub: `place_all`).
 fn PlacementSound(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, w: Callees(tys), prim: Nat → Bool, placed: Program) → Type {
-    (n, g: Nat) → g < fs.len() → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
+    (n, g: Nat) → g < fs.len() → prim(g) = False → body_jumps((funcs_at(fs)(g)).body) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
         (args: List<x86_64_call_contract::Value>) → (blocks: Blocks) →
         HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) → WritesLent(tys, inj, blocks, (funcs_at(fs)(g)).sig.params, vs) →
         (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (funcs_at(fs)(g)).sig.params) →
@@ -267,14 +269,15 @@ fn placed_peak(placed: Program, blocks: Blocks) → Nat → Nat → List<x86_64_
 
 // What the code performs from an entry with its room by routine
 // (`routine_rooms`, a table by routine alone), at bytes fuel `m`, for every
-// level-2 input it stands for: where `m` is one past a fuel at which the
-// function's measure is met, the code returns an answer whose words lower
+// level-2 input it stands for, entered at a function with no loop (a loop
+// function's code runs inlined in its callers): where `m` is one past a
+// fuel at which the function's measure is met, the code returns an answer whose words lower
 // values reading as the source function's and whose heap injects level 2's,
 // or it stops spent where the run's room by depth (`stop_rooms`) is not
 // there (`Site::OutOfRoom`, §17.9).
 fn EndClause<M>(tys: Nat → Type, p: verdict::Prog(tys), placed: Program, site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, blocks: Blocks) →
     Nat → List<x86_64_call_contract::Value> → x86_64_memory_contract::Heap → Io → MachineState<M> → Nat → BitVec(64) → Type {
-    λ g args hb io s i ret => routine_rooms(placed.routines)(g) <= i → (m: Nat) → io.Answerable() →
+    λ g args hb io s i ret => routine_rooms(placed.routines)(g) <= i → (m: Nat) → io.Answerable() → body_jumps((p.fns(g)).body) = False →
         (n: Nat) → m = n + 1 → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (ds: List<Dyn(tys)>) → (inj: Nat → Nat) →
         Value::ReadAll(tys, p.strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) → Lendable(tys, p.strs, (p.fns(g)).sig.params, h, vs) →
         HeapInjects(tys, p.strs, inj, h, hb) → values_lower(tys, p.strs, inj, h, vs) = Some(args) → WritesLent(tys, inj, blocks, (p.fns(g)).sig.params, vs) →
@@ -367,7 +370,7 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
     };
     let tracks = lower_program_tracks<M>(placed, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks);
     let site = Site<M>(fetch, data, program, last, origin);
-    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable n em vs h ds inj ra cod pre lend injh low wr nd
+    λ loan lent f below args heap io s here resident i rsp inside passed high injected ret saved floor roomy m answerable bj n em vs h ds inj ra cod pre lend injh low wr nd
         hn le => {
         let esc = site.OutOfRoom(stack, stop_rooms(placed.routines), placed_peak(placed, blocks), placed_meaning(placed, blocks), f, args, heap, io, i, m);
         let t = tracks(loan, lent, f, below, args, heap, io, s, here, resident, i, rsp, inside, passed, high, injected, ret, saved, floor, roomy, m, answerable);
@@ -381,7 +384,7 @@ theorem end_to_end_at<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), pr
         let done = sa.right.right.left(a, ex.proof);
         let lens = place_len(tys, strs, prim, fs, placed, hplace);
         let glt: (f < fs.len()) = { omega };
-        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, vs, h, io, inj, heap, args, blocks, injh, low, lend.live, wr, ds, ra, cod);
+        let ps = psa(sl, laid, fs, placed, hplace, n, f, glt, (pc.right.right(f)).left, bj, vs, h, io, inj, heap, args, blocks, injh, low, lend.live, wr, ds, ra, cod);
         let ps2 = j(ex.proof, λ r _ => ran_lowers(tys, strs, (funcs_at(fs)(f)).sig, inj, h, r, bytes_level::run(placed, blocks, n + 1, f, args, heap, io)), ps);
         let a2 = ps2.witness;
         let t1 = j(em, λ x _ => site.Tracked(stack, spans, s, i, ret, io, m, bytes_level::run(placed, blocks, x, f, args, heap, io), esc), t);
@@ -559,9 +562,14 @@ fn Func::fragment(self fn_: Func, tys: Nat → Type, strs: Strs(tys), sigs: Nat 
 // program all of whose functions are, is placed. A call in the fragment is
 // to one of the program's functions (`prim_or_past`), and none of them is
 // a primitive (C4: `check` answers a primitive from its signature alone).
+// The calls the fragment leaves out: `place`'s refused ones, and a loop
+// function's (`place` inlines it, which `place_complete` does not yet
+// follow: issues/place-complete-inlined-loops.md).
+fn calls_refused(prim: Nat → Bool, fs: List<Func>) → Nat → Bool { λ g => prim_or_past(prim, fs.len())(g) || body_jumps((funcs_at(fs)(g)).body) }
+
 fn PlaceComplete(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool) → Type {
     (fs: List<Func>) → ((g: Nat) → g < fs.len() → (prim(g) = False) ∧ Exists<Owes>(λ d => check(tys)(strs, λ g2 => (funcs_at(fs)(g2)).sig, prim, λ _ => True, g, funcs_at(fs)(g)) = Some(d)) ∧
-        ((funcs_at(fs)(g)).fragment(tys, strs, λ g2 => (funcs_at(fs)(g2)).sig, prim_or_past(prim, fs.len())) = True)) →
+        ((funcs_at(fs)(g)).fragment(tys, strs, λ g2 => (funcs_at(fs)(g2)).sig, calls_refused(prim, fs)) = True)) →
     Exists<Program>(λ placed => place(tys, strs, prim, fs) = Some(placed))
 }
 
@@ -699,13 +707,19 @@ record AnswerRel(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat,
 // callee `place` places a call to: related arguments and heaps, every block
 // a parameter lent to change reaches writable, a done level-2 call, a done
 // bytes-level call related.
-fn CallsLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, calls: Calls()) → Type {
-    (g: Nat) → prim(g) = False → (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
+fn CallLowerAt(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, calls: Calls(), g: Nat) → Type {
+    (vs: List<level2::Value(tys)>) → (h: level2::Heap(tys)) → (io: Io) → (inj: Nat → Nat) → (hb: x86_64_memory_contract::Heap) →
         (args: List<x86_64_call_contract::Value>) → HeapInjects(tys, strs, inj, h, hb) → values_lower(tys, strs, inj, h, vs) = Some(args) → ArgsFit(tys, strs, h, vs) →
         WritesLent(tys, inj, blocks, (fns(g)).sig.params, vs) →
         (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, h.len(), vs, ds) → Dyn::Coded(tys, ds, (fns(g)).sig.params) →
         (a: level2::Answer(tys)) → call(g, vs, h, io) = level2::Done(a) →
         Exists<x86_64_call_contract::Answer>(λ a2 => (calls(g, args, hb, io) = x86_64_call_contract::Done(a2)) ∧ AnswerRel(tys, strs, (fns(g)).sig, inj, h, a, a2))
+}
+
+// Every call the routines answer as a call (`Callee::Plain`): a loop
+// function's is inlined instead, and its own routine answers nothing.
+fn CallsLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, calls: Calls()) → Type {
+    (g: Nat) → prim(g) = False → how(g) = Plain → CallLowerAt(tys, strs, fns, call, blocks, calls, g)
 }
 
 // A statement `place` emits as a leaf (every kind but a call): level 2

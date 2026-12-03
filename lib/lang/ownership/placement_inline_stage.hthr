@@ -1,0 +1,113 @@
+// A call of a loop function, inlined (placement.hthr's `call_tail` at
+// `Callee::Inline`), against level 2's call: the call's stage
+// (placement_call's `call_out`) at the routine's own run as the callee's
+// answer, then the region in its place (placement_inline's
+// `inline_body_runs`), whose locals agree with the call's below the ids
+// the call bound.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import pair;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_stages;
+import placement_call;
+import placement_inline;
+import bytes_memory;
+import bytes_level;
+import bytes_level_scope;
+import function_ir;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// A routine's run at fuel `fb`, as the answer of whatever callee.
+fn routine_calls(r: Routine, blocks: Blocks, calls: Calls(), fb: Nat) → Calls() {
+    λ (_: Nat) (args: List<x86_64_call_contract::Value>) (hb: x86_64_memory_contract::Heap) (io: Io) => r.call(blocks, calls, fb, args, hb, io)
+}
+
+// Every call inlined: the routine inlined, run at fuel `fb` under the
+// body's calls, answers as level 2's call does.
+fn InlineLower(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, calls: Calls(), fb: Nat) → Type {
+    (g: Nat) → (r: Routine) → prim(g) = False → how(g) = Inline(r) → CallLowerAt(tys, strs, fns, call, blocks, routine_calls(r, blocks, calls, fb), g)
+}
+
+// The calls answered at fuel `fb`: a plain call by the calls themselves,
+// an inlined one by its routine's run.
+fn Lowers(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks, calls: Calls(), fb: Nat) → Type {
+    CallsLower(tys, strs, fns, prim, how, call, blocks, calls) ∧ InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)
+}
+
+// A step's relation kept by a configuration alike below the next id, the
+// next id raised.
+theorem step_to_widen(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, next: Nat, e2: PEnv, next2: Nat, inj2: Nat → Nat,
+    m2: Mach(tys), c2: Config, st: StepTo(tys, strs, blocks, act, inj, m, c, next, e2, next2, inj2, m2, c2), c3: Config, mem: c3.memory = c2.memory, io: c3.io = c2.io,
+    ag: Locals::Agree(c2.locals, c3.locals, next2), next3: Nat, le: next2 <= next3): StepTo(tys, strs, blocks, act, inj, m, c, next, e2, next3, inj2, m2, c3)
+{
+    let r = st.rel;
+    let g1 = st.grows;
+    StepTo(rel := StageRel(injects := j(sym(mem), λ q _ => HeapInjects(tys, strs, inj2, m2.heap, q), r.injects), na := r.na,
+            holds := holds_agree(tys, strs, inj2, m2.heap, c2.locals, c3.locals, next2, ag, e2.vars, r.below, m2.env.args ++ m2.env.locs.rev(), r.holds),
+            io := trans(io, r.io), writes := r.writes, below := below_weaken(e2.vars, next2, next3, r.below, le), good := r.good),
+        agree := Locals::agree_trans(c.locals, c2.locals, c3.locals, next, st.agree, agree_weaken(c2.locals, c3.locals, next, next2, ag, g1)),
+        evolves := st.evolves, grows := omega(g1, le))
+}
+
+fn InlineGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, s: Stmt, m: Mach(tys), c: Config, next: Nat,
+    code: bytes_level::Body, e2: PEnv, next2: Nat, inj: Nat → Nat, fb: Nat) → Type
+{
+    Halts(tys, strs, fns, call, act, s, m) ∨
+        Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s, m, m2) ∧ Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 =>
+            (bytes_level::Body::run(code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, e2, next2, inj2, m2, c2))))
+}
+
+theorem stage_inline(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, fb: Nat,
+    il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb), g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut,
+    hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o), r: Routine, hw: how(g) = Inline(r),
+    act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next)):
+    InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb)
+{
+    let cp = call_placed(tys, strs, fns, prim, how, g, xs, n, e, next, o, hp);
+    let rets = PSlot::returned(cp.rs.fst, cp.ws.fst);
+    let env = e.push_all(cp.rs.fst ++ cp.ws.fst);
+    have t1: ((r.inline(cp.passed, rets, cp.ws.snd)).map(λ (q: Pair<bytes_level::Body, Nat>) => SOut(q.fst, env, q.snd)) = Some(o)) =
+        j(hw, λ h _ => call_tail(h, g, cp.passed, rets, env, cp.ws.snd) = Some(o), cp.tail);
+    let ms = Option::map_split(t1);
+    let pp = ms.witness;
+    let co = call_out(tys, strs, fns, prim, how, call, routine_calls(r, blocks, calls, fb), blocks, g, xs, n, e, next, o, cp, il(g, r, cp.np, hw), act, inj, m, c, rel);
+    have goal: InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, pp.fst, env, pp.snd, inj, fb) = match co {
+        Inl(hl) => Inl(hl),
+        Inr(ex) => {
+            let c2 = ex.proof.right.witness;
+            let inj2 = ex.proof.right.proof.witness;
+            let q = ex.proof.right.proof.proof;
+            let ir = inline_body_runs(r.parameters, r.body, r.results, cp.passed, rets, cp.ws.snd, pp, ms.proof.left, blocks, calls, fb, g, c, c2, q.left);
+            Inr(Exists(ex.witness, ⟨ex.proof.left, Exists(ir.c3, Exists(inj2, ⟨ir.ran,
+                step_to_widen(tys, strs, blocks, act, inj, m, c, next, env, cp.ws.snd, inj2, ex.witness, c2, q.right, ir.c3, ir.memory, ir.io, ir.agree, pp.snd,
+                    r.inline_ge(cp.passed, rets, cp.ws.snd, pp, ms.proof.left))⟩))⟩))
+        },
+    };
+    j(ms.proof.right, λ q _ => InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, q.code, q.env, q.next, inj, fb), goal)
+}
+
+// A refused callee places no call.
+theorem stage_refused(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks, fb: Nat,
+    g: Nat, xs: List<Var>, n: Nat, e: PEnv, next: Nat, o: SOut, hp: (Stmt::Call(g, xs, n)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o), hw: how(g) = Refused,
+    act: Act, inj: Nat → Nat, m: Mach(tys), c: Config): InlineGoal(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb)
+{
+    let cp = call_placed(tys, strs, fns, prim, how, g, xs, n, e, next, o, hp);
+    absurd(j(hw, λ h _ => call_tail(h, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd) = Some(o), cp.tail))
+}
