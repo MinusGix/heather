@@ -653,8 +653,52 @@ fn op_of_name(bn: String) → Option<Prim> {
         True => Some(PAdd),
         False => match str_same(bn, "sub") {
             True => Some(PSub),
-            False => match str_same(bn, "mul") { True => Some(PMul), False => None },
+            False => match str_same(bn, "mul") {
+                True => Some(PMul),
+                // `&`, `|` (designated at `BitVec(n)`) and `bxor`.
+                False => match str_same(bn, "band") {
+                    True => Some(PAnd),
+                    False => match str_same(bn, "bor") {
+                        True => Some(POr),
+                        False => match str_same(bn, "bxor") { True => Some(PXor), False => None },
+                    },
+                },
+            },
         },
+    }
+}
+
+// A word's own operations: a shift or a rotation by a constant amount
+// (`<<`, `>>` zero-filling at `BitVec(n)`, `rotr`, `rotl`), and the
+// complement, which is the xor with a literal of all ones.
+inductive ShiftName { NShl, NShr, NRotr, NRotl, NNot }
+
+fn shift_of_name(bn: String) → Option<ShiftName> {
+    match str_same(bn, "shift_left") {
+        True => Some(NShl),
+        False => match str_same(bn, "shift_right") {
+            True => Some(NShr),
+            False => match str_same(bn, "rotr") {
+                True => Some(NRotr),
+                False => match str_same(bn, "rotl") {
+                    True => Some(NRotl),
+                    False => match str_same(bn, "complement") { True => Some(NNot), False => None },
+                },
+            },
+        },
+    }
+}
+
+// The `Prim` of a shift by `k` of a word of `n` bits. A left rotation is
+// the right one by what is left of the width (`BitVec::rotl_eq_rotr`), so
+// one past the width is refused.
+fn shift_prim(sn: ShiftName, n, k: Nat) → Option<Prim> {
+    match sn {
+        NShl => Some(PShl(k)),
+        NShr => Some(PShr(k)),
+        NRotr => Some(PRotr(k)),
+        NRotl => match k.le_dec(n) { Inl(_) => Some(PRotr(n - k)), Inr(_) => None },
+        NNot => None,
     }
 }
 
@@ -3149,7 +3193,46 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                         })),
                                     _ => fail("`owned`: arithmetic op `" ++ gn ++ "` expects 2 arguments", []),
                                 },
-                                None => match str_same(bn, "len") {
+                                None => match shift_of_name(bn) {
+                                  Some(sn) => match args {
+                                    Cons(ah, Cons(kh, Nil)) => {
+                                        let ok <- nat_of_handle(80, kh);
+                                        match ok {
+                                            None => fail("`owned`: the amount of `" ++ gn ++ "` must be a constant (`x >> 3`); a variable amount is not supported", []),
+                                            Some(k) => {
+                                                let ra <- reflect_expr(f, e, ah);
+                                                match ra.shape {
+                                                    SWord(wd) => match wd {
+                                                        WBits(n) => match shift_prim(sn, n, k) {
+                                                            Some(op) => pure(rv_plain(ra.env.emit(Stmt::Op(op, ra.var, ra.var), ra.shape), Loc(0), ra.shape)),
+                                                            None => fail("`owned`: `" ++ gn ++ "` by more than the word's width", []),
+                                                        },
+                                                        WNat => fail("`owned`: `" ++ gn ++ "` on a natural; shifts and rotations are on fixed-width words", []),
+                                                    },
+                                                    SNamed(_) => fail("`owned`: `" ++ gn ++ "` on a value that is not a word", []),
+                                                }
+                                            },
+                                        }
+                                    },
+                                    Cons(ah, Nil) => match sn {
+                                        NNot => {
+                                            let ra <- reflect_expr(f, e, ah);
+                                            match ra.shape {
+                                                SWord(wd) => match wd {
+                                                    WBits(n) => {
+                                                        let e1 = ra.env.emit(Stmt::Lit(wd, Nat::pow(2, n) - 1), ra.shape);
+                                                        pure(rv_plain(e1.emit(Stmt::Op(PXor, ra.var.shift(1), Loc(0)), ra.shape), Loc(0), ra.shape))
+                                                    },
+                                                    WNat => fail("`owned`: `complement` on a natural", []),
+                                                },
+                                                SNamed(_) => fail("`owned`: `complement` of a value that is not a word", []),
+                                            }
+                                        },
+                                        _ => fail("`owned`: `" ++ gn ++ "` expects a word and an amount", []),
+                                    },
+                                    _ => fail("`owned`: `" ++ gn ++ "` expects a word and an amount", []),
+                                  },
+                                  None => match str_same(bn, "len") {
                                     True => match args {
                                         Cons(xh, Nil) => reflect_expr(f, e, xh).bind(λ rx =>
                                             pure(rv_plain(rx.env.emit(Stmt::Len(Place(rx.var, Nil), WNat), nat_s()), Loc(0), nat_s()))),
@@ -3274,6 +3357,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                         },
                                     },
                                 },
+                                },
                             },
                         },
                       },
@@ -3365,9 +3449,13 @@ fn qk_swin(lo, n: Atom) → Step { SWindow(lo, n) }
 fn qk_place(r: Var, ss: List<Step>) → Place { Place(r, ss) }
 def qk_mread: Mode = Reading;
 def qk_mwrite: Mode = Writing;
-def qk_padd: Prim = PAdd;
-def qk_psub: Prim = PSub;
-def qk_pmul: Prim = PMul;
+// A `Prim` by its number (`prim_code`) and its amount, one reference for
+// all of them.
+fn qk_prim(code, k: Nat) → Prim {
+    match code { Zero => PAdd, Succ(c1) => match c1 { Zero => PSub, Succ(c2) => match c2 { Zero => PMul, Succ(c3) => match c3 { Zero => PAnd,
+        Succ(c4) => match c4 { Zero => POr, Succ(c5) => match c5 { Zero => PXor, Succ(c6) => match c6 { Zero => PShl(k),
+        Succ(c7) => match c7 { Zero => PShr(k), Succ(_) => PRotr(k) } } } } } } } }
+}
 fn qk_op(op: Prim, a, b: Var) → Stmt { Stmt::Op(op, a, b) }
 fn qk_lit(w: Width, n: Nat) → Stmt { Stmt::Lit(w, n) }
 fn qk_read(p: Place) → Stmt { Stmt::Read(p) }
@@ -3426,9 +3514,7 @@ record QRefs {
     place: GlobalRef,
     mread: GlobalRef,
     mwrite: GlobalRef,
-    padd: GlobalRef,
-    psub: GlobalRef,
-    pmul: GlobalRef,
+    pprim: GlobalRef,
     sop: GlobalRef,
     slit: GlobalRef,
     sread: GlobalRef,
@@ -3502,9 +3588,7 @@ fn load_qrefs() → Tac<QRefs> {
     let place <- need_ref("owned::qk_place");
     let mread <- need_ref("owned::qk_mread");
     let mwrite <- need_ref("owned::qk_mwrite");
-    let padd <- need_ref("owned::qk_padd");
-    let psub <- need_ref("owned::qk_psub");
-    let pmul <- need_ref("owned::qk_pmul");
+    let pprim <- need_ref("owned::qk_prim");
     let sop <- need_ref("owned::qk_op");
     let slit <- need_ref("owned::qk_lit");
     let sread <- need_ref("owned::qk_read");
@@ -3538,7 +3622,7 @@ fn load_qrefs() → Tac<QRefs> {
     let place_prog_ok_r <- need_ref("owned::place_prog_ok");
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
-        sfield, selem, swin, place, mread, mwrite, padd, psub, pmul, sop, slit, sread, swrite, sback, slen,
+        sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
         sview, stake, sfresh, scall, sdeath, tlt, tle, teq, bret, byield, bdo, bjoin, bjump,
         func_t, schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
         bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r))
@@ -3612,7 +3696,11 @@ fn q_place(q: QRefs, p: Place) → Expr {
 
 fn q_mode(q: QRefs, m: Mode) → Expr { match m { Reading => Global(q.mread), Writing => Global(q.mwrite) } }
 
-fn q_prim(q: QRefs, p: Prim) → Expr { match p { PAdd => Global(q.padd), PSub => Global(q.psub), PMul => Global(q.pmul) } }
+fn prim_code(p: Prim) → Nat { match p { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8 } }
+
+fn prim_amount(p: Prim) → Nat { match p { PShl(k) => k, PShr(k) => k, PRotr(k) => k, PAdd => 0, PSub => 0, PMul => 0, PAnd => 0, POr => 0, PXor => 0 } }
+
+fn q_prim(q: QRefs, p: Prim) → Expr { ap2(Global(q.pprim), NatLit(prim_code(p)), NatLit(prim_amount(p))) }
 
 fn q_stmt(q: QRefs, s: Stmt) → Expr {
     match s {

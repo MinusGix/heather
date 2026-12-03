@@ -40,6 +40,7 @@ import placement_sound;
 import omega;
 import list_window;
 import place_complete;
+import owned;
 
 theorem placement_sound_cited(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), prim: Nat → Bool): PlacementSoundAll(tys, strs, w, prim) {
     placement_top::placement_sound(tys, strs, w, prim)
@@ -58,4 +59,23 @@ theorem end_to_end_cited<M>(tys: Nat → Type, strs: Strs(tys), w: Callees(tys),
 
 theorem place_complete_cited(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool): PlaceComplete(tys, strs, prim) {
     place_complete::place_complete(tys, strs, prim)
+}
+
+// The bundled form a client cites (`ProgSpec`, placement_sound.hthr).
+theorem spec_end_to_end_cited<M>(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, prim: Nat → Bool, s: ProgSpec(tys, strs, fs, prim),
+    placed: Program, hplace: place(tys, strs, prim, fs) = Some(placed),
+    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(tys, ProgSpec::prog(tys, strs, fs, prim, s), placed, Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    spec_end_to_end<M>(tys, strs, fs, prim, s, placed, hplace, placement, program, lowered, fetch, data, last, origin, stack, top, spans, blocks)
+}
+
+// `owned fn`'s type schema (`owned::schema_strs`) is a model of shapes, not
+// of data: a list's element read is its default whatever was written, so the
+// schema has no `StrsLaws`, and no `ProgSpec` is to be had at it. A
+// specification of an `owned fn`'s program needs a schema whose sequences
+// and records hold their values (issues/compile-owned-end-to-end-certificate.md).
+theorem owned_schema_unlawful(): ¬StrsLaws(owned::schema_tys(), owned::schema_strs([owned::DList(SWord(WNat))])) {
+    λ laws => Nat::zero_ne_succ(0, (laws(0)).left.get_set(trivial, INat(0), refl, 1))
 }
