@@ -63,7 +63,7 @@ fn limits_while_checking(name: &str, args: &[&str], env: Option<&str>) -> Vec<(S
     let fifo = dir.join("m.hthr");
     assert!(Command::new("mkfifo").arg(&fifo).status().expect("run mkfifo").success());
     let mut command = Command::new(env!("CARGO_BIN_EXE_heather"));
-    command.arg("check").args(args).arg(&fifo)
+    command.current_dir(&dir).arg("check").args(args).arg(&fifo)
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     match env {
         Some(spec) => command.env("HEATHER_LIMITS", spec),

@@ -15,15 +15,42 @@ use heather_kernel::typing;
 use heather_kernel::rc::Rc;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Elaborate checked-in library modules with `export_proofs` enabled, backed by
+/// the shared declaration-verdict cache (`target/decl-cache`), then seal back
+/// to `NoGate`. Elaboration still constructs and records every proof term for
+/// `export()`, while already-verified library declarations skip redundant
+/// kernel-gate rechecks across runs.
+fn elab_for_export(modules: &[loader::Module]) -> Elaborator {
+    let root = repo_root();
+    let decl_cache = heather_cache::shared_store(&root, heather_cache::DECL_CACHE);
+    let (cache, rejected) = heather_cache::Cache::open(decl_cache.clone());
+    if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+        eprintln!("decl-cache: {msg}");
+    }
+    let cache = Arc::new(cache);
+    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
+    e.set_gate(Arc::clone(&cache) as Arc<dyn heather_elab::gate::KernelGate>);
+    for m in modules {
+        e.elab_module_source(&m.name, &m.src).unwrap_or_else(|err| panic!("{}: {err}", m.name));
+    }
+    e.set_gate(Arc::new(heather_elab::gate::NoGate));
+    if let Err(err) = cache.save() {
+        eprintln!("decl-cache: could not write {}: {err}", decl_cache.display());
+    }
+    e
+}
 
 #[test]
 fn std_list_closure_exports() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/std");
-    let modules = loader::load(&root.join("data/list.hthr"), &[PathBuf::from(&root)]).map_err(|e| e.msg).expect("load");
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    for m in &modules {
-        e.elab_module_source(&m.name, &m.src).unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
+    let root = repo_root().join("lib/std");
+    let modules = loader::load(&root.join("data/list.hthr"), &[root]).map_err(|e| e.msg).expect("load");
+    let e = elab_for_export(&modules);
     let decls = export(&Source {
         psi: e.psi(),
         proof: &|abs| e.export_proof(abs).cloned(),
@@ -77,14 +104,11 @@ fn std_list_closure_exports() {
 /// since what they justify is an optimisation in Heather's own kernel.
 #[test]
 fn kernel_model_exports() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let root = repo_root().join("lib");
     let modules = loader::load(&root.join("kernel_model/kernel_runs.hthr"), &[root.join("std")])
         .map_err(|e| e.msg)
         .expect("load");
-    let mut e = Elaborator::with_prelude_for_export().expect("prelude");
-    for m in &modules {
-        e.elab_module_source(&m.name, &m.src).unwrap_or_else(|err| panic!("{}: {err}", m.name));
-    }
+    let e = elab_for_export(&modules);
     let decls = export(&Source {
         psi: e.psi(),
         proof: &|abs| e.export_proof(abs).cloned(),
