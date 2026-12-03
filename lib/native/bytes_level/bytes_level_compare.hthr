@@ -574,7 +574,7 @@ fn Body::dup(self body: Body, used: List<Nat>) → List<Nat> {
         Call(_, _, results) => dup_ids(used, typed_ids(results), 2),
         Loop(_, parameters, inner, _, _, outputs) => match fresh_ids([], typed_ids(parameters)) {
             None => dup_ids([], typed_ids(parameters), 1),
-            Some(start) => match inner.fresh(start) { None => inner.dup(start), Some(inside) => dup_ids(used ++ inside, typed_ids(outputs), 1) },
+            Some(start) => match inner.fresh(start) { None => inner.dup(start), Some(inside) => dup_ids(inside ++ used, typed_ids(outputs), 1) },
         },
         Sys(_) => [],
         Exit(_) => [],
