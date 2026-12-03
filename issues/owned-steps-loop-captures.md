@@ -1,6 +1,6 @@
 ---
 title: owned fn: a words-only loop cannot read an earlier lifted loop's result
-status: open
+status: closed
 labels: [ownership,loops,reflector]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -32,3 +32,7 @@ so it is unaffected.
 
 Wanted: `Loop::steps` loops capture the outer values they read (the
 loop's free terms, reflected once outside) as lifted loops do.
+
+## Log
+
+- 2026-12-03: Fixed in owned.hthr's `reflect_steps_call`. A loop over words now captures the plain locals in scope and the plain values already reflected (memo entries, state aliases), not only the word parameters (`steps_caps`). The loop calls its step reads from outside, and the fields read of them (`.a(seqk#loop1_run(…))`, the surface's `let` substituted in), are reflected before it where their locals are in scope (`free_loops`, `hoist_loops`); a plain one is remembered under its spelling (`fv:` memo, `outer_value`). Captures the body never reads are dropped by the world erasure's renumbering (`steps_unused`, `erase_body`), so a capture costs no state word unless used. `render` also now spells a λ's or an arm's binders by depth, so a `Loop::steps` call's memo key matches across reads (before, each read re-reflected the loop). `seqK` above compiles and answers 8 for n = 4; wc_c (filters.hthr) uses it.
