@@ -766,37 +766,63 @@ fn body_past(t: Nat, b: bytes_level::Body) → Nat {
 
 // What inlining a loop routine at a call takes of it: its body a leaf of
 // zero words then one loop whose inputs are its parameters and those
-// zeros (`Func::place`'s shape for a function with a `Jump`), the ids none
-// twice, every result among the loop's outputs; the call's arguments and
-// results of the routine's kinds, below `next` and its results none twice.
-fn Routine::inlines(self r: Routine, zn: List<Nat>, ins, outs, passed, rets: List<Typed>, next: Nat) → Bool {
-    typed_same(ins, r.parameters ++ zn.map(word_id)) && Nat::distinct(typed_ids(r.parameters) ++ zn) && Nat::distinct(typed_ids(outs)) &&
-        Nat::distinct(typed_ids(r.results)) && r.results.all_bit(λ (t: Typed) => outs.any_bit(λ (o: Typed) => o.id.same(t.id) && o.kind.same(t.kind))) &&
-        kinds_alike(passed, r.parameters) && passed.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) &&
-        kinds_alike(rets, r.results) && rets.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) && Nat::distinct(typed_ids(rets))
+// zeros (`Func::place`'s shape for a function with a `Jump`), the
+// parameters and zeros none twice, the outputs none twice; the call's
+// arguments below `next`, its results none twice.
+fn inlines(params: List<Typed>, zn: List<Nat>, ins, outs, passed, rets: List<Typed>, next: Nat) → Bool {
+    typed_same(ins, params ++ zn.map(word_id)) && Nat::distinct(typed_ids(params) ++ zn) && Nat::distinct(typed_ids(outs)) &&
+        passed.all_bit(λ (t: Typed) => Succ(t.id).leb(next)) && Nat::distinct(typed_ids(rets))
 }
 
-// A loop routine inlined at a call of it from `passed` into `rets`: its
+// Each result the routine answers, by its place: the output of its id, of
+// its kind, routed at that output's place into the call's result there.
+fn kind_at(o: Option<Typed>, k: ValueKind) → Bool { match o { None => False, Some(ou) => ou.kind.same(k) } }
+
+fn typed_at(o: Option<Typed>, rt: Typed) → Bool { match o { None => False, Some(gt) => gt.id.same(rt.id) && gt.kind.same(rt.kind) } }
+
+fn route_at(outs, got: List<Typed>, t, rt: Typed, at: Option<Nat>) → Bool {
+    match at { None => False, Some(i) => kind_at(outs.nth(i), t.kind) && typed_at(got.nth(i), rt) }
+}
+
+fn routes(outs, res, rets, got: List<Typed>) → Bool {
+    match res {
+        Nil => match rets { Nil => True, Cons(_, _) => False },
+        Cons(t, tr) => match rets { Nil => False, Cons(rt, rr) => route_at(outs, got, t, rt, index_of_id(outs, t.id)) && routes(outs, tr, rr, got) },
+    }
+}
+
+// The outputs the region binds, checked as built: the loop's kinds, none
+// twice, every one below `next` a result of the call, and each answered
+// result routed (`routes`).
+fn outs_ok(outs, res, rets, got: List<Typed>, next: Nat) → Bool {
+    kinds_alike(got, outs) && Nat::distinct(typed_ids(got)) &&
+        got.all_bit(λ (t: Typed) => next.leb(t.id) || typed_ids(rets).any_bit(λ (y: Nat) => y.same(t.id))) && routes(outs, res, rets, got)
+}
+
+// A loop routine's body inlined at a call from `passed` into `rets`: its
 // zeros into fresh words from `next`, its loop from the arguments and those
 // zeros, unchanged within (a loop's pass binds its own parameters afresh:
 // nothing of the caller's ids reaches it), its outputs into the call's
 // results where the routine answers them and fresh ids past the zeros
 // elsewhere (`outs_into`). The code and the next fresh id.
-fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
-    match r.body {
+fn inline_body(params: List<Typed>, body: bytes_level::Body, res, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
+    match body {
         bytes_level::Seq(first, second) => match first {
             Leaf(zs) => match second {
                 bytes_level::Loop(ins, lps, inner, exit, nx, outs) => match zero_ids(zs) {
                     None => None,
-                    Some(zn) => match r.inlines(zn, ins, outs, passed, rets, next) {
+                    Some(zn) => match inlines(params, zn, ins, outs, passed, rets, next) {
                         False => None,
                         True => {
                             // Past the loop's own ids, which its pass binds in
                             // the caller's scope too.
                             let base = body_past(past_ids(next, lps), inner);
                             let zw = words_from(base, zn.len());
-                            let o = outs_into(outs, r.results, rets, base + zn.len());
-                            zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst)), o.snd))
+                            let o = outs_into(outs, res, rets, base + zn.len());
+                            match outs_ok(outs, res, rets, o.fst, next) {
+                                False => None,
+                                True => zeros(zw).map(λ (is: List<Instr>) => Pair(bytes_level::Seq(leaf(is), bytes_level::Loop(passed ++ zw, lps, inner, exit, nx, o.fst)), o.snd)),
+                            }
                         },
                     },
                 },
@@ -806,6 +832,10 @@ fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Op
         },
         _ => None,
     }
+}
+
+fn Routine::inline(self r: Routine, passed, rets: List<Typed>, next: Nat) → Option<Pair<bytes_level::Body, Nat>> {
+    inline_body(r.parameters, r.body, r.results, passed, rets, next)
 }
 
 // A call's code once its arguments and results are placed: a call of the
