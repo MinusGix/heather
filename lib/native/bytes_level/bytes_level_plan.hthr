@@ -84,13 +84,11 @@
 // `Program::plan_refusal`, and why the lowering refuses a plan by
 // `Program::refusal` (bytes_level_refusal.hthr).
 //
-// What the planner cannot do (issues/bytes-level-planner-limits.md): spill
-// inside a branch's arm or a loop's pass (those are planned in registers
-// alone, what they read reloaded before them); grow a frame past eight
-// slots, the call saves' and the frame slots' together
-// (`Routine::slot_cap`); and close a loop whose next words are a cycle of
-// its own state words, which needs a move the sequential close does not
-// make.
+// What the planner cannot do (issues/bytes-level-planner-limits.md): grow a
+// frame past eight slots, the call saves' and the frame slots' together
+// (`Routine::slot_cap`), which needs the disp32 stack forms. A loop whose
+// next words are a cycle of its state words closes through a spare
+// register (`File::move_safe`), with no help from the planner.
 //
 // Liveness is by id: an id is read later where any construct still to be
 // lowered reads it (ids are bound once along a path: `Body::fresh`).
