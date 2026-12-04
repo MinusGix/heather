@@ -41,3 +41,4 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 
 ## Log
 - 2026-12-04: Created from the 3-program stress test (`uf_union` compiled/certified/ran in 437 B; `sort_u64` and `lex_tokens` uncovered the nested-loop `&mut` view bug, inner-loop termination opacity, and silent `place_program` refusal).
+- 2026-12-04: Behavioral proof stress test 1 (union-find) recorded in [[owned-behavioral-proof-ergonomics]]: no-axiom proofs in lib/_tests/lang/ownership/owned_union_find_tests.hthr; new sub-issues [[owned-loop-invariant-facts]], [[induct-grind-functional-induction]], [[word-guard-proof-gaps]].
