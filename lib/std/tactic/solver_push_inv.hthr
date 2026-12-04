@@ -360,14 +360,50 @@ fn is_proof_field(t: Handle) → Tac<Bool> {
     }))
 }
 
+// Which of a constructor's `n` fields a later field's type mentions: its
+// type `(f_0: T_0) → (f_1: T_1) → …` opened one binder at a time, each
+// binder's `dependent`. `None` where the type is not such a telescope.
+fn field_deps(n: Nat, t: Handle) → Tac<Option<List<Bool>>> {
+    match n {
+        Zero => pure(Some([])),
+        Succ(k) => whnf_or(t).bind(λ w => view(w).bind(λ v => match v {
+            HPi(_) => open(w, "f").bind(λ oc => match oc {
+                Refused(_) => pure(None),
+                Accepted(op) => field_deps(k, op.body).bind(λ rest => match rest {
+                    None => pure(None),
+                    Some(ds) => pure(Some(Cons(op.dependent, ds))),
+                }),
+            }),
+            _ => pure(None),
+        })),
+    }
+}
+
+fn ctor_field_deps(cf: Handle, n: Nat) → Tac<Option<List<Bool>>> {
+    infer(Hd(cf)).bind(λ cty => match cty {
+        Accepted(t) => field_deps(n, t),
+        Refused(_) => pure(None),
+    })
+}
+
 record RecField { hole: Handle, ty: Handle, proof: Bool }
 
-fn rec_fields(hs: List<Handle>, acc: List<RecField>) → Tac<List<RecField>> {
+// A field is a witness, given a hole solved from the context, when a later
+// field's type mentions it (`deps`) and it is not itself a proposition the
+// solver proves; every other field (an equation, a connective, a domain
+// invariant record like `InvAt(h, w)`) is an obligation proved once the
+// witnesses are solved. Without `deps`, by the field type's head alone.
+fn rec_fields(hs: List<Handle>, deps: Option<List<Bool>>, acc: List<RecField>) → Tac<List<RecField>> {
+    let dep_here: Option<Bool> = match deps { Some(Cons(d, _)) => Some(d), _ => None };
+    let deps_rest: Option<List<Bool>> = match deps { Some(Cons(_, ds)) => Some(ds), _ => None };
     match hs {
         Nil => pure(acc.rev()),
         Cons(h, rest) => infer(Hd(h)).bind(λ ic => match ic {
-            Refused(_) => rec_fields(rest, acc),
-            Accepted(t) => is_proof_field(t).bind(λ p => rec_fields(rest, Cons(RecField(h, t, p), acc))),
+            Refused(_) => rec_fields(rest, deps_rest, acc),
+            Accepted(t) => match dep_here {
+                Some(False) => rec_fields(rest, deps_rest, Cons(RecField(h, t, True), acc)),
+                _ => is_proof_field(t).bind(λ p => rec_fields(rest, deps_rest, Cons(RecField(h, t, p), acc))),
+            },
         }),
     }
 }
@@ -409,9 +445,9 @@ fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<
     ctors(w).bind(λ c => match c {
         Accepted(Cons(ci, Nil)) => match ci.ctor {
             None => fallback,
-            Some(cf) => mark().bind(λ m => holes(Hd(cf), ci.fields.len()).bind(λ hc => match hc {
+            Some(cf) => ctor_field_deps(cf, ci.fields.len()).bind(λ deps => mark().bind(λ m => holes(Hd(cf), ci.fields.len()).bind(λ hc => match hc {
                 Refused(_) => fallback,
-                Accepted(hs) => rec_fields(hs, []).bind(λ fs => rec_leaves(fs).bind(λ leaves =>
+                Accepted(hs) => rec_fields(hs, deps, []).bind(λ fs => rec_leaves(fs).bind(λ leaves =>
                     equation_cands(locals_exprs(locals) ++ hints, []).bind(λ cands =>
                         match_leaves(leaves, cands).bind(λ _ =>
                             all_hole_free(fs.filter(λ f => !f.proof).map(λ f => f.hole)).bind(λ found => match found {
@@ -421,7 +457,7 @@ fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<
                                     Cons(_, _) => restore(m).bind(λ _ => fail("push_inv: failed on " ++ join_names(ra.failed), ra.notes)),
                                 }),
                             }))))),
-            })),
+            }))),
         },
         _ => fallback,
     })

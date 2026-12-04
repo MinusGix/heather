@@ -3738,11 +3738,28 @@ impl Host<'_> {
                 }
             }
             // No occurrence is the constant function, as for a local `h`
-            // does not mention.
+            // does not mention; but not for a field read of a local `h`
+            // still mentions: `h` holds the field in some spelling the
+            // abstraction did not see (a constructor's encoding around its
+            // payload), and the constant function would silently state a
+            // motive that does not bind it, which a caller learns of only
+            // when a later step fails to unify
+            // (issues/abstract-field-of-encoded-ctor-constant-motive.md).
             let body = match wrapped.abstract_local(&pat) {
                 Some(Type::El { tm, .. }) => (*tm).clone(),
                 Some(_) => unreachable!("abstraction keeps the wrapper"),
-                None => term.shift_local(1),
+                None => {
+                    if let Some(k) = projection_root(&pat)
+                        && !matches!(pat, Term::Var(_))
+                        && (Type::El { level: level.clone(), tm: Rc::new(term.clone()) }).mentions_local(&Term::Var(LocalVar(k)))
+                    {
+                        return Err(Fault::Ill(format!(
+                            "`{}` is a field read of a local the term mentions, but no occurrence of the field was found to abstract",
+                            self.shown_tm(run, at, &pat)
+                        )));
+                    }
+                    term.shift_local(1)
+                }
             };
             let cod = ty.abstract_local(&pat).unwrap_or_else(|| ty.shift_local(1));
             let lam = Term::Lam { dom_level: r.level.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(body) };
