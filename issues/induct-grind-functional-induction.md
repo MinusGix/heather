@@ -1,6 +1,6 @@
 ---
 title: induct_grind does not try functional induction, so an owned fn's lifted loop (f::run) is out of its reach
-status: open
+status: closed
 labels: [tactics,proofs,ownership,ergonomics]
 area: tactics
 milestone: [lang-proof-modularity]
@@ -27,3 +27,7 @@ theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len
 
 ## Done when
 `run_len` above is `by induct_grind()`, and a probe pins an `ih` with a premise (the invariant) being discharged inside an arm.
+
+## Log
+
+- 2026-12-04: Implemented: induct_grind collects calls of functions with a functional induction principle (f::induct, lifted loops included) whose varying arguments are distinct locals, and tries induct f(x̄) at each (first when a candidate varies a non-inductible argument such as a u64 fuel). Each arm is carried along its case equation (induct_along), its IHs' premises are discharged by the leaf from the arm's facts, and the IHs go to cs_grind_with as lemmas. The native Congruence core now restates a goal at the deepest enclosed scope among its facts (a premise read off an IH lives at the IH's scope, before the reverted invariants). run_len is by induct_grind() (0.4 s); run_len_at pins a premised IH discharged inside an arm (0.4 s). Design: docs/tactics/blackboard-solvers-design.md §3.1a.

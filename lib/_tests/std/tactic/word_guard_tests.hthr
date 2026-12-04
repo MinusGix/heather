@@ -1,0 +1,60 @@
+// Word guards beside word propositions (issues/word-guard-proof-gaps.md): an
+// owned fn's tests are `unsigned_lt_bit` / `unsigned_le_bit` / `eq_bit`
+// guards, and the proofs about it state `x < q` on words.
+// Tests, not library: nothing imports this module.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import tactics;
+
+fn par(p: List<u64>, x: u64) → u64 { p.nth(x.toNat()).unwrap_or(0) }
+
+// 1. A guard as a goal, from the propositions: `bv_omega` reads `&&`, `||`
+// and `!` through their laws and each test from the values.
+theorem guard_and_true(p: List<u64>, n, y: u64, lt: y < par(p, y), bn: par(p, y) < n):
+    (y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n)) = True { bv_omega }
+theorem guard_and_false(p: List<u64>, n, y: u64, fixed: par(p, y) = y):
+    (y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n)) = False { bv_omega }
+// The constructor on the left.
+theorem guard_and_false_flipped(p: List<u64>, n, y: u64, fixed: par(p, y) = y):
+    False = (y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n)) { bv_omega }
+theorem guard_or_true(a, b, c: u64, h: b < c): (a.unsigned_lt_bit(a) || b.unsigned_lt_bit(c)) = True { bv_omega }
+theorem guard_or_false(a, b: u64, h: a <= b): (b.unsigned_lt_bit(a) || b.eq_bit(a) && !a.eq_bit(b)) = False { bv_omega }
+theorem guard_not(a, b: u64, h: a < b): (!b.unsigned_le_bit(a)) = True { bv_omega }
+theorem guard_eq_bit(a, b: u64, h: a.toNat() = b.toNat()): a.eq_bit(b) = True { bv_omega }
+theorem guard_ne_bit(a, b: u64, h: a < b): a.eq_bit(b) = False { bv_omega }
+// The right part is proved under the left part's verdict.
+theorem guard_and_false_by_left(a, b: u64): (a.unsigned_lt_bit(b) && b.unsigned_lt_bit(a)) = False { bv_omega }
+// A test nothing in scope decides is refused, not guessed.
+// expect-error: got stuck
+theorem guard_unknown(a, b: u64): a.unsigned_lt_bit(b) = True { bv_omega }
+
+// And `reflect` reads the word tests as the propositions.
+theorem guard_reflect(p: List<u64>, n, y: u64, lt: y < par(p, y), bn: par(p, y) < n):
+    (y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n)) = True { by reflect(And(lt, bn)) }
+theorem guard_reflect_back(a, b: u64, g: (a.unsigned_le_bit(b) && !a.eq_bit(b)) = True): a <= b ∧ ¬(a = b) { by reflect(g) }
+
+// 2. The evidence of `if e: y = x` on words is a fact.
+theorem if_binder_fact(p: List<u64>, x, y: u64, lt: y < par(p, y)): par(p, y) ≠ x ∨ y ≠ x {
+    if e: y = x { Inl(λ (h2: par(p, y) = x) => false_elim(bv_omega)) } else { Inr(e) }
+}
+
+// 3. A record hypothesis's fields are facts.
+record Sized(p: List<u64>, n: u64) { len: p.len() = n.toNat(), cap: n < 1000 }
+theorem record_field(p: List<u64>, n, x: u64, v: Sized(p, n), xn: x < n): x.toNat() < p.len() { bv_omega }
+theorem record_field_omega(p: List<u64>, n: u64, v: Sized(p, n)): p.len() < 1000 { bv_omega }
+// A record inside a record.
+record Pair(p: List<u64>, n: u64) { inner: Sized(p, n), tag: u64 }
+theorem record_nested(p: List<u64>, n, x: u64, v: Pair(p, n), xn: x < n): x.toNat() < p.len() { bv_omega }
+
+// 4. A wrapper and its unfolded spelling are one atom.
+theorem spelling_one_atom(p: List<u64>, x, n: u64, h: p.nth(x.toNat()).unwrap_or(0) < n, h2: n <= par(p, x)): False { bv_omega }
+theorem spelling_one_atom_nat(p: List<u64>, x: u64, k: Nat, h: p.nth(x.toNat()).unwrap_or(0).toNat() < k, h2: k <= par(p, x).toNat()): False { omega }
+theorem spelling_fuel(p: List<u64>, x, n, fuel: u64, h: n.toNat() - par(p, x).toNat() <= fuel.toNat()):
+    n.toNat() - p.nth(x.toNat()).unwrap_or(0).toNat() <= fuel.toNat() { bv_omega }
+
+// 5. `known` is the tactic under `import tactics`.
+theorem known_here(a, b: Nat, h: a < b): a < b { known }
