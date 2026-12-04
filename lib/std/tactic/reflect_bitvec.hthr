@@ -1,0 +1,42 @@
+// The word tests' readings for `reflect` (issues/word-guard-proof-gaps.md
+// gap 1): an owned fn's guards are `unsigned_lt_bit`, `unsigned_le_bit` and
+// `eq_bit` tests, and the propositions written beside them are `a < b`,
+// `a <= b` and `a = b` on words. A module of its own, so `reflect` does not
+// load `bitvec` and `bitvec` does not load the tactics.
+import logic;
+import bool;
+import bitvec;
+import reflect;
+
+theorem BitVec::unsigned_lt_bit_true_iff(n: Nat, a, b: BitVec(n)): a.unsigned_lt_bit(b) = True ↔ a < b {
+    reflects_true_iff(BitVec::reflects_lt(n, a, b))
+}
+
+theorem BitVec::unsigned_lt_bit_false_iff(n: Nat, a, b: BitVec(n)): a.unsigned_lt_bit(b) = False ↔ ¬(a < b) {
+    reflects_false_iff(BitVec::reflects_lt(n, a, b))
+}
+
+theorem BitVec::unsigned_le_bit_true_iff(n: Nat, a, b: BitVec(n)): a.unsigned_le_bit(b) = True ↔ a <= b {
+    reflects_true_iff(BitVec::reflects_le(n, a, b))
+}
+
+theorem BitVec::unsigned_le_bit_false_iff(n: Nat, a, b: BitVec(n)): a.unsigned_le_bit(b) = False ↔ ¬(a <= b) {
+    reflects_false_iff(BitVec::reflects_le(n, a, b))
+}
+
+theorem BitVec::eq_bit_true_iff(n: Nat, a, b: BitVec(n)): a.eq_bit(b) = True ↔ a = b {
+    Iff(mp := BitVec::eq_of_eq_bit(n, a, b), mpr := BitVec::eq_bit_of_eq(n, a, b))
+}
+
+theorem BitVec::eq_bit_false_iff(n: Nat, a, b: BitVec(n)): a.eq_bit(b) = False ↔ ¬(a = b) {
+    Iff(mp := BitVec::ne_of_eq_bit(n, a, b), mpr := BitVec::eq_bit_of_ne(n, a, b))
+}
+
+register def reflect_bitvec_lt: Reflection =
+    ReflectsLaws(name_of(BitVec::unsigned_lt_bit), [name_of(BitVec::unsigned_lt_bit_true_iff), name_of(BitVec::unsigned_lt_bit_false_iff)]);
+
+register def reflect_bitvec_le: Reflection =
+    ReflectsLaws(name_of(BitVec::unsigned_le_bit), [name_of(BitVec::unsigned_le_bit_true_iff), name_of(BitVec::unsigned_le_bit_false_iff)]);
+
+register def reflect_bitvec_eq: Reflection =
+    ReflectsLaws(name_of(BitVec::eq_bit), [name_of(BitVec::eq_bit_true_iff), name_of(BitVec::eq_bit_false_iff)]);

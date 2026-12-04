@@ -1,0 +1,30 @@
+// A list indexed by 64-bit words (issues/owned-u64-indexing-auto-bounds.md):
+// its length as a word, `xs.len_u64()`, and the proven write `xs.put_at(i,
+// v)` beside the proven read `xs.at(i)`. `xs[i]` and `xs[i] := v` at a word
+// index `i` are `xs.at(i.toNat())` and `xs.put_at(i.toNat(), v)`, each
+// asking for the bound `i.toNat() < xs.len()` (refused, the bound named,
+// where it is not found; a `Nat` index keeps the total forms). A test
+// `i < xs.len_u64()` gives it, since the length as a word is at most the
+// length (`len_u64_le`, which `omega` states for each such word it meets).
+// An `owned fn` reads `len_u64` as its length load at 64 bits and `put_at`
+// as an unchecked store (lib/lang/ownership/owned.hthr).
+import logic;
+import nat;
+import list;
+import bitvec;
+import bitvec_nat;
+
+// The length as a word: `ofNat`, which wraps past `2^64`, as a length read
+// at 64 bits does.
+fn List::len_u64<A>(self xs: List<A>) → u64 { BitVec::ofNat(xs.len()) }
+
+// A test against it bounds an index into the list.
+theorem List::len_u64_le<A>(self xs: List<A>): xs.len_u64().toNat() <= xs.len() { BitVec::toNat_ofNat_le(64, xs.len()) }
+
+// Below `2^64` it is the length.
+theorem List::len_u64_toNat<A>(self xs: List<A>, h: xs.len() < Nat::pow(2, 64)): xs.len_u64().toNat() = xs.len() {
+    BitVec::toNat_ofNat(64, xs.len(), h)
+}
+
+// The proven write: inside the list, the element at `i` is `v`.
+fn List::put_at<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len() := infer) → List<A> { xs.update(i, λ _ => v) }

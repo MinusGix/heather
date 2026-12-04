@@ -340,6 +340,34 @@ struct Engine<'h, 'e> {
 }
 
 impl Host<'_> {
+    /// `goal` restated at the deepest scope a handed fact lives in, when the
+    /// goal's own scope encloses it: the graph reads the locals and facts
+    /// of its scope, and a goal built from a hypothesis's own premise (an
+    /// induction hypothesis's, whose scope comes before the invariants
+    /// reverted into its motive) would otherwise leave those facts unread.
+    fn goal_under_facts(&self, run: &mut Run, goal: u64, facts: &[RExpr]) -> Result<u64, Fault> {
+        let at = run.held(goal)?.0;
+        let mut deep = at;
+        for f in facts {
+            if let Ok(s) = run.scope_of(f)
+                && run.encloses(deep, s)
+            {
+                deep = s;
+            }
+        }
+        if deep == at {
+            return Ok(goal);
+        }
+        let mark = run.trail.len();
+        match self.reify_ty(run, &RExpr::Hd(goal), deep) {
+            Ok((ty, level)) => Ok(run.issue_now(deep, Held::Type(run.partial_ty(&ty), level))),
+            Err(_) => {
+                run.restore(mark);
+                Ok(goal)
+            }
+        }
+    }
+
     /// `Congruence(goal, facts)`: a proof of the goal by the native
     /// blackboard core (the module doc). Refused, with the reason the last
     /// route gave, when nothing closes it.
@@ -391,7 +419,10 @@ impl Host<'_> {
             };
             match run.held(ty) {
                 Ok((_, Held::Type(t, _))) => match pi_count(&t) {
-                    0 => engine.facts.push(f.clone()),
+                    0 => {
+                        trace!("  fact {}", engine.shown(run, ty));
+                        engine.facts.push(f.clone())
+                    }
                     n => engine.lemmas.push((f.clone(), n)),
                 },
                 _ => continue,
@@ -399,6 +430,7 @@ impl Host<'_> {
         }
         trace!("{} facts, {} lemmas of {} handed", engine.facts.len(), engine.lemmas.len(), facts.len());
         let mark = run.trail.len();
+        let goal = self.goal_under_facts(run, goal, facts)?;
         let at = run.held(goal)?.0;
         // Whatever went wrong inside, the request refuses (the coordinator's
         // own loop then runs): a route the core took is never the tactic's

@@ -67,6 +67,10 @@ theorem induct_hint_eq<A>(a, b: A, h: a = b): a = b { h }
 
 theorem induct_refl<A>(a: A): a = a { refl }
 
+// `P(a)` from `P(b)` along `a = b`: a functional induction's case at its
+// leaf's spelling, carried back to the call's.
+theorem induct_along<A>(P: A → Type, a, b: A, e: a = b, pb: P(b)): P(a) { j(sym(e), λ v _ => P(v), pb) }
+
 // ---------------------------------------------------------------------------
 // Recognizing inductible local types (`Nat`, `List<A>`, other recursive data)
 
@@ -789,17 +793,597 @@ fn try_induct_cands(cands: List<InductCand>, leaf: List<Expr> → Tac<Expr>, not
     })
 }
 
+// ---------------------------------------------------------------------------
+// Functional induction: `induct f(x̄)` as a tactic
+// (docs/tactics/functional-induction-design.md).
+//
+// A call `f(ā)` in the goal of a function with an induction principle
+// `f::induct(fixed, motive, case…, varying)` whose varying arguments are
+// distinct locals: the goal, with the locals after the first varying one
+// reverted (as the surface `induct` reverts them), abstracted over the
+// varying locals is the motive, and each case is proved as a goal of its
+// own. A case's binders (the varying values, the fields and tests on the way
+// to its leaf, the leaf's equation `f(x̄) = …`, and one induction hypothesis
+// per recursive call) are opened as locals, so the leaf's closers read the
+// equation, the guard, and each hypothesis, a premised one (an invariant
+// reverted into the motive) as a lemma whose premises they prove.
+
+fn chars_prefix(s, p: List<Char>) → Bool {
+    match p {
+        Nil => True,
+        Cons(c, ps) => match s { Nil => False, Cons(d, ss) => c.code.same(d.code) && chars_prefix(ss, ps) },
+    }
+}
+
+fn name_starts(s, p: String) → Bool { chars_prefix(s.chars, p.chars) }
+
+// A global's name as source writes it: the elaborator's `f#run` is `f::run`.
+fn colons_for_hash(cs: List<Char>) → List<Char> {
+    match cs {
+        Nil => [],
+        Cons(c, rest) => match c.code.same(35) {
+            True => Cons(char_of_code(58), Cons(char_of_code(58), colons_for_hash(rest))),
+            False => Cons(c, colons_for_hash(rest)),
+        },
+    }
+}
+
+fn source_name(s: String) → String { String(colons_for_hash(s.chars)) }
+
+fn index_of_name(ns: List<String>, x: String, i: Nat) → Option<Nat> {
+    match ns { Nil => None, Cons(n, rest) => match str_same(n, x) { True => Some(i), False => index_of_name(rest, x, i + 1) } }
+}
+
+fn nth_handle(hs: List<Handle>, i: Nat) → Option<Handle> {
+    match hs { Nil => None, Cons(h, rest) => match i { Zero => Some(h), Succ(j) => nth_handle(rest, j) } }
+}
+
+// The principle's parameters split at the motive: the fixed ones before it,
+// the cases after it, and the varying ones after those.
+record FiNames { fixed: List<String>, cases: Nat, varying: List<String> }
+
+fn fi_after_cases(ns: List<String>, k: Nat) → FiNames {
+    match ns {
+        Nil => FiNames([], k, []),
+        Cons(n, rest) => match name_starts(n, "case_") {
+            True => fi_after_cases(rest, k + 1),
+            False => FiNames([], k, ns),
+        },
+    }
+}
+
+fn fi_split_names(ns: List<String>) → Option<FiNames> {
+    match ns {
+        Nil => None,
+        Cons(n, rest) => {
+            let at_motive = name_starts(n, "motive") && match rest { Cons(c, _) => name_starts(c, "case_"), Nil => False };
+            match at_motive {
+                True => Some(fi_after_cases(rest, 0)),
+                False => fi_split_names(rest).map(λ s => FiNames(Cons(n, s.fixed), s.cases, s.varying)),
+            }
+        },
+    }
+}
+
+record FiPlan { principle: GlobalRef, f: GlobalRef, fixed: List<Handle>, vars: List<LocalRef>, cases: Nat }
+
+fn fi_fixed_args(fnames: List<String>, args: List<Handle>, ns: List<String>) → Option<List<Handle>> {
+    match ns {
+        Nil => Some([]),
+        Cons(n, rest) => match index_of_name(fnames, n, 0) {
+            None => None,
+            Some(i) => match nth_handle(args, i) {
+                None => None,
+                Some(a) => fi_fixed_args(fnames, args, rest).map(λ more => Cons(a, more)),
+            },
+        },
+    }
+}
+
+fn ref_in(rs: List<LocalRef>, r: LocalRef) → Bool {
+    match rs { Nil => False, Cons(x, rest) => x.id.same(r.id) || ref_in(rest, r) }
+}
+
+// The varying arguments, each a local, all distinct.
+fn fi_var_args(fnames: List<String>, args: List<Handle>, ns: List<String>, acc: List<LocalRef>) → Tac<Option<List<LocalRef>>> {
+    match ns {
+        Nil => pure(Some(acc)),
+        Cons(n, rest) => match index_of_name(fnames, n, 0) {
+            None => pure(None),
+            Some(i) => match nth_handle(args, i) {
+                None => pure(None),
+                Some(a) => view(a).bind(λ v => match v {
+                    HLocal(r, Nil) => match ref_in(acc, r) {
+                        True => pure(None),
+                        False => fi_var_args(fnames, args, rest, acc ++ [r]),
+                    },
+                    _ => pure(None),
+                }),
+            },
+        },
+    }
+}
+
+fn fi_plan(principle, f: GlobalRef, call: Handle) → Tac<Option<FiPlan>> {
+    param_names(principle).bind(λ pc => param_names(f).bind(λ fc => spine(call).bind(λ sc => match pc {
+        Refused(_) => pure(None),
+        Accepted(pn) => match fc {
+            Refused(_) => pure(None),
+            Accepted(fnames) => match sc {
+                Refused(_) => pure(None),
+                Accepted(sp) => {
+                    let args = spine_args(sp.args);
+                    match fi_split_names(pn) {
+                        None => pure(None),
+                        Some(parts) => match parts.varying {
+                            Nil => pure(None),
+                            Cons(_, _) => match fi_fixed_args(fnames, args, parts.fixed) {
+                                None => pure(None),
+                                Some(fixed) => fi_var_args(fnames, args, parts.varying, []).bind(λ vo => match vo {
+                                    None => pure(None),
+                                    Some(vars) => pure(Some(FiPlan(principle, f, fixed, vars, parts.cases))),
+                                }),
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    })))
+}
+
+// The locals newer than the oldest of `vars`, newest first, `vars` left out.
+fn fi_newer(ls: List<LocalInfo>, vars: List<LocalRef>, pending, acc: List<LocalRef>) → List<LocalRef> {
+    match ls {
+        Nil => acc,
+        Cons(l, rest) => match ref_in(vars, l.ref) {
+            True => fi_newer(rest, vars, [], acc ++ pending),
+            False => fi_newer(rest, vars, pending ++ [l.ref], acc),
+        },
+    }
+}
+
+fn mentioned_by_any(r: LocalRef, hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(False),
+        Cons(h, rest) => handle_mentions_local(20, r.id, h).bind(λ m => match m {
+            True => pure(True),
+            False => mentioned_by_any(r, rest),
+        }),
+    }
+}
+
+// What the fixed arguments mention stays: the principle passes it unchanged.
+fn fi_reverts(rs: List<LocalRef>, fixed: List<Handle>) → Tac<List<LocalRef>> {
+    match rs {
+        Nil => pure([]),
+        Cons(r, rest) => mentioned_by_any(r, fixed).bind(λ m => fi_reverts(rest, fixed).bind(λ more => match m {
+            True => pure(more),
+            False => pure(Cons(r, more)),
+        })),
+    }
+}
+
+// `λ x̄ => t`, the first of `vars` the outermost binder.
+fn fi_abstract(t: Handle, vars: List<LocalRef>) → Tac<Checked<Handle>> {
+    match vars {
+        Nil => pure(Accepted(t)),
+        Cons(x, rest) => fi_abstract(t, rest).bind(λ ic => match ic {
+            Refused(why) => pure(Refused(why)),
+            Accepted(inner) => abstract_over(inner, Local(x)),
+        }),
+    }
+}
+
+fn apply_exprs(f: Expr, es: List<Expr>) → Expr {
+    match es { Nil => f, Cons(e, rest) => apply_exprs(App(f, e), rest) }
+}
+
+// The types of the next `n` parameters of `head`'s type (the cases), read
+// off holes at the goal's own scope, so each case is proved there.
+fn fi_hole_types(hs: List<Handle>) → Tac<Checked<List<Handle>>> {
+    match hs {
+        Nil => pure(Accepted([])),
+        Cons(h, rest) => infer(Hd(h)).bind(λ ic => match ic {
+            Refused(why) => pure(Refused(why)),
+            Accepted(t) => fi_hole_types(rest).bind(λ rc => match rc {
+                Refused(why) => pure(Refused(why)),
+                Accepted(more) => pure(Accepted(Cons(t, more))),
+            }),
+        }),
+    }
+}
+
+fn fi_case_types(n: Nat, head: Expr) → Tac<Checked<List<Handle>>> {
+    mark().bind(λ m => holes(head, n).bind(λ hc => match hc {
+        Refused(why) => pure(Refused(why)),
+        Accepted(hs) => fi_hole_types(hs).bind(λ tys => restore(m).bind(λ _ => pure(tys))),
+    }))
+}
+
+// A case's leaf: its binders opened, then `leaf` with the 1-step hints and,
+// as lemmas, the case's hypotheses that are function types (its induction
+// hypotheses, premised or not).
+// The context a case is proved in: the goal's locals less those the motive
+// generalizes (a case has its own).
+fn fi_kept_locals(ls: List<LocalInfo>, gone: List<LocalRef>) → List<LocalInfo> {
+    match ls {
+        Nil => [],
+        Cons(l, rest) => match ref_in(gone, l.ref) {
+            True => fi_kept_locals(rest, gone),
+            False => Cons(l, fi_kept_locals(rest, gone)),
+        },
+    }
+}
+
+// The first call of `f` in `h`, as `h` spells it.
+fn fi_find_first(hs: List<Handle>, go: Handle → Tac<Option<Handle>>) → Tac<Option<Handle>> {
+    match hs {
+        Nil => pure(None),
+        Cons(h, rest) => go(h).bind(λ o => match o {
+            Some(c) => pure(Some(c)),
+            None => fi_find_first(rest, go),
+        }),
+    }
+}
+
+fn fi_find_call(fuel: Nat, f: GlobalRef, h: Handle) → Tac<Option<Handle>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(m) => {
+            let go = λ (x: Handle) => fi_find_call(m, f, x);
+            view(h).bind(λ v => match v {
+                HGlobal(g, _, args) => match g.id.same(f.id) {
+                    True => pure(Some(h)),
+                    False => fi_find_first(args, go),
+                },
+                HEq(l, r) => fi_find_first([l, r], go),
+                HField(of, _, args) => fi_find_first(Cons(of, args), go),
+                HCtor(_, _, _, fs) => fi_find_first(fs, go),
+                HLocal(_, args) => fi_find_first(args, go),
+                _ => pure(None),
+            })
+        },
+    }
+}
+
+// The case's induction hypotheses with premises: its locals (newer than
+// `outer`) of a function type whose conclusion calls `f`. A test's negation
+// (`¬(p = x)`) is a function type too, and is no lemma.
+fn fi_concludes_call(fuel: Nat, f: GlobalRef, ty: Handle) → Tac<Bool> {
+    match fuel {
+        Zero => pure(False),
+        Succ(m) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+            HPi(_) => open(wt, "premise").bind(λ oc => match oc {
+                Refused(_) => pure(False),
+                Accepted(op) => fi_concludes_call(m, f, op.body),
+            }),
+            _ => match fuel.same(8) {
+                True => pure(False),
+                False => fi_find_call(16, f, wt).bind(λ co => match co { None => pure(False), Some(_) => pure(True) }),
+            },
+        })),
+    }
+}
+
+fn fi_pi_locals(f: GlobalRef, ls: List<LocalInfo>, stop: List<LocalInfo>) → Tac<List<Expr>> {
+    match ls.len().same(stop.len()) {
+        True => pure([]),
+        False => match ls {
+            Nil => pure([]),
+            Cons(l, rest) => fi_pi_locals(f, rest, stop).bind(λ more => fi_concludes_call(8, f, l.ty).bind(λ hit => match hit {
+                True => pure(Cons(Local(l.ref), more)),
+                False => pure(more),
+            })),
+        },
+    }
+}
+
+// The case's equation `f(x̄) = leaf`: the oldest of the case's locals (newer
+// than `outer`) that is an equation with a call of `f` on its left.
+fn fi_case_eq(f: GlobalRef, ls: List<LocalInfo>, outer: List<LocalInfo>, found: Option<LocalInfo>) → Tac<Option<LocalInfo>> {
+    match ls.len().same(outer.len()) {
+        True => pure(found),
+        False => match ls {
+            Nil => pure(found),
+            Cons(l, rest) => view(l.ty).bind(λ v => match v {
+                HEq(lhs, _) => view(lhs).bind(λ vl => match vl {
+                    HGlobal(g, _, _) => match g.id.same(f.id) {
+                        True => fi_case_eq(f, rest, outer, Some(l)),
+                        False => fi_case_eq(f, rest, outer, found),
+                    },
+                    _ => fi_case_eq(f, rest, outer, found),
+                }),
+                _ => fi_case_eq(f, rest, outer, found),
+            }),
+        },
+    }
+}
+
+// The goal at the leaf the case's equation names rather than at the call
+// (`len(State(p, x, fuel).parent)`, not `len(run(p, x, fuel).parent)`), as
+// the surface `induct` states a case: a call of a `decreases` function at
+// open arguments does not reduce, and its definitional unfolding is no
+// step for the closers to take.
+fn fi_along_eq(f: GlobalRef, outer: List<LocalInfo>, k: Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g0 => whnf_or(g0.target).bind(λ target => fi_case_eq(f, g0.locals, outer, None).bind(λ eo => {
+        let g = GoalInfo(target, g0.locals);
+        match eo {
+            None => focus(g, k),
+            Some(e) => view(e.ty).bind(λ ve => match ve {
+                HEq(_, rhs0) => whnf_or(rhs0).bind(λ rhs => fi_find_call(16, f, target).bind(λ co => match co {
+                    None => focus(g, k),
+                    Some(call) => abstract_over(target, Hd(call)).bind(λ pc => match pc {
+                        Refused(_) => focus(g, k),
+                        Accepted(motive) => as_type(App(Hd(motive), Hd(rhs))).bind(λ tc => match tc {
+                            Refused(_) => focus(g, k),
+                            Accepted(wt) => infer(Hd(call)).bind(λ ic => match ic {
+                                Refused(_) => focus(g, k),
+                                Accepted(cty) => lookup_opt("solver_induct::induct_along").bind(λ lo => match lo {
+                                    None => focus(g, k),
+                                    Some(along) => focus(GoalInfo(wt, g.locals), k).bind(λ pb =>
+                                        pure(App(App(App(App(App(App(Global(along), Hd(cty)), Hd(motive)), Hd(call)), Hd(rhs)), Local(e.ref)), pb))),
+                                }),
+                            }),
+                        }),
+                    }),
+                })),
+                _ => focus(g, k),
+            }),
+        }
+    })))
+}
+
+// `ih` applied to each leading non-dependent premise the leaf proves from
+// the case's facts, stopping at the first it cannot (the rest stay premises
+// for the leaf's own lemma reading). A premise is stated at the hypothesis's
+// own scope, which the invariants reverted into the motive come after; the
+// blackboard core restates its goal at the facts' scope, so it reads them.
+fn fi_discharge(fuel: Nat, ih: Expr, locals: List<LocalInfo>, facts: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => pure(ih),
+        Succ(m) => infer(ih).bind(λ ic => match ic {
+            Refused(_) => pure(ih),
+            Accepted(ty) => whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
+                HPi(dom) => open(wt, "premise").bind(λ oc => match oc {
+                    Refused(_) => pure(ih),
+                    Accepted(op) => match op.dependent {
+                        True => pure(ih),
+                        False => whnf_or(dom).bind(λ wd => attempt(focus(GoalInfo(wd, locals), leaf(facts))).bind(λ o => match o {
+                            Failed(_, _) => pure(ih),
+                            Done(pf) => fi_discharge(m, App(ih, pf), locals, facts, leaf),
+                        })),
+                    },
+                }),
+                _ => pure(ih),
+            })),
+        }),
+    }
+}
+
+fn fi_discharge_all(ihs: List<Expr>, locals: List<LocalInfo>, facts: List<Expr>, leaf: List<Expr> → Tac<Expr>) → Tac<List<Expr>> {
+    match ihs {
+        Nil => pure([]),
+        Cons(ih, rest) => fi_discharge(8, ih, locals, facts, leaf).bind(λ d => fi_discharge_all(rest, locals, facts, leaf).bind(λ more => pure(Cons(d, more)))),
+    }
+}
+
+// The case's own hypotheses (newer than `outer`), as facts.
+fn fi_case_facts(ls: List<LocalInfo>, outer: List<LocalInfo>) → Tac<List<Expr>> {
+    match ls.len().same(outer.len()) {
+        True => pure([]),
+        False => match ls {
+            Nil => pure([]),
+            Cons(l, rest) => fi_case_facts(rest, outer).bind(λ more => view(l.ty).bind(λ v => match v {
+                HEq(_, _) => pure(Cons(Local(l.ref), more)),
+                HGlobal(_, _, _) => ctors(l.ty).bind(λ cc => match cc {
+                    // A proposition: no data type's constructors.
+                    Refused(_) => pure(Cons(Local(l.ref), more)),
+                    Accepted(_) => pure(more),
+                }),
+                _ => pure(more),
+            })),
+        },
+    }
+}
+
+fn expr_local_refs(es: List<Expr>) → List<LocalRef> {
+    match es { Nil => [], Cons(e, rest) => match e { Local(r) => Cons(r, expr_local_refs(rest)), _ => expr_local_refs(rest) } }
+}
+
+// A case's binders opened as `intro_all` opens them, each under a name of
+// its own (`case1`, `case2`, …): the closers that write their proofs as
+// source (`omega`, `bv_omega`) name a local by its name, and five locals all
+// called `h` would leave every one but the last unreachable.
+fn fi_intro(fuel, k: Nat, body: Tac<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => body,
+        Succ(m) => goal().bind(λ g => whnf_or(g.target).bind(λ wt => view(wt).bind(λ v => match v {
+            HPi(_) => open(wt, "case" ++ decimal_name(k + 2, k + 1)).bind(λ oc => match oc {
+                Refused(_) => body,
+                Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), fi_intro(m, k + 1, body))
+                    .bind(λ p => pure(Lam(op.local.ref, p))),
+            }),
+            _ => body,
+        }))),
+    }
+}
+
+// A hypothesis that is the case's goal outright closes it: the closers read
+// a discharged hypothesis as a lemma to instantiate, not as the answer.
+fn fi_exact_among(es: List<Expr>, otherwise: Tac<Expr>) → Tac<Expr> {
+    match es {
+        Nil => otherwise,
+        Cons(e, rest) => attempt(exact(e)).bind(λ o => match o {
+            Done(p) => pure(p),
+            Failed(_, _) => fi_exact_among(rest, otherwise),
+        }),
+    }
+}
+
+// One case: its binders opened, the goal carried along the case equation,
+// and the leaf run with the induction hypotheses (premises discharged) as
+// lemmas. The premised hypotheses leave the context: a closer reading the
+// raw one would try again each premise already proved.
+fn run_fi_leaf(f: GlobalRef, outer: List<LocalInfo>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+    fi_intro(32, 0, fi_along_eq(f, outer, goal().bind(λ g => fi_pi_locals(f, g.locals, outer).bind(λ ihs => {
+        let ctx = fi_kept_locals(g.locals, expr_local_refs(ihs));
+        fi_case_facts(ctx, outer).bind(λ facts => fi_discharge_all(ihs, ctx, facts, leaf).bind(λ dis => focus(GoalInfo(g.target, ctx), fi_exact_among(dis, leaf(dis)))))
+    }))))
+}
+
+fn fi_cases(f: GlobalRef, name: String, k: Nat, tys: List<Handle>, locals: List<LocalInfo>, leaf: List<Expr> → Tac<Expr>) → Tac<List<Expr>> {
+    match tys {
+        Nil => pure([]),
+        Cons(t, rest) => whnf_or(t).bind(λ wt => attempt(focus(GoalInfo(wt, locals), run_fi_leaf(f, locals, leaf))).bind(λ o => match o {
+            Failed(msg, notes) => fail("induct " ++ name ++ ": case " ++ decimal_name(k + 2, k + 1) ++ " failed: " ++ msg, notes),
+            Done(p) => fi_cases(f, name, k + 1, rest, locals, leaf).bind(λ more => pure(Cons(p, more))),
+        })),
+    }
+}
+
+fn functional_induct(name: String, plan: FiPlan, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => fi_reverts(fi_newer(g.locals, plan.vars, [], []), plan.fixed).bind(λ revs =>
+        revert_hyps_go(g.target, revs, []).bind(λ rv => fi_abstract(rv.target, plan.vars).bind(λ mc => match mc {
+            Refused(why) => fail("induct " ++ name ++ ": abstracting the goal: " ++ why, []),
+            Accepted(motive) => {
+                let head = App(apply_exprs(Global(plan.principle), plan.fixed.map(λ h => Hd(h))), Hd(motive));
+                fi_case_types(plan.cases, head).bind(λ tc => match tc {
+                    Refused(why) => fail("induct " ++ name ++ ": the principle at the motive: " ++ why, []),
+                    Accepted(tys) => fi_cases(plan.f, name, 0, tys, fi_kept_locals(g.locals, plan.vars ++ revs), leaf).bind(λ proofs => {
+                        let pf = apply_exprs(apply_exprs(head, proofs), plan.vars.map(λ r => Local(r)));
+                        pure(app_locals(pf, rv.refs))
+                    }),
+                })
+            },
+        }))))
+}
+
+record FiCand { name: String, plan: FiPlan }
+
+fn refs_same(a, b: List<LocalRef>) → Bool {
+    match a {
+        Nil => match b { Nil => True, Cons(_, _) => False },
+        Cons(x, xs) => match b { Nil => False, Cons(y, ys) => x.id.same(y.id) && refs_same(xs, ys) },
+    }
+}
+
+fn fi_cand_seen(cs: List<FiCand>, p: FiPlan) → Bool {
+    match cs {
+        Nil => False,
+        Cons(c, rest) => (c.plan.principle.id.same(p.principle.id) && refs_same(c.plan.vars, p.vars)) || fi_cand_seen(rest, p),
+    }
+}
+
+// The calls in `h` with an induction principle and locals at its varying
+// arguments, outermost first.
+fn fi_collect_list(hs: List<Handle>, acc: List<FiCand>, go: Handle → List<FiCand> → Tac<List<FiCand>>) → Tac<List<FiCand>> {
+    match hs {
+        Nil => pure(acc),
+        Cons(h, rest) => go(h, acc).bind(λ acc2 => fi_collect_list(rest, acc2, go)),
+    }
+}
+
+fn fi_collect(fuel: Nat, h: Handle, acc: List<FiCand>) → Tac<List<FiCand>> {
+    match fuel {
+        Zero => pure(acc),
+        Succ(f) => {
+            let sub = λ (x: Handle) (a: List<FiCand>) => fi_collect(f, x, a);
+            view(h).bind(λ v => match v {
+                HGlobal(r, name, args) => lookup_opt(source_name(name) ++ "::induct").bind(λ lo => match lo {
+                    None => pure(acc),
+                    Some(ind) => fi_plan(ind, r, h).bind(λ po => match po {
+                        None => pure(acc),
+                        Some(p) => match fi_cand_seen(acc, p) {
+                            True => pure(acc),
+                            False => pure(acc ++ [FiCand(source_name(name), p)]),
+                        },
+                    }),
+                }).bind(λ acc1 => fi_collect_list(args, acc1, sub)),
+                HEq(l, r) => fi_collect(f, l, acc).bind(λ acc1 => fi_collect(f, r, acc1)),
+                HField(of, _, args) => fi_collect(f, of, acc).bind(λ acc1 => fi_collect_list(args, acc1, sub)),
+                HCtor(_, _, _, fs) => fi_collect_list(fs, acc, sub),
+                HLocal(_, args) => fi_collect_list(args, acc, sub),
+                _ => pure(acc),
+            })
+        },
+    }
+}
+
+fn try_fi_cands(cands: List<FiCand>, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
+    match cands {
+        Nil => fail("induct_grind: no functional induction closed the goal", notes_acc),
+        Cons(c, rest) => attempt(functional_induct(c.name, c.plan, leaf)).bind(λ o => match o {
+            Done(p) => pure(p),
+            Failed(msg, notes) => try_fi_cands(rest, leaf, Cons(Tried("induct " ++ c.name ++ "(…)", msg), under_all(notes) ++ notes_acc)),
+        }),
+    }
+}
+
+// `a`, or, where it fails, `b`; both failures reported.
+fn first_of(a, b: Tac<Expr>) → Tac<Expr> {
+    attempt(a).bind(λ oa => match oa {
+        Done(p) => pure(p),
+        Failed(msg_a, notes_a) => attempt(b).bind(λ ob => match ob {
+            Done(p) => pure(p),
+            Failed(msg_b, notes_b) => fail(msg_a ++ "; " ++ msg_b, notes_a ++ notes_b),
+        }),
+    })
+}
+
+fn fi_any_opaque(ls: List<LocalInfo>, vars: List<LocalRef>) → Tac<Bool> {
+    match vars {
+        Nil => pure(False),
+        Cons(v, rest) => match find_local_by_id(v.id, ls) {
+            None => fi_any_opaque(ls, rest),
+            Some(li) => induct_kind_of(li.ty).bind(λ k => match k {
+                None => pure(True),
+                Some(_) => fi_any_opaque(ls, rest),
+            }),
+        },
+    }
+}
+
+// Does some candidate's recursion vary an argument no structural induction
+// reaches (a word a `decreases` loop counts down)? Then its functional
+// induction is tried first: no variable's induction follows that recursion.
+fn fi_beyond_structural(ls: List<LocalInfo>, cs: List<FiCand>) → Tac<Bool> {
+    match cs {
+        Nil => pure(False),
+        Cons(c, rest) => fi_any_opaque(ls, c.plan.vars).bind(λ hit => match hit {
+            True => pure(True),
+            False => fi_beyond_structural(ls, rest),
+        }),
+    }
+}
+
 // `induct_grind_with(names, hints)`: introduce binders, pick an inductible
 // `List<A>` or `Nat` parameter (prioritizing variables blocking a `match` in
 // the goal, then `List`s, then `Nat`s), apply structural induction with
 // automatic accumulator generalization and 1-step constructor-call unfolding,
-// and solve base/step subgoals with `cs_grind_with`.
+// and solve base/step subgoals with `cs_grind_with`. When no variable
+// closes the goal, functional induction at each call of a function with an
+// induction principle and locals at its varying arguments (a `decreases`
+// function, an owned fn's lifted loop `f::run`), each case closed by
+// `cs_grind_with` with the case's induction hypotheses as lemmas.
 fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
                      rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
     let solvers = default_solvers(frames := frames, rules := rules, lenses := lenses);
+    let fi_leaf = λ (step_hints: List<Expr>) => push_inv_rules(frames, rules, lenses, bb_with(names, step_hints ++ hints, 5));
     intro_all(32, goal().bind(λ g => target_blocker_ids(g.target).bind(λ blockers =>
         collect_cands(g.target, blockers, g.locals, [], [], []).bind(λ cands =>
-            try_induct_cands(cands, λ step_hints => push_inv_with(solvers, bb_with(names, step_hints ++ hints, 2)), [])))))
+            whnf_or(g.target).bind(λ wt => fi_collect(16, wt, []).bind(λ fcands =>
+                fi_beyond_structural(g.locals, fcands).bind(λ first => {
+                    let structural = try_induct_cands(cands, λ step_hints => push_inv_with(solvers, bb_with(names, step_hints ++ hints, 2)), []);
+                    let functional = try_fi_cands(fcands, fi_leaf, []);
+                    match fcands {
+                        Nil => structural,
+                        Cons(_, _) => match first {
+                            True => first_of(functional, structural),
+                            False => first_of(structural, functional),
+                        },
+                    }
+                })))))))
 }
 
 // `induct_grind()`: zero-argument structural induction + blackboard solver,

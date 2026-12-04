@@ -1,6 +1,6 @@
 ---
 title: Word guards in owned-fn proofs: guard goals from word propositions, if-binders, record fields and unfolded spellings for bv_omega
-status: open
+status: closed
 labels: [tactics,bitvec,omega,proofs,ergonomics]
 area: tactics
 milestone: [lang-proof-modularity]
@@ -18,3 +18,7 @@ Met by the union-find behavioral-proof stress test ([[owned-behavioral-proof-erg
 
 ## Done when
 `root_up`, `root_stay`, `halve_root` and `run_spec` in owned_union_find_tests.hthr lose their workarounds (no guard `match`, no `toNat_of_eq` lets, no `let l = v.len;`, no `fuel_step`), and `known` works under `import tactics`.
+
+## Log
+
+- 2026-12-04: Fixed all five. (1) bv_omega's guard_goal proves `g = True/False` for &&/||/! over unsigned_lt_bit/unsigned_le_bit/eq_bit tests through new bitvec_omega::guard_* laws (a `&&`-False / `||`-True proves the right part under the left part's assumed verdict, which the nested call reads as a fact); lib/std/tactic/reflect_bitvec.hthr states BitVec::{unsigned_lt_bit,unsigned_le_bit,eq_bit}_{true,false}_iff and registers them as Reflections (exported from tactics). The unbound `iff_iff_congr`: simp's statement rewriter wrote logic's congruences by bare name, resolved in the caller's scope; now qualified (`logic::iff_iff_congr`, …). (2) word_fact decodes an `if e:` binder's El-typed proposition (decide_true(P, bit)) to its equation. (3) local_facts reads non-function record fields as `v.field` (nested records a few levels). (4) Already held: omega's convertible_atom merges `par(p, x)` with its unfolded spelling; the run_spec failure came from facts gaps 2/3 hid. Pinned in tests. (5) grind's helper renamed `inst_seen`. owned_union_find_tests.hthr: root_up/root_stay are `uf_root::True/False(…, bv_omega)`, no toNat_of_eq lets, no `let l = v.len;`, no fuel_step (run_spec keeps one `match up` for the ∨, which bv_omega does not split); zero axioms (--deny-axioms). Tests: lib/_tests/std/tactic/word_guard_tests.hthr, reflect_bitvec_tests.hthr (no `import logic`).

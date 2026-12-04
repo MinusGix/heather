@@ -1,6 +1,6 @@
 ---
 title: Loops: feed a nested loop's kept facts to the outer decrease on the lifted f::run path (runtime fn, owned fn)
-status: open
+status: closed
 labels: [language,loops,ergonomics]
 area: language
 milestone: [lang-sequencing,nh-ownership]
@@ -54,3 +54,30 @@ Two gaps on the `f::run` path (`Lift::lift_while`'s generic arm in
 Probe: `lib/_tests/native/runtime/runtime_lifted_loops_tests.hthr`,
 `scan_words` (an `expect-error` today). Whether an `owned fn`'s reflector
 accepts a loop with invariant parameters should be checked alongside.
+
+## Log
+
+- 2026-12-04: Closed. The generic `f#run` arm now states what a lifted loop keeps over its
+  result: `f#run#keepsK` for the loop's own fact parameters and, on the prefix
+  generators' path, `f#run#givenK` for the kept facts a nested loop is given
+  about where it starts (`__startN <= i`, `i <= n`, counted by `while`'s fourth
+  header argument), as premises rather than run parameters, so the runtime and
+  owned generators see a run of words. Both are proved by `induct f#run(…);
+  all_goals { known }`, whose closer now recovers squashed word facts into
+  binders (`Squash::recover`) when the goal is not a squash. The `__held`
+  facts bound after the loop reach the outer decrease as the lifted
+  obligation's evidence (`measure::lift_obligation`).
+
+  Along the way: a pass with exits whose leaves go round or leave is lowered
+  as one `Loop::steps` node (`Lift::lift_steps_over`, one `Lower` over the
+  leaves' tree, the decrease proved by a convoy of the same tests);
+  `rt_designed` maps every `#` of a nested run; the runtime reflector's
+  `rt_loop_found` passes over loop numbers lifted otherwise; branch equations
+  read a `Bool` test beside a proposition test; owned reflects a loop lifted
+  inside another's function (`is_lifted_loop_name` of `f#run#run`).
+
+  Tests: `scan_words` in lib/_tests/native/runtime/runtime_lifted_loops_tests.hthr
+  (positive, one loop node) and `count_words` in
+  lib/_tests/lang/ownership/owned_surface_loops_tests.hthr (checked, placed,
+  run on the bytes level; no fuel counter). A plain `fn` with the same shape
+  hits a separate pre-existing bug: [[loop-nested-break-in-pure-fn-unbound-run]].

@@ -61,8 +61,12 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Proof-taking calls:** `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`)
   finds its bound under `if i < xs.len()`, in `for i in 0..xs.len()` (the
   range's test is a fact in the body), and from `i < n` with `n <= xs.len()`;
-  `xs[i]` with a `Nat` index is the same read. An `owned fn` compiles it to an
-  unchecked load (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
+  `xs[i]` with a `Nat` index is the same read. At a word index `i: u64`,
+  `xs[i]` is `xs.at(i.toNat())` and `xs[i] := v` the proven write
+  `xs.put_at(i.toNat(), v)` (`import list_words;`), each refused without the
+  bound; `i < xs.len_u64()` (the length as a word) gives it. An `owned fn`
+  compiles these to unchecked loads and stores
+  (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
   Without a proof write the **checked call** `xs.at?(i)` / `f?(args)`: the
   `?` tight between callee and `(` decides the proof the call leaves out (a
   solver default, or a trailing `h: P`) at run time,
@@ -117,7 +121,8 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   read as one statement through the registered reflections, either way round
   (`xs.all_bit(λ a => a.same(k)) && b.same(c) = True` ⇔
   `(∀ a, Mem(a, xs) → a = k) ∧ b = c`). Covers `&&`/`||`/`!`/`IsTrue`,
-  `all_bit`/`any_bit`, `member`, `Nat`/`Int`/`Bool` `same`, `Nat::leb`, and every
+  `all_bit`/`any_bit`, `member`, `Nat`/`Int`/`Bool` `same`, `Nat::leb`, the word
+  tests `unsigned_lt_bit`/`unsigned_le_bit`/`eq_bit` (under `import tactics`), and every
   `generate decidable_eq(T)` (which registers `T::same_reflects`). Register a
   test of your own with `register def …: Reflection = ReflectsBy(name_of(f),
   name_of(P), arity, name_of(f_reflects));`. The iff laws it uses
@@ -200,6 +205,9 @@ Prefer these over hand-written `j` motives:
   tests, equations, and `ih`):
   - Uniform: `induct up(i, n, acc); all_goals { omega }`
   - Named arms: `induct f(x) { True::False => …, … }` (`runtime fn` arms see source test names).
+  - Automatic: `by induct_grind()` tries `induct f(x̄)` at such calls in the goal
+    (a lifted loop's `f::run(…)` included), closing each arm with `cs_grind`
+    and discharging the reverted invariants' premises on its `ih`.
 - **Auto-generated function equations** (usable directly or in `simp_only`):
   `f::True`, `f::False`, `f::False::True`, `f::Ctor(x̄, ȳ, h)`, `f::step`, `f::done`, `f::induct`.
 - **Loops:** `BitVec::loop_up` + `BitVec::run_up_invariant` for bounded word
@@ -216,7 +224,7 @@ Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
 | Closed verdicts | `refl`, `trivial`, `decide` | Same kernel cost (`b = True` or `b.IsTrue()`) |
 | Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
 | `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof`; goals and facts may be `∨`/`∧`/`¬`/`→`/`↔` of relations (`a2 < a ∨ (a2 <= a ∧ b2 < b)`, `x < y ∨ y <= x`) |
-| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`; `bv_decide` handles bitwise/shifts/slices/Bool+BV |
+| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |
 | Polynomials | `ring` / `ring(h₁, …)` | Works on `Nat`, `Int`, `BitVec`, and up to `≈` on `Rat`/`CReal`; `ring(h)` substitutes/cross-multiplies |
 | Ordered fields (`Rat`/`CReal`) | `linarith`, `nlinarith`, `positivity`, `by mono()` | `linarith` clears positive denominators (`0 < d`); `by mono_with([…])` adds facts for monotonicity leaves |
 | Sets & list membership | `by sets()` | Truth-table solver over `DecSet` (`Mem`, `.has`, `++`, `filter`, `SpanSet`, `within`, `disjoint`, inclusions) |

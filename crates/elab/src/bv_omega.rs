@@ -1436,6 +1436,13 @@ struct WordFact {
 
 fn word_fact(elab: &Elaborator, cx: &Cx, name: &str, ty: &Type) -> Option<WordFact> {
     let three = |args: Vec<&Rc<Term>>| (args.len() == 3).then(|| args.into_iter().cloned().collect::<Vec<_>>());
+    // An `if e: y = x` binder is `decide_true(P, bit)`, typed by the code of
+    // its proposition: read it as the equation it decodes to.
+    let decoded = crate::inductive::decoded(ty);
+    let ty: &Type = match (&*decoded, ty) {
+        (Type::Id { .. }, Type::El { .. }) => &decoded,
+        _ => ty,
+    };
     match ty {
         Type::Id { lhs, rhs, .. } => {
             for (flipped, side, flag) in [(false, lhs, rhs), (true, rhs, lhs)] {
@@ -1538,9 +1545,90 @@ fn word_width(elab: &Elaborator, cx: &Cx, ty: &Type, side: &Rc<Term>) -> Option<
     n
 }
 
+/// A guard as a goal (issues/word-guard-proof-gaps.md gap 1): `g = c` (or
+/// `c = g`) for a constructor `c` of `Bool` and `g` built by `&&`, `||` and
+/// `!` over tests, or an `eq_bit` test itself. Each connective is read
+/// through its `bitvec_omega::guard_*` law, and each other test is a
+/// smaller `bv_omega` goal (`unsigned_lt_bit(a, b) = True`, which the
+/// comparison bridge proves from the values). A conjunction is `False`
+/// when its right part is under its left part being `True` (a fact the
+/// nested call reads), and a disjunction `True` dually: the tests carry no
+/// verdict of their own to choose a side by.
+fn guard_goal(elab: &Elaborator, cx: &Cx, expected: &Type) -> Option<String> {
+    let Type::Id { lhs, rhs, .. } = expected else { return None };
+    for (flipped, side, flag) in [(false, lhs, rhs), (true, rhs, lhs)] {
+        let Some(yes) = bool_flag(elab, cx, flag) else { continue };
+        if !guard_connective(elab, side) {
+            continue;
+        }
+        let mut fresh = 0usize;
+        let proof = guard_proof(elab, cx, side, yes, &mut fresh)?;
+        return Some(if flipped { format!("sym({proof})") } else { proof });
+    }
+    None
+}
+
+/// Is `g` a guard [`guard_goal`] takes apart: a connective or an `eq_bit`.
+fn guard_connective(elab: &Elaborator, g: &Rc<Term>) -> bool {
+    ["bool::Bool::and", "bool::Bool::or", "bool::Bool::not", "bitvec::BitVec::eq_bit"].iter().any(|name| named_args(elab, g, name).is_some())
+}
+
+fn guard_proof(elab: &Elaborator, cx: &Cx, g: &Rc<Term>, yes: bool, fresh: &mut usize) -> Option<String> {
+    let flag = |b: bool| if b { "bool::True" } else { "bool::False" };
+    if let Some(args) = named_args(elab, g, "bool::Bool::and")
+        && let [x, y] = args.as_slice()
+    {
+        let (xs, ys) = (elab.spell_term_source(cx, x)?, elab.spell_term_source(cx, y)?);
+        return Some(if yes {
+            let (px, py) = (guard_proof(elab, cx, x, true, fresh)?, guard_proof(elab, cx, y, true, fresh)?);
+            format!("bitvec_omega::guard_and_true({xs}, {ys}, {px}, {py})")
+        } else {
+            let h = format!("__bv_guard{}", *fresh);
+            *fresh += 1;
+            let py = guard_proof(elab, cx, y, false, fresh)?;
+            format!("bitvec_omega::guard_and_false({xs}, {ys}, λ ({h}: ({xs}) = bool::True) => {py})")
+        });
+    }
+    if let Some(args) = named_args(elab, g, "bool::Bool::or")
+        && let [x, y] = args.as_slice()
+    {
+        let (xs, ys) = (elab.spell_term_source(cx, x)?, elab.spell_term_source(cx, y)?);
+        return Some(if yes {
+            let h = format!("__bv_guard{}", *fresh);
+            *fresh += 1;
+            let py = guard_proof(elab, cx, y, true, fresh)?;
+            format!("bitvec_omega::guard_or_true({xs}, {ys}, λ ({h}: ({xs}) = bool::False) => {py})")
+        } else {
+            let (px, py) = (guard_proof(elab, cx, x, false, fresh)?, guard_proof(elab, cx, y, false, fresh)?);
+            format!("bitvec_omega::guard_or_false({xs}, {ys}, {px}, {py})")
+        });
+    }
+    if let Some(args) = named_args(elab, g, "bool::Bool::not")
+        && let [x] = args.as_slice()
+    {
+        let xs = elab.spell_term_source(cx, x)?;
+        let px = guard_proof(elab, cx, x, !yes, fresh)?;
+        return Some(format!("bitvec_omega::guard_not_{}({xs}, {px})", if yes { "true" } else { "false" }));
+    }
+    let gs = elab.spell_term_source(cx, g)?;
+    if let Some(args) = named_args(elab, g, "bitvec::BitVec::eq_bit")
+        && let [n, a, b] = args.as_slice()
+    {
+        let (ns, a, b) = (nat_term_source(elab, cx, n).ok()?, elab.spell_term_source(cx, a)?, elab.spell_term_source(cx, b)?);
+        let (av, bv) = (format!("bitvec::BitVec::toNat({a})"), format!("bitvec::BitVec::toNat({b})"));
+        let statement = if yes { format!("{av} = {bv}") } else { format!("logic::Not({av} = {bv})") };
+        return Some(format!("{{ have __bv_result: ({statement}) = bv_omega; bitvec_omega::guard_eq_{}({ns}, {a}, {b}, __bv_result) }}", if yes { "true" } else { "false" }));
+    }
+    // Any other test: a goal of its own, which the comparison bridges prove.
+    Some(format!("{{ have __bv_result: (({gs}) = {}) = bv_omega; __bv_result }}", flag(yes)))
+}
+
 /// Word equality and comparison goals use the same Nat generator through
 /// an ordinary checking-position subgoal.
 fn bridge_goal(elab: &Elaborator, cx: &Cx, expected: &Type) -> Option<String> {
+    if let Some(source) = guard_goal(elab, cx, expected) {
+        return Some(source);
+    }
     if let Some((args, yes, flipped)) = comparison(elab, cx, expected) {
         let spelled: Option<Vec<_>> = args.iter().map(|t| elab.spell_term_source(cx, t)).collect();
         let spelled = spelled?;

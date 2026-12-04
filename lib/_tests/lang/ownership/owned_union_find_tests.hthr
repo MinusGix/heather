@@ -94,11 +94,14 @@ theorem uf_find_by_run(p: List<u64>, n, s: u64): uf_find(p, n, s) = Mutated(uf_f
 // ---------------------------------------------------------------------------
 // 2. Length, with no premise: functional induction on the lifted loop.
 
-theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len() = p.len() {
-    induct uf_find::run(p, x, fuel); all_goals { by cs_grind() }
-}
+theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len() = p.len() { by induct_grind() }
 
 theorem uf_find_len(p: List<u64>, n, s: u64): uf_find(p, n, s).after.len() = p.len() { run_len(p, s, n) }
+
+// The same with a premise: `l` is reverted into the motive, so each arm's
+// induction hypothesis is `p'.len() = n.toNat() → …` at the halved array,
+// and `induct_grind()` proves its premise inside the arm before using it.
+theorem run_len_at(n: u64, p: List<u64>, x, fuel: u64, l: p.len() = n.toNat()): uf_find::run(p, x, fuel).parent.len() = n.toNat() { by induct_grind() }
 
 // ---------------------------------------------------------------------------
 // 3. The specification: a parent array, its roots, and what a valid forest is.
@@ -138,19 +141,12 @@ theorem uf_root_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n): par(
     }
 }
 
-// `uf_root`'s two equations at the facts, not its `Bool` guard.
+// `uf_root`'s two equations at the facts: `bv_omega` proves its `Bool`
+// guard from the word propositions.
 theorem root_up(p: List<u64>, n, y: u64, lt: y < par(p, y), bn: par(p, y) < n): uf_root(p, n, y) = uf_root(p, n, par(p, y)) {
-    match hb: y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n) {
-        True => uf_root::True(p, n, y, hb),
-        False => false_elim(bv_omega),
-    }
+    uf_root::True(p, n, y, bv_omega)
 }
-theorem root_stay(p: List<u64>, n, y: u64, fixed: par(p, y) = y): uf_root(p, n, y) = y {
-    match hb: y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n) {
-        True => false_elim(bv_omega),
-        False => uf_root::False(p, n, y, hb),
-    }
-}
+theorem root_stay(p: List<u64>, n, y: u64, fixed: par(p, y) = y): uf_root(p, n, y) = y { uf_root::False(p, n, y, bv_omega) }
 
 // ---------------------------------------------------------------------------
 // 4. Path halving keeps the forest and every root.
@@ -166,13 +162,12 @@ theorem par_halve_other(p: List<u64>, x, y: u64, ne: y ≠ x): par(halve(p, x), 
 }
 
 theorem halve_valid(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n): UfValid(halve(p, x), n) {
-    let l = v.len;
     let inb: x.toNat() < p.len() = bv_omega;
     let qn = v.bound(x, xn);
     let gn = v.bound(par(p, x), qn);
     let same = par_halve_at(p, x, inb);
     UfValid(
-        trans(p.len_update(x.toNat(), λ _ => par(p, par(p, x))), l),
+        trans(p.len_update(x.toNat(), λ _ => par(p, par(p, x))), v.len),
         λ i il => if e: i = x { rewrite(e, same, gn) } else { rewrite(par_halve_other(p, x, i, e), v.bound(i, il)) },
         λ i il => if e: i = x {
             rewrite(e, same, match v.climb(x, xn) {
@@ -184,7 +179,6 @@ theorem halve_valid(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n): UfVal
 
 // Every element's root is unchanged by a halving step at `x`.
 theorem halve_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n, y: u64): uf_root(halve(p, x), n, y) = uf_root(p, n, y) {
-    let l = v.len;
     let inb: x.toNat() < p.len() = bv_omega;
     induct uf_root(p, n, y) {
         True => {
@@ -194,7 +188,6 @@ theorem halve_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n, y: u64)
             let gn = v.bound(par(p, y), qn);
             let up = v.climb(par(p, y), qn);
             if e: y = x {
-                let et = bitvec_omega::toNat_of_eq(64, y, x, e);
                 let at_y: (par(halve(p, x), y) = par(p, par(p, y))) = rewrite(e, par_halve_at(p, x, inb));
                 let qx: par(p, y) ≠ x = λ (h2: par(p, y) = x) => false_elim(bv_omega);
                 let at_q = par_halve_other(p, x, par(p, y), qx);
@@ -213,7 +206,6 @@ theorem halve_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n, y: u64)
         },
         False => {
             if e: y = x {
-                let et = bitvec_omega::toNat_of_eq(64, y, x, e);
                 let yn: y < n = bv_omega;
                 let qn = v.bound(y, yn);
                 let at_y: (par(halve(p, x), y) = par(p, par(p, y))) = rewrite(e, par_halve_at(p, x, inb));
@@ -230,12 +222,6 @@ theorem halve_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n, y: u64)
 // ---------------------------------------------------------------------------
 // 5. `uf_find`: induction on the lifted loop, the invariant as premises.
 
-// The fuel left covers the distance still to climb.
-theorem fuel_step(n, x, q, g, fuel: u64, h: 0 < fuel, lt: x < q, up: g = q ∨ q < g, gn: g < n, fu: n.toNat() - x.toNat() <= fuel.toNat()):
-    n.toNat() - g.toNat() <= (fuel - 1).toNat() {
-    match up { Inl(e) => bv_omega, Inr(l) => bv_omega }
-}
-
 // The loop keeps the forest valid and every root, and leaves at the start's root.
 theorem run_spec(n: u64, p: List<u64>, x, fuel: u64, v: UfValid(p, n), xn: x < n, fu: n.toNat() - x.toNat() <= fuel.toNat()):
     UfValid(uf_find::run(p, x, fuel).parent, n)
@@ -248,8 +234,7 @@ theorem run_spec(n: u64, p: List<u64>, x, fuel: u64, v: UfValid(p, n), xn: x < n
             let lt: x < par(p, x) = match v.climb(x, xn) { Inl(e) => false_elim(h2(e)), Inr(lt) => lt };
             let gn = v.bound(par(p, x), qn);
             let up = v.climb(par(p, x), qn);
-            let fu2 = fuel_step(n, x, par(p, x), par(p, par(p, x)), fuel, h, lt, up, gn, fu);
-            let ⟨rv, rroots, rx⟩ = ih(halve_valid(p, n, x, v, xn), gn, fu2);
+            let ⟨rv, rroots, rx⟩ = ih(halve_valid(p, n, x, v, xn), gn, match up { Inl(_) => bv_omega, Inr(_) => bv_omega });
             let s0 = halve_root(p, n, x, v, xn, par(p, par(p, x)));
             let s1 = root_up(p, n, x, lt, qn);
             let chain: (uf_root(p, n, par(p, par(p, x))) = uf_root(p, n, x)) = match up {
@@ -275,11 +260,10 @@ theorem uf_find_spec(p: List<u64>, n, s: u64, v: UfValid(p, n), sn: s < n):
 
 // Linking a root `lo` under a root `hi` above it.
 theorem link_valid(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi, hn: hi < n): UfValid(p.put(lo.toNat(), hi), n) {
-    let l = v.len;
     let inb: lo.toNat() < p.len() = bv_omega;
     let same = par_put_same(p, lo, hi, inb);
     UfValid(
-        trans(p.len_update(lo.toNat(), λ _ => hi), l),
+        trans(p.len_update(lo.toNat(), λ _ => hi), v.len),
         λ i il => if e: i = lo { rewrite(e, same, hn) } else { rewrite(par_put_other(p, lo, hi, i, e), v.bound(i, il)) },
         λ i il => if e: i = lo { rewrite(e, same, Inr(lohi)) } else { rewrite(par_put_other(p, lo, hi, i, e), v.climb(i, il)) })
 }
@@ -288,14 +272,13 @@ theorem link_valid(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi
 theorem link_root(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi, hn: hi < n, lr: par(p, lo) = lo, hr: par(p, hi) = hi, y: u64):
     (uf_root(p, n, y) = lo → uf_root(p.put(lo.toNat(), hi), n, y) = hi)
     ∧ (uf_root(p, n, y) ≠ lo → uf_root(p.put(lo.toNat(), hi), n, y) = uf_root(p, n, y)) {
-    let l = v.len;
     let inb: lo.toNat() < p.len() = bv_omega;
     let hlo: hi ≠ lo = λ (e: hi = lo) => false_elim(bv_omega);
     let hi_fixed: (par(p.put(lo.toNat(), hi), hi) = hi) = trans(par_put_other(p, lo, hi, hi, hlo), hr);
     let hi_root = root_stay(p.put(lo.toNat(), hi), n, hi, hi_fixed);
     induct uf_root(p, n, y) {
         True => {
-            let ylo: y ≠ lo = λ (e: y = lo) => { let et = bitvec_omega::toNat_of_eq(64, y, lo, e); let lr2: (par(p, y) = y) = rewrite(e, lr); false_elim(bv_omega) };
+            let ylo: y ≠ lo = λ (e: y = lo) => { let lr2: (par(p, y) = y) = rewrite(e, lr); false_elim(bv_omega) };
             let o = par_put_other(p, lo, hi, y, ylo);
             let s1 = uf_root::True(p.put(lo.toNat(), hi), n, y, rewrite(o, h));
             let ⟨i1, i2⟩ = ih;
@@ -305,7 +288,6 @@ theorem link_root(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi,
         False => {
             if e: y = lo {
                 let at: (par(p.put(lo.toNat(), hi), y) = hi) = rewrite(e, par_put_same(p, lo, hi, inb));
-                let et = bitvec_omega::toNat_of_eq(64, y, lo, e);
                 let s1 = root_up(p.put(lo.toNat(), hi), n, y, bv_omega, bv_omega);
                 (λ _ => by grind(), λ ne => false_elim(ne(e)))
             } else {

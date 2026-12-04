@@ -292,6 +292,39 @@ theorem word_eq_value(n: Nat, a: BitVec(n), c: Nat, h: a.toNat() = c): a = BitVe
     trans(sym(BitVec::ofNat_toNat(n, a)), @cong(λ (v: Nat) => BitVec::ofNat(v, n := n), a.toNat(), c, h))
 }
 
+// A guard as a goal (issues/word-guard-proof-gaps.md gap 1): a Boolean
+// combination of word tests equal to a constructor, from its parts. A
+// conjunction is `False` when its right part is under its left part being
+// `True`, and a disjunction `True` when its right part is under its left
+// part being `False`: the part proved there reads the other as a fact.
+theorem guard_and_true(a, b: bool::Bool, ha: a = bool::True, hb: b = bool::True): (a && b) = bool::True { a.and_true_of(b, ha, hb) }
+
+theorem guard_and_false_of(a, b: bool::Bool): (a = bool::True → b = bool::False) → (a && b) = bool::False {
+    match a { bool::True => λ k => k(refl), bool::False => λ _ => refl }
+}
+
+theorem guard_and_false(a, b: bool::Bool, k: a = bool::True → b = bool::False): (a && b) = bool::False { guard_and_false_of(a, b, k) }
+
+theorem guard_or_false(a, b: bool::Bool, ha: a = bool::False, hb: b = bool::False): (a || b) = bool::False { a.or_false_of(b, ha, hb) }
+
+theorem guard_or_true_of(a, b: bool::Bool): (a = bool::False → b = bool::True) → (a || b) = bool::True {
+    match a { bool::True => λ _ => refl, bool::False => λ k => k(refl) }
+}
+
+theorem guard_or_true(a, b: bool::Bool, k: a = bool::False → b = bool::True): (a || b) = bool::True { guard_or_true_of(a, b, k) }
+
+theorem guard_not_true(a: bool::Bool, h: a = bool::False): (!a) = bool::True { a.not_true_iff().mpr(h) }
+
+theorem guard_not_false(a: bool::Bool, h: a = bool::True): (!a) = bool::False { a.not_false_iff().mpr(h) }
+
+theorem guard_eq_true(n: Nat, a, b: BitVec(n), h: a.toNat() = b.toNat()): a.eq_bit(b) = bool::True {
+    BitVec::eq_bit_of_eq(n, a, b, word_eq(n, a, b, h))
+}
+
+theorem guard_eq_false(n: Nat, a, b: BitVec(n), h: a.toNat() ≠ b.toNat()): a.eq_bit(b) = bool::False {
+    BitVec::eq_bit_of_ne(n, a, b, λ e => h(toNat_of_eq(n, a, b, e)))
+}
+
 // A fact found by `bv_omega` where it is written, squashed: a lifted loop
 // proves its invariant for the next round with it (docs/language/
 // sequencing-surface-design.md §23), as a call whose default the

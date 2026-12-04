@@ -1,0 +1,13 @@
+// `reflect` over word tests where `logic` is not imported here
+// (issues/word-guard-proof-gaps.md gap 1): `simp`'s statement rewriting
+// names `logic`'s congruences qualified, so they resolve wherever `simp`
+// runs. Tests, not library: nothing imports this module.
+import bool;
+import nat;
+import list;
+import option;
+import bitvec;
+import tactics;
+
+theorem lt_and(a, b, c: u64, ab: a < b, bc: b < c): (a.unsigned_lt_bit(b) && b.unsigned_lt_bit(c)) = True { by reflect(And(ab, bc)) }
+theorem lt_and_back(a, b, c: u64, g: (a.unsigned_lt_bit(b) && b.unsigned_lt_bit(c)) = True): a < b ∧ b < c { by reflect(g) }

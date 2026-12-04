@@ -272,6 +272,41 @@ impl Inference<'_> {
         Some(Expr { kind: call, span: e.span })
     }
 
+    /// `xs.at(i)` and `xs.put(i, v)` on a list at a word index (`xs[i]`,
+    /// `xs[i] := v` with `i: u64`; issues/owned-u64-indexing-auto-bounds.md):
+    /// a list's index is a `Nat`, so the read is the proven
+    /// `xs.at(i.toNat())` and the write the proven `xs.put_at(i.toNat(), v)`
+    /// (`list_words`), each with its bound `i.toNat() < xs.len()` found
+    /// where it is written (a test `i < xs.len_u64()`) and refused, the
+    /// bound named, where it is not. An `owned fn` reads and stores them
+    /// unchecked. The total forms stay at a `Nat` index
+    /// (`xs.nth(k).unwrap_or(d)`, `xs[k] := v`). `None` for any other call.
+    pub(crate) fn word_index(&self, cx: &Cx, e: &Expr) -> Option<Expr> {
+        let ExprKind::Dot { recv, name, tyargs, args: Some(args), named } = &e.kind else { return None };
+        let (arity, proven) = match name.as_str() { "at" => (1, "at"), "put" => (2, "put_at"), _ => return None };
+        if args.len() != arity || !tyargs.is_empty() || !named.is_empty() {
+            return None;
+        }
+        let list = self.lookup_inductive("List")?.tag;
+        let word = self.lookup_inductive("bitvec::BitVec")?.tag;
+        let tag = |x: &Expr| {
+            self.elab_infer(cx, x).ok().and_then(|(_, ty, _)| self.whnf(cx, &ty, x.span).ok()).and_then(|ty| self.display_tag_of(&ty)).map(|i| i.tag)
+        };
+        // The index first: most are `Nat`s, and then the receiver is not
+        // inferred.
+        if !self.probe(|| tag(&args[0]) == Some(word) && tag(recv) == Some(list)) {
+            return None;
+        }
+        if proven == "put_at" && !self.names.has_member_base("put_at") {
+            return None;
+        }
+        let mut args = args.clone();
+        let span = args[0].span;
+        let index = args[0].clone();
+        args[0] = Expr { kind: ExprKind::Dot { recv: Box::new(index), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] }, span };
+        Some(Expr { kind: ExprKind::Dot { recv: recv.clone(), name: proven.into(), tyargs: vec![], args: Some(args), named: vec![] }, span: e.span })
+    }
+
     pub(crate) fn elab_infer_at(&self, cx: &Cx, e: &Expr, expected: Option<&Type>) -> R<(Term, Type, Level)> {
         if let Some((input, discards)) = binding::generated(e) {
             return self
@@ -941,6 +976,9 @@ impl Inference<'_> {
                 named,
             } => {
                 if let Some(call) = self.list_receiver(cx, e) {
+                    return self.elab_infer_at(cx, &call, expected);
+                }
+                if let Some(call) = self.word_index(cx, e) {
                     return self.elab_infer_at(cx, &call, expected);
                 }
                 let receiver_cx = cx.with_dot_receiver(recv);

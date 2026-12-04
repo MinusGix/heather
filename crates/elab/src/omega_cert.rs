@@ -1098,7 +1098,38 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
             return;
         }
     }
+    // A record's fields that are not functions, read as `name.field` beside
+    // the record itself (issues/word-guard-proof-gaps.md gap 3): a validity
+    // record `v: UfValid(p, n)` states `v.len: p.len() = n.toNat()`, which
+    // a goal needs without a `let l = v.len;` first. Nested records are read
+    // a few levels deep.
+    let fields = match elab.display_tag_of(&ty) {
+        Some(ind) if ind.is_record && !ind.codata && !ind.recursive && ind.index.is_none() && ind.ctors.len() == 1 && name.matches('.').count() < 3 => {
+            let named: Vec<(usize, String)> = ind.ctors[0].fields.iter().enumerate().filter_map(|(idx, (field, _))| field.clone().map(|f| (idx, f))).collect();
+            let mut read = Vec::new();
+            for (idx, field) in named {
+                let Ok((side, side_ty, side_level)) = elab.project_field(cx, &ind, &ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 }) else { continue };
+                if matches!(&*crate::inductive::decoded(&side_ty), Type::Pi { .. } | Type::UPi { .. }) {
+                    continue;
+                }
+                // A field the generated proofs could not name is left out:
+                // a record bound to a write (`s = s.put(…)` in sequenced
+                // code) states `len(put(…).bytes) = …`, which has no
+                // source spelling, and a fact that does not spell fails
+                // `bv_omega`'s whole call.
+                if elab.spell_type_source(cx, &side_ty).is_none() {
+                    continue;
+                }
+                read.push((format!("{name}.{field}"), Rc::new(side), side_ty, side_level));
+            }
+            read
+        }
+        _ => Vec::new(),
+    };
     out.push(LocalFact { name, term, ty, level });
+    for (field_name, side, side_ty, side_level) in fields {
+        push_conjuncts(elab, cx, field_name, side, side_ty, side_level, out);
+    }
 }
 
 fn reflect_assumption(
@@ -2858,6 +2889,53 @@ fn word_ranges(elab: &Elaborator, cx: &Cx, atoms: &AtomTable<ReflectedAtom>) -> 
 
 const WORD_RANGE_LEMMA: &str = "bitvec::BitVec::toNat_lt_pow";
 
+const LENGTH_WORD: &str = "list_words::List::len_u64";
+
+/// A list's length as a word, `xs.len_u64()` (`list_words`), is
+/// `ofNat(xs.len())`, which wraps: at most the length. For each such word
+/// among the atoms, the fact `toNat(xs.len_u64()) <= xs.len()`
+/// (`List::len_u64_le`), so a test `i < xs.len_u64()` bounds an index
+/// `i.toNat()` into `xs` (issues/owned-u64-indexing-auto-bounds.md). Its
+/// evidence is the lemma's call, which a fact's name stands for.
+fn length_links(
+    elab: &Elaborator,
+    cx: &Cx,
+    atoms: &mut AtomTable<ReflectedAtom>,
+    relations: &mut Vec<ReflectedConstraint<AffineSyntax, String>>,
+    names: &mut Vec<String>,
+) {
+    if elab.lookup_global(LENGTH_WORD).is_none() {
+        return;
+    }
+    let mut lists = Vec::new();
+    for entry in atoms.iter() {
+        let Some(args) = named_args(elab, &entry.term, "bitvec::BitVec::toNat") else { continue };
+        let [_, word] = args.as_slice() else { continue };
+        let Some(inner) = named_args(elab, word, LENGTH_WORD) else { continue };
+        let Some(xs) = inner.last().and_then(|xs| elab.spell_term_source(cx, xs)) else { continue };
+        if !lists.contains(&xs) {
+            lists.push(xs);
+        }
+    }
+    for xs in lists {
+        let proof = format!("list_words::List::len_u64_le({xs})");
+        let Ok(expr) = parse_generated_expr(&proof) else { continue };
+        let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
+        let inferred = elab.generated_scope(|me| me.elab_infer(cx, &expr)).ok();
+        elab.pass.warnings.borrow_mut().truncate(mark.0);
+        elab.attempt.goal_arena.rollback(mark.1);
+        let Some((_, ty, _)) = inferred else { continue };
+        let saved = atoms.iter().len();
+        match reflect_ordinary_relation(elab, cx, &format!("({proof})"), &ty, atoms) {
+            Ok(Some(relation)) => {
+                relations.push(relation);
+                names.push(format!("({proof})"));
+            }
+            _ => atoms.truncate(saved),
+        }
+    }
+}
+
 /// An ordinary reflection, rendered: the facts, the atom list's source, the
 /// atoms' labels, and each atom's own source for CutSat.
 /// The facts, the atom list's spelling in them, the atom labels, the atom
@@ -2906,6 +2984,7 @@ fn collect_ordinary(
     if relations.is_empty() && skipped.is_empty() {
         return Ok(None);
     }
+    length_links(elab, cx, &mut atoms, &mut relations, &mut names);
     let ranges = word_ranges(elab, cx, &atoms);
     Ok(Some(Collected { atoms, relations, names, skipped, ranges }))
 }

@@ -267,6 +267,15 @@ is a bound, as before.
   the propositions `a < b` and `a <= b` at a word (`unsigned_le_of_true`,
   `unsigned_lt_of_nat`, …). Each bridge is an ordinary lemma application
   over a checking-position `bv_omega` subgoal.
+- Guards as goals (`guard_goal`): `g = c` for a constructor `c` and `g`
+  built by `&&`, `||` and `!` over tests, or an `eq_bit` test, is proved
+  connective by connective through `bitvec_omega::guard_*`, each other test
+  a smaller `bv_omega` goal the bridges above prove. A conjunction equal to
+  `False` is proved as "the right part is `False` under the left part being
+  `True`" (`guard_and_false`), a disjunction equal to `True` dually: the
+  nested call reads the assumed verdict as a fact, so neither side has to
+  be chosen up front. `reflect` reads the same tests through the
+  `Reflection`s `reflect_bitvec.hthr` registers.
 - Operations: `add`, `sub`, `ofNat`, `word_of_nat`, `take_low`, `drop_low`,
   and definitions that step to them; `x & y` (a low mask as a remainder,
   §3.2), `zero_extend`, `x >> k` at
@@ -284,7 +293,12 @@ is a bound, as before.
   goals.
 - Facts in scope: a comparison whose operands have no spelling in the
   context (a binder another one shadows, as in an `induct` case) is left
-  out, not a failure of the whole call.
+  out, not a failure of the whole call. An `if e: y = x` binder, typed by
+  the code of its proposition (`decide_true(P, bit)`), is read as the
+  equation it decodes to. A record hypothesis's fields that are not
+  functions are read as `v.field` beside the record (`local_facts`, a few
+  records deep), as `∧`'s sides are, so `v: UfValid(p, n)` gives
+  `v.len: p.len() = n.toNat()` with no `let` first.
 - As `omega`'s fallback (the `decreases` closer and `known`): when the goal
   mentions a word's `toNat` or is a word's own comparison. Byte extraction and comparison bridges
   are recorded in `issues/bv-omega-bytes-and-comparisons.md`. `split_all` also

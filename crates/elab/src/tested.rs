@@ -468,11 +468,12 @@ impl Tested<'_> {
 /// The default of `When::val`'s condition.
 pub(crate) const KNOWN: &str = "known";
 
-/// [`KNOWN`] as the elaborator writes it in a proof it generates (an
-/// `induct` case left without an arm, a `?`'s `When` tail and `back`, a
-/// conjunction found side by side): always the search, where a written
-/// `known` is a binding or global of that name when there is one (`grind`'s
-/// `fn known`). Diagnostics still say `known`.
+/// [`KNOWN`] as the elaborator writes it in a proof it generates (a lifted
+/// loop's `#keeps` proofs, an `induct` case left without an arm, a `?`'s
+/// `When` tail and `back`, a conjunction found side by side): always the
+/// search, where a written `known` is a binding or global of that name when
+/// there is one (`grind`'s `fn known`, lib/std/tactic/grind.hthr).
+/// Diagnostics still say `known`.
 pub(crate) const KNOWN_GENERATED: &str = "__known";
 
 impl Tested<'_> {

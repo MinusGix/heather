@@ -83,7 +83,7 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 19] = [
+    let cases: [(&str, &[&str], i32); 21] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
         // A cursor lent as `&mut u64` to a helper whose loop moves it.
         ("first_word_at", &["str:   ab", "5"], 3),
@@ -109,6 +109,10 @@ fn owned_kernels_exit_with_their_answers() {
         // under a frame opened by a four-byte immediate, and `wide32` reaches
         // slots past 16, stored and loaded by four-byte displacements
         // (issues/bytes-level-planner-limits.md).
+        // Sixteen `xs[k]` reads under one `16 <= xs.len_u64()` guard: each
+        // is a plain load (issues/owned-u64-indexing-auto-bounds.md).
+        ("wide16", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"], 136),
+        ("wide16", &["1,2,3"], 0),
         ("wide24", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"], (300 % 256) as i32),
         ("wide32", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32"], (528 % 256) as i32),
     ];
