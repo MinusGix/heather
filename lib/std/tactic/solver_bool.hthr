@@ -139,17 +139,65 @@ fn reflect_hints(hs: List<Expr>, acc: List<Expr>) → Tac<List<Expr>> {
     }
 }
 
-// Fast hypothesis-only reflection pass (used by `pre_invert_and_push` as well
-// as `bool_reflect`).
-fn bool_hyp_step(bb: Blackboard) → Tac<SolverStep> {
-    goal().bind(λ g => reflect_locals(g.locals, []).bind(λ from_ls =>
-        reflect_hints(bb.hints, from_ls).bind(λ facts => match facts {
-            Nil => pure(SUnchanged),
-            Cons(_, _) => bb_add_hints(bb, facts).bind(λ added => match added.changed {
-                True => pure(SAdded(bb_add_note(added.bb, Tried("bool_reflect", "derived boolean/comparison facts")))),
-                False => pure(SUnchanged),
+fn br_ids(ls: List<LocalInfo>, acc: List<Nat>) → List<Nat> {
+    match ls { Nil => acc, Cons(l, rest) => br_ids(rest, nat_add_unique(acc, l.ref.id)) }
+}
+
+// Is `ty` the type of a local already read (`seen`)?
+fn br_type_seen(ty: Handle, ls: List<LocalInfo>, seen: List<Nat>) → Tac<Bool> {
+    match ls {
+        Nil => pure(False),
+        Cons(l, rest) => match bb_nat_in(seen, l.ref.id) {
+            False => br_type_seen(ty, rest, seen),
+            True => defeq_clean(Hd(ty), Hd(l.ty)).bind(λ same => match same {
+                True => pure(True),
+                False => br_type_seen(ty, rest, seen),
             }),
-        })))
+        },
+    }
+}
+
+// The facts the locals not yet read (`seen`) give. A local whose type a read
+// local already has (a hypothesis a `Cases` split reverted and introduced
+// again) gives nothing new: its facts would be the read one's again.
+fn reflect_new_locals(ls, all: List<LocalInfo>, seen: List<Nat>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(h, rest) => match bb_nat_in(seen, h.ref.id) {
+            True => reflect_new_locals(rest, all, seen, acc),
+            False => reflect_eq_expr(Local(h.ref), h.ty).bind(λ more => match more {
+                Nil => reflect_new_locals(rest, all, seen, acc),
+                Cons(_, _) => br_type_seen(h.ty, all, seen).bind(λ dup => match dup {
+                    True => reflect_new_locals(rest, all, seen, acc),
+                    False => reflect_new_locals(rest, all, seen, more ++ acc),
+                }),
+            }),
+        },
+    }
+}
+
+// Fast hypothesis-only reflection pass (used by `pre_invert_and_push` as well
+// as `bool_reflect`). Each local and hint is read once (`bb.reflected`): read
+// again at every step, the same facts came back each time and every one was
+// compared against every hint before it was dropped as a duplicate.
+fn bool_hyp_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => {
+        let nh = bb.hints.len();
+        let fresh = bb.hints.take(nh - bb.reflected.hints);
+        reflect_new_locals(g.locals, g.locals, bb.reflected.locals, []).bind(λ from_ls =>
+            reflect_hints(fresh, from_ls).bind(λ facts => match facts {
+                Nil => pure(SUnchanged),
+                Cons(_, _) => {
+                    // The facts added now are hints not yet read: a nested
+                    // connective is read at the next step.
+                    let seen = Reflected(br_ids(g.locals, bb.reflected.locals), nh);
+                    bb_add_hints(bb_set_reflected(bb, seen), facts).bind(λ added => match added.changed {
+                        True => pure(SAdded(bb_add_note(added.bb, Tried("bool_reflect", "derived boolean/comparison facts")))),
+                        False => pure(SUnchanged),
+                    })
+                },
+            }))
+    })
 }
 
 // ---------------------------------------------------------------------------

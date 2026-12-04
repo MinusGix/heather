@@ -148,6 +148,11 @@ fn is_global(r: GlobalRef, name: String) → Tac<Bool> {
 // ---------------------------------------------------------------------------
 // Blackboard state and pluggable Solver protocol
 
+// What `bool_hyp_step` (lib/std/tactic/solver_bool.hthr) has already read:
+// the locals by id, and how many of the oldest hints (`hints` only grows at
+// its front, `bb_add_hint`).
+record Reflected { locals: List<Nat>, hints: Nat }
+
 record Blackboard {
     names: List<String>,
     hints: List<Expr>,
@@ -158,23 +163,24 @@ record Blackboard {
     unpacked: List<Nat>,
     injected: List<Nat>,
     present: Option<List<Nat>>,
+    reflected: Reflected,
 }
 
-fn bb_empty(splits: Nat) → Blackboard { Blackboard([], [], [], splits, [], [], [], [], None) }
+fn bb_empty(splits: Nat) → Blackboard { Blackboard([], [], [], splits, [], [], [], [], None, Reflected([], 0)) }
 
 fn bb_with(names: List<String>, hints: List<Expr>, splits: Nat) → Blackboard {
-    Blackboard(names, hints, [], splits, [], [], [], [], None)
+    Blackboard(names, hints, [], splits, [], [], [], [], None, Reflected([], 0))
 }
 
 fn bb_invalidate(bb: Blackboard) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None)
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, None, bb.reflected)
 }
 
 fn bb_ensure_present(bb: Blackboard, g: GoalInfo) → Tac<Blackboard> {
     match bb.present {
         Some(_) => pure(bb),
         None => context_global_ids(g).bind(λ ids =>
-            pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids)))),
+            pure(Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, Some(ids), bb.reflected))),
     }
 }
 
@@ -190,7 +196,7 @@ record BBAdd { bb: Blackboard, changed: Bool }
 fn bb_add_name(bb: Blackboard, name: String) → BBAdd {
     match str_in(bb.names, name) {
         True => BBAdd(bb, False),
-        False => BBAdd(Blackboard(Cons(name, bb.names), bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True),
+        False => BBAdd(Blackboard(Cons(name, bb.names), bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, bb.reflected), True),
     }
 }
 
@@ -213,7 +219,7 @@ fn bb_add_available_names(bb: Blackboard, names: List<String>) → Tac<BBAdd> {
 fn bb_add_hint(bb: Blackboard, h: Expr) → Tac<BBAdd> {
     expr_in(bb.hints, h).bind(λ seen => match seen {
         True => pure(BBAdd(bb, False)),
-        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present), True)),
+        False => pure(BBAdd(Blackboard(bb.names, Cons(h, bb.hints), bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, bb.reflected), True)),
     })
 }
 
@@ -227,31 +233,35 @@ fn bb_add_hints_go(bb: Blackboard, hs: List<Expr>, changed: Bool) → Tac<BBAdd>
 fn bb_add_hints(bb: Blackboard, hs: List<Expr>) → Tac<BBAdd> { bb_add_hints_go(bb, hs, False) }
 
 fn bb_add_note(bb: Blackboard, n: Note) → Blackboard {
-    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present)
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, bb.reflected)
 }
 
 fn bb_mark_split(bb: Blackboard, s: Expr) → Blackboard {
     let left = match bb.splits_left { Zero => 0, Succ(k) => k };
-    Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
+    Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None, bb.reflected)
 }
 
 // `s` recorded as split without spending the split budget: a split
 // `push_inv`'s pre-inversion makes of a hypothesis's own `match` chain,
 // bounded by that pass's fuel, where each split leaves one live branch.
 fn bb_note_split(bb: Blackboard, s: Expr) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None, bb.reflected)
 }
 
 fn bb_mark_subst_expr(bb: Blackboard, from: Expr, n: Note) → Blackboard {
-    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, Cons(from, bb.tried_substs), bb.unpacked, bb.injected, None)
+    Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, Cons(from, bb.tried_substs), bb.unpacked, bb.injected, None, bb.reflected)
 }
 
 fn bb_mark_unpacked(bb: Blackboard, id: Nat) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, nat_add_unique(bb.unpacked, id), bb.injected, bb.present)
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, nat_add_unique(bb.unpacked, id), bb.injected, bb.present, bb.reflected)
+}
+
+fn bb_set_reflected(bb: Blackboard, r: Reflected) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, bb.injected, bb.present, r)
 }
 
 fn bb_mark_injected(bb: Blackboard, id: Nat) → Blackboard {
-    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, nat_add_unique(bb.injected, id), bb.present)
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, bb.tried_splits, bb.tried_substs, bb.unpacked, nat_add_unique(bb.injected, id), bb.present, bb.reflected)
 }
 
 // What one micro-solver step returns.
