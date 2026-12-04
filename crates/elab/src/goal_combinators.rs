@@ -446,6 +446,15 @@ fn stuck_scrutinee(elab: &Elaborator, cx: &Cx, term: &Term, budget: &mut u32, de
     stuck_by_unfolding(elab, cx, term, budget, deep)
 }
 
+/// What blocks `term`, deepest first ([`stuck_scrutinee`] as `split_all`
+/// searches): the scrutinee of the `match` its reduction is stuck on. The
+/// blackboard core (`crate::host`'s `blackboard` module) splits or rewrites
+/// it.
+pub(crate) fn blocking_scrutinee(elab: &Elaborator, cx: &Cx, term: &Term) -> Option<Rc<Term>> {
+    let mut budget = 1024;
+    stuck_scrutinee(elab, cx, term, &mut budget, true).map(|found| found.scrutinee)
+}
+
 /// [`stuck_scrutinee`] past the arguments: `term` itself and what it
 /// unfolds to.
 fn stuck_by_unfolding(elab: &Elaborator, cx: &Cx, term: &Term, budget: &mut u32, deep: bool) -> Option<Blocked> {
