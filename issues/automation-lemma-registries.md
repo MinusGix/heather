@@ -38,3 +38,6 @@ A new ordered carrier gets `mono` and `norm_num` by registering its lemmas, with
   `string` only in the import closure. Left: `norm_num`'s carriers (its
   done-when half), `cast`'s edges and carriers, `interval`'s boxes and heads,
   and `grind_using`'s string lemma names, each the same move.
+- 2026-12-04: `cs_grind` / `push_inv` / `induct_grind` now read `registered(FrameRule)`,
+  `registered(GrindRule)` and `registered(LensRule)`; follow-on rewrite/split seam
+  tracked in [[rule-fire-inner-scrutinee-split]].

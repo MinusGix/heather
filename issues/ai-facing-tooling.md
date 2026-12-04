@@ -81,6 +81,9 @@ deltas; let the agent or policy choose, and let the kernel check the term.
 - **Feedback latency** is owned by the perf accumulator issues; noted
   here only that agent loops multiply check time by hundreds, so they
   are quietly also AI-ergonomics issues.
+- **[[tactics-differential-counterexample-diagnostics]]** owns concrete
+  counterexample / overflow / overlap / minimal-bridge witnesses on tactic
+  failure.
 
 ## Proof opportunities and their conditional benefits
 

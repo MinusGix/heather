@@ -27,3 +27,7 @@ tactic host (`crates/elab/src/host.rs`):
   so a hole that occurs only in other holes' types (a structural record's
   type parameter) stays unsolved; `cast.hthr` solves it by hand
   (`cast_targeted`).
+
+## Related
+- [[abstract-field-of-encoded-ctor-constant-motive]] (`host.rs` `Abstract` silently
+  returning a constant λ for a constructor field read through the encoding).
