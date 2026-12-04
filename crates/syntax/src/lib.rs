@@ -16,6 +16,7 @@ pub mod parser;
 pub mod roles;
 mod try_lower;
 mod imperative;
+pub mod loop_measure;
 mod within;
 
 pub use ast::*;

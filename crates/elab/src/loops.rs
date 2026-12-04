@@ -743,12 +743,60 @@ impl<'a> Lift<'a> {
         }
     }
 
+    /// A `while`'s measure, where the parser inferred it
+    /// (`\0auto_measure(b - a, v, bounded)`, heather_syntax::loop_measure)
+    /// read at the type of the local `v`: `b - a` over `Nat`, `(b - a).toNat()`
+    /// over `Int`, and over a word only where no pass steps `v` past the
+    /// other side of the test, which would wrap.
+    fn inferred_measure(&self, measure: &Expr, scope: &[Local]) -> R<Expr> {
+        let ExprKind::App { head, args, .. } = &measure.kind else { return Ok(measure.clone()) };
+        if !matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::loop_measure::AUTO_MEASURE) {
+            return Ok(measure.clone());
+        }
+        let [diff, local, bounded] = args.as_slice() else { return Ok(measure.clone()) };
+        let ExprKind::Var(v) = &local.kind else { return Ok(measure.clone()) };
+        let bounded = matches!(&bounded.kind, ExprKind::Num(k) if k.as_u64() == Some(1));
+        let typed = self.typed(scope);
+        let ty = typed.iter().rev().find(|b| b.name == *v).and_then(|b| b.ty.clone());
+        let span = measure.span;
+        let to_nat = || Expr {
+            kind: ExprKind::Dot { recv: Box::new(diff.clone()), name: "toNat".into(), tyargs: vec![], args: Some(vec![]), named: vec![] },
+            span,
+        };
+        let is_int = |t: &Ty| matches!(&t.kind, TyKind::Named { name, args } if args.is_empty() && name.rsplit("::").next() == Some("Int"));
+        match ty {
+            Some(Ty { kind: TyKind::Nat, .. }) => Ok(diff.clone()),
+            Some(t) if is_int(&t) => Ok(to_nat()),
+            Some(_) if bounded => Ok(to_nat()),
+            Some(_) => err(
+                format!(
+                    "this `while` has no `decreases`, and the measure inferred from its test, `({}).toNat()`, \
+                     falls only while `{v}` stays within the other side of the test, and a pass may move `{v}` \
+                     past it (a step by more than 1, or a nested loop that does not keep the test's bound), \
+                     which over a word may wrap. Step by 1, or give the loop a measure, `while c decreases m \
+                     {{ … }}` (issues/loop-auto-decreases-and-monotonicity.md)",
+                    crate::traits::render_expr(diff)
+                ),
+                span,
+            ),
+            None => err(
+                format!(
+                    "this `while` has no `decreases`, and the type of `{v}`, whose measure was inferred from \
+                     its test, could not be recovered: annotate it, `let mut {v}: T = …;`, or give the loop a \
+                     measure, `while c decreases m {{ … }}`"
+                ),
+                span,
+            ),
+        }
+    }
+
     /// Lift one loop (module docs): returns its replacement and whether its
     /// state is a single local.
     fn lift(&mut self, e: &Expr, scope: &[Local]) -> R<(Expr, Shape, Option<Expr>)> {
         let (iter, x, body, vars) = loop_parts(e).expect("a loop");
         if let Some((cond, measure, invariant)) = while_parts(iter) {
-            return self.lift_while(e, scope, cond, measure, invariant);
+            let measure = self.inferred_measure(measure, scope)?;
+            return self.lift_while(e, scope, cond, &measure, invariant);
         }
         if let Some((lo, hi)) = range_parts(iter) {
             let typed = self.typed(scope);

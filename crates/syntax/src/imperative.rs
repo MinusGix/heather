@@ -306,9 +306,14 @@ fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
 /// `\0brk(v̄)` and `\0ret(e)`. An arm that exits drops the rest. The rest is
 /// copied into every arm that falls through, which is linear when, as
 /// usual, one arm does.
-fn tail(mut stmts: Vec<Stmt>, env: &[String], vars: &[String], end: Span, next: &mut usize) -> R<Block> {
+///
+/// `spread` names more statement forms to lower so: one holding a nested
+/// loop whose facts the enclosing loop's decrease needs
+/// ([`crate::loop_measure`]), so that the decrease is found in each arm,
+/// where those facts are in scope, not behind the form's join.
+fn tail(mut stmts: Vec<Stmt>, env: &[String], vars: &[String], end: Span, next: &mut usize, spread: &dyn Fn(&Stmt) -> bool) -> R<Block> {
     let leaf = |m: &str, span: Span| call(m, vars.iter().map(|v| var(v, span)).collect(), span);
-    let Some(i) = stmts.iter().position(is_exit_stmt) else {
+    let Some(i) = stmts.iter().position(|s| is_exit_stmt(s) || spread(s)) else {
         let (mut b, _) = lower_in_env(Block { stmts, result: Box::new(unit(end)), ons: Vec::new(), span: end }, env, next)?;
         b.result = Box::new(leaf(NEXT, end));
         return Ok(b);
@@ -336,7 +341,7 @@ fn tail(mut stmts: Vec<Stmt>, env: &[String], vars: &[String], end: Span, next: 
         };
         let mut spliced = if body.stmts.is_empty() && matches!(body.result.kind, ExprKind::AutoRefl) { Vec::new() } else { body.stmts.clone() };
         spliced.extend(after.iter().cloned());
-        let lowered = tail(spliced, &env, vars, body.span, next)?;
+        let lowered = tail(spliced, &env, vars, body.span, next, spread)?;
         arm.body = Expr { span: arm.body.span, kind: ExprKind::Block(Box::new(lowered)) };
     }
     pre.result = Box::new(form);
@@ -690,14 +695,37 @@ fn lower_in_env(mut b: Block, outer: &[String], next: &mut usize) -> R<(Block, V
                             "`return` in a `while` is not built yet (§5.3): `break` out of the loop, then \
                              return after it");
                     }
-                    if carrier_while(iter).is_some() && has_exit(body) {
-                        return fail(span,
-                            "`break` and `continue` in a `while` with no `decreases` are not built yet (§5.3): \
-                             end the loop through its condition");
-                    }
                     let mut inner = env.clone();
                     for v in &vars {
                         if !inner.contains(v) { inner.push(v.clone()); }
+                    }
+                    // A `while` with no `decreases` whose body binds nothing
+                    // (so is pure) and whose test and passes have a standard
+                    // shape: its measure is inferred, and it is a measured
+                    // loop (crate::loop_measure). Otherwise a carrier's loop.
+                    let mut header = iter.clone();
+                    let mut inferred: Option<Block> = None;
+                    let mut why_not: Option<String> = None;
+                    if let Some(cond) = carrier_while(iter)
+                        && !crate::try_lower::has_bind_marker(&Expr { kind: ExprKind::Block(Box::new(body.clone())), span: body.span })
+                    {
+                        let followed = crate::loop_measure::compared(cond, &vars);
+                        let lowered = measured_body(body, &inner, &vars, &|s: &Stmt| crate::loop_measure::spreads(s, &followed), next)?;
+                        let whole = Expr { kind: ExprKind::Block(Box::new(lowered.clone())), span: lowered.span };
+                        match crate::loop_measure::infer(cond, &whole, &vars) {
+                            crate::loop_measure::Inferred::Measure(m) => {
+                                header = call(WHILE, vec![cond.clone(), m], iter.span);
+                                inferred = Some(lowered);
+                            }
+                            crate::loop_measure::Inferred::Not(why) => why_not = Some(why),
+                        }
+                    }
+                    let iter = &header;
+                    if carrier_while(iter).is_some() && has_exit(body) {
+                        let why = why_not.map(|w| format!(", and no measure was inferred: {w}")).unwrap_or_default();
+                        return fail(span, format!(
+                            "`break` and `continue` in a `while` with no `decreases` are not built yet (§5.3){why}: \
+                             end the loop through its condition, or give it a measure, `while c decreases m {{ … }}`"));
                     }
                     if let Some(cond) = carrier_while(iter) {
                         // A `while` with no measure: a loop of the block's
@@ -724,14 +752,22 @@ fn lower_in_env(mut b: Block, outer: &[String], next: &mut usize) -> R<(Block, V
                         }
                         continue;
                     }
-                    let lowered = if has_exit(body) {
-                        tail(body.stmts.clone(), &inner, &vars, body.result.span, next)?
-                    } else {
-                        let mut lowered = lower_in(body.clone(), &inner, next)?;
-                        let end = lowered.result.span;
-                        lowered.result = Box::new(call(STATE, vars.iter().map(|v| var(v, end)).collect(), end));
-                        lowered
+                    // A measured `while`: the locals its measure reads, whose
+                    // nested loops it needs facts about (crate::loop_measure).
+                    let measured = match while_measure(iter) {
+                        Some(m) => crate::loop_measure::measured(m, &vars),
+                        None => Vec::new(),
                     };
+                    let lowered = match inferred {
+                        Some(b) => b,
+                        None => measured_body(body, &inner, &vars, &|s: &Stmt| crate::loop_measure::spreads(s, &measured), next)?,
+                    };
+                    let mut lowered = Expr { span: lowered.span, kind: ExprKind::Block(Box::new(lowered)) };
+                    if let Some(cond) = while_test(iter) && !measured.is_empty() {
+                        crate::loop_measure::keep_nested(cond, &mut lowered, &vars, &measured, next);
+                    }
+                    let ExprKind::Block(lowered) = lowered.kind else { unreachable!("a block stays one") };
+                    let lowered = *lowered;
                     let lam = Expr {
                         kind: ExprKind::Lam {
                             binders: vec![x.clone()],
@@ -786,6 +822,16 @@ fn lower_in_env(mut b: Block, outer: &[String], next: &mut usize) -> R<(Block, V
                         return fail(form.span,
                             "this statement `if`/`match` assigns no `let mut` local, so it does nothing: \
                              in pure code a statement form only reassigns locals");
+                    }
+                    // A form assigning only locals of an enclosing block, with
+                    // a nested `while` moving one of them: left whole for the
+                    // loop that declares them, which may lower it in tail
+                    // position to keep that loop's facts (crate::loop_measure).
+                    if vars.iter().all(|v| !env.contains(v))
+                        && crate::loop_measure::spreads(&Stmt::Let { name: name.clone(), ty: None, expr: expr.clone(), span, opaque }, &vars)
+                    {
+                        stmts.push(Stmt::Let { name, ty, expr, span, opaque });
+                        continue;
                     }
                     // The bodies are lowered with every local the form
                     // assigns taken as mutable; a local this block did not
@@ -1029,6 +1075,34 @@ fn find_residue(e: &Expr, error: &mut Option<ParseError>) {
         }
     }
     crate::try_lower::visit_children(e, &mut |x| find_residue(x, error));
+}
+
+/// A loop body lowered as a measured loop's: in tail position where it
+/// exits early or `spread` names one of its statement forms ([`tail`]),
+/// else straight, ending in `\0state(v̄)`.
+fn measured_body(body: &Block, inner: &[String], vars: &[String], spread: &dyn Fn(&Stmt) -> bool, next: &mut usize) -> R<Block> {
+    if has_exit(body) || body.stmts.iter().any(spread) {
+        return tail(body.stmts.clone(), inner, vars, body.result.span, next, spread);
+    }
+    let mut lowered = lower_in(body.clone(), inner, next)?;
+    let end = lowered.result.span;
+    lowered.result = Box::new(call(STATE, vars.iter().map(|v| var(v, end)).collect(), end));
+    Ok(lowered)
+}
+
+/// A measured `while`'s test and measure: `\0while(decide_bit<c>(), m[, P])`.
+fn while_test(header: &Expr) -> Option<&Expr> {
+    match &header.kind {
+        ExprKind::App { head, args, .. } if args.len() >= 2 && matches!(&head.kind, ExprKind::Var(n) if n == WHILE) => Some(&args[0]),
+        _ => None,
+    }
+}
+
+fn while_measure(header: &Expr) -> Option<&Expr> {
+    match &header.kind {
+        ExprKind::App { head, args, .. } if args.len() >= 2 && matches!(&head.kind, ExprKind::Var(n) if n == WHILE) => Some(&args[1]),
+        _ => None,
+    }
 }
 
 /// The condition of a `while` with no measure: its header is

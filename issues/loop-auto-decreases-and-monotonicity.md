@@ -1,6 +1,6 @@
 ---
 title: Loops: auto-infer common decreases measures and auto-publish inner-loop monotonicity/bounds
-status: open
+status: closed
 labels: [language,loops,tactics,ergonomics]
 area: language
 milestone: [lang-sequencing,nh-ownership]
@@ -58,3 +58,31 @@ termination walls:
 ## Related
 - [[owned-ergonomics-and-magick]]
 - [[owned-u64-indexing-auto-bounds]]
+
+## Log
+
+- 2026-12-04: Built (docs/language/sequencing-surface-design.md §5.3.1):
+
+  - **Inferred `decreases`** (`crates/syntax/src/loop_measure.rs`): a `while`
+    with no `decreases`, a body that binds nothing, and a test (or conjunct)
+    `a < b` with `a` raised (or `b` lowered) on every pass that goes round is
+    a measured loop: `n - i` / `k` / `hi - lo`, read at the local's type
+    (`Nat` bare, `Int` and words `.toNat()`; over a word only where no pass
+    can step past the bound). Otherwise it stays the carrier's loop, and the
+    pure-code refusal names what was not inferred. Explicit `decreases`
+    unchanged.
+  - **Kept facts**: a `while` nested in one whose measure reads a local it
+    moves monotonically gets the invariant `__startN <= i` (and `i <= n` where
+    it keeps the bound), and a branch holding it is lowered in tail position
+    so the facts reach the outer decrease. The closer now releases squashed
+    facts around a lifted loop's found fact/decrease and introduces an
+    implication's premise.
+  - The nested scanner from this issue checks in a pure `fn` with no measures
+    written, and with the measures written, without fuel or `on ?dec`
+    (`lib/_tests/std/core/loop_auto_decreases_tests.hthr`, with refusal
+    controls; parse-level facts in `crates/syntax/tests/loop_auto_decreases.rs`).
+
+  Not built: on the lifted `f::run` path (`runtime fn` loops with facts,
+  `owned fn`) the outer decrease does not read the nested loop's facts yet —
+  split out as [[loop-nested-facts-on-lifted-run-path]]. Simple inferred loops
+  do check there (`count_up` in `runtime_lifted_loops_tests.hthr`).
