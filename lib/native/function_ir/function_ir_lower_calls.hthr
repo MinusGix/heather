@@ -4812,7 +4812,7 @@ theorem call_spills<M, S>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8,
         λ (x: MachineState<M>) => (x.gprs = g0) ∧ stack.TrailBy(spans, Mem, d + 8 * slots, s0.memory, now, x.memory),
         λ (x: MachineState<M>) => (x.gprs = g0) ∧ (stack.TrailBy(spans, Mem, d + 8 * slots, s0.memory, now, x.memory) ∧
             stack.Saved(d, saved, 0, g0, x.memory))) {
-    let small: (0 + saved.len() <= 16) = { omega };
+    let small: (0 + saved.len() <= far_slots()) = { omega };
     let saved_fits: (d + 8 * (0 + saved.len()) <= stack.size) = { omega };
     site.moves_spills(stack, site.program.laid_out_fits(laid), d, g0, rsp_g0, saved, prog, 0, small, saved_fits,
         λ (m: M) => stack.TrailBy(spans, Mem, d + 8 * slots, s0.memory, now, m),
@@ -4854,7 +4854,7 @@ theorem call_stages<M, S>(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8,
             λ (g: Gprs) => (g = g0) ∧ frame(memory), λ (g: Gprs) => (g = g1) ∧ frame(memory),
             λ x held => ⟨trans(lowered_runs<M>(count, x), cong_fn<Gprs, Gprs>(λ g => stack_lowered(count, g), held.left)), held.right⟩));
     let moved: (read_gpr(Rsp, g1) = stack.at(low)) = stack.lowered_at(d, count, few, deep, g0, rsp_g0);
-    let small: (0 + count <= 16) = { omega };
+    let small: (0 + count <= far_slots()) = { omega };
     let room: (low + 8 * (0 + count) <= stack.size) = { omega };
     let second = site.moves_spills(stack, site.program.laid_out_fits(laid), low, g1, moved, sources, lowered, 0, small, room, frame,
         λ memory i above high word held => {
@@ -4934,7 +4934,7 @@ theorem call_moves<M, S>(saved: List<Gpr>, site: Site<M>, laid: site.program.lai
 }
 
 theorem saved_fit(saved: List<Gpr>, slots: Nat, eight: saved.len() <= 8, slotted: saved.len() <= slots, d, size: Nat, fits: d + 8 * slots <= size):
-    (0 + saved.len() <= 16) ∧ (d + 8 * (0 + saved.len()) <= size) {
+    (0 + saved.len() <= far_slots()) ∧ (d + 8 * (0 + saved.len()) <= size) {
     ⟨{ omega }, { omega }⟩
 }
 
@@ -7101,16 +7101,29 @@ theorem saves_len(saves: Nat): function_saves(saves).len() <= 6 {
         Zero => three, Succ(e) => match e { Zero => four, Succ(f) => match f { Zero => five, Succ(_) => six } } } } } }
 }
 
-// The frame's bytes: its words, at most fourteen.
+// The frame's bytes: its words, at most `frame_words_most`. The call
+// slots and frame slots are at most `frame_slots_most` (a bytes-level
+// routine's cap, `Routine::slot_cap`), and the saves six.
 fn frame_size(slots, saves: Nat) → Nat { 8 * (slots + function_saves(saves).len()) }
 
-theorem frame_words_few(slots, saves: Nat, few: slots <= 8): slots + function_saves(saves).len() <= 14 {
+fn frame_slots_most() → Nat { 256 }
+fn frame_words_most() → Nat { 262 }
+
+theorem frame_words_few(slots, saves: Nat, few: slots <= frame_slots_most()): slots + function_saves(saves).len() <= frame_words_most() {
     let six = saves_len(saves);
     omega
 }
 
-fn frame_allocate(size: Nat) → Instruction { AddRI8(Rsp, BitVec::ofNat(256 - size)) }
-fn frame_free(size: Nat) → Instruction { AddRI8(Rsp, BitVec::ofNat(size)) }
+// A frame up to 120 bytes moves the stack pointer by a byte immediate, a
+// larger one by four bytes'.
+fn frame_allocate_at(near: Bool, size: Nat) → Instruction {
+    match near { True => AddRI8(Rsp, BitVec::ofNat(256 - size)), False => AddRI32(Rsp, BitVec::ofNat(Nat::pow(2, 32) - size)) }
+}
+fn frame_free_at(near: Bool, size: Nat) → Instruction {
+    match near { True => AddRI8(Rsp, BitVec::ofNat(size)), False => AddRI32(Rsp, BitVec::ofNat(size)) }
+}
+fn frame_allocate(size: Nat) → Instruction { frame_allocate_at(size.leb(120), size) }
+fn frame_free(size: Nat) → Instruction { frame_free_at(size.leb(120), size) }
 
 // The instructions that open and close a frame of `size` bytes: none for
 // an empty frame, a leaf that saves nothing.
@@ -7145,128 +7158,65 @@ theorem moved_rsp_args(size: Nat, words: List<BitVec(64)>, registers: List<Gpr>,
     match size { Zero => held, Succ(_) => args_after_write(words, registers, gprs, Rsp, word, misses, held) }
 }
 
-// The stack pointer moved down by `size` bytes, one to 128, as the
-// immediate `c` reads sign-extended.
-theorem frame_down(c: BitVec(8), size: Nat, small: size <= 128, reading: c.sign_extend(56).toNat() = Nat::pow(2, 64) - size,
-    low: BitVec(64), i: Nat): next_rip(low, i + size).add(c.sign_extend(56)) = next_rip(low, i) {
+// The stack pointer moved down by `size` bytes, as the word `e` added
+// reads.
+theorem frame_down(e: BitVec(64), size: Nat, small: size <= Nat::pow(2, 64), reading: e.toNat() = Nat::pow(2, 64) - size,
+    low: BitVec(64), i: Nat): next_rip(low, i + size).add(e) = next_rip(low, i) {
     let count: ((i + size) + (Nat::pow(2, 64) - size) = i + Nat::pow(2, 64)) = { omega };
-    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i + size), c.sign_extend(56))),
+    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i + size), e)),
     trans(rip_count(next_rip(low, i + size), reading),
     trans(rip_compose(low, i + size, Nat::pow(2, 64) - size),
     trans(rip_count(low, count),
     trans(sym(rip_compose(low, i, Nat::pow(2, 64))), BitVec::iterate_increment_period(64, next_rip(low, i)))))))
 }
 
-// And by none.
-theorem frame_still(low: BitVec(64), i: Nat): next_rip(low, i + 0).add(BitVec::ofNat(256, n := 8).sign_extend(56)) = next_rip(low, i) {
-    let reading: (BitVec::ofNat(256, n := 8).sign_extend(56).toNat() = 0) = refl;
-    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i), BitVec::ofNat(256, n := 8).sign_extend(56))), rip_count(next_rip(low, i), reading))
-}
-
 // The stack pointer moved up by `size` bytes.
-theorem frame_up(c: BitVec(8), size: Nat, reading: c.sign_extend(56).toNat() = size, low: BitVec(64), i: Nat):
-    next_rip(low, i).add(c.sign_extend(56)) = next_rip(low, i + size) {
-    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i), c.sign_extend(56))), trans(rip_count(next_rip(low, i), reading), rip_compose(low, i, size)))
+theorem frame_up(e: BitVec(64), size: Nat, reading: e.toNat() = size, low: BitVec(64), i: Nat):
+    next_rip(low, i).add(e) = next_rip(low, i + size) {
+    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i), e)), trans(rip_count(next_rip(low, i), reading), rip_compose(low, i, size)))
 }
 
-theorem frame_allocated(words: Nat, small: words <= 14, low: BitVec(64), i: Nat):
-    next_rip(low, i + 8 * words).add(BitVec::ofNat(256 - 8 * words, n := 8).sign_extend(56)) = next_rip(low, i) {
-    (match words as λ w => w <= 14 → next_rip(low, i + 8 * w).add(BitVec::ofNat(256 - 8 * w, n := 8).sign_extend(56)) = next_rip(low, i) {
-        Zero => λ _ => frame_still(low, i),
-        Succ(w1) => match w1 {
-            Zero => λ _ => frame_down(BitVec::ofNat(248, n := 8), 8, { omega }, refl, low, i),
-            Succ(w2) => match w2 {
-                Zero => λ _ => frame_down(BitVec::ofNat(240, n := 8), 16, { omega }, refl, low, i),
-                Succ(w3) => match w3 {
-                    Zero => λ _ => frame_down(BitVec::ofNat(232, n := 8), 24, { omega }, refl, low, i),
-                    Succ(w4) => match w4 {
-                        Zero => λ _ => frame_down(BitVec::ofNat(224, n := 8), 32, { omega }, refl, low, i),
-                        Succ(w5) => match w5 {
-                            Zero => λ _ => frame_down(BitVec::ofNat(216, n := 8), 40, { omega }, refl, low, i),
-                            Succ(w6) => match w6 {
-                                Zero => λ _ => frame_down(BitVec::ofNat(208, n := 8), 48, { omega }, refl, low, i),
-                                Succ(w7) => match w7 {
-                                    Zero => λ _ => frame_down(BitVec::ofNat(200, n := 8), 56, { omega }, refl, low, i),
-                                    Succ(w8) => match w8 {
-                                        Zero => λ _ => frame_down(BitVec::ofNat(192, n := 8), 64, { omega }, refl, low, i),
-                                        Succ(w9) => match w9 {
-                                            Zero => λ _ => frame_down(BitVec::ofNat(184, n := 8), 72, { omega }, refl, low, i),
-                                            Succ(w10) => match w10 {
-                                                Zero => λ _ => frame_down(BitVec::ofNat(176, n := 8), 80, { omega }, refl, low, i),
-                                                Succ(w11) => match w11 {
-                                                    Zero => λ _ => frame_down(BitVec::ofNat(168, n := 8), 88, { omega }, refl, low, i),
-                                                    Succ(w12) => match w12 {
-                                                        Zero => λ _ => frame_down(BitVec::ofNat(160, n := 8), 96, { omega }, refl, low, i),
-                                                        Succ(w13) => match w13 {
-                                                            Zero => λ _ => frame_down(BitVec::ofNat(152, n := 8), 104, { omega }, refl, low, i),
-                                                            Succ(w14) => match w14 {
-                                                                Zero => λ _ => frame_down(BitVec::ofNat(144, n := 8), 112, { omega }, refl, low, i),
-                                                                Succ(w15) => λ small => { let none: False = { omega }; false_elim(none) },
-                                                            },
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    })(small)
+// The word a frame's instruction adds to the stack pointer, opening it and
+// closing it.
+fn frame_lowers(near: Bool, size: Nat) → BitVec(64) {
+    match near { True => BitVec::ofNat(256 - size, n := 8).sign_extend(56), False => BitVec::ofNat(Nat::pow(2, 32) - size, n := 32).sign_extend(32) }
+}
+fn frame_raises(near: Bool, size: Nat) → BitVec(64) {
+    match near { True => BitVec::ofNat(size, n := 8).sign_extend(56), False => BitVec::ofNat(size, n := 32).sign_extend(32) }
 }
 
-theorem frame_freed(words: Nat, small: words <= 14, low: BitVec(64), i: Nat):
-    next_rip(low, i).add(BitVec::ofNat(8 * words, n := 8).sign_extend(56)) = next_rip(low, i + 8 * words) {
-    (match words as λ w => w <= 14 → next_rip(low, i).add(BitVec::ofNat(8 * w, n := 8).sign_extend(56)) = next_rip(low, i + 8 * w) {
-        Zero => λ _ => frame_up(BitVec::ofNat(0, n := 8), 0, refl, low, i),
-        Succ(w1) => match w1 {
-            Zero => λ _ => frame_up(BitVec::ofNat(8, n := 8), 8, refl, low, i),
-            Succ(w2) => match w2 {
-                Zero => λ _ => frame_up(BitVec::ofNat(16, n := 8), 16, refl, low, i),
-                Succ(w3) => match w3 {
-                    Zero => λ _ => frame_up(BitVec::ofNat(24, n := 8), 24, refl, low, i),
-                    Succ(w4) => match w4 {
-                        Zero => λ _ => frame_up(BitVec::ofNat(32, n := 8), 32, refl, low, i),
-                        Succ(w5) => match w5 {
-                            Zero => λ _ => frame_up(BitVec::ofNat(40, n := 8), 40, refl, low, i),
-                            Succ(w6) => match w6 {
-                                Zero => λ _ => frame_up(BitVec::ofNat(48, n := 8), 48, refl, low, i),
-                                Succ(w7) => match w7 {
-                                    Zero => λ _ => frame_up(BitVec::ofNat(56, n := 8), 56, refl, low, i),
-                                    Succ(w8) => match w8 {
-                                        Zero => λ _ => frame_up(BitVec::ofNat(64, n := 8), 64, refl, low, i),
-                                        Succ(w9) => match w9 {
-                                            Zero => λ _ => frame_up(BitVec::ofNat(72, n := 8), 72, refl, low, i),
-                                            Succ(w10) => match w10 {
-                                                Zero => λ _ => frame_up(BitVec::ofNat(80, n := 8), 80, refl, low, i),
-                                                Succ(w11) => match w11 {
-                                                    Zero => λ _ => frame_up(BitVec::ofNat(88, n := 8), 88, refl, low, i),
-                                                    Succ(w12) => match w12 {
-                                                        Zero => λ _ => frame_up(BitVec::ofNat(96, n := 8), 96, refl, low, i),
-                                                        Succ(w13) => match w13 {
-                                                            Zero => λ _ => frame_up(BitVec::ofNat(104, n := 8), 104, refl, low, i),
-                                                            Succ(w14) => match w14 {
-                                                                Zero => λ _ => frame_up(BitVec::ofNat(112, n := 8), 112, refl, low, i),
-                                                                Succ(w15) => λ small => { let none: False = { omega }; false_elim(none) },
-                                                            },
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        },
-    })(small)
+theorem frame_allocate_runs<M>(near: Bool, size: Nat, x: MachineState<M>):
+    execute_block_normal([frame_allocate_at(near, size)], x).gprs = write_gpr(Rsp, read_gpr(Rsp, x.gprs).add(frame_lowers(near, size)), x.gprs) {
+    match near as λ b => execute_block_normal([frame_allocate_at(b, size)], x).gprs = write_gpr(Rsp, read_gpr(Rsp, x.gprs).add(frame_lowers(b, size)), x.gprs) {
+        True => refl,
+        False => refl,
+    }
+}
+theorem frame_free_runs<M>(near: Bool, size: Nat, x: MachineState<M>):
+    execute_block_normal([frame_free_at(near, size)], x).gprs = write_gpr(Rsp, read_gpr(Rsp, x.gprs).add(frame_raises(near, size)), x.gprs) {
+    match near as λ b => execute_block_normal([frame_free_at(b, size)], x).gprs = write_gpr(Rsp, read_gpr(Rsp, x.gprs).add(frame_raises(b, size)), x.gprs) {
+        True => refl,
+        False => refl,
+    }
+}
+
+// Opening a frame of `size` bytes, one up to 2^31, lowers the stack pointer
+// by it, and closing one raises it back.
+theorem frame_lowered(near: Bool, size: Nat, pos: 0 < size, small: size <= Nat::pow(2, 31), fits: near.IsTrue() → size <= 120,
+    low: BitVec(64), i: Nat): next_rip(low, i + size).add(frame_lowers(near, size)) = next_rip(low, i) {
+    (match near as λ b => (b.IsTrue() → size <= 120) → next_rip(low, i + size).add(frame_lowers(b, size)) = next_rip(low, i) {
+        True => λ few => { let byte: (size <= 120) = few(trivial);
+            frame_down(frame_lowers(True, size), size, { omega }, imm8_down_toNat(size, pos, { omega }), low, i) },
+        False => λ _ => frame_down(frame_lowers(False, size), size, { omega }, imm32_down_toNat(size, pos, small), low, i),
+    })(fits)
+}
+theorem frame_raised(near: Bool, size: Nat, small: size < Nat::pow(2, 31), fits: near.IsTrue() → size <= 120,
+    low: BitVec(64), i: Nat): next_rip(low, i).add(frame_raises(near, size)) = next_rip(low, i + size) {
+    (match near as λ b => (b.IsTrue() → size <= 120) → next_rip(low, i).add(frame_raises(b, size)) = next_rip(low, i + size) {
+        True => λ few => { let byte: (size <= 120) = few(trivial);
+            frame_up(frame_raises(True, size), size, imm8_up_toNat(size, { omega }), low, i) },
+        False => λ _ => frame_up(frame_raises(False, size), size, imm32_up_toNat(size, small), low, i),
+    })(fits)
 }
 
 // The registers once the frame is allocated below the return address at
@@ -7278,12 +7228,12 @@ fn Stack::opened<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self sta
 
 // The frame allocated, by its count of words.
 theorem prologue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    words: Nat, small: words <= 14, prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_opening(8 * words))),
+    words: Nat, small: words <= frame_words_most(), prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_opening(8 * words))),
     s0: MachineState<M>, d: Nat, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + 8 * words)):
     site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_opening(8 * words)),
         λ (x: MachineState<M>) => (x.gprs = s0.gprs) ∧ (x.memory = s0.memory),
         λ (x: MachineState<M>) => (x.gprs = stack.opened(d, 8 * words, s0).gprs) ∧ (x.memory = s0.memory)) {
-    (match words as λ w => w <= 14 → asm_back(site.program, k) = At(prog, 0, Block(frame_opening(8 * w))) →
+    (match words as λ w => w <= frame_words_most() → asm_back(site.program, k) = At(prog, 0, Block(frame_opening(8 * w))) →
         read_gpr(Rsp, s0.gprs) = stack.at(d + 8 * w) →
         site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_opening(8 * w)),
             λ (x: MachineState<M>) => (x.gprs = s0.gprs) ∧ (x.memory = s0.memory),
@@ -7296,10 +7246,13 @@ theorem prologue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
                     λ (g: Gprs) => pre(g, memory), λ (g: Gprs) => pre(g, memory), λ x held => held))
         },
         Succ(v) => λ few at rsp => {
-            let c = BitVec::ofNat(256 - 8 * (v + 1), n := 8).sign_extend(56);
+            let size = 8 * (v + 1);
+            let near = size.leb(120);
+            let c = frame_lowers(near, size);
             let opened: (write_gpr(Rsp, read_gpr(Rsp, s0.gprs).add(c), s0.gprs) = write_gpr(Rsp, stack.at(d), s0.gprs)) =
                 cong_fn<BitVec(64), Gprs>(λ a => write_gpr(Rsp, a, s0.gprs),
-                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(c), rsp), frame_allocated(v + 1, few, stack.low, d)));
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(c), rsp),
+                        frame_lowered(near, size, { omega }, { omega }, λ n => size.leb_sound(120, n), stack.low, d)));
             let pre = λ (g: Gprs) (m: M) => (g = s0.gprs) ∧ (m = s0.memory);
             let post = λ (g: Gprs) (m: M) => (g = write_gpr(Rsp, stack.at(d), s0.gprs)) ∧ (m = s0.memory);
             site.moves_of_pure(stack.writes, prog_len(prog), prog_len(prog) + block_length([frame_allocate(8 * (v + 1))]), pre, post,
@@ -7308,7 +7261,8 @@ theorem prologue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
                     λ (g: Gprs) => pre(g, memory), λ (g: Gprs) => post(g, memory),
                     λ x held => {
                         let ran: (execute_block_normal([frame_allocate(8 * (v + 1))], x).gprs = write_gpr(Rsp, stack.at(d), s0.gprs)) =
-                            j(sym(held.left), λ g _ => write_gpr(Rsp, read_gpr(Rsp, g).add(c), g) = write_gpr(Rsp, stack.at(d), s0.gprs), opened);
+                            trans(frame_allocate_runs(near, size, x),
+                                j(sym(held.left), λ g _ => write_gpr(Rsp, read_gpr(Rsp, g).add(c), g) = write_gpr(Rsp, stack.at(d), s0.gprs), opened));
                         ⟨ran, held.right⟩
                     }))
         },
@@ -7316,7 +7270,7 @@ theorem prologue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
 }
 
 theorem prologue_moves<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    slots, saves: Nat, few: slots <= 8, prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_opening(frame_size(slots, saves)))),
+    slots, saves: Nat, few: slots <= frame_slots_most(), prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_opening(frame_size(slots, saves)))),
     s0: MachineState<M>, d: Nat, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves))):
     site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_opening(frame_size(slots, saves))),
         λ (x: MachineState<M>) => (x.gprs = s0.gprs) ∧ (x.memory = s0.memory),
@@ -7411,12 +7365,12 @@ theorem result_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out()
 // The frame freed, by its count of words: the stack pointer back at the
 // return address.
 theorem epilogue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    words: Nat, small: words <= 14, d: Nat, keep: M → Type, gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d),
+    words: Nat, small: words <= frame_words_most(), d: Nat, keep: M → Type, gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d),
     prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_closing(8 * words)))):
     site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_closing(8 * words)),
         λ (s: MachineState<M>) => (s.gprs = gprs) ∧ keep(s.memory),
         λ (t: MachineState<M>) => (t.gprs = moved_rsp(8 * words, stack.at(d + 8 * words), gprs)) ∧ keep(t.memory)) {
-    (match words as λ w => w <= 14 → asm_back(site.program, k) = At(prog, 0, Block(frame_closing(8 * w))) →
+    (match words as λ w => w <= frame_words_most() → asm_back(site.program, k) = At(prog, 0, Block(frame_closing(8 * w))) →
         site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_closing(8 * w)),
             λ (s: MachineState<M>) => (s.gprs = gprs) ∧ keep(s.memory),
             λ (t: MachineState<M>) => (t.gprs = moved_rsp(8 * w, stack.at(d + 8 * w), gprs)) ∧ keep(t.memory)) {
@@ -7428,10 +7382,13 @@ theorem epilogue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
                     λ (g: Gprs) => pre(g, memory), λ (g: Gprs) => pre(g, memory), λ x held => held))
         },
         Succ(v) => λ few at => {
-            let c = BitVec::ofNat(8 * (v + 1), n := 8).sign_extend(56);
+            let size = 8 * (v + 1);
+            let near = size.leb(120);
+            let c = frame_raises(near, size);
             let freed: (write_gpr(Rsp, read_gpr(Rsp, gprs).add(c), gprs) = write_gpr(Rsp, stack.at(d + 8 * (v + 1)), gprs)) =
                 cong_fn<BitVec(64), Gprs>(λ a => write_gpr(Rsp, a, gprs),
-                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(c), rsp), frame_freed(v + 1, few, stack.low, d)));
+                    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(c), rsp),
+                        frame_raised(near, size, { omega }, λ n => size.leb_sound(120, n), stack.low, d)));
             let pre = λ (g: Gprs) (m: M) => (g = gprs) ∧ keep(m);
             let post = λ (g: Gprs) (m: M) => (g = write_gpr(Rsp, stack.at(d + 8 * (v + 1)), gprs)) ∧ keep(m);
             site.moves_of_pure(stack.writes, prog_len(prog), prog_len(prog) + block_length([frame_free(8 * (v + 1))]), pre, post,
@@ -7440,7 +7397,8 @@ theorem epilogue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
                     λ (g: Gprs) => pre(g, memory), λ (g: Gprs) => post(g, memory),
                     λ x held => {
                         let ran: (execute_block_normal([frame_free(8 * (v + 1))], x).gprs = write_gpr(Rsp, stack.at(d + 8 * (v + 1)), gprs)) =
-                            j(sym(held.left), λ g _ => write_gpr(Rsp, read_gpr(Rsp, g).add(c), g) = write_gpr(Rsp, stack.at(d + 8 * (v + 1)), gprs), freed);
+                            trans(frame_free_runs(near, size, x),
+                                j(sym(held.left), λ g _ => write_gpr(Rsp, read_gpr(Rsp, g).add(c), g) = write_gpr(Rsp, stack.at(d + 8 * (v + 1)), gprs), freed));
                         ⟨ran, held.right⟩
                     }))
         },
@@ -7448,7 +7406,7 @@ theorem epilogue_moves_words<M>(site: Site<M>, laid: site.program.laid_out().IsT
 }
 
 theorem epilogue_moves<M>(site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
-    slots, saves: Nat, few: slots <= 8, d: Nat, keep: M → Type, gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d),
+    slots, saves: Nat, few: slots <= frame_slots_most(), d: Nat, keep: M → Type, gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d),
     prog: Prog, k: Nat, at: asm_back(site.program, k) = At(prog, 0, Block(frame_closing(frame_size(slots, saves))))):
     site.Moves(stack.writes, prog_len(prog), prog_len(prog) + block_length(frame_closing(frame_size(slots, saves))),
         λ (s: MachineState<M>) => (s.gprs = gprs) ∧ keep(s.memory),
@@ -7465,8 +7423,8 @@ theorem saves_spare(saves: Nat): function_saves(saves).spare(Rsp).IsTrue() {
         Zero => trivial, Succ(e) => match e { Zero => trivial, Succ(f) => match f { Zero => trivial, Succ(_) => trivial } } } } } }
 }
 
-theorem saves_fit(slots, saves, d, size: Nat, few: slots <= 8, fits: d + frame_size(slots, saves) <= size):
-    (slots + function_saves(saves).len() <= 16) ∧ (d + 8 * (slots + function_saves(saves).len()) <= size) {
+theorem saves_fit(slots, saves, d, size: Nat, few: slots <= frame_slots_most(), fits: d + frame_size(slots, saves) <= size):
+    (slots + function_saves(saves).len() <= far_slots()) ∧ (d + 8 * (slots + function_saves(saves).len()) <= size) {
     let six = saves_len(saves);
     ⟨{ omega }, fits⟩
 }
@@ -7596,7 +7554,7 @@ theorem kept_loads(kept, registers: List<Gpr>, words: List<BitVec(64)>, gprs: Gp
 // The frame and the saves: the body starts with the registers as the
 // function was entered but for the stack pointer, and the words of the
 // registers it saves in their slots.
-theorem function_enters<M, S>(slots, saves: Nat, few: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
+theorem function_enters<M, S>(slots, saves: Nat, few: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data),
     top: Nat, spans: Spans, Mem: S → M → Type, stable: stack.ClauseStable(top, Mem), label: Prog,
     s0: MachineState<M>, d: Nat, rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)), fits: d + frame_size(slots, saves) <= stack.size, under: d + frame_size(slots, saves) <= top,
     now: S, in_memory: Mem(now, s0.memory),
@@ -7673,7 +7631,7 @@ fn Stack::Closed<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self sta
 // `function_closes` loads the saves back from the slots the body's own
 // stores and its callees' left (`Loan::stable_saved`: they lie above the
 // eight a call spills into) and frees the frame.
-theorem function_closes<M, S>(slots, saves: Nat, few: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem function_closes<M, S>(slots, saves: Nat, few: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, loan: Loan<M>(site.fetch, site.data, stack, top, spans), inner: Prog, code: List<Instruction>,
     within: function_closed(inner, code, slots, saves).Within(site.program), s0: MachineState<M>, d: Nat,
     rsp: read_gpr(Rsp, s0.gprs) = stack.at(d + frame_size(slots, saves)), fits: d + frame_size(slots, saves) <= stack.size,
@@ -7737,7 +7695,7 @@ theorem function_closes<M, S>(slots, saves: Nat, few: slots <= 8, site: Site<M>,
 
 // The body and the result's moves from the state the saves end in, then
 // the close: the body a claim, the rest machine runs after it.
-theorem function_runs_saved_claim<M, S, W>(slots, saves: Nat, few: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+theorem function_runs_saved_claim<M, S, W>(slots, saves: Nat, few: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat,
     loan: Loan<M>(site.fetch, site.data, stack, top, spans), opened: Prog, file: File, result: Nat, also: List<Nat>,
     body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S, x1: MachineState<M>,
@@ -7790,7 +7748,7 @@ theorem function_runs_saved_claim<M, S, W>(slots, saves: Nat, few: slots <= 8, s
 // entry's (docs/language/ownership-design.md §17.10: a routine-level
 // invariant held in a callee-saved register, as the out-of-room floor in
 // RBP is, reaches the body through it). The lemma below is its instance.
-theorem function_runs_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem function_runs_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), k: Nat,
     prog: Prog, file: File, parameters: List<Nat>, result: Nat, also: List<Nat>, body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S,
     s0: MachineState<M>,
@@ -7887,7 +7845,7 @@ theorem function_runs_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= 8
     }
 }
 
-theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), k: Nat,
     prog: Prog, file: File, parameters: List<Nat>, result: Nat, also: List<Nat>, body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S,
     body_emits: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
@@ -7918,7 +7876,7 @@ theorem function_runs_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, sit
 // a routine's code does while its body has not finished. The body is told
 // the frame state's callee-saved registers are the entry's (§17.10); the
 // lemma below is its instance without that.
-theorem function_enters_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+theorem function_enters_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat,
     stable: stack.ClauseStable(top, Mem), k: Nat, prog: Prog, file: File, parameters: List<Nat>, facts: Type, values: Valuation(), d: Nat, before: S,
     goal: Running<M, W> → Type, s0: MachineState<M>,
@@ -7988,7 +7946,7 @@ theorem function_enters_claim_kept<M, S, W>(slots, saves: Nat, slotted: slots <=
     }
 }
 
-theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(),
+theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(),
     stack: Stack<M>(site.fetch, site.data), top: Nat, spans: Spans, Mem: S → M → Type, World: S → W → Type, kernel: Kernel<M, W>, calls, least: Nat,
     stable: stack.ClauseStable(top, Mem), k: Nat, prog: Prog, file: File, parameters: List<Nat>, facts: Type, values: Valuation(), d: Nat, before: S,
     goal: Running<M, W> → Type,
@@ -8013,7 +7971,7 @@ theorem function_enters_claim<M, S, W>(slots, saves: Nat, slotted: slots <= 8, s
 // proved over (`body_emits`, at any state the frame opens to). The loads
 // leave the registers a callee keeps and memory as they were, so what the
 // function leaves is stated of the state it was entered at.
-theorem function_runs_by<M, S>(slots, saves: Nat, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem function_runs_by<M, S>(slots, saves: Nat, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, Mem: S → M → Type, loan: Loan<M>(site.fetch, site.data, stack, top, spans), stable: stack.ClauseStable(top, Mem), k: Nat,
     prog: Prog, file: File, parameters: List<Nat>, result: Nat, also: List<Nat>, body: Emitted, facts: Type, values: Valuation(), d: Nat, before, after: S,
     body_emits: (x1: MachineState<M>) → read_gpr(Rsp, x1.gprs) = stack.at(d) →
@@ -8045,7 +8003,7 @@ theorem function_runs_by<M, S>(slots, saves: Nat, slotted: slots <= 8, site: Sit
 
 // FunctionIR's function: its body emitted by `emit_calls` and proved by
 // the region theorem, its calls answered under the program's lendings.
-theorem function_runs<M>(slots, saves: Nat, short: List<Nat>, slotted: slots <= 8, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
+theorem function_runs<M>(slots, saves: Nat, short: List<Nat>, slotted: slots <= frame_slots_most(), site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     effects: Effects(), rooms: Nat → Nat, k, bound: Nat, lending: Lending, loan: Loan<M>(site.fetch, site.data, stack, top, lending.spans()),
     needs: Nat → Nat → Bool, calls: site.CallsLent(stack, effects, rooms, bound, lending.counts, needs, top), function: Function, prog: Prog,
     file: File, placement: List<Place>, names: Nat, body: Emitted,
@@ -8316,7 +8274,7 @@ theorem function_body<M>(asked, saves: Nat, short: List<Nat>, site: Site<M>, lai
             j(sym(count), λ c _ => ArgsHome(function.fixed, c, words_of(values, function.parameters), lending.addresses, lending.buffers),
                 j(sym(runs.proof.left), λ w _ => ArgsHome(function.fixed, lent_count(lending.counts, k), w, lending.addresses, lending.buffers),
                     pre.right.left)));
-        let ran = function_runs<M>(function.slots(asked), saves, short, function.slots_few(asked), site, laid, stack, top, effects, rooms, k, bound, lending, loan,
+        let ran = function_runs<M>(function.slots(asked), saves, short, Nat::le_trans(function.slots(asked), 8, frame_slots_most(), function.slots_few(asked), { omega }), site, laid, stack, top, effects, rooms, k, bound, lending, loan,
             needs, calls, function, prog, file, placement, names, body, allowed, asks,
             own - size, roomy.right.right.left,
             emitted, moves, keeps, placed, leaves, entered, few, within, values, s0, d,

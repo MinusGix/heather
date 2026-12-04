@@ -121,23 +121,39 @@ fn Body::width(self b: Body) → Nat {
 // slots, bytes_level_frame), at most its cap, and its saves. A routine that
 // makes no call has frame slots only where its parameters and what its body
 // may bind reach fifteen (its values may outnumber the registers), so a
-// small leaf's room stays its saves'.
+// small leaf's room stays its saves'. The cap is eight slots, or as many as
+// its values where they reach 24 (up to `frame_slots_most`, the frame slots
+// past 16 reached by a four-byte displacement): its room, sized at the cap
+// (`Routine::Roomy`), grows only where its values may need it.
+fn Routine::values(self r: Routine) → Nat { r.parameters.len() + r.body.width() }
+
+fn Routine::slot_most(self r: Routine) → Nat {
+    match (24).leb(r.values()) { True => r.values().min(frame_slots_most()), False => 8 }
+}
+
 fn Routine::slot_cap(self r: Routine) → Nat {
     match r.body.calls() {
-        True => 8,
-        False => match (15).leb(r.parameters.len() + r.body.width()) { True => 8, False => 0 },
+        True => r.slot_most(),
+        False => match (15).leb(r.values()) { True => r.slot_most(), False => 0 },
     }
 }
 
-theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= 8 {
+theorem Routine::slot_most_few(self r: Routine): r.slot_most() <= frame_slots_most() {
+    match (24).leb(r.values()) as λ b => (match b { True => r.values().min(frame_slots_most()), False => 8 }) <= frame_slots_most() {
+        True => r.values().min_le_r(frame_slots_most()),
+        False => (8).leb_sound(frame_slots_most(), trivial),
+    }
+}
+
+theorem Routine::slot_cap_few(self r: Routine): r.slot_cap() <= frame_slots_most() {
     match r.body.calls() as λ b => (match b {
-        True => 8,
-        False => match (15).leb(r.parameters.len() + r.body.width()) { True => 8, False => 0 },
-    }) <= 8 {
-        True => Nat::le_refl(8),
-        False => match (15).leb(r.parameters.len() + r.body.width()) as λ b => (match b { True => 8, False => 0 }) <= 8 {
-            True => Nat::le_refl(8),
-            False => trivial,
+        True => r.slot_most(),
+        False => match (15).leb(r.values()) { True => r.slot_most(), False => 0 },
+    }) <= frame_slots_most() {
+        True => r.slot_most_few(),
+        False => match (15).leb(r.values()) as λ b => (match b { True => r.slot_most(), False => 0 }) <= frame_slots_most() {
+            True => r.slot_most_few(),
+            False => (0).leb_sound(frame_slots_most(), trivial),
         },
     }
 }
@@ -153,8 +169,8 @@ fn Routine::asked(self r: Routine, placement: List<Place>) → Nat {
 
 fn Routine::frame(self r: Routine, asked, saves: Nat) → Nat { frame_size(r.slots(asked), saves) }
 
-theorem Routine::slots_few(self r: Routine, asked: Nat): r.slots(asked) <= 8 {
-    Nat::le_trans(asked.min(r.slot_cap()), r.slot_cap(), 8, asked.min_le_r(r.slot_cap()), r.slot_cap_few())
+theorem Routine::slots_few(self r: Routine, asked: Nat): r.slots(asked) <= frame_slots_most() {
+    Nat::le_trans(asked.min(r.slot_cap()), r.slot_cap(), frame_slots_most(), asked.min_le_r(r.slot_cap()), r.slot_cap_few())
 }
 
 // Routine `k`'s room, `own` below its return address: its frame fits, so
@@ -165,15 +181,15 @@ fn Routine::Roomy(self r: Routine, rooms: Nat → Nat, own, bound, asked, saves:
         r.body.Fits(rooms, bound, own - r.frame(asked, saves)))
 }
 
-// The largest frame a placement can give it: eight call slots and six
+// The largest frame a placement can give it: the cap's slots and six
 // saves.
-theorem Routine::frame_most(self r: Routine, asked, saves: Nat): r.frame(asked, saves) <= r.frame(8, 6) {
+theorem Routine::frame_most(self r: Routine, asked, saves: Nat): r.frame(asked, saves) <= r.frame(r.slot_cap(), 6) {
     let six = saves_len(saves);
     let all: (function_saves(6).len() = 6) = refl;
-    let fewer: (r.slots(asked) <= r.slots(8)) = j(sym(Nat::min_eq_r(8, r.slot_cap(), r.slot_cap_few())), λ n _ => asked.min(r.slot_cap()) <= n,
-        asked.min_le_r(r.slot_cap()));
+    let fewer: (r.slots(asked) <= r.slots(r.slot_cap())) = j(sym(Nat::min_eq_r(r.slot_cap(), r.slot_cap(), Nat::le_refl(r.slot_cap()))),
+        λ n _ => asked.min(r.slot_cap()) <= n, asked.min_le_r(r.slot_cap()));
     let here: (r.frame(asked, saves) = 8 * (r.slots(asked) + function_saves(saves).len())) = refl;
-    let most: (r.frame(8, 6) = 8 * (r.slots(8) + function_saves(6).len())) = refl;
+    let most: (r.frame(r.slot_cap(), 6) = 8 * (r.slots(r.slot_cap()) + function_saves(6).len())) = refl;
     { omega }
 }
 
@@ -192,11 +208,11 @@ theorem Body::fits_more(self body: Body, rooms: Nat → Nat, bound, avail, more:
 }
 
 // The room at the largest frame is room at the frame a placement gives.
-theorem Routine::roomy_at(self r: Routine, rooms: Nat → Nat, own, bound, asked, saves: Nat, most: r.Roomy(rooms, own, bound, 8, 6)):
+theorem Routine::roomy_at(self r: Routine, rooms: Nat → Nat, own, bound, asked, saves: Nat, most: r.Roomy(rooms, own, bound, r.slot_cap(), 6)):
     r.Roomy(rooms, own, bound, asked, saves) {
     let le = r.frame_most(asked, saves);
     let frame = r.frame(asked, saves);
-    let largest = r.frame(8, 6);
+    let largest = r.frame(r.slot_cap(), 6);
     let fewer: (own - largest <= own - frame) = { omega };
     ⟨Nat::le_trans(frame, largest, own, le, most.left), ⟨λ c => { let fit = most.right.left(c); omega },
         r.body.fits_more(rooms, bound, own - largest, own - frame, fewer, most.right.right)⟩⟩
@@ -230,11 +246,11 @@ theorem Body::fits_by_more(self body: Body, guards: List<Nat>, rooms: Nat → Na
 }
 
 // The room at the largest frame is room at the frame a placement gives.
-theorem Routine::roomy_by_at(self r: Routine, g: CallGuards, own, bound, asked, saves: Nat, most: r.RoomyBy(g, own, bound, 8, 6)):
+theorem Routine::roomy_by_at(self r: Routine, g: CallGuards, own, bound, asked, saves: Nat, most: r.RoomyBy(g, own, bound, r.slot_cap(), 6)):
     r.RoomyBy(g, own, bound, asked, saves) {
     let le = r.frame_most(asked, saves);
     let frame = r.frame(asked, saves);
-    let largest = r.frame(8, 6);
+    let largest = r.frame(r.slot_cap(), 6);
     let fewer: (own - largest <= own - frame) = { omega };
     ⟨Nat::le_trans(frame, largest, own, le, most.left), r.body.fits_by_more(g.at, g.rooms, bound, own - largest, own - frame, fewer, most.right)⟩
 }
@@ -255,7 +271,7 @@ theorem Routine::roomy_by_at(self r: Routine, g: CallGuards, own, bound, asked, 
 fn rooms_below(room: Nat → Nat → Nat, p: Nat) → Nat → Nat { match p { Zero => λ (g: Nat) => 0, Succ(q) => λ (g: Nat) => room(g, q) } }
 
 fn RoomLaw(routines: List<Routine>, room: Nat → Nat → Nat) → Type {
-    (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) → (p: Nat) → r.Roomy(rooms_below(room, p), room(f, p), routines.len(), 8, 6)
+    (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) → (p: Nat) → r.Roomy(rooms_below(room, p), room(f, p), routines.len(), r.slot_cap(), 6)
 }
 
 // The callees' rooms and a call's 24 bytes fit in what a region asks.
@@ -305,12 +321,12 @@ theorem Body::callee_room_calls(self body: Body, rooms: Nat → Nat): body.calls
 // The table by depth: each routine's largest frame, and below it its
 // callees' rooms at one depth less with a call's 24 bytes.
 fn depth_room(routines: List<Routine>, rooms: Nat → Nat, f: Nat) → Nat {
-    match routines.nth(f) { None => 0, Some(r) => r.frame(8, 6) + r.body.callee_room(rooms) }
+    match routines.nth(f) { None => 0, Some(r) => r.frame(r.slot_cap(), 6) + r.body.callee_room(rooms) }
 }
 
 theorem depth_room_nth(routines: List<Routine>, rooms: Nat → Nat, f: Nat, r: Routine, nth: routines.nth(f) = Some(r)):
-    depth_room(routines, rooms, f) = r.frame(8, 6) + r.body.callee_room(rooms) {
-    j(sym(nth), λ o _ => (match o { None => 0, Some(x) => x.frame(8, 6) + x.body.callee_room(rooms) }) = r.frame(8, 6) + r.body.callee_room(rooms), refl)
+    depth_room(routines, rooms, f) = r.frame(r.slot_cap(), 6) + r.body.callee_room(rooms) {
+    j(sym(nth), λ o _ => (match o { None => 0, Some(x) => x.frame(x.slot_cap(), 6) + x.body.callee_room(rooms) }) = r.frame(r.slot_cap(), 6) + r.body.callee_room(rooms), refl)
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +418,7 @@ fn room_table(rooms: List<Nat>) → Nat → Nat { λ (g: Nat) => match rooms.nth
 fn rooms_round(rest: List<Routine>, k: Nat, guards: List<List<Nat>>, rooms: Nat → Nat) → List<Nat> {
     match rest {
         Nil => [],
-        Cons(r, more) => Cons(r.frame(8, 6) + r.body.stop_room(guards_at(guards, k), rooms), rooms_round(more, k + 1, guards, rooms)),
+        Cons(r, more) => Cons(r.frame(r.slot_cap(), 6) + r.body.stop_room(guards_at(guards, k), rooms), rooms_round(more, k + 1, guards, rooms)),
     }
 }
 
@@ -456,7 +472,7 @@ theorem stop_rooms_over(routines: List<Routine>, f, p: Nat): routine_rooms(routi
 theorem stop_rooms_lawful(routines: List<Routine>): RoomLaw(routines, stop_rooms(routines)) {
     λ f r nth p => {
         let rooms = rooms_below(stop_rooms(routines), p);
-        let frame = r.frame(8, 6);
+        let frame = r.frame(r.slot_cap(), 6);
         let asks = r.body.callee_room(rooms);
         let base = routine_rooms(routines)(f);
         let own = stop_rooms(routines)(f, p);
@@ -1240,13 +1256,13 @@ theorem frame_step_grows(saves, slots: Nat, prog: Prog, file: File, frame: List<
     MovedGrows(prog, frame_step(saves, slots, prog, file, frame, k, register, load, rest)) {
     match (k + 1).leb(slots) {
         False => trivial,
-        True => match (k + 1).leb(16) {
+        True => match (k + 1).leb(far_slots()) {
             False => trivial,
             True => match load {
                 False => match file.at(register) {
                     None => trivial,
                     Some(held) => match held.kind {
-                        Word => prog.within_then(0, Spill(StackStore(register, slot_offset(k)))),
+                        Word => prog.within_then(0, slot_spill(register, k)),
                         Bit => trivial, Narrow(_) => trivial, Low(_) => trivial,
                     },
                 },
@@ -1254,7 +1270,7 @@ theorem frame_step_grows(saves, slots: Nat, prog: Prog, file: File, frame: List<
                     None => trivial,
                     Some(_) => match register.apart(body_kept(saves)) {
                         False => trivial,
-                        True => prog.within_then(0, Reload(StackLoad(register, slot_offset(k)))),
+                        True => prog.within_then(0, slot_reload(register, k)),
                     },
                 },
             },
@@ -1570,8 +1586,8 @@ theorem Routine::loads_few(self r: Routine, fits: word_ports(typed_ids(r.paramet
 fn MayRoutineReturn<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: Spans, g: CallGuards, floored: Bool, room: Nat → Nat → Nat,
     top: Nat, blocks: Blocks, sigs: Nat → Option<Signature>, k, bound: Nat, r: Routine, prog: Prog, out: Option<Emitted>) → Type {
     out.All(λ (emitted: Emitted) => At(prog, k + 1, Block([])).Within(emitted.prog) ∧
-        (emitted.prog.Within(site.program) → r.valid(sigs) = True → r.RoomyBy(g, g.rooms(k), bound, 8, 6) →
-            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, 8, 6)) →
+        (emitted.prog.Within(site.program) → r.valid(sigs) = True → r.RoomyBy(g, g.rooms(k), bound, r.slot_cap(), 6) →
+            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, r.slot_cap(), 6)) →
             RoutineAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog)) ∧
             RoutineStopsAt<M>(site, stack, spans, g, floored, room, top, blocks, bound, k, r, prog_len(prog))))
 }
@@ -2012,8 +2028,8 @@ fn RoutinesAt<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data), spans: S
     floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, sigs: Nat → Option<Signature>, bound: Nat, routines: List<Routine>, k: Nat) → Type {
     match routines {
         Nil => True,
-        Cons(r, rest) => (r.valid(sigs) = True → r.RoomyBy(guards_for(guards, rooms, stop, k), rooms(k), bound, 8, 6) →
-                ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, 8, 6)) →
+        Cons(r, rest) => (r.valid(sigs) = True → r.RoomyBy(guards_for(guards, rooms, stop, k), rooms(k), bound, r.slot_cap(), 6) →
+                ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k, cap), bound, r.slot_cap(), 6)) →
                 RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k), floored, room, top, blocks, bound, k, r, asm_labels(site.program)(k + 1)) ∧
                 RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k), floored, room, top, blocks, bound, k, r,
                     asm_labels(site.program)(k + 1))) ∧
@@ -2148,7 +2164,7 @@ theorem routines_at_nth<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
     floored: Bool, room: Nat → Nat → Nat, top: Nat, blocks: Blocks, sigs: Nat → Option<Signature>, bound: Nat, routines: List<Routine>):
     (k, f: Nat) → (r: Routine) → routines.nth(f) = Some(r) →
     RoutinesAt<M>(site, stack, spans, guards, rooms, stop, floored, room, top, blocks, sigs, bound, routines, k) → r.valid(sigs) = True →
-    r.RoomyBy(guards_for(guards, rooms, stop, k + f), rooms(k + f), bound, 8, 6) → ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k + f, cap), bound, 8, 6)) →
+    r.RoomyBy(guards_for(guards, rooms, stop, k + f), rooms(k + f), bound, r.slot_cap(), 6) → ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(k + f, cap), bound, r.slot_cap(), 6)) →
     RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k + f), floored, room, top, blocks, bound, k + f, r, asm_labels(site.program)((k + f) + 1)) ∧
         RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k + f), floored, room, top, blocks, bound, k + f, r,
             asm_labels(site.program)((k + f) + 1)) {
@@ -2156,15 +2172,15 @@ theorem routines_at_nth<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.data)
         Nil => λ k f r never _ _ _ _ => absurd(never),
         Cons(first, rest) => λ k f => match f {
             Zero => λ r e at valid by_routine most => j(Option::some_inj(first, r, e), λ x _ => x.valid(sigs) = True →
-                    x.RoomyBy(guards_for(guards, rooms, stop, k), rooms(k), bound, 8, 6) →
-                    ((cap: Nat) → x.Roomy(rooms_below(room, cap), room(k, cap), bound, 8, 6)) →
+                    x.RoomyBy(guards_for(guards, rooms, stop, k), rooms(k), bound, x.slot_cap(), 6) →
+                    ((cap: Nat) → x.Roomy(rooms_below(room, cap), room(k, cap), bound, x.slot_cap(), 6)) →
                     RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k), floored, room, top, blocks, bound, k, x, asm_labels(site.program)(k + 1)) ∧
                     RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, k), floored, room, top, blocks, bound, k, x,
                         asm_labels(site.program)(k + 1)), at.left)(valid, by_routine, most),
             Succ(g) => λ r e at valid by_routine most => {
                 let shift: ((k + 1) + g = k + (g + 1)) = { omega };
-                j(shift, λ n _ => r.RoomyBy(guards_for(guards, rooms, stop, n), rooms(n), bound, 8, 6) →
-                        ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(n, cap), bound, 8, 6)) →
+                j(shift, λ n _ => r.RoomyBy(guards_for(guards, rooms, stop, n), rooms(n), bound, r.slot_cap(), 6) →
+                        ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(n, cap), bound, r.slot_cap(), 6)) →
                         RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, n), floored, room, top, blocks, bound, n, r, asm_labels(site.program)(n + 1)) ∧
                         RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, n), floored, room, top, blocks, bound, n, r,
                             asm_labels(site.program)(n + 1)),
@@ -2193,7 +2209,7 @@ theorem routines_valid_nth(sigs: Nat → Option<Signature>, routines: List<Routi
 // (`ByRoutine`, the table the lowering checked) and at every depth
 // (`RoomLaw`).
 fn ByRoutine(routines: List<Routine>, guards: List<List<Nat>>, rooms: Nat → Nat, stop: Nat) → Type {
-    (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) → r.RoomyBy(guards_for(guards, rooms, stop, f), rooms(f), routines.len(), 8, 6)
+    (f: Nat) → (r: Routine) → routines.nth(f) = Some(r) → r.RoomyBy(guards_for(guards, rooms, stop, f), rooms(f), routines.len(), r.slot_cap(), 6)
 }
 
 // Routine `f` of the program, as `RoutinesAt` says, with its room by the
@@ -2207,8 +2223,8 @@ theorem routine_of_program<M>(site: Site<M>, stack: Stack<M>(site.fetch, site.da
         RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, f), floored, room, top, blocks, routines.len(), f, r,
             asm_labels(site.program)(f + 1)) {
     let zero: (0 + f = f) = { omega };
-    j(zero, λ x _ => r.RoomyBy(guards_for(guards, rooms, stop, x), rooms(x), routines.len(), 8, 6) →
-            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(x, cap), routines.len(), 8, 6)) →
+    j(zero, λ x _ => r.RoomyBy(guards_for(guards, rooms, stop, x), rooms(x), routines.len(), r.slot_cap(), 6) →
+            ((cap: Nat) → r.Roomy(rooms_below(room, cap), room(x, cap), routines.len(), r.slot_cap(), 6)) →
             RoutineAt<M>(site, stack, spans, guards_for(guards, rooms, stop, x), floored, room, top, blocks, routines.len(), x, r, asm_labels(site.program)(x + 1)) ∧
             RoutineStopsAt<M>(site, stack, spans, guards_for(guards, rooms, stop, x), floored, room, top, blocks, routines.len(), x, r,
                 asm_labels(site.program)(x + 1)),
@@ -2503,18 +2519,18 @@ theorem Body::stop_fits(self body: Body, guards: List<Nat>, rooms: Nat → Nat, 
 // The settled table holds each routine's largest frame and its calls.
 theorem settled_nth(guards: List<List<Nat>>, rooms: Nat → Nat, rest: List<Routine>): (k: Nat) →
     settled_from(rooms_round(rest, k, guards, rooms), k, rooms) = True → (j: Nat) → (r: Routine) → rest.nth(j) = Some(r) →
-    r.frame(8, 6) + r.body.stop_room(guards_at(guards, k + j), rooms) <= rooms(k + j) {
+    r.frame(r.slot_cap(), 6) + r.body.stop_room(guards_at(guards, k + j), rooms) <= rooms(k + j) {
     match rest {
         Nil => λ k settled j r never => absurd(never),
         Cons(first, more) => λ k settled j => {
-            let need = first.frame(8, 6) + first.body.stop_room(guards_at(guards, k), rooms);
+            let need = first.frame(first.slot_cap(), 6) + first.body.stop_room(guards_at(guards, k), rooms);
             let parts = Bool::and_true_parts(need.leb(rooms(k)), settled_from(rooms_round(more, k + 1, guards, rooms), k + 1, rooms), settled);
             match j {
-                Zero => λ r e => j(Option::some_inj(first, r, e), λ x _ => x.frame(8, 6) + x.body.stop_room(guards_at(guards, k + 0), rooms) <= rooms(k + 0),
+                Zero => λ r e => j(Option::some_inj(first, r, e), λ x _ => x.frame(x.slot_cap(), 6) + x.body.stop_room(guards_at(guards, k + 0), rooms) <= rooms(k + 0),
                     Nat::le_of_leb(need, rooms(k), parts.left)),
                 Succ(i) => λ r e => {
                     let shift: ((k + 1) + i = k + Succ(i)) = { omega };
-                    j(shift, λ n _ => r.frame(8, 6) + r.body.stop_room(guards_at(guards, n), rooms) <= rooms(n),
+                    j(shift, λ n _ => r.frame(r.slot_cap(), 6) + r.body.stop_room(guards_at(guards, n), rooms) <= rooms(n),
                         settled_nth(guards, rooms, more, k + 1, parts.right, i, r, e))
                 },
             }
@@ -2526,9 +2542,9 @@ theorem by_routine_settled(routines: List<Routine>, guards: List<List<Nat>>, roo
     settled: rooms_settled(routines, guards, rooms) = True): ByRoutine(routines, guards, rooms, stop) {
     λ f r nth => {
         let zero: (0 + f = f) = { omega };
-        let held = j(zero, λ n _ => r.frame(8, 6) + r.body.stop_room(guards_at(guards, n), rooms) <= rooms(n),
+        let held = j(zero, λ n _ => r.frame(r.slot_cap(), 6) + r.body.stop_room(guards_at(guards, n), rooms) <= rooms(n),
             settled_nth(guards, rooms, routines, 0, settled, f, r, nth));
-        let frame = r.frame(8, 6);
+        let frame = r.frame(r.slot_cap(), 6);
         let asks = r.body.stop_room(guards_at(guards, f), rooms);
         ⟨{ omega }, r.body.fits_by_more(guards_at(guards, f), rooms, routines.len(), asks, rooms(f) - frame, { omega },
             r.body.stop_fits(guards_at(guards, f), rooms, routines.len()))⟩

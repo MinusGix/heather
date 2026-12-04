@@ -333,7 +333,7 @@ theorem down_tracks<M>(program: Prog, lowered: down_program().lower(down_places(
 theorem down_no_constant_room(c: Nat): ¬RoomLaw(down_program().routines, λ (f: Nat) (p: Nat) => c) {
     λ law => {
         let roomy = law(0, down(), refl, 1);
-        let frame = down().frame(8, 6);
+        let frame = down().frame(down().slot_cap(), 6);
         let fit: (c + 24 <= c - frame) = roomy.right.right.right.right.right({ omega });
         let never: False = { omega };
         never

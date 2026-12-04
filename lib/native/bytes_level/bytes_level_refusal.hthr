@@ -38,6 +38,7 @@ import function_ir_refusal;
 import x86_64;
 import x86_64_kept;
 import x86_64_asm;
+import x86_64_stack;
 import x86_64_asm_runs;
 import x86_64_memory_contract;
 
@@ -187,8 +188,8 @@ fn frame_moves_refusal(saves, slots: Nat, prog: Prog, file: File, frame: List<Op
                 Some(moved) => frame_moves_refusal(saves, slots, moved.prog, moved.file, moved.frame, rest),
                 None => "the frame move `" ++ place.shown() ++ "`: " ++ (match (k + 1).leb(slots) {
                     False => "slot " ++ refusal_number(k) ++ " is outside the routine's frame of " ++ refusal_number(slots) ++ " slots (`CallSlots` sizes it)",
-                    True => match (k + 1).leb(16) {
-                        False => "slot " ++ refusal_number(k) ++ " is past the 16 a byte displacement reaches",
+                    True => match (k + 1).leb(far_slots()) {
+                        False => "slot " ++ refusal_number(k) ++ " is past the frame a four-byte displacement reaches",
                         True => match load {
                             False => register.shown() ++ " holds no whole word to store",
                             True => match frame_at(frame, k) {

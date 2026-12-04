@@ -3,7 +3,8 @@
 // to run them on.
 //
 // The forms: a word stored to and loaded from `[rsp + disp8]` (a frame
-// slot), a near CALL rel32 (the return address pushed), and RET (popped).
+// slot) or `[rsp + disp32]` (a slot past a byte's reach), a near CALL rel32
+// (the return address pushed), and RET (popped).
 // Each is a step of its own beside the fetched steps and the stores
 // (`MachineStep`), so a run over a program that calls is a count of them.
 //
@@ -22,6 +23,7 @@ import x86_64_store;
 import memory;
 import bitvec;
 import bitvec_signed;
+import bitvec_concat;
 import bool;
 import list;
 import logic;
@@ -49,9 +51,25 @@ fn stack_operand_bytes(opcode: Nat, register: Gpr, offset: BitVec(8)) → List<B
 fn StackStore::bytes(self store: StackStore) → List<BitVec(8)> { stack_operand_bytes(0x89, store.source, store.offset) }
 fn StackLoad::bytes(self load: StackLoad) → List<BitVec(8)> { stack_operand_bytes(0x8b, load.destination, load.offset) }
 
+// The far forms, `mov qword [rsp + disp32], source` and its load: ModRM mod
+// 10 (four displacement bytes follow), the same SIB, eight bytes in all.
+record StackStoreFar { source: Gpr, offset: BitVec(32) }
+record StackLoadFar { destination: Gpr, offset: BitVec(32) }
+
+fn stack_far_modrm(register: Gpr) → BitVec(8) {
+    byte_from_fields(False, False, True, gpr_bit0(register), gpr_bit1(register), gpr_bit2(register), False, True)
+}
+fn stack_far_bytes(opcode: Nat, register: Gpr, offset: BitVec(32)) → List<BitVec(8)> {
+    Cons(rex_w_rr(Rsp, register), Cons(BitVec::ofNat(opcode), Cons(stack_far_modrm(register), Cons(BitVec::ofNat(0x24), rel32_bytes(offset)))))
+}
+fn StackStoreFar::bytes(self store: StackStoreFar) → List<BitVec(8)> { stack_far_bytes(0x89, store.source, store.offset) }
+fn StackLoadFar::bytes(self load: StackLoadFar) → List<BitVec(8)> { stack_far_bytes(0x8b, load.destination, load.offset) }
+
 inductive StackForm {
     SpillWord(store: StackStore),
     ReloadWord(load: StackLoad),
+    SpillFar(store: StackStoreFar),
+    ReloadFar(load: StackLoadFar),
     // CALL rel32: the displacement from the end of the call.
     CallNear(displacement: BitVec(32)),
     ReturnNear,
@@ -60,6 +78,8 @@ fn StackForm::bytes(self form: StackForm) → List<BitVec(8)> {
     match form {
         SpillWord(store) => store.bytes(),
         ReloadWord(load) => load.bytes(),
+        SpillFar(store) => store.bytes(),
+        ReloadFar(load) => load.bytes(),
         CallNear(displacement) => Cons(BitVec::ofNat(0xe8), rel32_bytes(displacement)),
         ReturnNear => [BitVec::ofNat(0xc3)],
     }
@@ -67,6 +87,7 @@ fn StackForm::bytes(self form: StackForm) → List<BitVec(8)> {
 
 // The slot a form names.
 fn stack_address(gprs: Gprs, offset: BitVec(8)) → BitVec(64) { read_gpr(Rsp, gprs).add(offset.sign_extend(56)) }
+fn stack_far_address(gprs: Gprs, offset: BitVec(32)) → BitVec(64) { read_gpr(Rsp, gprs).add(offset.sign_extend(32)) }
 // Where CALL pushes the return address.
 fn push_address(gprs: Gprs) → BitVec(64) { read_gpr(Rsp, gprs).sub(BitVec::ofNat(8)) }
 
@@ -76,6 +97,13 @@ fn StackStore::after<M>(self store: StackStore, writes: ByteWrites<M>, before: M
 }
 fn StackLoad::after<M>(self load: StackLoad, word: BitVec(64), before: MachineState<M>) → MachineState<M> {
     MachineState(write_gpr(load.destination, word, before.gprs), before.flags, next_rip(before.rip, 5), before.memory)
+}
+fn StackStoreFar::after<M>(self store: StackStoreFar, writes: ByteWrites<M>, before: MachineState<M>) → MachineState<M> {
+    MachineState(before.gprs, before.flags, next_rip(before.rip, 8),
+        writes.store(before.memory, stack_far_address(before.gprs, store.offset), word_bytes(read_gpr(store.source, before.gprs))))
+}
+fn StackLoadFar::after<M>(self load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    MachineState(write_gpr(load.destination, word, before.gprs), before.flags, next_rip(before.rip, 8), before.memory)
 }
 fn call_near_after<M>(writes: ByteWrites<M>, displacement: BitVec(32), before: MachineState<M>) → MachineState<M> {
     MachineState(write_gpr(Rsp, push_address(before.gprs), before.gprs), before.flags,
@@ -98,6 +126,11 @@ fn StackForm::Executes<M>(self form: StackForm, data: ByteReadAccess<M>, writes:
             (writes.writable(before.memory, stack_address(before.gprs, store.offset), 8) ∧ after = store.after(writes, before)),
         ReloadWord(load) => WordCanonical(stack_address(before.gprs, load.offset)) ∧
             Exists<BitVec(64)>(λ word => read_word(data, before.memory, stack_address(before.gprs, load.offset)) = Some(word) ∧
+                after = load.after(word, before)),
+        SpillFar(store) => WordCanonical(stack_far_address(before.gprs, store.offset)) ∧
+            (writes.writable(before.memory, stack_far_address(before.gprs, store.offset), 8) ∧ after = store.after(writes, before)),
+        ReloadFar(load) => WordCanonical(stack_far_address(before.gprs, load.offset)) ∧
+            Exists<BitVec(64)>(λ word => read_word(data, before.memory, stack_far_address(before.gprs, load.offset)) = Some(word) ∧
                 after = load.after(word, before)),
         CallNear(displacement) => WordCanonical(push_address(before.gprs)) ∧
             (writes.writable(before.memory, push_address(before.gprs), 8) ∧ after = call_near_after(writes, displacement, before)),
@@ -132,6 +165,19 @@ theorem StackForm::executes_respects_defined<M>(self form: StackForm, data: Byte
             let read_same = trans(
                 cong_fn(λ (m: M) => read_word(data, m, stack_address(before_left.gprs, load.offset)), memory),
                 cong_fn(λ (g: Gprs) => read_word(data, before_right.memory, stack_address(g, load.offset)), gprs));
+            let word = Option::some_inj(left.right.witness, right.right.witness, trans(sym(left.right.proof.left), trans(read_same, right.right.proof.left)));
+            trans(cong_fn(erase_undefined<M>, left.right.proof.right),
+                trans(same_defined_respects(λ (s: MachineState<M>) => load.after(left.right.witness, s), λ _ => refl, before_left, before_right, same),
+                    trans(cong_fn(λ (w: BitVec(64)) => erase_undefined(load.after(w, before_right)), word),
+                        sym(cong_fn(erase_undefined<M>, right.right.proof.right)))))
+        },
+        SpillFar(store) => trans(cong_fn(erase_undefined<M>, left.right.right),
+            trans(same_defined_respects(λ (s: MachineState<M>) => store.after(writes, s), λ _ => refl, before_left, before_right, same),
+                sym(cong_fn(erase_undefined<M>, right.right.right)))),
+        ReloadFar(load) => {
+            let read_same = trans(
+                cong_fn(λ (m: M) => read_word(data, m, stack_far_address(before_left.gprs, load.offset)), memory),
+                cong_fn(λ (g: Gprs) => read_word(data, before_right.memory, stack_far_address(g, load.offset)), gprs));
             let word = Option::some_inj(left.right.witness, right.right.witness, trans(sym(left.right.proof.left), trans(read_same, right.right.proof.left)));
             trans(cong_fn(erase_undefined<M>, left.right.proof.right),
                 trans(same_defined_respects(λ (s: MachineState<M>) => load.after(left.right.witness, s), λ _ => refl, before_left, before_right, same),
@@ -361,4 +407,68 @@ theorem slot_at(low: BitVec(64), i, k: Nat, small: k < 16):
     next_rip(low, i).add(slot_offset(k).sign_extend(56)) = next_rip(low, i + 8 * k) {
     trans(displaced_at(low, i, slot_offset(k), slot_offset_clear(k, small)),
         rip_count(low, cong_fn<Nat, Nat>(λ v => i + v, slot_offset_value(k, small))))
+}
+
+// Slot `k` past a byte's reach: a word at `8 * k` by a four-byte
+// displacement, for `k` below 2^20 (a frame of 8 MiB at most).
+fn slot_far_offset(k: Nat) → BitVec(32) { BitVec::ofNat(8 * k) }
+
+fn far_slots() → Nat { 1048576 }
+
+theorem slot_far_offset_value(k: Nat, small: k < far_slots()): slot_far_offset(k).toNat() = 8 * k {
+    BitVec::toNat_ofNat(32, 8 * k, { omega })
+}
+theorem slot_far_offset_clear(k: Nat, small: k < far_slots()): slot_far_offset(k).sign_bit() = False {
+    BitVec::sign_bit_small(31, slot_far_offset(k), j(sym(slot_far_offset_value(k, small)), λ v _ => v < Nat::pow(2, 31), { omega }))
+}
+theorem far_slot_at(low: BitVec(64), i, k: Nat, small: k < far_slots()):
+    next_rip(low, i).add(slot_far_offset(k).sign_extend(32)) = next_rip(low, i + 8 * k) {
+    trans(sym(BitVec::iter_add_eq_add(64, next_rip(low, i), slot_far_offset(k).sign_extend(32))),
+        trans(rip_count(next_rip(low, i), trans(BitVec::sign_extend_clear_toNat(31, 32, slot_far_offset(k), slot_far_offset_clear(k, small)),
+                slot_far_offset_value(k, small))),
+            rip_compose(low, i, 8 * k)))
+}
+
+// ---------------------------------------------------------------------------
+// The stack pointer moved by a frame's immediate
+
+// A vector whose sign bit is set reads, sign-extended, as its value plus the
+// ones above it.
+theorem sign_extend_set_toNat(w, extra: Nat, x: BitVec(w + 1), set: x.sign_bit() = True):
+    (x.sign_extend(extra)).toNat() = x.toNat() + (BitVec::repeat_bit(True, n := extra)).toNat().doubled(w + 1) {
+    j(sym(set), λ b _ => (x.concat(BitVec::repeat_bit(b, n := extra))).toNat() = x.toNat() + (BitVec::repeat_bit(True, n := extra)).toNat().doubled(w + 1),
+        BitVec::toNat_concat(w + 1, extra, x, BitVec::repeat_bit(True, n := extra)))
+}
+
+// A frame of `size` bytes opened by a byte immediate, up to 128, or four
+// bytes', up to 2^31: the immediate reads as `2^64 - size`.
+theorem imm8_down_toNat(size: Nat, pos: 0 < size, small: size <= 128):
+    BitVec::ofNat(256 - size, n := 8).sign_extend(56).toNat() = Nat::pow(2, 64) - size {
+    let x = BitVec::ofNat(256 - size, n := 8);
+    let value: (x.toNat() = 256 - size) = BitVec::toNat_ofNat(8, 256 - size, { omega });
+    let set: (x.sign_bit() = True) = BitVec::sign_bit_large(7, x, { omega });
+    let ones: ((BitVec::repeat_bit(True, n := 56)).toNat().doubled(8) = Nat::pow(2, 64) - 256) = refl;
+    let read = sign_extend_set_toNat(7, 56, x, set);
+    omega
+}
+theorem imm32_down_toNat(size: Nat, pos: 0 < size, small: size <= Nat::pow(2, 31)):
+    BitVec::ofNat(Nat::pow(2, 32) - size, n := 32).sign_extend(32).toNat() = Nat::pow(2, 64) - size {
+    let x = BitVec::ofNat(Nat::pow(2, 32) - size, n := 32);
+    let value: (x.toNat() = Nat::pow(2, 32) - size) = BitVec::toNat_ofNat(32, Nat::pow(2, 32) - size, { omega });
+    let set: (x.sign_bit() = True) = BitVec::sign_bit_large(31, x, { omega });
+    let ones: ((BitVec::repeat_bit(True, n := 32)).toNat().doubled(32) = Nat::pow(2, 64) - Nat::pow(2, 32)) = refl;
+    let read = sign_extend_set_toNat(31, 32, x, set);
+    omega
+}
+
+// And closed by one that reads as `size`.
+theorem imm8_up_toNat(size: Nat, small: size < 128): BitVec::ofNat(size, n := 8).sign_extend(56).toNat() = size {
+    let x = BitVec::ofNat(size, n := 8);
+    let value: (x.toNat() = size) = BitVec::toNat_ofNat(8, size, { omega });
+    trans(BitVec::sign_extend_clear_toNat(7, 56, x, BitVec::sign_bit_small(7, x, { omega })), value)
+}
+theorem imm32_up_toNat(size: Nat, small: size < Nat::pow(2, 31)): BitVec::ofNat(size, n := 32).sign_extend(32).toNat() = size {
+    let x = BitVec::ofNat(size, n := 32);
+    let value: (x.toNat() = size) = BitVec::toNat_ofNat(32, size, { omega });
+    trans(BitVec::sign_extend_clear_toNat(31, 32, x, BitVec::sign_bit_small(31, x, { omega })), value)
 }

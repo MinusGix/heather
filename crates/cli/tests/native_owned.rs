@@ -82,7 +82,7 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 17] = [
+    let cases: [(&str, &[&str], i32); 19] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
         // A cursor lent as `&mut u64` to a helper whose loop moves it.
         ("first_word_at", &["str:   ab", "5"], 3),
@@ -104,6 +104,12 @@ fn owned_kernels_exit_with_their_answers() {
         ("sum64", &["1,2,3,40"], 46),
         ("w_sum", &["10"], 45),
         ("sum_down", &["100"], (5050 % 256) as i32),
+        // More words live than registers: `wide24` keeps ten in frame slots
+        // under a frame opened by a four-byte immediate, and `wide32` reaches
+        // slots past 16, stored and loaded by four-byte displacements
+        // (issues/bytes-level-planner-limits.md).
+        ("wide24", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"], (300 % 256) as i32),
+        ("wide32", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32"], (528 % 256) as i32),
     ];
     for (i, (function, args, status)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
@@ -414,20 +420,13 @@ fn owned_kernels_refusals_name_their_reason() {
     let dir = scratch("refused");
     let out_path = dir.join("out");
     let out = out_path.to_str().unwrap();
-    let cases: [(&str, Vec<&str>, &[&str]); 7] = [
+    let cases: [(&str, Vec<&str>, &[&str]); 6] = [
         ("byte_at", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
         ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
         ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
         ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
         ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
         ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
-        // The planner's own report (bytes_level_refusal.hthr): the routine, why
-        // its widest rung refuses (here the frame: the bounds test's arm spills,
-        // and its slots pass the eight a routine has,
-        // issues/bytes-level-planner-limits.md), and the body by id.
-        ("wide24", vec!["--asm", out], &["found no registers for the function itself (routine 0)",
-            "the planner's report (bytes_level_refusal.hthr): routine 0, with 6 callee-saved registers, folding, spilling: its frame: it needs 10 slots",
-            "past the 8 a routine has", "routine 0's body, its values by id: 3 = const64 24; 4 = below64 1, 3; "]),
     ];
     for (function, args, reasons) in cases {
         let result = compile_owned(function, &args);

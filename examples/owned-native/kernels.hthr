@@ -225,11 +225,11 @@ owned fn mix4(xs: List<u64>, n: u64) → u64 {
     a.bxor(b).bxor(c).bxor(d)
 }
 
-// Twenty-four words live at once: past the registers and the eight frame
-// slots a routine has, so it is refused with the planner's report
-// (bytes_level_refusal.hthr). One test bounds every read, so each is the
-// proven `xs.at(k)`; under that branch the planner spills nothing, and its
-// report says where it ran out (issues/owned-wide-guarded-reads-cost.md).
+// Twenty-four words live at once: past the registers, so ten go to frame
+// slots, which a routine with this many values has room for
+// (`Routine::slot_cap`); its frame, ten slots and six saves, is opened by a
+// four-byte immediate. One test bounds every read, so each is the proven
+// `xs.at(k)`.
 owned fn wide24(xs: List<u64>) → u64 {
     if 24 <= xs.len() {
         let a0 = xs.at(0);
@@ -257,6 +257,47 @@ owned fn wide24(xs: List<u64>) → u64 {
         let a22 = xs.at(22);
         let a23 = xs.at(23);
         a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
+    } else { 0 }
+}
+
+// Thirty-two words live at once: frame slots past the sixteen a byte
+// displacement reaches, so its later slots and its saves are stored and
+// loaded by four-byte displacements (`slot_spill`).
+owned fn wide32(xs: List<u64>) → u64 {
+    if 32 <= xs.len() {
+        let a0 = xs.at(0);
+        let a1 = xs.at(1);
+        let a2 = xs.at(2);
+        let a3 = xs.at(3);
+        let a4 = xs.at(4);
+        let a5 = xs.at(5);
+        let a6 = xs.at(6);
+        let a7 = xs.at(7);
+        let a8 = xs.at(8);
+        let a9 = xs.at(9);
+        let a10 = xs.at(10);
+        let a11 = xs.at(11);
+        let a12 = xs.at(12);
+        let a13 = xs.at(13);
+        let a14 = xs.at(14);
+        let a15 = xs.at(15);
+        let a16 = xs.at(16);
+        let a17 = xs.at(17);
+        let a18 = xs.at(18);
+        let a19 = xs.at(19);
+        let a20 = xs.at(20);
+        let a21 = xs.at(21);
+        let a22 = xs.at(22);
+        let a23 = xs.at(23);
+        let a24 = xs.at(24);
+        let a25 = xs.at(25);
+        let a26 = xs.at(26);
+        let a27 = xs.at(27);
+        let a28 = xs.at(28);
+        let a29 = xs.at(29);
+        let a30 = xs.at(30);
+        let a31 = xs.at(31);
+        a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + (a23 + (a24 + (a25 + (a26 + (a27 + (a28 + (a29 + (a30 + a31))))))))))))))))))))))))))))))
     } else { 0 }
 }
 

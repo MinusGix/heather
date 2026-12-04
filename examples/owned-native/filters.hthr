@@ -103,10 +103,11 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
 // and no division in the fragment: the digits are counted against the
 // powers of ten, then `rest` is counted down to zero with `d` the digit
 // it leaves and `q` the tens passed, which the next place counts down in
-// turn; every pass stores `d` at `at` as it leaves them, so a place's last
-// store is its digit. The store ends the pass: a guarded write (`at` may
-// be past `buf`) is a join, and a join first in a pass loses the words
-// carried across it (issues/bytes-level-plan-nested-join-in-pass.md).
+// turn; every pass first stores `d` at `at` as the last one left them, so
+// a place's last store is its digit. The store is a guarded write (`at`
+// may be past `buf`), a join every word of the pass crosses, and the pass's
+// `if` assigns four locals: the joins the planner once lost words across
+// (issues/bytes-level-plan-nested-join-in-pass.md).
 owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut total: u64 = 0;
     let mut status: u64 = 0;
@@ -137,20 +138,19 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
         p := p * 10;
     }
     // Written from the last place back: `rest` counted down with `d`
-    // the digit it leaves (stored after each pass's count, the last store
-    // the place's digit; the first place's 0 before any) and `q` the tens
-    // passed, until a place's tens are none.
+    // the digit it leaves and `q` the tens passed, until a place's tens are
+    // none. Each pass first stores the digit the last one left (a guarded
+    // write, so a join every word of the pass crosses), and one `if` moves
+    // to the next place or counts down (a join of four words).
     let mut rest: u64 = total;
     let mut q: u64 = 0;
     let mut d: u8 = 48;
     let mut at: u64 = len - 1;
     let mut go: u64 = 18446744073709551615;
     let mut done: u64 = 0;
-    buf[at.toNat()] := d;
     while done < go decreases go.toNat() {
         go := go - 1;
-        // Each local its own `if`: one join of many in a pass is more than
-        // the planner places (issues/bytes-level-plan-nested-join-in-pass.md).
+        buf[at.toNat()] := d;
         // A place ends where `rest` (as the pass found it) is zero; the
         // last where its tens are none too.
         let was: u64 = rest;
@@ -159,18 +159,11 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
         }
         if was.eq_bit(0) {
             at := at - 1;
-        }
-        if was.eq_bit(0) {
             rest := q;
-        } else {
-            rest := was - 1;
-        }
-        if was.eq_bit(0) {
             q := 0;
-        }
-        if was.eq_bit(0) {
             d := 48;
         } else {
+            rest := was - 1;
             d := d + 1;
         }
         // A carry: ten counted at this place (never as a place ends, which
@@ -179,7 +172,6 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
             d := 48;
             q := q + 1;
         }
-        buf[at.toNat()] := d;
     }
     // The newline, and the digits out.
     buf[len.toNat()] := 10;
