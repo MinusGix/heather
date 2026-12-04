@@ -1053,7 +1053,10 @@ pub(crate) fn lower(
     let elim = Expr {
         kind: ExprKind::Match {
             form: MatchForm::Match,
-            generated: false,
+            // The motive says what the expected type does, so the
+            // redundancy lint would fire on generated code (an index
+            // test such as `i < xs.len_u64()`).
+            generated: true,
             scrut: Box::new(var(Z, span)),
             eqbind: None,
             motive: Some(Box::new(motive)),

@@ -28,6 +28,7 @@ import bool;
 import nat;
 import option;
 import list;
+import list_words;
 import char;
 import string;
 import bitvec;
@@ -224,6 +225,12 @@ fn ends_run(cs: List<Char>) → Bool {
         Cons(n, Cons(u, Cons(r, _))) => n.code.same(110) && u.code.same(117) && r.code.same(114),
         _ => False,
     }
+}
+
+// A length's width by its name: `xs.len()`, a natural, and `xs.len_u64()`
+// (`list_words`), `ofNat(xs.len())`, the length read at 64 bits.
+fn len_width(bn: String) → Option<Width> {
+    match str_same(bn, "len") { True => Some(WNat), False => match str_same(bn, "len_u64") { True => Some(WBits(64)), False => None } }
 }
 
 // `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop;
@@ -2241,12 +2248,21 @@ fn guarded_write_join(rx, rv: ReflectedVal, vx, vi: Var, w: Width) → Reflected
     rv_plain(g.env.item(IJoin(jn)).push(rx.shape), Loc(0), rx.shape)
 }
 
+// A write whose index is known inside: an enclosing test's, or the proof
+// `xs.put_at(i, v)` takes. A plain store.
+fn plain_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal) → ReflectedVal {
+    let nl = rv.env.locs.len();
+    let vx = rx.var.shift(nl - rx.env.locs.len());
+    let vi = gi.var.shift(nl - gi.env.locs.len());
+    rv_plain(rv.env.emit_void(Stmt::Write(Place(vx, [SElem(var_atom(rv.env.args.len(), vi))]), rv.var)), vx, rx.shape)
+}
+
 fn guarded_write(rx: ReflectedVal, gi: GuardIx, rv: ReflectedVal) → ReflectedVal {
     let nl = rv.env.locs.len();
     let vx = rx.var.shift(nl - rx.env.locs.len());
     let vi = gi.var.shift(nl - gi.env.locs.len());
     match rv.env.knows_inside(vi, vx) {
-        True => rv_plain(rv.env.emit_void(Stmt::Write(Place(vx, [SElem(var_atom(rv.env.args.len(), vi))]), rv.var)), vx, rx.shape),
+        True => plain_write(rx, gi, rv),
         False => guarded_write_join(rx, rv, vx, vi, gi.w),
     }
 }
@@ -2369,7 +2385,7 @@ fn len_operand(h: Handle) → Tac<Option<Handle>> {
     let v <- view(h);
     match v {
         HGlobal(_, gn, args) => match args {
-            Cons(xh, Nil) => match str_same(base_name(gn), "len") { True => pure(Some(xh)), False => pure(None) },
+            Cons(xh, Nil) => pure(len_width(base_name(gn)).map(λ _ => xh)),
             _ => pure(None),
         },
         _ => pure(None),
@@ -4229,13 +4245,13 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                     },
                                     _ => fail("`owned`: `" ++ gn ++ "` expects a word and an amount", []),
                                   },
-                                  None => match str_same(bn, "len") {
-                                    True => match args {
+                                  None => match len_width(bn) {
+                                    Some(w) => match args {
                                         Cons(xh, Nil) => reflect_expr(f, e, xh).bind(λ rx =>
-                                            pure(rv_plain(rx.env.emit(Stmt::Len(Place(rx.var, Nil), WNat), nat_s()), Loc(0), nat_s()))),
-                                        _ => fail("`owned`: `len` expects 1 argument", []),
+                                            pure(rv_plain(rx.env.emit(Stmt::Len(Place(rx.var, Nil), w), SWord(w)), Loc(0), SWord(w)))),
+                                        _ => fail("`owned`: `" ++ bn ++ "` expects 1 argument", []),
                                     },
-                                    False => match str_same(bn, "window") {
+                                    None => match str_same(bn, "window") {
                                         True => match args {
                                             Cons(xh, Cons(loh, Cons(hih, Nil))) => reflect_window(go, e, xh, loh, hih),
                                             _ => fail("`owned`: `window` expects 3 arguments", []),
@@ -4269,14 +4285,16 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                     },
                                                     _ => fail("`owned`: `at` expects at least 2 arguments", []),
                                                 },
-                                                False => match str_same(bn, "put") {
+                                                False => match str_same(bn, "put") || str_same(bn, "put_at") {
                                                     True => match args {
-                                                        // `xs[i] := v`: total, so a guarded write.
+                                                        // `xs[i] := v`: total, so a guarded write;
+                                                        // `put_at` (`list_words`) is proven inside,
+                                                        // so a plain store.
                                                         Cons(xh, Cons(ih, Cons(vh, _))) => {
                                                             let rx <- reflect_expr(f, e, xh);
                                                             let gi <- reflect_guard_index(go, rx.env, ih);
                                                             let rv <- reflect_expr(f, gi.env, vh);
-                                                            pure(guarded_write(rx, gi, rv))
+                                                            pure(match str_same(bn, "put_at") { True => plain_write(rx, gi, rv), False => guarded_write(rx, gi, rv) })
                                                         },
                                                         _ => fail("`owned`: `put` expects at least 3 arguments", []),
                                                     },

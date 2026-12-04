@@ -364,7 +364,6 @@ impl<'a> Walk<'a> {
                 self.wrap_value(&w, word, &spelled)?;
             }
             self.mask_bound(&w, word, &spelled)?;
-            self.length_bound(word, &spelled)?;
             self.zero_extend_value(word, &spelled)?;
             self.shift_right_value(&w, word, &spelled)?;
             self.division_value(&w, word, &spelled)?;
@@ -493,22 +492,6 @@ impl<'a> Walk<'a> {
     /// (issues/bv-omega-masked-word-bound.md). Its leaf gets that fact beside
     /// its range: `<= m` when the mask is the numeral `m`, else `<= toNat(y)`,
     /// the mask read as a word of its own.
-    /// A list's length as a word, `xs.len_u64()` (`list_words`), is
-    /// `ofNat(xs.len())`, which wraps past `2^64`: at most the length,
-    /// `toNat(xs.len_u64()) <= xs.len()`, so a test `i < xs.len_u64()`
-    /// bounds the index `i.toNat()` into `xs`
-    /// (issues/owned-u64-indexing-auto-bounds.md).
-    fn length_bound(&mut self, word: &Rc<Term>, spelled: &str) -> Result<(), String> {
-        let Some(args) = named_args(self.elab, word, "list_words::List::len_u64") else { return Ok(()) };
-        let [_, xs] = args.as_slice() else { return Ok(()) };
-        let Some(xs) = self.elab.spell_term_source(self.cx, xs) else { return Ok(()) };
-        let statement = le(&format!("bitvec::BitVec::toNat({spelled})"), &format!("list::List::len({xs})"));
-        if !self.bridges.iter().any(|(_, other, _)| other == &statement) {
-            self.bridges.push((format!("__bv_length{}", self.bridges.len()), statement, format!("list_words::List::len_u64_le({xs})")));
-        }
-        Ok(())
-    }
-
     fn mask_bound(&mut self, w: &str, word: &Rc<Term>, spelled: &str) -> Result<(), String> {
         let Some(args) = named_args(self.elab, word, "bitvec::BitVec::band") else { return Ok(()) };
         let [_, x, y] = args.as_slice() else { return Ok(()) };
