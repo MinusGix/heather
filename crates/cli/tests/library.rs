@@ -253,9 +253,18 @@ fn every_library_module_checks() {
             cmd.arg("--accept-stale-images");
         }
     };
-    // Four at a time, one per CPU of a cloud box: a build worker is retired
-    // at a quarter of its address-space rail, and four of them stay far
-    // inside the box (`docs/infrastructure/module-dag-design.md` §8, §12).
+    // Build workers: four on a 4-CPU cloud box, scaling up to 8 on wider
+    // machines (half of cores, or HEATHER_LIBRARY_BUILD_JOBS). Each build
+    // worker is retired at a quarter of its address-space rail (`Retire` in
+    // crates/cli/src/main.rs).
+    let build_jobs: usize = std::env::var("HEATHER_LIBRARY_BUILD_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| {
+            let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+            (cores / 2).clamp(4, 8)
+        });
     let mut build = Command::new(env!("CARGO_BIN_EXE_heather"));
     build.arg("check");
     images_flags(&mut build);
@@ -264,8 +273,13 @@ fn every_library_module_checks() {
     // `scripts/run-test-targets.mjs`, whose `built` this mirrors), and the
     // step is CPU-bound, so building them first moves that release forward
     // without lengthening the step (`docs/infrastructure/module-dag-design.md` §12).
-    build.args(["--build-first", "lib/native", "--build-first", "lib/_tests/native", "--build-first", "lib/lang/lexer"]);
-    let out = build.args(["--build-jobs", "4", "--build-only", "lib"]).output().expect("run heather check");
+    build.args([
+        "--build-first", "lib/native",
+        "--build-first", "lib/_tests/native",
+        "--build-first", "lib/lang/lexer",
+        "--build-first", "lib/lang/ownership",
+    ]);
+    let out = build.args(["--build-jobs", &build_jobs.to_string(), "--build-only", "lib"]).output().expect("run heather check");
     let built = String::from_utf8_lossy(&out.stderr).into_owned();
     // Printed with `--nocapture`: what the first step built, and what it
     // could not (the folder checks below report why).
@@ -280,7 +294,7 @@ fn every_library_module_checks() {
     let failures = std::sync::Mutex::new(Vec::new());
     let started = std::time::Instant::now();
     std::thread::scope(|scope| {
-        for _ in 0..4 {
+        for _ in 0..build_jobs {
             scope.spawn(|| loop {
                 let Some(folder) = queue.lock().expect("queue").pop_front() else { break };
                 let begun = started.elapsed().as_secs_f64();

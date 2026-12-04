@@ -32,6 +32,7 @@ const REQ_STOP: u8 = 3;
 const REQ_COMPILE_X86: u8 = 4;
 const REQ_WRITE_ELF: u8 = 5;
 const REQ_REFLECT: u8 = 6;
+const REQ_COMPILE_OWNED: u8 = 7;
 const EXIT_STALE_BINARY: u8 = 254;
 const DEFAULT_IDLE_SECS: u64 = 1800;
 
@@ -159,7 +160,9 @@ fn has_process_scoped_env() -> bool {
         "HEATHER_MERKLE_SHARE",
         "HEATHER_MODULE_WORKERS",
         "HEATHER_TIMINGS",
+        "HEATHER_TIMINGS_DIR",
         "HEATHER_ELF_ALLOCATOR",
+        "HEATHER_OPTIMIZE",
         "HEATHER_OPTIMIZE_TRACE",
     ];
     VARS.iter().any(|k| std::env::var_os(k).is_some())
@@ -180,10 +183,11 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         }
         return None;
     }
-    if cmd == "compile-x86" || cmd == "write-elf" || cmd == "reflect" {
+    if cmd == "compile-x86" || cmd == "write-elf" || cmd == "reflect" || cmd == "compile-owned" {
         let req = match cmd.as_str() {
             "compile-x86" => REQ_COMPILE_X86,
             "write-elf" => REQ_WRITE_ELF,
+            "compile-owned" => REQ_COMPILE_OWNED,
             _ => REQ_REFLECT,
         };
         return try_native_client_fast_path(req, rest);
@@ -315,6 +319,8 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     let mut explicit_daemon = false;
     let mut no_daemon = env_disables_daemon();
     let mut socket: Option<PathBuf> = None;
+    let mut has_cache = false;
+    let mut has_cache_dir = false;
     let mut has_kernel_workers = false;
     let mut has_timings = false;
     let mut has_support_dir = false;
@@ -359,7 +365,12 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         if a == "--limits" || a.starts_with("--limits=") {
             return None;
         }
-        if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
+        if a == "--cache" {
+            has_cache = true;
+        } else if a == "--cache-dir" || a.starts_with("--cache-dir=") {
+            has_cache = true;
+            has_cache_dir = true;
+        } else if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
             has_kernel_workers = true;
         } else if a == "--support-dir" || a.starts_with("--support-dir=") {
             has_support_dir = true;
@@ -374,6 +385,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             a.as_str(),
             "-o" | "-L" | "--cache-dir" | "--kernel-workers" | "--timings" | "--item-timings"
                 | "--symbol" | "--entry" | "--stack" | "--world" | "--support-dir"
+                | "--elf" | "--asm" | "--arg"
         );
         if takes_next {
             forwarded.push(a.clone());
@@ -391,6 +403,11 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     if no_daemon || (!explicit_daemon && (has_timings || has_process_scoped_env())) {
         return None;
     }
+    if has_cache && !has_cache_dir && std::env::var_os("HEATHER_CACHE_DIR").is_some() {
+        let dir = heather_cache::default_dir();
+        forwarded.push("--cache-dir".to_string());
+        forwarded.push(dir.display().to_string());
+    }
     if !has_kernel_workers
         && let Ok(kw) = std::env::var("HEATHER_KERNEL_WORKERS")
         && kw.parse::<usize>().is_ok_and(|n| n > 0)
@@ -400,6 +417,7 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
     }
     if !has_support_dir
         && req != REQ_WRITE_ELF
+        && req != REQ_COMPILE_OWNED
         && let Ok(dir) = std::env::var("HEATHER_LIB_DIR")
         && !dir.is_empty()
     {
@@ -439,9 +457,10 @@ pub struct ResidentState {
     prelude_len: usize,
     prelude_hashes: Mutex<Option<Arc<Vec<Option<Hash>>>>>,
     scan_cache: Mutex<loader::ResidentScanCache>,
-    /// Per canonical `cache_dir`: open verdict store + `(mtime, len)` of
-    /// `entries-v1.tsv` at last open/save so external edits/deletions reload cleanly.
-    caches: Mutex<HashMap<PathBuf, (Arc<Cache>, FileStamp)>>,
+    /// Per canonical `cache_dir`: open verdict store + `(entries-v1.tsv stamp,
+    /// entries-v1.d dir stamp)` at last open/save so external edits, journal
+    /// appends (e.g. from `--build-worker`), and deletions reload cleanly.
+    caches: Mutex<HashMap<PathBuf, (Arc<Cache>, (FileStamp, FileStamp))>>,
     in_process_cache: Arc<Cache>,
     /// Per cache scope (`Some(canonical_cache_dir)` for `--cache`, `None` for
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
@@ -489,36 +508,71 @@ impl ResidentState {
     ) -> (PathBuf, Arc<Cache>) {
         let key = cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.to_path_buf());
         let entries_path = cache_dir.join("entries-v1.tsv");
-        let mut caches = self.caches.lock().unwrap();
-        let cur_stamp = file_stamp(&entries_path);
-        let saved_stamp = caches.get(&key).and_then(|(_, s)| *s);
-        let reuse = caches
-            .get(&key)
-            .is_some_and(|(_, saved)| *saved == cur_stamp);
-        let base = if reuse {
-            Arc::clone(&caches[&key].0)
-        } else {
-            let (c, rejected) = Cache::open(cache_dir.to_path_buf());
+        let journal_path = cache_dir.join("entries-v1.d");
+        let cur_entries_stamp = file_stamp(&entries_path);
+        let cur_journal_stamp = file_stamp(&journal_path);
+        let cur_stamp = (cur_entries_stamp, cur_journal_stamp);
+        let existing = {
+            let caches = self.caches.lock().unwrap();
+            caches.get(&key).map(|(arc, saved)| (Arc::clone(arc), *saved))
+        };
+        if let Some((arc, saved)) = existing {
+            if saved == cur_stamp {
+                return (key, Arc::new(arc.fork()));
+            }
+            // Fast path: base file untouched, only external journal files
+            // changed (e.g. `--build-worker`). Merge the tiny journal files
+            // without re-reading the base file or discarding `Shared::worlds`.
+            if saved.0 == cur_entries_stamp && cur_entries_stamp.is_some() {
+                arc.refresh_journal();
+                let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
+                let mut caches = self.caches.lock().unwrap();
+                if let Some((_, s)) = caches.get_mut(&key) {
+                    *s = stamp_now;
+                }
+                return (key, Arc::new(arc.fork()));
+            }
+            let (loaded, rejected) = heather_cache::store::Store::load(
+                cache_dir.to_path_buf(),
+                heather_cache::KERNEL_SEMANTICS,
+            )
+            .map(|s| (s, None))
+            .unwrap_or_else(|(s, r)| (s, Some(r)));
             if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
                 let _ = writeln!(err, "{msg}");
             }
             let invalidated = rejected.is_some()
-                || match (saved_stamp, cur_stamp) {
+                || match (saved.0, cur_entries_stamp) {
                     (_, None) => true,
                     (Some((_, old_len)), Some((_, new_len))) => new_len < old_len,
                     (None, Some(_)) => false,
                 };
-            if invalidated {
-                let scope = Some(key.clone());
-                self.hot_by_scope.lock().unwrap().remove(&scope);
-                self.native_worlds.lock().unwrap().invalidate_scope(&scope);
+            if !invalidated {
+                arc.merge_store(loaded);
+                let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
+                let mut caches = self.caches.lock().unwrap();
+                if let Some((_, s)) = caches.get_mut(&key) {
+                    *s = stamp_now;
+                }
+                return (key, Arc::new(arc.fork()));
             }
-            let arc = Arc::new(c);
-            let stamp_now = file_stamp(&entries_path);
-            caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
-            arc
-        };
-        (key, Arc::new(base.fork()))
+            let scope = Some(key.clone());
+            self.hot_by_scope.lock().unwrap().remove(&scope);
+            self.native_worlds.lock().unwrap().invalidate_scope(&scope);
+            let fresh = Arc::new(Cache::over(loaded));
+            let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
+            self.caches.lock().unwrap().insert(key.clone(), (Arc::clone(&fresh), stamp_now));
+            return (key, Arc::new(fresh.fork()));
+        }
+        let (c, rejected) = Cache::open(cache_dir.to_path_buf());
+        if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
+            let _ = writeln!(err, "{msg}");
+        }
+        let arc = Arc::new(c);
+        let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
+        let mut caches = self.caches.lock().unwrap();
+        let entry = caches.entry(key.clone()).or_insert_with(|| (Arc::clone(&arc), stamp_now));
+        (key, Arc::new(entry.0.fork()))
     }
 
     fn save_cached_store(
@@ -529,23 +583,24 @@ impl ResidentState {
         err: &mut dyn Write,
     ) {
         let entries_path = cache_dir.join("entries-v1.tsv");
-        let mut caches = self.caches.lock().unwrap();
+        let journal_path = cache_dir.join("entries-v1.d");
         if let Err(e) = store.save() {
             let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
-        } else {
-            let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.to_path_buf());
-            let stamp_now = file_stamp(&entries_path);
-            if canonical != key {
-                if let Some((arc, _)) = caches.remove(key) {
-                    caches.insert(canonical.clone(), (arc, stamp_now));
-                }
-                let mut scopes = self.hot_by_scope.lock().unwrap();
-                if let Some(h) = scopes.remove(&Some(key.to_path_buf())) {
-                    scopes.entry(Some(canonical)).or_default().merge_from(h);
-                }
-            } else if let Some((_, saved)) = caches.get_mut(key) {
-                *saved = stamp_now;
+            return;
+        }
+        let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.to_path_buf());
+        let stamp_now = (file_stamp(&entries_path), file_stamp(&journal_path));
+        let mut caches = self.caches.lock().unwrap();
+        if canonical != key {
+            if let Some((arc, _)) = caches.remove(key) {
+                caches.insert(canonical.clone(), (arc, stamp_now));
             }
+            let mut scopes = self.hot_by_scope.lock().unwrap();
+            if let Some(h) = scopes.remove(&Some(key.to_path_buf())) {
+                scopes.entry(Some(canonical)).or_default().merge_from(h);
+            }
+        } else if let Some((_, saved)) = caches.get_mut(key) {
+            *saved = stamp_now;
         }
     }
 
@@ -568,6 +623,7 @@ impl ResidentState {
             REQ_COMPILE_X86 => crate::native::run_in_daemon(cwd, args, &ctx),
             REQ_WRITE_ELF => crate::native::write_elf_in_daemon(cwd, args, &ctx),
             REQ_REFLECT => crate::native::reflect_in_daemon(cwd, args, &ctx),
+            REQ_COMPILE_OWNED => crate::owned::run_in_daemon(cwd, args, &ctx),
             _ => (2, String::new(), "error: unknown daemon request\n".to_string()),
         }
     }
@@ -639,47 +695,16 @@ impl ResidentState {
             .map(|_| stats::scope(stats::ScopeKind::Run, "", &run_label));
 
         let cache_dir = resolve_in(cwd, &opts.cache_dir);
-        let cache_scope: Option<PathBuf> = opts.cache.then(|| {
-            cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.clone())
-        });
-        let entries_path = cache_dir.join("entries-v1.tsv");
-        let cache = cache_scope.as_ref().map(|key| {
-            let mut caches = self.caches.lock().unwrap();
-            let cur_stamp = file_stamp(&entries_path);
-            let saved_stamp = caches.get(key).and_then(|(_, s)| *s);
-            let reuse = caches
-                .get(key)
-                .is_some_and(|(_, saved)| *saved == cur_stamp);
-            let base = if reuse {
-                Arc::clone(&caches[key].0)
-            } else {
-                let (c, rejected) = Cache::open(cache_dir.clone());
-                if let Some(msg) = rejected.as_ref().and_then(|r| r.message()) {
-                    let _ = writeln!(err, "{msg}");
-                }
-                // Drop resident hot entries only when the store disappeared,
-                // shrank/reset, or was rejected (corrupt/incompatible). An
-                // external local run (e.g. `--timings` / `--only`) that merely
-                // updated timestamps or appended entries leaves resident
-                // modules valid.
-                let invalidated = rejected.is_some()
-                    || match (saved_stamp, cur_stamp) {
-                        (_, None) => true,
-                        (Some((_, old_len)), Some((_, new_len))) => new_len < old_len,
-                        (None, Some(_)) => false,
-                    };
-                if invalidated {
-                    let scope = Some(key.clone());
-                    self.hot_by_scope.lock().unwrap().remove(&scope);
-                    self.native_worlds.lock().unwrap().invalidate_scope(&scope);
-                }
-                let arc = Arc::new(c);
-                let stamp_now = file_stamp(&entries_path);
-                caches.insert(key.clone(), (Arc::clone(&arc), stamp_now));
-                arc
-            };
-            Arc::new(base.fork())
-        });
+        let (cache_scope, cache) = if opts.cache {
+            let mut cache_err = Vec::new();
+            let (key, store) = self.open_cached_store(&cache_dir, &mut cache_err);
+            if !cache_err.is_empty() {
+                err.push_str(&String::from_utf8_lossy(&cache_err));
+            }
+            (Some(key), Some(store))
+        } else {
+            (None, None)
+        };
         let own = (!opts.cache).then(|| Arc::new(self.in_process_cache.fork()));
         let mut hot = {
             let mut scopes = self.hot_by_scope.lock().unwrap();
@@ -1196,25 +1221,11 @@ impl ResidentState {
             let mut scopes = self.hot_by_scope.lock().unwrap();
             scopes.entry(cache_scope.clone()).or_default().merge_from(hot);
         }
-        if let Some(c) = &cache {
-            let mut caches = self.caches.lock().unwrap();
-            if let Err(e) = c.save() {
-                let _ = writeln!(err, "cache: could not write {}: {e}", cache_dir.display());
-            } else if let Some(key) = &cache_scope {
-                // Re-key canonical cache_dir if `save()` just created it on disk.
-                let canonical = cache_dir.canonicalize().unwrap_or_else(|_| key.clone());
-                let stamp_now = file_stamp(&entries_path);
-                if canonical != *key {
-                    if let Some((arc, _)) = caches.remove(key) {
-                        caches.insert(canonical.clone(), (arc, stamp_now));
-                    }
-                    let mut scopes = self.hot_by_scope.lock().unwrap();
-                    if let Some(h) = scopes.remove(&Some(key.clone())) {
-                        scopes.entry(Some(canonical)).or_default().merge_from(h);
-                    }
-                } else if let Some((_, saved)) = caches.get_mut(key) {
-                    *saved = stamp_now;
-                }
+        if let (Some(c), Some(key)) = (&cache, &cache_scope) {
+            let mut cache_err = Vec::new();
+            self.save_cached_store(&cache_dir, key, c, &mut cache_err);
+            if !cache_err.is_empty() {
+                err.push_str(&String::from_utf8_lossy(&cache_err));
             }
         }
         watched.sort();
@@ -1501,10 +1512,15 @@ fn serve_unix(args: &[String]) -> ExitCode {
     // RAM state while capping live Elaborator forks to keep RSS bounded).
     let max_workers = if caller_has_tight_rlimits() {
         1
+    } else if let Ok(w) = std::env::var("HEATHER_DAEMON_WORKERS")
+        && let Ok(n) = w.parse::<usize>()
+        && n > 0
+    {
+        n.clamp(1, 16)
     } else {
         std::thread::available_parallelism()
             .map_or(2, |n| n.get())
-            .clamp(2, 4)
+            .clamp(2, 8)
     };
     let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
 
@@ -1562,7 +1578,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 shutting_down.store(true, Ordering::Relaxed);
                 break;
             }
-            req @ (REQ_CHECK | REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_REFLECT) => {
+            req @ (REQ_CHECK | REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_REFLECT | REQ_COMPILE_OWNED) => {
                 let Ok(client_stamp) = read_str(&mut stream) else { continue };
                 let Ok(cwd_str) = read_str(&mut stream) else { continue };
                 let mut colors = [0u8; 2];
@@ -1993,7 +2009,7 @@ mod tests {
     #[test]
     fn a_native_command_with_limits_runs_locally() {
         for limits in [&["--limits", "dev"][..], &["--limits=dev,cpu=60"]] {
-            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT] {
+            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT, super::REQ_COMPILE_OWNED] {
                 let args: Vec<String> = ["m.hthr", "f", "--daemon"].iter().chain(limits).map(|a| a.to_string()).collect();
                 assert!(super::try_native_client_fast_path(req, &args).is_none(), "{args:?}");
             }

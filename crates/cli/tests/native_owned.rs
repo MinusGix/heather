@@ -116,14 +116,21 @@ fn owned_kernels_exit_with_their_answers() {
         ("wide24", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"], (300 % 256) as i32),
         ("wide32", &["1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32"], (528 % 256) as i32),
     ];
-    for (i, (function, args, status)) in cases.iter().enumerate() {
-        let elf = dir.join(format!("{function}_{i}"));
-        let mut flags = vec!["--elf", elf.to_str().unwrap()];
-        for a in *args { flags.extend(["--arg", a]); }
-        let stdout = compiled(function, &flags);
-        assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
-        assert_eq!(run(&elf).0, Some(*status), "{function} {args:?}");
-    }
+    let queue = std::sync::Mutex::new((0..cases.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(i) = queue.lock().unwrap().pop_front() else { break };
+                let (function, args, status) = cases[i];
+                let elf = dir.join(format!("{function}_{i}"));
+                let mut flags = vec!["--elf", elf.to_str().unwrap()];
+                for a in args { flags.extend(["--arg", a]); }
+                let stdout = compiled(function, &flags);
+                assert!(stdout.contains("certificate: ") && stdout.contains("kernel-checked"), "{stdout}");
+                assert_eq!(run(&elf).0, Some(status), "{function} {args:?}");
+            });
+        }
+    });
     let certificate = std::fs::read_to_string(dir.join("ident_end_0_certificate.hthr")).unwrap();
     for claim in ["theorem kernels_ident_end_placed(): owned::place_program(", "theorem kernels_ident_end_lowered(): ",
         ".lower_started(kernels_ident_end_ps(), 0, kernels_ident_end_budget())", "theorem kernels_ident_end_bytes(): assemble(no_fills(), ",
@@ -219,18 +226,25 @@ fn owned_kernels_write_their_buffers_in_place() {
         // An `&mut u64` entry parameter, written back as an answer word.
         ("tally", &["40", "2"], 1, 1, vec![42], vec![]),
     ];
-    for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
-        let elf = dir.join(format!("{function}_{i}"));
-        let mut flags = vec!["--report", "--elf", elf.to_str().unwrap()];
-        for a in *args { flags.extend(["--arg", a]); }
-        compiled(function, &flags);
-        let (status, stdout) = run(&elf);
-        assert_eq!(stdout.len(), 8 * results + buffer.len() * width, "{function} {args:?}: {stdout:?}");
-        let (words, written) = stdout.split_at(8 * results);
-        assert_eq!(&le_words(words, 8), answer, "{function} {args:?}");
-        assert_eq!(&le_words(written, *width), buffer, "{function} {args:?}");
-        assert_eq!(status, Some(answer.first().map_or(0, |&a| (a % 256) as i32)), "{function} {args:?}");
-    }
+    let queue = std::sync::Mutex::new((0..cases.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(i) = queue.lock().unwrap().pop_front() else { break };
+                let (function, args, results, width, ref answer, ref buffer) = cases[i];
+                let elf = dir.join(format!("{function}_{i}"));
+                let mut flags = vec!["--report", "--elf", elf.to_str().unwrap()];
+                for a in args { flags.extend(["--arg", a]); }
+                compiled(function, &flags);
+                let (status, stdout) = run(&elf);
+                assert_eq!(stdout.len(), 8 * results + buffer.len() * width, "{function} {args:?}: {stdout:?}");
+                let (words, written) = stdout.split_at(8 * results);
+                assert_eq!(&le_words(words, 8), answer, "{function} {args:?}");
+                assert_eq!(&le_words(written, width), buffer, "{function} {args:?}");
+                assert_eq!(status, Some(answer.first().map_or(0, |&a| (a % 256) as i32)), "{function} {args:?}");
+            });
+        }
+    });
     // `--run` reads the same report back by name.
     let stdout = compiled("add_into64", &["--report", "--run", "--arg", "5,6", "--arg", "1,1", "--arg", "2"]);
     assert!(stdout.contains("ran: dst = [6, 7]"), "{stdout}");
@@ -281,8 +295,7 @@ fn owned_kernels_stop_spent_when_the_stack_runs_out() {
 #[test]
 fn owned_kernels_link_from_c() {
     let dir = scratch("link");
-    let mut objects = Vec::new();
-    for (function, declaration) in [
+    let exports = [
         ("ident_end", "uint64_t ident_end(const uint8_t *text, uint64_t text_len, uint64_t n, uint64_t start);"),
         ("untab", "void untab(uint8_t *buf, uint64_t buf_len, uint64_t n);"),
         ("add_into64", "void add_into64(uint64_t *dst, uint64_t dst_len, const uint64_t *src, uint64_t src_len, uint64_t n);"),
@@ -298,15 +311,23 @@ fn owned_kernels_link_from_c() {
         ("min32", "uint32_t min32(uint32_t a, uint32_t b);"),
         ("schedule", "void schedule(uint32_t *w, uint64_t w_len, uint64_t n);"),
         ("fold_lower", "void fold_lower(uint8_t *text, uint64_t text_len, uint64_t n);"),
-    ] {
-        let assembly = dir.join(format!("{function}.s"));
-        let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
-        assert!(stdout.contains(declaration), "{function}: {stdout}");
-        let text = std::fs::read_to_string(&assembly).unwrap();
-        let shim = "_certificate.hthr; the System V shim around them is outside the proof";
-        assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
-        objects.push(assembly);
-    }
+    ];
+    let queue = std::sync::Mutex::new((0..exports.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(i) = queue.lock().unwrap().pop_front() else { break };
+                let (function, declaration) = exports[i];
+                let assembly = dir.join(format!("{function}.s"));
+                let stdout = compiled(function, &["--asm", assembly.to_str().unwrap()]);
+                assert!(stdout.contains(declaration), "{function}: {stdout}");
+                let text = std::fs::read_to_string(&assembly).unwrap();
+                let shim = "_certificate.hthr; the System V shim around them is outside the proof";
+                assert!(text.contains(&format!("# C: {declaration}")) && text.contains(shim), "{text}");
+            });
+        }
+    });
+    let objects: Vec<PathBuf> = exports.iter().map(|(function, _)| dir.join(format!("{function}.s"))).collect();
     let driver = dir.join("main.c");
     std::fs::write(&driver, r#"
 #include <stdint.h>
@@ -444,23 +465,34 @@ int main(void) {
 #[test]
 fn owned_kernels_refusals_name_their_reason() {
     let dir = scratch("refused");
-    let out_path = dir.join("out");
-    let out = out_path.to_str().unwrap();
-    let cases: [(&str, Vec<&str>, &[&str]); 6] = [
-        ("byte_at", vec!["--elf", out], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
-        ("sum_down", vec!["--stack", "16", "--elf", out], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
-        ("nope", vec!["--elf", out], &["`nope` is not an `owned fn` of `kernels`"]),
-        ("ident_end", vec!["--elf", out, "--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
-        ("add_into64", vec!["--elf", out, "--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
-        ("untab", vec!["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
+    let cases: [(&str, bool, &[&str], &[&str]); 6] = [
+        ("byte_at", true, &[], &["placement (`owned::place_program`) refused it", "parameter `i` is a `Nat`"]),
+        ("sum_down", true, &["--stack", "16"], &["the entry needs 120 bytes of stack", "raise --stack to at least 120"]),
+        ("nope", true, &[], &["`nope` is not an `owned fn` of `kernels`"]),
+        ("ident_end", true, &["--arg", "7"], &["`ident_end` takes 3 arguments (ident_end(text: &[u8], n: u64, start: u64) -> u64): --arg gave 1"]),
+        ("add_into64", true, &["--arg", "str:ab", "--arg", "1", "--arg", "1"], &["`dst` is a sequence of 64-bit words: `str:` gives bytes"]),
+        ("untab", false, &["--arg", "str:x", "--arg", "1"], &["--arg and --report are for the ELF"]),
     ];
-    for (function, args, reasons) in cases {
-        let result = compile_owned(function, &args);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "{function} {args:?} compiled");
-        for reason in reasons { assert!(stderr.contains(reason), "{function} {args:?}: missing `{reason}` in:\n{stderr}"); }
-        assert!(!out_path.exists() && !dir.join("out_certificate.hthr").exists(), "{function}: wrote an output");
-    }
+    let queue = std::sync::Mutex::new((0..cases.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
+                let (function, with_elf, extra, reasons) = cases[idx];
+                let out_path = dir.join(format!("out_{idx}"));
+                let mut args: Vec<&str> = Vec::new();
+                if with_elf {
+                    args.extend(["--elf", out_path.to_str().unwrap()]);
+                }
+                args.extend_from_slice(extra);
+                let result = compile_owned(function, &args);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(!result.status.success(), "{function} {args:?} compiled");
+                for reason in reasons { assert!(stderr.contains(reason), "{function} {args:?}: missing `{reason}` in:\n{stderr}"); }
+                assert!(!out_path.exists() && !dir.join(format!("out_{idx}_certificate.hthr")).exists(), "{function}: wrote an output");
+            });
+        }
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -472,15 +504,30 @@ fn owned_filters_read_stdin_and_write_stdout() {
     let dir = scratch("filters");
     let path = |name: &str| dir.join(name);
     let echo = path("echo_once");
-    let stdout = compiled_in(FILTERS, "echo_once", &["--elf", echo.to_str().unwrap(), "--arg", "zeros:64"]);
+    let cat = path("cat");
+    let untab = path("untab");
+    let wc = path("wc_c");
+    let builds: [(&str, &Path, &[&str]); 4] = [
+        ("echo_once", &echo, &["--arg", "zeros:64"]),
+        ("cat", &cat, &["--arg", "zeros:4096", "--arg", "4096"]),
+        ("untab", &untab, &["--arg", "zeros:1"]),
+        ("wc_c", &wc, &["--arg", "zeros:4096"]),
+    ];
+    std::thread::scope(|scope| {
+        for (func, out, extra) in builds {
+            scope.spawn(move || {
+                let mut flags = vec!["--elf", out.to_str().unwrap()];
+                flags.extend_from_slice(extra);
+                compiled_in(FILTERS, func, &flags);
+            });
+        }
+    });
     assert_eq!(run_piped(&echo, b"hello, world\n", None), (Some(0), b"hello, world\n".to_vec()));
     // One read, cut to the buffer's 64 bytes.
     let long = noise(200);
     assert_eq!(run_piped(&echo, &long, None), (Some(0), long[..64].to_vec()));
     assert_eq!(run_piped(&echo, b"", None), (Some(7), Vec::new()));
 
-    let cat = path("cat");
-    compiled_in(FILTERS, "cat", &["--elf", cat.to_str().unwrap(), "--arg", "zeros:4096", "--arg", "4096"]);
     let input = noise(100_000);
     assert_eq!(run_piped(&cat, &input, None), (Some(0), input.clone()));
     assert_eq!(run_piped(&cat, b"", None), (Some(0), Vec::new()));
@@ -488,8 +535,6 @@ fn owned_filters_read_stdin_and_write_stdout() {
     let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(run_piped(&cat, b"abc", Some(full)).0, Some(1));
 
-    let untab = path("untab");
-    compiled_in(FILTERS, "untab", &["--elf", untab.to_str().unwrap(), "--arg", "zeros:1"]);
     assert_eq!(run_piped(&untab, b"a\tb\t\tc\n", None), (Some(0), b"a b  c\n".to_vec()));
     let input = noise(5_000);
     let want: Vec<u8> = input.iter().map(|&b| if b == 9 { 32 } else { b }).collect();
@@ -497,8 +542,6 @@ fn owned_filters_read_stdin_and_write_stdout() {
 
     // `wc -c`: three loops in a row, the count's digits written into the
     // buffer the reads took.
-    let wc = path("wc_c");
-    compiled_in(FILTERS, "wc_c", &["--elf", wc.to_str().unwrap(), "--arg", "zeros:4096"]);
     assert_eq!(run_piped(&wc, b"hello world\n", None), (Some(0), b"12\n".to_vec()));
     assert_eq!(run_piped(&wc, b"", None), (Some(0), b"0\n".to_vec()));
     assert_eq!(run_piped(&wc, b"x", None), (Some(0), b"1\n".to_vec()));

@@ -14,7 +14,7 @@ use heather_elab::{Elaborator, LintProfile, SemanticImage};
 use heather_cli::{loader, semantic::{SemanticSession, SessionSnapshot}};
 
 mod allocator;
-mod answers;
+pub(crate) mod answers;
 mod elf;
 pub(crate) mod emission;
 pub(crate) mod labels;
@@ -48,8 +48,8 @@ pub(crate) struct NativeWorldCache {
 }
 
 impl NativeWorldCache {
-    const MAX_BASE_SNAPSHOTS: usize = 4;
-    const MAX_FULL_SNAPSHOTS: usize = 2;
+    const MAX_BASE_SNAPSHOTS: usize = 10;
+    const MAX_FULL_SNAPSHOTS: usize = 12;
 
     fn matches(
         s: &NativeWorldSnapshot,

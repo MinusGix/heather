@@ -5,9 +5,9 @@
 // scheduling, buffered output, and exact result accounting.
 
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
-import { basename, dirname, normalize, resolve } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { basename, dirname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Per-child address-space cap (`ulimit -v`): the machine-protection rail.
@@ -317,7 +317,7 @@ export function parseCpu(text) {
   return { cpu: Number(match[1]) + Number(match[2]), output: text.replace(re, "") };
 }
 
-export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurrent = "") {
+export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "") {
   const available = /MemAvailable:\s+(\d+)\s+kB/.exec(meminfo);
   let availableKib = available ? Number(available[1]) : null;
   const groupMaxBytes = /^\d+$/.test(cgroupMax.trim()) ? Number(cgroupMax.trim()) : null;
@@ -328,6 +328,11 @@ export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurre
       availableKib = availableKib === null ? groupAvailableKib : Math.min(availableKib, groupAvailableKib);
     }
   }
+  return availableKib;
+}
+
+export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurrent = "") {
+  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
   const memoryJobs = availableKib !== null
     ? Math.max(1, Math.floor((availableKib - RESERVE_KIB) / BUDGET_KIB))
     : 1;
@@ -700,6 +705,80 @@ function merge(total, result) {
   for (const key of ["passed", "failed", "ignored", "duration", "resultLines"]) total[key] += result[key];
 }
 
+// A suite-scoped resident `heather daemon` lets railed CLI test children
+// (`library.rs` folder checks, `native_*.rs`, `showcase.rs`, `readme.rs`, …)
+// share the prelude, verdict store, HotCache and NativeWorldCache snapshots in
+// RAM without ever auto-spawning a daemon trapped inside a child's 6 GiB / 300 s
+// rlimits. The daemon itself still runs under an explicit address-space cap and
+// `core=0`, and is stopped cleanly when the runner exits.
+const DAEMON_MIN_AVAIL_KIB = 10 * 1024 * 1024;
+const DAEMON_MIN_LIMIT_KIB = 16 * 1024 * 1024;
+const DAEMON_MAX_LIMIT_KIB = 24 * 1024 * 1024;
+
+export function suiteDaemonConfig({
+  heather,
+  targets,
+  jobs,
+  meminfo,
+  cgroupMax = "",
+  cgroupCurrent = "",
+  env = process.env,
+  platform = process.platform,
+  suiteDecls = SUITE_DECLS,
+}) {
+  if (!heather || platform === "win32" || suiteDecls) return null;
+  const noDaemon = env.HEATHER_NO_DAEMON;
+  if (noDaemon && noDaemon !== "0" && noDaemon.toLowerCase() !== "false") return null;
+  const daemonEnv = env.HEATHER_DAEMON;
+  if (daemonEnv && ["0", "false", "off"].includes(daemonEnv.toLowerCase())) return null;
+  if (env.HEATHER_DAEMON_SOCKET) return null;
+  const hasCliTargets = targets.some((t) => t.label.startsWith("crates/cli/") || t.label.startsWith("heather-cli "));
+  if (!hasCliTargets) return null;
+  const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
+  if (availableKib !== null && availableKib < DAEMON_MIN_AVAIL_KIB) return null;
+  const limitKib = availableKib === null
+    ? DAEMON_MIN_LIMIT_KIB
+    : Math.min(DAEMON_MAX_LIMIT_KIB, Math.max(DAEMON_MIN_LIMIT_KIB, availableKib - RESERVE_KIB));
+  const workers = Math.min(Math.max(2, jobs), 8);
+  return { limitKib, workers };
+}
+
+async function startSuiteDaemon(heather, config) {
+  const socket = join(tmpdir(), `heather-suite-daemon-${process.pid}-${Date.now()}.sock`);
+  rmSync(socket, { force: true });
+  let exited = false;
+  const child = spawn("bash", ["--noprofile", "--norc", "-c",
+    `ulimit -c 0; ulimit -v ${config.limitKib}; exec "$@"`,
+    "heather-suite-daemon", heather, "daemon", "--quiet", "--socket", socket, "--idle-secs", "1800"], {
+    cwd: process.cwd(),
+    env: { ...process.env, HEATHER_DAEMON_WORKERS: process.env.HEATHER_DAEMON_WORKERS || String(config.workers) },
+    stdio: "ignore",
+  });
+  child.on("exit", () => { exited = true; });
+  const deadline = Date.now() + 5000;
+  while (!exited && Date.now() < deadline) {
+    if (existsSync(socket)) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      execFileSync(heather, ["daemon", "stop", "--socket", socket], { stdio: "ignore", timeout: 3000 });
+    } catch {}
+    if (!exited) {
+      try { child.kill("SIGTERM"); } catch {}
+    }
+    rmSync(socket, { force: true });
+  };
+  if (exited || !existsSync(socket)) {
+    stop();
+    return null;
+  }
+  return { socket, child, stop };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const take = (flag) => {
@@ -747,9 +826,34 @@ async function main() {
     console.log(`declaration rows per test thread go to ${declsDir}/ (HEATHER_SUITE_DECLS)`);
   }
   const heather = binaryOf(readFileSync(manifest, "utf8"), "heather");
+  const daemonConfig = suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent });
+  const daemon = daemonConfig ? await startSuiteDaemon(heather, daemonConfig) : null;
+  if (daemon) {
+    console.log(`suite daemon: ${daemonConfig.workers} workers, ${Math.round(daemonConfig.limitKib / 1024 / 1024)} GiB address-space cap (${daemon.socket})`);
+  }
+  const onSignal = (sig) => {
+    daemon?.stop();
+    process.exit(sig === "SIGINT" ? 130 : 143);
+  };
+  if (daemon) {
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+  }
+  const extraEnv = {
+    ...(declsDir ? { HEATHER_TIMINGS_DIR: resolve(declsDir) } : {}),
+    ...(daemon ? { HEATHER_DAEMON_SOCKET: daemon.socket } : {}),
+  };
   const ready = heather ? (name) => probe(heather, PREREQUISITES.get(name)) : null;
-  const runs = await runTargets(targets, jobs, libtestArgs, keepGoing,
-    declsDir ? { HEATHER_TIMINGS_DIR: resolve(declsDir) } : {}, ready);
+  let runs;
+  try {
+    runs = await runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv, ready);
+  } finally {
+    if (daemon) {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      daemon.stop();
+    }
+  }
   // Complete target blocks are emitted in stable label order, never interleaved.
   runs.sort((a, b) => a.target.label.localeCompare(b.target.label));
   for (const run of runs) {

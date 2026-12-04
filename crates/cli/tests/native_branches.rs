@@ -8,42 +8,50 @@ fn source_nested_conditionals_execute() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-branches-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for name in ["nested_true", "nested_false", "unsigned_threshold", "take_threshold", "keep_twice", "nudged", "composed", "either", "calls_either"] {
-        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-            .args(["compile-x86", "examples/x86-native/branches.hthr", name, "-o"])
-            .arg(dir.join(format!("{name}.s"))).args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-            .output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        let certificate = std::fs::read_to_string(dir.join(format!("{name}.certificate.hthr"))).unwrap();
-        // Each shape goes through the verified lowering: the certificate
-        // instantiates `compiled_computes`, and nothing in it is generated
-        // per instruction.
-        for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "compiled_computes<M>("] {
-            assert!(certificate.contains(claim), "missing {claim}: {}", String::from_utf8_lossy(&result.stderr));
+    let names = ["nested_true", "nested_false", "unsigned_threshold", "take_threshold", "keep_twice", "nudged", "composed", "either", "calls_either"];
+    let queue = std::sync::Mutex::new((0..names.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
+                let name = names[idx];
+                let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                    .args(["compile-x86", "examples/x86-native/branches.hthr", name, "-o"])
+                    .arg(dir.join(format!("{name}.s"))).args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                    .output().unwrap();
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+                let certificate = std::fs::read_to_string(dir.join(format!("{name}.certificate.hthr"))).unwrap();
+                // Each shape goes through the verified lowering: the certificate
+                // instantiates `compiled_computes`, and nothing in it is generated
+                // per instruction.
+                for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "compiled_computes<M>("] {
+                    assert!(certificate.contains(claim), "missing {claim}: {}", String::from_utf8_lossy(&result.stderr));
+                }
+                // A runtime fn's program and agreement are its generator's, from
+                // the `Compile` instances (docs/native/runtime-fn-setups-design.md §16.9).
+                // The three whose tests call the Bool helper `unequal` are not
+                // runtime fns yet: they agree through the decision tree the Rust
+                // reflector compiles, spelled in source operations, made the source
+                // by `split_all`.
+                let reflected = matches!(name, "composed" | "either" | "calls_either");
+                if reflected {
+                    assert!(certificate.contains("_expands(") && certificate.contains("split_all"), "{name}: expansion route");
+                } else {
+                    assert!(certificate.contains(&format!("branches::{name}::agrees(")) && !certificate.contains("_expands("), "{name}: its Compile route");
+                }
+                assert!(certificate.contains(&format!("branches::{name}(")));
+                assert!(!certificate.contains("StructuredArtifact"), "no per-function artifact");
+                // A comparison only the branch reads is a CMP and a Jcc on its
+                // flags, no SETcc bit; nudged's small constants are ADD immediates.
+                if matches!(name, "unsigned_threshold" | "take_threshold" | "nudged") {
+                    assert!(certificate.contains("CmpRR(") && !certificate.contains("SetBelow("), "{name}: compare-and-jump");
+                }
+                if name == "nudged" {
+                    assert!(certificate.contains("AddRI32(Rdi"), "nudged: imm32 add");
+                }
+            });
         }
-        // A runtime fn's program and agreement are its generator's, from
-        // the `Compile` instances (docs/native/runtime-fn-setups-design.md §16.9).
-        // The three whose tests call the Bool helper `unequal` are not
-        // runtime fns yet: they agree through the decision tree the Rust
-        // reflector compiles, spelled in source operations, made the source
-        // by `split_all`.
-        let reflected = matches!(name, "composed" | "either" | "calls_either");
-        if reflected {
-            assert!(certificate.contains("_expands(") && certificate.contains("split_all"), "{name}: expansion route");
-        } else {
-            assert!(certificate.contains(&format!("branches::{name}::agrees(")) && !certificate.contains("_expands("), "{name}: its Compile route");
-        }
-        assert!(certificate.contains(&format!("branches::{name}(")));
-        assert!(!certificate.contains("StructuredArtifact"), "no per-function artifact");
-        // A comparison only the branch reads is a CMP and a Jcc on its
-        // flags, no SETcc bit; nudged's small constants are ADD immediates.
-        if matches!(name, "unsigned_threshold" | "take_threshold" | "nudged") {
-            assert!(certificate.contains("CmpRR(") && !certificate.contains("SetBelow("), "{name}: compare-and-jump");
-        }
-        if name == "nudged" {
-            assert!(certificate.contains("AddRI32(Rdi"), "nudged: imm32 add");
-        }
-    }
+    });
     let driver = dir.join("main.c");
     std::fs::write(&driver, r#"
 #include <stdint.h>

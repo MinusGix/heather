@@ -94,7 +94,9 @@ impl Answers {
                 text.push(' ');
             }
             let path = dir.join(format!("{key}.txt"));
-            let partial = dir.join(format!("{key}.{}.partial", std::process::id()));
+            static PARTIAL_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = PARTIAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let partial = dir.join(format!("{key}.{}.{n}.partial", std::process::id()));
             std::fs::write(&partial, text)?;
             std::fs::rename(&partial, &path)?;
         }
@@ -179,18 +181,18 @@ const ELF_MAGIC: &[u8; 6] = b"HELF1\0";
 /// Same trust model as [`Answers`]: every value read back is stated as a
 /// literal in the generated certificate and checked by the kernel, and the
 /// file is written only once the certificate and assumption gate have passed.
-pub(super) struct ElfAnswers {
+pub(crate) struct ElfAnswers {
     path: Option<PathBuf>,
     entries: std::collections::HashMap<String, Vec<u64>>,
     dirty: bool,
 }
 
 impl ElfAnswers {
-    pub(super) fn disabled() -> Self {
+    pub(crate) fn disabled() -> Self {
         Self { path: None, entries: std::collections::HashMap::new(), dirty: false }
     }
 
-    pub(super) fn new<'s>(
+    pub(crate) fn new<'s>(
         cache: Option<&Path>,
         sources: impl IntoIterator<Item = (&'s str, &'s str)>,
         symbol: &str,
@@ -206,7 +208,34 @@ impl ElfAnswers {
             put(&mut h, name.as_bytes());
             put(&mut h, text.as_bytes());
         }
-        let path = cache.join("native-answers").join(format!("elf-{}.bin", hex(&h.finish())));
+        Self::open(cache.join("native-answers").join(format!("elf-{}.bin", hex(&h.finish()))))
+    }
+
+    /// Remembered untrusted probe-read answers for one `compile-owned` build,
+    /// stored under `<cache>/native-answers/owned-<key>.bin`. Same trust model
+    /// as [`ElfAnswers`]: every value is stated as a literal in the generated
+    /// certificate and checked by the kernel, and saved only once certification
+    /// and assumption checking succeed.
+    pub(crate) fn new_owned<'s>(
+        cache: Option<&Path>,
+        sources: impl IntoIterator<Item = (&'s str, &'s str)>,
+        function: &str,
+        budget: u64,
+    ) -> Self {
+        let Some(cache) = cache else { return Self::disabled() };
+        let mut h = Sha256::new();
+        h.update(b"heather compile-owned answers v1\0");
+        h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
+        put(&mut h, function.as_bytes());
+        h.update(&budget.to_le_bytes());
+        for (name, text) in sources {
+            put(&mut h, name.as_bytes());
+            put(&mut h, text.as_bytes());
+        }
+        Self::open(cache.join("native-answers").join(format!("owned-{}.bin", hex(&h.finish()))))
+    }
+
+    fn open(path: PathBuf) -> Self {
         let entries = std::fs::read(&path)
             .ok()
             .and_then(|raw| Self::decode(&raw))
@@ -219,18 +248,18 @@ impl ElfAnswers {
         Self { path: Some(path), entries, dirty: false }
     }
 
-    pub(super) fn get(&self, tag: &str) -> Option<&[u64]> {
+    pub(crate) fn get(&self, tag: &str) -> Option<&[u64]> {
         self.entries.get(tag).map(Vec::as_slice)
     }
 
-    pub(super) fn record(&mut self, tag: impl Into<String>, nums: Vec<u64>) {
+    pub(crate) fn record(&mut self, tag: impl Into<String>, nums: Vec<u64>) {
         if self.path.is_some() {
             self.entries.insert(tag.into(), nums);
             self.dirty = true;
         }
     }
 
-    pub(super) fn save(&self) -> std::io::Result<()> {
+    pub(crate) fn save(&self) -> std::io::Result<()> {
         if !self.dirty {
             return Ok(());
         }
@@ -252,7 +281,9 @@ impl ElfAnswers {
                 buf.extend_from_slice(&n.to_le_bytes());
             }
         }
-        let partial = path.with_extension(format!("{}.partial", std::process::id()));
+        static ELF_PARTIAL_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = ELF_PARTIAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = path.with_extension(format!("{}.{n}.partial", std::process::id()));
         std::fs::write(&partial, &buf)?;
         std::fs::rename(&partial, path)?;
         Ok(())
@@ -388,6 +419,17 @@ mod tests {
         let mut disabled = ElfAnswers::new(None, sources, "cat_source", "s=0");
         disabled.record("head", vec![1]);
         disabled.save().unwrap();
+
+        // 5. `new_owned` keys by function, budget, and sources under `owned-*.bin`.
+        let mut owned = ElfAnswers::new_owned(Some(&dir), sources, "ident_end", 1 << 20);
+        owned.record("oc_bytes", vec![0x90, 0xc3]);
+        owned.save().unwrap();
+        let owned_hit = ElfAnswers::new_owned(Some(&dir), sources, "ident_end", 1 << 20);
+        assert_eq!(owned_hit.get("oc_bytes"), Some(&[0x90, 0xc3][..]));
+        let owned_diff_budget = ElfAnswers::new_owned(Some(&dir), sources, "ident_end", 65536);
+        assert!(owned_diff_budget.get("oc_bytes").is_none());
+        let owned_diff_fn = ElfAnswers::new_owned(Some(&dir), sources, "untab", 1 << 20);
+        assert!(owned_diff_fn.get("oc_bytes").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

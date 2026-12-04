@@ -260,20 +260,36 @@ fn wider_leaves_run() {
 fn procedures_run() {
     let dir = scratch("procedures");
     let many = [b'a'; 64];
-    for (module, source, input, status, why) in [
-        (PROBES, "summing", &b""[..], 9, "the sums of 0..2 and 0..3 add to 9"),
-        (PROBES, "summing_shallow", &b""[..], 139, "a call past the room exits 139"),
-        (PROBES, "spreading", &b""[..], 59, "three results come back each to its own word"),
-        (PROBES, "alternating", &b""[..], 23, "two procedures calling each other, a(5) with a(n) = b(n - 1) + n and b(n) = 2 a(n - 1) + n"),
-        (PROBES, "alternating_shallow", &b""[..], 139, "the same six calls with room for five"),
-        (BUILT, "summed_input", &b"hello"[..], 15, "five bytes read sum 0..5"),
-        (BUILT, "summed_input", &many[..], 139, "sixty-four bytes read nest sixty-five calls, one past the room"),
+    let builds = [
+        (PROBES, "summing"),
+        (PROBES, "summing_shallow"),
+        (PROBES, "spreading"),
+        (PROBES, "alternating"),
+        (PROBES, "alternating_shallow"),
+        (BUILT, "summed_input"),
+    ];
+    let queue = std::sync::Mutex::new((0..builds.len()).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
+                let (module, source) = builds[idx];
+                let binary = dir.join(source);
+                let result = write_elf(module, source, &binary);
+                assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            });
+        }
+    });
+    for (source, input, status, why) in [
+        ("summing", &b""[..], 9, "the sums of 0..2 and 0..3 add to 9"),
+        ("summing_shallow", &b""[..], 139, "a call past the room exits 139"),
+        ("spreading", &b""[..], 59, "three results come back each to its own word"),
+        ("alternating", &b""[..], 23, "two procedures calling each other, a(5) with a(n) = b(n - 1) + n and b(n) = 2 a(n - 1) + n"),
+        ("alternating_shallow", &b""[..], 139, "the same six calls with room for five"),
+        ("summed_input", &b"hello"[..], 15, "five bytes read sum 0..5"),
+        ("summed_input", &many[..], 139, "sixty-four bytes read nest sixty-five calls, one past the room"),
     ] {
         let binary = dir.join(source);
-        if !binary.exists() {
-            let result = write_elf(module, source, &binary);
-            assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
-        }
         let (code, out) = run(&binary, input, Stdio::piped());
         assert_eq!((code, out.len()), (Some(status), 0), "`{source}`: {why}");
     }
@@ -316,24 +332,32 @@ fn a_function_lending_a_view_runs() {
 fn structured_regions_run() {
     let dir = scratch("structured");
     let tr = dir.join("tr_upper");
-    let result = write_elf(STRUCTURED, "tr_upper", &tr);
-    assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
-    let (code, out) = run(&tr, b"hello, World! z", Stdio::piped());
-    assert_eq!(out, b"HELLO, WORLD! Z", "lower-case letters raised, the rest kept");
-    assert_eq!(code, Some(15), "it exits with the loop's index at its end, the count read");
-    let (code, out) = run(&tr, b"abcdefghijklmnopqrst", Stdio::piped());
-    assert_eq!((code, &out[..]), (Some(16), &b"ABCDEFGHIJKLMNOP"[..]), "one read of at most sixteen bytes");
-    for (source, reason) in [
+    let refused = [
         ("uncounted", "`uncounted` is refused at statement 2, a computation: a loop region the compiler does not take"),
         ("clobbers", "`clobbers` is refused at statement 2, a computation: a loop whose words live after it include one it moves or counts with"),
-    ] {
-        let output = dir.join(source);
-        let result = write_elf(STRUCTURED, source, &output);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "`{source}` is refused");
-        assert!(stderr.contains(reason), "`{source}`'s refusal says `{reason}`:\n{stderr}");
-        assert!(!output.exists(), "and nothing is written for it");
-    }
+    ];
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let result = write_elf(STRUCTURED, "tr_upper", &tr);
+            assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            let (code, out) = run(&tr, b"hello, World! z", Stdio::piped());
+            assert_eq!(out, b"HELLO, WORLD! Z", "lower-case letters raised, the rest kept");
+            assert_eq!(code, Some(15), "it exits with the loop's index at its end, the count read");
+            let (code, out) = run(&tr, b"abcdefghijklmnopqrst", Stdio::piped());
+            assert_eq!((code, &out[..]), (Some(16), &b"ABCDEFGHIJKLMNOP"[..]), "one read of at most sixteen bytes");
+        });
+        for (source, reason) in refused {
+            let dir = &dir;
+            scope.spawn(move || {
+                let output = dir.join(source);
+                let result = write_elf(STRUCTURED, source, &output);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(!result.status.success(), "`{source}` is refused");
+                assert!(stderr.contains(reason), "`{source}`'s refusal says `{reason}`:\n{stderr}");
+                assert!(!output.exists(), "and nothing is written for it");
+            });
+        }
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -467,18 +491,24 @@ fn a_short_stack_ends_a_touched_program_before_any_output() {
 #[test]
 fn refused_programs_name_their_reason() {
     let dir = scratch("refused");
-    for (source, reason) in [
+    let cases = [
         ("huge_cat", "`huge_cat` needs a data segment of 2147487744 bytes for its words, buffers, scratch range and saved RSP, past the I/O profile's limit of 1073741824 (`io_data_limit`)"),
         ("stats", "`stats` is refused at statement 1, a call: `stat` is not compiled yet"),
         ("narrow_long_leaf", "`narrow_long_leaf` is refused at statement 1, a computation: the leaf needs 41 registers, one per input and per node, and the pool holds 12; it does not compile a node at a time because a node is not at width 64"),
         ("narrow_mixed_leaf", "`narrow_mixed_leaf` is refused at statement 1, a computation: node 2 of the leaf is not at width 64"),
-    ] {
-        let output = dir.join(source);
-        let result = write_elf(PROBES, source, &output);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success(), "`{source}` is refused");
-        assert!(stderr.contains(reason), "`{source}`'s refusal says `{reason}`:\n{stderr}");
-        assert!(!output.exists(), "and nothing is written for it");
-    }
+    ];
+    std::thread::scope(|scope| {
+        for (source, reason) in cases {
+            let dir = &dir;
+            scope.spawn(move || {
+                let output = dir.join(source);
+                let result = write_elf(PROBES, source, &output);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert!(!result.status.success(), "`{source}` is refused");
+                assert!(stderr.contains(reason), "`{source}`'s refusal says `{reason}`:\n{stderr}");
+                assert!(!output.exists(), "and nothing is written for it");
+            });
+        }
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }

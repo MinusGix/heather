@@ -127,41 +127,54 @@ fn what_the_contract_does_not_take_is_refused() {
             Mutated(span.with_byte_within(length, a, b.truncate(8, 56)), g)\n}\n";
     std::fs::write(dir.join("wide.hthr"), source).unwrap();
     let wide = dir.join("wide.hthr");
-    for (module, function, why) in [
-        (&wide, "nine", "takes 9 words: compile-x86 passes at most eight, six in registers and two on the stack"),
-        (&wide, "wide_span", "takes 9 words, an address and a length for each span among them"),
-        (&wide, "wide_store", "takes 9 words, an address and a length for each span among them"),
-    ] {
-        let output = dir.join(format!("{function}.s"));
-        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-            .arg("compile-x86").arg(module).args([function, "-o"]).arg(&output)
-            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-            .output().unwrap();
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success() && stderr.contains(why), "{function}: {stderr}");
-        assert!(!output.exists(), "{function}: a refused function wrote assembly");
-    }
+    let spans = root.join("lib/native/native_tool_spans.hthr");
+    let wide_cases = [
+        ("nine", "takes 9 words: compile-x86 passes at most eight, six in registers and two on the stack"),
+        ("wide_span", "takes 9 words, an address and a length for each span among them"),
+        ("wide_store", "takes 9 words, an address and a length for each span among them"),
+    ];
     // An entry is another function of the program compiled, found by its
     // name; for now a function of words, in a program that stores into no
     // span (§6.3). Anything else is refused by name, and nothing is written.
-    let spans = root.join("lib/native/native_tool_spans.hthr");
-    for (function, entry, why) in [
+    let entry_cases = [
         ("count_newlines", "native_tool_spans::newlines_from", "`native_tool_spans::newlines_from` is lent 1 span: compile-x86 exports another function of a program only where it is a function of words"),
         ("count_newlines", "native_tool_spans::raise_word", "`native_tool_spans::raise_word` is no function of `native_tool_spans::count_newlines`'s program, which has: newlines_from, count_newlines"),
         ("count_newlines", "native_tool_spans::count_newlines", "--entry `native_tool_spans::count_newlines` is the function compiled"),
         ("count_newlines", "nowhere::step", "--entry `nowhere::step` is no function `count_newlines`'s module reaches"),
         ("count_newlines", "newlines_from", "--entry `newlines_from` is not `<module>::<function>`"),
         ("raise_span", "native_tool_spans::raise_word", "stores into its span: compile-x86 exports another function of a program only where the program stores into no span"),
-    ] {
-        let output = dir.join(format!("{function}.s"));
-        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-            .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
-            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-            .output().unwrap();
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert!(!result.status.success() && stderr.contains(why), "{function} --entry {entry}: {stderr}");
-        assert!(!output.exists(), "{function} --entry {entry}: a refused entry wrote assembly");
-    }
+    ];
+    let total_cases = wide_cases.len() + entry_cases.len();
+    let queue = std::sync::Mutex::new((0..total_cases).collect::<std::collections::VecDeque<_>>());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(idx) = queue.lock().unwrap().pop_front() else { break };
+                if idx < wide_cases.len() {
+                    let (function, why) = wide_cases[idx];
+                    let output = dir.join(format!("{function}.s"));
+                    let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                        .arg("compile-x86").arg(&wide).args([function, "-o"]).arg(&output)
+                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                        .output().unwrap();
+                    let stderr = String::from_utf8_lossy(&result.stderr);
+                    assert!(!result.status.success() && stderr.contains(why), "{function}: {stderr}");
+                    assert!(!output.exists(), "{function}: a refused function wrote assembly");
+                } else {
+                    let j = idx - wide_cases.len();
+                    let (function, entry, why) = entry_cases[j];
+                    let output = dir.join(format!("{function}_{j}.s"));
+                    let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                        .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
+                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                        .output().unwrap();
+                    let stderr = String::from_utf8_lossy(&result.stderr);
+                    assert!(!result.status.success() && stderr.contains(why), "{function} --entry {entry}: {stderr}");
+                    assert!(!output.exists(), "{function} --entry {entry}: a refused entry wrote assembly");
+                }
+            });
+        }
+    });
     // A function is a name or a method's path, and a symbol given for it an
     // identifier; neither is read further than that.
     for (args, why) in [

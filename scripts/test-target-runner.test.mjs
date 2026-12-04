@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, binaryOf, collect, completionMessage, cpuRail, familyShards, jobBounds, limitedCommand, listingArgs, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, targetIncomplete, targetOutcome, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, binaryOf, collect, completionMessage, cpuRail, familyShards, jobBounds, limitedCommand, listingArgs, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -372,4 +372,20 @@ test("a target's spawned child is sampled as a process of its own", { skip: proc
   assert.ok(child && child.cpu >= 0.8, JSON.stringify(run.processes));
   assert.ok(run.processes.some((p) => p.root), "the wrapper itself is the root");
   assert.ok(run.cpu >= child.cpu - 0.2, "the target's sum covers its child");
+});
+
+test("suite daemon config activates only for CLI runs with sufficient memory and no opt-out", () => {
+  const cliTargets = [{ label: "crates/cli/tests/native_owned.rs" }];
+  const elabOnly = [{ label: "crates/elab/tests/surface.rs" }];
+  const thirtyFree = "MemTotal: 67108864 kB\nMemAvailable: 31457280 kB\n";
+  const eightFree = "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n";
+  const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 7 });
+  assert.equal(suiteDaemonConfig({ heather: null, targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: elabOnly, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: eightFree, env: {}, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_NO_DAEMON: "1" }, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON: "off" }, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: { HEATHER_DAEMON_SOCKET: "/tmp/custom.sock" }, platform: "linux", suiteDecls: false }), null);
+  assert.equal(suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: true }), null);
 });

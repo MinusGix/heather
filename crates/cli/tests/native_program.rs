@@ -210,20 +210,24 @@ fn execute(group: &str, cases: &[Case], claims: &[&str]) {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let dir = root.join(format!("target/native-program-{group}-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for &(file, symbol, reference) in cases {
-        let assembly = dir.join(format!("{file}.s"));
-        let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-            .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol, "-o"]).arg(&assembly)
-            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-            .output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
-        let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();
-        for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "compiled_computes<M>("].iter().chain(claims) {
-            assert!(certificate.contains(claim), "{file}: missing {claim}");
-        }
-        let driver = dir.join(format!("{file}.c"));
-        std::fs::write(&driver, format!(r#"
+    std::thread::scope(|scope| {
+        for &(file, symbol, reference) in cases {
+            let root = &root;
+            let dir = &dir;
+            scope.spawn(move || {
+                let assembly = dir.join(format!("{file}.s"));
+                let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(root)
+                    .args(["compile-x86", &format!("examples/x86-native/{file}.hthr"), symbol, "-o"]).arg(&assembly)
+                    .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                    .output().unwrap();
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+                assert!(String::from_utf8_lossy(&result.stdout).contains("certified program bytes"), "{file} took the verified lowering");
+                let certificate = std::fs::read_to_string(dir.join(format!("{file}.certificate.hthr"))).unwrap();
+                for claim in ["_lowers()", "_agrees(", "_bytes()", "_entry_at()", "_returns<M>", "compiled_computes<M>("].iter().chain(claims) {
+                    assert!(certificate.contains(claim), "{file}: missing {claim}");
+                }
+                let driver = dir.join(format!("{file}.c"));
+                std::fs::write(&driver, format!(r#"
 #include <stdint.h>
 #include <stdio.h>
 extern uint64_t {symbol}(uint64_t, uint64_t);
@@ -244,13 +248,15 @@ int main(void) {{
     return 0;
 }}
 "#)).unwrap();
-        let binary = dir.join(file);
-        let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
-            .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
-        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-        let run = Command::new(&binary).output().unwrap();
-        assert!(run.status.success(), "{file}: {}", String::from_utf8_lossy(&run.stdout));
-    }
+                let binary = dir.join(file);
+                let linked = Command::new("cc").args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+                    .arg(&driver).arg(&assembly).arg("-o").arg(&binary).output().unwrap();
+                assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+                let run = Command::new(&binary).output().unwrap();
+                assert!(run.status.success(), "{file}: {}", String::from_utf8_lossy(&run.stdout));
+            });
+        }
+    });
     std::fs::remove_dir_all(dir).unwrap();
 }
 

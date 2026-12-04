@@ -152,7 +152,7 @@ struct Shared {
 /// Each entry holds a `GlobalMark` (retaining its `GlobalBindings` chunks), so
 /// keeping this tightly bounded with LRU promotion avoids pinning obsolete
 /// multi-hundred-MiB library worlds in a long-lived resident daemon.
-const SHARED_WORLDS: usize = 6;
+const SHARED_WORLDS: usize = 16;
 
 #[derive(Default)]
 struct PrefixState {
@@ -307,6 +307,34 @@ impl Cache {
             shared: Arc::clone(&self.shared),
             local: Mutex::new(PrefixState::default()),
         }
+    }
+
+    /// Merge newly appended journal verdicts from disk into this shared store
+    /// without re-reading the base file or clearing `Shared::worlds`.
+    pub fn refresh_journal(&self) {
+        let dir = self.shared.lock().unwrap().store.dir.clone();
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        let (extra, extra_used) = Store::load_journal_entries(&dir, KERNEL_SEMANTICS);
+        if extra.is_empty() && extra_used.is_none() {
+            return;
+        }
+        let mut shared = self.shared.lock().unwrap();
+        for (k, e) in extra {
+            shared.store.entries.entry(k).or_insert(e);
+        }
+        shared.store.used = shared.store.used.max(extra_used);
+    }
+
+    /// Merge entries from a freshly loaded [`Store`] into this shared store
+    /// while preserving existing in-memory verdicts and `Shared::worlds`.
+    pub fn merge_store(&self, other: Store) {
+        let mut shared = self.shared.lock().unwrap();
+        for (k, e) in other.entries {
+            shared.store.entries.entry(k).or_insert(e);
+        }
+        shared.store.used = shared.store.used.max(other.used);
     }
 
     /// Start a new elaboration against this cache.

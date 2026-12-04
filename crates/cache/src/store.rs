@@ -190,6 +190,26 @@ impl Store {
         dir.join(FILE)
     }
 
+    /// Read only the journal files under `dir` for `kernel_semantics`. Lets a
+    /// long-lived resident daemon pick up verdicts appended by external
+    /// processes (e.g. `--build-worker`) without re-reading a large base file
+    /// or discarding its in-memory Merkle world prefixes.
+    pub fn load_journal_entries(dir: &Path, kernel_semantics: &str) -> (BTreeMap<String, Entry>, Option<u64>) {
+        let journal = read_journal(dir);
+        let mut extra: BTreeMap<String, Entry> = BTreeMap::new();
+        let mut extra_used: Option<u64> = None;
+        for (_, text) in &journal {
+            let Ok(sections) = parse(text) else { continue };
+            for s in sections {
+                if s.kernel == kernel_semantics && let Ok(entries) = s.entries() {
+                    extra.extend(entries);
+                    extra_used = extra_used.max(s.used);
+                }
+            }
+        }
+        (extra, extra_used)
+    }
+
     /// Load `kernel_semantics`'s section of `dir`'s cache, or say why there
     /// is none to trust: the base file's section, then every journal file's
     /// section for the same kernel ([`JOURNAL`]).
@@ -205,7 +225,7 @@ impl Store {
             for s in sections {
                 if s.kernel != kernel_semantics {
                     other_kernels.insert(s.kernel.to_string());
-                    other_entries += s.lines.len();
+                    other_entries += s.line_count();
                     continue;
                 }
                 if let Ok(entries) = s.entries() {
@@ -250,7 +270,7 @@ impl Store {
             Err(r) => return Err((Store::empty(dir), r)),
         };
         let Some(mine) = sections.iter().find(|s| s.kernel == kernel_semantics) else {
-            let entries = sections.iter().map(|s| s.lines.len()).sum();
+            let entries = sections.iter().map(Section::line_count).sum();
             let kernels = sections.len();
             return Err((Store::empty(dir), Rejected::KernelChanged { entries, kernels }));
         };
@@ -378,28 +398,61 @@ impl Store {
         let journal_sections: Vec<Section> =
             journal.iter().filter_map(|(_, text)| parse(text).ok()).flatten().collect();
         let mut mine = self.entries.clone();
-        // Every other kernel: its base section's lines and its journal
-        // sections', each line as written (a newer writer's extra columns
-        // ride along), one line per key.
-        let mut others: BTreeMap<&str, (u64, BTreeMap<&str, &str>)> = BTreeMap::new();
+        // Every other kernel: carried through verbatim when it only appears in
+        // one checksum-verified section (avoiding parsing/re-hashing millions
+        // of lines during compaction), or merged by key when journal sections
+        // also contribute entries for that kernel.
+        enum OtherLines<'a> {
+            Verbatim { sum: &'a str, body: &'a str },
+            Merged(BTreeMap<&'a str, &'a str>),
+        }
+        let mut others: BTreeMap<&str, (u64, OtherLines<'_>)> = BTreeMap::new();
         for s in sections.iter().chain(journal_sections.iter()) {
-            let Ok(theirs) = s.entries() else { continue };
             if s.kernel == kernel_semantics {
+                let Ok(theirs) = s.entries() else { continue };
                 for (k, e) in theirs {
                     mine.entry(k).or_insert(e);
                 }
             } else {
+                if !s.checksum_matches() {
+                    continue;
+                }
                 // A legacy section has no stamp: it is aged from now.
                 let used = s.used.unwrap_or(now);
-                let slot = others.entry(s.kernel).or_insert((used, BTreeMap::new()));
-                slot.0 = slot.0.max(used);
-                for line in &s.lines {
-                    let key = line.split('\t').nth(1).unwrap_or("");
-                    slot.1.entry(key).or_insert(line);
+                match others.entry(s.kernel) {
+                    std::collections::btree_map::Entry::Vacant(v) if s.is_verbatim_body() => {
+                        v.insert((used, OtherLines::Verbatim { sum: s.sum, body: s.body }));
+                    }
+                    std::collections::btree_map::Entry::Vacant(v) => {
+                        let mut map = BTreeMap::new();
+                        for line in s.body.lines() {
+                            let key = line.split('\t').nth(1).unwrap_or("");
+                            map.entry(key).or_insert(line);
+                        }
+                        v.insert((used, OtherLines::Merged(map)));
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut o) => {
+                        let slot = o.get_mut();
+                        slot.0 = slot.0.max(used);
+                        if let OtherLines::Verbatim { body: prev_body, .. } = slot.1 {
+                            let mut map = BTreeMap::new();
+                            for line in prev_body.lines() {
+                                let key = line.split('\t').nth(1).unwrap_or("");
+                                map.entry(key).or_insert(line);
+                            }
+                            slot.1 = OtherLines::Merged(map);
+                        }
+                        if let OtherLines::Merged(map) = &mut slot.1 {
+                            for line in s.body.lines() {
+                                let key = line.split('\t').nth(1).unwrap_or("");
+                                map.entry(key).or_insert(line);
+                            }
+                        }
+                    }
                 }
             }
         }
-        let mut others: Vec<(u64, &str, BTreeMap<&str, &str>)> = others
+        let mut others: Vec<(u64, &str, OtherLines<'_>)> = others
             .into_iter()
             .filter(|(_, (used, _))| now.saturating_sub(*used) < MAX_AGE_SECS)
             .map(|(k, (used, lines))| (used, k, lines))
@@ -409,22 +462,35 @@ impl Store {
         others.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
         others.truncate(MAX_KERNELS - 1);
 
-        let mut out = String::new();
-        out.push_str(&format!("heather-cache\t{FORMAT}\n"));
         let body = body(&mine);
         let sum = hex(&crate::sha256::sha256(body.as_bytes()));
-        out.push_str(&format!("kernel\t{kernel_semantics}\t{now}\t{sum}\n"));
+        let est_bytes = 256 + body.len() + others.iter().map(|(_, _, l)| match l {
+            OtherLines::Verbatim { body, .. } => 160 + body.len(),
+            OtherLines::Merged(m) => 160 + m.len() * 150,
+        }).sum::<usize>();
+        let mut out = String::with_capacity(est_bytes);
+        use std::fmt::Write as _;
+        let _ = writeln!(out, "heather-cache\t{FORMAT}");
+        let _ = writeln!(out, "kernel\t{kernel_semantics}\t{now}\t{sum}");
         out.push_str(&body);
         for (used, kernel, lines) in &others {
-            let mut h = crate::sha256::Sha256::new();
-            for l in lines.values() {
-                h.update(l.as_bytes());
-                h.update(b"\n");
-            }
-            out.push_str(&format!("kernel\t{kernel}\t{used}\t{}\n", hex(&h.finish())));
-            for l in lines.values() {
-                out.push_str(l);
-                out.push('\n');
+            match lines {
+                OtherLines::Verbatim { sum, body } => {
+                    let _ = writeln!(out, "kernel\t{kernel}\t{used}\t{sum}");
+                    out.push_str(body);
+                }
+                OtherLines::Merged(lines) => {
+                    let mut h = crate::sha256::Sha256::new();
+                    for l in lines.values() {
+                        h.update(l.as_bytes());
+                        h.update(b"\n");
+                    }
+                    let _ = writeln!(out, "kernel\t{kernel}\t{used}\t{}", hex(&h.finish()));
+                    for l in lines.values() {
+                        out.push_str(l);
+                        out.push('\n');
+                    }
+                }
             }
         }
         // Write beside and rename: a run interrupted mid-write must leave the
@@ -467,31 +533,45 @@ fn read_journal(dir: &Path) -> Vec<(PathBuf, String)> {
 }
 
 fn body(entries: &BTreeMap<String, Entry>) -> String {
-    let mut s = String::new();
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(entries.len() * 150);
     for (k, e) in entries {
-        s.push_str(&format!("ok\t{k}\t{}\t{}\n", hex(&e.iface), e.name));
+        let _ = writeln!(s, "ok\t{k}\t{}\t{}", hex(&e.iface), e.name);
     }
     s
 }
 
-/// One kernel's section, as read: its entry lines are kept as text until
-/// someone asks for them, so a reader pays to verify only its own kernel's.
+/// One kernel's section, as read: its entry lines are kept as a raw slice into
+/// the backing text until someone asks for them, so a reader pays to verify
+/// and parse only its own kernel's section.
 struct Section<'a> {
     kernel: &'a str,
     /// `None` for a [`LEGACY_FORMAT`] file, which recorded no stamp.
     used: Option<u64>,
     sum: &'a str,
-    lines: Vec<&'a str>,
+    body: &'a str,
 }
 
 impl<'a> Section<'a> {
+    fn is_verbatim_body(&self) -> bool {
+        !self.body.contains('\r') && (self.body.is_empty() || self.body.ends_with('\n'))
+    }
+
+    fn line_count(&self) -> usize {
+        self.body.lines().count()
+    }
+
     fn checksum_matches(&self) -> bool {
-        let mut h = crate::sha256::Sha256::new();
-        for l in &self.lines {
-            h.update(l.as_bytes());
-            h.update(b"\n");
+        if self.is_verbatim_body() {
+            hex(&crate::sha256::sha256(self.body.as_bytes())) == self.sum
+        } else {
+            let mut h = crate::sha256::Sha256::new();
+            for l in self.body.lines() {
+                h.update(l.as_bytes());
+                h.update(b"\n");
+            }
+            hex(&h.finish()) == self.sum
         }
-        hex(&h.finish()) == self.sum
     }
 
     /// The section's entries, or why it cannot be trusted.
@@ -501,23 +581,39 @@ impl<'a> Section<'a> {
             return Err(bad("the cache file's checksum does not match its contents"));
         }
         let mut entries = BTreeMap::new();
-        for line in &self.lines {
-            let f: Vec<&str> = line.split('\t').collect();
+        for line in self.body.lines() {
+            let mut f = line.split('\t');
+            let (Some(verdict), Some(key), Some(iface_hex), Some(name)) =
+                (f.next(), f.next(), f.next(), f.next())
+            else {
+                return Err(bad("the cache file has a malformed entry line"));
+            };
             // A short line is corruption; a *long* one is a newer writer's
             // extra column and is read up to what this version understands
             // (§8).
-            if f.len() < 4 || f[0] != "ok" {
+            if verdict != "ok" {
                 return Err(bad("the cache file has a malformed entry line"));
             }
-            let key = f[1];
             let iface =
-                unhex(f[2]).ok_or_else(|| bad("a cache entry's interface hash is not a hash"))?;
+                unhex(iface_hex).ok_or_else(|| bad("a cache entry's interface hash is not a hash"))?;
             if unhex(key).is_none() {
                 return Err(bad("a cache entry's key is not a hash"));
             }
-            entries.insert(key.to_string(), Entry { iface, name: f[3].to_string() });
+            entries.insert(key.to_string(), Entry { iface, name: name.to_string() });
         }
         Ok(entries)
+    }
+}
+
+/// Split off the first line of `s` (stripping a trailing `\r` if present) and
+/// return `(line, rest_after_newline)`.
+fn take_line(s: &str) -> Option<(&str, &str)> {
+    if s.is_empty() {
+        return None;
+    }
+    match s.find('\n') {
+        Some(pos) => Some((s[..pos].strip_suffix('\r').unwrap_or(&s[..pos]), &s[pos + 1..])),
+        None => Some((s.strip_suffix('\r').unwrap_or(s), "")),
     }
 }
 
@@ -526,42 +622,56 @@ impl<'a> Section<'a> {
 /// kernel is reported as a stale kernel rather than as corruption, and so
 /// that one kernel's damaged section is not every kernel's.
 fn parse(text: &str) -> Result<Vec<Section<'_>>, Rejected> {
-    let mut lines = text.lines();
     let bad = |why: &str| Rejected::Malformed(why.to_string());
 
-    let header = lines.next().ok_or_else(|| bad("the cache file is empty"))?;
+    let (header, rest) = take_line(text).ok_or_else(|| bad("the cache file is empty"))?;
     let version = header
         .strip_prefix("heather-cache\t")
         .ok_or_else(|| bad("the cache file does not start with a `heather-cache` header"))?;
     if version == LEGACY_FORMAT {
-        return parse_legacy(lines);
+        return parse_legacy(rest);
     }
     if version != FORMAT {
         return Err(Rejected::Malformed(format!(
             "the cache file is format {version}, this build writes {FORMAT}"
         )));
     }
+    if rest.is_empty() {
+        return Err(bad("the cache file has no `kernel` section"));
+    }
+    if !rest.starts_with("kernel\t") {
+        return Err(bad("the cache file has an entry before any `kernel` line"));
+    }
 
     let mut sections: Vec<Section> = Vec::new();
-    for line in lines {
-        if let Some(rest) = line.strip_prefix("kernel\t") {
-            let f: Vec<&str> = rest.split('\t').collect();
-            if f.len() < 3 || unhex(f[0]).is_none() || unhex(f[2]).is_none() {
-                return Err(bad("the cache file has a malformed `kernel` line"));
-            }
-            let used = f[1]
-                .parse::<u64>()
-                .map_err(|_| bad("a cache section's last-used stamp is not a number"))?;
-            if sections.iter().any(|s| s.kernel == f[0]) {
-                return Err(bad("the cache file has two sections for one kernel"));
-            }
-            sections.push(Section { kernel: f[0], used: Some(used), sum: f[2], lines: Vec::new() });
-        } else {
-            let s = sections
-                .last_mut()
-                .ok_or_else(|| bad("the cache file has an entry before any `kernel` line"))?;
-            s.lines.push(line);
+    let mut cursor = rest;
+    while !cursor.is_empty() {
+        let (line, after_header) = take_line(cursor).expect("non-empty cursor");
+        let krest = line
+            .strip_prefix("kernel\t")
+            .ok_or_else(|| bad("the cache file has a malformed `kernel` line"))?;
+        let mut f = krest.split('\t');
+        let (Some(kernel), Some(used_str), Some(sum)) = (f.next(), f.next(), f.next()) else {
+            return Err(bad("the cache file has a malformed `kernel` line"));
+        };
+        if unhex(kernel).is_none() || unhex(sum).is_none() {
+            return Err(bad("the cache file has a malformed `kernel` line"));
         }
+        let used = used_str
+            .parse::<u64>()
+            .map_err(|_| bad("a cache section's last-used stamp is not a number"))?;
+        if sections.iter().any(|s| s.kernel == kernel) {
+            return Err(bad("the cache file has two sections for one kernel"));
+        }
+        let (body, next) = if after_header.starts_with("kernel\t") {
+            ("", after_header)
+        } else if let Some(rel) = after_header.find("\nkernel\t") {
+            (&after_header[..rel + 1], &after_header[rel + 1..])
+        } else {
+            (after_header, "")
+        };
+        sections.push(Section { kernel, used: Some(used), sum, body });
+        cursor = next;
     }
     if sections.is_empty() {
         return Err(bad("the cache file has no `kernel` section"));
@@ -570,15 +680,15 @@ fn parse(text: &str) -> Result<Vec<Section<'_>>, Rejected> {
 }
 
 /// A [`LEGACY_FORMAT`] file: one kernel, as one unstamped section.
-fn parse_legacy<'a>(mut lines: std::str::Lines<'a>) -> Result<Vec<Section<'a>>, Rejected> {
+fn parse_legacy(rest: &str) -> Result<Vec<Section<'_>>, Rejected> {
     let bad = |why: &str| Rejected::Malformed(why.to_string());
-    let kernel = lines
-        .next()
-        .and_then(|l| l.strip_prefix("kernel-semantics\t"))
+    let (kline, rest) = take_line(rest).ok_or_else(|| bad("the cache file has no `kernel-semantics` line"))?;
+    let kernel = kline
+        .strip_prefix("kernel-semantics\t")
         .ok_or_else(|| bad("the cache file has no `kernel-semantics` line"))?;
-    let sum = lines
-        .next()
-        .and_then(|l| l.strip_prefix("checksum\t"))
+    let (sline, body) = take_line(rest).ok_or_else(|| bad("the cache file has no `checksum` line"))?;
+    let sum = sline
+        .strip_prefix("checksum\t")
         .ok_or_else(|| bad("the cache file has no `checksum` line"))?;
-    Ok(vec![Section { kernel, used: None, sum, lines: lines.collect() }])
+    Ok(vec![Section { kernel, used: None, sum, body }])
 }
