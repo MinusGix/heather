@@ -373,6 +373,285 @@ mod raw {{
     Ok(text)
 }
 
+// ---------------------------------------------------------------------------
+// `owned fn` exports (`OWNED.tsv`, `generated/owned.rs`)
+
+/// A parameter of an `owned fn` export, as its `.s` file states it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OwnedParam {
+    /// A word of this many bytes (1, 2, 4 or 8), in one register.
+    Word(u8),
+    /// A sequence of words of this many bytes each, lent to read (`&[uN]`)
+    /// or to write (`&mut [uN]`): two words, its first element's address
+    /// and its element count.
+    Seq { elem: u8, write: bool },
+}
+
+/// What an `owned fn`'s `.s` file states of its symbol: the signature
+/// (`owned_image::signature` at the symbol) and the stack line
+/// (`owned_image::stack_line`), both written by `heather compile-owned
+/// --asm` from what it read off the lowering its certificate states.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OwnedSignature {
+    pub params: Vec<(String, OwnedParam)>,
+    /// Each answer word's bytes: none, one (RAX) or two (RAX, RDX).
+    pub results: Vec<u8>,
+    /// Bytes of stack below the symbol's return address the call takes:
+    /// the shim's and the entry's room.
+    pub stack: u64,
+    /// Whether some call of the program is guarded, and so may exit the
+    /// process when the room above the floor is spent.
+    pub guarded: bool,
+}
+
+/// The bytes of a word type the signature names (`u8` … `u64`).
+fn word_bytes(ty: &str) -> Option<u8> {
+    match ty { "u8" => Some(1), "u16" => Some(2), "u32" => Some(4), "u64" => Some(8), _ => None }
+}
+
+/// Rust's keywords a parameter may not be named by, even raw.
+const NOT_RAW: &[&str] = &["self", "Self", "super", "crate", "_"];
+/// Rust's keywords, written raw where a parameter is named by one.
+const KEYWORDS: &[&str] = &["as", "break", "const", "continue", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop",
+    "match", "mod", "move", "mut", "pub", "ref", "return", "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while", "async",
+    "await", "dyn", "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield", "try", "gen"];
+
+impl OwnedSignature {
+    /// The signature `assembly` states for `symbol`. A parameter or answer
+    /// `crates/linked` does not take yet is refused by name: a record, a
+    /// sequence taken by `move`, an answer that is a view.
+    pub fn read(assembly: &str, symbol: &str) -> Result<OwnedSignature, String> {
+        let missing = |what: &str| format!("the assembly read for `{symbol}` states no {what}: it is not what `heather compile-owned --asm` writes (run scripts/linked)");
+        let line = assembly.lines().find_map(|line| line.strip_prefix("# signature: ").and_then(|rest| rest.strip_prefix(symbol))
+            .and_then(|rest| rest.strip_prefix('('))).ok_or_else(|| missing("signature"))?;
+        // `(…) -> u64`, `(…) -> (u64, u32)`, or `(…)` with no answer: no
+        // parameter's type holds a parenthesis.
+        let (params, answer) = match line.split_once(") -> ") {
+            Some((params, answer)) => (params, answer.strip_prefix('(').and_then(|pair| pair.strip_suffix(')')).unwrap_or(answer)),
+            None => (line.strip_suffix(')').ok_or_else(|| missing("signature"))?, ""),
+        };
+        let not_yet = |what: String| format!("`{symbol}` {what}: crates/linked exports an `owned fn` over words and sequences of words lent to read or write, \
+            answering at most two words (issues/owned-linked-exports.md)");
+        if params.contains('{') { return Err(not_yet("takes a record".to_string())); }
+        let mut named = Vec::new();
+        for param in params.split(", ").filter(|param| !param.is_empty()) {
+            let (name, ty) = param.split_once(": ").ok_or_else(|| missing("signature"))?;
+            if !identifier(name) || NOT_RAW.contains(&name) || named.iter().any(|(earlier, _)| earlier == name) {
+                return Err(format!("`{symbol}`'s parameter `{name}` is no Rust parameter's name, or is one twice"));
+            }
+            let seq = |ty: &str| ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')).and_then(word_bytes);
+            let param = if let Some(bytes) = word_bytes(ty) {
+                OwnedParam::Word(bytes)
+            } else if let Some(elem) = ty.strip_prefix("&mut ").and_then(seq) {
+                OwnedParam::Seq { elem, write: true }
+            } else if let Some(elem) = ty.strip_prefix('&').and_then(seq) {
+                OwnedParam::Seq { elem, write: false }
+            } else {
+                return Err(not_yet(format!("takes `{name}: {ty}`")));
+            };
+            named.push((name.to_string(), param));
+        }
+        let results = match answer {
+            "" => Vec::new(),
+            answer => answer.split(", ").map(|ty| word_bytes(ty).ok_or_else(|| not_yet(format!("answers `{answer}`")))).collect::<Result<Vec<_>, _>>()?,
+        };
+        if results.len() > 2 { return Err(not_yet(format!("answers {} words", results.len()))); }
+        let stack_line = assembly.lines().find_map(|line| line.strip_prefix("# stack: ")).ok_or_else(|| missing("stack"))?;
+        let stack = stack_line.split(' ').next().and_then(|bytes| bytes.parse().ok()).ok_or_else(|| missing("stack"))?;
+        let guarded = match stack_line.rsplit_once("; guarded calls: ") {
+            Some((_, "none")) => false,
+            Some(_) => true,
+            None => return Err(missing("stack")),
+        };
+        Ok(OwnedSignature { params: named, results, stack, guarded })
+    }
+}
+
+/// A row of `OWNED.tsv`: the module, the `owned fn` in it, and the symbol
+/// it is exported under.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OwnedExport {
+    pub module: String,
+    pub function: String,
+    pub symbol: String,
+}
+
+/// The modules `heather compile-owned` loads besides an export's own to
+/// compile it and check its certificate (`IMPORTS`, `CERT_IMPORTS`,
+/// `REFUSAL_IMPORTS` of `crates/cli/src/owned.rs`, which reads them from
+/// here): a change to any of their closures is a change to the export, so
+/// `scripts/linked` keys its memo on them (`--owned-rows`).
+pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
+    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
+    "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
+    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
+pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
+    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
+pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
+
+/// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned
+/// fn`'s name, or `<symbol> = <name>`. Its parameters are not written: the
+/// `.s` file states them, from the source's own signature. A symbol is
+/// refused twice, or where `EXPORTS.tsv` (`runtime`) has it.
+pub fn owned_exports(table: &str, runtime: &str) -> Result<Vec<OwnedExport>, String> {
+    let runtime = exports(runtime)?;
+    let mut rows: Vec<OwnedExport> = Vec::new();
+    for line in table.lines().filter(|line| !line.starts_with('#') && !line.trim().is_empty()) {
+        let (Some((module, function)), false) = (line.split_once('\t'), line.matches('\t').count() > 1) else {
+            return Err(format!("OWNED.tsv: `{line}` is not `<module>\\t<function>`"));
+        };
+        let (symbol, function) = match function.split_once('=') {
+            Some((symbol, name)) => (symbol.trim(), name.trim()),
+            None => (function, function),
+        };
+        if !identifier(symbol) || !identifier(function) {
+            return Err(format!("OWNED.tsv: `{line}`: the function is an `owned fn`'s name, and a symbol written before it as `<symbol> = <name>` is an ASCII identifier"));
+        }
+        if let Some(other) = rows.iter().find(|row| row.symbol == symbol) {
+            return Err(format!("OWNED.tsv: `{function}` of `{module}` and `{}` of `{}` are both exported as `{symbol}`: write another symbol \
+                before one of them, as `<symbol> = {function}`", other.function, other.module));
+        }
+        if let Some(other) = runtime.iter().find(|row| row.symbol == symbol) {
+            return Err(format!("OWNED.tsv: `{function}` of `{module}` is exported as `{symbol}`, which EXPORTS.tsv exports `{}` of `{}` as: \
+                write another symbol before it, as `<symbol> = {function}`", other.function, other.module));
+        }
+        rows.push(OwnedExport { module: module.to_string(), function: function.to_string(), symbol: symbol.to_string() });
+    }
+    Ok(rows)
+}
+
+/// `generated/owned.rs`: every row of `OWNED.tsv` linked, its code
+/// declared over pointers and lengths, and a safe wrapper over Rust's
+/// slices, from the signature its `.s` file states
+/// (`assembly(symbol)`). A program with a guarded call is refused: such a
+/// call exits the process when the stack's room is spent, which no Rust
+/// caller can recover from.
+pub fn owned_rs(table: &str, runtime: &str, assembly: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String> {
+    let rows = owned_exports(table, runtime)?;
+    let mut links = String::new();
+    let mut raw = String::new();
+    let mut wrappers = String::new();
+    for row in &rows {
+        let symbol = &row.symbol;
+        let signature = OwnedSignature::read(&assembly(symbol)?, symbol)?;
+        if signature.guarded {
+            return Err(format!("`{symbol}` (`{}` of `{}`) has a guarded call, which exits the process when the stack's room is spent: \
+                crates/linked links no `owned fn` that can exit its caller", row.function, row.module));
+        }
+        links.push_str(&format!("linked!(\"{symbol}.s\");\n"));
+        let word = |bytes: u8| format!("u{}", bytes as u32 * 8);
+        let rust_name = |name: &str| if KEYWORDS.contains(&name) { format!("r#{name}") } else { name.to_string() };
+        let (mut declared, mut taken, mut passed, mut lent, mut written) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (name, param) in &signature.params {
+            let name = rust_name(name);
+            match *param {
+                OwnedParam::Word(bytes) => {
+                    declared.push(format!("{name}: {}", word(bytes)));
+                    taken.push(format!("{name}: {}", word(bytes)));
+                    passed.push(name);
+                }
+                OwnedParam::Seq { elem, write } => {
+                    let (pointer, borrow, parts) = if write { ("*mut", "&mut ", "as_mut_ptr") } else { ("*const", "&", "as_ptr") };
+                    declared.push(format!("{name}: {pointer} {}", word(elem)));
+                    declared.push(format!("{}_len: u64", name.trim_start_matches("r#")));
+                    taken.push(format!("{name}: {borrow}[{}]", word(elem)));
+                    passed.push(format!("{name}.{parts}()"));
+                    passed.push(format!("{name}.len() as u64"));
+                    lent.push(format!("`{name}`"));
+                    if write { written.push(format!("`{name}`")); }
+                }
+            }
+        }
+        let (answer, call) = match signature.results[..] {
+            [] => (String::new(), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
+            [bytes] => (format!(" -> {}", word(bytes)), format!("unsafe {{ raw::{symbol}({}) }}", passed.join(", "))),
+            [first, second] => (format!(" -> ({}, {})", word(first), word(second)), format!("let answer = unsafe {{ raw::{symbol}({}) }};\n    \
+                // A narrow answer comes back zero above its width: the cast\n    // keeps every bit.\n    (answer.first as {}, answer.second as {})",
+                passed.join(", "), word(first), word(second))),
+            _ => unreachable!("read refuses more than two answers"),
+        };
+        let raw_answer = match signature.results[..] {
+            [] => String::new(),
+            [bytes] => format!(" -> {}", word(bytes)),
+            _ => {
+                raw.push_str(&format!("    /// `{symbol}`'s two answer words, in RAX and RDX as System V returns a\n    /// structure of two words.\n    \
+                    #[allow(non_camel_case_types)]\n    #[repr(C)]\n    pub struct {symbol}_answer {{\n        pub first: u64,\n        pub second: u64,\n    }}\n"));
+                format!(" -> {symbol}_answer")
+            }
+        };
+        raw.push_str(&format!("    unsafe extern \"sysv64\" {{\n        pub unsafe fn {symbol}({}){raw_answer};\n    }}\n", declared.join(", ")));
+        let doc = format!("/// `owned fn {}` of `{}`. STACK: {} bytes.", row.function, row.module, signature.stack);
+        let lending = if lent.is_empty() { String::new() } else { format!("
+    // - each sequence is its first element's address and its element count
+    //   (`values_lower`): a slice's pointer and `len()`, for {}; the
+    //   elements are live, initialised memory for the whole call
+    //   (`Lendable::live`, `HeapInjects`), and an empty one is read nowhere.", lent.join(", ")) };
+        let writing = if written.is_empty() { String::new() } else { format!("
+    // - a sequence the function may change is apart from every other
+    //   argument and writable (`Lendable::apart`, `WritesLent`): {} is a
+    //   `&mut` borrow, which nothing else holds for the call. Sequences lent
+    //   to read may share memory, as `Lendable` lets them.", written.join(", ")) };
+        wrappers.push_str(&format!("
+{doc}
+pub fn {symbol}({taken}){answer} {{
+    // SAFETY (the premises of the certificate's `_end_to_end`, `EndToEnd`
+    // at the program's bytes, in order):
+    // - the arguments are the entry's words as System V passes them; the
+    //   shim (outside the proof) keeps the callee-saved registers, passes a
+    //   seventh and eighth word on again and clears the bits above a narrow
+    //   word.{lending}{writing}
+    // - the arguments meet the precondition (`spec_pres`): coded at their
+    //   signature, which a Rust word or slice is, the program's loops ending,
+    //   which its `decreases` clauses prove, and what the ownership check
+    //   owes. That is not stated in closed form
+    //   (issues/owned-linked-closed-form-precondition.md); the tests in
+    //   `tests/` check the gap against an independent reference.
+    // - the stack below this call's return address has STACK bytes of room;
+    //   the program has no guarded call (refused here otherwise), so it never
+    //   exits the process. The room is the platform's to give.
+    {call}
+}}
+", taken = taken.join(", ")));
+    }
+    let mut text = String::from("// Generated by `scripts/linked` from `OWNED.tsv` and the signature each
+// assembly file states. Not edited: `crates/cli/tests/linked_exports.rs`
+// holds this file to its generator (`heather_cli::linked::owned_rs`).
+//
+// The `owned fn`s `crates/linked` links: each file is `heather compile-owned
+// --asm`'s, its program's bytes certified by a zero-axiom `EndToEnd`
+// (docs/native/owned-native-cli.md §2) and its System V shim outside the
+// proof. The second module the crate's `unsafe_code = \"deny\"` is lifted
+// for, as `exports.rs` is.
+
+// Each file is the compiler's output, verbatim (`options(raw)`). It switches
+// to Intel syntax itself and back to AT&T at its end, and ends in a
+// `.note.GNU-stack` section, so it is bracketed to leave the section where
+// it was.
+macro_rules! linked {
+    ($file:literal) => {
+        core::arch::global_asm!(
+            \".pushsection .text\",
+            include_str!($file),
+            \".popsection\",
+            options(raw)
+        );
+    };
+}
+");
+    text.push_str(&links);
+    if !raw.is_empty() {
+        text.push_str(&format!("
+// Each function as its code takes it: a sequence its address and its element
+// count. `unsafe`, because the certificate holds only where those are a
+// live sequence, apart from the others where it is written; the wrappers
+// below are where that is so.
+mod raw {{
+{raw}}}
+{wrappers}"));
+    }
+    Ok(text)
+}
+
 /// `generated/constants.rs`: each row of `CONSTANTS.tsv` (`<module>\t<def>`)
 /// a `pub const` whose value is the module's own: the `def` of that name,
 /// read from `module(path)`'s source, which must be `def <name>: Nat =
@@ -794,6 +1073,87 @@ mod tests {
         // An entry is named by the symbol of the export whose program it is in.
         let entry = exports("m.hthr\tstep\ta\tlist_scan\nm.hthr\tList::scan\ttext: span\n").unwrap();
         assert_eq!(entry[0].file(), "list_scan");
+    }
+
+    // An `owned fn`'s `.s` header, as `compile-owned --asm` writes it
+    // (`owned_image::signature` at the symbol, `owned_image::stack_line`).
+    fn owned_stated(symbol: &str, params: &[crate::owned_image::Param], results: &[crate::owned_image::Layout], guarded: bool) -> String {
+        use crate::owned_image as image;
+        let lowered = image::Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: params.iter().flat_map(|p| p.layout.kinds().to_vec()).collect(),
+            results: vec![false; results.len()], budget: 4096, guarded, room: 40 };
+        format!("# Heather `owned fn` m::{symbol}\n# signature: {}\n# C: …\n# {}\n\t.intel_syntax noprefix\n",
+            image::signature(symbol, params, results), image::stack_line(&lowered))
+    }
+
+    fn owned_param(name: &str, layout: crate::owned_image::Layout, mode: crate::owned_image::Mode) -> crate::owned_image::Param {
+        crate::owned_image::Param { name: name.into(), layout, mode }
+    }
+
+    // What `compile-owned` writes reads back: words of each width, sequences
+    // lent to read and to write, no answer, one and two; the stack is the
+    // shim's and the entry's room.
+    #[test]
+    fn an_owned_signature_reads_back() {
+        use crate::owned_image::{Layout, Mode};
+        let params = [owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("text", Layout::Seq(1), Mode::Read),
+            owned_param("n", Layout::Word(8), Mode::Read), owned_param("b", Layout::Word(1), Mode::Read)];
+        for (results, words) in [(vec![], vec![]), (vec![Layout::Word(4)], vec![4]), (vec![Layout::Word(8), Layout::Word(2)], vec![8, 2])] {
+            let read = OwnedSignature::read(&owned_stated("uf", &params, &results, false), "uf").unwrap();
+            assert_eq!(read, OwnedSignature { params: vec![("parent".into(), OwnedParam::Seq { elem: 8, write: true }), ("text".into(), OwnedParam::Seq { elem: 1, write: false }),
+                ("n".into(), OwnedParam::Word(8)), ("b".into(), OwnedParam::Word(1))], results: words, stack: 56 + 40, guarded: false });
+        }
+        assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], true), "uf").unwrap().guarded);
+        assert!(OwnedSignature::read(&owned_stated("uf", &[], &[], false), "u").unwrap_err().contains("states no signature"));
+        assert!(OwnedSignature::read("# signature: uf() -> u64\n", "uf").unwrap_err().contains("states no stack"));
+        // What crates/linked does not take yet is refused by name.
+        for (params, results, why) in [
+            (vec![owned_param("p", Layout::Record(vec![8, 4]), Mode::Read)], vec![], "takes a record"),
+            (vec![owned_param("xs", Layout::Seq(8), Mode::Take)], vec![], "takes `xs: move [u64]`"),
+            (vec![owned_param("line", Layout::Seq(1), Mode::Read)], vec![Layout::Word(8), Layout::Seq(1)], "answers `u64, &[u8]`"),
+            (vec![], vec![Layout::Word(8); 3], "answers 3 words"),
+            (vec![owned_param("self", Layout::Word(8), Mode::Read)], vec![], "`self` is no Rust parameter's name"),
+        ] {
+            let refused = OwnedSignature::read(&owned_stated("f", &params, &results, false), "f").unwrap_err();
+            assert!(refused.contains(why), "{why}: {refused}");
+        }
+    }
+
+    // A wrapper takes slices where the code takes an address and a count,
+    // `&mut` where it writes; two answers come back as a pair; a guarded
+    // program, and a symbol either table already has, are refused.
+    #[test]
+    fn an_owned_export_is_wrapped_over_slices() {
+        use crate::owned_image::{Layout, Mode};
+        let assembly = |symbol: &str| Ok(match symbol {
+            "uf_union" => owned_stated("uf_union", &[owned_param("parent", Layout::Seq(8), Mode::Write), owned_param("n", Layout::Word(8), Mode::Read),
+                owned_param("type", Layout::Word(4), Mode::Read)], &[Layout::Word(8)], false),
+            "scan" => owned_stated("scan", &[owned_param("text", Layout::Seq(1), Mode::Read), owned_param("i", Layout::Word(8), Mode::Read)],
+                &[Layout::Word(8), Layout::Word(4)], false),
+            "spin" => owned_stated("spin", &[], &[], true),
+            other => return Err(format!("{other}.s was read")),
+        });
+        let text = owned_rs("# comment\nm.hthr\tuf_union\nk.hthr\tscan\n", "", &assembly).unwrap();
+        assert!(text.contains("linked!(\"uf_union.s\");\nlinked!(\"scan.s\");\n"), "{text}");
+        assert!(text.contains("        pub unsafe fn uf_union(parent: *mut u64, parent_len: u64, n: u64, r#type: u32) -> u64;\n"), "{text}");
+        assert!(text.contains("/// `owned fn uf_union` of `m.hthr`. STACK: 96 bytes.\npub fn uf_union(parent: &mut [u64], n: u64, r#type: u32) -> u64 {"), "{text}");
+        assert!(text.contains("unsafe { raw::uf_union(parent.as_mut_ptr(), parent.len() as u64, n, r#type) }"), "{text}");
+        assert!(text.contains("`parent` is a\n    //   `&mut` borrow"), "{text}");
+        assert!(text.contains("pub struct scan_answer {"), "{text}");
+        assert!(text.contains("pub unsafe fn scan(text: *const u8, text_len: u64, i: u64) -> scan_answer;"), "{text}");
+        assert!(text.contains("pub fn scan(text: &[u8], i: u64) -> (u64, u32) {"), "{text}");
+        assert!(text.contains("(answer.first as u64, answer.second as u32)"), "{text}");
+        for (table, runtime, why) in [
+            ("m.hthr\tspin\n", "", "has a guarded call"),
+            ("m.hthr\tuf_union\nk.hthr\tuf_union\n", "", "are both exported as `uf_union`"),
+            ("m.hthr\tuf_union\n", "n.hthr\tuf_union\ta\n", "which EXPORTS.tsv exports `uf_union` of `n.hthr` as"),
+            ("m.hthr\tList::f\n", "", "is an `owned fn`'s name"),
+            ("m.hthr\tf\tmore\n", "", "is not `<module>\\t<function>`"),
+        ] {
+            let refused = owned_rs(table, runtime, &assembly).unwrap_err();
+            assert!(refused.contains(why), "{table}: {refused}");
+        }
+        // A symbol written before the name is the label read.
+        assert!(owned_rs("m.hthr\tscan = scan_bytes\n", "", &assembly).unwrap().contains("/// `owned fn scan_bytes` of `m.hthr`."));
     }
 
     // Two rows that would be one symbol are refused, naming both and the

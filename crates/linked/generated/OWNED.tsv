@@ -1,0 +1,14 @@
+# The `owned fn`s this crate links, one per line: the source module and the
+# `owned fn` in it, separated by a tab; `<symbol> = <function>` exports it
+# under another symbol (the assembly label, the file's stem and the Rust
+# name). Nothing else is written: the parameters and answers are the
+# source's, stated by the assembly (docs/native/owned-native-cli.md §7).
+# `generated/<symbol>.s` is what `heather compile-owned <module> <function>
+# --symbol <symbol> --asm` writes, its zero-axiom `EndToEnd` certificate
+# checked, and `generated/owned.rs` the declarations and safe wrappers,
+# written from this table and the signature each file states.
+# `scripts/linked` rewrites both; `crates/cli/tests/native_linked.rs` holds
+# the assembly to the compiler and `crates/cli/tests/linked_exports.rs` the
+# wrappers to their generator. A symbol is one row's, here or in EXPORTS.tsv.
+lib/_tests/lang/ownership/owned_union_find_tests.hthr	uf_find
+lib/_tests/lang/ownership/owned_union_find_tests.hthr	uf_union
