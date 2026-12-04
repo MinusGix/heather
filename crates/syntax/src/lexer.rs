@@ -56,7 +56,7 @@ pub enum TokKind {
     Dot,       // .
     Plus,      // +
     Minus,     // -   (prefix negation or infix subtraction; `->` is matched first)
-    Bang,      // !   (prefix Boolean negation; `!=` remains unsupported)
+    Bang,      // !   (prefix Boolean negation; `!=` is `Ne`)
     /// `++` — list append notation (issues/list-append-symbol.md). Like the
     /// Boolean doubles, it has no single-name fallback: a designation or a
     /// binder supplies its meaning.
@@ -194,9 +194,8 @@ pub enum TokKind {
     /// by the parser's keyword helpers (docs/language/surface-function-types.md §3.2).
     Lambda,
     Eq,        // =   (both `let x = e` binding and `a = b` equality)
-    /// `≠` (U+2260), the Unicode-only negated-equality spelling. It is a
-    /// three-byte comparison token and desugars in the parser; there is no
-    /// `!=` alias.
+    /// `≠` (U+2260), negated equality, or its ASCII spelling `!=`. A
+    /// comparison token that desugars in the parser to `¬(a = b)`.
     Ne,
     EqEq,      // ==  (lexed but rejected by the parser — see `=`)
     ColonEq,   // :=
@@ -327,10 +326,6 @@ fn unexpected_error(src: &str, start: usize) -> LexError {
     // The whole character, not its first byte: `δ` is two.
     let ch = src[start..].chars().next().unwrap_or(src.as_bytes()[start] as char);
     refused(format!("unexpected character {ch:?}"), start, start + ch.len_utf8())
-}
-
-fn bang_eq_error(start: usize) -> LexError {
-    refused("unexpected character '!' in `!=`; write `≠` for inequality".into(), start, start + 2)
 }
 
 /// One numeral starting at `start` (an ASCII digit). Returns the value and
@@ -669,63 +664,61 @@ pub type Scan = fn(source: &[u8], at: usize, previous: u64) -> Result<(u64, usiz
 pub enum ScanRefusal {
     /// The character the token starts with begins no token.
     Unexpected = 1,
-    /// `!=`.
-    BangEq = 2,
     /// The byte refused is no digit of the numeral's radix.
-    Digit = 3,
+    Digit = 2,
     /// The letter before it began nothing, and is no digit.
-    Mark = 4,
+    Mark = 3,
     /// The letter two before it, before a sign, began nothing.
-    SignedMark = 5,
+    SignedMark = 4,
     /// The byte refused is a `_` before any digit.
-    LeadingUnderscore = 6,
+    LeadingUnderscore = 5,
     /// The `_` before it has no digit after it.
-    Underscore = 7,
+    Underscore = 6,
     /// A radix prefix has no digit after it.
-    NoDigits = 8,
+    NoDigits = 7,
     /// The byte refused continues a finished literal.
-    After = 9,
+    After = 8,
     /// The exponent letter before it continues a finished literal.
-    AfterMark = 10,
+    AfterMark = 9,
     /// The exponent letter two before it, before a sign, does.
-    AfterSignedMark = 11,
+    AfterSignedMark = 10,
     /// The `_` before it does.
-    AfterUnderscore = 12,
+    AfterUnderscore = 11,
     /// A width suffix with a leading zero, whose digits end here.
-    LeadingZeros = 13,
+    LeadingZeros = 12,
     /// The first `_` of the hexadecimal fraction no digit follows continues
     /// the literal before it.
-    FractionUnderscore = 14,
+    FractionUnderscore = 13,
     /// The literal's line or the source ends here.
-    Unterminated = 15,
+    Unterminated = 14,
     /// A character literal with no scalar value or more than one, closed
     /// here.
-    CharCount = 16,
+    CharCount = 15,
     /// The source ends after an escape's `\`.
-    EscapeEnd = 17,
+    EscapeEnd = 16,
     /// The character refused follows a `\` and begins no escape.
-    Escape = 18,
+    Escape = 17,
     /// The byte refused follows `\u` and is not `{`.
-    EscapeBrace = 19,
+    EscapeBrace = 18,
     /// The byte refused is in a `\u{…}` and is no hexadecimal digit.
-    EscapeHex = 20,
+    EscapeHex = 19,
     /// A byte UTF-8 does not allow there, which text never holds.
-    NotUtf8 = 21,
+    NotUtf8 = 20,
     /// The byte refused is in a byte string and is not ASCII.
-    NotAscii = 22,
+    NotAscii = 21,
     /// The byte refused is in a byte string's `\x` escape and is no
     /// hexadecimal digit.
-    ByteEscape = 23,
+    ByteEscape = 22,
     /// The byte refused is in a byte character literal where its closing
     /// `'` belongs: right after its `b'` (no byte), or after its one byte.
-    ByteCount = 24,
+    ByteCount = 23,
 }
 
 impl ScanRefusal {
     /// Every reason, in code order: `ALL[r as usize - 1] == r`.
     #[rustfmt::skip]
-    pub const ALL: [ScanRefusal; 24] = [
-        ScanRefusal::Unexpected, ScanRefusal::BangEq, ScanRefusal::Digit, ScanRefusal::Mark, ScanRefusal::SignedMark,
+    pub const ALL: [ScanRefusal; 23] = [
+        ScanRefusal::Unexpected, ScanRefusal::Digit, ScanRefusal::Mark, ScanRefusal::SignedMark,
         ScanRefusal::LeadingUnderscore, ScanRefusal::Underscore, ScanRefusal::NoDigits, ScanRefusal::After,
         ScanRefusal::AfterMark, ScanRefusal::AfterSignedMark, ScanRefusal::AfterUnderscore, ScanRefusal::LeadingZeros,
         ScanRefusal::FractionUnderscore, ScanRefusal::Unterminated, ScanRefusal::CharCount, ScanRefusal::EscapeEnd,
@@ -758,7 +751,6 @@ impl ScanRefusal {
         let error = match self {
             Unexpected if at == start => unexpected_error(src, start),
             Unexpected => return None,
-            BangEq => bang_eq_error(start),
             Digit | Mark | SignedMark => digit_error(src, start, before(self as usize - Digit as usize)?),
             LeadingUnderscore => underscore_error(src, start, before(0)?),
             Underscore => underscore_error(src, start, before(1)?),
@@ -1331,15 +1323,9 @@ fn lex_into_rust(src: &str, toks: &mut Vec<Tok>, mut keep: impl FnMut(&Tok) -> b
         // token kinds' table (`TOKEN_KINDS`, lib/lang/lexer/lexer_kinds.hthr),
         // matched by `ScanKind::spelled_at`, which `scripts/linked` generates
         // from it. A symbol is added there, not here; so are `λ` and `¬`,
-        // which are not identifier characters and so reach this. Two pairs are
+        // which are not identifier characters and so reach this. One pair is
         // decided before it, and `>>` after it.
         let two = src.get(i..i + 2).unwrap_or("");
-        // `!` is Boolean negation, but `!=` is deliberately not an ASCII
-        // alias for `≠`: keep diagnosing the pair at the lexer boundary
-        // instead of tokenizing it as two unrelated operators.
-        if two == "!=" {
-            return Err(bang_eq_error(start));
-        }
         // `·`, U+00B7 MIDDLE DOT, is deliberately distinct from `∙`, the
         // generic infix bullet. Consume an immediately adjacent run of
         // Unicode subscript digits into the same token: adjacency and the

@@ -20,7 +20,7 @@ import linux_calls;
 import linux_trees;
 import linux_world;
 import tactic;
-import grind;
+import grind for tactics;
 
 // ---------------------------------------------------------------------------
 // The coinductive reading

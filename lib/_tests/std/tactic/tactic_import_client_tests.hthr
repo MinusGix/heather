@@ -1,0 +1,15 @@
+// A client of a module that imports grind for its tactics only
+// (issues/tactic-only-imports.md): the module's theorems are here, and grind
+// is not, by name or in the world this module is checked in.
+import list;
+import tactic_import_tests;
+
+theorem client_assoc(xs, ys, zs, ws: List<Nat>): ((xs ++ ys) ++ zs) ++ ws = xs ++ (ys ++ (zs ++ ws)) {
+    append_assoc4(xs, ys, zs, ws)
+}
+
+// expect-error: unbound name `grind_defeq_budget`
+fn budget_here() → Nat { grind_defeq_budget() }
+
+// expect-error: unbound name `grind`
+theorem no_grind_here(a: Nat): a = a { by grind() }

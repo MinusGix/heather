@@ -1,11 +1,11 @@
 ---
 title: Tactic-only imports: a module uses grind without putting the tactic library in its clients' closure
-status: open
+status: closed
 labels: [tactics,modules,design]
 area: language
 milestone: [tac-general]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-04
 ---
 
 A module that proves something `by grind()` has to `import grind`. The
@@ -72,3 +72,8 @@ module, and a negative control shows that a tactic-only name used outside a
   `nat_map`, `egraph` and `grind`. grind's certificate also cites
   `grind::congr_dep` now (docs/tactics/grind-design.md §15.1), a seventh lemma to
   move.
+- 2026-12-04: Landed `import m for tactics;` (docs/language/modules-design.md §3.10). Names of `m` resolve only while a `by`'s tactic expression is elaborated and its tactic runs (`Elaborator::tactic_scope`); a `by` whose proof cites a declaration only the tactic-only imports reach is refused naming it (`Host::run_by`). The image's scope records them apart (`Scope::tactics`); the semantic session elaborates the importer over its imports' and tactic imports' world together and moves the delta onto its ordinary world (`check_over_tactic_world`), which it is published over and its clients build on; the key covers the tactic world's extra modules. grind's and the blackboard's certificate lemmas moved to `logic` (`eq_congr`, `eq_congr_fun`, `eq_congr_dep`, `eq_of_false`, `eq_succ_fn` (grind's seed atom, cited too), `eq_succ_inj`, `eq_defn`, `eq_rfl` (grind cited `tactic::rfl`), `eq_subst_l`/`_r`; `false_elim` for `elim_false`).
+
+  The done-when's `int` cannot be the site: `int` is in the common prelude's closure since `char`/`string` joined it (2026-11-08 log), and grind, like every module outside that closure, imports `common`, so `int → grind` is an import cycle (the issue's own **Cycles** rule; grind's closure holds `int`). Instead the library's ordinary grind importers that only use it in `by`s now import it for tactics: `round_real`, `parser_diagnostics`, `linux_world_co`, `native_structured_meaning` (and `tactic` too in the first two). Their clients' worlds lose grind, `nat_map`, `egraph`, `derive` (and `tactic` for the first two). Held by `lib/_tests/std/tactic/tactic_import_tests.hthr` (grind proofs through a tactic-only import, plus negative controls: a grind name outside `by` unbound bare and qualified, a `by` citing a grind declaration refused), `tactic_import_client_tests.hthr` (a client: the theorems, no grind name, no `by grind`), and `a_tactic_only_import_is_in_no_world_but_its_importers_elaboration` (crates/cli/tests/semantic.rs: the importer's and client's worlds hold no tactic module; an edit to it rebuilds the importer and replays the client).
+
+  Not done: the process still loads/replays the tactic modules when the importer's image hits (the loader reads import lines before any image lookup).

@@ -152,7 +152,7 @@ fn the_import_lines_are_every_sources_imports() {
     for dir in ["lib", "examples", "docs/showcase"] {
         hthr_files(&root.join(dir), &mut files);
     }
-    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.listed, i.span));
+    let spell = |i: &heather_syntax::ImportItem| format!("{:?}", (i.reexport, &i.module, i.module_span, &i.listed, i.tactic, i.span));
     let (mut parsed, mut imports) = (0, 0);
     for file in &files {
         let src = std::fs::read_to_string(file).unwrap();

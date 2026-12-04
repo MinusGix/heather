@@ -16,6 +16,11 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **All tactics in one import:** `import tactics;` brings `omega`, `bv_omega`,
   `bv_decide`, `ring`, `linarith`, `simp`, `grind`, `mono`, `norm_num`,
   `intervals`, `sets`, `wlog`, `derive`, `cast` into scope bare.
+- **Tactics without the closure:** `import grind for tactics;` makes grind's
+  names visible inside `by …` only and keeps it out of the module's and its
+  clients' worlds; the proof it returns must cite only ordinary imports
+  (`docs/language/modules-design.md` §3.10). Prefer it in a library module
+  whose declarations do not themselves name the tactic library.
 - **Check:** `target/release/heather check --limits dev --cache --review <file>`
 - **Zero-axiom check:** `target/release/heather axioms <decl> --limits dev --deny-axioms <file>`
 - **Single-item timing:** `--cache --only mod::Owner::name --timings f.tsv` (read with `scripts/timings`).

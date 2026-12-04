@@ -106,7 +106,7 @@ def TOKEN_KINDS: List<TokenKind> = [
     TokenKind(KIND_DOLLAR, "Dollar", ["$"]),
     TokenKind(KIND_LAMBDA, "Lambda", ["λ"]),
     TokenKind(KIND_EQ, "Eq", ["="]),
-    TokenKind(KIND_NE, "Ne", ["≠"]),
+    TokenKind(KIND_NE, "Ne", ["≠", "!="]),
     // Cut, and refused by the parser: `=` is the one equality.
     TokenKind(KIND_EQ_EQ, "EqEq", ["=="]),
     TokenKind(KIND_COLON_EQ, "ColonEq", [":="]),
