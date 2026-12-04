@@ -1,0 +1,58 @@
+// Laws of the `owned fn` surface's buffer writes for `cs_grind()` /
+// `induct_grind()` (docs/tactics/blackboard-solvers-design.md §4), for
+// behavioral proofs about `owned fn`s
+// (issues/owned-behavioral-proof-ergonomics.md).
+//
+// An `owned fn` reads `xs[i]` as `xs.nth(i.toNat()).unwrap_or(0)` and writes
+// `xs[i.toNat()] := v` as `xs.put(i.toNat(), v)` (`List::put`, owned.hthr),
+// its index a word. The sequence frame rules (`solver_seq.hthr`) know
+// `List::update`'s length and other-index laws, but not the read at the
+// written index, and their other-index law asks `k ≠ i` of the `Nat`
+// indices, which a word disequality `j ≠ i` in context does not give the
+// fast closers. Registered here against `List::put`:
+//
+// - `List::len_put`: a write keeps the length;
+// - `List::nth_put_same`: the written index reads the value (below the length);
+// - `List::nth_put_word_other`: another word index reads what it read, from
+//   `j ≠ i` on the words themselves.
+//
+// `import owned_laws;` beside `import owned;` and `by cs_grind()` closes the
+// select-after-store goals of a proof over an `owned fn`'s writes
+// (lib/_tests/lang/ownership/owned_union_find_tests.hthr).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import bitvec_nat;
+import solver_laws;
+import owned;
+
+// A write keeps the length.
+theorem List::len_put<A>(self xs: List<A>, i: Nat, v: A): xs.put(i, v).len() = xs.len() { xs.len_update(i, λ _ => v) }
+
+// The written index reads the value.
+theorem List::nth_put_same<A>(self xs: List<A>, i: Nat, v: A, inb: i < xs.len()): xs.put(i, v).nth(i) = Some(v) {
+    xs.nth_update_set(i, v, inb)
+}
+
+// Another index reads what it read.
+theorem List::nth_put_other<A>(self xs: List<A>, i: Nat, v: A, k: Nat, ne: k ≠ i): xs.put(i, v).nth(k) = xs.nth(k) {
+    xs.nth_update_other(i, λ _ => v, k, ne)
+}
+
+// Another word index reads what it read: the words differ, so their
+// `toNat`s do.
+theorem List::nth_put_word_other<A>(w: Nat, self xs: List<A>, i, j: BitVec(w), v: A, ne: j ≠ i):
+    xs.put(i.toNat(), v).nth(j.toNat()) = xs.nth(j.toNat()) {
+    xs.nth_update_other(i.toNat(), λ _ => v, j.toNat(), λ e => ne(BitVec::toNat_inj(w, e)))
+}
+
+register def owned_put_rules: GrindRule = GrindRule(name_of(List::put), Rewrite, [
+    name_of(List::len_put),
+    name_of(List::nth_put_same),
+    name_of(List::nth_put_other),
+    name_of(List::nth_put_word_other),
+]);

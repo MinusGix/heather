@@ -1,0 +1,448 @@
+// The first behavioral-proof stress test of an `owned fn`
+// (issues/owned-behavioral-proof-ergonomics.md): path-halving union-find,
+// `uf_find` and `uf_union` over a parent array `&mut List<u64>`, proved
+// functionally correct against an abstract root function, with no axioms.
+// The same two functions compile to certified x86-64 and run
+// (docs/native/owned-native-cli.md):
+//
+//     heather compile-owned lib/_tests/lang/ownership/owned_union_find_tests.hthr uf_union \
+//         --report --run --arg 0,1,2,3,4 --arg 5 --arg 0 --arg 3
+//     # ran: answer [3]
+//     # ran: parent = [3, 1, 2, 3, 4]
+//
+// `uf_union` links the smaller root under the larger (by index), so every
+// parent is at or above its child (`UfValid::climb`): a root is reached by
+// climbing, `uf_root` terminates by `n - x`, and `uf_find`'s fuel `n` covers
+// every path without an acyclicity/pigeonhole argument.
+//
+// What is proved:
+// - length: `uf_find_len`, `uf_union_len` (no premise);
+// - validity (length `n`, entries below `n`, `climb`): `uf_find_spec`,
+//   `uf_union_spec` (`Merged::valid`);
+// - roots: path halving keeps every element's root (`halve_root`),
+//   `uf_find` answers the start's root, a root of the forest it leaves
+//   (`uf_find_spec`, `uf_find_root`); after `uf_union(p, n, a, b)` the
+//   roots of `a` and `b` agree, the two classes are merged and every other
+//   class is untouched (`uf_union_spec`, `Merged`).
+//
+// Which steps `cs_grind()` / `induct_grind()` closed and which needed hand
+// work is recorded in issues/owned-behavioral-proof-ergonomics.md.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import tactics;
+import solver_push_inv;
+import owned;
+import owned_laws;
+
+// ---------------------------------------------------------------------------
+// 1. The program.
+
+// The representative of `start`, halving the path on the way: each step
+// points `x` at its grandparent and moves there. The fuel `n` bounds the
+// steps (a parent at or above its child climbs at most `n` times).
+owned fn uf_find(parent: &mut List<u64>, n, start: u64) → u64 {
+    let mut x: u64 = start;
+    let mut fuel: u64 = n;
+    while 0 < fuel decreases fuel.toNat() {
+        let p = parent.nth(x.toNat()).unwrap_or(0);
+        if p = x { break; }
+        let g = parent.nth(p.toNat()).unwrap_or(0);
+        parent[x.toNat()] := g;
+        x := g;
+        fuel := fuel - 1;
+    }
+    x
+}
+
+// Merge the classes of `a` and `b`: the smaller root goes under the larger.
+// Answers the merged class's root.
+owned fn uf_union(parent: &mut List<u64>, n, a, b: u64) → u64 {
+    let ra = uf_find(&mut parent, n, a);
+    let rb = uf_find(&mut parent, n, b);
+    if ra < rb {
+        parent[ra.toNat()] := rb;
+        rb
+    } else {
+        if rb < ra {
+            parent[rb.toNat()] := ra;
+            ra
+        } else {
+            ra
+        }
+    }
+}
+
+theorem uf_find_val(): uf_find([1, 2, 3, 3], 4, 0).value = 3 { refl }
+theorem uf_find_halves(): uf_find([1, 2, 3, 3], 4, 0).after = [2, 2, 3, 3] { refl }
+theorem uf_union_val(): uf_union([0, 1, 2, 3, 4], 5, 0, 3).after = [3, 1, 2, 3, 4] { refl }
+theorem uf_union_joins(): uf_union([1, 1, 3, 3], 4, 0, 2).after = [1, 3, 3, 3] { refl }
+// Both finds halve on the way before the link: 0 → 1 → 2 → 3 becomes 0 → 2 → 3.
+theorem uf_union_halves(): uf_union([1, 2, 3, 3, 4], 5, 0, 4) = Mutated([2, 2, 3, 4, 4], 4) { refl }
+theorem uf_find_checked(): owned::check_prog_ok(uf_find::schema, uf_find::program, [True, True]) = True { uf_find::checked }
+theorem uf_union_checked(): owned::check_prog_ok(uf_union::schema, uf_union::program, [True, True]) = True { uf_union::checked }
+theorem uf_union_placed(): owned::place_prog_ok(uf_union::schema, uf_union::program) = True { uf_union::placed }
+
+// The surface functions as the elaborator gives them: `uf_find`'s loop is
+// the lifted `uf_find::run(parent, x, fuel)`, its state `uf_find::State`.
+theorem uf_find_by_run(p: List<u64>, n, s: u64): uf_find(p, n, s) = Mutated(uf_find::run(p, s, n).parent, uf_find::run(p, s, n).x) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. Length, with no premise: functional induction on the lifted loop.
+
+theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len() = p.len() {
+    induct uf_find::run(p, x, fuel); all_goals { by cs_grind() }
+}
+
+theorem uf_find_len(p: List<u64>, n, s: u64): uf_find(p, n, s).after.len() = p.len() { run_len(p, s, n) }
+
+// ---------------------------------------------------------------------------
+// 3. The specification: a parent array, its roots, and what a valid forest is.
+
+// The parent of `x`, read as `uf_find` reads it.
+fn par(p: List<u64>, x: u64) → u64 { p.nth(x.toNat()).unwrap_or(0) }
+
+// The root of `x`: climb while the parent is above `x` and below `n`.
+fn uf_root(p: List<u64>, n, x: u64) → u64 decreases n.toNat() - x.toNat() {
+    let q = par(p, x);
+    if x < q && q < n { uf_root(p, n, q) } else { x }
+}
+
+theorem uf_root_lit(): uf_root([1, 2, 2], 3, 0) = 2 { refl }
+
+// A valid forest on `[0, n)`: the array holds `n` parents, each below `n`
+// and at or above its child (a root is its own parent).
+record UfValid(p: List<u64>, n: u64) {
+    len: p.len() = n.toNat(),
+    bound: (i: u64) → i < n → par(p, i) < n,
+    climb: (i: u64) → i < n → par(p, i) = i ∨ i < par(p, i),
+}
+
+// A write and a read at word indices: `cs_grind()` through owned_laws.hthr's
+// registered `List::put` rules.
+theorem par_put_same(p: List<u64>, x, v: u64, inb: x.toNat() < p.len()): par(p.put(x.toNat(), v), x) = v { by cs_grind() }
+theorem par_put_other(p: List<u64>, x, v, y: u64, ne: y ≠ x): par(p.put(x.toNat(), v), y) = par(p, y) { by cs_grind() }
+
+// A root is a root of the forest, below `n`.
+theorem uf_root_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n): par(p, uf_root(p, n, x)) = uf_root(p, n, x) ∧ uf_root(p, n, x) < n {
+    induct uf_root(p, n, x) {
+        True => ih(v, bv_omega),
+        False => {
+            let b = v.bound(x, xn);
+            match v.climb(x, xn) { Inl(e) => (e, xn), Inr(_lt) => false_elim(bv_omega) }
+        },
+    }
+}
+
+// `uf_root`'s two equations at the facts, not its `Bool` guard.
+theorem root_up(p: List<u64>, n, y: u64, lt: y < par(p, y), bn: par(p, y) < n): uf_root(p, n, y) = uf_root(p, n, par(p, y)) {
+    match hb: y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n) {
+        True => uf_root::True(p, n, y, hb),
+        False => false_elim(bv_omega),
+    }
+}
+theorem root_stay(p: List<u64>, n, y: u64, fixed: par(p, y) = y): uf_root(p, n, y) = y {
+    match hb: y.unsigned_lt_bit(par(p, y)) && par(p, y).unsigned_lt_bit(n) {
+        True => false_elim(bv_omega),
+        False => uf_root::False(p, n, y, hb),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Path halving keeps the forest and every root.
+
+// The halving write: `x`'s parent becomes its grandparent.
+fn halve(p: List<u64>, x: u64) → List<u64> { p.put(x.toNat(), par(p, par(p, x))) }
+
+theorem par_halve_at(p: List<u64>, x: u64, inb: x.toNat() < p.len()): par(halve(p, x), x) = par(p, par(p, x)) {
+    par_put_same(p, x, par(p, par(p, x)), inb)
+}
+theorem par_halve_other(p: List<u64>, x, y: u64, ne: y ≠ x): par(halve(p, x), y) = par(p, y) {
+    par_put_other(p, x, par(p, par(p, x)), y, ne)
+}
+
+theorem halve_valid(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n): UfValid(halve(p, x), n) {
+    let l = v.len;
+    let inb: x.toNat() < p.len() = bv_omega;
+    let qn = v.bound(x, xn);
+    let gn = v.bound(par(p, x), qn);
+    let same = par_halve_at(p, x, inb);
+    UfValid(
+        trans(p.len_update(x.toNat(), λ _ => par(p, par(p, x))), l),
+        λ i il => if e: i = x { rewrite(e, same, gn) } else { rewrite(par_halve_other(p, x, i, e), v.bound(i, il)) },
+        λ i il => if e: i = x {
+            rewrite(e, same, match v.climb(x, xn) {
+                Inl(e1) => Inl(rewrite(e1, e1)),
+                Inr(_lt) => Inr(match v.climb(par(p, x), qn) { Inl(_e2) => bv_omega, Inr(_lt2) => bv_omega }),
+            })
+        } else { rewrite(par_halve_other(p, x, i, e), v.climb(i, il)) })
+}
+
+// Every element's root is unchanged by a halving step at `x`.
+theorem halve_root(p: List<u64>, n, x: u64, v: UfValid(p, n), xn: x < n, y: u64): uf_root(halve(p, x), n, y) = uf_root(p, n, y) {
+    let l = v.len;
+    let inb: x.toNat() < p.len() = bv_omega;
+    induct uf_root(p, n, y) {
+        True => {
+            let lt: y < par(p, y) = bv_omega;
+            let yn: y < n = bv_omega;
+            let qn = v.bound(y, yn);
+            let gn = v.bound(par(p, y), qn);
+            let up = v.climb(par(p, y), qn);
+            if e: y = x {
+                let et = bitvec_omega::toNat_of_eq(64, y, x, e);
+                let at_y: (par(halve(p, x), y) = par(p, par(p, y))) = rewrite(e, par_halve_at(p, x, inb));
+                let qx: par(p, y) ≠ x = λ (h2: par(p, y) = x) => false_elim(bv_omega);
+                let at_q = par_halve_other(p, x, par(p, y), qx);
+                let lt1: y < par(halve(p, x), y) = match up { Inl(_e2) => bv_omega, Inr(_lt2) => bv_omega };
+                let gn1: par(halve(p, x), y) < n = bv_omega;
+                let s1 = root_up(halve(p, x), n, y, lt1, gn1);
+                match up {
+                    Inl(e2) => by grind(),
+                    Inr(lt2) => { let s2 = root_up(halve(p, x), n, par(p, y), bv_omega, bv_omega); by grind() },
+                }
+            } else {
+                let o = par_halve_other(p, x, y, e);
+                let s1 = uf_root::True(halve(p, x), n, y, rewrite(o, h));
+                by grind()
+            }
+        },
+        False => {
+            if e: y = x {
+                let et = bitvec_omega::toNat_of_eq(64, y, x, e);
+                let yn: y < n = bv_omega;
+                let qn = v.bound(y, yn);
+                let at_y: (par(halve(p, x), y) = par(p, par(p, y))) = rewrite(e, par_halve_at(p, x, inb));
+                let qy: (par(p, y) = y) = match v.climb(y, yn) { Inl(e1) => e1, Inr(lt) => false_elim(bv_omega) };
+                let fixed: (par(halve(p, x), y) = y) = by grind();
+                root_stay(halve(p, x), n, y, fixed)
+            } else {
+                uf_root::False(halve(p, x), n, y, rewrite(par_halve_other(p, x, y, e), h))
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 5. `uf_find`: induction on the lifted loop, the invariant as premises.
+
+// The fuel left covers the distance still to climb.
+theorem fuel_step(n, x, q, g, fuel: u64, h: 0 < fuel, lt: x < q, up: g = q ∨ q < g, gn: g < n, fu: n.toNat() - x.toNat() <= fuel.toNat()):
+    n.toNat() - g.toNat() <= (fuel - 1).toNat() {
+    match up { Inl(e) => bv_omega, Inr(l) => bv_omega }
+}
+
+// The loop keeps the forest valid and every root, and leaves at the start's root.
+theorem run_spec(n: u64, p: List<u64>, x, fuel: u64, v: UfValid(p, n), xn: x < n, fu: n.toNat() - x.toNat() <= fuel.toNat()):
+    UfValid(uf_find::run(p, x, fuel).parent, n)
+    ∧ ((y: u64) → uf_root(uf_find::run(p, x, fuel).parent, n, y) = uf_root(p, n, y))
+    ∧ uf_find::run(p, x, fuel).x = uf_root(p, n, x) {
+    induct uf_find::run(p, x, fuel) {
+        True::True => (v, (λ y => refl, sym(root_stay(p, n, x, h2)))),
+        True::False => {
+            let qn = v.bound(x, xn);
+            let lt: x < par(p, x) = match v.climb(x, xn) { Inl(e) => false_elim(h2(e)), Inr(lt) => lt };
+            let gn = v.bound(par(p, x), qn);
+            let up = v.climb(par(p, x), qn);
+            let fu2 = fuel_step(n, x, par(p, x), par(p, par(p, x)), fuel, h, lt, up, gn, fu);
+            let ⟨rv, rroots, rx⟩ = ih(halve_valid(p, n, x, v, xn), gn, fu2);
+            let s0 = halve_root(p, n, x, v, xn, par(p, par(p, x)));
+            let s1 = root_up(p, n, x, lt, qn);
+            let chain: (uf_root(p, n, par(p, par(p, x))) = uf_root(p, n, x)) = match up {
+                Inl(e2) => by grind(),
+                Inr(lt2) => { let s2 = root_up(p, n, par(p, x), lt2, gn); by grind() },
+            };
+            (rv, (λ y => trans(rroots(y), halve_root(p, n, x, v, xn, y)), trans(rx, trans(s0, chain))))
+        },
+        False => false_elim(bv_omega),
+    }
+}
+
+// `uf_find` answers the start's root and leaves a valid forest with the same roots.
+theorem uf_find_spec(p: List<u64>, n, s: u64, v: UfValid(p, n), sn: s < n):
+    UfValid(uf_find(p, n, s).after, n)
+    ∧ ((y: u64) → uf_root(uf_find(p, n, s).after, n, y) = uf_root(p, n, y))
+    ∧ uf_find(p, n, s).value = uf_root(p, n, s) {
+    run_spec(n, p, s, n, v, sn, omega)
+}
+
+// ---------------------------------------------------------------------------
+// 6. `uf_union`: linking one root under another merges exactly their classes.
+
+// Linking a root `lo` under a root `hi` above it.
+theorem link_valid(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi, hn: hi < n): UfValid(p.put(lo.toNat(), hi), n) {
+    let l = v.len;
+    let inb: lo.toNat() < p.len() = bv_omega;
+    let same = par_put_same(p, lo, hi, inb);
+    UfValid(
+        trans(p.len_update(lo.toNat(), λ _ => hi), l),
+        λ i il => if e: i = lo { rewrite(e, same, hn) } else { rewrite(par_put_other(p, lo, hi, i, e), v.bound(i, il)) },
+        λ i il => if e: i = lo { rewrite(e, same, Inr(lohi)) } else { rewrite(par_put_other(p, lo, hi, i, e), v.climb(i, il)) })
+}
+
+// After the link, `lo`'s class climbs to `hi`; every other root stays.
+theorem link_root(p: List<u64>, n, lo, hi: u64, v: UfValid(p, n), lohi: lo < hi, hn: hi < n, lr: par(p, lo) = lo, hr: par(p, hi) = hi, y: u64):
+    (uf_root(p, n, y) = lo → uf_root(p.put(lo.toNat(), hi), n, y) = hi)
+    ∧ (uf_root(p, n, y) ≠ lo → uf_root(p.put(lo.toNat(), hi), n, y) = uf_root(p, n, y)) {
+    let l = v.len;
+    let inb: lo.toNat() < p.len() = bv_omega;
+    let hlo: hi ≠ lo = λ (e: hi = lo) => false_elim(bv_omega);
+    let hi_fixed: (par(p.put(lo.toNat(), hi), hi) = hi) = trans(par_put_other(p, lo, hi, hi, hlo), hr);
+    let hi_root = root_stay(p.put(lo.toNat(), hi), n, hi, hi_fixed);
+    induct uf_root(p, n, y) {
+        True => {
+            let ylo: y ≠ lo = λ (e: y = lo) => { let et = bitvec_omega::toNat_of_eq(64, y, lo, e); let lr2: (par(p, y) = y) = rewrite(e, lr); false_elim(bv_omega) };
+            let o = par_put_other(p, lo, hi, y, ylo);
+            let s1 = uf_root::True(p.put(lo.toNat(), hi), n, y, rewrite(o, h));
+            let ⟨i1, i2⟩ = ih;
+            (λ e => trans(trans(s1, cong_fn(λ (z: u64) => uf_root(p.put(lo.toNat(), hi), n, z), o)), i1(e)),
+             λ ne => trans(trans(s1, cong_fn(λ (z: u64) => uf_root(p.put(lo.toNat(), hi), n, z), o)), i2(ne)))
+        },
+        False => {
+            if e: y = lo {
+                let at: (par(p.put(lo.toNat(), hi), y) = hi) = rewrite(e, par_put_same(p, lo, hi, inb));
+                let et = bitvec_omega::toNat_of_eq(64, y, lo, e);
+                let s1 = root_up(p.put(lo.toNat(), hi), n, y, bv_omega, bv_omega);
+                (λ _ => by grind(), λ ne => false_elim(ne(e)))
+            } else {
+                let s1 = uf_root::False(p.put(lo.toNat(), hi), n, y, rewrite(par_put_other(p, lo, hi, y, e), h));
+                (λ e2 => false_elim(e(e2)), λ _ => s1)
+            }
+        },
+    }
+}
+
+// `uf_union` after its two finds.
+fn uf_link(q: List<u64>, ra, rb: u64) → Mutated<List<u64>, u64> {
+    if ra.unsigned_lt_bit(rb) { Mutated(q.put(ra.toNat(), rb), rb) }
+    else { if rb.unsigned_lt_bit(ra) { Mutated(q.put(rb.toNat(), ra), ra) } else { Mutated(q, ra) } }
+}
+
+theorem uf_union_link(p: List<u64>, n, a, b: u64):
+    uf_union(p, n, a, b) = uf_link(uf_find(uf_find(p, n, a).after, n, b).after, uf_find(p, n, a).value, uf_find(uf_find(p, n, a).after, n, b).value) { refl }
+
+theorem uf_link_lt(q: List<u64>, ra, rb: u64, h: ra.unsigned_lt_bit(rb) = True): uf_link(q, ra, rb) = Mutated(q.put(ra.toNat(), rb), rb) { by cs_grind() }
+theorem uf_link_gt(q: List<u64>, ra, rb: u64, h1: ra.unsigned_lt_bit(rb) = False, h: rb.unsigned_lt_bit(ra) = True): uf_link(q, ra, rb) = Mutated(q.put(rb.toNat(), ra), ra) { by cs_grind() }
+theorem uf_link_eq(q: List<u64>, ra, rb: u64, h1: ra.unsigned_lt_bit(rb) = False, h: rb.unsigned_lt_bit(ra) = False): uf_link(q, ra, rb) = Mutated(q, ra) { by cs_grind() }
+
+// `after` is `q` with the classes of `a` and `b` merged and nothing else changed.
+record Merged(q, after: List<u64>, n, a, b: u64) {
+    valid: UfValid(after, n),
+    joined: uf_root(after, n, a) = uf_root(after, n, b),
+    merged: (y: u64) → uf_root(q, n, y) = uf_root(q, n, a) ∨ uf_root(q, n, y) = uf_root(q, n, b) → uf_root(after, n, y) = uf_root(after, n, a),
+    kept: (y: u64) → uf_root(q, n, y) ≠ uf_root(q, n, a) → uf_root(q, n, y) ≠ uf_root(q, n, b) → uf_root(after, n, y) = uf_root(q, n, y),
+}
+
+theorem ends_into(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), m: r = ra ∨ r = rb): r = lo ∨ r = hi {
+    match ends {
+        Inl(⟨ea, eb⟩) => match m { Inl(x1) => Inl(trans(x1, ea)), Inr(x2) => Inr(trans(x2, eb)) },
+        Inr(⟨ea, eb⟩) => match m { Inl(x1) => Inr(trans(x1, ea)), Inr(x2) => Inl(trans(x2, eb)) },
+    }
+}
+
+theorem ends_not_lo(ra, rb, lo, hi, r: u64, ends: (ra = lo ∧ rb = hi) ∨ (ra = hi ∧ rb = lo), na: r ≠ ra, nb: r ≠ rb): r ≠ lo {
+    match ends {
+        Inl(⟨ea, _⟩) => λ c => na(trans(c, sym(ea))),
+        Inr(⟨_, eb⟩) => λ c => nb(trans(c, sym(eb))),
+    }
+}
+
+theorem link_case(q: List<u64>, n, a, b, lo, hi: u64, vq: UfValid(q, n), lohi: lo < hi, hn: hi < n, lr: par(q, lo) = lo, hr: par(q, hi) = hi,
+    ends: (uf_root(q, n, a) = lo ∧ uf_root(q, n, b) = hi) ∨ (uf_root(q, n, a) = hi ∧ uf_root(q, n, b) = lo)):
+    Merged(q, q.put(lo.toNat(), hi), n, a, b) ∧ hi = uf_root(q.put(lo.toNat(), hi), n, a) {
+    let hlo: hi ≠ lo = λ (e: hi = lo) => false_elim(bv_omega);
+    let L = λ (y: u64) => link_root(q, n, lo, hi, vq, lohi, hn, lr, hr, y);
+    let hi_of: ((y: u64) → uf_root(q, n, y) = lo ∨ uf_root(q, n, y) = hi → uf_root(q.put(lo.toNat(), hi), n, y) = hi) =
+        λ y m => match m {
+            Inl(e1) => L(y).left(e1),
+            Inr(e2) => trans(L(y).right(λ c => hlo(trans(sym(e2), c))), e2),
+        };
+    let at_a = hi_of(a, ends_into(uf_root(q, n, a), uf_root(q, n, b), lo, hi, uf_root(q, n, a), ends, Inl(refl)));
+    let at_b = hi_of(b, ends_into(uf_root(q, n, a), uf_root(q, n, b), lo, hi, uf_root(q, n, b), ends, Inr(refl)));
+    (Merged(
+        link_valid(q, n, lo, hi, vq, lohi, hn),
+        trans(at_a, sym(at_b)),
+        λ y m => trans(hi_of(y, ends_into(uf_root(q, n, a), uf_root(q, n, b), lo, hi, uf_root(q, n, y), ends, m)), sym(at_a)),
+        λ y na nb => L(y).right(ends_not_lo(uf_root(q, n, a), uf_root(q, n, b), lo, hi, uf_root(q, n, y), ends, na, nb))),
+     sym(at_a))
+}
+
+theorem link_merged(q: List<u64>, n, a, b: u64, vq: UfValid(q, n), an: a < n, bn: b < n):
+    Merged(q, uf_link(q, uf_root(q, n, a), uf_root(q, n, b)).after, n, a, b)
+    ∧ uf_link(q, uf_root(q, n, a), uf_root(q, n, b)).value = uf_root(uf_link(q, uf_root(q, n, a), uf_root(q, n, b)).after, n, a) {
+    let ⟨rap, ran⟩ = uf_root_root(q, n, a, vq, an);
+    let ⟨rbp, rbn⟩ = uf_root_root(q, n, b, vq, bn);
+    match h1: uf_root(q, n, a).unsigned_lt_bit(uf_root(q, n, b)) {
+        True => rewrite(uf_link_lt(q, uf_root(q, n, a), uf_root(q, n, b), h1),
+            link_case(q, n, a, b, uf_root(q, n, a), uf_root(q, n, b), vq, bv_omega, rbn, rap, rbp, Inl(And(refl, refl)))),
+        False => match h2: uf_root(q, n, b).unsigned_lt_bit(uf_root(q, n, a)) {
+            True => rewrite(uf_link_gt(q, uf_root(q, n, a), uf_root(q, n, b), h1, h2),
+                link_case(q, n, a, b, uf_root(q, n, b), uf_root(q, n, a), vq, bv_omega, ran, rbp, rap, Inr(And(refl, refl)))),
+            False => {
+                let e: (uf_root(q, n, a) = uf_root(q, n, b)) = bv_omega;
+                rewrite(uf_link_eq(q, uf_root(q, n, a), uf_root(q, n, b), h1, h2),
+                    And(Merged(vq, e, λ y m => match m { Inl(x1) => x1, Inr(x2) => trans(x2, sym(e)) }, λ y na nb => refl), refl))
+            },
+        },
+    }
+}
+
+// Merging is stated against the classes of `q`; any forest with the same
+// roots has the same classes.
+theorem merged_transport(q, p, after: List<u64>, n, a, b: u64, rq: (y: u64) → uf_root(q, n, y) = uf_root(p, n, y), m: Merged(q, after, n, a, b)): Merged(p, after, n, a, b) {
+    Merged(m.valid, m.joined,
+        λ y mm => m.merged(y, match mm {
+            Inl(e) => Inl(trans(rq(y), trans(e, sym(rq(a))))),
+            Inr(e) => Inr(trans(rq(y), trans(e, sym(rq(b))))),
+        }),
+        λ y na nb => trans(m.kept(y, λ c => na(trans(sym(rq(y)), trans(c, rq(a)))), λ c => nb(trans(sym(rq(y)), trans(c, rq(b))))), rq(y)))
+}
+
+theorem uf_union_spec(p: List<u64>, n, a, b: u64, v: UfValid(p, n), an: a < n, bn: b < n):
+    Merged(p, uf_union(p, n, a, b).after, n, a, b) ∧ uf_union(p, n, a, b).value = uf_root(uf_union(p, n, a, b).after, n, a) {
+    let ⟨v1, r1, x1⟩ = uf_find_spec(p, n, a, v, an);
+    let ⟨v2, r2, x2⟩ = uf_find_spec(uf_find(p, n, a).after, n, b, v1, bn);
+    let q = uf_find(uf_find(p, n, a).after, n, b).after;
+    let rq: ((y: u64) → uf_root(q, n, y) = uf_root(p, n, y)) = λ y => trans(r2(y), r1(y));
+    let ea: (uf_find(p, n, a).value = uf_root(q, n, a)) = trans(x1, sym(rq(a)));
+    let eb: (uf_find(uf_find(p, n, a).after, n, b).value = uf_root(q, n, b)) = trans(x2, sym(r2(b)));
+    let ⟨mq, mv⟩ = link_merged(q, n, a, b, v2, an, bn);
+    rewrite(uf_union_link(p, n, a, b), rewrite(ea, eb, And(merged_transport(q, p, uf_link(q, uf_root(q, n, a), uf_root(q, n, b)).after, n, a, b, rq, mq), mv)))
+}
+
+// ---------------------------------------------------------------------------
+// 7. The headline corollaries.
+
+// What `uf_find` answers is a root of the forest it leaves, below `n`.
+theorem uf_find_root(p: List<u64>, n, s: u64, v: UfValid(p, n), sn: s < n):
+    par(uf_find(p, n, s).after, uf_find(p, n, s).value) = uf_find(p, n, s).value ∧ uf_find(p, n, s).value < n {
+    let ⟨v1, r1, x1⟩ = uf_find_spec(p, n, s, v, sn);
+    rewrite(trans(x1, sym(r1(s))), uf_root_root(uf_find(p, n, s).after, n, s, v1, sn))
+}
+
+theorem uf_link_len(q: List<u64>, ra, rb: u64): uf_link(q, ra, rb).after.len() = q.len() {
+    match h1: ra.unsigned_lt_bit(rb) {
+        True => q.len_put(ra.toNat(), rb),
+        False => match h2: rb.unsigned_lt_bit(ra) {
+            True => q.len_put(rb.toNat(), ra),
+            False => refl,
+        },
+    }
+}
+
+// `uf_union` keeps the length, with no premise.
+theorem uf_union_len(p: List<u64>, n, a, b: u64): uf_union(p, n, a, b).after.len() = p.len() {
+    let q1 = uf_find(p, n, a).after;
+    rewrite(uf_union_link(p, n, a, b),
+        trans(uf_link_len(uf_find(q1, n, b).after, uf_find(p, n, a).value, uf_find(q1, n, b).value), trans(uf_find_len(q1, n, b), uf_find_len(p, n, a))))
+}
+
+// After `uf_union(p, n, a, b)`, `a` and `b` have one root.
+theorem uf_union_joined(p: List<u64>, n, a, b: u64, v: UfValid(p, n), an: a < n, bn: b < n):
+    uf_root(uf_union(p, n, a, b).after, n, a) = uf_root(uf_union(p, n, a, b).after, n, b) {
+    uf_union_spec(p, n, a, b, v, an, bn).left.joined
+}
