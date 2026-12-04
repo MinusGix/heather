@@ -832,6 +832,7 @@ impl Elaborator {
     /// it inferred may mention a goal the restore frees. The caches in
     /// [`Memos`] keep what the probe computed, as they are not semantic.
     pub(crate) fn probe<Out>(&self, body: impl FnOnce() -> Out) -> Out {
+        let _speculation = crate::counterexample::Speculation::enter();
         let _guard = ProbeGuard {
             elab: self,
             mark: Some(ProbeMark {
@@ -847,6 +848,7 @@ impl Elaborator {
     /// (`true`) or taken back: an elaboration that learns only at its end
     /// that it must be done again another way.
     pub(crate) fn probe_unless<Out>(&self, body: impl FnOnce() -> (Out, bool)) -> Out {
+        let _speculation = crate::counterexample::Speculation::enter();
         let mut guard = ProbeGuard {
             elab: self,
             mark: Some(ProbeMark {

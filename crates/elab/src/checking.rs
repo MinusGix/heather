@@ -62,10 +62,14 @@ impl Checking<'_> {
     pub(crate) fn elab_measure_search(&self, cx: &Cx, expected: &Type, lvl: &Level, span: Span) -> R<Term> {
         let tactic = |name: &str| Expr { kind: ExprKind::Var(name.into()), span };
         let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+        // Over words `bv_omega` follows a refusal: `omega`'s is no verdict
+        // yet, so it leaves no counterexample to search (crate::counterexample).
+        let speculation = bv_omega::mentions_word(self, expected).then(crate::counterexample::Speculation::enter);
         let stuck = match self.elab_check(cx, &tactic("omega"), expected, lvl) {
             Ok(term) => return Ok(term),
             Err(stuck) => stuck,
         };
+        drop(speculation);
         if !bv_omega::mentions_word(self, expected) {
             return Err(stuck);
         }
@@ -1503,10 +1507,11 @@ impl Checking<'_> {
                 let bv_triv_mark = self.attempt.trivial_uses.borrow().len();
                 let bv_warn_mark = self.pass.warnings.borrow().len();
                 let _certificate_scope = omega_cert::CertificateScope::enter(&self.scope.omega_depth);
+                let bv_depth = self.scope.omega_depth.get() - 1;
                 let generate = |careful, opaque: &std::collections::HashSet<String>, wrapped: &std::collections::HashSet<String>| {
-                    bv_omega::generate(self, cx, expected, careful, opaque, wrapped).map_err(|detail| ElabError::Elab {
-                        msg: format!("`bv_omega` got stuck: {detail}"),
-                        span: e.span,
+                    bv_omega::generate(self, cx, expected, careful, opaque, wrapped).map_err(|detail| {
+                        self.record_counterexample(bv_depth, cx, expected, e.span);
+                        ElabError::Elab { msg: format!("`bv_omega` got stuck: {detail}"), span: e.span }
                     })
                 };
                 let mut opaque = std::collections::HashSet::new();
@@ -1631,6 +1636,7 @@ impl Checking<'_> {
                             .unwrap_or(term))
                     }
                     Err(last) => {
+                        self.record_counterexample(bv_depth, cx, expected, e.span);
                         // Name the side condition that failed, not only the goal
                         // (§5).
                         let generated = diagnosed;
@@ -2226,6 +2232,16 @@ impl Checking<'_> {
         memo.push(entry);
     }
 
+    /// Record a user-written `omega` or `bv_omega` refusal at `span` for a
+    /// counterexample search, should it be the declaration's error
+    /// (crate::counterexample): only the outermost search's, and not in
+    /// generated or quoted code.
+    fn record_counterexample(&self, depth: usize, cx: &Cx, expected: &Type, span: Span) {
+        if depth == 0 && !self.under_quotation() && !self.in_generated() {
+            crate::counterexample::record(span, 0, cx, expected);
+        }
+    }
+
     /// `omega` at `expected`, reading its facts from `cx`: reconstruction
     /// writes a certificate and this checks it like any other source.
     /// `name` is `omega` or one of the certificate's own branch markers.
@@ -2286,6 +2302,7 @@ impl Checking<'_> {
             // Stuck: an arm equation not yet in scope might be the missing
             // fact (docs/language/matching/dependent-match-compiler-design.md §4.3.1).
             Inference(self).want_match_equations(written_cx);
+            self.record_counterexample(outer_depth, written_cx, expected, span);
             ElabError::Elab {
                 msg: format!("`omega` got stuck: {detail}"),
                 span: span,
@@ -2379,6 +2396,11 @@ impl Checking<'_> {
             self.scope.omega_settled_guards.borrow_mut().pop();
         }
         phases.check_ns = check_guard.finish();
+        // A certificate that re-invokes `omega` (a negated goal's wrapper)
+        // fails inside it; the counterexample is the written goal's.
+        if checked.is_err() {
+            self.record_counterexample(outer_depth, written_cx, expected, span);
+        }
         let term = checked.map_err(|error| ElabError::Elab {
             msg: match &cert.atoms {
                 Some(atoms) => format!("{error}\n  generated Omega certificate: {}\n  where {} = {atoms}", cert.source, omega_cert::ATOMS),

@@ -2681,6 +2681,9 @@ impl Host<'_> {
         span: Span,
     ) -> R<Term> {
         let fail = |msg: String| err(format!("`by {shown}`: {msg}"), span);
+        // An `omega` refused inside a tactic is part of its search, not a
+        // verdict (crate::counterexample).
+        let _counterexample_scope = crate::counterexample::TacticRun::enter();
         let mut run = Run::new(cx, span, false);
         run.issue(0, Held::Type(goal.clone(), lvl.clone()));
         run.issue_quoted(quoted);
@@ -2733,6 +2736,9 @@ impl Host<'_> {
                 Request::Defeq(a, b) => Answer::Bool(self.defeq(run, &a, &b).map_err(Fault::msg)?),
                 Request::Fail(msg, notes) => {
                     let rendered = self.render_notes(run, &notes).map_err(Fault::msg)?;
+                    if !run.generator {
+                        self.record_counterexample(run);
+                    }
                     return Err(format!("the {what} failed: {msg}{rendered}"));
                 }
                 Request::Infer(e) => Answer::Handle(refusable(self.infer_request(run, &e))?),
@@ -3107,6 +3113,16 @@ impl Host<'_> {
             subst: LocalSubst::id(&run.scopes[run.holes[j].home].cx.gamma),
         });
         (sigma, names)
+    }
+
+    /// Record the run's goal for a counterexample search, should its
+    /// failure be the declaration's error (crate::counterexample).
+    fn record_counterexample(&self, run: &Run) {
+        if let Ok((0, Held::Type(goal, _))) = run.held(0)
+            && let Some(goal) = run.committed_ty(&goal)
+        {
+            crate::counterexample::record(run.span, usize::MAX, &run.scopes[0].cx, &goal);
+        }
     }
 
     /// A failure's notes, one a line, nested by depth; an `At` note's term is
