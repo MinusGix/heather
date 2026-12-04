@@ -568,84 +568,136 @@ theorem Body::holds_mono(self b: Body, tys: Nat → Type, strs: Strs(tys), w: Ca
 // ---------------------------------------------------------------------------
 // The precondition, and the program checked
 
-// Each function's verdict with every function measured (`OEnd` where the
-// checker refuses: `spec_checked` asks that it does not).
-fn spec_vd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, g: Nat) → Owes {
-    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, g, fns(g))).unwrap_or(OEnd)
+// Whether a body performs no world statement. The checker refuses a world
+// statement in a measured function (`Stmt::unmeasured`: level 2 stops
+// there), and a measured function's call of an unmeasured one, so a
+// specification measures every function of a program none of whose bodies
+// performs one, and no function of any other (`spec_quiet`).
+fn Body::quiet(self b: Body) → Bool {
+    match b {
+        Do(st, rest) => match st { Sys(_) => False, _ => rest.quiet() },
+        Join(_, yes, no, rest) => yes.quiet() && (no.quiet() && rest.quiet()),
+        Ret(_) => True, Yield(_) => True, Jump(_) => True,
+    }
 }
 
-fn spec_cx(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), P: Pres(tys), g: Nat, a: List<Dyn(tys)>) → Ctx(tys) {
-    sw_ctx(tys, strs, spec_world(tys, strs, fns, df), g, P, spec_need(tys, strs, fns, df), a)
+fn spec_quiet(fs: List<Func>) → Bool { match fs { Nil => True, Cons(f, fr) => f.body.quiet() && spec_quiet(fr) } }
+
+// Each function's verdict, every function measured or none (`mz`); `OEnd`
+// where the checker refuses (`spec_checked` asks that it does not).
+fn spec_vd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, g: Nat) → Owes {
+    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g))).unwrap_or(OEnd)
+}
+
+// The measures: each function's ending depth where measured.
+fn spec_meas(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Nat → Option<Need(tys)> {
+    match mz { True => λ _ => Some(spec_need(tys, strs, fns, df)), False => λ _ => None }
+}
+
+// The measure the residuals read (`Prog::ctx`'s, `0` where unmeasured).
+fn spec_needs(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Need(tys) {
+    match mz { True => spec_need(tys, strs, fns, df), False => λ _ _ => 0 }
+}
+
+fn spec_cx(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, P: Pres(tys), g: Nat, a: List<Dyn(tys)>) → Ctx(tys) {
+    sw_ctx(tys, strs, spec_world(tys, strs, fns, df), g, P, spec_needs(tys, strs, fns, df, mz), a)
 }
 
 // Safe within `n` levels of callees: the arguments coded, the recursion
 // ending, and what the verdict owes holding along the meaning, each
 // callee's precondition the same within `n - 1`.
-fn spec_safe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), n: Nat) → Pres(tys) {
+fn spec_safe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, n: Nat) → Pres(tys) {
     match n {
         Zero => λ _ _ => False,
         Succ(m) => λ g a => Dyn::Coded(tys, a, (fns(g)).sig.params) ∧ ((spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, a), g, a) = True) ∧
-            (spec_vd(tys, strs, fns, g)).Due(tys, spec_cx(tys, strs, fns, df, spec_safe(tys, strs, fns, df, m), g, a), fns(g))),
+            (spec_vd(tys, strs, fns, mz, g)).Due(tys, spec_cx(tys, strs, fns, df, mz, spec_safe(tys, strs, fns, df, mz, m), g, a), fns(g))),
     }
 }
 
 // The precondition: safe within some number of levels.
-fn spec_pres(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k)) → Pres(tys) {
-    λ g a => Exists<Nat>(λ n => spec_safe(tys, strs, fns, df, n, g, a))
+fn spec_pres(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Pres(tys) {
+    λ g a => Exists<Nat>(λ n => spec_safe(tys, strs, fns, df, mz, n, g, a))
 }
 
-theorem spec_safe_ends(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), g: Nat, a: List<Dyn(tys)>):
-    (n: Nat) → spec_safe(tys, strs, fns, df, n, g, a) → spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, a), g, a) = True
+theorem spec_safe_ends(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, g: Nat, a: List<Dyn(tys)>):
+    (n: Nat) → spec_safe(tys, strs, fns, df, mz, n, g, a) → spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, a), g, a) = True
 {
     λ n => match n { Zero => λ no => false_elim(no), Succ(_) => λ h => h.right.left }
 }
 
-theorem spec_safe_due(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), g: Nat, a: List<Dyn(tys)>):
-    (n: Nat) → spec_safe(tys, strs, fns, df, n, g, a) →
-    (spec_vd(tys, strs, fns, g)).Due(tys, spec_cx(tys, strs, fns, df, spec_pres(tys, strs, fns, df), g, a), fns(g))
+theorem spec_safe_due(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, g: Nat, a: List<Dyn(tys)>):
+    (n: Nat) → spec_safe(tys, strs, fns, df, mz, n, g, a) →
+    (spec_vd(tys, strs, fns, mz, g)).Due(tys, spec_cx(tys, strs, fns, df, mz, spec_pres(tys, strs, fns, df, mz), g, a), fns(g))
 {
     λ n => match n {
         Zero => λ no => false_elim(no),
-        Succ(m) => λ h => (fns(g)).body.holds_mono(tys, strs, spec_world(tys, strs, fns, df), g, spec_safe(tys, strs, fns, df, m), spec_pres(tys, strs, fns, df),
-            spec_need(tys, strs, fns, df), a, λ g2 a2 h2 => Exists(m, h2), spec_vd(tys, strs, fns, g), Env::start(tys, a), λ _ => True, λ _ => True, λ _ t => t, h.right.right),
+        Succ(m) => λ h => (fns(g)).body.holds_mono(tys, strs, spec_world(tys, strs, fns, df), g, spec_safe(tys, strs, fns, df, mz, m), spec_pres(tys, strs, fns, df, mz),
+            spec_needs(tys, strs, fns, df, mz), a, λ g2 a2 h2 => Exists(m, h2), spec_vd(tys, strs, fns, mz, g), Env::start(tys, a), λ _ => True, λ _ => True, λ _ t => t, h.right.right),
     }
 }
 
 // The program the specification states.
-fn spec_prog(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k)) → verdict::Prog(tys) {
-    prog_of_list(tys, strs, fs, spec_world(tys, strs, funcs_at(fs), df), spec_pres(tys, strs, funcs_at(fs), df),
-        λ _ => Some(spec_need(tys, strs, funcs_at(fs), df)), λ _ => False, λ _ _ _ => True)
+fn spec_prog(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), mz: Bool) → verdict::Prog(tys) {
+    prog_of_list(tys, strs, fs, spec_world(tys, strs, funcs_at(fs), df), spec_pres(tys, strs, funcs_at(fs), df, mz),
+        spec_meas(tys, strs, funcs_at(fs), df, mz), λ _ => False, λ _ _ _ => True)
 }
 
 // What the certificate asks of a program: the checker accepts every
-// function, every one measured.
-fn SpecChecks(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func) → Type {
-    (g: Nat) → Exists<Owes>(λ d => check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, g, fns(g)) = Some(d))
+// function, every one measured or none.
+fn SpecChecks(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool) → Type {
+    (g: Nat) → Exists<Owes>(λ d => check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g)) = Some(d))
 }
 
-// The specification's program is checked.
-theorem spec_checked(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), hc: SpecChecks(tys, strs, funcs_at(fs))):
-    prog_checked(tys, spec_prog(tys, strs, fs, df))
+// Checked, every function measured.
+theorem spec_checked_measured(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), hc: SpecChecks(tys, strs, funcs_at(fs), True)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, True))
 {
     let fns = funcs_at(fs);
     ⟨λ g _ ds _ pre => {
         let ⟨n, h⟩ = pre;
-        spec_pin_at(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds), refl, spec_safe_ends(tys, strs, fns, df, g, ds, n, h))
+        spec_pin_at(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds), refl, spec_safe_ends(tys, strs, fns, df, True, g, ds, n, h))
      },
      ⟨λ g ds _ => spec_iter_coded(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds)),
       λ g => ⟨refl, Exists((hc(g)).witness, ⟨(hc(g)).proof, λ args _ pre => {
           let ⟨n, h⟩ = pre;
-          have hv: (spec_vd(tys, strs, fns, g) = (hc(g)).witness) = cong_fn(λ (o: Option<Owes>) => o.unwrap_or(OEnd), (hc(g)).proof);
-          j(hv, λ d _ => d.Due(tys, spec_cx(tys, strs, fns, df, spec_pres(tys, strs, fns, df), g, args), fns(g)), spec_safe_due(tys, strs, fns, df, g, args, n, h))
+          have hv: (spec_vd(tys, strs, fns, True, g) = (hc(g)).witness) = cong_fn(λ (o: Option<Owes>) => o.unwrap_or(OEnd), (hc(g)).proof);
+          j(hv, λ d _ => d.Due(tys, spec_cx(tys, strs, fns, df, True, spec_pres(tys, strs, fns, df, True), g, args), fns(g)), spec_safe_due(tys, strs, fns, df, True, g, args, n, h))
       }⟩)⟩⟩⟩
 }
 
-// Whether the checker accepts every function below `n`, every one measured:
-// what a certificate computes by `refl` (`spec_checks_of`).
-fn spec_checks_below(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, n: Nat) → Bool {
+// Checked, no function measured.
+theorem spec_checked_unmeasured(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), hc: SpecChecks(tys, strs, funcs_at(fs), False)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, False))
+{
+    let fns = funcs_at(fs);
+    ⟨λ g _ ds _ pre => {
+        let ⟨n, h⟩ = pre;
+        spec_pin_at(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds), refl, spec_safe_ends(tys, strs, fns, df, False, g, ds, n, h))
+     },
+     ⟨λ g ds _ => spec_iter_coded(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds)),
+      λ g => ⟨refl, Exists((hc(g)).witness, ⟨(hc(g)).proof, λ args _ pre => {
+          let ⟨n, h⟩ = pre;
+          have hv: (spec_vd(tys, strs, fns, False, g) = (hc(g)).witness) = cong_fn(λ (o: Option<Owes>) => o.unwrap_or(OEnd), (hc(g)).proof);
+          j(hv, λ d _ => d.Due(tys, spec_cx(tys, strs, fns, df, False, spec_pres(tys, strs, fns, df, False), g, args), fns(g)), spec_safe_due(tys, strs, fns, df, False, g, args, n, h))
+      }⟩)⟩⟩⟩
+}
+
+// The specification's program is checked.
+theorem spec_checked(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), mz: Bool, hc: SpecChecks(tys, strs, funcs_at(fs), mz)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, mz))
+{
+    (match mz as λ b => SpecChecks(tys, strs, funcs_at(fs), b) → prog_checked(tys, spec_prog(tys, strs, fs, df, b)) {
+        True => λ h => spec_checked_measured(tys, strs, fs, df, h),
+        False => λ h => spec_checked_unmeasured(tys, strs, fs, df, h),
+    })(hc)
+}
+
+// Whether the checker accepts every function below `n`: what a certificate
+// computes by `refl` (`spec_checks_of`).
+fn spec_checks_below(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, n: Nat) → Bool {
     match n {
         Zero => True,
-        Succ(m) => spec_checks_below(tys, strs, fns, m) && (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, m, fns(m))).is_some(),
+        Succ(m) => spec_checks_below(tys, strs, fns, mz, m) && (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, m, fns(m))).is_some(),
     }
 }
 
@@ -657,39 +709,41 @@ theorem sw_some_of<A>(o: Option<A>, h: o.is_some() = True): Exists<A>(λ a => o 
 
 // A function past the list answers nothing and owes nothing: its verdict
 // reads only its own signature, which is the empty one.
-theorem sw_nofunc_checks(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, g: Nat, hs: sigs(g) = Sig(Nil, Nil)):
-    (check(tys, strs, sigs, λ _ => False, λ _ => True, g, sw_nofunc())).is_some() = True
+theorem sw_nofunc_checks(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, mz: Bool, g: Nat, hs: sigs(g) = Sig(Nil, Nil)):
+    (check(tys, strs, sigs, λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True
 {
-    let own: ((check(tys, strs, λ _ => sigs(g), λ _ => False, λ _ => True, g, sw_nofunc())).is_some() = True) =
-        j(sym(hs), λ sg _ => (check(tys, strs, λ _ => sg, λ _ => False, λ _ => True, g, sw_nofunc())).is_some() = True, refl);
+    let own: ((check(tys, strs, λ _ => sigs(g), λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True) =
+        j(sym(hs), λ sg _ => (check(tys, strs, λ _ => sg, λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True, refl);
     own
 }
 
-theorem spec_checks_lt(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, n: Nat): spec_checks_below(tys, strs, fns, n) = True → (g: Nat) → g < n →
-    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, g, fns(g))).is_some() = True
+theorem spec_checks_lt(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, n: Nat): spec_checks_below(tys, strs, fns, mz, n) = True → (g: Nat) → g < n →
+    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g))).is_some() = True
 {
     match n {
         Zero => λ _ g lt => false_elim({ omega(lt) }),
         Succ(m) => λ h g lt => {
-            let here = (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, m, fns(m))).is_some();
+            let here = (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, m, fns(m))).is_some();
             match Nat::dec(g, m) {
-                Inl(e) => j(sym(e), λ x _ => (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => True, x, fns(x))).is_some() = True,
-                    sw_and_r(spec_checks_below(tys, strs, fns, m), here, h)),
-                Inr(ne) => spec_checks_lt(tys, strs, fns, m, sw_and_l(spec_checks_below(tys, strs, fns, m), here, h), g, { omega(lt, ne) }),
+                Inl(e) => j(sym(e), λ x _ => (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, x, fns(x))).is_some() = True,
+                    sw_and_r(spec_checks_below(tys, strs, fns, mz, m), here, h)),
+                Inr(ne) => spec_checks_lt(tys, strs, fns, mz, m, sw_and_l(spec_checks_below(tys, strs, fns, mz, m), here, h), g, { omega(lt, ne) }),
             }
         },
     }
 }
 
 // The checks a certificate asks, from the list's by computation.
-theorem spec_checks_of(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, h: spec_checks_below(tys, strs, funcs_at(fs), fs.len()) = True): SpecChecks(tys, strs, funcs_at(fs)) {
+theorem spec_checks_of(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, mz: Bool, h: spec_checks_below(tys, strs, funcs_at(fs), mz, fs.len()) = True):
+    SpecChecks(tys, strs, funcs_at(fs), mz)
+{
     λ g => match g.lt_or_ge(fs.len()) {
-        Inl(lt) => sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => True, g, funcs_at(fs, g)), spec_checks_lt(tys, strs, funcs_at(fs), fs.len(), h, g, lt)),
+        Inl(lt) => sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, funcs_at(fs, g)), spec_checks_lt(tys, strs, funcs_at(fs), mz, fs.len(), h, g, lt)),
         Inr(ge) => {
             have past: (funcs_at(fs, g) = sw_nofunc()) = cong_fn(λ (o: Option<Func>) => o.unwrap_or(sw_nofunc()), fs.nth_past_end(g, { omega(ge) }));
-            sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => True, g, funcs_at(fs, g)),
-                j(sym(past), λ f _ => (check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => True, g, f)).is_some() = True,
-                    sw_nofunc_checks(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, g, cong_fn(λ (f: Func) => f.sig, past))))
+            sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, funcs_at(fs, g)),
+                j(sym(past), λ f _ => (check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, f)).is_some() = True,
+                    sw_nofunc_checks(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, mz, g, cong_fn(λ (f: Func) => f.sig, past))))
         },
     }
 }

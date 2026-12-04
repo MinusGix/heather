@@ -94,7 +94,7 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   `owned_spec::owned_end_to_end` (`placement_sound::spec_end_to_end`, i.e.
   `ownership_end_to_end`) at the specification `owned_spec` builds for the
   program, from two `refl`s: `<p>_checks_spec` (the program checks at that
-  specification, every function measured) and `<p>_placed_spec` (`place`
+  specification) and `<p>_placed_spec` (`place`
   answers `<p>_q()` at its schema). Entered with its room, on arguments
   meeting the precondition, the code returns an answer that lowers the
   source function's meaning, or it stops spent out of room.
@@ -156,8 +156,12 @@ evaluates it:
 - *World* (`spec_world`): each function means its body iterated to the
   least depth at which the recursion ends with coded answers
   (`spec_need`, a bounded search), with arguments forced to their
-  signature's codes. That depth is the function's `need`, so every
-  function — loops included — is measured.
+  signature's codes. That depth is the function's `need`: every function,
+  loops included, is measured, unless some function performs a world
+  statement (`spec_quiet`). The checker refuses a world statement in a
+  measured function, and a measured function's call of an unmeasured one,
+  so a program with I/O is specified with no function measured, and
+  `EndToEnd`'s clause asks no measure of it.
 - *Precondition* (`spec_pres`): the checker's weakest precondition —
   coded arguments on which the recursion ends and the verdict's owed
   residuals (`Due`) hold, with callees' preconditions one depth down.

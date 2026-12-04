@@ -626,8 +626,9 @@ fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, program_guards(oc_q(
 //   ends; that depth its measure; the checker's residuals its precondition). Entered with\n\
 //   its room at inputs meeting that precondition, the code returns an answer lowering the\n\
 //   source function's meaning, or stops spent out of room. It rests on `{p}_checks_spec`\n\
-//   (the checker accepts every function, every one measured) and `{p}_placed_spec` (the\n\
-//   program places to `{p}_q()` at that schema too), both by computation. Loops are inlined\n\
+//   (the checker accepts every function, all measured unless one performs a world\n\
+//   statement) and `{p}_placed_spec` (the program places to `{p}_q()` at that schema too),\n\
+//   both by computation. Loops are inlined\n\
 //   into their callers' routines (`Callee::Inline`); an entry that is itself a loop is\n\
 //   called by `owned::loop_entry` (`owned::program_fns`), whose program this states.\n\
 //\n\
@@ -655,13 +656,13 @@ theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List
 
 fn {p}_pf() → List<body::Func> {{ owned::program_fns({p}_fs()) }}
 
-theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), {p}_pf().len()) = True {{ refl }}
+theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_quiet({p}_pf()), {p}_pf().len()) = True {{ refl }}
 
 theorem {p}_placed_spec(): place(spec_tys({p}_ds()), spec_strs({p}_ds()), λ _ => False, {p}_pf()) = Some({p}_q()) {{ refl }}
 
 theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
     top: Nat, spans: Spans, blocks: Blocks):
-    EndToEnd<M>(spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())), {p}_q(),
+    EndToEnd<M>(spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())), {p}_q(),
         Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks) {{
     owned_end_to_end<M>({p}_ds(), {p}_pf(), {p}_checks_spec(), {p}_q(), {p}_placed_spec(), {p}_ps(), {p}_started().program, {p}_lowers(),
         fetch, data, last, origin, stack, top, spans, blocks)

@@ -188,15 +188,16 @@ fn spec_dflt(ds: List<TypeDesc>) → (k: Nat) → spec_tys(ds, k) { λ k => Carr
 
 // The program `fs` over the schema `ds`, specified (`spec_world.hthr`): its
 // world each function's meaning at the depth its recursion ends, its
-// measure that depth, its precondition what the checker's residuals ask.
-// What it takes is computed: the checker accepts every function, every one
-// measured (`spec_checks_below`, by `refl` at a closed program).
-fn owned_spec(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), fs.len()) = True) →
+// measure that depth (where no function performs a world statement,
+// `spec_quiet`; else none is measured), its precondition what the
+// checker's residuals ask. What it takes is computed: the checker accepts
+// every function (`spec_checks_below`, by `refl` at a closed program).
+fn owned_spec(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True) →
     ProgSpec(spec_tys(ds), spec_strs(ds), fs, λ _ => False)
 {
-    ProgSpec(spec_world(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds)), spec_pres(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds)),
-        λ _ => Some(spec_need(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds))), λ _ _ _ => True, spec_laws(ds), spec_laid(ds),
-        spec_checked(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_checks_of(spec_tys(ds), spec_strs(ds), fs, hc)))
+    ProgSpec(spec_world(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds)), spec_pres(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), spec_quiet(fs)),
+        spec_meas(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), spec_quiet(fs)), λ _ _ _ => True, spec_laws(ds), spec_laid(ds),
+        spec_checked(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs), spec_checks_of(spec_tys(ds), spec_strs(ds), fs, spec_quiet(fs), hc)))
 }
 
 // `ownership_end_to_end` at the specification: from the program's checks
@@ -204,11 +205,11 @@ fn owned_spec(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys
 // code meets `EndToEnd` at the program `spec_prog` states, every site,
 // stack, lending and writable blocks. No hypothesis is left on the
 // program; `EndToEnd`'s own are the machine's and the inputs'.
-theorem owned_end_to_end<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), fs.len()) = True,
+theorem owned_end_to_end<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
     placed: Program, hplace: place(spec_tys(ds), spec_strs(ds), λ _ => False, fs) = Some(placed),
     placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
     fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds)), placed, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+    EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), placed, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
 {
     spec_end_to_end<M>(spec_tys(ds), spec_strs(ds), fs, λ _ => False, owned_spec(ds, fs, hc), placed, hplace, placement, program, lowered,
         fetch, data, last, origin, stack, top, spans, blocks)

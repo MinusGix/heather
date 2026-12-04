@@ -117,10 +117,10 @@ fn owned_kernels_exit_with_their_answers() {
         // The composed theorem at the same bytes, unconditional: the lawful
         // schema's specification is checked and placed by evaluation, so
         // only the machine is a hypothesis.
-        "theorem kernels_ident_end_checks_spec(): spec_checks_below(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), funcs_at(kernels_ident_end_pf()), kernels_ident_end_pf().len()) = True { refl }",
+        "theorem kernels_ident_end_checks_spec(): spec_checks_below(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), funcs_at(kernels_ident_end_pf()), spec_quiet(kernels_ident_end_pf()), kernels_ident_end_pf().len()) = True { refl }",
         "theorem kernels_ident_end_placed_spec(): place(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), λ _ => False, kernels_ident_end_pf()) = Some(kernels_ident_end_q()) { refl }",
         "theorem kernels_ident_end_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),",
-        "EndToEnd<M>(spec_tys(kernels_ident_end_ds()), spec_prog(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), kernels_ident_end_pf(), spec_dflt(kernels_ident_end_ds())), kernels_ident_end_q(),",
+        "EndToEnd<M>(spec_tys(kernels_ident_end_ds()), spec_prog(spec_tys(kernels_ident_end_ds()), spec_strs(kernels_ident_end_ds()), kernels_ident_end_pf(), spec_dflt(kernels_ident_end_ds()), spec_quiet(kernels_ident_end_pf())), kernels_ident_end_q(),",
         "owned_end_to_end<M>(kernels_ident_end_ds(), kernels_ident_end_pf(), kernels_ident_end_checks_spec(), kernels_ident_end_q(), kernels_ident_end_placed_spec(),"] {
         assert!(certificate.contains(claim), "missing {claim}:\n{certificate}");
     }
