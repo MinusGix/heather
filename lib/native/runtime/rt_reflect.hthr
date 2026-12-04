@@ -1511,11 +1511,12 @@ fn rt_bytes_op(k: Known, st: RSt, h: Handle, operand: Bool, name: String, args: 
 // under its first parameter's type. `shown` where neither is it.
 // A loop a body's `for` or `while` is lifted to is minted `f#run`, which
 // no lookup finds, and designed `f::run`, which one does: the name with
-// its first `#` spelled `::`.
+// each `#` spelled `::` (a loop nested in a lifted one is `f#run#run`,
+// designed `f::run::run`).
 fn rt_designed(cs: List<Char>) → List<Char> {
     match cs {
         Nil => Nil,
-        Cons(c, rest) => match c.code.same(35) { True => "::".chars ++ rest, False => Cons(c, rt_designed(rest)) },
+        Cons(c, rest) => match c.code.same(35) { True => "::".chars ++ rt_designed(rest), False => Cons(c, rt_designed(rest)) },
     }
 }
 
@@ -2442,13 +2443,16 @@ fn rt_loop_caps(st: RSt, hs: List<Handle>) → Tac<Option<List<Nat>>> {
 // fills in. They are read off its right side, `f::loop…::of(c̄).run(init)`.
 // `runs` is applied to `init` so that its holes stand where the loop does.
 // The captures, as levels, and the candidate's number (`Iterate.loopn`);
-// none and `0` for a loop written by hand, which has no such declaration.
+// none and `0` for a loop written by hand, which has no such declaration
+// among the first `fuel` numbers.
 fn rt_loop_found(fuel: Nat, k: Known, st: RSt, h, init: Handle, n: Nat) → Tac<Pair<List<Nat>, Nat>> {
     let none: Pair<List<Nat>, Nat> = Pair([], 0);
     match fuel {
         Zero => pure(none),
         Succ(more) => lookup(rt_loop_name(k.own, n) ++ "::runs").bind(λ c => match c {
-            Refused(_) => match n { Succ(Zero) => rt_loop_found(more, k, st, h, init, n + 1), _ => pure(none) },
+            // Numbers skip a loop lifted otherwise (a `f::loopN_run`, whose
+            // own loop is a function's), so a missing one is passed over.
+            Refused(_) => rt_loop_found(more, k, st, h, init, n + 1),
             Accepted(g) => mark().bind(λ m => {
                 let give_up = restore(m).bind(λ _ => pure(none));
                 let next_one = restore(m).bind(λ _ => rt_loop_found(more, k, st, h, init, n + 1));

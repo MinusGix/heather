@@ -1,6 +1,6 @@
 ---
 title: owned fn: native u64 indexing xs[i] with automatic bounds discharge to unchecked loads/stores
-status: open
+status: closed
 labels: [ownership,native,ergonomics,tactics]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -49,3 +49,25 @@ or `if 24 <= xs.len()`).
 - [[owned-wide-guarded-reads-cost]]
 - [[loop-auto-decreases-and-monotonicity]]
 - [[ownership-write-bounds]]
+
+## Log
+
+- 2026-12-04: Closed. `xs[i]` at a word index `i: u64` is `xs.at(i.toNat())` and
+  `xs[i] := v` the proven write `xs.put_at(i.toNat(), v)` (new
+  lib/std/data/list_words.hthr, with the length as a word `xs.len_u64()` and
+  `len_u64_le: xs.len_u64().toNat() <= xs.len()`; `Inference::word_index`).
+  Both ask for `i.toNat() < xs.len()` through `:= infer`; omega's ordinary
+  collection states `len_u64_le` for each length word among its atoms
+  (`omega_cert::length_links`), so a test `i < xs.len_u64()` (`if`, `while`,
+  `16 <= xs.len_u64()`) discharges it. Without a bound each is refused with
+  the bound named. An `owned fn` reads `len_u64` as a 64-bit length load and
+  `put_at` as a plain store, so no guarded join.
+
+  Dogfooded: examples/owned-native/kernels.hthr's `ident_end`, `add_into64`,
+  `untab` and `wide16` use `xs[i]` with no `.toNat()` and no
+  `.nth(…).unwrap_or(0)`; wide16 (sixteen reads under one test) is back
+  among crates/cli/tests/native_owned.rs's certified exit cases. Tests in
+  lib/_tests/lang/ownership/indexing_tests.hthr (reads, writes, a summing
+  loop, both refusals). Follow-ups: [[word-index-write-forgets-length]],
+  [[operator-on-proven-list-read-no-carrier]],
+  [[loop-test-double-proven-read-kernel-refusal]].

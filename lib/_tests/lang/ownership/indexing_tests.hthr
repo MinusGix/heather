@@ -12,6 +12,7 @@ import bool;
 import nat;
 import option;
 import list;
+import list_words;
 import bitvec;
 import loop;
 import owned;
@@ -146,3 +147,62 @@ theorem two_at_lets_lens(): lens(two_at_lets::ir.body) = 1 { refl }
 theorem two_at_lets_checked(): owned::check_ok(two_at_lets::schema, two_at_lets::ir) = True { two_at_lets::checked }
 theorem two_at_lets_runs(): reads(two_at_lets::schema, two_at_lets::ir, 3) = read_out(50) { refl }
 theorem two_at_lets_runs_past(): reads(two_at_lets::schema, two_at_lets::ir, 4) = read_out(0) { refl }
+
+// ---------------------------------------------------------------------------
+// Word indexes (issues/owned-u64-indexing-auto-bounds.md): `xs[i]` and
+// `xs[i] := v` at `i: u64`, beside the length as a word, `xs.len_u64()`
+// (`list_words`). A test `i < xs.len_u64()` bounds the index, so the read
+// is the proven `xs.at(i.toNat())` and the write the proven `put_at`: plain,
+// the test's one join and one length read in all. Without a bound either is
+// refused, the bound named (the total forms stay at a `Nat` index).
+
+owned fn word_read(xs: List<u8>, i: u64) → u8 {
+    if i < xs.len_u64() { xs[i] } else { 5 }
+}
+
+theorem word_read_value(): word_read(bytes(), 2) = 30 { refl }
+theorem word_read_past(): word_read(bytes(), 3) = 5 { refl }
+theorem word_read_joins(): joins(word_read::ir.body) = 1 { refl }
+theorem word_read_lens(): lens(word_read::ir.body) = 1 { refl }
+theorem word_read_checked(): owned::check_ok(word_read::schema, word_read::ir) = True { word_read::checked }
+theorem word_read_placed(): owned::place_ok(word_read::schema, word_read::ir) = True { word_read::placed }
+theorem word_read_runs_inside(): reads(word_read::schema, word_read::ir, 1) = read_out(20) { refl }
+theorem word_read_runs_past(): reads(word_read::schema, word_read::ir, 4) = read_out(5) { refl }
+
+owned fn word_put(xs: &mut List<u8>, i: u64) {
+    if i < xs.len_u64() { xs[i] := 1; }
+}
+
+theorem word_put_joins(): joins(word_put::ir.body) = 1 { refl }
+theorem word_put_lens(): lens(word_put::ir.body) = 1 { refl }
+theorem word_put_checked(): owned::check_ok(word_put::schema, word_put::ir) = True { word_put::checked }
+theorem word_put_runs_inside():
+    answer(word_put::schema, word_put::ir, λ _ => True, [block(0), word(3), word(1)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([[10, 1, 30]], Nil, Nil), io0())) { refl }
+theorem word_put_runs_past():
+    answer(word_put::schema, word_put::ir, λ _ => True, [block(0), word(3), word(3)], [bytes()])
+    = Some(x86_64_call_contract::Answer([], x86_64_memory_contract::Heap([bytes()], Nil, Nil), io0())) { refl }
+
+// A loop to the length: its test bounds the read in its pass, and its
+// decrease is inferred from the test.
+owned fn word_sum(xs: List<u64>) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < xs.len_u64() {
+        acc := acc + xs[i];
+        i := i + 1;
+    }
+    acc
+}
+
+theorem word_sum_value(): word_sum([1, 2, 3]) = 6 { refl }
+theorem word_sum_checked(): owned::check_prog_ok(word_sum::schema, word_sum::program, [True, True]) = True { word_sum::checked }
+
+// A word index with no bound in scope is refused, the bound named: the
+// read is the proven `at` and the write the proven `put_at`, and nothing
+// proves `i.toNat() < xs.len()`.
+// expect-error: toNat(i) < len(xs)
+owned fn word_read_unbounded(xs: List<u8>, i: u64) → u8 { xs[i] }
+
+// expect-error: toNat(i) < len(xs)
+owned fn word_put_unbounded(xs: &mut List<u8>, i: u64) { xs[i] := 1; }

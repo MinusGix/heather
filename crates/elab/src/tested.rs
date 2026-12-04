@@ -468,6 +468,11 @@ impl Tested<'_> {
 /// The default of `When::val`'s condition.
 pub(crate) const KNOWN: &str = "known";
 
+/// `known` as generated code spells it (a lifted loop's `#keeps` proofs):
+/// the same search, which no declaration in scope can shadow, as a global
+/// `fn known` (lib/std/tactic/grind.hthr) shadows the written name.
+pub(crate) const KNOWN_GENERATED: &str = "__known";
+
 impl Tested<'_> {
     /// `known` at `expected`: the innermost hypothesis of that type, or a
     /// side of a conjunction in scope, else the arithmetic searches a

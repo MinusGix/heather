@@ -227,7 +227,11 @@ The entry follows the bytes level's convention:
   already makes, `if i.toNat() < xs.len() { … }`, that test is a known
   fact, and a read or write under it is a plain one. The proven read
   `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`, its proof found from
-  that test) is always a plain load. The checker still owes each plain read
+  that test) is always a plain load, and so are `xs[i]` and `xs[i] := v` at
+  a word index under `if i < xs.len_u64()` / `while i < xs.len_u64()`
+  (`list_words`: `xs.at(i.toNat())` and the proven write `put_at`, refused
+  with the bound named where no test gives it;
+  issues/owned-u64-indexing-auto-bounds.md). The checker still owes each plain read
   its bound, and the guard is what pays it. A guard is a join, and many in
   a row cost the planner and the certificate more than their size
   (issues/owned-wide-guarded-reads-cost.md).

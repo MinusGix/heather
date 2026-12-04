@@ -2889,6 +2889,53 @@ fn word_ranges(elab: &Elaborator, cx: &Cx, atoms: &AtomTable<ReflectedAtom>) -> 
 
 const WORD_RANGE_LEMMA: &str = "bitvec::BitVec::toNat_lt_pow";
 
+const LENGTH_WORD: &str = "list_words::List::len_u64";
+
+/// A list's length as a word, `xs.len_u64()` (`list_words`), is
+/// `ofNat(xs.len())`, which wraps: at most the length. For each such word
+/// among the atoms, the fact `toNat(xs.len_u64()) <= xs.len()`
+/// (`List::len_u64_le`), so a test `i < xs.len_u64()` bounds an index
+/// `i.toNat()` into `xs` (issues/owned-u64-indexing-auto-bounds.md). Its
+/// evidence is the lemma's call, which a fact's name stands for.
+fn length_links(
+    elab: &Elaborator,
+    cx: &Cx,
+    atoms: &mut AtomTable<ReflectedAtom>,
+    relations: &mut Vec<ReflectedConstraint<AffineSyntax, String>>,
+    names: &mut Vec<String>,
+) {
+    if elab.lookup_global(LENGTH_WORD).is_none() {
+        return;
+    }
+    let mut lists = Vec::new();
+    for entry in atoms.iter() {
+        let Some(args) = named_args(elab, &entry.term, "bitvec::BitVec::toNat") else { continue };
+        let [_, word] = args.as_slice() else { continue };
+        let Some(inner) = named_args(elab, word, LENGTH_WORD) else { continue };
+        let Some(xs) = inner.last().and_then(|xs| elab.spell_term_source(cx, xs)) else { continue };
+        if !lists.contains(&xs) {
+            lists.push(xs);
+        }
+    }
+    for xs in lists {
+        let proof = format!("list_words::List::len_u64_le({xs})");
+        let Ok(expr) = parse_generated_expr(&proof) else { continue };
+        let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
+        let inferred = elab.generated_scope(|me| me.elab_infer(cx, &expr)).ok();
+        elab.pass.warnings.borrow_mut().truncate(mark.0);
+        elab.attempt.goal_arena.rollback(mark.1);
+        let Some((_, ty, _)) = inferred else { continue };
+        let saved = atoms.iter().len();
+        match reflect_ordinary_relation(elab, cx, &format!("({proof})"), &ty, atoms) {
+            Ok(Some(relation)) => {
+                relations.push(relation);
+                names.push(format!("({proof})"));
+            }
+            _ => atoms.truncate(saved),
+        }
+    }
+}
+
 /// An ordinary reflection, rendered: the facts, the atom list's source, the
 /// atoms' labels, and each atom's own source for CutSat.
 /// The facts, the atom list's spelling in them, the atom labels, the atom
@@ -2937,6 +2984,7 @@ fn collect_ordinary(
     if relations.is_empty() && skipped.is_empty() {
         return Ok(None);
     }
+    length_links(elab, cx, &mut atoms, &mut relations, &mut names);
     let ranges = word_ranges(elab, cx, &atoms);
     Ok(Some(Collected { atoms, relations, names, skipped, ranges }))
 }

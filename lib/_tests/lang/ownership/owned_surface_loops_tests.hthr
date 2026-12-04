@@ -188,6 +188,34 @@ theorem lower_prefix_placed(): owned::place_prog_ok(lower_prefix::schema, lower_
 theorem lower_prefix_runs(): answers(lower_prefix::schema, lower_prefix::program, [block(0), word(9)], [src()]) = Some([word(3)]) { refl }
 theorem lower_prefix_lowers(): lowers(lower_prefix::schema, lower_prefix::program) = True { refl }
 
+// A loop nested in a branch of another, with no `decreases` and no fuel:
+// count the words. The inner loop keeps `i` moving up to `n` from where it
+// starts, which the outer loop's inferred decrease reads after it
+// (issues/loop-nested-facts-on-lifted-run-path.md); the inner loop is a
+// function of the program too, called from the outer one's.
+owned fn count_words(text: List<u8>, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut count: u64 = 0;
+    while i < n {
+        if text.nth(i.toNat()).unwrap_or(0) = 32 { i := i + 1; }
+        else {
+            i := i + 1;
+            count := count + 1;
+            while i < n {
+                if text.nth(i.toNat()).unwrap_or(0) = 32 { break; }
+                i := i + 1;
+            }
+        }
+    }
+    count
+}
+
+theorem count_words_val(): count_words(src(), 9) = 2 { refl }
+theorem count_words_checked(): owned::check_prog_ok(count_words::schema, count_words::program, [True, True, True]) = True { count_words::checked }
+theorem count_words_placed(): owned::place_prog_ok(count_words::schema, count_words::program) = True { count_words::placed }
+theorem count_words_runs(): answers(count_words::schema, count_words::program, [block(0), word(9), word(9)], [src()]) = Some([word(2)]) { refl }
+// Its lowering is past a `refl`'s budget.
+
 // ---------------------------------------------------------------------------
 // 4. What is refused, each by its reason.
 

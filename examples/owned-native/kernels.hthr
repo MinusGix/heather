@@ -11,12 +11,17 @@ import bitvec;
 import bitvec_rotate;
 import loop;
 import owned;
+import list_words;
 
 // Where the identifier starting at `start` ends: a lexer's scanner, its
-// loop test of several comparisons under `&&`.
+// tests of several comparisons under `&&`. The loop test's `i <
+// text.len_u64()` bounds the reads in the pass, so `text[i]` is a plain
+// load (lib/std/data/list_words.hthr).
 owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
-    while i < n && b'a' <= text.nth(i.toNat()).unwrap_or(0) && text.nth(i.toNat()).unwrap_or(0) <= b'z' decreases (n - i).toNat() {
+    while i < n && i < text.len_u64() decreases (n - i).toNat() {
+        let b = text[i];
+        if !(b'a' <= b && b <= b'z') { break; }
         i += 1;
     }
     i
@@ -99,20 +104,27 @@ owned fn min32(a, b: u32) → u32 {
     if a < b { a } else { b }
 }
 
-// `dst[i] += src[i]` over `u64` words, in place.
+// `dst[i] += src[i]` over `u64` words, in place, where both have an `i`:
+// one test bounds the two reads and the write, each plain.
 owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
     for i in 0..n {
-        let a = dst.nth(i.toNat()).unwrap_or(0);
-        let b = src.nth(i.toNat()).unwrap_or(0);
-        dst[i.toNat()] := a + b;
+        if i < dst.len_u64() {
+            if i < src.len_u64() {
+                let a = dst[i];
+                let b = src[i];
+                dst[i] := a + b;
+            }
+        }
     }
 }
 
-// Tabs to spaces, in place.
+// Tabs to spaces, in place: the read and the write bounded by one test.
 owned fn untab(buf: &mut List<u8>, n: u64) {
     for i in 0..n {
-        if buf.nth(i.toNat()).unwrap_or(0) == b'\t' {
-            buf[i.toNat()] := b' ';
+        if i < buf.len_u64() {
+            if buf[i] == b'\t' {
+                buf[i] := b' ';
+            }
         }
     }
 }
@@ -161,30 +173,32 @@ owned fn sum_words(xs: List<u32>, n: u64) → u32 {
 
 // Sixteen words read and all live at once before they are added: more
 // than the registers, so the planner stores one to a frame slot and loads
-// it back where it is added (bytes_level_plan.hthr, "Frame slots"). Each
-// read is guarded, sixteen joins in a row, which the planner takes minutes
-// over and the certificate past a test's memory: not in the CLI tests for
-// now, and `--no-certify` to build it. One bounds
-// test and proven reads would be the plain loads, but under a branch the
-// planner spills nothing (issues/owned-wide-guarded-reads-cost.md).
+// it back where it is added (bytes_level_plan.hthr, "Frame slots"). One
+// test bounds every read, so each is a plain load (`xs[k]`, the proven
+// `xs.at(k)`), not sixteen guarded reads' joins
+// (issues/owned-wide-guarded-reads-cost.md); a shorter list answers 0.
 owned fn wide16(xs: List<u64>) → u64 {
-    let a0 = xs.nth(0).unwrap_or(0);
-    let a1 = xs.nth(1).unwrap_or(0);
-    let a2 = xs.nth(2).unwrap_or(0);
-    let a3 = xs.nth(3).unwrap_or(0);
-    let a4 = xs.nth(4).unwrap_or(0);
-    let a5 = xs.nth(5).unwrap_or(0);
-    let a6 = xs.nth(6).unwrap_or(0);
-    let a7 = xs.nth(7).unwrap_or(0);
-    let a8 = xs.nth(8).unwrap_or(0);
-    let a9 = xs.nth(9).unwrap_or(0);
-    let a10 = xs.nth(10).unwrap_or(0);
-    let a11 = xs.nth(11).unwrap_or(0);
-    let a12 = xs.nth(12).unwrap_or(0);
-    let a13 = xs.nth(13).unwrap_or(0);
-    let a14 = xs.nth(14).unwrap_or(0);
-    let a15 = xs.nth(15).unwrap_or(0);
-    a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
+    if 16 <= xs.len_u64() {
+        let a0 = xs[0];
+        let a1 = xs[1];
+        let a2 = xs[2];
+        let a3 = xs[3];
+        let a4 = xs[4];
+        let a5 = xs[5];
+        let a6 = xs[6];
+        let a7 = xs[7];
+        let a8 = xs[8];
+        let a9 = xs[9];
+        let a10 = xs[10];
+        let a11 = xs[11];
+        let a12 = xs[12];
+        let a13 = xs[13];
+        let a14 = xs[14];
+        let a15 = xs[15];
+        a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + a15))))))))))))))
+    } else {
+        0
+    }
 }
 
 // A SHA-like round per word: four state words and twelve chained

@@ -265,14 +265,12 @@ runtime fn count_up(n: u64) → u64 {
 
 theorem count_up_runs(): count_up(4) = 8 { refl }
 
-// ---------------------------------------------------------------------------
-// Refused, each by its reason.
-
-// Not built yet: a loop nested in a branch of a `runtime fn`'s loop keeps
-// its facts for the code after it, but the outer loop's decrease, found by
-// the lifted function's `decreases` lowering, does not read them
-// (issues/loop-auto-decreases-and-monotonicity.md; a pure `fn` does).
-// expect-error: must decrease the measure
+// A loop nested in a branch of another, with no `decreases`: the inner
+// loop's run keeps `__startN <= i` and `i <= n` at its result, by theorems
+// over the run (`f#loopN_run#givenK`), which the outer loop's decrease
+// reads (issues/loop-nested-facts-on-lifted-run-path.md). The outer loop,
+// whose pass leaves at the inner loop's state or goes round, is still one
+// loop node.
 runtime fn scan_words(sp: u64, n: u64) → u64 {
     let mut i: u64 = 0;
     let mut count: u64 = 0;
@@ -289,3 +287,5 @@ runtime fn scan_words(sp: u64, n: u64) → u64 {
     }
     count
 }
+
+theorem scan_words_runs(): scan_words(2, 6) = 2 ∧ scan_words(9, 0) = 0 { ⟨refl, refl⟩ }

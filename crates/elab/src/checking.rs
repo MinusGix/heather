@@ -202,6 +202,87 @@ impl Checking<'_> {
         }))
     }
 
+    /// The closer `name` (`measure::CLOSER`) again where it was stuck with
+    /// squashed facts in scope (a loop's kept `__heldN_k: ∥i₀ <= i∥`,
+    /// issues/loop-nested-facts-on-lifted-run-path.md). At a squashed goal
+    /// (an induction hypothesis's premise) it is `bv_omega`, which releases
+    /// them itself; at any other, each decidable one is read through
+    /// `Squash::recover` and bound as a hypothesis, `(λ __rec_h … => closer)
+    /// (Squash::recover(h), …)`, and the closer runs again under them. `None`
+    /// where there is nothing to try, or it still fails (the closer's own
+    /// refusal stays the diagnosis).
+    fn closer_with_recovered(&self, cx: &Cx, name: &str, expected: &Type, lvl: &Level, span: Span) -> Option<Term> {
+        let v = |x: &str| Expr { kind: ExprKind::Var(x.to_string()), span };
+        let app = |head: Expr, args: Vec<Expr>| Expr { kind: ExprKind::App { head: Box::new(head), args, named: vec![], explicit: false, goal_oriented: false }, span };
+        let attempt = |e: &Expr| -> Option<Term> {
+            let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+            match self.elab_check(cx, e, expected, lvl) {
+                Ok(term) => Some(term),
+                Err(_) => {
+                    self.pass.warnings.borrow_mut().truncate(mark.0);
+                    self.attempt.goal_arena.rollback(mark.1);
+                    None
+                }
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        let aliased: Vec<String> = cx.aliases.iter().rev().map(|a| a.name.to_string()).collect();
+        let names: Vec<String> = aliased.into_iter().chain(cx.names.iter().rev().map(|n| n.to_string())).collect();
+        let mut squashed_facts = Vec::new();
+        for n in names {
+            if n.starts_with('#') || n.starts_with("__rec_") || n.starts_with("__unsq_") || !seen.insert(n.clone()) {
+                continue;
+            }
+            let Ok((_, ty, _)) = self.resolve_reading(cx, &n, span) else { continue };
+            if matches!(self.whnf(cx, &ty, span), Ok(Type::Squash { .. })) {
+                squashed_facts.push(n);
+            }
+        }
+        if squashed_facts.is_empty() || squashed_facts.iter().any(|n| cx.names.iter().any(|m| *m == format!("__rec_{n}"))) {
+            return None;
+        }
+        if matches!(self.whnf(cx, expected, span), Ok(Type::Squash { .. })) {
+            return attempt(&v("bv_omega"));
+        }
+        // Each recovered fact a binder of its own, outermost first: (dom,
+        // its level, the recovering term).
+        let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+        let mut inner = cx.clone();
+        let mut bound: Vec<(Type, Level, Term)> = Vec::new();
+        for n in squashed_facts {
+            // Only a fact that decides (a comparison of words or naturals).
+            let read = app(v("Squash::recover"), vec![v(&n)]);
+            let Ok((tm, ty, level)) = self.probe_unless(|| match self.elab_infer(&inner, &read) {
+                Ok(found) => (Ok(found), true),
+                Err(e) => (Err(e), false),
+            }) else {
+                continue;
+            };
+            inner.push(format!("__rec_{n}"), ty.clone(), level.clone());
+            bound.push((ty, level, tm));
+        }
+        if bound.is_empty() {
+            return None;
+        }
+        let k = bound.len() as u32;
+        let body = match self.elab_check(&inner, &v(name), &expected.shift_local(k), lvl) {
+            Ok(body) => body,
+            Err(_) => {
+                self.pass.warnings.borrow_mut().truncate(mark.0);
+                self.attempt.goal_arena.rollback(mark.1);
+                return None;
+            }
+        };
+        // `(λ __rec_h. body)(Squash::recover(h))`, innermost first.
+        let mut out = body;
+        for (j, (dom, level, value)) in bound.into_iter().enumerate().rev() {
+            let cod = expected.shift_local(j as u32 + 1);
+            let lam = Term::Lam { dom_level: level.clone(), cod_level: lvl.clone(), dom: Rc::new(dom.clone()), body: Rc::new(out) };
+            out = Term::App { fun: Rc::new(lam), dom_level: level, cod_level: lvl.clone(), dom: Rc::new(dom), cod: Rc::new(cod), arg: Rc::new(value) };
+        }
+        Some(out)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn check_condition_squashed(&self, cx: &Cx, e: &Expr, expected: &Type, prop: &Rc<Type>, level: &Level, lvl: &Level) -> R<Squashed> {
         if let ExprKind::App { head, .. } = &e.kind
@@ -1398,6 +1479,15 @@ impl Checking<'_> {
                     Ok(term) => return Ok(term),
                     Err(stuck) => stuck,
                 };
+                // A squashed fact in scope (`__heldN_k: ∥i₀ <= i∥`, what a
+                // loop keeps at its result) is read through
+                // `Squash::recover`, a decidable comparison's own proof, and
+                // the search runs again with it in scope: the goal here is
+                // no squash for it to be released into
+                // (issues/loop-nested-facts-on-lifted-run-path.md).
+                if let Some(term) = self.closer_with_recovered(cx, name, expected, lvl, e.span) {
+                    return Ok(term);
+                }
                 // A new measure that is an `if` (a `while` whose measure is
                 // assigned in each arm, a recursive call at `if c { a } else
                 // { b }`): the search sees the match as an atom. Split each
@@ -1434,9 +1524,10 @@ impl Checking<'_> {
             // `known`: a hypothesis, a side of a conjunction, then the
             // arithmetic searches (docs/language/when-design.md §5).
             ExprKind::Var(name)
-                if name == crate::tested::KNOWN
-                    && !self.shadowed(cx, name)
-                    && Constructors(self).ctor_here_expected(cx, name, expected).is_none() =>
+                if name == crate::tested::KNOWN_GENERATED
+                    || (name == crate::tested::KNOWN
+                        && !self.shadowed(cx, name)
+                        && Constructors(self).ctor_here_expected(cx, name, expected).is_none()) =>
             {
                 crate::tested::Tested(self).known(cx, expected, lvl, e.span)
             }
@@ -1860,6 +1951,9 @@ impl Checking<'_> {
             // synthesizes, but the method fallback may be checking-only
             // (`p.absurd()`), and routing it through inference would break it.
             ExprKind::Dot { .. } if let Some(call) = Inference(self.0).list_receiver(cx, e) => {
+                self.elab_check_skel_slots(cx, &call, expected, lvl, hint, skel, capture_slots)
+            }
+            ExprKind::Dot { .. } if let Some(call) = Inference(self.0).word_index(cx, e) => {
                 self.elab_check_skel_slots(cx, &call, expected, lvl, hint, skel, capture_slots)
             }
             ExprKind::Dot {
