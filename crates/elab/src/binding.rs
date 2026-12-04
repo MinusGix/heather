@@ -98,6 +98,16 @@ impl Bindings<'_> {
                      `CoTree<_>(E)` have one): in pure code, give the loop a measure, `while c decreases m { … }`"
                 .to_string(),
         };
+        // What kept its measure from being inferred
+        // (heather_syntax::loop_measure).
+        let why = match &call.kind {
+            ExprKind::App { args, .. } => args.get(1).and_then(heather_syntax::loop_measure::why_not_inferred),
+            _ => None,
+        };
+        let msg = match why {
+            Some(why) => format!("{msg}; no measure was inferred for it: {why}"),
+            None => msg,
+        };
         ElabError::Elab { msg, span: call.span }
     }
 

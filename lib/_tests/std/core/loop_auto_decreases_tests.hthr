@@ -1,0 +1,233 @@
+// Probes of a `while` with no `decreases` in pure code, its measure inferred
+// from its test and its passes, and of the facts a nested loop keeps for the
+// loop around it (issues/loop-auto-decreases-and-monotonicity.md,
+// docs/language/sequencing-surface-design.md §5.3.1;
+// crates/syntax/src/loop_measure.rs). Each shape over `Nat` and over a word,
+// the issue's nested scanner with and without written measures, and the
+// refusals where the loop need not stop. Tests, not library: nothing outside
+// lib/_tests imports this module (docs/test-value-audit.md §4.5).
+import logic; import bool; import nat; import option; import int; import omega; import bitvec; import bitvec_nat; import bitvec_omega; import list; import loop; import itree; import coitree; import coitree_eutt;
+
+// ---- `while i < n`, `i` rising: the measure `n - i` ((n - i).toNat()) ----
+
+fn up_nat(n: Nat) → Nat {
+    let mut i = 0;
+    let mut acc = 0;
+    while i < n { acc := acc + i; i := i + 1; }
+    acc
+}
+theorem up_nat_lit(): up_nat(4) = 6 { refl }
+theorem up_nat_zero(): up_nat(0) = 0 { refl }
+
+fn up_word(n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n { acc := acc + i; i := i + 1; }
+    acc
+}
+theorem up_word_lit(): up_word(4) = 6 { refl }
+
+// The bound a list's length, and a conjunct of the test.
+fn first_big(xs: List<Nat>) → Nat {
+    let mut i = 0;
+    while i < xs.len() && xs.nth(i).unwrap_or(0) <= 9 { i := i + 1; }
+    i
+}
+theorem first_big_lit(): first_big([1, 2, 30, 4]) = 2 { refl }
+theorem first_big_none(): first_big([1, 2]) = 2 { refl }
+
+// Over `Nat` a step of more than one still decreases `n - i`.
+fn by_two_nat(n: Nat) → Nat {
+    let mut i = 0;
+    while i < n { i := i + 2; }
+    i
+}
+theorem by_two_nat_lit(): by_two_nat(5) = 6 { refl }
+
+// ---- `while 0 < k`, `k` falling: the measure `k` (k.toNat()) ----
+
+fn down_nat(n: Nat) → Nat {
+    let mut k = n;
+    let mut steps = 0;
+    while 0 < k { k := k - 1; steps := steps + 1; }
+    steps
+}
+theorem down_nat_lit(): down_nat(3) = 3 { refl }
+
+fn down_word(n: u64) → u64 {
+    let mut k: u64 = n;
+    let mut steps: u64 = 0;
+    while 0 < k { k := k - 1; steps := steps + 1; }
+    steps
+}
+theorem down_word_lit(): down_word(3) = 3 { refl }
+
+// ---- `while lo < hi`, one side moved in each arm: `hi - lo` ----
+
+fn meet(lo0, hi0: u64) → u64 {
+    let mut lo: u64 = lo0;
+    let mut hi: u64 = hi0;
+    while lo < hi { if lo.eq_bit(5) { hi := hi - 1; } else { lo := lo + 1; } }
+    lo
+}
+theorem meet_lit(): meet(2, 9) = 5 { refl }
+theorem meet_empty(): meet(9, 2) = 9 { refl }
+
+// A `break` beside the step: a pass that leaves owes nothing.
+fn find(p: Nat → Bool, n: Nat) → Nat {
+    let mut i = 0;
+    while i < n { if p(i) { break; } i := i + 1; }
+    i
+}
+theorem find_lit(): find(λ k => k.same(3), 10) = 3 { refl }
+theorem find_none(): find(λ k => k.same(30), 10) = 10 { refl }
+
+// In a block over a carrier that iterates (`Partial`), a pure body whose
+// measure is inferred is a measured loop all the same, not the carrier's
+// (lib/_tests/std/itree/partial_fn_tests.hthr has the carrier's): it takes
+// no step of the carrier.
+fn count_measured(k: Nat) → Partial(Nat) {
+    let mut n = 0;
+    while n < k { n := n + 1 }
+    Pointed::ret(n)
+}
+theorem count_measured_3(): CoTree::after(Events::none(), 0, count_measured(3)) = ORet(3) { refl }
+
+// ---- A loop in a loop, both moving `i` (the issue's scanner) ----
+// The inner loop keeps `i₀ <= i` and `i <= n` for the outer one, whose
+// pass is then found to raise `i` within `n`: no fuel counter, no `on`.
+
+fn words(sp: u64 → Bool, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut count: u64 = 0;
+    while i < n {
+        if sp(i) { i := i + 1; }
+        else {
+            i := i + 1;
+            count := count + 1;
+            while i < n {
+                if sp(i) { break; }
+                i := i + 1;
+            }
+        }
+    }
+    count
+}
+theorem words_lit(): words(λ k => k.eq_bit(2) || k.eq_bit(4), 7) = 3 { refl }
+theorem words_none(): words(λ _ => True, 7) = 0 { refl }
+
+fn nat_words(sp: Nat → Bool, n: Nat) → Nat {
+    let mut i = 0;
+    let mut count = 0;
+    while i < n {
+        if sp(i) { i := i + 1; }
+        else {
+            i := i + 1;
+            count := count + 1;
+            while i < n {
+                if sp(i) { break; }
+                i := i + 1;
+            }
+        }
+    }
+    count
+}
+theorem nat_words_lit(): nat_words(λ k => k.same(2) || k.same(4), 7) = 3 { refl }
+
+// The same with the measures written, as the issue first had it: the
+// nested loop's facts reach a written measure too.
+fn lex(sp: u64 → Bool, al: u64 → Bool, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut count: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        if sp(i) { i := i + 1; }
+        else if al(i) {
+            i := i + 1;
+            count := count + 1;
+            while i < n decreases (n - i).toNat() {
+                if !al(i) { break; }
+                i := i + 1;
+            }
+        } else { i := i + 1; }
+    }
+    count
+}
+theorem lex_lit(): lex(λ k => k.eq_bit(0), λ k => !k.eq_bit(3), 7) = 2 { refl }
+
+// A nested loop not under a branch: its facts are in scope as they stand.
+fn runs(sp: Nat → Bool, n: Nat) → Nat {
+    let mut i = 0;
+    let mut count = 0;
+    while i < n {
+        i := i + 1;
+        count := count + 1;
+        while i < n && !sp(i) { i := i + 1; }
+    }
+    count
+}
+theorem runs_lit(): runs(λ k => k.same(3), 6) = 2 { refl }
+
+// Over `Nat` a nested loop that leaves the bound still raises `i`.
+fn past_nat(n: Nat, m: Nat) → Nat {
+    let mut i = 0;
+    while i < n {
+        i := i + 1;
+        while i < m { i := i + 1; }
+    }
+    i
+}
+theorem past_nat_lit(): past_nat(3, 5) = 5 { refl }
+
+// ---- Refusals: where the loop need not stop, and what was not inferred ----
+
+// No pass moves `i`.
+// expect-error: no measure was inferred for it: neither side of its `<` is a local the loop assigns
+fn stays(n: Nat) → Nat {
+    let mut i = 0;
+    let mut k = 0;
+    while i < n { k := k + 1; }
+    k
+}
+
+// `i` falls under `i < n`.
+// expect-error: no measure was inferred for it: `i` does not rise
+fn wrong_way(n: Nat) → Nat {
+    let mut i = 1;
+    while i < n { i := i - 1; }
+    i
+}
+
+// One arm leaves `i` where it was.
+// expect-error: no measure was inferred for it: `i` does not rise
+fn some_arm(n: Nat, c: Bool) → Nat {
+    let mut i = 0;
+    while i < n { if c { i := i + 1; } }
+    i
+}
+
+// No `<` to read.
+// expect-error: its condition compares nothing with `<`
+fn no_comparison(n: Nat) → Nat {
+    let mut i = 0;
+    while !i.same(n) { i := i + 1; }
+    i
+}
+
+// Over a word `i + 2` may pass `n` and wrap: the loop need not stop.
+// expect-error: may move `i` past it
+fn by_two(n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n { i := i + 2; }
+    i
+}
+
+// The nested loop runs `i` to `m`, past `n`: over a word `n - i` wraps.
+// expect-error: may move `i` past it
+fn past(n: u64, m: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n {
+        i := i + 1;
+        while i < m { i := i + 1; }
+    }
+    i
+}

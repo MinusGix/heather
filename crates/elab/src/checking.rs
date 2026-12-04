@@ -139,9 +139,24 @@ impl Checking<'_> {
         fn is_search(e: &Expr) -> bool {
             match &e.kind {
                 ExprKind::Var(v) => ARITHMETIC.contains(&v.as_str()),
-                ExprKind::Block(b) => b.stmts.iter().all(|s| matches!(s, heather_syntax::Stmt::Let { .. })) && is_search(&b.result),
+                ExprKind::Block(b) => {
+                    b.stmts.iter().all(|s| matches!(s, heather_syntax::Stmt::Let { .. }))
+                        && (is_search(&b.result) || closer_squashed(b))
+                }
                 _ => false,
             }
+        }
+        // A lifted loop's found fact or decrease, `{ let __found: P =
+        // <closer>; squash(__found) }` (`Lift::lift_while_loop`): the
+        // closer proves `P` unsquashed, so the facts in scope (an
+        // invariant's, one an inner loop keeps) are released around the
+        // whole block, whose result is the squash.
+        fn closer_squashed(b: &heather_syntax::Block) -> bool {
+            matches!(b.stmts.as_slice(), [heather_syntax::Stmt::Let { name, expr, .. }]
+                if name == "__found" && matches!(&expr.kind, ExprKind::Var(v) if v == crate::measure::CLOSER))
+                && matches!(&b.result.kind, ExprKind::App { head, args, .. }
+                    if matches!(&head.kind, ExprKind::Var(v) if v == "squash")
+                        && matches!(args.as_slice(), [Expr { kind: ExprKind::Var(a), .. }] if a == "__found"))
         }
         if !is_search(e) {
             return None;
@@ -1348,6 +1363,20 @@ impl Checking<'_> {
             // stays the diagnosis: it is what `Obligations::explain` rewords.
             ExprKind::Var(name) if name == crate::measure::CLOSER || name == crate::measure::CLOSER_LEAF => {
                 let tactic = |name: &str| Expr { kind: ExprKind::Var(name.into()), span: e.span };
+                // An implication (a loop's kept bound `i0 <= n → i <= n`,
+                // issues/loop-auto-decreases-and-monotonicity.md): its
+                // premise is introduced, and the closer runs at its
+                // conclusion with the premise a hypothesis.
+                if let Ok(Type::Pi { .. }) = self.whnf(cx, expected, e.span) {
+                    let intro = Expr {
+                        kind: ExprKind::Lam {
+                            binders: vec![heather_syntax::LamBinder { name: "__closer_h".into(), ty: None, implicit: false, span: e.span }],
+                            body: Box::new(tactic(name)),
+                        },
+                        span: e.span,
+                    };
+                    return self.elab_check(cx, &intro, expected, lvl);
+                }
                 let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
                 let stuck = match self.elab_measure_search(cx, expected, lvl, e.span) {
                     Ok(term) => return Ok(term),

@@ -253,5 +253,39 @@ runtime fn two_locals(i: u64) → u64 {
 
 theorem two_locals_runs(): two_locals(5) = 10 { refl }
 
+// With no `decreases`: the measure `(n - i).toNat()` inferred from the test
+// and the step (issues/loop-auto-decreases-and-monotonicity.md), and the
+// loop the library's `Loop::steps` as a written one is.
+runtime fn count_up(n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n { acc := acc + 2; i := i + 1; }
+    acc
+}
+
+theorem count_up_runs(): count_up(4) = 8 { refl }
+
 // ---------------------------------------------------------------------------
 // Refused, each by its reason.
+
+// Not built yet: a loop nested in a branch of a `runtime fn`'s loop keeps
+// its facts for the code after it, but the outer loop's decrease, found by
+// the lifted function's `decreases` lowering, does not read them
+// (issues/loop-auto-decreases-and-monotonicity.md; a pure `fn` does).
+// expect-error: must decrease the measure
+runtime fn scan_words(sp: u64, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut count: u64 = 0;
+    while i < n {
+        if i.eq_bit(sp) { i := i + 1; }
+        else {
+            i := i + 1;
+            count := count + 1;
+            while i < n {
+                if i.eq_bit(sp) { break; }
+                i := i + 1;
+            }
+        }
+    }
+    count
+}
