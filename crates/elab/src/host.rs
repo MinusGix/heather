@@ -2685,9 +2685,13 @@ impl Host<'_> {
         run.issue(0, Held::Type(goal.clone(), lvl.clone()));
         run.issue_quoted(quoted);
         self.issue_lets(cx, &mut run);
-        match self.drive(&mut run, speaker) {
+        // Restarts off for the run (`GoalArena::without_restarts`): a slot
+        // the tactic's deciders cannot have is inlined, so the declaration
+        // is not elaborated again, tactic and all, for want of one.
+        let arena = &self.attempt.goal_arena;
+        match arena.without_restarts(|| self.drive(&mut run, speaker)) {
             Ok(Ended::Result(e)) => {
-                let proof = match self.finish(&mut run, &e, cx, goal, lvl) {
+                let proof = match arena.without_restarts(|| self.finish(&mut run, &e, cx, goal, lvl)) {
                     Ok(proof) => proof,
                     Err(msg) => {
                         return match run.surface_error.take() {
