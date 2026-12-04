@@ -353,6 +353,40 @@ theorem induct_ex_mirror_size(e: Ex): e.mirror().size() = e.size() {
     by induct_grind()
 }
 
+// Nested recursive calls: the inner call's reduct at a constructor is
+// refolded to calls of the definition (`Neg(e).mirror()` to
+// `Neg(e.mirror())`), so the outer call meets a constructor and its own
+// reduct meets the hypothesis `e.mirror().mirror() = e`.
+theorem induct_ex_mirror_mirror(e: Ex): e.mirror().mirror() = e {
+    by induct_grind()
+}
+
+// Two recursive fields, two hypotheses, each call nested twice.
+fn Ex::swap_neg(e: Ex) → Ex {
+    match e {
+        Lit(n) => Lit(n),
+        Neg(x) => Neg(x.swap_neg()),
+        Add(a, b) => Add(b.swap_neg(), a.swap_neg()),
+    }
+}
+
+theorem induct_ex_swap_neg_twice(e: Ex): e.swap_neg().swap_neg() = e {
+    by induct_grind()
+}
+
+fn List::rev_each<A>(xs: List<A>, f: A → A) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(x, rest) => Cons(f(x), rest.rev_each(f)),
+    }
+}
+
+theorem induct_list_nested_rec<A>(f: A → A, xs: List<A>, inv: (a: A) → f(f(a)) = a):
+    xs.rev_each(f).rev_each(f) = xs
+{
+    by induct_grind()
+}
+
 // ===========================================================================
 // 9. Witnesses as holes: `Exists` and dependent records whose proof fields
 // mention their data fields get a hole per witness, solved by matching the
@@ -389,6 +423,21 @@ fn chain_step(f, g: Nat → Option<Nat>, a: Nat) → Option<Nat> {
 }
 
 theorem chain_from_step(f, g: Nat → Option<Nat>, a, c: Nat, h: chain_step(f, g, a) = Some(c)): Chain(f, g, a) {
+    by cs_grind()
+}
+
+// A domain invariant record as a field: no later field mentions `small`, so
+// it is an obligation (proved once `u` is solved), not a witness, although
+// its type is neither an equation nor a connective.
+record Small(v: Nat) { lt: v < 10 }
+
+record Found(f: Nat → Option<Nat>, a: Nat) {
+    u: Nat,
+    hu: f(a) = Some(u),
+    small: Small(u),
+}
+
+theorem found_from_context(f: Nat → Option<Nat>, a, b: Nat, h1: f(a) = Some(b), h2: b < 10): Found(f, a) {
     by cs_grind()
 }
 
