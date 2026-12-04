@@ -10629,12 +10629,15 @@ mod tests {
     }
 
     #[test]
-    fn double_eq_is_rejected_with_a_hint() {
-        // `==` is lexed but not grammatical; equality is `=`. The parser
-        // rejects it with a targeted message (C/Rust muscle memory).
-        let err = parse_file("theorem t(a: Nat, b: Nat): a == b { refl }").unwrap_err();
-        assert!(err.msg.contains("=="), "hint should mention `==`: {}", err.msg);
-        assert!(err.msg.contains('='), "hint should point at `=`: {}", err.msg);
+    fn double_eq_is_the_equation_on_the_relation_rung() {
+        // `a == b` is `a = b`, read tighter than `&&`/`||`.
+        assert!(matches!(body("a == b"), ExprKind::Eq(..)));
+        let either = body("a == b || c");
+        let (_, args, _) = as_call(&either);
+        assert!(format!("{:?}", args[0]).contains("decide_bit"), "{:?}", args[0]);
+        // Where only `=` belongs, it says so (C/Rust muscle memory).
+        let err = parse_file("theorem t(): 1 = 1 { calc { 1 == 1 := refl } }").unwrap_err();
+        assert!(err.msg.contains("`==`") && err.msg.contains("write `=`"), "{}", err.msg);
     }
 
     // -- goal holes (issues/goal-holes.md) ----------------------------------
