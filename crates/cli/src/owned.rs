@@ -978,7 +978,7 @@ mod tests {
         // `[1, why.., kinds.., frames..]`: place_why's guess, each function's
         // kind, then place_diag's frames (here a refusal followed into a loop).
         let said = refusal("f", &[1, 5, 1, 4, 1, 1, 0, 2, 0, 1, 0, 3, 1, 10, 7, 1, 1, 2, 1, 2, 2, 0], &names, 4096);
-        assert!(said.contains("in the function itself, at node 3: a call of function 1 (one of its loops): the loop is inlined there, and its own walk refused;\n  then in function 1, at node 2: a literal of a value with no layout"), "{said}");
+        assert!(said.contains("in the function itself, at node 3: a call of function 1 (one of its loops): the loop is inlined there, and its own walk refused;\n  then in function 1 (one of its loops), at node 2: a literal of a value with no layout"), "{said}");
         assert!(said.contains("its function 1: a loop or a callee, statement 2 is `Nat` arithmetic"), "{said}");
         let said = refusal("f", &[1, 5, 0, 1, 1, 1, 0, 1, 0, 0, 0, 8, 1, 0, 0], &names, 4096);
         assert!(said.contains("in the function itself, at node 0: parameter `n` is not placed"), "{said}");
