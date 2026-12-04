@@ -1,0 +1,376 @@
+// Where and why `place` (placement.hthr) refuses a program, read off the
+// placement walk itself (issues/place-structured-diagnostics.md).
+//
+// `place` answers `None` at its first refusal and says nothing of it.
+// `place_diag` walks a program as `place` does, function by function and
+// node by node, at the same environments and ids, and at each step calls
+// the very function `place` calls there (`Stmt::place`, `Test::place`,
+// `Leave::ret`, `share`, `Func::place_at`, `Routine::inline` …); where one
+// answers `None` it names the step and, where `place` takes it apart,
+// which of its checks refused. A call of a loop is followed into the loop
+// (placed where it is called, `place_how`): its own walk is the next frame.
+// So the report cannot drift from `place`: it is `place`'s walk, with
+// every `None` given an address. It is a diagnosis, untrusted: nothing is
+// proved of it, `place` alone decides, and a program `place` places has no
+// report (`place_diag_tests.hthr` pins both).
+//
+// The answer, `[]` where `place` places the program, else frames of six
+// numbers `[function, at, reason, a, b, c]`, outermost first: `function`
+// the function's index in the program (`0` the `owned fn` itself, then its
+// loops and callees) and `at` its node, counted from 0 over its body in
+// order (`body_size`'s count: each statement, each `if`'s test, each
+// leaf; an arm's nodes after its test, what follows a join after both
+// arms). Every frame but the last is a call of a loop that `place` refused
+// to inline (reason 1, `b` = 7); the last is the refusal:
+//
+// - reason 1, a statement `place` refused: `a` its kind (1 `Op`, 2 `Lit`,
+//   3 `Read`, 4 `Write`, 5 `Back`, 6 `Len`, 7 `View`, 8 `Take`, 9
+//   `Fresh`, 10 `Call`, 11 `Death`, 12 `Sys`), `b` the check:
+//   - for any but a call: 1 a variable it reads is not bound here, 2 a
+//     value with no layout or of the wrong code (a `Nat` word, a sequence
+//     read whole, a place whose steps are not laid out), 3 a world
+//     statement whose words are not `u64`s or whose buffer is not bytes;
+//   - for a call (`c` the callee): 1 a primitive or past the program, 2
+//     its arguments do not fit its parameters (an argument unbound, of
+//     another code, or an object taken), 3 its results have no slots, 4
+//     its written arguments have no slots, 5 it binds another count of
+//     values than its results and written words, 6 a loop nested deeper
+//     than `place` inlines, 7 the loop's own walk refused (the next frame
+//     says where), 8 the loop's routine is not the shape inlining takes,
+//     9 its parameters, zeros or results are not the ids inlining takes
+//     (`inlines`), 10 its outputs do not route to the call's results
+//     (`outs_ok`).
+// - reason 2, an `if`'s test: a word it compares is unbound or not a
+//   fixed-width word, or the two differ.
+// - reason 3, a `Ret`: `a` = 1 a value unbound, 2 the values' codes are
+//   not the function's answers', 3 the answer is not copied out.
+// - reason 4, a `Jump`: `a` = 1 a value unbound, 2 the codes are not the
+//   parameters', 3 the loop's next state is not copied in (a jump from a
+//   function that is not a loop).
+// - reason 5, a `Yield`: `a` = 1 no join to yield to, 2 a value unbound,
+//   3 the second arm yields other codes than the first.
+// - reason 6, a join: `a` = 1 an arm left no frame, 2 an arm left the
+//   other kind of frame, 3 neither arm yielded.
+// - reason 7: the walk ran out of fuel.
+// - reason 8, a parameter `place` does not take: `a` its index (an object
+//   taken by `move`).
+// - reason 9, the function's slots: `a` = 1 its parameters, 2 its answer,
+//   3 a loop's zero results, 4 their zero code, 5 a loop's pass
+//   parameters, 6 its results, 7 its next state, 8 its outputs, 9 the
+//   answer's positions among the outputs.
+// - reason 0: the walk found nothing `place` refused, though `place`
+//   refused the function: a gap of this walk.
+import logic;
+import bool;
+import pair;
+import nat;
+import option;
+import list;
+import bitvec;
+import shape;
+import body::{Var, Place, Mode, Prim, SysOp, Stmt, Test, Body, PMode, Origin, Result, Sig, Func, Param};
+import bytes_level;
+import placement;
+
+// How `place` places the program's functions: their signatures, the calls
+// it refuses (`prim_or_past`) and how deep it inlines loops from here.
+record DCx { fs: List<Func>, prim: Nat → Bool, depth: Nat }
+
+fn DCx::cx(self d: DCx, tys: Nat → Type, strs: Strs(tys)) → PCx(tys) {
+    PCx(strs, sigs_at(d.fs), d.prim, place_how(tys, strs, d.prim, d.fs, d.depth))
+}
+
+// `place_go`'s frames, a copied join's rest with where its nodes start.
+inductive DFrame { DCopy(rest: body::Body, env: PEnv, at: Nat), DShare(env: PEnv, outs: Option<List<PSlot>>) }
+
+record DOk { code: bytes_level::Body, next: Nat, frames: List<DFrame> }
+
+// A step of the walk: placed as `place` places it, refused with the
+// frames that say where and why, or refused at a call of a loop whose own
+// walk refused (`func_why` follows it: loop `g` placed from `base`,
+// inlining `depth` deep).
+inductive Diag { DPlaced(o: DOk), DRefused(why: List<Nat>), DFollow(why: List<Nat>, g: Nat, base: Nat, depth: Nat) }
+
+fn Diag::then(self o: Diag, k: DOk → Diag) → Diag {
+    match o { DPlaced(x) => k(x), DRefused(w) => DRefused(w), DFollow(w, g, b, d) => DFollow(w, g, b, d) }
+}
+
+fn frame6(f, at, reason, a, b, c: Nat) → List<Nat> { [f, at, reason, a, b, c] }
+
+fn stmt_kind(st: Stmt) → Nat {
+    match st {
+        Op(_, _, _) => 1, Stmt::Lit(_, _) => 2, Stmt::Read(_) => 3, Stmt::Write(_, _) => 4, Stmt::Back(_, _) => 5, Stmt::Len(_, _) => 6,
+        View(_, _) => 7, Take(_) => 8, Stmt::Fresh(_, _, _) => 9, Stmt::Call(_, _, _) => 10, Death(_) => 11, Stmt::Sys(_) => 12,
+    }
+}
+
+fn bound_all(e: PEnv, xs: List<Var>) → Bool { xs.all_bit(λ x => e.get(x).is_some()) }
+
+fn place_vars(p: Place) → List<Var> { [p.root] }
+
+fn sys_vars(op: SysOp) → List<Var> { match op { SRead(fd, buf, n) => [fd, buf, n], SWrite(fd, buf, n) => [fd, buf, n], SExit(st) => [st] } }
+
+// The variables a statement reads, for "unbound".
+fn stmt_vars(st: Stmt) → List<Var> {
+    match st {
+        Op(_, a, b) => [a, b], Stmt::Lit(_, _) => Nil, Stmt::Read(p) => place_vars(p), Stmt::Write(p, v) => Cons(v, place_vars(p)),
+        Stmt::Back(p, v) => Cons(v, place_vars(p)), Stmt::Len(p, _) => place_vars(p), View(p, _) => place_vars(p), Take(p) => place_vars(p),
+        Stmt::Fresh(_, _, _) => Nil, Stmt::Call(_, xs, _) => xs, Death(_) => Nil, Stmt::Sys(op) => sys_vars(op),
+    }
+}
+
+// Which of `inline_body`'s checks refused (`b` = 8, 9 or 10 of a call).
+fn inline_why(params: List<Typed>, body: bytes_level::Body, res, passed, rets: List<Typed>, next: Nat) → Nat {
+    match body {
+        bytes_level::Seq(first, second) => match first {
+            Leaf(zs) => match second {
+                bytes_level::Loop(ins, lps, inner, _, _, outs) => match zero_ids(zs) {
+                    None => 8,
+                    Some(zn) => match inlines(params, zn, ins, outs, passed, rets, next) {
+                        False => 9,
+                        True => {
+                            let base = body_past(past_ids(next, lps), inner);
+                            let o = outs_into(outs, res, rets, base + zn.len());
+                            match outs_ok(outs, res, rets, o.fst, next) { False => 10, True => 8 }
+                        },
+                    },
+                },
+                _ => 8,
+            },
+            _ => 8,
+        },
+        _ => 8,
+    }
+}
+
+// Why `Stmt::place` refused `st` at node `at` of function `me`: its frame,
+// and for a call of a loop whose own walk refused, the loop to follow.
+fn stmt_why(st: Stmt, tys: Nat → Type, strs: Strs(tys), d: DCx, me, at: Nat, e: PEnv, next: Nat) → Diag {
+    let cx = d.cx(tys, strs);
+    let k = stmt_kind(st);
+    match st {
+        Stmt::Call(g, args, n) => match cx.prim(g) {
+            True => DRefused(frame6(me, at, 1, k, 1, g)),
+            False => {
+                let sg = cx.sigs(g);
+                match e.call_args(sg.params, args) {
+                    None => DRefused(frame6(me, at, 1, k, 2, g)),
+                    Some(passed) => match Result::slots(tys, strs, sg.results, next) {
+                        None => DRefused(frame6(me, at, 1, k, 3, g)),
+                        Some(rs) => match e.written_slots(sg.params, args, sg.written(), rs.snd) {
+                            None => DRefused(frame6(me, at, 1, k, 4, g)),
+                            Some(ws) => match n.same(rs.fst.len() + ws.fst.len()) {
+                                False => DRefused(frame6(me, at, 1, k, 5, g)),
+                                True => match body_jumps((func_at(d.fs, g)).body) {
+                                    False => DRefused(frame6(me, at, 0, 0, 0, 0)),
+                                    True => match d.depth {
+                                        Zero => DRefused(frame6(me, at, 1, k, 6, g)),
+                                        Succ(d0) => {
+                                            let inner = DCx(d.fs, d.prim, d0);
+                                            let callee = func_at(d.fs, g);
+                                            let rets = PSlot::returned(rs.fst, ws.fst);
+                                            match callee.place_at(tys, inner.cx(tys, strs), ws.snd) {
+                                                None => DFollow(frame6(me, at, 1, k, 7, g), g, ws.snd, d0),
+                                                Some(r) => DRefused(frame6(me, at, 1, k, inline_why(r.parameters, r.body, r.results, passed, rets, ws.snd), g)),
+                                            }
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                }
+            },
+        },
+        _ => match bound_all(e, stmt_vars(st)) {
+            False => DRefused(frame6(me, at, 1, k, 1, 0)),
+            True => match st { Stmt::Sys(_) => DRefused(frame6(me, at, 1, k, 3, 0)), _ => DRefused(frame6(me, at, 1, k, 2, 0)) },
+        },
+    }
+}
+
+// `place_go`, step for step, at node `at` of function `me`.
+fn diag_go(fuel: Nat, b: body::Body, tys: Nat → Type, strs: Strs(tys), d: DCx, me: Nat, sig: Sig, tail: Leave, frames: List<DFrame>, e: PEnv, next, at: Nat) → Diag {
+    let cx = d.cx(tys, strs);
+    match fuel {
+        Zero => DRefused(frame6(me, at, 7, 0, 0, 0)),
+        Succ(f) => match b {
+            Ret(rs) => match e.gets(rs) {
+                None => DRefused(frame6(me, at, 3, 1, 0, 0)),
+                Some(ss) => match shapes_same(PSlot::codes(ss), placement::Sig::ret_codes(sig)) {
+                    False => DRefused(frame6(me, at, 3, 2, 0, 0)),
+                    True => match tail.ret(ret_values(ss, sig.results.len()), PSlot::ids_of(e.vars.take(e.na)), next) {
+                        None => DRefused(frame6(me, at, 3, 3, 0, 0)),
+                        Some(c) => DPlaced(DOk(c, next + 1, frames)),
+                    },
+                },
+            },
+            Jump(xs) => match e.gets(xs) {
+                None => DRefused(frame6(me, at, 4, 1, 0, 0)),
+                Some(ss) => match shapes_same(PSlot::codes(ss), sig.params.map(λ p => p.code)) {
+                    False => DRefused(frame6(me, at, 4, 2, 0, 0)),
+                    True => match tail.jump(PSlot::ids_of(ss), next) {
+                        None => DRefused(frame6(me, at, 4, 3, 0, 0)),
+                        Some(c) => DPlaced(DOk(c, next + 1, frames)),
+                    },
+                },
+            },
+            Yield(os) => match frames {
+                Nil => DRefused(frame6(me, at, 5, 1, 0, 0)),
+                Cons(fr, outer) => match e.gets(os) {
+                    None => DRefused(frame6(me, at, 5, 2, 0, 0)),
+                    Some(ss) => match fr {
+                        DCopy(rest, env, rat) => (diag_go(f, rest, tys, strs, d, me, sig, tail, outer, env.push_all(ss), next, rat))
+                            .then(λ r => DPlaced(DOk(r.code, r.next, Cons(fr, r.frames)))),
+                        DShare(env, outs) => match share(tys, strs, outs, ss, next) {
+                            None => DRefused(frame6(me, at, 5, 3, 0, 0)),
+                            Some(sh) => DPlaced(DOk(sh.fst, sh.snd.snd, Cons(DShare(env, Some(sh.snd.fst)), outer))),
+                        },
+                    },
+                },
+            },
+            Do(s, rest) => match s.place(tys, cx, e, next) {
+                None => stmt_why(s, tys, strs, d, me, at, e, next),
+                Some(o) => (diag_go(f, rest, tys, strs, d, me, sig, tail, frames, o.env, o.next, at + 1))
+                    .then(λ r => DPlaced(DOk(bytes_level::Seq(o.code, r.code), r.next, r.frames))),
+            },
+            Join(t, yes, no, rest) => match t.place(e, next) {
+                None => DRefused(frame6(me, at, 2, 0, 0, 0)),
+                Some(tested) => {
+                    let branch = λ (y: bytes_level::Body) (n: bytes_level::Body) => bytes_level::Seq(leaf(tested.fst), match tested.snd { False => Branch(next, y, n), True => Branch(next, n, y) });
+                    let ny = at + 1;
+                    let nn = ny + body_size(yes);
+                    let nr = nn + body_size(no);
+                    match body_exits(yes) || body_exits(no) {
+                        // An arm leaves: what follows is copied into each arm.
+                        True => (diag_go(f, yes, tys, strs, d, me, sig, tail, Cons(DCopy(rest, e, nr), frames), e, next + 1, ny)).then(λ y => match y.frames {
+                            Nil => DRefused(frame6(me, at, 6, 1, 0, 0)),
+                            Cons(_, fy) => (diag_go(f, no, tys, strs, d, me, sig, tail, Cons(DCopy(rest, e, nr), fy), e, y.next, nn)).then(λ n => match n.frames {
+                                Nil => DRefused(frame6(me, at, 6, 1, 0, 0)),
+                                Cons(_, fn2) => DPlaced(DOk(branch(y.code, n.code), n.next, fn2)),
+                            }),
+                        }),
+                        // Both arms yield: the outputs at one set of ids.
+                        False => (diag_go(f, yes, tys, strs, d, me, sig, tail, Cons(DShare(e, None), frames), e, next + 1, ny)).then(λ y => match y.frames {
+                            Nil => DRefused(frame6(me, at, 6, 1, 0, 0)),
+                            Cons(fry, fy) => match fry {
+                                DCopy(_, _, _) => DRefused(frame6(me, at, 6, 2, 0, 0)),
+                                DShare(_, oy) => (diag_go(f, no, tys, strs, d, me, sig, tail, Cons(DShare(e, oy), fy), e, y.next, nn)).then(λ n => match n.frames {
+                                    Nil => DRefused(frame6(me, at, 6, 1, 0, 0)),
+                                    Cons(frn, fn2) => match frn {
+                                        DCopy(_, _, _) => DRefused(frame6(me, at, 6, 2, 0, 0)),
+                                        DShare(_, on) => match on {
+                                            None => DRefused(frame6(me, at, 6, 3, 0, 0)),
+                                            Some(outs) => (diag_go(f, rest, tys, strs, d, me, sig, tail, fn2, e.push_all(outs), n.next, nr))
+                                                .then(λ r => DPlaced(DOk(bytes_level::Seq(branch(y.code, n.code), r.code), r.next, r.frames))),
+                                        },
+                                    },
+                                }),
+                            },
+                        }),
+                    }
+                },
+            },
+        },
+    }
+}
+
+fn param_why(ps: List<Param>, i: Nat) → Option<Nat> {
+    match ps { Nil => None, Cons(p, rest) => match p.placed() { False => Some(i), True => param_why(rest, i + 1) } }
+}
+
+// `Func::place_at`, step for step: why function `me` (`f`) is not placed
+// from `base`, or nothing where it is.
+fn func_why(fuel: Nat, f: Func, tys: Nat → Type, strs: Strs(tys), d: DCx, me, base: Nat) → List<Nat> {
+    let walk = body_size(f.body) * body_size(f.body) + 1;
+    match fuel {
+        Zero => frame6(me, 0, 7, 0, 0, 0),
+        Succ(fu) => match param_why(f.sig.params, 0) {
+            Some(i) => frame6(me, 0, 8, i, 0, 0),
+            None => match PSlot::many(tys, strs, f.sig.params, base) {
+                None => frame6(me, 0, 9, 1, 0, 0),
+                Some(ps) => match PSlot::fresh_all(tys, strs, f.sig.placed_codes(), ps.snd) {
+                    None => frame6(me, 0, 9, 2, 0, 0),
+                    Some(rs) => match body_jumps(f.body) {
+                        False => match diag_go(walk, f.body, tys, strs, d, me, f.sig, TRet(rs.ids), Nil, PEnv(f.sig.params.len(), ps.fst), rs.next, 0) {
+                            DPlaced(_) => Nil,
+                            DRefused(w) => w,
+                            // The loop called there, its own walk next.
+                            DFollow(w, g, b, dd) => w ++ match func_why(fu, func_at(d.fs, g), tys, strs, DCx(d.fs, d.prim, dd), g, b) {
+                                Nil => frame6(g, 0, 0, 0, 0, 0),
+                                Cons(x, xs) => Cons(x, xs),
+                            },
+                        },
+                        True => {
+                            let kept: Option<List<Nat>> = match rets_args(f.body, f.sig.results.len()) {
+                                Some(o) => match f.sig.placed_codes().len().same(f.sig.results.len()) { True => o, False => None },
+                                None => None,
+                            };
+                            let rcodes = match kept { Some(_) => Nil, None => f.sig.placed_codes() };
+                            match PSlot::fresh_all(tys, strs, rcodes, ps.snd) {
+                                None => frame6(me, 0, 9, 3, 0, 0),
+                                Some(zr) => match zeros(zr.ids) {
+                                    None => frame6(me, 0, 9, 4, 0, 0),
+                                    Some(_) => match PSlot::many(tys, strs, f.sig.params, zr.next) {
+                                        None => frame6(me, 0, 9, 5, 0, 0),
+                                        Some(qs) => match PSlot::fresh_all(tys, strs, rcodes, qs.snd) {
+                                            None => frame6(me, 0, 9, 6, 0, 0),
+                                            Some(qr) => match PSlot::fresh_all(tys, strs, f.sig.params.map(λ p => p.code) ++ rcodes, qr.next) {
+                                                None => frame6(me, 0, 9, 7, 0, 0),
+                                                Some(nx) => match PSlot::many(tys, strs, f.sig.params, nx.next + 3) {
+                                                    None => frame6(me, 0, 9, 8, 0, 0),
+                                                    Some(op) => match PSlot::fresh_all(tys, strs, rcodes, op.snd) {
+                                                        None => frame6(me, 0, 9, 8, 0, 0),
+                                                        Some(orr) => {
+                                                            let answer = match kept { Some(ks) => PSlot::at(op.fst, ks), None => Some(orr.ids) };
+                                                            let tail = TLoop(PSlot::ids_of(qs.fst), qr.ids, nx.ids, nx.next);
+                                                            match answer {
+                                                                None => frame6(me, 0, 9, 9, 0, 0),
+                                                                Some(_) => match diag_go(walk, f.body, tys, strs, d, me, f.sig, tail, Nil, PEnv(f.sig.params.len(), qs.fst), orr.next, 0) {
+                            DPlaced(_) => Nil,
+                            DRefused(w) => w,
+                            // The loop called there, its own walk next.
+                            DFollow(w, g, b, dd) => w ++ match func_why(fu, func_at(d.fs, g), tys, strs, DCx(d.fs, d.prim, dd), g, b) {
+                                Nil => frame6(g, 0, 0, 0, 0, 0),
+                                Cons(x, xs) => Cons(x, xs),
+                            },
+                        },
+                                                            }
+                                                        },
+                                                    },
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            }
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
+fn place_diag_go(tys: Nat → Type, strs: Strs(tys), d: DCx, fs: List<Func>, i: Nat) → List<Nat> {
+    match fs {
+        Nil => Nil,
+        Cons(f, rest) => match body_jumps(f.body) {
+            True => place_diag_go(tys, strs, d, rest, i + 1),
+            False => match f.place(tys, d.cx(tys, strs)) {
+                Some(_) => place_diag_go(tys, strs, d, rest, i + 1),
+                None => match func_why(d.fs.len() + 1, f, tys, strs, d, i, 0) {
+                    Nil => frame6(i, 0, 0, 0, 0, 0),
+                    Cons(w, ws) => Cons(w, ws),
+                },
+            },
+        },
+    }
+}
+
+// Where and why `place` refuses `fs` (as `place` takes it, `place_cx`):
+// `[]` where every function is placed, else the frames.
+fn place_diag(tys: Nat → Type, strs: Strs(tys), prim: Nat → Bool, fs: List<Func>) → List<Nat> {
+    let d = DCx(fs, prim_or_past(prim, fs.len()), fs.len());
+    place_diag_go(tys, strs, d, fs, 0)
+}

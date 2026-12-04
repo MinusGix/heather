@@ -328,3 +328,55 @@ theorem squash_bind_assoc<A, B, C>(q: ∥A∥, f: A → ∥B∥, g: B → ∥C�
 theorem cong_args<A, B, C>(f: A → B → C, {a1, a2: A}, {b1, b2: B}, ea: a1 = a2, eb: b1 = b2): f(a1, b1) = f(a2, b2) {
     j(ea, λ x _ => f(a1, b1) = f(x, b2), j(eb, λ y _ => f(a1, b1) = f(a1, y), refl))
 }
+
+// ---------------------------------------------------------------------------
+// The lemmas a tactic's certificate cites (`grind`'s and the blackboard's
+// congruence closure, `docs/tactics/grind-design.md`): each a small fact
+// about `=`, here rather than in the tactic's own module so that a proof the
+// tactic returns typechecks where only `logic` is imported. A module that
+// imports a tactic for its `by`s only (`import grind for tactics;`) checks
+// the returned term in its own world, which holds these and not the tactic
+// (issues/tactic-only-imports.md).
+
+// Congruence of an application in both places, in the function alone, and
+// in a dependent function alone. (`cong`, the prelude's, is the argument
+// alone.)
+theorem eq_congr<A, B>({f: A → B}, {g: A → B}, {a: A}, {b: A}, hf: f = g, ha: a = b): f(a) = g(b) {
+    j(hf, λ h q => f(a) = h(b), j(ha, λ y q => f(a) = f(y), refl))
+}
+
+theorem eq_congr_fun<A, B>({f: A → B}, {g: A → B}, {a: A}, hf: f = g): f(a) = g(a) {
+    j(hf, λ h q => f(a) = h(a), refl)
+}
+
+theorem eq_congr_dep<A>({B: A → Type}, {f: (a: A) → B(a)}, {g: (a: A) → B(a)}, {a: A}, hf: f = g): f(a) = g(a) {
+    j(hf, λ h q => f(a) = h(a), refl)
+}
+
+// An equation from a contradiction, its sides given.
+theorem eq_of_false<A>(x: A, y: A, h: False): x = y { false_elim(h) }
+
+// `Nat`'s successor as a function, which a congruence certificate applies
+// where the goal has `Succ(n)`; and the successor's injectivity, at `Succ`
+// as a certificate reads it.
+fn eq_succ_fn(n: Nat) → Nat { Succ(n) }
+
+theorem eq_succ_inj(n: Nat, m: Nat, h: Succ(n) = Succ(m)): n = m {
+    j(h, λ k _ => n = match k { Zero => n, Succ(p) => p }, refl)
+}
+
+// An equation the kernel checks by computation, its two sides spelled out:
+// how a certificate joins a term to the form it computes to.
+theorem eq_defn<A>(x: A, y: A, h: x = y): x = y { h }
+
+// Reflexivity at an implicit point.
+theorem eq_rfl<A>({x: A}): x = x { refl }
+
+// Transport along an equation, either way round.
+theorem eq_subst_l<A>({a, b: A}, P: A → Type, eq: a = b, pb: P(b)): P(a) {
+    j(sym(eq), λ x _ => P(x), pb)
+}
+
+theorem eq_subst_r<A>({a, b: A}, P: A → Type, eq: a = b, pa: P(a)): P(b) {
+    j(eq, λ x _ => P(x), pa)
+}

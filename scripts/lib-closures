@@ -52,7 +52,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MARK = re.compile(r"^\s*// lib-closure:\s*(.*?)\s*$")
 # `import m;`, and `export m::{…};` and `export import m;`, which import `m` too.
-IMPORT = re.compile(r"^(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
+# `import m for tactics;` too: the module is built before its importer
+# (issues/tactic-only-imports.md), so a list that elaborates the importer holds it.
+IMPORT = re.compile(r"^(?:(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:for\s+tactics\s*)?;|export\s+([A-Za-z_][A-Za-z0-9_]*)\s*::)", re.M)
 # A path's first segment, `m` of `m::x`, that no `.` or `::` precedes: the
 # loader loads module `m` for it without an import (modules-design §3.8,
 # `heather_syntax::written_paths`). Read after comments and strings are blanked.

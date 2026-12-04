@@ -1,6 +1,6 @@
 ---
 title: ASCII `!=` as a spelling of `≠`
-status: open
+status: closed
 labels: [language,surface,lexer,ergonomics]
 area: language
 milestone: [lang-sequencing]
@@ -38,3 +38,7 @@ to it:
 
 `a != b` lexes as `Ne` in both lexers, parses as `¬(a = b)`, and the
 scanner gates and probes agree.
+
+## Log
+
+- 2026-12-04: Landed: `"!="` is a second spelling of `KIND_NE` in `TOKEN_KINDS`; the scanner's `BANG` state goes to `DONE_NE` on `=`. The refusal reason `BangEq` is gone and the reasons after it renumbered (codes 2..=23, `FAIL_*` states `0x0202..0x1702`) rather than keeping a retired, exempted code. Rust lexer's `two == "!="` refusal removed (the fixed-token table cuts it via the generated `ScanKind::spelled_at`). `scripts/linked` regenerated `kinds.rs`, `scan_token.s`, `scan_tokens.s`; `scripts/lexer-probes` rewrote `lexer_probe_20` (`a != b` is now `Ident Ne Ident`). Tree-sitter relation lists and both highlight queries spell `!=`; the book's syntax index says `!=` is `≠`'s ASCII spelling. Tests: parser (`a != b`/`a!=b` parse as `Not(Eq ..)`), lexer kinds (`!=` and `≠` lex alike, `!x` still `Bang`), `cuts_not_equal` in lexer_kinds_tests. Also fixed in passing: `compile-x86`'s daemon fast path forwarded `--limits` to the daemon, which refused it (so `scripts/linked` failed whenever a daemon was up); it now runs locally as `check` does.

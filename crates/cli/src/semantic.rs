@@ -1065,11 +1065,15 @@ impl SemanticSession {
             .filter(|m| self.done.contains_key(*m))
             .cloned()
             .collect();
+        let tactics = self.split_tactics(module, &mut imports);
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
+        let wide = self.tactic_world(&imports, &tactics, &canon);
         let source_len = module.src.len();
-        if let Some(failed) = canon.order.iter().find(|m| self.done[*m].failed).cloned() {
+        if let Some(failed) =
+            canon.order.iter().chain(wide.iter().flat_map(|w| w.order.iter())).find(|m| self.done[*m].failed).cloned()
+        {
             self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
             return Some(ModuleOutcome {
                 errors: vec![ElabError::Elab {
@@ -1087,9 +1091,8 @@ impl SemanticSession {
                 notices: Vec::new(),
             });
         }
-        let dependencies =
-            ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
-        let key = ModuleCacheKey::for_source_hash(&module.name, src_hash, &dependencies, lint_profile);
+        let keyed = self.key_dependencies(&canon, wide.as_ref());
+        let key = ModuleCacheKey::for_source_hash(&module.name, src_hash, &keyed, lint_profile);
         let outcome = self.try_hot_hit_flags(
             review_lints,
             meaning_check,
@@ -1131,11 +1134,14 @@ impl SemanticSession {
                 .filter(|m| self.done.contains_key(m))
                 .collect(),
         };
+        let tactics = self.split_tactics(module, &mut imports);
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
+        let wide = self.tactic_world(&imports, &tactics, &canon);
         let source_len = module.src.len();
-        let failed_import = canon.order.iter().find(|m| self.done[*m].failed).cloned();
+        let failed_import =
+            canon.order.iter().chain(wide.iter().flat_map(|w| w.order.iter())).find(|m| self.done[*m].failed).cloned();
         if let Some(failed) = failed_import {
             self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
             return ModuleOutcome {
@@ -1156,11 +1162,13 @@ impl SemanticSession {
         }
         let dependencies =
             ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
+        let keyed = self.key_dependencies(&canon, wide.as_ref());
         let key = match src_hash {
-            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &dependencies, lint_profile),
-            None => ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile),
+            Some(hash) => ModuleCacheKey::for_source_hash(&module.name, hash, &keyed, lint_profile),
+            None => ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile),
         };
-        let in_place = self.process_world
+        let in_place = wide.is_none()
+            && self.process_world
             && self.process.len() == canon.order.len()
             && self.process.iter().zip(canon.order.iter()).all(|((n, _), m)| n == m);
 
@@ -1194,7 +1202,23 @@ impl SemanticSession {
         let source = SourceKey::for_source(&module.name, &module.src, lint_profile);
 
         let start = elab.psi().bindings.len();
-        let (outcome, delta, state) = if in_place {
+        let (outcome, delta, state) = if let Some(wide) = &wide {
+            match self.check_over_tactic_world(elab, module, lint_profile, key, dependencies, &canon, wide) {
+                Ok(checked) => checked,
+                Err(why) => {
+                    self.done.insert(module.name.clone(), Finished::failed(imports, canon, source_len));
+                    return ModuleOutcome {
+                        errors: vec![ElabError::Elab { msg: why, span: heather_syntax::Span { start: 0, end: 0 } }],
+                        warnings: Vec::new(),
+                        replayed: false,
+                        replayed_items: 0,
+                        forced_items: 0,
+                        expected_refusals: 0,
+                        notices: Vec::new(),
+                    };
+                }
+            }
+        } else if in_place {
             let (outcome, delta) = self.check_in(elab, module, lint_profile, key, source, dependencies, &canon);
             let state = delta.as_ref().map(|_| elab.semantic_image());
             (outcome, delta, state)
@@ -1295,6 +1319,9 @@ impl SemanticSession {
     ) -> ParallelPlan {
         if self.process_world
             || !self.only.is_empty()
+            // A module with tactic-only imports is elaborated over a world
+            // wider than its own and moved back (`check_over_tactic_world`).
+            || !tactic_imports(&module.src).is_empty()
             || (self.images_usable
                 && (self.freshness != ImageFreshness::Exact
                     || self.audit.is_some()
@@ -1459,6 +1486,13 @@ impl SemanticSession {
         done.outcome
     }
 
+    /// The canonical world `module` was checked over and its importers
+    /// build on (`docs/infrastructure/module-dag-design.md` §2), without the module;
+    /// `None` for a module the session has not finished.
+    pub fn world_of(&self, module: &str) -> Option<Vec<String>> {
+        self.done.get(module).map(|f| f.canon.order.to_vec())
+    }
+
     /// Whether `module` was refused only because a module of its import
     /// closure did not check: its one error restates that module's, which a
     /// caller reporting every module has already shown.
@@ -1472,21 +1506,237 @@ impl SemanticSession {
     pub fn built_elsewhere(&self, module: &Module, imports: &[String], lint_profile: LintProfile) -> bool {
         let Some(images) = self.images.as_ref().filter(|_| self.images_usable) else { return false };
         let mut imports: Vec<String> = imports.iter().filter(|m| self.done.contains_key(*m)).cloned().collect();
+        let tactics = self.split_tactics(module, &mut imports);
         imports.sort();
         imports.dedup();
         let canon = self.canon_of(&imports);
-        if canon.order.iter().any(|m| self.done[m].failed) {
+        let wide = self.tactic_world(&imports, &tactics, &canon);
+        if canon.order.iter().chain(wide.iter().flat_map(|w| w.order.iter())).any(|m| self.done[m].failed) {
             return false;
         }
-        let dependencies =
-            ModuleDependencyIdentity::new(canon.order.iter().map(|m| self.done[m].identity).collect());
-        images.being_built(ModuleCacheKey::for_source(&module.name, &module.src, &dependencies, lint_profile))
+        let keyed = self.key_dependencies(&canon, wide.as_ref());
+        images.being_built(ModuleCacheKey::for_source(&module.name, &module.src, &keyed, lint_profile))
     }
 
     /// The canonical order of the closure of a module with these imports
     /// (`docs/infrastructure/module-dag-design.md` §2), from the finished modules' own.
     fn canon_of(&self, imports: &[String]) -> Canon {
         canon_over(imports, &|m| &self.done[m].canon.order, &|m| &self.done[m].imports)
+    }
+
+    /// Take `module`'s tactic-only imports (`import m for tactics;`,
+    /// issues/tactic-only-imports.md) out of `imports`, which then holds the
+    /// imports its canonical world is taken over, and return those the
+    /// session has finished, sorted. A tactic-only import is no edge of the
+    /// import graph its importers' worlds are built from.
+    fn split_tactics(&self, module: &Module, imports: &mut Vec<String>) -> Vec<String> {
+        let tactics = tactic_imports(&module.src);
+        if tactics.is_empty() {
+            return tactics;
+        }
+        imports.retain(|m| !tactics.contains(m));
+        let mut finished: Vec<String> = tactics.into_iter().filter(|m| self.done.contains_key(m)).collect();
+        finished.sort();
+        finished.dedup();
+        finished
+    }
+
+    /// The world a module with tactic-only imports is elaborated in: the
+    /// canonical world of its imports and its tactic-only imports together.
+    /// `None` where that holds no module `canon` does not, and the module is
+    /// elaborated over its own world as any other is.
+    fn tactic_world(&self, imports: &[String], tactics: &[String], canon: &Canon) -> Option<Canon> {
+        if tactics.is_empty() {
+            return None;
+        }
+        let mut all: Vec<String> = imports.iter().chain(tactics).cloned().collect();
+        all.sort();
+        all.dedup();
+        let wide = self.canon_of(&all);
+        let held: HashSet<&String> = canon.order.iter().collect();
+        wide.order.iter().any(|m| !held.contains(m)).then_some(wide)
+    }
+
+    /// What a module's key is taken over: the identities of its canonical
+    /// world, and, for a module elaborated over a tactic world, after a mark,
+    /// those of the modules only that world holds. Its image is over its own
+    /// world, but another tactic may have given it another term
+    /// (issues/tactic-only-imports.md).
+    fn key_dependencies(&self, canon: &Canon, wide: Option<&Canon>) -> ModuleDependencyIdentity {
+        key_dependencies_over(&canon.order, wide.map(|w| &w.order[..]), &|m| self.done[m].identity)
+    }
+
+    /// Check a module with tactic-only imports (issues/tactic-only-imports.md):
+    /// replay its image over its own canonical world `canon` where the store
+    /// has it, and otherwise elaborate it over the tactic world `wide`, move
+    /// the delta onto `canon` and replay it there, which is the world it is
+    /// published over and its importers build on. A declaration that cites a
+    /// binding only `wide` holds does not move, and the module is refused.
+    ///
+    /// Neither the slice replay nor the stale lanes are offered such a module:
+    /// it is elaborated whole on a miss.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn check_over_tactic_world(
+        &mut self,
+        elab: &Elaborator,
+        module: &Module,
+        lint_profile: LintProfile,
+        key: ModuleCacheKey,
+        dependencies: ModuleDependencyIdentity,
+        canon: &Canon,
+        wide: &Canon,
+    ) -> Result<(ModuleOutcome, Option<ModuleDelta>, Option<SemanticImage>), String> {
+        self.hit = None;
+        self.last_world_record = None;
+        let placed = |why: String| format!("module `{}` could not be placed in its world: {why}", module.name);
+        let mut world = stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, canon)).map_err(placed)?;
+        world.set_lint_profile(lint_profile);
+        let mut notices = Vec::new();
+        if self.images_usable {
+            let images = self.images.as_ref().expect("usable images have a cache");
+            let decoded = stats::timed(stats::Timer::ImageDecode, || {
+                images.load(key, world.psi().clone(), module.src.len(), self.freshness)
+            });
+            match decoded.map(|loaded| loaded.filter(|l| self.replayable(l))) {
+                Ok(Some(loaded)) => {
+                    let replay =
+                        self.replay_key_for(&canon.order, &loaded.content, loaded.delta.opened_dependencies_count());
+                    match stats::timed(stats::Timer::ImageRecheck, || {
+                        world.replay_module_delta_keyed(&loaded.delta, &dependencies, replay.as_ref())
+                    }) {
+                        Ok(()) => {
+                            if let (Some(gate), Some(rkey)) = (world.gate(), replay.as_ref())
+                                && loaded.stale.is_none()
+                            {
+                                gate.replay_accepted(rkey);
+                            }
+                            self.hits += 1;
+                            self.hit = Some(Hit { content: loaded.content, identity: loaded.interface_hash });
+                            self.note_stale(&module.name, loaded.stale, &mut notices);
+                            let outcome = ModuleOutcome {
+                                errors: Vec::new(),
+                                warnings: loaded.warnings,
+                                replayed: true,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: loaded.refusals,
+                                notices,
+                            };
+                            let state = world.semantic_image();
+                            return Ok((outcome, Some(loaded.delta), Some(state)));
+                        }
+                        Err(error) => notices.push(CacheNotice {
+                            module: module.name.clone(),
+                            kind: CacheNoticeKind::ReplayRejected,
+                            error: error.to_string(),
+                        }),
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => notices.push(CacheNotice {
+                    module: module.name.clone(),
+                    kind: CacheNoticeKind::LoadRejected,
+                    error: error.to_string(),
+                }),
+            }
+        }
+        // A miss: elaborated over the tactic world.
+        let mut tactic_world =
+            stats::timed(stats::Timer::ImageRecheck, || self.world_before(elab, wide)).map_err(placed)?;
+        tactic_world.set_lint_profile(lint_profile);
+        let wide_dependencies =
+            ModuleDependencyIdentity::new(wide.order.iter().map(|m| self.done[m].identity).collect());
+        // A module whose `expect-error` directives this session judges is
+        // checked recovering, its refusals judged as `check_refusing` judges
+        // them (`docs/infrastructure/module-dag-design.md` §11).
+        let refusing = self.images_usable && self.expectations && crate::expect::count(&module.src) > 0;
+        let checked = if refusing {
+            let (delta, errors) = tactic_world.check_module_delta_refusing(&module.name, &module.src, wide_dependencies);
+            if errors.is_empty() {
+                Ok((delta, 0))
+            } else {
+                let verdict = crate::expect::judge(&module.src, errors.clone());
+                if verdict.errors.is_empty() { Ok((delta, verdict.matched)) } else { Err(errors) }
+            }
+        } else {
+            tactic_world.check_module_delta(&module.name, &module.src, wide_dependencies).map(|delta| (delta, 0))
+        };
+        tactic_world.take_omega_reports();
+        let warnings = tactic_world.take_warnings();
+        let (delta, refusals) = match checked {
+            Ok(checked) => checked,
+            Err(errors) => {
+                let outcome = ModuleOutcome {
+                    errors,
+                    warnings,
+                    replayed: false,
+                    replayed_items: 0,
+                    forced_items: 0,
+                    expected_refusals: 0,
+                    notices,
+                };
+                return Ok((outcome, None, None));
+            }
+        };
+        drop(tactic_world);
+        // Moved onto the module's own world: every binding a declaration
+        // cites has its place there, or the module is refused.
+        let map = self.move_map(&wide.order, canon.order.iter().map(String::as_str));
+        let moved = stats::timed(stats::Timer::ImageRelocate, || {
+            delta.relocate(RelocationTarget {
+                dependency_psi: world.psi().clone(),
+                dependencies: dependencies.clone(),
+                map: &mut |a| map.at(a),
+            })
+        })
+        .map_err(|e| {
+            format!(
+                "module `{}` cites a declaration that only its tactic-only imports reach ({e}): what a \
+                 declaration's term names must be in an ordinary import (issues/tactic-only-imports.md)",
+                module.name
+            )
+        })?;
+        stats::timed(stats::Timer::ImageRecheck, || world.replay_module_delta(&moved, &dependencies))
+            .map_err(|e| placed(format!("replaying it over its own world: {e}")))?;
+        if self.images_usable && refusals > 0 {
+            let images = self.images.as_ref().expect("usable images have a cache");
+            if let Err(error) = stats::timed(stats::Timer::ImagePublish, || {
+                images.publish_refused(key, &moved, &warnings, SemanticsIdentity::current(), None, refusals)
+            }) {
+                notices.push(CacheNotice { module: module.name.clone(), kind: CacheNoticeKind::PublishFailed, error: error.to_string() });
+            }
+        } else if self.images_usable {
+            let images = self.images.as_ref().expect("usable images have a cache");
+            match stats::timed(stats::Timer::ImagePublish, || {
+                images.publish_world_with_content(key, &moved, &warnings, SemanticsIdentity::current(), None)
+            }) {
+                Ok((identity, content)) => {
+                    if let Some(gate) = world.gate()
+                        && let Some(replay) =
+                            self.replay_key_for(&canon.order, &content, moved.opened_dependencies_count())
+                    {
+                        gate.replay_accepted(&replay);
+                    }
+                    self.hit = Some(Hit { content, identity });
+                }
+                Err(error) => notices.push(CacheNotice {
+                    module: module.name.clone(),
+                    kind: CacheNoticeKind::PublishFailed,
+                    error: error.to_string(),
+                }),
+            }
+        }
+        let outcome = ModuleOutcome {
+            errors: Vec::new(),
+            warnings,
+            replayed: false,
+            replayed_items: 0,
+            forced_items: 0,
+            expected_refusals: refusals,
+            notices,
+        };
+        let state = world.semantic_image();
+        Ok((outcome, Some(moved), Some(state)))
     }
 
     /// Ψ length of the world `order` (after the prelude).
@@ -3367,12 +3617,13 @@ impl PreparedModule {
 /// (issues/std-prelude-facade.md).
 pub fn module_imports(name: &str, src: &str, common_earlier: bool) -> Vec<String> {
     let mut imports = written_imports(src);
+    let tactics = tactic_imports(src);
     // The modules its paths name, loaded without an import (§3.8 of
     // docs/language/modules-design.md). The caller keeps those the run holds
     // ahead of this module: a path the loader did not load for it (no such
     // module, or one that imports this one) names none of them.
     for path in heather_syntax::written_paths(src) {
-        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) {
+        if path != name && path != heather_elab::PRELUDE_MODULE && !imports.contains(&path) && !tactics.contains(&path) {
             imports.push(path);
         }
     }
@@ -3385,13 +3636,37 @@ pub fn module_imports(name: &str, src: &str, common_earlier: bool) -> Vec<String
 
 /// The modules a source imports, as written, the prelude aside: its import
 /// lines and nothing after them (`heather_syntax::leading_imports`), which is
-/// what the loader read.
+/// what the loader read. Its tactic-only imports are not among them
+/// ([`tactic_imports`]).
 pub fn written_imports(src: &str) -> Vec<String> {
     heather_syntax::leading_imports(src)
         .into_iter()
-        .filter(|imp| imp.module != heather_elab::PRELUDE_MODULE)
+        .filter(|imp| imp.module != heather_elab::PRELUDE_MODULE && !imp.tactic)
         .map(|imp| imp.module)
         .collect()
+}
+
+/// The modules a source imports for its tactics only (`import m for
+/// tactics;`, issues/tactic-only-imports.md): loaded before it, in the world
+/// it is elaborated in, and in no world built on it.
+pub fn tactic_imports(src: &str) -> Vec<String> {
+    heather_syntax::leading_imports(src).into_iter().filter(|imp| imp.tactic).map(|imp| imp.module).collect()
+}
+
+/// [`SemanticSession::key_dependencies`] over any table of identities: the
+/// session's and the build planner's keys agree.
+fn key_dependencies_over(
+    canon: &[String],
+    wide: Option<&[String]>,
+    identity: &dyn Fn(&str) -> [u8; 32],
+) -> ModuleDependencyIdentity {
+    let mut ids: Vec<[u8; 32]> = canon.iter().map(|m| identity(m)).collect();
+    if let Some(wide) = wide {
+        let held: HashSet<&String> = canon.iter().collect();
+        ids.push(heather_cache::sha256::sha256(b"heather/tactic-world/1"));
+        ids.extend(wide.iter().filter(|m| !held.contains(m)).map(|m| identity(m)));
+    }
+    ModuleDependencyIdentity::new(ids)
 }
 
 /// The canonical order of the closure of a module with these imports
@@ -3614,6 +3889,13 @@ pub struct BuildPlan {
     modules: Vec<Module>,
     imports: Vec<Vec<String>>,
     canon: Vec<Canon>,
+    /// Per module with tactic-only imports that widen its world, that
+    /// world's order (issues/tactic-only-imports.md): its key covers it, and
+    /// it waits for those modules too.
+    wide: Vec<Option<Arc<Vec<String>>>>,
+    /// The tactic-only imports, which it waits for but no importer's world
+    /// is taken over.
+    tactics: Vec<Vec<String>>,
     at: HashMap<String, usize>,
     identity: Vec<Option<Hash32>>,
     state: Vec<BuildState>,
@@ -3627,6 +3909,8 @@ impl BuildPlan {
         let at: HashMap<String, usize> = modules.iter().enumerate().map(|(i, m)| (m.name.clone(), i)).collect();
         let mut imports: Vec<Vec<String>> = Vec::with_capacity(modules.len());
         let mut canon: Vec<Canon> = Vec::with_capacity(modules.len());
+        let mut wide: Vec<Option<Arc<Vec<String>>>> = Vec::with_capacity(modules.len());
+        let mut tactics_of: Vec<Vec<String>> = Vec::with_capacity(modules.len());
         let common_at = at.get(heather_elab::COMMON_MODULE).copied();
         for (i, m) in modules.iter().enumerate() {
             let common_earlier = common_at.is_some_and(|c| c < i);
@@ -3635,6 +3919,19 @@ impl BuildPlan {
             written.sort();
             written.dedup();
             let c = canon_over(&written, &|d| &canon[at[d]].order, &|d| &imports[at[d]]);
+            let mut tactics: Vec<String> =
+                tactic_imports(&m.src).into_iter().filter(|d| at.get(d).is_some_and(|&j| j < i)).collect();
+            tactics.sort();
+            tactics.dedup();
+            let w = (!tactics.is_empty()).then(|| {
+                let mut all: Vec<String> = written.iter().chain(&tactics).cloned().collect();
+                all.sort();
+                all.dedup();
+                canon_over(&all, &|d| &canon[at[d]].order, &|d| &imports[at[d]]).order
+            });
+            let held: HashSet<&String> = c.order.iter().collect();
+            wide.push(w.filter(|w| w.iter().any(|d| !held.contains(d))));
+            tactics_of.push(tactics);
             imports.push(written);
             canon.push(c);
         }
@@ -3645,6 +3942,8 @@ impl BuildPlan {
             modules,
             imports,
             canon,
+            wide,
+            tactics: tactics_of,
             at,
             identity: vec![None; n],
             state: vec![BuildState::Waiting; n],
@@ -3659,13 +3958,15 @@ impl BuildPlan {
             if self.state[i] == BuildState::Built {
                 continue;
             }
-            let ids: Option<Vec<Hash32>> = self.canon[i].order.iter().map(|d| self.identity[self.at[d]]).collect();
-            let Some(ids) = ids else {
+            let wide = self.wide[i].as_deref().map(Vec::as_slice);
+            let known = self.canon[i].order.iter().chain(wide.into_iter().flatten()).all(|d| self.identity[self.at[d]].is_some());
+            if !known {
                 self.state[i] = BuildState::Waiting;
                 continue;
-            };
+            }
             let m = &self.modules[i];
-            let key = ModuleCacheKey::for_source(&m.name, &m.src, &ModuleDependencyIdentity::new(ids), m.lint_profile());
+            let keyed = key_dependencies_over(&self.canon[i].order, wide, &|d| self.identity[self.at[d]].expect("known"));
+            let key = ModuleCacheKey::for_source(&m.name, &m.src, &keyed, m.lint_profile());
             match self.images.recorded_interface(key, self.freshness) {
                 Some(id) => {
                     self.identity[i] = Some(id);
@@ -3684,9 +3985,10 @@ impl BuildPlan {
         self.state[i]
     }
 
-    /// The modules `i` imports, as indices.
+    /// The modules `i` imports, as indices: its tactic-only imports too,
+    /// which must be built before it is.
     pub fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
-        self.imports[i].iter().map(|d| self.at[d])
+        self.imports[i].iter().chain(&self.tactics[i]).map(|d| self.at[d])
     }
 }
 

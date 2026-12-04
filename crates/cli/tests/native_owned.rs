@@ -13,6 +13,7 @@ use std::process::{Command, Output};
 
 const KERNELS: &str = "examples/owned-native/kernels.hthr";
 const FILTERS: &str = "examples/owned-native/filters.hthr";
+const NESTED: &str = "examples/owned-native/nested.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -232,6 +233,24 @@ fn owned_kernels_write_their_buffers_in_place() {
     let stdout = compiled("add_into", &["--report", "--run", "--arg", "4294967295,5", "--arg", "2,1", "--arg", "2"]);
     assert!(stdout.contains("ran: dst = [1, 6]"), "{stdout}");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// Loops inside loops and a loop invariant (examples/owned-native/nested.hthr):
+// an insertion sort whose inner loop writes the buffer its outer pass
+// writes again, a lexer's two inner scanning loops writing three buffers,
+// and a loop whose invariant is erased from its code; each certified and
+// run.
+#[test]
+fn owned_nested_loops_compile_certify_and_run() {
+    let stdout = compiled_in(NESTED, "sort_u64", &["--report", "--run", "--arg", "5,3,9,1,7,2", "--arg", "6"]);
+    assert!(stdout.contains("ran: xs = [1, 2, 3, 5, 7, 9]"), "{stdout}");
+    let stdout = compiled_in(NESTED, "lex_tokens", &["--report", "--run", "--arg", "str:ab 12+cd", "--arg", "zeros:6",
+        "--arg", "zeros:6", "--arg", "zeros:6"]);
+    for line in ["ran: answer [4]", "ran: kinds = [1, 2, 3, 1, 0, 0]", "ran: starts = [0, 3, 5, 6, 0, 0]", "ran: ends = [2, 5, 6, 8, 0, 0]"] {
+        assert!(stdout.contains(line), "missing `{line}` in:\n{stdout}");
+    }
+    let stdout = compiled_in(NESTED, "count_up", &["--report", "--run", "--arg", "6"]);
+    assert!(stdout.contains("ran: answer [6]"), "{stdout}");
 }
 
 // A recursion's guarded calls stop at the floor: with too little stack

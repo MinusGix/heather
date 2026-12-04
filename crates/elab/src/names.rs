@@ -128,6 +128,12 @@ pub(crate) struct Scope {
     /// closure, qualified only, and not passed on to its importers, so not
     /// stored in its image.
     pub paths: Vec<String>,
+    /// Its tactic-only imports (`import m for tactics;`,
+    /// issues/tactic-only-imports.md): visible, with their closures, only
+    /// while a `by`'s tactic expression is elaborated ([`Scope::for_tactics`]),
+    /// and never walked by an importer. Stored in its image apart from
+    /// `imports`, which a client reads.
+    pub tactics: Vec<String>,
 }
 
 impl Scope {
@@ -136,7 +142,25 @@ impl Scope {
             module: module.into(),
             imports: Vec::new(),
             paths: Vec::new(),
+            tactics: Vec::new(),
         }
+    }
+
+    /// The scope a `by`'s tactic expression is elaborated in: this one with
+    /// its tactic-only imports read as ordinary imports. `None` when it has
+    /// none, and the scope is the module's own.
+    pub fn for_tactics(&self) -> Option<Scope> {
+        if self.tactics.is_empty() {
+            return None;
+        }
+        let mut scope = self.clone();
+        for m in &self.tactics {
+            if !scope.imports_module(m) {
+                scope.imports.push(ImportSpec { module: m.clone(), listed: Vec::new(), exported: Vec::new() });
+            }
+        }
+        scope.tactics.clear();
+        Some(scope)
     }
 
     /// Every module a *reference* here may reach, own module first. The
@@ -479,6 +503,37 @@ impl Names {
                 if i.module == module {
                     return true;
                 }
+                if !seen.contains(&i.module.as_str()) {
+                    seen.push(&i.module);
+                    stack.push(&i.module);
+                }
+            }
+        }
+        false
+    }
+
+    /// Is `module` reached only through the current module's tactic-only
+    /// imports (issues/tactic-only-imports.md): in the closure of one of
+    /// them, and neither this module nor in its ordinary closure, its
+    /// written paths or the prelude's. A declaration of it is in the world a
+    /// `by` runs its tactic in, and in no world the module is checked in.
+    pub(crate) fn tactic_only(&self, module: &str) -> bool {
+        if self.scope.tactics.is_empty()
+            || module == self.scope.module
+            || module == PRELUDE_MODULE
+            || self.scope.paths.iter().any(|p| p == module)
+            || self.reaches(module)
+        {
+            return false;
+        }
+        let mut seen: Vec<&str> = self.scope.tactics.iter().map(String::as_str).collect();
+        let mut stack = seen.clone();
+        while let Some(m) = stack.pop() {
+            if m == module {
+                return true;
+            }
+            let Some(s) = self.module_scope(m) else { continue };
+            for i in &s.imports {
                 if !seen.contains(&i.module.as_str()) {
                     seen.push(&i.module);
                     stack.push(&i.module);
@@ -1191,6 +1246,7 @@ mod layered_tests {
                 .map(|m| ImportSpec { module: m.to_string(), listed: Vec::new(), exported: Vec::new() })
                 .collect(),
             paths: Vec::new(),
+            tactics: Vec::new(),
         }
     }
 

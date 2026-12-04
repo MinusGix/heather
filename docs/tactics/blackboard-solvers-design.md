@@ -353,7 +353,7 @@ What one request does, in order, at each goal it visits:
    or a class meeting a disequality are a contradiction (`absurd`, or the
    disequality applied to the explanation). Calls and field reads join their
    one-step spellings when those are calls, values, locals or method calls
-   (`r.there(b)`) (`grind::defn`),
+   (`r.there(b)`) (`logic::eq_defn`),
    so `routine_rooms(rs)` meets the hypothesis about the `rooms_rounds(…)` it
    stands for and `set(e, Arg(i), f).args` meets `update(e.args, i, f)`.
 3. **Instantiate** the handed lemmas (`∀ x̄, P̄ → l = r`) at each node whose
@@ -372,7 +372,7 @@ What one request does, in order, at each goal it visits:
    (formerly `inj_cancel`, e.g. a `Renaming`'s `back_there`): an `f` call
    whose class holds another `f` call, or meets a `g` spelling, gets
    `g(f(x)) = x` instantiated, so `f` acts injectively.
-4. **Close the goal**: a contradiction proves anything (`grind::elim_false`);
+4. **Close the goal**: a contradiction proves anything (`logic::false_elim`);
    an equation whose sides are one class is the explanation (`trans`, `sym`
    over the forest); definitionally equal sides are `rfl`; an order or a
    `Nat`/`Int` equation goes to `omega` with the classes' equations beside.
@@ -383,7 +383,7 @@ What one request does, in order, at each goal it visits:
    scrutinees inwards (a field read looked into for its record, a call for
    what it is stuck on), the side unfolded at its head until it spells it.
    *Phase 1 rewrites*: the first chain element whose class has a constructor
-   value is rewritten to it (`blackboard::bb_subst_l` at the goal abstracted
+   value is rewritten to it (`logic::eq_subst_l` at the goal abstracted
    over it), the goal's sides reduced by ι where that exposes a redex, and the
    goal solved again. *Phase 2 splits*, only if no rewrite applied, preferring
    a scrutinee both sides share (syntactically after a one-step unfolding,

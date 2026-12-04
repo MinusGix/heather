@@ -8,8 +8,10 @@
 //! with no loops): `owned::place_program` (placement), `Program::plan` (the
 //! register plan), and `Program::lower_started` (the lowering, its static
 //! room check against the stack budget, and the start code). Each stage's
-//! refusal is reported with what refused and why: placement's by the first
-//! construct outside its fragment (`place_why`, an untrusted diagnosis),
+//! refusal is reported with what refused and why: placement's by where its
+//! own walk refused (`place_diag`: the function, node and check, following
+//! an inlined loop into its walk) and the first construct outside its
+//! fragment (`place_why`), both untrusted diagnoses,
 //! the plan's by routine, the lowering's and the start's by their checks.
 //!
 //! The bytes are read on the untrusted evaluator (as `heather eval` reads,
@@ -41,19 +43,14 @@ use heather_elab::{function_ir_source, Elaborator};
 #[path = "owned/staged.rs"]
 mod staged;
 
-/// The modules the probe and the certificate import besides the file's own.
-const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
-    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
-    "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
-    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
-/// What the certificate imports besides: the composed theorem
-/// (`placement_sound::spec_end_to_end`) and the level-2 names it states.
-/// Loaded only when the certificate is checked.
-const CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
-    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
-/// What a refusal's report imports besides (`bytes_level_refusal`), read
-/// only when the planner or the lowering refuses.
-const REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
+/// The modules the probe and the certificate import besides the file's own
+/// (named in `heather_cli::linked`, whose `scripts/linked` memo keys on
+/// them). What the certificate imports besides: the composed theorem
+/// (`placement_sound::spec_end_to_end`) and the level-2 names it states,
+/// loaded only when the certificate is checked. What a refusal's report
+/// imports besides (`bytes_level_refusal`), read only when the planner or
+/// the lowering refuses.
+use heather_cli::linked::{OWNED_CERT_IMPORTS as CERT_IMPORTS, OWNED_IMPORTS as IMPORTS, OWNED_REFUSAL_IMPORTS as REFUSAL_IMPORTS};
 const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
@@ -287,14 +284,19 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
         let about = vec![
             format!("Heather `owned fn` {f}, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower)."),
             match (&certificate_path, o.certify) {
-                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.", cert.display()),
+                // Named by its file, which is beside this one: the text is
+                // the same wherever it was written (`scripts/linked` compiles
+                // into a scratch directory and compares).
+                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.",
+                    cert.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()),
                 _ => "The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".to_string(),
             },
-            format!("signature: {signature}"),
+            // The symbol's signature, as `crates/linked` reads it
+            // (`heather_cli::linked::OwnedSignature::read`).
+            format!("signature: {}", image::signature(symbol, &params, &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            format!("stack: the shim sets the floor {} bytes below the stack pointer; a guarded call with no room left exits the process with status {}.",
-                o.budget, SPENT_STATUS),
+            image::stack_line(&lowered),
         ];
         let text = image::assembly(symbol, &lowered, &image::narrow_words(&params), &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -397,8 +399,7 @@ fn ocr_body() → List<Nat> {
     })
 }
 
-/// `spent_status()` (x86_64_call_contract): the stop's exit status.
-const SPENT_STATUS: u8 = 139;
+use image::SPENT_STATUS;
 
 fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -444,13 +445,25 @@ fn oc_plan_fail(rs: List<bytes_level::Routine>, bound, most, k: Nat) → List<Na
 
 fn oc_arities(rs: List<bytes_level::Routine>) → List<Nat> { rs.map(λ (r: bytes_level::Routine) => r.parameters.len()) }
 
+// Why placement refused: `place_why`'s fragment fault (counted), each
+// placed function's kind (counted: 0 the entry, 1 a loop, 2 a callee),
+// then `place_diag`'s frames, read off placement's own walk of the
+// program as `owned::place_program` places it (`owned::program_fns`).
+fn oc_kind_of(f: body::Func) → Nat { match placement::body_jumps(f.body) { True => 1, False => 2 } }
+fn oc_place_report() → List<Nat> {
+    let why = place_why(owned::schema_tys(), owned::schema_strs(oc_ds()), λ _ => False, oc_fs());
+    let fs = owned::program_fns(oc_fs());
+    let kinds = match fs { Nil => Nil, Cons(_, rest) => Cons(0, rest.map(oc_kind_of)) };
+    Cons(why.len(), why) ++ (Cons(kinds.len(), kinds) ++ place_diag(owned::schema_tys(), owned::schema_strs(oc_ds()), λ _ => False, fs))
+}
+
 // 0 where every stage answers; 1 placement refused (and why), 2 the plan
 // (the routine, then every routine's words in), 3 the lowering (and whether its rooms settled), 4 the
 // start (the room it needs, whether its call lands, whether the code has
 // no holes).
 fn oc_stage() → List<Nat> {
     match owned::place_program(oc_ds(), oc_fs()) {
-        None => Cons(1, place_why(owned::schema_tys(), owned::schema_strs(oc_ds()), λ _ => False, oc_fs())),
+        None => Cons(1, oc_place_report()),
         Some(q) => match q.plan() {
             None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
             Some(ps) => match q.lower(ps) {
@@ -552,6 +565,27 @@ fn oc_emits_from(rs: List<bytes_level::Routine>, k: Nat, placement: List<functio
 fn oc_emits() → List<Nat> {
     oc_emits_from(oc_q().routines, 0, oc_ps(), match oc_cyclic() { False => oc_q().routines.len(), True => oc_q().routines.len() + 1 })
 }
+// A routine's scope a node at a time (`Body::fresh`), its body in
+// pre-order: each node's ids after it, counted, and a loop's ids at the
+// start of its pass before its body's; first the parameters' ids
+// (`Routine::scope`). The certificate states each (`staged::scope_text`).
+fn oc_fresh(b: bytes_level::Body, used: List<Nat>) → List<Nat> {
+    match b.fresh(used) {
+        None => Nil,
+        Some(after) => Cons(after.len(), after) ++ (match b {
+            bytes_level::Seq(first, rest) => oc_fresh(first, used) ++ oc_fresh(rest, first.fresh(used).unwrap_or(Nil)),
+            bytes_level::Branch(_, yes, no) => oc_fresh(yes, used) ++ oc_fresh(no, used),
+            bytes_level::Loop(_, ps, inner, _, _, _) => match fresh_ids([], typed_ids(ps)) {
+                None => Nil,
+                Some(start) => Cons(start.len(), start) ++ oc_fresh(inner, start),
+            },
+            _ => Nil,
+        }),
+    }
+}
+fn oc_scope(r: bytes_level::Routine) → List<Nat> {
+    match fresh_ids([], typed_ids(r.parameters)) { None => Nil, Some(start) => Cons(start.len(), start) ++ oc_fresh(r.body, start) }
+}
 // Each routine's parts where its body is long (`Body::staged`):
 // counted, 0 for none, else its saves, slots, spare id, short labels
 // (counted), its body with its answer (`Routine::whole`) and the parts.
@@ -573,9 +607,9 @@ fn oc_part(r: bytes_level::Routine, k: Nat, placement: List<function_ir_lower::P
                 let whole = r.whole(ids_past(used));
                 match whole.size().leb(PART_LIMIT) {
                     True => [0],
-                    False => [1, saves, slots, ids_past(used), short.len()] ++ (short ++ (whole.spelled() ++ whole.staged(oc_guard(k), saves, slots,
+                    False => [1, saves, slots, ids_past(used), short.len()] ++ (short ++ (whole.spelled() ++ (whole.staged(oc_guard(k), saves, slots,
                         short, oc_q().routines.len(), ids_past(used), function_opened(Start, k, r.loads(), slots, saves), file, [],
-                        placement_body(placement), names, PART_LIMIT))),
+                        placement_body(placement), names, PART_LIMIT) ++ oc_scope(r)))),
                 }
             },
         },
@@ -700,7 +734,7 @@ fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
     -> Result<(Lowered, Vec<Param>, Vec<Layout>), String> {
     let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
-    let [routines, program_len, _guarded, _room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
+    let [routines, program_len, guarded, room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
     if labels.len() != routines as usize || routines == 0 { return Err(defect("labels")); }
     let bytes = bytes.into_iter().map(|b| u8::try_from(b).map_err(|_| defect("bytes"))).collect::<Result<Vec<u8>, _>>()?;
     let mut k = kinds.iter().copied();
@@ -744,19 +778,17 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
     let program_len = program_len as usize;
     if program_len > bytes.len() || labels[0] >= program_len.max(1) { return Err(defect("layout")); }
-    Ok((Lowered { bytes, program_len, labels, parameters, results, budget }, params, result_layouts))
+    Ok((Lowered { bytes, program_len, labels, parameters, results, budget, guarded: guarded == 1, room }, params, result_layouts))
 }
 
 /// A stage's refusal, said.
 fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u64) -> String {
     let head = format!("`owned fn {function}` cannot be compiled to native code");
     match stage {
-        [1, rest @ ..] => {
-            let Some(why) = place_why(rest, names) else {
-                return format!("{head}: placement (`owned::place_program`) refused it, though every function of its program is in the fragment `place` covers: a gap of `place` or of `place_why` (lib/lang/ownership/place_why.hthr)");
-            };
-            format!("{head}: placement (`owned::place_program`) refused it: {why}\n  (placement keeps the bytes level's fragment: fixed-width words and their arithmetic, sequences and records of words lent to read or write, views of parameters; docs/language/ownership-design.md §25)")
-        }
+        [1, rest @ ..] => match place_report(rest, names) {
+            Some(said) => format!("{head}: placement (`owned::place_program`) refused it: {said}"),
+            None => format!("{head}: placement (`owned::place_program`) refused it, and its report did not read back (a defect of `compile-owned`)"),
+        },
         [2, _, arities @ ..] if arities.iter().any(|&n| n > image::MAX_WORDS as u64) => {
             let (wide, words) = arities.iter().enumerate().find(|(_, n)| **n > image::MAX_WORDS as u64).unwrap();
             format!("{head}: {} takes {words} words, and the bytes level passes at most eight (six in System V's argument registers, two on the stack); {}",
@@ -781,6 +813,80 @@ fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u
 }
 
 fn routine_name(k: u64) -> String { if k == 0 { "the function itself".into() } else { format!("its function {k}: a loop or a callee") } }
+
+/// Placement's refusal said (`oc_place_report`): where its walk refused
+/// (`place_diag`'s frames, lib/lang/ownership/place_diag.hthr), then the
+/// first construct outside the fragment `place` covers where `place_why`
+/// found one.
+fn place_report(numbers: &[u64], names: &Option<Vec<String>>) -> Option<String> {
+    let (&nwhy, rest) = numbers.split_first()?;
+    let why = rest.get(..nwhy as usize)?;
+    let rest = &rest[nwhy as usize..];
+    let (&nkinds, rest) = rest.split_first()?;
+    let kinds = rest.get(..nkinds as usize)?;
+    let frames = &rest[nkinds as usize..];
+    if frames.is_empty() || frames.len() % 6 != 0 { return None; }
+    let function = |f: u64| match kinds.get(f as usize) {
+        Some(0) => "the function itself".to_string(),
+        Some(1) => format!("function {f} (one of its loops)"),
+        _ => format!("function {f} (an `owned fn` it calls)"),
+    };
+    let said: Vec<String> = frames.chunks(6).map(|fr| {
+        let [f, at, reason, a, b, c] = fr[..] else { unreachable!() };
+        format!("in {}, at node {at}: {}", function(f), place_fault(reason, a, b, c, &function, f, names))
+    }).collect();
+    let mut out = said.join(";\n  then ");
+    out.push_str("\n  (where: placement's own walk, `place_diag`, lib/lang/ownership/place_diag.hthr; nodes count each statement, `if` test and leaf of the function's body in order)");
+    if let Some(hint) = place_why(why, names) {
+        out.push_str(&format!("\n  outside the fragment placement covers: {hint}\n  (placement keeps the bytes level's fragment: fixed-width words and their arithmetic, sequences and records of words lent to read or write, views of parameters; docs/language/ownership-design.md §25)"));
+    }
+    Some(out)
+}
+
+/// One frame's refusal (`place_diag`'s reasons).
+fn place_fault(reason: u64, a: u64, b: u64, c: u64, function: &dyn Fn(u64) -> String, f: u64, names: &Option<Vec<String>>) -> String {
+    let kind = |k: u64| match k {
+        1 => "an arithmetic statement", 2 => "a literal", 3 => "a read", 4 => "a write", 5 => "a write-back", 6 => "a length", 7 => "a view",
+        8 => "a take", 9 => "an allocation", 10 => "a call", 11 => "a release", _ => "a world statement",
+    };
+    let param = |i: u64| match (f, names.as_ref().and_then(|ns| ns.get(i as usize))) {
+        (0, Some(name)) => format!("parameter `{name}`"),
+        _ => format!("parameter {}", i + 1),
+    };
+    match reason {
+        1 if a == 10 => format!("a call of {}: {}", function(c), match b {
+            1 => "a primitive, or past the program's functions".to_string(),
+            2 => "its arguments do not fit its parameters (an argument unbound here, of another type, or an object taken)".into(),
+            3 => "its results have no slots (a type with no layout at the bytes level)".into(),
+            4 => "its written arguments have no slots".into(),
+            5 => "it binds another count of values than its results and written words".into(),
+            6 => "a loop nested deeper than placement inlines".into(),
+            7 => "the loop is inlined there, and its own walk refused".into(),
+            8 => "the loop's routine is not the shape inlining takes".into(),
+            9 => "the loop's parameters, zeros or results are not the ids inlining takes (`inlines`)".into(),
+            _ => "the loop's outputs do not route to the call's results (`outs_ok`)".into(),
+        }),
+        1 => format!("{} {}", kind(a), match b {
+            1 => "reads a variable not bound here",
+            3 => "whose words are not `u64`s or whose buffer is not a sequence of bytes",
+            _ => "of a value with no layout or of the wrong type here (a `Nat` word, a sequence read or written whole, or a place whose steps are not laid out)",
+        }),
+        2 => "an `if`'s test: a word it compares is unbound or not a fixed-width word, or the two differ".into(),
+        3 => format!("its answer: {}", match a { 1 => "a value unbound here", 2 => "the values are not of the function's answers' types", _ => "the answer is not copied out" }),
+        4 => format!("its loop's next pass: {}", match a { 1 => "a value unbound here", 2 => "the values are not of the parameters' types", _ => "the next state is not copied in" }),
+        5 => format!("an `if` arm's values: {}", match a { 1 => "no join to give them to", 2 => "a value unbound here", _ => "the second arm gives other types than the first" }),
+        6 => format!("an `if`'s join: {}", match a { 1 => "an arm left no frame", 2 => "an arm left the other kind of frame", _ => "neither arm gave values" }),
+        7 => "the walk ran out of fuel".into(),
+        8 => format!("{} is not placed: only fixed-width words and objects lent to read or write are (not a `Nat`, nor an object taken by `move`)", param(a)),
+        9 => format!("its slots: {}", match a {
+            1 => "its parameters have none (a type with no layout at the bytes level, or a `Nat` word)", 2 => "its answers have none",
+            3 => "a loop's zero results have none", 4 => "a loop's zero results are not words", 5 => "a loop's pass parameters have none",
+            6 => "a loop's pass results have none", 7 => "a loop's next state has none", 8 => "a loop's outputs have none",
+            _ => "the answer is not among the loop's outputs",
+        }),
+        _ => "`place` refused this function, and its walk found nothing it refused (a gap of `place_diag`)".into(),
+    }
+}
 
 /// `place_why`'s answer (lib/lang/ownership/place_why.hthr), said.
 fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
@@ -868,10 +974,17 @@ mod tests {
     #[test]
     fn placement_refusals_name_the_construct() {
         let names = Some(vec!["xs".to_string(), "n".to_string()]);
-        let said = refusal("f", &[1, 1, 4, 1, 1, 0], &names, 4096);
+        // `[1, why.., kinds.., frames..]`: place_why's guess, each function's
+        // kind, then place_diag's frames (here a refusal followed into a loop).
+        let said = refusal("f", &[1, 5, 1, 4, 1, 1, 0, 2, 0, 1, 0, 3, 1, 10, 7, 1, 1, 2, 1, 2, 2, 0], &names, 4096);
+        assert!(said.contains("in the function itself, at node 3: a call of function 1 (one of its loops): the loop is inlined there, and its own walk refused;\n  then in function 1 (one of its loops), at node 2: a literal of a value with no layout"), "{said}");
         assert!(said.contains("its function 1: a loop or a callee, statement 2 is `Nat` arithmetic"), "{said}");
-        let said = refusal("f", &[1, 0, 1, 1, 1, 0], &names, 4096);
+        let said = refusal("f", &[1, 5, 0, 1, 1, 1, 0, 1, 0, 0, 0, 8, 1, 0, 0], &names, 4096);
+        assert!(said.contains("in the function itself, at node 0: parameter `n` is not placed"), "{said}");
         assert!(said.contains("parameter `n` is a `Nat`"), "{said}");
+        // A walk with no frame is never silent.
+        let said = refusal("f", &[1, 0, 1, 0, 0, 0, 0, 0, 0, 0], &names, 4096);
+        assert!(said.contains("a gap of `place_diag`"), "{said}");
         let said = refusal("axpy", &[2, 0, 8, 9], &names, 4096);
         assert!(said.contains("its function 1: a loop or a callee takes 9 words"), "{said}");
         let said = refusal("f", &[2, 1, 3, 4], &names, 4096);

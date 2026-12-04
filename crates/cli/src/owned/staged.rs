@@ -84,7 +84,9 @@ pub(super) enum Stage {
 
 /// A long routine's parts: its saves, slots, spare id and short labels, its
 /// body with its answer, and the parts.
-pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub short: Vec<u64>, pub whole: Bd, pub stage: Stage }
+/// `scope`: the routine's scope a node at a time (the probe's `oc_scope`),
+/// empty where the probe gave none.
+pub(super) struct Parts { pub saves: u64, pub slots: u64, pub spare: u64, pub short: Vec<u64>, pub whole: Bd, pub stage: Stage, pub scope: Vec<u64> }
 
 /// Everything the staged certificate states.
 pub(super) struct Staging {
@@ -357,8 +359,8 @@ pub(super) fn parts(numbers: &[u64], routines: usize) -> Result<Vec<Option<Parts
         let short = (0..count).map(|_| r.next()).collect::<Result<Vec<_>, _>>()?;
         let whole = body(&mut r)?;
         let stage = stage(&mut r, &whole)?;
-        if r.at != slice.len() { return Err(bad("parts")); }
-        out.push(Some(Parts { saves, slots, spare, short, whole, stage }));
+        let scope = slice[r.at..].to_vec();
+        out.push(Some(Parts { saves, slots, spare, short, whole, stage, scope }));
     }
     if !at.is_empty() { return Err(bad("parts")); }
     Ok(out)
@@ -802,8 +804,19 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     staging.defs = printed;
     let (framed, fout, _) = staging.framed(whole, &parts.whole, &parts.stage, &x, &parts.slots.to_string(), None)?;
     // Definitions made on the way (a long leaf's rest as a node) come first.
-    let made = staging.defs.split_off(printed_len);
-    let used = format!("{r}.scope()");
+    let mut made = staging.defs.split_off(printed_len);
+    // The scope a node at a time where the probe read it (`scope_text`):
+    // its list a definition, and `r.scope() = Some(list)` a theorem of
+    // its own. Otherwise one walk, at `get(trivial)`.
+    let (used, scoped) = match (&parts.whole, parts.scope.is_empty()) {
+        (Bd::Seq(b, _), false) => {
+            let (body, _) = children(&staging.defs, whole)?;
+            let (text, list, scoped) = scope_text(p, k, &r, &staging.defs, &body, b, &parts.scope)?;
+            made.push_str(&text);
+            (format!("{list}()"), format!("{scoped}()"))
+        }
+        _ => (format!("{r}.scope().get(trivial)"), format!("{r}.scope().get_some(trivial)")),
+    };
     let asked = format!("{r}.asked({rest})");
     // The spare id as the probe found it, `ids_past(scope)`: the closing and
     // the body's theorems state it as a numeral, and only the routine's own
@@ -822,15 +835,97 @@ fn parts_text(p: &str, k: usize, parts: &Parts, whole: &str, g: &str, guarded: b
     // own), and the body's theorem is moved along it to the form `emit_of`
     // takes; left to conversion there, the kernel unfolds the emission
     // instead.
-    let spared = staging.theorem(format!("ids_past({used}.get(trivial)) = {spare}"), "refl".into());
+    let spared = staging.theorem(format!("ids_past({used}) = {spare}"), "refl".into());
     let at = |s: &str| format!("{r}.emit_body_by({g}, {asked}, placement_saves({rest}), placement_short({rest}), {before}, {k}, {bound}, {s}, {}, placement_body({rest}), {names}) = Some({out})",
         x.file);
-    let body = staging.theorem(at(&format!("ids_past({used}.get(trivial))")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
+    let body = staging.theorem(at(&format!("ids_past({used})")), format!("j(sym({spared}()), λ s _ => {}, {body}())", at("s")));
     let proof = match guarded {
-        false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), Some({out}), {body}())",
+        false => format!("{r}.emit_of({before}, {k}, {bound}, {rest}, {names}, {used}, {scoped}, {}, {file}.get_some(trivial), Some({out}), {body}())",
             x.file),
-        true => format!("{r}.emit_by_of({g}, {before}, {k}, {bound}, {rest}, {names}, {used}.get(trivial), {used}.get_some(trivial), {}, {file}.get_some(trivial), refl, Some({out}), {body}())",
+        true => format!("{r}.emit_by_of({g}, {before}, {k}, {bound}, {rest}, {names}, {used}, {scoped}, {}, {file}.get_some(trivial), refl, Some({out}), {body}())",
             x.file),
     };
     Ok((format!("{made}{}", staging.thms), proof))
+}
+
+/// Routine `k`'s scope a node at a time (lib/native/bytes_level/bytes_level_scope_staged.hthr):
+/// each node of its body (`body`, its definition among `defs`, its tree
+/// `b`) a theorem `node().fresh(before()) = Some(after())` at the lists the
+/// probe read (`oc_scope`, pre-order), a leaf's by `refl` and the rest's
+/// by the lemma of its construct; then `r.scope() = Some(list())`. The
+/// definitions and theorems, the scope's list's name and that theorem's.
+fn scope_text(p: &str, k: usize, r: &str, defs: &str, body: &str, b: &Bd, numbers: &[u64]) -> Result<(String, String, String), String> {
+    let mut sc = Scoper { p, k, defs, lists: std::collections::HashMap::new(), text: String::new(), thms: String::new(), numbers, at: 0, next: 0 };
+    let start = sc.list()?;
+    let (proof, after) = sc.node(body, b, &start)?;
+    if sc.at != numbers.len() { return Err(bad("scope")); }
+    let scoped = sc.theorem(format!("{r}.scope() = Some({after}())"), format!("{r}.scope_of({start}(), refl, Some({after}()), {proof}())"));
+    Ok((format!("{}{}", sc.text, sc.thms), after, scoped))
+}
+
+struct Scoper<'a> {
+    p: &'a str,
+    k: usize,
+    defs: &'a str,
+    /// Each list stated once, by its ids.
+    lists: std::collections::HashMap<Vec<u64>, String>,
+    text: String,
+    thms: String,
+    numbers: &'a [u64],
+    at: usize,
+    next: usize,
+}
+
+impl Scoper<'_> {
+    fn fresh(&mut self) -> usize { self.next += 1; self.next - 1 }
+
+    /// The next counted list the probe read, as a definition; its name.
+    fn list(&mut self) -> Result<String, String> {
+        let count = *self.numbers.get(self.at).ok_or_else(|| bad("scope"))? as usize;
+        let ids = self.numbers.get(self.at + 1..self.at + 1 + count).ok_or_else(|| bad("scope"))?.to_vec();
+        self.at += 1 + count;
+        if let Some(name) = self.lists.get(&ids) { return Ok(name.clone()); }
+        let i = self.fresh();
+        let name = format!("{}_k{}_u{i}", self.p, self.k);
+        self.text.push_str(&format!("fn {name}() → List<Nat> {{ [{}] }}\n", join(&ids)));
+        self.lists.insert(ids, name.clone());
+        Ok(name)
+    }
+
+    fn theorem(&mut self, statement: String, proof: String) -> String {
+        let i = self.fresh();
+        let name = format!("{}_k{}_f{i}", self.p, self.k);
+        self.thms.push_str(&format!("theorem {name}(): {statement} {{ {proof} }}\n"));
+        name
+    }
+
+    /// The node `name` (its tree `b`) from the ids `before`: its
+    /// theorem's name and its list's.
+    fn node(&mut self, name: &str, b: &Bd, before: &str) -> Result<(String, String), String> {
+        let after = self.list()?;
+        let statement = format!("{name}().fresh({before}()) = Some({after}())");
+        let proof = match b {
+            Bd::Seq(first, rest) => {
+                let (nf, nr) = children(self.defs, name)?;
+                let (tf, mid) = self.node(&nf, first, before)?;
+                let (tr, _) = self.node(&nr, rest, &mid)?;
+                format!("Body::fresh_seq_of({nf}(), {nr}(), {before}(), {mid}(), {tf}(), Some({after}()), {tr}())")
+            }
+            Bd::Branch(condition, yes, no) => {
+                let (ny, nn) = children(self.defs, name)?;
+                let (ty, ay) = self.node(&ny, yes, before)?;
+                let (tn, an) = self.node(&nn, no, before)?;
+                format!("Body::fresh_branch_of({condition}, {ny}(), {nn}(), {before}(), {ay}(), {an}(), {ty}(), {tn}(), Some({after}()), refl)")
+            }
+            Bd::Loop { inputs, parameters, inner, exit, next, outputs } => {
+                let start = self.list()?;
+                let ni = only_child(self.defs, name)?;
+                let (ti, inside) = self.node(&ni, inner, &start)?;
+                format!("Body::fresh_loop_of({inputs}, {parameters}, {ni}(), {exit}, {next}, {outputs}, {before}(), {start}(), {inside}(), refl, {ti}(), \
+                    Some({after}()), refl)")
+            }
+            _ => "refl".to_string(),
+        };
+        Ok((self.theorem(statement, proof), after))
+    }
 }

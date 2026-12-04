@@ -15,9 +15,8 @@
 //!
 //! Nothing here is trusted. Every step is an ordinary `Expr` over the
 //! host's handles and the prelude's, grind's and the blackboard's laws
-//! (`trans`, `sym`, `cong`, `grind::congr`, `grind::congr_fun`,
-//! `grind::defn`, `grind::elim_false`, `tactic::rfl`,
-//! `blackboard::bb_subst_l`) and the host's own `inj`, `absurd`, `Cases`
+//! (`trans`, `sym`, `cong`, and `logic`'s `eq_congr`, `eq_congr_fun`,
+//! `eq_defn`, `false_elim`, `eq_rfl`, `eq_subst_l`) and the host's own `inj`, `absurd`, `Cases`
 //! and `Arith`, read by [`Host::reify`] like any tactic's result and checked
 //! by the kernel with the declaration.
 //!
@@ -38,13 +37,13 @@
 //!   congruence: a lemma's premise `k ≠ i` is proved by opening it and
 //!   finding that clash.
 //! - **Definitional steps**: a call whose one-step spelling (`Spell`) is a
-//!   call, a local or a value joins its spelling (`grind::defn`), so a
+//!   call, a local or a value joins its spelling (`logic::eq_defn`), so a
 //!   wrapper such as `routine_rooms(rs)` meets the hypothesis about the
 //!   `rooms_rounds(…)` it stands for, and `Env(xs, ys).args` meets `xs`.
 //! - **The goal**: an equation whose sides are one class is closed; else
 //!   a `match` a side is stuck on is found by unfolding heads only (as
 //!   `unfold_to_match` does), and its scrutinee is rewritten to the
-//!   constructor value of its class (`bb_subst_l` at the abstracted goal),
+//!   constructor value of its class (`logic::eq_subst_l` at the abstracted goal),
 //!   or, where it is a local of a type `Cases` splits, split on; a
 //!   scrutinee that is a call is looked into for the local it is stuck on.
 use super::*;
@@ -380,12 +379,12 @@ impl Host<'_> {
             trans: law(run, "trans")?,
             sym: law(run, "sym")?,
             cong: law(run, "cong")?,
-            congr: law(run, "grind::congr")?,
-            congr_fun: law(run, "grind::congr_fun")?,
-            defn: law(run, "grind::defn")?,
-            rfl: law(run, "tactic::rfl")?,
-            elim_false: law(run, "grind::elim_false")?,
-            subst_l: self.lookup_request(run, "blackboard::bb_subst_l").ok(),
+            congr: law(run, "logic::eq_congr")?,
+            congr_fun: law(run, "logic::eq_congr_fun")?,
+            defn: law(run, "logic::eq_defn")?,
+            rfl: law(run, "logic::eq_rfl")?,
+            elim_false: law(run, "logic::false_elim")?,
+            subst_l: self.lookup_request(run, "logic::eq_subst_l").ok(),
             bool_ty: self.lookup_request(run, "Bool").ok(),
             not_fn: self.lookup_request(run, "Bool::not").ok(),
             and_fn: self.lookup_request(run, "Bool::and").ok(),
@@ -710,7 +709,7 @@ impl Engine<'_, '_> {
     }
 
     /// Phase 1 at one site: the first scrutinee of `chain` whose class has
-    /// a constructor, rewritten to it (`bb_subst_l` at the abstracted goal).
+    /// a constructor, rewritten to it (`logic::eq_subst_l` at the abstracted goal).
     /// `None` where no scrutinee's class has one.
     fn rewrite_chain(&self, run: &mut Run, g: &mut Graph, site: &Site, splits: u32, rewrites: u32) -> Result<Option<RExpr>, Fault> {
         let Some(subst_l) = self.laws.subst_l else { return Ok(None) };

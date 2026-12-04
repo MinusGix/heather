@@ -1,6 +1,6 @@
 ---
 title: owned fn: mutating &mut List<T> inside an inner loop makes it read-only in the outer loop
-status: open
+status: closed
 labels: [ownership,loops,reflector]
 area: heather-in-heather
 milestone: [nh-ownership]
@@ -57,3 +57,7 @@ in-place algorithm (`sort`, matrix/graph updates, e-graph rebuild) at reflection
 ## Related
 - [[owned-ergonomics-and-magick]]
 - [[owned-nested-loop-pass-words]]
+
+## Log
+
+- 2026-12-04: Fixed: the reflector read only names with exactly one `#` as lifted loops (`is_lifted_loop_name`, lib/lang/ownership/owned.hthr), so a loop lifted inside another (`f#run#run`) was reflected as an ordinary owned-fn call answering a State record — the outer loop's `xs` was a read-only view, and placement had no slots for the record result. Any name with a `#` ending in a loop suffix is now a loop of the program, its `&mut` buffer written back to the outer holder. `sort_u64` checks, places, writes `[7,2,5]` → `[2,5,7]` on `bytes_level::run` (lib/_tests/lang/ownership/owned_nested_loops_tests.hthr), and `compile-owned --report --run` certifies it (zero axioms) and sorts natively (examples/owned-native/nested.hthr, crates/cli/tests/native_owned.rs).

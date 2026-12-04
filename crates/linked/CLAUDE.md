@@ -20,6 +20,15 @@ repository root.
   wrapper in `src/`, and tests against an independent reference. Run `scripts/linked` before writing the wrapper: the compiler
   links this crate, so a wrapper of a symbol not yet generated stops the build
   that would generate it.
+- **An `owned fn` export** is one line of `generated/OWNED.tsv`
+  (`<module>\t<function>`): `scripts/linked` compiles it with
+  `heather compile-owned --asm` (its zero-axiom `EndToEnd` certificate
+  checked) and writes its safe wrapper into `generated/owned.rs` from the
+  signature the `.s` states (`heather_cli::linked::owned_rs`); no
+  parameter list is written by hand. Records, `move`d sequences, view
+  answers and guarded programs are refused by name
+  (`docs/native/owned-native-cli.md` §7). `src/union_find.rs` is the first
+  client.
 - **A value the Rust reads the linked code's answers with** is a `def` of the
   module (a numeral), a row of `generated/CONSTANTS.tsv`, and Rust's copy is
   `generated/constants.rs`, written by the same script (`TOKEN_END_BITS`).

@@ -33,7 +33,7 @@ use crate::resolve::DerivedInst;
 use crate::slots::Slot;
 use crate::traits::{ClassInfo, DesignationInfo, EvidenceRule, InstanceInfo};
 
-const MAGIC: &[u8; 8] = b"HTHMOD\0\x2a";
+const MAGIC: &[u8; 8] = b"HTHMOD\0\x2b";
 const INTERFACE_MAGIC: &[u8; 8] = b"HTHIFC\0\x24";
 
 /// The two encodings' versions, image then interface: what a module cache
@@ -1798,6 +1798,9 @@ fn put_scope(w: &mut Writer, scope: &Scope) {
         w.vec(&import.listed, |w, name| w.string(name));
         w.vec(&import.exported, |w, name| w.string(name));
     });
+    // Apart from `imports`: a client never reads them
+    // (issues/tactic-only-imports.md).
+    w.vec(&scope.tactics, |w, m| w.string(m));
 }
 
 fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
@@ -1806,6 +1809,7 @@ fn get_scope(r: &mut Reader<'_>) -> Result<Scope, ModuleImageDecodeError> {
         imports: r.vec(|r| Ok(ImportSpec { module: r.string()?, listed: r.vec(Reader::string)?, exported: r.vec(Reader::string)? }))?,
         // A module's written paths are its own (§3.8): not stored.
         paths: Vec::new(),
+        tactics: r.vec(Reader::string)?,
     })
 }
 

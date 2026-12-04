@@ -499,13 +499,9 @@ fn prove_bb_branches(bs: List<Branch>, locals: List<LocalInfo>, reopen: Nat, t: 
 // Transport the goal along `eq_proof` (`Local(var) = rhs` if `var_on_left`,
 // else `rhs = Local(var)`), proving the substituted goal `target[rhs/var]`
 // with `sub` and wrapping the result in `j`.
-theorem bb_subst_l<A>({a, b: A}, P: A → Type, eq: a = b, pb: P(b)): P(a) {
-    j(sym(eq), λ x _ => P(x), pb)
-}
-
-theorem bb_subst_r<A>({a, b: A}, P: A → Type, eq: a = b, pa: P(a)): P(b) {
-    j(eq, λ x _ => P(x), pa)
-}
+// The transports are `logic`'s (`eq_subst_l`, `eq_subst_r`), so that the
+// proof checks where the tactic was imported for tactics only
+// (issues/tactic-only-imports.md).
 
 fn try_abstract_subst(tgt: Handle, from, to, eq_proof: Expr, from_on_left: Bool, locals: List<LocalInfo>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     abstract_over(tgt, from).bind(λ mc => match mc {
@@ -515,7 +511,7 @@ fn try_abstract_subst(tgt: Handle, from, to, eq_proof: Expr, from_on_left: Bool,
             Accepted(new_target) => defeq_clean(Hd(new_target), Hd(tgt)).bind(λ unchanged => match unchanged {
                 True => fallback,
                 False => {
-                    let lem_name = match from_on_left { True => "blackboard::bb_subst_l", False => "blackboard::bb_subst_r" };
+                    let lem_name = match from_on_left { True => "logic::eq_subst_l", False => "logic::eq_subst_r" };
                     lookup_opt(lem_name).bind(λ lo => match lo {
                         None => fallback,
                         Some(lem) => focus(GoalInfo(new_target, locals), sub).bind(λ p2 =>
