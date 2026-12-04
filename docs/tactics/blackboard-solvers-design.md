@@ -147,7 +147,10 @@ but the outer call's argument is a constructor only once the inner one has
 reduced. So `induct_grind` spells the inner call, rebuilds the outer one
 around its reduct (`Abstract` of the inner call, applied to the reduct:
 `Neg(e.mirror()).mirror()`), seeds that equation, and spells the rebuilt
-call, whose reduct `Neg(e.mirror().mirror())` meets the hypothesis.
+call, whose reduct `Neg(e.mirror().mirror())` meets the hypothesis. Only a
+call nested in a call of its own definition is read this way: seeding mixed
+nestings (`sh(r, xs) ++ sh(r, [])`) slows every candidate variable that
+cannot close enough to spend the request budget before the one that can.
 
 ### 3.2 Payloads read through their fields
 
