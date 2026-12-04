@@ -4749,6 +4749,23 @@ impl Host<'_> {
         Some(HeadView::Field(payload, idx.to_string(), Vec::new()))
     }
 
+    /// Does the diagnostics' reading of `t` name a call (`is_empty(xs)`),
+    /// as written or once its head β-redexes contract?
+    fn names_a_call(&self, run: &Run, at: usize, t: &Term) -> bool {
+        let cx = &run.scopes[at].cx;
+        let mut t = std::borrow::Cow::Borrowed(t);
+        for _ in 0..8 {
+            if self.view_call(cx, &t).is_some() {
+                return true;
+            }
+            match crate::spelling::beta_head(&t) {
+                Some(r) => t = std::borrow::Cow::Owned(r),
+                None => return false,
+            }
+        }
+        false
+    }
+
     fn view_term(&self, run: &mut Run, at: usize, t: &Term) -> HeadView {
         // A type held as a term, `¬(a = b)`'s argument: the code of an
         // equation or a function type is shown as the type it decodes to.
@@ -4777,10 +4794,7 @@ impl Host<'_> {
         // type, as a codata observation's is) is stuck on the same scrutinee.
         let mut base = crate::goal_combinators::head_match(t);
         while let Term::AppAt { fun, .. } = base
-            && matches!(
-                crate::goal_combinators::head_match(fun),
-                Term::Case { .. } | Term::ElimNat { .. } | Term::ElimWf { .. } | Term::AppAt { .. }
-            )
+            && matches!(crate::goal_combinators::head_match(fun), Term::Case { .. } | Term::ElimNat { .. } | Term::AppAt { .. })
         {
             base = crate::goal_combinators::head_match(fun);
         }
@@ -4790,10 +4804,11 @@ impl Host<'_> {
         // (`match trs { Nil => …, Cons(_, _) => … }`). One that recurses is a
         // recursive function's body at a neutral argument (`size(l)`), not a
         // case split to invert: unrolling it is induction's job, so it stays
-        // a call.
+        // a call. A term the diagnostics read as a named call (`is_empty(xs)`)
+        // is that call, as it was before `Cases` split recursive types.
         let stuck = match base {
             Term::Case { scrut, .. } | Term::ElimNat { scrut, .. } => Some(scrut),
-            Term::ElimWf { scrut, step, .. } if !wf_step_recurses(step) => Some(scrut),
+            Term::ElimWf { scrut, step, .. } if !wf_step_recurses(step) && !self.names_a_call(run, at, t) => Some(scrut),
             _ => None,
         };
         if let Some(scrut) = stuck {

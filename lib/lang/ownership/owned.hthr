@@ -2891,9 +2891,14 @@ fn conn_of(fuel: Nat, c: CondH) → Tac<Conn> {
                     True => pure(KConst(True)),
                     False => match str_same(base_name(cn), "False") { True => pure(KConst(False)), False => pure(KLeaf) },
                 },
+                // A `match` with no arms to read (a list's emptiness test,
+                // its eliminator) is a leaf: the test is reported by name.
                 HMatch(sc) => {
-                    let ta <- two_arms(h);
-                    pure(KIte(sc, ta.yes, ta.no))
+                    let ca <- arms(h);
+                    match ca {
+                        Refused(_) => pure(KLeaf),
+                        Accepted(_) => two_arms(h).bind(λ ta => pure(KIte(sc, ta.yes, ta.no))),
+                    }
                 },
                 HGlobal(_, gn, args) => {
                     let bn = base_name(gn);
