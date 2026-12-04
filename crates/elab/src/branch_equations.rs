@@ -383,6 +383,24 @@ impl Walk<'_> {
         n
     }
 
+    /// Whether a lowered `if c`'s condition is a `Bool` (where the
+    /// elaborator's types are at hand): a relation is a proposition, and
+    /// anything else is typed over the parameters, its `let`s inlined.
+    fn is_bool_condition(&self, lets: &[Stmt], c: &Expr) -> bool {
+        let Some(types) = self.results else { return false };
+        let relation = match &c.kind {
+            ExprKind::App { head, .. } => matches!(&head.kind, ExprKind::OpSymbol { .. }),
+            ExprKind::Eq(..) | ExprKind::OpSymbol { .. } => true,
+            _ => false,
+        };
+        if relation {
+            return false;
+        }
+        let Some(inlined) = inline_expr(lets, c) else { return false };
+        let known: Vec<(String, Ty)> = self.decl.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+        types(&inlined, &known).is_some_and(|t| matches!(&t.kind, TyKind::Named { name, args } if args.is_empty() && (name == "Bool" || name == "bool::Bool")))
+    }
+
     /// The hypothesis an arm is taken under, and the bit's equation over it;
     /// `None` where the condition cannot be stated before the test.
     fn hypothesis(&mut self, lets: &[Stmt], t: &Test<'_>, truth: bool) -> Option<(String, Ty, Expr, Expr, PathTest)> {
@@ -391,7 +409,13 @@ impl Walk<'_> {
         if let Some(cond) = lowered_condition(t.scrut)
             && cond.head == "decide_bit"
         {
-            let bool_reading = self.reading == Reading::Bool && cond.expr.is_some();
+            // A test is read as a `Bool` under the `Bool` reading, and under
+            // the proposition reading where its condition is one (`if
+            // i.eq_bit(sp)` beside a loop's `i < n`): a body that tests both
+            // has its equations either way
+            // (issues/loop-nested-facts-on-lifted-run-path.md).
+            let bool_reading = cond.expr.is_some()
+                && (self.reading == Reading::Bool || cond.expr.as_ref().is_some_and(|c| self.is_bool_condition(lets, c)));
             if bool_reading && t.convoy.is_none() {
                 // `if b`: the match is on `b` itself.
                 let b = inline_expr(lets, cond.expr.as_ref()?)?;

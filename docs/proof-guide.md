@@ -61,8 +61,12 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Proof-taking calls:** `xs.at(i)` (`List::at(i, h: i < xs.len() := infer)`)
   finds its bound under `if i < xs.len()`, in `for i in 0..xs.len()` (the
   range's test is a fact in the body), and from `i < n` with `n <= xs.len()`;
-  `xs[i]` with a `Nat` index is the same read. An `owned fn` compiles it to an
-  unchecked load (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
+  `xs[i]` with a `Nat` index is the same read. At a word index `i: u64`,
+  `xs[i]` is `xs.at(i.toNat())` and `xs[i] := v` the proven write
+  `xs.put_at(i.toNat(), v)` (`import list_words;`), each refused without the
+  bound; `i < xs.len_u64()` (the length as a word) gives it. An `owned fn`
+  compiles these to unchecked loads and stores
+  (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
   Without a proof write the **checked call** `xs.at?(i)` / `f?(args)`: the
   `?` tight between callee and `(` decides the proof the call leaves out (a
   solver default, or a trailing `h: P`) at run time,
