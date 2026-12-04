@@ -5,7 +5,7 @@ labels: [proofs,elaboration,native]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-10-31
-updated: 2026-11-15
+updated: 2026-12-04
 ---
 
 Round P4 of `docs/native/compiler-milestones-proposal.md` (§6.2, §7): proofs about imperative code through rules,
@@ -28,3 +28,4 @@ not unfolding.
 - 2026-11-14: a step of a `decreases` loop at its `if h:` test is now `trans(f_unfold(x), Bool::taken_true(c, e))`, the arms learned from the unfolding ([[unify-through-match-arms]]); the hand induction over the count remains this issue's.
 - 2026-11-14: a non-recursive function's branches get the same treatment, named by the arm (`f::True`, `f::False`): [[definition-branch-equations]].
 - 2026-11-15: the hand induction is retired by functional induction (`docs/tactics/functional-induction-design.md`): every recursive `fn` the branch equations read, `decreases` or structural, gets `f::induct`, and `induct f(x̄); all_goals { … }` applies it (`tally_gains` is `induct tally(start, acc); all_goals { bv_omega }`; `Sha256::zero_block` is an `induct` over the zeroing loop, replacing the `Sha256::zeroed` fold and its two theorems). The `for` half: `List::foldl_induct` and `List::foldl_invariant` in `list.hthr`. Left: `List::for_in_invariant`, `count_words`, procedure contracts; a structural function's principle from an importing module is [[function-induction-across-modules]].
+- 2026-12-04: The `owned fn` side of this: [[owned-loop-invariant-facts]] (an `invariant` clause on an owned `while` is refused) and the union-find proofs that state the invariant as premises of an `induct f::run(…)` instead ([[owned-behavioral-proof-ergonomics]]).

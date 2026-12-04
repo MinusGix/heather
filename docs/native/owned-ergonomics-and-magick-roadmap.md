@@ -120,3 +120,12 @@ Hub issue: `[[owned-ergonomics-and-magick]]`.
    `uf_union` preserves equivalence classes, `lex_tokens` covers `[0, n)`) using
    structured loop invariants + `cs_grind()`, and composing them cleanly with
    `compile-owned`'s unconditional `EndToEnd` certificate.
+   **Union-find done (2026-12-04):** `uf_find`/`uf_union` proved with no
+   axioms (length, validity, root preservation under path halving, class
+   merge) in `lib/_tests/lang/ownership/owned_union_find_tests.hthr`, with
+   `List::put` laws registered for `cs_grind` in
+   `lib/lang/ownership/owned_laws.hthr`. The remaining friction (no
+   `invariant` on owned loops, `induct_grind` not following a lifted loop,
+   word guards vs word facts) is itemized in the issue and filed as
+   `[[owned-loop-invariant-facts]]`, `[[induct-grind-functional-induction]]`
+   and `[[word-guard-proof-gaps]]`.
