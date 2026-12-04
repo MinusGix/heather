@@ -2277,7 +2277,7 @@ impl Lift<'_> {
             .map(|(k, fact)| {
                 let name = format!("{run}#{word}{k}");
                 let stated = at_value(&fact.ty, reads, &|s| call(var(run, s), params.iter().map(|p| var(&p.name, s)).collect(), s));
-                let goals = Expr { kind: ExprKind::Block(Box::new(Block { stmts: vec![], result: Box::new(var(crate::tested::KNOWN, span)), ons: vec![], span })), span };
+                let goals = Expr { kind: ExprKind::Block(Box::new(Block { stmts: vec![], result: Box::new(var(crate::tested::KNOWN_GENERATED, span)), ons: vec![], span })), span };
                 let proof = call(var(heather_syntax::INDUCT_ALL_GOALS, span), vec![at(span), goals], span);
                 self.parts.push(Part::Decl(Decl {
                     kind: DeclKind::Theorem,

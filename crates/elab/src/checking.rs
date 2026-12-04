@@ -1524,9 +1524,10 @@ impl Checking<'_> {
             // `known`: a hypothesis, a side of a conjunction, then the
             // arithmetic searches (docs/language/when-design.md §5).
             ExprKind::Var(name)
-                if name == crate::tested::KNOWN
-                    && !self.shadowed(cx, name)
-                    && Constructors(self).ctor_here_expected(cx, name, expected).is_none() =>
+                if name == crate::tested::KNOWN_GENERATED
+                    || (name == crate::tested::KNOWN
+                        && !self.shadowed(cx, name)
+                        && Constructors(self).ctor_here_expected(cx, name, expected).is_none()) =>
             {
                 crate::tested::Tested(self).known(cx, expected, lvl, e.span)
             }
