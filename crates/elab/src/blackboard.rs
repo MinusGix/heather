@@ -1,0 +1,1457 @@
+//! The blackboard's native core: a proof-producing congruence closure with
+//! the constructors' laws, goal rewriting, case splits and lemma instances,
+//! run inside the host as one request (`Congruence`,
+//! docs/tactics/blackboard-solvers-design.md §6).
+//!
+//! `cs_grind`'s coordinator (`lib/std/tactic/blackboard.hthr`) asked the
+//! host one question at a time (`View`, `Whnf`, `Defeq`, …), each a round
+//! trip through the tactic's evaluator, and rebuilt grind's E-graph from
+//! nothing at every branch. This module answers the closing question in one
+//! request: it reads the goal's locals and the facts it is handed, closes
+//! them under congruence and the constructors' laws, rewrites the goal's
+//! blocking `match` scrutinees by the classes they are in, splits a local a
+//! `match` is stuck on, instantiates the lemmas it is handed, and returns a
+//! proof of the goal.
+//!
+//! Nothing here is trusted. Every step is an ordinary `Expr` over the
+//! host's handles and the prelude's, grind's and the blackboard's laws
+//! (`trans`, `sym`, `cong`, `grind::congr`, `grind::congr_fun`,
+//! `grind::defn`, `grind::elim_false`, `tactic::rfl`,
+//! `blackboard::bb_subst_l`) and the host's own `inj`, `absurd`, `Cases`
+//! and `Arith`, read by [`Host::reify`] like any tactic's result and checked
+//! by the kernel with the declaration.
+//!
+//! - **Nodes** are committed terms at the graph's scope, one per term
+//!   (syntactic equality), read by `Spine` into a head and arguments. A
+//!   dependent argument (a type, an implicit index) is a leaf compared as
+//!   itself, never by its class, so every congruence is one `cong`,
+//!   `congr_fun` or `congr` at a non-dependent function.
+//! - **Classes** are a union-find with a proof forest: each union records
+//!   why (a hypothesis, congruence, a definitional step, a field equation
+//!   read off a constructor equation), and an explanation walks the forest
+//!   between two nodes, composing `trans` and `sym`.
+//! - **Constructors**: two values of one constructor in a class make their
+//!   fields' classes one (`inj`); two different constructors in a class, or
+//!   a class meeting a disequality, are a contradiction (`absurd`, or the
+//!   disequality applied to the explanation). A disequality between
+//!   constructor values, `¬(Arg(i) = Arg(k))`, so refutes `i = k` by
+//!   congruence: a lemma's premise `k ≠ i` is proved by opening it and
+//!   finding that clash.
+//! - **Definitional steps**: a call whose one-step spelling (`Spell`) is a
+//!   call, a local or a value joins its spelling (`grind::defn`), so a
+//!   wrapper such as `routine_rooms(rs)` meets the hypothesis about the
+//!   `rooms_rounds(…)` it stands for, and `Env(xs, ys).args` meets `xs`.
+//! - **The goal**: an equation whose sides are one class is closed; else
+//!   a `match` a side is stuck on is found by unfolding heads only (as
+//!   `unfold_to_match` does), and its scrutinee is rewritten to the
+//!   constructor value of its class (`bb_subst_l` at the abstracted goal),
+//!   or, where it is a local of a type `Cases` splits, split on; a
+//!   scrutinee that is a call is looked into for the local it is stuck on.
+use super::*;
+use std::collections::HashMap;
+
+/// `HEATHER_CC_TRACE=1`: say on stderr which route each goal took or why
+/// none closed it.
+fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HEATHER_CC_TRACE").is_some_and(|v| v != "0"))
+}
+
+macro_rules! trace {
+    ($($t:tt)*) => {
+        if tracing() {
+            eprintln!("cc: {}", format!($($t)*));
+        }
+    };
+}
+
+/// The node budget of one graph: past it no term is added (the graph still
+/// closes what it has).
+const NODE_BUDGET: usize = 700;
+/// How deep a hypothesis' sides are read into arguments.
+const READ_DEPTH: u32 = 10;
+/// Spelling rounds per graph.
+const SPELL_ROUNDS: u32 = 3;
+/// Case splits and rewrites one request may nest.
+const SPLIT_DEPTH: u32 = 4;
+const REWRITE_DEPTH: u32 = 10;
+/// Lemma instances one graph takes.
+const INSTANCE_BUDGET: usize = 48;
+/// Head unfoldings to expose a `match`.
+const UNFOLD_FUEL: u32 = 8;
+/// Goals one request may visit (each split branch, rewrite and opened `Π`
+/// is one): a request that is not closing stops here rather than split on.
+const SOLVE_BUDGET: u32 = 96;
+
+type NodeId = usize;
+
+/// A proof of `a = b` between two nodes, being built: `Refl` when the two
+/// are one node.
+#[derive(Clone, Debug)]
+enum Pf {
+    Refl,
+    Of(RExpr),
+}
+
+/// Why two nodes were made one class, read from `from` to `to` of the
+/// union that recorded it.
+#[derive(Clone, Debug)]
+enum Just {
+    /// A proof of `from = to`.
+    Given(RExpr),
+    /// Applications whose heads and arguments are one class pairwise.
+    Cong,
+    /// Definitionally equal: one is the other's spelling.
+    Defn,
+    /// Field `k` of the constructor values `lhs` and `rhs`, one class.
+    Inj { lhs: NodeId, rhs: NodeId, k: u64 },
+    /// Values of one constructor whose fields are one class pairwise.
+    CtorCong,
+}
+
+/// A proof-forest edge: towards `to`, why, and whether `why` was stated
+/// from `to` to this node (the edge was turned by a rerooting).
+#[derive(Clone, Debug)]
+struct Edge {
+    to: NodeId,
+    why: Just,
+    turned: bool,
+}
+
+struct Node {
+    term: Rc<Term>,
+    h: u64,
+    /// The application's head and arguments, each with whether the
+    /// function's type depends on it; `None` for a leaf.
+    app: Option<(NodeId, Vec<(NodeId, bool)>)>,
+    /// A constructor value: its type's reference, its constructor's number
+    /// and its fields.
+    ctor: Option<(u64, u64, Vec<NodeId>)>,
+    /// The global a call applies, by its name.
+    global: Option<String>,
+    /// Whether spelling it was tried.
+    spelled: bool,
+    /// Whether it was read into its parts.
+    read: bool,
+}
+
+/// A disequality `¬(a = b)`: its proof and its sides.
+struct Diseq {
+    a: NodeId,
+    b: NodeId,
+    proof: RExpr,
+}
+
+/// The laws proofs are built from, as the run's global references.
+#[derive(Clone, Copy)]
+struct Laws {
+    trans: u64,
+    sym: u64,
+    cong: u64,
+    congr: u64,
+    congr_fun: u64,
+    defn: u64,
+    rfl: u64,
+    elim_false: u64,
+    subst_l: Option<u64>,
+}
+
+/// A contradiction: two constructors in a class, a disequality whose sides
+/// are one class, or a proof of `False` outright.
+#[derive(Clone)]
+enum Clash {
+    Ctors(NodeId, NodeId),
+    Diseq(RExpr, NodeId, NodeId),
+    False(RExpr),
+}
+
+struct Graph {
+    at: usize,
+    nodes: Vec<Node>,
+    /// Nodes by a shallow shape hash, compared by `==` inside a bucket.
+    index: HashMap<u64, Vec<NodeId>>,
+    parent: Vec<NodeId>,
+    size: Vec<usize>,
+    edge: Vec<Option<Edge>>,
+    /// A constructor node of each class, at its root.
+    ctor_of: Vec<Option<NodeId>>,
+    diseqs: Vec<Diseq>,
+    pending: Vec<(NodeId, NodeId, Just)>,
+    clash: Option<Clash>,
+    instances: usize,
+    /// The lemma instances added, by the node they were matched at.
+    instanced: Vec<(usize, NodeId)>,
+}
+
+/// A shallow structural hash of a term: its form, a variable's index, and
+/// the first levels of applications. Equal terms hash equally.
+fn shape(t: &Term, depth: u32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(t).hash(&mut h);
+    match t {
+        Term::Var(v) => v.hash(&mut h),
+        Term::GlobalTm { var, .. } => var.hash(&mut h),
+        Term::App { fun, arg, .. } | Term::AppAt { fun, arg } if depth > 0 => {
+            shape(fun, depth - 1).hash(&mut h);
+            shape(arg, depth - 1).hash(&mut h);
+        }
+        Term::Succ(n) if depth > 0 => shape(n, depth - 1).hash(&mut h),
+        _ => {}
+    }
+    h.finish()
+}
+
+impl Graph {
+    fn new(at: usize) -> Graph {
+        Graph {
+            at,
+            nodes: Vec::new(),
+            index: HashMap::new(),
+            parent: Vec::new(),
+            size: Vec::new(),
+            edge: Vec::new(),
+            ctor_of: Vec::new(),
+            diseqs: Vec::new(),
+            pending: Vec::new(),
+            clash: None,
+            instances: 0,
+            instanced: Vec::new(),
+        }
+    }
+
+    fn find(&self, mut n: NodeId) -> NodeId {
+        while self.parent[n] != n {
+            n = self.parent[n];
+        }
+        n
+    }
+
+    fn same(&self, a: NodeId, b: NodeId) -> bool {
+        self.find(a) == self.find(b)
+    }
+
+    fn lookup(&self, t: &Term) -> Option<NodeId> {
+        self.index.get(&shape(t, 3))?.iter().copied().find(|&n| *self.nodes[n].term == *t)
+    }
+
+    /// Turn the proof forest's path from `n` to its root around, so `n` is
+    /// its tree's root.
+    fn reroot(&mut self, n: NodeId) {
+        let mut carried: Option<Edge> = None;
+        let mut cur = n;
+        loop {
+            let next = self.edge[cur].take();
+            self.edge[cur] = carried.take();
+            match next {
+                None => break,
+                Some(e) => {
+                    let to = e.to;
+                    carried = Some(Edge { to: cur, why: e.why, turned: !e.turned });
+                    cur = to;
+                }
+            }
+        }
+    }
+
+    /// The nodes from `n` to its proof tree's root, `n` first.
+    fn path(&self, mut n: NodeId) -> Vec<NodeId> {
+        let mut out = vec![n];
+        while let Some(e) = &self.edge[n] {
+            n = e.to;
+            out.push(n);
+        }
+        out
+    }
+
+    /// The classes' members, by root.
+    fn classes(&self) -> HashMap<NodeId, Vec<NodeId>> {
+        let mut out: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for n in 0..self.nodes.len() {
+            out.entry(self.find(n)).or_default().push(n);
+        }
+        out
+    }
+}
+
+/// One `Congruence` request: the host, the laws, and what it was handed.
+struct Engine<'h, 'e> {
+    host: &'h Host<'e>,
+    laws: Laws,
+    /// Hypotheses the request was handed (`a = b`, `¬(a = b)`, a record of
+    /// them), beside the goal's locals.
+    facts: Vec<RExpr>,
+    /// Lemmas the request was handed: a `∀` ending in an equation.
+    lemmas: Vec<(RExpr, usize)>,
+    /// Each lemma's pattern head, read once.
+    heads: std::cell::RefCell<HashMap<usize, Option<String>>>,
+    /// Goals left to visit ([`SOLVE_BUDGET`]).
+    work: std::cell::Cell<u32>,
+    span: Span,
+}
+
+impl Host<'_> {
+    /// `Congruence(goal, facts)`: a proof of the goal by the native
+    /// blackboard core (the module doc). Refused, with the reason the last
+    /// route gave, when nothing closes it.
+    pub(super) fn congruence_request(&self, run: &mut Run, goal: u64, facts: &[RExpr], span: Span) -> Result<u64, Fault> {
+        let law = |run: &mut Run, name: &str| {
+            self.lookup_request(run, name).map_err(|why| Fault::Ill(format!("the law `{name}` is not in scope: {why}")))
+        };
+        let laws = Laws {
+            trans: law(run, "trans")?,
+            sym: law(run, "sym")?,
+            cong: law(run, "cong")?,
+            congr: law(run, "grind::congr")?,
+            congr_fun: law(run, "grind::congr_fun")?,
+            defn: law(run, "grind::defn")?,
+            rfl: law(run, "tactic::rfl")?,
+            elim_false: law(run, "grind::elim_false")?,
+            subst_l: self.lookup_request(run, "blackboard::bb_subst_l").ok(),
+        };
+        let mut engine = Engine {
+            host: self,
+            laws,
+            facts: Vec::new(),
+            lemmas: Vec::new(),
+            heads: Default::default(),
+            work: std::cell::Cell::new(SOLVE_BUDGET),
+            span,
+        };
+        for f in facts {
+            let mark = run.trail.len();
+            let Ok(ty) = self.infer_request(run, f) else {
+                run.restore(mark);
+                continue;
+            };
+            match run.held(ty) {
+                Ok((_, Held::Type(t, _))) => match pi_count(&t) {
+                    0 => engine.facts.push(f.clone()),
+                    n => engine.lemmas.push((f.clone(), n)),
+                },
+                _ => continue,
+            }
+        }
+        trace!("{} facts, {} lemmas of {} handed", engine.facts.len(), engine.lemmas.len(), facts.len());
+        let mark = run.trail.len();
+        let at = run.held(goal)?.0;
+        // Whatever went wrong inside, the request refuses (the coordinator's
+        // own loop then runs): a route the core took is never the tactic's
+        // failure.
+        let refuse = |run: &mut Run, f: Fault| {
+            run.restore(mark);
+            Fault::Ill(f.msg())
+        };
+        let proof = engine.solve(run, goal, SPLIT_DEPTH, REWRITE_DEPTH).map_err(|f| refuse(run, f))?;
+        let r = self.reify(run, &proof, at).map_err(|f| refuse(run, f))?;
+        trace!("closed");
+        let (Some(t), Some(ty)) = (run.committed_tm(&r.term), run.committed_ty(&r.ty)) else {
+            run.restore(mark);
+            return Err(Fault::Ill("congruence: the proof mentions a hole nothing solved".into()));
+        };
+        Ok(run.issue(at, Held::Term(t, ty, r.level)))
+    }
+}
+
+/// How many `Π`s a type is, read syntactically.
+fn pi_count(t: &Type) -> usize {
+    match t {
+        Type::Pi { cod, .. } => 1 + pi_count(cod),
+        _ => 0,
+    }
+}
+
+fn apps(f: RExpr, args: Vec<RExpr>) -> RExpr {
+    args.into_iter().fold(f, |f, a| RExpr::App(Box::new(f), Box::new(a)))
+}
+
+fn ill(msg: impl Into<String>) -> Fault {
+    Fault::Ill(msg.into())
+}
+
+/// What a goal is, read off its view.
+enum GoalForm {
+    Eq(u64, u64),
+    Pi,
+    False,
+    Other,
+}
+
+impl Engine<'_, '_> {
+    // -----------------------------------------------------------------
+    // The driver
+
+    /// Is `h` the empty type (`False`, the kernel's `Empty`)?
+    fn is_false(&self, run: &Run, h: u64) -> bool {
+        match run.held(h) {
+            Ok((_, Held::Type(t, _))) => match run.committed_ty(&t) {
+                Some(Type::Empty { .. } | Type::SEmpty { .. }) => true,
+                Some(Type::El { tm, .. }) => matches!(&*tm, Term::TmEmpty { .. } | Term::TmSEmpty { .. }),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn form(&self, run: &mut Run, h: u64) -> Result<GoalForm, Fault> {
+        if self.is_false(run, h) {
+            return Ok(GoalForm::False);
+        }
+        Ok(match self.host.view_request(run, h)? {
+            HeadView::Eq(l, r) => GoalForm::Eq(l, r),
+            HeadView::Pi(_) => GoalForm::Pi,
+            HeadView::Global(_, name, args) if name == "False" && args.is_empty() => GoalForm::False,
+            _ => GoalForm::Other,
+        })
+    }
+
+    /// A proof of the type `goal` stands for, at its scope.
+    fn solve(&self, run: &mut Run, goal: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
+        match self.work.get() {
+            0 => return Err(ill("congruence: the request's goal budget is spent")),
+            w => self.work.set(w - 1),
+        }
+        let mut form = self.form(run, goal)?;
+        let mut goal = goal;
+        if matches!(form, GoalForm::Other)
+            && let Ok(w) = self.host.whnf_request(run, goal)
+        {
+            let f = self.form(run, w)?;
+            if !matches!(f, GoalForm::Other) {
+                goal = w;
+                form = f;
+            }
+        }
+        if let GoalForm::Pi = form {
+            let op = self.host.open_request(run, goal, "h".into())?;
+            let body = self.solve(run, op.body, splits, rewrites)?;
+            return Ok(RExpr::Lam(op.local.id, Box::new(body)));
+        }
+        let at = run.held(goal)?.0;
+        trace!("solve {} (splits {splits}, rewrites {rewrites})", self.shown(run, goal));
+        let mut g = Graph::new(at);
+        self.load(run, &mut g, true);
+        let sides = match form {
+            GoalForm::Eq(l, r) => self.node(run, &mut g, l, READ_DEPTH).zip(self.node(run, &mut g, r, READ_DEPTH)),
+            _ => None,
+        };
+        self.close_graph(run, &mut g, true);
+        if let Some(c) = g.clash.clone() {
+            return self.clash_proof(run, &g, &c, goal);
+        }
+        if let Some((l, r)) = sides {
+            if g.same(l, r) {
+                return self.explain_expr(run, &g, l, r);
+            }
+            if self.host.defeq_at(run, at, &RExpr::Hd(g.nodes[l].h), &RExpr::Hd(g.nodes[r].h)).unwrap_or(false) {
+                return Ok(self.rfl(&g, l));
+            }
+        }
+        let mut why = String::from("congruence: the classes do not close the goal");
+        if let Some(p) = self.arith(run, &g, goal, &form) {
+            return Ok(p);
+        }
+        // A `match` the goal is stuck on: its scrutinee rewritten to its
+        // class's constructor, or split.
+        if let GoalForm::Eq(l, r) = form {
+            // What the sides' reduction is stuck on, found as `split_all`
+            // finds it.
+            for left in [true, false] {
+                let side = if left { l } else { r };
+                let Some(scrut) = self.blocker(run, at, side) else { continue };
+                trace!("blocked on {}", self.shown(run, scrut));
+                // The side unfolded until it spells the blocker, so a
+                // rewrite can abstract it.
+                let goal2 = match self.expose_to(run, at, side, scrut) {
+                    Some(s2) if s2 != side => {
+                        let (a, b) = if left { (s2, r) } else { (l, s2) };
+                        self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))?
+                    }
+                    _ => goal,
+                };
+                match self.unblock(run, &mut g, goal2, scrut, splits, rewrites) {
+                    Ok(p) => return Ok(p),
+                    Err(e) => {
+                        why = e.msg();
+                        trace!("unblock failed: {why}");
+                    }
+                }
+            }
+            for left in [true, false] {
+                let side = if left { l } else { r };
+                let Some((side2, scrut)) = self.expose_match(run, side) else { continue };
+                let goal2 = {
+                    let (a, b) = if left { (side2, r) } else { (l, side2) };
+                    self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))?
+                };
+                trace!("stuck on {} in {}", self.shown(run, scrut), self.shown(run, side2));
+                match self.unblock(run, &mut g, goal2, scrut, splits, rewrites) {
+                    Ok(p) => return Ok(p),
+                    Err(e) => {
+                        why = e.msg();
+                        trace!("unblock failed: {why}");
+                    }
+                }
+            }
+        }
+        trace!("gave up: {why} ({} nodes, {} diseqs)", g.nodes.len(), g.diseqs.len());
+        Err(ill(why))
+    }
+
+    /// Unblock `goal` (whose sides are as `expose_match` left them), stuck
+    /// on `scrut`: rewrite it to its class's constructor, split it where it
+    /// is a local, or look into it for what it is stuck on.
+    fn unblock(&self, run: &mut Run, g: &mut Graph, goal: u64, scrut: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
+        let mut scrut = scrut;
+        for _ in 0..UNFOLD_FUEL {
+            if let Some(n) = self.node(run, g, scrut, READ_DEPTH) {
+                self.close_graph(run, g, false);
+                let root = g.find(n);
+                if let Some(c) = g.ctor_of[root]
+                    && g.nodes[n].ctor.is_none()
+                    && rewrites > 0
+                    && let Some(subst_l) = self.laws.subst_l
+                {
+                    let eq = self.explain_expr(run, g, n, c)?;
+                    let motive = self.host.abstract_request(run, goal, &RExpr::Hd(g.nodes[n].h))?;
+                    // A goal that does not spell the scrutinee is no
+                    // different after the rewrite.
+                    if !self.binds(run, motive) {
+                        return Err(ill("congruence: the goal does not spell what it is stuck on"));
+                    }
+                    let goal2 = self.host.as_type_request(run, &RExpr::App(Box::new(RExpr::Hd(motive)), Box::new(RExpr::Hd(g.nodes[c].h))))?;
+                    let sub = self.solve(run, goal2, splits, rewrites - 1)?;
+                    return Ok(apps(RExpr::Global(subst_l), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, RExpr::Hd(motive), eq, sub]));
+                }
+            }
+            match self.host.view_request(run, scrut)? {
+                HeadView::Local(_, args) if args.is_empty() => {
+                    if splits == 0 {
+                        return Err(ill("congruence: split depth exhausted"));
+                    }
+                    let Some(n) = self.node(run, g, scrut, 0) else { return Err(ill("congruence: graph full")) };
+                    let e = RExpr::Hd(g.nodes[n].h);
+                    // The hypotheses about the scrutinee go into the goal
+                    // first, so each branch reads them at its constructor.
+                    let reverted = self.dependents(run, g, n);
+                    let mut target = goal;
+                    for &x in reverted.iter().rev() {
+                        target = self.host.revert_request(run, target, &RExpr::Local(x))?;
+                    }
+                    trace!("split {} reverting {} hypotheses", self.shown(run, scrut), reverted.len());
+                    let mark = run.trail.len();
+                    let split = self.host.cases_request(run, &e, target, false)?;
+                    // A record's one branch is the goal again: its fields
+                    // were already the record's projections.
+                    if split.branches.len() < 2 {
+                        run.restore(mark);
+                        return Err(ill("congruence: the blocking local is a record, which a split does not unblock"));
+                    }
+                    let mut proofs = Vec::with_capacity(split.branches.len());
+                    for b in &split.branches {
+                        proofs.push(self.solve(run, b.goal, splits - 1, rewrites)?);
+                    }
+                    let closed = self.host.close_request(run, split.id, &proofs)?;
+                    return Ok(reverted.iter().fold(RExpr::Hd(closed), |f, &x| RExpr::App(Box::new(f), Box::new(RExpr::Local(x)))));
+                }
+                // A field of a record a `match` is stuck on: the record.
+                HeadView::Field(r, _, _) => {
+                    scrut = r;
+                    continue;
+                }
+                _ => {}
+            }
+            // A call: what is it stuck on?
+            match self.expose_match(run, scrut) {
+                Some((_, inner)) => scrut = inner,
+                None => break,
+            }
+        }
+        Err(ill("congruence: no rewrite or split unblocks the goal"))
+    }
+
+    /// `side` unfolded at its head until it spells the term `scrut` stands
+    /// for (it may already).
+    fn expose_to(&self, run: &mut Run, at: usize, side: u64, scrut: u64) -> Option<u64> {
+        let pat = self.term_at(run, scrut, at)?;
+        let mut h = side;
+        for _ in 0..UNFOLD_FUEL {
+            let t = self.term_at(run, h, at)?;
+            let (_, level) = self.host.kernel_type(run, at, &t)?;
+            if (Type::El { level, tm: t }).mentions_local(&pat) {
+                return Some(h);
+            }
+            h = self.host.unfold_request(run, h).ok().or_else(|| self.host.spell_request(run, &RExpr::Hd(h)).ok())?;
+        }
+        None
+    }
+
+    /// Does the λ `h` stands for use its parameter?
+    fn binds(&self, run: &Run, h: u64) -> bool {
+        match run.held(h) {
+            Ok((_, Held::Term(t, ..))) => match run.committed_tm(&t) {
+                Some(Term::Lam { body, cod_level, .. }) => (Type::El { level: cod_level, tm: body }).mentions_local(&Term::Var(LocalVar(0))),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    /// A handle to what the term `h` stands for is stuck on, at scope `at`.
+    fn blocker(&self, run: &mut Run, at: usize, h: u64) -> Option<u64> {
+        let t = self.term_at(run, h, at)?;
+        let cx = run.cx(at).ok()?;
+        let s = crate::goal_combinators::blocking_scrutinee(self.host, &cx, &t)?;
+        let (ty, level) = self.host.kernel_type(run, at, &s)?;
+        Some(run.issue(at, Held::Term((*s).clone(), ty, level)))
+    }
+
+    /// Is the type `ty` stands for opaque to `View`, or a negation spelled
+    /// through `Not`? Either is read by its weak head normal form.
+    fn negation_or_other(&self, run: &mut Run, ty: u64) -> bool {
+        match self.host.view_request(run, ty) {
+            Ok(HeadView::Other) => true,
+            Ok(HeadView::Global(_, name, args)) => name == "Not" && args.len() == 1,
+            _ => false,
+        }
+    }
+
+    /// A handle, spelled for the trace.
+    fn shown(&self, run: &Run, h: u64) -> String {
+        match run.held(h) {
+            Ok((at, Held::Term(t, ..))) => self.host.shown_tm(run, at, &t),
+            Ok((at, Held::Type(t, _))) => self.host.shown_ty(run, at, &t),
+            Err(_) => format!("#{h}"),
+        }
+    }
+
+    /// The locals after the local `n` stands for whose types mention it, in
+    /// context order (`let`s skipped).
+    fn dependents(&self, run: &Run, g: &Graph, n: NodeId) -> Vec<u64> {
+        let Term::Var(LocalVar(ix)) = &*g.nodes[n].term else { return Vec::new() };
+        let len = run.len(g.at);
+        let pos = len - 1 - *ix as usize;
+        let mut out = Vec::new();
+        for p in pos + 1..len {
+            let Some(id) = run.local_at(g.at, p) else { continue };
+            if run.let_local(id).is_some() {
+                continue;
+            }
+            let (ty, _) = run.local_ty(g.at, p);
+            if ty.mentions_local(&g.nodes[n].term) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// Unfold `h`'s head (not its arguments) until a `match` stuck on a
+    /// non-constructor shows: the term as unfolded and the scrutinee.
+    fn expose_match(&self, run: &mut Run, h: u64) -> Option<(u64, u64)> {
+        let mut h = h;
+        for _ in 0..UNFOLD_FUEL {
+            let step = |run: &mut Run, h: u64| {
+                self.host.unfold_request(run, h).ok().or_else(|| self.host.spell_request(run, &RExpr::Hd(h)).ok())
+            };
+            match self.host.view_request(run, h).ok()? {
+                HeadView::Match(s) => match self.host.view_request(run, s).ok()? {
+                    HeadView::Ctor(..) | HeadView::Lit(_) => h = step(run, h)?,
+                    _ => return Some((h, s)),
+                },
+                HeadView::Global(..) | HeadView::Field(..) | HeadView::Other => h = step(run, h)?,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// `omega` at a goal it may read: an order, or an equation at `Nat` or
+    /// `Int`, with the graph's equations between such terms beside.
+    fn arith(&self, run: &mut Run, g: &Graph, goal: u64, form: &GoalForm) -> Option<RExpr> {
+        match form {
+            GoalForm::Eq(l, _) => {
+                let ty = self.host.infer_request(run, &RExpr::Hd(*l)).ok()?;
+                match self.host.view_request(run, ty).ok()? {
+                    HeadView::Global(_, name, _) if name == "Nat" || name == "Int" => {}
+                    _ => return None,
+                }
+            }
+            GoalForm::Other => {}
+            _ => return None,
+        }
+        let mut facts = self.facts.clone();
+        for (_, members) in g.classes() {
+            if members.len() < 2 || facts.len() > 48 {
+                continue;
+            }
+            let first = members[0];
+            for &m in &members[1..] {
+                if let Ok(p) = self.explain_expr(run, g, first, m) {
+                    facts.push(p);
+                }
+            }
+        }
+        let mark = run.trail.len();
+        match self.host.arith_request(run, goal, &facts, Decider::Omega, self.span) {
+            Ok(h) => Some(RExpr::Hd(h)),
+            Err(_) => {
+                run.restore(mark);
+                None
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Loading hypotheses
+
+    /// Load the graph's scope's locals and the handed facts; with `lemmas`,
+    /// instances of the handed lemmas come later ([`Self::close_graph`]).
+    fn load(&self, run: &mut Run, g: &mut Graph, _lemmas: bool) {
+        let n = run.len(g.at);
+        for p in 0..n {
+            let Some(id) = run.local_at(g.at, p) else { continue };
+            if run.let_local(id).is_some() {
+                continue;
+            }
+            self.hyp(run, g, &RExpr::Local(id), 2);
+        }
+        for f in self.facts.clone() {
+            let Ok(s) = run.scope_of(&f) else { continue };
+            if run.encloses(s, g.at) {
+                self.hyp(run, g, &f, 2);
+            }
+        }
+    }
+
+    /// Read a proof `e` as a hypothesis: an equation, a disequality, `False`,
+    /// or a record of them.
+    fn hyp(&self, run: &mut Run, g: &mut Graph, e: &RExpr, depth: u32) {
+        let mark = run.trail.len();
+        let Ok(ty) = self.host.infer_request(run, e) else {
+            run.restore(mark);
+            return;
+        };
+        let view = match self.host.view_request(run, ty) {
+            // `Other`, or `¬P` (a definition whose body is the arrow).
+            Ok(HeadView::Other) | Ok(HeadView::Global(_, _, _)) if self.negation_or_other(run, ty) => match self.host.whnf_request(run, ty).and_then(|w| self.host.view_request(run, w)) {
+                Ok(v) => v,
+                Err(_) => return,
+            },
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        match view {
+            HeadView::Eq(l, r) => {
+                if let (Some(a), Some(b)) = (self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH)) {
+                    self.union(g, a, b, Just::Given(e.clone()));
+                }
+            }
+            _ if self.is_false(run, ty) => {
+                g.clash.get_or_insert(Clash::False(e.clone()));
+            }
+            HeadView::Pi(dom) => {
+                // `¬(a = b)`: a non-dependent function from an equation to
+                // `False`.
+                let Ok((s, Held::Type(t, _))) = run.held(ty) else { return };
+                let Ok(cx) = run.cx(s) else { return };
+                let Ok(w) = self.host.goal_oracle().whnf_type(&cx.gamma, &t) else { return };
+                let Type::Pi { cod, cod_level, .. } = w else { return };
+                let Some(cod) = crate::unification::strengthen_ty(&cx.gamma, &cod, 1) else { return };
+                let cod_h = run.issue(s, Held::Type(cod, cod_level));
+                let is_false = self.is_false(run, cod_h);
+                if !is_false {
+                    return;
+                }
+                if let Ok(HeadView::Eq(l, r)) = self.host.view_request(run, dom)
+                    && let (Some(a), Some(b)) = (self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH))
+                {
+                    g.diseqs.push(Diseq { a, b, proof: e.clone() });
+                }
+            }
+            HeadView::Global(..) if depth > 0 => {
+                let mark = run.trail.len();
+                match self.host.fields_request(run, e) {
+                    Ok((_, fields)) => {
+                        for (_, f) in fields {
+                            self.hyp(run, g, &RExpr::Hd(f), depth - 1);
+                        }
+                    }
+                    Err(_) => run.restore(mark),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Reading terms into nodes
+
+    /// The committed term `h` stands for, at scope `at`.
+    fn term_at(&self, run: &Run, h: u64, at: usize) -> Option<Rc<Term>> {
+        let (s, held) = run.held(h).ok()?;
+        let Held::Term(t, ..) = held else { return None };
+        let t = run.committed_tm(&t)?;
+        if s == at {
+            return Some(Rc::new(t));
+        }
+        if !run.encloses(s, at) {
+            return None;
+        }
+        run.lift(s, at, |k| t.shift_local(k)).ok().map(Rc::new)
+    }
+
+    /// The node of the term `h` stands for, read into its parts up to
+    /// `depth` levels; `None` past the budget or for a term outside the
+    /// graph's scope.
+    fn node(&self, run: &mut Run, g: &mut Graph, h: u64, depth: u32) -> Option<NodeId> {
+        let t = self.term_at(run, h, g.at)?;
+        let id = match g.lookup(&t) {
+            Some(n) => n,
+            None => {
+                if g.nodes.len() >= NODE_BUDGET {
+                    return None;
+                }
+                // A handle of an enclosing scope is issued again at the
+                // graph's, so every node's handle reads in one place.
+                let h = if run.held(h).ok()?.0 == g.at {
+                    h
+                } else {
+                    let (ty, level) = self.host.kernel_type(run, g.at, &t)?;
+                    run.issue(g.at, Held::Term((*t).clone(), ty, level))
+                };
+                let id = g.nodes.len();
+                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, global: None, spelled: false, read: false });
+                g.index.entry(shape(&t, 3)).or_default().push(id);
+                g.parent.push(id);
+                g.size.push(1);
+                g.edge.push(None);
+                g.ctor_of.push(None);
+                id
+            }
+        };
+        if depth == 0 || g.nodes[id].read {
+            return Some(id);
+        }
+        g.nodes[id].read = true;
+        let h = g.nodes[id].h;
+        match self.host.view_request(run, h).ok() {
+            Some(HeadView::Ctor(ty, idx, _, fields)) => {
+                let n = fields.len();
+                let fs: Vec<NodeId> = fields.iter().filter_map(|&f| self.node(run, g, f, depth - 1)).collect();
+                if fs.len() == n {
+                    g.nodes[id].ctor = Some((ty, idx, fs));
+                    let root = g.find(id);
+                    match g.ctor_of[root] {
+                        None => g.ctor_of[root] = Some(id),
+                        Some(c) if c != id => self.meet_ctors(g, c, id),
+                        Some(_) => {}
+                    }
+                }
+            }
+            Some(HeadView::Global(_, name, _)) => g.nodes[id].global = Some(name),
+            _ => {}
+        }
+        if let Ok(sp) = self.host.spine_request(run, h)
+            && !sp.args.is_empty()
+        {
+            let head = self.node(run, g, sp.head, 0)?;
+            let mut args = Vec::with_capacity(sp.args.len());
+            for (a, dependent) in sp.args {
+                let n = if dependent { self.node(run, g, a, 0) } else { self.node(run, g, a, depth - 1) };
+                args.push((n?, dependent));
+            }
+            g.nodes[id].app = Some((head, args));
+        }
+        Some(id)
+    }
+
+    // -----------------------------------------------------------------
+    // Union, congruence and the constructors' laws
+
+    fn union(&self, g: &mut Graph, a: NodeId, b: NodeId, why: Just) {
+        g.pending.push((a, b, why));
+    }
+
+    /// Close the graph: merge, spell, instantiate lemmas, merge again.
+    fn close_graph(&self, run: &mut Run, g: &mut Graph, lemmas: bool) {
+        self.saturate(g);
+        for _ in 0..SPELL_ROUNDS {
+            if g.clash.is_some() {
+                return;
+            }
+            let grew = self.spell_round(run, g);
+            self.saturate(g);
+            if !grew {
+                break;
+            }
+        }
+        if lemmas && g.clash.is_none() && !self.lemmas.is_empty() {
+            for _ in 0..2 {
+                if !self.instantiate(run, g) {
+                    break;
+                }
+                self.saturate(g);
+                if g.clash.is_some() {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Merge the pending pairs, closing under congruence and the
+    /// constructors' laws, until nothing changes or a clash is found.
+    fn saturate(&self, g: &mut Graph) {
+        loop {
+            while let Some((a, b, why)) = g.pending.pop() {
+                let (ra, rb) = (g.find(a), g.find(b));
+                if ra == rb {
+                    continue;
+                }
+                // The smaller class goes under the larger; its proof tree
+                // is rerooted at its node, which then hangs on the other.
+                let (a, b, ra, rb, turned) = if g.size[ra] > g.size[rb] { (b, a, rb, ra, true) } else { (a, b, ra, rb, false) };
+                g.reroot(a);
+                g.edge[a] = Some(Edge { to: b, why, turned });
+                g.parent[ra] = rb;
+                g.size[rb] += g.size[ra];
+                match (g.ctor_of[ra], g.ctor_of[rb]) {
+                    (Some(ca), Some(cb)) => self.meet_ctors(g, ca, cb),
+                    (Some(ca), None) => g.ctor_of[rb] = Some(ca),
+                    _ => {}
+                }
+                if g.clash.is_some() {
+                    return;
+                }
+            }
+            if !self.congruences(g) {
+                break;
+            }
+        }
+        for d in &g.diseqs {
+            if g.same(d.a, d.b) {
+                g.clash = Some(Clash::Diseq(d.proof.clone(), d.a, d.b));
+                return;
+            }
+        }
+    }
+
+    /// Two constructor values in one class: their fields' classes one, or a
+    /// clash for two different constructors of one type.
+    fn meet_ctors(&self, g: &mut Graph, ca: NodeId, cb: NodeId) {
+        let (Some((ta, ia, fa)), Some((tb, ib, fb))) = (g.nodes[ca].ctor.clone(), g.nodes[cb].ctor.clone()) else { return };
+        if ta != tb {
+            return;
+        }
+        if ia != ib {
+            g.clash = Some(Clash::Ctors(ca, cb));
+            return;
+        }
+        for (k, (x, y)) in fa.iter().zip(fb.iter()).enumerate() {
+            if !g.same(*x, *y) {
+                g.pending.push((*x, *y, Just::Inj { lhs: ca, rhs: cb, k: k as u64 }));
+            }
+        }
+    }
+
+    /// One pass of congruence: applications with one head class and their
+    /// non-dependent arguments one class pairwise (dependent ones one node)
+    /// are queued. Whether any was.
+    fn congruences(&self, g: &mut Graph) -> bool {
+        let mut sigs: HashMap<(NodeId, Vec<usize>), NodeId> = HashMap::new();
+        let mut ctors: HashMap<(u64, u64, Vec<NodeId>), NodeId> = HashMap::new();
+        let mut found = false;
+        for n in 0..g.nodes.len() {
+            // A constructor value is no application (its encoding has no
+            // spine): congruent by its fields.
+            if g.nodes[n].app.is_none()
+                && let Some((ty, idx, fs)) = &g.nodes[n].ctor
+                && !fs.is_empty()
+            {
+                let key = (*ty, *idx, fs.iter().map(|&f| g.find(f)).collect());
+                match ctors.get(&key) {
+                    Some(&m) => {
+                        if !g.same(m, n) {
+                            g.pending.push((m, n, Just::CtorCong));
+                            found = true;
+                        }
+                    }
+                    None => {
+                        ctors.insert(key, n);
+                    }
+                }
+                continue;
+            }
+            let Some((head, args)) = &g.nodes[n].app else { continue };
+            let key = (g.find(*head), args.iter().map(|&(a, dep)| if dep { usize::MAX - a } else { g.find(a) }).collect());
+            match sigs.get(&key) {
+                Some(&m) => {
+                    if !g.same(m, n) {
+                        g.pending.push((m, n, Just::Cong));
+                        found = true;
+                    }
+                }
+                None => {
+                    sigs.insert(key, n);
+                }
+            }
+        }
+        found
+    }
+
+    /// Spell each call and field read once: where the spelling is a call,
+    /// a local or a value (not a stuck `match`), it joins the node's class.
+    /// Whether any node was added.
+    fn spell_round(&self, run: &mut Run, g: &mut Graph) -> bool {
+        let before = g.nodes.len();
+        for n in 0..before {
+            if g.nodes[n].spelled || g.nodes[n].ctor.is_some() || !g.nodes[n].read {
+                continue;
+            }
+            g.nodes[n].spelled = true;
+            let h = g.nodes[n].h;
+            let spellable = matches!(self.host.view_request(run, h), Ok(HeadView::Global(..) | HeadView::Field(..)));
+            if !spellable {
+                continue;
+            }
+            let mark = run.trail.len();
+            let Ok(s) = self.host.spell_request(run, &RExpr::Hd(h)) else {
+                run.restore(mark);
+                continue;
+            };
+            let keep = matches!(
+                self.host.view_request(run, s),
+                Ok(HeadView::Global(..) | HeadView::Ctor(..) | HeadView::Local(..) | HeadView::Lit(_) | HeadView::Field(..))
+            );
+            if !keep {
+                continue;
+            }
+            if let Some(m) = self.node(run, g, s, READ_DEPTH / 2) {
+                self.union(g, n, m, Just::Defn);
+            }
+        }
+        g.nodes.len() > before
+    }
+
+    // -----------------------------------------------------------------
+    // Lemma instances
+
+    /// Instantiate each handed lemma `∀ x…, P… → l = r` at every node whose
+    /// call `l` matches, proving its premises by refutation or `omega`.
+    /// Whether an instance was added.
+    fn instantiate(&self, run: &mut Run, g: &mut Graph) -> bool {
+        let mut added = false;
+        for (li, (lemma, n)) in self.lemmas.clone().into_iter().enumerate() {
+            // The pattern's head: the lemma at fresh holes, its conclusion's
+            // left side.
+            let cached = self.heads.borrow().get(&li).cloned();
+            let head = match cached {
+                Some(h) => h,
+                None => {
+                    let mark = run.trail.len();
+                    let h = self.pattern_head(run, g, &lemma, n);
+                    run.restore(mark);
+                    self.heads.borrow_mut().insert(li, h.clone());
+                    h
+                }
+            };
+            let Some(head) = head else { continue };
+            let candidates: Vec<NodeId> = (0..g.nodes.len()).filter(|&k| g.nodes[k].global.as_deref() == Some(head.as_str())).collect();
+            trace!("  lemma {li} head {head}: {} candidates of {} nodes", candidates.len(), g.nodes.len());
+            for k in candidates {
+                if g.instances >= INSTANCE_BUDGET {
+                    return added;
+                }
+                if g.instanced.contains(&(li, k)) {
+                    continue;
+                }
+                g.instanced.push((li, k));
+                // The call as it stands, then with its arguments read as
+                // other members of their classes: matching modulo the
+                // graph, as E-matching does (`nth(set(…).args, k)` meets
+                // `nth(update(xs, i, f), k)` through `set(…).args`'s class).
+                for target in self.variants(run, g, k) {
+                    let mark = run.trail.len();
+                    match self.instance_at(run, g, &lemma, n, target) {
+                        Some((proof, l, r)) => {
+                            let at_k = if target == g.nodes[k].h { Some(k) } else { self.node(run, g, target, READ_DEPTH) };
+                            if let (Some(t), Some(a), Some(b)) = (at_k, self.node(run, g, l, READ_DEPTH), self.node(run, g, r, READ_DEPTH)) {
+                                trace!("    instance at {}", self.shown(run, target));
+                                g.instances += 1;
+                                if t != a {
+                                    self.union(g, t, a, Just::Defn);
+                                }
+                                self.union(g, a, b, Just::Given(proof));
+                                added = true;
+                                break;
+                            }
+                        }
+                        None => run.restore(mark),
+                    }
+                }
+            }
+        }
+        added
+    }
+
+    /// Handles to node `k`'s call and to the calls its arguments' other
+    /// class members make of it (a bounded product, the node's own
+    /// arguments first). The others are congruent to `k`, so an instance
+    /// at one closes over `k` too.
+    fn variants(&self, run: &mut Run, g: &Graph, k: NodeId) -> Vec<u64> {
+        const VARIANTS: usize = 12;
+        let mut out = vec![g.nodes[k].h];
+        let Some((head, args)) = g.nodes[k].app.clone() else { return out };
+        let classes = g.classes();
+        let choices: Vec<Vec<NodeId>> = args
+            .iter()
+            .map(|&(a, dependent)| {
+                let mut c = vec![a];
+                if !dependent && let Some(ms) = classes.get(&g.find(a)) {
+                    c.extend(ms.iter().copied().filter(|&m| m != a && (g.nodes[m].app.is_some() || g.nodes[m].ctor.is_some())));
+                }
+                c
+            })
+            .collect();
+        let mut picks = vec![0usize; choices.len()];
+        'next: loop {
+            // Advance the odometer, the last argument fastest.
+            let mut i = choices.len();
+            loop {
+                if i == 0 {
+                    break 'next;
+                }
+                i -= 1;
+                picks[i] += 1;
+                if picks[i] < choices[i].len() {
+                    break;
+                }
+                picks[i] = 0;
+            }
+            let e = apps(RExpr::Hd(g.nodes[head].h), picks.iter().zip(&choices).map(|(&p, c)| RExpr::Hd(g.nodes[c[p]].h)).collect());
+            let mark = run.trail.len();
+            match self.host.reify(run, &e, g.at) {
+                Ok(r) => match (run.committed_tm(&r.term), run.committed_ty(&r.ty)) {
+                    (Some(t), Some(ty)) => out.push(run.issue(g.at, Held::Term(t, ty, r.level))),
+                    _ => run.restore(mark),
+                },
+                Err(_) => run.restore(mark),
+            }
+            if out.len() >= VARIANTS {
+                break;
+            }
+        }
+        out
+    }
+
+    /// The name of the global the left side of `lemma`'s conclusion calls.
+    ///
+    /// Read off the lemma's type itself: `View` answers nothing about a
+    /// term that still mentions the holes an instance would be made of.
+    fn pattern_head(&self, run: &mut Run, g: &Graph, lemma: &RExpr, n: usize) -> Option<String> {
+        let r = self.host.reify(run, lemma, g.at).ok()?;
+        let mut ty = run.committed_ty(&run.partial_ty(&r.ty))?;
+        for _ in 0..n {
+            let Type::Pi { cod, .. } = ty else { return None };
+            ty = (*cod).clone();
+        }
+        let Type::Id { lhs, .. } = ty else { return None };
+        let (head, _) = crate::spelling::app_spine(&lhs);
+        // The head is a constant: closed, so it reads at the graph's scope
+        // whatever binders the conclusion sat under.
+        let head = head.clone();
+        let (hty, level) = self.host.kernel_type(run, g.at, &head)?;
+        let h = run.issue(g.at, Held::Term(head, hty, level));
+        match self.host.view_request(run, h).ok()? {
+            HeadView::Global(_, name, _) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// `lemma` instantiated so its conclusion's left side is node `k`: the
+    /// instance's proof (committed) and handles to its sides.
+    fn instance_at(&self, run: &mut Run, g: &Graph, lemma: &RExpr, n: usize, target: u64) -> Option<(RExpr, u64, u64)> {
+        let holes = self.host.holes_at(run, lemma, n as u64, g.at).ok()?;
+        let inst = apps(lemma.clone(), holes.iter().map(|&h| RExpr::Hd(h)).collect());
+        let ty = self.host.infer_request(run, &inst).ok()?;
+        let HeadView::Eq(l, _) = self.host.view_request(run, ty).ok()? else { return None };
+        if !self.host.defeq_at(run, g.at, &RExpr::Hd(l), &RExpr::Hd(target)).ok()? {
+            return None;
+        }
+        // The holes the match left: premises, proved here.
+        for &hole in &holes {
+            let (_, held) = run.held(hole).ok()?;
+            let Held::Term(t, ..) = held else { return None };
+            if run.committed_tm(&t).is_some() {
+                continue;
+            }
+            let pty = self.host.infer_request(run, &RExpr::Hd(hole)).ok()?;
+            let Some(proof) = self.premise(run, g, pty) else {
+                trace!("    premise unproved");
+                return None;
+            };
+            if !self.host.defeq_at(run, g.at, &RExpr::Hd(hole), &proof).ok()? {
+                trace!("    premise proof rejected");
+                return None;
+            }
+        }
+        let r = self.host.reify(run, &inst, g.at).ok()?;
+        let t = run.committed_tm(&r.term)?;
+        let ty = run.committed_ty(&r.ty)?;
+        let proof = run.issue(g.at, Held::Term(t, ty, r.level));
+        let ty = self.host.infer_request(run, &RExpr::Hd(proof)).ok()?;
+        let HeadView::Eq(l, r) = self.host.view_request(run, ty).ok()? else { return None };
+        Some((RExpr::Hd(proof), l, r))
+    }
+
+    /// A proof of a lemma's premise `ty`: `¬(a = b)` by opening it and
+    /// finding a clash; an equation by the graph; anything else by `omega`.
+    fn premise(&self, run: &mut Run, g: &Graph, ty: u64) -> Option<RExpr> {
+        let mark = run.trail.len();
+        let mut ty = ty;
+        if let GoalForm::Other = self.form(run, ty).ok()?
+            && let Ok(w) = self.host.whnf_request(run, ty)
+            && !matches!(self.form(run, w).ok()?, GoalForm::Other)
+        {
+            ty = w;
+        }
+        trace!("    premise {}", self.shown(run, ty));
+        match self.form(run, ty).ok()? {
+            GoalForm::Pi => {
+                let op = self.host.open_request(run, ty, "eq".into()).ok()?;
+                if !matches!(self.form(run, op.body).ok()?, GoalForm::False) {
+                    return None;
+                }
+                let mut inner = Graph::new(run.held(op.body).ok()?.0);
+                self.load(run, &mut inner, false);
+                self.close_graph(run, &mut inner, false);
+                trace!("    refuting: {} nodes, {} diseqs, clash {}", inner.nodes.len(), inner.diseqs.len(), inner.clash.is_some());
+                let clash = inner.clash.clone()?;
+                let p = match self.clash_proof(run, &inner, &clash, op.body) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        trace!("    clash proof failed: {}", e.msg());
+                        return None;
+                    }
+                };
+                Some(RExpr::Lam(op.local.id, Box::new(p)))
+            }
+            GoalForm::Eq(l, r) => {
+                let a = g.lookup(&*self.term_at(run, l, g.at)?)?;
+                let b = g.lookup(&*self.term_at(run, r, g.at)?)?;
+                if g.same(a, b) {
+                    return self.explain_expr(run, g, a, b).ok();
+                }
+                None
+            }
+            _ => match self.host.arith_request(run, ty, &self.facts, Decider::Omega, self.span) {
+                Ok(h) => Some(RExpr::Hd(h)),
+                Err(_) => {
+                    run.restore(mark);
+                    None
+                }
+            },
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Proofs
+
+    /// A proof of `goal` from a contradiction.
+    fn clash_proof(&self, run: &mut Run, g: &Graph, c: &Clash, goal: u64) -> Result<RExpr, Fault> {
+        let falsum = match c {
+            Clash::Ctors(a, b) => {
+                let e = self.explain_expr(run, g, *a, *b)?;
+                return Ok(RExpr::Hd(self.host.absurd_request(run, &e, goal, self.span)?));
+            }
+            Clash::Diseq(neg, a, b) => {
+                let e = self.explain_expr(run, g, *a, *b)?;
+                RExpr::App(Box::new(neg.clone()), Box::new(e))
+            }
+            Clash::False(p) => p.clone(),
+        };
+        if let GoalForm::False = self.form(run, goal)? {
+            return Ok(falsum);
+        }
+        Ok(apps(RExpr::Global(self.laws.elim_false), vec![RExpr::Hd(goal), falsum]))
+    }
+
+    fn rfl(&self, g: &Graph, a: NodeId) -> RExpr {
+        apps(RExpr::Global(self.laws.rfl), vec![RExpr::Blank, RExpr::Hd(g.nodes[a].h)])
+    }
+
+    fn trans(&self, p: Pf, q: Pf) -> Pf {
+        match (p, q) {
+            (Pf::Refl, q) => q,
+            (p, Pf::Refl) => p,
+            (Pf::Of(p), Pf::Of(q)) => Pf::Of(apps(RExpr::Global(self.laws.trans), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, RExpr::Blank, p, q])),
+        }
+    }
+
+    fn sym(&self, p: Pf) -> Pf {
+        match p {
+            Pf::Refl => Pf::Refl,
+            Pf::Of(p) => Pf::Of(apps(RExpr::Global(self.laws.sym), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, p])),
+        }
+    }
+
+    /// A proof of `a = b` for two nodes of one class, as an `Expr`.
+    fn explain_expr(&self, run: &mut Run, g: &Graph, a: NodeId, b: NodeId) -> Result<RExpr, Fault> {
+        let mut fuel = 4096;
+        Ok(match self.explain(run, g, a, b, &mut fuel)? {
+            Pf::Refl => self.rfl(g, a),
+            Pf::Of(e) => e,
+        })
+    }
+
+    fn explain(&self, run: &mut Run, g: &Graph, a: NodeId, b: NodeId, fuel: &mut u32) -> Result<Pf, Fault> {
+        if a == b {
+            return Ok(Pf::Refl);
+        }
+        if *fuel == 0 {
+            return Err(ill("congruence: an explanation ran out of fuel"));
+        }
+        *fuel -= 1;
+        let pa = g.path(a);
+        let pb = g.path(b);
+        let Some(&meet) = pa.iter().find(|n| pb.contains(n)) else {
+            return Err(ill("congruence: two nodes explained are in different classes"));
+        };
+        let mut there = Pf::Refl;
+        for &n in pa.iter().take_while(|&&n| n != meet) {
+            let step = self.edge_proof(run, g, n, fuel)?;
+            there = self.trans(there, step);
+        }
+        let mut back = Pf::Refl;
+        for &n in pb.iter().take_while(|&&n| n != meet) {
+            let step = self.edge_proof(run, g, n, fuel)?;
+            back = self.trans(back, step);
+        }
+        Ok(self.trans(there, self.sym(back)))
+    }
+
+    /// A proof of `n = to` for `n`'s proof-forest edge.
+    fn edge_proof(&self, run: &mut Run, g: &Graph, n: NodeId, fuel: &mut u32) -> Result<Pf, Fault> {
+        let Some(e) = g.edge[n].clone() else { return Ok(Pf::Refl) };
+        let (from, to) = if e.turned { (e.to, n) } else { (n, e.to) };
+        let p = self.just_proof(run, g, from, to, &e.why, fuel)?;
+        Ok(if e.turned { self.sym(p) } else { p })
+    }
+
+    /// A proof of `from = to` by `why`.
+    fn just_proof(&self, run: &mut Run, g: &Graph, from: NodeId, to: NodeId, why: &Just, fuel: &mut u32) -> Result<Pf, Fault> {
+        Ok(match why {
+            Just::Given(p) => Pf::Of(p.clone()),
+            // `defn(x, y, rfl(x))`: `rfl(x)` is checked at `x = y`, which
+            // conversion grants.
+            Just::Defn => Pf::Of(apps(RExpr::Global(self.laws.defn), vec![
+                RExpr::Blank,
+                RExpr::Hd(g.nodes[from].h),
+                RExpr::Hd(g.nodes[to].h),
+                self.rfl(g, from),
+            ])),
+            Just::Cong => self.cong_proof(run, g, from, to, fuel)?,
+            Just::CtorCong => self.ctor_cong_proof(run, g, from, to, fuel)?,
+            Just::Inj { lhs, rhs, k } => {
+                let e = match self.explain(run, g, *lhs, *rhs, fuel)? {
+                    Pf::Refl => return Ok(Pf::Refl),
+                    Pf::Of(e) => e,
+                };
+                let h = self.host.inj_request(run, &e, *k, self.span)?;
+                // `inj` states `lhs`'s field `k` against `rhs`'s.
+                let lhs_field = g.nodes[*lhs].ctor.as_ref().map(|c| c.2[*k as usize]);
+                if lhs_field == Some(from) { Pf::Of(RExpr::Hd(h)) } else { self.sym(Pf::Of(RExpr::Hd(h))) }
+            }
+        })
+    }
+
+    /// `C(a…) = C(b…)`: the constructor as the function of its fields
+    /// (`Ctors`), applied to each side's fields, a field at a time (`cong`
+    /// while the earlier fields agree, `congr_fun` where this one does,
+    /// `congr` otherwise). The applications are the values up to β and the
+    /// encoding's η, which conversion grants.
+    fn ctor_cong_proof(&self, run: &mut Run, g: &Graph, a: NodeId, b: NodeId, fuel: &mut u32) -> Result<Pf, Fault> {
+        let (Some((tref, idx, xs)), Some((_, _, ys))) = (g.nodes[a].ctor.clone(), g.nodes[b].ctor.clone()) else {
+            return Err(ill("congruence: a constructor congruence at a non-constructor"));
+        };
+        // The value's own type, or (where that is the bare encoding) the
+        // type the view names, which a type without parameters is.
+        let mark = run.trail.len();
+        let ty = self.host.infer_request(run, &RExpr::Hd(g.nodes[a].h))?;
+        let ctors = match self.host.ctors_request(run, ty) {
+            Ok(c) => c,
+            Err(_) => {
+                run.restore(mark);
+                let ty = self.host.as_type_request(run, &RExpr::Global(tref))?;
+                self.host.ctors_request(run, ty)?
+            }
+        };
+        let Some(f) = ctors.get(idx as usize).and_then(|c| c.ctor) else {
+            return Err(ill("congruence: a constructor with dependent fields is not a function of them"));
+        };
+        let mut fa = RExpr::Hd(f);
+        let mut fb = RExpr::Hd(f);
+        let mut heads = Pf::Refl;
+        for (&x, &y) in xs.iter().zip(&ys) {
+            let ex = self.explain(run, g, x, y, fuel)?;
+            let (ax, ay) = (RExpr::Hd(g.nodes[x].h), RExpr::Hd(g.nodes[y].h));
+            heads = match (heads, ex) {
+                (Pf::Refl, Pf::Refl) => Pf::Refl,
+                (Pf::Refl, Pf::Of(p)) => Pf::Of(apps(RExpr::Global(self.laws.cong), vec![RExpr::Blank, RExpr::Blank, fa.clone(), ax.clone(), ay.clone(), p])),
+                (Pf::Of(h), Pf::Refl) => {
+                    Pf::Of(apps(RExpr::Global(self.laws.congr_fun), vec![RExpr::Blank, RExpr::Blank, fa.clone(), fb.clone(), ax.clone(), h]))
+                }
+                (Pf::Of(h), Pf::Of(p)) => Pf::Of(apps(RExpr::Global(self.laws.congr), vec![
+                    RExpr::Blank,
+                    RExpr::Blank,
+                    fa.clone(),
+                    fb.clone(),
+                    ax.clone(),
+                    ay.clone(),
+                    h,
+                    p,
+                ])),
+            };
+            fa = RExpr::App(Box::new(fa), Box::new(ax));
+            fb = RExpr::App(Box::new(fb), Box::new(ay));
+        }
+        Ok(heads)
+    }
+
+    /// `f(a…) = g(b…)` from the heads' and the arguments' explanations, an
+    /// argument at a time: `cong` while the functions are one term,
+    /// `congr_fun` where the arguments are, `congr` otherwise.
+    fn cong_proof(&self, run: &mut Run, g: &Graph, a: NodeId, b: NodeId, fuel: &mut u32) -> Result<Pf, Fault> {
+        let (Some((fa, xs)), Some((fb, ys))) = (g.nodes[a].app.clone(), g.nodes[b].app.clone()) else {
+            return Err(ill("congruence: a congruence between non-applications"));
+        };
+        let mut pf = self.explain(run, g, fa, fb, fuel)?;
+        let mut left = RExpr::Hd(g.nodes[fa].h);
+        let mut right = RExpr::Hd(g.nodes[fb].h);
+        for ((x, _), (y, _)) in xs.iter().zip(ys.iter()) {
+            let e = self.explain(run, g, *x, *y, fuel)?;
+            let (hx, hy) = (RExpr::Hd(g.nodes[*x].h), RExpr::Hd(g.nodes[*y].h));
+            pf = match (pf, e) {
+                (Pf::Refl, Pf::Refl) => Pf::Refl,
+                (Pf::Refl, Pf::Of(e)) => {
+                    Pf::Of(apps(RExpr::Global(self.laws.cong), vec![RExpr::Blank, RExpr::Blank, left.clone(), hx.clone(), hy.clone(), e]))
+                }
+                (Pf::Of(p), Pf::Refl) => {
+                    Pf::Of(apps(RExpr::Global(self.laws.congr_fun), vec![RExpr::Blank, RExpr::Blank, left.clone(), right.clone(), hx.clone(), p]))
+                }
+                (Pf::Of(p), Pf::Of(e)) => Pf::Of(apps(RExpr::Global(self.laws.congr), vec![
+                    RExpr::Blank,
+                    RExpr::Blank,
+                    left.clone(),
+                    right.clone(),
+                    hx.clone(),
+                    hy.clone(),
+                    p,
+                    e,
+                ])),
+            };
+            left = RExpr::App(Box::new(left), Box::new(hx));
+            right = RExpr::App(Box::new(right), Box::new(hy));
+        }
+        Ok(pf)
+    }
+}

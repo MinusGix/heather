@@ -89,6 +89,8 @@ use crate::inference::Inference;
 use crate::traits::ClassesMut;
 
 mod sat;
+#[path = "blackboard.rs"]
+mod blackboard;
 
 /// Fuel for **one force** of the tree's value graph — the kernel's own
 /// default, deliberately not a bespoke larger one. Each force runs on the
@@ -555,6 +557,10 @@ pub enum Request {
     ReturnTuple(u64),
     /// A β-redex by its handle, left uncontracted ([`Host::redex_request`]).
     Redex(u64),
+    /// A goal's handle, to be proved by the native blackboard core over
+    /// the goal's locals, the hypotheses and the lemmas among the facts
+    /// (`blackboard.rs`, [`Host::congruence_request`]).
+    Congruence(u64, Vec<RExpr>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -1364,7 +1370,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 44) => {
+            kind @ (41 | 44 | 48) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1372,7 +1378,11 @@ impl<B: Values> Interpreted<B> {
                     facts.push(self.expr(self.call("host_proof", vec![tree, self.lit(i)])?, &mut budget)?);
                 }
                 let goal = self.nat_of("host_handle", vec![tree])?;
-                Ok(Step::Ask(if kind == 41 { Request::Arith(goal, facts) } else { Request::RingEq(goal, facts) }))
+                Ok(Step::Ask(match kind {
+                    41 => Request::Arith(goal, facts),
+                    44 => Request::RingEq(goal, facts),
+                    _ => Request::Congruence(goal, facts),
+                }))
             }
             40 => {
                 let mut budget = READ_BUDGET;
@@ -2770,6 +2780,7 @@ impl Host<'_> {
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
+                Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
