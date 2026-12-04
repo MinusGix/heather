@@ -226,8 +226,9 @@ fn ends_run(cs: List<Char>) → Bool {
     }
 }
 
-// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop.
-fn is_lifted_loop_name(gn: String) → Bool { count_code(gn.chars, 35).same(1) && ends_run(gn.chars) }
+// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop;
+// `f#run#run` for one lifted from inside another's function.
+fn is_lifted_loop_name(gn: String) → Bool { !count_code(gn.chars, 35).same(0) && ends_run(gn.chars) }
 
 fn digit_str(d: Nat) → String {
     match d {

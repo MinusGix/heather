@@ -210,14 +210,17 @@ fn named_ty(name: &str, args: Vec<Ty>, span: Span) -> Ty { Ty { kind: TyKind::Na
 /// searched again in each copy, and a decrease hypothesis naming the call
 /// held a search no tactic could spell
 /// (issues/bv-omega-unspellable-fact-refuses-outer-loop-ext.md).
-fn found_at_entry(fact: &Param, at: Span) -> Expr {
+fn found_at_entry(fact: &Param, at: Span) -> Expr { found_at_entry_by(fact, "bv_omega", at) }
+
+/// [`found_at_entry`] by the search `by`.
+fn found_at_entry_by(fact: &Param, by: &str, at: Span) -> Expr {
     let inner = match &fact.ty.kind { TyKind::Squash(p) => (**p).clone(), _ => fact.ty.clone() };
     let head = Expr { kind: ExprKind::TyApp { head: Box::new(var(measure::FOUND_FACT, at)), args: vec![inner] }, span: at };
     Expr {
         kind: ExprKind::App {
             head: Box::new(head),
             args: vec![],
-            named: vec![heather_syntax::NamedArg { name: "fact".into(), name_span: at, expr: var("bv_omega", at), span: at }],
+            named: vec![heather_syntax::NamedArg { name: "fact".into(), name_span: at, expr: var(by, at), span: at }],
             explicit: false,
             goal_oriented: false,
         },
@@ -300,6 +303,52 @@ struct Held {
     /// every local by name: `Some(field)`, and the fact restated by field
     /// (docs/language/loop-combinator-design.md §5).
     field: Option<(String, Vec<String>)>,
+    /// A lifted `f#run`'s fact (`Lift::keeps_run`): each local read off the
+    /// loop's result, the result itself (`None`, one local) or its
+    /// `f#State` field (`Some(v)`).
+    reads: Option<Vec<(String, Option<String>)>>,
+}
+
+/// A fact restated at a value: each local `v` of `reads` replaced by
+/// `recv` itself (`None`) or its field (`Some(f)`), each read at the span of
+/// the name it replaces, as [`at_result`] reads.
+fn at_value(fact: &Ty, reads: &[(String, Option<String>)], recv: &dyn Fn(Span) -> Expr) -> Ty {
+    let read = |x: &Expr| -> Option<Expr> {
+        let ExprKind::Var(n) = &x.kind else { return None };
+        let (_, f) = reads.iter().find(|(l, _)| l == n)?;
+        Some(match f {
+            None => recv(x.span),
+            Some(f) => Expr { kind: ExprKind::Dot { recv: Box::new(recv(x.span)), name: f.clone(), tyargs: vec![], args: None, named: vec![] }, span: x.span },
+        })
+    };
+    let mut out = fact.clone();
+    let restate = |e: &mut Expr| {
+        crate::alpha::walk_expr_mut(e, &mut |x| match read(x) {
+            Some(r) => {
+                *x = r;
+                true
+            }
+            None => false,
+        })
+    };
+    match &mut out.kind {
+        TyKind::Squash(inner) => match &mut inner.kind {
+            TyKind::OfExpr(e) => restate(e),
+            _ => {
+                return reads.iter().fold(fact.clone(), |t, (l, f)| {
+                    let at = fact.span;
+                    let value = match f {
+                        None => recv(at),
+                        Some(f) => Expr { kind: ExprKind::Dot { recv: Box::new(recv(at)), name: f.clone(), tyargs: vec![], args: None, named: vec![] }, span: at },
+                    };
+                    measure::subst_surface_ty(&t, l, &value)
+                });
+            }
+        },
+        TyKind::OfExpr(e) => restate(e),
+        _ => {}
+    }
+    out
 }
 
 /// How a loop's result holds its state, for the `\0proj`s after it: the
@@ -601,6 +650,11 @@ impl<'a> Lift<'a> {
                     // after it as the facts in scope (`s[j] := key` after a
                     // loop that keeps `j <= i`).
                     for (k, held) in std::mem::take(&mut self.held).into_iter().enumerate() {
+                        // A lifted run's fact is an alias, its proof where it
+                        // is read: a prefix generator's reflector reads a
+                        // `let`'s value as data, and the run's theorem takes
+                        // the fact as a parameter it cannot hold.
+                        let opaque = held.reads.is_none();
                         let (fact, proof) = match &held.field {
                             Some((field, locals)) => {
                                 let pairs: Vec<(&str, &str)> = locals.iter().map(|l| (l.as_str(), l.as_str())).collect();
@@ -610,12 +664,15 @@ impl<'a> Lift<'a> {
                                 };
                                 (at_result(&held.fact, &pairs, &|at| var(&name, at)), read)
                             }
-                            None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&name, at)), held.proof),
+                            None => match &held.reads {
+                                Some(reads) => (at_value(&held.fact, reads, &|at| var(&name, at)), held.proof),
+                                None => (at_result(&held.fact, &[(&held.receiver, "after"), (&held.local, "value")], &|at| var(&name, at)), held.proof),
+                            },
                         };
                         self.next_if += 1;
                         let local = format!("__held{}_{k}", self.next_if);
                         scope.push(Local { name: local.clone(), written: Some(fact.clone()), value: None });
-                        stmts.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span, opaque: true });
+                        stmts.push(Stmt::Let { name: local, ty: Some(fact), expr: proof, span, opaque });
                     }
                     if let Some((s, init)) = alias {
                         let read = Expr {
@@ -794,9 +851,9 @@ impl<'a> Lift<'a> {
     /// state is a single local.
     fn lift(&mut self, e: &Expr, scope: &[Local]) -> R<(Expr, Shape, Option<Expr>)> {
         let (iter, x, body, vars) = loop_parts(e).expect("a loop");
-        if let Some((cond, measure, invariant)) = while_parts(iter) {
+        if let Some((cond, measure, invariant, kept)) = while_parts(iter) {
             let measure = self.inferred_measure(measure, scope)?;
-            return self.lift_while(e, scope, cond, &measure, invariant);
+            return self.lift_while(e, scope, cond, &measure, invariant, kept);
         }
         if let Some((lo, hi)) = range_parts(iter) {
             let typed = self.typed(scope);
@@ -975,7 +1032,7 @@ impl Lift<'_> {
     /// parameters so the measure obligation reads them plainly, its result
     /// the state as a `for`'s step returns it. The match's equation is what
     /// the obligation's `omega` reads the condition from.
-    fn lift_while(&mut self, e: &Expr, scope: &[Local], cond: &Expr, measure: &Expr, invariant: Option<&Expr>) -> R<(Expr, Shape, Option<Expr>)> {
+    fn lift_while(&mut self, e: &Expr, scope: &[Local], cond: &Expr, measure: &Expr, invariant: Option<&Expr>, kept: usize) -> R<(Expr, Shape, Option<Expr>)> {
         let (_, x, body, vars) = loop_parts(e).expect("a loop");
         let span = e.span;
         // A body that `break`s or `continue`s ends in a tree of
@@ -1003,6 +1060,22 @@ impl Lift<'_> {
         }
         // The facts it cannot change, passed on as its invariant's are.
         let free = self.free_facts(scope, &vars);
+        // Under a prefix generator, the facts a nested loop was given for
+        // the enclosing loop's decrease (`__startN <= i`, `i <= n`) are not
+        // parameters of the loop it compiles, which would be erased ones the
+        // generator does not take on a recursion: they are kept by theorems
+        // about the loop's result instead (`Lift::keeps_run`,
+        // issues/loop-nested-facts-on-lifted-run-path.md). A loop that is a
+        // method of its receiver keeps them as before.
+        let mut written = invariant_facts(invariant);
+        let given: Vec<Ty> = if !self.free && kept > 0 && kept <= written.len() && self.receiver_in(&vars).is_none() {
+            written.split_off(written.len() - kept)
+        } else {
+            Vec::new()
+        };
+        let reads_invariant = |name: &str| {
+            if given.is_empty() { invariant.is_some_and(|p| measure::mentions_context(p, name)) } else { written.iter().any(|t| measure::mentions_ty(t, name)) }
+        };
         // Captures: what the body, the condition, the measure or a fact reads.
         let whole = Expr { kind: ExprKind::Block(Box::new(body.clone())), span: body.span };
         let mut captures: Vec<(String, Ty)> = Vec::new();
@@ -1014,7 +1087,7 @@ impl Lift<'_> {
                 || !(measure::mentions_context(&whole, &b.name)
                     || measure::mentions_context(cond, &b.name)
                     || measure::mentions_context(measure, &b.name)
-                    || invariant.is_some_and(|p| measure::mentions_context(p, &b.name))
+                    || reads_invariant(&b.name)
                     || free.iter().any(|p| measure::mentions_ty(p, &b.name)))
             {
                 continue;
@@ -1039,7 +1112,7 @@ impl Lift<'_> {
         // releases them). Squashed, so two proofs of one are one, as the
         // companions of a `decreases` function need.
         self.next_if += 1;
-        let mut facts: Vec<Param> = invariant_facts(invariant)
+        let mut facts: Vec<Param> = written
             .into_iter()
             .enumerate()
             .map(|(k, p)| param(&format!("__inv{}_{k}", self.next_if), Ty { span: p.span, kind: TyKind::Squash(Box::new(p)) }, span))
@@ -1061,6 +1134,7 @@ impl Lift<'_> {
         if !self.free
             && !exits
             && facts.is_empty()
+            && given.is_empty()
             && measured_word(measure).is_some()
             && captures.iter().all(|(_, t)| is_u64(t))
             && self.solver_params().is_empty()
@@ -1095,12 +1169,19 @@ impl Lift<'_> {
         // stated fact (a fact would be a field the words cannot rebuild)
         // and a word's measure. The rest stay lifted for now
         // (docs/language/loop-combinator-design.md §6.2).
+        // A body spread into tail position (a nested loop's facts reaching
+        // the decrease, heather_syntax::loop_measure) ends in `\0next`
+        // leaves, each a next state of its own; a `break` stays lifted.
         let words_only = state_tys.iter().all(is_u64) && captures.iter().all(|(_, t)| is_u64(t)) && self.solver_params().is_empty();
-        if words_only && !exits && facts.is_empty() && self.receiver_in(&vars).is_none() && measured_word(measure).is_some() {
+        let only_next = !has_tail_leaf(&body.result, &[heather_syntax::BRK]);
+        if words_only && only_next && facts.is_empty() && given.is_empty() && self.receiver_in(&vars).is_none() && measured_word(measure).is_some() {
             let names: Vec<String> = vars.iter().map(|v| v.to_string()).collect();
             let at: Vec<Expr> = vars.iter().map(|v| var(v, span)).collect();
             let word = measured_word(measure).expect("a word's measure").clone();
-            return self.lift_steps(span, body, &captures, &names, &state_tys, cond, at.clone(), at, measure, &word);
+            // A loop nested in it is lowered where it stands, so what it
+            // keeps is in scope at the decrease.
+            let body = self.nested(body, scope, &[])?;
+            return self.lift_steps(span, &body, &captures, &names, &state_tys, cond, at.clone(), at, measure, &word);
         }
         let (run, state, run_designed, state_designed) = self.names("run");
         let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
@@ -1167,7 +1248,7 @@ impl Lift<'_> {
             elaborates: None,
             name: run.clone(),
             tyvars: self.decl.tyvars.clone(),
-            params,
+            params: params.clone(),
             result: state_ty,
             return_view: None,
             decreases: Some(measure.clone()),
@@ -1182,13 +1263,72 @@ impl Lift<'_> {
         // A `decreases` function's equation, `f#run_unfold`, is a member
         // proofs cite too (§7.3).
         self.designations.push((measure::unfold_name(&run_designed), measure::unfold_name(&run)));
-        self.designations.push((run_designed, run.clone()));
+        self.designations.push((run_designed.clone(), run.clone()));
         let entry: Vec<Expr> = captures
             .iter()
             .map(|(n, _)| var(n, span))
             .chain(vars.iter().map(|v| var(v, span)))
             .chain(facts.iter().map(|f| found_at_entry(f, span)))
             .collect();
+        // What the loop keeps, at its result: each invariant fact, by a
+        // theorem of its own along the loop, for the code after it and for
+        // an enclosing loop's decrease (`__startN <= i` and `i <= n`, which
+        // a nested loop is given, issues/loop-nested-facts-on-lifted-run-path.md).
+        // A loop whose solver parameters its calls leave to unification is
+        // not inducted on.
+        if (explicit > 0 || !given.is_empty()) && self.solver_params().is_empty() {
+            let reads: Vec<(String, Option<String>)> =
+                vars.iter().map(|v| (v.to_string(), if single { None } else { Some(v.to_string()) })).collect();
+            let held_of = |theorem: String, fact: Ty, proof_args: Vec<Expr>| Held {
+                fact,
+                receiver: String::new(),
+                local: String::new(),
+                proof: call(var(&theorem, span), proof_args, span),
+                field: None,
+                reads: Some(reads.clone()),
+            };
+            // The invariant's, each at the loop's own fact parameter.
+            let keeps = self.keeps_run(&run, &params, &params, &reads, &facts[..explicit], "keeps", span);
+            let mut held: Vec<Held> = keeps.into_iter().zip(&facts).map(|(t, f)| held_of(t, f.ty.clone(), entry.clone())).collect();
+            // The given ones, from where the loop starts: the theorem takes
+            // what they read beside the loop's parameters, and each of them
+            // at the start, found there as a fact parameter is.
+            if !given.is_empty() {
+                let mut theorem_params = params.clone();
+                let mut extra: Vec<Expr> = Vec::new();
+                for (i, b) in typed.iter().enumerate() {
+                    if typed[i + 1..].iter().any(|c| c.name == b.name)
+                        || theorem_params.iter().any(|p| p.name == b.name)
+                        || !given.iter().any(|t| measure::mentions_ty(t, &b.name))
+                    {
+                        continue;
+                    }
+                    let Some(t) = b.ty.clone() else { return err(format!("the type of `{}`, which this `while` keeps a fact about, could not be recovered: annotate its `let`", b.name), span) };
+                    theorem_params.push(param(&b.name, t, span));
+                    extra.push(var(&b.name, span));
+                }
+                let premises: Vec<Param> = given
+                    .iter()
+                    .enumerate()
+                    .map(|(k, p)| param(&format!("__given{}_{k}", self.next_if), Ty { span: p.span, kind: TyKind::Squash(Box::new(p.clone())) }, span))
+                    .collect();
+                theorem_params.extend(premises.iter().cloned());
+                let keeps = self.keeps_run(&run, &params, &theorem_params, &reads, &premises, "given", span);
+                // A snapshot's fact (`__startN <= i`, the snapshot taken
+                // just before the loop) holds where it starts as `x <= x`,
+                // which `omega` reads over the word's `toNat` as it stands,
+                // with no carry for `bv_omega` to rule out (`i + 1`).
+                let snapshot = |f: &Param| typed.iter().any(|b| b.name.starts_with("__start") && measure::mentions_ty(&f.ty, &b.name));
+                let args: Vec<Expr> = entry
+                    .iter()
+                    .cloned()
+                    .chain(extra)
+                    .chain(premises.iter().map(|f| found_at_entry_by(f, if snapshot(f) { "omega" } else { "bv_omega" }, span)))
+                    .collect();
+                held.extend(keeps.into_iter().zip(&premises).map(|(t, f)| held_of(t, f.ty.clone(), args.clone())));
+            }
+            self.held = held;
+        }
         Ok((call(var(&run, span), entry, span), Shape::of(single), None))
     }
 
@@ -1437,6 +1577,7 @@ impl Lift<'_> {
                 local: String::new(),
                 proof: var("", span),
                 field: Some((f.name.clone(), vars.iter().map(|v| v.to_string()).collect())),
+                reads: None,
             })
             .collect();
         Ok((run, Shape::Record, None))
@@ -1496,6 +1637,8 @@ impl Lift<'_> {
         receiver: Option<(String, Ty)>,
     ) -> R<(Expr, Shape, Option<Expr>)> {
         let single = vars.len() == 1;
+        // `\0next` leaves (no receiver): each is the next state.
+        let exits = receiver.is_none() && has_tail_leaf(&body.result, &[heather_syntax::NEXT]);
         let (looped, state, looped_designed, state_designed) = self.names("loop");
         let tyargs: Vec<Ty> = self.decl.tyvars.iter().map(|t| named_ty(&t.name, vec![], span)).collect();
         let words_ty = if single { state_tys[0].clone() } else { named_ty(&state, tyargs, span) };
@@ -1610,7 +1753,10 @@ impl Lift<'_> {
             // its `i` would be another local than the body's, and the
             // body's searches (`s[i]`'s `i < s.len()`) could not read the
             // test's equation.
-            let tested = if receiver.is_some() && !single {
+            // So too without a span where the pass was spread into leaves,
+            // whose nested loops' facts are found under the test
+            // (issues/loop-nested-facts-on-lifted-run-path.md).
+            let tested = if (receiver.is_some() || exits) && !single {
                 let fields: Vec<(String, Expr)> = vars.iter().map(|v| (v.clone(), field_of(w, v, cond.span))).collect();
                 let map: Vec<(&str, &Expr)> = fields.iter().map(|(n, e)| (n.as_str(), e)).collect();
                 measure::subst(&joined, &map, &mut Vec::new())
@@ -1620,6 +1766,11 @@ impl Lift<'_> {
             let mut round = body.clone();
             let end = round.result.span;
             match &split {
+                None if exits => {
+                    round.stmts = stmts.iter().filter(|st| !is_held(st)).cloned().collect();
+                    let result = std::mem::replace(&mut *round.result, var("", end));
+                    *round.result = leaves(without_held(result), &|_, _, at| state_of(next.clone(), at));
+                }
                 None => {
                     round.stmts = stmts.clone();
                     *round.result = state_of(next.clone(), end);
@@ -1742,14 +1893,29 @@ impl Lift<'_> {
         let mut again = body.clone();
         again.stmts = match &split { None => stmts.clone(), Some((before, _)) => before.clone() };
         let end = again.result.span;
-        let next_state = match &split { None => state_of(next.clone(), end), Some((_, joined)) => joined.clone() };
+        // A pass spread into leaves: its next state is the tree of the
+        // leaves' states, as the turn writes it, and its decrease the same
+        // tree of tests with each leaf's own decrease, found where the
+        // arm's `let`s (a nested loop's kept facts) are in scope; each
+        // test binds its equation, so an arm's goal is its own leaf's.
+        let next_state = match &split {
+            None if exits => leaves(without_held((*body.result).clone()), &|_, _, at| state_of(next.clone(), at)),
+            None => state_of(next.clone(), end),
+            Some((_, joined)) => joined.clone(),
+        };
+        let less = if exits {
+            let mut k = 0;
+            leaves(with_equations((*body.result).clone(), &mut k), &|_, _, _| found(&lt, at))
+        } else {
+            found(&lt, at)
+        };
         let lower = Expr {
             kind: ExprKind::App {
                 head: Box::new(var("loop::Lower", end)),
                 args: vec![],
                 named: vec![
                     heather_syntax::NamedArg { name: "next".into(), name_span: end, expr: next_state, span: end },
-                    heather_syntax::NamedArg { name: "less".into(), name_span: end, expr: found(&lt, at), span: end },
+                    heather_syntax::NamedArg { name: "less".into(), name_span: end, expr: less, span: end },
                 ],
                 explicit: false,
                 goal_oriented: false,
@@ -1760,7 +1926,9 @@ impl Lift<'_> {
         // so that its equation with the turn is one lemma
         // (`Pass::step_of_turn`): the body's found proofs read the test's
         // equation, which a split of the goal cannot abstract.
-        let over_turn = receiver.as_ref().map(|_| {
+        // So is a pass spread into leaves, each its own `Lower`: the test's
+        // equation is what the facts its nested loops keep are found under.
+        let over_turn = (receiver.is_some() || exits).then(|| {
             let mut next_block = again.clone();
             *next_block.result = lower.clone();
             let go = block(vec![], joined.clone(), cond.span);
@@ -2010,6 +2178,7 @@ impl Lift<'_> {
                 local: o.to_string(),
                 proof: call(var(&theorem, span), entry.clone(), span),
                 field: None,
+                reads: None,
             })
             .collect();
         self.methods.push(run);
@@ -2076,6 +2245,50 @@ impl Lift<'_> {
                     name: name.clone(),
                     tyvars: self.decl.tyvars.clone(),
                     params: theorem_params.clone(),
+                    result: stated,
+                    return_view: None,
+                    decreases: None,
+                    depth: None,
+                    body: Block { stmts: vec![], result: Box::new(proof), ons: vec![], span },
+                    span,
+                }));
+                name
+            })
+            .collect()
+    }
+
+    /// `theorem f#run#{word}K(c̄, v̄, …): ∥Pₖ[v̄ := f#run(c̄, v̄, …)]∥`, one
+    /// per fact of a lifted `while` (`Lift::lift_while`'s generic arm), by
+    /// induction along the loop (`induct f#run(…); all_goals { known }`):
+    /// where it stops, through its test or a `break`, the result is the
+    /// state there, and the fact is found from what the loop is given and
+    /// the tests on the way; where it recurs, from the induction
+    /// hypothesis, whose premises are the fact at the next state. `keeps`
+    /// facts are the run's own parameters; `given` ones are premises
+    /// (`theorem_params`), facts about the start the run is not passed.
+    #[allow(clippy::too_many_arguments)]
+    fn keeps_run(&mut self, run: &str, params: &[Param], theorem_params: &[Param], reads: &[(String, Option<String>)], facts: &[Param], word: &str, span: Span) -> Vec<String> {
+        let at = |at: Span| call(var(run, at), params.iter().map(|p| var(&p.name, at)).collect(), at);
+        facts
+            .iter()
+            .enumerate()
+            .map(|(k, fact)| {
+                let name = format!("{run}#{word}{k}");
+                let stated = at_value(&fact.ty, reads, &|s| call(var(run, s), params.iter().map(|p| var(&p.name, s)).collect(), s));
+                let goals = Expr { kind: ExprKind::Block(Box::new(Block { stmts: vec![], result: Box::new(var(crate::tested::KNOWN, span)), ons: vec![], span })), span };
+                let proof = call(var(heather_syntax::INDUCT_ALL_GOALS, span), vec![at(span), goals], span);
+                self.parts.push(Part::Decl(Decl {
+                    kind: DeclKind::Theorem,
+                    is_meta: false,
+                    is_interface: false,
+                    partial: None,
+                    unfolding: Vec::new(),
+                    is_evidence: false,
+                    value: false,
+                    elaborates: None,
+                    name: name.clone(),
+                    tyvars: self.decl.tyvars.clone(),
+                    params: theorem_params.to_vec(),
                     result: stated,
                     return_view: None,
                     decreases: None,
@@ -2716,12 +2929,19 @@ impl Lift<'_> {
 }
 
 /// `\0while(cond, measure)`: a `while`'s header in a loop marker's list.
-fn while_parts(e: &Expr) -> Option<(&Expr, &Expr, Option<&Expr>)> {
+/// `\0while(c, m[, P[, k]])`: the test, the measure, the invariant, and how
+/// many of the invariant's last conjuncts the loop was given rather than
+/// written with (`heather_syntax::loop_measure`'s kept facts).
+fn while_parts(e: &Expr) -> Option<(&Expr, &Expr, Option<&Expr>, usize)> {
     let ExprKind::App { head, args, .. } = &e.kind else { return None };
-    if !(2..=3).contains(&args.len()) || !matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::WHILE) {
+    if !(2..=4).contains(&args.len()) || !matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::WHILE) {
         return None;
     }
-    Some((&args[0], &args[1], args.get(2)))
+    let kept = match args.get(3).map(|k| &k.kind) {
+        Some(ExprKind::Num(k)) => k.as_u64().unwrap_or(0) as usize,
+        _ => 0,
+    };
+    Some((&args[0], &args[1], args.get(2), kept))
 }
 
 /// Moves the captures `ty` names to the front, keeping each group's order,
@@ -2878,6 +3098,65 @@ fn has_leaf(e: &Expr, markers: &[&str]) -> bool {
     let mut found = false;
     crate::surface::walk_expr(e, &mut |x| found |= leaf_of(x, markers).is_some());
     found
+}
+
+/// Whether a statement binds a nested loop's kept fact (`__heldN_k`).
+fn is_held(st: &Stmt) -> bool { matches!(st, Stmt::Let { name, .. } if name.starts_with("__held")) }
+
+/// A tail-lowered body's tree of tests without its kept facts' `let`s: the
+/// state a pass goes on to reads none of them, and their proofs read the
+/// loop's test, which the turn's next state is read without.
+fn without_held(e: Expr) -> Expr {
+    let span = e.span;
+    match e.kind {
+        ExprKind::Block(mut b) => {
+            b.stmts.retain(|st| !is_held(st));
+            let r = std::mem::replace(&mut *b.result, var("", span));
+            *b.result = without_held(r);
+            Expr { kind: ExprKind::Block(b), span }
+        }
+        ExprKind::Match { form, generated, scrut, eqbind, motive, arms, test } => {
+            let arms = arms.into_iter().map(|mut a| { a.body = without_held(a.body); a }).collect();
+            Expr { kind: ExprKind::Match { form, generated, scrut, eqbind, motive, arms, test }, span }
+        }
+        kind => Expr { kind, span },
+    }
+}
+
+/// A tail-lowered body's tests, each binding its equation (`__less_hK`)
+/// where it binds none: a proof by the same tests then has, in each arm,
+/// the goal at that arm (a convoy match).
+fn with_equations(e: Expr, k: &mut usize) -> Expr {
+    let span = e.span;
+    match e.kind {
+        ExprKind::Block(mut b) => {
+            let r = std::mem::replace(&mut *b.result, var("", span));
+            *b.result = with_equations(r, k);
+            Expr { kind: ExprKind::Block(b), span }
+        }
+        ExprKind::Match { form, generated, scrut, eqbind, motive, arms, test } => {
+            let eqbind = eqbind.or_else(|| {
+                *k += 1;
+                Some(format!("__less_h{k}"))
+            });
+            let arms = arms.into_iter().map(|mut a| { a.body = with_equations(a.body, k); a }).collect();
+            Expr { kind: ExprKind::Match { form, generated, scrut, eqbind, motive, arms, test }, span }
+        }
+        kind => Expr { kind, span },
+    }
+}
+
+/// Whether a tail-lowered body has a leaf among `markers` where [`leaves`]
+/// finds them: not inside a loop nested in it, whose own leaves they are.
+fn has_tail_leaf(e: &Expr, markers: &[&str]) -> bool {
+    if leaf_of(e, markers).is_some() {
+        return true;
+    }
+    match &e.kind {
+        ExprKind::Block(b) => has_tail_leaf(&b.result, markers),
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| has_tail_leaf(&a.body, markers)),
+        _ => false,
+    }
 }
 
 /// Rewrite the leaves of a tail-lowered body: they sit in the result of a

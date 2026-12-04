@@ -2523,6 +2523,40 @@ impl<'a> Rewrite<'a> {
             }
         };
         let selected = select_scope(&self.scope, &goal, evidence.as_ref())?;
+        // What a loop before the call keeps at its result (`__heldN_k:
+        // ∥i₀ <= i∥`, `Lift::keeps_run`) about a binder the obligation reads
+        // goes with it too: a nested loop's result reaches the goal as the
+        // local it was bound to, and its facts are the only thing that
+        // bounds it (issues/loop-nested-facts-on-lifted-run-path.md). The
+        // closer reads them through `Squash::recover`.
+        let held: Vec<Expr> = {
+            let names: Vec<&str> = selected.iter().map(|b| b.name.as_str()).collect();
+            self.scope
+                .iter()
+                .enumerate()
+                .filter(|(i, b)| {
+                    b.name.starts_with("__held")
+                        && !names.contains(&b.name.as_str())
+                        && !self.scope[i + 1..].iter().any(|c| c.name == b.name)
+                        && b.ty.as_ref().is_some_and(|t| matches!(t.kind, TyKind::Squash(_)) && names.iter().any(|n| mentions_ty(t, n)))
+                })
+                .map(|(_, b)| var(&b.name, span))
+                .collect()
+        };
+        let selected = if held.is_empty() {
+            selected
+        } else {
+            let mut stmts: Vec<Stmt> = held
+                .into_iter()
+                .enumerate()
+                .map(|(k, f)| Stmt::Let { name: format!("__obl_held_{k}"), ty: None, expr: f, span, opaque: false })
+                .collect();
+            if let Some(on) = &evidence {
+                stmts.push(Stmt::Let { name: "__obl_on".into(), ty: None, expr: on.clone(), span, opaque: false });
+            }
+            let with_held = Expr { kind: ExprKind::Block(Box::new(Block { stmts, result: Box::new(var("__obl_on", span)), ons: Vec::new(), span })), span };
+            select_scope(&self.scope, &goal, Some(&with_held))?
+        };
         // Aliases are substituted by their values, earlier aliases first, in
         // the later binders' types and in the statement; the body keeps them
         // as the `let`s they are, for whatever proof names them.

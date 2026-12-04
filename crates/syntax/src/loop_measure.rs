@@ -662,6 +662,16 @@ fn add_invariant(e: &mut Expr, k: &Kept, snapshot: &str) {
     if let Some(other) = &k.bound {
         facts.push(if k.up { fact(var(&k.var, at), other.clone()) } else { fact(other.clone(), var(&k.var, at)) });
     }
+    // How many of the invariant's last conjuncts the loop is given rather
+    // than written with (`\0while(c, m, P, k)`): under a prefix generator the
+    // elaborator keeps them by theorems about the loop's result rather than
+    // as parameters of the loop it compiles
+    // (issues/loop-nested-facts-on-lifted-run-path.md).
+    let earlier = match header.get(3).map(|x| &x.kind) {
+        Some(ExprKind::Num(k)) => k.as_u64().unwrap_or(0) as usize,
+        _ => 0,
+    };
+    let kept = facts.len() + earlier;
     if let Some(ExprKind::TyLit(existing)) = header.get(2).map(|x| &x.kind) {
         facts.insert(0, (**existing).clone());
     }
@@ -675,6 +685,12 @@ fn add_invariant(e: &mut Expr, k: &Kept, snapshot: &str) {
         header[2] = lit;
     } else {
         header.push(lit);
+    }
+    let count = Expr { kind: ExprKind::Num(heather_numeral::Numeral::from_u64(kept as u64)), span: at };
+    if header.len() > 3 {
+        header[3] = count;
+    } else {
+        header.push(count);
     }
 }
 
