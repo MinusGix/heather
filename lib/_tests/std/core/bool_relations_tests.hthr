@@ -5,9 +5,10 @@
 // is expected is its decision `decide_bit<…>()`, the reading `&&`, `||` and
 // `!` already give their operands. Probed at literal and neutral inputs, at
 // words and `Nat`, in a predicate's body, a `let`'s annotation and an
-// argument, beside the explicit spelling, and with the negative control (a
-// proposition not written as a relation stays refused). The parse-level
-// facts (precedence, chaining) are crates/syntax/tests/imperative_statements.rs.
+// argument, beside the explicit spelling, and with the negative controls (a
+// proposition not written as a relation, or one with no `Decide`, stays
+// refused). The parse-level facts (precedence, chaining) are
+// crates/syntax/tests/imperative_statements.rs.
 // Tests, not library: nothing outside lib/_tests imports this module.
 import logic; import bool; import nat; import list; import bitvec;
 
@@ -58,3 +59,6 @@ theorem double_equals_is_equality(n: Nat): (n == n) = (n = n) { refl }
 // read as its decision.
 // expect-error: this is a proposition, but a `Bool` is expected here
 fn named_prop(n: Nat) → Bool { Nat::Le(n, n) }
+// A relation with no decision is not coerced either: the refusal says so.
+// expect-error: it has no `Decide` instance to read its decision as one
+fn same_fn(f, g: Nat → Nat) → Bool { f = g }
