@@ -217,12 +217,17 @@ Lower-level hooks remain: pass lemma names/hints via
 `seq_frame_with(rules)` / `lens_frame_with(rules)` / `rule_fire(rules)`
 directly, or plug a completely custom `Solver` into `push_inv_with(solvers, bb)`.
 
-Known limits (`issues/rule-fire-inner-scrutinee-split.md`): after a `Rewrite`
-the goal often needs a case split on the rewritten operation's inner
-scrutinee (`m.take(loc, n)` inside `load_ref` or `copy`), and `adt_invert`
-splits the outer call instead, so `Heap::take_renames`, `load_ref_renames`
-and `copy_renames` keep their term proofs; a rule premise that is itself a
-`match` (`inb` of `env_get_set_same`) is beyond the fast closers.
+The triggered `FrameRule` lemmas and `EMatch` / `Rewrite` `GrindRule`
+lemmas are also handed to the native core (§6, `core_rule_names`), so a
+leaf instantiates them modulo its classes; `rl_premise` falls back to the
+core for a premise the fast closers miss.
+
+Known limits (`issues/rule-fire-inner-scrutinee-split.md`):
+`Heap::load_ref_renames` and `copy_renames` still keep their term proofs (the
+core's search after splitting `m.fits` thrashes through `referent`'s
+well-founded encoding), and the `env_lvl_set_*` / `renv_lvl_set_*` lemmas need
+a premise proved from an `∧`-shaped lemma (`renv_set_lens`) and a `match x`
+premise that only a split on `x` decides.
 
 ## 5. Production Library Usage & Dogfooding Coverage
 
@@ -308,7 +313,8 @@ What one request does, in order, at each goal it visits:
    one constructor make their fields one class (`inj`), two different ones
    or a class meeting a disequality are a contradiction (`absurd`, or the
    disequality applied to the explanation). Calls and field reads join their
-   one-step spellings when those are calls, values or locals (`grind::defn`),
+   one-step spellings when those are calls, values, locals or method calls
+   (`r.there(b)`) (`grind::defn`),
    so `routine_rooms(rs)` meets the hypothesis about the `rooms_rounds(…)` it
    stands for and `set(e, Arg(i), f).args` meets `update(e.args, i, f)`.
 3. **Instantiate** the handed lemmas (`∀ x̄, P̄ → l = r`) at each node whose
@@ -317,19 +323,37 @@ What one request does, in order, at each goal it visits:
    replaced by other members of their classes, a bounded product), proving
    each premise left unsolved: `¬(a = b)` by opening it and finding a
    contradiction in a graph of its own, an equation by the graph, anything
-   else by `omega`.
+   else by `omega`; a premise whose type still mentions an earlier hole
+   is solved by assumption (holes are filled last to first).
+   **Reflect** a connective or comparison whose class has a `Bool`
+   constructor (formerly `bool_reflect`): `!b`, `a && b = True`,
+   `a || b = False`, `a.same(b)` (a union or a disequality), `a.leb(b)` (an
+   order for `omega`), each a `solver_bool::br_*` / `Nat` law applied to the
+   class's explanation. **Cancel** by a hypothesis `∀ x, g(f(x)) = x`
+   (formerly `inj_cancel`, e.g. a `Renaming`'s `back_there`): an `f` call
+   whose class holds another `f` call, or meets a `g` spelling, gets
+   `g(f(x)) = x` instantiated, so `f` acts injectively.
 4. **Close the goal**: a contradiction proves anything (`grind::elim_false`);
    an equation whose sides are one class is the explanation (`trans`, `sym`
    over the forest); definitionally equal sides are `rfl`; an order or a
    `Nat`/`Int` equation goes to `omega` with the classes' equations beside.
-5. **Unblock** an equation: the scrutinee a side's reduction is stuck on, found
-   deepest-first as `split_all` finds it (`goal_combinators::blocking_scrutinee`),
-   with the side unfolded at its head until it spells it. A scrutinee whose
-   class has a constructor value is rewritten to it (`blackboard::bb_subst_l`
-   at the goal abstracted over it), and the goal solved again; a local is
-   split (`Cases`), the hypotheses that mention it reverted into the goal
-   first so each branch reads them at its constructor. A field read is looked
-   into for its record; a call for what it is stuck on.
+5. **Unblock** an equation in two phases. The sites are each side's
+   outermost stuck `match` (outermost first), then the scrutinee each side's
+   reduction is stuck on, deepest first as `split_all` finds it
+   (`goal_combinators::blocking_scrutinee`); each site is a chain of
+   scrutinees inwards (a field read looked into for its record, a call for
+   what it is stuck on), the side unfolded at its head until it spells it.
+   *Phase 1 rewrites*: the first chain element whose class has a constructor
+   value is rewritten to it (`blackboard::bb_subst_l` at the goal abstracted
+   over it), the goal's sides reduced by ι where that exposes a redex, and the
+   goal solved again. *Phase 2 splits*, only if no rewrite applied, preferring
+   a scrutinee both sides share (syntactically after a one-step unfolding,
+   then by class, then one side's class mentioning the other's term), then an
+   undecided `Nat::leb` / `Nat::same`, then the chain-ending locals. A local
+   is split (`Cases`), the hypotheses that mention it reverted into the goal
+   first so each branch reads them at its constructor; any other term is split
+   with an equation. So `all_five(a, b, c, d, e) = True` with each argument
+   `True` closes in five rewrites and no split.
 
 Every step is an ordinary `Expr` over handles and the laws named in the
 module's doc, reified and checked like any tactic's result; nothing in the
@@ -344,7 +368,9 @@ restarts the whole declaration's elaboration, which before was most of a
 `HEATHER_CC_TRACE=1` prints which route each visited goal took, or why none
 closed it.
 
-What stays in the Heather solvers: `bool_reflect`'s Boolean reflection,
-`inj_cancel`'s left-inverse laws, `mem_frame`, `bv_mod`, the invariant-record
+What stays in the Heather solvers: `bool_reflect` and `inj_cancel` (still
+there for goals the core refuses; `bool_hyp_step` reflects only locals and
+hints it has not read before, tracked by the blackboard's `reflected`),
+`mem_frame`, `bv_mod`, the invariant-record
 driver, and every custom `Solver` handed to `push_inv_with` — they run as
 before wherever the core refuses.
