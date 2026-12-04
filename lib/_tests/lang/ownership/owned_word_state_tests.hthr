@@ -1,0 +1,233 @@
+// `owned fn` reflector, checker and placement walls (lib/lang/ownership/owned.hthr):
+// an `if` writing a buffer on a word an earlier `if` assigned, a loop
+// inside another loop's pass, and `&mut u64` parameters (standalone, lent
+// to helpers, and as loop state). Each is reflected, checked, placed and
+// run on `bytes_level::run`.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_window;
+import bitvec;
+import loop;
+import tactic;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, writable: Nat → Bool, fuel: Nat,
+        args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(writable), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+// The words a run answers, its memory as it was.
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, λ _ => False, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+// A run that writes its buffers: the words it answers, and its memory after.
+fn wanswers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, λ _ => True, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn wrote(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<List<u8>>> {
+    runs(ds, fs, λ _ => True, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.heap.blocks)
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// `foo bar_9`
+fn src() → List<u8> { [102, 111, 111, 32, 98, 97, 114, 95, 57] }
+
+// ---------------------------------------------------------------------------
+// 1. An `if` writing a buffer on a word an earlier `if` assigned
+//    (issues/owned-if-write-after-word-join.md): the second `if` is its
+//    own `TEq` join with the write, not the first one again.
+
+owned fn show_then_write(buf: &mut List<u8>, total: u64) → u64 {
+    let mut show: u64 = 0;
+    if 0 < total { show := 1; }
+    if show = 1 { buf[0] := 1; }
+    show
+}
+
+theorem show_then_write_src(): show_then_write([0, 0], 5) = Mutated([1, 0], 1) { refl }
+theorem show_then_write_checked(): owned::check_ok(show_then_write::schema, show_then_write::ir) = True { show_then_write::checked }
+theorem show_then_write_placed(): owned::place_ok(show_then_write::schema, show_then_write::ir) = True { show_then_write::placed }
+theorem show_then_write_runs(): wanswers(show_then_write::schema, [show_then_write::ir], [block(0), word(2), word(5)], [[0, 0]]) = Some([word(1)]) { refl }
+theorem show_then_write_wrote(): wrote(show_then_write::schema, [show_then_write::ir], [block(0), word(2), word(5)], [[0, 0]]) = Some([[1, 0]]) { refl }
+theorem show_then_write_skips(): wrote(show_then_write::schema, [show_then_write::ir], [block(0), word(2), word(0)], [[0, 0]]) = Some([[0, 0]]) { refl }
+theorem show_then_write_lowers(): lowers(show_then_write::schema, [show_then_write::ir]) = True { refl }
+
+// Several words assigned, an `else` arm writing elsewhere, and the second
+// `if` inside a loop's pass.
+owned fn show_else(buf: &mut List<u8>, total: u64) → u64 {
+    let mut show: u64 = 0;
+    let mut n: u64 = 0;
+    if 0 < total { show := 1; n := total; }
+    if show = 1 { buf[0] := 1; } else { buf[1] := 2; }
+    show + n
+}
+
+theorem show_else_src(): show_else([0, 0], 0) = Mutated([0, 2], 0) { refl }
+theorem show_else_placed(): owned::place_ok(show_else::schema, show_else::ir) = True { show_else::placed }
+theorem show_else_runs(): wanswers(show_else::schema, [show_else::ir], [block(0), word(2), word(4)], [[0, 0]]) = Some([word(5)]) { refl }
+
+owned fn show_in_loop(buf: &mut List<u8>, total: u64) → u64 {
+    let mut show: u64 = 0;
+    let mut out: u64 = 0;
+    for i in 0..total {
+        if i < 3 { show := 1; }
+        if show = 1 { buf[out.toNat()] := 1; out := out + 1; }
+    }
+    out
+}
+
+theorem show_in_loop_src(): show_in_loop([0, 0, 0, 0], 4) = Mutated([1, 1, 1, 1], 4) { refl }
+theorem show_in_loop_placed(): owned::place_prog_ok(show_in_loop::schema, show_in_loop::program) = True { show_in_loop::placed }
+theorem show_in_loop_runs(): wanswers(show_in_loop::schema, show_in_loop::program, [block(0), word(4), word(4)], [[0, 0, 0, 0]]) = Some([word(4)]) { refl }
+
+// ---------------------------------------------------------------------------
+// 2. A loop inside another loop's pass, the outer pass reading words the
+//    inner loop does not carry after it (issues/owned-nested-loop-pass-words.md):
+//    `out` and the buffer cross the inner loop (the planner stores and
+//    reloads them around it). Compiled and run natively in
+//    crates/cli/tests/native_owned.rs (`places`).
+
+owned fn places(buf: &mut List<u8>, total: u64) → u64 {
+    let mut out: u64 = 0;
+    for i in 0..total {
+        let mut p: u64 = 1;
+        for _j in 0..i { p := p * 10; }
+        buf[i.toNat()] := 48;
+        out := out + p;
+    }
+    out
+}
+
+theorem places_src(): places([0, 0, 0], 3) = Mutated([48, 48, 48], 111) { refl }
+theorem places_checked(): owned::check_prog_ok(places::schema, places::program, [True, True, True]) = True { places::checked }
+theorem places_placed(): owned::place_prog_ok(places::schema, places::program) = True { places::placed }
+theorem places_runs(): wanswers(places::schema, places::program, [block(0), word(3), word(3)], [[0, 0, 0]]) = Some([word(111)]) { refl }
+theorem places_wrote(): wrote(places::schema, places::program, [block(0), word(3), word(3)], [[0, 0, 0]]) = Some([[48, 48, 48]]) { refl }
+
+// ---------------------------------------------------------------------------
+// 3. `&mut u64` parameters (issues/owned-mut-word-loop-state.md): the
+//    parameter holds its word as an object, written whole (`Write` at no
+//    steps) and given back; a word lent to a helper's `&mut` is a copy in
+//    and the helper's answer out.
+
+owned fn inc(c: &mut u64) { c := c + 1; }
+
+theorem inc_src(): inc(5).after = 6 { refl }
+theorem inc_checked(): owned::check_ok(inc::schema, inc::ir) = True { inc::checked }
+theorem inc_placed(): owned::place_ok(inc::schema, inc::ir) = True { inc::placed }
+theorem inc_runs(): answers(inc::schema, [inc::ir], [word(5)], Nil) = Some([word(6)]) { refl }
+theorem inc_lowers(): lowers(inc::schema, [inc::ir]) = True { refl }
+
+// Written twice, beside a result.
+owned fn bump(c: &mut u64, k: u64) → u64 { c := c + k; c := c * 2; k }
+
+theorem bump_src(): bump(3, 4).after = 14 { refl }
+theorem bump_runs(): answers(bump::schema, [bump::ir], [word(3), word(4)], Nil) = Some([word(4), word(14)]) { refl }
+theorem bump_lowers(): lowers(bump::schema, [bump::ir]) = True { refl }
+
+// Read only: given back as it came.
+owned fn peek(c: &mut u64, k: u64) → u64 { k + c }
+
+theorem peek_runs(): answers(peek::schema, [peek::ir], [word(3), word(4)], Nil) = Some([word(7), word(3)]) { refl }
+
+// A helper's `&mut` lent an `&mut` parameter, and a local.
+owned fn twice(c: &mut u64) {
+    inc(&mut c);
+    inc(&mut c);
+}
+
+theorem twice_runs(): answers(twice::schema, [twice::ir, inc::ir], [word(5)], Nil) = Some([word(7)]) { refl }
+
+owned fn local_inc(n: u64) → u64 {
+    let mut c: u64 = n;
+    inc(&mut c);
+    inc(&mut c);
+    c
+}
+
+theorem local_inc_runs(): answers(local_inc::schema, [local_inc::ir, inc::ir], [word(1)], Nil) = Some([word(3)]) { refl }
+
+// A buffer and a word written beside each other.
+owned fn mixed(buf: &mut List<u8>, c: &mut u64) {
+    buf[0] := 7;
+    c := c + 3;
+    inc(&mut c);
+}
+
+theorem mixed_src(): mixed([0], 1).c = 5 { refl }
+theorem mixed_runs(): wanswers(mixed::schema, [mixed::ir, inc::ir], [block(0), word(1), word(1)], [[0]]) = Some([word(5)]) { refl }
+theorem mixed_wrote(): wrote(mixed::schema, [mixed::ir, inc::ir], [block(0), word(1), word(1)], [[0]]) = Some([[7]]) { refl }
+
+// Loops: a `&mut` word as a loop's state, a helper writing it each pass,
+// and a cursor a scanner moves.
+owned fn count_to(c: &mut u64, n: u64) {
+    while c < n decreases (n - c).toNat() {
+        c := c + 1;
+    }
+}
+
+theorem count_to_placed(): owned::place_prog_ok(count_to::schema, count_to::program) = True { count_to::placed }
+theorem count_to_runs(): answers(count_to::schema, count_to::program, [word(2), word(5)], Nil) = Some([word(5)]) { refl }
+
+owned fn count_calls(c: &mut u64, n: u64) {
+    for _i in 0..n {
+        inc(&mut c);
+    }
+}
+
+theorem count_calls_placed(): owned::place_prog_ok(count_calls::schema, count_calls::program) = True { count_calls::placed }
+theorem count_calls_runs(): answers(count_calls::schema, count_calls::program, [word(2), word(3)], Nil) = Some([word(5)]) { refl }
+
+owned fn count_local(n: u64) → u64 {
+    let mut c: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        inc(&mut c);
+        i := i + 1;
+    }
+    c
+}
+
+theorem count_local_runs(): answers(count_local::schema, count_local::program, [word(4)], Nil) = Some([word(4)]) { refl }
+
+owned fn skip_spaces(text: List<u8>, pos: &mut u64, n: u64) → u64 {
+    let mut seen: u64 = 0;
+    while pos < n && text.nth(pos.toNat()).unwrap_or(0) < 33 decreases (n - pos).toNat() {
+        pos := pos + 1;
+        seen := seen + 1;
+    }
+    seen
+}
+
+theorem skip_spaces_src(): skip_spaces(src(), 3, 9) = Mutated(4, 1) { refl }
+theorem skip_spaces_placed(): owned::place_prog_ok(skip_spaces::schema, skip_spaces::program) = True { skip_spaces::placed }
+theorem skip_spaces_runs(): answers(skip_spaces::schema, skip_spaces::program, [block(0), word(9), word(3), word(9)], [src()]) = Some([word(1), word(4)]) { refl }

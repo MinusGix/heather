@@ -138,3 +138,46 @@ fn close_checks_its_proofs() {
 }
 
 
+
+/// `Abstract` of a constructor field a split hands over (a read of the
+/// branch's payload local): over the branch's goal, which holds the
+/// constructor's encoding around the whole payload, the motive binds the
+/// field; over a term that reads the payload but not that field, it is
+/// refused rather than answered with a constant function
+/// (issues/abstract-field-of-encoded-ctor-constant-motive.md).
+#[test]
+fn abstract_of_a_payload_field() {
+    let msg = refused(
+        "inductive Two { Mk(a: Nat, b: Nat) }
+         fn probe() → tactic::Tac<tactic::Expr> {
+             goal().bind(λ g => match g.locals {
+                 Nil => fail(\"no local\", []),
+                 Cons(l, _) => cases(Local(l.ref), g.target).bind(λ c => match c {
+                     Refused(why) => fail(why, []),
+                     Accepted(s) => match s.branches {
+                         Cons(br, _) => match br.fields {
+                             Cons(fa, Cons(fb, _)) => abstract_over(br.goal, Hd(fb)).bind(λ m1 => match m1 {
+                                 Refused(why) => fail(\"over the goal: \" ++ why, []),
+                                 Accepted(mot) => as_type(App(Hd(mot), NatLit(7))).bind(λ tc => match tc {
+                                     Refused(why) => fail(\"applied: \" ++ why, []),
+                                     Accepted(t7) => defeq(Hd(t7), Hd(br.goal)).bind(λ same => {
+                                         let goal_says = match same { True => \"constant\", False => \"binds\" };
+                                         abstract_over(fb, Hd(fa)).bind(λ m2 => match m2 {
+                                             Refused(why) => fail(\"goal motive \" ++ goal_says ++ \"; other field refused: \" ++ why, []),
+                                             Accepted(_) => fail(\"goal motive \" ++ goal_says ++ \"; other field accepted\", []),
+                                         })
+                                     }),
+                                 }),
+                             }),
+                             _ => fail(\"fewer than two fields\", []),
+                         },
+                         Nil => fail(\"no branch\", []),
+                     },
+                 }),
+             })
+         }
+         theorem t(x: Two): x = x { by probe() }",
+    );
+    assert!(msg.contains("goal motive binds"), "{msg}");
+    assert!(msg.contains("other field refused") && msg.contains("no occurrence of the field was found"), "{msg}");
+}

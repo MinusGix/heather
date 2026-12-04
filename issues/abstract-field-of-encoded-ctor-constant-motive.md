@@ -1,6 +1,6 @@
 ---
 title: Abstract answers a constant λ for a constructor field read through the encoding
-status: open
+status: closed
 labels: [tactics,host]
 area: tactics
 created: 2026-12-04
@@ -32,3 +32,7 @@ motive that does not bind its parameter (`Engine::binds`).
 - abstracting a field of a constructor value rebuilds the value around `z`
   (`Type::abstract_local_with`, as
   `docs/elaborator/goal-motive-synthesis-design.md` §5 does for goals).
+
+## Log
+
+- 2026-12-04: Rechecked after #898: the field read takes the non-local path, whose payload η-expansion now finds the field in `inl(p)`, so the goal's motive binds it. The silent constant is gone too: `Host::abstract_request` refuses where the field read's root local is mentioned by the term but no occurrence of the field is found (a term that does not mention the local at all still gets the honest constant, which `bv_decide`'s nested atoms rely on). Test: `tactic_splits::abstract_of_a_payload_field`.
