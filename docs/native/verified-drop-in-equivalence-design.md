@@ -1,0 +1,298 @@
+# Verified Drop-In `.o` Replacements & Binary Equivalence Design
+
+Status: **design**, 2026-12-04.
+Builds on: `docs/surveys/foreign-binaries-survey.md` (2026-11-11, owner
+`issues/foreign-binary-contracts.md`), `docs/native/owned-native-cli.md`, and
+`docs/native/owned-ergonomics-and-magick-roadmap.md`.
+
+## 1. Problem & Core Insight
+
+Replacing C libraries or OS components (such as parts of Linux, musl, zlib, or
+OpenSSL) with formally verified Heather code usually hits a classic dilemma:
+
+- **Formalizing ISO C** (CompCert / Cerberus style) is a multi-year swamp of UB
+  corners, strict aliasing, pointer provenance, compiler barriers, and GCC
+  extensions — and Linux doesn't even follow ISO C; it follows whatever GCC or
+  Clang emits for x86-64 under kernel flags.
+- **Pure binary decompilation** sidesteps C, but produces unreadable `-O2`
+  control-flow graphs that nobody wants to maintain or evolve as source code.
+- **Naive C-to-`unsafe` translation** (`c2rust` style) preserves readable C
+  structure, but keeps raw pointers and gives zero memory-safety or behavioral
+  proofs.
+
+### The Two-Anchor Architecture
+
+Separate **code readability & licensing** from **semantic truth**:
+
+1. **Source anchor (clean-room, maintainable Heather):**
+   Write (or translate via an untrusted Clang-AST translator / human / agent) a
+   clean, idiomatic MIT/Apache Heather implementation (`owned fn`) against a
+   clean mathematical specification `Spec`, plus a thin C-ABI adapter matching
+   the target library's calling convention and struct layout. Compile it via
+   `heather compile-owned --asm` to a drop-in System V `.o` with an
+   unconditional zero-axiom `EndToEnd` certificate (`spec_world.hthr`,
+   `owned_spec.hthr`).
+2. **Truth anchor (x86-64 `.o` bytes):**
+   Compile the original C with the real target compiler (e.g. `gcc -O2 -g -c`)
+   to `foreign.o`. Verify **behavioral refinement** directly against
+   `foreign.o`'s x86-64 machine bytes inside Heather's existing `MachineStep`
+   model (`x86_64_stack.hthr`).
+
+Every untrusted component — the C→Heather translator, ELF disassembler, DWARF
+hint reader, CFG builder, trace aligner, and invariant guesser — sits **outside
+the kernel**. Only the kernel-checked theorem counts.
+
+### Why Modular Core + Thin C-ABI Wrappers Matters
+
+- **Clean licensing:** The core algorithms (`sha256`, `crc32`, `sort`,
+  `memchr`, `rbtree`, parsers) live as clean-room MIT/Apache Heather modules
+  stated against public mathematical specs. Only thin, replaceable ABI shims
+  know about Linux's or OpenSSL's quirky struct layouts.
+- **Reuse across ecosystems:** Once Heather has a verified `SHA256` or `CRC32`
+  core, swapping it into Linux, musl, zlib, or a Rust crate is just a new
+  10-line `owned fn` wrapper + ABI check, not a rewrite of the algorithm or its
+  proof.
+- **Works on closed-source binaries too:** Because the truth anchor is
+  `foreign.o` (or a shared-library symbol), the same machinery applies when C
+  source is unavailable or legally restricted.
+
+---
+
+## 2. What Changed Since the Nov 2011 Survey (`8f47103` → `f938332`)
+
+`docs/surveys/foreign-binaries-survey.md` established that `MachineStep` is
+already a compiler-independent semantics over raw memory bytes and proved a
+GNU `as` function's `Site::Returns` contract. Six foundations that were missing
+then are now on `master`:
+
+| Foundation | Where on `master` | Role in this design |
+|---|---|---|
+| Unconditional `owned fn` `EndToEnd` certs | `lib/lang/ownership/spec_world.hthr`, `owned_spec.hthr`, `crates/cli/src/owned.rs` | Side B (`heather.o`) is already proved from Heather source to x86-64 bytes with zero axioms. |
+| Certified `owned fn` linking & drift gate | `crates/linked/generated/OWNED.tsv`, `scripts/linked` | Template for drop-in `.s`/`.o` artifact generation and CI verification. |
+| Native Rust blackboard + `cs_grind` + registries | `crates/elab/src/blackboard.rs`, `lib/std/tactic/solver_*.hthr` | Fast automated congruence, ADT inversion, frame laws, and `Bool`/word reflection for per-block & per-cutpoint VCs. |
+| Zero-overhead failure counterexamples | `crates/elab/src/counterexample.rs` | Powers CEGAR loop-invariant refinement *and* prints concrete bug reproducers when `foreign.o` diverges from `Spec`. |
+| Proved `EGraph::add_den` & `ematch_at` | `lib/std/data/egraph.hthr` | Verified algebraic/bitvector equivalence simplification inside Heather itself. |
+| Nested loops, `&mut u64`, `disp32` frames, `while invariant` | `examples/owned-native/nested.hthr`, `x86_64_stack.hthr` | Real multi-loop imperative kernels (`uf_union`, `sort_u64`, `lex_tokens`) now compile and certify cleanly. |
+
+---
+
+## 3. Formal Statement: Refinement Under `Pre`, Not Syntactic Equality
+
+Two `.o` files compiled by GCC and Heather will almost never share register
+allocations, stack frames, instruction schedules, or even identical loop
+structures — and on undefined/out-of-bounds inputs we *want* the Heather
+replacement to be safer, not bug-for-bug identical.
+
+### 3.1 Ingestion & Trust Boundary
+
+Reading `foreign.o` follows Myreen's **Decompilation into Logic** pattern and
+`docs/surveys/foreign-binaries-survey.md` §0.2:
+
+1. An untrusted ELF reader extracts the raw byte sequence `B_f` for symbol `f`
+   (plus relocation entries / SHA-256 digest of `foreign.o`) and proposes a
+   structured `Prog` (`x86_64_asm.hthr`).
+2. **Encoder check (in the kernel):** `assemble(no_fills(), prog, …) = B_f` by
+   evaluation. Going through the *encoder* rather than `decode_step_form`
+   guarantees soundness even where the decoder is partial (the Nov 11 probe
+   caught `decode_step_form` misreading `lea` as a store). If an instruction is
+   unmodeled or bytes fail to match, ingestion cleanly refuses — zero silent
+   unsoundness.
+3. **Trusted base:** `MachineStep` (the x86-64 model) + the premise that
+   `B_f` is the resident byte slice of `foreign.o` symbol `f` (pinned by hash).
+
+### 3.2 Directional Refinement (`Refines`)
+
+For a precondition `Pre(regs, mem)` (capturing pointer validity, `Span::Disjoint`
+aliasing requirements, buffer lengths, alignment, and non-overflow bounds) and
+an observable post-relation `Obs(s, t)` (return register `RAX`, callee-saved
+registers `Kept`, and modified `Wrote` memory spans):
+
+```
+Refines(Pre, B_foreign, B_heather) :≡
+  ∀ s, Pre(s) →
+    (∃ t_f, Runs(B_foreign, s, t_f)) →
+    ∃ t_h, Runs(B_heather, s, t_h) ∧ Obs(s, t_f) = Obs(s, t_h)
+```
+
+Plus the **standalone safety/footprint side-properties** on `B_heather` (proved
+once by `owned fn` + `EndToEnd`, independent of `B_foreign`):
+- **Memory safety & footprint:** `Wrote(lent_mut_spans)`, `ReadsOnly(lent_spans)`,
+  `Kept(callee_saved)`, bounded stack depth (`LowerProgramSpends`).
+- **Aliasing contract:** exact `Span::Disjoint` / read-only / `&mut` separation
+  exported directly from the `owned fn` signature.
+- **Safer outside `Pre`:** where `B_foreign` faults, reads OOB, or wraps
+  unsafely (outside `Pre`), `B_heather` is free to reject cleanly or clamp
+  safely, while still satisfying `Refines(Pre, B_foreign, B_heather)` on every
+  valid input.
+
+Where a foreign component is a whole stateful library (e.g. a crypto context or
+Linux subsystem), functions group under a **component namespace with an
+abstract state model** and per-function `refines` theorems (per
+`docs/surveys/foreign-binaries-survey.md` §13.2).
+
+---
+
+## 4. Two Verification Modes
+
+### Mode 1: Spec-in-the-Middle (Clean-Room Libraries & Drop-In Wrappers)
+
+Best for: **crypto (`sha256`, `chacha20`, `poly1305`), checksums (`crc32`,
+`adler32`), string/memory (`memchr`, `strcmp`), sorting, compression, parsers,
+data structures.**
+
+```
+              Spec (clean mathematical Heather spec)
+                 ▲                           ▲
+     heather_spec│(already proved            │foreign_spec (Decompilation into
+    by EndToEnd +│ by cs_grind/induct)       │ Logic + Wp + cs_grind/bv_decide)
+                 │                           │
+        heather_wrap.o                   foreign.o (GCC -O2)
+                 └─────── 1-line transitivity ───────┘
+```
+
+- **Why it scales:** Never compares two different optimized assembly loops
+  instruction-by-instruction (e.g. GCC's unrolled/table `crc32` vs Heather's
+  `owned fn`). Both sides meet the same clean `Spec`; equivalence under `Pre`
+  is 1-line transitivity.
+- **Pattern provenance:** Galois SAW / Macaw and AWS `s2n-bignum` (HOL Light).
+- **Licensing bonus:** Your Heather core + `Spec` never touches foreign source.
+
+### Mode 2: Direct Product-Program Refinement + CEGAR (Quirky OS / Closed-Source Code)
+
+Best for: **Linux-specific OS helpers with no clean textbook spec, legacy C
+with subtle undocumented edge cases, or closed-source binaries.**
+
+When no independent `Spec` exists (or `foreign.o` *is* the de facto spec),
+build a **product program** automatically — without requiring an LLM in the
+verification loop:
+
+1. **Decompile both `.o`s into guarded-step CFGs** (`Prog` / `Wp` blocks,
+   kernel-checked via `assemble(prog) = bytes`).
+2. **Data-Driven Cutpoint Alignment (DDEC / Semantic Program Alignment):**
+   - Run a concrete test corpus (random + boundary inputs: `0`, `1`, `n-1`,
+     `u64::MAX`, overlapping/adjacent spans) in lockstep on both `.o`s.
+   - Match entry, loop headers, and exits whose concrete states correlate
+     (even when one loop is unrolled or schedules instructions differently).
+   - Infer candidate cutpoint simulation invariants `I(s_f, s_h)` (register
+     equalities, affine offsets `r_f = r_h + c`, memory-span equalities
+     `mem_f[a..a+k] = mem_h[b..b+k]`) directly from the concrete trace matrix.
+3. **Kernel-Checked Discharge + CEGAR Loop:**
+   - Hand each aligned cutpoint transition `I(s_f, s_h) → I(s_f', s_h')` to
+     `cs_grind` + `bv_omega` + `bv_decide` (with `egraph.hthr` normalization).
+   - If a VC fails, run `counterexample.rs`:
+     - **Spurious invariant:** the concrete witness still gives equal final
+       outputs on both `.o`s → add the witness to the trace set, drop or weaken
+       the false candidate invariant, and iterate.
+     - **Real divergence / missing precondition:** the witness makes `foreign.o`
+       and `heather.o` genuinely disagree (or makes `foreign.o` fault/OOB) →
+       either strengthen `Pre` (documenting a hidden caller requirement) or
+       flag a **real bug in `foreign.o`** with a minimal concrete reproducer!
+
+---
+
+## 5. The Verification Explorer & Upstream Bug-Hunting Loop
+
+Running Mode 1 / Mode 2 across a directory of compiled `.o`s (e.g. `linux/lib/`,
+`linux/crypto/`, `musl/src/string/`) produces an automated per-function ledger:
+
+| Status | Meaning | Actionable Output |
+|---|---|---|
+| **Green (Drop-In Verified)** | `Refines(Pre, foreign.o, heather.o)` proved (zero axioms), `Pre` matches documented API, memory safety & aliasing proved. | Ready to swap `heather.o` directly into the build / QEMU kernel. |
+| **Yellow (Hidden Assumption)** | Proved equivalent *only* under a stronger `Pre` than documented (e.g. `len < 2^31`, non-overlapping spans, 8-byte alignment). | Audit callers against `Pre`; keep `heather.o` safely guarded outside `Pre`. |
+| **Red (Divergence / Bug Found)** | Concrete `counterexample.rs` witness where `foreign.o` faults, overflows, or disagrees with `Spec`. | Fix in verified `heather.o` **and** export minimal C reproducer for upstream bug report. |
+| **Gray (Unmodeled Opcode / Timeout)** | `foreign.o` uses an x86-64 form not yet in `x86_64_stack.hthr` (e.g. `cmov`, `rep movsb`, SSE), or search timed out. | Automatically ranks which single missing x86 opcode unlocks the most gray functions next! |
+
+That "Gray opcode census" closes the feedback loop: every x86-64 form you add
+to unblock 30 gray Linux functions simultaneously upgrades Heather's own
+compiler backend.
+
+---
+
+## 6. Staged Implementation Plan
+
+Each stage is self-contained, zero-axiom, and immediately demonstrable:
+
+- **Stage D0 — Pure Drop-In Verified `.o` Swap-In (No Foreign Decoding Needed):**
+  Compile 2–3 clean MIT/Apache `owned fn`s (`crc32`, `sha256` compress,
+  `memchr` / `sort_u64`) via `heather compile-owned --asm` with thin C-ABI
+  wrappers + behavioral proofs (`Spec` + unconditional `EndToEnd`), assemble to
+  `.o`, and link them into a real C test harness (and optionally a minimal
+  Linux kernel module / QEMU test build) replacing the C `.o`s.
+  *Proves the ABI, linker, and swap-in story end-to-end on day 1.*
+
+- **Stage D1 — ELF `.o` Ingestion & Encoder-Checked Lifting:**
+  Build a small tool (`heather lift-obj <foo.o> <sym>`) that reads an ELF `.o`
+  symbol's bytes + SHA-256, disassembles into `x86_64_asm::Prog`, and emits a
+  Heather module proving `assemble(prog) = bytes` by evaluation (refusing
+  honestly on any unmodeled opcode). Pin with a `gcc -O2 -c` leaf function
+  (extending the Nov 11 GNU `as` probe).
+
+- **Stage D2 — GCC Integer x86-64 Opcode Pack:**
+  Driven strictly by a real opcode census of `linux/lib/` + `musl/src/string/`
+  compiled with `gcc -O2 -c`: add the top missing integer forms (`lea` with
+  base+index*scale+disp, `cmovcc`, `movzx`/`movsx`, `test`, `xor r, r` zeroing,
+  narrow 8/16/32-bit ALU/memory operands) to `x86_64_stack.hthr` +
+  `x86_64_step_forms.hthr` + `linux_x86_64_wp.hthr`.
+
+- **Stage D3 — Mode 1 End-to-End Prototype (`foreign.o ⊑ Spec ≈ heather.o`):**
+  Take one real GCC `-O2` leaf `.o` (candidate: `memchr`, `adler32`, or
+  `crc32` byte-at-a-time), ingest via D1, prove `foreign.o ⊑ Spec` using
+  `Wp` + `cs_grind` + `bv_omega`, and derive `Refines(Pre, foreign.o, heather.o)`
+  by transitivity with zero axioms. Add a deliberately mutated `foreign_buggy.o`
+  negative control and verify `counterexample.rs` surfaces the concrete bug!
+
+- **Stage D4 — Mode 2 DDEC Trace Alignment + CEGAR Refinement:**
+  Implement concrete lockstep trace collection + candidate cutpoint/invariant
+  inference (register equalities, affine offsets, memory-span frames) +
+  `cs_grind` / `bv_omega` / `bv_decide` verification + `counterexample.rs`
+  CEGAR loop. Test on two differently compiled / differently structured loops
+  (e.g. GCC `-O2` unrolled vs naive `owned fn`).
+
+- **Stage D5 — Directory Explorer & Linux Swap-In Showcase:**
+  Batch runner over a corpus of `.o` files producing the Green/Yellow/Red/Gray
+  report + missing-opcode ranking, paired with a reproducible QEMU Linux / C
+  library demo running swapped-in verified Heather `.o` modules.
+
+---
+
+## 7. Open Design Questions & Hard Boundaries
+
+1. **System V ABI details foreign code uses that Heather doesn't:**
+   16-byte stack alignment at `call`, the 128-byte red zone below `RSP`
+   (disabled in Linux kernel `-mno-red-zone`, present in userspace libc!),
+   `DF=0`, and XMM/SSE caller-saved clobbers (see
+   `docs/surveys/foreign-binaries-survey.md` §6.2). Kernel `.o`s compiled with
+   `-mno-red-zone -mno-sse` are actually *easier* first targets than glibc!
+2. **Intrusive cyclic kernel structures (`list_head`, `rbtree` with parent pointers):**
+   Leaf buffer/word functions work directly with `owned fn`'s disjoint spans.
+   Cyclic pointer graphs will need `issues/separation-algebra-ownership.md` or
+   index/arena encodings.
+3. **Concurrency (x86-TSO, `lock cmpxchg`, RCU):**
+   Explicitly out of scope for Stages D0–D5; focus first on single-threaded /
+   lock-held leaf subsystems (`lib/`, `crypto/`, parsers, checksums, sorting,
+   metadata decoders), where hundreds of security-critical C functions live.
+4. **C-to-Heather source translation helper (optional, untrusted):**
+   Once D0–D3 work, a lightweight Clang-AST → idiomatic `owned fn` translator
+   (inferring `&mut` vs read-only slices and bounds candidates) can feed Stage
+   D0/D3 automatically — staying completely untrusted because the kernel checks
+   both `EndToEnd` and `Refines`.
+
+---
+
+## 8. Key Literature
+
+- **Myreen, Gordon, Slind** — *Decompilation into Logic* (FMCAD 2008 / JFP 2012):
+  proof-producing translation of raw machine bytes into functional definitions
+  in a theorem prover.
+- **Sewell, Myreen, Klein** — *Translation Validation for a Verified OS Kernel*
+  (seL4, PLDI 2013): graph-based cutpoint refinement between GCC binaries and
+  high-level kernel specs.
+- **Sharma, Schkufza, Churchill, Aiken** — *Data-Driven Equivalence Checking
+  (DDEC)* (OOPSLA 2013): inferring x86 loop simulation relations from concrete
+  executions and verifying them soundly with SMT.
+- **Churchill, Padon, Sharma, Aiken** — *Semantic Program Alignment for
+  Equivalence Checking* (PLDI 2019): trace-driven product-program alignment
+  (automatically verifying glibc SIMD `strlen` against naive `strlen`).
+- **Galois SAW / Macaw** & **AWS `s2n-bignum`** (Harrison, HOL Light):
+  spec-in-the-middle equivalence between optimized x86-64 binaries and clean
+  mathematical specifications.
