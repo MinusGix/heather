@@ -1,0 +1,121 @@
+// Concrete counterexamples on failing automation (crates/elab/src/counterexample.rs,
+// issues/tactics-differential-counterexample-diagnostics.md). Each refusal below
+// misses one premise; its error must name the values that falsify the goal while
+// every hypothesis holds. The controls at the end check, as ordinary
+// theorems, that the same tactics still close the goals with the premise
+// restored.
+import logic;
+import bool;
+import nat;
+import int;
+import list;
+import option;
+import char;
+import string;
+import pair;
+import bitvec;
+import bitvec_nat;
+import bitvec_omega;
+import omega;
+import tactic;
+import grind;
+import solver_push_inv;
+
+// -- arithmetic: a missing bound ---------------------------------------------
+
+// expect-error: counterexample: na = 0, nd = 0, l = 0
+// expect-error: the goal is false there: `l < na + nd` is `0 < 0`
+theorem missing_bound_omega(na, nd, l: Nat, h: l <= na + nd): l < na + nd {
+    omega
+}
+
+// expect-error: counterexample: na = 0, nd = 0, l = 0
+// expect-error: hypothesis holds: h: `l <= na + nd` is `0 <= 0`
+theorem missing_bound_cs_grind(na, nd, l: Nat, h: l <= na + nd): l < na + nd {
+    by cs_grind()
+}
+
+// expect-error: counterexample: na = 0, nd = 0, l = 0
+theorem missing_bound_grind(na, nd, l: Nat, h: l <= na + nd): l < na + nd {
+    by grind()
+}
+
+// Out of the small values' reach: CutSat's model, confirmed by evaluation.
+// expect-error: counterexample: l = 50
+// expect-error: found by an integer model of the hypotheses and the negated goal
+theorem far_bound(l: Nat, h: l <= 100): l < 50 {
+    omega
+}
+
+// expect-error: counterexample: a = 0, b = 0
+theorem int_strict(a, b: Int, h: a <= b): a < b {
+    omega
+}
+
+// An index one past the end.
+// expect-error: counterexample: i = 0, xs = []
+// expect-error: `i < len(xs)` is `0 < 0`
+theorem index_past_end(i: Nat, xs: List<Nat>, h: i <= xs.len()): i < xs.len() {
+    by cs_grind()
+}
+
+// -- words: a missing no-overflow premise ---------------------------------
+
+// expect-error: counterexample: a = 18446744073709551615 (2^64 - 1), b = 1
+// expect-error: overflow: `a + b` wraps around
+// expect-error: but 0 in BitVec(64)
+theorem u64_add_overflow(a, b: BitVec(64)): (a.add(b)).toNat() = a.toNat() + b.toNat() {
+    bv_omega
+}
+
+// -- data: concrete values where the two sides differ -------------------------
+
+// expect-error: counterexample: xs = [1]
+// expect-error: LHS `xs ++ [0]` = [1, 0], RHS `Cons(0, xs)` = [0, 1]
+theorem snoc_is_not_cons(xs: List<Nat>): xs.append(Cons(0, Nil)) = Cons(0, xs) {
+    by cs_grind()
+}
+
+// expect-error: counterexample: o = None
+// expect-error: `unwrap_or(o, 0) = 1` is `0 = 1`
+theorem unwrap_default(o: Option<Nat>): o.unwrap_or(0) = 1 {
+    by cs_grind()
+}
+
+inductive Shade { Red, Green, Blue }
+
+fn Shade::warm(c: Shade) → Bool { match c { Red => True, Green => False, Blue => False } }
+
+// expect-error: counterexample: c = Green
+theorem every_shade_warm(c: Shade): c.warm() = True {
+    by cs_grind()
+}
+
+record Corner { x: Nat, y: Nat }
+
+// expect-error: counterexample: p = Corner(1, 0)
+// expect-error: `p.x = p.y` is `1 = 0`
+theorem corner_diagonal(p: Corner): p.x = p.y {
+    by cs_grind()
+}
+
+// -- honesty: a true goal the tactic cannot prove gets no counterexample --------
+
+// expect-error: the tactic failed: no proof here
+theorem true_but_unproved(xs: List<Nat>): xs.append(Nil) = xs {
+    by fail("no proof here", [])
+}
+
+// -- controls: the premise restored, the same tactics close the goals -----------
+
+theorem bound_restored(na, nd, l: Nat, h: l < na + nd): l < na + nd {
+    omega
+}
+
+theorem bound_restored_cs_grind(na, nd, l: Nat, h: l + 1 <= na + nd): l < na + nd {
+    by cs_grind()
+}
+
+theorem u64_add_fits(a, b: BitVec(64), h: a.toNat() + b.toNat() < 18446744073709551616): (a.add(b)).toNat() = a.toNat() + b.toNat() {
+    bv_omega
+}
