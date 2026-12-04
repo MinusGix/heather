@@ -145,6 +145,34 @@ pub(crate) fn contract_projections(t: &Rc<Term>) -> Rc<Term> {
     contract_projections_once(t, 0, &mut HashMap::new())
 }
 
+/// [`contract_projections`] through a type's term slots: an equation's
+/// sides, an `El`'s code, and the types under `Π`, `Σ`, sums and squashes.
+/// A tactic reads a hypothesis's type the way it reads a term: a `match`
+/// arm reduced on a constructor (`Some(x) => f(x.st)` at `Some(v)`) leaves
+/// its binder's read of the constructor's literal payload in the equation
+/// (`f(fst(snd(pair(…, pair(v, ⟨⟩)))).st)`), which spells `f(v.st)` and
+/// should look like it to everything that compares or shows it.
+pub(crate) fn contract_projections_ty(t: &Type) -> Type {
+    let tm = |x: &Rc<Term>| contract_projections(x);
+    let ty = |x: &Rc<Type>| Rc::new(contract_projections_ty(x));
+    match t {
+        Type::El { level, tm: code } => Type::El { level: level.clone(), tm: tm(code) },
+        Type::Id { level, ty: a, lhs, rhs } => Type::Id { level: level.clone(), ty: ty(a), lhs: tm(lhs), rhs: tm(rhs) },
+        Type::SEq { level, ty: a, lhs, rhs } => Type::SEq { level: level.clone(), ty: ty(a), lhs: tm(lhs), rhs: tm(rhs) },
+        Type::Pi { dom_level, cod_level, dom, cod } => {
+            Type::Pi { dom_level: dom_level.clone(), cod_level: cod_level.clone(), dom: ty(dom), cod: ty(cod) }
+        }
+        Type::Sigma { fst_level, snd_level, fst, snd } => {
+            Type::Sigma { fst_level: fst_level.clone(), snd_level: snd_level.clone(), fst: ty(fst), snd: ty(snd) }
+        }
+        Type::Sum { lhs_level, rhs_level, lhs, rhs } => {
+            Type::Sum { lhs_level: lhs_level.clone(), rhs_level: rhs_level.clone(), lhs: ty(lhs), rhs: ty(rhs) }
+        }
+        Type::Squash { level, ty: a } => Type::Squash { level: level.clone(), ty: ty(a) },
+        other => other.clone(),
+    }
+}
+
 /// [`contract_projections`], with the answers of the nodes more than one
 /// parent can reach: those with more owners than their parent and the
 /// `held` copies of it the walk itself made. Every key is a node of the

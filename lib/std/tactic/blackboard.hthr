@@ -235,6 +235,13 @@ fn bb_mark_split(bb: Blackboard, s: Expr) → Blackboard {
     Blackboard(bb.names, bb.hints, bb.notes, left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
 }
 
+// `s` recorded as split without spending the split budget: a split
+// `push_inv`'s pre-inversion makes of a hypothesis's own `match` chain,
+// bounded by that pass's fuel, where each split leaves one live branch.
+fn bb_note_split(bb: Blackboard, s: Expr) → Blackboard {
+    Blackboard(bb.names, bb.hints, bb.notes, bb.splits_left, Cons(s, bb.tried_splits), bb.tried_substs, bb.unpacked, bb.injected, None)
+}
+
 fn bb_mark_subst_expr(bb: Blackboard, from: Expr, n: Note) → Blackboard {
     Blackboard(bb.names, bb.hints, Cons(n, bb.notes), bb.splits_left, bb.tried_splits, Cons(from, bb.tried_substs), bb.unpacked, bb.injected, None)
 }
@@ -604,79 +611,6 @@ fn apply_subst_expr_revs(revs: List<LocalRef>, from, to, eq_proof: Expr, from_on
     }
 }
 
-fn BBListNil<A>(xs: List<A>, P: List<A> → Type) → Type { xs = [] → P([]) }
-fn BBListCons<A>(xs: List<A>, P: List<A> → Type) → Type { (x: A) → (rest: List<A>) → xs = Cons(x, rest) → P(Cons(x, rest)) }
-
-theorem bb_list_cases_eq<A>(xs: List<A>, P: List<A> → Type, nil: BBListNil<A>(xs, P), cons: BBListCons<A>(xs, P)): P(xs) {
-    (match xs as λ ys => xs = ys → P(ys) {
-        Nil => λ eq => nil(eq),
-        Cons(x, rest) => λ eq => cons(x, rest, eq),
-    })(refl)
-}
-
-// Fallback case split for `List<A>` scrutinees (since `cases` only splits
-// non-recursive inductives), providing `case : xs = []` / `xs = Cons(x, rest)`.
-fn split_list_cases(scrut: Expr, rv: Reverted, locals: List<LocalInfo>, sub: Tac<Expr>, sname, why: String, fallback: Tac<Expr>) → Tac<Expr> {
-    infer(scrut).bind(λ ic => match ic {
-        Refused(_) => fallback,
-        Accepted(ty) => whnf_or(ty).bind(λ wty => view(wty).bind(λ v => match v {
-            HGlobal(_, name, Cons(_, Nil)) => match str_same(name, "List") {
-                False => fallback,
-                True => abstract_over(rv.target, scrut).bind(λ mc => match mc {
-                    Refused(_) => fallback,
-                    Accepted(motive) => lookup_opt("blackboard::bb_list_cases_eq").bind(λ l_lem =>
-                        lookup_opt("blackboard::BBListNil").bind(λ l_nil =>
-                        lookup_opt("blackboard::BBListCons").bind(λ l_cons => match l_lem {
-                            None => fallback,
-                            Some(lem) => match l_nil {
-                                None => fallback,
-                                Some(nil_ty) => match l_cons {
-                                    None => fallback,
-                                    Some(cons_ty) => as_type(App(App(App(Global(nil_ty), Blank), scrut), Hd(motive))).bind(λ nc => match nc {
-                                        Refused(_) => fallback,
-                                        Accepted(nh) => as_type(App(App(App(Global(cons_ty), Blank), scrut), Hd(motive))).bind(λ cc => match cc {
-                                            Refused(_) => fallback,
-                                            Accepted(ch) => {
-                                                let nrev = rv.refs.len();
-                                                let prove_nil: Tac<Expr> = whnf_or(nh).bind(λ wnh => open(wnh, "case").bind(λ oc => match oc {
-                                                    Refused(w) => fail("list_cases: open nil: " ++ w, []),
-                                                    Accepted(op) => reopen_n(nrev, op.body, Cons(op.local, locals), λ tgt ls => focus(GoalInfo(tgt, ls), sub))
-                                                        .bind(λ p => pure(Lam(op.local.ref, p))),
-                                                }));
-                                                let prove_cons: Tac<Expr> = whnf_or(ch).bind(λ wch => open(wch, "x").bind(λ o1 => match o1 {
-                                                    Refused(w) => fail("list_cases: open cons x: " ++ w, []),
-                                                    Accepted(op1) => open(op1.body, "rest").bind(λ o2 => match o2 {
-                                                        Refused(w) => fail("list_cases: open cons rest: " ++ w, []),
-                                                        Accepted(op2) => open(op2.body, "case").bind(λ o3 => match o3 {
-                                                            Refused(w) => fail("list_cases: open cons eq: " ++ w, []),
-                                                            Accepted(op3) => reopen_n(nrev, op3.body, Cons(op3.local, Cons(op2.local, Cons(op1.local, locals))),
-                                                                λ tgt ls => focus(GoalInfo(tgt, ls), sub))
-                                                                .bind(λ p => pure(Lam(op1.local.ref, Lam(op2.local.ref, Lam(op3.local.ref, p))))),
-                                                        }),
-                                                    }),
-                                                }));
-                                                attempt(prove_nil).bind(λ on => attempt(prove_cons).bind(λ oc => match on {
-                                                    Done(pn) => match oc {
-                                                        Done(pc) => pure(app_locals(App(App(App(App(App(Global(lem), Blank), scrut), Hd(motive)), pn), pc), rev_refs(rv.refs, []))),
-                                                        Failed(msg, notes) => fail(sname ++ ": " ++ why ++ ", and not every branch closed",
-                                                            [At(scrut, Tried(sname, why)), At(Hd(nh), Tried("branch 1", "closed")), At(Hd(ch), Tried("branch 2", msg))] ++ under_all(notes)),
-                                                    },
-                                                    Failed(msg, notes) => fail(sname ++ ": " ++ why ++ ", and not every branch closed",
-                                                        [At(scrut, Tried(sname, why)), At(Hd(nh), Tried("branch 1", msg))] ++ under_all(notes)),
-                                                }))
-                                            },
-                                        }),
-                                    }),
-                                },
-                            },
-                        }))),
-                }),
-            },
-            _ => fallback,
-        })),
-    })
-}
-
 fn apply_subst(var: LocalRef, rhs, eq_proof: Expr, var_on_left: Bool, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     apply_subst_expr(Local(var), rhs, eq_proof, var_on_left, sub, fallback)
 }
@@ -729,7 +663,7 @@ fn solve_loop(fuel: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
                             Succ(_) => goal().bind(λ g => {
                                 let bb3 = bb_mark_split(bb_add_note(bb2, At(scrut, Tried(sname, why))), scrut);
                                 revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                                    Refused(_) => split_list_cases(scrut, rv, g.locals, solve_loop(f, solvers, bb3), "blackboard (" ++ sname ++ ")", why, solve_loop(f, solvers, bb3)),
+                                    Refused(_) => solve_loop(f, solvers, bb3),
                                     Accepted(sp) => {
                                         let nrev = rv.refs.len();
                                         prove_bb_branches(sp.branches, g.locals, nrev, solve_loop(f, solvers, bb3), 0).bind(λ bo => match bo.all {

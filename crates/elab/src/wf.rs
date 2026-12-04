@@ -1551,6 +1551,10 @@ impl Wf<'_> {
                     })
                     .or_else(|| cx.guard.clone())
                 };
+                // A tactic's split (`host::Leaves`) hands each recursive
+                // field's ih to the arm's leaf: `Branches` on a local is
+                // structural induction (docs/tactics/blackboard-solvers-design.md §2.3).
+                crate::host::note_arm_ihs(self, acx.gamma.len(), &children);
                 match &tel.rec {
                     TelRec::None => {
                         acx.guard = plain_guard(&acx, None, children);
