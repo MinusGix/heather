@@ -20,9 +20,9 @@
 // the measure's decrease is the count's and needs no proof by hand.
 //
 // crates/cli/tests/native_owned.rs pipes bytes through them. A count is
-// tested with a `Bool` (`eq_bit`, `unsigned_lt_bit`) or a proposition
-// (`k = 0`) alike: each call's `let` is a binder, read once, so a test sees
-// the call's count, not its pure answer.
+// tested by a relation (`k == 0`, `n < k`), decided where a `Bool` is
+// wanted: each call's `let` is a binder, read once, so a test sees the
+// call's count, not its pure answer.
 import bool;
 import nat;
 import option;
@@ -40,22 +40,20 @@ owned fn cat(w: &mut io::World, buf: &mut List<u8>, n: u64) → u64 {
     let mut stop: u64 = 0;
     let mut status: u64 = 0;
     while stop < left decreases left.toNat() {
-        left := left - 1;
+        left -= 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, n);
-        if k.eq_bit(0) {
+        if k == 0 {
+            stop := 18446744073709551615;
+        } else if n < k {
+            status := 1;
             stop := 18446744073709551615;
         } else {
-            if n.unsigned_lt_bit(k) {
+            let put = io::write(&mut w, 1, buf, k);
+            if put == k {
+                stop := 0;
+            } else {
                 status := 1;
                 stop := 18446744073709551615;
-            } else {
-                let put = io::write(&mut w, 1, buf, k);
-                if put.eq_bit(k) {
-                    stop := 0;
-                } else {
-                    status := 1;
-                    stop := 18446744073709551615;
-                }
             }
         }
     }
@@ -70,24 +68,22 @@ owned fn untab(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut stop: u64 = 0;
     let mut status: u64 = 0;
     while stop < left decreases left.toNat() {
-        left := left - 1;
+        left -= 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 1);
-        if k.eq_bit(1) {
-            if buf.nth(0).unwrap_or(0) = 9 { buf[0] := 32; }
+        if k == 1 {
+            if buf.nth(0).unwrap_or(0) == b'\t' { buf[0] := b' '; }
             let put = io::write(&mut w, 1, buf, 1);
-            if put.eq_bit(1) {
+            if put == 1 {
                 stop := 0;
             } else {
                 status := 1;
                 stop := 18446744073709551615;
             }
+        } else if k == 0 {
+            stop := 18446744073709551615;
         } else {
-            if k.eq_bit(0) {
-                stop := 18446744073709551615;
-            } else {
-                status := 1;
-                stop := 18446744073709551615;
-            }
+            status := 1;
+            stop := 18446744073709551615;
         }
     }
     status
@@ -114,17 +110,15 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let mut left: u64 = 18446744073709551615;
     let mut stop: u64 = 0;
     while stop < left decreases left.toNat() {
-        left := left - 1;
+        left -= 1;
         let k: u64 = io::read(&mut w, 0, &mut buf, 18446744073709551615);
-        if k.eq_bit(0) {
+        if k == 0 {
+            stop := 18446744073709551615;
+        } else if 9223372036854775807 < k {
+            status := 1;
             stop := 18446744073709551615;
         } else {
-            if (9223372036854775807: u64).unsigned_lt_bit(k) {
-                status := 1;
-                stop := 18446744073709551615;
-            } else {
-                total := total + k;
-            }
+            total += k;
         }
     }
     // The count's digits: `len` of them, the powers of ten up to it.
@@ -133,9 +127,9 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let most: u64 = 19;
     for _i in 0..most {
         if p <= total {
-            len := len + 1;
+            len += 1;
         }
-        p := p * 10;
+        p *= 10;
     }
     // Written from the last place back: `rest` counted down with `d`
     // the digit it leaves and `q` the tens passed, until a place's tens are
@@ -144,39 +138,39 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     // to the next place or counts down (a join of four words).
     let mut rest: u64 = total;
     let mut q: u64 = 0;
-    let mut d: u8 = 48;
+    let mut d: u8 = b'0';
     let mut at: u64 = len - 1;
     let mut go: u64 = 18446744073709551615;
     let mut done: u64 = 0;
     while done < go decreases go.toNat() {
-        go := go - 1;
+        go -= 1;
         buf[at.toNat()] := d;
         // A place ends where `rest` (as the pass found it) is zero; the
         // last where its tens are none too.
         let was: u64 = rest;
-        if (was + q).eq_bit(0) {
+        if was + q == 0 {
             done := 18446744073709551615;
         }
-        if was.eq_bit(0) {
-            at := at - 1;
+        if was == 0 {
+            at -= 1;
             rest := q;
             q := 0;
-            d := 48;
+            d := b'0';
         } else {
             rest := was - 1;
-            d := d + 1;
+            d += 1;
         }
-        // A carry: ten counted at this place (never as a place ends, which
-        // leaves `d` at 48).
-        if d.eq_bit(58) {
-            d := 48;
-            q := q + 1;
+        // A carry: ten counted at this place, `d` one past `9` (never as a
+        // place ends, which leaves `d` at `0`).
+        if d == b':' {
+            d := b'0';
+            q += 1;
         }
     }
     // The newline, and the digits out.
-    buf[len.toNat()] := 10;
+    buf[len.toNat()] := b'\n';
     let put = io::write(&mut w, 1, buf, len + 1);
-    if !put.eq_bit(len + 1) {
+    if put ≠ len + 1 {
         status := 1;
     }
     status
@@ -187,5 +181,5 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
 owned fn echo_once(w: &mut io::World, buf: &mut List<u8>) → u64 {
     let k: u64 = io::read(&mut w, 0, &mut buf, 18446744073709551615);
     let _ = io::write(&mut w, 1, buf, k);
-    if k.eq_bit(0) { io::exit(&mut w, 7) } else { io::exit(&mut w, 0) }
+    if k == 0 { io::exit(&mut w, 7) } else { io::exit(&mut w, 0) }
 }

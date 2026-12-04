@@ -75,7 +75,17 @@ pub fn format_source(src: &str) -> String {
                 && i > 0
                 && matches!(toks[i - 1].kind, TokKind::Colon | TokKind::LParen | TokKind::Comma | TokKind::Arrow)
                 && !matches!(next.kind, TokKind::Comma | TokKind::RParen);
-            out.push_str(match if mode { Gap::Tight } else { gap_between(tok, next, roles.as_ref()) } {
+            // `x |= e`: a compound assignment's operator is spaced from
+            // its place as an infix operator is, whichever it is.
+            let compound = toks.get(i + 2).is_some_and(|eq| compound_operator(next, eq));
+            let gap = if mode {
+                Gap::Tight
+            } else if compound {
+                Gap::Space
+            } else {
+                gap_between(tok, next, roles.as_ref())
+            };
+            out.push_str(match gap {
                 Gap::Tight => "",
                 Gap::Space if raw.is_empty() => " ",
                 Gap::Space | Gap::Keep => raw,
@@ -179,6 +189,15 @@ fn is_infix(tok: &Tok, roles: &HashMap<usize, TokenRole>) -> bool {
     }
 }
 
+/// A compound assignment's operator and its `=`, `x += e`: two tokens the
+/// parser reads as one only when they touch (`Parser::at_compound_assign`),
+/// so they are never pulled apart.
+fn compound_operator(op: &Tok, eq: &Tok) -> bool {
+    matches!(eq.kind, TokKind::Eq)
+        && matches!(op.kind, TokKind::Plus | TokKind::Minus | TokKind::Star | TokKind::Pipe | TokKind::Amp | TokKind::OPlus | TokKind::Caret)
+        && op.span.end == eq.span.start
+}
+
 fn gap_between(a: &Tok, b: &Tok, roles: Option<&HashMap<usize, TokenRole>>) -> Gap {
     use TokKind::*;
 
@@ -197,6 +216,10 @@ fn gap_between(a: &Tok, b: &Tok, roles: Option<&HashMap<usize, TokenRole>>) -> G
         return Gap::Space;
     }
     if matches!(a.kind, ColonColon) {
+        return Gap::Tight;
+    }
+
+    if compound_operator(a, b) {
         return Gap::Tight;
     }
 

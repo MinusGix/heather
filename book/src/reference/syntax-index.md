@@ -119,17 +119,23 @@ multiplicative: *  /  %  ∙  ⊓
 additive:      +  -  ++  ⊔
 shift:         <<  >>
 bitwise:       &  |
+comparison:    <  <=  ==  ≠  ≈
 boolean:       &&  ||
-comparison:    <  <=  =  ≠
-relation:      ≈
+equation:      =
 logic:         ∧  ∨  ->  ↔  <->
 arrows:        ->  →  =>
 turnstile:     |-  ⊢
-assignment:    :=
+assignment:    :=  +=  -=  *=  |=  &=  ⊕=
 qualification: ::
 ```
 
-`==` is deliberately rejected; equality is `=`. There is no `!=` alias for
-`≠`, and `>`/`>=` are not comparison operators. Comments start with `//`.
+Equality is `=`, the loosest relation, so `x && True = x` is
+`(x && True) = x`. `a == b` is the same equation on the comparison rung,
+tighter than `&&`/`||`, so `b == b' ' || b == b'\t'` is a disjunction of
+two tests. A relation among the operands of `&&`, `||` or `!`, or written
+where a `Bool` is expected (`fn is_nl(b: u8) → Bool { b == b'\n' }`), is
+its decision, `decide_bit<…>()`. There is no `!=` alias for `≠`, and
+`>`/`>=` are not comparison operators. `x += e` is `x := x + e`, for each
+operator listed with `:=` (`^` is a power, so xor's is `⊕=`). Comments start with `//`.
 A right shift is written with a space before it, `a >> b`: a tight `>>`
 closes two type-argument lists (`List<List<A>>`).

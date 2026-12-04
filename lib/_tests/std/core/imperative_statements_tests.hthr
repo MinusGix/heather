@@ -946,8 +946,47 @@ fn mixed_witness(b: Bool, n: Nat) → Nat {
 theorem mixed_witness_t(): mixed_witness(True, 0) = 1 { refl }
 theorem mixed_witness_f(): mixed_witness(True, 1) = 0 { refl }
 
+// `==` is the equation on the relation rung, so `b && n == 0` is the
+// mixed reading, `b && decide_bit<n = 0>()`.
+fn bool_and_eqeq(b: Bool, n: Nat) → Nat { if b && n == 0 { 1 } else { 2 } }
+theorem bool_and_eqeq_t(): bool_and_eqeq(True, 0) = 1 { refl }
+theorem bool_and_eqeq_f(): bool_and_eqeq(True, 3) = 2 { refl }
+
+// A compound assignment `x op= e` is `x := x op e`, at a local, inside a
+// statement body (its `;` left off), in a loop, and at a field path.
+fn compound(n: Nat) → Nat {
+    let mut x = n;
+    x += 3;
+    x *= 2;
+    x -= 1;
+    x
+}
+theorem compound_lit(): compound(2) = 9 { refl }
+theorem compound_unfolds(n: Nat): compound(n) = (n + 3) * 2 - 1 { refl }
+fn compound_if(b: Bool, n: Nat) → Nat {
+    let mut x = n;
+    if b { x += 10 }
+    x
+}
+theorem compound_if_t(): compound_if(True, 1) = 11 { refl }
+theorem compound_if_f(): compound_if(False, 1) = 1 { refl }
+fn compound_sum(xs: List<Nat>) → Nat {
+    let mut acc = 0;
+    for x in xs { acc += x; }
+    acc
+}
+theorem compound_sum_lit(): compound_sum([1, 2, 3]) = 6 { refl }
+fn compound_field(t: Tally) → Tally {
+    let mut t = t;
+    t.total += 5;
+    t.left.n += 1;
+    t
+}
+theorem compound_field_lit(): compound_field(Tally(Counter(1, []), Counter(0, []), 2)).total = 7 { refl }
+theorem compound_field_inner(): compound_field(Tally(Counter(1, []), Counter(0, []), 2)).left.n = 2 { refl }
+
 // `&&` binds tighter than `=`, so `b && n = 0` is `(b && n) = 0`, never the
-// mixed reading: write `b ∧ n = 0` or `b && (n = 0)`.
+// mixed reading: write `b ∧ n = 0`, `b && n == 0` or `b && (n = 0)`.
 // expect-error: no instance for `Decide<b && n = 0>`
 fn bool_and_eq(b: Bool, n: Nat) → Nat { if b && n = 0 { 1 } else { 2 } }
 // An operand that is neither: no reading.

@@ -291,8 +291,9 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
 - **Exit.** `io::exit(&mut w, c)` ends the process with `c`'s low byte
   where it runs; a function that returns exits with its answer, as any
   ELF here does.
-- **Tests.** A count is tested with a `Bool` (`k.eq_bit(0)`,
-  `n.unsigned_lt_bit(k)`); an `if` on a proposition about it is refused
+- **Tests.** A count is tested by a relation (`k == 0`, `n < k`, or
+  `k == 0 || n < k` under `&&`/`||`), decided where a `Bool` is wanted: the
+  call's `let` is a binder, so the test reads the call's count
   (`issues/owned-io-if-prop-sees-pure-answer.md`). A read answers at most
   its count, so an answer past it is an errno, negated.
 - **Certificates.** `echo_once`, `cat`, `untab` and `wc_c` are certified

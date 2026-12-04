@@ -307,6 +307,15 @@ impl Checking<'_> {
             };
         }
         Inference(self).refuse_value_call(cx, e)?;
+        // A relation written where a `Bool` is expected (`b == b' '`,
+        // `0 < n`, `x ≠ y`) is its decision, `decide_bit<…>()`: the reading
+        // `&&`, `||` and `!` already give their operands, so a predicate's
+        // body reads as one of its operands does
+        // (issues/bool-from-decidable-prop.md). Only a relation as written:
+        // a proposition named any other way stays the refusal below.
+        if let Some(decided) = self.relation_as_bool(cx, e, expected) {
+            return self.elab_check_skel_slots_written(cx, &decided, expected, lvl, hint, skel, capture_slots);
+        }
         if let ExprKind::App { head, args, .. } = &e.kind
             && args.len() == 1
             && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::COPY)
@@ -2462,9 +2471,9 @@ impl Checking<'_> {
     /// A proposition met where `bool::Bool` is expected also says how to get
     /// its decision, when there is one: a trial `decide_bit<P>()` resolves
     /// `Decide<P>` exactly as the written call would, and its state is rolled
-    /// back like any declined speculation. Whether that position should
-    /// *become* `decide_bit<P>()` is `issues/bool-from-decidable-prop.md`'s
-    /// question; until it is answered, this is an error.
+    /// back like any declined speculation. A relation as written whose
+    /// decision resolves never gets here: it *is* `decide_bit<P>()`
+    /// ([`Self::relation_as_bool`], `issues/bool-from-decidable-prop.md`).
     fn type_where_value_expected(
         &self,
         cx: &Cx,
@@ -2517,9 +2526,26 @@ impl Checking<'_> {
         Some(ElabError::Elab { msg, span: e.span })
     }
 
+    /// `decide_bit<r>()` for a relation `r` (`=`, `==`, `≠`, `<`, `<=`, `≈`)
+    /// checked where `bool::Bool` is expected and `Decide<r>` resolves;
+    /// `None` for anything else, which then meets
+    /// [`Self::type_where_value_expected`]'s refusal (one with no `Decide`
+    /// says so there, rather than as a bare failed instance search).
+    fn relation_as_bool(&self, cx: &Cx, e: &Expr, expected: &Type) -> Option<Expr> {
+        if !heather_syntax::is_relation(e) {
+            return None;
+        }
+        let bool_ty = Ty { kind: TyKind::Named { name: "bool::Bool".to_string(), args: Vec::new() }, span: e.span };
+        let (b, _) = self.elab_ty(cx, &bool_ty).ok()?;
+        (self.goal_oracle().convert_type(&cx.gamma, Layer::Prog, expected, &b, &Level::Zero).is_ok()
+            && self.decide_bit_resolves(cx, e))
+            .then(|| heather_syntax::decided(e.clone()))
+    }
+
     /// Does `bool::decide_bit<P>()` elaborate, for the proposition `P` written
-    /// as `e`? A trial for [`Self::type_where_value_expected`]'s hint: its
-    /// warnings and goals are rolled back whatever the answer.
+    /// as `e`? A trial for [`Self::type_where_value_expected`]'s hint and
+    /// [`Self::relation_as_bool`]'s reading: its warnings and goals are
+    /// rolled back whatever the answer.
     fn decide_bit_resolves(&self, cx: &Cx, e: &Expr) -> bool {
         let prop = expression_as_type(e).unwrap_or_else(|| Ty {
             kind: TyKind::OfExpr(Box::new(e.clone())),

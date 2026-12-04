@@ -283,15 +283,36 @@ fn refused_at(e: &mut Elaborator, src: &str, at: &str) -> String {
     msg
 }
 
+// A relation as written whose decision resolves is that decision
+// (issues/bool-from-decidable-prop.md): the explicit spelling's term.
+#[test]
+fn a_decidable_relation_where_a_bool_is_expected_is_its_decision() {
+    ok(
+        &mut with_std(),
+        r#"
+        import logic;
+        import bool;
+        import nat;
+        fn z(n: Nat) -> Bool { n = 0 }
+        fn z_explicit(n: Nat) -> Bool { decide_bit<n = 0>() }
+        theorem same(n: Nat): z(n) = z_explicit(n) { refl }
+        theorem zero(): z(0) = True { refl }
+        theorem one(): z(1) = False { refl }
+        "#,
+    );
+}
+
+// A decidable proposition not written as a relation is still refused, and
+// the refusal names the spelling that reads its decision.
 #[test]
 fn a_decidable_proposition_where_a_bool_is_expected_points_at_decide_bit() {
     let src = r#"
         import logic;
         import bool;
         import nat;
-        fn z(n: Nat) -> Bool { n = 0 }
+        fn z(n: Nat) -> Bool { Nat::Le(n, 0) }
     "#;
-    let msg = refused_at(&mut with_std(), src, "n = 0");
+    let msg = refused_at(&mut with_std(), src, "Nat::Le(n, 0)");
     assert!(msg.contains("this is a proposition, but a `Bool` is expected here"), "{msg}");
     assert!(msg.contains("`decide_bit<…>()`"), "{msg}");
 }

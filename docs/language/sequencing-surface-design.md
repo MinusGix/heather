@@ -354,6 +354,7 @@ declined stays declined. `?` is propagation into the function's own
 ```heather
 let mut x = e;                 // a local that := may reassign; `let mut x: T = e;` annotated
 x := e;                        // reassign a `let mut` local
+x += e;                        // x := x + e; also -= *= |= &= ⊕=
 x.f.g := e;                    // x := x with { f = x.f with { g = e } }
 for x in e { … }               // e's owner provides the iteration (§5.2)
 for { a, b } in e { … }        // record destructuring at the binder
@@ -371,7 +372,10 @@ expression, then `on`s. The parser keeps today's rule for the result: an
 expression followed by `}` or `on` is the result. An expression followed by
 `;` is an expression statement (§3.1), legal only in a carrier scope; in a
 pure scope it is refused with the reason "a statement here discards a pure
-value", unless it is a `mut self` call (§8.2). An expression followed by `:=` is an assignment. A block-like
+value", unless it is a `mut self` call (§8.2). An expression followed by `:=` is an assignment, and one
+followed by `op=` (`+ - * | & ⊕`, the operator's token tight against a
+`=`, which no expression continues with) is the assignment `x := x op e`,
+at any place `:=` takes; `^=` is refused, since `^` is a power. A block-like
 statement (`for`, `while`, a statement `if`/`match`) needs no `;`, as in
 Rust. One exception keeps existing code parsing: if the next token can
 continue an expression (`.`, a binary operator), the `if`/`match` is an

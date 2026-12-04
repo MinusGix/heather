@@ -1,10 +1,10 @@
 ---
 title: Write a decidable proposition where a Bool is expected
-status: open
+status: closed
 labels: [frontend,elaboration,surface-syntax,design]
 area: language
 created: 2026-10-07
-updated: 2026-10-08
+updated: 2026-12-04
 ---
 
 A Bool-valued predicate on a decidable proposition is written through
@@ -48,3 +48,4 @@ Questions:
 ## Log
 
 - 2026-10-08: Its interim error landed: a proposition in a Bool position is now an elaborator refusal at the expression that names `decide_bit<…>()` when `Decide` resolves ([[prop-in-bool-position-reaches-kernel]]). The coercion question here is unchanged.
+- 2026-12-04: Decided and landed narrow ([[owned-surface-ergonomics]]): a relation *as written* (`=`, `==`, `≠`, `<`, `<=`, `≈`, the forms `&&`/`||`/`!` already decide) checked where the expected type converts to `bool::Bool` elaborates as exactly `decide_bit<r>()` (`Checking::relation_as_bool`), so `fn newline(b: u8) → Bool { b == b'\n' }` is the explicit spelling's term (pinned by `refl` in lib/_tests/std/core/bool_relations_tests.hthr). A proposition named any other way (`Nat::Le(n, n)`, a variable `P`) stays the refusal, which still names `decide_bit<…>()`.

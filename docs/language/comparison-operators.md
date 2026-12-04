@@ -98,8 +98,9 @@ comparisons separately, or parenthesise the one that is meant to be an operand
   |                                             ^^
 ```
 
-`a <= b == c` gets the same message plus the standing `==`-is-not-Heather
-hint. `a = b <= c` and `a < b <= c` get it too — one rung means one rule.
+`a <= b == c` gets the same message. `a = b <= c` and `a < b <= c` get it
+too — one rung means one rule. (`==`, the equation on the relation rung, is
+an operand of `&&`/`||` as `<` is: issues/owned-surface-ergonomics.md.)
 
 **There used to be an exception for a trailing `=`** — after a comparison, an
 `=` could be punctuation rather than an operator, because

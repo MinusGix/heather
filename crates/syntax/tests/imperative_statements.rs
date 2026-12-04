@@ -350,3 +350,73 @@ fn a_field_path_of_a_mutable_local_is_a_place() {
     let error = parse_file("fn f(p: P) -> Nat { p.left := 1; 0 }").expect_err("an immutable local's field");
     assert!(error.msg.contains("is not mutable"), "{}", error.msg);
 }
+
+/// `x op= e` is `x := x op e` (§4), for each operator it is written with,
+/// at a local and at a place: the same tree as the long spelling.
+#[test]
+fn a_compound_assignment_is_its_long_spelling() {
+    let same = |short: &str, long: &str| {
+        // Spans differ between the spellings; the trees must not.
+        let strip = |s: &str| without_spans(&format!("{:?}", parse_file(s).unwrap_or_else(|e| panic!("{s}: {}", e.msg))));
+        assert_eq!(strip(short), strip(long), "{short} against {long}");
+    };
+    for op in ["+", "-", "*", "|", "&", "⊕"] {
+        same(
+            &format!("fn f(n: u64) -> u64 {{ let mut x = n; x {op}= n * 2; x }}"),
+            &format!("fn f(n: u64) -> u64 {{ let mut x = n; x := x {op} (n * 2); x }}"),
+        );
+    }
+    same(
+        "fn f(r: R) -> R { let mut r = r; r.a[i] += 1; r }",
+        "fn f(r: R) -> R { let mut r = r; r.a[i] := r.a[i] + 1; r }",
+    );
+    // A statement body's last assignment may leave off its `;`.
+    same(
+        "fn f(c: Bool) -> Nat { let mut x = 0; if c { x += 1 } x }",
+        "fn f(c: Bool) -> Nat { let mut x = 0; if c { x := x + 1 } x }",
+    );
+}
+
+/// A parsed tree's `Debug` with every `Span { … }` dropped, so two
+/// spellings of one tree compare equal.
+fn without_spans(tree: &str) -> String {
+    let mut out = String::new();
+    let mut rest = tree;
+    while let Some(at) = rest.find("Span {") {
+        out.push_str(&rest[..at]);
+        let end = rest[at..].find('}').expect("a span closes");
+        rest = &rest[at + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn a_compound_assignment_is_written_tight_and_not_with_a_power() {
+    // Apart, `+ =` is no operator: an operand is missing.
+    assert!(parse_file("fn f(n: u64) -> u64 { let mut x = n; x + = 1; x }").is_err());
+    let error = parse_file("fn f(n: u64) -> u64 { let mut x = n; x ^= 1; x }").unwrap_err();
+    assert!(error.msg.contains("xor is `⊕`"), "{}", error.msg);
+    let error = parse_file("fn f(n: u64) -> u64 { f(n) += 1; n }").unwrap_err();
+    assert!(error.msg.contains("only a place is assigned"), "{}", error.msg);
+    let error = parse_file("fn f(n: u64) -> u64 { let x = n; x += 1; x }").unwrap_err();
+    assert!(error.msg.contains("is not mutable"), "{}", error.msg);
+}
+
+/// `a == b` is the equation `a = b` on the relation rung: an operand of
+/// `&&`/`||` (decided there), where `=` is looser than both.
+#[test]
+fn double_equals_is_an_equation_among_bool_operands() {
+    let tree = |s: &str| without_spans(&format!("{:?}", parse_file(s).unwrap_or_else(|e| panic!("{s}: {}", e.msg))));
+    assert_eq!(
+        tree("fn f(b: u8) -> Bool { b == 1 || b == 2 }"),
+        tree("fn f(b: u8) -> Bool { (b = 1) || (b = 2) }"),
+    );
+    assert_eq!(tree("theorem t(a: Nat, b: Nat): a == b { p }"), tree("theorem t(a: Nat, b: Nat): a = b { p }"));
+    // Comparisons still do not chain, in either spelling.
+    let error = parse_file("fn f(a: Nat) -> Bool { a == 1 == 2 }").unwrap_err();
+    assert!(error.msg.contains("comparisons do not chain"), "{}", error.msg);
+    // Where only `=` belongs, `==` says so.
+    let error = parse_file("theorem t(): 1 = 1 { calc { 1 == 1 := refl } }").unwrap_err();
+    assert!(error.msg.contains("here write `=`"), "{}", error.msg);
+}

@@ -354,7 +354,7 @@ module.exports = grammar({
         // A statement body ends in a statement and has no result
         // (docs/language/sequencing-surface-design.md §4); its last
         // assignment may leave off the `;`.
-        seq(field('name', $._place), ':=', field('value', $._expression)),
+        seq(field('name', $._place), $._assign_operator, field('value', $._expression)),
         'break', 'continue', seq('return', field('value', $._expression)),
       )),
       '}'),
@@ -367,7 +367,10 @@ module.exports = grammar({
     ),
     // `x := e;` reassigns a `let mut` local (§4).
     // `x.f := e` and `x.f[i] := e` assign a field or an element of one (§20, §21).
-    assignment_statement: $ => seq(field('name', $._place), ':=', field('value', $._expression), ';'),
+    assignment_statement: $ => seq(field('name', $._place), $._assign_operator, field('value', $._expression), ';'),
+    // `x += e` is `x := x + e`, for `+ - * | & ⊕` (§4); the compiler reads
+    // the operator written tight against its `=`.
+    _assign_operator: $ => choice(':=', '+=', '-=', '*=', '|=', '&=', '⊕='),
     _place: $ => choice($.identifier, $.contextual_identifier, $.member_expression, $.index_expression),
     // A statement `if`/`match`: its bodies are statements, and it needs no
     // `;` (§5.1). A block's *last* `if`/`match` reads both ways; the
@@ -490,7 +493,7 @@ module.exports = grammar({
       ...headBinary($, ['∨'], PREC.OR, 'right'),
       ...headBinary($, ['∧'], PREC.AND, 'right'),
       ...headBinary($, ['='], PREC.COMPARE, 'left'),
-      ...headBinary($, ['≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...headBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...headBinary($, ['||'], PREC.BOOL_OR, 'left'),
       ...headBinary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...headBinary($, ['|'], PREC.BIT_OR, 'left'),
@@ -566,7 +569,7 @@ module.exports = grammar({
       ...typeBinary($, ['∨'], PREC.OR, 'right'),
       ...typeBinary($, ['∧'], PREC.AND, 'right'),
       ...typeBinary($, ['='], PREC.COMPARE, 'left'),
-      ...typeBinary($, ['≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...typeBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...typeBinary($, ['||'], PREC.BOOL_OR, 'left'),
       ...typeBinary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...typeBinary($, ['|'], PREC.BIT_OR, 'left'),
@@ -608,7 +611,7 @@ module.exports = grammar({
       ...typeBinary($, ['∧'], PREC.AND, 'right', $._annotation_type),
       // Only `=` ends the annotation; the other relations stay in it
       // (`let p: a <= b = omega;`).
-      ...typeBinary($, ['≠', '≈', '<=', '<'], PREC.RELATION, 'left', $._annotation_type),
+      ...typeBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left', $._annotation_type),
       ...typeBinary($, ['||'], PREC.BOOL_OR, 'left', $._annotation_type),
       ...typeBinary($, ['&&'], PREC.BOOL_AND, 'left', $._annotation_type),
       ...typeBinary($, ['|'], PREC.BIT_OR, 'left', $._annotation_type),
@@ -892,7 +895,7 @@ module.exports = grammar({
       // The compiler rejects comparison chains semantically. Left association
       // here gives incomplete edits a stable CST instead of a grammar conflict.
       ...binary($, ['='], PREC.COMPARE, 'left'),
-      ...binary($, ['≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...binary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...binary($, ['||'], PREC.BOOL_OR, 'left'),
       ...binary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...binary($, ['|'], PREC.BIT_OR, 'left'),

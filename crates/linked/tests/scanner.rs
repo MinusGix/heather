@@ -722,12 +722,12 @@ fn every_source_in_the_repository_lexes_the_same() {
         }
     }
     // The corpus is not vacuous: it is large, and it spells every kind of
-    // token there is but four that no source file happens to use (the
+    // token there is but three that no source file happens to use (the
     // hand-written tests above and the generated strings below hold those).
     assert!(tokens > 1_000_000, "{tokens} tokens in {} sources", corpus.len());
     let missing: Vec<Kind> =
         Kind::ALL.iter().copied().filter(|kind| !matches!(kind, Kind::Space | Kind::Comment) && !seen.contains(kind)).collect();
-    assert_eq!(missing, [Kind::LSemantic, Kind::RSemantic, Kind::Dollar, Kind::EqEq]);
+    assert_eq!(missing, [Kind::LSemantic, Kind::RSemantic, Kind::Dollar]);
 }
 
 /// The pieces tokens are made of, and the pieces refusals are made of.
