@@ -180,6 +180,12 @@ pub struct ImportItem {
     pub module: String,
     pub module_span: Span,
     pub listed: Vec<(String, Span)>,
+    /// `import m for tactics;` (issues/tactic-only-imports.md): `m` is
+    /// loaded and elaborated before the importer, but its names resolve
+    /// only while a `by`'s tactic expression is elaborated, it is not in the
+    /// importing module's closure, and its importers never see it. Never with
+    /// `reexport` or a list.
+    pub tactic: bool,
     pub span: Span,
 }
 

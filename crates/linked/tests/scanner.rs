@@ -248,7 +248,7 @@ fn the_spellings_are_both_lexers() {
         }
     }
     // A control: a spelling the table does not have is not a token.
-    assert!(lex("!=").is_err());
+    assert!(lex("#").is_err());
     assert!(spelled > 60, "{spelled}");
 }
 
@@ -483,8 +483,6 @@ fn what_is_refused_and_where() {
         ("a ⁻ b", 2),
         ("a ` b", 2),
         ("\u{b}", 0),
-        // `!=` is not a spelling of `≠`.
-        ("a != b", 2),
         // Numerals: a letter glued on, a misplaced `_`, a prefix with no
         // digit, an exponent that is not one.
         ("12abc", 0),

@@ -170,7 +170,7 @@ owned fn wc_c(w: &mut io::World, buf: &mut List<u8>) → u64 {
     // The newline, and the digits out.
     buf[len.toNat()] := b'\n';
     let put = io::write(&mut w, 1, buf, len + 1);
-    if put ≠ len + 1 {
+    if put != len + 1 {
         status := 1;
     }
     status

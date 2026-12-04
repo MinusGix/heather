@@ -14,9 +14,9 @@ and tested through `heather check` + `heather compile-owned`:
 | Program | Shape | Result today | What it revealed |
 |---|---|---|---|
 | `uf_find` + `uf_union` | Path-halving union-find (`&mut List<u64>`, helper call, `while` + `break`) | **Compiled, zero-axiom certified, ran natively (437 B x86-64)** | Flat-array imperative data structures with helper calls already work end-to-end. |
-| `sort_u64` | In-place insertion sort (nested `while` mutating `&mut List<u64>`, then outer write `xs[j] := key`) | **Refused by `owned` checker** | Lifting an inner loop mutating `xs` returns `State.xs`, which the outer loop sees as a **read-only view** (`[[owned-nested-loop-mut-buffer]]`). |
+| `sort_u64` | In-place insertion sort (nested `while` mutating `&mut List<u64>`, then outer write `xs[j] := key`) | **Compiles, certifies, runs** (was: refused by `owned` checker) | The reflector took only single-`#` names as lifted loops, so `f#run#run` was a call answering `State.xs`, a **read-only view** in the outer loop; fixed (`[[owned-nested-loop-mut-buffer]]`, `examples/owned-native/nested.hthr`). |
 | `lex_tokens` (natural) | Multi-kind lexer (`while i < n` with inner `while i < n` loops for idents/digits) | **Refused by termination checker** | Inner `while i < n { i := i + 1; }` returns an opaque `i__1` — doesn't publish `i_start <= i_end <= n`, forcing fake fuel counters (`[[loop-auto-decreases-and-monotonicity]]`). |
-| `lex_tokens` (with fuel counter) | Same lexer, 3 `&mut List<u64>` outputs, 2 inner `while`s in nested `if/else` | **Passed `check`; silent `place_program` refusal** | `place_why` reported every function in-fragment yet `place` returned `None` with no diagnostic (`[[place-structured-diagnostics]]`). |
+| `lex_tokens` (with fuel counter) | Same lexer, 3 `&mut List<u64>` outputs, 2 inner `while`s in nested `if/else` | **Compiles, certifies, runs** (was: silent `place_program` refusal) | Same nested-loop root cause; `place_diag` now reports where and why `place` refuses, and the certificate stages routine scopes (`[[place-structured-diagnostics]]`). |
 
 Landed: the reflector's `if`-write after a word join, nested-loop outer words, and `&mut u64` parameters (`[[owned-if-write-after-word-join]]`, `[[owned-nested-loop-pass-words]]`, `[[owned-mut-word-loop-state]]`; lib/_tests/lang/ownership/owned_word_state_tests.hthr).
 
@@ -67,10 +67,10 @@ be a short theorem (or `ensures` clause) closed largely by `cs_grind()` /
 Hub issue: `[[owned-ergonomics-and-magick]]`.
 
 ### Tier 1 — Immediate Bugs & Diagnostic Clarity
-1. **Nested-loop `&mut` rebinding** (`[[owned-nested-loop-mut-buffer]]`) —
+1. ~~**Nested-loop `&mut` rebinding**~~ (done: `[[owned-nested-loop-mut-buffer]]`) —
    fix lifted inner loops turning mutated `&mut List<T>` parameters into
    read-only views in the enclosing loop (`sort_u64`).
-2. **Structured, never-silent `place` diagnostics** (`[[place-structured-diagnostics]]`) —
+2. ~~**Structured, never-silent `place` diagnostics**~~ (done: `place_diag`, `[[place-structured-diagnostics]]`) —
    stop maintaining a separate untrusted `place_why` guesser that drifts from
    `place`; report the exact failing function, statement/node, environment, and
    reason directly from placement (elaborate structured "where + rough why"

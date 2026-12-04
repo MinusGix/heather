@@ -4,7 +4,7 @@ status: open
 labels: [testing,performance]
 area: infrastructure
 created: 2026-11-20
-updated: 2026-12-01
+updated: 2026-12-04
 ---
 
 In a plain `scripts/test` after a compiler edit, `crates/elab/tests/linux_determinism.rs`
@@ -41,3 +41,10 @@ the targets that need them start.
   of writing a runtime fn"), whose plain suite was otherwise green.
 - 2026-11-20: 2026-11-20: A run killed at the rail stores no images, so re-running the target alone stays cold and dies again. Workaround: run `linux_wp_count` (same fixture, passes cold) first; `linux_determinism` then passes. Seen on the umbrellas branch over master 5b7c4ec71.
 - 2026-12-01: 2026-12-01: Seen again in `scripts/test --pr` right after a `list.hthr` edit (stale images, killed at 295 CPU-s, the rest of the suite 3510 passed / 0 failed); passes when re-run alone. Its warm cost has also grown over one day's merges: 163 CPU-s (master morning) → 210 → 212 → 272 (after the derive generators made `utf8`/`rat`/`sint` import `derive`, widening the prefix's closure). At 272 of 300 a warm run is near the rail too; the closure growth is worth measuring (`issues/derive-for-core-types.md` may move the imports).
+- 2026-12-04: Another shape of failure seen once (2026-12-04, `scripts/test --pr` at
+  d2c3d52, unrelated branch touching only `crates/linked`/`crates/cli`):
+  `refuses_syscall_elsewhere` panicked with `syscall_elsewhere: ()`, i.e. the
+  mutated `x86_64_step_forms` was *accepted* rather than refused. Re-run alone
+  (`scripts/test --pr -p heather-elab --test linux_determinism`) all 13 pass.
+  Suspect the shared decl-cache / verdict store under the full suite's
+  concurrency vouching for the unmutated declaration; not investigated.

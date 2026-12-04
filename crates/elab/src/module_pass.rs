@@ -298,6 +298,7 @@ impl ModulePassMut<'_> {
             .cloned()
             .unwrap_or_else(|| Scope::new(module));
         let mut written: Vec<(&str, bool)> = Vec::new();
+        let mut written_tactics: Vec<&str> = Vec::new();
         // §3.9: the names whole-module exports (`export import m;`) gave, as
         // (module, name), and those two of them clashed on: a glob gives way.
         let mut globbed: Vec<(String, String)> = Vec::new();
@@ -318,6 +319,28 @@ impl ModulePassMut<'_> {
                     ),
                     imp.module_span,
                 );
+            }
+            // `import m for tactics;` (issues/tactic-only-imports.md): the
+            // tactics' own, kept apart from the imports the module's
+            // declarations and its importers read.
+            if imp.tactic {
+                if imp.module == PRELUDE_MODULE || imp.module == COMMON_MODULE {
+                    return err(format!("`{}` is every module's already: a tactic-only import of it adds nothing", imp.module), imp.span);
+                }
+                if file.items.iter().any(|i| matches!(i, Item::Import(o) if !o.tactic && o.module == imp.module)) {
+                    return err(
+                        format!("`{}` is imported both for tactics and as an ordinary import: keep one", imp.module),
+                        imp.span,
+                    );
+                }
+                if written_tactics.contains(&imp.module.as_str()) {
+                    return err(format!("`{}` is imported twice", imp.module), imp.span);
+                }
+                written_tactics.push(&imp.module);
+                if !scope.tactics.contains(&imp.module) {
+                    scope.tactics.push(imp.module.clone());
+                }
+                continue;
             }
             // Twice *in this file* is the error; an import repeated across
             // two chunks of one module is the same import.
@@ -453,6 +476,8 @@ impl ModulePassMut<'_> {
             if path != module
                 && self.names.has_module(&path)
                 && !scope.imports_module(&path)
+                // A path to a tactic-only import is read inside a `by`.
+                && !scope.tactics.contains(&path)
                 && !scope.paths.contains(&path)
             {
                 scope.paths.push(path);

@@ -137,15 +137,17 @@ pub(crate) fn has_loop(decl: &Decl) -> bool {
 
 fn count_loops(b: &Block) -> usize {
     let e = Expr { kind: ExprKind::Block(Box::new(b.clone())), span: b.span };
-    let mut n = 0;
+    // Signed: the walk meets a loop before the loops inside it, so a step
+    // with two loops takes the count below zero before they add back.
+    let mut n: isize = 0;
     crate::surface::walk_expr(&e, &mut |x| {
         if let Some((_, _, body, _)) = loop_parts(x) {
             // A nested loop is the step's, counted when the step is lowered.
             n += 1;
-            n -= count_loops(body);
+            n -= count_loops(body) as isize;
         }
     });
-    n
+    n as usize
 }
 
 /// A declaration's name past its type's qualifier, `f` of `T::f`.

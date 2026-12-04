@@ -52,6 +52,12 @@ with its certificate: the certificate is staged a routine and a part at a
 time, so no theorem in it grows with the program
 (`docs/native/owned-native-cli.md` §2).
 
+`nested.hthr` holds loops inside loops: an in-place insertion sort
+(`sort_u64`, its inner loop writing the buffer the outer pass writes again),
+a lexer writing each token's kind and bounds from two inner scanning loops
+(`lex_tokens`), and a loop under an `invariant` (`count_up`), the fact
+erased from its code.
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
