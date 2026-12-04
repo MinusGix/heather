@@ -322,19 +322,7 @@ register def heap_renamed_fits: GrindRule = GrindRule(name_of(HeapRenamed), Rewr
 // A take of the renamed heap is the renamed take.
 theorem Heap::take_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc, n: Nat):
     renamed.take(loc.rename(r), n) = m.take(loc, n).map(λ (p: Piece) => p.rename(r)) {
-    let window = λ (l: List<BitVec(8)>) => l.window(loc.offset, loc.offset + n);
-    let piece: (Piece(window(renamed.bytes(r.there(loc.block))), slots_within(renamed.shadow, r.there(loc.block), loc.offset, n),
-                renamed.flags_at(r.there(loc.block), loc.offset, n)) =
-            Piece(window(m.bytes(loc.block)), rename_slots(r, slots_within(m.shadow, loc.block, loc.offset, n)), m.flags_at(loc.block, loc.offset, n))) =
-        rewrite(rel.block(loc.block), rel.shadow, rename_slots_within(r, loc.block, loc.offset, n, m.shadow), rel.flags_at(loc.block, n, loc.offset), refl);
-    j(sym(rel.fits(loc, n)), λ v _ =>
-            (match v { False => None, True => Some(renamed.piece(loc.rename(r), n)) }) = m.take(loc, n).map(λ (p: Piece) => p.rename(r)),
-        (match m.fits(loc, n) as λ v =>
-            (match v { False => None, True => Some(renamed.piece(loc.rename(r), n)) }) =
-                (match v { False => None, True => Some(m.piece(loc, n)) }).map(λ (p: Piece) => p.rename(r)) {
-            False => refl,
-            True => cong_fn<Piece, Option<Piece>>(λ p => Some(p), piece),
-        }))
+    by cs_grind()
 }
 
 register def heap_renamed_take: GrindRule = GrindRule(name_of(HeapRenamed), Rewrite, [name_of(Heap::take_renames)]);
