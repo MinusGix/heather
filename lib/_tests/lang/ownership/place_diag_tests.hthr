@@ -1,0 +1,46 @@
+// `place_diag` (lib/lang/ownership/place_diag.hthr): where and why `place`
+// refuses an `owned fn`'s program, read off placement's own walk, as the
+// frames `heather compile-owned` renders (`[function, node, reason, a, b,
+// c]`, outermost first). A placed program has none; a refused one always
+// has one (reason 0 would be a gap of the walk), and a refusal inside an
+// inlined loop is followed into the loop's walk.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import owned;
+import placement;
+import place_diag;
+
+fn diag(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> {
+    place_diag(owned::schema_tys(), owned::schema_strs(ds), λ _ => False, owned::program_fns(fs))
+}
+
+// Placed: no report.
+owned fn w_sum(n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut acc: u64 = 0;
+    while i < n decreases (n - i).toNat() {
+        acc := acc + i;
+        i := i + 1;
+    }
+    acc
+}
+
+theorem w_sum_placed(): owned::place_prog_ok(w_sum::schema, w_sum::program) = True { refl }
+theorem w_sum_diag(): diag(w_sum::schema, w_sum::program) = [] { refl }
+
+// A `Nat` parameter: the function itself, its header (node 0), reason 8
+// (a parameter `place` does not take), the second.
+owned fn first_at(xs: List<u8>, lo: Nat) → u8 { xs.nth(lo).unwrap_or(0) }
+
+theorem first_at_not_placed(): owned::place_prog_ok(first_at::schema, [first_at::ir]) = False { refl }
+theorem first_at_diag(): diag(first_at::schema, [first_at::ir]) = [0, 0, 8, 1, 0, 0] { refl }
+
+// A sequence taken by `move`: parameter 0.
+owned fn take_buf(move xs: List<u8>) → List<u8> { xs }
+
+theorem take_buf_diag(): diag(take_buf::schema, [take_buf::ir]) = [0, 0, 8, 0, 0, 0] { refl }
