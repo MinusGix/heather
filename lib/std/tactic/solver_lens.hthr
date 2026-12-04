@@ -1,0 +1,101 @@
+// Isolated micro-solver: `lens_frame`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Disjoint-path / non-interference reasoning, extensible by registered
+// `LensRule`s (lib/std/tactic/solver_laws.hthr) so this module stays generic
+// (it imports no domain): a rule names a relation `rel` (`Sel::Apart`,
+// `Span::Disjoint`, `Steps::apart(a, b) = True`, …), its symmetry lemmas, its
+// monotonicity lemmas (`rel(p, q) → rel(p ++ s, q)`) and its frame
+// equations (`read(write(p, _), q) = read(q)` under `rel(p, q)`). Once `rel`
+// appears in the goal or a local:
+//
+//   1. `rel` hypotheses (and `≠`, always) are closed under symmetry, as hints;
+//   2. a `rel` goal is proved backwards through the symmetry and
+//      monotonicity lemmas, down to an assumption, hint or `omega`;
+//   3. each frame equation is instantiated at every matching site of the
+//      goal (read a few definitions deep) and the locals, its `rel` premise
+//      proved as in 2, giving hints and goal rewrites under `match`es.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+import solver_laws;
+import solver_rules;
+
+theorem ls_ne_symm<A>(a, b: A, h: ¬(a = b)): ¬(b = a) { λ e => h(sym(e)) }
+
+// Relations every client has: `≠` (always), and `Span::Disjoint` where the
+// span module is in the world (its names resolve only there).
+fn std_lens_rules() → List<LensRule> {
+    [LensRule("Span::Disjoint", ["Span::disjoint_symm"], ["Span::disjoint_within"], [])]
+}
+
+fn ls_active(present: List<Nat>, rules: List<LensRule>, acc: List<LensRule>) → Tac<List<LensRule>> {
+    match rules {
+        Nil => pure(acc),
+        Cons(r, rest) => has_global(present, r.rel).bind(λ hit => match hit {
+            True => ls_active(present, rest, Cons(r, acc)),
+            False => ls_active(present, rest, acc),
+        }),
+    }
+}
+
+fn ls_symms(rs: List<LensRule>) → List<String> { match rs { Nil => [], Cons(r, rest) => r.symm ++ ls_symms(rest) } }
+
+fn ls_monos(rs: List<LensRule>) → List<String> { match rs { Nil => [], Cons(r, rest) => r.monos ++ ls_monos(rest) } }
+
+fn ls_frames(rs: List<LensRule>) → List<String> { match rs { Nil => [], Cons(r, rest) => r.frames ++ ls_frames(rest) } }
+
+// A `rel` goal (or premise): the fast closers, or a symmetry / monotonicity
+// lemma whose premises are `rel` goals again, up to `fuel` deep.
+fn ls_rel_goal(fuel: Nat, lems: List<RlLemma>, hints: List<Expr>) → Tac<Expr> {
+    match fuel {
+        Zero => rl_premise(hints),
+        Succ(f) => first_of<Expr>([
+            complete(rl_premise(hints)),
+            complete(rl_backward(lems, ls_rel_goal(f, lems, hints)).bind(λ o => match o {
+                Some(p) => pure(p),
+                None => fail("lens_frame: no symmetry or monotonicity lemma closed the goal", []),
+            })),
+        ]),
+    }
+}
+
+fn lens_step(rules: List<LensRule>, bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present => ls_active(present, rules, []).bind(λ active =>
+        rl_lemmas(["solver_lens::ls_ne_symm"] ++ ls_symms(active)).bind(λ symms =>
+        rl_forwards(symms, g, rl_premise(bb.hints), []).bind(λ sym_facts =>
+        bb_add_hints(bb, sym_facts).bind(λ sadd => match sadd.changed {
+            True => pure(SAdded(bb_add_note(sadd.bb, Tried("lens_frame", "closed relations under symmetry")))),
+            False => match active {
+                Nil => pure(SUnchanged),
+                Cons(_, _) => rl_lemmas(ls_symms(active) ++ ls_monos(active)).bind(λ back => {
+                    let rel_goal = ls_rel_goal(2, back, bb.hints);
+                    // A `rel` goal by symmetry / monotonicity.
+                    attempt(complete(rl_backward(back, rel_goal).bind(λ o => match o {
+                        Some(p) => pure(p),
+                        None => fail("lens_frame: not a relation goal", []),
+                    }))).bind(λ og => match og {
+                        Done(p) => pure(SClosed(p)),
+                        Failed(_, _) => rl_lemmas(ls_frames(active)).bind(λ frames => match frames {
+                            Nil => pure(SUnchanged),
+                            Cons(_, _) => rl_propagate("lens_frame", frames, [], bb, g, first_of<Expr>([complete(rl_premise(bb.hints)), complete(rel_goal)])),
+                        }),
+                    })
+                }),
+            },
+        }))))))
+}
+
+// `lens_frame_with(rules)`: the built-in relations plus `rules`.
+fn lens_frame_with(rules: List<LensRule>) → Solver {
+    Solver("lens_frame", λ bb => lens_step(std_lens_rules() ++ rules, bb))
+}
+
+fn lens_frame() → Solver { lens_frame_with([]) }

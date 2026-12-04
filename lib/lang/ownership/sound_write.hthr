@@ -27,6 +27,7 @@ import sound_stmt;
 import sound_view;
 import solver_push_inv;
 import solver_induct;
+import solver_laws;
 
 // ---------------------------------------------------------------------------
 // Lens, selection-prefix, and `puts` helpers for `Write` & `Back`
@@ -440,19 +441,15 @@ theorem renv_lvl_set_other(tys: Nat → Type, s: CSt, re: REnv(tys), ha: re.args
     trans(cong_fn(λ v => REnv::get(tys, REnv::set(tys, re, x, c), v), vo_eq), renv_get_set_other(tys, re, x, var_of(re.args.len(), re.locs.len(), k), c, ne_v))
 }
 
+// `cs_grind()` reads a `Mem` in a level list as a `Nat::member` test wherever
+// `CSt::in_regions` (an `any_bit` of them, which `coll_quant` reflects) is in
+// play.
+register def in_regions_member: GrindRule = GrindRule(name_of(CSt::in_regions), Forward, [name_of(nat_member_of_mem)]);
+
 theorem cst_in_regions_false_mem(s: CSt, l: Nat, h: s.in_regions(l) = False, ev: VEnt, mv: Mem(ev, s.views)):
     ¬(Mem(l, Steps::lvls(ev.reg)) ∨ Mem(l, Steps::lvls(ev.at)))
 {
-    let hf: ((l.member(Steps::lvls(ev.reg)) || l.member(Steps::lvls(ev.at))) = False) =
-        list_any_bit_false_mem(s.views, λ z => l.member(Steps::lvls(z.reg)) || l.member(Steps::lvls(z.at)), h, ev, mv);
-    let p1: (l.member(Steps::lvls(ev.reg)) = False) = match er: l.member(Steps::lvls(ev.reg)) as λ b => (b || l.member(Steps::lvls(ev.at))) = False → b = False {
-        True => λ no => absurd(no), False => λ _ => refl,
-    }(hf);
-    let p2: (l.member(Steps::lvls(ev.at)) = False) = j(p1, λ b _ => (b || l.member(Steps::lvls(ev.at))) = False, hf);
-    λ m => match m {
-        Inl(mr) => absurd(trans(sym(p1), nat_member_of_mem(l, Steps::lvls(ev.reg), mr))),
-        Inr(ma) => absurd(trans(sym(p2), nat_member_of_mem(l, Steps::lvls(ev.at), ma))),
-    }
+    by cs_grind()
 }
 
 // Mapping ONLY the `.back` field of `s.views` (as `unback`, `backed`, `wrote_to` do)

@@ -40,6 +40,7 @@ import option;
 import omega;
 import solver_push_inv;
 import solver_induct;
+import solver_laws;
 
 // ---------------------------------------------------------------------------
 // Which blocks a run may write
@@ -300,12 +301,23 @@ theorem rename_set_block(r: Renaming, bytes, renamed: Nat → List<BitVec(8)>, s
     }
 }
 
+// The renaming laws `cs_grind()` uses from here on, wherever the goal or a
+// local mentions `HeapRenamed` (lib/std/tactic/solver_laws.hthr): the
+// per-block laws for E-matching, each operation's renaming as a rewrite
+// (read through the `match`es the operations are), a put's backwards.
+register def heap_renamed_laws: GrindRule = GrindRule(name_of(HeapRenamed), EMatch, [
+    name_of(HeapRenamed::block),
+    name_of(rename_cut),
+    name_of(rename_slots_within),
+    name_of(HeapRenamed::flags_at),
+]);
+
 theorem HeapRenamed::fits({r: Renaming}, {m, renamed: Heap}, self rel: HeapRenamed(r, m, renamed), loc: Loc, n: Nat):
     renamed.fits(loc.rename(r), n) = m.fits(loc, n) {
-    Bool::and_cong(cong_fn<List<BitVec(8)>, Bool>(λ l => (loc.offset + n).leb(l.len()), rel.block(loc.block)),
-        cong_fn<Bool, Bool>(λ v => !v, trans(cong_fn<List<Pointer>, Bool>(λ sh => cut(sh, r.there(loc.block), loc.offset, n), rel.shadow),
-            rename_cut(r, loc.block, loc.offset, n, m.shadow))))
+    by cs_grind()
 }
+
+register def heap_renamed_fits: GrindRule = GrindRule(name_of(HeapRenamed), Rewrite, [name_of(HeapRenamed::fits)]);
 
 // A take of the renamed heap is the renamed take.
 theorem Heap::take_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc, n: Nat):
@@ -324,6 +336,8 @@ theorem Heap::take_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRe
             True => cong_fn<Piece, Option<Piece>>(λ p => Some(p), piece),
         }))
 }
+
+register def heap_renamed_take: GrindRule = GrindRule(name_of(HeapRenamed), Rewrite, [name_of(Heap::take_renames)]);
 
 // A heap with a piece placed where it fits, renamed alike.
 theorem HeapRenamed::put_at({r: Renaming}, {m, renamed: Heap}, self rel: HeapRenamed(r, m, renamed), loc: Loc, piece: Piece,
@@ -378,27 +392,26 @@ theorem Heap::put_renames(self m: Heap, blocks: Blocks, r: Renaming, renamed: He
         })(refl))
 }
 
+register def heap_renamed_put: GrindRule = GrindRule(name_of(HeapRenamed), Backward, [name_of(Heap::put_renames)]);
+
 // So each operation, renamed. A read of plain bytes reads the same bytes.
 theorem Piece::rename_plain_bytes(self piece: Piece, r: Renaming): piece.rename(r).plain_bytes() = piece.plain_bytes() {
     match piece.slots { Nil => refl, Cons(_, _) => refl }
 }
 
+register def piece_rename_plain_bytes: GrindRule = GrindRule(name_of(HeapRenamed), EMatch, [name_of(Piece::rename_plain_bytes)]);
+
 theorem Heap::read_bytes_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc, n: Nat):
     renamed.read_bytes(loc.rename(r), n) = m.read_bytes(loc, n) {
-    j(sym(m.take_renames(r, renamed, rel, loc, n)), λ o _ => (match o { None => None, Some(piece) => piece.plain_bytes() }) = m.read_bytes(loc, n),
-        match m.take(loc, n) as λ o =>
-            (match o.map(λ (p: Piece) => p.rename(r)) as λ _ => Option<List<BitVec(8)>> { None => None, Some(piece) => piece.plain_bytes() }) =
-                (match o { None => None, Some(piece) => piece.plain_bytes() }) {
-            None => refl,
-            Some(piece) => piece.rename_plain_bytes(r),
-        })
+    by cs_grind()
 }
+
+register def heap_renamed_read_bytes: GrindRule = GrindRule(name_of(HeapRenamed), Rewrite, [name_of(Heap::read_bytes_renames)]);
 
 // A load reads the same number.
 theorem Heap::load_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc, n: Nat):
     renamed.load(loc.rename(r), n) = m.load(loc, n) {
-    j(sym(m.read_bytes_renames(r, renamed, rel, loc, n)), λ o _ => (match o { None => None, Some(bytes) => Some(word_of_bytes(bytes)) }) = m.load(loc, n),
-        refl)
+    by cs_grind()
 }
 
 theorem Piece::rename_referent(self piece: Piece, r: Renaming): piece.rename(r).referent() = piece.referent().map(λ (t: Loc) => t.rename(r)) {
@@ -413,6 +426,8 @@ theorem Piece::rename_referent(self piece: Piece, r: Renaming): piece.rename(r).
         },
     }
 }
+
+register def piece_rename_referent: GrindRule = GrindRule(name_of(HeapRenamed), EMatch, [name_of(Piece::rename_referent)]);
 
 // A load of a reference reads the renamed reference.
 theorem Heap::load_ref_renames(self m: Heap, r: Renaming, renamed: Heap, rel: HeapRenamed(r, m, renamed), loc: Loc):
