@@ -382,3 +382,15 @@ fn return_tuples_round_trip() {
         assert_eq!(format_source(&src), src, "a canonical return tuple moved");
     }
 }
+
+/// A compound assignment's operator stays against its `=`, which is what
+/// makes the pair one (`Parser::at_compound_assign`), and is spaced as an
+/// assignment around it; `==` is spaced as a relation.
+#[test]
+fn a_compound_assignment_keeps_its_operator_tight() {
+    check(
+        "fn f(n: u64) -> u64 { let mut x = n; x+=1; x -=2; x*= 3; x|=4; x&=5; x⊕=6; x }",
+        "fn f(n: u64) -> u64 { let mut x = n; x += 1; x -= 2; x *= 3; x |= 4; x &= 5; x ⊕= 6; x }",
+    );
+    check("fn f(b: u8) -> Bool { b==1 || b==2 }", "fn f(b: u8) -> Bool { b == 1 || b == 2 }");
+}

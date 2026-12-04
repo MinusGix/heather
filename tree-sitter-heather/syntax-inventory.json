@@ -7,5 +7,5 @@
     "requires", "require", "assuming", "section", "self", "split", "split_all", "induct", "cases", "invert", "suffices", "rewrite",
     "theorem", "generate", "def", "break", "continue", "return", "while", "Squash", "squash_ind", "decreases", "depth", "decreasing", "invariant", "with", "within", "varies", "interface", "unfolding", "partial"
   ],
-  "rejected_fixed_tokens": ["=="]
+  "rejected_fixed_tokens": []
 }

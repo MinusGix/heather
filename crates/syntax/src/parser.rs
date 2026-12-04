@@ -617,21 +617,11 @@ fn is_imperative_statement(s: &Stmt) -> bool {
 const BOOL_CHAIN_BP: u8 = 5;
 
 /// An operand of `&&`/`||` as a `Bool`: a relation (`a < b`, `a ≠ b`) is
-/// its decision `decide_bit<a < b>()`; anything else is as written.
-fn decided(e: Expr) -> Expr {
-    let relation = match &e.kind {
-        ExprKind::App { head, args, .. } => match &head.kind {
-            ExprKind::OpSymbol { symbol, fixity: OpFixity::Infix } => args.len() == 2 && matches!(symbol.as_str(), "<" | "<=" | "≈"),
-            ExprKind::Var(n) => n == "Not" && args.len() == 1 && matches!(args[0].kind, ExprKind::Eq(..)),
-            _ => false,
-        },
-        // A parenthesised `(a = b)`: the `=` rung is looser than `&&`/`||`,
-        // so an equation among their operands is written in parentheses,
-        // and is decided as `≠` is.
-        ExprKind::Eq(..) => true,
-        _ => false,
-    };
-    if !relation {
+/// its decision `decide_bit<a < b>()`; anything else is as written. The
+/// elaborator reads a relation checked where a `Bool` is expected the same
+/// way (`fn is_nl(b: u8) → Bool { b == b'\n' }`).
+pub fn decided(e: Expr) -> Expr {
+    if !is_relation(&e) {
         return e;
     }
     let span = e.span;
@@ -647,6 +637,22 @@ fn decided(e: Expr) -> Expr {
             goal_oriented: false,
         },
         span,
+    }
+}
+
+/// Is `e` a relation as written, which [`decided`] reads as its decision?
+pub fn is_relation(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::App { head, args, .. } => match &head.kind {
+            ExprKind::OpSymbol { symbol, fixity: OpFixity::Infix } => args.len() == 2 && matches!(symbol.as_str(), "<" | "<=" | "≈"),
+            ExprKind::Var(n) => n == "Not" && args.len() == 1 && matches!(args[0].kind, ExprKind::Eq(..)),
+            _ => false,
+        },
+        // A parenthesised `(a = b)`: the `=` rung is looser than `&&`/`||`,
+        // so an equation among their operands is written in parentheses,
+        // and is decided as `≠` is.
+        ExprKind::Eq(..) => true,
+        _ => false,
     }
 }
 
@@ -1104,6 +1110,28 @@ impl Parser {
 
     fn peek_span(&self) -> Span {
         self.toks[self.pos].span
+    }
+
+    /// At a compound assignment's operator, `+=` `-=` `*=` `|=` `&=` `⊕=`
+    /// (docs/language/sequencing-surface-design.md §4): the operator's own
+    /// token written tight against a `=`, its symbol. No such pair is an
+    /// expression (an infix operator wants an operand, and `=` begins
+    /// none), so reading it here takes nothing from the grammar, and the
+    /// lexer and the scanner keep their tokens. `^=` is here only to be
+    /// refused: `^` is a power, and xor is `⊕`.
+    fn at_compound_assign(&self) -> Option<&'static str> {
+        let sym = match self.peek() {
+            TokKind::Plus => "+",
+            TokKind::Minus => "-",
+            TokKind::Star => "*",
+            TokKind::Pipe => "|",
+            TokKind::Amp => "&",
+            TokKind::OPlus => "⊕",
+            TokKind::Caret => "^",
+            _ => return None,
+        };
+        let next = self.toks.get(self.pos + 1)?;
+        (matches!(next.kind, TokKind::Eq) && next.span.start == self.peek_span().end).then_some(sym)
     }
 
     fn at_eof(&self) -> bool {
@@ -5444,8 +5472,13 @@ impl Parser {
             let expr = expr?;
             // `x := e` — reassign a `let mut` local (§4, §5.1). The `;` may
             // be left off before the block's `}`, as a statement body's last
-            // assignment usually is.
-            if matches!(self.peek(), TokKind::ColonEq) {
+            // assignment usually is. `x += e` is `x := x + e`, and so for
+            // each operator [`Self::at_compound_assign`] reads.
+            let compound = self.at_compound_assign();
+            if compound.is_some() || matches!(self.peek(), TokKind::ColonEq) {
+                if compound == Some("^") {
+                    return self.err("`^` is a power, so there is no `^=`: xor is `⊕`, and `x ⊕= e` is `x := x ⊕ e`");
+                }
                 if crate::imperative::place_root(&expr).is_none() {
                     return Err(ParseError {
                         msg: "only a place is assigned: a local, `x := e`, a field path of one, \
@@ -5455,9 +5488,15 @@ impl Parser {
                     });
                 }
                 self.bump();
+                if compound.is_some() { self.bump(); }
                 let mut value = self.expr()?;
                 // `x := f(&mut a)`: the call runs first (§24).
                 self.hoist_path_calls(&mut value, stmts)?;
+                // `x += e`: the place's value before, combined with `e`.
+                if let Some(sym) = compound {
+                    let span = expr.span.join(value.span);
+                    value = op_call(sym, OpFixity::Infix, vec![expr.clone(), value], span);
+                }
                 // `x.f := e` assigns `x` the record with that field replaced
                 // (§20): `x := x with { f = e }`.
                 let (name, value) = crate::imperative::place_update(&expr, value).expect("a place");
@@ -5647,11 +5686,12 @@ impl Parser {
 
     /// Consume the equality operator `=`. Heather merges binding and equality
     /// onto one `=` (ML-style, disambiguated by `let`; issues/surface-syntax.md);
-    /// `==` is lexed but not part of the grammar, so it gets a targeted hint
-    /// where equality is expected (`a = b`, calc steps) — catching C/Rust habit.
+    /// `==` is that equation on the relation rung, an operand of `&&`/`||`
+    /// ([`Self::comparison`]), and nowhere else, so where a `=` belongs (a
+    /// calc step, a pattern's equation) it gets a targeted hint.
     fn expect_eq(&mut self, what: &str) -> R<()> {
         if matches!(self.peek(), TokKind::EqEq) {
-            return self.err(format!("`==` is not used in Heather; write `=` ({what})"));
+            return self.err(format!("`==` is equality among `&&`/`||` operands; here write `=` ({what})"));
         }
         self.expect(&TokKind::Eq, "`=`")?;
         Ok(())
@@ -6345,7 +6385,10 @@ impl Parser {
     /// makes chaining impossible:
     ///
     /// - `a = b`, the identity-type former (an [`ExprKind::Eq`], not a call —
-    ///   the elaborator never sees `=` as a `Call`);
+    ///   the elaborator never sees `=` as a `Call`), and `a == b`, the same
+    ///   equation read on the relation rung (`≠`'s, tighter than `&&`/`||`),
+    ///   so that `b == b' ' || b == b'\t'` is a disjunction of two tests
+    ///   (`=` stays looser: `x && True = x` is `(x && True) = x`);
     /// - `a ≠ b`, direct notation for `¬(a = b)`, desugared here to the
     ///   same `Not` application and equality node as that longer spelling;
     /// - `a <= b`, which falls back to `Le(a, b)`, the *proposition* from
@@ -6370,9 +6413,18 @@ impl Parser {
     /// completed comparison is *always* a chain and can say so.
     fn comparison(&mut self, lhs: Expr) -> R<Expr> {
         let out = match self.peek() {
-            TokKind::Eq | TokKind::EqEq => {
-                self.expect_eq("equality type `a = b`")?;
+            TokKind::Eq => {
+                self.bump();
                 let rhs = self.with_eq(true, |p| p.expr_bp(0))?;
+                let span = lhs.span.join(rhs.span);
+                Expr { kind: ExprKind::Eq(Box::new(lhs), Box::new(rhs)), span }
+            }
+            // `a == b`: the same equation as `a = b`, on the relation rung
+            // (`≠`'s), so it is an operand of `&&`/`||` as `<` is, and decided
+            // there: `b == b' ' || b == b'\t'`.
+            TokKind::EqEq => {
+                self.bump();
+                let rhs = self.with_eq(true, |p| p.expr_bp(BOOL_CHAIN_BP))?;
                 let span = lhs.span.join(rhs.span);
                 Expr { kind: ExprKind::Eq(Box::new(lhs), Box::new(rhs)), span }
             }
@@ -6413,10 +6465,7 @@ impl Parser {
         match self.peek() {
             // An annotation's relation ends at the binding's own `=`.
             TokKind::Eq if self.annotation_rel => Ok(out),
-            TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Eq | TokKind::Ne => self.err(CHAIN),
-            TokKind::EqEq => {
-                self.err(format!("{CHAIN} (and `==` is not used in Heather: equality is `=`)"))
-            }
+            TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Eq | TokKind::EqEq | TokKind::Ne => self.err(CHAIN),
             _ => Ok(out),
         }
     }
@@ -6495,7 +6544,7 @@ impl Parser {
         }
         if self.no_eq {
             let lhs = self.expr_bp(0)?;
-            let relation = matches!(self.peek(), TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Ne);
+            let relation = matches!(self.peek(), TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Ne | TokKind::EqEq);
             return if self.annotation_rel && relation { self.comparison(lhs) } else { Ok(lhs) };
         }
         // `&&` and `||` sit between the relations and `=`: `0 < j && key < b`
@@ -6533,7 +6582,7 @@ impl Parser {
     /// [`Self::comparison`] after the chain).
     fn relation_operand(&mut self) -> R<Expr> {
         let lhs = self.expr_bp(BOOL_CHAIN_BP)?;
-        if matches!(self.peek(), TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Ne) {
+        if matches!(self.peek(), TokKind::LtEq | TokKind::Lt | TokKind::Approx | TokKind::Ne | TokKind::EqEq) {
             return self.comparison(lhs);
         }
         Ok(lhs)
@@ -6883,7 +6932,7 @@ impl Parser {
     fn expr_bp(&mut self, min_bp: u8) -> R<Expr> {
         let mut lhs = self.prefix()?;
         while let Some((sym, l_bp, r_bp)) = Self::infix_op(self.peek()) {
-            if l_bp < min_bp {
+            if l_bp < min_bp || self.at_compound_assign().is_some() {
                 break;
             }
             // `⟨a |⟩`: a `|` against the closing `⟩` marks the left
@@ -7016,7 +7065,8 @@ impl Parser {
     /// `a ^ (b ^ c)` and `x ^ -1` needs no parentheses.
     fn power(&mut self) -> R<Expr> {
         let base = self.postfix()?;
-        if !matches!(self.peek(), TokKind::Caret) {
+        // `x ^= e` is no power: the statement refuses it by name.
+        if !matches!(self.peek(), TokKind::Caret) || self.at_compound_assign().is_some() {
             return Ok(base);
         }
         self.bump();

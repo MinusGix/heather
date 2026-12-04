@@ -1,0 +1,14 @@
+fn is_space(b: u8) -> Bool { b == b' ' || b == b'\t' }
+fn ascii_lower(b: u8) -> Bool { b'a' <= b && b <= b'z' }
+fn count(text: List<u8>) -> u64 {
+  let mut k: u64 = 0;
+  let mut h: u64 = 1;
+  for b in text {
+    if is_space(b) { continue; } else if b == b'x' { k -= 1; } else { k += 1; }
+    h *= 31;
+    h |= 1;
+    h &= 255;
+    h ⊕= k;
+  }
+  k
+}
