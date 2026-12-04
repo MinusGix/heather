@@ -265,10 +265,9 @@ theorem succ_literal_spelled(f: Nat → Nat, a: Nat, h: a = 2): f(Succ(a)) = f(3
 // An `interface fn` of another module stays folded: grind_native_tests.
 fn shown(n: Nat) → Nat { n + 1 }
 theorem defined_head_spelled(f: Nat → Nat): f(shown(2)) = f(3) { by grind() }
-// Not yet: a constructor whose field a later field's type mentions (its
-// value is read as an atom).
+// A constructor whose field a later field's type mentions: its fields are
+// read through its payload's projections, so injection reaches them.
 record Tied { lo: Nat, hi: Nat, same: lo = hi }
-// expect-error: grind: the two sides are not in one class
 theorem dependent_ctor_unread(a, b, c, d: Nat, s: a = b, t: c = d, h: Tied(a, b, s) = Tied(c, d, t)): a = c { by grind() }
 // A hint that is no equation is kept for the premises, and closes nothing
 // by itself.

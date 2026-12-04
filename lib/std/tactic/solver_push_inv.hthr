@@ -230,14 +230,212 @@ fn try_exists_witnesses(ty_h, pred_h: Handle, mk_ex: GlobalRef, all_locals: List
     }
 }
 
-fn try_exists_goal(w: Handle, locals: List<LocalInfo>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+fn join_names(xs: List<String>) → String {
+    match xs {
+        Nil => "",
+        Cons(a, rest) => match rest {
+            Nil => a,
+            Cons(_, _) => a ++ ", " ++ join_names(rest),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Witnesses as holes (docs/tactics/blackboard-solvers-design.md §3.3)
+//
+// A goal that asks for witnesses before the proofs about them (`Exists<A>(P)`,
+// a record whose proof fields' types mention its data fields, like
+// `JoinVd(cy, cn, s1, c0, tok, …)`) gets a hole for each witness. Each
+// equation the proof fields' types reach through `∧`, still mentioning a
+// hole, is matched against the equations in context (`hy: yes.verdict(…) =
+// VOk(cy')` against `yes.verdict(…) = VOk(?cy)` solves `?cy := cy'`), so
+// the witnesses come from unification rather than from trying each local of
+// the right type. Once no witness is a hole, each proof field is an ordinary
+// goal for the solver.
+
+// The equations `ty` reaches through `∧`, in order. An `Exists` inside is
+// left whole: its own witnesses are found when the solver reaches it.
+fn hole_leaves(fuel: Nat, ty: Handle) → Tac<List<Handle>> {
+    match fuel {
+        Zero => pure([]),
+        Succ(f) => whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+            HEq(_, _) => pure([w]),
+            HGlobal(_, name, Cons(a, Cons(b, Nil))) => match str_same(name, "And") {
+                True => hole_leaves(f, a).bind(λ la => hole_leaves(f, b).bind(λ lb => pure(la ++ lb))),
+                False => pure([]),
+            },
+            _ => pure([]),
+        })),
+    }
+}
+
+// The proofs of an equation in context: locals and hints whose type is one.
+fn equation_cands(es: List<Expr>, acc: List<Pair<Expr, Handle>>) → Tac<List<Pair<Expr, Handle>>> {
+    match es {
+        Nil => pure(acc.rev()),
+        Cons(e, rest) => infer(e).bind(λ ic => match ic {
+            Refused(_) => equation_cands(rest, acc),
+            Accepted(t) => whnf_or(t).bind(λ wt => view(wt).bind(λ v => match v {
+                HEq(_, _) => equation_cands(rest, Cons(Pair(e, wt), acc)),
+                _ => equation_cands(rest, acc),
+            })),
+        }),
+    }
+}
+
+fn match_leaf_cands(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+    match cands {
+        Nil => pure(trivial),
+        Cons(c, rest) => mark().bind(λ m => defeq(Hd(c.snd), Hd(leaf)).bind(λ same => match same {
+            True => pure(trivial),
+            False => restore(m).bind(λ _ => match_leaf_cands(leaf, rest)),
+        })),
+    }
+}
+
+// Solve the holes `leaf` mentions: by its own two sides where they unify
+// (`Some(v) = Some(?rs)`, once a rewrite has put the case's value in the
+// goal), else by the first equation in context it is definitionally
+// (keeping that `Defeq`'s solutions); a leaf with no hole left, or that
+// none fits, is left as it is.
+fn match_leaf(leaf: Handle, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+    hole_free(Hd(leaf)).bind(λ closed => match closed {
+        True => pure(trivial),
+        False => view(leaf).bind(λ v => match v {
+            HEq(a, b) => mark().bind(λ m => defeq(Hd(a), Hd(b)).bind(λ same => match same {
+                True => pure(trivial),
+                False => restore(m).bind(λ _ => match_leaf_cands(leaf, cands)),
+            })),
+            _ => match_leaf_cands(leaf, cands),
+        }),
+    })
+}
+
+fn match_leaves(leaves: List<Handle>, cands: List<Pair<Expr, Handle>>) → Tac<True> {
+    match leaves {
+        Nil => pure(trivial),
+        Cons(l, rest) => match_leaf(l, cands).bind(λ _ => match_leaves(rest, cands)),
+    }
+}
+
+fn all_hole_free(hs: List<Handle>) → Tac<Bool> {
+    match hs {
+        Nil => pure(True),
+        Cons(h, rest) => hole_free(Hd(h)).bind(λ ok => match ok { True => all_hole_free(rest), False => pure(False) }),
+    }
+}
+
+fn locals_exprs(ls: List<LocalInfo>) → List<Expr> { ls.map(λ l => Local(l.ref)) }
+
+// `Exists<A>(P)` with its witness a hole, solved by matching `P(?w)`'s
+// equations against the context; `fallback` where that leaves it a hole or
+// the solver cannot prove `P(w)`.
+fn synth_exists(ty_h, pred_h: Handle, mk_ex: GlobalRef, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    mark().bind(λ m => hole(ty_h).bind(λ hc => match hc {
+        Refused(_) => fallback,
+        Accepted(w) => as_type(App(Hd(pred_h), Hd(w))).bind(λ tc => match tc {
+            Refused(_) => restore(m).bind(λ _ => fallback),
+            Accepted(pty) => hole_leaves(16, pty).bind(λ leaves =>
+                equation_cands(locals_exprs(locals) ++ hints, []).bind(λ cands =>
+                    match_leaves(leaves, cands).bind(λ _ => hole_free(Hd(w)).bind(λ found => match found {
+                        False => restore(m).bind(λ _ => fallback),
+                        True => attempt(focus(GoalInfo(pty, locals), sub)).bind(λ o => match o {
+                            Done(pf) => pure(App(App(App(App(Global(mk_ex), Blank), Hd(pred_h)), Hd(w)), pf)),
+                            Failed(_, _) => restore(m).bind(λ _ => fallback),
+                        }),
+                    })))),
+        }),
+    }))
+}
+
+// Is a field of this type one the solver proves (an equation, a connective,
+// an implication), rather than a witness the proofs' types mention?
+fn is_proof_field(t: Handle) → Tac<Bool> {
+    whnf_or(t).bind(λ w => view(w).bind(λ v => match v {
+        HEq(_, _) => pure(True),
+        HPi(_) => pure(True),
+        HGlobal(_, name, _) => pure(str_same(name, "And") || str_same(name, "Or") || str_same(name, "Exists")
+            || str_same(name, "True") || str_same(name, "False") || str_same(name, "Not")),
+        _ => pure(False),
+    }))
+}
+
+record RecField { hole: Handle, ty: Handle, proof: Bool }
+
+fn rec_fields(hs: List<Handle>, acc: List<RecField>) → Tac<List<RecField>> {
+    match hs {
+        Nil => pure(acc.rev()),
+        Cons(h, rest) => infer(Hd(h)).bind(λ ic => match ic {
+            Refused(_) => rec_fields(rest, acc),
+            Accepted(t) => is_proof_field(t).bind(λ p => rec_fields(rest, Cons(RecField(h, t, p), acc))),
+        }),
+    }
+}
+
+fn rec_leaves(fs: List<RecField>) → Tac<List<Handle>> {
+    match fs {
+        Nil => pure([]),
+        Cons(f, rest) => match f.proof {
+            False => rec_leaves(rest),
+            True => hole_leaves(16, f.ty).bind(λ ls => rec_leaves(rest).bind(λ more => pure(ls ++ more))),
+        },
+    }
+}
+
+record RecArgs { args: List<Expr>, notes: List<Note>, failed: List<String> }
+
+// Each field's argument: a witness as its (solved) hole, a proof field
+// proved by `sub` at its type, now hole-free.
+fn rec_args(fs: List<RecField>, locals: List<LocalInfo>, fnames: List<String>, k: Nat, sub: Tac<Expr>) → Tac<RecArgs> {
+    match fs {
+        Nil => pure(RecArgs([], [], [])),
+        Cons(f, rest) => match f.proof {
+            False => rec_args(rest, locals, fnames, k + 1, sub).bind(λ more => pure(RecArgs(Cons(Hd(f.hole), more.args), more.notes, more.failed))),
+            True => attempt(focus(GoalInfo(f.ty, locals), sub)).bind(λ o => rec_args(rest, locals, fnames, k + 1, sub).bind(λ more => {
+                let lbl = field_label(fnames, k);
+                match o {
+                    Done(p) => pure(RecArgs(Cons(p, more.args), more.notes, more.failed)),
+                    Failed(msg, notes) => pure(RecArgs(Cons(Blank, more.args), Cons(At(Hd(f.ty), Tried(lbl, msg)), under_all(notes) ++ more.notes), Cons(lbl, more.failed))),
+                }
+            })),
+        },
+    }
+}
+
+// A one-constructor goal some of whose fields' types mention earlier
+// fields (which `Constructor` refuses): the constructor applied to a hole
+// per field, the witnesses solved from the context, the proofs by `sub`.
+fn synth_record(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
+    ctors(w).bind(λ c => match c {
+        Accepted(Cons(ci, Nil)) => match ci.ctor {
+            None => fallback,
+            Some(cf) => mark().bind(λ m => holes(Hd(cf), ci.fields.len()).bind(λ hc => match hc {
+                Refused(_) => fallback,
+                Accepted(hs) => rec_fields(hs, []).bind(λ fs => rec_leaves(fs).bind(λ leaves =>
+                    equation_cands(locals_exprs(locals) ++ hints, []).bind(λ cands =>
+                        match_leaves(leaves, cands).bind(λ _ =>
+                            all_hole_free(fs.filter(λ f => !f.proof).map(λ f => f.hole)).bind(λ found => match found {
+                                False => restore(m).bind(λ _ => fallback),
+                                True => rec_args(fs, locals, ci.fields.map(λ fi => fi.name), 0, sub).bind(λ ra => match ra.failed {
+                                    Nil => pure(apps(Hd(cf), ra.args)),
+                                    Cons(_, _) => restore(m).bind(λ _ => fail("push_inv: failed on " ++ join_names(ra.failed), ra.notes)),
+                                }),
+                            }))))),
+            })),
+        },
+        _ => fallback,
+    })
+}
+
+fn try_exists_goal(w: Handle, locals: List<LocalInfo>, hints: List<Expr>, sub: Tac<Expr>, fallback: Tac<Expr>) → Tac<Expr> {
     view(w).bind(λ v => match v {
         HGlobal(_, name, Cons(ty_h, Cons(pred_h, Nil))) => match str_same(name, "Exists") {
             False => fallback,
             True => lookup_opt("solver_push_inv::pi_mk_exists").bind(λ lo => match lo {
                 None => fallback,
-                Some(mk_ex) => collect_exists_cands(locals, [], []).bind(λ cands =>
-                    try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub, fallback)),
+                Some(mk_ex) => synth_exists(ty_h, pred_h, mk_ex, locals, hints, sub,
+                    collect_exists_cands(locals, [], []).bind(λ cands =>
+                        try_exists_witnesses(ty_h, pred_h, mk_ex, locals, cands, sub, fallback))),
             }),
         },
         _ => fallback,
@@ -257,16 +455,6 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
                     Failed(msg, notes) => pure(FieldProveOut(more.proofs, Cons(At(Hd(b.goal), Tried(lbl, msg)), under_all(notes) ++ more.notes), Cons(lbl, more.failed), False)),
                 }
             })),
-    }
-}
-
-fn join_names(xs: List<String>) → String {
-    match xs {
-        Nil => "",
-        Cons(a, rest) => match rest {
-            Nil => a,
-            Cons(_, _) => a ++ ", " ++ join_names(rest),
-        },
     }
 }
 
@@ -347,12 +535,10 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                     // Only pre-split hypothesis matches (non-empty `revs`); leave
                     // goal blockers for each field's solver.
                     Nil => cont(bb),
-                    Cons(_, _) => match bb.splits_left {
-                        Zero => cont(bb),
-                        Succ(_) => goal().bind(λ g => {
-                            let bb2 = bb_mark_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
+                    Cons(_, _) => goal().bind(λ g => {
+                            let bb2 = bb_note_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
                             revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
-                                Refused(_) => split_list_cases(scrut, rv, g.locals, pre_invert_and_push(f, bb2, cont), "push_inv (adt_invert)", why, cont(bb2)),
+                                Refused(_) => cont(bb2),
                                 Accepted(sp) => {
                                     let nrev = rv.refs.len();
                                     prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
@@ -365,7 +551,6 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                                 },
                             }))
                         }),
-                    },
                 },
             }),
         }),
@@ -373,26 +558,47 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
     }
 }
 
+// The frame laws the native core (`congruence_with`) is handed at every
+// leaf beside the caller's names: an update read at another index, past the
+// end, and its length. The core instantiates one only where the graph has a
+// call of its left side's head, so the rest cost one lookup.
+fn core_frame_lemmas() → List<String> {
+    ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
+}
+
+// A leaf: the host's blackboard core first (congruence closure, the goal's
+// blockers split or rewritten, lemma instances; one request), then the
+// micro-solver loop where it does not close.
+fn solve_leaf(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    attempt(complete(congruence_with(core_frame_lemmas() ++ bb.names, bb.hints))).bind(λ o => match o {
+        Done(p) => pure(p),
+        Failed(_, _) => solve_with(solvers, bb),
+    })
+}
+
 // Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
 // unpack invariant record hypotheses once, decompose record/conjunction goals
 // field-by-field, synthesize `Exists` witnesses, and solve leaves with
-// `solve_with(solvers, bb)`.
-fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+// `solve_leaf(solvers, bb)`.
+fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard, fresh: Bool) → Tac<Expr> {
     match depth {
         Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
-            bb_add_hints(bb, hfields).bind(λ hadd => solve_with(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
-        Succ(d) => intro_all(32, pre_invert_and_push(8, bb, λ bb_inv =>
-            goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
+            bb_add_hints(bb, hfields).bind(λ hadd => solve_leaf(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
+        Succ(d) => {
+            // A field, a witness's statement: the same context its parent
+            // inverted, so only its own goal is read again.
+            let sub = λ (bb2: Blackboard) => push_inv_go(d, solvers, bb2, False);
+            let after = λ (bb_inv: Blackboard) => goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
                 bb_add_hints(bb_inv, hfields).bind(λ hadd => {
                     let bb2 = mark_all_unpacked(hadd.bb, g.locals);
-                    try_exists_goal(g.target, g.locals, push_inv_go(d, solvers, bb2),
-                        whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, push_inv_go(d, solvers, bb2),
+                    try_exists_goal(g.target, g.locals, bb2.hints, sub(bb2),
+                        whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, bb2.hints, sub(bb2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => solve_with(solvers, bb2),
+                                False => solve_leaf(solvers, bb2),
                                 True => constructor(w).bind(λ sc => match sc {
-                                    Refused(_) => solve_with(solvers, bb2),
+                                    Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, bb2)),
                                     Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
-                                        prove_fields(sp.branches, g.locals, fnames, 0, push_inv_go(d, solvers, bb2)).bind(λ fo => match fo.all {
+                                        prove_fields(sp.branches, g.locals, fnames, 0, sub(bb2)).bind(λ fo => match fo.all {
                                             True => close(sp.id, fo.proofs).bind(λ cl => match cl {
                                                 Refused(why) => fail("push_inv: close: " ++ why, fo.notes),
                                                 Accepted(h) => pure(Hd(h)),
@@ -401,14 +607,23 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> 
                                         })),
                                 }),
                             }))))
-                }))))),
+                })));
+            let invert = intro_all(32, pre_invert_and_push(16, bb, after));
+            match fresh {
+                True => invert,
+                False => goal().bind(λ g => whnf_or(g.target).bind(λ w => view(w).bind(λ v => match v {
+                    HPi(_) => invert,
+                    _ => after(bb),
+                }))),
+            }
+        },
     }
 }
 
 // `push_inv_with(solvers, bb)`: run the invariant-pushing driver with a custom
 // solver list and initial blackboard.
 fn push_inv_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
-    push_inv_go(6, solvers, bb)
+    push_inv_go(16, solvers, bb, True)
 }
 
 // `push_inv()`: push an invariant record/conjunction across a step using the

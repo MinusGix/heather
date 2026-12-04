@@ -1154,6 +1154,18 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             unify_tm(u, a1, a2, n, d, sols);
             unify_tm(u, b1, b2, n, d, sols);
         }
+        // A pair against a local, or a projection of one, that stands for a
+        // pair: Σ's η, `x ≡ (fst@(x), snd@(x))`. A case split hands a
+        // constructor's payload over as one Σ-typed binder, so `Some(?w)`,
+        // `inr(pair(srefl, pair(?w, ⟨⟩)))`, meets `Some(v)` as `inr(x)`;
+        // the components meet `x`'s projections, `?w := fst@(snd@(x))`.
+        // Learn-only, like every case here; the conversion judges the rest.
+        (p, s) if pair_of(p).is_some() && local_path(s) => {
+            let (a1, b1) = pair_of(p).expect("a pair");
+            let s = Rc::new(s.clone());
+            unify_tm(u, a1, &Term::FstAt { pair: Rc::clone(&s) }, n, d, sols);
+            unify_tm(u, b1, &Term::SndAt { pair: s }, n, d, sols);
+        }
         (p, s) if injection_of(p).is_some() && injection_of(s).is_some() => {
             let (left1, v1) = injection_of(p).expect("an injection");
             let (left2, v2) = injection_of(s).expect("an injection");
@@ -1740,6 +1752,15 @@ fn pair_of(t: &Term) -> Option<(&Term, &Term)> {
 
 /// Which component a projection takes (`true` for `fst`), and its
 /// receiver, in either spelling.
+/// A local variable, or a chain of projections out of one: a neutral the
+/// unifier may η-expand as a pair.
+fn local_path(t: &Term) -> bool {
+    match t {
+        Term::Var(_) => true,
+        _ => projection_of(t).is_some_and(|(_, r)| local_path(r)),
+    }
+}
+
 fn projection_of(t: &Term) -> Option<(bool, &Term)> {
     match t {
         Term::Fst { pair, .. } | Term::FstAt { pair } => Some((true, pair)),

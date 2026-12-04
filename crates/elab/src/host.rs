@@ -89,6 +89,8 @@ use crate::inference::Inference;
 use crate::traits::ClassesMut;
 
 mod sat;
+#[path = "blackboard.rs"]
+mod blackboard;
 
 /// Fuel for **one force** of the tree's value graph — the kernel's own
 /// default, deliberately not a bespoke larger one. Each force runs on the
@@ -225,6 +227,72 @@ impl<'a, 'v> Reader<'a, 'v> {
                 other => return Err(format!("a Nat that is not a numeral: {other:?}")),
             };
             v = self.force(next)?;
+        }
+    }
+}
+
+/// `HEATHER_TACTIC_PROFILE=1`: where a tactic run's time goes, printed to
+/// stderr when the run ends: per request kind, how many were answered and
+/// the host's time answering them, and the time spent evaluating the
+/// tactic between requests. For finding which request a slow tactic leans
+/// on (a `Spell` walk, a `Defeq` of two large terms) without a profiler.
+struct TacticProfile {
+    span: Span,
+    on: bool,
+    eval: std::time::Duration,
+    kinds: std::collections::BTreeMap<String, (usize, std::time::Duration)>,
+}
+
+impl TacticProfile {
+    fn from_env(span: Span) -> TacticProfile {
+        let on = std::env::var_os("HEATHER_TACTIC_PROFILE").is_some_and(|v| v != "0");
+        TacticProfile { span, on, eval: Default::default(), kinds: Default::default() }
+    }
+
+    fn time_eval<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        if !self.on {
+            return f();
+        }
+        let t = std::time::Instant::now();
+        let out = f();
+        self.eval += t.elapsed();
+        out
+    }
+
+    fn start(&self, r: &Request) -> Option<(String, std::time::Instant)> {
+        self.on.then(|| {
+            let shown = format!("{r:?}");
+            let kind = shown.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("?").to_string();
+            (kind, std::time::Instant::now())
+        })
+    }
+
+    fn answered(&mut self, asked: Option<(String, std::time::Instant)>) {
+        if let Some((kind, t)) = asked {
+            let e = self.kinds.entry(kind).or_default();
+            e.0 += 1;
+            e.1 += t.elapsed();
+        }
+    }
+}
+
+impl Drop for TacticProfile {
+    fn drop(&mut self) {
+        if !self.on {
+            return;
+        }
+        let mut rows: Vec<_> = self.kinds.iter().collect();
+        rows.sort_by(|a, b| b.1.1.cmp(&a.1.1));
+        let total: std::time::Duration = rows.iter().map(|r| r.1.1).sum();
+        eprintln!(
+            "tactic profile at {}..{}: host {:.1} ms, evaluation {:.1} ms",
+            self.span.start,
+            self.span.end,
+            total.as_secs_f64() * 1e3,
+            self.eval.as_secs_f64() * 1e3
+        );
+        for (kind, (n, d)) in rows {
+            eprintln!("  {kind:<14} {n:>7} {:>10.1} ms", d.as_secs_f64() * 1e3);
         }
     }
 }
@@ -555,6 +623,10 @@ pub enum Request {
     ReturnTuple(u64),
     /// A β-redex by its handle, left uncontracted ([`Host::redex_request`]).
     Redex(u64),
+    /// A goal's handle, to be proved by the native blackboard core over
+    /// the goal's locals, the hypotheses and the lemmas among the facts
+    /// (`blackboard.rs`, [`Host::congruence_request`]).
+    Congruence(u64, Vec<RExpr>),
 }
 
 /// One atom in a returned-view place (`tactic::ViewAtom`).
@@ -1364,7 +1436,7 @@ impl<B: Values> Interpreted<B> {
                 let mut budget = READ_BUDGET;
                 Ok(Step::Ask(Request::Spell(self.expr(self.call("host_lhs", vec![tree])?, &mut budget)?)))
             }
-            kind @ (41 | 44) => {
+            kind @ (41 | 44 | 48) => {
                 let count = self.nat_of("host_proof_count", vec![tree])?;
                 let mut budget = READ_BUDGET;
                 let mut facts = Vec::new();
@@ -1372,7 +1444,11 @@ impl<B: Values> Interpreted<B> {
                     facts.push(self.expr(self.call("host_proof", vec![tree, self.lit(i)])?, &mut budget)?);
                 }
                 let goal = self.nat_of("host_handle", vec![tree])?;
-                Ok(Step::Ask(if kind == 41 { Request::Arith(goal, facts) } else { Request::RingEq(goal, facts) }))
+                Ok(Step::Ask(match kind {
+                    41 => Request::Arith(goal, facts),
+                    44 => Request::RingEq(goal, facts),
+                    _ => Request::Congruence(goal, facts),
+                }))
             }
             40 => {
                 let mut budget = READ_BUDGET;
@@ -1880,8 +1956,22 @@ struct Split {
 #[derive(Clone)]
 pub(crate) enum Leaves {
     /// Record each leaf's context, statement and level, and stand for it
-    /// with `placeholder`.
-    Record { placeholder: Term, seen: Vec<Option<(Cx, Type, Level)>> },
+    /// with `placeholder`; the first leaves, `fixed`, stand for the terms
+    /// given instead (in a context of the length given), as a dependent
+    /// constructor's telescope reads one field at a time
+    /// ([`Elaborator::ctor_telescope`]).
+    ///
+    /// `ihs[k]` is leaf `k`'s induction hypotheses, one per recursive
+    /// field of its arm in order, when the leaf is a `Wf` arm's whole body
+    /// (`pending` carries them from the arm, [`note_arm_ihs`], to its leaf):
+    /// what `Branches` on a local hands its branches beside the fields.
+    Record {
+        placeholder: Term,
+        fixed: Vec<(Term, usize)>,
+        seen: Vec<Option<(Cx, Type, Level)>>,
+        pending: Option<ArmIhs>,
+        ihs: Vec<Vec<(Term, Type, Level)>>,
+    },
     /// Each leaf is its branch's proof, valid in a context of the length
     /// given.
     Fill(Vec<(Term, usize)>),
@@ -1892,6 +1982,40 @@ pub(crate) enum Leaves {
     /// `checked`: a body is compared with the type it is elaborated at
     /// (a registered member's, which is written by name).
     Member { fills: Vec<(Held, usize)>, psi: usize, checked: bool },
+}
+
+/// Whether an `elim_Wf`'s step uses its induction hypothesis in some arm:
+/// the step is the tag's case tree applied to `cs` and `ih`
+/// (`wf::build_elim_wf`), each leaf `λ cs' ih'. body`, and a recursive call
+/// is `ih'` applied at a child's index. A step of any other shape counts as
+/// recursive.
+fn wf_step_recurses(step: &Term) -> bool {
+    fn tree(t: &Term) -> bool {
+        match t {
+            Term::Case { case_l, case_r, .. } => tree(case_l) || tree(case_r),
+            Term::Lam { body, .. } => match &**body {
+                Term::Lam { body, .. } => body.unshift_local(1).is_none(),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+    tree(crate::spelling::app_spine(step).0)
+}
+
+/// A `Wf` arm's induction hypotheses, scoped at the arm's context length:
+/// one `(ih, its type, its level)` per recursive field.
+pub(crate) type ArmIhs = (usize, Vec<(Term, Type, Level)>);
+
+/// Hand a `Wf` arm's induction hypotheses (`children`, as the arm's guard
+/// holds them: child, ih, its type, its level) to the leaf that is the
+/// arm's body, when a tactic's split is being recorded. Read by
+/// [`Elaborator::host_leaf`] at a leaf in a context of the same length.
+pub(crate) fn note_arm_ihs(elab: &Elaborator, depth: usize, children: &[(Rc<Term>, Rc<Term>, Type, Level)]) {
+    let Some(state) = elab.scope.host_leaves.borrow().clone() else { return };
+    if let Leaves::Record { pending, .. } = &mut *state.borrow_mut() {
+        *pending = Some((depth, children.iter().map(|(_, ih, ty, l)| ((**ih).clone(), ty.clone(), l.clone())).collect()));
+    }
 }
 
 const LEAF: &str = "\0host-leaf-";
@@ -2199,6 +2323,37 @@ impl Run {
     }
 
     /// A new hole.
+    /// What [`Run::drop_holes_since`] compares against: the world and how
+    /// many handles, scopes and splits there were.
+    fn hole_mark(&self) -> (usize, usize, usize, usize) {
+        (self.holes.len(), self.held.len(), self.scopes.len(), self.splits.len())
+    }
+
+    /// Forget the holes made since `mark` when nothing made since can see
+    /// them: no handle, scope or split was issued after it and no solution
+    /// on the trail is one of theirs (the caller restored first). A read
+    /// the host makes for itself and then throws away (a fact `Arith`
+    /// reifies, whose `Blank`s become holes) otherwise leaves its holes in
+    /// the world for good, and every later substitution over the world pays
+    /// for them: a `grind` that asks `omega` a few dozen times grew the world
+    /// by hundreds of holes a call and spent seconds on each.
+    fn drop_holes_since(&mut self, mark: (usize, usize, usize, usize)) {
+        let (n, held, scopes, splits) = mark;
+        if self.holes.len() <= n
+            || (self.held.len(), self.scopes.len(), self.splits.len()) != (held, scopes, splits)
+            || self.trail.iter().any(|&j| j >= n)
+        {
+            return;
+        }
+        self.readings.retain(|_, r| r.world <= n);
+        for hole in self.holes.drain(n..) {
+            if hole.sol.is_none() {
+                self.unsolved_holes -= 1;
+            }
+        }
+        *self.substs.get_mut() = HoleSubsts::default();
+    }
+
     fn add_hole(&mut self, hole: Hole) {
         if hole.sol.is_none() {
             self.unsolved_holes += 1;
@@ -2685,9 +2840,13 @@ impl Host<'_> {
         run.issue(0, Held::Type(goal.clone(), lvl.clone()));
         run.issue_quoted(quoted);
         self.issue_lets(cx, &mut run);
-        match self.drive(&mut run, speaker) {
+        // Restarts off for the run (`GoalArena::without_restarts`): a slot
+        // the tactic's deciders cannot have is inlined, so the declaration
+        // is not elaborated again, tactic and all, for want of one.
+        let arena = &self.attempt.goal_arena;
+        match arena.without_restarts(|| self.drive(&mut run, speaker)) {
             Ok(Ended::Result(e)) => {
-                let proof = match self.finish(&mut run, &e, cx, goal, lvl) {
+                let proof = match arena.without_restarts(|| self.finish(&mut run, &e, cx, goal, lvl)) {
                     Ok(proof) => proof,
                     Err(msg) => {
                         return match run.surface_error.take() {
@@ -2718,13 +2877,15 @@ impl Host<'_> {
         let span = run.span;
         let what = if run.generator { "generator" } else { "tactic" };
         let budget = if run.generator { GENERATOR_REQUEST_BUDGET } else { REQUEST_BUDGET };
-        let mut step = speaker.start();
+        let mut profile = TacticProfile::from_env(span);
+        let mut step = profile.time_eval(|| speaker.start());
         for answered in 0..budget {
             let request = match step {
                 Err(msg) => return Err(format!("{msg}, after {answered} requests")),
                 Ok(Step::Done(e)) => return Ok(Ended::Result(e)),
                 Ok(Step::Ask(request)) => request,
             };
+            let asked = profile.start(&request);
             let answer = match request {
                 Request::Goal if run.generator => {
                     return Err("a generator has no goal: `focus` a tactic on a statement it built".into());
@@ -2766,6 +2927,7 @@ impl Host<'_> {
                 Request::Synth(h) => Answer::Handle(refusable(self.synth_request(run, h, span))?),
                 Request::Arith(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Omega, span))?),
                 Request::RingEq(h, facts) => Answer::Handle(refusable(self.arith_request(run, h, &facts, Decider::Ring, span))?),
+                Request::Congruence(h, facts) => Answer::Handle(refusable(self.congruence_request(run, h, &facts, span))?),
                 Request::Spine(h) => Answer::Spine(refusable(self.spine_request(run, h))?),
                 Request::Fields(e) => Answer::Fields(refusable(self.fields_request(run, &e))?),
                 Request::Inj(e, k) => Answer::Handle(refusable(self.inj_request(run, &e, k, span))?),
@@ -2788,7 +2950,8 @@ impl Host<'_> {
                 Request::Publish(decls) if run.generator => return Ok(Ended::Published(decls)),
                 Request::Publish(_) => return Err("only `generate` publishes declarations; a tactic cannot".into()),
             };
-            step = speaker.resume(answer);
+            profile.answered(asked);
+            step = profile.time_eval(|| speaker.resume(answer));
         }
         Err(format!("the {what} made more than {budget} requests without finishing"))
     }
@@ -3540,9 +3703,26 @@ impl Host<'_> {
             let r = self.reify(run, x, at).inspect_err(|_| run.restore(mark))?;
             let pat = run.committed_tm(&run.partial_tm(&r.term)).ok_or_else(unsolved)?;
             let dom = Rc::new(run.committed_ty(&run.partial_ty(&r.ty)).ok_or_else(unsolved)?);
+            // A field read of a local whose payload the term holds whole
+            // (`inr(x)` where the pattern is `fst(snd(x))`, a split having
+            // handed the constructor's payload over as one binder): the
+            // payload is read η-expanded first, its field spelled as the
+            // pattern, so the occurrence is there to abstract.
+            let mut wrapped = Type::El { level: level.clone(), tm: Rc::new(term.clone()) };
+            let mut ty = ty;
+            if let Some(k) = projection_root(&pat)
+                && let Ok(cx) = run.cx(at)
+                && let Some(entry) = cx.gamma.entries.get(cx.gamma.len() - 1 - k as usize)
+            {
+                let xty = crate::inductive::decoded(&entry.ty.shift_local(k + 1)).into_owned();
+                if matches!(xty, Type::Sigma { .. }) {
+                    let payloads = [(k, xty)];
+                    wrapped = eta_payloads(&wrapped, &payloads, std::slice::from_ref(&pat));
+                    ty = eta_payloads(&ty, &payloads, std::slice::from_ref(&pat));
+                }
+            }
             // No occurrence is the constant function, as for a local `h`
             // does not mention.
-            let wrapped = Type::El { level: level.clone(), tm: Rc::new(term.clone()) };
             let body = match wrapped.abstract_local(&pat) {
                 Some(Type::El { tm, .. }) => (*tm).clone(),
                 Some(_) => unreachable!("abstraction keeps the wrapper"),
@@ -4289,8 +4469,10 @@ impl Host<'_> {
                 continue;
             }
             let mark = run.trail.len();
+            let holes = run.hole_mark();
             let reified = self.reify(run, fact, at).ok().and_then(|r| Some((run.committed_tm(&r.term)?, run.committed_ty(&r.ty)?, r.level)));
             run.restore(mark);
+            run.drop_holes_since(holes);
             let Some((term, fty, flevel)) = reified else { continue };
             let fits = match decider {
                 Decider::Omega => crate::omega_cert::integral_sides(self, &cx, &fty).is_some(),
@@ -4398,9 +4580,35 @@ impl Host<'_> {
                     let r = run.issue_now(at, Held::Term((*rhs).clone(), (*carrier).clone(), level));
                     HeadView::Eq(l, r)
                 }
+                Type::El { tm, .. } => self.view_partial_code(run, at, &tm).unwrap_or(HeadView::Other),
                 _ => HeadView::Other,
             },
         })
+    }
+
+    /// A partial type spelled as a declaration's type code applied to its
+    /// type arguments, `El(And#tycode_fn A B)` with a hole in `A`, as that
+    /// declaration on its arguments, each issued in the current world. Its
+    /// structure alone is read: only a declaration without value parameters
+    /// or an index, applied to all of its parameters, is recognised.
+    fn view_partial_code(&self, run: &mut Run, at: usize, tm: &Term) -> Option<HeadView> {
+        let (crate::gendefs::GenDef::TyCodeFn(tag), args) = self.gen_app_of(tm)? else { return None };
+        let ind = self.types.by_tag(tag)?.clone();
+        if !ind.valparams.is_empty() || ind.index.is_some() || args.len() != ind.params.len() {
+            return None;
+        }
+        // The parameters' levels, from the code function's own type: a
+        // committed constant, `Ty(l₁) → … → Ty(l)`.
+        let code = self.gen_ref(crate::gendefs::GenDef::TyCodeFn(tag))?;
+        let (mut cty, _) = self.kernel_type(run, at, &code)?;
+        let mut handles = Vec::with_capacity(args.len());
+        for a in &args {
+            let Type::Pi { dom, cod, .. } = cty else { return None };
+            let Type::Ty(l) = &*dom else { return None };
+            handles.push(run.issue_now(at, Held::Type(Type::El { level: l.clone(), tm: Rc::clone(a) }, l.clone())));
+            cty = (*cod).clone();
+        }
+        Some(HeadView::Global(run.global_ref(GlobalKey::Type(ind.tag)), ind.name.clone(), handles))
     }
 
     fn view_type(&self, run: &mut Run, at: usize, ty: &Type, level: &Level) -> HeadView {
@@ -4556,6 +4764,23 @@ impl Host<'_> {
         Some(HeadView::Field(payload, idx.to_string(), Vec::new()))
     }
 
+    /// Does the diagnostics' reading of `t` name a call (`is_empty(xs)`),
+    /// as written or once its head β-redexes contract?
+    fn names_a_call(&self, run: &Run, at: usize, t: &Term) -> bool {
+        let cx = &run.scopes[at].cx;
+        let mut t = std::borrow::Cow::Borrowed(t);
+        for _ in 0..8 {
+            if self.view_call(cx, &t).is_some() {
+                return true;
+            }
+            match crate::spelling::beta_head(&t) {
+                Some(r) => t = std::borrow::Cow::Owned(r),
+                None => return false,
+            }
+        }
+        false
+    }
+
     fn view_term(&self, run: &mut Run, at: usize, t: &Term) -> HeadView {
         // A type held as a term, `¬(a = b)`'s argument: the code of an
         // equation or a function type is shown as the type it decodes to.
@@ -4584,11 +4809,24 @@ impl Host<'_> {
         // type, as a codata observation's is) is stuck on the same scrutinee.
         let mut base = crate::goal_combinators::head_match(t);
         while let Term::AppAt { fun, .. } = base
-            && matches!(crate::goal_combinators::head_match(fun), Term::Case { .. } | Term::AppAt { .. })
+            && matches!(crate::goal_combinators::head_match(fun), Term::Case { .. } | Term::ElimNat { .. } | Term::AppAt { .. })
         {
             base = crate::goal_combinators::head_match(fun);
         }
-        if let Term::Case { scrut, .. } | Term::ElimNat { scrut, .. } = base {
+        // A `match` on a recursive inductive is its eliminator (`elim_Wf`):
+        // one whose arms never use their induction hypothesis is a case
+        // split stuck on its scrutinee as a `Case` is, and `Cases` splits it
+        // (`match trs { Nil => …, Cons(_, _) => … }`). One that recurses is a
+        // recursive function's body at a neutral argument (`size(l)`), not a
+        // case split to invert: unrolling it is induction's job, so it stays
+        // a call. A term the diagnostics read as a named call (`is_empty(xs)`)
+        // is that call, as it was before `Cases` split recursive types.
+        let stuck = match base {
+            Term::Case { scrut, .. } | Term::ElimNat { scrut, .. } => Some(scrut),
+            Term::ElimWf { scrut, step, .. } if !wf_step_recurses(step) && !self.names_a_call(run, at, t) => Some(scrut),
+            _ => None,
+        };
+        if let Some(scrut) = stuck {
             return match self.kernel_type(run, at, scrut) {
                 Some((ty, level)) => HeadView::Match(run.issue_shared(at, scrut, ty, level)),
                 None => HeadView::Other,
@@ -4654,10 +4892,33 @@ impl Host<'_> {
         let (at, held) = run.held(h)?;
         let gamma = run.cx(at)?.gamma;
         let reduced = match held {
-            Held::Type(t, l) => {
-                let t = run.committed_ty(&t).ok_or_else(unsolved)?;
-                Held::Type(self.goal_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?, l)
-            }
+            // A type that mentions a hole (`P(?w)`, an `Exists` witness's
+            // statement) is reduced by β and ι alone, with no definition
+            // unfolded: the hole is a variable to that reducer, which never
+            // reads Ψ, so it stays where it is, solved or not, and the
+            // result is in the world the handle is issued in
+            // (docs/tactics/blackboard-solvers-design.md §3.3). A local's
+            // type must still mention none.
+            Held::Type(t, l) => match run.committed_ty(&t) {
+                // A record or inductive the reduction exposed comes back as
+                // its declaration spells it (`Exists<A>(P)`, not the `Σ` it
+                // lowers to), so a `View` of it still names it (wall 1 of
+                // docs/tactics/blackboard-solvers-design.md §3.3).
+                Some(t) => {
+                    let w = self.goal_oracle().whnf_type(&gamma, &t).map_err(out_of_fuel)?;
+                    let w = run.cx(at).ok().and_then(|cx| GeneratedDefs(self).respell_ty(&cx, &w)).unwrap_or(w);
+                    Held::Type(crate::spelling::contract_projections_ty(&w), l)
+                }
+                None => {
+                    // β and ι only: a definition the type's head reaches
+                    // stays a reference (`And<…>`, not the `Σ` it lowers to),
+                    // since a type with a hole has no spelling to read back.
+                    let r = heather_kernel::reduce::whnf_type(&t, &gamma, self.policy.fuel).map_err(out_of_fuel)?;
+                    let r = crate::spelling::contract_projections_ty(&r);
+                    // In the current world, holes and all.
+                    return Ok(run.issue_in(at, run.world(), Held::Type(r, l)));
+                }
+            },
             Held::Term(t, ty, l) => {
                 let (t, ty) = (run.committed_tm(&t).ok_or_else(unsolved)?, run.committed_ty(&ty).ok_or_else(unsolved)?);
                 // Projections of a reduct's pairs are read off, as `inj` and
@@ -5201,7 +5462,7 @@ impl Host<'_> {
             let mut runs = Vec::with_capacity(2);
             for placeholder in [Term::Zero, Term::Succ(Rc::new(Term::Zero))] {
                 let (built, leaves) =
-                    self.probe(|| self.build(&cx, &skeleton, &ty, &lvl, Leaves::Record { placeholder, seen: vec![None; n] }, span));
+                    self.probe(|| self.build(&cx, &skeleton, &ty, &lvl, Leaves::Record { placeholder, fixed: Vec::new(), seen: vec![None; n], pending: None, ihs: vec![Vec::new(); n] }, span));
                 built.map_err(|e| Fault::Ill(format!("`{}`: {}", ctor.name, elab_message(e))))?;
                 let Leaves::Record { seen, .. } = leaves else { unreachable!("a recording run stays one") };
                 runs.push(seen);
@@ -5217,7 +5478,15 @@ impl Host<'_> {
                     _ => return Err(Fault::Ill(format!("a field of `{}` was never elaborated", ctor.name))),
                 }
             }
-            let function = match fields.iter().cloned().collect::<Option<Vec<_>>>() {
+            // The field types as a telescope, each under the fields before
+            // it: read off the placeholder runs where no field mentions an
+            // earlier one, and one field at a time where some does (a
+            // dependent record's witnesses before the proofs about them).
+            let telescope = match fields.iter().cloned().collect::<Option<Vec<_>>>() {
+                Some(tys) => Some(tys.into_iter().enumerate().map(|(j, (t, l))| (t.shift_local(j as u32), l)).collect::<Vec<_>>()),
+                None => self.ctor_telescope(&cx, &skeleton, &ty, &lvl, n, span),
+            };
+            let function = match telescope {
                 Some(tys) => Some(self.ctor_function(run, s, &cx, &skeleton, &ty, &lvl, &tys).map_err(|e| {
                     Fault::Ill(format!("`{}` as a function: {e}", ctor.name))
                 })?),
@@ -5233,15 +5502,53 @@ impl Host<'_> {
         Ok(out)
     }
 
-    /// A constructor as the function `λ x̄. C(x̄)` of its fields, whose types
-    /// `tys` mention no earlier field, issued at scope `s`.
+    /// A constructor's field types as a telescope over `cx`, field `j`'s
+    /// type under the fields before it: the skeleton elaborated `n` times,
+    /// its first `j` leaves the telescope's locals and the rest
+    /// placeholders, reading leaf `j`'s statement. Two placeholders must
+    /// give it alike, as [`Self::split`] asks: a field's type may mention
+    /// earlier fields only. `None` where a run fails or they differ.
+    fn ctor_telescope(&self, cx: &Cx, skeleton: &Skeleton, ty: &Type, lvl: &Level, n: usize, span: Span) -> Option<Vec<(Type, Level)>> {
+        let mut inner = cx.clone();
+        let mut tele = Vec::with_capacity(n);
+        for j in 0..n {
+            let depth = inner.gamma.len();
+            let fixed: Vec<(Term, usize)> = (0..j).map(|i| (Term::Var(LocalVar((j - 1 - i) as u32)), depth)).collect();
+            let goal = ty.shift_local(j as u32);
+            let mut got: Option<(Type, Level)> = None;
+            for placeholder in [Term::Zero, Term::Succ(Rc::new(Term::Zero))] {
+                let leaves = Leaves::Record { placeholder, fixed: fixed.clone(), seen: vec![None; n], pending: None, ihs: vec![Vec::new(); n] };
+                let (built, leaves) = self.probe(|| self.build(&inner, skeleton, &goal, lvl, leaves, span));
+                built.ok()?;
+                let Leaves::Record { mut seen, .. } = leaves else { unreachable!("a recording run stays one") };
+                let (scx, sty, sl) = seen.get_mut(j)?.take()?;
+                if scx.gamma != inner.gamma {
+                    return None;
+                }
+                match &got {
+                    None => got = Some((sty, sl)),
+                    Some((t, _)) if *t == sty => {}
+                    Some(_) => return None,
+                }
+            }
+            let (t, l) = got?;
+            let name = crate::goal_combinators::fresh(self, &inner, format!("x{j}"));
+            inner.push(name, t.clone(), l.clone());
+            tele.push((t, l));
+        }
+        Some(tele)
+    }
+
+    /// A constructor as the function `λ x̄. C(x̄)` of its fields, `tys` its
+    /// field types as a telescope (field `j`'s under the `j` before it),
+    /// issued at scope `s`.
     #[allow(clippy::too_many_arguments)]
     fn ctor_function(&self, run: &mut Run, s: usize, cx: &Cx, skeleton: &Skeleton, ty: &Type, lvl: &Level, tys: &[(Type, Level)]) -> Result<u64, String> {
         let n = tys.len();
         let mut inner = cx.clone();
         for (j, (t, l)) in tys.iter().enumerate() {
             let name = crate::goal_combinators::fresh(self, &inner, format!("x{j}"));
-            inner.push(name, t.shift_local(j as u32), l.clone());
+            inner.push(name, t.clone(), l.clone());
         }
         let len = inner.gamma.len();
         let fills = (0..n).map(|j| (Term::Var(LocalVar((n - 1 - j) as u32)), len)).collect();
@@ -5255,8 +5562,8 @@ impl Host<'_> {
         };
         let mut fty = ty.shift_local(n as u32);
         let mut level = lvl.clone();
-        for (j, (t, l)) in tys.iter().enumerate().rev() {
-            let dom = Rc::new(t.shift_local(j as u32));
+        for (t, l) in tys.iter().rev() {
+            let dom = Rc::new(t.clone());
             term = Term::Lam { dom_level: l.clone(), cod_level: level.clone(), dom: Rc::clone(&dom), body: Rc::new(term) };
             fty = Type::Pi { dom_level: l.clone(), cod_level: level.clone(), dom, cod: Rc::new(fty) };
             level = Level::max(l.clone(), level);
@@ -5307,15 +5614,24 @@ impl Host<'_> {
         let Some(ind) = self.inductive_of(&cx, &ty) else {
             return Err(Fault::Ill(format!("its type `{}` is not an inductive type", self.display_type(&cx, &ty))));
         };
-        if !ind.flat() || ind.index.is_some() {
+        if ind.codata || ind.infinitary() || ind.index.is_some() {
             return Err(Fault::Ill(format!(
-                "`{}` has a recursive field or an index, and `Cases` splits only types without either",
+                "`{}` is codata, has a function-typed recursive field, or has an index, and `Cases` splits only types without any",
                 ind.name
             )));
         }
         let goal_ty = crate::inductive::decoded(&goal_ty).into_owned();
-        if plain && goal_ty.abstract_local_with_all(&[(scrut.clone(), Term::Var(LocalVar(0)))]).is_some() {
-            return Err(Fault::Ill("`Branches` splits only a goal that does not mention its scrutinee: `Cases` splits the rest".into()));
+        // A plain `match` on a local abstracts it out of the goal exactly:
+        // structural induction, each recursive field's hypothesis handed
+        // to its branch beside the fields. On any other term it would lose
+        // what the goal says of it.
+        if plain
+            && !matches!(scrut, Term::Var(_))
+            && goal_ty.abstract_local_with_all(&[(scrut.clone(), Term::Var(LocalVar(0)))]).is_some()
+        {
+            return Err(Fault::Ill(
+                "`Branches` splits only a goal that does not mention its scrutinee, or one on a local: `Cases` splits the rest".into(),
+            ));
         }
         let mut pairs = Vec::new();
         // Each side searched under its own budget: a side whose calls unfold
@@ -5417,13 +5733,22 @@ impl Host<'_> {
     fn split(&self, run: &mut Run, at: usize, goal: Type, lvl: Level, skeleton: Skeleton, n: usize) -> Result<SplitView, Fault> {
         let cx = run.cx(at)?;
         let mut runs = Vec::with_capacity(2);
+        let mut arm_ihs = Vec::new();
         for placeholder in [Term::Zero, Term::Succ(Rc::new(Term::Zero))] {
             let (built, leaves) =
-                self.probe(|| self.build(&cx, &skeleton, &goal, &lvl, Leaves::Record { placeholder, seen: vec![None; n] }, run.span));
+                self.probe(|| self.build(&cx, &skeleton, &goal, &lvl, Leaves::Record { placeholder, fixed: Vec::new(), seen: vec![None; n], pending: None, ihs: vec![Vec::new(); n] }, run.span));
             built.map_err(|e| Fault::Ill(elab_message(e)))?;
-            let Leaves::Record { seen, .. } = leaves else { unreachable!("a recording run stays one") };
+            let Leaves::Record { seen, ihs, .. } = leaves else { unreachable!("a recording run stays one") };
             let seen: Option<Vec<_>> = seen.into_iter().collect();
             runs.push(seen.ok_or_else(|| Fault::Ill("a branch of the split was never elaborated".into()))?);
+            arm_ihs = ihs;
+        }
+        // Only a plain `match` hands its branches the induction hypotheses
+        // (`Branches` on a local, design §2.3): a convoy's ih is of the
+        // goal with the equation in front, at a child the equation is not
+        // about.
+        if !matches!(skeleton, Skeleton::Branches { .. }) {
+            arm_ihs = vec![Vec::new(); n];
         }
         let (second, first) = (runs.pop().expect("two runs"), runs.pop().expect("two runs"));
         if first.iter().zip(&second).any(|(a, b)| a.0.gamma != b.0.gamma || a.1 != b.1) {
@@ -5433,7 +5758,7 @@ impl Host<'_> {
         let base_aliases = cx.aliases.len();
         let mut branches = Vec::with_capacity(n);
         let mut views = Vec::with_capacity(n);
-        for (bcx, ty, level) in first {
+        for (k, (bcx, ty, level)) in first.into_iter().enumerate() {
             if bcx.gamma.len() < base {
                 return Err(Fault::Protocol("a branch's context does not extend the goal's".into()));
             }
@@ -5447,6 +5772,13 @@ impl Host<'_> {
                 locals.push(id);
                 let entry = bcx.gamma.entries.get(p).expect("a context entry below its length");
                 let name = bcx.names.get(p).map(str::to_string).unwrap_or_else(|| "_".to_string());
+                // The lowering's own binders (`#scrut`, a `Wf` step's `#a`,
+                // `#cs`, `#ih`) are in the branch's context but not shown:
+                // their types are the encoding's, which no solver reads, and
+                // what they carry is the branch's fields and hypotheses.
+                if name.starts_with('#') {
+                    continue;
+                }
                 shown.push((id, name, entry.ty.shift_local((len - p) as u32), entry.level.clone()));
             }
             // The arm's field aliases, each shifted from the depth it was
@@ -5461,10 +5793,18 @@ impl Host<'_> {
             run.scopes.push(Scope { parent: Some(at), cx: bcx, world: 0, locals });
             let locals = shown
                 .into_iter()
-                .map(|(id, name, ty, level)| LocalView { id, name, ty: run.issue(scope, Held::Type(ty, level)) })
+                .map(|(id, name, ty, level)| LocalView { id, name, ty: run.issue(scope, Held::Type(crate::spelling::contract_projections_ty(&ty), level)) })
                 .collect();
-            let fields = fields.into_iter().map(|(t, ty, level)| run.issue(scope, Held::Term(t, ty, level))).collect();
-            let goal = run.issue(scope, Held::Type(ty, level));
+            let ihs: Vec<_> = arm_ihs.get(k).cloned().unwrap_or_default();
+            let fields = fields
+                .into_iter()
+                .chain(ihs.into_iter().map(|(t, ty, level)| {
+                    let t = (*crate::spelling::contract_projections(&Rc::new(t))).clone();
+                    (t, crate::inductive::decoded(&ty).into_owned(), level)
+                }))
+                .map(|(t, ty, level)| run.issue(scope, Held::Term(t, ty, level)))
+                .collect();
+            let goal = run.issue(scope, Held::Type(crate::spelling::contract_projections_ty(&ty), level));
             branches.push((scope, goal));
             views.push(BranchView { locals, goal, fields });
         }
@@ -5516,12 +5856,23 @@ impl Host<'_> {
         };
         let mut leaves = state.borrow_mut();
         match &mut *leaves {
-            Leaves::Record { placeholder, seen } => {
+            Leaves::Record { placeholder, fixed, seen, pending, ihs } => {
                 if seen.len() <= k {
                     seen.resize(k + 1, None);
                 }
+                if ihs.len() <= k {
+                    ihs.resize(k + 1, Vec::new());
+                }
                 seen[k] = Some((cx.clone(), expected.clone(), lvl.clone()));
-                Ok(placeholder.clone())
+                ihs[k] = match pending.take() {
+                    Some((depth, found)) if depth == cx.gamma.len() => found,
+                    _ => Vec::new(),
+                };
+                match fixed.get(k) {
+                    Some((t, n)) if *n == cx.gamma.len() => Ok(t.clone()),
+                    Some(_) => err("a constructor's field was elaborated in another context than its telescope", span),
+                    None => Ok(placeholder.clone()),
+                }
             }
             Leaves::Fill(proofs) => match proofs.get(k) {
                 Some((t, n)) if *n == cx.gamma.len() => Ok(t.clone()),
@@ -6481,4 +6832,99 @@ fn no_body_why(world: &GlobalCtx, abs: usize) -> &'static str {
     } else {
         "a theorem's proof is not kept, and an axiom has none"
     }
+}
+
+/// A projection chain out of a local, its annotations dropped: two
+/// spellings of one field read compare equal through it.
+fn bare_projections(t: &Term) -> Option<Term> {
+    match t {
+        Term::Var(_) => Some(t.clone()),
+        Term::Fst { pair, .. } | Term::FstAt { pair } => Some(Term::FstAt { pair: Rc::new(bare_projections(pair)?) }),
+        Term::Snd { pair, .. } | Term::SndAt { pair } => Some(Term::SndAt { pair: Rc::new(bare_projections(pair)?) }),
+        _ => None,
+    }
+}
+
+/// The local a projection chain reads, by its index.
+fn projection_root(t: &Term) -> Option<u32> {
+    match t {
+        Term::Var(LocalVar(i)) => Some(*i),
+        _ => projection_root(crate::spelling::proj_of(t)?.1),
+    }
+}
+
+/// A projection chain out of local `from`, re-rooted at local `0`; `None`
+/// for any other term.
+fn rebase(t: &Term, from: u32) -> Option<Term> {
+    let re = |p: &Rc<Term>| rebase(p, from).map(Rc::new);
+    Some(match t {
+        Term::Var(LocalVar(i)) if *i == from => Term::Var(LocalVar(0)),
+        Term::Fst { fst_level, snd_level, fst_ty, snd_ty, pair } => Term::Fst {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst_ty: Rc::clone(fst_ty),
+            snd_ty: Rc::clone(snd_ty),
+            pair: re(pair)?,
+        },
+        Term::Snd { fst_level, snd_level, fst_ty, snd_ty, pair } => Term::Snd {
+            fst_level: fst_level.clone(),
+            snd_level: snd_level.clone(),
+            fst_ty: Rc::clone(fst_ty),
+            snd_ty: Rc::clone(snd_ty),
+            pair: re(pair)?,
+        },
+        Term::FstAt { pair } => Term::FstAt { pair: re(pair)? },
+        Term::SndAt { pair } => Term::SndAt { pair: re(pair)? },
+        _ => return None,
+    })
+}
+
+/// `x`'s η-expansion along its Σ spine at type `ty` (both scoped in the
+/// same context): a pair of its first projection and its second, the
+/// second again expanded where its own type is a Σ. A constructor's
+/// payload, `Σ(tag, Σ(field₁, … Unit))`, reads as its fields; a field is
+/// left whole, even one of a record type, and spelled as the arm's own
+/// field read where `reads` has one.
+fn eta_pair(x: &Term, ty: &Type, reads: &[(Term, Term)], fuel: u32) -> Term {
+    match ty {
+        Type::Sigma { snd, .. } if fuel > 0 => {
+            let a = Term::FstAt { pair: Rc::new(x.clone()) };
+            let b = Term::SndAt { pair: Rc::new(x.clone()) };
+            let snd_ty = crate::inductive::decoded(&snd.inst_top(0, &a)).into_owned();
+            let field = bare_projections(&a)
+                .and_then(|bare| reads.iter().find(|(r, _)| *r == bare).map(|(_, t)| t.clone()))
+                .unwrap_or(a);
+            Term::PairAt { ty: Some(Rc::new(ty.clone())), fst: Rc::new(field), snd: Rc::new(eta_pair(&b, &snd_ty, reads, fuel - 1)) }
+        }
+        _ => x.clone(),
+    }
+}
+
+/// `ty` with each payload binder (its index and Σ type, scoped where `ty`
+/// is) read η-expanded wherever it occurs whole, and the projections that
+/// leaves contracted: `Some(x)`, `inr(x)`, becomes `inr(pair(srefl,
+/// pair(v, ⟨⟩)))`, `Some(v)` with `v` the arm's field read, which a later
+/// split can rewrite. The kernel's Σ-η makes the two convertible.
+fn eta_payloads(ty: &Type, payloads: &[(u32, Type)], reads: &[Term]) -> Type {
+    let mut out = ty.clone();
+    for (k, pty) in payloads {
+        let x = Term::Var(LocalVar(*k));
+        if !out.mentions_local(&x) {
+            continue;
+        }
+        // Under the abstraction's binder `z`, the field reads of `x` are
+        // read of `z`.
+        let z_reads: Vec<(Term, Term)> = reads
+            .iter()
+            .filter_map(|r| {
+                let abs = rebase(&r.shift_local(1), *k + 1)?;
+                Some((bare_projections(&abs)?, abs))
+            })
+            .collect();
+        let rep = eta_pair(&Term::Var(LocalVar(0)), &pty.shift_local(1), &z_reads, 32);
+        if let Some(abs) = out.abstract_local_with(&x, &rep) {
+            out = abs.inst_top(0, &x);
+        }
+    }
+    crate::spelling::contract_projections_ty(&out)
 }

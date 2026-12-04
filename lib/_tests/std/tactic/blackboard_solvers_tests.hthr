@@ -281,7 +281,8 @@ theorem inj_left_inv_reversed<A, B>(
 }
 
 // ===========================================================================
-// 8. `induct_grind`: structural induction over `Nat` and `List<A>`
+// 8. `induct_grind`: structural induction over `Nat`, `List<A>` and a
+// recursive AST
 
 fn rev_acc_test<A>(xs, acc: List<A>) → List<A> {
     match xs {
@@ -311,8 +312,88 @@ theorem induct_rev_acc_len<A>(xs, acc: List<A>): rev_acc_test(xs, acc).len() = x
     by induct_grind()
 }
 
+// Structural induction over a recursive AST: `Cases` splits any recursive,
+// non-indexed inductive, and each recursive field brings its hypothesis.
+
+inductive Ex { Lit(n: Nat), Neg(e: Ex), Add(a: Ex, b: Ex) }
+
+fn Ex::mirror(e: Ex) → Ex {
+    match e {
+        Lit(n) => Lit(n),
+        Neg(x) => Neg(x.mirror()),
+        Add(a, b) => Add(b.mirror(), a.mirror()),
+    }
+}
+
+fn Ex::size(e: Ex) → Nat {
+    match e {
+        Lit(_) => 1,
+        Neg(x) => x.size() + 1,
+        Add(a, b) => a.size() + b.size() + 1,
+    }
+}
+
+fn Ex::copy(e: Ex) → Ex {
+    match e {
+        Lit(n) => Lit(n),
+        Neg(x) => Neg(x.copy()),
+        Add(a, b) => Add(a.copy(), b.copy()),
+    }
+}
+
+theorem induct_ex_copy(e: Ex): e.copy() = e {
+    by induct_grind()
+}
+
+theorem induct_ex_size_pos(e: Ex): 0 < e.size() {
+    by induct_grind()
+}
+
+theorem induct_ex_mirror_size(e: Ex): e.mirror().size() = e.size() {
+    by induct_grind()
+}
+
 // ===========================================================================
-// 9. Negative refusal control: `push_inv` pinpoints ONLY the failing field!
+// 9. Witnesses as holes: `Exists` and dependent records whose proof fields
+// mention their data fields get a hole per witness, solved by matching the
+// fields' equations against the context.
+
+theorem exists_witness_from_context(f: Nat → Option<Nat>, a, y: Nat, h: f(a) = Some(y)):
+    Exists<Nat>(λ x => (f(a) = Some(x)) ∧ (x = y))
+{
+    by cs_grind()
+}
+
+// The witness is the payload a split of the hypothesis's `match` names.
+theorem exists_witness_from_match(f, g: Nat → Option<Nat>, a, z: Nat,
+    h: (match f(a) { None => None, Some(x) => g(x) }) = Some(z)):
+    Exists<Nat>(λ x => (f(a) = Some(x)) ∧ (g(x) = Some(z)))
+{
+    by cs_grind()
+}
+
+// Two witnesses, the second's equation mentioning the first.
+record Chain(f, g: Nat → Option<Nat>, a: Nat) {
+    u: Nat,
+    v: Nat,
+    hu: f(a) = Some(u),
+    hv: g(u) = Some(v),
+}
+
+theorem chain_from_context(f, g: Nat → Option<Nat>, a, b, c: Nat, h1: f(a) = Some(b), h2: g(b) = Some(c)): Chain(f, g, a) {
+    by cs_grind()
+}
+
+fn chain_step(f, g: Nat → Option<Nat>, a: Nat) → Option<Nat> {
+    match f(a) { None => None, Some(u) => g(u) }
+}
+
+theorem chain_from_step(f, g: Nat → Option<Nat>, a, c: Nat, h: chain_step(f, g, a) = Some(c)): Chain(f, g, a) {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 10. Negative refusal control: `push_inv` pinpoints ONLY the failing field!
 
 record BadInv(a, b: Nat) {
     first_ok: a = a,

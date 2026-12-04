@@ -328,16 +328,7 @@ theorem env_get_set_same(tys: Nat → Type, e: Env(tys), x: Var, f: Dyn(tys) →
 theorem env_get_set_other(tys: Nat → Type, e: Env(tys), x, y: Var, f: Dyn(tys) → Dyn(tys), ne: ¬(x = y)):
     Env::get(tys, Env::set(tys, e, x, f), y) = Env::get(tys, e, y)
 {
-    match x as λ x0 => ¬(x0 = y) → Env::get(tys, Env::set(tys, e, x0, f), y) = Env::get(tys, e, y) {
-        Arg(i) => match y as λ y0 => ¬(Arg(i) = y0) → Env::get(tys, Env::set(tys, e, Arg(i), f), y0) = Env::get(tys, e, y0) {
-            Arg(k) => λ n0 => cong_fn(λ o => o.unwrap_or(Dyn::none(tys)), list_update_nth_other(e.args, f, i, k, λ eq => n0(cong_fn(λ n => Arg(n), eq)))),
-            Loc(_) => λ _ => refl,
-        },
-        Loc(i) => match y as λ y0 => ¬(Loc(i) = y0) → Env::get(tys, Env::set(tys, e, Loc(i), f), y0) = Env::get(tys, e, y0) {
-            Arg(_) => λ _ => refl,
-            Loc(k) => λ n0 => cong_fn(λ o => o.unwrap_or(Dyn::none(tys)), list_update_nth_other(e.locs, f, i, k, λ eq => n0(cong_fn(λ n => Loc(n), eq)))),
-        },
-    }(ne)
+    by cs_grind()
 }
 
 theorem var_of_inj(na, nd, l1, l2: Nat, lt1: l1 < na + nd, lt2: l2 < na + nd, eq: var_of(na, nd, l1) = var_of(na, nd, l2)): l1 = l2 {
@@ -404,16 +395,7 @@ theorem renv_get_set_same(tys: Nat → Type, re: REnv(tys), x: Var, c: Cell(tys)
 theorem renv_get_set_other(tys: Nat → Type, re: REnv(tys), x, y: Var, c: Cell(tys), ne: ¬(x = y)):
     REnv::get(tys, REnv::set(tys, re, x, c), y) = REnv::get(tys, re, y)
 {
-    match x as λ x0 => ¬(x0 = y) → REnv::get(tys, REnv::set(tys, re, x0, c), y) = REnv::get(tys, re, y) {
-        Arg(i) => match y as λ y0 => ¬(Arg(i) = y0) → REnv::get(tys, REnv::set(tys, re, Arg(i), c), y0) = REnv::get(tys, re, y0) {
-            Arg(k) => λ n0 => cong_fn(λ o => o.unwrap_or(Cell::none(tys)), list_update_nth_other(re.args, λ _ => c, i, k, λ eq => n0(cong_fn(λ n => Arg(n), eq)))),
-            Loc(_) => λ _ => refl,
-        },
-        Loc(i) => match y as λ y0 => ¬(Loc(i) = y0) → REnv::get(tys, REnv::set(tys, re, Loc(i), c), y0) = REnv::get(tys, re, y0) {
-            Arg(_) => λ _ => refl,
-            Loc(k) => λ n0 => cong_fn(λ o => o.unwrap_or(Cell::none(tys)), list_update_nth_other(re.locs, λ _ => c, i, k, λ eq => n0(cong_fn(λ n => Loc(n), eq)))),
-        },
-    }(ne)
+    by cs_grind()
 }
 
 theorem renv_lvl_set_same(tys: Nat → Type, s: CSt, re: REnv(tys), ha: re.args.len() = s.na, hd: re.locs.len() = s.nd,
