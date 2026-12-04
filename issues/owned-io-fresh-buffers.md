@@ -18,3 +18,6 @@ input (a line longer than the buffer, `sort`) cannot be written.
 Wanted: `Fresh` placed against a bump allocator in the bytes level (or an
 `mmap`/`brk` system call as a world statement), with the checker's
 ownership of the fresh sequence carried to the lowering.
+
+## Related
+- [[owned-ergonomics-and-magick]]
