@@ -1375,7 +1375,14 @@ impl Checking<'_> {
                         },
                         span: e.span,
                     };
-                    return self.elab_check(cx, &intro, expected, lvl);
+                    let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
+                    if let Ok(term) = self.elab_check(cx, &intro, expected, lvl) {
+                        return Ok(term);
+                    }
+                    // Else as before: the search at the `Π` itself, then
+                    // the split of its premise.
+                    self.pass.warnings.borrow_mut().truncate(mark.0);
+                    self.attempt.goal_arena.rollback(mark.1);
                 }
                 let mark = (self.pass.warnings.borrow().len(), self.attempt.goal_arena.mark());
                 let stuck = match self.elab_measure_search(cx, expected, lvl, e.span) {

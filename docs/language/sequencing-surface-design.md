@@ -535,6 +535,62 @@ combinator, `Done` of it). `return` inside a `while` would thread a
 `ForStep` through `f::run`'s result and is not built yet (refused at parse
 time, as is any exit from a `while` with no measure).
 
+### 5.3.1 An inferred measure, and what a nested loop keeps (built 2026-12-04)
+
+`issues/loop-auto-decreases-and-monotonicity.md`; the analysis is
+`crates/syntax/src/loop_measure.rs`, probes in
+`lib/_tests/std/core/loop_auto_decreases_tests.hthr` and
+`crates/syntax/tests/loop_auto_decreases.rs`.
+
+- **Inference.** A `while` with no `decreases` whose body binds nothing is
+  given a measure where its test (or a conjunct of it, `&&` or `∧`) is
+  `a < b` and every pass that goes round raises `a` with `b` unchanged, or
+  lowers `b` with `a` unchanged: `n - i` for `while i < n` (`i := i + 1`),
+  `k` for `while 0 < k` (`k := k - 1`), `hi - lo` for `while lo < hi`. The
+  body is read as lowered: a join forks the reading per arm (up to 64
+  paths), so `lo` raised in one arm and `hi` lowered in the other is two
+  passes; a `break` owes nothing. The parser writes the measure
+  `\0auto_measure(b - a, v, bounded)`, and the loop lifter reads it at the
+  type of the moved local `v` (`Lift::inferred_measure`): `b - a` over
+  `Nat`, `(b - a).toNat()` over `Int` and over a word — there only where
+  no pass can move `v` past the other side (`bounded`: a step of 1, or a
+  nested loop that keeps the bound), since `i + 2` may wrap past `n`.
+  Where nothing fits, the loop is its carrier's as before (§18), and the
+  pure-code refusal says what was not inferred (`neither side of its `<`
+  is a local the loop assigns`, `` `i` does not rise ``, …). `<=` tests are
+  not read: the carrier's counting loops (`while n + 1 <= k`) stay
+  carrier loops, their step counts unchanged. A pure body inside a carrier
+  block that does fit is now a measured loop (it takes none of the
+  carrier's steps), and needs `import loop` there as any `while` in pure
+  code does.
+- **What a nested loop keeps.** When a measured `while` (written or
+  inferred measure) holds a nested `while` that moves a local its measure
+  reads, and only ever raises it (or only lowers it), the nested loop is
+  given the invariant `__startN <= i` (`i <= __startN`) over a snapshot `let
+  __startN: TypeOf(i) = i;` written just before it, and `i <= n` (`a <=
+  i`) where its own test is `i < n` over the same other side, it keeps
+  that bound, and the bound holds where it starts. They are invariants as
+  §22.5's: found by `bv_omega` at its entry and at each round, read after
+  it as `__heldN_k`.
+- **Spreading.** A statement form holding such a loop would join its arms
+  and hide those facts from the decrease after it; the enclosing loop's
+  body is lowered in tail position there instead (as for an exit, §15):
+  the rest of the pass copied into each arm, each arm ending in a
+  `\0next` leaf whose decrease is found with that arm's facts. A form that
+  assigns only an enclosing block's locals and holds such a loop is left
+  unjoined at its own block's close for that reason.
+- **The closer.** A lifted loop's found fact or decrease, `{ let __found: P
+  = <closer>; squash(__found) }`, now releases the squashed facts in scope
+  (`Checking::release_squashed_facts`) — the invariant's own, and an inner
+  loop's `__held` — which it had not; and the closer introduces an
+  implication's premise before searching.
+- **Not built.** On the lifted `f::run` path — a `runtime fn`'s loop with
+  facts, an `owned fn`'s — the nested loop is given the facts, but the
+  outer decrease, found by the `decreases` lowering at an unsquashed goal
+  with no `#keeps` theorems for that path, does not read them
+  (`runtime_lifted_loops_tests.hthr`, `scan_words`). A `for` nested in a
+  `while` is not followed.
+
 ### 5.4 Names
 
 The generated declarations are `f::step`, `f::State` and `f::run` when `f`
