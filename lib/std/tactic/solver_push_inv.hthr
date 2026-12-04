@@ -586,7 +586,7 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard, fresh: Bool) �
                                 }),
                             }))))
                 })));
-            let invert = intro_all(32, pre_invert_and_push(16, bb, after));
+            let invert = intro_all(32, pre_invert_and_push(8, bb, after));
             match fresh {
                 True => invert,
                 False => goal().bind(λ g => whnf_or(g.target).bind(λ w => view(w).bind(λ v => match v {
