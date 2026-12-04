@@ -1112,6 +1112,14 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
                 if matches!(&*crate::inductive::decoded(&side_ty), Type::Pi { .. } | Type::UPi { .. }) {
                     continue;
                 }
+                // A field the generated proofs could not name is left out:
+                // a record bound to a write (`s = s.put(…)` in sequenced
+                // code) states `len(put(…).bytes) = …`, which has no
+                // source spelling, and a fact that does not spell fails
+                // `bv_omega`'s whole call.
+                if elab.spell_type_source(cx, &side_ty).is_none() {
+                    continue;
+                }
                 read.push((format!("{name}.{field}"), Rc::new(side), side_ty, side_level));
             }
             read
