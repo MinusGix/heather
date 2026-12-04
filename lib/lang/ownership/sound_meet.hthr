@@ -222,39 +222,7 @@ record MeetParts(s0: CSt, y, n: Yd, s1: CSt) {
 }
 
 theorem meet_parts(s0: CSt, y, n: Yd, s1: CSt, h: CSt::meet(s0, y, n) = Some(s1)): MeetParts(s0, y, n, s1) {
-    let lo = s0.na + s0.nd;
-    have e1 = opt_and_then_some(y.st.lvls(y.outs), λ ly => n.st.lvls(n.outs).and_then(λ ln =>
-        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then(
-            CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
-                (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
-                    Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)))))), s1, h);
-    let ly = e1.witness;
-    have e2 = opt_and_then_some(n.st.lvls(n.outs), λ ln =>
-        (y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil)).then(
-            CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
-                (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
-                    Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs))))), s1, e1.proof.right);
-    let ln = e2.witness;
-    have e3 = bool_then_some(y.st.yield_objs_apart(ly, Nil) && n.st.yield_objs_apart(ln, Nil),
-        CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)).and_then(λ os =>
-            (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
-                Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)))), s1, e2.proof.right);
-    have ap = Bool::and_true_parts(y.st.yield_objs_apart(ly, Nil), n.st.yield_objs_apart(ln, Nil), e3.left);
-    have e4 = opt_and_then_some(CSt::outs(s0, meet_roles(s0, y, n, ly, ln), y, n, ly, ln, lo, Nat::max2(y.st.nobj, n.st.nobj)), λ os =>
-        (CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents)).then(
-            Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs))), s1, e3.right);
-    let os = e4.witness;
-    have e5 = bool_then_some(CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents) && CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents),
-        Some((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs)), s1, e4.proof.right);
-    have dr = Bool::and_true_parts(CSt::drops_ok(y.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents), CSt::drops_ok(n.st.views, CSt::kept(meet_roles(s0, y, n, ly, ln), y, n) ++ os.ents), e5.left);
-    MeetParts(
-        ly := ly, ln := ln, os := os,
-        h_ly := e1.proof.left, h_ln := e2.proof.left,
-        ap_y := ap.left, ap_n := ap.right,
-        h_outs := e4.proof.left,
-        drops_y := dr.left, drops_n := dr.right,
-        eq_s1 := Option::some_inj((meet_pre(s0, y, n, ly, ln, os)).push_all(os.cvs), s1, e5.right),
-    )
+    by cs_grind()
 }
 
 // ---------------------------------------------------------------------------

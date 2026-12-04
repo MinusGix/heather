@@ -543,6 +543,17 @@ fn handle_mentions_local(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
     }
 }
 
+// Does `x` occur in a side, read reduced or as written? A call's reduct can
+// hide its arguments where a view does not reach (`mirror(mirror(e))`
+// unfolded to its eliminator), and substituting `e` by a term mentioning
+// `e` would only grow the goal.
+fn mentions_either(x: Nat, reduced, written: Handle) → Tac<Bool> {
+    handle_mentions_local(24, x, reduced).bind(λ b => match b {
+        True => pure(True),
+        False => handle_mentions_local(24, x, written),
+    })
+}
+
 // The local a field read reads, through any field reads around it.
 fn field_base(fuel: Nat, h: Handle) → Tac<Option<LocalRef>> {
     match fuel {
@@ -600,7 +611,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wr).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wr, r).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(r), eq_proof, True, "substitute local equality")),
                     }),
@@ -630,7 +641,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wl).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wl, l).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(l), eq_proof, False, "substitute local equality")),
                     }),

@@ -1,9 +1,10 @@
 // Structural induction driver: `induct_on`, `induct_grind`, `induct_grind_with`
 // (docs/tactics/blackboard-solvers-design.md).
 //
-// Proves universally quantified goals over `Nat` and `List<A>` by:
+// Proves universally quantified goals over `Nat`, `List<A>`, or any other
+// recursive non-indexed inductive (`Body`, `Stmt`, an expression tree) by:
 //   1. Introducing leading `∀`/`→` binders.
-//   2. Selecting a `List<A>` or `Nat` induction variable occurring in the goal
+//   2. Selecting an induction variable of such a type occurring in the goal
 //      (prioritizing variables that directly block a `match` in the goal).
 //   3. Reverting dependent/later locals into the induction motive (and, if that
 //      fails, generalizing earlier data parameters such as state accumulators).
@@ -66,7 +67,7 @@ theorem induct_hint_eq<A>(a, b: A, h: a = b): a = b { h }
 theorem induct_refl<A>(a: A): a = a { refl }
 
 // ---------------------------------------------------------------------------
-// Recognizing inductible local types (`Nat` or `List<A>`)
+// Recognizing inductible local types (`Nat`, `List<A>`, other recursive data)
 
 // `IKData`: any other non-indexed inductive with a recursive field (`Body`,
 // `Stmt`, an expression tree), by the host's plain `match` on the local
@@ -646,7 +647,8 @@ fn induct_on_leaf(var: LocalRef, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     })
 }
 
-// Perform structural induction on local `var` (`Nat` or `List<A>`), solving
+// Perform structural induction on local `var` (`Nat`, `List<A>`, or any
+// recursive non-indexed inductive), solving
 // base and step subgoals with `leaf`.
 fn induct_on(var: LocalRef, leaf: Tac<Expr>) → Tac<Expr> {
     induct_on_leaf(var, λ _ => leaf)
