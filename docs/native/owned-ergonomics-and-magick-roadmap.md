@@ -18,10 +18,11 @@ and tested through `heather check` + `heather compile-owned`:
 | `lex_tokens` (natural) | Multi-kind lexer (`while i < n` with inner `while i < n` loops for idents/digits) | **Refused by termination checker** | Inner `while i < n { i := i + 1; }` returns an opaque `i__1` — doesn't publish `i_start <= i_end <= n`, forcing fake fuel counters (`[[loop-auto-decreases-and-monotonicity]]`). |
 | `lex_tokens` (with fuel counter) | Same lexer, 3 `&mut List<u64>` outputs, 2 inner `while`s in nested `if/else` | **Passed `check`; silent `place_program` refusal** | `place_why` reported every function in-fragment yet `place` returned `None` with no diagnostic (`[[place-structured-diagnostics]]`). |
 
+Landed: the reflector's `if`-write after a word join, nested-loop outer words, and `&mut u64` parameters (`[[owned-if-write-after-word-join]]`, `[[owned-nested-loop-pass-words]]`, `[[owned-mut-word-loop-state]]`; lib/_tests/lang/ownership/owned_word_state_tests.hthr).
+
 Already in flight in parallel tracks:
 - Unconditional source-to-x86 `EndToEnd` certificate (`[[compile-owned-end-to-end-certificate]]`)
 - Planner closing moves on joins in loop passes + lifting the 8-slot frame cap via `disp32`/`imm32` (`[[bytes-level-plan-nested-join-in-pass]]`, `[[bytes-level-planner-limits]]`)
-- Reflector `if`-write bug, nested-loop outer words, `&mut u64` params (`[[owned-if-write-after-word-join]]`, `[[owned-nested-loop-pass-words]]`, `[[owned-mut-word-loop-state]]`)
 - Dynamic buffer allocation via `Fresh` (`[[owned-io-fresh-buffers]]`)
 
 ## 2. The Idealized Target
@@ -124,3 +125,12 @@ Hub issue: `[[owned-ergonomics-and-magick]]`.
    `uf_union` preserves equivalence classes, `lex_tokens` covers `[0, n)`) using
    structured loop invariants + `cs_grind()`, and composing them cleanly with
    `compile-owned`'s unconditional `EndToEnd` certificate.
+   **Union-find done (2026-12-04):** `uf_find`/`uf_union` proved with no
+   axioms (length, validity, root preservation under path halving, class
+   merge) in `lib/_tests/lang/ownership/owned_union_find_tests.hthr`, with
+   `List::put` laws registered for `cs_grind` in
+   `lib/lang/ownership/owned_laws.hthr`. The remaining friction (no
+   `invariant` on owned loops, `induct_grind` not following a lifted loop,
+   word guards vs word facts) is itemized in the issue and filed as
+   `[[owned-loop-invariant-facts]]`, `[[induct-grind-functional-induction]]`
+   and `[[word-guard-proof-gaps]]`.

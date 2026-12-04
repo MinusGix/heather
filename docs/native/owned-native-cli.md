@@ -55,7 +55,8 @@ library's own report, `Program::lower_planned_refusal`
 down to the node, call, branch or loop edge that refused, the node and its
 ids, and what each register held there. For the planner it also writes
 the refused routine's body with its values by id, to read the report
-against:
+against (here an earlier planner's report for `wide24`, which now
+compiles):
 
 ```
 error: `owned fn wide24` cannot be compiled to native code: the register plan (`Program::plan`, …) found no registers for the function itself (routine 0); …

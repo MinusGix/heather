@@ -5,7 +5,7 @@ labels: [lint,frontend]
 area: language
 milestone: [none]
 created: 2026-11-24
-updated: 2026-11-25
+updated: 2026-12-04
 ---
 
 Met by `ownership-parameter-modes` (2026-11-24). In a `decreases` function, a constructor payload read only by the condition of a statement `if` is reported "constructor payload `x` is not used in this arm; write `_` instead", though the arm reads it:
@@ -28,3 +28,4 @@ The declaration elaborates and computes; only the warning is wrong, and followin
 ## Log
 
 - 2026-11-25: Another case of a payload reported unused though the arm reads it, from [[reflected-languages-typed-by-construction]]: a payload read only as an explicit type argument. `match a { TElem(t, i) => Path::elem<t>(i), TFst(x, y) => pfst<x, y>(), … }` (a family indexed by types, `t`, `x`, `y` of type `Type`) warns "constructor payload `t` is not used in this arm" for each. Here following the advice happens to work, because inference recovers the type arguments from the expected type (`TElem(_, i) => Path::elem(i)`, as `lib/_tests/lang/ownership/typed_steps_tests.hthr` now writes it), but the lint is not reading type arguments as uses.
+- 2026-12-04: A payload read only by an ambient tactic is reported too, and `_`-prefixed names do not silence it: `match v.climb(x, xn) { Inl(e) => …, Inr(lt) => false_elim(bv_omega) }` warns for `lt`, and writing `Inr(_)` makes `bv_omega` fail, since the fact is no longer in scope by a name it reads (lib/_tests/lang/ownership/owned_union_find_tests.hthr, from [[owned-behavioral-proof-ergonomics]]).

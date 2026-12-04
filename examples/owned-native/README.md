@@ -40,9 +40,10 @@ planner stores one to a frame slot and loads it back where it is added.
 Each of its reads is guarded (a list shorter than sixteen reads zeros), and
 sixteen guards in a row take the planner minutes
 (issues/owned-wide-guarded-reads-cost.md), so the CLI tests leave it out.
-`byte_at` and `wide24` are refused, each with its reason. `wide24` keeps
-twenty-four words live at once under one bounds test, and the planner's own
-report says where it ran out of registers. `byte_at` takes a `Nat`, a word
+`byte_at` is refused, with its reason. `wide24` keeps twenty-four words
+live at once under one bounds test, ten of them in frame slots, and
+`wide32` thirty-two, its slots past the sixteenth and its saves reached by
+four-byte displacements. `byte_at` takes a `Nat`, a word
 of no fixed width. `axpy`'s loop is inlined into its routine, so it takes
 `axpy`'s eight words and no counter of its own, and its guards read the
 lengths there. Every kernel here, `axpy`'s loop, `scale_add`'s five
