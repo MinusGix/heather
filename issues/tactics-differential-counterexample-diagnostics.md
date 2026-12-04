@@ -5,7 +5,7 @@ labels: [tactics,diagnostics,bitvec,omega,grind]
 area: tactics
 milestone: [tac-general]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 When an automated tactic (`bv_omega`, `omega`, `grind`, or a pluggable blackboard
@@ -57,3 +57,28 @@ and where **differential runs** distinguish classes of failure:
 - `mem_frame`, `adt_invert`, and `grind` emit focused counterexample / open-
   branch / minimal-bridge notes on failure, pinned by negative refusal tests
   (`// expect-error:`).
+
+## Log
+
+- 2026-12-04: Landed the shared layer and item 1, for every tactic at once: `crates/elab/src/counterexample.rs`.
+  A failing `omega`, `bv_omega` or `by` tactic (`grind`, `cs_grind`, any other) whose refusal is the
+  declaration's error gets a `counterexample: x = …` line: the variable values, each hypothesis
+  instance that holds, the goal instance that is false (LHS/RHS values for data equalities), and,
+  for `BitVec` sums/differences/products that leave `[0, 2^w)`, an `overflow:` line naming the
+  wraparound and the missing no-overflow premise (true in ℕ, false in `BitVec(w)`). Two bounded
+  engines: a CutSat model of the hypotheses and the negated goal (atoms mapped back to locals and
+  `x.toNat()`), confirmed by evaluation, then a small-value enumeration (Bool, Nat, Int, BitVec
+  corners, Option, List, flat enums/records) filtered by the hypotheses. Only evaluated, confirmed
+  counterexamples are reported as such; a model over compound atoms that evaluation cannot
+  confirm says "possible counterexample"; nothing found prints nothing.
+
+  Zero overhead on passing proofs: refusal sites only record their goal; the search runs once, when
+  the refusal is the error the module-level item fails with (not a probe, a tactic's inner
+  `omega`, an elaborator fallback, or a derived branch equation). Pinned by
+  `crates/elab/tests/counterexample.rs` (`searches()` unchanged over passing proofs) and the corpus
+  `lib/_tests/std/tactic/counterexample_tests.hthr`. `HEATHER_COUNTEREXAMPLE_TRACE=1` says why a
+  search found nothing.
+
+  Still open: items 2–4 (`mem_frame` overlap witness, `adt_invert` surviving branch, `grind`'s
+  minimal missing bridge), and a differential ℤ re-run for goals whose words are not reached by
+  evaluation.
