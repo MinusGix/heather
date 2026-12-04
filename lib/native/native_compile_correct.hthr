@@ -1156,7 +1156,6 @@ theorem List::procedures_hosted(self procs: List<Procedure>, layout: Layout, p: 
     p.Within(d.prog) ∧ ((i: Nat) → (proc: Procedure) → procs.nth(i) = Some(proc) → Hosted(proc, layout.body(index + i), index + i, whole)) {
     induct List::procedures_code(procs, p, layout, index, names) {
         Nil => subst(code, ⟨p.within_self(), λ i proc none => absurd(none)⟩),
-        Cons::None => absurd(code),
         Cons::Some => {
             let later = ih(d, code, whole, w);
             let here = proc.code_hosted(p, layout.body(index), index, names, c, h, whole, Prog::within_trans(later.left, w));
