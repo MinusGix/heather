@@ -140,10 +140,14 @@ recursive field, beside the fields; `induct_on` builds its `IKData` case on
 that. Branch goals and the locals a split shows have their `fst/snd(pair)`
 projection redexes contracted.
 
-Known gap: a step whose goal nests two recursive calls on a constructor
-(`Neg(e).mirror().mirror()`) is not closed, because the inner call's reduct
-is not refolded to the named definition
-(`issues/induct-nested-recursive-calls.md`).
+A step whose goal nests recursive calls (`Neg(e).mirror().mirror()`) is
+read innermost first: `Spell` refolds a call at a constructor (its
+recursive calls come back as calls of the definition, `Neg(e.mirror())`),
+but the outer call's argument is a constructor only once the inner one has
+reduced. So `induct_grind` spells the inner call, rebuilds the outer one
+around its reduct (`Abstract` of the inner call, applied to the reduct:
+`Neg(e.mirror()).mirror()`), seeds that equation, and spells the rebuilt
+call, whose reduct `Neg(e.mirror().mirror())` meets the hypothesis.
 
 ### 3.2 Payloads read through their fields
 
@@ -157,6 +161,9 @@ the two spellings:
   holds it whole, so rewriting by `v = []` (a later split on the field)
   reaches the `Some(v)` an earlier equation left in the goal
   (`adt_invert`'s payload-field substitution).
+  Where the term mentions the payload's local but no occurrence of the field
+  is found, `Abstract` refuses rather than answering the constant function,
+  which would state a motive that silently does not bind the field.
 
 The kernel's Σ-η makes both readings convertible; nothing here is trusted.
 
@@ -165,7 +172,13 @@ The kernel's Σ-η makes both readings convertible; nothing here is trusted.
 A goal that asks for data before the proofs about it — `Exists<A>(P)`, or a
 record whose proof fields mention its data fields (`JoinVd(cy, cn, s1, c0,
 tok, …)`, `MeetParts(ly, ln, os, …)`) — gets a hole per witness (`hole`,
-`holes` over the constructor function `ctors` returns). Each equation the
+`holes` over the constructor function `ctors` returns). Which fields are
+witnesses is read off the constructor's telescope `(f_0: T_0) → (f_1: T_1)
+→ …`, one `Open` at a time: `f_i` is a witness when a later `T_j` mentions
+it (the binder is `dependent`) and `T_i` is not itself a proposition the
+solver proves (an equation, a connective). Every other field — a domain
+invariant record like `InvAt(h, w)` among them, whatever its head — is an
+obligation, proved once the witnesses are solved. Each equation the
 proof fields reach through `∧` is matched against the equations in context
 (and first against its own two sides), so `hy: yes.verdict(…) = VOk(cy')`
 solves `?cy := cy'`. Only when every witness is hole-free (`hole_free`) is
