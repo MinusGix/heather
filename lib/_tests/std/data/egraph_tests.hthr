@@ -145,3 +145,72 @@ theorem by_classes(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat, h: a = b): f(
     let s7 = close_agrees(op_same, op_same_sound, d, it, 5, u, s6);
     (u.close(op_same, 5)).same_class_sound(d, s7.right, 3, 4, refl)
 }
+
+// The same reading, as functions, for the theorems below.
+fn dn(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat) → Nat → Nat { λ i => den(f, a, b, c, i) }
+fn ip(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat) → Op → List<Nat> → Nat { λ o xs => interp(f, a, b, c, o, xs) }
+
+// `g1` agrees with that reading, and so does its class table.
+theorem g1_sound(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat): And<g1().Agrees(dn(f, a, b, c), ip(f, a, b, c)), g1().RowsAgree(dn(f, a, b, c))> {
+    let d = dn(f, a, b, c);
+    let it = ip(f, a, b, c);
+    let e0 = EGraph::empty<Op, Nat>();
+    let x = e0.add(op_same, K(0), []);
+    let y = x.g.add(op_same, K(1), []);
+    let z = y.g.add(op_same, K(2), []);
+    let p = z.g.add(op_same, F, [x.id, z.id]);
+    let s1 = e0.add_agrees(op_same, d, it, EGraph::empty_agrees<Op, Nat, Nat>(d, it), K(0), [], refl);
+    let r1 = e0.add_rows(op_same, d, EGraph::empty_rows<Op, Nat, Nat>(d), K(0), []);
+    let s2 = x.g.add_agrees(op_same, d, it, s1, K(1), [], refl);
+    let r2 = x.g.add_rows(op_same, d, r1, K(1), []);
+    let s3 = y.g.add_agrees(op_same, d, it, s2, K(2), [], refl);
+    let r3 = y.g.add_rows(op_same, d, r2, K(2), []);
+    let s4 = z.g.add_agrees(op_same, d, it, s3, F, [x.id, z.id], refl);
+    let r4 = z.g.add_rows(op_same, d, r3, F, [x.id, z.id]);
+    And(p.g.add_agrees(op_same, d, it, s4, F, [y.id, z.id], refl), p.g.add_rows(op_same, d, r4, F, [y.id, z.id]))
+}
+
+// A hash-consed add at a fixed reading: `f(a, c)` added again is the node
+// already there, and its value is `f(a, c)` (`add_den`), with no new node
+// to give one (the premise is for a node not found, and this one is).
+theorem readd_den(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat): dn(f, a, b, c, (g1().add(op_same, F, [0, 2])).id) = f(a, c) {
+    g1().add_den(op_same, op_same_sound, dn(f, a, b, c), ip(f, a, b, c), (g1_sound(f, a, b, c)).left, F, [0, 2], λ h => absurd(h))
+}
+
+// `g0` (with `a = b`) and its closure agree too, given `a = b`.
+theorem closed_sound(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat, h: a = b): And<(g0().close(op_same, 5)).Agrees(dn(f, a, b, c), ip(f, a, b, c)), (g0().close(op_same, 5)).RowsAgree(dn(f, a, b, c))> {
+    let d = dn(f, a, b, c);
+    let it = ip(f, a, b, c);
+    let s = g1_sound(f, a, b, c);
+    let ag = g1().union_agrees(d, it, s.left, 0, 1, 7, h);
+    let ra = g1().union_rows(d, s.left.right, s.right, 0, 1, 7, h);
+    And(close_agrees(op_same, op_same_sound, d, it, 5, g0(), ag), close_rows(op_same, op_same_sound, d, it, 5, g0(), ag, ra))
+}
+
+// `op_test` is sound: a pattern operator matches only itself.
+theorem op_test_sound_at(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat, q: Op, o: Op, s: Subst, s2: Subst):
+    op_test(q, o, s) = Some(s2) → And<s.Extends(s2), (xs: List<Nat>) → ip(f, a, b, c, q, xs) = ip(f, a, b, c, o, xs)>
+{
+    match hq: q.same(o) {
+        True => λ h => And(j(Option::some_inj(s, s2, h), λ x _ => s.Extends(x), s.extends_refl()), λ xs => cong_fn<Op, Nat>(λ z => ip(f, a, b, c, z, xs), op_same_sound(q, o, hq))),
+        False => λ h => absurd(h),
+    }
+}
+
+theorem op_test_sound(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat): TestSound(op_test, ip(f, a, b, c), ip(f, a, b, c)) {
+    λ q o s s2 h => op_test_sound_at(f, a, b, c, q, o, s, s2, h)
+}
+
+// A pattern's value: `f(x, c)` with `x` at `a` is `f(a, c)`; with `x`
+// unbound it has none.
+theorem pat_den_bound(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat): PatDen(ip(f, a, b, c), dn(f, a, b, c), f_x_c(), Subst([Some(0)]), 2) = Some(f(a, c)) { refl }
+theorem pat_den_unbound(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat): PatDen(ip(f, a, b, c), dn(f, a, b, c), f_x_c(), Subst([None]), 2) = None { refl }
+
+// E-matching is sound: every match of `f(b, x)` in the closed graph (two,
+// since `a = b` there) makes the pattern's value its root's.
+theorem ematch_reads_root(f: Nat → Nat → Nat, a: Nat, b: Nat, c: Nat, h: a = b, m: EMatched, hm: Mem(m, (g0().close(op_same, 5)).ematch(op_test, (g0().close(op_same, 5)).class_table(), f_b_x()))):
+    PatDen(ip(f, a, b, c), dn(f, a, b, c), f_b_x(), m.s, 2) = Some(dn(f, a, b, c, m.root))
+{
+    let s = closed_sound(f, a, b, c, h);
+    (g0().close(op_same, 5)).ematch_den(op_test, dn(f, a, b, c), ip(f, a, b, c), ip(f, a, b, c), s.left, s.right, op_test_sound(f, a, b, c), f_b_x(), m, hm)
+}

@@ -261,7 +261,9 @@ once ([egraph-library](../../issues/egraph-library.md)). It is
   representative's". `empty_agrees`, `fresh_agrees`, `add_agrees` (given the
   new node's value), `union_agrees` (given the two values are equal) and
   `close_agrees` (given `eq_op` is sound) preserve it, and
-  `same_class_sound` reads an equation off one class. The probe
+  `same_class_sound` reads an equation off one class; `add_den` gives the
+  node a hash-consed `add` returns the value asked for (via
+  `node_among_sound`). The probe
   `by_classes` (`lib/_tests/std/data/egraph_tests.hthr`) proves
   `f(a, c) = f(b, c)` from `a = b` with no explanation built: the class is
   the proof. Only soundness is proved; no client needs completeness.
@@ -275,13 +277,14 @@ once ([egraph-library](../../issues/egraph-library.md)). It is
   `test: Q → Op → Subst → Option<Subst>` that may bind variables an
   operator carries, `ematch(test, table, p)` over every root, and
   `subst_same` to tell a new instance from a seen one by classes.
+  Soundness: `PatDen` is a pattern's value by e-matching's own steps, and
+  `ematch_den` makes every match's value its root node's, given `Agrees`, a
+  sound `test` (`TestSound`) and `RowsAgree` (the class table's rows hold
+  nodes of their class's value; `empty_rows` … `close_rows` keep it).
 
-What the library does not have yet: a soundness theorem for e-matching
-([egraph-ematch-soundness](../../issues/egraph-ematch-soundness.md)), a `≈` path algebra with `Proper`
-congruences ([egraph-setoid-path-algebra](../../issues/egraph-setoid-path-algebra.md)),
-a theorem that a hash-consed `add` returns a node of the requested value
-([egraph-add-value-theorem](../../issues/egraph-add-value-theorem.md); clients
-that need it use `fresh`), and union by rank
+What the library does not have yet: a `≈` path algebra with `Proper`
+congruences ([egraph-setoid-path-algebra](../../issues/egraph-setoid-path-algebra.md))
+and union by rank
 ([egraph-scaling-structures](../../issues/egraph-scaling-structures.md), §5).
 Its arrays, signature index and incremental closure are §15.2's.
 
