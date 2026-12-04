@@ -113,9 +113,9 @@ enum Connective {
 impl Connective {
     fn congruence(self) -> &'static str {
         match self {
-            Connective::And => "iff_and_congr",
-            Connective::Or => "iff_or_congr",
-            Connective::Iff => "iff_iff_congr",
+            Connective::And => "logic::iff_and_congr",
+            Connective::Or => "logic::iff_or_congr",
+            Connective::Iff => "logic::iff_iff_congr",
         }
     }
 }
@@ -349,7 +349,7 @@ impl Walk<'_, '_, '_> {
                     return Ok(None);
                 }
                 let (pa, pb) = (self.operand(dom, dom_level, premise), self.operand(&conclusion, cod_level, concluded));
-                return self.congruence(ty, lvl, &format!("iff_imp_congr({pa}, {pb})"));
+                return self.congruence(ty, lvl, &format!("logic::iff_imp_congr({pa}, {pb})"));
             }
             return self.quantifier(ty, lvl, below, dom_level, cod_level, dom, cod, false);
         }
@@ -374,7 +374,7 @@ impl Walk<'_, '_, '_> {
         {
             let Some(inner) = self.statement(&dom, &dom_level)? else { return Ok(None) };
             let pa = self.operand(&dom, &dom_level, Some(inner));
-            return self.congruence(ty, lvl, &format!("iff_not_congr({pa})"));
+            return self.congruence(ty, lvl, &format!("logic::iff_not_congr({pa})"));
         }
         Ok(None)
     }
@@ -445,13 +445,13 @@ impl Walk<'_, '_, '_> {
             let Ok(mut file) = parse_file(&source) else { return Ok(None) };
             let Some(Item::Decl(d)) = file.items.pop() else { return Ok(None) };
             let Ok((to, _)) = self.e.generated_scope(|e| e.elab_ty(&self.cx, &d.params[0].ty)) else { return Ok(None) };
-            return Ok(self.congruence(ty, lvl, &format!("iff_exists_congr({p}, {q}, {h})"))?.map(|c| Changed { to, ..c }));
+            return Ok(self.congruence(ty, lvl, &format!("logic::iff_exists_congr({p}, {q}, {h})"))?.map(|c| Changed { to, ..c }));
         }
         // The congruence states its right side as `(x: A) → Q(x)` at the
         // predicate `Q`, a β-redex in the body: what the goal becomes is
         // the body as rewritten.
         let to = Type::Pi { dom_level: dom_level.clone(), cod_level: cod_level.clone(), dom: Rc::clone(dom), cod: Rc::new(body.to) };
-        Ok(self.congruence(ty, lvl, &format!("iff_forall_congr({p}, {q}, {h})"))?.map(|c| Changed { to, ..c }))
+        Ok(self.congruence(ty, lvl, &format!("logic::iff_forall_congr({p}, {q}, {h})"))?.map(|c| Changed { to, ..c }))
     }
 
     /// What a congruence call takes for an operand: the alias of its proof,
@@ -461,7 +461,7 @@ impl Walk<'_, '_, '_> {
             Some(c) => self.alias(c.iff, c.iff_ty, c.iff_level),
             None => {
                 let t = self.tyvar(ty, level);
-                format!("iff_refl<{t}>()")
+                format!("logic::iff_refl<{t}>()")
             }
         }
     }
@@ -612,7 +612,7 @@ impl Walk<'_, '_, '_> {
         let to = self.tyvar(&leaf.to, lvl);
         let forward = self.alias(leaf.forward, forward_ty, forward_level);
         let backward = self.alias(leaf.backward, backward_ty, backward_level);
-        let (iff, iff_ty, iff_level) = self.expr(&format!("iff_of<{from}, {to}>({forward}, {backward})"))?;
+        let (iff, iff_ty, iff_level) = self.expr(&format!("logic::iff_of<{from}, {to}>({forward}, {backward})"))?;
         if let Some(sides) = leaf.sides {
             self.first.get_or_insert(sides);
         }

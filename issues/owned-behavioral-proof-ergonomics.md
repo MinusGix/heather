@@ -159,3 +159,4 @@ the bigger proofs much: their cost is items 1–3 above, not the store laws.
 ## Log
 
 - 2026-12-04: Stress test 1 (union-find) recorded above; items 2–4 still open: `owned_union_find_tests.hthr` proves length, validity and root/merge properties of `uf_find`/`uf_union` with no axioms; `owned_laws.hthr` registers `List::put` laws; filed [[owned-loop-invariant-facts]], [[induct-grind-functional-induction]], [[word-guard-proof-gaps]]. `sort_u64` and `lex_tokens` remain (blocked on [[owned-nested-loop-mut-buffer]] and [[loop-auto-decreases-and-monotonicity]]).
+- 2026-12-04: Items 2 and 3 are fixed — induct_grind follows a lifted loop by functional induction ([[induct-grind-functional-induction]], run_len is by induct_grind()) and bv_omega/reflect prove word guards from word propositions and read if-binders and record fields ([[word-guard-proof-gaps]]); the union-find tests lost those workarounds.

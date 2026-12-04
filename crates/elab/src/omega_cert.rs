@@ -1098,7 +1098,30 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
             return;
         }
     }
+    // A record's fields that are not functions, read as `name.field` beside
+    // the record itself (issues/word-guard-proof-gaps.md gap 3): a validity
+    // record `v: UfValid(p, n)` states `v.len: p.len() = n.toNat()`, which
+    // a goal needs without a `let l = v.len;` first. Nested records are read
+    // a few levels deep.
+    let fields = match elab.display_tag_of(&ty) {
+        Some(ind) if ind.is_record && !ind.codata && !ind.recursive && ind.index.is_none() && ind.ctors.len() == 1 && name.matches('.').count() < 3 => {
+            let named: Vec<(usize, String)> = ind.ctors[0].fields.iter().enumerate().filter_map(|(idx, (field, _))| field.clone().map(|f| (idx, f))).collect();
+            let mut read = Vec::new();
+            for (idx, field) in named {
+                let Ok((side, side_ty, side_level)) = elab.project_field(cx, &ind, &ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 }) else { continue };
+                if matches!(&*crate::inductive::decoded(&side_ty), Type::Pi { .. } | Type::UPi { .. }) {
+                    continue;
+                }
+                read.push((format!("{name}.{field}"), Rc::new(side), side_ty, side_level));
+            }
+            read
+        }
+        _ => Vec::new(),
+    };
     out.push(LocalFact { name, term, ty, level });
+    for (field_name, side, side_ty, side_level) in fields {
+        push_conjuncts(elab, cx, field_name, side, side_ty, side_level, out);
+    }
 }
 
 fn reflect_assumption(

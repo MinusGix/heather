@@ -1338,10 +1338,10 @@ fn grind_rounds() → Nat { 8 }
 
 fn grind_round_cap() → Nat { 64 }
 
-fn known(g: Graph, seen: List<Inst>, k: Nat, a: List<Option<Nat>>) → Bool {
+fn inst_seen(g: Graph, seen: List<Inst>, k: Nat, a: List<Option<Nat>>) → Bool {
     match seen {
         Nil => False,
-        Cons(i, rest) => match i.lemma.same(k).and(g.eg.subst_same(i.args, a)) { True => True, False => known(g, rest, k, a) },
+        Cons(i, rest) => match i.lemma.same(k).and(g.eg.subst_same(i.args, a)) { True => True, False => inst_seen(g, rest, k, a) },
     }
 }
 
@@ -1352,7 +1352,7 @@ fn new_insts(g: Graph, k: Nat, n: Nat, ms: List<Subst>, seen: List<Inst>) → Li
         Nil => [],
         Cons(m, rest) => {
             let a = m.at.take(n);
-            match known(g, seen, k, a) {
+            match inst_seen(g, seen, k, a) {
                 True => new_insts(g, k, n, rest, seen),
                 False => Cons(Inst(k, a, None), new_insts(g, k, n, rest, Cons(Inst(k, a, None), seen))),
             }

@@ -1029,7 +1029,7 @@ impl Simps<'_> {
         let Type::Id { level, ty, lhs, rhs } = self.whnf(cx, end, span)? else {
             // `P ↔ P`, a conjunction of two equations that each met, and
             // the like: the library's own closers, checked.
-            for text in ["iff_refl()", "trivial", "And(refl, refl)"] {
+            for text in ["logic::iff_refl()", "trivial", "logic::And(refl, refl)"] {
                 let source = format!("fn generated() -> Type {{ {text} }}");
                 let Ok(mut file) = parse_file(&source) else { continue };
                 let Some(Item::Decl(d)) = file.items.pop() else { continue };
