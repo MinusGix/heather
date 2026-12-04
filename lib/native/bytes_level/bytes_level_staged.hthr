@@ -312,22 +312,7 @@ theorem Program::lower_guarded_emitted(self p: Program, placement: List<Place>, 
     emitted: emit_routines_guarded(Start, p.routines, guards, room_table(rooms), p.routines.len() + 1, 0, p.routines.len(), placement,
         p.routines.len() + 1) = Some(Emitted(whole, File::empty(), rest, names)),
     laid: whole.stopped_at(p.routines.len() + 1).laid_out() = True): p.lower_guarded(placement) = Some(whole.stopped_at(p.routines.len() + 1)) {
-    let stop = p.routines.len() + 1;
-    let done = whole.stopped_at(stop);
-    let tail: ((match done.laid_out() as λ _ => Option<Prog> { False => None, True => Some(done) }) = Some(done)) =
-        j(sym(laid), λ b _ => (match b as λ _ => Option<Prog> { False => None, True => Some(done) }) = Some(done), refl);
-    let Lowered = λ (gs: List<List<Nat>>) (rs: Nat → Nat) => (match emit_routines_guarded(Start, p.routines, gs, rs, stop, 0, p.routines.len(),
-        placement, stop) as λ _ => Option<Prog> {
-        None => None,
-        Some(out) => match out.prog.stopped_at(stop).laid_out() as λ _ => Option<Prog> { False => None, True => Some(out.prog.stopped_at(stop)) },
-    }) = Some(done);
-    let at_literals: Lowered(guards, room_table(rooms)) = j(sym(emitted), λ o _ => (match o as λ _ => Option<Prog> {
-        None => None,
-        Some(out) => match out.prog.stopped_at(stop).laid_out() as λ _ => Option<Prog> { False => None, True => Some(out.prog.stopped_at(stop)) },
-    }) = Some(done), tail);
-    let at_rooms: Lowered(guards, routine_rooms(p.routines)) =
-        j(cong_fn<List<Nat>, Nat → Nat>(room_table, sym(hrooms)), λ rs _ => Lowered(guards, rs), at_literals);
-    j(sym(hguards), λ gs _ => Lowered(gs, routine_rooms(p.routines)), at_rooms)
+    by cs_grind()
 }
 
 // The lowering's own checks, then the plain or the guarded whole.

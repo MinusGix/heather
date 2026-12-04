@@ -194,7 +194,8 @@ minimal):
   `routines_valid_cons_of`, `Body::emit_framed_seq_of`, `Option::get_some`,
   `Routine::emit_of`, `Routine::emit_by_of`, `Body::emit_whole_of`,
   `Body::emit_by_seq_of`, `Body::emit_by_branch_of`, `Body::emit_by_loop_of`,
-  `Program::lower_plain_emitted`, `Program::lower_of_plain`,
+  `Program::lower_plain_emitted`, `Program::lower_guarded_emitted`,
+  `Program::lower_of_plain`,
   `Program::lower_of_guarded`, `Program::lower_started_of_lower`).
 - `lib/native/bytes_level/bytes_memory.hthr` — 12 memory & renaming lemmas
   (`Heap::load_some`, `related_then`, `related_map_then`, `related_same_then`,
@@ -210,8 +211,9 @@ minimal):
 - `lib/lang/ownership/sound_meet.hthr` — 6 checker-state lemmas
   (`list_map_len_ms`, `msp_var_push_new`, `msp_var_push_old`, `cvar_eta`,
   `msp_ne_of_ge`, and `meet_parts`, the three-witness `MeetParts` record).
-- `lib/lang/ownership/sound_write.hthr` — 4 write-soundness lemmas
-  (`list_map_map`, `env_set_lens`, `renv_set_lens`, `var_of_inj`).
+- `lib/lang/ownership/sound_write.hthr` — 6 write-soundness lemmas
+  (`list_map_map`, `env_set_lens`, `renv_set_lens`, `var_of_inj`,
+  `env_get_set_other`, `renv_get_set_other`).
 
 Test suites:
 
@@ -222,5 +224,78 @@ Test suites:
 - `lib/_tests/std/tactic/blackboard_dogfood_tests.hthr` — 29 real-world lemmas
   lifted verbatim from `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`,
   `checker`, and `bytes_level_frame`.
+- `lib/_tests/std/tactic/blackboard_core_tests.hthr` — the native core (§6):
+  splits with reverted hypotheses, frame lemmas matched modulo classes,
+  constructor congruence and clashes, scrutinee rewriting, a refusal control.
 - `lib/_tests/std/tactic/blackboard_staged_dogfood_tests.hthr` — 4 real-world
   staged lowering lemmas lifted verbatim from `bytes_level_staged`.
+
+## 6. The native core (`Congruence`, `crates/elab/src/blackboard.rs`)
+
+Every `push_inv` / `cs_grind` leaf first asks the host one question,
+`congruence_at(goal, facts)` (`tactic.hthr`'s `Congruence` request, tag 48),
+handing it the caller's names and hints and the sequence frame laws
+(`solver_push_inv.hthr`'s `core_frame_lemmas`); only where that refuses does
+the micro-solver loop of §2.2 run. The loop asked the host one fact at a time
+(`View`, `Whnf`, `Defeq`, …), each a round trip through the tactic's
+evaluator, and rebuilt `grind`'s E-graph at every branch; the core answers
+the closing question inside the host in one request. `try_full_close` asks it
+too (with the blackboard's names), so goals the loop reaches by its own splits
+and substitutions get it at saturation.
+
+What one request does, in order, at each goal it visits:
+
+1. **Load** the goal scope's locals and the handed facts: an equation unions
+   its sides; `False` is a contradiction; `¬(a = b)` (read through `Not`)
+   is a disequality; a record hypothesis is read field by field.
+2. **Close** the graph: union-find with a proof forest (each edge says why:
+   a hypothesis, congruence, a definitional step, an injectivity field);
+   congruence over application spines, a dependent argument compared as
+   itself; constructor values congruent by their fields (a constructor is no
+   application in the kernel's encoding, so the proof is `cong`/`congr` over
+   the constructor as a function of its fields, from `Ctors`, since `Abstract`
+   cannot reach a field through the encoding:
+   `issues/abstract-field-of-encoded-ctor-constant-motive.md`); two values of
+   one constructor make their fields one class (`inj`), two different ones
+   or a class meeting a disequality are a contradiction (`absurd`, or the
+   disequality applied to the explanation). Calls and field reads join their
+   one-step spellings when those are calls, values or locals (`grind::defn`),
+   so `routine_rooms(rs)` meets the hypothesis about the `rooms_rounds(…)` it
+   stands for and `set(e, Arg(i), f).args` meets `update(e.args, i, f)`.
+3. **Instantiate** the handed lemmas (`∀ x̄, P̄ → l = r`) at each node whose
+   call has `l`'s head (read off the lemma's type; cached per request),
+   matching modulo the classes (the call is also tried with its arguments
+   replaced by other members of their classes, a bounded product), proving
+   each premise left unsolved: `¬(a = b)` by opening it and finding a
+   contradiction in a graph of its own, an equation by the graph, anything
+   else by `omega`.
+4. **Close the goal**: a contradiction proves anything (`grind::elim_false`);
+   an equation whose sides are one class is the explanation (`trans`, `sym`
+   over the forest); definitionally equal sides are `rfl`; an order or a
+   `Nat`/`Int` equation goes to `omega` with the classes' equations beside.
+5. **Unblock** an equation: the scrutinee a side's reduction is stuck on, found
+   deepest-first as `split_all` finds it (`goal_combinators::blocking_scrutinee`),
+   with the side unfolded at its head until it spells it. A scrutinee whose
+   class has a constructor value is rewritten to it (`blackboard::bb_subst_l`
+   at the goal abstracted over it), and the goal solved again; a local is
+   split (`Cases`), the hypotheses that mention it reverted into the goal
+   first so each branch reads them at its constructor. A field read is looked
+   into for its record; a call for what it is stuck on.
+
+Every step is an ordinary `Expr` over handles and the laws named in the
+module's doc, reified and checked like any tactic's result; nothing in the
+core is trusted. Its search is bounded per request (`SOLVE_BUDGET` goals,
+`SPLIT_DEPTH` nested splits, `REWRITE_DEPTH` rewrites, `NODE_BUDGET` nodes,
+`INSTANCE_BUDGET` lemma instances), and it runs with the goal arena's
+restart switched off (`GoalArena::without_restarts`): a tactic run that
+reserves goal slots mid-run (`omega`'s and `ring`'s atom lists) no longer
+restarts the whole declaration's elaboration, which before was most of a
+`cs_grind` proof's cost.
+
+`HEATHER_CC_TRACE=1` prints which route each visited goal took, or why none
+closed it.
+
+What stays in the Heather solvers: `bool_reflect`'s Boolean reflection,
+`inj_cancel`'s left-inverse laws, `mem_frame`, `bv_mod`, the invariant-record
+driver, and every custom `Solver` handed to `push_inv_with` — they run as
+before wherever the core refuses.

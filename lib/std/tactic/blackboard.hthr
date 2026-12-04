@@ -334,8 +334,30 @@ fn try_apply_locals(hints: List<Expr>) → Tac<Expr> {
     })))
 }
 
+// The named lemmas as terms, those that do not resolve dropped.
+fn named_globals(names: List<String>) → Tac<List<Expr>> {
+    match names {
+        Nil => pure([]),
+        Cons(n, rest) => lookup(n).bind(λ c => named_globals(rest).bind(λ es => match c {
+            Refused(_) => pure(es),
+            Accepted(g) => pure(Cons(Global(g), es)),
+        })),
+    }
+}
+
+// The host's blackboard core (`Congruence`, docs/tactics/blackboard-solvers-design.md
+// §6): congruence closure with the constructors' laws, the goal's stuck
+// scrutinees rewritten or split, and the hints and named lemmas instantiated.
+fn congruence_with(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+    named_globals(names).bind(λ ls => goal().bind(λ g => congruence_at(g.target, hints ++ ls).bind(λ c => match c {
+        Refused(why) => fail("congruence: " ++ why, []),
+        Accepted(h) => pure(Hd(h)),
+    })))
+}
+
 fn try_full_close(bb: Blackboard) → Tac<Expr> {
     first_of<Expr>([
+        complete(congruence_with(bb.names, bb.hints)),
         complete(try_apply_locals(bb.hints)),
         complete(ring_with(bb.hints)),
         complete(grind_using(bb.names, bb.hints)),

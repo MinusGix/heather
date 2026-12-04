@@ -267,6 +267,20 @@ impl GoalArena {
         self.restart_enabled.set(true);
     }
 
+    /// Run `f` with restarts off: a slot it cannot have is inlined rather
+    /// than asked of a restart. What a `by`'s run is held to: a tactic's
+    /// speculative `omega`s and `ring`s each want a slot for their atoms,
+    /// and with restarts on every one past the capacity re-ran the whole
+    /// declaration, the tactic included, at doubled capacity (a `cs_grind`
+    /// proof ran six times over, `docs/tactics/blackboard-solvers-design.md`
+    /// §6). A request made before `f` stands.
+    pub(crate) fn without_restarts<T>(&self, f: impl FnOnce() -> T) -> T {
+        let was = self.restart_enabled.replace(false);
+        let out = f();
+        self.restart_enabled.set(was);
+        out
+    }
+
     pub(super) fn configure(&mut self, written: u32, reserved: u32) {
         self.written_base = written;
         self.base = written.max(reserved);
