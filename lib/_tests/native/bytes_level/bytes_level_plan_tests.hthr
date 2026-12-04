@@ -33,6 +33,8 @@
 //   registers; a hand placement's refusal names the routine, the node and
 //   its place; a call's answer lost to a later call is named as lost; a
 //   reload from a slot past the frame, and a frame past its cap, are named.
+// - The cap past eight slots for a routine of 24 values or more, and joins
+//   every word of an eight-word pass crosses, nested too.
 //
 // The programs are small on purpose: the planner runs in the kernel here,
 // and a probe gets about a million steps.
@@ -495,8 +497,9 @@ theorem crowd_runs(): ran(crowd_program().lower(crowd_places()), 1, [2, 5]) = So
 theorem crowd_runs_other(): ran(crowd_program().lower(crowd_places()), 1, [1000, 77]) = meant(crowd_program(), 1, [1000, 77]) { refl }
 
 // The frame's limit: eight slots, the call saves' and the frame slots'
-// together (the frame's saves sit above them, a byte's displacement from
-// RSP). `crossed(n)` makes `n` values `a + i`, calls `add2(a, b)` twice
+// together, for a routine whose values stay under 24 (`Routine::slot_cap`;
+// a wider one has as many slots as values). `crossed(n)` makes `n` values
+// `a + i`, calls `add2(a, b)` twice
 // and adds both answers and the `n` values: `a`, `b` and the `n` values
 // cross both calls, the first answer the second. At the rung with no
 // callee-saved register, the calls save `n + 2` words and the first
@@ -540,6 +543,13 @@ theorem crossed_full_runs(): match unsaved_places(5) { None => None, Some(ps) =>
 
 theorem crossed_past_cap_why(): crossed(6).plan_spill_refusal_at(2, 0, True) =
     "its frame: it needs 9 slots (the call saves' and the frame slots'), past the 8 a routine has" { refl }
+
+// Past 24 values the cap is the values': twelve crossers make 41, and the
+// same rung saves fourteen words across the calls, past the eight, and
+// runs.
+theorem crossed_wide_cap(): crossed(12).slot_cap() = 41 { refl }
+theorem crossed_wide_runs(): match unsaved_places(12) { None => None, Some(ps) => ran(crossed_program(12).lower(ps), 1, [2, 5]) } =
+    meant(crossed_program(12), 1, [2, 5]) { refl }
 
 // ---------------------------------------------------------------------------
 // 11. Cycles among the wanted registers (`File::move_safe`): `swap(n, x, y)`
@@ -682,3 +692,70 @@ fn pass_kept_places() → List<Place> {
 }
 
 theorem pass_kept_runs(): ran(pass_kept_program().lower(pass_kept_places()), 0, [2, 2, 5, 7]) = Some(2457) { refl }
+
+// ---------------------------------------------------------------------------
+// 14. Joins early in a loop's pass (issues/bytes-level-plan-nested-join-in-pass.md):
+//     a pass of eight state words, a count and seven, that opens with a
+//     branch every word crosses. `join_pass(n, a)` toggles its last word
+//     each pass and branches on it: one arm adds, the other subtracts, and
+//     both bind the three joined words read after the join (`wc_c`'s
+//     multi-assigning `if`); `nested_pass` puts a second branch in the
+//     first arm (its words joined twice). Both plan with the whole ladder
+//     and run as they mean; the joined words cross the joins in registers
+//     or by frame slots (bytes_level_frame), never dropped.
+
+fn join_inputs() → List<Instr> {
+    [Compute(Const(64, 2, 3)), Compute(Const(64, 3, 5)), Compute(Add(64, 4, 1, 2)), Compute(Add(64, 5, 1, 3)), Compute(Const(64, 6, 7)),
+     Compute(Add(64, 7, 1, 6)), Compute(Const(64, 8, 0))]
+}
+
+// The pass's close: the count down by one, and the words read after the
+// join folded into the next state.
+fn join_close() → Body {
+    Leaf([Compute(Const(64, 40, 1)), Compute(Sub(64, 41, 10, 40)), Compute(Const(64, 42, 0)), Compute(Equal(64, 43, 41, 42)),
+        Compute(Add(64, 44, 15, 30)), Compute(Add(64, 45, 16, 31))])
+}
+
+fn join_yes() → Body { Leaf([Compute(Add(64, 30, 11, 12)), Compute(Add(64, 31, 12, 13)), Compute(Const(64, 32, 1))]) }
+fn join_no() → Body { Leaf([Compute(Sub(64, 30, 11, 12)), Compute(Add(64, 31, 13, 14)), Compute(Const(64, 32, 0))]) }
+
+fn join_routine(arm: Body) → Routine {
+    Routine([word_id(0), word_id(1)],
+        Seq(Leaf(join_inputs()),
+            Seq(Loop([word_id(0), word_id(1), word_id(4), word_id(5), word_id(3), word_id(7), word_id(2), word_id(8)], ids_from(10, 8),
+                    Seq(Leaf([Compute(Const(64, 20, 0)), Compute(Equal(64, 21, 17, 20))]),
+                        Seq(Branch(21, arm, join_no()), join_close())),
+                    43, [word_id(41), word_id(30), word_id(31), word_id(13), word_id(14), word_id(44), word_id(45), word_id(32)], ids_from(50, 8)),
+                Leaf([Compute(Add(64, 60, 51, 52)), Compute(Add(64, 61, 60, 53)), Compute(Add(64, 62, 61, 54)), Compute(Add(64, 63, 62, 55)),
+                    Compute(Add(64, 64, 63, 56)), Compute(Add(64, 65, 64, 57))]))),
+        [word_id(65)])
+}
+
+fn join_pass_program() → Program { Program([join_routine(join_yes())]) }
+
+// The first arm's words decided by a second branch, on the sixth word.
+fn nested_yes() → Body {
+    Seq(Leaf([Compute(Const(64, 22, 0)), Compute(Equal(64, 23, 16, 22))]),
+        Branch(23, join_yes(), Leaf([Compute(Sub(64, 30, 12, 11)), Compute(Add(64, 31, 11, 13)), Compute(Const(64, 32, 1))])))
+}
+
+fn nested_pass_program() → Program { Program([join_routine(nested_yes())]) }
+
+theorem join_pass_valid(): join_pass_program().valid() = True { refl }
+theorem join_pass_agrees(): agrees(join_pass_program(), 0, [3, 10]) = True { refl }
+theorem nested_pass_valid(): nested_pass_program().valid() = True { refl }
+// Its plan, in registers alone, staged (the planner's ladder and the run
+// together pass a probe's budget): planned, then lowered at that plan and
+// run.
+fn nested_pass_places() → List<Place> {
+    [
+        Saving(3), Into(Rcx), Into(Rdx), Into(R8), Into(R9), Into(R10), Into(R10), Into(R11), Into(Rdi), Into(Rsi), Into(R8), Into(R9), Into(Rdx),
+        Into(R10), Into(Rcx), Into(R11), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(Rax), Into(R8), Into(R11), Into(Rax), Into(R8), Into(R11),
+        Into(Rax), Into(R8), Into(R11), Into(Rsi), Into(Rdi), Into(Rsi), Into(R14), Into(R10), Into(Rcx), Into(Rsi), Into(Rsi), Into(Rdx), Into(Rdx),
+        Into(Rcx), Into(Rax)
+    ]
+}
+
+theorem nested_pass_planned(): nested_pass_program().plan() = Some(nested_pass_places()) { refl }
+theorem nested_pass_means(): meant(nested_pass_program(), 0, [3, 10]) = Some(137) { refl }
+theorem nested_pass_runs(): ran(nested_pass_program().lower(nested_pass_places()), 0, [3, 10]) = Some(137) { refl }

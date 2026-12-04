@@ -387,6 +387,165 @@ theorem Site::moves_reload<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
     }
 }
 
+// The same past a byte's displacement (`[rsp + disp32]`).
+theorem Site::moves_spill_far<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, store: StackStoreFar, at: asm_back(site.program, k) = At(before, name, SpillFar(store)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<Nat>(λ i => (stack_far_address(s.gprs, store.offset) = stack.at(i)) ∧
+        (i + 8 <= stack.size ∧ post(store.after(stack.writes, s))))):
+    site.Moves(stack.writes, prog_len(before), prog_len(before) + 8, pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let i = found.witness;
+        let address: (stack_far_address(s.gprs, store.offset) = stack.at(i)) = found.proof.left;
+        let room: (i + 8 <= stack.size) = found.proof.right.left;
+        let word = read_gpr(store.source, s.gprs);
+        let after = store.after(stack.writes, s);
+        let executes: StackForm::SpillFar(store).Executes(site.data, stack.writes, s, after) =
+            ⟨j(sym(address), λ a _ => WordCanonical(a), stack.canonical(i, room)),
+             ⟨j(sym(address), λ a _ => stack.writes.writable(s.memory, a, 8), stack.writable(s.memory, i, room)), refl⟩⟩;
+        Exists(after, ⟨stack_step_machine(site.fetch, site.data, stack.writes, StackForm::SpillFar(store), s, after,
+                site.item_fetched(fits, s, resident, k, before, name, Asm::SpillFar(store), at, here), executes),
+            ⟨site.rip_after(s, prog_len(before), 8, here),
+             ⟨j(sym(address), λ a _ => site.Resident(stack.writes.store(s.memory, a, word_bytes(word))),
+                stack.keeps_code(s.memory, i, room, word, assemble(no_fills(), site.program, site.last), next_rip(site.origin, 0), resident)),
+              found.proof.right.right⟩⟩⟩)
+    }
+}
+
+theorem Site::moves_reload_far<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    k: Nat, before: Prog, name: Nat, load: StackLoadFar, at: asm_back(site.program, k) = At(before, name, ReloadFar(load)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<Nat>(λ i => (stack_far_address(s.gprs, load.offset) = stack.at(i)) ∧
+        (i + 8 <= stack.size ∧ Exists<BitVec(64)>(λ word => (read_word(site.data, s.memory, stack.at(i)) = Some(word)) ∧
+            post(load.after(word, s)))))):
+    site.Moves(stack.writes, prog_len(before), prog_len(before) + 8, pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let i = found.witness;
+        let address: (stack_far_address(s.gprs, load.offset) = stack.at(i)) = found.proof.left;
+        let room: (i + 8 <= stack.size) = found.proof.right.left;
+        let read = found.proof.right.right;
+        let after = load.after(read.witness, s);
+        let executes: StackForm::ReloadFar(load).Executes(site.data, stack.writes, s, after) =
+            ⟨j(sym(address), λ a _ => WordCanonical(a), stack.canonical(i, room)),
+             Exists(read.witness, ⟨j(sym(address), λ a _ => read_word(site.data, s.memory, a) = Some(read.witness), read.proof.left), refl⟩)⟩;
+        Exists(after, ⟨stack_step_machine(site.fetch, site.data, stack.writes, StackForm::ReloadFar(load), s, after,
+                site.item_fetched(fits, s, resident, k, before, name, Asm::ReloadFar(load), at, here), executes),
+            ⟨site.rip_after(s, prog_len(before), 8, here), ⟨resident, read.proof.right⟩⟩⟩)
+    }
+}
+
+// Slot `k` of the frame the stack pointer marks: the byte displacement
+// below slot 16, the four-byte one from there (`far_slots` in all).
+fn slot_spill_by(near: Bool, register: Gpr, k: Nat) → Asm {
+    match near { True => Spill(StackStore(register, slot_offset(k))), False => SpillFar(StackStoreFar(register, slot_far_offset(k))) }
+}
+fn slot_reload_by(near: Bool, register: Gpr, k: Nat) → Asm {
+    match near { True => Reload(StackLoad(register, slot_offset(k))), False => ReloadFar(StackLoadFar(register, slot_far_offset(k))) }
+}
+fn slot_spill(register: Gpr, k: Nat) → Asm { slot_spill_by((k + 1).leb(16), register, k) }
+fn slot_reload(register: Gpr, k: Nat) → Asm { slot_reload_by((k + 1).leb(16), register, k) }
+
+// A slot's word after its spill or reload: the store or the register
+// written, the instruction pointer past the item.
+fn slot_spilled<M>(writes: ByteWrites<M>, register: Gpr, item: Asm, at: BitVec(64), s: MachineState<M>) → MachineState<M> {
+    MachineState(s.gprs, s.flags, next_rip(s.rip, asm_len(item)), writes.store(s.memory, at, word_bytes(read_gpr(register, s.gprs))))
+}
+fn slot_reloaded<M>(register: Gpr, item: Asm, word: BitVec(64), s: MachineState<M>) → MachineState<M> {
+    MachineState(write_gpr(register, word, s.gprs), s.flags, next_rip(s.rip, asm_len(item)), s.memory)
+}
+
+// Slot `k` of the frame at offset `d`, the stack pointer there.
+theorem Stack::slot_address<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), d, k: Nat,
+    gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d), small: k < 16):
+    stack_address(gprs, slot_offset(k)) = stack.at(d + 8 * k) {
+    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(slot_offset(k).sign_extend(56)), rsp), slot_at(stack.low, d, k, small))
+}
+
+// Slot `k` past a byte's reach, of the frame at offset `d`.
+theorem Stack::slot_far_address<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), d, k: Nat,
+    gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d), far: k < far_slots()):
+    stack_far_address(gprs, slot_far_offset(k)) = stack.at(d + 8 * k) {
+    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(slot_far_offset(k).sign_extend(32)), rsp), far_slot_at(stack.low, d, k, far))
+}
+
+theorem Site::moves_slot_spill_by<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    idx: Nat, before: Prog, name: Nat, register: Gpr, d, k: Nat, far: k < far_slots(), pre, post: MachineState<M> → Type):
+    (near: Bool) → (near.IsTrue() → k + 1 <= 16) → asm_back(site.program, idx) = At(before, name, slot_spill_by(near, register, k)) →
+    ((s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+        post(slot_spilled(stack.writes, register, slot_spill_by(near, register, k), stack.at(d + 8 * k), s)))) →
+    site.Moves(stack.writes, prog_len(before), prog_len(before) + asm_len(slot_spill_by(near, register, k)), pre, post) {
+    λ near => match near as λ b => (b.IsTrue() → k + 1 <= 16) → asm_back(site.program, idx) = At(before, name, slot_spill_by(b, register, k)) →
+        ((s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+            post(slot_spilled(stack.writes, register, slot_spill_by(b, register, k), stack.at(d + 8 * k), s)))) →
+        site.Moves(stack.writes, prog_len(before), prog_len(before) + asm_len(slot_spill_by(b, register, k)), pre, post) {
+        True => λ small at step => site.moves_spill(stack, fits, idx, before, name, StackStore(register, slot_offset(k)), at, pre, post,
+            λ s held => {
+                let got = step(s, held);
+                let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(d + 8 * k)) = stack.slot_address(d, k, s.gprs, got.left, small(trivial));
+                Exists(d + 8 * k, ⟨address, ⟨got.right.left,
+                    j(sym(address), λ a _ => post(slot_spilled(stack.writes, register, Spill(StackStore(register, slot_offset(k))), a, s)),
+                        got.right.right)⟩⟩)
+            }),
+        False => λ _ at step => site.moves_spill_far(stack, fits, idx, before, name, StackStoreFar(register, slot_far_offset(k)), at, pre, post,
+            λ s held => {
+                let got = step(s, held);
+                let address: (stack_far_address(s.gprs, slot_far_offset(k)) = stack.at(d + 8 * k)) = stack.slot_far_address(d, k, s.gprs, got.left, far);
+                Exists(d + 8 * k, ⟨address, ⟨got.right.left,
+                    j(sym(address), λ a _ => post(slot_spilled(stack.writes, register, SpillFar(StackStoreFar(register, slot_far_offset(k))), a, s)),
+                        got.right.right)⟩⟩)
+            }),
+    }
+}
+
+theorem Site::moves_slot_reload_by<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    idx: Nat, before: Prog, name: Nat, register: Gpr, d, k: Nat, far: k < far_slots(), pre, post: MachineState<M> → Type):
+    (near: Bool) → (near.IsTrue() → k + 1 <= 16) → asm_back(site.program, idx) = At(before, name, slot_reload_by(near, register, k)) →
+    ((s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+        Exists<BitVec(64)>(λ word => (read_word(site.data, s.memory, stack.at(d + 8 * k)) = Some(word)) ∧
+            post(slot_reloaded(register, slot_reload_by(near, register, k), word, s))))) →
+    site.Moves(stack.writes, prog_len(before), prog_len(before) + asm_len(slot_reload_by(near, register, k)), pre, post) {
+    λ near => match near as λ b => (b.IsTrue() → k + 1 <= 16) → asm_back(site.program, idx) = At(before, name, slot_reload_by(b, register, k)) →
+        ((s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+            Exists<BitVec(64)>(λ word => (read_word(site.data, s.memory, stack.at(d + 8 * k)) = Some(word)) ∧
+                post(slot_reloaded(register, slot_reload_by(b, register, k), word, s))))) →
+        site.Moves(stack.writes, prog_len(before), prog_len(before) + asm_len(slot_reload_by(b, register, k)), pre, post) {
+        True => λ small at step => site.moves_reload(stack, fits, idx, before, name, StackLoad(register, slot_offset(k)), at, pre, post,
+            λ s held => {
+                let got = step(s, held);
+                Exists(d + 8 * k, ⟨stack.slot_address(d, k, s.gprs, got.left, small(trivial)), ⟨got.right.left, got.right.right⟩⟩)
+            }),
+        False => λ _ at step => site.moves_reload_far(stack, fits, idx, before, name, StackLoadFar(register, slot_far_offset(k)), at, pre, post,
+            λ s held => {
+                let got = step(s, held);
+                Exists(d + 8 * k, ⟨stack.slot_far_address(d, k, s.gprs, got.left, far), ⟨got.right.left, got.right.right⟩⟩)
+            }),
+    }
+}
+
+// Slot `k`'s spill and reload, whichever form reaches it.
+theorem Site::moves_slot_spill<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    idx: Nat, before: Prog, name: Nat, register: Gpr, d, k: Nat, far: k < far_slots(),
+    at: asm_back(site.program, idx) = At(before, name, slot_spill(register, k)), pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+        post(slot_spilled(stack.writes, register, slot_spill(register, k), stack.at(d + 8 * k), s)))):
+    site.Moves(stack.writes, prog_len(before), prog_len(At(before, name, slot_spill(register, k))), pre, post) {
+    site.moves_slot_spill_by(stack, fits, idx, before, name, register, d, k, far, pre, post, (k + 1).leb(16),
+        λ near => (k + 1).leb_sound(16, near), at, step)
+}
+
+theorem Site::moves_slot_reload<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
+    idx: Nat, before: Prog, name: Nat, register: Gpr, d, k: Nat, far: k < far_slots(),
+    at: asm_back(site.program, idx) = At(before, name, slot_reload(register, k)), pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → (read_gpr(Rsp, s.gprs) = stack.at(d)) ∧ (((d + 8 * k) + 8 <= stack.size) ∧
+        Exists<BitVec(64)>(λ word => (read_word(site.data, s.memory, stack.at(d + 8 * k)) = Some(word)) ∧
+            post(slot_reloaded(register, slot_reload(register, k), word, s))))):
+    site.Moves(stack.writes, prog_len(before), prog_len(At(before, name, slot_reload(register, k))), pre, post) {
+    site.moves_slot_reload_by(stack, fits, idx, before, name, register, d, k, far, pre, post, (k + 1).leb(16),
+        λ near => (k + 1).leb_sound(16, near), at, step)
+}
+
 // ---------------------------------------------------------------------------
 // A byte read
 
@@ -878,13 +1037,13 @@ theorem Site::moves_call<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site
 fn List::spills(self registers: List<Gpr>, prog: Prog, k: Nat) → Prog {
     match registers {
         Nil => prog,
-        Cons(register, rest) => rest.spills(At(prog, 0, Spill(StackStore(register, slot_offset(k)))), k + 1),
+        Cons(register, rest) => rest.spills(At(prog, 0, slot_spill(register, k)), k + 1),
     }
 }
 fn List::reloads(self registers: List<Gpr>, prog: Prog, k: Nat) → Prog {
     match registers {
         Nil => prog,
-        Cons(register, rest) => rest.reloads(At(prog, 0, Reload(StackLoad(register, slot_offset(k)))), k + 1),
+        Cons(register, rest) => rest.reloads(At(prog, 0, slot_reload(register, k)), k + 1),
     }
 }
 
@@ -892,8 +1051,8 @@ theorem Prog::within_spills(registers: List<Gpr>): (prog: Prog) → (k: Nat) →
     match registers {
         Nil => λ prog k => prog.within_self(),
         Cons(register, rest) => λ prog k => {
-            let item = At(prog, 0, Spill(StackStore(register, slot_offset(k))));
-            Prog::within_trans(prog.within_then(0, Spill(StackStore(register, slot_offset(k)))),
+            let item = At(prog, 0, slot_spill(register, k));
+            Prog::within_trans(prog.within_then(0, slot_spill(register, k)),
                 Prog::within_spills(rest, item, k + 1))
         },
     }
@@ -902,8 +1061,8 @@ theorem Prog::within_reloads(registers: List<Gpr>): (prog: Prog) → (k: Nat) �
     match registers {
         Nil => λ prog k => prog.within_self(),
         Cons(register, rest) => λ prog k => {
-            let item = At(prog, 0, Reload(StackLoad(register, slot_offset(k))));
-            Prog::within_trans(prog.within_then(0, Reload(StackLoad(register, slot_offset(k)))),
+            let item = At(prog, 0, slot_reload(register, k));
+            Prog::within_trans(prog.within_then(0, slot_reload(register, k)),
                 Prog::within_reloads(rest, item, k + 1))
         },
     }
@@ -941,18 +1100,11 @@ fn restore(registers: List<Gpr>, saved, gprs: Gprs) → Gprs {
     }
 }
 
-// Slot `k` of the frame at offset `d`, the stack pointer there.
-theorem Stack::slot_address<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, self stack: Stack<M>(fetch, data), d, k: Nat,
-    gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d), small: k < 16):
-    stack_address(gprs, slot_offset(k)) = stack.at(d + 8 * k) {
-    trans(cong_fn<BitVec(64), BitVec(64)>(λ a => a.add(slot_offset(k).sign_extend(56)), rsp), slot_at(stack.low, d, k, small))
-}
-
 // The spills run with the registers as they are, each word landing in its
 // slot; whatever `frame` says of memory survives stores to the slots.
 theorem Site::moves_spills<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
     d: Nat, gprs: Gprs, rsp: read_gpr(Rsp, gprs) = stack.at(d), registers: List<Gpr>):
-    (prog: Prog) → (k: Nat) → k + registers.len() <= 16 → d + 8 * (k + registers.len()) <= stack.size →
+    (prog: Prog) → (k: Nat) → k + registers.len() <= far_slots() → d + 8 * (k + registers.len()) <= stack.size →
     (frame: M → Type) →
     ((memory: M) → (i: Nat) → d + 8 * k <= i → i + 8 <= d + 8 * (k + registers.len()) → (word: BitVec(64)) →
         frame(memory) → frame(stack.writes.store(memory, stack.at(i), word_bytes(word)))) →
@@ -966,27 +1118,22 @@ theorem Site::moves_spills<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
             λ (t: MachineState<M>) => (t.gprs = gprs) ∧ (frame(t.memory) ∧ True),
             λ s held => ⟨held.left, ⟨held.right, trivial⟩⟩),
         Cons(register, rest) => λ prog k small room frame stable within => {
-            let store = StackStore(register, slot_offset(k));
-            let item = At(prog, 0, Spill(store));
+            let item = At(prog, 0, slot_spill(register, k));
             let i = d + 8 * k;
-            let slot_small: (k < 16) = { omega };
+            let slot_far: (k < far_slots()) = { omega };
             let slot_room: (i + 8 <= stack.size) = { omega };
             let kept = λ (memory: M) => frame(memory) ∧ (read_word(site.data, memory, stack.at(i)) = Some(read_gpr(register, gprs)));
             let item_in = Prog::within_trans(Prog::within_spills(rest, item, k + 1), within);
-            let first = site.moves_spill(stack, fits, item_in.witness, prog, 0, store, item_in.proof,
+            let first = site.moves_slot_spill(stack, fits, item_in.witness, prog, 0, register, d, k, slot_far, item_in.proof,
                 λ (s: MachineState<M>) => (s.gprs = gprs) ∧ frame(s.memory),
                 λ (s: MachineState<M>) => (s.gprs = gprs) ∧ kept(s.memory),
                 λ s held => {
-                    let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(i)) =
-                        j(sym(held.left), λ g _ => stack_address(g, slot_offset(k)) = stack.at(i),
-                            stack.slot_address(d, k, gprs, rsp, slot_small));
                     let word = read_gpr(register, s.gprs);
                     let same_word: (word = read_gpr(register, gprs)) = cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(register, g), held.left);
                     let here: kept(stack.writes.store(s.memory, stack.at(i), word_bytes(word))) =
                         ⟨stable(s.memory, i, { omega }, { omega }, word, held.right),
                          trans(stack.stored(s.memory, i, slot_room, word), cong_fn<BitVec(64), Option<BitVec(64)>>(λ w => Some(w), same_word))⟩;
-                    Exists(i, ⟨address, ⟨slot_room, ⟨held.left,
-                        j(sym(address), λ a _ => kept(stack.writes.store(s.memory, a, word_bytes(word))), here)⟩⟩⟩)
+                    ⟨trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), held.left), rsp), ⟨slot_room, ⟨held.left, here⟩⟩⟩
                 });
             let later = Site::moves_spills(site, stack, fits, d, gprs, rsp, rest, item, k + 1, { omega }, { omega }, kept,
                 λ memory n low high w held => ⟨stable(memory, n, { omega }, { omega }, w, held.left),
@@ -1012,7 +1159,7 @@ theorem Site::moves_spills<M>(self site: Site<M>, stack: Stack<M>(site.fetch, si
 // it was.
 theorem Site::moves_reloads<M>(self site: Site<M>, stack: Stack<M>(site.fetch, site.data), fits: FillsFit(site.program, no_fills()),
     d: Nat, saved: Gprs, registers: List<Gpr>):
-    (prog: Prog) → (k: Nat) → (gprs: Gprs) → k + registers.len() <= 16 → d + 8 * (k + registers.len()) <= stack.size →
+    (prog: Prog) → (k: Nat) → (gprs: Gprs) → k + registers.len() <= far_slots() → d + 8 * (k + registers.len()) <= stack.size →
     registers.spare(Rsp).IsTrue() → read_gpr(Rsp, gprs) = stack.at(d) → (frame: M → Type) →
     registers.reloads(prog, k).Within(site.program) →
     site.Moves(stack.writes, prog_len(prog), prog_len(registers.reloads(prog, k)),
@@ -1024,22 +1171,20 @@ theorem Site::moves_reloads<M>(self site: Site<M>, stack: Stack<M>(site.fetch, s
             λ (t: MachineState<M>) => (t.gprs = gprs) ∧ frame(t.memory),
             λ s held => ⟨held.left, held.right.left⟩),
         Cons(register, rest) => λ prog k gprs small room spare rsp frame within => {
-            let load = StackLoad(register, slot_offset(k));
-            let item = At(prog, 0, Reload(load));
+            let item = At(prog, 0, slot_reload(register, k));
             let i = d + 8 * k;
-            let slot_small: (k < 16) = { omega };
+            let slot_far: (k < far_slots()) = { omega };
             let slot_room: (i + 8 <= stack.size) = { omega };
             let word = read_gpr(register, saved);
             let next = write_gpr(register, word, gprs);
             let spares = Bool::is_true_and(!register.same(Rsp), rest.spare(Rsp), spare);
             let item_in = Prog::within_trans(Prog::within_reloads(rest, item, k + 1), within);
-            let first = site.moves_reload(stack, fits, item_in.witness, prog, 0, load, item_in.proof,
+            let first = site.moves_slot_reload(stack, fits, item_in.witness, prog, 0, register, d, k, slot_far, item_in.proof,
                 λ (s: MachineState<M>) => (s.gprs = gprs) ∧ (frame(s.memory) ∧ stack.Saved(d, Cons(register, rest), k, saved, s.memory)),
                 λ (s: MachineState<M>) => (s.gprs = next) ∧ (frame(s.memory) ∧ stack.Saved(d, rest, k + 1, saved, s.memory)),
-                λ s held => Exists(i, ⟨j(sym(held.left), λ g _ => stack_address(g, slot_offset(k)) = stack.at(i),
-                        stack.slot_address(d, k, gprs, rsp, slot_small)),
+                λ s held => ⟨trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), held.left), rsp),
                     ⟨slot_room, Exists(word, ⟨held.right.right.left,
-                        ⟨cong_fn<Gprs, Gprs>(λ g => write_gpr(register, word, g), held.left), ⟨held.right.left, held.right.right.right⟩⟩⟩)⟩⟩));
+                        ⟨cong_fn<Gprs, Gprs>(λ g => write_gpr(register, word, g), held.left), ⟨held.right.left, held.right.right.right⟩⟩⟩)⟩⟩);
             let later = Site::moves_reloads(site, stack, fits, d, saved, rest, item, k + 1, next, { omega }, { omega }, spares.right,
                 trans(write_spares(register, Rsp, word, gprs, spares.left), rsp), frame, within);
             site.moves_trans(stack.writes, prog_len(prog), prog_len(item), prog_len(rest.reloads(item, k + 1)),

@@ -1,10 +1,10 @@
 ---
 title: The bytes-level register planner's frame is capped at eight slots
-status: open
+status: closed
 labels: [native,x86,planner,bytes-level]
 area: heather-in-heather
 created: 2026-12-01
-updated: 2026-12-03
+updated: 2026-12-04
 milestone: [nh-ownership]
 ---
 
@@ -54,37 +54,20 @@ Since 2026-12-03 (second round) it also:
   (`File::move_safe`, `File::move_answers`, `File::rescue` in
   bytes_level_lower.hthr, zero axioms).
 
-What it still cannot do, each a refusal (safe, but a program that does not
-reach x86):
+Since 2026-12-04 its frame grows past eight slots: a routine whose values
+reach 24 has as many slots as values (up to 256, `Routine::slot_cap`), slots
+from 16 on reached by the disp32 stack forms (`StackStoreFar` /
+`StackLoadFar`, `slot_spill` / `slot_reload` in x86_64_stack_runs.hthr, used
+by `frame_step` and `List::spills` / `reloads`), and a frame past 120 bytes
+opened and closed by `add rsp, imm32` (`frame_allocate_at`, proved by
+`frame_lowered` / `frame_raised` arithmetically). A routine under 24 values
+keeps the eight-slot cap, so its room (sized at the cap) and its bytes are
+as before. `wide24` (ten slots, a 128-byte frame) and `wide32` (slots 16
+and 17 and its saves by disp32) compile, certify and run natively
+(crates/cli/tests/native_owned.rs); `crossed_wide_runs` in the probes.
 
-- **A frame past eight slots.** The call saves' and the frame slots
-  together are capped at eight (`Routine::slot_cap`). Lifting it is a proof
-  layer of its own:
-  1. far stack forms, `mov [rsp + disp32], r` and its load (mod 10, SIB
-     0x24, eight bytes), as `StackForm` variants beside `SpillWord` /
-     `ReloadWord` (x86_64_stack.hthr), decoded and round-tripped in
-     x86_64_step_forms.hthr, with `Site::moves_spill`-style run lemmas and
-     asm items (x86_64_asm, asm_runs, the linux wp, native_compile_perform,
-     crates/cli/src/native/verified.rs's item codes);
-  2. a slot item choosing disp8 below slot 16 and disp32 from it, used by
-     `frame_step` and by `List::spills` / `reloads` (now `k + len <= 16`),
-     since the callee-saved saves sit above the slots;
-  3. an imm32 frame opening (`frame_allocate` is `AddRI8`), with
-     `frame_allocated` / `frame_freed` proved arithmetically (they enumerate
-     up to fourteen words today), and FunctionIR's `function_enters` /
-     `function_closes` / `function_runs_claim_kept` taking a wide bound in
-     place of `slots <= 8` (`frame_words_few`, `saves_fit`).
-  Pinned by `crossed_past_cap_why` in the probes and `wide24` in
-  crates/cli/tests/native_owned.rs (which needs 10 slots).
+What remains is cost, not a refusal:
 
-  A smaller first step needs none of the new forms: the frame is opened
-  by `add rsp, imm8` (at most 128 bytes, sixteen words) and a slot is
-  reached by disp8 up to offset 120, so with all six callee-saved
-  registers saved there is room for ten slots, not eight. Raising the cap
-  to ten widens bounds only: `slot_cap`, FunctionIR's `slots <= 8`
-  (`frame_words_few`'s fourteen words become sixteen, and the
-  `prologue_moves_words` / `epilogue_moves_words` enumerations with it).
-  That brings `wide24` in; past ten slots needs items 1–3.
 - **Cost under the kernel.** A plan is a few hundred thousand kernel steps
   per small routine; a `refl` probe gets about a million. Real kernels are
   planned by the compiler (`compile-x86`), not in closed theorems.
@@ -111,3 +94,4 @@ trimmed after placement).
 - 2026-12-03: A return tuple's answer close: `scan` (`→ (kind: u64, next: u64)`, `next` a loop call's answer in one arm) is refused at routine 0, "its answer: the words (4, 5) cannot be moved to the result registers, where rdx holds 5"; `second_kind` (two calls of it) likewise. Both check, place and run (lib/_tests/lang/ownership/owned_multifn_tuples_tests.hthr). Listed above.
 - 2026-12-03: Arms and passes spill; moves are cycle-safe. `scan` and `second_kind` lower and run natively (`scan` with its certificate kernel-checked; the `refl` lowering of both is past the probe budget). A swap loop and swapped two-word answers lower (`swap`, `flip`). An arm and a pass past the registers lower and run (`arm_wide`, `pass_wide`, `pass_kept`, the last two at pinned placements). `mix4`, a SHA-like loop with twenty live words, runs natively. On the way, the emission stopped taking frame moves after a leaf's last instruction, so the moves heading a `no` arm are its own; and the rescue's spare register is chosen among those the moves do not write (the full result-register list left none). Remaining: the eight-slot cap (above).
 - 2026-12-03: Merged with master's inlined loops and staged certificate. The staged lemmas (bytes_level_staged.hthr, crates/cli/src/owned/staged.rs) follow the unified framed emission: `Body::emit_by_seq_of`, `Body::emit_by_branch_of` and `Body::emit_by_loop_of` are framed (a branch and a loop after the moves heading them), `Body::staged` is one framed walk, and `emit_whole_of` / `staged_framed` are gone. `scan` certifies on the merge. `wide24` (one bounds test, its loads in the arm) now spills in that arm and is refused at the frame ("it needs 10 slots … past the 8 a routine has"), no longer for want of a register in the arm ([[owned-wide-guarded-reads-cost]]).
+- 2026-12-04: Lifted (this round): the disp32 stack forms (`SpillFar` / `ReloadFar`, asm items 17/18, decoded and round-tripped, linux wp), a slot item choosing disp8 below slot 16 and disp32 from it (`slot_spill` / `slot_reload`, in `frame_step` and `List::spills` / `reloads`, bound `far_slots()`), an imm32 frame past 120 bytes with arithmetic `frame_lowered` / `frame_raised` (the fourteen-word enumerations are gone), FunctionIR's `slots <= 8` widened to `frame_slots_most()` (256), and `Routine::slot_cap` the routine's values (to 256) where they reach 24, eight otherwise (so existing routines' rooms and bytes are unchanged). The planner's frame moves use the same bound (`Top::move` passed 16). `wide24` moved from the refusal test to the running ones; `wide32` added (disp32 slots and saves). Closing: the remaining item is kernel cost.
