@@ -932,7 +932,7 @@ fn tactic_slot_score(e: &Expr) -> u32 {
         // Its atom lists, and its proof lifted (`checking.rs`'s `elab_omega`).
         ExprKind::Var(v) if v == "omega" || v == crate::omega_cert::OMEGA_ONLY || v == "positivity" => OMEGA_ATOM_SLOTS + 1,
         ExprKind::Var(v) if v == "bv_omega" => 1 + BV_OMEGA_ATOM_SLOTS,
-        ExprKind::Var(v) if v == crate::measure::CLOSER || v == crate::tested::KNOWN => OMEGA_ATOM_SLOTS + 1 + BV_OMEGA_ATOM_SLOTS,
+        ExprKind::Var(v) if v == crate::measure::CLOSER || v == crate::tested::KNOWN || v == crate::tested::KNOWN_GENERATED => OMEGA_ATOM_SLOTS + 1 + BV_OMEGA_ATOM_SLOTS,
         _ => 0,
     }
 }
