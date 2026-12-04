@@ -457,7 +457,7 @@ impl Tested<'_> {
         let span = value.span;
         let var = |name: &str| Expr { kind: ExprKind::Var(name.to_string()), span };
         Some(Expr {
-            kind: ExprKind::App { head: Box::new(var("When::Present")), args: vec![value.clone(), var(KNOWN)], named: vec![], explicit: false, goal_oriented: false },
+            kind: ExprKind::App { head: Box::new(var("When::Present")), args: vec![value.clone(), var(KNOWN_GENERATED)], named: vec![], explicit: false, goal_oriented: false },
             span,
         })
     }
@@ -468,9 +468,12 @@ impl Tested<'_> {
 /// The default of `When::val`'s condition.
 pub(crate) const KNOWN: &str = "known";
 
-/// `known` as generated code spells it (a lifted loop's `#keeps` proofs):
-/// the same search, which no declaration in scope can shadow, as a global
-/// `fn known` (lib/std/tactic/grind.hthr) shadows the written name.
+/// [`KNOWN`] as the elaborator writes it in a proof it generates (a lifted
+/// loop's `#keeps` proofs, an `induct` case left without an arm, a `?`'s
+/// `When` tail and `back`, a conjunction found side by side): always the
+/// search, where a written `known` is a binding or global of that name when
+/// there is one (`grind`'s `fn known`, lib/std/tactic/grind.hthr).
+/// Diagnostics still say `known`.
 pub(crate) const KNOWN_GENERATED: &str = "__known";
 
 impl Tested<'_> {
@@ -525,7 +528,7 @@ impl Tested<'_> {
             let pair = Expr {
                 kind: ExprKind::App {
                     head: Box::new(Expr { kind: ExprKind::Var("And".to_string()), span }),
-                    args: vec![Expr { kind: ExprKind::Var(KNOWN.to_string()), span }, Expr { kind: ExprKind::Var(KNOWN.to_string()), span }],
+                    args: vec![Expr { kind: ExprKind::Var(KNOWN_GENERATED.to_string()), span }, Expr { kind: ExprKind::Var(KNOWN_GENERATED.to_string()), span }],
                     named: vec![],
                     explicit: false,
                     goal_oriented: false,
@@ -623,7 +626,7 @@ impl Tested<'_> {
             let back = Expr {
                 kind: ExprKind::Lam {
                     binders: vec![LamBinder { name: "__when_q".to_string(), ty: None, implicit: false, span }],
-                    body: Box::new(var(KNOWN)),
+                    body: Box::new(var(KNOWN_GENERATED)),
                 },
                 span,
             };

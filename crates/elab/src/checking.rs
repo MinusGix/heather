@@ -1522,7 +1522,9 @@ impl Checking<'_> {
                 Err(stuck)
             }
             // `known`: a hypothesis, a side of a conjunction, then the
-            // arithmetic searches (docs/language/when-design.md §5).
+            // arithmetic searches (docs/language/when-design.md §5). Written,
+            // it gives way to a binding or global of that name; the
+            // elaborator's own spelling (`KNOWN_GENERATED`) never does.
             ExprKind::Var(name)
                 if name == crate::tested::KNOWN_GENERATED
                     || (name == crate::tested::KNOWN

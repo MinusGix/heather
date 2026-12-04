@@ -1,12 +1,12 @@
 ---
 title: "A generated `known` resolves to a declaration named `known`"
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [tactics,elaborator,hygiene,proofs]
 area: tactics
 milestone: [lang-proof-modularity]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-04
 ---
 
 `known` is a tactic only where the name is not shadowed
@@ -45,3 +45,4 @@ shadow test, and use it at every generated site.
 ## Log
 
 - 2026-11-17: filed from the `induct` adoption in `native_compile_correct.hthr`.
+- 2026-12-04: fixed: the elaborator writes `tested::KNOWN_GENERATED` (`__known`) at every generated site (`induct`'s default leaf, `?`'s `When` tail, `back` and conjunction pair), which the `KNOWN` arm takes as the search without the shadow test. Regression: lib/_tests/std/tactic/known_grind_shadow_tests.hthr (imports `grind`'s `fn known`). `List::procedures_hosted`'s `Cons::None` arm removed: the default closes it.

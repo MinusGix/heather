@@ -288,11 +288,11 @@ pub(crate) struct DefaultGoal {
 /// body's are lifted into declarations of their own
 /// (issues/found-proof-differs-across-recursion-companions.md).
 pub(crate) fn is_context_search(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Var(v) if matches!(v.as_str(), "omega" | "omega_only" | "bv_omega" | "linarith" | "nlinarith" | "positivity" | crate::tested::KNOWN))
+    matches!(&e.kind, ExprKind::Var(v) if matches!(v.as_str(), "omega" | "omega_only" | "bv_omega" | "linarith" | "nlinarith" | "positivity" | crate::tested::KNOWN | crate::tested::KNOWN_GENERATED))
 }
 
 pub(crate) fn is_discharge(e: &Expr) -> bool {
-    const SEARCHES: [&str; 11] = ["omega", "omega_only", "positivity", "ring", "linarith", "nlinarith", "bv_omega", "decide", "rel_derive", heather_syntax::POS_SEARCH, crate::tested::KNOWN];
+    const SEARCHES: [&str; 12] = ["omega", "omega_only", "positivity", "ring", "linarith", "nlinarith", "bv_omega", "decide", "rel_derive", heather_syntax::POS_SEARCH, crate::tested::KNOWN, crate::tested::KNOWN_GENERATED];
     const TACTICS: [&str; 12] = ["omega", "omega_only", "ring", "linarith", "nlinarith", "rewrite", "subst", "simp_only", "simp_show", "rel_cong", "rel_derive", heather_syntax::BY_TACTIC];
     surface::count_holes_expr(e) > 0
         || match &e.kind {

@@ -971,7 +971,7 @@ impl FunctionInduction<'_> {
                     let want = &c.name[CASE_PREFIX.len()..];
                     match arms.iter().find(|a| a.ctor.replace("::", "_") == want) {
                         Some(a) => (INDUCT_LEAF, a.body.clone()),
-                        None => (INDUCT_LEAF_DEFAULT, Expr { kind: ExprKind::Var(crate::tested::KNOWN.to_string()), span }),
+                        None => (INDUCT_LEAF_DEFAULT, Expr { kind: ExprKind::Var(crate::tested::KNOWN_GENERATED.to_string()), span }),
                     }
                 }
             };

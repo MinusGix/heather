@@ -1,0 +1,69 @@
+// The searches the elaborator writes `known` for, in a module where a global
+// `known` is in scope: `grind` defines `fn known(g: Graph, …) → Bool`. An
+// `induct` case left without an arm and a `?`'s `When` tail still run the
+// search, not that function, because the elaborator spells its own `known`
+// with a reserved name (`tested::KNOWN_GENERATED`). Tests, not library:
+// nothing outside lib/_tests imports this module (docs/test-value-audit.md
+// §4.5).
+import logic; import bool; import nat; import omega; import option; import when;
+import pair; import vector; import bitvec; import bitvec_nat; import stored_words;
+import tactic; import grind;
+
+// ---- `induct`: a case with no arm ----
+
+fn up(i: Nat, n: Nat, acc: Nat) → Nat decreases n - i {
+    if h: i < n { up(i + 1, n, acc + 1) } else { acc }
+}
+
+// Both cases default: the `True` one by its IH (and `omega` over it), the
+// `False` one by `omega`.
+theorem up_default(i, n, acc: Nat, below: i <= n): up(i, n, acc) + i = acc + n {
+    induct up(i, n, acc) {}
+}
+
+// One case written, the other defaulted.
+theorem up_some_arms(i, n, acc: Nat): acc <= up(i, n, acc) {
+    induct up(i, n, acc) { False => omega }
+}
+
+// Negative control: a defaulted case the search cannot close still says
+// `known` and names the case.
+// expect-error: no arm for the case `True`, and its default did not close it: `known` found no hypothesis
+theorem up_default_fails(i, n, acc: Nat): up(i, n, acc) = acc {
+    induct up(i, n, acc) {}
+}
+
+// ---- `When`: `?` propagation ----
+
+// A proof-taking call: where a `When` is wanted, it is tested.
+fn Vec::nth<A>({n: Nat}, self v: [A; n], i: Nat, inside: i < n := omega) → A { vector_index(v, i, inside) }
+
+fn small() → [Nat; 3] { [5, 6, 7] }
+
+// The tail is wrapped as `Present(value, known)`, and an absent operand's
+// `back: Q → P` is found by `known`.
+fn first_two({n: Nat}, v: [Nat; n]) → When<Nat, 1 < n> {
+    let a = v.nth(0)?;
+    let b = v.nth(1)?;
+    a + b
+}
+
+// The stated condition is a conjunction: `known` builds it side by side.
+fn pair_sum({n: Nat}, v: [Nat; n], i, k: Nat) → When<Nat, i < n ∧ k < n> {
+    v.nth(i)? + v.nth(k)?
+}
+
+theorem first_two_lit(): first_two(small()).option() = Some(11) { refl }
+theorem pair_sum_lit(): pair_sum(small(), 0, 2).option() = Some(12) { refl }
+theorem pair_sum_past(): pair_sum(small(), 0, 3).is_present() = False { refl }
+
+// `When::val`'s declared default `holds := known`, with the condition a
+// hypothesis here.
+fn val_known(n: Nat, w: When<Nat, n < 5>, h: n < 5) → Nat { w.val() }
+
+// Negative control: a condition the tests do not give still says `known`.
+// expect-error: `known` found no hypothesis
+fn too_strong({n: Nat}, v: [Nat; n]) → When<Nat, 2 < n> {
+    let a = v.nth(1)?;
+    a
+}
