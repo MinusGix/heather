@@ -124,6 +124,9 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
 | `solver_seq.hthr` | `seq_frame` | Handles `List` (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`), `Option` (`map`, `and_then`, `unwrap_or`), concrete `Cons.nth` reduction with hole-free proofs, and extensible user `FrameRule` records, queuing relevant select-after-store/length lemmas and requesting `k1.same(k2)` splits when key equality is undecided. |
 | `solver_mem.hthr` | `mem_frame` | Handles `Span` and `SpanSet` (`has`, `Within`, `Disjoint`, `within`, `apart`, `adjacent_disjoint`, `left_within`, `right_within`, `disjoint_within`, `disjoint_symm`, `within_trans`, `packed_*`), discharging endpoint obligations directly via `omega` and extensible with custom memory-frame rules. |
 | `solver_bv.hthr` | `bv_mod` | Bridges `BitVec(w)` terms (`toNat`, `ofNat`, `resize`, `add`/`sub`/`mul`/`band`/`bor`/`bxor`/`shift_right`/`shift_left`, `eq_bit`, `unsigned_lt_bit`) with `omega` and `grind` by contributing `toNat < 2^w` bounds and `bitvec_resize` / `bitvec_nat` lemmas into the blackboard. |
+| `solver_coll.hthr` | `coll_quant` | Collection/quantifier reflection: `xs.all_bit(p) = True` / `xs.any_bit(p) = False` become member facts `p(a) = True` / `False` for every `Mem(a, …)` it knows (and an `any_bit(p) = True` / `all_bit(p) = False` a witness split); `Mem` propagates through `++`, `map`, `filter`, `take`, `drop`, `update`, `Cons`/`Nil` (forwards, with `Mem(a, [])` closing the goal, and backwards on a `Mem` goal); an `all_bit`/`any_bit` goal is proved by introducing a member. Gated on `Mem`, `all_bit` or `any_bit` appearing. |
+| `solver_lens.hthr` | `lens_frame`, `lens_frame_with` | Disjointness / non-interference: closes `≠` and every active `LensRule` relation under its symmetry lemmas (as hints), proves a relation goal backwards through symmetry and monotonicity lemmas, and uses the rules' frame equations as `Rewrite` rules whose relation premises are proved the same way. Generic: `Span::Disjoint` is built in by name; domains register their own relations. |
+| `solver_rules.hthr` | `rule_fire` | The engine behind registered `GrindRule`s (below): queues `EMatch` lemmas for `grind`; instantiates `Forward` lemmas on locals, `∧` components and case-split payloads (splitting `∨`/`∃` conclusions); rewrites the goal by `Rewrite` lemmas at their shallowest site, read through definitions and under `match`es `grind` does not see through (`SSubstExpr`); applies `Backward` lemmas; and closes on a `b = True` / `b = False` clash. Premises are proved by assumption, a hint, reflexivity or `omega`/`grind`; a premise whose type still has holes only by assumption. |
 | `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces leading `∀`/`→` binders (including beta-reducing motive redexes), runs pre-inversion (`pre_invert_and_push`) with fast `assumption`/`refl` short-circuiting, recursively unpacks non-data record/conjunction hypotheses, synthesizes `Exists` and dependent-record witnesses as holes (§3.3), splits `∧`/record goals field by field via `constructor`, and reports *only* failing fields by name/index. |
 | `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat`, `List<A>`, and any recursive non-indexed inductive (by the host's plain `match` on the local, one hypothesis per recursive field, §3.1): prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. |
 
@@ -178,13 +181,48 @@ committed side, in the scope where it was made.
 ## 4. Extending with Domain Rules
 
 A library (such as `lib/lang/ownership/` or `lib/native/bytes_level/`) does not
-need to modify `lib/std/tactic/`. It can:
+need to modify `lib/std/tactic/`. The usual way is to **register rules beside
+the lemmas** (`lib/std/tactic/solver_laws.hthr` holds only the entry types, so
+importing it costs nothing):
 
-- pass domain lemma names/hints via `cs_grind_with(names, hints)` or
-  `induct_grind_with(names, hints)`,
-- register custom select-after-store `FrameRule`s for its own map/store types
-  via `seq_frame_with(rules)`, or
-- plug a completely custom `Solver` into `push_inv_with(solvers, bb)`.
+```heather
+import solver_laws;
+
+register def heap_renamed_take: GrindRule =
+    GrindRule(name_of(HeapRenamed), Rewrite, [name_of(Heap::take_renames)]);
+```
+
+`cs_grind()`, `induct_grind()`, `push_inv()` and `default_solvers()` take
+`frames := registered(FrameRule)`, `rules := registered(GrindRule)` and
+`lenses := registered(LensRule)` as parameter defaults, so a `by cs_grind()`
+sees every entry registered in its own world — imported modules and earlier
+in its own module (docs/metaprogramming/registered-values-design.md). Names are
+written with `name_of`, so a misspelled or not-yet-declared lemma is an error
+where the rule is written. A rule fires only when its `trigger` global appears
+in the goal or a local, so domains do not pay for each other's rules.
+
+- `FrameRule(trigger, lemmas)`: lemmas for `grind`'s E-matching
+  (select-after-store and length laws; read by `seq_frame`).
+- `GrindRule(trigger, use, lemmas)` with `use` one of `EMatch`, `Rewrite`,
+  `Forward`, `Backward` (read by `rule_fire`, see §3).
+- `LensRule(rel, symm, monos, frames)`: a disjointness relation for
+  `lens_frame`.
+
+Internal calls that build solvers themselves must pass the entries explicitly
+(`default_solvers(frames := frames, …)`): a `registered(T)` default is
+evaluated where the call is written.
+
+Lower-level hooks remain: pass lemma names/hints via
+`cs_grind_with(names, hints)` / `induct_grind_with(names, hints)`, call
+`seq_frame_with(rules)` / `lens_frame_with(rules)` / `rule_fire(rules)`
+directly, or plug a completely custom `Solver` into `push_inv_with(solvers, bb)`.
+
+Known limits (`issues/rule-fire-inner-scrutinee-split.md`): after a `Rewrite`
+the goal often needs a case split on the rewritten operation's inner
+scrutinee (`m.take(loc, n)` inside `load_ref` or `copy`), and `adt_invert`
+splits the outer call instead, so `Heap::take_renames`, `load_ref_renames`
+and `copy_renames` keep their term proofs; a rule premise that is itself a
+`match` (`inb` of `env_get_set_same`) is beyond the fast closers.
 
 ## 5. Production Library Usage & Dogfooding Coverage
 
@@ -200,11 +238,13 @@ minimal):
   `Program::lower_plain_emitted`, `Program::lower_guarded_emitted`,
   `Program::lower_of_plain`,
   `Program::lower_of_guarded`, `Program::lower_started_of_lower`).
-- `lib/native/bytes_level/bytes_memory.hthr` — 12 memory & renaming lemmas
+- `lib/native/bytes_level/bytes_memory.hthr` — 15 memory & renaming lemmas
   (`Heap::load_some`, `related_then`, `related_map_then`, `related_same_then`,
   `related_eq_map`, `related_map_eq`, `Renaming::there_same`,
   `HeapRenamed::block`, `BlocksRenamed::writes`, `HeapRenamed::undefined_there`,
-  `HeapRenamed::flags_at`, `rename_shadow_append`).
+  `HeapRenamed::flags_at`, `rename_shadow_append`, and — through its registered
+  `HeapRenamed` rules — `HeapRenamed::fits`, `Heap::read_bytes_renames`,
+  `Heap::load_renames`).
 - `lib/lang/ownership/sound_vd.hthr` — all 12 verdict-inversion lemmas
   (`vd_then_ok`, `vd_ok_inj`, `vd_own_ok`, `vd_if_true`, `vd_if_false`,
   `vd_if_some`, `vd_if_nil`, and every body kind: `body_verdict_ret`,
@@ -214,16 +254,18 @@ minimal):
 - `lib/lang/ownership/sound_meet.hthr` — 6 checker-state lemmas
   (`list_map_len_ms`, `msp_var_push_new`, `msp_var_push_old`, `cvar_eta`,
   `msp_ne_of_ge`, and `meet_parts`, the three-witness `MeetParts` record).
-- `lib/lang/ownership/sound_write.hthr` — 6 write-soundness lemmas
+- `lib/lang/ownership/sound_write.hthr` — 7 write-soundness lemmas
   (`list_map_map`, `env_set_lens`, `renv_set_lens`, `var_of_inj`,
-  `env_get_set_other`, `renv_get_set_other`).
+  `env_get_set_other`, `renv_get_set_other`, and `cst_in_regions_false_mem`
+  through `coll_quant` and its registered `CSt::in_regions` `Forward` rule).
 
 Test suites:
 
 - `lib/_tests/std/tactic/blackboard_solvers_tests.hthr` — unit and integration
-  suite covering all 7 solvers + `induct_grind` (over `Nat`, `List` and a
+  suite covering all 10 solvers + `induct_grind` (over `Nat`, `List` and a
   recursive expression AST) + witness synthesis for `Exists` and dependent
-  multi-witness records + custom plugins + failing-field refusal control.
+  multi-witness records + custom plugins + registered
+  `FrameRule`/`GrindRule`/`LensRule` entries + refusal controls.
 - `lib/_tests/std/tactic/blackboard_dogfood_tests.hthr` — 29 real-world lemmas
   lifted verbatim from `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`,
   `checker`, and `bytes_level_frame`.

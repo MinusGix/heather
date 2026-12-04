@@ -1,0 +1,517 @@
+// Isolated micro-solver: `coll_quant`
+// (docs/tactics/blackboard-solvers-design.md §3).
+//
+// Collection / quantifier reflection over `List`:
+//
+//   1. Hypotheses `xs.all_bit(p) = True` and `xs.any_bit(p) = False` (also
+//      behind a definition or two, as `s.in_regions(l)` is an `any_bit`)
+//      meet each local `Mem(a, xs)`: the hint `p(a) = True` / `p(a) = False`,
+//      which `bool_reflect` reads on. `xs.any_bit(p) = True` and
+//      `xs.all_bit(p) = False` are split into their witness.
+//   2. `Mem` hypotheses are propagated through `++` (split), `map` (split into
+//      the preimage), `filter` (membership and the test), `take`, `drop`,
+//      `update` (split) and `Nil` (closed).
+//   3. Goals `xs.all_bit(p) = True` / `xs.any_bit(p) = False` are introduced
+//      (`(a: A) → Mem(a, xs) → …`) and closed by a sub-blackboard over the
+//      new member; `any_bit = True` / `all_bit = False` goals take a `Mem`
+//      local as their witness; `Mem` goals are built through `++`, `map`,
+//      `filter`, `Cons`, `update`, `take`/`drop` preimages and assumptions.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+import tactic;
+import grind;
+import blackboard;
+import solver_bool;
+import solver_adt;
+import solver_rules;
+
+// ---------------------------------------------------------------------------
+// Explicit-argument wrappers (resolvable by name wherever `solver_coll` is)
+
+theorem cq_all_true<A>(xs: List<A>, p: A → Bool, h: xs.all_bit(p) = True, a: A, m: Mem(a, xs)): p(a) = True {
+    xs.all_bit_sound(p, h, a, m)
+}
+
+theorem cq_any_false<A>(xs: List<A>, p: A → Bool, h: xs.any_bit(p) = False, a: A, m: Mem(a, xs)): p(a) = False {
+    xs.any_bit_refute(p, h, a, m)
+}
+
+theorem cq_any_true<A>(xs: List<A>, p: A → Bool, h: xs.any_bit(p) = True): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = True) {
+    xs.any_bit_sound(p, h)
+}
+
+theorem cq_all_false<A>(xs: List<A>, p: A → Bool, h: xs.all_bit(p) = False): Exists(λ (a: A) => Mem(a, xs) ∧ p(a) = False) {
+    xs.all_bit_refute(p, h)
+}
+
+theorem cq_all_intro<A>(xs: List<A>, p: A → Bool, every: (a: A) → Mem(a, xs) → p(a) = True): xs.all_bit(p) = True {
+    (xs.all_bit_true_iff(p)).mpr(every)
+}
+
+theorem cq_any_false_intro<A>(xs: List<A>, p: A → Bool, none: (a: A) → Mem(a, xs) → p(a) = False): xs.any_bit(p) = False {
+    (xs.any_bit_false_iff(p)).mpr(none)
+}
+
+theorem cq_any_true_intro<A>(xs: List<A>, p: A → Bool, a: A, m: Mem(a, xs), h: p(a) = True): xs.any_bit(p) = True {
+    (xs.any_bit_true_iff(p)).mpr(Exists(a, And(m, h)))
+}
+
+theorem cq_all_false_intro<A>(xs: List<A>, p: A → Bool, a: A, m: Mem(a, xs), h: p(a) = False): xs.all_bit(p) = False {
+    (xs.all_bit_false_iff(p)).mpr(Exists(a, And(m, h)))
+}
+
+// `Mem` hypotheses, forwards.
+theorem cq_mem_append<A>(xs, ys: List<A>, a: A, m: Mem(a, xs ++ ys)): Mem(a, xs) ∨ Mem(a, ys) { xs.mem_append(ys, a, m) }
+
+theorem cq_mem_map<A, B>(xs: List<A>, f: A → B, b: B, m: Mem(b, xs.map(f))): Exists(λ (a: A) => Mem(a, xs) ∧ f(a) = b) {
+    xs.mem_map_inv(f, b, m)
+}
+
+theorem cq_mem_filter<A>(xs: List<A>, p: A → Bool, a: A, m: Mem(a, xs.filter(p))): Mem(a, xs) { xs.mem_filter(a, p, m) }
+
+theorem cq_mem_filter_holds<A>(xs: List<A>, p: A → Bool, a: A, m: Mem(a, xs.filter(p))): p(a) = True { xs.mem_filter_holds(a, p, m) }
+
+theorem cq_mem_take<A>(xs: List<A>, n: Nat, a: A, m: Mem(a, xs.take(n))): Mem(a, xs) { xs.mem_take(a, n, m) }
+
+theorem cq_mem_drop<A>(xs: List<A>, n: Nat, a: A, m: Mem(a, xs.drop(n))): Mem(a, xs) { xs.mem_drop(a, n, m) }
+
+theorem cq_mem_update<A>(xs: List<A>, i: Nat, f: A → A, a: A):
+    Mem(a, xs.update(i, f)) → Mem(a, xs) ∨ Exists(λ (b: A) => Mem(b, xs) ∧ a = f(b))
+{
+    match xs {
+        Nil => λ m => false_elim(m),
+        Cons(h, t) => match i {
+            Zero => λ m => match m {
+                Inl(e) => Inr(Exists(h, And(Inl(refl), e))),
+                Inr(mt) => Inl(Inr(mt)),
+            },
+            Succ(k) => λ m => match m {
+                Inl(e) => Inl(Inl(e)),
+                Inr(mt) => match cq_mem_update(t, k, f, a, mt) {
+                    Inl(mo) => Inl(Inr(mo)),
+                    Inr(ex) => match ex { Exists(b, w) => Inr(Exists(b, And(Inr(w.left), w.right))) },
+                },
+            },
+        },
+    }
+}
+
+theorem cq_mem_update_fwd<A>(xs: List<A>, i: Nat, f: A → A, a: A, m: Mem(a, xs.update(i, f))): Mem(a, xs) ∨ Exists(λ (b: A) => Mem(b, xs) ∧ a = f(b)) {
+    cq_mem_update(xs, i, f, a, m)
+}
+
+theorem cq_mem_nil<A>(a: A, m: Mem(a, Nil<A>), G: Type): G { false_elim(m) }
+
+theorem cq_mem_cons<A>(a, h: A, t: List<A>, m: Mem(a, Cons(h, t))): a = h ∨ Mem(a, t) { m }
+
+// `Mem` goals, backwards.
+theorem cq_mem_head<A>(a: A, t: List<A>): Mem(a, Cons(a, t)) { Inl(refl) }
+
+theorem cq_mem_head_eq<A>(a, h: A, t: List<A>, e: a = h): Mem(a, Cons(h, t)) { Inl(e) }
+
+theorem cq_mem_tail<A>(a, h: A, t: List<A>, m: Mem(a, t)): Mem(a, Cons(h, t)) { Inr(m) }
+
+theorem cq_mem_append_l<A>(xs, ys: List<A>, a: A, m: Mem(a, xs)): Mem(a, xs ++ ys) { xs.mem_append_l(ys, a, m) }
+
+theorem cq_mem_append_r<A>(xs, ys: List<A>, a: A, m: Mem(a, ys)): Mem(a, xs ++ ys) { xs.mem_append_r(ys, a, m) }
+
+theorem cq_mem_map_intro<A, B>(xs: List<A>, f: A → B, a: A, m: Mem(a, xs)): Mem(f(a), xs.map(f)) { xs.mem_map(a, f, m) }
+
+theorem cq_mem_map_eq<A, B>(xs: List<A>, f: A → B, a: A, b: B, m: Mem(a, xs), e: f(a) = b): Mem(b, xs.map(f)) {
+    j(e, λ y _ => Mem(y, xs.map(f)), xs.mem_map(a, f, m))
+}
+
+theorem cq_mem_filter_intro<A>(xs: List<A>, p: A → Bool, a: A):
+    Mem(a, xs) → p(a) = True → Mem(a, xs.filter(p))
+{
+    match xs {
+        Nil => λ m _ => false_elim(m),
+        Cons(h, t) => λ m pa => (match kept: p(h) as λ b => p(h) = b → Mem(a, match b { True => Cons(h, t.filter(p)), False => t.filter(p) }) {
+            True => λ _ => match m {
+                Inl(e) => Inl(e),
+                Inr(mt) => Inr(cq_mem_filter_intro(t, p, a, mt, pa)),
+            },
+            False => λ hk => match m {
+                Inl(e) => absurd(trans(sym(pa), trans(cong_fn(p, e), hk))),
+                Inr(mt) => cq_mem_filter_intro(t, p, a, mt, pa),
+            },
+        })(refl),
+    }
+}
+
+theorem cq_mem_filter_in<A>(xs: List<A>, p: A → Bool, a: A, m: Mem(a, xs), pa: p(a) = True): Mem(a, xs.filter(p)) {
+    cq_mem_filter_intro(xs, p, a, m, pa)
+}
+
+// ---------------------------------------------------------------------------
+// Hypotheses: `all_bit` / `any_bit` facts at their members
+
+// The `all_bit` / `any_bit` a Bool term is, read through up to `fuel`
+// definitions (`s.in_regions(l)` is `s.views.any_bit(…)`).
+inductive CqQuant { QAll, QAny }
+
+record CqSide { quant: CqQuant, xs: Handle, p: Handle }
+
+fn cq_side(fuel: Nat, h: Handle) → Tac<Option<CqSide>> {
+    view(h).bind(λ v => {
+        let deeper: Tac<Option<CqSide>> = match fuel {
+            Zero => pure(None),
+            Succ(f) => unfold(h).bind(λ uc => match uc {
+                Refused(_) => pure(None),
+                Accepted(h2) => cq_side(f, h2),
+            }),
+        };
+        match v {
+            HGlobal(r, _, args) => is_global(r, "List::all_bit").bind(λ is_all => is_global(r, "List::any_bit").bind(λ is_any =>
+                match args {
+                    Cons(xs, Cons(p, Nil)) => match is_all {
+                        True => pure(Some(CqSide(QAll, xs, p))),
+                        False => match is_any {
+                            True => pure(Some(CqSide(QAny, xs, p))),
+                            False => deeper,
+                        },
+                    },
+                    _ => deeper,
+                })),
+            _ => pure(None),
+        }
+    })
+}
+
+// A quantifier fact: `proof : quant(xs, p) = val`.
+record CqFact { side: CqSide, val: Bool, proof: Expr }
+
+fn cq_fact(e: Expr, ty: Handle) → Tac<Option<CqFact>> {
+    whnf_or(ty).bind(λ w => view(w).bind(λ v => match v {
+        HEq(l, r) => bool_const_of(r).bind(λ c => match c {
+            None => pure(None),
+            Some(b) => cq_side(2, l).bind(λ os => match os {
+                None => pure(None),
+                Some(s) => pure(Some(CqFact(s, b, e))),
+            }),
+        }),
+        _ => pure(None),
+    }))
+}
+
+fn cq_facts(ls: List<RlSrc>, acc: List<CqFact>) → Tac<List<CqFact>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(l, rest) => cq_fact(l.e, l.ty).bind(λ o => match o {
+            Some(f) => cq_facts(rest, Cons(f, acc)),
+            None => cq_facts(rest, acc),
+        }),
+    }
+}
+
+// `Mem(a, xs)` locals: the member and the list.
+record CqMem { a: Handle, xs: Handle, proof: Expr }
+
+fn cq_mem_of(e: Expr, ty: Handle) → Tac<Option<CqMem>> {
+    view(ty).bind(λ v => match v {
+        HGlobal(r, _, Cons(a, Cons(xs, Nil))) => is_global(r, "Mem").bind(λ is_m => match is_m {
+            True => pure(Some(CqMem(a, xs, e))),
+            False => pure(None),
+        }),
+        _ => pure(None),
+    })
+}
+
+fn cq_mems(ls: List<RlSrc>, acc: List<CqMem>) → Tac<List<CqMem>> {
+    match ls {
+        Nil => pure(acc),
+        Cons(l, rest) => cq_mem_of(l.e, l.ty).bind(λ o => match o {
+            Some(m) => cq_mems(rest, Cons(m, acc)),
+            None => cq_mems(rest, acc),
+        }),
+    }
+}
+
+fn cq_apps(f: Expr, args: List<Expr>) → Expr {
+    match args { Nil => f, Cons(a, rest) => cq_apps(App(f, a), rest) }
+}
+
+fn cq_lem(name: String, args: List<Expr>) → Tac<Option<Expr>> {
+    lookup_opt(name).bind(λ o => match o {
+        None => pure(None),
+        Some(g) => pure(Some(cq_apps(App(Global(g), Blank), args))),
+    })
+}
+
+// `Mem(a, xs.filter(p))`, `Mem(a, xs.take(n))`, `Mem(a, xs.drop(n))` give
+// `Mem(a, xs)` (and the filter its test, as a hint), built from the view of
+// the list so the new fact's type is known without reading it back.
+record CqDerived { mems: List<CqMem>, hints: List<Expr> }
+
+fn cq_mem_step(m: CqMem) → Tac<CqDerived> {
+    view(m.xs).bind(λ v => match v {
+        HGlobal(r, _, Cons(inner, Cons(arg, Nil))) => is_global(r, "List::filter").bind(λ is_f => match is_f {
+            True => cq_lem("solver_coll::cq_mem_filter", [Hd(inner), Hd(arg), Hd(m.a), m.proof]).bind(λ om =>
+                cq_lem("solver_coll::cq_mem_filter_holds", [Hd(inner), Hd(arg), Hd(m.a), m.proof]).bind(λ oh => pure(CqDerived(
+                    match om { Some(e) => [CqMem(m.a, inner, e)], None => [] },
+                    match oh { Some(e) => [e], None => [] })))),
+            False => is_global(r, "List::take").bind(λ is_t => is_global(r, "List::drop").bind(λ is_d => {
+                let name: Option<String> = match is_t { True => Some("solver_coll::cq_mem_take"), False => match is_d { True => Some("solver_coll::cq_mem_drop"), False => None } };
+                match name {
+                    None => pure(CqDerived([], [])),
+                    Some(n) => cq_lem(n, [Hd(inner), Hd(arg), Hd(m.a), m.proof]).bind(λ om => pure(CqDerived(
+                        match om { Some(e) => [CqMem(m.a, inner, e)], None => [] }, []))),
+                }
+            })),
+        }),
+        _ => pure(CqDerived([], [])),
+    })
+}
+
+fn rl_mem_proofs(ms: List<CqMem>) → List<Expr> {
+    match ms { Nil => [], Cons(m, rest) => Cons(m.proof, rl_mem_proofs(rest)) }
+}
+
+// Close a set of `Mem` facts under `cq_mem_step` (at most `fuel` steps).
+fn cq_mem_closure(fuel: Nat, todo, acc: List<CqMem>, hints: List<Expr>) → Tac<CqDerived> {
+    match fuel {
+        Zero => pure(CqDerived(acc, hints)),
+        Succ(f) => match todo {
+            Nil => pure(CqDerived(acc, hints)),
+            Cons(m, rest) => cq_mem_step(m).bind(λ d => cq_mem_closure(f, d.mems ++ rest, Cons(m, acc), d.hints ++ hints ++ rl_mem_proofs(d.mems))),
+        },
+    }
+}
+
+// The member facts of one quantifier fact over the members of its list.
+fn cq_member_hints(f: CqFact, ms: List<CqMem>, acc: List<Expr>) → Tac<List<Expr>> {
+    match ms {
+        Nil => pure(acc),
+        Cons(m, rest) => {
+            let lem: Option<String> = match f.side.quant {
+                QAll => match f.val { True => Some("solver_coll::cq_all_true"), False => None },
+                QAny => match f.val { False => Some("solver_coll::cq_any_false"), True => None },
+            };
+            match lem {
+                None => pure(acc),
+                Some(name) => defeq_clean(Hd(f.side.xs), Hd(m.xs)).bind(λ same => match same {
+                    False => cq_member_hints(f, rest, acc),
+                    True => cq_lem(name, [Hd(f.side.xs), Hd(f.side.p), f.proof, Hd(m.a), m.proof]).bind(λ o => match o {
+                        None => cq_member_hints(f, rest, acc),
+                        Some(e) => infer(e).bind(λ ic => match ic {
+                            Refused(_) => cq_member_hints(f, rest, acc),
+                            Accepted(_) => cq_member_hints(f, rest, Cons(e, acc)),
+                        }),
+                    }),
+                }),
+            }
+        },
+    }
+}
+
+fn cq_all_member_hints(fs: List<CqFact>, ms: List<CqMem>, acc: List<Expr>) → Tac<List<Expr>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(f, rest) => cq_member_hints(f, ms, acc).bind(λ acc2 => cq_all_member_hints(rest, ms, acc2)),
+    }
+}
+
+// The witnesses an `any_bit = True` / `all_bit = False` fact promises.
+fn cq_witness_splits(fs: List<CqFact>, acc: List<Expr>) → Tac<List<Expr>> {
+    match fs {
+        Nil => pure(acc),
+        Cons(f, rest) => {
+            let lem: Option<String> = match f.side.quant {
+                QAll => match f.val { False => Some("solver_coll::cq_all_false"), True => None },
+                QAny => match f.val { True => Some("solver_coll::cq_any_true"), False => None },
+            };
+            match lem {
+                None => cq_witness_splits(rest, acc),
+                Some(name) => cq_lem(name, [Hd(f.side.xs), Hd(f.side.p), f.proof]).bind(λ o => match o {
+                    None => cq_witness_splits(rest, acc),
+                    Some(e) => infer(e).bind(λ ic => match ic {
+                        Refused(_) => cq_witness_splits(rest, acc),
+                        Accepted(_) => cq_witness_splits(rest, Cons(e, acc)),
+                    }),
+                }),
+            }
+        },
+    }
+}
+
+// The built-in `Mem` propagation rules, forwards on `Mem` locals.
+fn cq_mem_forward_names() → List<String> {
+    [
+        "solver_coll::cq_mem_append",
+        "solver_coll::cq_mem_map",
+        "solver_coll::cq_mem_update_fwd",
+    ]
+}
+
+fn cq_mem_backward_names() → List<String> {
+    [
+        "solver_coll::cq_mem_head",
+        "solver_coll::cq_mem_append_l",
+        "solver_coll::cq_mem_append_r",
+        "solver_coll::cq_mem_map_intro",
+        "solver_coll::cq_mem_filter_in",
+        "solver_coll::cq_mem_tail",
+        "solver_coll::cq_mem_head_eq",
+        "solver_coll::cq_mem_map_eq",
+    ]
+}
+
+// Close the goal from a `Mem(a, Nil)` local.
+fn cq_nil_close(ls: List<LocalInfo>, target: Handle) → Tac<Option<Expr>> {
+    match ls {
+        Nil => pure(None),
+        Cons(l, rest) => view(l.ty).bind(λ v => match v {
+            HGlobal(r, _, Cons(a, Cons(xs, Nil))) => is_global(r, "Mem").bind(λ is_m => match is_m {
+                False => cq_nil_close(rest, target),
+                True => whnf_or(xs).bind(λ wx => view(wx).bind(λ vx => match vx {
+                    HCtor(_, _, cname, Nil) => match str_same(cname, "Nil") {
+                        True => cq_lem("solver_coll::cq_mem_nil", [Hd(a), Local(l.ref), Hd(target)]).bind(λ o => match o {
+                            None => cq_nil_close(rest, target),
+                            Some(e) => infer(e).bind(λ ic => match ic {
+                                Refused(_) => cq_nil_close(rest, target),
+                                Accepted(_) => pure(Some(e)),
+                            }),
+                        }),
+                        False => cq_nil_close(rest, target),
+                    },
+                    _ => cq_nil_close(rest, target),
+                })),
+            }),
+            _ => cq_nil_close(rest, target),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Goals
+
+// `Mem` goals: an assumption or hint, or a `Mem` introduction whose premises
+// are `Mem` goals again (up to `fuel` deep) or fast-closer goals.
+fn cq_mem_goal(fuel: Nat, intros: List<RlLemma>, hints: List<Expr>) → Tac<Expr> {
+    let base: List<Tac<Expr>> = [complete(assumption()), complete(try_hints(hints)), complete(reflexivity())];
+    match fuel {
+        Zero => first_of<Expr>(base),
+        Succ(f) => first_of<Expr>(base ++ [
+            complete(goal().bind(λ g => view(g.target).bind(λ v => match v {
+                HGlobal(r, _, _) => is_global(r, "Mem").bind(λ is_m => match is_m {
+                    False => fail("coll_quant: not a membership goal", []),
+                    True => rl_backward(intros, first_of<Expr>([cq_mem_goal(f, intros, hints), rl_premise(hints)])).bind(λ o => match o {
+                        Some(p) => pure(p),
+                        None => fail("coll_quant: no membership introduction closed the goal", []),
+                    }),
+                }),
+                _ => fail("coll_quant: not a membership goal", []),
+            }))),
+        ]),
+    }
+}
+
+fn coll_hyp_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => cq_nil_close(g.locals, g.target).bind(λ onil => match onil {
+        Some(p) => pure(SClosed(p)),
+        None => rl_sources(g.locals, []).bind(λ srcs => cq_facts(srcs, []).bind(λ fs => cq_mems(srcs, []).bind(λ lms =>
+            cq_mem_closure(16, lms, [], []).bind(λ closed => {
+            let ms = closed.mems;
+            cq_all_member_hints(fs, ms, closed.hints).bind(λ mhs =>
+            rl_lemmas(cq_mem_forward_names()).bind(λ fw =>
+            rl_forwards_from(fw, srcs, g, rl_premise(bb.hints), []).bind(λ facts =>
+            rl_sort_facts(facts, RlFacts([], [])).bind(λ sorted =>
+            cq_witness_splits(fs, sorted.splits).bind(λ splits =>
+            bb_add_hints(bb, mhs ++ sorted.hints).bind(λ hadd => match hadd.changed {
+                True => pure(SAdded(bb_add_note(hadd.bb, Tried("coll_quant", "derived member facts")))),
+                False => rl_first_new_split(splits, bb.tried_splits).bind(λ os => match os {
+                    Some(s) => pure(SSplit(s, [], "split a membership / witness fact")),
+                    None => pure(SUnchanged),
+                }),
+            }))))))
+            })))),
+    }))
+}
+
+// The hypothesis-only collection solver, for the sub-blackboard that closes
+// an introduced `(a: A) → Mem(a, xs) → p(a) = …` goal.
+fn coll_hyp() → Solver { Solver("coll_quant", λ bb => coll_hyp_step(bb)) }
+
+// Introduce up to `n` binders and solve the body with `t`.
+fn cq_intro_n(n: Nat, t: Tac<Expr>) → Tac<Expr> {
+    match n {
+        Zero => t,
+        Succ(k) => goal().bind(λ g => whnf_or(g.target).bind(λ w => open(w, "cq").bind(λ oc => match oc {
+            Refused(why) => fail("coll_quant: intro: " ++ why, []),
+            Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), cq_intro_n(k, t)).bind(λ p => pure(Lam(op.local.ref, p))),
+        }))),
+    }
+}
+
+fn cq_sub_solvers() → List<Solver> { [bool_reflect(), adt_invert(), coll_hyp()] }
+
+// `(a: A) → Mem(a, xs) → p(a) = v` by a small blackboard over the member.
+fn cq_every(bb: Blackboard) → Tac<Expr> {
+    cq_intro_n(2, solve_loop(8, cq_sub_solvers(), bb_with(bb.names, bb.hints, 2)))
+}
+
+// `xs.all_bit(p) = True` / `xs.any_bit(p) = False` goals by their members;
+// `xs.any_bit(p) = True` / `xs.all_bit(p) = False` by a `Mem` local.
+fn cq_goal(bb: Blackboard, g: GoalInfo) → Tac<Option<Expr>> {
+    whnf_or(g.target).bind(λ w => cq_fact(Blank, w).bind(λ of => match of {
+        None => pure(None),
+        Some(f) => {
+            let every: Option<String> = match f.side.quant {
+                QAll => match f.val { True => Some("solver_coll::cq_all_intro"), False => None },
+                QAny => match f.val { False => Some("solver_coll::cq_any_false_intro"), True => None },
+            };
+            let witness: Option<String> = match f.side.quant {
+                QAll => match f.val { False => Some("solver_coll::cq_all_false_intro"), True => None },
+                QAny => match f.val { True => Some("solver_coll::cq_any_true_intro"), False => None },
+            };
+            match every {
+                Some(name) => rl_lemmas([name]).bind(λ ls => rl_backward(ls, cq_every(bb))),
+                None => match witness {
+                    None => pure(None),
+                    Some(name) => rl_lemmas([name]).bind(λ ls => rl_backward(ls, first_of<Expr>([
+                        complete(rl_premise(bb.hints)),
+                        complete(solve_loop(6, cq_sub_solvers(), bb_with(bb.names, bb.hints, 1))),
+                    ]))),
+                },
+            }
+        },
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// The solver
+
+fn goal_is_mem(g: GoalInfo) → Tac<Bool> {
+    view(g.target).bind(λ v => match v {
+        HGlobal(r, _, _) => is_global(r, "Mem"),
+        _ => pure(False),
+    })
+}
+
+fn coll_step(bb: Blackboard) → Tac<SolverStep> {
+    goal().bind(λ g => bb_present(bb, g).bind(λ present =>
+        has_any_global(present, ["Mem", "List::all_bit", "List::any_bit"]).bind(λ direct => match direct {
+            // A quantifier behind a definition (`in_regions`) still needs a
+            // `Mem` local or goal to say anything about.
+            False => pure(SUnchanged),
+            True => cq_goal(bb, g).bind(λ og => match og {
+                Some(p) => pure(SClosed(p)),
+                None => goal_is_mem(g).bind(λ is_mem => match is_mem {
+                    True => rl_lemmas(cq_mem_backward_names()).bind(λ intros =>
+                        attempt(cq_mem_goal(3, intros, bb.hints)).bind(λ o => match o {
+                            Done(p) => pure(SClosed(p)),
+                            Failed(_, _) => coll_hyp_step(bb),
+                        })),
+                    False => coll_hyp_step(bb),
+                }),
+            }),
+        })))
+}
+
+// The `coll_quant` pluggable solver.
+fn coll_quant() → Solver { Solver("coll_quant", coll_step) }

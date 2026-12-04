@@ -1,0 +1,69 @@
+// What the blackboard solvers (lib/std/tactic/blackboard.hthr and the
+// `solver_*` modules) read from their client's world: registered rule
+// entries (docs/tactics/blackboard-solvers-design.md §4).
+//
+// A domain gets `cs_grind` / `induct_grind` support by registering its rules
+// beside its lemmas, not by editing `lib/std/tactic/`: each module writes
+// `register def …: GrindRule = …;` (or `FrameRule`, `LensRule`) with its
+// lemmas named by `name_of`, so a name is checked where it is written, and
+// `cs_grind()` reads every entry its caller's world has with
+// `registered(GrindRule)` (docs/metaprogramming/registered-values-design.md).
+// A rule fires only when its trigger appears in the goal or a local, so a
+// goal that mentions none of a domain's symbols pays nothing for its rules.
+//
+// This module holds only the entries' types, so a domain module can
+// register rules without importing the tactics.
+
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import char;
+import string;
+
+// When `trigger` appears in the goal or a local, queue `lemmas` for `grind`'s
+// E-matching (select-after-store laws, length laws, …).
+record FrameRule { trigger: String, lemmas: List<String> }
+
+// How a `GrindRule`'s lemmas are used once its trigger appears.
+inductive RuleUse {
+    // Queued for `grind`'s E-matching, as a `FrameRule`'s are.
+    EMatch,
+    // Each lemma concludes an equation `lhs = rhs` whose premises the fast
+    // closers prove: an instance of `lhs` in the goal (read through
+    // definitions a few steps) or a local is a hint, and one in the goal is
+    // rewritten to `rhs`, shallowest first, under `match`es `grind` does not
+    // see through. (A `Bool` goal instance is only rewritten: as a hint it
+    // would hand `bool_reflect` both sides' definitions to split.)
+    Rewrite,
+    // Each lemma is instantiated forwards on a local that one of its premises
+    // matches, its other premises proved by the fast closers: an `∨` / `∃`
+    // conclusion is split, anything else is a hint.
+    Forward,
+    // Each lemma is applied backwards to the goal, its premises proved by the
+    // fast closers.
+    Backward,
+}
+
+// A trigger-indexed rule: when `trigger` (a global or a type, by `name_of`)
+// appears in the goal or a local, use `lemmas` as `use` says.
+record GrindRule { trigger: String, use: RuleUse, lemmas: List<String> }
+
+fn grind_rule(trigger: String, use: RuleUse, lemmas: List<String>) → GrindRule { GrindRule(trigger, use, lemmas) }
+
+// A disjointness / non-interference relation for `lens_frame`
+// (lib/std/tactic/solver_lens.hthr):
+//
+// - `rel`: the relation's global (`Sel::Apart`, `Span::Disjoint`, a `Bool`
+//   test such as `Steps::apart`, …), which triggers the rule;
+// - `symm`: lemmas `rel(a, b) → rel(b, a)`, closing hypotheses under symmetry;
+// - `monos`: lemmas deriving `rel` of larger / extended paths from `rel` of
+//   smaller ones (`rel(p, q) → rel(p ++ s, q)`), used backwards on a `rel`
+//   goal or premise;
+// - `frames`: equations `read(write(p, _), q) = read(q)` under a `rel(p, q)`
+//   premise (or any premise the closers prove), used as `Rewrite` rules
+//   whose `rel` premises are proved through `symm` and `monos`.
+record LensRule { rel: String, symm: List<String>, monos: List<String>, frames: List<String> }
+
+fn lens_rule(rel: String, symm, monos, frames: List<String>) → LensRule { LensRule(rel, symm, monos, frames) }

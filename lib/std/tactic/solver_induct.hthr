@@ -26,6 +26,7 @@ import grind;
 import blackboard;
 import solver_adt;
 import solver_push_inv;
+import solver_laws;
 
 // ---------------------------------------------------------------------------
 // Axiom-free induction principles and step-goal helpers
@@ -744,11 +745,17 @@ fn try_induct_cands(cands: List<InductCand>, leaf: List<Expr> → Tac<Expr>, not
 // the goal, then `List`s, then `Nat`s), apply structural induction with
 // automatic accumulator generalization and 1-step constructor-call unfolding,
 // and solve base/step subgoals with `cs_grind_with`.
-fn induct_grind_with(names: List<String>, hints: List<Expr>) → Tac<Expr> {
+fn induct_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
+                     rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+    let solvers = default_solvers(frames := frames, rules := rules, lenses := lenses);
     intro_all(32, goal().bind(λ g => target_blocker_ids(g.target).bind(λ blockers =>
         collect_cands(g.target, blockers, g.locals, [], [], []).bind(λ cands =>
-            try_induct_cands(cands, λ step_hints => push_inv_with(default_solvers(), bb_with(names, step_hints ++ hints, 2)), [])))))
+            try_induct_cands(cands, λ step_hints => push_inv_with(solvers, bb_with(names, step_hints ++ hints, 2)), [])))))
 }
 
-// `induct_grind()`: zero-argument structural induction + blackboard solver.
-fn induct_grind() → Tac<Expr> { induct_grind_with([], []) }
+// `induct_grind()`: zero-argument structural induction + blackboard solver,
+// with the rules registered where it is called.
+fn induct_grind(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
+                lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+    induct_grind_with([], [], frames := frames, rules := rules, lenses := lenses)
+}

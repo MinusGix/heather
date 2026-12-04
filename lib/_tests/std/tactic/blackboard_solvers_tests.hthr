@@ -1,6 +1,7 @@
 // End-to-end tests for the Blackboard + pluggable CS micro-solvers:
 // `bool_reflect`, `adt_invert`, `inj_cancel`, `seq_frame`, `mem_frame`,
-// `bv_mod`, `push_inv` / `cs_grind`, and `induct_grind`
+// `bv_mod`, `coll_quant`, `lens_frame`, `rule_fire`, `push_inv` / `cs_grind`,
+// and `induct_grind`, with rules registered by `register def`
 // (docs/tactics/blackboard-solvers-design.md).
 import logic;
 import bool;
@@ -27,6 +28,10 @@ import solver_mem;
 import solver_bv;
 import solver_push_inv;
 import solver_induct;
+import solver_laws;
+import solver_rules;
+import solver_coll;
+import solver_lens;
 
 // ===========================================================================
 // 1. `adt_invert`: hypothesis match inversion, constructor injection, absurd
@@ -399,4 +404,124 @@ record BadInv(a, b: Nat) {
 // expect-error: push_inv: failed on field `second_missing`
 theorem bad_inv_reports_failing_field(a, b: Nat): BadInv(a, b) {
     by push_inv()
+}
+
+// ===========================================================================
+// 10. `coll_quant`: `all_bit` / `any_bit` facts and `Mem` through list
+//     operations
+
+theorem coll_all_bit_member(xs: List<Nat>, p: Nat → Bool, all: xs.all_bit(p) = True, a: Nat, m: Mem(a, xs)): p(a) = True {
+    by cs_grind()
+}
+
+theorem coll_any_bit_filter(xs: List<Nat>, p, q: Nat → Bool, none: xs.any_bit(p) = False, a: Nat, m: Mem(a, xs.filter(q))): p(a) = False {
+    by cs_grind()
+}
+
+theorem coll_all_bit_filter_goal(xs: List<Nat>, p, q: Nat → Bool, all: xs.all_bit(p) = True): (xs.filter(q)).all_bit(p) = True {
+    by cs_grind()
+}
+
+theorem coll_mem_append_goal(xs, ys: List<Nat>, a: Nat, m: Mem(a, ys)): Mem(a, xs ++ ys) {
+    by cs_grind()
+}
+
+theorem coll_mem_append_split(xs, ys: List<Nat>, p: Nat → Bool, l: xs.all_bit(p) = True, r: ys.all_bit(p) = True, a: Nat, m: Mem(a, xs ++ ys)):
+    p(a) = True {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 11. `lens_frame`: symmetry and monotonicity of disjointness
+
+theorem lens_disjoint_symm(s, t: Span, d: s.Disjoint(t)): t.Disjoint(s) {
+    by cs_grind()
+}
+
+theorem lens_disjoint_within_symm(s, t, s2, t2: Span, d: t.Disjoint(s), ws: s2.Within(s), wt: t2.Within(t)): s2.Disjoint(t2) {
+    by cs_grind()
+}
+
+theorem lens_ne_symm(a, b: Nat, ne: a ≠ b): b ≠ a {
+    by cs_grind()
+}
+
+// ===========================================================================
+// 12. Registered rules: a domain extends `cs_grind()` by `register def`,
+//     without editing `lib/std/tactic/`.
+
+// A `FrameRule`: `slot_set` laws for E-matching wherever `slot_set` appears.
+register def slot_frame: FrameRule = FrameRule(name_of(slot_set), [name_of(slot_get_set_same), name_of(slot_get_set_other)]);
+
+theorem registered_frame_two_writes(m: List<Option<Nat>>, k, j: Nat, v1, v2: Option<Nat>, lt: k < j):
+    slot_get(slot_set(slot_set(m, k, v1), j, v2), k) = v1 {
+    by cs_grind()
+}
+
+// A `Rewrite` rule fires under a `match` E-matching does not see through.
+fn slot_or_zero(m: List<Option<Nat>>, k: Nat) → Nat { match slot_get(m, k) { None => 0, Some(n) => n } }
+
+register def slot_rewrite: GrindRule = GrindRule(name_of(slot_set), Rewrite, [name_of(slot_get_set_other)]);
+
+theorem registered_rewrite_under_match(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, ne: k ≠ j):
+    slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
+    by cs_grind()
+}
+
+// ... its `≠` premise proved through `lens_frame`'s symmetry.
+theorem registered_rewrite_symmetric_premise(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, ne: j ≠ k):
+    slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
+    by cs_grind()
+}
+
+// A `Forward` rule fires on a case-split payload: `Mem` in each disjunct.
+fn has_nat(a: Nat, xs: List<Nat>) → Bool { match xs { Nil => False, Cons(h, rest) => h.same(a) || has_nat(a, rest) } }
+
+theorem has_nat_of_mem(a: Nat, xs: List<Nat>): Mem(a, xs) → has_nat(a, xs) = True {
+    match xs {
+        Nil => λ no => false_elim(no),
+        Cons(h, rest) => λ ma => match ma {
+            Inl(eq) => j(sym(j(eq, λ k _ => k.same(a) = True, a.same_self())), λ b _ => (b || has_nat(a, rest)) = True, refl),
+            Inr(mr) => match h.same(a) as λ b => (b || has_nat(a, rest)) = True {
+                True => refl,
+                False => has_nat_of_mem(a, rest, mr),
+            },
+        },
+    }
+}
+
+register def has_nat_mem: GrindRule = GrindRule(name_of(has_nat), Forward, [name_of(has_nat_of_mem)]);
+
+theorem registered_forward_on_payload(a: Nat, xs, ys: List<Nat>, h: (has_nat(a, xs) || has_nat(a, ys)) = False):
+    ¬(Mem(a, xs) ∨ Mem(a, ys)) {
+    by cs_grind()
+}
+
+// A `LensRule`: a domain relation, its symmetry, and a frame law under it.
+fn SlotApart(k, j: Nat) → Type { k ≠ j }
+
+theorem slot_apart_symm(k, j: Nat, a: SlotApart(k, j)): SlotApart(j, k) { λ e => a(sym(e)) }
+
+theorem slot_get_set_apart(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, a: SlotApart(k, j)):
+    slot_get(slot_set(m, j, v), k) = slot_get(m, k) {
+    slot_get_set_other(m, k, j, v, a)
+}
+
+register def slot_lens: LensRule = LensRule(name_of(SlotApart), [name_of(slot_apart_symm)], [], [name_of(slot_get_set_apart)]);
+
+theorem registered_lens_frame(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>, a: SlotApart(j, k)):
+    slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
+    by cs_grind()
+}
+
+theorem registered_lens_relation_goal(k, j: Nat, a: SlotApart(j, k)): SlotApart(k, j) {
+    by cs_grind()
+}
+
+// Negative control: without the `≠` premise no rule fires, and `cs_grind()`
+// refuses rather than rewriting unsoundly.
+// expect-error: blackboard
+theorem registered_rewrite_needs_premise(m: List<Option<Nat>>, k, j: Nat, v: Option<Nat>):
+    slot_or_zero(slot_set(m, j, v), k) = slot_or_zero(m, k) {
+    by cs_grind()
 }

@@ -26,10 +26,19 @@ import solver_inj;
 import solver_seq;
 import solver_mem;
 import solver_bv;
+import solver_laws;
+import solver_rules;
+import solver_coll;
+import solver_lens;
 
-// The default CS micro-solver suite.
-fn default_solvers() → List<Solver> {
-    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame(), mem_frame(), bv_mod()]
+// The default CS micro-solver suite, with the domain rules registered where
+// the call is (`registered(T)` as a parameter default is read at the `by`,
+// docs/metaprogramming/registered-values-design.md §2): `FrameRule`s join
+// `seq_frame`, `LensRule`s `lens_frame`, and `GrindRule`s `rule_fire`. Each
+// rule fires only when its trigger appears in the goal or a local.
+fn default_solvers(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
+                   lenses: List<LensRule> := registered(LensRule)) → List<Solver> {
+    [bool_reflect(), adt_invert(), inj_cancel(), seq_frame_with(frames), mem_frame(), bv_mod(), coll_quant(), lens_frame_with(lenses), rule_fire(rules)]
 }
 
 theorem pi_mk_exists<A>(P: A → Type, w: A, pf: P(w)): Exists<A>(P) { Exists(w, pf) }
@@ -450,12 +459,25 @@ fn prove_fields(bs: List<Branch>, locals: List<LocalInfo>, fnames: List<String>,
 }
 
 // Introduce all leading `∀`/`→` binders (stopping at `HEq` or non-`HPi`,
-// beta-reducing `HOther` motives like `(λ n => (k: Nat) → ...)(Succ(n'))`).
+// beta-reducing `HOther` motives like `(λ n => (k: Nat) → ...)(Succ(n'))`),
+// and a `¬P` goal's `P`, so its hypothesis is split and inverted like any
+// other local.
 fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
     match fuel {
         Zero => body,
         Succ(f) => goal().bind(λ g => view(g.target).bind(λ v0 => match v0 {
             HEq(_, _) => body,
+            HGlobal(r, _, _) => is_global(r, "Not").bind(λ is_not => match is_not {
+                False => body,
+                True => whnf_or(g.target).bind(λ wt => view(wt).bind(λ vw => match vw {
+                    HPi(_) => open(wt, "h").bind(λ oc => match oc {
+                        Refused(_) => body,
+                        Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
+                            .bind(λ p => pure(Lam(op.local.ref, p))),
+                    }),
+                    _ => body,
+                })),
+            }),
             HPi(_) => open(g.target, "h").bind(λ oc => match oc {
                 Refused(_) => body,
                 Accepted(op) => focus(GoalInfo(op.body, Cons(op.local, g.locals)), intro_all(f, body))
@@ -605,15 +627,25 @@ fn push_inv_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
 }
 
 // `push_inv()`: push an invariant record/conjunction across a step using the
-// default CS micro-solver suite.
-fn push_inv() → Tac<Expr> { push_inv_with(default_solvers(), bb_empty(5)) }
+// default CS micro-solver suite and the rules registered where it is called.
+fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
+            lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+    push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb_empty(5))
+}
 
-// `cs_grind_with(names, hints)`: run the full blackboard + all 6 CS micro-
-// solvers with extra domain lemma names and proof hints.
-fn cs_grind_with(names: List<String>, hints: List<Expr>) → Tac<Expr> {
-    push_inv_with(default_solvers(), bb_with(names, hints, 5))
+// `cs_grind_with(names, hints)`: run the full blackboard + the CS micro-solvers
+// with extra domain lemma names and proof hints, and the rules registered
+// where it is called.
+fn cs_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
+                 rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+    push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb_with(names, hints, 5))
 }
 
 // `cs_grind()`: zero-argument entry point combining `push_inv`, `bool_reflect`,
-// `adt_invert`, `seq_frame`, `mem_frame`, `bv_mod`, `grind`, `omega`, and `ring`.
-fn cs_grind() → Tac<Expr> { cs_grind_with([], []) }
+// `adt_invert`, `inj_cancel`, `seq_frame`, `mem_frame`, `bv_mod`, `coll_quant`,
+// `lens_frame`, `rule_fire`, `grind`, `omega`, and `ring`, with the
+// `FrameRule`s, `GrindRule`s and `LensRule`s registered in the caller's world.
+fn cs_grind(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
+            lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
+    cs_grind_with([], [], frames := frames, rules := rules, lenses := lenses)
+}

@@ -18,10 +18,7 @@ import string;
 import tactic;
 import grind;
 import blackboard;
-
-// One extensible frame rule: when `trigger` appears in the goal or locals,
-// queue `lemmas` into the blackboard for E-matching.
-record FrameRule { trigger: String, lemmas: List<String> }
+export import solver_laws;
 
 theorem seq_unwrap_some<A>(x, d: A): (Some(x)).unwrap_or(d) = x { refl }
 theorem seq_unwrap_none<A>(d: A): (None).unwrap_or(d) = d { refl }
@@ -33,54 +30,54 @@ theorem seq_map_nil<A, B>(f: A → B): (Nil<A>).map(f) = [] { refl }
 // Built-in sequence/list rules.
 fn std_seq_rules() → List<FrameRule> {
     [
-        FrameRule("Option::unwrap_or", [
-            "solver_seq::seq_unwrap_some",
-            "solver_seq::seq_unwrap_none",
+        FrameRule(name_of(Option::unwrap_or), [
+            name_of(seq_unwrap_some),
+            name_of(seq_unwrap_none),
         ]),
-        FrameRule("List::len", [
-            "solver_seq::seq_len_cons",
-            "solver_seq::seq_len_nil",
-            "List::len_update",
+        FrameRule(name_of(List::len), [
+            name_of(seq_len_cons),
+            name_of(seq_len_nil),
+            name_of(List::len_update),
         ]),
-        FrameRule("List::update", [
-            "List::len_update",
-            "List::nth_update_other",
-            "List::nth_update_none",
-            "List::update_past",
+        FrameRule(name_of(List::update), [
+            name_of(List::len_update),
+            name_of(List::nth_update_other),
+            name_of(List::nth_update_none),
+            name_of(List::update_past),
         ]),
-        FrameRule("List::append", [
-            "List::append_nil",
-            "List::append_assoc",
-            "List::len_append",
-            "List::nth_append_lt",
-            "List::nth_append_ge",
-            "List::nth_append_l",
-            "List::nth_append_r",
+        FrameRule(name_of(List::append), [
+            name_of(List::append_nil),
+            name_of(List::append_assoc),
+            name_of(List::len_append),
+            name_of(List::nth_append_lt),
+            name_of(List::nth_append_ge),
+            name_of(List::nth_append_l),
+            name_of(List::nth_append_r),
         ]),
-        FrameRule("List::map", [
-            "solver_seq::seq_map_cons",
-            "solver_seq::seq_map_nil",
-            "List::len_map",
-            "List::nth_map",
-            "List::nth_map_some",
-            "List::map_id",
-            "List::map_append",
+        FrameRule(name_of(List::map), [
+            name_of(seq_map_cons),
+            name_of(seq_map_nil),
+            name_of(List::len_map),
+            name_of(List::nth_map),
+            name_of(List::nth_map_some),
+            name_of(List::map_id),
+            name_of(List::map_append),
         ]),
-        FrameRule("List::take", [
-            "List::take_zero",
-            "List::len_take",
-            "List::take_take",
-            "List::take_append_len",
-            "List::take_len",
+        FrameRule(name_of(List::take), [
+            name_of(List::take_zero),
+            name_of(List::len_take),
+            name_of(List::take_take),
+            name_of(List::take_append_len),
+            name_of(List::take_len),
         ]),
-        FrameRule("List::drop", [
-            "List::drop_zero",
-            "List::len_drop",
-            "List::drop_drop",
-            "List::drop_take",
-            "List::nth_drop",
+        FrameRule(name_of(List::drop), [
+            name_of(List::drop_zero),
+            name_of(List::len_drop),
+            name_of(List::drop_drop),
+            name_of(List::drop_take),
+            name_of(List::nth_drop),
         ]),
-        FrameRule("List::replicate", ["List::nth_replicate"]),
+        FrameRule(name_of(List::replicate), [name_of(List::nth_replicate)]),
     ]
 }
 
@@ -585,7 +582,8 @@ fn seq_step(rules: List<FrameRule>, bb: Blackboard) → Tac<SolverStep> {
             })))))
 }
 
-// `seq_frame_with(extra)`: built-in sequence/list rules plus domain rules.
+// `seq_frame_with(extra)`: built-in sequence/list rules plus domain rules
+// (`cs_grind` passes the `FrameRule`s registered where it is called).
 fn seq_frame_with(extra: List<FrameRule>) → Solver {
     Solver("seq_frame", λ bb => seq_step(std_seq_rules() ++ extra, bb))
 }

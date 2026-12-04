@@ -106,4 +106,5 @@ writes the entry.
 - The other tables: `cast`'s edges and carriers, `norm_num`'s carriers,
   `interval`'s boxes and `grind_using`'s lemma names (a client's own
   strings). Each is the same move; `issues/automation-lemma-registries.md`
-  tracks them.
+  tracks them. (`cs_grind`'s rule tables made it: `FrameRule`, `GrindRule`
+  and `LensRule`, docs/tactics/blackboard-solvers-design.md §4.)
