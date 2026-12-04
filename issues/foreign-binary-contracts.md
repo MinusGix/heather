@@ -85,3 +85,7 @@ notion to build first, whether this is a horizon area of its own beside
   abstract world, theorems over it) and a per-function `refines` line
   that is assumed or checked, which is the shape the Linux model already
   has with its bridge assumed.
+- 2026-12-04: Added `docs/native/verified-drop-in-equivalence-design.md`
+  extending the survey in the replacement direction (two-anchor clean MIT/Apache
+  Heather core + thin C-ABI `.o` swap-in, Mode 1 spec-in-the-middle and Mode 2
+  DDEC/CEGAR refinement against GCC `.o` bytes, stages D0–D5).
