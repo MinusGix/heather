@@ -350,6 +350,12 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             eprintln!("{}: `--socket` needs a path", color::error_label(color::stderr_enabled()));
             return Some(ExitCode::from(2));
         }
+        // Resource limits are the process's own, as for `check`: a run that
+        // asks for them runs locally, never forwarded to a daemon that would
+        // refuse the flag (and could not apply it to itself).
+        if a == "--limits" || a.starts_with("--limits=") {
+            return None;
+        }
         if a == "--kernel-workers" || a.starts_with("--kernel-workers=") {
             has_kernel_workers = true;
         } else if a == "--support-dir" || a.starts_with("--support-dir=") {
