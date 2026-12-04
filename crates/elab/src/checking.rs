@@ -307,6 +307,15 @@ impl Checking<'_> {
             };
         }
         Inference(self).refuse_value_call(cx, e)?;
+        // A relation written where a `Bool` is expected (`b == b' '`,
+        // `0 < n`, `x ≠ y`) is its decision, `decide_bit<…>()`: the reading
+        // `&&`, `||` and `!` already give their operands, so a predicate's
+        // body reads as one of its operands does
+        // (issues/bool-from-decidable-prop.md). Only a relation as written:
+        // a proposition named any other way stays the refusal below.
+        if let Some(decided) = self.relation_as_bool(cx, e, expected) {
+            return self.elab_check_skel_slots_written(cx, &decided, expected, lvl, hint, skel, capture_slots);
+        }
         if let ExprKind::App { head, args, .. } = &e.kind
             && args.len() == 1
             && matches!(&head.kind, ExprKind::Var(n) if n == heather_syntax::COPY)
@@ -2515,6 +2524,18 @@ impl Checking<'_> {
             }
         };
         Some(ElabError::Elab { msg, span: e.span })
+    }
+
+    /// `decide_bit<r>()` for a relation `r` (`=`, `==`, `≠`, `<`, `<=`, `≈`)
+    /// checked where `bool::Bool` is expected; `None` for anything else.
+    fn relation_as_bool(&self, cx: &Cx, e: &Expr, expected: &Type) -> Option<Expr> {
+        if !heather_syntax::is_relation(e) {
+            return None;
+        }
+        let bool_ty = Ty { kind: TyKind::Named { name: "bool::Bool".to_string(), args: Vec::new() }, span: e.span };
+        let (b, _) = self.elab_ty(cx, &bool_ty).ok()?;
+        self.goal_oracle().convert_type(&cx.gamma, Layer::Prog, expected, &b, &Level::Zero).is_ok()
+            .then(|| heather_syntax::decided(e.clone()))
     }
 
     /// Does `bool::decide_bit<P>()` elaborate, for the proposition `P` written
