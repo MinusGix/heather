@@ -321,3 +321,27 @@ theorem Array::nth_snoc_cases<A>(a: Array<A>, y: A, i: Nat): Or<a.snoc(y).nth(i)
 }
 
 theorem Array::nth_map<A, B>(a: Array<A>, f: A → B, i: Nat): a.map(f).nth(i) = a.nth(i).map(f) { nat_map_get_map(a.slots, f, i) }
+
+// What `update` leaves: the length, element `i` changed by `f`, and every
+// other as it was.
+theorem Array::len_update_at<A>(a: Array<A>, i: Nat, f: A → A, o: Option<A>): Array::update_at(a, i, f, o).len() = a.len() {
+    match o { None => refl, Some(_) => refl }
+}
+
+theorem Array::len_update<A>(a: Array<A>, i: Nat, f: A → A): a.update(i, f).len() = a.len() { Array::len_update_at(a, i, f, a.nth(i)) }
+
+theorem Array::nth_update_at_same<A>(a: Array<A>, i: Nat, f: A → A, o: Option<A>): a.nth(i) = o → Array::update_at(a, i, f, o).nth(i) = o.map(f) {
+    match o { None => λ h => h, Some(v) => λ _ => nat_map_get_set_same(a.slots, i, f(v)) }
+}
+
+theorem Array::nth_update_same<A>(a: Array<A>, i: Nat, f: A → A): a.update(i, f).nth(i) = a.nth(i).map(f) {
+    Array::nth_update_at_same(a, i, f, a.nth(i), refl)
+}
+
+theorem Array::nth_update_at_other<A>(a: Array<A>, i: Nat, f: A → A, k: Nat, ne: i ≠ k, o: Option<A>): Array::update_at(a, i, f, o).nth(k) = a.nth(k) {
+    match o { None => refl, Some(v) => nat_map_get_set_other(a.slots, i, f(v), k, ne) }
+}
+
+theorem Array::nth_update_other<A>(a: Array<A>, i: Nat, f: A → A, k: Nat, ne: i ≠ k): a.update(i, f).nth(k) = a.nth(k) {
+    Array::nth_update_at_other(a, i, f, k, ne, a.nth(i))
+}
