@@ -1,6 +1,6 @@
 ---
 title: induct_grind: nested recursive calls in a step's goal are not refolded
-status: open
+status: closed
 labels: [tactics]
 area: tactics
 created: 2026-12-04
@@ -37,3 +37,5 @@ first (`Neg(e_).mirror()` to `Neg(e_.mirror())`, one δι step at the
 innermost reducible call) before reading the outer one.
 
 ## Log
+
+- 2026-12-04: Fixed: `induct_grind` reads nested recursive calls innermost first (`solver_induct`'s `try_nested_unfold_hints`): the inner call at a constructor is spelled (`Spell` refolds its recursive calls), the outer call rebuilt around that reduct by `Abstract` and spelled in turn, so its reduct meets the hypothesis. `Spell` itself is unchanged (grind's unfolding reads it on a hot path). Tests: `induct_ex_mirror_mirror`, `induct_ex_swap_neg_twice` (two recursive fields), `induct_list_nested_rec` in `blackboard_solvers_tests`.
