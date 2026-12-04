@@ -1,0 +1,749 @@
+// A level-2 specification built for any program the checker accepts with
+// every function measured (docs/native/owned-native-cli.md §2,
+// issues/compile-owned-end-to-end-certificate.md): the world, the measures
+// and the preconditions `ProgSpec` asks, and `prog_checked` of them.
+//
+// - **The world** (`spec_world`) is the bodies' meanings iterated
+//   (`spec_iter`: the `k`-th world answers each function's meaning over the
+//   `(k-1)`-th), read at each input at the depth its recursion ends
+//   (`spec_need`, the least depth at which `spec_ends` holds). Each answer
+//   is put at its signature's codes (`Dyn::force`), so the world answers
+//   coded everywhere (`Prog::Coded`).
+// - **Where the recursion ends** (`spec_ends`, decidable): along the meaning
+//   (`Body::walk`) every call and `Jump` reached ends one depth lower, and
+//   the meaning answers its signature's codes. Where it does, the iterated
+//   worlds agree from that depth on (`spec_stable`), so the world meets the
+//   pin there (`spec_pinned`).
+// - **The measure** is that depth (`spec_need`), and **the precondition**
+//   (`spec_pres`) is the weakest the checker's residuals ask: the arguments
+//   coded, the recursion ending, and what the verdict owes holding along the
+//   meaning, each callee's precondition again at the values passed
+//   (`spec_safe`, at a finite depth of callees). So what the verdict owes is
+//   due (`spec_due`, by `Owes::holds_mono`).
+//
+// The statement is then the source's: from inputs meeting what the
+// program's own checks ask, the code answers its meaning.
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import verdict;
+import checker;
+import linux_world;
+
+import placement_seam;
+
+theorem sw_and_l(a, b: Bool, h: (a && b) = True): a = True {
+    (match a as λ x => (x && b) = True → x = True { True => λ _ => refl, False => λ no => absurd(no) })(h)
+}
+
+theorem sw_and_r(a, b: Bool, h: (a && b) = True): b = True {
+    (match a as λ x => (x && b) = True → b = True { True => λ h2 => h2, False => λ no => absurd(no) })(h)
+}
+
+theorem sw_and_i(a, b: Bool, ha: a = True, hb: b = True): (a && b) = True {
+    j(sym(hb), λ y _ => (a && y) = True, j(sym(ha), λ x _ => (x && True) = True, refl))
+}
+
+// ---------------------------------------------------------------------------
+// The calls a meaning reaches
+
+fn Stmt::calls_ok(self s: Stmt, tys: Nat → Type, e: Env(tys), ok: Nat → List<Dyn(tys)> → Bool) → Bool {
+    match s {
+        Call(g, args, _) => ok(g, args.map(λ x => Env::get(tys, e, x))),
+        Op(_, _, _) => True, Lit(_, _) => True, Read(_) => True, Write(_, _) => True, Back(_, _) => True, Len(_, _) => True, View(_, _) => True,
+        Take(_) => True, Fresh(_, _, _) => True, Death(_) => True, Sys(_) => True,
+    }
+}
+
+// Every call and `Jump` the meaning reaches answers `ok` at its arguments,
+// in the meaning's own order: a statement's calls at the state it reads,
+// a join of two yielding arms both arms (the meaning reads both), one whose
+// arm leaves only the taken arm, then what follows at each `Yield`.
+fn Body::walk(self b: Body, tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, e: Env(tys), ok: Nat → List<Dyn(tys)> → Bool, yk: List<Dyn(tys)> → Bool) → Bool {
+    match b {
+        Ret(_) => True,
+        Yield(os) => yk(os.map(λ x => Env::get(tys, e, x))),
+        Jump(args) => ok(me, args.map(λ x => Env::get(tys, e, x))),
+        Do(s, rest) => s.calls_ok(tys, e, ok) && rest.walk(tys, strs, w, me, s.eval(Env(tys), tys, strs, w, e, λ x => x), ok, yk),
+        Join(t, yes, no, rest) => match yes.exits() || no.exits() {
+            False => yes.walk(tys, strs, w, me, e, ok, λ _ => True) && (no.walk(tys, strs, w, me, e, ok, λ _ => True) &&
+                rest.walk(tys, strs, w, me, Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e),
+                    yes.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, e, λ _ => Nil, λ ds => ds))), ok, yk)),
+            True => convoy(t.bit(tys, e), yes.walk(tys, strs, w, me, e, ok, λ ds => rest.walk(tys, strs, w, me, Env::push_all(tys, e, ds), ok, yk)),
+                no.walk(tys, strs, w, me, e, ok, λ ds => rest.walk(tys, strs, w, me, Env::push_all(tys, e, ds), ok, yk))),
+        },
+    }
+}
+
+theorem sw_convoy_t<A>(c: Bool, y, n: A, h: c = True): convoy(c, y, n) = y { j(sym(h), λ x _ => convoy(x, y, n) = y, refl) }
+
+theorem sw_convoy_f<A>(c: Bool, y, n: A, h: c = False): convoy(c, y, n) = n { j(sym(h), λ x _ => convoy(x, y, n) = n, refl) }
+
+// A statement's next state reads the world only at its call.
+theorem Stmt::eval_agree(self s: Stmt, tys: Nat → Type, strs: Strs(tys), w1, w2: Callees(tys), e: Env(tys), ok: Nat → List<Dyn(tys)> → Bool,
+    agree: (g: Nat) → (a: List<Dyn(tys)>) → ok(g, a) = True → w1(g, a) = w2(g, a)):
+    s.calls_ok(tys, e, ok) = True → s.eval(Env(tys), tys, strs, w1, e, λ x => x) = s.eval(Env(tys), tys, strs, w2, e, λ x => x)
+{
+    match s {
+        Call(g, args, n) => λ h => cong_fn(λ (rs: List<Dyn(tys)>) => Env::push_all(tys, e, Dyn::take_n(tys, rs, n)), agree(g, args.map(λ x => Env::get(tys, e, x)), h)),
+        Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
+        Len(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
+    }
+}
+
+// Two worlds that agree at every call the meaning reaches give it alike.
+theorem Body::walk_mean(self b: Body, tys: Nat → Type, strs: Strs(tys), w1, w2: Callees(tys), me: Nat, ok: Nat → List<Dyn(tys)> → Bool,
+    agree: (g: Nat) → (a: List<Dyn(tys)>) → ok(g, a) = True → w1(g, a) = w2(g, a)):
+    (R: Type) → (e: Env(tys)) → (ret: List<Dyn(tys)> → R) → (yk: List<Dyn(tys)> → Bool) → (y1, y2: List<Dyn(tys)> → R) →
+    b.walk(tys, strs, w1, me, e, ok, yk) = True → ((ds: List<Dyn(tys)>) → yk(ds) = True → y1(ds) = y2(ds)) →
+    b.mean(R, tys, strs, w1, me, e, ret, y1) = b.mean(R, tys, strs, w2, me, e, ret, y2)
+{
+    match b {
+        Ret(_) => λ R e ret yk y1 y2 hw hy => refl,
+        Yield(os) => λ R e ret yk y1 y2 hw hy => hy(os.map(λ x => Env::get(tys, e, x)), hw),
+        Jump(args) => λ R e ret yk y1 y2 hw hy => cong_fn(ret, agree(me, args.map(λ x => Env::get(tys, e, x)), hw)),
+        Do(s, rest) => λ R e ret yk y1 y2 hw hy => {
+            let e1 = s.eval(Env(tys), tys, strs, w1, e, λ x => x);
+            let e2 = s.eval(Env(tys), tys, strs, w2, e, λ x => x);
+            have he: (e1 = e2) = s.eval_agree(tys, strs, w1, w2, e, ok, agree, sw_and_l(s.calls_ok(tys, e, ok), rest.walk(tys, strs, w1, me, e1, ok, yk), hw));
+            have ih: (rest.mean(R, tys, strs, w1, me, e1, ret, y1) = rest.mean(R, tys, strs, w2, me, e1, ret, y2)) =
+                rest.walk_mean(tys, strs, w1, w2, me, ok, agree, R, e1, ret, yk, y1, y2, sw_and_r(s.calls_ok(tys, e, ok), rest.walk(tys, strs, w1, me, e1, ok, yk), hw), hy);
+            have l1: (s.eval(R, tys, strs, w1, e, λ x => rest.mean(R, tys, strs, w1, me, x, ret, y1)) = rest.mean(R, tys, strs, w1, me, e1, ret, y1)) =
+                s.eval_is(R, tys, strs, w1, e, λ x => rest.mean(R, tys, strs, w1, me, x, ret, y1));
+            have l2: (s.eval(R, tys, strs, w2, e, λ x => rest.mean(R, tys, strs, w2, me, x, ret, y2)) = rest.mean(R, tys, strs, w2, me, e2, ret, y2)) =
+                s.eval_is(R, tys, strs, w2, e, λ x => rest.mean(R, tys, strs, w2, me, x, ret, y2));
+            trans(l1, trans(ih, trans(cong_fn(λ x => rest.mean(R, tys, strs, w2, me, x, ret, y2), he), sym(l2))))
+        },
+        Join(t, yes, no, rest) => λ R e ret yk y1 y2 hw hy => match hx: yes.exits() || no.exits() {
+            False => {
+                let ys1 = yes.mean(List<Dyn(tys)>, tys, strs, w1, me, e, λ _ => Nil, λ ds => ds);
+                let ns1 = no.mean(List<Dyn(tys)>, tys, strs, w1, me, e, λ _ => Nil, λ ds => ds);
+                let ys2 = yes.mean(List<Dyn(tys)>, tys, strs, w2, me, e, λ _ => Nil, λ ds => ds);
+                let ns2 = no.mean(List<Dyn(tys)>, tys, strs, w2, me, e, λ _ => Nil, λ ds => ds);
+                let e1 = Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ys1, ns1));
+                let wy = yes.walk(tys, strs, w1, me, e, ok, λ _ => True);
+                let wn = no.walk(tys, strs, w1, me, e, ok, λ _ => True);
+                let wr = rest.walk(tys, strs, w1, me, e1, ok, yk);
+                have hyes: (ys1 = ys2) = yes.walk_mean(tys, strs, w1, w2, me, ok, agree, List<Dyn(tys)>, e, λ _ => Nil, λ _ => True, λ ds => ds, λ ds => ds,
+                    sw_and_l(wy, wn && wr, hw), λ ds _ => refl);
+                have hno: (ns1 = ns2) = no.walk_mean(tys, strs, w1, w2, me, ok, agree, List<Dyn(tys)>, e, λ _ => Nil, λ _ => True, λ ds => ds, λ ds => ds,
+                    sw_and_l(wn, wr, sw_and_r(wy, wn && wr, hw)), λ ds _ => refl);
+                have ih: (rest.mean(R, tys, strs, w1, me, e1, ret, y1) = rest.mean(R, tys, strs, w2, me, e1, ret, y2)) =
+                    rest.walk_mean(tys, strs, w1, w2, me, ok, agree, R, e1, ret, yk, y1, y2, sw_and_r(wn, wr, sw_and_r(wy, wn && wr, hw)), hy);
+                trans(ih, cong_fn(λ (z: List<Dyn(tys)>) => rest.mean(R, tys, strs, w2, me, Env::push_all(tys, e, z), ret, y2),
+                    trans(cong_fn(λ (z: List<Dyn(tys)>) => Body::joined(tys, t.bit(tys, e), z, ns1), hyes),
+                        cong_fn(λ (z: List<Dyn(tys)>) => Body::joined(tys, t.bit(tys, e), ys2, z), hno))))
+            },
+            True => {
+                let ak = λ (ds: List<Dyn(tys)>) => rest.walk(tys, strs, w1, me, Env::push_all(tys, e, ds), ok, yk);
+                let a1 = λ (ds: List<Dyn(tys)>) => rest.mean(R, tys, strs, w1, me, Env::push_all(tys, e, ds), ret, y1);
+                let a2 = λ (ds: List<Dyn(tys)>) => rest.mean(R, tys, strs, w2, me, Env::push_all(tys, e, ds), ret, y2);
+                have ha: ((ds: List<Dyn(tys)>) → ak(ds) = True → a1(ds) = a2(ds)) =
+                    λ ds h => rest.walk_mean(tys, strs, w1, w2, me, ok, agree, R, Env::push_all(tys, e, ds), ret, yk, y1, y2, h, hy);
+                match hc: t.bit(tys, e) {
+                    True => {
+                        have hw2: (yes.walk(tys, strs, w1, me, e, ok, ak) = True) =
+                            trans(sym(sw_convoy_t(t.bit(tys, e), yes.walk(tys, strs, w1, me, e, ok, ak), no.walk(tys, strs, w1, me, e, ok, ak), hc)), hw);
+                        trans(sw_convoy_t(t.bit(tys, e), yes.mean(R, tys, strs, w1, me, e, ret, a1), no.mean(R, tys, strs, w1, me, e, ret, a1), hc),
+                            trans(yes.walk_mean(tys, strs, w1, w2, me, ok, agree, R, e, ret, ak, a1, a2, hw2, ha),
+                                sym(sw_convoy_t(t.bit(tys, e), yes.mean(R, tys, strs, w2, me, e, ret, a2), no.mean(R, tys, strs, w2, me, e, ret, a2), hc))))
+                    },
+                    False => {
+                        have hw2: (no.walk(tys, strs, w1, me, e, ok, ak) = True) =
+                            trans(sym(sw_convoy_f(t.bit(tys, e), yes.walk(tys, strs, w1, me, e, ok, ak), no.walk(tys, strs, w1, me, e, ok, ak), hc)), hw);
+                        trans(sw_convoy_f(t.bit(tys, e), yes.mean(R, tys, strs, w1, me, e, ret, a1), no.mean(R, tys, strs, w1, me, e, ret, a1), hc),
+                            trans(no.walk_mean(tys, strs, w1, w2, me, ok, agree, R, e, ret, ak, a1, a2, hw2, ha),
+                                sym(sw_convoy_f(t.bit(tys, e), yes.mean(R, tys, strs, w2, me, e, ret, a2), no.mean(R, tys, strs, w2, me, e, ret, a2), hc))))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// A walk along one world is a walk along another that agrees with it at
+// every call reached, for a weaker test.
+theorem Body::walk_move(self b: Body, tys: Nat → Type, strs: Strs(tys), w1, w2: Callees(tys), me: Nat, ok1, ok2: Nat → List<Dyn(tys)> → Bool,
+    step: (g: Nat) → (a: List<Dyn(tys)>) → ok1(g, a) = True → (w1(g, a) = w2(g, a)) ∧ (ok2(g, a) = True)):
+    (e: Env(tys)) → (yk1, yk2: List<Dyn(tys)> → Bool) → b.walk(tys, strs, w1, me, e, ok1, yk1) = True → ((ds: List<Dyn(tys)>) → yk1(ds) = True → yk2(ds) = True) →
+    b.walk(tys, strs, w2, me, e, ok2, yk2) = True
+{
+    let agree = λ (g: Nat) (a: List<Dyn(tys)>) (h: ok1(g, a) = True) => (step(g, a, h)).left;
+    match b {
+        Ret(_) => λ e yk1 yk2 hw hy => refl,
+        Yield(os) => λ e yk1 yk2 hw hy => hy(os.map(λ x => Env::get(tys, e, x)), hw),
+        Jump(args) => λ e yk1 yk2 hw hy => (step(me, args.map(λ x => Env::get(tys, e, x)), hw)).right,
+        Do(s, rest) => λ e yk1 yk2 hw hy => {
+            let e1 = s.eval(Env(tys), tys, strs, w1, e, λ x => x);
+            have hc = sw_and_l(s.calls_ok(tys, e, ok1), rest.walk(tys, strs, w1, me, e1, ok1, yk1), hw);
+            have he: (e1 = s.eval(Env(tys), tys, strs, w2, e, λ x => x)) = s.eval_agree(tys, strs, w1, w2, e, ok1, agree, hc);
+            have c2: (s.calls_ok(tys, e, ok2) = True) = (match s as λ s2 => s2.calls_ok(tys, e, ok1) = True → s2.calls_ok(tys, e, ok2) = True {
+                Call(g, args, _) => λ h => (step(g, args.map(λ x => Env::get(tys, e, x)), h)).right,
+                Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
+                Len(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
+            })(hc);
+            have ih = rest.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e1, yk1, yk2, sw_and_r(s.calls_ok(tys, e, ok1), rest.walk(tys, strs, w1, me, e1, ok1, yk1), hw), hy);
+            sw_and_i(s.calls_ok(tys, e, ok2), rest.walk(tys, strs, w2, me, s.eval(Env(tys), tys, strs, w2, e, λ x => x), ok2, yk2), c2,
+                j(he, λ x _ => rest.walk(tys, strs, w2, me, x, ok2, yk2) = True, ih))
+        },
+        Join(t, yes, no, rest) => λ e yk1 yk2 hw hy => match hx: yes.exits() || no.exits() {
+            False => {
+                let ys1 = yes.mean(List<Dyn(tys)>, tys, strs, w1, me, e, λ _ => Nil, λ ds => ds);
+                let ns1 = no.mean(List<Dyn(tys)>, tys, strs, w1, me, e, λ _ => Nil, λ ds => ds);
+                let ys2 = yes.mean(List<Dyn(tys)>, tys, strs, w2, me, e, λ _ => Nil, λ ds => ds);
+                let ns2 = no.mean(List<Dyn(tys)>, tys, strs, w2, me, e, λ _ => Nil, λ ds => ds);
+                let e1 = Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ys1, ns1));
+                let e2 = Env::push_all(tys, e, Body::joined(tys, t.bit(tys, e), ys2, ns2));
+                let wy = yes.walk(tys, strs, w1, me, e, ok1, λ _ => True);
+                let wn = no.walk(tys, strs, w1, me, e, ok1, λ _ => True);
+                let wr = rest.walk(tys, strs, w1, me, e1, ok1, yk1);
+                have hwy = sw_and_l(wy, wn && wr, hw);
+                have hwn = sw_and_l(wn, wr, sw_and_r(wy, wn && wr, hw));
+                have hwr = sw_and_r(wn, wr, sw_and_r(wy, wn && wr, hw));
+                have hyes: (ys1 = ys2) = yes.walk_mean(tys, strs, w1, w2, me, ok1, agree, List<Dyn(tys)>, e, λ _ => Nil, λ _ => True, λ ds => ds, λ ds => ds, hwy, λ ds _ => refl);
+                have hno: (ns1 = ns2) = no.walk_mean(tys, strs, w1, w2, me, ok1, agree, List<Dyn(tys)>, e, λ _ => Nil, λ _ => True, λ ds => ds, λ ds => ds, hwn, λ ds _ => refl);
+                have he: (e1 = e2) = cong_fn(λ (z: List<Dyn(tys)>) => Env::push_all(tys, e, z),
+                    trans(cong_fn(λ (z: List<Dyn(tys)>) => Body::joined(tys, t.bit(tys, e), z, ns1), hyes),
+                        cong_fn(λ (z: List<Dyn(tys)>) => Body::joined(tys, t.bit(tys, e), ys2, z), hno)));
+                sw_and_i(yes.walk(tys, strs, w2, me, e, ok2, λ _ => True), no.walk(tys, strs, w2, me, e, ok2, λ _ => True) && rest.walk(tys, strs, w2, me, e2, ok2, yk2),
+                    yes.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e, λ _ => True, λ _ => True, hwy, λ _ _ => refl),
+                    sw_and_i(no.walk(tys, strs, w2, me, e, ok2, λ _ => True), rest.walk(tys, strs, w2, me, e2, ok2, yk2),
+                        no.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e, λ _ => True, λ _ => True, hwn, λ _ _ => refl),
+                        j(he, λ x _ => rest.walk(tys, strs, w2, me, x, ok2, yk2) = True, rest.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e1, yk1, yk2, hwr, hy))))
+            },
+            True => {
+                let ak1 = λ (ds: List<Dyn(tys)>) => rest.walk(tys, strs, w1, me, Env::push_all(tys, e, ds), ok1, yk1);
+                let ak2 = λ (ds: List<Dyn(tys)>) => rest.walk(tys, strs, w2, me, Env::push_all(tys, e, ds), ok2, yk2);
+                have ha: ((ds: List<Dyn(tys)>) → ak1(ds) = True → ak2(ds) = True) =
+                    λ ds h => rest.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, Env::push_all(tys, e, ds), yk1, yk2, h, hy);
+                match hc: t.bit(tys, e) {
+                    True => {
+                        have hw2: (yes.walk(tys, strs, w1, me, e, ok1, ak1) = True) =
+                            trans(sym(sw_convoy_t(t.bit(tys, e), yes.walk(tys, strs, w1, me, e, ok1, ak1), no.walk(tys, strs, w1, me, e, ok1, ak1), hc)), hw);
+                        trans(sw_convoy_t(t.bit(tys, e), yes.walk(tys, strs, w2, me, e, ok2, ak2), no.walk(tys, strs, w2, me, e, ok2, ak2), hc),
+                            yes.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e, ak1, ak2, hw2, ha))
+                    },
+                    False => {
+                        have hw2: (no.walk(tys, strs, w1, me, e, ok1, ak1) = True) =
+                            trans(sym(sw_convoy_f(t.bit(tys, e), yes.walk(tys, strs, w1, me, e, ok1, ak1), no.walk(tys, strs, w1, me, e, ok1, ak1), hc)), hw);
+                        trans(sw_convoy_f(t.bit(tys, e), yes.walk(tys, strs, w2, me, e, ok2, ak2), no.walk(tys, strs, w2, me, e, ok2, ak2), hc),
+                            no.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e, ak1, ak2, hw2, ha))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The world, iterated
+
+// A code's value where none is given: the word zero, or the name's default.
+fn Shape::dflt(tys: Nat → Type, df: (k: Nat) → tys(k), c: Shape) → El(tys, c) {
+    match c as λ c2 => El(tys, c2) { SWord(w) => Width::of_nat(w, 0), SNamed(k) => df(k) }
+}
+
+// An answer put at the codes `cs`: each value of its code kept, every other
+// (and each missing) the code's default.
+fn Dyn::force(tys: Nat → Type, df: (k: Nat) → tys(k), cs: List<Shape>, xs: List<Dyn(tys)>) → List<Dyn(tys)> {
+    match cs {
+        Nil => Nil,
+        Cons(c, rest) => match xs {
+            Nil => Cons(Dyn(c, Shape::dflt(tys, df, c)), Dyn::force(tys, df, rest, Nil)),
+            Cons(x, xr) => Cons(match x.code.same(c) { True => x, False => Dyn(c, Shape::dflt(tys, df, c)) }, Dyn::force(tys, df, rest, xr)),
+        },
+    }
+}
+
+fn Shape::params(cs: List<Shape>) → List<Param> { cs.map(λ c => Param(c, ByTake)) }
+
+theorem Dyn::force_coded(tys: Nat → Type, df: (k: Nat) → tys(k), cs: List<Shape>): (xs: List<Dyn(tys)>) → Dyn::coded(tys, Dyn::force(tys, df, cs, xs), Shape::params(cs)) = True {
+    match cs {
+        Nil => λ xs => refl,
+        Cons(c, rest) => λ xs => match xs {
+            Nil => sw_and_i(c.same(c), Dyn::coded(tys, Dyn::force(tys, df, rest, Nil), Shape::params(rest)), Shape::same_self(c), Dyn::force_coded(tys, df, rest, Nil)),
+            Cons(x, xr) => sw_and_i((match x.code.same(c) { True => x, False => Dyn(c, Shape::dflt(tys, df, c)) }).code.same(c),
+                Dyn::coded(tys, Dyn::force(tys, df, rest, xr), Shape::params(rest)),
+                match hs: x.code.same(c) { True => hs, False => Shape::same_self(c) },
+                Dyn::force_coded(tys, df, rest, xr)),
+        },
+    }
+}
+
+theorem Dyn::force_id(tys: Nat → Type, df: (k: Nat) → tys(k), cs: List<Shape>): (xs: List<Dyn(tys)>) → Dyn::coded(tys, xs, Shape::params(cs)) = True → Dyn::force(tys, df, cs, xs) = xs {
+    match cs {
+        Nil => λ xs => match xs { Nil => λ _ => refl, Cons(_, _) => λ no => absurd(no) },
+        Cons(c, rest) => λ xs => match xs {
+            Nil => λ no => absurd(no),
+            Cons(x, xr) => λ h => {
+                have hs = sw_and_l(x.code.same(c), Dyn::coded(tys, xr, Shape::params(rest)), h);
+                have ih = Dyn::force_id(tys, df, rest, xr, sw_and_r(x.code.same(c), Dyn::coded(tys, xr, Shape::params(rest)), h));
+                trans(cong_fn(λ (b: Bool) => Cons(match b { True => x, False => Dyn(c, Shape::dflt(tys, df, c)) }, Dyn::force(tys, df, rest, xr)), hs),
+                    cong_fn(λ (r: List<Dyn(tys)>) => Cons(x, r), ih))
+            },
+        },
+    }
+}
+
+theorem Dyn::force_take(tys: Nat → Type, df: (k: Nat) → tys(k), cs: List<Shape>): (xs: List<Dyn(tys)>) → (Dyn::force(tys, df, cs, xs)).take(cs.len()) = Dyn::force(tys, df, cs, xs) {
+    match cs {
+        Nil => λ xs => refl,
+        Cons(c, rest) => λ xs => match xs {
+            Nil => cong_fn(λ (r: List<Dyn(tys)>) => Cons(Dyn(c, Shape::dflt(tys, df, c)), r), Dyn::force_take(tys, df, rest, Nil)),
+            Cons(x, xr) => cong_fn(λ (r: List<Dyn(tys)>) => Cons(match x.code.same(c) { True => x, False => Dyn(c, Shape::dflt(tys, df, c)) }, r), Dyn::force_take(tys, df, rest, xr)),
+        },
+    }
+}
+
+// The `k`-th world: each function's meaning over the world before, at its
+// signature's codes; the 0-th answers each signature's defaults.
+fn spec_iter(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), k: Nat) → Callees(tys) {
+    match k {
+        Zero => λ g ds => Dyn::force(tys, df, (fns(g)).sig.ret_codes(), Nil),
+        Succ(m) => λ g ds => Dyn::force(tys, df, (fns(g)).sig.ret_codes(), (fns(g)).denote(tys, strs, spec_iter(tys, strs, fns, df, m), g, ds)),
+    }
+}
+
+// Where `g`'s recursion at `ds` ends within depth `k`: its meaning over the
+// `(k-1)`-th world answers its codes, and every call it reaches ends within
+// `k - 1`.
+fn spec_ends(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), k: Nat) → Nat → List<Dyn(tys)> → Bool {
+    match k {
+        Zero => λ _ _ => False,
+        Succ(m) => λ g ds => Dyn::coded(tys, (fns(g)).denote(tys, strs, spec_iter(tys, strs, fns, df, m), g, ds), Shape::params((fns(g)).sig.ret_codes())) &&
+            (fns(g)).body.walk(tys, strs, spec_iter(tys, strs, fns, df, m), g, Env::start(tys, ds), spec_ends(tys, strs, fns, df, m), λ _ => True),
+    }
+}
+
+// Where the recursion ends within `k`, every later world agrees with the
+// `k`-th there, and it ends within the later depth too.
+theorem spec_stable(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), k: Nat):
+    (g: Nat) → (ds: List<Dyn(tys)>) → spec_ends(tys, strs, fns, df, k, g, ds) = True → (i: Nat) → k <= i →
+    (spec_iter(tys, strs, fns, df, i, g, ds) = spec_iter(tys, strs, fns, df, k, g, ds)) ∧ (spec_ends(tys, strs, fns, df, i, g, ds) = True)
+{
+    match k {
+        Zero => λ g ds no i le => absurd(no),
+        Succ(m) => λ g ds h i le => match i {
+            Zero => false_elim({ omega(le) }),
+            Succ(i1) => {
+                let f = fns(g);
+                let wm = spec_iter(tys, strs, fns, df, m);
+                let wi = spec_iter(tys, strs, fns, df, i1);
+                let em = spec_ends(tys, strs, fns, df, m);
+                let ei = spec_ends(tys, strs, fns, df, i1);
+                let cm = Dyn::coded(tys, f.denote(tys, strs, wm, g, ds), Shape::params(f.sig.ret_codes()));
+                let wk = f.body.walk(tys, strs, wm, g, Env::start(tys, ds), em, λ _ => True);
+                have hle: (m <= i1) = omega(le);
+                have step: ((g2: Nat) → (a: List<Dyn(tys)>) → em(g2, a) = True → (wm(g2, a) = wi(g2, a)) ∧ (ei(g2, a) = True)) =
+                    λ g2 a h2 => { have s = spec_stable(tys, strs, fns, df, m, g2, a, h2, i1, hle); ⟨sym(s.left), s.right⟩ };
+                have hden: (f.denote(tys, strs, wm, g, ds) = f.denote(tys, strs, wi, g, ds)) =
+                    f.body.walk_mean(tys, strs, wm, wi, g, em, λ g2 a h2 => (step(g2, a, h2)).left, List<Dyn(tys)>, Env::start(tys, ds), λ rs => rs, λ _ => True,
+                        λ _ => Nil, λ _ => Nil, sw_and_r(cm, wk, h), λ _ _ => refl);
+                ⟨cong_fn(λ (r: List<Dyn(tys)>) => Dyn::force(tys, df, f.sig.ret_codes(), r), sym(hden)),
+                 sw_and_i(Dyn::coded(tys, f.denote(tys, strs, wi, g, ds), Shape::params(f.sig.ret_codes())), f.body.walk(tys, strs, wi, g, Env::start(tys, ds), ei, λ _ => True),
+                    j(hden, λ r _ => Dyn::coded(tys, r, Shape::params(f.sig.ret_codes())) = True, sw_and_l(cm, wk, h)),
+                    f.body.walk_move(tys, strs, wm, wi, g, em, ei, step, Env::start(tys, ds), λ _ => True, λ _ => True, sw_and_r(cm, wk, h), λ _ _ => refl))⟩
+            },
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The depth, and the world read at it
+
+// The least depth below `k + fuel`, from `k`, at which `ends` holds; 0
+// where none does.
+fn spec_find(tys: Nat → Type, ends: Nat → Nat → List<Dyn(tys)> → Bool, g: Nat, ds: List<Dyn(tys)>, k, fuel: Nat) → Nat {
+    match fuel { Zero => 0, Succ(f) => match ends(k, g, ds) { True => k, False => spec_find(tys, ends, g, ds, k + 1, f) } }
+}
+
+theorem spec_find_least(tys: Nat → Type, ends: Nat → Nat → List<Dyn(tys)> → Bool, g: Nat, ds: List<Dyn(tys)>, k0: Nat, h0: ends(k0, g, ds) = True, fuel: Nat):
+    (k: Nat) → k <= k0 → k0 < k + fuel → (spec_find(tys, ends, g, ds, k, fuel) <= k0) ∧ (ends(spec_find(tys, ends, g, ds, k, fuel), g, ds) = True)
+{
+    match fuel {
+        Zero => λ k le lt => false_elim({ omega(le, lt) }),
+        Succ(f) => λ k le lt => (match ends(k, g, ds) as λ b => ends(k, g, ds) = b →
+                ((match b { True => k, False => spec_find(tys, ends, g, ds, k + 1, f) }) <= k0) ∧
+                (ends(match b { True => k, False => spec_find(tys, ends, g, ds, k + 1, f) }, g, ds) = True) {
+            True => λ he => ⟨le, he⟩,
+            False => λ he => {
+                have ne: (k + 1 <= k0) = match Nat::dec(k, k0) { Inl(e) => false_elim({ let c: (True = False) = trans(sym(j(sym(e), λ x _ => ends(x, g, ds) = True, h0)), he); absurd(c) }), Inr(n) => omega(le, n) };
+                spec_find_least(tys, ends, g, ds, k0, h0, f, k + 1, ne, { omega(lt) })
+            },
+        })(refl),
+    }
+}
+
+theorem sw_lt_self(k, f: Nat): k < k + Succ(f) { omega }
+
+theorem sw_lt_step(x, k, f: Nat, h: x < k + 1 + f): x < k + Succ(f) { omega(h) }
+
+theorem spec_find_lt(tys: Nat → Type, ends: Nat → Nat → List<Dyn(tys)> → Bool, g: Nat, ds: List<Dyn(tys)>, fuel: Nat):
+    (k: Nat) → (spec_find(tys, ends, g, ds, k, fuel) = 0) ∨ (spec_find(tys, ends, g, ds, k, fuel) < k + fuel)
+{
+    match fuel {
+        Zero => λ k => Inl(refl),
+        Succ(f) => λ k => (match ends(k, g, ds) as λ b =>
+                ((match b { True => k, False => spec_find(tys, ends, g, ds, k + 1, f) }) = 0) ∨ ((match b { True => k, False => spec_find(tys, ends, g, ds, k + 1, f) }) < k + Succ(f)) {
+            True => Inr(sw_lt_self(k, f)),
+            False => match spec_find_lt(tys, ends, g, ds, f, k + 1) { Inl(z) => Inl(z), Inr(lt) => Inr(sw_lt_step(spec_find(tys, ends, g, ds, k + 1, f), k, f, lt)) },
+        }),
+    }
+}
+
+// No recursion deeper than this is spoken of.
+fn spec_bound() → Nat { Nat::pow(2, 128) }
+
+// The measure: the depth at which the recursion at `ds` ends.
+fn spec_need(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k)) → Need(tys) {
+    λ g ds => spec_find(tys, λ k => spec_ends(tys, strs, fns, df, k), g, ds, 0, spec_bound())
+}
+
+// The world: each function's iterated meaning at the depth its recursion ends.
+fn spec_world(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k)) → Callees(tys) {
+    λ g ds => spec_iter(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, ds), g, ds)
+}
+
+// Where the recursion ends within `n` and `n` is the depth found, the world
+// meets the pin there.
+theorem spec_pin_at(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), g: Nat, ds: List<Dyn(tys)>):
+    (n: Nat) → spec_need(tys, strs, fns, df, g, ds) = n → spec_ends(tys, strs, fns, df, n, g, ds) = True →
+    spec_iter(tys, strs, fns, df, n, g, ds) = (fns(g)).denote(tys, strs, spec_world(tys, strs, fns, df), g, ds)
+{
+    λ n => match n {
+        Zero => λ hn no => absurd(no),
+        Succ(m) => λ hn h => {
+            let f = fns(g);
+            let wm = spec_iter(tys, strs, fns, df, m);
+            let em = spec_ends(tys, strs, fns, df, m);
+            let ww = spec_world(tys, strs, fns, df);
+            let ends = λ (k: Nat) => spec_ends(tys, strs, fns, df, k);
+            let cm = Dyn::coded(tys, f.denote(tys, strs, wm, g, ds), Shape::params(f.sig.ret_codes()));
+            let wk = f.body.walk(tys, strs, wm, g, Env::start(tys, ds), em, λ _ => True);
+            have mb: (m < spec_bound()) = match spec_find_lt(tys, ends, g, ds, spec_bound(), 0) {
+                Inl(z) => false_elim({ let c: (Succ(m) = 0) = trans(sym(hn), z); absurd(c) }),
+                Inr(lt) => { let lt2: (Succ(m) < 0 + spec_bound()) = j(hn, λ x _ => x < 0 + spec_bound(), lt); omega(lt2) },
+            };
+            have agree: ((g2: Nat) → (a: List<Dyn(tys)>) → em(g2, a) = True → wm(g2, a) = ww(g2, a)) = λ g2 a h2 => {
+                have fl = spec_find_least(tys, ends, g2, a, m, h2, spec_bound(), 0, { omega }, { omega(mb) });
+                (spec_stable(tys, strs, fns, df, spec_need(tys, strs, fns, df, g2, a), g2, a, fl.right, m, fl.left)).left
+            };
+            have hden: (f.denote(tys, strs, wm, g, ds) = f.denote(tys, strs, ww, g, ds)) =
+                f.body.walk_mean(tys, strs, wm, ww, g, em, agree, List<Dyn(tys)>, Env::start(tys, ds), λ rs => rs, λ _ => True, λ _ => Nil, λ _ => Nil, sw_and_r(cm, wk, h), λ _ _ => refl);
+            trans(Dyn::force_id(tys, df, f.sig.ret_codes(), f.denote(tys, strs, wm, g, ds), sw_and_l(cm, wk, h)), hden)
+        },
+    }
+}
+
+// Every world answers each function's codes.
+theorem spec_iter_coded(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), g: Nat, ds: List<Dyn(tys)>):
+    (n: Nat) → Dyn::coded(tys, (spec_iter(tys, strs, fns, df, n, g, ds)).take((fns(g)).sig.ret_codes().len()), (fns(g)).sig.ret_params()) = True
+{
+    let cs = (fns(g)).sig.ret_codes();
+    λ n => match n {
+        Zero => j(sym(Dyn::force_take(tys, df, cs, Nil)), λ r _ => Dyn::coded(tys, r, Shape::params(cs)) = True, Dyn::force_coded(tys, df, cs, Nil)),
+        Succ(m) => {
+            let xs = (fns(g)).denote(tys, strs, spec_iter(tys, strs, fns, df, m), g, ds);
+            j(sym(Dyn::force_take(tys, df, cs, xs)), λ r _ => Dyn::coded(tys, r, Shape::params(cs)) = True, Dyn::force_coded(tys, df, cs, xs))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a verdict owes, under a weaker precondition of the callees
+
+fn sw_ctx(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, P: Pres(tys), need: Need(tys), args: List<Dyn(tys)>) → Ctx(tys) { Ctx(strs, w, me, P, need, args) }
+
+theorem Residual::holds_mono(self r: Residual, tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, P1, P2: Pres(tys), need: Need(tys), args: List<Dyn(tys)>,
+    mono: (g: Nat) → (a: List<Dyn(tys)>) → P1(g, a) → P2(g, a), env: Env(tys)):
+    r.Holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), env) → r.Holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), env)
+{
+    match r {
+        RPre(g, xs) => λ h => mono(g, xs.map(λ x => Env::get(tys, env, x)), h),
+        RApart(_, _, _, _) => λ h => h, RAccess(_) => λ h => h, RFits(_, _) => λ h => h, RLen(_, _) => λ h => h, RMeasure(_, _) => λ h => h,
+    }
+}
+
+theorem Residual::all_mono(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, P1, P2: Pres(tys), need: Need(tys), args: List<Dyn(tys)>,
+    mono: (g: Nat) → (a: List<Dyn(tys)>) → P1(g, a) → P2(g, a), env: Env(tys), t1, t2: Type, ht: t1 → t2, rs: List<Residual>):
+    Residual::All(rs, tys, sw_ctx(tys, strs, w, me, P1, need, args), env, t1) → Residual::All(rs, tys, sw_ctx(tys, strs, w, me, P2, need, args), env, t2)
+{
+    match rs {
+        Nil => ht,
+        Cons(r, rest) => λ h => ⟨r.holds_mono(tys, strs, w, me, P1, P2, need, args, mono, env, h.left),
+            Residual::all_mono(tys, strs, w, me, P1, P2, need, args, mono, env, t1, t2, ht, rest, h.right)⟩,
+    }
+}
+
+theorem sw_cases_mono(c: Bool, x1, x2, y1, y2: Type, hx: x1 → x2, hy: y1 → y2): Cases(c, x1, y1) → Cases(c, x2, y2) {
+    match c { True => hx, False => hy }
+}
+
+// `Owes::Holds` at a join, by whether an arm leaves.
+fn sw_join_holds(tys: Nat → Type, cx: Ctx(tys), t: Test, yes, no, rest: Body, dy, dn, dr: Owes, env: Env(tys), after: List<Dyn(tys)> → Type, bb: Bool) → Type {
+    match bb {
+        False => Cases(t.bit(tys, env), dy.Holds(tys, cx, yes, env, λ _ => True), dn.Holds(tys, cx, no, env, λ _ => True)) ∧
+            dr.Holds(tys, cx, rest, Env::push_all(tys, env, Body::joined(tys, t.bit(tys, env),
+                yes.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, env, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, cx.strs, cx.w, cx.me, env, λ _ => Nil, λ ds => ds))), after),
+        True => {
+            let next = λ (ds: List<Dyn(tys)>) => dr.Holds(tys, cx, rest, Env::push_all(tys, env, ds), after);
+            Cases(t.bit(tys, env), dy.Holds(tys, cx, yes, env, next), dn.Holds(tys, cx, no, env, next))
+        },
+    }
+}
+
+theorem sw_join_mono(tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, P1, P2: Pres(tys), need: Need(tys), args: List<Dyn(tys)>,
+    mono: (g: Nat) → (a: List<Dyn(tys)>) → P1(g, a) → P2(g, a), t: Test, yes, no, rest: Body, dy, dn, dr: Owes, env: Env(tys), a1, a2: List<Dyn(tys)> → Type,
+    my: (d: Owes) → (e: Env(tys)) → (b1, b2: List<Dyn(tys)> → Type) → ((ds: List<Dyn(tys)>) → b1(ds) → b2(ds)) →
+        d.Holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), yes, e, b1) → d.Holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), yes, e, b2),
+    mn: (d: Owes) → (e: Env(tys)) → (b1, b2: List<Dyn(tys)> → Type) → ((ds: List<Dyn(tys)>) → b1(ds) → b2(ds)) →
+        d.Holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), no, e, b1) → d.Holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), no, e, b2),
+    mr: (e: Env(tys)) → dr.Holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), rest, e, a1) → dr.Holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), rest, e, a2),
+    bb: Bool):
+    sw_join_holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), t, yes, no, rest, dy, dn, dr, env, a1, bb) →
+    sw_join_holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), t, yes, no, rest, dy, dn, dr, env, a2, bb)
+{
+    let c1 = sw_ctx(tys, strs, w, me, P1, need, args);
+    let c2 = sw_ctx(tys, strs, w, me, P2, need, args);
+    match bb {
+        False => λ h => ⟨sw_cases_mono(t.bit(tys, env), dy.Holds(tys, c1, yes, env, λ _ => True), dy.Holds(tys, c2, yes, env, λ _ => True),
+                dn.Holds(tys, c1, no, env, λ _ => True), dn.Holds(tys, c2, no, env, λ _ => True),
+                λ hy => my(dy, env, λ _ => True, λ _ => True, λ _ t2 => t2, hy), λ hn => mn(dn, env, λ _ => True, λ _ => True, λ _ t2 => t2, hn), h.left),
+            mr(Env::push_all(tys, env, Body::joined(tys, t.bit(tys, env),
+                yes.mean(List<Dyn(tys)>, tys, strs, w, me, env, λ _ => Nil, λ ds => ds), no.mean(List<Dyn(tys)>, tys, strs, w, me, env, λ _ => Nil, λ ds => ds))), h.right)⟩,
+        True => {
+            let n1 = λ (ds: List<Dyn(tys)>) => dr.Holds(tys, c1, rest, Env::push_all(tys, env, ds), a1);
+            let n2 = λ (ds: List<Dyn(tys)>) => dr.Holds(tys, c2, rest, Env::push_all(tys, env, ds), a2);
+            let h12 = λ (ds: List<Dyn(tys)>) (h: n1(ds)) => mr(Env::push_all(tys, env, ds), h);
+            sw_cases_mono(t.bit(tys, env), dy.Holds(tys, c1, yes, env, n1), dy.Holds(tys, c2, yes, env, n2), dn.Holds(tys, c1, no, env, n1), dn.Holds(tys, c2, no, env, n2),
+                λ hy => my(dy, env, n1, n2, h12, hy), λ hn => mn(dn, env, n1, n2, h12, hn))
+        },
+    }
+}
+
+theorem Body::holds_mono(self b: Body, tys: Nat → Type, strs: Strs(tys), w: Callees(tys), me: Nat, P1, P2: Pres(tys), need: Need(tys), args: List<Dyn(tys)>,
+    mono: (g: Nat) → (a: List<Dyn(tys)>) → P1(g, a) → P2(g, a)):
+    (d: Owes) → (env: Env(tys)) → (after1, after2: List<Dyn(tys)> → Type) → ((ds: List<Dyn(tys)>) → after1(ds) → after2(ds)) →
+    d.Holds(tys, sw_ctx(tys, strs, w, me, P1, need, args), b, env, after1) → d.Holds(tys, sw_ctx(tys, strs, w, me, P2, need, args), b, env, after2)
+{
+    let c1 = sw_ctx(tys, strs, w, me, P1, need, args);
+    let c2 = sw_ctx(tys, strs, w, me, P2, need, args);
+    match b {
+        Ret(_) => λ d env a1 a2 ha h => h,
+        Yield(os) => λ d env a1 a2 ha h => ha(os.map(λ x => Env::get(tys, env, x)), h),
+        Jump(_) => λ d env a1 a2 ha => match d {
+            OJump(here) => Residual::all_mono(tys, strs, w, me, P1, P2, need, args, mono, env, True, True, λ t => t, here),
+            OEnd => λ h => h, ODo(_, _) => λ h => h, OJoin(_, _, _) => λ h => h,
+        },
+        Do(s, rest) => λ d env a1 a2 ha => match d {
+            ODo(here, dr) => {
+                let e2 = s.eval(Env(tys), tys, strs, w, env, λ e => e);
+                Residual::all_mono(tys, strs, w, me, P1, P2, need, args, mono, env, dr.Holds(tys, c1, rest, e2, a1), dr.Holds(tys, c2, rest, e2, a2),
+                    λ h => rest.holds_mono(tys, strs, w, me, P1, P2, need, args, mono, dr, e2, a1, a2, ha, h), here)
+            },
+            OEnd => λ h => h, OJump(_) => λ h => h, OJoin(_, _, _) => λ h => h,
+        },
+        Join(t, yes, no, rest) => λ d env a1 a2 ha => match d {
+            OJoin(dy, dn, dr) => sw_join_mono(tys, strs, w, me, P1, P2, need, args, mono, t, yes, no, rest, dy, dn, dr, env, a1, a2,
+                λ dd e a b hab => yes.holds_mono(tys, strs, w, me, P1, P2, need, args, mono, dd, e, a, b, hab),
+                λ dd e a b hab => no.holds_mono(tys, strs, w, me, P1, P2, need, args, mono, dd, e, a, b, hab),
+                λ e hh => rest.holds_mono(tys, strs, w, me, P1, P2, need, args, mono, dr, e, a1, a2, ha, hh), yes.exits() || no.exits()),
+            OEnd => λ h => h, OJump(_) => λ h => h, ODo(_, _) => λ h => h,
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The precondition, and the program checked
+
+// Whether a body performs no world statement. The checker refuses a world
+// statement in a measured function (`Stmt::unmeasured`: level 2 stops
+// there), and a measured function's call of an unmeasured one, so a
+// specification measures every function of a program none of whose bodies
+// performs one, and no function of any other (`spec_quiet`).
+fn Body::quiet(self b: Body) → Bool {
+    match b {
+        Do(st, rest) => match st { Sys(_) => False, _ => rest.quiet() },
+        Join(_, yes, no, rest) => yes.quiet() && (no.quiet() && rest.quiet()),
+        Ret(_) => True, Yield(_) => True, Jump(_) => True,
+    }
+}
+
+fn spec_quiet(fs: List<Func>) → Bool { match fs { Nil => True, Cons(f, fr) => f.body.quiet() && spec_quiet(fr) } }
+
+// Each function's verdict, every function measured or none (`mz`); `OEnd`
+// where the checker refuses (`spec_checked` asks that it does not).
+fn spec_vd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, g: Nat) → Owes {
+    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g))).unwrap_or(OEnd)
+}
+
+// The measures: each function's ending depth where measured.
+fn spec_meas(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Nat → Option<Need(tys)> {
+    match mz { True => λ _ => Some(spec_need(tys, strs, fns, df)), False => λ _ => None }
+}
+
+// The measure the residuals read (`Prog::ctx`'s, `0` where unmeasured).
+fn spec_needs(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Need(tys) {
+    match mz { True => spec_need(tys, strs, fns, df), False => λ _ _ => 0 }
+}
+
+fn spec_cx(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, P: Pres(tys), g: Nat, a: List<Dyn(tys)>) → Ctx(tys) {
+    sw_ctx(tys, strs, spec_world(tys, strs, fns, df), g, P, spec_needs(tys, strs, fns, df, mz), a)
+}
+
+// Safe within `n` levels of callees: the arguments coded, the recursion
+// ending, and what the verdict owes holding along the meaning, each
+// callee's precondition the same within `n - 1`.
+fn spec_safe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, n: Nat) → Pres(tys) {
+    match n {
+        Zero => λ _ _ => False,
+        Succ(m) => λ g a => Dyn::Coded(tys, a, (fns(g)).sig.params) ∧ ((spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, a), g, a) = True) ∧
+            (spec_vd(tys, strs, fns, mz, g)).Due(tys, spec_cx(tys, strs, fns, df, mz, spec_safe(tys, strs, fns, df, mz, m), g, a), fns(g))),
+    }
+}
+
+// The precondition: safe within some number of levels.
+fn spec_pres(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool) → Pres(tys) {
+    λ g a => Exists<Nat>(λ n => spec_safe(tys, strs, fns, df, mz, n, g, a))
+}
+
+theorem spec_safe_ends(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, g: Nat, a: List<Dyn(tys)>):
+    (n: Nat) → spec_safe(tys, strs, fns, df, mz, n, g, a) → spec_ends(tys, strs, fns, df, spec_need(tys, strs, fns, df, g, a), g, a) = True
+{
+    λ n => match n { Zero => λ no => false_elim(no), Succ(_) => λ h => h.right.left }
+}
+
+theorem spec_safe_due(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, df: (k: Nat) → tys(k), mz: Bool, g: Nat, a: List<Dyn(tys)>):
+    (n: Nat) → spec_safe(tys, strs, fns, df, mz, n, g, a) →
+    (spec_vd(tys, strs, fns, mz, g)).Due(tys, spec_cx(tys, strs, fns, df, mz, spec_pres(tys, strs, fns, df, mz), g, a), fns(g))
+{
+    λ n => match n {
+        Zero => λ no => false_elim(no),
+        Succ(m) => λ h => (fns(g)).body.holds_mono(tys, strs, spec_world(tys, strs, fns, df), g, spec_safe(tys, strs, fns, df, mz, m), spec_pres(tys, strs, fns, df, mz),
+            spec_needs(tys, strs, fns, df, mz), a, λ g2 a2 h2 => Exists(m, h2), spec_vd(tys, strs, fns, mz, g), Env::start(tys, a), λ _ => True, λ _ => True, λ _ t => t, h.right.right),
+    }
+}
+
+// The program the specification states.
+fn spec_prog(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), mz: Bool) → verdict::Prog(tys) {
+    prog_of_list(tys, strs, fs, spec_world(tys, strs, funcs_at(fs), df), spec_pres(tys, strs, funcs_at(fs), df, mz),
+        spec_meas(tys, strs, funcs_at(fs), df, mz), λ _ => False, λ _ _ _ => True)
+}
+
+// What the certificate asks of a program: the checker accepts every
+// function, every one measured or none.
+fn SpecChecks(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool) → Type {
+    (g: Nat) → Exists<Owes>(λ d => check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g)) = Some(d))
+}
+
+// Checked, every function measured.
+theorem spec_checked_measured(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), hc: SpecChecks(tys, strs, funcs_at(fs), True)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, True))
+{
+    let fns = funcs_at(fs);
+    ⟨λ g _ ds _ pre => {
+        let ⟨n, h⟩ = pre;
+        spec_pin_at(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds), refl, spec_safe_ends(tys, strs, fns, df, True, g, ds, n, h))
+     },
+     ⟨λ g ds _ => spec_iter_coded(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds)),
+      λ g => ⟨refl, Exists((hc(g)).witness, ⟨(hc(g)).proof, λ args _ pre => {
+          let ⟨n, h⟩ = pre;
+          have hv: (spec_vd(tys, strs, fns, True, g) = (hc(g)).witness) = cong_fn(λ (o: Option<Owes>) => o.unwrap_or(OEnd), (hc(g)).proof);
+          j(hv, λ d _ => d.Due(tys, spec_cx(tys, strs, fns, df, True, spec_pres(tys, strs, fns, df, True), g, args), fns(g)), spec_safe_due(tys, strs, fns, df, True, g, args, n, h))
+      }⟩)⟩⟩⟩
+}
+
+// Checked, no function measured.
+theorem spec_checked_unmeasured(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), hc: SpecChecks(tys, strs, funcs_at(fs), False)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, False))
+{
+    let fns = funcs_at(fs);
+    ⟨λ g _ ds _ pre => {
+        let ⟨n, h⟩ = pre;
+        spec_pin_at(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds), refl, spec_safe_ends(tys, strs, fns, df, False, g, ds, n, h))
+     },
+     ⟨λ g ds _ => spec_iter_coded(tys, strs, fns, df, g, ds, spec_need(tys, strs, fns, df, g, ds)),
+      λ g => ⟨refl, Exists((hc(g)).witness, ⟨(hc(g)).proof, λ args _ pre => {
+          let ⟨n, h⟩ = pre;
+          have hv: (spec_vd(tys, strs, fns, False, g) = (hc(g)).witness) = cong_fn(λ (o: Option<Owes>) => o.unwrap_or(OEnd), (hc(g)).proof);
+          j(hv, λ d _ => d.Due(tys, spec_cx(tys, strs, fns, df, False, spec_pres(tys, strs, fns, df, False), g, args), fns(g)), spec_safe_due(tys, strs, fns, df, False, g, args, n, h))
+      }⟩)⟩⟩⟩
+}
+
+// The specification's program is checked.
+theorem spec_checked(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, df: (k: Nat) → tys(k), mz: Bool, hc: SpecChecks(tys, strs, funcs_at(fs), mz)):
+    prog_checked(tys, spec_prog(tys, strs, fs, df, mz))
+{
+    (match mz as λ b => SpecChecks(tys, strs, funcs_at(fs), b) → prog_checked(tys, spec_prog(tys, strs, fs, df, b)) {
+        True => λ h => spec_checked_measured(tys, strs, fs, df, h),
+        False => λ h => spec_checked_unmeasured(tys, strs, fs, df, h),
+    })(hc)
+}
+
+// Whether the checker accepts every function below `n`: what a certificate
+// computes by `refl` (`spec_checks_of`).
+fn spec_checks_below(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, n: Nat) → Bool {
+    match n {
+        Zero => True,
+        Succ(m) => spec_checks_below(tys, strs, fns, mz, m) && (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, m, fns(m))).is_some(),
+    }
+}
+
+fn sw_nofunc() → Func { Func(Sig(Nil, Nil), Ret(Nil)) }
+
+theorem sw_some_of<A>(o: Option<A>, h: o.is_some() = True): Exists<A>(λ a => o = Some(a)) {
+    (match o as λ o2 => o2.is_some() = True → Exists<A>(λ a => o2 = Some(a)) { Some(a) => λ _ => Exists(a, refl), None => λ no => absurd(no) })(h)
+}
+
+// A function past the list answers nothing and owes nothing: its verdict
+// reads only its own signature, which is the empty one.
+theorem sw_nofunc_checks(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, mz: Bool, g: Nat, hs: sigs(g) = Sig(Nil, Nil)):
+    (check(tys, strs, sigs, λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True
+{
+    let own: ((check(tys, strs, λ _ => sigs(g), λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True) =
+        j(sym(hs), λ sg _ => (check(tys, strs, λ _ => sg, λ _ => False, λ _ => mz, g, sw_nofunc())).is_some() = True, refl);
+    own
+}
+
+theorem spec_checks_lt(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, mz: Bool, n: Nat): spec_checks_below(tys, strs, fns, mz, n) = True → (g: Nat) → g < n →
+    (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, g, fns(g))).is_some() = True
+{
+    match n {
+        Zero => λ _ g lt => false_elim({ omega(lt) }),
+        Succ(m) => λ h g lt => {
+            let here = (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, m, fns(m))).is_some();
+            match Nat::dec(g, m) {
+                Inl(e) => j(sym(e), λ x _ => (check(tys, strs, λ g2 => (fns(g2)).sig, λ _ => False, λ _ => mz, x, fns(x))).is_some() = True,
+                    sw_and_r(spec_checks_below(tys, strs, fns, mz, m), here, h)),
+                Inr(ne) => spec_checks_lt(tys, strs, fns, mz, m, sw_and_l(spec_checks_below(tys, strs, fns, mz, m), here, h), g, { omega(lt, ne) }),
+            }
+        },
+    }
+}
+
+// The checks a certificate asks, from the list's by computation.
+theorem spec_checks_of(tys: Nat → Type, strs: Strs(tys), fs: List<Func>, mz: Bool, h: spec_checks_below(tys, strs, funcs_at(fs), mz, fs.len()) = True):
+    SpecChecks(tys, strs, funcs_at(fs), mz)
+{
+    λ g => match g.lt_or_ge(fs.len()) {
+        Inl(lt) => sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, funcs_at(fs, g)), spec_checks_lt(tys, strs, funcs_at(fs), mz, fs.len(), h, g, lt)),
+        Inr(ge) => {
+            have past: (funcs_at(fs, g) = sw_nofunc()) = cong_fn(λ (o: Option<Func>) => o.unwrap_or(sw_nofunc()), fs.nth_past_end(g, { omega(ge) }));
+            sw_some_of(check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, funcs_at(fs, g)),
+                j(sym(past), λ f _ => (check(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, λ _ => False, λ _ => mz, g, f)).is_some() = True,
+                    sw_nofunc_checks(tys, strs, λ g2 => (funcs_at(fs, g2)).sig, mz, g, cong_fn(λ (f: Func) => f.sig, past))))
+        },
+    }
+}

@@ -91,15 +91,14 @@ is written beside the first output as `<stem>_certificate.hthr`, and
   routine meets its meaning at its label (`LowerProgramSpends`), which is
   what a caller of the `.s` entry relies on.
 - `<p>_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at the
-  program's bytes, by `placement_sound::spec_end_to_end`, which is
-  `ownership_end_to_end` (`placement_sound` and `check_sound`, with no
-  premise of either left). It is stated for every level-2 specification
-  of the function's program under which that program places to `<p>_q()`.
-  A specification (`ProgSpec`) is the world each function means, its
-  preconditions, measures and reached histories, lawful and laid-out
-  structures, and the program checked against them (`prog_checked`).
-  Entered with its room, the code then returns an answer that lowers the
-  source function's, or it stops spent out of room.
+  program's bytes, with no hypothesis but the machine's. It is
+  `owned_spec::owned_end_to_end` (`placement_sound::spec_end_to_end`, i.e.
+  `ownership_end_to_end`) at the specification `owned_spec` builds for the
+  program, from two `refl`s: `<p>_checks_spec` (the program checks at that
+  specification) and `<p>_placed_spec` (`place`
+  answers `<p>_q()` at its schema). Entered with its room, on arguments
+  meeting the precondition, the code returns an answer that lowers the
+  source function's meaning, or it stops spent out of room.
 
 A certificate that reaches an axiom is refused (`refuse_assumptions`, as
 for `compile-x86`). `--no-certify` skips the check and says so on every
@@ -145,20 +144,35 @@ reads a whole routine is its scope check and slot cap (linear walks, at
 the routine's own theorem), and `<p>_placed` reads the whole program's
 placement once.
 
-**What `<p>_end_to_end` does not give:** a specification itself. The
-`owned fn` type schema (`owned::schema_strs`) models shapes, not data: a
-list's element read is its default whatever was written. So it has no
-`StrsLaws`, and no specification can be stated at it
-(`owned_schema_unlawful`, `lib/_tests/lang/ownership/placement_sound_tests.hthr`).
-`owned` also checks its programs with no function measured, so their
-`need` is `None`, and `EndToEnd`'s clause asks a measure. A specification
-of an `owned fn`'s program needs three things: a schema whose sequences
-and records hold their values (with `place` answering the same program at
-it), a world that meets each function's pin (a fixpoint for a loop's
-`Jump`), and the measures and preconditions the checker's residuals are
-discharged under. Until those exist, `<p>_end_to_end` is a theorem about
-the certified bytes that is one specification short of the source
-(issues/compile-owned-end-to-end-certificate.md).
+**The specification (`lib/lang/ownership/owned_spec.hthr`,
+`spec_world.hthr`).** Built once for every program, so the certificate only
+evaluates it:
+
+- *Schema* (`spec_tys`, `spec_strs`): the same `TypeDesc`s as
+  `owned::schema_strs`, carrying data. A `DList` of words is a
+  `Seq::words` whose windows are itself; `StrsLaws` and `Strs::Laid` hold
+  for every `ds` (`spec_laws`, `spec_laid`). Every other type is opaque
+  (no reads), so a program whose layout reads such a type does not place
+  to the same program and `<p>_placed_spec` fails by `refl`.
+- *World* (`spec_world`): each function means its body iterated to the
+  least depth at which the recursion ends with coded answers
+  (`spec_need`, a bounded search), with arguments forced to their
+  signature's codes. That depth is the function's `need`: every function,
+  loops included, is measured, unless some function performs a world
+  statement (`spec_quiet`). The checker refuses a world statement in a
+  measured function, and a measured function's call of an unmeasured one,
+  so a program with I/O is specified with no function measured, and
+  `EndToEnd`'s clause asks no measure of it.
+- *Precondition* (`spec_pres`): the checker's weakest precondition —
+  coded arguments on which the recursion ends and the verdict's owed
+  residuals (`Due`) hold, with callees' preconditions one depth down.
+
+**What `<p>_end_to_end` does not give:** a closed-form precondition. The
+theorem holds at arguments meeting `spec_pres`, which is decidable per
+depth but is stated as the residuals the checker owes, not as the surface
+`requires`/`decreases` clauses; the surface `decreases` proof is not
+carried into it. Records and lists of non-word elements are opaque in the
+lawful schema (above).
 
 ## 3. Placement refusals: `place_why`
 

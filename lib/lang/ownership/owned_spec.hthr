@@ -1,0 +1,216 @@
+// A level-2 specification of an `owned fn`'s program (docs/native/owned-native-cli.md §2,
+// issues/compile-owned-end-to-end-certificate.md): the data-carrying schema
+// the certificate states `EndToEnd` at.
+//
+// `owned::schema_strs` models shapes only: a list's element read is its
+// default whatever was written, so it has no `StrsLaws`. `spec_strs` is the
+// same `TypeDesc`s carrying their data: a list of words (`DList(SWord(w))`)
+// is a `List<shape::Word(w)>` read and written at the index's number
+// (`sequences.hthr`'s `Seq::words`), with windows of itself; every other
+// description is opaque. It is lawful and laid out for every `ds`
+// (`spec_laws`, `spec_laid`), and a program `place`s alike at both schemas
+// where it reads no records or lists of non-words (checked per program by
+// `refl`: the certificate's `<p>_placed_spec`).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import shape;
+import sequences;
+import owned;
+import placement;
+import placement_laid;
+import body;
+import verdict;
+import checker;
+import placement_seam;
+import placement_sound;
+import spec_world;
+import function_ir_lower::{Place};
+import x86_64_asm::{Prog};
+import x86_64_fetch;
+import x86_64_data_read;
+import x86_64_stack;
+import bytes_level;
+import bytes_level_routines;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import x86_64;
+import linux_world;
+import x86_64_asm_runs;
+
+// ---------------------------------------------------------------------------
+// The carriers
+
+fn spec_desc(ds: List<TypeDesc>, k: Nat) → TypeDesc { ds.nth(k).unwrap_or(DOpaque(Plain)) }
+
+// What a description's values are: a list of words its elements, anything
+// else nothing to look into.
+fn Carrier(d: TypeDesc) → Type {
+    match d { DList(el) => match el { SWord(w) => List<shape::Word(w)>, SNamed(_) => True }, DRecord(_, _) => True, DOpaque(_) => True }
+}
+
+fn spec_tys(ds: List<TypeDesc>) → Nat → Type { λ k => Carrier(spec_desc(ds, k)) }
+
+// `sym` that computes (a `fn`, so a cast back along it unfolds at `refl`).
+fn TypeDesc::eq_sym({a, b: TypeDesc}, e: a = b) → b = a { j(e, λ c _ => c = a, refl) }
+
+// A value of name `k` read as the description `d` it has, and back.
+fn spec_to(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, y: spec_tys(ds, k)) → Carrier(d) { j(e, λ d2 _ => Carrier(d2), y) }
+
+fn spec_of(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, l: Carrier(d)) → spec_tys(ds, k) { j(TypeDesc::eq_sym(e), λ d2 _ => Carrier(d2), l) }
+
+theorem spec_to_of(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d): (l: Carrier(d)) → spec_to(ds, k, d, e, spec_of(ds, k, d, e, l)) = l {
+    j(e, λ d2 e2 => (l: Carrier(d2)) → spec_to(ds, k, d2, e2, spec_of(ds, k, d2, e2, l)) = l, λ l => refl)
+}
+
+theorem spec_of_to(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d): (y: spec_tys(ds, k)) → spec_of(ds, k, d, e, spec_to(ds, k, d, e, y)) = y {
+    j(e, λ d2 e2 => (y: spec_tys(ds, k)) → spec_of(ds, k, d2, e2, spec_to(ds, k, d2, e2, y)) = y, λ y => refl)
+}
+
+// ---------------------------------------------------------------------------
+// The structures
+
+// A list of words' windows: lists of the same name, read as the list itself.
+fn spec_win(ds: List<TypeDesc>, k: Nat, w: Width, e: spec_desc(ds, k) = DList(SWord(w))) → Win(spec_tys(ds), List<shape::Word(w)>) {
+    Seq::words_win(spec_tys(ds), SWord(w), SNamed(k), λ y => spec_to(ds, k, DList(SWord(w)), e, y), λ l => spec_of(ds, k, DList(SWord(w)), e, l))
+}
+
+fn spec_seq(ds: List<TypeDesc>, k: Nat, w: Width, e: spec_desc(ds, k) = DList(SWord(w))) → shape::Seq(spec_tys(ds), List<shape::Word(w)>) {
+    Seq::words(spec_tys(ds), SWord(w), Width::of_nat(w, 0), Some(spec_win(ds, k, w, e)))
+}
+
+// Name `k`'s structure, where its description is `d`.
+fn spec_struct(ds: List<TypeDesc>, k: Nat, d: TypeDesc) → spec_desc(ds, k) = d → Struct(spec_tys(ds), Carrier(d)) {
+    match d {
+        DList(el) => match el {
+            SWord(w) => λ e => Struct(Object, Some(Nil), Sequence(spec_seq(ds, k, w, e))),
+            SNamed(_) => λ _ => Struct(Object, Some(trivial), Opaque),
+        },
+        DRecord(sh, _) => λ _ => Struct(sh, Some(trivial), Opaque),
+        DOpaque(sh) => λ _ => Struct(sh, Some(trivial), Opaque),
+    }
+}
+
+fn spec_strs(ds: List<TypeDesc>) → Strs(spec_tys(ds)) { λ k => spec_struct(ds, k, spec_desc(ds, k), refl) }
+
+// ---------------------------------------------------------------------------
+// The laws
+
+// A length read through the structure at its own description is the one
+// read through any equal description.
+theorem spec_len_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, y: spec_tys(ds, k)):
+    Kind::len(spec_tys(ds), (spec_struct(ds, k, d, e)).kind, spec_to(ds, k, d, e, y)) = Kind::len(spec_tys(ds), (spec_strs(ds, k)).kind, y)
+{
+    j(e, λ d2 e2 => Kind::len(spec_tys(ds), (spec_struct(ds, k, d2, e2)).kind, spec_to(ds, k, d2, e2, y)) = Kind::len(spec_tys(ds), (spec_strs(ds, k)).kind, y), refl)
+}
+
+theorem spec_kind_laws(ds: List<TypeDesc>, k: Nat, d: TypeDesc): (e: spec_desc(ds, k) = d) → KindLaws(spec_tys(ds), spec_strs(ds), (spec_struct(ds, k, d, e)).kind) {
+    match d {
+        DList(el) => match el {
+            SWord(w) => λ e => ⟨Seq::words_laws(spec_tys(ds), SWord(w), Width::of_nat(w, 0), Some(spec_win(ds, k, w, e))),
+                ⟨Seq::words_win_laws(spec_tys(ds), SWord(w), Width::of_nat(w, 0), SNamed(k), λ y => spec_to(ds, k, DList(SWord(w)), e, y),
+                    λ l => spec_of(ds, k, DList(SWord(w)), e, l), spec_to_of(ds, k, DList(SWord(w)), e), spec_of_to(ds, k, DList(SWord(w)), e),
+                    Some(spec_win(ds, k, w, e))),
+                 λ y => sym(spec_len_at(ds, k, DList(SWord(w)), e, y))⟩⟩,
+            SNamed(_) => λ _ => trivial,
+        },
+        DRecord(_, _) => λ _ => trivial,
+        DOpaque(_) => λ _ => trivial,
+    }
+}
+
+// The schema is lawful at every `ds`.
+theorem spec_laws(ds: List<TypeDesc>): StrsLaws(spec_tys(ds), spec_strs(ds)) { λ k => spec_kind_laws(ds, k, spec_desc(ds, k), refl) }
+
+// ---------------------------------------------------------------------------
+// The layout
+
+// `KindNum` (placement.hthr) at a structure of description `d`: at `d` the
+// name's own description (`e` = `refl`), it is `KindNum` itself.
+fn spec_wins_num(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, q: shape::Seq(spec_tys(ds), Carrier(d)),
+    ow: Option<Win(spec_tys(ds), Carrier(d))>) → Type {
+    match ow {
+        None => True,
+        Some(w) => (w.shape = SNamed(k)) ∧ Exists<El(spec_tys(ds), w.shape) → Carrier(d)>(λ to =>
+            ((y: El(spec_tys(ds), w.shape)) → Dyn(w.shape, y) = Dyn(SNamed(k), spec_of(ds, k, d, e, to(y)))) ∧ WinNum(spec_tys(ds), Carrier(d), q, w, to)),
+    }
+}
+
+fn spec_kind_num(ds: List<TypeDesc>, k: Nat, d: TypeDesc, e: spec_desc(ds, k) = d, kd: shape::Kind(spec_tys(ds), Carrier(d))) → Type {
+    match kd {
+        Opaque => True,
+        Record(fs) => RecLaid(spec_tys(ds), spec_strs(ds), SNamed(k), fs.map(λ (f: Field(spec_tys(ds), Carrier(d))) => f.shape)),
+        Sequence(q) => SeqNum(spec_tys(ds), Carrier(d), q) ∧ spec_wins_num(ds, k, d, e, q, q.win),
+    }
+}
+
+theorem spec_num_at(ds: List<TypeDesc>, k: Nat, d: TypeDesc): (e: spec_desc(ds, k) = d) → spec_kind_num(ds, k, d, e, (spec_struct(ds, k, d, e)).kind) {
+    match d {
+        DList(el) => match el {
+            SWord(w) => λ e => ⟨Seq::words_num(spec_tys(ds), SWord(w), Width::of_nat(w, 0), Some(spec_win(ds, k, w, e))),
+                ⟨refl, Exists(λ y => spec_to(ds, k, DList(SWord(w)), e, y),
+                    ⟨λ y => cong_fn(λ (z: spec_tys(ds, k)) => Dyn(SNamed(k), z), sym(spec_of_to(ds, k, DList(SWord(w)), e, y))),
+                     Seq::words_win_num(spec_tys(ds), SWord(w), Width::of_nat(w, 0), SNamed(k), λ y => spec_to(ds, k, DList(SWord(w)), e, y),
+                        λ l => spec_of(ds, k, DList(SWord(w)), e, l), spec_to_of(ds, k, DList(SWord(w)), e), Some(spec_win(ds, k, w, e)))⟩)⟩⟩,
+            SNamed(_) => λ _ => trivial,
+        },
+        DRecord(_, _) => λ _ => trivial,
+        DOpaque(_) => λ _ => trivial,
+    }
+}
+
+theorem spec_kind_num_own(ds: List<TypeDesc>, k: Nat): KindNum(spec_tys(ds), spec_strs(ds), k, (spec_strs(ds, k)).kind) {
+    spec_num_at(ds, k, spec_desc(ds, k), refl)
+}
+
+// The schema is laid out at every `ds`.
+theorem spec_laid(ds: List<TypeDesc>): Strs::Laid(spec_tys(ds), spec_strs(ds)) {
+    Strs::laid_of(spec_tys(ds), spec_strs(ds), spec_laws(ds), λ k => spec_kind_num_own(ds, k))
+}
+
+// ---------------------------------------------------------------------------
+// The specification
+
+// Each carrier's default: the empty list, or nothing.
+fn Carrier::dflt(d: TypeDesc) → Carrier(d) {
+    match d as λ d2 => Carrier(d2) {
+        DList(el) => match el as λ e2 => Carrier(DList(e2)) { SWord(_) => Nil, SNamed(_) => trivial },
+        DRecord(_, _) => trivial,
+        DOpaque(_) => trivial,
+    }
+}
+
+fn spec_dflt(ds: List<TypeDesc>) → (k: Nat) → spec_tys(ds, k) { λ k => Carrier::dflt(spec_desc(ds, k)) }
+
+// The program `fs` over the schema `ds`, specified (`spec_world.hthr`): its
+// world each function's meaning at the depth its recursion ends, its
+// measure that depth (where no function performs a world statement,
+// `spec_quiet`; else none is measured), its precondition what the
+// checker's residuals ask. What it takes is computed: the checker accepts
+// every function (`spec_checks_below`, by `refl` at a closed program).
+fn owned_spec(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True) →
+    ProgSpec(spec_tys(ds), spec_strs(ds), fs, λ _ => False)
+{
+    ProgSpec(spec_world(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds)), spec_pres(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), spec_quiet(fs)),
+        spec_meas(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_dflt(ds), spec_quiet(fs)), λ _ _ _ => True, spec_laws(ds), spec_laid(ds),
+        spec_checked(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs), spec_checks_of(spec_tys(ds), spec_strs(ds), fs, spec_quiet(fs), hc)))
+}
+
+// `ownership_end_to_end` at the specification: from the program's checks
+// and placement (each by `refl` at a closed program) and its lowering, the
+// code meets `EndToEnd` at the program `spec_prog` states, every site,
+// stack, lending and writable blocks. No hypothesis is left on the
+// program; `EndToEnd`'s own are the machine's and the inputs'.
+theorem owned_end_to_end<M>(ds: List<TypeDesc>, fs: List<Func>, hc: spec_checks_below(spec_tys(ds), spec_strs(ds), funcs_at(fs), spec_quiet(fs), fs.len()) = True,
+    placed: Program, hplace: place(spec_tys(ds), spec_strs(ds), λ _ => False, fs) = Some(placed),
+    placement: List<function_ir_lower::Place>, program: x86_64_asm::Prog, lowered: placed.lower(placement) = Some(program),
+    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(spec_tys(ds), spec_prog(spec_tys(ds), spec_strs(ds), fs, spec_dflt(ds), spec_quiet(fs)), placed, x86_64_asm_runs::Site<M>(fetch, data, program, last, origin), stack, top, spans, blocks)
+{
+    spec_end_to_end<M>(spec_tys(ds), spec_strs(ds), fs, λ _ => False, owned_spec(ds, fs, hc), placed, hplace, placement, program, lowered,
+        fetch, data, last, origin, stack, top, spans, blocks)
+}

@@ -1041,7 +1041,7 @@ theorem bs_check_fn(tys: Nat → Type, jsd: (strs: Strs(tys)) → JoinSoundT(tys
         have good: RanGood(tys, p, g, fuel, vs, h, io, ds, (p.fns(g)).run(tys, p.strs, p.fns, Run::calls(tys, p.strs, p.fns, p.w, p.prim, fuel), g, vs, h, io)) =
             body_sound(tys, p, sl, pc, jsd(p.strs), g, fuel, callees, hpf, vs, h, io, ds, hds, body,
                 st0, c0, Env::start(tys, ds), m0, invS.witness, p2.proof.left, invS.proof, bs_start_static(tys, p.strs, sig, invS.proof.wf), cdS, refl, refl,
-                Nil, astS, λ k _ => refl, yafS, λ _ => Nil, p.w(g, ds), sym(pin(g, hpf, ds)), λ _ => refl, λ _ => True, holdS, yld0, cbS);
+                Nil, astS, λ k _ => refl, yafS, λ _ => Nil, p.w(g, ds), sym(pin(g, hpf, ds, cd, pre)), λ _ => refl, λ _ => True, holdS, yld0, cbS);
         j(sym(bs_run_fn(tys, p, fuel, g, vs, h, io, hpf)), λ r _ => RanGood(tys, p, g, fuel, vs, h, io, ds, r), good)
     })
 }

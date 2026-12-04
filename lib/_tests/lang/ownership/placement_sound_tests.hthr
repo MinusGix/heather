@@ -20,6 +20,7 @@ import run;
 import verdict;
 import checker;
 import placement;
+import owned_spec;
 import bytes_memory;
 import bytes_level;
 import bytes_level_routines;
@@ -73,9 +74,14 @@ theorem spec_end_to_end_cited<M>(tys: Nat → Type, strs: Strs(tys), fs: List<Fu
 
 // `owned fn`'s type schema (`owned::schema_strs`) is a model of shapes, not
 // of data: a list's element read is its default whatever was written, so the
-// schema has no `StrsLaws`, and no `ProgSpec` is to be had at it. A
-// specification of an `owned fn`'s program needs a schema whose sequences
-// and records hold their values (issues/compile-owned-end-to-end-certificate.md).
+// schema has no `StrsLaws`. The certificate's specification is stated at the
+// data-carrying schema of the same descriptions (owned_spec.hthr) instead.
 theorem owned_schema_unlawful(): ¬StrsLaws(owned::schema_tys(), owned::schema_strs([owned::DList(SWord(WNat))])) {
     λ laws => Nat::zero_ne_succ(0, (laws(0)).left.get_set(trivial, INat(0), refl, 1))
+}
+
+// The same description at the lawful schema: a list of words holds what is
+// written to it.
+theorem owned_spec_lawful(): StrsLaws(spec_tys([owned::DList(SWord(WNat))]), spec_strs([owned::DList(SWord(WNat))])) {
+    spec_laws([owned::DList(SWord(WNat))])
 }

@@ -50,7 +50,7 @@ const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "
 /// (`placement_sound::spec_end_to_end`) and the level-2 names it states.
 /// Loaded only when the certificate is checked.
 const CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
-    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound"];
+    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
 /// What a refusal's report imports besides (`bytes_level_refusal`), read
 /// only when the planner or the lowering refuses.
 const REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
@@ -619,19 +619,21 @@ fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, program_guards(oc_q(
 //   stops spent (`lower_started_runs`, `Site::StartRuns`).\n\
 // - `{p}_tracks`: every routine meets its meaning at its label (`lower_program_tracks`,\n\
 //   `LowerProgramSpends`): what a caller of the `.s` file's entry relies on.\n\
-// - `{p}_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at these bytes: for\n\
-//   every level-2 specification of the function's program (`ProgSpec`: its world,\n\
-//   preconditions, measures, lawful structures, checked) under which it places to\n\
-//   `{p}_q()`, the code returns the source's answer or stops spent out of room\n\
-//   (`spec_end_to_end`: `placement_sound` and `check_sound`, no premise of either left).\n\
-//   Its loops are inlined into their callers' routines (`Callee::Inline`). An entry that\n\
-//   is itself a loop is placed behind `owned::loop_entry` (`owned::program_fns`), which is\n\
-//   not `place`'s answer, so there `hplace` cannot hold and this states nothing.\n\
+// - `{p}_end_to_end`: the composed `EndToEnd` (placement_seam.hthr) at these bytes, with no\n\
+//   hypothesis on the program: at the level-2 specification `owned_spec` builds for it\n\
+//   (owned_spec.hthr, spec_world.hthr: the data-carrying schema `spec_strs`, lawful and laid\n\
+//   out for every schema; the world each function's meaning at the depth its recursion\n\
+//   ends; that depth its measure; the checker's residuals its precondition). Entered with\n\
+//   its room at inputs meeting that precondition, the code returns an answer lowering the\n\
+//   source function's meaning, or stops spent out of room. It rests on `{p}_checks_spec`\n\
+//   (the checker accepts every function, all measured unless one performs a world\n\
+//   statement) and `{p}_placed_spec` (the program places to `{p}_q()` at that schema too),\n\
+//   both by computation. Loops are inlined\n\
+//   into their callers' routines (`Callee::Inline`); an entry that is itself a loop is\n\
+//   called by `owned::loop_entry` (`owned::program_fns`), whose program this states.\n\
 //\n\
 // Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
-// and the `.s` file's System V shim. Not stated here: a specification itself. The\n\
-// owned schema (`owned::schema_strs`) models shapes, not data, so it has no `StrsLaws`\n\
-// (placement_sound_tests' `owned_schema_unlawful`); issues/compile-owned-end-to-end-certificate.md.\n\
+// and the `.s` file's System V shim.\n\
 //\n\
 // Recheck: heather check {recheck} <this file>\n");
         let staging = self.staging.as_ref().ok_or("the certificate is written after the probe's reads")?;
@@ -652,11 +654,17 @@ theorem {p}_tracks<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List
     lower_program_tracks<M>({p}_q(), {p}_ps(), {p}_started().program, {p}_lowers(), fetch, data, last, origin, stack, top, spans, blocks)
 }}
 
-theorem {p}_end_to_end<M>(tys: Nat → Type, strs: Strs(tys), spec: ProgSpec(tys, strs, {p}_fs(), λ _ => False),
-    hplace: place(tys, strs, λ _ => False, {p}_fs()) = Some({p}_q()),
-    fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data), top: Nat, spans: Spans, blocks: Blocks):
-    EndToEnd<M>(tys, ProgSpec::prog(tys, strs, {p}_fs(), λ _ => False, spec), {p}_q(), Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks) {{
-    spec_end_to_end<M>(tys, strs, {p}_fs(), λ _ => False, spec, {p}_q(), hplace, {p}_ps(), {p}_started().program, {p}_lowers(),
+fn {p}_pf() → List<body::Func> {{ owned::program_fns({p}_fs()) }}
+
+theorem {p}_checks_spec(): spec_checks_below(spec_tys({p}_ds()), spec_strs({p}_ds()), funcs_at({p}_pf()), spec_quiet({p}_pf()), {p}_pf().len()) = True {{ refl }}
+
+theorem {p}_placed_spec(): place(spec_tys({p}_ds()), spec_strs({p}_ds()), λ _ => False, {p}_pf()) = Some({p}_q()) {{ refl }}
+
+theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: List<BitVec(8)>, origin: BitVec(64), stack: Stack<M>(fetch, data),
+    top: Nat, spans: Spans, blocks: Blocks):
+    EndToEnd<M>(spec_tys({p}_ds()), spec_prog(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds()), spec_quiet({p}_pf())), {p}_q(),
+        Site<M>(fetch, data, {p}_started().program, last, origin), stack, top, spans, blocks) {{
+    owned_end_to_end<M>({p}_ds(), {p}_pf(), {p}_checks_spec(), {p}_q(), {p}_placed_spec(), {p}_ps(), {p}_started().program, {p}_lowers(),
         fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
