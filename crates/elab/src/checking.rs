@@ -1952,6 +1952,9 @@ impl Checking<'_> {
             ExprKind::Dot { .. } if let Some(call) = Inference(self.0).list_receiver(cx, e) => {
                 self.elab_check_skel_slots(cx, &call, expected, lvl, hint, skel, capture_slots)
             }
+            ExprKind::Dot { .. } if let Some(call) = Inference(self.0).word_index(cx, e) => {
+                self.elab_check_skel_slots(cx, &call, expected, lvl, hint, skel, capture_slots)
+            }
             ExprKind::Dot {
                 recv,
                 name,
