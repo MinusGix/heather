@@ -30,7 +30,7 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 ### Richer program capabilities (Tier 3)
 - [[owned-packed-records-and-enums-in-buffers]] — packed `record`/`enum` elements in buffers + `match`/switch lowering.
 - [[owned-div-rem-and-stack-arrays]] — `div`/`rem` in `owned fn` / `bytes_level` + small stack-allocated fixed arrays (`[u64; N]`).
-- [[owned-linked-exports]] — one-declaration `crates/linked` export for verified `owned fn`s.
+- [[owned-linked-exports]] — one-declaration `crates/linked` export for verified `owned fn`s (done 2026-12-04: `OWNED.tsv`, first client `heather_linked::union_find`).
 
 ## Related in-flight / existing issues
 - [[compile-owned-end-to-end-certificate]] — unconditional source-to-x86 `EndToEnd` certificate.

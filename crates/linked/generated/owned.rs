@@ -9,9 +9,11 @@
 // for, as `exports.rs` is.
 
 // Each file is the compiler's output, verbatim (`options(raw)`). It switches
-// to Intel syntax itself and back to AT&T at its end, and ends in a
-// `.note.GNU-stack` section, so it is bracketed to leave the section where
-// it was.
+// to Intel syntax itself and back to AT&T at its end (so the lint that
+// prefers `options(att_syntax)` is allowed: the file is read by assemblers
+// outside Rust too), and ends in a `.note.GNU-stack` section, so it is
+// bracketed to leave the section where it was.
+#![allow(bad_asm_style)]
 macro_rules! linked {
     ($file:literal) => {
         core::arch::global_asm!(
