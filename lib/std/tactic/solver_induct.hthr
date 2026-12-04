@@ -233,38 +233,48 @@ fn try_step_unfold_hint(h: Handle, acc: StepHintsOut, more: Handle → StepHints
 }
 
 // A call none of whose arguments is a constructor, but one of which is a
-// call at a constructor that reduces to one (`mirror(mirror(Neg(e)))`): the
+// call of the same definition at a constructor that reduces to one
+// (`mirror(mirror(Neg(e)))`): the
 // inner call is spelled first (`mirror(Neg(e))` to `Neg(mirror(e))`, its
 // recursive calls refolded), the outer call rebuilt around that reduct
 // (`mirror(Neg(mirror(e)))`, by abstracting the inner call and applying the
 // motive), and the hint `h = h2` seeded; `go` then reads `h2`, now a call at
 // a constructor, whose own unfolding meets the induction hypothesis
 // (`Neg(mirror(mirror(e)))`). Innermost first, one argument at a time.
-fn try_nested_unfold_hints(h: Handle, args: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
+//
+// Only a call nested in a call of its own definition: seeding the mixed
+// nestings too (`sh(r, xs) ++ sh(r, [])`) adds equations to every step of
+// every candidate variable, and a candidate that cannot close (`ys` in
+// `sh(r, xs ++ ys)`) then fails slowly enough to spend the request budget
+// before the one that does is tried.
+fn try_nested_unfold_hints(f: GlobalRef, h: Handle, args: List<Handle>, acc: StepHintsOut, go: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
     match args {
         Nil => pure(acc),
         Cons(a, rest) => {
-            let next = λ (acc1: StepHintsOut) => try_nested_unfold_hints(h, rest, acc1, go);
+            let next = λ (acc1: StepHintsOut) => try_nested_unfold_hints(f, h, rest, acc1, go);
             view(a).bind(λ va => match va {
-                HGlobal(_, _, aargs) => any_ctor_arg(aargs).bind(λ has_c => match has_c {
+                HGlobal(g, _, aargs) => match g.id.same(f.id) {
                     False => next(acc),
-                    True => next_spelling(Hd(a)).bind(λ nc => match nc {
-                        Refused(_) => next(acc),
-                        Accepted(rhs) => view(rhs).bind(λ vr => match vr {
-                            HCtor(_, _, _, _) => abstract_over(h, Hd(a)).bind(λ mc => match mc {
-                                Refused(_) => next(acc),
-                                Accepted(motive) => next_spelling(App(Hd(motive), Hd(rhs))).bind(λ oc => match oc {
+                    True => any_ctor_arg(aargs).bind(λ has_c => match has_c {
+                        False => next(acc),
+                        True => next_spelling(Hd(a)).bind(λ nc => match nc {
+                            Refused(_) => next(acc),
+                            Accepted(rhs) => view(rhs).bind(λ vr => match vr {
+                                HCtor(_, _, _, _) => abstract_over(h, Hd(a)).bind(λ mc => match mc {
                                     Refused(_) => next(acc),
-                                    Accepted(h2) => make_defeq_hint(h, h2).bind(λ ho => match ho {
-                                        None => next(acc),
-                                        Some(hint) => go(h2, StepHintsOut(Cons(hint, acc.hints), acc.rhss)).bind(next),
+                                    Accepted(motive) => next_spelling(App(Hd(motive), Hd(rhs))).bind(λ oc => match oc {
+                                        Refused(_) => next(acc),
+                                        Accepted(h2) => make_defeq_hint(h, h2).bind(λ ho => match ho {
+                                            None => next(acc),
+                                            Some(hint) => go(h2, StepHintsOut(Cons(hint, acc.hints), acc.rhss)).bind(next),
+                                        }),
                                     }),
                                 }),
+                                _ => next(acc),
                             }),
-                            _ => next(acc),
                         }),
                     }),
-                }),
+                },
                 _ => next(acc),
             })
         },
@@ -322,7 +332,7 @@ fn collect_step_hints(fuel: Nat, h: Handle, acc: StepHintsOut) → Tac<StepHints
                         collect_step_hints_list(args, StepHintsOut(h1, acc.rhss), sub)),
                     False => any_ctor_arg(args).bind(λ has_c => match has_c {
                         True => try_step_unfold_hint(h, acc, sub).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
-                        False => try_nested_unfold_hints(h, args, acc, sub).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
+                        False => try_nested_unfold_hints(r, h, args, acc, sub).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
                     }),
                 }),
                 HField(of, _, args) => any_ctor_arg(Cons(of, args)).bind(λ has_c => match has_c {
