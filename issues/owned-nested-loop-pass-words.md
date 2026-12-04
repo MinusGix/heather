@@ -1,11 +1,11 @@
 ---
 title: owned fn: a loop inside another's pass loses the outer words it does not carry
-status: open
+status: closed
 labels: [ownership,loops,placement,bytes-level]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 A loop written inside another loop's pass (a `for` inside a `for`) is
@@ -48,3 +48,7 @@ Options:
 
 `wc_c` (examples/owned-native/filters.hthr) writes its decimal digits
 with three loops in a row instead of nested ones for this reason.
+
+## Log
+
+- 2026-12-04: No longer reproduces on master (00e8693): the issue's `na` places, plans, lowers and runs natively to 11111111111111111111 (exit 199). The inner loop's call no longer captures `out`, and the planner stores and reloads the words read after a loop around it (8723e07, `plan_loop_crossed`, which covers a loop inside a pass as well as at a routine's top), so the outer pass's read of `out` and the buffer's view survive the inner loop without pass-through state in `Callee::Inline` (placement_inline.hthr untouched). Pinned by owned_word_state_tests.hthr §2 (`places`: checked, placed, run with its buffer) and examples/owned-native/kernels.hthr `places`, compiled certified in crates/cli/tests/native_owned.rs.

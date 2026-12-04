@@ -279,6 +279,11 @@ fn wp_item<M, V>(io: LinuxIo<M>, view: View<M, V>, origin: BitVec(64), labels: N
                 λ w => then(passed, t, w, store.after(linux_writes(io), state))),
         Reload(load) => λ passed t v state =>
             view.Word(v, stack_address(state.gprs, load.offset), λ word => then(passed, t, v, load.after(word, state))),
+        SpillFar(store) => λ passed t v state =>
+            view.Stores(v, stack_far_address(state.gprs, store.offset), word_bytes(read_gpr(store.source, state.gprs)),
+                λ w => then(passed, t, w, store.after(linux_writes(io), state))),
+        ReloadFar(load) => λ passed t v state =>
+            view.Word(v, stack_far_address(state.gprs, load.offset), λ word => then(passed, t, v, load.after(word, state))),
         CallTo(target) => λ passed t v state =>
             view.Stores(v, push_address(state.gprs), word_bytes(next_rip(origin, here + 5)), λ w =>
                 callees(target).pre(next_rip(origin, here + 5), w, wp_called(io, origin, labels, here, target, state)) ∧
@@ -623,6 +628,28 @@ theorem wp_item_goes<M, V>(io: LinuxIo<M>, view: View<M, V>, sound: ViewSound<M,
                  ⟨got.proof.left.left, Exists(got.witness, ⟨got.proof.left.right, refl⟩)⟩⟩));
             wp_after(io, view, origin, tr, here + 5, then, goes, passed, t, v, state, after, cur, steps,
                 rip_advance(origin, state.rip, here, 5, rip), holds, trace_of, valid, short, got.proof.right)
+        },
+        SpillFar(store) => λ code reach honest goes passed t v state cur rip holds trace_of valid short held => {
+            let after = store.after(linux_writes(io), state);
+            let stored = sound.stores(v, state.memory, stack_far_address(state.gprs, store.offset), word_bytes(read_gpr(store.source, state.gprs)),
+                λ w => then(passed, t, w, after), holds, held);
+            let resident = j(sym(rip), λ a _ => CodeResident(io.fetch, state.memory, store.bytes(), a), code(v, state.memory, holds));
+            let steps = linux_steps_stack(io, state, after, Exists(SpillFar(store),
+                ⟨FetchedFrom(resident_readable(io.fetch, state.memory, store.bytes(), state.rip, resident)),
+                 ⟨stored.right.left, ⟨stored.left, refl⟩⟩⟩));
+            wp_after(io, view, origin, tr, here + 8, then, goes, passed, t, stored.right.right.witness, state, after, cur, steps,
+                rip_advance(origin, state.rip, here, 8, rip), stored.right.right.proof.left, trace_of, valid, short, stored.right.right.proof.right)
+        },
+        ReloadFar(load) => λ code reach honest goes passed t v state cur rip holds trace_of valid short held => {
+            let got = sound.word(v, state.memory, stack_far_address(state.gprs, load.offset),
+                λ word => then(passed, t, v, load.after(word, state)), holds, held);
+            let after = load.after(got.witness, state);
+            let resident = j(sym(rip), λ a _ => CodeResident(io.fetch, state.memory, load.bytes(), a), code(v, state.memory, holds));
+            let steps = linux_steps_stack(io, state, after, Exists(ReloadFar(load),
+                ⟨FetchedFrom(resident_readable(io.fetch, state.memory, load.bytes(), state.rip, resident)),
+                 ⟨got.proof.left.left, Exists(got.witness, ⟨got.proof.left.right, refl⟩)⟩⟩));
+            wp_after(io, view, origin, tr, here + 8, then, goes, passed, t, v, state, after, cur, steps,
+                rip_advance(origin, state.rip, here, 8, rip), holds, trace_of, valid, short, got.proof.right)
         },
         Piece(_, _, _) => λ code reach honest goes passed t v state cur rip holds trace_of valid short never => false_elim(never),
         Refer(_, _, _) => λ code reach honest goes passed t v state cur rip holds trace_of valid short never => false_elim(never),

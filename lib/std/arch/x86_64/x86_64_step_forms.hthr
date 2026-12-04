@@ -200,6 +200,30 @@ fn decode_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) → Op
     }
 }
 
+// After a far stack form's ModRM: the SIB byte, then the slot's four
+// displacement bytes.
+fn decode_far_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
+    match rest {
+        Nil => None,
+        Cons(_, t0) => match t0 {
+            Nil => None,
+            Cons(b0, t1) => match t1 {
+                Nil => None,
+                Cons(b1, t2) => match t2 {
+                    Nil => None,
+                    Cons(b2, t3) => match t3 {
+                        Nil => None,
+                        Cons(b3, _) => match opcode.eq_dec(BitVec::ofNat(0x89)) {
+                            Inl(_) => Some(FormStack(SpillFar(StackStoreFar(source := reg_of(rex, modrm), offset := rel32_of_bytes(b0, b1, b2, b3))))),
+                            Inr(_) => Some(FormStack(ReloadFar(StackLoadFar(destination := reg_of(rex, modrm), offset := rel32_of_bytes(b0, b1, b2, b3))))),
+                        },
+                    },
+                },
+            },
+        },
+    }
+}
+
 // LEA r64, [rip + disp32] (8D /r): the four displacement bytes after the
 // ModRM, the only memory operand the forms give LEA.
 fn decode_lea_form(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<StepForm> {
@@ -223,6 +247,9 @@ fn decode_lea_form(rex, modrm: BitVec(8), rest: List<BitVec(8)>) → Option<Step
 fn sib_follows(modrm: BitVec(8)) → Bool {
     match byte_bit2(modrm) { False => False, True => match byte_bit1(modrm) { True => False, False => !byte_bit0(modrm) } }
 }
+// mod 10 with r/m 100: a SIB byte, then a four-byte displacement, which only
+// the far stack forms use (no register form has mod 10).
+fn stack_far_slot(modrm: BitVec(8)) → Bool { match byte_bit6(modrm) { True => False, False => sib_follows(modrm) } }
 fn sib_base_of(rex, sib: BitVec(8)) → Gpr { gpr_from_fields(byte_bit0(sib), byte_bit1(sib), byte_bit2(sib), byte_bit0(rex)) }
 fn sib_index_of(rex, sib: BitVec(8)) → Gpr { gpr_from_fields(byte_bit3(sib), byte_bit4(sib), byte_bit5(sib), byte_bit1(rex)) }
 
@@ -281,9 +308,12 @@ fn decode_modrm_form(rex, opcode: BitVec(8), rest: List<BitVec(8)>) → Option<S
     match rest {
         Nil => None,
         Cons(modrm, tail) => match byte_bit7(modrm) {
-            True => match byte_bit3(rex) {
-                True => decode_register_form(opcode, rm_of(rex, modrm), reg_of(rex, modrm), tail),
-                False => decode_register_form32(opcode, rm_of(rex, modrm), tail),
+            True => match stack_far_slot(modrm) {
+                True => decode_far_slot_form(rex, opcode, modrm, tail),
+                False => match byte_bit3(rex) {
+                    True => decode_register_form(opcode, rm_of(rex, modrm), reg_of(rex, modrm), tail),
+                    False => decode_register_form32(opcode, rm_of(rex, modrm), tail),
+                },
             },
             False => match stack_slot(modrm) {
                 True => decode_slot_form(rex, opcode, modrm, tail),
@@ -834,6 +864,16 @@ theorem stack_form_complete(form: StackForm, rest: List<BitVec(8)>):
             reg_of_fields(Rsp, store.source, True, False)),
         ReloadWord(load) => cong_fn(λ (d: Gpr) => Some(FormStack(ReloadWord(StackLoad(destination := d, offset := load.offset)))),
             reg_of_fields(Rsp, load.destination, True, False)),
+        SpillFar(store) => trans(cong_fn(λ (s: Gpr) => Some(FormStack(SpillFar(StackStoreFar(source := s,
+                offset := rel32_of_bytes(store.offset.take_low(8, 24), store.offset.drop_low(8, 24).take_low(8, 16),
+                    store.offset.drop_low(8, 24).drop_low(8, 16).take_low(8, 8), store.offset.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8)))))),
+                reg_of_fields(Rsp, store.source, False, True)),
+            cong_fn(λ (d: BitVec(32)) => Some(FormStack(SpillFar(StackStoreFar(source := store.source, offset := d)))), rel32_round_trip(store.offset))),
+        ReloadFar(load) => trans(cong_fn(λ (s: Gpr) => Some(FormStack(ReloadFar(StackLoadFar(destination := s,
+                offset := rel32_of_bytes(load.offset.take_low(8, 24), load.offset.drop_low(8, 24).take_low(8, 16),
+                    load.offset.drop_low(8, 24).drop_low(8, 16).take_low(8, 8), load.offset.drop_low(8, 24).drop_low(8, 16).drop_low(8, 8)))))),
+                reg_of_fields(Rsp, load.destination, False, True)),
+            cong_fn(λ (d: BitVec(32)) => Some(FormStack(ReloadFar(StackLoadFar(destination := load.destination, offset := d)))), rel32_round_trip(load.offset))),
         CallNear(displacement) => cong_fn(λ (d: BitVec(32)) => Some(FormStack(CallNear(d))), rel32_round_trip(displacement)),
         ReturnNear => refl,
     }
