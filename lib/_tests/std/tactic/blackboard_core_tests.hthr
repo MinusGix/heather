@@ -50,3 +50,27 @@ theorem core_rewrite(o: Option<Nat>, a: Nat, h: o = Some(a)): o.unwrap_or(0) = a
 theorem core_refuses(xs: List<Nat>, i, k: Nat): xs.nth(i) = xs.nth(k) {
     by congruence_with([], [])
 }
+
+// A deep `&&` predicate hypothesis used whole in an equation goal
+// (modeled on `Program::lower_guarded_emitted`'s `laid_out() = True`):
+// `cs_grind()` must ask the native core before pre-inversion splits the
+// hypothesis into a deep case tree and burns the request budget.
+fn all_five(p1, p2, p3, p4, p5: Nat → Bool, x: Nat) → Bool {
+    p1(x) && (p2(x) && (p3(x) && (p4(x) && p5(x))))
+}
+
+fn wrap_f(f: Nat → Nat, n: Nat) → Nat { f(n) }
+
+fn guarded_wrap(p1, p2, p3, p4, p5: Nat → Bool, x: Nat, o: Option<Nat>) → Option<Nat> {
+    match o {
+        None => None,
+        Some(v) => match all_five(p1, p2, p3, p4, p5, x) { True => Some(v), False => None },
+    }
+}
+
+theorem core_before_hyp_split(p1, p2, p3, p4, p5: Nat → Bool, f: Nat → Nat, g: Nat → Option<Nat>, x, n, y, v: Nat,
+    hf: f(n) = y, hx: g(y) = Some(v), ok: all_five(p1, p2, p3, p4, p5, x) = True):
+    guarded_wrap(p1, p2, p3, p4, p5, x, g(wrap_f(f, n))) = Some(v)
+{
+    by cs_grind()
+}

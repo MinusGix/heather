@@ -281,7 +281,11 @@ Every `push_inv` / `cs_grind` leaf first asks the host one question,
 `congruence_at(goal, facts)` (`tactic.hthr`'s `Congruence` request, tag 48),
 handing it the caller's names and hints and the sequence frame laws
 (`solver_push_inv.hthr`'s `core_frame_lemmas`); only where that refuses does
-the micro-solver loop of §2.2 run. The loop asked the host one fact at a time
+the micro-solver loop of §2.2 run. Before `pre_invert_and_push` makes its
+first hypothesis split on an equation goal, it asks the core once as well
+(`try_core_on_eq`), so goals that already close from intact hypotheses (such
+as `Program::lower_guarded_emitted`'s `laid_out() = True`) do not split them
+into a deep case tree first. The loop asked the host one fact at a time
 (`View`, `Whnf`, `Defeq`, …), each a round trip through the tactic's
 evaluator, and rebuilt `grind`'s E-graph at every branch; the core answers
 the closing question inside the host in one request. `try_full_close` asks it

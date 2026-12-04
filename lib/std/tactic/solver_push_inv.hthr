@@ -496,6 +496,28 @@ fn intro_all(fuel: Nat, body: Tac<Expr>) → Tac<Expr> {
     }
 }
 
+// The frame laws the native core (`congruence_with`) is handed beside the
+// caller's names: an update read at another index, past the end, and its
+// length. The core instantiates one only where the graph has a call of its
+// left side's head, so the rest cost one lookup.
+fn core_frame_lemmas() → List<String> {
+    ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
+}
+
+// Before pre-inversion makes its first hypothesis case split on an equation
+// goal, ask the native blackboard core once: if the goal already closes from
+// the intact hypotheses (as when a hypothesis like `laid_out() = True` is used
+// whole), splitting the hypothesis would both destroy it and burn the budget.
+fn try_core_on_eq(bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => view(g.target).bind(λ v => match v {
+        HEq(_, _) => attempt(complete(congruence_with(core_frame_lemmas() ++ bb.names, bb.hints))).bind(λ o => match o {
+            Done(p) => pure(p),
+            Failed(_, _) => fallback,
+        }),
+        _ => fallback,
+    }))
+}
+
 // Invert hypothesis matches / contradictions (`adt_invert`) once BEFORE
 // splitting a multi-field target record, so a step `f(s) = Some(s')` is
 // inverted once instead of N times across N invariant fields!
@@ -535,7 +557,8 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                     // Only pre-split hypothesis matches (non-empty `revs`); leave
                     // goal blockers for each field's solver.
                     Nil => cont(bb),
-                    Cons(_, _) => goal().bind(λ g => {
+                    Cons(_, _) => {
+                        let do_split: Tac<Expr> = goal().bind(λ g => {
                             let bb2 = bb_note_split(bb_add_note(bb, At(scrut, Tried("adt_invert", why))), scrut);
                             revert_hyps_go(g.target, revs, []).bind(λ rv => cases(scrut, rv.target).bind(λ c => match c {
                                 Refused(_) => cont(bb2),
@@ -550,20 +573,17 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                                     })
                                 },
                             }))
-                        }),
+                        });
+                        match bb.tried_splits {
+                            Nil => try_core_on_eq(bb, do_split),
+                            Cons(_, _) => do_split,
+                        }
+                    },
                 },
             }),
         }),
         }),
     }
-}
-
-// The frame laws the native core (`congruence_with`) is handed at every
-// leaf beside the caller's names: an update read at another index, past the
-// end, and its length. The core instantiates one only where the graph has a
-// call of its left side's head, so the rest cost one lookup.
-fn core_frame_lemmas() → List<String> {
-    ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
 }
 
 // A leaf: the host's blackboard core first (congruence closure, the goal's
