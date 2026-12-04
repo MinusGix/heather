@@ -249,7 +249,12 @@ Everything around the certified bytes is plain Rust, outside the proof:
   pushes the caller's seventh and eighth words again above the entry's
   return address, clears narrow words above their width, sets the floor
   `--stack` bytes below the stack pointer, and calls the entry. The file states the C declaration; at most two
-  answer words (RAX, RDX).
+  answer words (RAX, RDX). It also states the symbol's signature
+  (`# signature:`, Rust-like) and its stack (`# stack:`: the bytes below
+  the return address the call takes, the shim's and the entry's room, and
+  whether any call is guarded), which `crates/linked` reads (§7). The
+  certificate is named by its file name, beside the `.s`, so the text does
+  not depend on where it was written.
 
 `--stack` (default 1 MiB) is both the static check's budget
 (`routine_rooms(entry) + 8 <= budget`, refused otherwise) and where the
@@ -311,3 +316,34 @@ heather compile-owned filters.hthr cat --elf cat --arg zeros:4096 --arg 4096
 `crates/cli/tests/native_owned.rs` (`owned_filters_read_stdin_and_write_stdout`)
 pipes bytes through each ELF and checks its standard output byte for
 byte and its exit status, a failed write (`/dev/full`) included.
+
+## 7. Linked into Rust: `crates/linked`
+
+An `owned fn` is linked into the workspace by one line of
+`crates/linked/generated/OWNED.tsv`, `<module>\t<function>` (or
+`<module>\t<symbol> = <function>`). `scripts/linked` compiles it with
+`compile-owned --symbol <symbol> --asm`, certificate checked, into
+`generated/<symbol>.s`, and writes `generated/owned.rs` from the table and
+the signature and stack lines each file states
+(`heather_cli::linked::owned_rs`): the file's `global_asm!`, the code
+declared over pointers and counts, and a safe wrapper over Rust's slices
+(`&[uN]` for a sequence lent to read, `&mut [uN]` for one lent to write,
+`uN` for a word, a pair for two answer words), its `SAFETY` comment the
+premises of `EndToEnd` in order. Rust's borrows are `Lendable`'s: a written
+sequence is apart from every other argument, sequences read may share.
+Nothing is written by hand: `crates/cli/tests/linked_exports.rs` holds
+`owned.rs` to its generator, and `crates/cli/tests/native_linked.rs`
+recompiles every row and compares the assembly byte for byte.
+
+Refused, by name: a record parameter, a sequence taken by `move`, an answer
+that is a view or more than two words, and a program with a guarded call (it
+would exit the caller's process when the stack's room is spent). The wrapper
+takes the precondition (`spec_pres`) on the program's shape, as it is not
+stated in closed form (issues/owned-linked-closed-form-precondition.md).
+
+The first export is path-halving union-find, `uf_find` and `uf_union` of
+`lib/_tests/lang/ownership/owned_union_find_tests.hthr`, proved correct
+there with no axioms; `heather_linked::union_find::UnionFind` is a
+union-find over it, and `crates/linked/tests/union_find.rs` holds the linked
+code to the source transcribed into Rust on arbitrary arrays and the
+union-find to an independent partition.

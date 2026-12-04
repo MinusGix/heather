@@ -304,82 +304,79 @@ def BCHR_CLOSE: u64 = 0x00b4;
 // Nothing was accepted from where the token starts: the character there
 // begins no token. The loop's answer before any state accepts.
 def REFUSED_UNEXPECTED: u64 = 1;
-// `!=`, refused since `≠` is the only spelling of inequality.
-def REFUSED_BANG_EQ: u64 = 2;
 // The byte refused is a letter or digit that is no digit of the numeral's
 // radix.
-def REFUSED_DIGIT: u64 = 3;
+def REFUSED_DIGIT: u64 = 2;
 // The byte before the one refused is a letter that began nothing (an
 // exponent letter no digit follows, a suffix letter no width does), refused
 // as a digit; the byte two before, after a sign.
-def REFUSED_MARK: u64 = 4;
-def REFUSED_SIGNED_MARK: u64 = 5;
+def REFUSED_MARK: u64 = 3;
+def REFUSED_SIGNED_MARK: u64 = 4;
 // The byte refused is a `_` before any digit (`0x_1`); the byte before the
 // one refused is a `_` no digit follows.
-def REFUSED_LEADING_UNDERSCORE: u64 = 6;
-def REFUSED_UNDERSCORE: u64 = 7;
+def REFUSED_LEADING_UNDERSCORE: u64 = 5;
+def REFUSED_UNDERSCORE: u64 = 6;
 // A radix prefix with no digit after it.
-def REFUSED_NO_DIGITS: u64 = 8;
+def REFUSED_NO_DIGITS: u64 = 7;
 // A character a name could continue with, glued to a finished literal: the
 // byte refused, the exponent letter before it, the exponent letter two
 // before it, the `_` before it.
-def REFUSED_AFTER: u64 = 9;
-def REFUSED_AFTER_MARK: u64 = 10;
-def REFUSED_AFTER_SIGNED_MARK: u64 = 11;
-def REFUSED_AFTER_UNDERSCORE: u64 = 12;
+def REFUSED_AFTER: u64 = 8;
+def REFUSED_AFTER_MARK: u64 = 9;
+def REFUSED_AFTER_SIGNED_MARK: u64 = 10;
+def REFUSED_AFTER_UNDERSCORE: u64 = 11;
 // A width suffix written with a leading zero, refused where its digits end.
-def REFUSED_LEADING_ZEROS: u64 = 13;
+def REFUSED_LEADING_ZEROS: u64 = 12;
 // A hexadecimal fraction with a misplaced `_`, which the exponent refused
 // confirms as a literal.
-def REFUSED_FRACTION_UNDERSCORE: u64 = 14;
+def REFUSED_FRACTION_UNDERSCORE: u64 = 13;
 // A character or string literal the end of a line or of the source closes.
-def REFUSED_UNTERMINATED: u64 = 15;
+def REFUSED_UNTERMINATED: u64 = 14;
 // A character literal of no scalar value or of more than one, refused at
 // its closing quote.
-def REFUSED_CHAR_COUNT: u64 = 16;
+def REFUSED_CHAR_COUNT: u64 = 15;
 // An escape: the source ends after its `\`; the byte refused follows a `\`
 // and begins no escape; it follows `\u` and is not `{`; it is in a
 // `\u{…}` and is no hexadecimal digit.
-def REFUSED_ESCAPE_END: u64 = 17;
-def REFUSED_ESCAPE: u64 = 18;
-def REFUSED_ESCAPE_BRACE: u64 = 19;
-def REFUSED_ESCAPE_HEX: u64 = 20;
+def REFUSED_ESCAPE_END: u64 = 16;
+def REFUSED_ESCAPE: u64 = 17;
+def REFUSED_ESCAPE_BRACE: u64 = 18;
+def REFUSED_ESCAPE_HEX: u64 = 19;
 // A byte that cannot be where it is in UTF-8, which a source given as text
 // never holds.
-def REFUSED_NOT_UTF8: u64 = 21;
+def REFUSED_NOT_UTF8: u64 = 20;
 // A byte string: the byte refused is not ASCII (a character past it is
 // more bytes than it shows); the byte refused is no hexadecimal digit of a
 // `\x` escape.
-def REFUSED_NOT_ASCII: u64 = 22;
-def REFUSED_BYTE_ESCAPE: u64 = 23;
+def REFUSED_NOT_ASCII: u64 = 21;
+def REFUSED_BYTE_ESCAPE: u64 = 22;
 // A byte character: the byte refused is where its closing quote belongs,
 // right after `b'` (it holds no byte) or after its one byte (it holds more).
-def REFUSED_BYTE_COUNT: u64 = 24;
+def REFUSED_BYTE_COUNT: u64 = 23;
 
 // The states that refuse, one for each reason a byte can be refused for.
-def FAIL_BANG_EQ: u64 = 0x0202;
-def FAIL_DIGIT: u64 = 0x0302;
-def FAIL_MARK: u64 = 0x0402;
-def FAIL_SIGNED_MARK: u64 = 0x0502;
-def FAIL_LEADING_UNDERSCORE: u64 = 0x0602;
-def FAIL_UNDERSCORE: u64 = 0x0702;
-def FAIL_NO_DIGITS: u64 = 0x0802;
-def FAIL_AFTER: u64 = 0x0902;
-def FAIL_AFTER_MARK: u64 = 0x0a02;
-def FAIL_AFTER_SIGNED_MARK: u64 = 0x0b02;
-def FAIL_AFTER_UNDERSCORE: u64 = 0x0c02;
-def FAIL_LEADING_ZEROS: u64 = 0x0d02;
-def FAIL_FRACTION_UNDERSCORE: u64 = 0x0e02;
-def FAIL_UNTERMINATED: u64 = 0x0f02;
-def FAIL_CHAR_COUNT: u64 = 0x1002;
-def FAIL_ESCAPE_END: u64 = 0x1102;
-def FAIL_ESCAPE: u64 = 0x1202;
-def FAIL_ESCAPE_BRACE: u64 = 0x1302;
-def FAIL_ESCAPE_HEX: u64 = 0x1402;
-def FAIL_NOT_UTF8: u64 = 0x1502;
-def FAIL_NOT_ASCII: u64 = 0x1602;
-def FAIL_BYTE_ESCAPE: u64 = 0x1702;
-def FAIL_BYTE_COUNT: u64 = 0x1802;
+def FAIL_DIGIT: u64 = 0x0202;
+def FAIL_MARK: u64 = 0x0302;
+def FAIL_SIGNED_MARK: u64 = 0x0402;
+def FAIL_LEADING_UNDERSCORE: u64 = 0x0502;
+def FAIL_UNDERSCORE: u64 = 0x0602;
+def FAIL_NO_DIGITS: u64 = 0x0702;
+def FAIL_AFTER: u64 = 0x0802;
+def FAIL_AFTER_MARK: u64 = 0x0902;
+def FAIL_AFTER_SIGNED_MARK: u64 = 0x0a02;
+def FAIL_AFTER_UNDERSCORE: u64 = 0x0b02;
+def FAIL_LEADING_ZEROS: u64 = 0x0c02;
+def FAIL_FRACTION_UNDERSCORE: u64 = 0x0d02;
+def FAIL_UNTERMINATED: u64 = 0x0e02;
+def FAIL_CHAR_COUNT: u64 = 0x0f02;
+def FAIL_ESCAPE_END: u64 = 0x1002;
+def FAIL_ESCAPE: u64 = 0x1102;
+def FAIL_ESCAPE_BRACE: u64 = 0x1202;
+def FAIL_ESCAPE_HEX: u64 = 0x1302;
+def FAIL_NOT_UTF8: u64 = 0x1402;
+def FAIL_NOT_ASCII: u64 = 0x1502;
+def FAIL_BYTE_ESCAPE: u64 = 0x1602;
+def FAIL_BYTE_COUNT: u64 = 0x1702;
 
 // ---------------------------------------------------------------------------
 // A finished token of each kind that ends where it is first accepted: state 1,
@@ -628,10 +625,9 @@ runtime fn step_doubles(s, b: u64) → u64 {
         if b.eq_bit(43) { DONE_PLUS_PLUS }
         else { DEAD }
     } else if s.eq_bit(BANG) {
-        // After `!`: `!=` is refused, since `≠` is the only spelling of
-        // inequality.
+        // After `!`: `!=`, the ASCII spelling of `≠`.
         // Bytes: 61 `=`.
-        if b.eq_bit(61) { FAIL_BANG_EQ }
+        if b.eq_bit(61) { DONE_NE }
         else { DEAD }
     } else if s.eq_bit(PIPE) {
         // After `|`: `|-` or `||`.

@@ -8,8 +8,8 @@ import option;
 import int;
 import omega;
 import string;
-import tactic;
-import grind;
+import tactic for tactics;
+import grind for tactics;
 import parser_core::{Cursor, Failure, Reply, Parser, observe};
 import parser_contracts::{Bound, Consumes};
 

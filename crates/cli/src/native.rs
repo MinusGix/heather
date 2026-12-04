@@ -545,17 +545,30 @@ pub fn linked_exports(args: &[String]) -> ExitCode {
                 }
                 return Ok(());
             }
-            _ => return Err("usage: heather linked-exports <generated dir> [--check | --rows]".to_string()),
+            // The `owned fn` rows: the module, the function, the symbol, and
+            // the modules `compile-owned` loads besides the module's own
+            // closure (what `scripts/linked`'s memo keys on).
+            [dir, flag] if flag == "--owned-rows" => {
+                let read = |name: &str| std::fs::read_to_string(Path::new(dir).join(name)).map_err(|e| format!("{}: {e}", Path::new(dir).join(name).display()));
+                let imports: Vec<&str> = heather_cli::linked::OWNED_IMPORTS.iter().chain(heather_cli::linked::OWNED_CERT_IMPORTS)
+                    .chain(heather_cli::linked::OWNED_REFUSAL_IMPORTS).copied().collect();
+                for row in heather_cli::linked::owned_exports(&read("OWNED.tsv")?, &read("EXPORTS.tsv")?)? {
+                    println!("{}\t{}\t{}\t{}", row.module, row.function, row.symbol, imports.join(" "));
+                }
+                return Ok(());
+            }
+            _ => return Err("usage: heather linked-exports <generated dir> [--check | --rows | --owned-rows]".to_string()),
         };
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{}: {e}", dir.join(name).display()));
         let exports = heather_cli::linked::exports_rs(&read("EXPORTS.tsv")?, &|function| read(&format!("{function}.s")))?;
+        let owned = heather_cli::linked::owned_rs(&read("OWNED.tsv")?, &read("EXPORTS.tsv")?, &|symbol| read(&format!("{symbol}.s")))?;
         // A row's module is named from the repository's root, where
         // `scripts/linked` runs this.
         let module = |path: &str| std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
         let constants = heather_cli::linked::constants_rs(&read("CONSTANTS.tsv")?, &module)?;
         let kinds = heather_cli::linked::kinds_rs(&module)?;
         let mut stale = Vec::new();
-        for (name, text) in [("exports.rs", exports), ("constants.rs", constants), ("kinds.rs", kinds)] {
+        for (name, text) in [("exports.rs", exports), ("owned.rs", owned), ("constants.rs", constants), ("kinds.rs", kinds)] {
             let path = dir.join(name);
             if std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == text) {
                 println!("{name}: unchanged");

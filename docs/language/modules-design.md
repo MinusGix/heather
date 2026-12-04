@@ -374,6 +374,55 @@ different origins, which would refuse the umbrella itself. So
 A glob never refuses, so adding a module to an umbrella cannot break the
 umbrella; at worst it takes a name out of it.
 
+### 3.10 Tactic-only imports: `import m for tactics;` (2026-12-04)
+
+A module that proves something `by grind()` needs grind while it is
+elaborated and not afterwards: the term grind returns cites `trans`, `sym`,
+`cong` and a few lemmas about `=`. An ordinary `import grind;` put grind's
+whole closure into the module's world and into every client's
+(issues/tactic-only-imports.md), and its names into the module's scope (the
+`At` that `tactic`'s `Note` shadowed in `x86_64_asm_table`).
+**`import m for tactics;`** is the import that does neither.
+
+- **Names.** `m` and its closure resolve only while a `by`'s tactic
+  expression is elaborated and its tactic runs (`Elaborator::tactic_scope`,
+  which reads the scope's `tactics` as imports). Anywhere else a name of `m`
+  is unbound, bare or qualified; a written path `m::x` does not open `m`
+  either. A tactic-only import is never exported and takes no list.
+- **The returned term** is checked against the module's own world. A `by`
+  whose proof cites a declaration only the tactic-only imports reach is
+  refused there, naming the declaration (`Host::run_by`). So the lemmas a
+  tactic's certificate cites live in an ordinary module: grind's and the
+  blackboard's are `logic`'s `eq_congr`, `eq_congr_fun`, `eq_congr_dep`,
+  `eq_of_false`, `eq_succ_fn`, `eq_succ_inj`, `eq_defn`, `eq_rfl`,
+  `eq_subst_l`/`_r` and `false_elim`.
+- **Worlds.** The loader loads `m` before the importer, as any import. The
+  semantic session (`SemanticSession::check_over_tactic_world`) takes the
+  importer's canonical world over its ordinary imports alone; it elaborates
+  the importer over the world of its imports and tactic-only imports
+  together, then moves the delta onto its own world, which refuses a
+  declaration that cites a binding only the wider world holds (a safety net
+  behind the `by` check: an instance found among the tactic modules'
+  registries, say). The image is published over its own world, and its
+  importers build on that: no client's world holds `m`. A hit needs only
+  the ordinary world.
+- **Images and keys.** The image's scope records the tactic-only imports
+  apart from `imports` (`Scope::tactics`), and nothing walks them for an
+  importer. The key covers the tactic world's extra modules (after a mark,
+  `key_dependencies_over`), because another tactic may give another term;
+  the interface does not, so a client replays across a change to the
+  tactic library that leaves the importer's interface alone.
+- **Cycles.** A tactic-only import is still an edge of the load order, so
+  importing a module above the importer stays an import cycle. That rules
+  out the prelude's closure: `int`, `nat` and `list` are in `common`'s
+  closure, and grind (like every module outside it) imports `common`.
+
+What it does not do yet: the process still loads (or replays) the tactic
+modules when the importer's image hits, since the loader reads import lines
+before any image is looked up; only the importer's and its clients' worlds
+are spared. A module with tactic-only imports is not offered the slice
+replay or the stale relocation lanes, and is checked serially.
+
 ## 4. Names: unambiguous-or-qualified, never silently shadowed
 
 The regime, and the one deliberate departure from Rust/ML convention:

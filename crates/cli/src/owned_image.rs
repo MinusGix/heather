@@ -40,6 +40,10 @@ pub const MAX_WORDS: usize = 8;
 pub const RESULT_REGISTERS: [u8; 9] = [0, 2, 1, 6, 7, 8, 9, 10, 11];
 const REGISTER_NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
 
+/// `spent_status()` (x86_64_call_contract): the exit status of a guarded
+/// call that found no room left above the floor.
+pub const SPENT_STATUS: u8 = 139;
+
 /// Where the written ELF's code is mapped, and its data.
 pub const TEXT_ADDRESS: u64 = 0x40_0000;
 pub const DATA_ADDRESS: u64 = 0x1000_0000;
@@ -91,6 +95,13 @@ pub struct Lowered {
     pub results: Vec<bool>,
     /// The stack budget the start code was lowered for.
     pub budget: u64,
+    /// Whether some call of the program is guarded (one inside a cycle):
+    /// such a call compares the stack pointer against the floor and exits
+    /// the process when the room is spent (`any_guard`).
+    pub guarded: bool,
+    /// The entry's room by routine (`routine_rooms(entry)`): the bytes of
+    /// stack below its return address its frames and calls take.
+    pub room: u64,
 }
 
 impl Lowered {
@@ -441,6 +452,29 @@ pub fn c_declaration(symbol: &str, params: &[Param], results: &[Layout]) -> Opti
     Some(format!("{answer} {symbol}({});", if ps.is_empty() { "void".to_string() } else { ps.join(", ") }))
 }
 
+/// The bytes of stack the `.s` shim takes below its own return address
+/// before the entry's room: the six callee-saved registers it pushes, the
+/// seventh and eighth words it passes on again, and the entry's return
+/// address.
+pub fn shim_stack(lowered: &Lowered) -> u64 {
+    8 * (6 + lowered.parameters.len().saturating_sub(ARGUMENT_REGISTERS.len()) as u64 + 1)
+}
+
+/// The `.s` file's line on the stack, as `crates/linked` reads it
+/// (`heather_cli::linked::OwnedSignature::read`): the bytes below the
+/// symbol's return address the call takes, where the shim puts the floor,
+/// and whether any call is guarded, which is the only way the code exits
+/// the process.
+pub fn stack_line(lowered: &Lowered) -> String {
+    let guarded = if lowered.guarded {
+        format!("some, and one with no room left above the floor exits the process with status {}", SPENT_STATUS)
+    } else {
+        "none".to_string()
+    };
+    format!("stack: {} bytes below the return address (the shim's {} and the entry's room {}); the floor {} bytes below the stack pointer; guarded calls: {guarded}",
+        shim_stack(lowered) + lowered.room, shim_stack(lowered), lowered.room, lowered.budget)
+}
+
 // ---------------------------------------------------------------------------
 // The assembly file
 
@@ -566,7 +600,7 @@ mod tests {
     // sixth are pushed, the last first.
     #[test]
     fn the_harnesses_land_where_they_should() {
-        let lowered = Lowered { bytes: (0..40).collect(), program_len: 30, labels: vec![12], parameters: vec![false, false], results: vec![false], budget: 4096 };
+        let lowered = Lowered { bytes: (0..40).collect(), program_len: 30, labels: vec![12], parameters: vec![false, false], results: vec![false], budget: 4096, guarded: false, room: 64 };
         let (code, entry) = elf_code(&lowered, &[1, 2], &[], Harness::Start);
         assert_eq!(entry, 0);
         let jump = 20;
@@ -601,7 +635,7 @@ mod tests {
 
     #[test]
     fn the_shim_loads_the_stack_words_only_when_there_are_any() {
-        let mut lowered = Lowered { bytes: vec![0x90, 0xc3], program_len: 2, labels: vec![1], parameters: vec![false; 6], results: vec![false], budget: 4096 };
+        let mut lowered = Lowered { bytes: vec![0x90, 0xc3], program_len: 2, labels: vec![1], parameters: vec![false; 6], results: vec![false], budget: 4096, guarded: false, room: 64 };
         let text = assembly("f", &lowered, &[], &["about".into()]);
         assert!(!text.contains("push qword") && !text.contains("add rsp"), "{text}");
         assert!(text.contains(".Lf_program:\n\t.byte 0x90\n.Lf_entry:\n\t.byte 0xc3"), "{text}");
@@ -627,7 +661,7 @@ mod tests {
         let params = [seq("a", 4, Mode::Read), narrow(Layout::Word(4)), narrow(Layout::Word(1)), narrow(Layout::Word(2)), narrow(Layout::Word(8)),
             seq("b", 1, Mode::Read), narrow(Layout::Word(4))];
         assert_eq!(narrow_words(&params), [(2, 4), (3, 1), (4, 2), (8, 4)]);
-        let lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 8], results: vec![false], budget: 4096 };
+        let lowered = Lowered { bytes: vec![0xc3], program_len: 1, labels: vec![0], parameters: vec![false; 8], results: vec![false], budget: 4096, guarded: false, room: 64 };
         let text = assembly("f", &lowered, &[(2, 4), (3, 1), (4, 2), (5, 1), (6, 4)], &[]);
         for line in ["\tmov edx, edx\n", "\tmovzx ecx, cl\n", "\tmovzx r8d, r8w\n", "\tmovzx r9d, r9b\n",
             "\tmov eax, dword ptr [rsp + 0]\n\tmov qword ptr [rsp + 0], rax\n"] {

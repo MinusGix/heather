@@ -2624,6 +2624,46 @@ impl Host<'_> {
     /// `by t` at `goal`: elaborate `t` as a `tactic::Tac<tactic::Expr>`, or
     /// look it up among the registered native tactics, and run it.
     pub(crate) fn run_by(&self, cx: &Cx, tactic: &Expr, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
+        // A module's tactic-only imports are in scope for the tactic
+        // expression and while the tactic runs, and nowhere else; the term it
+        // returns is checked against the module's own world, so it may cite
+        // nothing only they reach (issues/tactic-only-imports.md).
+        let Some(tactics) = self.tactic_scope() else {
+            return self.run_by_in_scope(cx, tactic, goal, lvl, span);
+        };
+        let term = self.run_by_in_scope(cx, tactic, goal, lvl, span)?;
+        drop(tactics);
+        self.refuse_tactic_only_citations(&term, tactic, span)?;
+        Ok(term)
+    }
+
+    /// The proof a `by` returned cites no declaration that only the
+    /// module's tactic-only imports reach; the first such is named.
+    fn refuse_tactic_only_citations(&self, term: &Term, tactic: &Expr, span: Span) -> R<()> {
+        let psi_len = self.psi.bindings.len();
+        let scope = self.goal_psi().bindings.len();
+        for abs in heather_kernel::subst::global_positions_tm(term, scope) {
+            if abs >= psi_len {
+                continue;
+            }
+            let Some(key) = self.names.global_name_at(abs as u32) else { continue };
+            let Some((module, _)) = key.split_once("::") else { continue };
+            if self.names.tactic_only(module) {
+                return err(
+                    format!(
+                        "`by {}` returned a proof that cites `{key}`, which only a tactic-only import reaches \
+                         (`import … for tactics;`): the proof is checked in this module's own world, so a \
+                         declaration it cites must be in an ordinary import (issues/tactic-only-imports.md)",
+                        tactic_name(tactic)
+                    ),
+                    span,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn run_by_in_scope(&self, cx: &Cx, tactic: &Expr, goal: &Type, lvl: &Level, span: Span) -> R<Term> {
         let shown = tactic_name(tactic);
         if let heather_syntax::ast::ExprKind::Var(name) = &tactic.kind {
             if self.key_of(name).is_none() && !self.shadowed(cx, name) {

@@ -113,6 +113,8 @@ module.exports = grammar({
     import_declaration: $ => seq(
       'import', field('module', $.identifier),
       optional(seq('::', '{', commaSep1(field('name', $.identifier)), optional(','), '}')),
+      // `import grind for tactics;` (issues/tactic-only-imports.md).
+      optional(seq('for', field('phase', $.identifier))),
       ';',
     ),
 
@@ -493,7 +495,7 @@ module.exports = grammar({
       ...headBinary($, ['∨'], PREC.OR, 'right'),
       ...headBinary($, ['∧'], PREC.AND, 'right'),
       ...headBinary($, ['='], PREC.COMPARE, 'left'),
-      ...headBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...headBinary($, ['==', '≠', '!=', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...headBinary($, ['||'], PREC.BOOL_OR, 'left'),
       ...headBinary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...headBinary($, ['|'], PREC.BIT_OR, 'left'),
@@ -569,7 +571,7 @@ module.exports = grammar({
       ...typeBinary($, ['∨'], PREC.OR, 'right'),
       ...typeBinary($, ['∧'], PREC.AND, 'right'),
       ...typeBinary($, ['='], PREC.COMPARE, 'left'),
-      ...typeBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...typeBinary($, ['==', '≠', '!=', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...typeBinary($, ['||'], PREC.BOOL_OR, 'left'),
       ...typeBinary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...typeBinary($, ['|'], PREC.BIT_OR, 'left'),
@@ -611,7 +613,7 @@ module.exports = grammar({
       ...typeBinary($, ['∧'], PREC.AND, 'right', $._annotation_type),
       // Only `=` ends the annotation; the other relations stay in it
       // (`let p: a <= b = omega;`).
-      ...typeBinary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left', $._annotation_type),
+      ...typeBinary($, ['==', '≠', '!=', '≈', '<=', '<'], PREC.RELATION, 'left', $._annotation_type),
       ...typeBinary($, ['||'], PREC.BOOL_OR, 'left', $._annotation_type),
       ...typeBinary($, ['&&'], PREC.BOOL_AND, 'left', $._annotation_type),
       ...typeBinary($, ['|'], PREC.BIT_OR, 'left', $._annotation_type),
@@ -895,7 +897,7 @@ module.exports = grammar({
       // The compiler rejects comparison chains semantically. Left association
       // here gives incomplete edits a stable CST instead of a grammar conflict.
       ...binary($, ['='], PREC.COMPARE, 'left'),
-      ...binary($, ['==', '≠', '≈', '<=', '<'], PREC.RELATION, 'left'),
+      ...binary($, ['==', '≠', '!=', '≈', '<=', '<'], PREC.RELATION, 'left'),
       ...binary($, ['||'], PREC.BOOL_OR, 'left'),
       ...binary($, ['&&'], PREC.BOOL_AND, 'left'),
       ...binary($, ['|'], PREC.BIT_OR, 'left'),

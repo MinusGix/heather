@@ -132,7 +132,7 @@ pub enum Kind {
     Lambda = 60,
     /// `KIND_EQ`: `=`.
     Eq = 61,
-    /// `KIND_NE`: `≠`.
+    /// `KIND_NE`: `≠`, `!=`.
     Ne = 62,
     /// `KIND_EQ_EQ`: `==`.
     EqEq = 63,
@@ -303,7 +303,7 @@ impl Kind {
             Kind::Dollar => &["$"],
             Kind::Lambda => &["λ"],
             Kind::Eq => &["="],
-            Kind::Ne => &["≠"],
+            Kind::Ne => &["≠", "!="],
             Kind::EqEq => &["=="],
             Kind::ColonEq => &[":="],
             Kind::ColonColon => &["::"],
@@ -320,7 +320,13 @@ impl Kind {
     /// the bytes alone do not say: the caller decides that.)
     pub fn spelled_at(text: &[u8]) -> Option<(Kind, usize)> {
         match text.first()? {
-            0x21 => Some((Kind::Bang, 1)),
+            0x21 => {
+                if text.starts_with("!=".as_bytes()) {
+                    Some((Kind::Ne, 2))
+                } else {
+                    Some((Kind::Bang, 1))
+                }
+            }
             0x24 => Some((Kind::Dollar, 1)),
             0x25 => Some((Kind::Percent, 1)),
             0x26 => {

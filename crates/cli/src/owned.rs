@@ -43,19 +43,14 @@ use heather_elab::{function_ir_source, Elaborator};
 #[path = "owned/staged.rs"]
 mod staged;
 
-/// The modules the probe and the certificate import besides the file's own.
-const IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "place_diag", "placement", "bytes_memory", "bytes_level",
-    "bytes_level_routines", "bytes_level_scope", "bytes_level_scope_staged", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
-    "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
-    "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
-/// What the certificate imports besides: the composed theorem
-/// (`placement_sound::spec_end_to_end`) and the level-2 names it states.
-/// Loaded only when the certificate is checked.
-const CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
-    "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
-/// What a refusal's report imports besides (`bytes_level_refusal`), read
-/// only when the planner or the lowering refuses.
-const REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
+/// The modules the probe and the certificate import besides the file's own
+/// (named in `heather_cli::linked`, whose `scripts/linked` memo keys on
+/// them). What the certificate imports besides: the composed theorem
+/// (`placement_sound::spec_end_to_end`) and the level-2 names it states,
+/// loaded only when the certificate is checked. What a refusal's report
+/// imports besides (`bytes_level_refusal`), read only when the planner or
+/// the lowering refuses.
+use heather_cli::linked::{OWNED_CERT_IMPORTS as CERT_IMPORTS, OWNED_IMPORTS as IMPORTS, OWNED_REFUSAL_IMPORTS as REFUSAL_IMPORTS};
 const PROBE: &str = "heather_owned_probe";
 /// The start code's stack budget unless `--stack` names one: room for the
 /// entry's frames, its calls and their guards.
@@ -289,14 +284,19 @@ fn compile(args: &[String]) -> Result<ExitCode, String> {
         let about = vec![
             format!("Heather `owned fn` {f}, compiled by `heather compile-owned` (bytes level: place, plan, Program::lower)."),
             match (&certificate_path, o.certify) {
-                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.", cert.display()),
+                // Named by its file, which is beside this one: the text is
+                // the same wherever it was written (`scripts/linked` compiles
+                // into a scratch directory and compares).
+                (Some(cert), true) => format!("The program's bytes are certified by {}; the System V shim around them is outside the proof.",
+                    cert.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()),
                 _ => "The program's bytes are NOT certified (--no-certify); the System V shim around them is outside the proof.".to_string(),
             },
-            format!("signature: {signature}"),
+            // The symbol's signature, as `crates/linked` reads it
+            // (`heather_cli::linked::OwnedSignature::read`).
+            format!("signature: {}", image::signature(symbol, &params, &results)),
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
-            format!("stack: the shim sets the floor {} bytes below the stack pointer; a guarded call with no room left exits the process with status {}.",
-                o.budget, SPENT_STATUS),
+            image::stack_line(&lowered),
         ];
         let text = image::assembly(symbol, &lowered, &image::narrow_words(&params), &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -399,8 +399,7 @@ fn ocr_body() → List<Nat> {
     })
 }
 
-/// `spent_status()` (x86_64_call_contract): the stop's exit status.
-const SPENT_STATUS: u8 = 139;
+use image::SPENT_STATUS;
 
 fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -735,7 +734,7 @@ fn places_literal(codes: &[u64]) -> Result<Vec<String>, String> {
 fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, budget: u64, names: &Option<Vec<String>>)
     -> Result<(Lowered, Vec<Param>, Vec<Layout>), String> {
     let defect = |what: &str| format!("the lowering's {what} did not read back (a defect of `compile-owned`)");
-    let [routines, program_len, _guarded, _room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
+    let [routines, program_len, guarded, room, ref labels @ ..] = layout[..] else { return Err(defect("layout")) };
     if labels.len() != routines as usize || routines == 0 { return Err(defect("labels")); }
     let bytes = bytes.into_iter().map(|b| u8::try_from(b).map_err(|_| defect("bytes"))).collect::<Result<Vec<u8>, _>>()?;
     let mut k = kinds.iter().copied();
@@ -779,7 +778,7 @@ fn lowered_of(layout: &[u64], kinds: &[u64], shapes: &[u64], bytes: Vec<u64>, bu
     let labels: Vec<usize> = labels.iter().map(|&l| l as usize).collect();
     let program_len = program_len as usize;
     if program_len > bytes.len() || labels[0] >= program_len.max(1) { return Err(defect("layout")); }
-    Ok((Lowered { bytes, program_len, labels, parameters, results, budget }, params, result_layouts))
+    Ok((Lowered { bytes, program_len, labels, parameters, results, budget, guarded: guarded == 1, room }, params, result_layouts))
 }
 
 /// A stage's refusal, said.

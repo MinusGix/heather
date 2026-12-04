@@ -2774,8 +2774,22 @@ impl Parser {
             return self.err("an export needs an explicit nonempty list, `export m::{Name};`, \
                              or is the whole module, `export import m;`");
         }
+        // `import m for tactics;`: the names of `m` are the tactics' only
+        // (issues/tactic-only-imports.md).
+        let tactic = self.at_kw("for") && matches!(self.nth(1), TokKind::Ident(w) if w == "tactics");
+        if tactic {
+            if reexport {
+                return self.err("a tactic-only import is the importer's own: it cannot be exported");
+            }
+            if !listed.is_empty() {
+                return self.err("a tactic-only import brings the whole module to the tactics: write \
+                                 `import m for tactics;` without a list");
+            }
+            self.bump();
+            self.bump();
+        }
         let end = self.expect(&TokKind::Semi, "`;` to end the import")?;
-        Ok(ImportItem { reexport, whole, module, module_span, listed, span: start.join(end) })
+        Ok(ImportItem { reexport, whole, module, module_span, listed, tactic, span: start.join(end) })
     }
 
     /// A field written `x: Pos<A>`, expanded: `x: A`, then `x_pos: 0 < x`,
@@ -9030,6 +9044,22 @@ mod tests {
         assert_eq!(written_paths(src), ["bitvec", "rat"]);
     }
 
+    #[test]
+    fn a_tactic_only_import_is_marked_and_read_with_the_leading_imports() {
+        let src = "import logic;\nimport grind for tactics;\nfn f() -> Nat { 0 }";
+        let imports = leading_imports(src);
+        assert_eq!(imports.iter().map(|i| (i.module.as_str(), i.tactic)).collect::<Vec<_>>(), [("logic", false), ("grind", true)]);
+        let file = parse_file(src).unwrap();
+        assert!(matches!(&file.items[1], Item::Import(i) if i.tactic && i.module == "grind"));
+        // `for` alone, or another word after it, is no tactic import.
+        assert!(parse_file("import grind for;").is_err());
+        assert!(parse_file("import grind for proofs;").is_err());
+        let exported = parse_file("export grind::{x} for tactics;").unwrap_err();
+        assert!(exported.msg.contains("cannot be exported"), "{}", exported.msg);
+        let listed = parse_file("import grind::{grind} for tactics;").unwrap_err();
+        assert!(listed.msg.contains("without a list"), "{}", listed.msg);
+    }
+
     /// The file's single `fn`/`theorem` declaration.
     fn only_decl(f: &File) -> &Decl {
         match &f.items[0] {
@@ -9958,6 +9988,10 @@ mod tests {
         assert_eq!(kinds("a <= b")[1], TokKind::LtEq);
         assert_eq!(kinds("a < b")[1], TokKind::Lt);
         assert_eq!(kinds("a ≠ b")[1], TokKind::Ne);
+        // `!=` is `≠`'s ASCII spelling, and `!` alone stays negation.
+        assert_eq!(kinds("a != b"), kinds("a ≠ b"));
+        assert_eq!(kinds("!x")[0], TokKind::Bang);
+        assert_eq!(kinds("!(x)")[0], TokKind::Bang);
         // `↔` and `<->` are one token, so nothing downstream can tell them
         // apart — the property the library's casual spelling rests on.
         assert_eq!(kinds("a ↔ b"), kinds("a <-> b"));
@@ -10319,8 +10353,13 @@ mod tests {
         let (_, args, _) = as_call(&outer);
         assert_eq!(as_call(&args[0].kind).0, "Not");
 
-        let ascii = parse_file("fn f(a, b: Nat) -> Type { a != b }").unwrap_err();
-        assert!(ascii.msg.contains("unexpected character"), "{}", ascii.msg);
+        // `!=` is the ASCII spelling of the same token: the same tree.
+        for src in ["a != b", "a!=b"] {
+            let ascii = body(src);
+            let (head, args, _) = as_call(&ascii);
+            assert_eq!(head, "Not", "{src}");
+            assert!(matches!(args[0].kind, ExprKind::Eq(..)), "{src}");
+        }
     }
 
     #[test]

@@ -70,32 +70,14 @@ import pair;
 import egraph;
 import nat_map;
 
-// Congruence of an application in both places, and in the function alone.
-// (`cong`, the prelude's, is the argument alone.)
-theorem congr<A, B>({f: A → B}, {g: A → B}, {a: A}, {b: A}, hf: f = g, ha: a = b): f(a) = g(b) {
-    j(hf, λ h q => f(a) = h(b), j(ha, λ y q => f(a) = f(y), refl))
-}
-
-theorem congr_fun<A, B>({f: A → B}, {g: A → B}, {a: A}, hf: f = g): f(a) = g(a) {
-    j(hf, λ h q => f(a) = h(a), refl)
-}
-
-// The same at a dependent function, for an argument that is part of the
-// operator (`GDepOp`): two valuations `(w: Nat) → Nat → BitVec(w)` one
-// class, applied at one width.
-theorem congr_dep<A>({B: A → Type}, {f: (a: A) → B(a)}, {g: (a: A) → B(a)}, {a: A}, hf: f = g): f(a) = g(a) {
-    j(hf, λ h q => f(a) = h(a), refl)
-}
-
-// Any equation from a contradiction, its sides given; anything from one;
-// and the successor's injectivity. grind's own, so that a module using
-// grind need not import the modules that state them (a law is resolved
-// where the `by` is).
-theorem exfalso<A>(x: A, y: A, h: False): x = y { false_elim(h) }
-
-theorem elim_false<P>(h: False): P { false_elim(h) }
-
-theorem succ_inj(n: Nat, m: Nat, h: Succ(n) = Succ(m)): n = m { Nat::succ_inj(n, m, h) }
+// The lemmas the certificate cites beside the prelude's `trans`, `sym` and
+// `cong` are `logic`'s (`eq_congr`, `eq_congr_fun`, `eq_congr_dep`,
+// `eq_of_false`, `eq_succ_inj`, `eq_defn`, `eq_rfl`, and `false_elim`), not
+// grind's own: a module that imports grind for its tactics only
+// (`import grind for tactics;`) checks the proof in a world without grind
+// (issues/tactic-only-imports.md). They are named qualified, so a module
+// that does not import `logic` itself still reaches them through its
+// closure.
 
 // ---------------------------------------------------------------------------
 // The graph: an e-graph of the library (`lib/std/data/egraph.hthr`) over
@@ -104,7 +86,7 @@ theorem succ_inj(n: Nat, m: Nat, h: Succ(n) = Succ(m)): n = m { Nat::succ_inj(n,
 // How an atom is compared: by the global, local or literal it is (decided
 // here), or, for a constructor function and any other term, by `Defeq`
 // against the atoms of the same key. `KSucc` is `Nat`'s successor, by the
-// reference `Lookup("Succ")` answers: the graph's first atom, `succ_fn`,
+// reference `Lookup("Succ")` answers: the graph's first atom, `logic::eq_succ_fn`,
 // which a `Succ(n)` is read as applied to `n` (§14).
 inductive AtomKey { KGlobal(id: Nat), KLocal(id: Nat), KLit(n: Nat), KCtor(ty: Nat, i: Nat), KSucc(id: Nat), KOther }
 
@@ -282,8 +264,8 @@ fn with_pending(fs: Facts, ps: List<Pend>) → Facts { Facts(fs.g, fs.read, fs.s
 fn graph_empty() → Graph { Graph(EGraph::empty<GOp, Fact>(), Array::empty(), atoms_empty()) }
 
 // `Nat`'s successor as a function, so that `Succ(n)` is an application the
-// graph closes under congruence and takes apart by injectivity (§14).
-fn succ_fn(n: Nat) → Nat { Succ(n) }
+// graph closes under congruence and takes apart by injectivity (§14):
+// `logic::eq_succ_fn`, which a certificate cites.
 
 fn class_of(g: Graph, i: Nat) → Nat { g.eg.find(i) }
 
@@ -351,11 +333,11 @@ fn new_atom(g: Graph, h: Handle, key: AtomKey) → Interned {
     Interned(Graph(a.g, g.info.snoc(GInfo(Hd(h), False, [])), g.atoms.snoc(AtomEntry(key, h, a.id))), a.id)
 }
 
-// The graph a run starts from: `succ_fn` (handle `sh`) its first atom, for
+// The graph a run starts from: `eq_succ_fn` (handle `sh`) its first atom, for
 // `Succ`, whose reference is `succ`.
 fn graph_seeded(succ: Nat, sh: Handle) → Graph { new_atom(graph_empty(), sh, KSucc(succ)).g }
 
-// The node of `succ_fn`, when `v` is `Succ(p)`: the first atom.
+// The node of `eq_succ_fn`, when `v` is `Succ(p)`: the first atom.
 fn succ_node(g: Graph, v: Head) → Option<Pair<Nat, Handle>> {
     match v {
         HGlobal(r, _, args) => match args {
@@ -1107,9 +1089,9 @@ fn stuck_among(g: Graph, w: Handle, ss: List<SideAt>) → Tac<Option<Nat>> {
 
 // A side of an equation read, `h` at node `n`, with what its head normal
 // form says: a constructor's value is read and joined to `n` by
-// `grind::defn` (they are one by computation); a stuck form is compared by
+// `logic::eq_defn` (they are one by computation); a stuck form is compared by
 // `Defeq` with the stuck forms read before, and a side whose form is one of
-// theirs is joined to that side, by `grind::defn` between the two sides as
+// theirs is joined to that side, by `logic::eq_defn` between the two sides as
 // written (a stuck form is never a node: its spelling is no term a proof
 // may mention, docs/tactics/grind-design.md §14.4).
 fn with_reduct(acc: Facts, h: Handle, n: Nat) → Tac<Facts> {
@@ -1561,10 +1543,8 @@ fn bump_added(lm: Lemma, def: Bool) → Lemma {
 // undetermined, it is drawn from the graph's terms, as e-matching draws
 // every binder (`b := OfNat(k)`, which `isucc(?b)` does not determine). The
 // instance is then added as any other, with one more edge: the item's
-// instance and the node, by `defn` below, whose `refl` the kernel checks by
-// computation. A round asks at most `grind_defeq_budget()` such questions.
-
-theorem defn<A>(x: A, y: A, h: x = y): x = y { h }
+// instance and the node, by `logic::eq_defn`, whose `refl` the kernel checks
+// by computation. A round asks at most `grind_defeq_budget()` such questions.
 
 fn grind_defeq_budget() → Nat { 256 }
 
@@ -1906,9 +1886,9 @@ fn theory_carriers() → Tac<Theories> {
 
 fn grind_laws(by: Option<Tac<Expr>>) → Tac<GrindLaws> {
     law("trans").bind(λ t => law("sym").bind(λ s => law("cong").bind(λ c =>
-    law("grind::congr").bind(λ cr => law("grind::congr_fun").bind(λ cf => law("tactic::rfl").bind(λ r => law("grind::defn").bind(λ d =>
-    law("False").bind(λ f => law("grind::elim_false").bind(λ fe => law("grind::exfalso").bind(λ ex => law("grind::succ_inj").bind(λ si =>
-    law("grind::congr_dep").bind(λ cd => theory_carriers().bind(λ th => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by, th.carriers, th.omega, th.ring)))))))))))))))
+    law("logic::eq_congr").bind(λ cr => law("logic::eq_congr_fun").bind(λ cf => law("logic::eq_rfl").bind(λ r => law("logic::eq_defn").bind(λ d =>
+    law("False").bind(λ f => law("logic::false_elim").bind(λ fe => law("logic::eq_of_false").bind(λ ex => law("logic::eq_succ_inj").bind(λ si =>
+    law("logic::eq_congr_dep").bind(λ cd => theory_carriers().bind(λ th => pure(GrindLaws(t, s, c, cr, cf, r, d, f, fe, ex, si, cd, by, th.carriers, th.omega, th.ring)))))))))))))))
 }
 
 // The names of the facts a path cites, by the same explanation the proof is.
@@ -2792,7 +2772,7 @@ fn on_found(t: Tac<Found>, k: Found → Tac<Expr>) → Tac<Expr> { t.bind(k) }
 // not spelled yet is asked for its next spelling (`Spell`: its head
 // definition unfolded, and the head reduced on until a call, a local or a
 // value is at the head again), which is read as a node of its own and
-// joined to the term by `grind::defn`, which the kernel checks by
+// joined to the term by `logic::eq_defn`, which the kernel checks by
 // computation. A term whose spelling is stuck may compute once one of its
 // argument's classmates stands in for the argument (`head_bit(q(1, x))`,
 // where `q(1, x)` is `bit_value(False)(1)`): that application is spelled
@@ -2831,7 +2811,7 @@ fn spelt_form(v: Head) → Bool {
 }
 
 // Join node `n` to the term `w` spells it as, read into the graph, by
-// `grind::defn`; the new nodes are marked as brought by what brought `n`.
+// `logic::eq_defn`; the new nodes are marked as brought by what brought `n`.
 fn join_spelt(l: GrindLaws, fs: Facts, n: Nat, w: Handle) → Tac<Facts> {
     read_term(fs.g, w).bind(λ r => {
         let g = stamped(r.g, fs.g.info.len(), prov(fs.g, n));
@@ -3254,8 +3234,8 @@ fn read_goal(g: Graph, o: Option<Pair<Handle, Handle>>) → Tac<GoalRead> {
 // binders', the lemmas `names` names and the facts `hints` prove,
 // saturated.
 fn grind_run_by(names: List<String>, hints: List<Expr>, report: Bool, by: Option<Tac<Expr>>) → Tac<Expr> {
-    goal().bind(λ gl => grind_laws(by).bind(λ l => law("Succ").bind(λ sr => resolve("grind::succ_fn").bind(λ sc => match sc {
-        Refused(why) => fail("grind: `grind::succ_fn`: " ++ why, []),
+    goal().bind(λ gl => grind_laws(by).bind(λ l => law("Succ").bind(λ sr => resolve("logic::eq_succ_fn").bind(λ sc => match sc {
+        Refused(why) => fail("grind: `logic::eq_succ_fn`: " ++ why, []),
         Accepted(sh) => open_goal(64, gl.target, []).bind(λ og => read_goal(graph_seeded(sr.id, sh), og.sides).bind(λ gr => {
             let locals = gl.locals ++ og.opened;
             let gt = GoalAt(gr.sides, og.target, og.opened.map(λ lo => lo.ref));

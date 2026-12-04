@@ -100,6 +100,14 @@
 //! one to read. Their tests are the contract's process controls: a span that
 //! ends at an unmapped page, a written span with unwritable pages on both
 //! sides, an empty slice, and both stack alignments.
+//!
+//! [`owned`] and [`union_find`]: the first `owned fn`s linked
+//! (docs/native/owned-native-cli.md §7), path-halving union-find over a
+//! parent array the caller lends to write. An `owned fn` export is one row
+//! of `generated/OWNED.tsv`; `heather compile-owned --asm` writes its code,
+//! a System V shim (outside the proof) around a program certified by a
+//! zero-axiom `EndToEnd`, and the safe wrapper is generated from the
+//! signature the file states.
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod scanner;
@@ -109,6 +117,8 @@ pub mod spans;
 pub mod sha256;
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 pub mod sha512;
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+pub mod union_find;
 
 // The one module the crate's `unsafe_code = "deny"` is lifted for: linking
 // the compiler's bytes and naming the functions in them. It is generated in
@@ -119,6 +129,17 @@ pub mod sha512;
 #[allow(unsafe_code)]
 #[path = "../generated/exports.rs"]
 mod exports;
+
+// The `owned fn`s linked (`generated/OWNED.tsv`): each file is `heather
+// compile-owned --asm`'s, its bytes certified by a zero-axiom `EndToEnd`,
+// and each wrapper a safe function over Rust's slices, generated in full
+// with its `SAFETY` comment (`heather_cli::linked::owned_rs`, held by
+// `crates/cli/tests/linked_exports.rs`). Public: only the wrappers are
+// `pub`, the declarations over pointers are private to it.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[allow(unsafe_code)]
+#[path = "../generated/owned.rs"]
+pub mod owned;
 
 // The values the Rust here reads the linked code's answers with, each the
 // `def` the code itself uses, written by `scripts/linked` from

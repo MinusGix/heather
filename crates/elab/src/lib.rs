@@ -657,7 +657,7 @@ struct PendingDecl {
 
 /// Restores the temporary name-resolution environment after re-lowering
 /// stored surface syntax.
-struct ResolutionScope<'a> {
+pub(crate) struct ResolutionScope<'a> {
     stack: &'a RefCell<Vec<Rc<names::Scope>>>,
 }
 
@@ -2682,6 +2682,19 @@ impl Elaborator {
         self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope.clone()));
         let _guard = ResolutionScope { stack: &self.scope.resolution_scopes };
         Ok(read(self))
+    }
+
+    /// While a `by`'s tactic expression is elaborated and its tactic runs:
+    /// the scope in force with its tactic-only imports read as imports
+    /// (issues/tactic-only-imports.md), restored when the guard drops.
+    /// `None` where the scope has none.
+    pub(crate) fn tactic_scope(&self) -> Option<ResolutionScope<'_>> {
+        let scope = {
+            let scopes = self.scope.resolution_scopes.borrow();
+            scopes.last().map_or(self.names.scope(), |s| &**s).for_tactics()?
+        };
+        self.scope.resolution_scopes.borrow_mut().push(Rc::new(scope));
+        Some(ResolutionScope { stack: &self.scope.resolution_scopes })
     }
 
     /// Install the declaration scope for one read of stored inductive syntax.
