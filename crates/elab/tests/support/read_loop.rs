@@ -22,11 +22,11 @@ pub const READ_LOOP: &[(&str, &str)] = &[
     ("dec_set", include_str!("../../../../lib/std/data/set/dec_set.hthr")),
     ("span_set", include_str!("../../../../lib/std/data/set/span_set.hthr")),
     ("memory", include_str!("../../../../lib/std/machine/memory.hthr")),
+    ("bitvec_concat", include_str!("../../../../lib/std/bitvec/bitvec_concat.hthr")),
     ("x86_64_stack", include_str!("../../../../lib/std/arch/x86_64/x86_64_stack.hthr")),
     ("linux_x86_64_io", include_str!("../../../../lib/std/os/linux/linux_x86_64_io.hthr")),
     ("set_solve", include_str!("../../../../lib/std/data/set/set_solve.hthr")),
     ("set_ops", include_str!("../../../../lib/std/data/set/set_ops.hthr")),
-    ("bitvec_concat", include_str!("../../../../lib/std/bitvec/bitvec_concat.hthr")),
     ("bitvec_shift_nat", include_str!("../../../../lib/std/bitvec/bitvec_shift_nat.hthr")),
     ("simp_laws", include_str!("../../../../lib/std/tactic/simp_laws.hthr")),
 ];

@@ -2476,6 +2476,9 @@ pub(crate) fn read_items_with(numbers: &[u64], word: &dyn Fn(u32, u64) -> String
             4 => "Ret".to_string(),
             5 => format!("Spill(StackStore(source := {}, offset := {}))", gpr(take()?)?, word(8, take()?)),
             6 => format!("Reload(StackLoad(destination := {}, offset := {}))", gpr(take()?)?, word(8, take()?)),
+            // A frame slot past 16, by a four-byte displacement.
+            17 => format!("SpillFar(StackStoreFar(source := {}, offset := {}))", gpr(take()?)?, word(32, take()?)),
+            18 => format!("ReloadFar(StackLoadFar(destination := {}, offset := {}))", gpr(take()?)?, word(32, take()?)),
             8 => format!("Load(WordLoad({}, {}))", gpr(take()?)?, gpr(take()?)?),
             9 => format!("Store(WordStore({}, {}))", gpr(take()?)?, gpr(take()?)?),
             10 => format!("LoadByte(ByteLoad({}, {}))", gpr(take()?)?, gpr(take()?)?),

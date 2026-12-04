@@ -4,8 +4,9 @@
 //
 // - The place: `Slot(index, register, load)` in a body's placement is a
 //   move before what follows it, not a node's place: `load` false stores
-//   `register`'s word into slot `index` of the frame (`MOV [rsp + 8k], r`),
-//   `load` true reloads the slot into `register` (`MOV r, [rsp + 8k]`). A
+//   `register`'s word into slot `index` of the frame (`MOV [rsp + 8k], r`,
+//   a four-byte displacement from slot 16), `load` true reloads the slot
+//   into `register` (`MOV r, [rsp + 8k]`). A
 //   store needs the register to hold a whole word of some id; a reload
 //   needs the slot to hold one, and a register the body may write.
 // - The frame map: which id each slot holds (`frame_at`), the moves its
@@ -274,18 +275,19 @@ theorem lift_stops<M>(x: Stop, esc: Running<M, Io> → Type, saves: Nat, site: S
 record Moved { prog: Prog, file: File, frame: List<Option<Nat>>, placement: List<Place> }
 
 // One move, the rest of the placement after it: slot `k` must be in the
-// frame and addressable by a byte displacement.
+// frame (a byte displacement below slot 16, four bytes from there,
+// `slot_spill`).
 fn frame_step(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr, load: Bool, rest: List<Place>) →
     Option<Moved> {
     match (k + 1).leb(slots) {
         False => None,
-        True => match (k + 1).leb(16) {
+        True => match (k + 1).leb(far_slots()) {
             False => None,
             True => match load {
                 False => match file.at(register) {
                     None => None,
                     Some(held) => match held.kind {
-                        Word => Some(Moved(At(prog, 0, Spill(StackStore(register, slot_offset(k)))), file, frame_set(frame, k, Some(held.id)), rest)),
+                        Word => Some(Moved(At(prog, 0, slot_spill(register, k)), file, frame_set(frame, k, Some(held.id)), rest)),
                         Bit => None, Narrow(_) => None, Low(_) => None,
                     },
                 },
@@ -293,7 +295,7 @@ fn frame_step(saves, slots: Nat, prog: Prog, file: File, frame: List<Option<Nat>
                     None => None,
                     Some(id) => match register.apart(body_kept(saves)) {
                         False => None,
-                        True => Some(Moved(At(prog, 0, Reload(StackLoad(register, slot_offset(k)))), file.write(register, Some(Held(id, Word))), frame,
+                        True => Some(Moved(At(prog, 0, slot_reload(register, k)), file.write(register, Some(Held(id, Word))), frame,
                             rest)),
                     },
                 },
@@ -354,22 +356,20 @@ fn MayFrameMoves<M>(saves: Nat, site: Site<M>, stack: Stack<M>(site.fetch, site.
 theorem frame_store_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
     rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr,
-    stored: Held, inside: k + 1 <= n, small: k + 1 <= 16, held_at: file.at(register) = Some(stored), whole: stored.kind = Word, rest: List<Place>,
-    facts: Type):
+    stored: Held, inside: k + 1 <= n, small: k + 1 <= far_slots(), held_at: file.at(register) = Some(stored), whole: stored.kind = Word,
+    rest: List<Place>, facts: Type):
     FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame,
-        Moved(At(prog, 0, Spill(StackStore(register, slot_offset(k)))), file, frame_set(frame, k, Some(stored.id)), rest)) {
+        Moved(At(prog, 0, slot_spill(register, k)), file, frame_set(frame, k, Some(stored.id)), rest)) {
     let id = stored.id;
-    let store = StackStore(register, slot_offset(k));
     let i = d + 8 * k;
     let lr = loan.room;
-    ⟨prog.within_then(0, Spill(store)), λ within now =>
-        site.moves_spill(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, store, within.proof,
+    ⟨prog.within_then(0, slot_spill(register, k)), λ within now =>
+        site.moves_slot_spill(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, register, d, k, { omega }, within.proof,
             FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
             FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame_set(frame, k, Some(id)))),
             λ s held => {
                 let kept: Kept(body_kept(saves), s0.gprs, s.gprs) = held.right.left;
                 let rsp: (read_gpr(Rsp, s.gprs) = stack.at(d)) = trans(kept.left, rsp0);
-                let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(i)) = stack.slot_address(d, k, s.gprs, rsp, { omega });
                 let room: (i + 8 <= stack.size) = { omega };
                 let word = read_gpr(register, s.gprs);
                 let rep: (values(64, id) = word) = j(whole, λ kd _ => match kd as λ _ => Type {
@@ -403,12 +403,10 @@ theorem frame_store_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
                         },
                     })(refl, found2)
                 };
-                Exists(i, ⟨address, ⟨room,
-                    j(sym(address), λ a _ => FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame_set(frame, k, Some(id))))(
-                            MachineState(s.gprs, s.flags, next_rip(s.rip, 5), stack.writes.store(s.memory, a, word_bytes(word)))),
-                        ⟨held.left, ⟨kept, ⟨stack.wrote_in_trans(d + 8 * n, spans, s0.memory, s.memory, memory, held.right.right.left,
-                                stack.wrote_in_word(d + 8 * n, spans, s.memory, i, { omega }, word)),
-                            ⟨loan.stable_injected(d + 8 * n, fits, now.heap, s.memory, i, { omega }, word, held.right.right.right.left), slots_after⟩⟩⟩⟩)⟩⟩)
+                ⟨rsp, ⟨room,
+                    ⟨held.left, ⟨kept, ⟨stack.wrote_in_trans(d + 8 * n, spans, s0.memory, s.memory, memory, held.right.right.left,
+                            stack.wrote_in_word(d + 8 * n, spans, s.memory, i, { omega }, word)),
+                        ⟨loan.stable_injected(d + 8 * n, fits, now.heap, s.memory, i, { omega }, word, held.right.right.right.left), slots_after⟩⟩⟩⟩⟩⟩
             })⟩
 }
 
@@ -417,28 +415,26 @@ theorem frame_store_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_
 theorem frame_reload_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_out().IsTrue(), stack: Stack<M>(site.fetch, site.data), top: Nat,
     spans: Spans, loan: Loan<M>(site.fetch, site.data, stack, top, spans), values: Valuation(), d, n: Nat, s0: MachineState<M>,
     rsp0: read_gpr(Rsp, s0.gprs) = stack.at(d), fits: d + 8 * n <= top, prog: Prog, file: File, frame: List<Option<Nat>>, k: Nat, register: Gpr,
-    id: Nat, inside: k + 1 <= n, small: k + 1 <= 16, found: frame_at(frame, k) = Some(id), apart: register.apart(body_kept(saves)).IsTrue(),
-    rest: List<Place>, facts: Type):
+    id: Nat, inside: k + 1 <= n, small: k + 1 <= far_slots(), found: frame_at(frame, k) = Some(id),
+    apart: register.apart(body_kept(saves)).IsTrue(), rest: List<Place>, facts: Type):
     FrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame,
-        Moved(At(prog, 0, Reload(StackLoad(register, slot_offset(k)))), file.write(register, Some(Held(id, Word))), frame, rest)) {
-    let load = StackLoad(register, slot_offset(k));
+        Moved(At(prog, 0, slot_reload(register, k)), file.write(register, Some(Held(id, Word))), frame, rest)) {
     let i = d + 8 * k;
     let lr = loan.room;
-    ⟨prog.within_then(0, Reload(load)), λ within now =>
-        site.moves_reload(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, load, within.proof,
+    ⟨prog.within_then(0, slot_reload(register, k)), λ within now =>
+        site.moves_slot_reload(stack, site.program.laid_out_fits(laid), within.witness, prog, 0, register, d, k, { omega }, within.proof,
             FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file, facts, Framed(now, frame)),
             FramedPre<M>(saves, site, stack, spans, values, d, n, s0, file.write(register, Some(Held(id, Word))), facts, Framed(now, frame)),
             λ s held => {
                 let kept: Kept(body_kept(saves), s0.gprs, s.gprs) = held.right.left;
                 let rsp: (read_gpr(Rsp, s.gprs) = stack.at(d)) = trans(kept.left, rsp0);
-                let address: (stack_address(s.gprs, slot_offset(k)) = stack.at(i)) = stack.slot_address(d, k, s.gprs, rsp, { omega });
                 let room: (i + 8 <= stack.size) = { omega };
                 let word = values(64, id);
                 let read: (read_word(site.data, s.memory, stack.at(i)) = Some(word)) = held.right.right.right.right(k, { omega }, id, found);
-                Exists(i, ⟨address, ⟨room, Exists(word, ⟨read,
+                ⟨rsp, ⟨room, Exists(word, ⟨read,
                     ⟨⟨file.represents_write(values, s.gprs, register, Some(Held(id, Word)), word, held.left.left, refl), held.left.right⟩,
                      ⟨kept_trans(body_kept(saves), s0.gprs, s.gprs, write_gpr(register, word, s.gprs), kept, kept_write(body_kept(saves), register, word, s.gprs, apart)),
-                      held.right.right⟩⟩⟩)⟩⟩)
+                      held.right.right⟩⟩⟩)⟩⟩
             })⟩
 }
 
@@ -458,11 +454,11 @@ theorem frame_step_moves<M>(saves: Nat, site: Site<M>, laid: site.program.laid_o
     MayFrameMoves<M>(saves, site, stack, spans, values, d, n, s0, facts, prog, file, frame, frame_step(saves, n, prog, file, frame, k, register, load, rest)) {
     match inside_ok: (k + 1).leb(n) {
         False => trivial,
-        True => match small_ok: (k + 1).leb(16) {
+        True => match small_ok: (k + 1).leb(far_slots()) {
             False => trivial,
             True => {
                 let inside: (k + 1 <= n) = (k + 1).leb_sound(n, is_true_of_eq((k + 1).leb(n), inside_ok));
-                let small: (k + 1 <= 16) = (k + 1).leb_sound(16, is_true_of_eq((k + 1).leb(16), small_ok));
+                let small: (k + 1 <= far_slots()) = (k + 1).leb_sound(far_slots(), is_true_of_eq((k + 1).leb(far_slots()), small_ok));
                 match load {
                     False => match held_at: file.at(register) {
                         None => trivial,

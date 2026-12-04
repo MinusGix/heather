@@ -5,7 +5,7 @@ labels: [native,x86,machine-model]
 area: heather-in-heather
 milestone: [nh-procedures]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-04
 ---
 
 The stack model's word forms take a byte displacement
@@ -43,3 +43,4 @@ byte displacement's reach.
 ## Log
 
 - 2026-11-11: U5's step 5b built the frame, so this now has a measured payoff: every slot read and write is three instructions (two to form the address in RBX), and because RBX is written twice the proofs name the register file after an access instead of computing it ([[native-gprs-writes-not-canonical]]). With a `[rsp + disp32]` form a slot access writes no scratch register, `Target::rbx_gprs` and its lemmas go, and the start-up's zeroing and the argument moves shrink by two items a word.
+- 2026-12-04: The stack forms of the scope's first item are in (`StackStoreFar` / `StackLoadFar`, `StackForm::SpillFar` / `ReloadFar`, decoded with their round trip, `Asm::SpillFar` / `ReloadFar` and `Site::moves_spill_far` / `moves_reload_far`), used by the bytes level's and FunctionIR's frames past slot 16 ([[bytes-level-planner-limits]]). The program compiler's slot access (`Prog::word_to` through RBX) is not yet moved to them.

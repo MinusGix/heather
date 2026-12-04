@@ -84,10 +84,10 @@
 // `Program::plan_refusal`, and why the lowering refuses a plan by
 // `Program::refusal` (bytes_level_refusal.hthr).
 //
-// What the planner cannot do (issues/bytes-level-planner-limits.md): grow a
-// frame past eight slots, the call saves' and the frame slots' together
-// (`Routine::slot_cap`), which needs the disp32 stack forms. A loop whose
-// next words are a cycle of its state words closes through a spare
+// The frame grows to the routine's cap (`Routine::slot_cap`: eight slots,
+// or as many as its values where they reach 24), slots past 16 reached by
+// four-byte displacements (issues/bytes-level-planner-limits.md). A loop
+// whose next words are a cycle of its state words closes through a spare
 // register (`File::move_safe`), with no help from the planner.
 //
 // Liveness is by id: an id is read later where any construct still to be
@@ -706,7 +706,7 @@ fn Top::then(self st: Top, p: Plan) → Top { Top(st.places ++ p.places, p.file,
 
 // One frame move, by the lowering's own step.
 fn Top::move(self st: Top, saves, k: Nat, r: Gpr, load: Bool) → Option<Top> {
-    frame_step(saves, 16, Start, st.file, st.frame, k, r, load, []).map(λ (m: Moved) => Top(st.places ++ [Slot(k, r, load)], m.file, m.frame))
+    frame_step(saves, frame_slots_most(), Start, st.file, st.frame, k, r, load, []).map(λ (m: Moved) => Top(st.places ++ [Slot(k, r, load)], m.file, m.frame))
 }
 
 fn Top::spill(self st: Top, saves: Nat, keep: List<Nat>, live: Reads(), rest: List<Instr>) → Option<Top> {

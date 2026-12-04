@@ -123,6 +123,11 @@ fn mach_step(items: List<Named>, floor: Nat, m: Mach) → Next {
                 None => Over(Fault(m.pc, 4)),
                 Some(w) => m.regs(write_gpr(ld.destination, w, m.gprs), m.flags),
             },
+            SpillFar(st) => m.store(floor, stack_far_address(m.gprs, st.offset).toNat(), read_gpr(st.source, m.gprs), m.pc + 1),
+            ReloadFar(ld) => match cell_read(m.cells, stack_far_address(m.gprs, ld.offset).toNat()) {
+                None => Over(Fault(m.pc, 4)),
+                Some(w) => m.regs(write_gpr(ld.destination, w, m.gprs), m.flags),
+            },
             CallTo(target) => {
                 let at = push_address(m.gprs).toNat();
                 match m.store(floor, at, BitVec::ofNat(m.pc + 1), m.pc) {
