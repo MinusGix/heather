@@ -5,7 +5,7 @@ labels: [ownership,library,native]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-11-26
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 Three layers of the new design exist and are proved or being proved separately: the checker with its level-2 run (`lib/lang/ownership/`, `SafeAt`), the bytes level (`lib/native/bytes_level/`), and its lowering to x86-64 with the call contract. Nothing has gone through all of them. The seam between level 2 and the bytes level (§16's package 6: layout and `placement_sound`) has no statement yet, and it is the seam that says whether `SafeAt` concludes what the back half needs. This issue writes that statement and carries three programs through every layer by evaluation, before anything is proved over it. Design note §24; §15.5, §15.9, §17.3, §18.3 and §19 are what it builds from.
@@ -64,3 +64,4 @@ The composed theorem's type is written and checks with `placement_sound` as its 
 - 2026-12-02: [[placement-narrow-word-arithmetic]] closed: narrow (u8/u16/u32) add/sub/mul are placed (settled by two `Resize`s) with the three top theorems still axiom-free; the `u32` customers `add_into` and `sum_words` are placed, run and lowered. Bitwise and shift operations are [[ownership-bitwise-shift-prims]].
 - 2026-12-02: `heather compile-owned` (crates/cli/src/owned.rs, docs/native/owned-native-cli.md) takes an `owned fn` from the CLI through place, plan and `Program::lower_started` to a static ELF or a System V `.s`, kernel-checking a certificate (placed, lowered, the bytes, `lower_started_runs`, `lower_program_tracks`) first; crates/cli/tests/native_owned.rs runs the customer kernels natively. Residue: [[compile-owned-end-to-end-certificate]] (the composed `EndToEnd` once its premises are proved), [[owned-lifted-loop-words-past-eight]].
 - 2026-12-02: `owned fn` loops: [[owned-loop-conjunction-tests]] and [[owned-for-over-list]] built (tests of several comparisons as nested joins, `break`/`continue` in `while` and counted `for`, `for x in xs` over a read-lent list as a loop over an added index word); element reads shared ([[owned-reflector-let-sharing]], partly). Scanners and kernels in that style in `lib/_tests/lang/ownership/owned_surface_loops_tests.hthr`, each checked, placed, run and lowered.
+- 2026-12-04: The `compile-owned` certificate now states the composed `EndToEnd` unconditionally, at a lawful specification it builds per program (owned_spec.hthr, spec_world.hthr); [[compile-owned-end-to-end-certificate]] closed.

@@ -421,9 +421,14 @@ fn Checker(tys: Nat → Type) → Type<1> { Strs(tys) → (Nat → Sig) → (Nat
 
 fn Prog::measured(tys: Nat → Type, self p: Prog(tys), g: Nat) → Bool { match p.need(g) { Some(_) => True, None => False } }
 
-// Each function's pin: its meaning in the world is its body's, pointwise.
+// Each function's pin: its meaning in the world is its body's, at every
+// input its safety speaks of (coded arguments meeting its precondition).
+// Only there: a loop's `Jump` makes the pin a fixpoint, which a world built
+// by iterating the bodies meets where the recursion ends, and a
+// precondition may say that it does (`spec_world.hthr`).
 fn Prog::Pinned(tys: Nat → Type, p: Prog(tys)) → Type {
-    (g: Nat) → p.prim(g) = False → (ds: List<Dyn(tys)>) → p.w(g, ds) = (p.fns(g)).denote(tys, p.strs, p.w, g, ds)
+    (g: Nat) → p.prim(g) = False → (ds: List<Dyn(tys)>) → Dyn::Coded(tys, ds, (p.fns(g)).sig.params) → p.pres(g, ds) →
+        p.w(g, ds) = (p.fns(g)).denote(tys, p.strs, p.w, g, ds)
 }
 
 // A signature's full return codes (results then written parameters) read as
