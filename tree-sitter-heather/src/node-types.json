@@ -785,6 +785,10 @@
         "required": true,
         "types": [
           {
+            "type": "!=",
+            "named": false
+          },
+          {
             "type": "%",
             "named": false
           },
@@ -1784,6 +1788,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "!=",
+            "named": false
+          },
           {
             "type": "%",
             "named": false
@@ -3679,6 +3687,10 @@
         "required": true,
         "types": [
           {
+            "type": "!=",
+            "named": false
+          },
+          {
             "type": "%",
             "named": false
           },
@@ -5186,6 +5198,16 @@
       },
       "name": {
         "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "phase": {
+        "multiple": false,
         "required": false,
         "types": [
           {
@@ -8472,6 +8494,10 @@
   },
   {
     "type": "!",
+    "named": false
+  },
+  {
+    "type": "!=",
     "named": false
   },
   {

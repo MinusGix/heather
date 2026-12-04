@@ -1,0 +1,34 @@
+// Tactic-only imports (issues/tactic-only-imports.md): grind closes these
+// goals, and grind is no import of this module. `import grind for tactics;`
+// puts grind in the world the module is elaborated in and its names in scope
+// inside a `by` only; the proofs grind returns cite `logic`'s lemmas, so
+// they check in the module's own world, which its importers build on
+// (`tactic_import_client_tests` imports this module and does not see grind).
+import list;
+import tactic;
+import grind for tactics;
+
+theorem append_assoc4<A>(xs, ys, zs, ws: List<A>): ((xs ++ ys) ++ zs) ++ ws = xs ++ (ys ++ (zs ++ ws)) {
+    by grind_using(["List::append_assoc"], [])
+}
+
+theorem congr_both(f, g: Nat → Nat, a, b: Nat, hf: f = g, ha: a = b): f(a) = g(b) { by grind() }
+
+theorem succ_cancel(a, b: Nat, h: Succ(a) = Succ(b), k: Nat → Nat): k(a) = k(b) { by grind() }
+
+// A tactic-only name is unbound outside a `by`, qualified or not.
+// expect-error: unbound name `grind_defeq_budget`
+fn budget_outside() → Nat { grind_defeq_budget() }
+
+// expect-error: neither an imported module nor a type or function in scope
+theorem budget_qualified(): grind::grind_defeq_budget() = 256 { refl }
+
+// A proof that cites a declaration only the tactic-only import reaches is
+// refused at its `by`, naming the declaration: it would not check in this
+// module's world.
+fn cite_budget() → Tac<Expr> {
+    lookup("grind::grind_defeq_budget").bind(λ c => match c { Accepted(r) => pure(Global(r)), Refused(w) => fail(w, []) })
+}
+
+// expect-error: cites `grind::grind_defeq_budget`, which only a tactic-only import reaches
+fn budget_by_tactic() → Nat { by cite_budget() }

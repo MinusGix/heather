@@ -47,8 +47,8 @@ design is where a native closure would go.
 ## 2. The decisions
 
 1. **The graph is never trusted.** The tactic returns a proof term built from
-   `trans`, `sym`, `cong` and two lemmas of its own (`grind::congr`,
-   `grind::congr_fun`), and the kernel checks it at the `by` like any other
+   `trans`, `sym`, `cong` and two lemmas of `logic`'s (`logic::eq_congr`,
+   `logic::eq_congr_fun`), and the kernel checks it at the `by` like any other
    tactic's result.
 2. **Proofs are explanations.** Each merge of two classes records one edge:
    an equation given (a local or a hint, by its proof) or a congruence of two
@@ -789,7 +789,7 @@ A resolved near match is an instance like any other (premises proved at
 it, read from its `infer`red type), with one more edge: from the item's
 instance, found under the instance's side by the path from the pattern's
 root to the item, to the node it was compared with, justified by
-`grind::defn(x, y, refl)`, which the kernel checks by computation. The
+`logic::eq_defn(x, y, refl)`, which the kernel checks by computation. The
 edge carries the lemma's name, so `grind_report` names the lemma.
 Congruence does the rest: `a + isucc(OfNat(k))` and `a + OfNat(Succ(k))`
 meet once `isucc(OfNat(k))` and `OfNat(Succ(k))` do.
@@ -905,14 +905,17 @@ other one, each pair once (`CState.done`):
 A constructor value is what `View` calls `HCtor`: its constructor function
 (from `Ctors`) applied to its fields, so congruence and injectivity read the
 same nodes. `Nat` is the kernel's, not a declared inductive, so its
-successor is the graph's first atom, `grind::succ_fn`, keyed `KSucc` by the
+successor is the graph's first atom, `logic::eq_succ_fn`, keyed `KSucc` by the
 reference `Lookup("Succ")` answers; `Succ(n)` is that atom applied to `n`,
 lemma patterns read it the same way, and `Succ(x) = Succ(y)` gives `x = y`
-by `grind::succ_inj` (not `Inj`, which takes declared inductives apart).
+by `logic::eq_succ_inj` (not `Inj`, which takes declared inductives apart).
 
-The laws a proof cites are grind's own (`grind::exfalso`,
-`grind::elim_false`, `grind::succ_inj`): a law is resolved where the `by`
-is, and a module using grind need not import `nat` or `logic`'s names.
+The laws a proof cites are `logic`'s (`logic::eq_of_false`,
+`logic::false_elim`, `logic::eq_succ_inj`), named qualified: a law is
+resolved where the `by` is, a module using grind need not import `nat` or
+write `logic`'s names, and a module that imports grind for its tactics only
+checks the proof in a world without grind (issues/tactic-only-imports.md;
+until 2026-12-04 they were grind's own).
 
 ### 14.2 Goals
 
@@ -957,11 +960,11 @@ the graph as written proves nothing** (no lemmas, or no new instance) its
 head normal form is asked for (`Whnf`), and the round is run again:
 
 - a **constructor's value** (or a literal, or `Succ(n)`) is read as a node
-  joined to the side by `grind::defn` (`refl`: one by computation);
+  joined to the side by `logic::eq_defn` (`refl`: one by computation);
 - a **stuck form** (a `match` on a neutral scrutinee, or a form `View`
   names no further, as a codata observation's) is never a node: it is
   compared by `Defeq` with the stuck forms read before, and a side whose
-  form is one of theirs is joined to that side by `grind::defn` between the
+  form is one of theirs is joined to that side by `logic::eq_defn` between the
   two sides as written.
 
 Why lazily: reading every side's head normal form up front put

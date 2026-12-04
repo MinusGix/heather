@@ -756,3 +756,52 @@ fn a_module_that_misses_its_directives_is_not_published() {
     }
     let _ = std::fs::remove_dir_all(cache);
 }
+
+const TACTIC_HELPER: &str = "fn helper() -> Nat { 5 }\n";
+const TACTIC_HELPER_EDITED: &str = "fn helper() -> Nat { 6 }\nfn more() -> Nat { 7 }\n";
+const TACTIC_USER: &str = "import tactic_helper for tactics;\ntheorem one(): 1 = 1 { refl }\n";
+const TACTIC_CLIENT: &str = "import tactic_user;\ntheorem two(): one() = one() { refl }\n";
+
+/// A tactic-only import (`import m for tactics;`, issues/tactic-only-imports.md)
+/// widens the world its importer is elaborated in and nothing else: the
+/// importer's canonical world, which its image is over and its clients build
+/// on, and the client's, hold no tactic module. The importer's key still
+/// covers the tactic module, since another tactic may give another proof; its
+/// interface does not, so a client of it replays across an edit to the
+/// tactic module.
+#[test]
+fn a_tactic_only_import_is_in_no_world_but_its_importers_elaboration() {
+    let cache = temp("tactic-only");
+    let run = |helper: &str| {
+        let mut elab = Elaborator::with_prelude().unwrap();
+        let mut session = SemanticSession::new(Some(cache.clone()));
+        let mut replayed = Vec::new();
+        for m in [module("tactic_helper", helper), module("tactic_user", TACTIC_USER), module("tactic_client", TACTIC_CLIENT)] {
+            let out = session.check(&mut elab, &m, LintProfile::Default);
+            assert!(out.errors.is_empty(), "{}: {:?}", m.name, out.errors.iter().map(|e| e.to_string()).collect::<Vec<_>>());
+            replayed.push(out.replayed);
+        }
+        assert_eq!(session.world_of("tactic_user").unwrap(), Vec::<String>::new());
+        assert_eq!(session.world_of("tactic_client").unwrap(), ["tactic_user"]);
+        replayed
+    };
+    assert_eq!(run(TACTIC_HELPER), [false, false, false]);
+    assert_eq!(run(TACTIC_HELPER), [true, true, true]);
+    // The tactic module changed: its importer is elaborated again, and its
+    // client, whose world does not hold it, replays.
+    assert_eq!(run(TACTIC_HELPER_EDITED), [false, false, true]);
+
+    // Outside a `by`, a tactic-only import's names are unbound.
+    let mut elab = Elaborator::with_prelude().unwrap();
+    let mut session = SemanticSession::new(None);
+    assert!(session.check(&mut elab, &module("tactic_helper", TACTIC_HELPER), LintProfile::Default).errors.is_empty());
+    let out = session.check(
+        &mut elab,
+        &module("tactic_user", "import tactic_helper for tactics;\nfn uses() -> Nat { helper() }\n"),
+        LintProfile::Default,
+    );
+    let errors: Vec<String> = out.errors.iter().map(|e| e.to_string()).collect();
+    assert!(errors.iter().any(|e| e.contains("unbound name `helper`")), "{errors:?}");
+
+    let _ = std::fs::remove_dir_all(cache);
+}
