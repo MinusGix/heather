@@ -226,8 +226,11 @@ fn ends_run(cs: List<Char>) → Bool {
     }
 }
 
-// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop.
-fn is_lifted_loop_name(gn: String) → Bool { count_code(gn.chars, 35).same(1) && ends_run(gn.chars) }
+// `f#run` / `f#loop2_run`: a name the elaborator minted for a lifted loop,
+// and `f#run#run` for a loop lifted inside one (its buffers written back to
+// the outer loop's holders as any loop's are:
+// issues/owned-nested-loop-mut-buffer.md).
+fn is_lifted_loop_name(gn: String) → Bool { !count_code(gn.chars, 35).same(0) && ends_run(gn.chars) }
 
 fn digit_str(d: Nat) → String {
     match d {
@@ -3324,7 +3327,24 @@ record OpenedFn {
     tbl: List<TypeEntry>,
 }
 
-fn open_params(ms: List<tactic::ParamMode>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
+// A lifted loop's fact parameters (`__invN_k: ∥P∥`, its invariant's, and
+// `__freeN_k`, the facts it keeps: `crates/elab/src/loops.rs`, after its
+// state): squashed proofs, with no run-time content. The reflected loop
+// takes none (issues/owned-loop-invariant-facts.md), as the `Loop`
+// combinator's state carries its facts in no word; they stay parameters of
+// the Heather function, which proofs read. They are its last parameters,
+// so a call's or a pass's arguments past the reflected ones are theirs and
+// are not read (`args.take(sig.params.len())`, `as_self_call_args`).
+fn is_fact_param(name: String) → Bool { chars_prefix("__inv".chars, name.chars) || chars_prefix("__free".chars, name.chars) }
+
+fn fact_params(g: GlobalRef) → Tac<List<Bool>> {
+    let cn <- param_names(g);
+    match cn { Refused(_) => pure(Nil), Accepted(ns) => pure(ns.map(is_fact_param)) }
+}
+
+// Peel parameters in lockstep with `ParamMode`s; a fact parameter (`facts`,
+// by position) whose type has no layout is opened and not reflected.
+fn open_params_erasing(ms: List<tactic::ParamMode>, facts: List<Bool>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
     match ms {
         Nil => pure(OpenedFn(rev_acc(ps, Nil), rev_acc(bs, Nil), h, tbl)),
         Cons(m, mrest) => {
@@ -3334,16 +3354,23 @@ fn open_params(ms: List<tactic::ParamMode>, h: Handle, ps: List<body::Param>, bs
                 Accepted(op) => {
                     let oi <- intern_ty(8, tbl, op.local.ty);
                     match oi {
-                        Some(it) => open_params(mrest, op.body,
+                        Some(it) => open_params_erasing(mrest, facts.drop(1), op.body,
                             Cons(body::Param(it.shape, pmode_of(it.tbl, it.shape, m)), ps),
                             Cons(BLocal(Some(op.local.ref.id), it.shape), bs),
                             it.tbl),
-                        None => fail("`owned`: parameter " ++ nat_key(1 + ps.len()) ++ " has an unsupported type (words, `List<T>`, and records of them are reflected)", []),
+                        None => match facts.nth(0).unwrap_or(False) {
+                            True => open_params_erasing(mrest, facts.drop(1), op.body, ps, bs, tbl),
+                            False => fail("`owned`: parameter " ++ nat_key(1 + ps.len()) ++ " has an unsupported type (words, `List<T>`, and records of them are reflected)", []),
+                        },
                     }
                 },
             }
         },
     }
+}
+
+fn open_params(ms: List<tactic::ParamMode>, h: Handle, ps: List<body::Param>, bs: List<BLocal>, tbl: List<TypeEntry>) → Tac<OpenedFn> {
+    open_params_erasing(ms, Nil, h, ps, bs, tbl)
 }
 
 // Open either a `decreases` step (`<name>::body` = `λ k g x… h => …`) or a plain
@@ -3370,7 +3397,8 @@ fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>, tbl: Lis
                             match og {
                                 Refused(why) => fail("`owned`: step recursion: " ++ why, []),
                                 Accepted(o2) => {
-                                    let ofn <- open_params(ms, o2.body, Nil, Nil, tbl);
+                                    let facts <- fact_params(g);
+                                    let ofn <- open_params_erasing(ms, facts, o2.body, Nil, Nil, tbl);
                                     let oh <- open(ofn.body, "h");
                                     match oh {
                                         Refused(why) => fail("`owned`: step measure proof: " ++ why, []),
@@ -3388,7 +3416,8 @@ fn open_target(name: String, g: GlobalRef, ms: List<tactic::ParamMode>, tbl: Lis
             match cb {
                 Refused(why) => fail("`owned`: body `" ++ name ++ "` failed: " ++ why, []),
                 Accepted(bh) => {
-                    let ofn <- open_params(ms, bh, Nil, Nil, tbl);
+                    let facts <- fact_params(g);
+                    let ofn <- open_params_erasing(ms, facts, bh, Nil, Nil, tbl);
                     pure(OpenedTarget(ofn, ofn.body, None))
                 },
             }

@@ -16,8 +16,8 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 ## Sub-issues
 
 ### Immediate bugs & diagnostics (from the 2026-12-04 stress test)
-- [[owned-nested-loop-mut-buffer]] — mutating `&mut List<T>` in an inner loop leaves it as a read-only view in the outer loop (`sort_u64`).
-- [[place-structured-diagnostics]] — silent `place_program` refusal on `lex_tokens`; replace/augment the separate `place_why` guesser with structured failure context directly from `place`.
+- [[owned-nested-loop-mut-buffer]] — mutating `&mut List<T>` in an inner loop leaves it as a read-only view in the outer loop (`sort_u64`). Closed 2026-12-04.
+- [[place-structured-diagnostics]] — silent `place_program` refusal on `lex_tokens`; replace/augment the separate `place_why` guesser with structured failure context directly from `place`. Closed 2026-12-04 (`place_diag`).
 
 ### Compiler & surface "magick"
 - [[loop-auto-decreases-and-monotonicity]] — infer common `decreases` clauses and auto-publish inner-loop monotonicity/bounds (`i_start <= i_end <= n`) so nested scanners don't need fuel counters.

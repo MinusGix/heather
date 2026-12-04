@@ -1,6 +1,6 @@
 ---
 title: owned fn: a while loop's invariant clause is refused (its squashed fact is a lifted-loop parameter the reflector does not take)
-status: open
+status: closed
 labels: [ownership,loops,proofs]
 area: heather-in-heather
 milestone: [nh-ownership,lang-proof-modularity]
@@ -27,3 +27,7 @@ Why it matters: without it a behavioral proof states the loop invariant as premi
 
 ## Done when
 `while … invariant P decreases m` in an `owned fn` checks, places and compiles with `compile-owned` (the fact erased from the reflected loop), and a probe in `lib/_tests/lang/ownership/` reads the invariant at the loop's exit.
+
+## Log
+
+- 2026-12-04: Fixed: the reflector opens a lifted loop's squashed fact parameters (`__invN_k`, `__freeN_k`) and erases them (`open_params_erasing` in lib/lang/ownership/owned.hthr); calls drop the trailing fact arguments. `count_up` (`while i < n invariant i <= n`) and `fill_to` (invariant beside a written buffer) check, place, run and lower; `count_up_run_ends` reads the invariant at the loop's exit (`Squash::recover`) to prove `count_up(n) = n` (lib/_tests/lang/ownership/owned_nested_loops_tests.hthr). `compile-owned` compiles and runs count_up natively (examples/owned-native/nested.hthr).

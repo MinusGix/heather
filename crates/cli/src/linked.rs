@@ -481,12 +481,12 @@ pub struct OwnedExport {
 /// `REFUSAL_IMPORTS` of `crates/cli/src/owned.rs`, which reads them from
 /// here): a change to any of their closures is a change to the export, so
 /// `scripts/linked` keys its memo on them (`--owned-rows`).
-pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "placement", "bytes_memory", "bytes_level",
-    "bytes_level_routines", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
+pub const OWNED_IMPORTS: &[&str] = &["bool", "nat", "option", "list", "bitvec", "shape", "owned", "place_why", "place_diag", "placement", "bytes_memory", "bytes_level",
+    "bytes_level_routines", "bytes_level_scope", "bytes_level_scope_staged", "bytes_level_plan", "bytes_level_start", "bytes_level_lower", "bytes_level_staged", "bytes_level_frame", "function_ir", "function_ir_operation", "function_ir_lower", "function_ir_lower_calls",
     "function_ir_lower_structured", "x86_64_asm", "x86_64_asm_runs", "x86_64_asm_table", "x86_64_fetch",
     "x86_64_data_read", "x86_64_stack", "x86_64_memory_contract", "x86_64_call_contract"];
 pub const OWNED_CERT_IMPORTS: &[&str] = &["logic", "pair", "span_set", "store", "atom", "steps", "body", "level2", "run", "verdict", "checker",
-    "bytes_level_scope", "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
+    "x86_64", "linux_world", "placement_seam", "placement_top", "placement_sound", "spec_world", "owned_spec"];
 pub const OWNED_REFUSAL_IMPORTS: &[&str] = &["utf8", "function_ir_refusal", "bytes_level_refusal"];
 
 /// The rows of `OWNED.tsv`: `<module>\t<function>`, the function an `owned

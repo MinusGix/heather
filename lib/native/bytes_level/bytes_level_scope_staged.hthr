@@ -1,0 +1,42 @@
+// A routine's scope (`Routine::scope`, `Body::fresh`) stated a node at a
+// time, as `bytes_level_staged` states its emission: `heather
+// compile-owned` (crates/cli/src/owned/staged.rs) proves each leaf's
+// `fresh` by `refl` at the literal ids the nodes before it left, and joins
+// them by the lemmas here up to the routine's scope. One `refl` over the
+// whole walk checks every id against every earlier one in one declaration,
+// out of fuel for a routine of a few hundred ids (a lexer's loop with two
+// inner loops inlined: issues/place-structured-diagnostics.md).
+//
+// Each lemma is an equation about `Body::fresh` read off its definition;
+// every literal a tool writes is checked against them by the kernel.
+import bytes_level;
+import bytes_level_lower;
+import bytes_level_scope;
+import bytes_level_routines;
+import list;
+import logic;
+import nat;
+import option;
+import solver_push_inv;
+
+theorem Body::fresh_seq_of(first, rest: Body, used, mid: List<Nat>, here: first.fresh(used) = Some(mid), out: Option<List<Nat>>,
+    after: rest.fresh(mid) = out): Body::Seq(first, rest).fresh(used) = out {
+    by cs_grind()
+}
+
+theorem Body::fresh_branch_of(condition: Nat, yes, no: Body, used, after_yes, after_no: List<Nat>, left: yes.fresh(used) = Some(after_yes),
+    right: no.fresh(used) = Some(after_no), out: Option<List<Nat>>, joined: Some(join_ids(after_yes, after_no, used)) = out):
+    Body::Branch(condition, yes, no).fresh(used) = out {
+    by cs_grind()
+}
+
+theorem Body::fresh_loop_of(inputs, parameters: List<Typed>, inner: Body, exit: Nat, next, outputs: List<Typed>, used, start, inside: List<Nat>,
+    opened: fresh_ids([], typed_ids(parameters)) = Some(start), pass: inner.fresh(start) = Some(inside), out: Option<List<Nat>>,
+    closed: fresh_ids(inside ++ used, typed_ids(outputs)) = out): Body::Loop(inputs, parameters, inner, exit, next, outputs).fresh(used) = out {
+    by cs_grind()
+}
+
+theorem Routine::scope_of(self r: Routine, start: List<Nat>, opened: fresh_ids([], typed_ids(r.parameters)) = Some(start), out: Option<List<Nat>>,
+    body: r.body.fresh(start) = out): r.scope() = out {
+    by cs_grind()
+}

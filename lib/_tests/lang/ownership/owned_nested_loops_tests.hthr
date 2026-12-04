@@ -1,0 +1,142 @@
+// `owned fn` loops the reflector once refused (lib/lang/ownership/owned.hthr):
+//
+// - a loop inside another's pass that writes an `&mut` buffer, which the
+//   outer pass writes again after it (in-place insertion sort,
+//   issues/owned-nested-loop-mut-buffer.md): the inner loop (`f#run#run`)
+//   is a loop of the program, its buffer written back to the outer loop's
+//   holder, not a call answering a record (which placement could not
+//   place: issues/place-structured-diagnostics.md);
+// - a `while … invariant P` (issues/owned-loop-invariant-facts.md): the
+//   invariant's squashed fact is a parameter of the lifted loop, which the
+//   reflected loop does not take (it has no run-time content); proofs read
+//   it as a parameter of `f::run`, at the loop's exit.
+//
+// Each is reflected, checked, placed and run on `bytes_level::run`;
+// crates/cli/tests/native_owned.rs compiles and runs them natively
+// (examples/owned-native/nested.hthr).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import loop;
+import tactics;
+import solver_push_inv;
+import owned;
+import bytes_memory;
+import bytes_level;
+import bytes_level_routines;
+import bytes_level_plan;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir_lower;
+import x86_64;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: a program's bytes-level run, and its lowering.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn runs(ds: List<owned::TypeDesc>, fs: List<body::Func>, fuel: Nat, args: List<x86_64_call_contract::Value>,
+        blocks: List<List<u8>>) → Option<x86_64_call_contract::Answer> {
+    let r: x86_64_call_contract::Ran<x86_64_call_contract::Answer> =
+        bytes_level::run(owned::place_program(ds, fs).unwrap_or(Program(Nil)), Blocks(λ _ => True), fuel, 0, args,
+            x86_64_memory_contract::Heap(blocks, Nil, Nil), io0());
+    match r { Done(a) => Some(a), Exited(_, _) => None, Going(_) => None, Stuck(_) => None }
+}
+
+fn answers(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<x86_64_call_contract::Value>> {
+    runs(ds, fs, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.words)
+}
+
+fn wrote(ds: List<owned::TypeDesc>, fs: List<body::Func>, args: List<x86_64_call_contract::Value>, blocks: List<List<u8>>) → Option<List<List<u8>>> {
+    runs(ds, fs, 64, args, blocks).map(λ (a: x86_64_call_contract::Answer) => a.heap.blocks)
+}
+
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+fn word(n: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Word(BitVec::ofNat(n)) }
+
+fn block(k: Nat) → x86_64_call_contract::Value { x86_64_call_contract::Ref(Loc(k, 0)) }
+
+// ---------------------------------------------------------------------------
+// 1. A buffer written in an inner loop, then by the outer pass after it.
+
+// In-place insertion sort: the inner loop shifts the larger elements up,
+// and the outer pass stores the key where the shift stopped.
+owned fn sort_u64(xs: &mut List<u64>, n: u64) {
+    let mut i: u64 = 1;
+    while i < n decreases (n - i).toNat() {
+        let key = xs.nth(i.toNat()).unwrap_or(0);
+        let mut j: u64 = i;
+        while 0 < j decreases j.toNat() {
+            let prev = xs.nth((j - 1).toNat()).unwrap_or(0);
+            if prev <= key { break; }
+            xs[j.toNat()] := prev;
+            j := j - 1;
+        }
+        xs[j.toNat()] := key;
+        i := i + 1;
+    }
+}
+
+theorem sort_u64_src(): sort_u64([5, 3, 9, 1], 4).after = [1, 3, 5, 9] { refl }
+// The function, its loop, and the loop inside it: three functions, checked
+// and placed together.
+theorem sort_u64_closure(): sort_u64::program.len() = 3 { refl }
+theorem sort_u64_checked(): owned::check_prog_ok(sort_u64::schema, sort_u64::program, [True, True, True]) = True { sort_u64::checked }
+theorem sort_u64_placed(): owned::place_prog_ok(sort_u64::schema, sort_u64::program) = True { sort_u64::placed }
+theorem sort_u64_wrote(): wrote(sort_u64::schema, sort_u64::program, [block(0), word(3), word(3)],
+    [[7, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]]) =
+    Some([[2, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0]]) { refl }
+
+// The outer loop on its own (`owned fn sort_u64::run`, published as each
+// lifted loop is): its buffer parameter is written, as its state.
+theorem sort_u64_run_placed(): owned::place_prog_ok(sort_u64::run::schema, sort_u64::run::program) = True { sort_u64::run::placed }
+
+// ---------------------------------------------------------------------------
+// 2. A loop's invariant: erased from the reflected loop, read by proofs.
+
+owned fn count_up(n: u64) → u64 {
+    let mut i: u64 = 0;
+    while i < n invariant i <= n decreases (n - i).toNat() { i := i + 1; }
+    i
+}
+
+theorem count_up_src(): count_up(5) = 5 { refl }
+// The loop takes `n` and `i`, not the fact.
+theorem count_up_loop_params(): (count_up::program.nth(1).map(λ (f: body::Func) => f.sig.params.len())).unwrap_or(0) = 2 { refl }
+theorem count_up_placed(): owned::place_prog_ok(count_up::schema, count_up::program) = True { count_up::placed }
+theorem count_up_runs(): answers(count_up::schema, count_up::program, [word(6)], Nil) = Some([word(6)]) { refl }
+theorem count_up_lowers(): lowers(count_up::schema, count_up::program) = True { refl }
+
+// The invariant read at the loop's exit: where the test fails, `i <= n`
+// (the fact the loop is given) and `!(i < n)` leave `i = n`.
+theorem count_up_run_ends(n, i: u64, held: ∥i <= n∥): count_up::run(n, i, held) = n {
+    induct count_up::run(n, i, held) {
+        True => ih,
+        // The fact recovered from its squash (`bv_omega` reads no squashed
+        // premise: issues/word-guard-proof-gaps.md).
+        False => { let le: i <= n = Squash::recover(held); bv_omega },
+    }
+}
+
+theorem count_up_is_n(n: u64): count_up(n) = n { count_up_run_ends(n, 0, bv_omega) }
+
+// An invariant beside a buffer the loop writes: the buffer is the loop's
+// `&mut` state, the fact erased.
+owned fn fill_to(buf: &mut List<u8>, n: u64, v: u8) {
+    let mut i: u64 = 0;
+    while i < n invariant i <= n decreases (n - i).toNat() {
+        buf[i.toNat()] := v;
+        i := i + 1;
+    }
+}
+
+theorem fill_to_src(): fill_to([0, 0, 0], 2, 7).after = [7, 7, 0] { refl }
+theorem fill_to_placed(): owned::place_prog_ok(fill_to::schema, fill_to::program) = True { fill_to::placed }
+theorem fill_to_wrote(): wrote(fill_to::schema, fill_to::program, [block(0), word(3), word(2), word(7)], [[0, 0, 0]]) = Some([[7, 7, 0]]) { refl }
