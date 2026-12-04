@@ -92,6 +92,10 @@ Hub issue: `[[owned-ergonomics-and-magick]]`.
    (`[[owned-surface-ergonomics]]`) — `else if`, `+=`/`-=`, byte char literals
    (`b'a'`), boolean `==`/`!=`/`<`/`<=` on words (retiring `.eq_bit` and
    `(0: u64).unsigned_lt_bit(n)` noise), plus `continue` / early `return`.
+   **Landed 2026-12-04**: `a == b` on the relation rung, relations decided in
+   any `Bool` position, `+= -= *= |= &= ⊕=`; `filters.hthr`/`kernels.hthr`
+   rewritten without `.eq_bit`. Left: ASCII `!=` (`[[bang-eq-ascii-ne]]`),
+   `return` inside an owned loop (`[[owned-return-inside-loops]]`).
 
 ### Tier 3 — Richer Programs (Toward Lexer, E-Graph, Compiler Passes, Real Tools)
 6. **Dynamic allocation & growable collections** (`[[owned-io-fresh-buffers]]`,

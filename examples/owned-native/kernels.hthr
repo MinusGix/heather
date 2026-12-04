@@ -16,13 +16,13 @@ import owned;
 // loop test of several comparisons under `&&`.
 owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
-    while i < n && 97 <= text.nth(i.toNat()).unwrap_or(0) && text.nth(i.toNat()).unwrap_or(0) <= 122 decreases (n - i).toNat() {
-        i := i + 1;
+    while i < n && b'a' <= text.nth(i.toNat()).unwrap_or(0) && text.nth(i.toNat()).unwrap_or(0) <= b'z' decreases (n - i).toNat() {
+        i += 1;
     }
     i
 }
 
-fn is_lower(b: u8) → Bool { 97 <= b && b <= 122 }
+fn is_lower(b: u8) → Bool { b'a' <= b && b <= b'z' }
 
 // The same scanner leaving through `break`, its test a `Bool` helper under `!`.
 owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
@@ -30,7 +30,7 @@ owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
     while i < n decreases (n - i).toNat() {
         let b = text.nth(i.toNat()).unwrap_or(0);
         if !is_lower(b) { break; }
-        i := i + 1;
+        i += 1;
     }
     i
 }
@@ -43,10 +43,10 @@ owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
 owned fn scan(text: List<u8>, n, i: u64) → (kind: u64, next: u64) {
     if i < n {
         let b = text.nth(i.toNat()).unwrap_or(0);
-        if 97 <= b && b <= 122 {
+        if b'a' <= b && b <= b'z' {
             let mut j: u64 = i;
-            while j < n && 97 <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= 122 decreases (n - j).toNat() {
-                j := j + 1;
+            while j < n && b'a' <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= b'z' decreases (n - j).toNat() {
+                j += 1;
             }
             (1, j)
         } else {
@@ -69,7 +69,7 @@ owned fn lower_prefix(text: List<u8>) → u64 {
     let mut k: u64 = 0;
     for b in text {
         if !is_lower(b) { break; }
-        k := k + 1;
+        k += 1;
     }
     k
 }
@@ -78,7 +78,7 @@ owned fn lower_prefix(text: List<u8>) → u64 {
 owned fn sum64(xs: List<u64>) → u64 {
     let mut acc: u64 = 0;
     for x in xs {
-        acc := acc + x;
+        acc += x;
     }
     acc
 }
@@ -111,8 +111,8 @@ owned fn add_into64(dst: &mut List<u64>, src: List<u64>, n: u64) {
 // Tabs to spaces, in place.
 owned fn untab(buf: &mut List<u8>, n: u64) {
     for i in 0..n {
-        if buf.nth(i.toNat()).unwrap_or(0) = 9 {
-            buf[i.toNat()] := 32;
+        if buf.nth(i.toNat()).unwrap_or(0) == b'\t' {
+            buf[i.toNat()] := b' ';
         }
     }
 }
@@ -122,8 +122,8 @@ owned fn w_sum(n: u64) → u64 {
     let mut i: u64 = 0;
     let mut acc: u64 = 0;
     while i < n decreases (n - i).toNat() {
-        acc := acc + i;
-        i := i + 1;
+        acc += i;
+        i += 1;
     }
     acc
 }
@@ -131,7 +131,7 @@ owned fn w_sum(n: u64) → u64 {
 // `n + (n - 1) + … + 1`, by non-tail recursion: its calls are guarded
 // against the stack's floor.
 owned fn sum_down(n: u64) → u64 decreases n.toNat() {
-    if (0: u64).unsigned_lt_bit(n) {
+    if 0 < n {
         n + sum_down(n - 1)
     } else {
         0
@@ -140,7 +140,7 @@ owned fn sum_down(n: u64) → u64 decreases n.toNat() {
 
 // `dst[i..n] := src[i..n]`, answering where it stopped.
 owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreases n.sub(i).toNat() {
-    if i.unsigned_lt_bit(n) {
+    if i < n {
         let b = src.nth(i.toNat()).unwrap_or(0);
         dst := dst.update(i.toNat(), λ _ => b);
         copy_span(&mut dst, src, n, i + 1)
@@ -154,7 +154,7 @@ owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreas
 owned fn sum_words(xs: List<u32>, n: u64) → u32 {
     let mut acc: u32 = 0;
     for i in 0..n {
-        acc := acc + xs.nth(i.toNat()).unwrap_or(0);
+        acc += xs.nth(i.toNat()).unwrap_or(0);
     }
     acc
 }
@@ -220,7 +220,7 @@ owned fn mix4(xs: List<u64>, n: u64) → u64 {
         b := nb;
         c := nc;
         d := nd;
-        i := i + 1;
+        i += 1;
     }
     a.bxor(b).bxor(c).bxor(d)
 }
@@ -303,8 +303,8 @@ owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
 // names the two before it).
 owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) {
     let mut i: u64 = start;
-    while i < n && !(line.nth(i.toNat()).unwrap_or(0) = 44) decreases (n - i).toNat() {
-        i := i + 1;
+    while i < n && line.nth(i.toNat()).unwrap_or(0) ≠ b',' decreases (n - i).toNat() {
+        i += 1;
     }
     (start, i, line[start.toNat()..i.toNat()])
 }
