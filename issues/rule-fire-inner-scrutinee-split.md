@@ -8,26 +8,37 @@ created: 2026-12-04
 updated: 2026-12-04
 ---
 
-`rule_fire` (lib/std/tactic/solver_rules.hthr) rewrites a goal by a registered
-`Rewrite` rule under `match`es, but the rewritten goal usually still needs a
-case split on the operation's *inner* scrutinee. Example: after
-`Heap::take_renames` rewrites `renamed.load_ref(loc.rename(r))` to
-`match m.take(loc, 8).map(rename) { None => None, Some(p) => p.referent() }`,
-the proof needs `cases(m.take(loc, 8))` on both sides; `adt_invert`'s
-`goal_blocker` instead picks the right side's outer call
-(`m.load_ref(loc).map(…)` peeks only through combinators, stopping at
-`m.load_ref(loc)`), splits the wrong expression, and the run exhausts the
-10 000-request tactic budget.
+The native core (`crates/elab/src/blackboard.rs`, `Congruence`) now rewrites
+a scrutinee whose class has a constructor before it splits anything, and when
+it must split prefers a scrutinee both sides of an equation share (after a
+one-step unfolding, by class, or one side's class mentioning the other's
+term). Triggered `FrameRule` / `EMatch` / `Rewrite` rule lemmas are handed to
+it, and `rl_premise` falls back to it. With that, `Heap::take_renames`
+(lib/native/bytes_level/bytes_memory.hthr) closes by `cs_grind()`.
 
-Effect: `Heap::take_renames`, `Heap::load_ref_renames`, `Heap::copy_renames`
-(lib/native/bytes_level/bytes_memory.hthr) keep their term proofs, while
-`read_bytes_renames` / `load_renames` close by `cs_grind()`.
+Still open:
 
-Directions:
-- prefer a blocker scrutinee that occurs on *both* sides of an equation goal
-  (after unfolding each side's head a step), so both sides reduce together;
-- or have `rule_fire` propose `SSplit` on the scrutinee its rewrite exposed.
+- `Heap::load_ref_renames`, `Heap::copy_renames` keep their term proofs. With
+  `by cs_grind()` the core splits `fits(renamed, rename(loc, r), 8)` and the
+  `Some` branch `referent(piece(renamed, …)) = match referent(piece(m, …)) {…}`
+  does not close: it needs `Piece::rename_referent` instantiated at a
+  `piece(m, …).rename(r)` node the graph never spells (`take_renames` relates
+  `take`s, not the `piece`s inside them). The search then thrashes through
+  `referent`'s well-founded encoding and runs past 400 CPU-s. A direction:
+  split `m.take(loc, 8)` (the scrutinee the `take_renames` rewrite exposes)
+  ahead of `fits`, or instantiate `Rewrite` rules at the scrutinee they
+  rewrite.
+- `env_lvl_set_same` / `env_lvl_set_other` / `env_ws_set_other` /
+  `renv_lvl_set_same` / `renv_lvl_set_other`
+  (lib/lang/ownership/sound_write.hthr) hit the 10 000-request budget. Even
+  the core with the lemmas named (`renv_lvl_of_var`, `renv_get_set_same`,
+  `renv_set_lens`, `cst_lvl_inv`) cannot prove `renv_lvl_of_var`'s premise
+  `len(set(…).locs) = s.nd`: `renv_set_lens` is an `∧` of two equations,
+  which the core's lemma instantiation does not read; and `inb` (a
+  `match x { Arg(i) => i < …, Loc(k) => k < … }` premise) needs a split on `x`
+  inside the premise, from `s.lvl(x) = Some(l)`.
+- `list_filter_map_back*` were not attempted.
 
-Related: a rule premise that is itself a `match` (`inb` of
-`env_get_set_same` in lib/lang/ownership/sound_write.hthr) is beyond
-`rl_premise`'s closers, which blocks `env_lvl_set_same` / `renv_lvl_set_same`.
+## Log
+
+- 2026-12-04: Core now rewrites before splitting and prefers shared scrutinees; take_renames converted. load_ref_renames/copy_renames and the sound_write lemmas still blocked (details above).

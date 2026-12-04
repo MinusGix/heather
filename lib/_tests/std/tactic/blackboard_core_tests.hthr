@@ -74,3 +74,61 @@ theorem core_before_hyp_split(p1, p2, p3, p4, p5: Nat → Bool, f: Nat → Nat, 
 {
     by cs_grind()
 }
+
+// Rewrite before split: every argument's class already has `True`, so the
+// core rewrites each outermost scrutinee in turn (`a`, then `b`, …) and
+// closes without a case split (`HEATHER_CC_TRACE=1` shows no `split`). It
+// used to split the innermost locals first and run out of its split budget.
+fn all_five_b(a, b, c, d, e: Bool) → Bool {
+    a && (b && (c && (d && e)))
+}
+
+theorem core_rewrite_before_split(a, b, c, d, e: Bool, ha: a = True, hb: b = True, hc: c = True, hd: d = True, he: e = True):
+    all_five_b(a, b, c, d, e) = True
+{
+    by congruence_with([], [])
+}
+
+// Boolean reflection inside the core (formerly `bool_reflect`'s job).
+theorem core_reflect_and(a, b: Bool, h: (a && b) = True): b = True {
+    by congruence_with([], [])
+}
+
+theorem core_reflect_not(b: Bool, h: !b = True): b = False {
+    by congruence_with([], [])
+}
+
+theorem core_reflect_same(x, y: Nat, h: x.same(y) = True): x = y {
+    by congruence_with([], [])
+}
+
+theorem core_reflect_leb(x, y, z: Nat, h1: x.leb(y) = True, h2: y.leb(z) = True): x <= z {
+    by congruence_with([], [])
+}
+
+// An undecided `Nat::same` in the goal is split on, each branch reflected.
+theorem core_decision_split(x, y: Nat, ne: ¬(x = y)): x.same(y) = False {
+    by congruence_with([], [])
+}
+
+// Left-inverse cancellation: a local law `back(there(b)) = b` makes
+// `there` injective in the graph.
+record Inv { there: Nat → Nat, back: Nat → Nat, back_there: (b: Nat) → back(there(b)) = b }
+
+theorem core_cancel(r: Inv, a, b: Nat, h: r.there(a) = r.there(b)): a = b {
+    by congruence_with([], [])
+}
+
+// Shared scrutinee: both sides match on `f(x)`, so splitting it reduces the
+// two sides together.
+fn zero_left(o: Option<Nat>) → Nat {
+    match o { None => 0, Some(v) => 0 + v }
+}
+
+fn plain(o: Option<Nat>) → Nat {
+    match o { None => 0, Some(v) => v }
+}
+
+theorem core_shared_scrutinee(f: Nat → Option<Nat>, x: Nat): zero_left(f(x)) = plain(f(x)) {
+    by congruence_with([], [])
+}

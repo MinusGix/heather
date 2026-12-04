@@ -127,8 +127,9 @@ struct Node {
     /// A constructor value: its type's reference, its constructor's number
     /// and its fields.
     ctor: Option<(u64, u64, Vec<NodeId>)>,
-    /// The global a call applies, by its name.
+    /// The global a call applies, by its name and reference.
     global: Option<String>,
+    global_ref: Option<u64>,
     /// Whether spelling it was tried.
     spelled: bool,
     /// Whether it was read into its parts.
@@ -154,6 +155,38 @@ struct Laws {
     rfl: u64,
     elim_false: u64,
     subst_l: Option<u64>,
+    /// `Bool`'s reference, and the reflection laws [`Engine::reflect_round`]
+    /// reads a decided connective or comparison by (each optional: a world
+    /// without `solver_bool` reflects nothing).
+    bool_ty: Option<u64>,
+    /// The connectives and comparisons, by reference.
+    not_fn: Option<u64>,
+    and_fn: Option<u64>,
+    or_fn: Option<u64>,
+    leb_fn: Option<u64>,
+    same_fn: Option<u64>,
+    not_true: Option<u64>,
+    not_false: Option<u64>,
+    and_left: Option<u64>,
+    and_right: Option<u64>,
+    or_left: Option<u64>,
+    or_right: Option<u64>,
+    le_of_leb: Option<u64>,
+    not_le_of_leb: Option<u64>,
+    same_sound: Option<u64>,
+    ne_of_same: Option<u64>,
+}
+
+/// A left-inverse law `∀x, G(F(x)) = x` (or `x = G(F(x))`) read off a local
+/// or a record's field (`r.back_there`), at the graph's scope: the law, and
+/// `F`'s head and leading arguments under the law's binder.
+#[derive(Clone)]
+struct CancelLaw {
+    proof: RExpr,
+    head: Term,
+    prefix: Vec<Term>,
+    /// `G`'s head, under the binder too.
+    outer: Term,
 }
 
 /// A contradiction: two constructors in a class, a disequality whose sides
@@ -181,6 +214,18 @@ struct Graph {
     instances: usize,
     /// The lemma instances added, by the node they were matched at.
     instanced: Vec<(usize, NodeId)>,
+    /// Facts for `omega` the reflection derived (`a ≤ b`, `¬(a ≤ b)`,
+    /// `a ≠ b`), beside the request's.
+    arith: Vec<RExpr>,
+    /// The connective and comparison nodes already reflected.
+    reflected: Vec<NodeId>,
+    /// The left-inverse laws read off the scope, and where each was tried.
+    cancel_laws: Vec<CancelLaw>,
+    cancelled: Vec<(usize, NodeId)>,
+    /// The nodes a cancellation added (`G(F(a))`): never read as another
+    /// spelling of their class's calls ([`Engine::variants`]), or the
+    /// variants would nest `G(F(G(F(…))))` without end.
+    cancel_made: Vec<NodeId>,
 }
 
 /// A shallow structural hash of a term: its form, a variable's index, and
@@ -217,6 +262,11 @@ impl Graph {
             clash: None,
             instances: 0,
             instanced: Vec::new(),
+            arith: Vec::new(),
+            reflected: Vec::new(),
+            cancel_laws: Vec::new(),
+            cancelled: Vec::new(),
+            cancel_made: Vec::new(),
         }
     }
 
@@ -308,6 +358,22 @@ impl Host<'_> {
             rfl: law(run, "tactic::rfl")?,
             elim_false: law(run, "grind::elim_false")?,
             subst_l: self.lookup_request(run, "blackboard::bb_subst_l").ok(),
+            bool_ty: self.lookup_request(run, "Bool").ok(),
+            not_fn: self.lookup_request(run, "Bool::not").ok(),
+            and_fn: self.lookup_request(run, "Bool::and").ok(),
+            or_fn: self.lookup_request(run, "Bool::or").ok(),
+            leb_fn: self.lookup_request(run, "Nat::leb").ok(),
+            same_fn: self.lookup_request(run, "Nat::same").ok(),
+            not_true: self.lookup_request(run, "solver_bool::br_not_true").ok(),
+            not_false: self.lookup_request(run, "solver_bool::br_not_false").ok(),
+            and_left: self.lookup_request(run, "solver_bool::br_and_left").ok(),
+            and_right: self.lookup_request(run, "solver_bool::br_and_right").ok(),
+            or_left: self.lookup_request(run, "solver_bool::br_or_left").ok(),
+            or_right: self.lookup_request(run, "solver_bool::br_or_right").ok(),
+            le_of_leb: self.lookup_request(run, "Nat::le_of_leb").ok(),
+            not_le_of_leb: self.lookup_request(run, "Nat::not_le_of_leb").ok(),
+            same_sound: self.lookup_request(run, "Nat::same_sound").ok(),
+            ne_of_same: self.lookup_request(run, "Nat::ne_of_same").ok(),
         };
         let mut engine = Engine {
             host: self,
@@ -369,6 +435,32 @@ fn ill(msg: impl Into<String>) -> Fault {
     Fault::Ill(msg.into())
 }
 
+/// Where an equation goal is stuck: the goal with the side unfolded to spell
+/// it, the chain of scrutinees from that `match` inwards
+/// ([`Engine::chain`]), and whether `blocker` found it.
+struct Site {
+    goal: u64,
+    chain: Vec<u64>,
+    /// Each scrutinee of `chain` unfolded until it spells the next one
+    /// (`None` where it already does: a field read's record).
+    unfolded: Vec<Option<u64>>,
+    blocker: bool,
+    left: bool,
+    /// The goal's sides: the stuck one as unfolded, and the other.
+    side: u64,
+    other: u64,
+}
+
+/// A connective or comparison [`Engine::reflect_round`] reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Not,
+    And,
+    Or,
+    Leb,
+    Same,
+}
+
 /// What a goal is, read off its view.
 enum GoalForm {
     Eq(u64, u64),
@@ -382,6 +474,21 @@ impl Engine<'_, '_> {
     // The driver
 
     /// Is `h` the empty type (`False`, the kernel's `Empty`)?
+    /// The connective or comparison the global `r` is.
+    fn op(&self, r: u64) -> Option<Op> {
+        let l = &self.laws;
+        [(l.not_fn, Op::Not), (l.and_fn, Op::And), (l.or_fn, Op::Or), (l.leb_fn, Op::Leb), (l.same_fn, Op::Same)]
+            .into_iter()
+            .find(|(f, _)| *f == Some(r))
+            .map(|(_, o)| o)
+    }
+
+    /// `Nat::leb` / `Nat::same`: a decision split as itself, not by
+    /// unfolding it to the `match` on a number it is.
+    fn is_decision(&self, r: u64) -> bool {
+        matches!(self.op(r), Some(Op::Leb | Op::Same))
+    }
+
     fn is_false(&self, run: &Run, h: u64) -> bool {
         match run.held(h) {
             Ok((_, Held::Type(t, _))) => match run.committed_ty(&t) {
@@ -427,6 +534,15 @@ impl Engine<'_, '_> {
             let body = self.solve(run, op.body, splits, rewrites)?;
             return Ok(RExpr::Lam(op.local.id, Box::new(body)));
         }
+        // A rewrite leaves `match C { … }` where the scrutinee was: each side
+        // reduced past such a `match` first, so it reads as the term it is.
+        if let GoalForm::Eq(l, r) = form {
+            let (l2, r2) = (self.settle(run, l), self.settle(run, r));
+            if (l2, r2) != (l, r) {
+                goal = self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(l2)), Box::new(RExpr::Hd(r2))))?;
+                form = GoalForm::Eq(l2, r2);
+            }
+        }
         let at = run.held(goal)?.0;
         trace!("solve {} (splits {splits}, rewrites {rewrites})", self.shown(run, goal));
         let mut g = Graph::new(at);
@@ -451,45 +567,40 @@ impl Engine<'_, '_> {
         if let Some(p) = self.arith(run, &g, goal, &form) {
             return Ok(p);
         }
-        // A `match` the goal is stuck on: its scrutinee rewritten to its
-        // class's constructor, or split.
+        // A `match` the goal is stuck on: its scrutinee (or one that one is
+        // stuck on in turn) rewritten to its class's constructor, and only
+        // where no rewrite applies, split.
         if let GoalForm::Eq(l, r) = form {
-            // What the sides' reduction is stuck on, found as `split_all`
-            // finds it.
-            for left in [true, false] {
-                let side = if left { l } else { r };
-                let Some(scrut) = self.blocker(run, at, side) else { continue };
-                trace!("blocked on {}", self.shown(run, scrut));
-                // The side unfolded until it spells the blocker, so a
-                // rewrite can abstract it.
-                let goal2 = match self.expose_to(run, at, side, scrut) {
-                    Some(s2) if s2 != side => {
-                        let (a, b) = if left { (s2, r) } else { (l, s2) };
-                        self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))?
-                    }
-                    _ => goal,
-                };
-                match self.unblock(run, &mut g, goal2, scrut, splits, rewrites) {
-                    Ok(p) => return Ok(p),
-                    Err(e) => {
-                        why = e.msg();
-                        trace!("unblock failed: {why}");
+            let sites = self.sites(run, at, goal, l, r)?;
+            // Phase 1: rewrites, the outermost `match` first. A scrutinee
+            // already in a constructor's class is decided without a split
+            // (`all_five(a, …) = True` beside `a = True`, …).
+            if rewrites > 0 && self.laws.subst_l.is_some() {
+                for site in &sites {
+                    match self.rewrite_chain(run, &mut g, site, splits, rewrites) {
+                        Ok(Some(p)) => return Ok(p),
+                        Ok(None) => {}
+                        Err(e) => {
+                            why = e.msg();
+                            trace!("rewrite failed: {why}");
+                        }
                     }
                 }
             }
-            for left in [true, false] {
-                let side = if left { l } else { r };
-                let Some((side2, scrut)) = self.expose_match(run, side) else { continue };
-                let goal2 = {
-                    let (a, b) = if left { (side2, r) } else { (l, side2) };
-                    self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))?
-                };
-                trace!("stuck on {} in {}", self.shown(run, scrut), self.shown(run, side2));
-                match self.unblock(run, &mut g, goal2, scrut, splits, rewrites) {
-                    Ok(p) => return Ok(p),
-                    Err(e) => {
-                        why = e.msg();
-                        trace!("unblock failed: {why}");
+            // Phase 2: a split, by preference on what both sides are stuck
+            // on, so they reduce together.
+            if splits == 0 {
+                if !sites.is_empty() {
+                    why = "congruence: split depth exhausted".into();
+                }
+            } else {
+                for (goal2, s) in self.split_candidates(run, &mut g, at, &sites, l, r) {
+                    match self.split_on(run, &mut g, goal2, s, splits, rewrites) {
+                        Ok(p) => return Ok(p),
+                        Err(e) => {
+                            why = e.msg();
+                            trace!("split failed: {why}");
+                        }
                     }
                 }
             }
@@ -498,76 +609,312 @@ impl Engine<'_, '_> {
         Err(ill(why))
     }
 
-    /// Unblock `goal` (whose sides are as `expose_match` left them), stuck
-    /// on `scrut`: rewrite it to its class's constructor, split it where it
-    /// is a local, or look into it for what it is stuck on.
-    fn unblock(&self, run: &mut Run, g: &mut Graph, goal: u64, scrut: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
+    /// The places the equation `goal` (`l = r`) is stuck, each a goal whose
+    /// side is unfolded to spell it and the chain of scrutinees from the
+    /// `match` there inwards: each side's outermost stuck `match`
+    /// (`expose_match`), then what each side's reduction is stuck on,
+    /// deepest first, as `split_all` finds it (`blocker`).
+    fn sites(&self, run: &mut Run, at: usize, goal: u64, l: u64, r: u64) -> Result<Vec<Site>, Fault> {
+        let mut out = Vec::new();
+        let eq = |run: &mut Run, left: bool, s2: u64| -> Result<u64, Fault> {
+            let (a, b) = if left { (s2, r) } else { (l, s2) };
+            self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))
+        };
+        for left in [true, false] {
+            let side = if left { l } else { r };
+            let Some((side2, scrut)) = self.expose_match(run, side) else { continue };
+            trace!("stuck on {} in {}", self.shown(run, scrut), self.shown(run, side2));
+            let goal2 = if side2 == side { goal } else { eq(run, left, side2)? };
+            let other = if left { r } else { l };
+            let (chain, unfolded) = self.chain(run, scrut);
+            out.push(Site { goal: goal2, chain, unfolded, blocker: false, left, side: side2, other });
+        }
+        for left in [true, false] {
+            let side = if left { l } else { r };
+            let Some(scrut) = self.blocker(run, at, side) else { continue };
+            trace!("blocked on {}", self.shown(run, scrut));
+            // The side unfolded until it spells the blocker, so a rewrite
+            // can abstract it.
+            let (goal2, side2) = match self.expose_to(run, at, side, scrut) {
+                Some(s2) if s2 != side => (eq(run, left, s2)?, s2),
+                _ => (goal, side),
+            };
+            let other = if left { r } else { l };
+            let (chain, unfolded) = self.chain(run, scrut);
+            out.push(Site { goal: goal2, chain, unfolded, blocker: true, left, side: side2, other });
+        }
+        Ok(out)
+    }
+
+    /// `scrut` and what it is stuck on in turn, outermost first: a field
+    /// read's record, a call's stuck scrutinee; ending at a local, a `Nat`
+    /// decision, or what does not unfold to a stuck `match`.
+    fn chain(&self, run: &mut Run, scrut: u64) -> (Vec<u64>, Vec<Option<u64>>) {
+        let mut out = Vec::new();
+        let mut unfolded = Vec::new();
         let mut scrut = scrut;
         for _ in 0..UNFOLD_FUEL {
-            if let Some(n) = self.node(run, g, scrut, READ_DEPTH) {
-                self.close_graph(run, g, false);
-                let root = g.find(n);
-                if let Some(c) = g.ctor_of[root]
-                    && g.nodes[n].ctor.is_none()
-                    && rewrites > 0
-                    && let Some(subst_l) = self.laws.subst_l
-                {
-                    let eq = self.explain_expr(run, g, n, c)?;
-                    let motive = self.host.abstract_request(run, goal, &RExpr::Hd(g.nodes[n].h))?;
-                    // A goal that does not spell the scrutinee is no
-                    // different after the rewrite.
-                    if !self.binds(run, motive) {
-                        return Err(ill("congruence: the goal does not spell what it is stuck on"));
-                    }
-                    let goal2 = self.host.as_type_request(run, &RExpr::App(Box::new(RExpr::Hd(motive)), Box::new(RExpr::Hd(g.nodes[c].h))))?;
-                    let sub = self.solve(run, goal2, splits, rewrites - 1)?;
-                    return Ok(apps(RExpr::Global(subst_l), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, RExpr::Hd(motive), eq, sub]));
-                }
-            }
-            match self.host.view_request(run, scrut)? {
-                HeadView::Local(_, args) if args.is_empty() => {
-                    if splits == 0 {
-                        return Err(ill("congruence: split depth exhausted"));
-                    }
-                    let Some(n) = self.node(run, g, scrut, 0) else { return Err(ill("congruence: graph full")) };
-                    let e = RExpr::Hd(g.nodes[n].h);
-                    // The hypotheses about the scrutinee go into the goal
-                    // first, so each branch reads them at its constructor.
-                    let reverted = self.dependents(run, g, n);
-                    let mut target = goal;
-                    for &x in reverted.iter().rev() {
-                        target = self.host.revert_request(run, target, &RExpr::Local(x))?;
-                    }
-                    trace!("split {} reverting {} hypotheses", self.shown(run, scrut), reverted.len());
-                    let mark = run.trail.len();
-                    let split = self.host.cases_request(run, &e, target, false)?;
-                    // A record's one branch is the goal again: its fields
-                    // were already the record's projections.
-                    if split.branches.len() < 2 {
-                        run.restore(mark);
-                        return Err(ill("congruence: the blocking local is a record, which a split does not unblock"));
-                    }
-                    let mut proofs = Vec::with_capacity(split.branches.len());
-                    for b in &split.branches {
-                        proofs.push(self.solve(run, b.goal, splits - 1, rewrites)?);
-                    }
-                    let closed = self.host.close_request(run, split.id, &proofs)?;
-                    return Ok(reverted.iter().fold(RExpr::Hd(closed), |f, &x| RExpr::App(Box::new(f), Box::new(RExpr::Local(x)))));
-                }
+            out.push(scrut);
+            match self.host.view_request(run, scrut) {
+                Ok(HeadView::Local(_, args)) if args.is_empty() => break,
                 // A field of a record a `match` is stuck on: the record.
-                HeadView::Field(r, _, _) => {
-                    scrut = r;
+                Ok(HeadView::Field(rec, _, _)) => {
+                    unfolded.push(None);
+                    scrut = rec;
                     continue;
                 }
+                Ok(HeadView::Global(gr, _, _)) if self.is_decision(gr) => break,
                 _ => {}
             }
-            // A call: what is it stuck on?
             match self.expose_match(run, scrut) {
-                Some((_, inner)) => scrut = inner,
+                Some((u, inner)) => {
+                    unfolded.push(Some(u));
+                    scrut = inner;
+                }
                 None => break,
             }
         }
-        Err(ill("congruence: no rewrite or split unblocks the goal"))
+        (out, unfolded)
+    }
+
+    /// Phase 1 at one site: the first scrutinee of `chain` whose class has
+    /// a constructor, rewritten to it (`bb_subst_l` at the abstracted goal).
+    /// `None` where no scrutinee's class has one.
+    fn rewrite_chain(&self, run: &mut Run, g: &mut Graph, site: &Site, splits: u32, rewrites: u32) -> Result<Option<RExpr>, Fault> {
+        let Some(subst_l) = self.laws.subst_l else { return Ok(None) };
+        // The goal spelling the scrutinee reached so far: each earlier one
+        // replaced by its unfolding, which spells the next (conversion
+        // relates them).
+        let mut goal = site.goal;
+        for (k, &scrut) in site.chain.iter().enumerate() {
+            let at_k = goal;
+            if let Some(Some(u)) = site.unfolded.get(k).copied() {
+                let mark = run.trail.len();
+                match self.host.abstract_request(run, at_k, &RExpr::Hd(scrut)) {
+                    Ok(m) if self.binds(run, m) => match self.host.as_type_request(run, &RExpr::App(Box::new(RExpr::Hd(m)), Box::new(RExpr::Hd(u))))
+                    {
+                        Ok(next) => goal = next,
+                        Err(_) => run.restore(mark),
+                    },
+                    _ => run.restore(mark),
+                }
+            }
+            let Some(n) = self.node(run, g, scrut, READ_DEPTH) else { continue };
+            // The lemmas too: a registered rewrite of the scrutinee
+            // (`renamed.fits(…) = m.fits(…)`) relates it to the other side's.
+            self.close_graph(run, g, true);
+            let Some(c) = g.ctor_of[g.find(n)] else { continue };
+            if g.nodes[n].ctor.is_some() {
+                continue;
+            }
+            let eq = self.explain_expr(run, g, n, c)?;
+            let mut motive = self.host.abstract_request(run, at_k, &RExpr::Hd(g.nodes[n].h))?;
+            // A scrutinee inside a call the site's side still spells
+            // (`m.fits(…)` inside `m.take(…)`): that side unfolded until it
+            // spells it.
+            if !self.binds(run, motive)
+                && let Some(s2) = self.expose_to(run, g.at, site.side, scrut)
+                && s2 != site.side
+            {
+                let (a, b) = if site.left { (s2, site.other) } else { (site.other, s2) };
+                let goal2 = self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(a)), Box::new(RExpr::Hd(b))))?;
+                motive = self.host.abstract_request(run, goal2, &RExpr::Hd(g.nodes[n].h))?;
+            }
+            // A goal that does not spell the scrutinee is no different
+            // after the rewrite.
+            if !self.binds(run, motive) {
+                trace!("the goal does not spell {}", self.shown(run, scrut));
+                continue;
+            }
+            trace!("rewrite {} to {}", self.shown(run, scrut), self.shown(run, g.nodes[c].h));
+            let goal2 = self.host.as_type_request(run, &RExpr::App(Box::new(RExpr::Hd(motive)), Box::new(RExpr::Hd(g.nodes[c].h))))?;
+            let sub = self.solve(run, goal2, splits, rewrites - 1)?;
+            return Ok(Some(apps(RExpr::Global(subst_l), vec![RExpr::Blank, RExpr::Blank, RExpr::Blank, RExpr::Hd(motive), eq, sub])));
+        }
+        Ok(None)
+    }
+
+    /// What phase 2 may split, best first, each with the goal to split it
+    /// in: a scrutinee both sides spell (each read as it is and one
+    /// unfolding on), so both reduce together
+    /// (issues/rule-fire-inner-scrutinee-split.md); an undecided `Nat::leb`
+    /// / `Nat::same` the goal mentions or is stuck on; then the local each
+    /// chain ends at, the blockers' first.
+    fn split_candidates(&self, run: &mut Run, g: &mut Graph, at: usize, sites: &[Site], l: u64, r: u64) -> Vec<(u64, u64)> {
+        let goal_of = |run: &mut Run, l: u64, r: u64| self.host.as_type_request(run, &RExpr::Equation(Box::new(RExpr::Hd(l)), Box::new(RExpr::Hd(r)))).ok();
+        let mut out: Vec<(u64, u64)> = Vec::new();
+        let mut seen: Vec<Rc<Term>> = Vec::new();
+        let mut push = |run: &mut Run, out: &mut Vec<(u64, u64)>, goal: u64, s: u64| {
+            let Some(t) = self.term_at(run, s, at) else { return };
+            if !seen.contains(&t) {
+                seen.push(t);
+                out.push((goal, s));
+            }
+        };
+        let undecided = |run: &mut Run, g: &mut Graph, s: u64| match self.node(run, g, s, 0) {
+            Some(n) => g.ctor_of[g.find(n)].is_none(),
+            None => true,
+        };
+        // Each side as written and one unfolding on.
+        let readings = |run: &mut Run, side: u64| -> Vec<Type> {
+            let mut out = Vec::new();
+            let step = self.host.unfold_request(run, side).ok().or_else(|| self.host.spell_request(run, &RExpr::Hd(side)).ok());
+            for h in std::iter::once(side).chain(step) {
+                if let Some(t) = self.term_at(run, h, at)
+                    && let Some((_, level)) = self.host.kernel_type(run, at, &t)
+                {
+                    out.push(Type::El { level, tm: t });
+                }
+            }
+            out
+        };
+        let (lr, rr) = (readings(run, l), readings(run, r));
+        for site in sites {
+            for &s in &site.chain {
+                let Some(t) = self.term_at(run, s, at) else { continue };
+                if lr.iter().any(|x| x.mentions_local(&t)) && rr.iter().any(|x| x.mentions_local(&t)) && undecided(run, g, s) {
+                    trace!("shared scrutinee {}", self.shown(run, s));
+                    push(run, &mut out, site.goal, s);
+                    break;
+                }
+            }
+        }
+        // Or one class: a scrutinee of each side's chain that the graph
+        // (a lemma instance, a hypothesis) makes equal. A split of one
+        // decides the other by its class.
+        let nodes_of = |run: &mut Run, g: &mut Graph, left: bool| -> Vec<(u64, u64, NodeId)> {
+            let mut out = Vec::new();
+            for site in sites.iter().filter(|s| s.left == left) {
+                for &s in &site.chain {
+                    if let Some(n) = self.node(run, g, s, 0) {
+                        out.push((site.goal, s, n));
+                    }
+                }
+            }
+            out
+        };
+        let (ls, rs) = (nodes_of(run, g, true), nodes_of(run, g, false));
+        for &(goal2, s, n) in &ls {
+            if g.ctor_of[g.find(n)].is_none() && rs.iter().any(|&(_, _, m)| g.same(n, m)) {
+                trace!("scrutinee shared by its class {}", self.shown(run, s));
+                push(run, &mut out, goal2, s);
+                break;
+            }
+        }
+        // Or one side's scrutinee is in a class with a term that spells the
+        // other side's (`renamed.take(…)`, rewritten by a registered law to
+        // `m.take(…).map(…)`, beside `m.load_ref(…)` stuck on `m.take(…)`):
+        // that one split, both sides decide.
+        let classes = g.classes();
+        'sides: for (mine, theirs) in [(&ls, &rs), (&rs, &ls)] {
+            for &(_, _, n) in mine.iter() {
+                let Some(members) = classes.get(&g.find(n)) else { continue };
+                for &(goal2, t, k) in theirs.iter() {
+                    if g.ctor_of[g.find(k)].is_some() || g.same(n, k) {
+                        continue;
+                    }
+                    let pat = Rc::clone(&g.nodes[k].term);
+                    if members.iter().any(|&m| m != n && (Type::El { level: Level::constant(0), tm: Rc::clone(&g.nodes[m].term) }).mentions_local(&pat)) {
+                        trace!("scrutinee spelled by the other side's class {}", self.shown(run, t));
+                        push(run, &mut out, goal2, t);
+                        break 'sides;
+                    }
+                }
+            }
+        }
+        let mut decisions = Vec::new();
+        self.find_decisions(run, l, 20, &mut decisions);
+        self.find_decisions(run, r, 20, &mut decisions);
+        for site in sites {
+            if let Some(&last) = site.chain.last()
+                && matches!(self.host.view_request(run, last), Ok(HeadView::Global(gr, _, _)) if self.is_decision(gr))
+            {
+                decisions.push(last);
+            }
+        }
+        if !decisions.is_empty()
+            && let Some(goal) = goal_of(run, l, r)
+        {
+            for d in decisions {
+                if undecided(run, g, d) {
+                    push(run, &mut out, goal, d);
+                }
+            }
+        }
+        // Then the local each chain ends at, in the old order: what the
+        // sides' reduction is stuck on first.
+        for blockers in [true, false] {
+            for site in sites.iter().filter(|s| s.blocker == blockers) {
+                if let Some(&last) = site.chain.last()
+                    && matches!(self.host.view_request(run, last), Ok(HeadView::Local(_, args)) if args.is_empty())
+                {
+                    push(run, &mut out, site.goal, last);
+                }
+            }
+        }
+        out
+    }
+
+    /// The undecided-looking `Nat::leb` / `Nat::same` calls `h` spells,
+    /// read without unfolding anything (as `bool_reflect` finds them).
+    fn find_decisions(&self, run: &mut Run, h: u64, fuel: u32, out: &mut Vec<u64>) {
+        if fuel == 0 || out.len() >= 8 {
+            return;
+        }
+        let Ok(v) = self.host.view_request(run, h) else { return };
+        let mut go = |run: &mut Run, hs: &[u64]| {
+            for &x in hs {
+                self.find_decisions(run, x, fuel - 1, out);
+            }
+        };
+        match v {
+            HeadView::Global(gr, _, args) => {
+                if self.is_decision(gr) {
+                    out.push(h);
+                } else {
+                    go(run, &args);
+                }
+            }
+            HeadView::Eq(a, b) => go(run, &[a, b]),
+            HeadView::Match(s) => go(run, &[s]),
+            HeadView::Ctor(_, _, _, fs) => go(run, &fs),
+            HeadView::Local(_, args) => go(run, &args),
+            HeadView::Field(of, _, args) => {
+                go(run, &[of]);
+                go(run, &args);
+            }
+            _ => {}
+        }
+    }
+
+    /// Split `goal` on `scrut`: a local with the hypotheses about it
+    /// reverted first, anything else by `Cases` with its equation.
+    fn split_on(&self, run: &mut Run, g: &mut Graph, goal: u64, scrut: u64, splits: u32, rewrites: u32) -> Result<RExpr, Fault> {
+        let Some(n) = self.node(run, g, scrut, 0) else { return Err(ill("congruence: graph full")) };
+        let e = RExpr::Hd(g.nodes[n].h);
+        let is_local = matches!(&*g.nodes[n].term, Term::Var(_));
+        // The hypotheses about a local go into the goal first, so each
+        // branch reads them at its constructor.
+        let reverted = if is_local { self.dependents(run, g, n) } else { Vec::new() };
+        let mut target = goal;
+        for &x in reverted.iter().rev() {
+            target = self.host.revert_request(run, target, &RExpr::Local(x))?;
+        }
+        trace!("split {} reverting {} hypotheses", self.shown(run, scrut), reverted.len());
+        let mark = run.trail.len();
+        let split = self.host.cases_request(run, &e, target, false)?;
+        // A record's one branch is the goal again: its fields were already
+        // the record's projections.
+        if split.branches.len() < 2 {
+            run.restore(mark);
+            return Err(ill("congruence: the blocking term is a record, which a split does not unblock"));
+        }
+        let mut proofs = Vec::with_capacity(split.branches.len());
+        for b in &split.branches {
+            proofs.push(self.solve(run, b.goal, splits - 1, rewrites)?);
+        }
+        let closed = self.host.close_request(run, split.id, &proofs)?;
+        Ok(reverted.iter().fold(RExpr::Hd(closed), |f, &x| RExpr::App(Box::new(f), Box::new(RExpr::Local(x)))))
     }
 
     /// `side` unfolded at its head until it spells the term `scrut` stands
@@ -645,11 +992,119 @@ impl Engine<'_, '_> {
         out
     }
 
+    /// Is `h`'s head a well-founded recursion's eliminator?
+    fn wf_head(&self, run: &Run, h: u64) -> bool {
+        let Ok((_, Held::Term(t, ..))) = run.held(h) else { return false };
+        let Some(t) = run.committed_tm(&t) else { return false };
+        let (head, _) = crate::spelling::app_spine(&t);
+        matches!(head, Term::ElimWf { .. })
+    }
+
+    /// `h` past each `match` at its head whose scrutinee is a constructor
+    /// or a literal.
+    fn settle(&self, run: &mut Run, h: u64) -> u64 {
+        let mut h = h;
+        for _ in 0..UNFOLD_FUEL {
+            if !self.redex(run, h, 4) {
+                break;
+            }
+            let mark = run.trail.len();
+            match self.iota(run, h).or_else(|| self.host.unfold_request(run, h).ok()).or_else(|| self.host.spell_request(run, &RExpr::Hd(h)).ok()) {
+                Some(h2) if !self.wf_head(run, h2) => h = self.contracted(run, h2),
+                Some(_) => {
+                    run.restore(mark);
+                    break;
+                }
+                None => {
+                    run.restore(mark);
+                    break;
+                }
+            }
+        }
+        h
+    }
+
+    /// The `match` `h` stands for at the constructor it is on (its
+    /// scrutinee settled first where that is a `match` on one): the arm
+    /// that constructor selects, applied to its fields as `View` reads them
+    /// and β-contracted, so the payload reads as the source spells it (a
+    /// spelling would leave it as the encoding's projections).
+    fn iota(&self, run: &mut Run, h: u64) -> Option<u64> {
+        let HeadView::Match(s) = self.host.view_request(run, h).ok()? else { return None };
+        let s = match self.host.view_request(run, s).ok()? {
+            HeadView::Match(_) => self.settle(run, s),
+            _ => s,
+        };
+        // A constructor without fields has no payload to read: its arm is
+        // what the spelling reaches anyway.
+        let HeadView::Ctor(_, _, name, fields) = self.host.view_request(run, s).ok()? else { return None };
+        if fields.is_empty() {
+            return None;
+        }
+        let arms = self.host.arms_request(run, h).ok()?;
+        if !arms.path.is_empty() {
+            return None;
+        }
+        let &(_, arm) = arms.arms.iter().find(|(n, _)| *n == name)?;
+        let e = apps(RExpr::Hd(arm), fields.iter().chain(&arms.args).map(|&f| RExpr::Hd(f)).collect());
+        let (at, _) = run.held(h).ok()?;
+        let mark = run.trail.len();
+        let Ok(r) = self.host.reify(run, &e, at) else {
+            run.restore(mark);
+            return None;
+        };
+        let (Some(mut t), Some(ty)) = (run.committed_tm(&r.term), run.committed_ty(&r.ty)) else {
+            run.restore(mark);
+            return None;
+        };
+        while let Some(b) = crate::spelling::beta_head(&t) {
+            t = b;
+        }
+        // The arm read as something other than a function of the payload:
+        // the result is still a function where the `match` is none.
+        let was_fn = matches!(run.held(h), Ok((_, Held::Term(_, hty, _))) if matches!(run.committed_ty(&hty), Some(Type::Pi { .. })));
+        if matches!(ty, Type::Pi { .. }) != was_fn {
+            run.restore(mark);
+            return None;
+        }
+        Some(run.issue(at, Held::Term(t, ty, r.level)))
+    }
+
+    /// `h` with an arm's reads of a constructor's literal payload
+    /// (`fst(snd(pair(…, pair(v, ⟨⟩))))`) contracted to the payload (`v`),
+    /// so it meets the nodes the source spells.
+    fn contracted(&self, run: &mut Run, h: u64) -> u64 {
+        let Ok((at, Held::Term(t, ty, level))) = run.held(h) else { return h };
+        let Some(t) = run.committed_tm(&t) else { return h };
+        let t = Rc::new(t);
+        let c = crate::spelling::contract_projections(&t);
+        if Rc::ptr_eq(&c, &t) || *c == *t {
+            return h;
+        }
+        run.issue(at, Held::Term((*c).clone(), ty, level))
+    }
+
+    /// Is `h` a `match` on a constructor or a literal, or on such a `match`
+    /// (`depth` deep)?
+    fn redex(&self, run: &mut Run, h: u64, depth: u32) -> bool {
+        let Ok(HeadView::Match(s)) = self.host.view_request(run, h) else { return false };
+        match self.host.view_request(run, s) {
+            Ok(HeadView::Ctor(..) | HeadView::Lit(_)) => true,
+            Ok(HeadView::Match(_)) if depth > 0 => self.redex(run, s, depth - 1),
+            _ => false,
+        }
+    }
+
     /// Unfold `h`'s head (not its arguments) until a `match` stuck on a
     /// non-constructor shows: the term as unfolded and the scrutinee.
     fn expose_match(&self, run: &mut Run, h: u64) -> Option<(u64, u64)> {
         let mut h = h;
         for _ in 0..UNFOLD_FUEL {
+            // A well-founded recursion's eliminator is the encoding, not a
+            // `match` the source wrote: nothing past it reads as the goal.
+            if self.wf_head(run, h) {
+                return None;
+            }
             let step = |run: &mut Run, h: u64| {
                 self.host.unfold_request(run, h).ok().or_else(|| self.host.spell_request(run, &RExpr::Hd(h)).ok())
             };
@@ -680,6 +1135,7 @@ impl Engine<'_, '_> {
             _ => return None,
         }
         let mut facts = self.facts.clone();
+        facts.extend(g.arith.iter().cloned());
         for (_, members) in g.classes() {
             if members.len() < 2 || facts.len() > 48 {
                 continue;
@@ -756,7 +1212,14 @@ impl Engine<'_, '_> {
                 let Ok(cx) = run.cx(s) else { return };
                 let Ok(w) = self.host.goal_oracle().whnf_type(&cx.gamma, &t) else { return };
                 let Type::Pi { cod, cod_level, .. } = w else { return };
-                let Some(cod) = crate::unification::strengthen_ty(&cx.gamma, &cod, 1) else { return };
+                let Some(cod) = crate::unification::strengthen_ty(&cx.gamma, &cod, 1) else {
+                    // A dependent `Π`: a left-inverse law, perhaps.
+                    if let Some(law) = self.cancel_law(run, g, e, s, &cod) {
+                        trace!("cancel law {}", self.shown(run, ty));
+                        g.cancel_laws.push(law);
+                    }
+                    return;
+                };
                 let cod_h = run.issue(s, Held::Type(cod, cod_level));
                 let is_false = self.is_false(run, cod_h);
                 if !is_false {
@@ -820,7 +1283,7 @@ impl Engine<'_, '_> {
                     run.issue(g.at, Held::Term((*t).clone(), ty, level))
                 };
                 let id = g.nodes.len();
-                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, global: None, spelled: false, read: false });
+                g.nodes.push(Node { term: Rc::clone(&t), h, app: None, ctor: None, global: None, global_ref: None, spelled: false, read: false });
                 g.index.entry(shape(&t, 3)).or_default().push(id);
                 g.parent.push(id);
                 g.size.push(1);
@@ -848,7 +1311,10 @@ impl Engine<'_, '_> {
                     }
                 }
             }
-            Some(HeadView::Global(_, name, _)) => g.nodes[id].global = Some(name),
+            Some(HeadView::Global(gr, name, _)) => {
+                g.nodes[id].global = Some(name);
+                g.nodes[id].global_ref = Some(gr);
+            }
             _ => {}
         }
         if let Ok(sp) = self.host.spine_request(run, h)
@@ -879,9 +1345,11 @@ impl Engine<'_, '_> {
             if g.clash.is_some() {
                 return;
             }
-            let grew = self.spell_round(run, g);
+            let spelled = self.spell_round(run, g);
+            let reflected = self.reflect_round(run, g);
+            let cancelled = self.cancel_round(run, g);
             self.saturate(g);
-            if !grew {
+            if !(spelled || reflected || cancelled) {
                 break;
             }
         }
@@ -893,6 +1361,10 @@ impl Engine<'_, '_> {
                 self.saturate(g);
                 if g.clash.is_some() {
                     return;
+                }
+                // An instance may decide a connective or meet a law.
+                if self.reflect_round(run, g) | self.cancel_round(run, g) {
+                    self.saturate(g);
                 }
             }
         }
@@ -1018,10 +1490,17 @@ impl Engine<'_, '_> {
                 run.restore(mark);
                 continue;
             };
-            let keep = matches!(
-                self.host.view_request(run, s),
-                Ok(HeadView::Global(..) | HeadView::Ctor(..) | HeadView::Local(..) | HeadView::Lit(_) | HeadView::Field(..))
-            );
+            let keep = match self.host.view_request(run, s) {
+                Ok(HeadView::Global(..) | HeadView::Ctor(..) | HeadView::Local(..) | HeadView::Lit(_) | HeadView::Field(..)) => true,
+                // A call `View` reads as nothing more (`r.there(b)`, a
+                // `Renaming`'s method): applied to arguments, a global or a
+                // record's field at its head.
+                Ok(HeadView::Other) => self.term_at(run, s, g.at).is_some_and(|t| {
+                    let (head, args) = crate::spelling::app_spine(&t);
+                    !args.is_empty() && (matches!(head, Term::GlobalTm { .. }) || crate::spelling::proj_of(head).is_some())
+                }),
+                _ => false,
+            };
             if !keep {
                 continue;
             }
@@ -1030,6 +1509,151 @@ impl Engine<'_, '_> {
             }
         }
         g.nodes.len() > before
+    }
+
+    // -----------------------------------------------------------------
+    // Reflection and cancellation
+
+    /// Read each connective or comparison whose class has a `Bool`
+    /// constructor (as `bool_reflect` did on the coordinator's side):
+    /// `!b = True` is `b = False`, `(a && b) = True` both `True`,
+    /// `(a || b) = False` both `False`, `a.same(b)` an equation or a
+    /// disequality, `a.leb(b)` an order for `omega`. Every derived fact is a
+    /// law applied to the class's explanation. Whether any was derived.
+    fn reflect_round(&self, run: &mut Run, g: &mut Graph) -> bool {
+        let Some(bool_ty) = self.laws.bool_ty else { return false };
+        let mut todo = Vec::new();
+        for n in 0..g.nodes.len() {
+            let Some(op) = g.nodes[n].global_ref.and_then(|r| self.op(r)) else { continue };
+            if g.reflected.contains(&n) {
+                continue;
+            }
+            let Some(c) = g.ctor_of[g.find(n)] else { continue };
+            match &g.nodes[c].ctor {
+                Some((ty, idx, fs)) if *ty == bool_ty && fs.is_empty() => todo.push((n, c, op, *idx == 1)),
+                _ => {}
+            }
+        }
+        let mut derived = false;
+        for (n, c, op, val) in todo {
+            g.reflected.push(n);
+            let Some((_, args)) = g.nodes[n].app.clone() else { continue };
+            let xs: Vec<RExpr> = args.iter().filter(|(_, dep)| !dep).map(|&(a, _)| RExpr::Hd(g.nodes[a].h)).collect();
+            let laws: Vec<(Option<u64>, bool)> = match (op, val, xs.len()) {
+                (Op::Not, true, 1) => vec![(self.laws.not_true, false)],
+                (Op::Not, false, 1) => vec![(self.laws.not_false, false)],
+                (Op::And, true, 2) => vec![(self.laws.and_left, false), (self.laws.and_right, false)],
+                (Op::Or, false, 2) => vec![(self.laws.or_left, false), (self.laws.or_right, false)],
+                (Op::Leb, true, 2) => vec![(self.laws.le_of_leb, true)],
+                (Op::Leb, false, 2) => vec![(self.laws.not_le_of_leb, true)],
+                (Op::Same, true, 2) => vec![(self.laws.same_sound, false)],
+                (Op::Same, false, 2) => vec![(self.laws.ne_of_same, true)],
+                _ => continue,
+            };
+            let mark = run.trail.len();
+            let Ok(p) = self.explain_expr(run, g, n, c) else {
+                run.restore(mark);
+                continue;
+            };
+            trace!("reflect {} = {val}", self.shown(run, g.nodes[n].h));
+            for (law, arith) in laws {
+                let Some(law) = law else { continue };
+                let fact = apps(RExpr::Global(law), xs.iter().cloned().chain([p.clone()]).collect());
+                if arith {
+                    g.arith.push(fact.clone());
+                }
+                // An equation joins its sides, a disequality is read as one;
+                // an order is `omega`'s alone.
+                self.hyp(run, g, &fact, 0);
+                derived = true;
+            }
+        }
+        derived
+    }
+
+    /// A left-inverse law `∀x, G(F(x)) = x` (either way round) read off the
+    /// proof `e` at scope `s`, whose type is a `Π` with codomain `cod` (under
+    /// its binder): `F`'s head and leading arguments, at the graph's scope.
+    fn cancel_law(&self, run: &mut Run, g: &Graph, e: &RExpr, s: usize, cod: &Type) -> Option<CancelLaw> {
+        let cod = if s == g.at { cod.clone() } else { run.lift(s, g.at, |k| cod.shift_local_above(k, 1)).ok()? };
+        let Type::Id { lhs, rhs, .. } = cod else { return None };
+        let x = Term::Var(LocalVar(0));
+        let outer = if *rhs == x {
+            lhs
+        } else if *lhs == x {
+            rhs
+        } else {
+            return None;
+        };
+        let (ghead, gargs) = crate::spelling::app_spine(&outer);
+        let ghead = ghead.clone();
+        let inner = gargs.last()?;
+        let (head, fargs) = crate::spelling::app_spine(inner);
+        let (last, prefix) = fargs.split_last()?;
+        if ***last != x {
+            return None;
+        }
+        let head = head.clone();
+        let prefix: Vec<Term> = prefix.iter().map(|t| (***t).clone()).collect();
+        // `F` itself must not mention the bound variable.
+        let probe = |t: &Term| (Type::El { level: Level::constant(0), tm: Rc::new(t.clone()) }).mentions_local(&x);
+        if probe(&head) || prefix.iter().any(probe) || probe(&ghead) {
+            return None;
+        }
+        Some(CancelLaw { proof: e.clone(), head, prefix, outer: ghead })
+    }
+
+    /// Apply each left-inverse law at every call `F(a)` whose class holds
+    /// another call `F(b)` of the same head, so `G(F(a)) = a` and
+    /// `G(F(b)) = b` make `a` and `b` one class by congruence (as
+    /// `inj_cancel` did on the coordinator's side). Whether any was.
+    fn cancel_round(&self, run: &mut Run, g: &mut Graph) -> bool {
+        if g.cancel_laws.is_empty() {
+            return false;
+        }
+        let mut added = false;
+        let classes = g.classes();
+        for li in 0..g.cancel_laws.len() {
+            let law = g.cancel_laws[li].clone();
+            let matching: Vec<(NodeId, NodeId)> = (0..g.nodes.len())
+                .filter_map(|n| {
+                    let (h, args) = g.nodes[n].app.as_ref()?;
+                    let (&(a, dep), prefix) = args.split_last()?;
+                    if dep || prefix.len() != law.prefix.len() || g.nodes[*h].term.shift_local(1) != law.head {
+                        return None;
+                    }
+                    prefix.iter().zip(&law.prefix).all(|(&(p, _), q)| g.nodes[p].term.shift_local(1) == *q).then_some((n, a))
+                })
+                .collect();
+            for &(n, a) in &matching {
+                if g.cancelled.contains(&(li, n)) || g.instances >= INSTANCE_BUDGET {
+                    continue;
+                }
+                // Only an injectivity question (another `F(b)` in the class)
+                // or a cancellation the graph spells (`G` applied to a
+                // member of the class): not every call of `F`.
+                let root = g.find(n);
+                let paired = classes.get(&root).is_some_and(|ms| ms.iter().any(|&m| m != n && matching.iter().any(|&(k, _)| k == m)));
+                let spelled = !paired
+                    && (0..g.nodes.len()).any(|p| {
+                        g.nodes[p].app.as_ref().is_some_and(|(h, args)| {
+                            args.last().is_some_and(|&(x, _)| g.find(x) == root) && g.nodes[*h].term.shift_local(1) == law.outer
+                        })
+                    });
+                if !paired && !spelled {
+                    continue;
+                }
+                g.cancelled.push((li, n));
+                g.instances += 1;
+                let inst = RExpr::App(Box::new(law.proof.clone()), Box::new(RExpr::Hd(g.nodes[a].h)));
+                trace!("cancel at {}", self.shown(run, g.nodes[n].h));
+                let before = g.nodes.len();
+                self.hyp(run, g, &inst, 0);
+                g.cancel_made.extend(before..g.nodes.len());
+                added = true;
+            }
+        }
+        added
     }
 
     // -----------------------------------------------------------------
@@ -1107,7 +1731,9 @@ impl Engine<'_, '_> {
             .map(|&(a, dependent)| {
                 let mut c = vec![a];
                 if !dependent && let Some(ms) = classes.get(&g.find(a)) {
-                    c.extend(ms.iter().copied().filter(|&m| m != a && (g.nodes[m].app.is_some() || g.nodes[m].ctor.is_some())));
+                    c.extend(ms.iter().copied().filter(|&m| {
+                        m != a && (g.nodes[m].app.is_some() || g.nodes[m].ctor.is_some()) && !g.cancel_made.contains(&m)
+                    }));
                 }
                 c
             })
@@ -1175,16 +1801,36 @@ impl Engine<'_, '_> {
         let ty = self.host.infer_request(run, &inst).ok()?;
         let HeadView::Eq(l, _) = self.host.view_request(run, ty).ok()? else { return None };
         if !self.host.defeq_at(run, g.at, &RExpr::Hd(l), &RExpr::Hd(target)).ok()? {
+            trace!("    no match at {}", self.shown(run, target));
             return None;
         }
-        // The holes the match left: premises, proved here.
-        for &hole in &holes {
-            let (_, held) = run.held(hole).ok()?;
-            let Held::Term(t, ..) = held else { return None };
-            if run.committed_tm(&t).is_some() {
+        // The holes the match left: premises, proved here, the last first,
+        // so a premise such as `rel: HeapRenamed(r, m, renamed)` met by a
+        // local solves the holes its type mentions (`m`) before they are
+        // reached.
+        for &hole in holes.iter().rev() {
+            let solved = |run: &Run, hole: u64| match run.held(hole) {
+                Ok((_, Held::Term(t, ..))) => run.committed_tm(&t).is_some(),
+                _ => false,
+            };
+            if solved(run, hole) {
                 continue;
             }
             let pty = self.host.infer_request(run, &RExpr::Hd(hole)).ok()?;
+            let ground = match run.held(pty) {
+                Ok((_, Held::Type(t, _))) => run.committed_ty(&t).is_some(),
+                _ => false,
+            };
+            // A premise whose type still has holes, or a hole only a later
+            // premise's type mentions: met by a local or a fact, whose type
+            // then solves the holes.
+            if !ground {
+                if !self.assumption(run, g, hole, pty) {
+                    trace!("    premise unproved by assumption");
+                    return None;
+                }
+                continue;
+            }
             let Some(proof) = self.premise(run, g, pty) else {
                 trace!("    premise unproved");
                 return None;
@@ -1194,6 +1840,10 @@ impl Engine<'_, '_> {
                 return None;
             }
         }
+        if holes.iter().any(|&h| !matches!(run.held(h), Ok((_, Held::Term(t, ..))) if run.committed_tm(&t).is_some())) {
+            trace!("    a hole is left");
+            return None;
+        }
         let r = self.host.reify(run, &inst, g.at).ok()?;
         let t = run.committed_tm(&r.term)?;
         let ty = run.committed_ty(&r.ty)?;
@@ -1201,6 +1851,33 @@ impl Engine<'_, '_> {
         let ty = self.host.infer_request(run, &RExpr::Hd(proof)).ok()?;
         let HeadView::Eq(l, r) = self.host.view_request(run, ty).ok()? else { return None };
         Some((RExpr::Hd(proof), l, r))
+    }
+
+    /// Solve `hole` (of type `ty`) by a local of the graph's scope or a
+    /// handed fact whose type unifies with `ty`. Whether one did.
+    fn assumption(&self, run: &mut Run, g: &Graph, hole: u64, ty: u64) -> bool {
+        let mut cands: Vec<RExpr> = Vec::new();
+        for p in (0..run.len(g.at)).rev() {
+            let Some(id) = run.local_at(g.at, p) else { continue };
+            if run.let_local(id).is_none() {
+                cands.push(RExpr::Local(id));
+            }
+        }
+        cands.extend(self.facts.iter().cloned());
+        for c in cands {
+            let mark = run.trail.len();
+            let ok = self
+                .host
+                .infer_request(run, &c)
+                .and_then(|cty| self.host.defeq_at(run, g.at, &RExpr::Hd(ty), &RExpr::Hd(cty)))
+                .unwrap_or(false)
+                && self.host.defeq_at(run, g.at, &RExpr::Hd(hole), &c).unwrap_or(false);
+            if ok {
+                return true;
+            }
+            run.restore(mark);
+        }
+        false
     }
 
     /// A proof of a lemma's premise `ty`: `¬(a = b)` by opening it and
@@ -1243,7 +1920,7 @@ impl Engine<'_, '_> {
                 }
                 None
             }
-            _ => match self.host.arith_request(run, ty, &self.facts, Decider::Omega, self.span) {
+            _ => match self.host.arith_request(run, ty, &[&self.facts[..], &g.arith[..]].concat(), Decider::Omega, self.span) {
                 Ok(h) => Some(RExpr::Hd(h)),
                 Err(_) => {
                     run.restore(mark);

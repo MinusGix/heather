@@ -146,13 +146,17 @@ fn rl_nth_handle(hs: List<Handle>, i: Nat) → Option<Handle> {
     match hs { Nil => None, Cons(h, rest) => match i { Zero => Some(h), Succ(k) => rl_nth_handle(rest, k) } }
 }
 
-// The fast closers a rule's premise is proved by.
+// The fast closers a rule's premise is proved by, then the native core
+// (`congruence_with`): a premise that is itself a `match` (`inb` of
+// `env_get_set_same`, lib/lang/ownership/sound_write.hthr) closes once its
+// scrutinee is rewritten or split.
 fn rl_premise(hints: List<Expr>) → Tac<Expr> {
     first_of<Expr>([
         complete(assumption()),
         complete(try_hints(hints)),
         complete(reflexivity()),
         complete(arith_with(hints)),
+        complete(congruence_with([], hints)),
     ])
 }
 

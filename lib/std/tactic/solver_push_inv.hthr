@@ -540,13 +540,35 @@ fn core_frame_lemmas() → List<String> {
     ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
 }
 
+// `core_rule_names` once some rule is registered.
+fn core_rule_names_go(frames: List<FrameRule>, rules: List<GrindRule>) → Tac<List<String>> {
+    goal().bind(λ g => context_global_ids(g).bind(λ present =>
+        collect_rule_lemmas(present, frames, []).bind(λ fnames =>
+            rl_active(present, rules, []).bind(λ active =>
+                available_names(fnames ++ rl_names_of(EMatch, active) ++ rl_names_of(Rewrite, active))))))
+}
+
+// The registered equations the native core is handed beside those: the
+// lemmas of each `FrameRule` and each `EMatch` / `Rewrite` `GrindRule` whose
+// trigger the goal or a local mentions where the run starts (its binders
+// included, so a leaf mentions no trigger the start did not).
+fn core_rule_names(frames: List<FrameRule>, rules: List<GrindRule>) → Tac<List<String>> {
+    match frames {
+        Nil => match rules {
+            Nil => pure([]),
+            Cons(_, _) => core_rule_names_go(frames, rules),
+        },
+        Cons(_, _) => core_rule_names_go(frames, rules),
+    }
+}
+
 // Before pre-inversion makes its first hypothesis case split on an equation
 // goal, ask the native blackboard core once: if the goal already closes from
 // the intact hypotheses (as when a hypothesis like `laid_out() = True` is used
 // whole), splitting the hypothesis would both destroy it and burn the budget.
-fn try_core_on_eq(bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
+fn try_core_on_eq(core: List<String>, bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => view(g.target).bind(λ v => match v {
-        HEq(_, _) => attempt(complete(congruence_with(core_frame_lemmas() ++ bb.names, bb.hints))).bind(λ o => match o {
+        HEq(_, _) => attempt(complete(congruence_with(core_frame_lemmas() ++ core ++ bb.names, bb.hints))).bind(λ o => match o {
             Done(p) => pure(p),
             Failed(_, _) => fallback,
         }),
@@ -557,30 +579,30 @@ fn try_core_on_eq(bb: Blackboard, fallback: Tac<Expr>) → Tac<Expr> {
 // Invert hypothesis matches / contradictions (`adt_invert`) once BEFORE
 // splitting a multi-field target record, so a step `f(s) = Some(s')` is
 // inverted once instead of N times across N invariant fields!
-fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
+fn pre_invert_and_push(inv_fuel: Nat, core: List<String>, bb: Blackboard, cont: Blackboard → Tac<Expr>) → Tac<Expr> {
     match inv_fuel {
         Zero => cont(bb),
         Succ(f) => attempt(first_of<Expr>([complete(assumption()), complete(reflexivity())])).bind(λ done => match done {
             Done(p) => pure(p),
             Failed(_, _) => bool_hyp_step(bb).bind(λ bst => match bst {
-            SAdded(bb_b) => pre_invert_and_push(f, bb_b, cont),
+            SAdded(bb_b) => pre_invert_and_push(f, core, bb_b, cont),
             _ => adt_step(bb).bind(λ st => match st {
                 SClosed(p) => pure(p),
-                SAdded(bb2) => pre_invert_and_push(f, bb2, cont),
+                SAdded(bb2) => pre_invert_and_push(f, core, bb2, cont),
                 SUnchanged => cont(bb),
                 SSubst(var, rhs, eq_p, lhs_var, why) => {
                     let bb2 = bb_invalidate(bb_mark_injected(bb_add_note(bb, At(Local(var), Tried("adt_invert", why))), var.id));
-                    apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, bb2, cont), cont(bb2))
+                    apply_subst(var, rhs, eq_p, lhs_var, pre_invert_and_push(f, core, bb2, cont), cont(bb2))
                 },
                 SSubstExpr(from, to, eq_p, lhs_from, revs, why) => {
                     let bb2 = bb_mark_subst_expr(bb, from, At(from, Tried("adt_invert", why)));
-                    apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, pre_invert_and_push(f, bb2, cont), cont(bb2))
+                    apply_subst_expr_revs(revs, from, to, eq_p, lhs_from, pre_invert_and_push(f, core, bb2, cont), cont(bb2))
                 },
                 SUnpack(hyp, why) => goal().bind(λ g => {
                     let bb2 = bb_invalidate(bb_mark_unpacked(bb_add_note(bb, At(Local(hyp.ref), Tried("adt_invert", why))), hyp.ref.id));
                     cases(Local(hyp.ref), g.target).bind(λ c => match c {
                         Refused(_) => cont(bb2),
-                        Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                        Accepted(sp) => prove_bb_branches(sp.branches, g.locals, 0, pre_invert_and_push(f, core, bb2, cont), 0).bind(λ bo => match bo.all {
                             True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                 Refused(w) => fail("push_inv: close after unpack: " ++ w, bo.notes),
                                 Accepted(h) => pure(Hd(h)),
@@ -600,7 +622,7 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                                 Refused(_) => cont(bb2),
                                 Accepted(sp) => {
                                     let nrev = rv.refs.len();
-                                    prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, bb2, cont), 0).bind(λ bo => match bo.all {
+                                    prove_bb_branches(sp.branches, g.locals, nrev, pre_invert_and_push(f, core, bb2, cont), 0).bind(λ bo => match bo.all {
                                         True => close(sp.id, bo.proofs).bind(λ cl => match cl {
                                             Refused(w) => fail("push_inv: close after split: " ++ w, bo.notes),
                                             Accepted(h) => pure(app_locals(Hd(h), rev_refs(rv.refs, []))),
@@ -611,7 +633,7 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
                             }))
                         });
                         match bb.tried_splits {
-                            Nil => try_core_on_eq(bb, do_split),
+                            Nil => try_core_on_eq(core, bb, do_split),
                             Cons(_, _) => do_split,
                         }
                     },
@@ -625,8 +647,8 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
 // A leaf: the host's blackboard core first (congruence closure, the goal's
 // blockers split or rewritten, lemma instances; one request), then the
 // micro-solver loop where it does not close.
-fn solve_leaf(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
-    attempt(complete(congruence_with(core_frame_lemmas() ++ bb.names, bb.hints))).bind(λ o => match o {
+fn solve_leaf(solvers: List<Solver>, core: List<String>, bb: Blackboard) → Tac<Expr> {
+    attempt(complete(congruence_with(core_frame_lemmas() ++ core ++ bb.names, bb.hints))).bind(λ o => match o {
         Done(p) => pure(p),
         Failed(_, _) => solve_with(solvers, bb),
     })
@@ -636,23 +658,23 @@ fn solve_leaf(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
 // unpack invariant record hypotheses once, decompose record/conjunction goals
 // field-by-field, synthesize `Exists` witnesses, and solve leaves with
 // `solve_leaf(solvers, bb)`.
-fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard, fresh: Bool) → Tac<Expr> {
+fn push_inv_go(depth: Nat, solvers: List<Solver>, core: List<String>, bb: Blackboard, fresh: Bool) → Tac<Expr> {
     match depth {
         Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
-            bb_add_hints(bb, hfields).bind(λ hadd => solve_leaf(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
+            bb_add_hints(bb, hfields).bind(λ hadd => solve_leaf(solvers, core, mark_all_unpacked(hadd.bb, g.locals)))))),
         Succ(d) => {
             // A field, a witness's statement: the same context its parent
             // inverted, so only its own goal is read again.
-            let sub = λ (bb2: Blackboard) => push_inv_go(d, solvers, bb2, False);
+            let sub = λ (bb2: Blackboard) => push_inv_go(d, solvers, core, bb2, False);
             let after = λ (bb_inv: Blackboard) => goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
                 bb_add_hints(bb_inv, hfields).bind(λ hadd => {
                     let bb2 = mark_all_unpacked(hadd.bb, g.locals);
                     try_exists_goal(g.target, g.locals, bb2.hints, sub(bb2),
                         whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, bb2.hints, sub(bb2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => solve_leaf(solvers, bb2),
+                                False => solve_leaf(solvers, core, bb2),
                                 True => constructor(w).bind(λ sc => match sc {
-                                    Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, bb2)),
+                                    Refused(_) => synth_record(w, g.locals, bb2.hints, sub(bb2), solve_leaf(solvers, core, bb2)),
                                     Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
                                         prove_fields(sp.branches, g.locals, fnames, 0, sub(bb2)).bind(λ fo => match fo.all {
                                             True => close(sp.id, fo.proofs).bind(λ cl => match cl {
@@ -664,7 +686,7 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard, fresh: Bool) �
                                 }),
                             }))))
                 })));
-            let invert = intro_all(32, pre_invert_and_push(16, bb, after));
+            let invert = intro_all(32, pre_invert_and_push(16, core, bb, after));
             match fresh {
                 True => invert,
                 False => goal().bind(λ g => whnf_or(g.target).bind(λ w => view(w).bind(λ v => match v {
@@ -677,16 +699,24 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard, fresh: Bool) �
 }
 
 // `push_inv_with(solvers, bb)`: run the invariant-pushing driver with a custom
-// solver list and initial blackboard.
-fn push_inv_with(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
-    push_inv_go(16, solvers, bb, True)
+// solver list and initial blackboard; `core` names equations the native core
+// is handed at every leaf beside the blackboard's.
+fn push_inv_with(solvers: List<Solver>, bb: Blackboard, core: List<String> := []) → Tac<Expr> {
+    push_inv_go(16, solvers, core, bb, True)
+}
+
+// `push_inv_with` with the default solvers over `frames`, `rules` and
+// `lenses`, the triggered rules' equations handed to the core too.
+fn push_inv_rules(frames: List<FrameRule>, rules: List<GrindRule>, lenses: List<LensRule>, bb: Blackboard) → Tac<Expr> {
+    core_rule_names(frames, rules).bind(λ core =>
+        push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb, core := core))
 }
 
 // `push_inv()`: push an invariant record/conjunction across a step using the
 // default CS micro-solver suite and the rules registered where it is called.
 fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindRule> := registered(GrindRule),
             lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb_empty(5))
+    push_inv_rules(frames, rules, lenses, bb_empty(5))
 }
 
 // `cs_grind_with(names, hints)`: run the full blackboard + the CS micro-solvers
@@ -694,7 +724,7 @@ fn push_inv(frames: List<FrameRule> := registered(FrameRule), rules: List<GrindR
 // where it is called.
 fn cs_grind_with(names: List<String>, hints: List<Expr>, frames: List<FrameRule> := registered(FrameRule),
                  rules: List<GrindRule> := registered(GrindRule), lenses: List<LensRule> := registered(LensRule)) → Tac<Expr> {
-    push_inv_with(default_solvers(frames := frames, rules := rules, lenses := lenses), bb_with(names, hints, 5))
+    push_inv_rules(frames, rules, lenses, bb_with(names, hints, 5))
 }
 
 // `cs_grind()`: zero-argument entry point combining `push_inv`, `bool_reflect`,
