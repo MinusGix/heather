@@ -128,7 +128,7 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
 | `solver_lens.hthr` | `lens_frame`, `lens_frame_with` | Disjointness / non-interference: closes `≠` and every active `LensRule` relation under its symmetry lemmas (as hints), proves a relation goal backwards through symmetry and monotonicity lemmas, and uses the rules' frame equations as `Rewrite` rules whose relation premises are proved the same way. Generic: `Span::Disjoint` is built in by name; domains register their own relations. |
 | `solver_rules.hthr` | `rule_fire` | The engine behind registered `GrindRule`s (below): queues `EMatch` lemmas for `grind`; instantiates `Forward` lemmas on locals, `∧` components and case-split payloads (splitting `∨`/`∃` conclusions); rewrites the goal by `Rewrite` lemmas at their shallowest site, read through definitions and under `match`es `grind` does not see through (`SSubstExpr`); applies `Backward` lemmas; and closes on a `b = True` / `b = False` clash. Premises are proved by assumption, a hint, reflexivity or `omega`/`grind`; a premise whose type still has holes only by assumption. |
 | `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces leading `∀`/`→` binders (including beta-reducing motive redexes), runs pre-inversion (`pre_invert_and_push`) with fast `assumption`/`refl` short-circuiting, recursively unpacks non-data record/conjunction hypotheses, synthesizes `Exists` and dependent-record witnesses as holes (§3.3), splits `∧`/record goals field by field via `constructor`, and reports *only* failing fields by name/index. |
-| `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat`, `List<A>`, and any recursive non-indexed inductive (by the host's plain `match` on the local, one hypothesis per recursive field, §3.1): prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. |
+| `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat`, `List<A>`, and any recursive non-indexed inductive (by the host's plain `match` on the local, one hypothesis per recursive field, §3.1): prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. Also tries functional induction along a recursive or `decreases` call in the goal whose varying arguments are locals (§3.1a). |
 
 ### 3.1 Splitting recursive inductives
 
@@ -151,6 +151,29 @@ call, whose reduct `Neg(e.mirror().mirror())` meets the hypothesis. Only a
 call nested in a call of its own definition is read this way: seeding mixed
 nestings (`sh(r, xs) ++ sh(r, [])`) slows every candidate variable that
 cannot close enough to spend the request budget before the one that can.
+
+### 3.1a Functional induction along a call
+
+`induct_grind` also collects the calls `f(x̄)` in the goal of a function
+with a functional induction principle (`f::induct`, a lifted loop's
+`f::run::induct` included) whose varying arguments are distinct locals,
+and tries `induct f(x̄)` at each: first when some candidate varies an
+argument structural induction cannot split (a `u64` fuel), otherwise after
+the structural candidates. It reverts the locals after the first varying
+one into the motive (as surface `induct` does), reads each case's type at
+the motive off a hole, opens the case's binders under distinct names
+(`case1`, `case2`, …), and carries the goal along the case equation
+(`induct_along`, J on `f(x̄) = leaf`), so the arm's goal is the leaf, never
+the call the blackboard would unfold through the well-founded eliminator.
+The arm's induction hypotheses leave the context; each premise a reverted
+invariant put on one (`p'.len() = n.toNat() → …`) is proved by the leaf
+from the arm's facts, and the hypotheses go to the leaf as lemmas.
+
+The premise is stated at the hypothesis's own scope, which the reverted
+invariants come after; the native `Congruence` core restates a goal at
+the deepest scope among the facts it is handed when the goal's scope
+encloses it, since its graph reads only the locals and facts of the goal's
+scope.
 
 ### 3.2 Payloads read through their fields
 

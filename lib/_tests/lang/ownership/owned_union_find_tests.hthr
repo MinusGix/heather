@@ -94,11 +94,14 @@ theorem uf_find_by_run(p: List<u64>, n, s: u64): uf_find(p, n, s) = Mutated(uf_f
 // ---------------------------------------------------------------------------
 // 2. Length, with no premise: functional induction on the lifted loop.
 
-theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len() = p.len() {
-    induct uf_find::run(p, x, fuel); all_goals { by cs_grind() }
-}
+theorem run_len(p: List<u64>, x, fuel: u64): uf_find::run(p, x, fuel).parent.len() = p.len() { by induct_grind() }
 
 theorem uf_find_len(p: List<u64>, n, s: u64): uf_find(p, n, s).after.len() = p.len() { run_len(p, s, n) }
+
+// The same with a premise: `l` is reverted into the motive, so each arm's
+// induction hypothesis is `p'.len() = n.toNat() → …` at the halved array,
+// and `induct_grind()` proves its premise inside the arm before using it.
+theorem run_len_at(n: u64, p: List<u64>, x, fuel: u64, l: p.len() = n.toNat()): uf_find::run(p, x, fuel).parent.len() = n.toNat() { by induct_grind() }
 
 // ---------------------------------------------------------------------------
 // 3. The specification: a parent array, its roots, and what a valid forest is.
