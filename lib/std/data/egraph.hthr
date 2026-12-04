@@ -20,10 +20,13 @@
 // The graph is generic in the operator (compared by an `eq_op` the caller
 // passes, which only has to be sound) and in the justification. Its
 // soundness is proved once, against any denotation of the nodes that agrees
-// with an interpretation of the operators: `EGraph::find_sound` and
-// `EGraph::same_class_sound` at the end of this module. A client that uses
-// the classes with no checker after it (a compiler's value numbering) cites
-// those; one that hands its `explain` evidence to the kernel needs nothing.
+// with an interpretation of the operators: `EGraph::same_class_sound` at the
+// end of this module, with `EGraph::add_den` (a hash-consed `add` returns a
+// node of the value asked for) and `EGraph::ematch_den` (a match's instance
+// of a pattern has its root's value). A client that uses the classes or the
+// matches with no checker after it (a compiler's value numbering or rewrite
+// rules) cites those; one that hands its `explain` evidence to the kernel
+// needs nothing.
 //
 // A pattern's instances among the graph's terms, up to the classes, are
 // found by `ematch` (e-matching), for a client that instantiates lemmas;
@@ -109,10 +112,10 @@ fn EGraph::indexed<Op, J>(self g: EGraph<Op, J>, kids: List<Nat>, i: Nat) → Na
     nat_map_set(g.index, sig_key(kids), Cons(i, g.bucket(sig_key(kids))))
 }
 
+fn rows_at(o: Option<List<Nat>>) → List<Nat> { match o { None => [], Some(ms) => ms } }
+
 // Row `c` of a table by class (`members`, `parents`).
-fn table_members(t: Array<List<Nat>>, c: Nat) → List<Nat> {
-    match t.nth(c) { None => [], Some(ms) => ms }
-}
+fn table_members(t: Array<List<Nat>>, c: Nat) → List<Nat> { rows_at(t.nth(c)) }
 
 // The parents table with node `n` added under each child's class.
 fn parents_with<Op, J>(g: EGraph<Op, J>, kids: List<Nat>, n: Nat, ps: Array<List<Nat>>) → Array<List<Nat>> {
@@ -173,8 +176,13 @@ fn EGraph::add_at<Op, J>(self g: EGraph<Op, J>, found: Option<Nat>, op: Op, kids
     match found { Some(i) => Added(g, i), None => g.fresh(op, kids) }
 }
 
+// The node `add` finds for `op` over `kids`: the first of their bucket.
+fn EGraph::lookup<Op, J>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, op: Op, kids: List<Nat>) → Option<Nat> {
+    g.node_among(g.bucket(sig_key(kids)), eq_op, op, kids)
+}
+
 fn EGraph::add<Op, J>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, op: Op, kids: List<Nat>) → Added<Op, J> {
-    g.add_at(g.node_among(g.bucket(sig_key(kids)), eq_op, op, kids), op, kids)
+    g.add_at(g.lookup(eq_op, op, kids), op, kids)
 }
 
 fn pick(b: Bool, x: Nat, y: Nat) → Nat { match b { True => x, False => y } }
@@ -863,5 +871,493 @@ theorem add_at_agrees<Op, J, A>(g: EGraph<Op, J>, den: Nat → A, interp: Op →
 
 // Adding a node keeps a graph sound, given the value it would have if new.
 theorem EGraph::add_agrees<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), op: Op, kids: List<Nat>, hn: den(g.nodes.len()) = interp(op, kids.map(den))): (g.add(eq_op, op, kids)).g.Agrees(den, interp) {
-    add_at_agrees(g, den, interp, ag, op, kids, hn, g.node_among(g.bucket(sig_key(kids)), eq_op, op, kids))
+    add_at_agrees(g, den, interp, ag, op, kids, hn, g.lookup(eq_op, op, kids))
+}
+
+// Two child lists `nats_same` accepts are one list.
+theorem nats_same_sound(xs: List<Nat>): (ys: List<Nat>) → nats_same(xs, ys) = True → xs = ys {
+    match xs {
+        Nil => λ ys => match ys { Nil => λ _ => refl, Cons(_, _) => λ h => absurd(h) },
+        Cons(x, xr) => λ ys => match ys {
+            Nil => λ h => absurd(h),
+            Cons(y, yr) => λ h => trans(
+                cong_fn<Nat, List<Nat>>(λ a => Cons(a, xr), Nat::same_sound(x, y, and_true_left(x.same(y), nats_same(xr, yr), h))),
+                cong_fn<List<Nat>, List<Nat>>(λ t => Cons(y, t), nats_same_sound(xr, yr, and_true_right(x.same(y), nats_same(xr, yr), h)))),
+        },
+    }
+}
+
+// What `node_among` finds is one of the nodes it was given, and that node
+// is `op` over `kids` (for a sound `eq_op`).
+theorem EGraph::node_among_sound<Op, J>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, op: Op, kids: List<Nat>, ns: List<Nat>):
+    (i: Nat) → g.node_among(ns, eq_op, op, kids) = Some(i) → And<Mem(i, ns), g.node(i) = Some(ENode(op, kids))>
+{
+    match ns {
+        Nil => λ i h => absurd(h),
+        Cons(k, rest) => λ i => match hk: g.node(k) {
+            None => λ h => {
+                let r = g.node_among_sound(eq_op, sound_op, op, kids, rest, i, h);
+                And(Inr(r.left), r.right)
+            },
+            Some(n) => match hb: eq_op(n.op, op).and(nats_same(n.kids, kids)) {
+                True => λ h => {
+                    let e: (k = i) = Option::some_inj(k, i, h);
+                    let oq: (n.op = op) = sound_op(n.op, op, and_true_left(eq_op(n.op, op), nats_same(n.kids, kids), hb));
+                    let kq: (n.kids = kids) = nats_same_sound(n.kids, kids, and_true_right(eq_op(n.op, op), nats_same(n.kids, kids), hb));
+                    let at: (g.node(i) = Some(n)) = j(e, λ x _ => g.node(x) = Some(n), hk);
+                    And(Inl(sym(e)), trans(at, trans(cong_fn<Op, Option<ENode<Op>>>(λ o => Some(ENode(o, n.kids)), oq), cong_fn<List<Nat>, Option<ENode<Op>>>(λ ks => Some(ENode(op, ks)), kq))))
+                },
+                False => λ h => {
+                    let r = g.node_among_sound(eq_op, sound_op, op, kids, rest, i, h);
+                    And(Inr(r.left), r.right)
+                },
+            },
+        },
+    }
+}
+
+// A node `lookup` finds is in its bucket, and is `op` over `kids`.
+theorem EGraph::lookup_sound<Op, J>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, op: Op, kids: List<Nat>, i: Nat, h: g.lookup(eq_op, op, kids) = Some(i)):
+    And<Mem(i, g.bucket(sig_key(kids))), g.node(i) = Some(ENode(op, kids))>
+{
+    g.node_among_sound(eq_op, sound_op, op, kids, g.bucket(sig_key(kids)), i, h)
+}
+
+theorem add_at_den<Op, J, A>(g: EGraph<Op, J>, den: Nat → A, interp: Op → List<A> → A, na: g.NodesAgree(den, interp), op: Op, kids: List<Nat>, found: Option<Nat>):
+    ((i: Nat) → found = Some(i) → g.node(i) = Some(ENode(op, kids))) → (found = None → den(g.nodes.len()) = interp(op, kids.map(den))) → den((g.add_at(found, op, kids)).id) = interp(op, kids.map(den))
+{
+    match found {
+        Some(i) => λ hf _ => na(i, ENode(op, kids), hf(i, refl)),
+        None => λ _ hn => hn(refl),
+    }
+}
+
+// The node `add` returns has the value asked for: a node it finds has it
+// because the graph agrees, and a new one is given it (`hn`, needed only
+// when nothing is found).
+theorem EGraph::add_den<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), op: Op, kids: List<Nat>,
+    hn: g.lookup(eq_op, op, kids) = None → den(g.nodes.len()) = interp(op, kids.map(den))): den((g.add(eq_op, op, kids)).id) = interp(op, kids.map(den))
+{
+    add_at_den(g, den, interp, ag.left, op, kids, g.lookup(eq_op, op, kids), λ i h => (g.lookup_sound(eq_op, sound_op, op, kids, i, h)).right, hn)
+}
+
+// ---------------------------------------------------------------------------
+// The class table. E-matching reads a class's members from `class_rows`,
+// which `Agrees` does not mention: its soundness needs every member of a
+// row to have the value of the row's class. The rows also run alongside the
+// nodes, so the row a new node starts is its own. Every graph operation
+// keeps both (`close_rows` and the ones before it).
+
+fn TableAgrees<A>(t: Array<List<Nat>>, den: Nat → A) → Type {
+    (c: Nat) → (m: Nat) → Mem(m, table_members(t, c)) → den(m) = den(c)
+}
+
+fn EGraph::RowsAgree<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A) → Type {
+    And<g.class_rows.len() = g.nodes.len(), TableAgrees(g.class_rows, den)>
+}
+
+theorem rows_map_agrees<A>(den: Nat → A, i: Nat, f: List<Nat> → List<Nat>,
+    keep: (row: List<Nat>) → ((m: Nat) → Mem(m, row) → den(m) = den(i)) → (m: Nat) → Mem(m, f(row)) → den(m) = den(i), o: Option<List<Nat>>):
+    ((m: Nat) → Mem(m, rows_at(o)) → den(m) = den(i)) → (m: Nat) → Mem(m, rows_at(o.map(f))) → den(m) = den(i)
+{
+    match o { None => λ _ m hm => false_elim(hm), Some(row) => λ ok => keep(row, ok) }
+}
+
+// A row changed by an `f` that keeps a row of class `i`'s value one.
+theorem table_update_agrees<A>(den: Nat → A, t: Array<List<Nat>>, ta: TableAgrees(t, den), i: Nat, f: List<Nat> → List<Nat>,
+    keep: (row: List<Nat>) → ((m: Nat) → Mem(m, row) → den(m) = den(i)) → (m: Nat) → Mem(m, f(row)) → den(m) = den(i)): TableAgrees(t.update(i, f), den)
+{
+    let here: ((m: Nat) → Mem(m, table_members(t.update(i, f), i)) → den(m) = den(i)) = λ m hm =>
+        rows_map_agrees(den, i, f, keep, t.nth(i), λ k hk => ta(i, k, hk), m, j(cong_fn<Option<List<Nat>>, List<Nat>>(rows_at, Array::nth_update_same(t, i, f)), λ r _ => Mem(m, r), hm));
+    λ c m hm => match i.eq_dec(c) {
+        Inl(e) => j(e, λ x _ => Mem(m, table_members(t.update(i, f), x)) → den(m) = den(x), here(m))(hm),
+        Inr(ne) => ta(c, m, j(cong_fn<Option<List<Nat>>, List<Nat>>(rows_at, Array::nth_update_other(t, i, f, c, ne)), λ r _ => Mem(m, r), hm)),
+    }
+}
+
+theorem nat_insert_mem(x: Nat, m: Nat, xs: List<Nat>): Mem(m, nat_insert(x, xs)) → Or<m = x, Mem(m, xs)> {
+    match xs {
+        Nil => λ h => match h { Inl(e) => Inl(e), Inr(no) => false_elim(no) },
+        Cons(y, rest) => match y.leb(x) {
+            True => λ h => match h {
+                Inl(e) => Inr(Inl(e)),
+                Inr(h2) => match nat_insert_mem(x, m, rest, h2) { Inl(e) => Inl(e), Inr(r) => Inr(Inr(r)) },
+            },
+            False => λ h => h,
+        },
+    }
+}
+
+theorem nats_merged_mem(xs: List<Nat>, ys: List<Nat>, m: Nat): Mem(m, nats_merged(xs, ys)) → Or<Mem(m, xs), Mem(m, ys)> {
+    match xs {
+        Nil => λ h => Inr(h),
+        Cons(x, xr) => λ h => match nat_insert_mem(x, m, nats_merged(xr, ys), h) {
+            Inl(e) => Inl(Inl(e)),
+            Inr(h2) => match nats_merged_mem(xr, ys, m, h2) { Inl(a) => Inl(Inr(a)), Inr(b) => Inr(b) },
+        },
+    }
+}
+
+theorem EGraph::empty_rows<Op, J, A>(den: Nat → A): (EGraph::empty<Op, J>()).RowsAgree(den) {
+    And(refl, λ c m hm => false_elim(j(cong_fn<Option<List<Nat>>, List<Nat>>(rows_at, Array::nth_empty<List<Nat>>(c)), λ r _ => Mem(m, r), hm)))
+}
+
+theorem EGraph::fresh_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ra: g.RowsAgree(den), op: Op, kids: List<Nat>): (g.fresh(op, kids)).g.RowsAgree(den) {
+    And(cong_fn<Nat, Nat>(λ k => k + 1, ra.left), λ c m hm => match Array::nth_snoc_cases(g.class_rows, [g.nodes.len()], c) {
+        Inl(p) => ra.right(c, m, j(cong_fn<Option<List<Nat>>, List<Nat>>(rows_at, p), λ r _ => Mem(m, r), hm)),
+        Inr(q) => {
+            let hm2: Mem(m, [g.nodes.len()]) = j(cong_fn<Option<List<Nat>>, List<Nat>>(rows_at, q.right), λ r _ => Mem(m, r), hm);
+            match hm2 {
+                Inl(e) => trans(cong_fn<Nat, A>(den, e), cong_fn<Nat, A>(den, trans(sym(ra.left), sym(q.left)))),
+                Inr(no) => false_elim(no),
+            }
+        },
+    })
+}
+
+theorem add_at_rows<Op, J, A>(g: EGraph<Op, J>, den: Nat → A, ra: g.RowsAgree(den), op: Op, kids: List<Nat>, found: Option<Nat>): (g.add_at(found, op, kids)).g.RowsAgree(den) {
+    match found { Some(_) => ra, None => g.fresh_rows(den, ra, op, kids) }
+}
+
+theorem EGraph::add_rows<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, den: Nat → A, ra: g.RowsAgree(den), op: Op, kids: List<Nat>): (g.add(eq_op, op, kids)).g.RowsAgree(den) {
+    add_at_rows(g, den, ra, op, kids, g.lookup(eq_op, op, kids))
+}
+
+theorem EGraph::choose_rows<Op, J, A>(den: Nat → A, b: Bool, x: EGraph<Op, J>, y: EGraph<Op, J>, hx: x.RowsAgree(den), hy: y.RowsAgree(den)): (EGraph::choose(b, x, y)).RowsAgree(den) {
+    match b { True => hx, False => hy }
+}
+
+theorem EGraph::choose_rows_by<Op, J, A>(den: Nat → A, b: Bool, x: EGraph<Op, J>, y: EGraph<Op, J>): (b = True → x.RowsAgree(den)) → (b = False → y.RowsAgree(den)) → (EGraph::choose(b, x, y)).RowsAgree(den) {
+    match b { True => λ hx _ => hx(refl), False => λ _ hy => hy(refl) }
+}
+
+// Class `cv`'s row moved into class `cu`'s, when the two have one value.
+theorem EGraph::relabelled_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ra: g.RowsAgree(den), cu: Nat, cv: Nat, e: den(cu) = den(cv), u: Nat, v: Nat, w: Why<J>): (g.relabelled(cu, cv, u, v, w)).RowsAgree(den) {
+    let t = g.class_rows;
+    let into = λ (row: List<Nat>) => nats_merged(table_members(t, cv), row);
+    let a1: TableAgrees(t.update(cu, into), den) = table_update_agrees(den, t, ra.right, cu, into,
+        λ row ok m hm => match nats_merged_mem(table_members(t, cv), row, m, hm) {
+            Inl(hv) => trans(ra.right(cv, m, hv), sym(e)),
+            Inr(hr) => ok(m, hr),
+        });
+    let a2: TableAgrees((t.update(cu, into)).update(cv, λ (_: List<Nat>) => []), den) = table_update_agrees(den, t.update(cu, into), a1, cv, λ (_: List<Nat>) => [], λ row ok m hm => false_elim(hm));
+    And(trans(Array::len_update(t.update(cu, into), cv, λ (_: List<Nat>) => []), trans(Array::len_update(t, cu, into), ra.left)), a2)
+}
+
+theorem EGraph::merge_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ca: g.ClassesAgree(den), ra: g.RowsAgree(den), u: Nat, v: Nat, w: Why<J>, e: den(u) = den(v)): (g.merge(u, v, w)).RowsAgree(den) {
+    let ec: (den(g.find(u)) = den(g.find(v))) = trans(sym(ca(u)), trans(e, ca(v)));
+    EGraph::choose_rows(den, g.find(u).same(g.find(v)), g, g.relabelled(g.find(u), g.find(v), u, v, w), ra, g.relabelled_rows(den, ra, g.find(u), g.find(v), ec, u, v, w))
+}
+
+theorem EGraph::union_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ca: g.ClassesAgree(den), ra: g.RowsAgree(den), u: Nat, v: Nat, x: J, e: den(u) = den(v)): (g.union(u, v, x)).RowsAgree(den) {
+    g.merge_rows(den, ca, ra, u, v, Given(x), e)
+}
+
+theorem EGraph::merge_congruent_rows<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), ra: g.RowsAgree(den), t: Nat, s: Nat): (g.merge_congruent(eq_op, t, s)).RowsAgree(den) {
+    EGraph::choose_rows_by(den, g.congruent(eq_op, t, s), g.merge(t, s, Cong), g,
+        λ h => g.merge_rows(den, ag.right, ra, t, s, Cong, g.congruent_opt_agrees(eq_op, sound_op, den, interp, ag.right, t, s, g.node(t), g.node(s), ag.left(t), ag.left(s), h)),
+        λ _ => ra)
+}
+
+theorem EGraph::step_at_rows<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), ra: g.RowsAgree(den), n: Nat, o: Option<Nat>): (g.step_at(eq_op, o, n)).RowsAgree(den) {
+    match o { Some(t) => g.merge_congruent_rows(eq_op, sound_op, den, interp, ag, ra, t, n), None => ra }
+}
+
+theorem EGraph::unlisted_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ra: g.RowsAgree(den), d: Nat): (g.unlisted(d)).RowsAgree(den) {
+    let out = λ (row: List<Nat>) => row.filter(λ m => m.same(d).not());
+    And(trans(Array::len_update(g.class_rows, g.find(d), out), ra.left),
+        table_update_agrees(den, g.class_rows, ra.right, g.find(d), out, λ row ok m hm => ok(m, row.mem_filter(m, λ x => x.same(d).not(), hm))))
+}
+
+theorem EGraph::after_twin_rows<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ra: g.RowsAgree(den), o: Option<Nat>, key: Nat, d: Nat): (g.after_twin(o, key, d)).RowsAgree(den) {
+    match o {
+        Some(_) => g.unlisted_rows(den, ra, d),
+        None => EGraph::choose_rows(den, nats_has(g.sig_rows(key), d), g, g.filed(key, d), ra, ra),
+    }
+}
+
+theorem EGraph::settle_one_rows<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), ra: g.RowsAgree(den), key: Nat, d: Nat): (g.settle_one(eq_op, key, d)).RowsAgree(den) {
+    (g.step_at(eq_op, g.twin_among(eq_op, g.sig_rows(key), d), d)).after_twin_rows(den,
+        g.step_at_rows(eq_op, sound_op, den, interp, ag, ra, d, g.twin_among(eq_op, g.sig_rows(key), d)), g.twin_among(eq_op, g.sig_rows(key), d), key, d)
+}
+
+theorem settle_all_rows<Op, J, A>(eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ds: List<Nat>):
+    (g: EGraph<Op, J>) → g.Agrees(den, interp) → g.RowsAgree(den) → (g.settle_all(eq_op, ds)).RowsAgree(den)
+{
+    match ds {
+        Nil => λ g ag ra => ra,
+        Cons(d, rest) => λ g ag ra => settle_all_rows(eq_op, sound_op, den, interp, rest, EGraph::choose(g.is_leaf(d), g, g.settle_one(eq_op, g.sig_key_of(d), d)),
+            EGraph::choose_agrees(den, interp, g.is_leaf(d), g, g.settle_one(eq_op, g.sig_key_of(d), d), ag, g.settle_one_agrees(eq_op, sound_op, den, interp, ag, g.sig_key_of(d), d)),
+            EGraph::choose_rows(den, g.is_leaf(d), g, g.settle_one(eq_op, g.sig_key_of(d), d), ra, g.settle_one_rows(eq_op, sound_op, den, interp, ag, ra, g.sig_key_of(d), d))),
+    }
+}
+
+theorem EGraph::settle_some_rows<Op, J, A>(self g: EGraph<Op, J>, eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, ag: g.Agrees(den, interp), ra: g.RowsAgree(den), n: Nat): (g.settle_some(eq_op, n)).RowsAgree(den) {
+    settle_all_rows(eq_op, sound_op, den, interp, g.dirty.take(n), g.with_dirty(g.dirty.drop(n)), ag, ra)
+}
+
+// Closing under congruence keeps the class table sound.
+theorem close_rows<Op, J, A>(eq_op: Op → Op → Bool, sound_op: (a: Op, b: Op) → eq_op(a, b) = True → a = b, den: Nat → A, interp: Op → List<A> → A, fuel: Nat):
+    (g: EGraph<Op, J>) → g.Agrees(den, interp) → g.RowsAgree(den) → (g.close(eq_op, fuel)).RowsAgree(den)
+{
+    match fuel {
+        Zero => λ g ag ra => ra,
+        Succ(f) => λ g ag ra => EGraph::choose_rows(den, g.is_closed(), g, (g.settle_some(eq_op, g.dirty.len())).close(eq_op, f), ra,
+            close_rows(eq_op, sound_op, den, interp, f, g.settle_some(eq_op, g.dirty.len()), g.settle_some_agrees(eq_op, sound_op, den, interp, ag, g.dirty.len()),
+                g.settle_some_rows(eq_op, sound_op, den, interp, ag, ra, g.dirty.len()))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// E-matching is sound: a match's instance of the pattern has the value of
+// the node its root met.
+//
+// A pattern's value interprets each operator item by the client's
+// `qinterp` and reads each variable as its node's value. It is computed
+// with fuel, by the steps e-matching takes (`QClass` an item against a
+// class, `QNode` against a node, `QKids` the children), so a match found
+// with some fuel has its value with the same fuel; `PatDen` gives it the
+// fuel `ematch_at` gives the search, which is enough for any pattern that
+// is a tree.
+
+inductive PatQuery { QClass(item: Nat), QNode(item: Nat), QKids(items: List<Nat>) }
+
+fn opt_one<A>(o: Option<A>) → Option<List<A>> { match o { None => None, Some(a) => Some([a]) } }
+
+fn opt_append<A>(a: Option<List<A>>, b: Option<List<A>>) → Option<List<A>> {
+    match a { None => None, Some(xs) => match b { None => None, Some(ys) => Some(xs ++ ys) } }
+}
+
+fn opt_apply<Q, A>(qinterp: Q → List<A> → A, q: Q, o: Option<List<A>>) → Option<List<A>> {
+    match o { None => None, Some(xs) => Some([qinterp(q, xs)]) }
+}
+
+fn opt_head<A>(o: Option<List<A>>) → Option<A> {
+    match o { None => None, Some(xs) => match xs { Nil => None, Cons(a, _) => Some(a) } }
+}
+
+// An item against a class: a variable's value, or (`below`) the item
+// against a node.
+fn pat_den_class<Q, A>(o: Option<PItem<Q>>, val: Nat → Option<A>, below: Option<List<A>>) → Option<List<A>> {
+    match o { None => None, Some(it) => match it { PVar(v) => opt_one(val(v)), POp(_, _) => below } }
+}
+
+// An item against a node: a variable's value, or its operator applied to
+// its children's values (`kids`).
+fn pat_den_node<Q, A>(o: Option<PItem<Q>>, val: Nat → Option<A>, qinterp: Q → List<A> → A, kids: List<Nat> → Option<List<A>>) → Option<List<A>> {
+    match o { None => None, Some(it) => match it { PVar(v) => opt_one(val(v)), POp(q, ks) => opt_apply(qinterp, q, kids(ks)) } }
+}
+
+fn pat_den_go<Q, A>(p: Pattern<Q>, qinterp: Q → List<A> → A, val: Nat → Option<A>, fuel: Nat, t: PatQuery) → Option<List<A>> {
+    match fuel {
+        Zero => None,
+        Succ(f) => match t {
+            QClass(i) => pat_den_class(p.items.nth(i), val, pat_den_go(p, qinterp, val, f, QNode(i))),
+            QNode(i) => pat_den_node(p.items.nth(i), val, qinterp, λ ks => pat_den_go(p, qinterp, val, f, QKids(ks))),
+            QKids(is) => match is {
+                Nil => Some([]),
+                Cons(i, ir) => opt_append(pat_den_go(p, qinterp, val, f, QClass(i)), pat_den_go(p, qinterp, val, f, QKids(ir))),
+            },
+        },
+    }
+}
+
+// The values of a substitution's variables: their nodes'.
+fn Subst::vals<A>(self s: Subst, den: Nat → A) → Nat → Option<A> { λ v => s.get(v).map(den) }
+
+// The value of item `i` of `p` under `s`; `None` when a variable it reads
+// is unbound or the fuel runs out.
+fn PatDen<Q, A>(qinterp: Q → List<A> → A, den: Nat → A, p: Pattern<Q>, s: Subst, i: Nat) → Option<A> {
+    opt_head(pat_den_go(p, qinterp, s.vals(den), 4 * p.items.len() + 2, QNode(i)))
+}
+
+// `s2` keeps every binding of `s`.
+fn Subst::Extends(self s: Subst, s2: Subst) → Type { (v: Nat) → (m: Nat) → s.get(v) = Some(m) → s2.get(v) = Some(m) }
+
+theorem Subst::extends_refl(self s: Subst): s.Extends(s) { λ v m h => h }
+
+theorem Subst::extends_trans(self a: Subst, b: Subst, c: Subst, ab: a.Extends(b), bc: b.Extends(c)): a.Extends(c) { λ v m h => bc(v, m, ab(v, m, h)) }
+
+// A sound `test`: a pattern operator it lets meet a graph operator means
+// the same function, and what it binds only adds to the substitution.
+fn TestSound<Op, Q, A>(test: Q → Op → Subst → Option<Subst>, qinterp: Q → List<A> → A, interp: Op → List<A> → A) → Type {
+    (q: Q) → (op: Op) → (s: Subst) → (s2: Subst) → test(q, op, s) = Some(s2) → And<s.Extends(s2), (xs: List<A>) → qinterp(q, xs) = interp(op, xs)>
+}
+
+theorem opt_list_mem<A>(a: A, o: Option<A>): Mem(a, opt_list(o)) → o = Some(a) {
+    match o {
+        None => λ h => false_elim(h),
+        Some(_) => λ h => match h { Inl(e) => cong_fn<A, Option<A>>(λ y => Some(y), sym(e)), Inr(no) => false_elim(no) },
+    }
+}
+
+theorem concat_map_mem<A, B>(f: A → List<B>, b: B, xs: List<A>): Mem(b, concat_map(xs, f)) → Exists(λ (x: A) => Mem(x, xs) ∧ Mem(b, f(x))) {
+    match xs {
+        Nil => λ h => false_elim(h),
+        Cons(x, rest) => λ h => match List::mem_append(f(x), concat_map(rest, f), b, h) {
+            Inl(hx) => Exists(x, And(Inl(refl), hx)),
+            Inr(hr) => {
+                let ⟨y, hy, hb⟩ = concat_map_mem(f, b, rest, hr);
+                Exists(y, And(Inr(hy), hb))
+            },
+        },
+    }
+}
+
+theorem bind_at_sound<Op, J, A>(g: EGraph<Op, J>, den: Nat → A, ca: g.ClassesAgree(den), s: Subst, v: Nat, n: Nat, s2: Subst, o: Option<Option<Nat>>):
+    s.at.nth(v) = o → (match o {
+        None => None,
+        Some(b) => match b {
+            None => Some(Subst(s.at.update(v, λ _ => Some(n)))),
+            Some(m) => match g.same_class(m, n) { True => Some(s), False => None },
+        },
+    }) = Some(s2) → And<s.Extends(s2), (s3: Subst) → s2.Extends(s3) → s3.get(v).map(den) = Some(den(n))>
+{
+    match o {
+        None => λ _ h => absurd(h),
+        Some(b) => match b {
+            None => λ ho h => {
+                let e: (Subst(s.at.update(v, λ _ => Some(n))) = s2) = Option::some_inj(Subst(s.at.update(v, λ _ => Some(n))), s2, h);
+                let at: (s2.get(v) = Some(n)) = j(e, λ x _ => x.get(v) = Some(n),
+                    cong_fn<Option<Option<Nat>>, Option<Nat>>(λ q => match q { None => None, Some(r) => r }, s.at.nth_update_here(v, λ _ => Some(n), None, ho)));
+                let ext: s.Extends(Subst(s.at.update(v, λ _ => Some(n)))) = λ w k hk => match w.eq_dec(v) {
+                    Inl(wv) => {
+                        let unbound: (s.get(v) = None) = cong_fn<Option<Option<Nat>>, Option<Nat>>(λ q => match q { None => None, Some(r) => r }, ho);
+                        absurd(trans(sym(unbound), j(wv, λ x _ => s.get(x) = Some(k), hk)))
+                    },
+                    Inr(ne) => trans(cong_fn<Option<Option<Nat>>, Option<Nat>>(λ q => match q { None => None, Some(r) => r }, s.at.nth_update_other(v, λ _ => Some(n), w, ne)), hk),
+                };
+                And(j(e, λ x _ => s.Extends(x), ext), λ s3 e3 => cong_fn<Option<Nat>, Option<A>>(λ q => q.map(den), e3(v, n, at)))
+            },
+            Some(m) => match hs: g.same_class(m, n) {
+                True => λ ho h => {
+                    let e: (s = s2) = Option::some_inj(s, s2, h);
+                    let at: (s.get(v) = Some(m)) = cong_fn<Option<Option<Nat>>, Option<Nat>>(λ q => match q { None => None, Some(r) => r }, ho);
+                    And(j(e, λ x _ => s.Extends(x), s.extends_refl()), λ s3 e3 =>
+                        trans(cong_fn<Option<Nat>, Option<A>>(λ q => q.map(den), e3(v, m, j(e, λ x _ => x.get(v) = Some(m), at))),
+                            cong_fn<A, Option<A>>(λ a => Some(a), g.same_class_sound(den, ca, m, n, hs))))
+                },
+                False => λ _ h => absurd(h),
+            },
+        },
+    }
+}
+
+// A variable that meets node `n` reads as `n`'s value from then on.
+theorem EGraph::bind_sound<Op, J, A>(self g: EGraph<Op, J>, den: Nat → A, ca: g.ClassesAgree(den), s: Subst, v: Nat, n: Nat, s2: Subst, h: g.bind(s, v, n) = Some(s2)):
+    And<s.Extends(s2), (s3: Subst) → s2.Extends(s3) → s3.get(v).map(den) = Some(den(n))>
+{
+    bind_at_sound(g, den, ca, s, v, n, s2, s.at.nth(v), refl, h)
+}
+
+fn EMatch::query(self t: EMatch) → PatQuery { match t { MClass(i, _) => QClass(i), MNode(i, _) => QNode(i), MKids(is, _) => QKids(is) } }
+
+// The values a search step's nodes have.
+fn EMatch::want<A>(self t: EMatch, den: Nat → A) → List<A> { match t { MClass(_, n) => [den(n)], MNode(_, m) => [den(m)], MKids(_, ns) => ns.map(den) } }
+
+// What a step's match `s` (begun from `s0`) satisfies: it extends `s0`,
+// and under it, or anything extending it, the step's items have its
+// nodes' values.
+fn EMatchOk<Q, A>(p: Pattern<Q>, qinterp: Q → List<A> → A, den: Nat → A, fuel: Nat, t: EMatch, s0: Subst, s: Subst) → Type {
+    And<s0.Extends(s), (s2: Subst) → s.Extends(s2) → pat_den_go(p, qinterp, s2.vals(den), fuel, t.query()) = Some(t.want(den))>
+}
+
+theorem EGraph::ematch_go_sound<Op, J, Q, A>(self g: EGraph<Op, J>, test: Q → Op → Subst → Option<Subst>, p: Pattern<Q>, table: Array<List<Nat>>, den: Nat → A, interp: Op → List<A> → A, qinterp: Q → List<A> → A,
+    ag: g.Agrees(den, interp), ta: TableAgrees(table, den), ts: TestSound(test, qinterp, interp), fuel: Nat):
+    (t: EMatch) → (s0: Subst) → (s: Subst) → Mem(s, g.ematch_go(test, p, table, fuel, t, s0)) → EMatchOk(p, qinterp, den, fuel, t, s0, s)
+{
+    match fuel {
+        Zero => λ t s0 s h => false_elim(h),
+        Succ(f) => λ t => match t {
+            MClass(i, n) => λ s0 s => match hi: p.items.nth(i) {
+                None => λ h => false_elim(h),
+                Some(it) => match hit: it {
+                    PVar(v) => λ h => {
+                        let r = g.bind_sound(den, ag.right, s0, v, n, s, opt_list_mem(s, g.bind(s0, v, n), h));
+                        And(r.left, λ s2 e2 => trans(cong_fn<Option<PItem<Q>>, Option<List<A>>>(λ o => pat_den_class(o, s2.vals(den), pat_den_go(p, qinterp, s2.vals(den), f, QNode(i))), trans(hi, cong_fn<PItem<Q>, Option<PItem<Q>>>(λ x => Some(x), hit))), cong_fn<Option<A>, Option<List<A>>>(opt_one, r.right(s2, e2))))
+                    },
+                    POp(_, _) => λ h => {
+                        let ⟨m, hm, hs⟩ = concat_map_mem(λ m => g.ematch_go(test, p, table, f, MNode(i, m), s0), s, table_members(table, g.find(n)), h);
+                        let ih = g.ematch_go_sound(test, p, table, den, interp, qinterp, ag, ta, ts, f, MNode(i, m), s0, s, hs);
+                        let dm: (den(m) = den(n)) = trans(ta(g.find(n), m, hm), sym(ag.right(n)));
+                        And(ih.left, λ s2 e2 => trans(cong_fn<Option<PItem<Q>>, Option<List<A>>>(λ o => pat_den_class(o, s2.vals(den), pat_den_go(p, qinterp, s2.vals(den), f, QNode(i))), trans(hi, cong_fn<PItem<Q>, Option<PItem<Q>>>(λ x => Some(x), hit))), trans(ih.right(s2, e2), cong_fn<A, Option<List<A>>>(λ a => Some([a]), dm))))
+                    },
+                },
+            },
+            MNode(i, m) => λ s0 s => match hi: p.items.nth(i) {
+                None => λ h => false_elim(h),
+                Some(it) => match hit: it {
+                    PVar(v) => λ h => {
+                        let r = g.bind_sound(den, ag.right, s0, v, m, s, opt_list_mem(s, g.bind(s0, v, m), h));
+                        And(r.left, λ s2 e2 => trans(cong_fn<Option<PItem<Q>>, Option<List<A>>>(λ o => pat_den_node(o, s2.vals(den), qinterp, λ ks => pat_den_go(p, qinterp, s2.vals(den), f, QKids(ks))), trans(hi, cong_fn<PItem<Q>, Option<PItem<Q>>>(λ x => Some(x), hit))), cong_fn<Option<A>, Option<List<A>>>(opt_one, r.right(s2, e2))))
+                    },
+                    POp(q, ks) => match hn: g.node(m) {
+                        None => λ h => false_elim(h),
+                        Some(nd) => match ht: test(q, nd.op, s0) {
+                            None => λ h => false_elim(h),
+                            Some(s1) => λ h => {
+                                let ih = g.ematch_go_sound(test, p, table, den, interp, qinterp, ag, ta, ts, f, MKids(ks, nd.kids), s1, s, h);
+                                let tq = ts(q, nd.op, s0, s1, ht);
+                                let vq: (qinterp(q, nd.kids.map(den)) = den(m)) = trans(tq.right(nd.kids.map(den)), sym(ag.left(m, nd, hn)));
+                                And(Subst::extends_trans(s0, s1, s, tq.left, ih.left), λ s2 e2 =>
+                                    trans(cong_fn<Option<PItem<Q>>, Option<List<A>>>(λ o => pat_den_node(o, s2.vals(den), qinterp, λ ks => pat_den_go(p, qinterp, s2.vals(den), f, QKids(ks))), trans(hi, cong_fn<PItem<Q>, Option<PItem<Q>>>(λ x => Some(x), hit))),
+                                        trans(cong_fn<Option<List<A>>, Option<List<A>>>(λ o => opt_apply(qinterp, q, o), ih.right(s2, e2)),
+                                            cong_fn<A, Option<List<A>>>(λ a => Some([a]), vq))))
+                            },
+                        },
+                    },
+                },
+            },
+            MKids(is, ns) => λ s0 s => match is {
+                Nil => match ns {
+                    Nil => λ h => match h {
+                        Inl(e) => And(j(sym(e), λ x _ => s0.Extends(x), s0.extends_refl()), λ s2 e2 => refl),
+                        Inr(no) => false_elim(no),
+                    },
+                    Cons(_, _) => λ h => false_elim(h),
+                },
+                Cons(i, ir) => match ns {
+                    Nil => λ h => false_elim(h),
+                    Cons(n, nr) => λ h => {
+                        let ⟨s1, h1, h2⟩ = concat_map_mem(λ s2 => g.ematch_go(test, p, table, f, MKids(ir, nr), s2), s, g.ematch_go(test, p, table, f, MClass(i, n), s0), h);
+                        let ih1 = g.ematch_go_sound(test, p, table, den, interp, qinterp, ag, ta, ts, f, MClass(i, n), s0, s1, h1);
+                        let ih2 = g.ematch_go_sound(test, p, table, den, interp, qinterp, ag, ta, ts, f, MKids(ir, nr), s1, s, h2);
+                        And(Subst::extends_trans(s0, s1, s, ih1.left, ih2.left), λ s2 e2 => {
+                            let a: (pat_den_go(p, qinterp, s2.vals(den), f, QClass(i)) = Some([den(n)])) = ih1.right(s2, Subst::extends_trans(s1, s, s2, ih2.left, e2));
+                            trans(cong_fn<Option<List<A>>, Option<List<A>>>(λ o => opt_append(o, pat_den_go(p, qinterp, s2.vals(den), f, QKids(ir))), a),
+                                cong_fn<Option<List<A>>, Option<List<A>>>(λ o => opt_append(Some([den(n)]), o), ih2.right(s2, e2)))
+                        })
+                    },
+                },
+            },
+        },
+    }
+}
+
+// Every match `ematch_at` finds at node `n`, over a sound class table and a
+// sound `test`, makes the pattern's value `n`'s.
+theorem EGraph::ematch_at_sound<Op, J, Q, A>(self g: EGraph<Op, J>, test: Q → Op → Subst → Option<Subst>, table: Array<List<Nat>>, den: Nat → A, interp: Op → List<A> → A, qinterp: Q → List<A> → A,
+    ag: g.Agrees(den, interp), ta: TableAgrees(table, den), ts: TestSound(test, qinterp, interp), p: Pattern<Q>, n: Nat, s: Subst, h: Mem(s, g.ematch_at(test, table, p, n))):
+    PatDen(qinterp, den, p, s, p.root) = Some(den(n))
+{
+    let ok = g.ematch_go_sound(test, p, table, den, interp, qinterp, ag, ta, ts, 4 * p.items.len() + 2, MNode(p.root, n), Subst::empty(p.vars), s, h);
+    cong_fn<Option<List<A>>, Option<A>>(opt_head, ok.right(s, s.extends_refl()))
+}
+
+// The same over the graph's own class table, as `ematch` is called.
+theorem EGraph::ematch_at_den<Op, J, Q, A>(self g: EGraph<Op, J>, test: Q → Op → Subst → Option<Subst>, den: Nat → A, interp: Op → List<A> → A, qinterp: Q → List<A> → A,
+    ag: g.Agrees(den, interp), ra: g.RowsAgree(den), ts: TestSound(test, qinterp, interp), p: Pattern<Q>, n: Nat, s: Subst, h: Mem(s, g.ematch_at(test, g.class_table(), p, n))):
+    PatDen(qinterp, den, p, s, p.root) = Some(den(n))
+{
+    g.ematch_at_sound(test, g.class_table(), den, interp, qinterp, ag, ra.right, ts, p, n, s, h)
+}
+
+// Every match `ematch` finds makes the pattern's value its root's.
+theorem EGraph::ematch_den<Op, J, Q, A>(self g: EGraph<Op, J>, test: Q → Op → Subst → Option<Subst>, den: Nat → A, interp: Op → List<A> → A, qinterp: Q → List<A> → A,
+    ag: g.Agrees(den, interp), ra: g.RowsAgree(den), ts: TestSound(test, qinterp, interp), p: Pattern<Q>, m: EMatched, h: Mem(m, g.ematch(test, g.class_table(), p))):
+    PatDen(qinterp, den, p, m.s, p.root) = Some(den(m.root))
+{
+    let ⟨n, _, hn⟩ = concat_map_mem(λ n => g.ematch_at(test, g.class_table(), p, n).map(λ s => EMatched(n, s)), m, List::count_from(0, g.size()), h);
+    let ⟨s, hs, e⟩ = (g.ematch_at(test, g.class_table(), p, n)).mem_map_inv(λ s => EMatched(n, s), m, hn);
+    j(e, λ x _ => PatDen(qinterp, den, p, x.s, p.root) = Some(den(x.root)), g.ematch_at_den(test, den, interp, qinterp, ag, ra, ts, p, n, s, hs))
 }

@@ -1,11 +1,11 @@
 ---
 title: e-graph: prove e-matching sound against the denotation
-status: open
+status: closed
 labels: [tactics,proofs]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-02
-updated: 2026-11-02
+updated: 2026-12-04
 ---
 
 The e-graph library's e-matching (`EGraph::ematch`, `lib/std/data/egraph.hthr`,
@@ -32,3 +32,4 @@ lists what was matched.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[egraph-add-value-theorem]] (`lib/std/data/egraph.hthr`); [[egraph-setoid-path-algebra]] (`lib/std/data/egraph.hthr`).
+- 2026-12-04: Done: `PatDen(qinterp, den, p, s, i)` (lib/std/data/egraph.hthr) is the pattern's value by the steps e-matching takes, with `ematch_at`'s fuel; `TestSound` is the sketch's `test` premise (`qinterp(q) = interp(op)`, `s2` extends `s`). `Agrees` says nothing of `class_rows`, so the table premise is a new invariant `EGraph::RowsAgree` (each row's members have the row's class's value, and the rows run alongside the nodes), kept by `empty`, `add`, `union`, and `close` (`empty_rows` … `close_rows`). Theorems: `EGraph::ematch_at_sound` (any table with `TableAgrees`), `EGraph::ematch_at_den` (over `g.class_table()`), and `EGraph::ematch_den` (every `EMatched` of `ematch`): `PatDen(…, m.s, p.root) = Some(den(m.root))`. Pinned by `ematch_reads_root` in lib/_tests/std/data/egraph_tests.hthr. Zero axioms.
