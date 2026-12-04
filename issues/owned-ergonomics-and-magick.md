@@ -27,6 +27,11 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 ### Behavioral property proofs
 - [[owned-behavioral-proof-ergonomics]] — make proving functional correctness properties (`sort_u64` sorts, `uf_union` maintains equivalence, `lex_tokens` partitions input) trivial with loop invariants + `cs_grind()`, composed with `compile-owned`'s unconditional `EndToEnd` certificate.
 
+### Richer program capabilities (Tier 3)
+- [[owned-packed-records-and-enums-in-buffers]] — packed `record`/`enum` elements in buffers + `match`/switch lowering.
+- [[owned-div-rem-and-stack-arrays]] — `div`/`rem` in `owned fn` / `bytes_level` + small stack-allocated fixed arrays (`[u64; N]`).
+- [[owned-linked-exports]] — one-declaration `crates/linked` export for verified `owned fn`s.
+
 ## Related in-flight / existing issues
 - [[compile-owned-end-to-end-certificate]] — unconditional source-to-x86 `EndToEnd` certificate.
 - [[bytes-level-plan-nested-join-in-pass]] and [[bytes-level-planner-limits]] — join closing moves and >8-slot `disp32` frames.
