@@ -58,9 +58,7 @@ theorem body_verdict_ret(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, 
     h: (Ret(xs)).verdict(tys, strs, sigs, prim, meas, me, s) = VOk(cr)):
     (Shape::same_list(s.codes(xs), sigs(me).ret_codes()) = True) ∧ (s.ret(tys, strs, sigs(me), xs) = True) ∧ (cr = CRes(OEnd, None))
 {
-    have p1 = vd_if_true(Shape::same_list(s.codes(xs), sigs(me).ret_codes()), Vd::own(s.ret(tys, strs, sigs(me), xs).then(Some(CRes(OEnd, None)))), WCodes, cr, h);
-    have p2 = bool_then_some(s.ret(tys, strs, sigs(me), xs), Some(CRes(OEnd, None)), cr, vd_own_ok(s.ret(tys, strs, sigs(me), xs).then(Some(CRes(OEnd, None))), cr, p1.right));
-    ⟨p1.left, ⟨p2.left, sym(Option::some_inj(CRes(OEnd, None), cr, p2.right))⟩⟩
+    by cs_grind()
 }
 
 theorem body_verdict_yield(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, xs: List<Var>, s: CSt, cr: CRes,
@@ -75,12 +73,7 @@ theorem body_verdict_jump(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig,
     (Shape::same_list(s.codes(xs), sigs(me).param_codes()) = True) ∧ (s.pending() = False) ∧
     Exists<List<Residual>>(λ rs => (s.jump(tys, strs, sigs(me), meas(me), me, xs) = Some(rs)) ∧ (cr = CRes(OJump(rs), None)))
 {
-    let inner = Vd::own((!s.pending()).then(s.jump(tys, strs, sigs(me), meas(me), me, xs).map(λ rs => CRes(OJump(rs), None))));
-    have p1 = vd_if_true(Shape::same_list(s.codes(xs), sigs(me).param_codes()), inner, WCodes, cr, h);
-    have p2 = bool_then_some(!s.pending(), s.jump(tys, strs, sigs(me), meas(me), me, xs).map(λ rs => CRes(OJump(rs), None)), cr,
-        vd_own_ok((!s.pending()).then(s.jump(tys, strs, sigs(me), meas(me), me, xs).map(λ rs => CRes(OJump(rs), None))), cr, p1.right));
-    have p3 = opt_map_some(s.jump(tys, strs, sigs(me), meas(me), me, xs), λ rs => CRes(OJump(rs), None), cr, p2.right);
-    ⟨p1.left, ⟨bool_not_true(s.pending(), p2.left), Exists(p3.witness, ⟨p3.proof.left, sym(p3.proof.right)⟩)⟩⟩
+    by cs_grind()
 }
 
 theorem body_verdict_do(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim, meas: Nat → Bool, me: Nat, st: Stmt, rest: Body, s: CSt, cr: CRes,
@@ -89,18 +82,7 @@ theorem body_verdict_do(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, p
     Exists<Next>(λ nx => (st.verdict(tys, strs, sigs, prim, meas(me), s) = Some(nx)) ∧
         Exists<CRes>(λ c0 => (rest.verdict(tys, strs, sigs, prim, meas, me, nx.st) = VOk(c0)) ∧ (cr = CRes(ODo(nx.rs, c0.owes), c0.yld))))
 {
-    let k = λ (nx: Next) => rest.verdict(tys, strs, sigs, prim, meas, me, nx.st).then(λ c => VOk(CRes(ODo(nx.rs, c.owes), c.yld)));
-    let ow: Option<Next> = (!s.pending() || s.writes_back(st)).then(st.verdict(tys, strs, sigs, prim, meas(me), s));
-    let inner2 = match ow { None => VNo(WOwn), Some(nx) => k(nx) };
-    let inner1 = match st.unmeasured(prim, meas, me) { True => VNo(WMeasure), False => inner2 };
-    have p1 = vd_if_true(st.code_ok(tys, strs, sigs, s), inner1, WCodes, cr, h);
-    have p2 = vd_if_false(st.unmeasured(prim, meas, me), inner2, WMeasure, cr, p1.right);
-    have p3 = vd_if_some(ow, k, WOwn, cr, p2.right);
-    let nx = p3.witness;
-    have p4 = bool_then_some(!s.pending() || s.writes_back(st), st.verdict(tys, strs, sigs, prim, meas(me), s), nx, p3.proof.left);
-    have p5 = vd_then_ok(rest.verdict(tys, strs, sigs, prim, meas, me, nx.st), λ c => VOk(CRes(ODo(nx.rs, c.owes), c.yld)), cr, p3.proof.right);
-    ⟨p1.left, ⟨p2.left, ⟨p4.left, Exists(nx, ⟨p4.right, Exists(p5.witness, ⟨p5.proof.left,
-        sym(vd_ok_inj(CRes(ODo(nx.rs, p5.witness.owes), p5.witness.yld), cr, p5.proof.right))⟩)⟩)⟩⟩⟩
+    by cs_grind()
 }
 
 // What a join's verdict says: its test reads owing nothing, both arms
@@ -125,30 +107,5 @@ theorem body_verdict_join(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig,
     h: (Join(t, yes, no, rest)).verdict(tys, strs, sigs, prim, meas, me, s) = VOk(cr)):
     JoinVd(tys, strs, sigs, prim, meas, me, t, yes, no, rest, s, cr)
 {
-    let after = λ (cy: CRes) (cn: CRes) => match Yd::alike(cy.yld, cn.yld) {
-        False => VNo(WCodes),
-        True => match CSt::joined(s, cy.yld, cn.yld) {
-            None => VNo(WOwn),
-            Some(s1) => rest.verdict(tys, strs, sigs, prim, meas, me, s1).then(λ c => VOk(CRes(OJoin(cy.owes, cn.owes, c.owes), c.yld))),
-        },
-    };
-    let arms = yes.verdict(tys, strs, sigs, prim, meas, me, s.arm()).then(λ cy => no.verdict(tys, strs, sigs, prim, meas, me, s.arm()).then(λ cn => after(cy, cn)));
-    let inner = match s.read_vars(tys, strs, [t.lhs(), t.rhs()]) { Some(trs) => match trs { Nil => arms, Cons(_, _) => VNo(WOwn) }, None => VNo(WOwn) };
-    have p1 = vd_if_true(t.code_ok(s), inner, WCodes, cr, h);
-    have p2 = vd_if_some(s.read_vars(tys, strs, [t.lhs(), t.rhs()]), λ trs => match trs { Nil => arms, Cons(_, _) => VNo(WOwn) }, WOwn, cr, p1.right);
-    have p3 = vd_if_nil(p2.witness, arms, WOwn, cr, p2.proof.right);
-    have q1 = vd_then_ok(yes.verdict(tys, strs, sigs, prim, meas, me, s.arm()), λ cy => no.verdict(tys, strs, sigs, prim, meas, me, s.arm()).then(λ cn => after(cy, cn)), cr, p3.right);
-    let cy = q1.witness;
-    have q2 = vd_then_ok(no.verdict(tys, strs, sigs, prim, meas, me, s.arm()), λ cn => after(cy, cn), cr, q1.proof.right);
-    let cn = q2.witness;
-    have q3 = vd_if_true(Yd::alike(cy.yld, cn.yld), match CSt::joined(s, cy.yld, cn.yld) {
-            None => VNo(WOwn),
-            Some(s1) => rest.verdict(tys, strs, sigs, prim, meas, me, s1).then(λ c => VOk(CRes(OJoin(cy.owes, cn.owes, c.owes), c.yld))),
-        }, WCodes, cr, q2.proof.right);
-    have q4 = vd_if_some(CSt::joined(s, cy.yld, cn.yld), λ s1 => rest.verdict(tys, strs, sigs, prim, meas, me, s1).then(λ c => VOk(CRes(OJoin(cy.owes, cn.owes, c.owes), c.yld))), WOwn, cr, q3.right);
-    let s1 = q4.witness;
-    have q5 = vd_then_ok(rest.verdict(tys, strs, sigs, prim, meas, me, s1), λ c => VOk(CRes(OJoin(cy.owes, cn.owes, c.owes), c.yld)), cr, q4.proof.right);
-    JoinVd(cy, cn, s1, q5.witness, p1.left, j(p3.left, λ z _ => s.read_vars(tys, strs, [t.lhs(), t.rhs()]) = Some(z), p2.proof.left),
-        q1.proof.left, q2.proof.left, q3.left, q4.proof.left, q5.proof.left,
-        sym(vd_ok_inj(CRes(OJoin(cy.owes, cn.owes, q5.witness.owes), q5.witness.yld), cr, q5.proof.right)))
+    by cs_grind()
 }

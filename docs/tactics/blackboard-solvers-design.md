@@ -21,7 +21,8 @@ routine micro-theories:
 6. `BitVec` width/resize/`toNat` bounds,
 7. pushing a multi-field invariant record (`InvAt`, `StageRel`, `Framed`)
    across a transition step, and
-8. structural induction over `Nat` and `List<A>` with automatic accumulator /
+8. structural induction over `Nat`, `List<A>` and any recursive non-indexed
+   inductive (an AST such as `Body` or `Stmt`), with automatic accumulator /
    state generalization.
 
 Because Heather's kernel checks every proof term produced by a `Tac<Expr>`,
@@ -120,8 +121,56 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
 | `solver_seq.hthr` | `seq_frame` | Handles `List` (`nth`, `update`, `len`, `append`, `map`, `take`, `drop`, `replicate`), `Option` (`map`, `and_then`, `unwrap_or`), concrete `Cons.nth` reduction with hole-free proofs, and extensible user `FrameRule` records, queuing relevant select-after-store/length lemmas and requesting `k1.same(k2)` splits when key equality is undecided. |
 | `solver_mem.hthr` | `mem_frame` | Handles `Span` and `SpanSet` (`has`, `Within`, `Disjoint`, `within`, `apart`, `adjacent_disjoint`, `left_within`, `right_within`, `disjoint_within`, `disjoint_symm`, `within_trans`, `packed_*`), discharging endpoint obligations directly via `omega` and extensible with custom memory-frame rules. |
 | `solver_bv.hthr` | `bv_mod` | Bridges `BitVec(w)` terms (`toNat`, `ofNat`, `resize`, `add`/`sub`/`mul`/`band`/`bor`/`bxor`/`shift_right`/`shift_left`, `eq_bit`, `unsigned_lt_bit`) with `omega` and `grind` by contributing `toNat < 2^w` bounds and `bitvec_resize` / `bitvec_nat` lemmas into the blackboard. |
-| `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces leading `∀`/`→` binders (including beta-reducing motive redexes), runs pre-inversion (`pre_invert_and_push`) with fast `assumption`/`refl` short-circuiting, recursively unpacks non-data record/conjunction hypotheses, synthesizes `Exists` witnesses, splits `∧`/record goals field by field via `constructor`, and reports *only* failing fields by name/index. |
-| `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat` and `List<A>`: prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. |
+| `solver_push_inv.hthr` | `push_inv`, `cs_grind` | Top-level invariant-record driver: introduces leading `∀`/`→` binders (including beta-reducing motive redexes), runs pre-inversion (`pre_invert_and_push`) with fast `assumption`/`refl` short-circuiting, recursively unpacks non-data record/conjunction hypotheses, synthesizes `Exists` and dependent-record witnesses as holes (§3.3), splits `∧`/record goals field by field via `constructor`, and reports *only* failing fields by name/index. |
+| `solver_induct.hthr` | `induct_on`, `induct_grind` | Axiom-free structural induction over `Nat`, `List<A>`, and any recursive non-indexed inductive (by the host's plain `match` on the local, one hypothesis per recursive field, §3.1): prioritizes variables blocking a `match` in the goal, reverts later/dependent locals (with fallback generalization of earlier state parameters like `s: CSt`), seeds 1-step definitional equations via `next_spelling` without exposing `elimWf`, directly instantiates 1-binder generalized IHs on compound step arguments, and closes base/step subgoals via `cs_grind_with`. |
+
+### 3.1 Splitting recursive inductives
+
+`Cases` (and `Branches`, the plain `match`) split any inductive that is not
+codata, has no function-typed recursive field and no index: `List`, `Nat`'s
+encodings, and recursive ASTs (`Body`, `Stmt`, `Sel`, `Step`, `Prog`) alike.
+A plain `match` on a local hands each branch one induction hypothesis per
+recursive field, beside the fields; `induct_on` builds its `IKData` case on
+that. Branch goals and the locals a split shows have their `fst/snd(pair)`
+projection redexes contracted.
+
+Known gap: a step whose goal nests two recursive calls on a constructor
+(`Neg(e).mirror().mirror()`) is not closed, because the inner call's reduct
+is not refolded to the named definition
+(`issues/induct-nested-recursive-calls.md`).
+
+### 3.2 Payloads read through their fields
+
+A split hands a constructor's payload over as one Σ-typed binder, so its
+value is `inr(x)` while its fields are read `fst(snd(x))`. Two places meet
+the two spellings:
+
+- the unifier η-expands a local (or a projection chain out of one) against
+  a pair pattern, so `Some(?w)` meets `Some(v)` with `?w := fst(snd(x))`;
+- `Abstract` of a field read of a local η-expands the payload where the term
+  holds it whole, so rewriting by `v = []` (a later split on the field)
+  reaches the `Some(v)` an earlier equation left in the goal
+  (`adt_invert`'s payload-field substitution).
+
+The kernel's Σ-η makes both readings convertible; nothing here is trusted.
+
+### 3.3 Witnesses as holes
+
+A goal that asks for data before the proofs about it — `Exists<A>(P)`, or a
+record whose proof fields mention its data fields (`JoinVd(cy, cn, s1, c0,
+tok, …)`, `MeetParts(ly, ln, os, …)`) — gets a hole per witness (`hole`,
+`holes` over the constructor function `ctors` returns). Each equation the
+proof fields reach through `∧` is matched against the equations in context
+(and first against its own two sides), so `hy: yes.verdict(…) = VOk(cy')`
+solves `?cy := cy'`. Only when every witness is hole-free (`hole_free`) is
+each proof field handed to the solver as an ordinary goal; otherwise the
+driver falls back to trying locals of the witness's type.
+
+The host supports this on partial terms: `whnf` of a type mentioning a hole
+reduces by β and ι alone in the current world (δ would read a hole's index
+as a module definition), and `view` reads `El` of an applied type code
+(`And(A, ?B)`) as its declaration. A hole is solved by `Defeq` against a
+committed side, in the scope where it was made.
 
 ## 4. Extending with Domain Rules
 
@@ -153,12 +202,15 @@ minimal):
   `related_eq_map`, `related_map_eq`, `Renaming::there_same`,
   `HeapRenamed::block`, `BlocksRenamed::writes`, `HeapRenamed::undefined_there`,
   `HeapRenamed::flags_at`, `rename_shadow_append`).
-- `lib/lang/ownership/sound_vd.hthr` — 8 verdict-inversion lemmas
+- `lib/lang/ownership/sound_vd.hthr` — all 12 verdict-inversion lemmas
   (`vd_then_ok`, `vd_ok_inj`, `vd_own_ok`, `vd_if_true`, `vd_if_false`,
-  `vd_if_some`, `vd_if_nil`, `body_verdict_yield`).
-- `lib/lang/ownership/sound_meet.hthr` — 5 checker-state lemmas
+  `vd_if_some`, `vd_if_nil`, and every body kind: `body_verdict_ret`,
+  `body_verdict_yield`, `body_verdict_jump`, `body_verdict_do`,
+  `body_verdict_join` — the last two synthesize nested `Exists` witnesses and
+  the four-witness `JoinVd` record by §3.3).
+- `lib/lang/ownership/sound_meet.hthr` — 6 checker-state lemmas
   (`list_map_len_ms`, `msp_var_push_new`, `msp_var_push_old`, `cvar_eta`,
-  `msp_ne_of_ge`).
+  `msp_ne_of_ge`, and `meet_parts`, the three-witness `MeetParts` record).
 - `lib/lang/ownership/sound_write.hthr` — 6 write-soundness lemmas
   (`list_map_map`, `env_set_lens`, `renv_set_lens`, `var_of_inj`,
   `env_get_set_other`, `renv_get_set_other`).
@@ -166,8 +218,9 @@ minimal):
 Test suites:
 
 - `lib/_tests/std/tactic/blackboard_solvers_tests.hthr` — unit and integration
-  suite covering all 7 solvers + `induct_grind` + custom plugins + failing-field
-  refusal control.
+  suite covering all 7 solvers + `induct_grind` (over `Nat`, `List` and a
+  recursive expression AST) + witness synthesis for `Exists` and dependent
+  multi-witness records + custom plugins + failing-field refusal control.
 - `lib/_tests/std/tactic/blackboard_dogfood_tests.hthr` — 29 real-world lemmas
   lifted verbatim from `sound_vd`, `bytes_memory`, `sound_meet`, `sound_write`,
   `checker`, and `bytes_level_frame`.

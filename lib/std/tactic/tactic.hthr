@@ -134,6 +134,7 @@ record Opened { local: LocalInfo, body: Handle, dependent: Bool }
 // first, the statement its proof proves there, and the fields of the
 // constructor it reaches as its arm binds them, in order (none for
 // `Constructor`): read off the constructor's payload, one of the locals.
+// After them, for `Branches` on a local, the branch's induction hypotheses.
 record Branch { locals: List<LocalInfo>, goal: Handle, fields: List<Handle> }
 
 // A split of a goal into branches (`Cases`, `Constructor`). `Close` turns one
@@ -141,9 +142,12 @@ record Branch { locals: List<LocalInfo>, goal: Handle, fields: List<Handle> }
 record Split { id: Nat, branches: List<Branch> }
 
 // One constructor of an inductive type, as `Ctors` answers it: its name, its
-// fields, and the constructor as a function of its fields where no field's
-// type mentions an earlier field. A field is its name (empty when it has
-// none) and its type, `None` where that mentions an earlier field.
+// fields, and the constructor as a function of its fields, whose type is a
+// dependent function type where a field's type mentions an earlier field (a
+// record's witnesses before the proofs about them: `holes` of it makes the
+// witnesses holes the proofs' types mention). A field is its name (empty
+// when it has none) and its type, `None` where that mentions an earlier
+// field.
 record FieldInfo { name: String, ty: Option<Handle> }
 
 record CtorInfo { name: String, fields: List<FieldInfo>, ctor: Option<Handle> }
@@ -307,10 +311,12 @@ inductive Req {
     // A name, resolved where the `by` is, as the global it denotes.
     Lookup(name: String),
     // Split `goal` by cases on `e`, whose type is an inductive with no
-    // recursive field and no index: the elaborator's own `match`, one branch
-    // per constructor. A branch's locals are the constructor's fields and an
-    // equation `e = C(fields)`; its goal is `goal` with `e`, and what reaches
-    // `e` through a definition, replaced by `C(fields)`.
+    // index (recursive or not, not codata): the elaborator's own `match`,
+    // one branch per constructor. A branch's locals are the constructor's
+    // fields and an equation `e = C(fields)`; its goal is `goal` with `e`,
+    // and what reaches `e` through a definition, replaced by `C(fields)`.
+    // The lowering's own binders (`#…`) are in a branch's context but not
+    // among its locals.
     Cases(e: Expr, goal: Handle),
     // Split a goal whose type is an inductive with one constructor into one
     // branch per field (`P ∧ Q` into `P` and `Q`). A field whose type
@@ -447,8 +453,13 @@ inductive Req {
     Sat(cs: Expr, vars: Nat),
     // Split `goal` by a plain `match` on `e`, as `Cases` does but with no
     // equation: the term a function defined by cases is (`match e { … }`),
-    // which a generator builds a function from. Refused where `goal`
-    // mentions `e` (`Cases` is the split for that).
+    // which a generator builds a function from. Where `goal` mentions `e`,
+    // `e` must be a local (`Cases` splits the rest), and the split is
+    // structural induction on it: each branch's goal is `goal` at
+    // `C(fields)`, and its `fields` list, after the constructor's own, one
+    // induction hypothesis per recursive field, a proof of `goal` at that
+    // field (`induct_split`; solver_induct's `induct_on` on any recursive
+    // inductive).
     Branches(e: Expr, goal: Handle),
     // Whether `e` mentions no hole that is still unsolved, read as `e` is
     // now: solutions checking `e` would find are not counted. What a tactic
@@ -645,6 +656,10 @@ fn lookup(name: String) → Tac<Checked<GlobalRef>> { ask(Lookup(name)) }
 fn cases(e: Expr, goal: Handle) → Tac<Checked<Split>> { ask(Cases(e, goal)) }
 
 fn branches(e: Expr, goal: Handle) → Tac<Checked<Split>> { ask(Branches(e, goal)) }
+
+// Structural induction on the local `x`: `branches` of it, each branch's
+// induction hypotheses its `fields` past the constructor's own.
+fn induct_split(x: LocalRef, goal: Handle) → Tac<Checked<Split>> { ask(Branches(Local(x), goal)) }
 
 fn constructor(goal: Handle) → Tac<Checked<Split>> { ask(Constructor(goal)) }
 

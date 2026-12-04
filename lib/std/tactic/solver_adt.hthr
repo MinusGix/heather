@@ -179,7 +179,17 @@ fn outer_blocker(fuel: Nat, h: Handle) → Tac<Option<Handle>> {
                         Refused(_) => pure(None),
                     }),
                 }),
-                _ => peek_match_scrut(4, scrut).bind(λ best => pure(Some(best))),
+                // A combinator scrutinee that comes out a constructor
+                // (`then(True, Some(v))`) blocks nothing: the match reduces,
+                // and the blocker is past it. Splitting the constructor
+                // instead would give the same match back.
+                _ => peek_match_scrut(4, scrut).bind(λ best => view(best).bind(λ bv => match bv {
+                    HCtor(_, _, _, _) => whnf(h).bind(λ wc => match wc {
+                        Accepted(h2) => outer_blocker(f, h2),
+                        Refused(_) => pure(None),
+                    }),
+                    _ => pure(Some(best)),
+                })),
             }),
             HGlobal(_, _, _) => is_bool_cmp_call(h).bind(λ is_cmp => match is_cmp {
                 True => pure(None),
@@ -297,6 +307,22 @@ fn hyp_blocker_checked(bb: Blackboard, all_locals: List<LocalInfo>, side, other_
 
 // Inspect one equation hypothesis `h: l = r` for contradiction, injection, or
 // a blocking `match` inside `l` or `r`.
+// `e = C(x, …)` where `e` is a term already split on is that split's own
+// equation: a fact about the case, which `invert` leaves alone rather than
+// unfolding `e`'s definition to invert it again (`st.verdict(…) = Some(v)`
+// from splitting `st.verdict(…)` is not a reason to split `st`). One whose
+// constructor has no fields (`!s.pending() = True`) is still inverted: that
+// reads a boolean connective, not a definition's body.
+fn unless_split(bb: Blackboard, e: Handle, fs: List<Handle>, go: Tac<SolverStep>) → Tac<SolverStep> {
+    match fs {
+        Nil => go,
+        Cons(_, _) => expr_in(bb.tried_splits, Hd(e)).bind(λ seen => match seen {
+            True => pure(SUnchanged),
+            False => go,
+        }),
+    }
+}
+
 fn check_eq_hyp(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle, h: LocalInfo, l, r: Handle) → Tac<SolverStep> {
     whnf_or(l).bind(λ wl => whnf_or(r).bind(λ wr =>
     view(wl).bind(λ vl => view(wr).bind(λ vr => match vl {
@@ -320,16 +346,16 @@ fn check_eq_hyp(bb: Blackboard, all_locals: List<LocalInfo>, target: Handle, h: 
                     },
                 },
             },
-            _ => hyp_blocker_checked(bb, all_locals, r, wl).bind(λ b => match b {
+            _ => unless_split(bb, r, fs1, hyp_blocker_checked(bb, all_locals, r, wl).bind(λ b => match b {
                 Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
                 None => pure(SUnchanged),
-            }),
+            })),
         },
         _ => match vr {
-            HCtor(_, _, _, _) => hyp_blocker_checked(bb, all_locals, l, wr).bind(λ b => match b {
+            HCtor(_, _, _, fs2) => unless_split(bb, l, fs2, hyp_blocker_checked(bb, all_locals, l, wr).bind(λ b => match b {
                 Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
                 None => pure(SUnchanged),
-            }),
+            })),
             _ => blocker_among([l, r], hyp_blocker).bind(λ b => match b {
                 Some(s) => pure(SSplit(Hd(s), [h.ref], "invert match in " ++ h.name)),
                 None => pure(SUnchanged),
@@ -517,6 +543,43 @@ fn handle_mentions_local(fuel: Nat, x: Nat, h: Handle) → Tac<Bool> {
     }
 }
 
+// Does `x` occur in a side, read reduced or as written? A call's reduct can
+// hide its arguments where a view does not reach (`mirror(mirror(e))`
+// unfolded to its eliminator), and substituting `e` by a term mentioning
+// `e` would only grow the goal.
+fn mentions_either(x: Nat, reduced, written: Handle) → Tac<Bool> {
+    handle_mentions_local(24, x, reduced).bind(λ b => match b {
+        True => pure(True),
+        False => handle_mentions_local(24, x, written),
+    })
+}
+
+// The local a field read reads, through any field reads around it.
+fn field_base(fuel: Nat, h: Handle) → Tac<Option<LocalRef>> {
+    match fuel {
+        Zero => pure(None),
+        Succ(f) => view(h).bind(λ v => match v {
+            HLocal(x, Nil) => pure(Some(x)),
+            HField(of, _, Nil) => field_base(f, of),
+            _ => pure(None),
+        }),
+    }
+}
+
+// A field of a local's payload equated to a constructor value (`v = []`,
+// where a split handed the payload over whole and `v` reads it): the field
+// read is rewritten by that value wherever the goal reads it, the way a
+// local's equation is substituted.
+fn field_subst(bb: Blackboard, target: Handle, of: Handle, from, to, eq_proof: Expr, from_on_left: Bool) → Tac<SolverStep> {
+    field_base(8, of).bind(λ base => match base {
+        None => pure(SUnchanged),
+        Some(x) => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
+            False => pure(SUnchanged),
+            True => pure(SSubstExpr(from, to, eq_proof, from_on_left, [], "rewrite payload field")),
+        }),
+    })
+}
+
 // Check if an equation `eq_proof : l = r` defines a local variable `x` as a
 // constructor value (`x = Ctor(...)` or `Ctor(...) = x`) OR identifies two
 // distinct locals (`x = y`) where one appears in `target`.
@@ -548,12 +611,16 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wr).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wr, r).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(r), eq_proof, True, "substitute local equality")),
                     }),
                 }),
             },
+        },
+        HField(of, _, Nil) => match vr {
+            HCtor(_, _, _, _) => field_subst(bb, target, of, Hd(wl), Hd(wr), eq_proof, True),
+            _ => pure(SUnchanged),
         },
         HCtor(_, _, _, _) => match vr {
             HLocal(x, Nil) => match bb_nat_in(bb.injected, x.id) {
@@ -566,6 +633,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                     }),
                 }),
             },
+            HField(of, _, Nil) => field_subst(bb, target, of, Hd(wr), Hd(wl), eq_proof, False),
             _ => pure(SUnchanged),
         },
         _ => match vr {
@@ -573,7 +641,7 @@ fn check_eq_subst(bb: Blackboard, target: Handle, eq_proof: Expr, l, r: Handle) 
                 True => pure(SUnchanged),
                 False => handle_mentions_local(24, x.id, target).bind(λ in_tgt => match in_tgt {
                     False => pure(SUnchanged),
-                    True => handle_mentions_local(24, x.id, wl).bind(λ occurs => match occurs {
+                    True => mentions_either(x.id, wl, l).bind(λ occurs => match occurs {
                         True => pure(SUnchanged),
                         False => pure(SSubst(x, Hd(l), eq_proof, False, "substitute local equality")),
                     }),

@@ -1,9 +1,10 @@
 // Structural induction driver: `induct_on`, `induct_grind`, `induct_grind_with`
 // (docs/tactics/blackboard-solvers-design.md).
 //
-// Proves universally quantified goals over `Nat` and `List<A>` by:
+// Proves universally quantified goals over `Nat`, `List<A>`, or any other
+// recursive non-indexed inductive (`Body`, `Stmt`, an expression tree) by:
 //   1. Introducing leading `∀`/`→` binders.
-//   2. Selecting a `List<A>` or `Nat` induction variable occurring in the goal
+//   2. Selecting an induction variable of such a type occurring in the goal
 //      (prioritizing variables that directly block a `match` in the goal).
 //   3. Reverting dependent/later locals into the induction motive (and, if that
 //      fails, generalizing earlier data parameters such as state accumulators).
@@ -20,6 +21,7 @@ import option;
 import char;
 import string;
 import tactic;
+import derive;
 import grind;
 import blackboard;
 import solver_adt;
@@ -65,23 +67,63 @@ theorem induct_hint_eq<A>(a, b: A, h: a = b): a = b { h }
 theorem induct_refl<A>(a: A): a = a { refl }
 
 // ---------------------------------------------------------------------------
-// Recognizing inductible local types (`Nat` or `List<A>`)
+// Recognizing inductible local types (`Nat`, `List<A>`, other recursive data)
 
+// `IKData`: any other non-indexed inductive with a recursive field (`Body`,
+// `Stmt`, an expression tree), by the host's plain `match` on the local
+// (`branches`), which hands each branch one induction hypothesis per
+// recursive field.
 inductive InductKind {
     IKNat,
     IKList(elem_ty: Handle),
+    IKData(field_counts: List<Nat>),
+}
+
+// Does some field of the constructors `cs` have the type `ty` itself?
+fn any_recursive_field(ty: Handle, fs: List<FieldInfo>) → Tac<Bool> {
+    match fs {
+        Nil => pure(False),
+        Cons(f, rest) => match f.ty {
+            None => any_recursive_field(ty, rest),
+            Some(fty) => defeq_clean(Hd(fty), Hd(ty)).bind(λ same => match same {
+                True => pure(True),
+                False => any_recursive_field(ty, rest),
+            }),
+        },
+    }
+}
+
+fn any_recursive_ctor(ty: Handle, cs: List<CtorInfo>) → Tac<Bool> {
+    match cs {
+        Nil => pure(False),
+        Cons(c, rest) => any_recursive_field(ty, c.fields).bind(λ hit => match hit {
+            True => pure(True),
+            False => any_recursive_ctor(ty, rest),
+        }),
+    }
+}
+
+fn data_kind_of(ty: Handle) → Tac<Option<InductKind>> {
+    ctors(ty).bind(λ cc => match cc {
+        Refused(_) => pure(None),
+        Accepted(cs) => any_recursive_ctor(ty, cs).bind(λ rec => match rec {
+            False => pure(None),
+            True => pure(Some(IKData(cs.map(λ c => c.fields.len())))),
+        }),
+    })
 }
 
 fn induct_kind_of(ty: Handle) → Tac<Option<InductKind>> {
     whnf_or(ty).bind(λ wt => view(wt).bind(λ v => match v {
         HGlobal(r, _, Nil) => is_global(r, "Nat").bind(λ is_n => match is_n {
             True => pure(Some(IKNat)),
-            False => pure(None),
+            False => data_kind_of(wt),
         }),
         HGlobal(r, _, Cons(elem, Nil)) => is_global(r, "List").bind(λ is_l => match is_l {
             True => pure(Some(IKList(elem))),
-            False => pure(None),
+            False => data_kind_of(wt),
         }),
+        HGlobal(_, _, _) => data_kind_of(wt),
         _ => pure(None),
     }))
 }
@@ -172,7 +214,10 @@ fn make_defeq_hint(lhs, rhs: Handle) → Tac<Option<Expr>> {
 
 record StepHintsOut { hints: List<Expr>, rhss: List<Handle> }
 
-fn try_step_unfold_hint(h: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
+// `more` reads the unfolded right-hand side for further constructor-applied
+// calls (`mirror(Node(mirror(r), mirror(l)))` inside the unfolding of
+// `mirror(mirror(Node(l, r)))`).
+fn try_step_unfold_hint(h: Handle, acc: StepHintsOut, more: Handle → StepHintsOut → Tac<StepHintsOut>) → Tac<StepHintsOut> {
     next_spelling(Hd(h)).bind(λ nc => match nc {
         Refused(_) => pure(acc),
         Accepted(rhs) => view(rhs).bind(λ vr => match vr {
@@ -180,7 +225,7 @@ fn try_step_unfold_hint(h: Handle, acc: StepHintsOut) → Tac<StepHintsOut> {
             HMatch(_) => pure(acc),
             _ => make_defeq_hint(h, rhs).bind(λ ho => match ho {
                 None => pure(acc),
-                Some(hint) => pure(StepHintsOut(Cons(hint, acc.hints), Cons(rhs, acc.rhss))),
+                Some(hint) => more(rhs, StepHintsOut(Cons(hint, acc.hints), Cons(rhs, acc.rhss))),
             }),
         }),
     })
@@ -236,12 +281,12 @@ fn collect_step_hints(fuel: Nat, h: Handle, acc: StepHintsOut) → Tac<StepHints
                     True => try_len_cons_hint(args, acc.hints).bind(λ h1 =>
                         collect_step_hints_list(args, StepHintsOut(h1, acc.rhss), sub)),
                     False => any_ctor_arg(args).bind(λ has_c => match has_c {
-                        True => try_step_unfold_hint(h, acc).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
+                        True => try_step_unfold_hint(h, acc, sub).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
                         False => collect_step_hints_list(args, acc, sub),
                     }),
                 }),
                 HField(of, _, args) => any_ctor_arg(Cons(of, args)).bind(λ has_c => match has_c {
-                    True => try_step_unfold_hint(h, acc).bind(λ acc1 =>
+                    True => try_step_unfold_hint(h, acc, sub).bind(λ acc1 =>
                         collect_step_hints(f, of, acc1).bind(λ acc2 => collect_step_hints_list(args, acc2, sub))),
                     False => collect_step_hints(f, of, acc).bind(λ acc1 => collect_step_hints_list(args, acc1, sub)),
                 }),
@@ -351,7 +396,7 @@ fn collect_field_hints(fuel: Nat, h: Handle, acc: List<Expr>) → Tac<List<Expr>
                 HGlobal(r, _, args) => is_global(r, "List::len").bind(λ is_len => match is_len {
                     True => try_len_cons_hint(args, acc).bind(λ a1 => collect_field_hints_list(args, a1, sub)),
                     False => any_ctor_arg(args).bind(λ has_c => match has_c {
-                        True => try_step_unfold_hint(h, StepHintsOut(acc, [])).bind(λ o1 => collect_field_hints_list(args, o1.hints, sub)),
+                        True => try_step_unfold_hint(h, StepHintsOut(acc, []), λ _ o => pure(o)).bind(λ o1 => collect_field_hints_list(args, o1.hints, sub)),
                         False => collect_field_hints_list(args, acc, sub),
                     }),
                 }),
@@ -487,6 +532,80 @@ fn induct_list_with_revs(var: LocalInfo, elem_ty: Handle, revs: List<LocalRef>, 
             }))))
 }
 
+// The branch's induction hypotheses: its fields past the constructor's own.
+fn drop_handles(n: Nat, hs: List<Handle>) → List<Handle> {
+    match n {
+        Zero => hs,
+        Succ(m) => match hs { Nil => Nil, Cons(_, rest) => drop_handles(m, rest) },
+    }
+}
+
+// `ih₁ → … → ihₖ → goal`: the branch goal with its induction hypotheses in
+// front, so the leaf opens them as locals (as `NatStep`'s `P(k)` is) and the
+// IH-instantiation pass sees them.
+fn wrap_ihs(ihs: List<Handle>, goal: Handle) → Tac<Checked<Handle>> {
+    match ihs {
+        Nil => pure(Accepted(goal)),
+        Cons(ih, rest) => wrap_ihs(rest, goal).bind(λ wc => match wc {
+            Refused(why) => pure(Refused(why)),
+            Accepted(inner) => infer(Hd(ih)).bind(λ ic => match ic {
+                Refused(why) => pure(Refused(why)),
+                Accepted(ih_ty) => lookup_opt("blackboard::BBImp").bind(λ lo => match lo {
+                    None => pure(Refused("cannot resolve blackboard::BBImp")),
+                    Some(imp) => as_type(App(App(Global(imp), Hd(ih_ty)), Hd(inner))).bind(λ tc => match tc {
+                        Refused(why) => pure(Refused(why)),
+                        // Head-normal at every level, so `intro_all` opens
+                        // each hypothesis as a function type.
+                        Accepted(t) => whnf_or(t).bind(λ wt => pure(Accepted(wt))),
+                    }),
+                }),
+            }),
+        }),
+    }
+}
+
+fn apply_handles(f: Expr, hs: List<Handle>) → Expr {
+    match hs { Nil => f, Cons(h, rest) => apply_handles(App(f, Hd(h)), rest) }
+}
+
+record DataBranchOut { proofs: List<Expr>, failed: Option<Outcome<Expr>> }
+
+fn prove_data_branches(bs: List<Branch>, counts: List<Nat>, locals: List<LocalInfo>, leaf: List<Expr> → Tac<Expr>, k: Nat) → Tac<DataBranchOut> {
+    match bs {
+        Nil => pure(DataBranchOut([], None)),
+        Cons(b, rest) => {
+            let nf = match counts { Nil => 0, Cons(c, _) => c };
+            let more_counts = match counts { Nil => Nil, Cons(_, cs) => cs };
+            let ihs = drop_handles(nf, b.fields);
+            wrap_ihs(ihs, b.goal).bind(λ wc => match wc {
+                Refused(why) => pure(DataBranchOut([], Some(Failed("induct_on: branch " ++ decimal_name(k + 2, k + 1) ++ ": " ++ why, [])))),
+                Accepted(wgoal) => whnf_or(wgoal).bind(λ wg => attempt(focus(GoalInfo(wg, b.locals ++ locals), run_induct_leaf(leaf))).bind(λ o => match o {
+                    Failed(msg, notes) => pure(DataBranchOut([], Some(Failed("branch " ++ decimal_name(k + 2, k + 1) ++ " failed: " ++ msg, notes)))),
+                    Done(p) => prove_data_branches(rest, more_counts, locals, leaf, k + 1).bind(λ more =>
+                        pure(DataBranchOut(Cons(apply_handles(p, ihs), more.proofs), more.failed))),
+                })),
+            })
+        },
+    }
+}
+
+// Structural induction on `var` of any recursive non-indexed inductive: the
+// host's plain `match` on the local (`branches`) over the goal with `revs`
+// reverted, each branch proved with its induction hypotheses as locals.
+fn induct_data_with_revs(var: LocalInfo, counts: List<Nat>, revs: List<LocalRef>, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
+    goal().bind(λ g => revert_hyps_go(g.target, revs, []).bind(λ rv =>
+        branches(Local(var.ref), rv.target).bind(λ c => match c {
+            Refused(why) => fail("induct_on (" ++ var.name ++ "): " ++ why, []),
+            Accepted(sp) => prove_data_branches(sp.branches, counts, g.locals, leaf, 0).bind(λ bo => match bo.failed {
+                Some(Failed(msg, notes)) => fail("induct_on (" ++ var.name ++ ") " ++ msg, notes),
+                _ => close(sp.id, bo.proofs).bind(λ cl => match cl {
+                    Refused(why) => fail("induct_on (" ++ var.name ++ "): close: " ++ why, []),
+                    Accepted(h) => pure(app_locals(Hd(h), rv.refs)),
+                }),
+            }),
+        })))
+}
+
 fn find_local_by_id(id: Nat, ls: List<LocalInfo>) → Option<LocalInfo> {
     match ls {
         Nil => None,
@@ -501,6 +620,7 @@ fn induct_var_with_revs(var: LocalInfo, kind: InductKind, revs: List<LocalRef>, 
     match kind {
         IKNat => induct_nat_with_revs(var, revs, leaf),
         IKList(elem_ty) => induct_list_with_revs(var, elem_ty, revs, leaf),
+        IKData(counts) => induct_data_with_revs(var, counts, revs, leaf),
     }
 }
 
@@ -508,7 +628,7 @@ fn induct_on_leaf(var: LocalRef, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     goal().bind(λ g => match find_local_by_id(var.id, g.locals) {
         None => fail("induct_on: local not found in context", []),
         Some(li) => induct_kind_of(li.ty).bind(λ ko => match ko {
-            None => fail("induct_on: local `" ++ li.name ++ "` is neither `Nat` nor `List<A>`", []),
+            None => fail("induct_on: local `" ++ li.name ++ "` is not of a recursive inductive type (`Nat`, `List<A>`, or one with a recursive field and no index)", []),
             Some(kind) => {
                 let revs_a = locals_after_var(li.ref.id, g.locals);
                 attempt(induct_var_with_revs(li, kind, revs_a, leaf)).bind(λ oa => match oa {
@@ -527,7 +647,8 @@ fn induct_on_leaf(var: LocalRef, leaf: List<Expr> → Tac<Expr>) → Tac<Expr> {
     })
 }
 
-// Perform structural induction on local `var` (`Nat` or `List<A>`), solving
+// Perform structural induction on local `var` (`Nat`, `List<A>`, or any
+// recursive non-indexed inductive), solving
 // base and step subgoals with `leaf`.
 fn induct_on(var: LocalRef, leaf: Tac<Expr>) → Tac<Expr> {
     induct_on_leaf(var, λ _ => leaf)
@@ -579,6 +700,7 @@ fn collect_cands(target: Handle, blockers: List<Nat>, ls: List<LocalInfo>, prim_
                         False => match kind {
                             IKList(_) => collect_cands(target, blockers, rest, prim_acc, Cons(InductCand(l, kind), lists_acc), nats_acc),
                             IKNat => collect_cands(target, blockers, rest, prim_acc, lists_acc, Cons(InductCand(l, kind), nats_acc)),
+                            IKData(_) => collect_cands(target, blockers, rest, prim_acc, Cons(InductCand(l, kind), lists_acc), nats_acc),
                         },
                     },
                 }),
@@ -589,7 +711,7 @@ fn collect_cands(target: Handle, blockers: List<Nat>, ls: List<LocalInfo>, prim_
 
 fn try_induct_cands_mode(cands: List<InductCand>, generalize: Bool, leaf: List<Expr> → Tac<Expr>, notes_acc: List<Note>) → Tac<Expr> {
     match cands {
-        Nil => fail("induct_grind: no `List` or `Nat` induction variable closed the goal", notes_acc),
+        Nil => fail("induct_grind: no induction variable closed the goal", notes_acc),
         Cons(c, rest) => goal().bind(λ g => {
             let run_one = match generalize {
                 False => induct_var_with_revs(c.info, c.kind, locals_after_var(c.info.ref.id, g.locals), leaf),

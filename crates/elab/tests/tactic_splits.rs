@@ -56,19 +56,23 @@ fn splits_at_an_annotated_let() {
     );
 }
 
-/// `cases_on` splits on a quoted term of the goal's context; a scrutinee of
-/// a type no `match` splits, or a goal that is not a function of it, is
-/// refused or left as it is.
+/// `cases_on` splits on a quoted term of the goal's context, a recursive
+/// inductive's included; a scrutinee of a type no `match` splits, or a goal
+/// that is not a function of it, is refused or left as it is.
 #[test]
 fn cases_on_a_quoted_scrutinee() {
     check(
         "theorem not_not(b: Bool): b.not().not() = b { by cases_on(b, reflexivity()) }
-         theorem unused(a, b: Bool): b = b { by cases_on(a, reflexivity()) }",
+         theorem unused(a, b: Bool): b = b { by cases_on(a, reflexivity()) }
+         theorem list(l: List<Nat>): l = l { by cases_on(l, reflexivity()) }",
     );
     let msg = refused("theorem t(n: Nat): n = n { by cases_on(n, reflexivity()) }");
     assert!(msg.contains("the tactic failed: cases: its type `Nat` is not an inductive type"), "{msg}");
-    let msg = refused("theorem t(l: List<Nat>): l = l { by cases_on(l, reflexivity()) }");
-    assert!(msg.contains("has a recursive field or an index"), "{msg}");
+    let msg = refused(
+        "inductive Branchy { Leaf, Node(kids: Nat → Branchy) }
+         theorem t(b: Branchy): b = b { by cases_on(b, reflexivity()) }",
+    );
+    assert!(msg.contains("has a function-typed recursive field"), "{msg}");
 }
 
 /// `Constructor` splits a goal into its fields, and refuses a field whose
