@@ -118,7 +118,12 @@ impl ModulePassMut<'_> {
                     }
                 }
                 Some(_) => Ok(()),
-                None => self.elab_decl(d),
+                None => {
+                    // Only the item's own refusal is searched for a
+                    // counterexample (crate::counterexample).
+                    let _item = crate::counterexample::CheckedItem::enter(d);
+                    self.elab_decl(d)
+                }
             },
             // The declaration forms that are not a `fn`: each lowers to a
             // family of generated definitions. `gendefs` already times

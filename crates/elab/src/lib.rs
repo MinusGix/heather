@@ -170,6 +170,7 @@ pub mod function_ir_source;
 mod code;
 mod codata;
 mod constructor;
+pub mod counterexample;
 mod context;
 mod spine;
 mod defaults;
@@ -2976,10 +2977,14 @@ impl Elaborator {
         let r = loop {
             self.attempt.prepare();
             self.pass.pending_derived.borrow_mut().clear();
+            counterexample::forget();
             let r = DeclarationsMut(self).check_decl(decl, reserved);
             let requested = self.attempt.goal_arena.take_requested_base();
             if requested <= reserved {
-                break r;
+                // Only a failure that leaves the declaration (and is the
+                // checked item's own) is searched for a counterexample,
+                // while its attempt still stands.
+                break r.map_err(|e| counterexample::Counterexamples(self).enrich(decl, e));
             }
             // Nothing in an ordinary declaration is registered before its
             // kernel gate. Goal-capacity discovery is therefore speculative:

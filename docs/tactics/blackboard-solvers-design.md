@@ -102,9 +102,12 @@ Given an ordered list of `Solver`s and a `Blackboard`, `solve_with` loops:
    it before cheap `SSubst` / `SSubstExpr` / `SUnpack` steps).
 4. **Structural step:** apply the highest-priority pending action.
 5. **Structured failure:** if no action closes the goal, fail with the
-   per-branch / per-solver trace (the stuck state is the interface; see
-   `issues/tactics-differential-counterexample-diagnostics.md` for future
-   counterexample extraction).
+   per-branch / per-solver trace (the stuck state is the interface). When
+   that failure is the declaration's error, the host appends a concrete
+   `counterexample:` line — values under which every hypothesis holds and
+   the goal is false — found after the fact by
+   `crates/elab/src/counterexample.rs`, so solvers need not produce one
+   themselves (`issues/tactics-differential-counterexample-diagnostics.md`).
 
 *(Host fix landed alongside round 1: `crates/elab/src/host.rs` weakens
 `RExpr::Lam` and `RExpr::Pi` from any enclosing scope `parent` into `at` via

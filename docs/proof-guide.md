@@ -158,6 +158,13 @@ Prefer these over hand-written `j` motives:
   grind-design §17). Where `ring` is loaded too, an argument pair with a
   product that `omega` does not prove is asked of `ring`
   (`f((a + b) * c) = f(a * c + b * c)`; grind-design §17.1).
+- **Reading a failure:** a refused `omega` / `bv_omega` / `by` tactic that
+  fails its declaration ends with `counterexample: x = …` when small values
+  or an integer model falsify the goal: each hypothesis instance that holds,
+  the false goal instance (LHS/RHS values for data), and an `overflow:` line
+  when `BitVec` arithmetic wraps. It is evaluated, so it names a missing
+  premise; no line means none was found, not that the goal holds
+  (`HEATHER_COUNTEREXAMPLE_TRACE=1` says why).
 - **`simp_only(l₁, …, lₙ)` / `by simp()`:** normalizes both sides along `=`,
   `≈`, or `↔` (reaching under `∧`/`∨`/`¬`/`→`/`∀`/`∃` and pointwise HOFs like
   `map`/`filter`). Naming a `fn` unfolds it; options: `extra := [h]`,

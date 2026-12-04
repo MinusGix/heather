@@ -55,6 +55,8 @@ mod stable_termination_labels;
 mod typed_termination_contexts;
 #[path = "../bv_omega.rs"]
 mod bv_omega;
+#[path = "../counterexample.rs"]
+mod counterexample;
 #[path = "../positivity_tactic.rs"]
 mod positivity_tactic;
 #[path = "../tactic_host.rs"]
