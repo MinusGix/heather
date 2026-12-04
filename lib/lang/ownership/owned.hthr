@@ -1149,20 +1149,6 @@ fn written_arg_vars(ps: List<body::Param>, xs: List<Var>) → List<Var> {
     }
 }
 
-fn emit_backs(e: REnv, wargs: List<Var>, idx: Nat) → REnv {
-    match wargs {
-        Nil => e,
-        Cons(va, rest) => emit_backs(e.emit_void(Stmt::Back(Place(va, Nil), Loc(idx))), rest, idx - 1),
-    }
-}
-
-fn emit_deaths(e: REnv, count: Nat, idx: Nat) → REnv {
-    match count {
-        Zero => e,
-        Succ(k) => emit_deaths(e.emit_void(Stmt::Death(Place(Loc(idx), Nil))), k, idx - 1),
-    }
-}
-
 // Recognize `List::window(xs, lo, List::len(xs))` (from surface `xs[lo..]`).
 record OpenTailSlice { base: Handle, lo: Handle }
 
@@ -1360,18 +1346,84 @@ fn nat_range(n: Nat) → List<Nat> { nat_range_go(0, n) }
 // call's results (signature order), `written` the written arguments after.
 record CallOut { env: REnv, results: List<Var>, written: List<Var> }
 
-fn emit_call(e: REnv, cid: Nat, csig: Sig, xs: List<Var>) → CallOut {
+fn is_word_shape(sh: Shape) → Bool { match sh { SWord(_) => True, SNamed(_) => False } }
+
+// A word lent to an `&mut` parameter (issues/owned-mut-word-loop-state.md)
+// is a copy in and the callee's answer out: a parameter is read into a
+// plain local first (an `&mut` word parameter of the caller holds its word
+// as an object, which a call would lend as a view to write back), and after
+// the call the caller's variable is the written result, not written back.
+record WordLent { env: REnv, xs: List<Var> }
+
+fn copy_word_args(e: REnv, ps: List<body::Param>, xs: List<Var>) → WordLent {
+    match xs {
+        Nil => WordLent(e, Nil),
+        Cons(x, rest) => match ps {
+            Nil => WordLent(e, xs),
+            Cons(p, prest) => {
+                let copy = (match p.mode { ByWrite => is_word_shape(p.code), ByRead => False, ByTake => False }) && (match x { Arg(_) => True, Loc(_) => False });
+                match copy {
+                    True => {
+                        let e1 = e.emit(Stmt::Read(Place(x, Nil)), p.code);
+                        let r = copy_word_args(e1, prest, rest.map(λ (v: Var) => v.shift(1)));
+                        let d = r.env.locs.len() - e1.locs.len();
+                        WordLent(r.env, Cons(Loc(d), r.xs))
+                    },
+                    False => {
+                        let r = copy_word_args(e, prest, rest);
+                        let d = r.env.locs.len() - e.locs.len();
+                        WordLent(r.env, Cons(x.shift(d), r.xs))
+                    },
+                }
+            },
+        },
+    }
+}
+
+// The written arguments' write-backs (`Back`, then each view's `Death`),
+// a word's skipped; and each written place after the call: the argument,
+// or for a word the result that holds its new value (`Loc(idx)`).
+fn emit_backs_of(e: REnv, wargs: List<Var>, words: List<Bool>, idx: Nat) → REnv {
+    match wargs {
+        Nil => e,
+        Cons(va, rest) => {
+            let e1 = match words.nth(0).unwrap_or(False) { True => e, False => e.emit_void(Stmt::Back(Place(va, Nil), Loc(idx))) };
+            emit_backs_of(e1, rest, words.drop(1), idx - 1)
+        },
+    }
+}
+
+fn emit_deaths_of(e: REnv, words: List<Bool>, idx: Nat) → REnv {
+    match words {
+        Nil => e,
+        Cons(w, rest) => emit_deaths_of(match w { True => e, False => e.emit_void(Stmt::Death(Place(Loc(idx), Nil))) }, rest, idx - 1),
+    }
+}
+
+fn written_after(wargs: List<Var>, words: List<Bool>, idx: Nat) → List<Var> {
+    match wargs {
+        Nil => Nil,
+        Cons(va, rest) => Cons(match words.nth(0).unwrap_or(False) { True => Loc(idx), False => va }, written_after(rest, words.drop(1), idx - 1)),
+    }
+}
+
+fn emit_call(e0: REnv, cid: Nat, csig: Sig, xs0: List<Var>) → CallOut {
+    let lent = copy_word_args(e0, csig.params, xs0);
+    let e = lent.env;
+    let xs = lent.xs;
     let ret_codes = body::Sig::ret_codes(csig);
     let n_ret = ret_codes.len();
     let e_call = e.emit_void(Stmt::Call(cid, xs, n_ret)).push_shapes(ret_codes);
     let wargs = written_arg_vars(csig.params, xs).map(λ v => v.shift(n_ret));
+    let words = csig.written().map(λ pi => (csig.params.nth(pi).map(λ (p: body::Param) => is_word_shape(p.code))).unwrap_or(False));
     let nw = wargs.len();
     let e_done = match nw {
         Zero => e_call,
-        Succ(k) => emit_deaths(emit_backs(e_call, wargs, k), nw, k),
+        Succ(k) => emit_deaths_of(emit_backs_of(e_call, wargs, words, k), words, k),
     };
     let nr = csig.results.len();
-    CallOut(e_done, nat_range(nr).map(λ k => Loc(n_ret - 1 - k)), wargs)
+    let wout = match nw { Zero => Nil, Succ(k) => written_after(wargs, words, k) };
+    CallOut(e_done, nat_range(nr).map(λ k => Loc(n_ret - 1 - k)), wout)
 }
 
 // Open `k` extra binders on a match arm (e.g. `if h: ...` convoy equation).
@@ -2619,7 +2671,18 @@ fn pick_by<A>(xs: List<A>, keep: List<Bool>, want: Bool) → List<A> {
 fn reflect_into(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, target: Option<Nat>) → Tac<ReflectedVal> {
     match target {
         None => go(e, h),
-        Some(i) => {
+        Some(i) => match (e.args.nth(i).map(λ (b: BLocal) => is_word_shape(b.shape))).unwrap_or(False) {
+            // An `&mut` word parameter's new value written into it
+            // (issues/owned-mut-word-loop-state.md): it holds its word as an
+            // object, which the function gives back.
+            True => go(e, h).bind(λ rv => match rv.var {
+                Arg(j) => match j.same(i) {
+                    True => pure(rv),
+                    False => pure(rv_plain(rv.env.emit_void(Stmt::Write(Place(Arg(i), Nil), rv.var)), Arg(i), rv.shape)),
+                },
+                Loc(_) => pure(rv_plain(rv.env.emit_void(Stmt::Write(Place(Arg(i), Nil), rv.var)), Arg(i), rv.shape)),
+            }),
+            False => {
             let v <- view(h);
             match v {
                 HCtor(_, _, _, fs) => match e.args.nth(i) {
@@ -2643,6 +2706,7 @@ fn reflect_into(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, t
                 },
                 _ => go(e, h),
             }
+            },
         },
     }
 }
@@ -3874,11 +3938,14 @@ fn reflect_steps_once(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, args: 
                                             match ca {
                                                 Refused(why) => fail("`owned`: loop pass: " ++ why, []),
                                                 Accepted(oa) => {
-                                                    let nexts <- match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(oa.body), False => pure([oa.body]) };
                                                     let capv = arg_vars_from(0, nc);
+                                                    // The pass's `let`s bound once (a call that writes a
+                                                    // place, `inc(&mut c)`), then the next state's fields.
                                                     let br <- reflect_branch(go, 32, lenv, CBit(bit_h), None, λ yes env => match yes {
-                                                        True => reflect_list(go, env, nexts).bind(λ ry =>
-                                                            pure(ReflectedBody(ry.env.close(Jump(capv ++ ry.vars)), ry.env.callees, ry.env.tbl, Nil, Nil, Nil))),
+                                                        True => peel_lets(go, 64, env, oa.body).bind(λ lo =>
+                                                            (match multi as λ _ => Tac<List<Handle>> { True => ctor_fields(lo.body), False => pure([lo.body]) }).bind(λ nexts =>
+                                                            reflect_list(go, lo.env, nexts).bind(λ ry =>
+                                                            pure(ReflectedBody(ry.env.close(Jump(capv ++ ry.vars)), ry.env.callees, ry.env.tbl, Nil, Nil, Nil))))),
                                                         False => pure(ReflectedBody(Ret(svars), env.callees, env.tbl, Nil, Nil, Nil)),
                                                     });
                                                     let unused = steps_unused(br.rb.body, nc, shs.len());

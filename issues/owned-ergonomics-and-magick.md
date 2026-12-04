@@ -35,7 +35,7 @@ Design & stress-test record: `docs/native/owned-ergonomics-and-magick-roadmap.md
 ## Related in-flight / existing issues
 - [[compile-owned-end-to-end-certificate]] — unconditional source-to-x86 `EndToEnd` certificate.
 - [[bytes-level-plan-nested-join-in-pass]] and [[bytes-level-planner-limits]] — join closing moves and >8-slot `disp32` frames.
-- [[owned-if-write-after-word-join]], [[owned-nested-loop-pass-words]], [[owned-mut-word-loop-state]] — reflector `if`-write bug, nested-loop outer words, `&mut u64`.
+- [[owned-if-write-after-word-join]], [[owned-nested-loop-pass-words]], [[owned-mut-word-loop-state]] — reflector `if`-write bug, nested-loop outer words, `&mut u64` (all closed 2026-12-04).
 - [[owned-io-fresh-buffers]] and [[arena-handles-push-and-new-vec]] — dynamic `Fresh` allocation and growable `Vec`/arena handles.
 - [[ownership-variable-shift-amount]], [[x86-idiv-signed-division]], [[rt-several-written-spans]] — div/mod, variable shifts, disjoint sub-borrows.
 

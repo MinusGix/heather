@@ -352,3 +352,41 @@ owned fn fold_lower(text: &mut List<u8>, n: u64) {
         }
     }
 }
+
+// A loop inside another loop's pass, the outer pass reading after it words
+// the inner loop does not carry (`out`, and the buffer): `0` written at
+// each of the first `n` places and the powers of ten summed, the `k`-th
+// computed by an inner loop.
+owned fn places(buf: &mut List<u8>, n: u64) → u64 {
+    let mut out: u64 = 0;
+    for i in 0..n {
+        let mut p: u64 = 1;
+        for _j in 0..i { p := p * 10; }
+        buf[i.toNat()] := 48;
+        out := out + p;
+    }
+    out
+}
+
+// A cursor lent as `&mut u64`: a scanner's helper moves it past blanks,
+// and its caller answers where the first word starts.
+owned fn skip_blank(text: List<u8>, pos: &mut u64, n: u64) {
+    while pos < n && text.nth(pos.toNat()).unwrap_or(0) < 33 decreases (n - pos).toNat() {
+        pos := pos + 1;
+    }
+}
+
+owned fn first_word_at(text: List<u8>, n: u64) → u64 {
+    let mut pos: u64 = 0;
+    skip_blank(text, &mut pos, n);
+    pos
+}
+
+// An `&mut u64` the entry writes: one more per pass, through a helper.
+owned fn bump_by_one(c: &mut u64) { c := c + 1; }
+
+owned fn tally(c: &mut u64, n: u64) {
+    for _i in 0..n {
+        bump_by_one(&mut c);
+    }
+}

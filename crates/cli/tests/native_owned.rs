@@ -82,8 +82,11 @@ fn le_words(bytes: &[u8], width: usize) -> Vec<u64> {
 #[test]
 fn owned_kernels_exit_with_their_answers() {
     let dir = scratch("exit");
-    let cases: [(&str, &[&str], i32); 15] = [
+    let cases: [(&str, &[&str], i32); 17] = [
         ("ident_end", &["str:foo bar", "7", "0"], 3),
+        // A cursor lent as `&mut u64` to a helper whose loop moves it.
+        ("first_word_at", &["str:   ab", "5"], 3),
+        ("first_word_at", &["str:ab", "2"], 0),
         // A count past the list's end: every read is guarded, so the sum
         // is of the elements there are (issues/owned-nth-unwrap-or-unchecked-read.md).
         ("sum_words", &["1,2", "100000"], 3),
@@ -161,7 +164,7 @@ fn mix4(xs: &[u64]) -> u64 {
 #[test]
 fn owned_kernels_write_their_buffers_in_place() {
     let dir = scratch("report");
-    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 23] = [
+    let cases: [(&str, &[&str], usize, usize, Vec<u64>, Vec<u64>); 25] = [
         ("untab", &["str:a\tb\t\tc", "6"], 0, 1, vec![], b"a b  c".iter().map(|&b| b as u64).collect()),
         ("untab", &["str:\t\t", "1"], 0, 1, vec![], vec![32, 9]),
         ("add_into64", &["1,2,18446744073709551615", "[10, 20, 2]", "3"], 0, 8, vec![], vec![11, 22, 1]),
@@ -196,6 +199,11 @@ fn owned_kernels_write_their_buffers_in_place() {
         ("second_kind", &["str:foo bar_9", "9"], 1, 1, vec![2], vec![]),
         // Twenty words live in a loop's pass: some wait in frame slots.
         ("mix4", &["5,6,7,1000000007", "4"], 1, 8, vec![mix4(&[5, 6, 7, 1_000_000_007])], vec![]),
+        // A loop in another's pass, the outer reading `out` and the buffer
+        // after it (issues/owned-nested-loop-pass-words.md).
+        ("places", &["zeros:4", "4"], 1, 1, vec![1111], vec![48, 48, 48, 48]),
+        // An `&mut u64` entry parameter, written back as an answer word.
+        ("tally", &["40", "2"], 1, 1, vec![42], vec![]),
     ];
     for (i, (function, args, results, width, answer, buffer)) in cases.iter().enumerate() {
         let elf = dir.join(format!("{function}_{i}"));
