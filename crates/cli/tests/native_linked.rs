@@ -7,7 +7,9 @@
 //! then certified by nothing. This is the gate on that: every export in
 //! `generated/EXPORTS.tsv` is compiled again, certificate checked, and its
 //! assembly compared byte for byte; an export that is a function of another
-//! export's program is compiled with it, as an entry of the one file. A difference is fixed by
+//! export's program is compiled with it, as an entry of the one file; and
+//! every `owned fn` of `generated/OWNED.tsv` is compiled by `compile-owned
+//! --asm`, its `EndToEnd` certificate checked. A difference is fixed by
 //! `scripts/linked`, which writes the files this test reads, and never by
 //! editing them.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -30,34 +32,55 @@ fn linked_exports_are_what_the_compiler_emits() {
     // A row is compiled under its symbol, the label and the file's stem.
     let rows: Vec<(&str, &str, &str, Vec<String>)> = listed.iter().filter(|row| row.within.is_none()).map(|row| (row.module.as_str(), row.function.as_str(),
         row.symbol.as_str(), listed.iter().filter(|entry| entry.within.as_deref() == Some(row.symbol.as_str())).map(|entry| entry.entry()).collect())).collect();
+    // Each compile: the symbol, and the command's arguments before `-o` /
+    // `--asm` and its output. A `runtime fn` program is `compile-x86`'s; an
+    // `owned fn` of `OWNED.tsv` is `compile-owned --asm`'s, its certificate
+    // (`EndToEnd`, zero axioms) checked as it compiles.
+    let owned_table = std::fs::read_to_string(generated.join("OWNED.tsv")).unwrap();
+    let owned = heather_cli::linked::owned_exports(&owned_table, &manifest).unwrap_or_else(|why| panic!("{why}"));
+    for row in &owned {
+        assert!(root.join(&row.module).is_file(), "OWNED.tsv names `{}`, which is not a file", row.module);
+    }
+    let mut compiles: Vec<(String, Vec<String>)> = rows.iter().map(|(module, function, symbol, entries)| {
+        let mut args: Vec<String> = ["compile-x86", module, function, "--symbol", symbol].map(str::to_string).to_vec();
+        args.extend(entries.iter().flat_map(|entry| ["--entry".to_string(), entry.clone()]));
+        args.extend(heather_cli::showcase::native_image_args().into_iter().map(|arg| arg.into_string().expect("a UTF-8 argument")));
+        args.push("-o".to_string());
+        (symbol.to_string(), args)
+    }).collect();
+    compiles.extend(owned.iter().map(|row| {
+        let mut args: Vec<String> = ["compile-owned", &row.module, &row.function, "--symbol", &row.symbol].map(str::to_string).to_vec();
+        args.extend(heather_cli::showcase::native_image_args().into_iter().map(|arg| arg.into_string().expect("a UTF-8 argument")));
+        args.push("--asm".to_string());
+        (row.symbol.clone(), args)
+    }));
     // One compiler per export, four at a time as the library gate runs its
     // folders (`library.rs`): an export costs a certificate, and the
     // scanner alone is two dozen of them.
-    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(rows.clone()));
+    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(compiles.clone()));
     let failures = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| loop {
-                let Some((module, function, symbol, entries)) = queue.lock().expect("queue").pop_front() else { break };
+                let Some((symbol, args)) = queue.lock().expect("queue").pop_front() else { break };
                 let assembly = output.join(format!("{symbol}.s"));
                 let result = Command::new(env!("CARGO_BIN_EXE_heather"))
                     .current_dir(&root)
-                    .args(["compile-x86", module, function, "--symbol", symbol, "-o"]).arg(&assembly)
-                    .args(entries.iter().flat_map(|entry| ["--entry", entry.as_str()]))
-                    .args(heather_cli::showcase::native_image_args())
+                    .args(&args).arg(&assembly)
                     .output().unwrap();
+                let command = args[..3].join(" ");
                 if !result.status.success() {
                     // The exit status says a kill (a signal, empty stderr: the
                     // shared memory limit) from a refusal
                     // (issues/native-linked-gate-fails-under-load.md).
-                    failures.lock().expect("failures").push(format!("compile-x86 {module} {function} ({}):\n{}", result.status, String::from_utf8_lossy(&result.stderr)));
+                    failures.lock().expect("failures").push(format!("{command} ({}):\n{}", result.status, String::from_utf8_lossy(&result.stderr)));
                     continue;
                 }
                 let emitted = std::fs::read_to_string(&assembly).unwrap();
                 match std::fs::read_to_string(generated.join(format!("{symbol}.s"))) {
                     Err(_) => failures.lock().expect("failures").push(format!("crates/linked/generated/{symbol}.s is missing: run scripts/linked")),
                     Ok(linked) if emitted != linked => failures.lock().expect("failures").push(format!(
-                        "crates/linked/generated/{symbol}.s is not what `compile-x86 {module} {function} --symbol {symbol}` emits: run scripts/linked\n\
+                        "crates/linked/generated/{symbol}.s is not what `{command} --symbol {symbol}` emits: run scripts/linked\n\
                          emitted:\n{emitted}\nlinked:\n{linked}")),
                     Ok(_) => {}
                 }
@@ -66,15 +89,16 @@ fn linked_exports_are_what_the_compiler_emits() {
     });
     let failures = failures.into_inner().expect("failures");
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    let exports: Vec<String> = rows.iter().map(|(_, _, symbol, _)| format!("{symbol}.s")).collect();
-    assert!(!exports.is_empty(), "EXPORTS.tsv lists no export");
-    // And nothing is linked that the manifest does not account for (the
-    // two tables and the Rust generated from them, and `kinds.rs` from the
+    let exports: Vec<String> = compiles.iter().map(|(symbol, _)| format!("{symbol}.s")).collect();
+    assert!(!rows.is_empty(), "EXPORTS.tsv lists no export");
+    assert!(!owned.is_empty(), "OWNED.tsv lists no export");
+    // And nothing is linked that the manifests do not account for (the
+    // tables and the Rust generated from them, and `kinds.rs` from the
     // token kinds' table, are held by `linked_exports.rs`).
     for entry in std::fs::read_dir(&generated).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
-        assert!(["EXPORTS.tsv", "exports.rs", "CONSTANTS.tsv", "constants.rs", "kinds.rs"].contains(&name.as_str()) || exports.contains(&name),
-            "crates/linked/generated/{name} is in no row of EXPORTS.tsv");
+        assert!(["EXPORTS.tsv", "exports.rs", "OWNED.tsv", "owned.rs", "CONSTANTS.tsv", "constants.rs", "kinds.rs"].contains(&name.as_str()) || exports.contains(&name),
+            "crates/linked/generated/{name} is in no row of EXPORTS.tsv or OWNED.tsv");
     }
     std::fs::remove_dir_all(output).unwrap();
 }

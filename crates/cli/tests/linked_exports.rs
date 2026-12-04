@@ -21,6 +21,21 @@ fn the_declarations_are_generated() {
         "crates/linked/generated/exports.rs is not what `heather linked-exports` writes: run scripts/linked\nexpected:\n{text}");
 }
 
+// `crates/linked/generated/owned.rs` is what its generator writes from
+// `OWNED.tsv` and the signature and stack line each `compile-owned --asm`
+// file states: the `owned fn` exports' declarations and safe wrappers, the
+// second module the linked crate lifts `unsafe_code = "deny"` for. A hand
+// edit to a wrapper or its `SAFETY` comment fails here.
+#[test]
+fn the_owned_declarations_are_generated() {
+    let generated = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../linked/generated");
+    let read = |name: &str| std::fs::read_to_string(generated.join(name)).map_err(|e| format!("crates/linked/generated/{name}: {e}"));
+    let text = heather_cli::linked::owned_rs(&read("OWNED.tsv").unwrap(), &read("EXPORTS.tsv").unwrap(), &|symbol| read(&format!("{symbol}.s")))
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert!(read("owned.rs").unwrap() == text,
+        "crates/linked/generated/owned.rs is not what `heather linked-exports` writes: run scripts/linked\nexpected:\n{text}");
+}
+
 // `crates/linked/generated/constants.rs` is what its generator writes from
 // `CONSTANTS.tsv` and the `def` each row names, read from the module's
 // source as it is now: a `def` changed without `scripts/linked` fails

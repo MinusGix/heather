@@ -333,7 +333,10 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
             i += 1;
             continue;
         }
-        if a == "-h" || a == "--help" {
+        // The resource rail is the process's own, as for `check`: a run
+        // that asks for one runs locally under it (the daemon would refuse
+        // the flag, and could not apply it to itself).
+        if a == "-h" || a == "--help" || a == "--limits" || a.starts_with("--limits=") {
             return None;
         }
         if let Some(s) = a.strip_prefix("--socket=") {
@@ -1983,6 +1986,19 @@ pub fn run_watch(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::parse_tight_rlimits;
+
+    // A native command given a resource rail runs locally, even where a
+    // daemon is asked for: the daemon refused `--limits` as an unknown
+    // option, which failed every `scripts/linked` compile while one ran.
+    #[test]
+    fn a_native_command_with_limits_runs_locally() {
+        for limits in [&["--limits", "dev"][..], &["--limits=dev,cpu=60"]] {
+            for req in [super::REQ_COMPILE_X86, super::REQ_WRITE_ELF, super::REQ_REFLECT] {
+                let args: Vec<String> = ["m.hthr", "f", "--daemon"].iter().chain(limits).map(|a| a.to_string()).collect();
+                assert!(super::try_native_client_fast_path(req, &args).is_none(), "{args:?}");
+            }
+        }
+    }
 
     #[test]
     fn parse_tight_rlimits_detects_cpu_and_address_space_caps() {
