@@ -1,0 +1,52 @@
+// Tests for the blackboard's native core, the host's `Congruence` request
+// (`congruence_with`, docs/tactics/blackboard-solvers-design.md §6):
+// congruence closure with the constructors' laws, the goal's blockers split
+// or rewritten, and lemma instances matched modulo the classes.
+import logic;
+import bool;
+import nat;
+import list;
+import option;
+import tactic;
+import blackboard;
+import solver_push_inv;
+
+inductive Slot { Here(i: Nat), There(j: Nat) }
+
+fn slot_read(xs, ys: List<Nat>, s: Slot) → Option<Nat> {
+    match s { Here(i) => xs.nth(i), There(j) => ys.nth(j) }
+}
+
+fn slot_write(xs: List<Nat>, s: Slot, f: Nat → Nat) → List<Nat> {
+    match s { Here(i) => xs.update(i, f), There(_) => xs }
+}
+
+// A write at one slot leaves another unchanged: two splits, the frame law
+// instantiated modulo the classes, its premise refuted through the
+// constructors' congruence.
+theorem core_write_other(xs, ys: List<Nat>, s, t: Slot, f: Nat → Nat, ne: ¬(s = t)):
+    slot_read(slot_write(xs, s, f), ys, t) = slot_read(xs, ys, t)
+{
+    by congruence_with(["List::nth_update_other"], [])
+}
+
+// Constructor congruence meeting a disequality.
+theorem core_ctor_cong(a, b: Nat, h: a = b, ne: ¬(Some(a) = Some(b))): False {
+    by congruence_with([], [])
+}
+
+// Disjoint constructors in one class.
+theorem core_ctor_clash(x: Option<Nat>, a: Nat, h1: x = None, h2: x = Some(a)): a = a + 1 {
+    by congruence_with([], [])
+}
+
+// A stuck scrutinee rewritten by its class's constructor.
+theorem core_rewrite(o: Option<Nat>, a: Nat, h: o = Some(a)): o.unwrap_or(0) = a {
+    by congruence_with([], [])
+}
+
+// Refusal control: nothing relates the two reads.
+// expect-error: congruence:
+theorem core_refuses(xs: List<Nat>, i, k: Nat): xs.nth(i) = xs.nth(k) {
+    by congruence_with([], [])
+}

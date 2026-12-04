@@ -351,6 +351,24 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
     }
 }
 
+// The frame laws the native core (`congruence_with`) is handed at every
+// leaf beside the caller's names: an update read at another index, past the
+// end, and its length. The core instantiates one only where the graph has a
+// call of its left side's head, so the rest cost one lookup.
+fn core_frame_lemmas() → List<String> {
+    ["List::nth_update_other", "List::nth_update_none", "List::len_update", "List::update_past"]
+}
+
+// A leaf: the host's blackboard core first (congruence closure, the goal's
+// blockers split or rewritten, lemma instances; one request), then the
+// micro-solver loop where it does not close.
+fn solve_leaf(solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
+    attempt(complete(congruence_with(core_frame_lemmas() ++ bb.names, bb.hints))).bind(λ o => match o {
+        Done(p) => pure(p),
+        Failed(_, _) => solve_with(solvers, bb),
+    })
+}
+
 // Core `push_inv` loop: introduce binders, pre-invert step hypotheses once,
 // unpack invariant record hypotheses once, decompose record/conjunction goals
 // field-by-field, synthesize `Exists` witnesses, and solve leaves with
@@ -358,7 +376,7 @@ fn pre_invert_and_push(inv_fuel: Nat, bb: Blackboard, cont: Blackboard → Tac<E
 fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> {
     match depth {
         Zero => intro_all(32, goal().bind(λ g => unpack_record_hyps(bb, g.locals, []).bind(λ hfields =>
-            bb_add_hints(bb, hfields).bind(λ hadd => solve_with(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
+            bb_add_hints(bb, hfields).bind(λ hadd => solve_leaf(solvers, mark_all_unpacked(hadd.bb, g.locals)))))),
         Succ(d) => intro_all(32, pre_invert_and_push(8, bb, λ bb_inv =>
             goal().bind(λ g => unpack_record_hyps(bb_inv, g.locals, []).bind(λ hfields =>
                 bb_add_hints(bb_inv, hfields).bind(λ hadd => {
@@ -366,9 +384,9 @@ fn push_inv_go(depth: Nat, solvers: List<Solver>, bb: Blackboard) → Tac<Expr> 
                     try_exists_goal(g.target, g.locals, push_inv_go(d, solvers, bb2),
                         whnf_or(g.target).bind(λ w => try_exists_goal(w, g.locals, push_inv_go(d, solvers, bb2),
                             splittable_record_goal(w).bind(λ can_split => match can_split {
-                                False => solve_with(solvers, bb2),
+                                False => solve_leaf(solvers, bb2),
                                 True => constructor(w).bind(λ sc => match sc {
-                                    Refused(_) => solve_with(solvers, bb2),
+                                    Refused(_) => solve_leaf(solvers, bb2),
                                     Accepted(sp) => ctor_field_names(w).bind(λ fnames =>
                                         prove_fields(sp.branches, g.locals, fnames, 0, push_inv_go(d, solvers, bb2)).bind(λ fo => match fo.all {
                                             True => close(sp.id, fo.proofs).bind(λ cl => match cl {
