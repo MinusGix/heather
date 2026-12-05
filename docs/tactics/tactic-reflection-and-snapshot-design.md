@@ -110,3 +110,73 @@ handles the lexer and SHA-256:
 - **Stage C (Re-generation):** `scripts/linked` regenerates the checked-in `.s`
   artifacts using the previous working binary (bootstrap), keeping the kernel
   check 100% independent of how fast the tactic ran.
+
+---
+
+## 3. What Landed (First Slice, 2026-12-05)
+
+### 3.1 `Snapshot` (`lib/std/tactic/tactic.hthr`, `crates/elab/src/host.rs`)
+`Snapshot(roots: List<Handle>, depth: Nat, budget: Nat)` answers
+`Checked<SnapInfo>`: the goal's statement, its locals (as `Goal` lists them,
+each with its type's node), the requested roots, and the nodes. The host
+reads the DAG with its own `View` (and, for a call, `Spine`) in a loop on
+its side of the protocol, so the tactic pays one request, not one per node
+(`goal_snapshot()` is the default read).
+
+- **Hash-consed by meaning.** Every handle met is interned by the scope and
+  the term (or type) it stands for, compared with the kernel's α-equality
+  (`SnapBuild::intern`, bucketed by a few layers of syntax shape). One term is
+  one node wherever it occurs (the goal and a hypothesis stating it; a
+  subterm under both sides), and two terms that differ only in an implicit
+  argument are two nodes.
+- **Normalised heads (`SHead`).** `View`'s `Head`, with a field read
+  `SField(name)` (record first) whether the record registers a projection
+  definition (`HGlobal` of `R::f`) or the read is inline (`HField`). A node
+  past the depth or budget is `SCut`; one `View` declines on is `SOpaque`.
+- **Explicit vs. implicit.** `args` are the children `View` lists (a call's
+  written arguments); `hidden` are the spine's other arguments (type
+  arguments, dictionaries), matched in order.
+- **Children first.** Nodes are numbered in post-order, so every child's
+  number is below its parent's: a reader can fold over `nodes` in order.
+- **Sound by construction.** Each node carries its run-scoped `Handle`, which
+  the host validates like any other on re-entry (`View`/`Spine` of an `SCut`
+  node works); a generator's run, which has no goal, is refused.
+- Tests: `crates/elab/tests/tactic_snapshot.rs` (fidelity against `View`,
+  sharing, hidden arguments, field normalisation, budgets, one-request reads,
+  the interpreted path, generator refusal) and
+  `lib/_tests/std/tactic/reflect_kit_tests.hthr`.
+
+### 3.2 The reflection kit (`lib/std/tactic/reflect_kit.hthr`)
+- **Reading:** `SnapInfo::node`/`head_of`/`args_of`/`handle_of`,
+  `SHead::is(g)`/`is_ctor(ty, c)` against `GlobalRef`s fetched once
+  (`lookup_refs`), `one_arg`/`two_args`.
+- **`AtomTable`:** dense `AtomId = Nat` by snapshot node (so by term), with
+  each atom's handle; `env_expr` writes the atoms as the list `xs` of the
+  environment `env_at(xs, d, i)`.
+- **Proof by reflection:** `Decider<S, T>` (`denote`, `decide`, `sound`) and
+  `Decider::close`; `reflect_close(kit, sound, args)` writes the one proof
+  term `sound(args…, rfl)` whose last premise the kernel evaluates. A
+  decider's `decide` may take the environment but must compute with the atoms
+  neutral — it reads only atoms it fixed itself.
+
+### 3.3 `by bool_taut()` (`lib/std/tactic/bool_taut.hthr`)
+The first decider on the kit: an equation at `Bool` whose sides are built
+from `&&`, `||`, `!`, `xor`, `same` and the constructors over atoms (any
+other `Bool` subterm: calls with implicits, `Nat` tests, locals' applications,
+terms under binders). `BExpr::check(n, env, l, r)` compares both sides at
+all `2ⁿ` valuations of the atoms below `n`, overriding each atom it reads,
+and `BExpr::check_sound` / `BExpr::sound` are proved with no axiom
+(`eval_ext`, `set_agree`, `check_pick`). Before writing the proof the tactic
+runs `BExpr::refute` itself and, for a non-tautology, fails with the
+falsifying valuation as one note per atom. At most `bool_taut_atoms` (12)
+atoms. Tests: `lib/_tests/std/tactic/bool_taut_tests.hthr`,
+`bool_taut_import_tests.hthr` (through `import tactics;`).
+
+### 3.4 Not yet
+- `blackboard.hthr` and `grind` still read goals with per-node `View`;
+  moving their initial read onto `Snapshot` + `AtomTable` is the next step,
+  then a reflected linear or congruence decider written against the kit.
+- `Snapshot` reads no binder bodies (a `Pi`'s or `λ`'s node lists its
+  domain only); a tactic `Open`s one and snapshots the body as a root.
+- `Expr` still has no constructor-as-term form, so the kit writes syntax
+  through ordinary builder functions (`bx_atom`, `env_cons`, …).

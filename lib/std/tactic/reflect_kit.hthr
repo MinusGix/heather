@@ -1,0 +1,203 @@
+// The reflection kit (docs/tactics/tactic-reflection-and-snapshot-design.md
+// §2.2–§2.3): what a decision procedure written in Heather reads its goal
+// through, so that it never meets a raw `Expr`, a binder or an implicit
+// argument.
+//
+// A tactic built on the kit runs in three steps:
+//
+// 1. **Read.** `goal_snapshot()` hands it the goal and its locals as one
+//    hash-consed DAG (`SnapInfo`, tactic.hthr), one host request for the
+//    whole statement. A node is a term; equal terms are one node, implicit
+//    arguments and dictionaries included, so two occurrences of `xs.len()`
+//    at the same `xs` are the same node and `@len(A, xs)` and `@len(B, xs)`
+//    are not.
+// 2. **Reify.** It walks the nodes its theory reads (comparing heads by
+//    `GlobalRef`, which `lookup_refs` looks up once), and every other node becomes
+//    an *atom*: an `AtomTable` numbers atoms densely, `AtomId = Nat`, in the
+//    order they are met, by node, so the same subterm is the same atom
+//    wherever it occurs. Its syntax is a plain inductive over `AtomId`s:
+//    nothing in it is a handle.
+// 3. **Close.** The goal is `denote(env, ast)` for the environment the table
+//    spells (`env_at(xs, d, i)`, `xs` the atoms in order), and a soundness
+//    lemma proved once in Heather, `sound : … decide(ast) = True →
+//    denote(env, ast)`, proves it from `rfl`: `reflect_close` writes that one
+//    application, and the kernel evaluates `decide` at the reified syntax.
+//    The tactic trusts nothing it computed: a wrong reification is a proof
+//    the host refuses at the `by`.
+//
+// `Decider` packages step 3's contract as a value, for a procedure whose
+// syntax and denotation are one type each (`bool_taut`'s is).
+
+import logic;
+import bool;
+import nat;
+import option;
+import pair;
+import list;
+import char;
+import string;
+import tactic;
+
+// ---------------------------------------------------------------------------
+// Proof by reflection.
+
+// A decision procedure over a syntax `S` whose denotation at an environment
+// `Nat → T` is a proposition, with its soundness: what `decide` accepts at
+// an environment holds there. `decide` may read the environment, but a
+// reflective proof needs it to compute to `True` with the atoms neutral,
+// so a decider reads only what it fixed itself (`bool_taut`'s `check`
+// overrides every atom it evaluates at).
+record Decider<S, T> {
+    denote: (Nat → T) → S → Type,
+    decide: (Nat → T) → S → Bool,
+    sound: (env: Nat → T) → (s: S) → decide(env, s) = True → denote(env, s),
+}
+
+// The proof a reflective tactic writes: the decider's verdict at the
+// syntax, `True` by evaluation, gives the denotation.
+theorem Decider::close<S, T>(self d: Decider<S, T>, env: Nat → T, s: S, h: d.decide(env, s) = True): d.denote(env, s) {
+    d.sound(env, s, h)
+}
+
+// ---------------------------------------------------------------------------
+// Environments.
+
+// Atom `i` of the list `xs`, or `d` past its end: the environment a table
+// spells, as a function of the atom's number.
+fn env_at<T>(xs: List<T>, d: T, i: Nat) → T {
+    match xs.nth(i) { Some(x) => x, None => d }
+}
+
+// The two halves of an environment list as a tactic writes it: called, so
+// the list's element type is an argument the tactic hands over (it holds no
+// constructor as a term).
+fn env_cons<T>(x: T, xs: List<T>) → List<T> { Cons(x, xs) }
+
+fn env_nil<T>(u: True) → List<T> { Nil }
+
+theorem env_at_zero<T>(x: T, xs: List<T>, d: T): env_at(Cons(x, xs), d, 0) = x { refl }
+
+theorem env_at_succ<T>(x: T, xs: List<T>, d: T, i: Nat): env_at(Cons(x, xs), d, i + 1) = env_at(xs, d, i) { refl }
+
+// ---------------------------------------------------------------------------
+// Reading a snapshot.
+
+fn SnapInfo::node(self s: SnapInfo, i: Nat) → Option<SNode> { s.nodes.nth(i) }
+
+// A node's head, `SCut` for a number that is no node.
+fn SnapInfo::head_of(self s: SnapInfo, i: Nat) → SHead {
+    match s.node(i) { Some(n) => n.head, None => SCut }
+}
+
+// A node's children as `View` lists them.
+fn SnapInfo::args_of(self s: SnapInfo, i: Nat) → List<Nat> {
+    match s.node(i) { Some(n) => n.args, None => [] }
+}
+
+// A node's handle, for a request about the term it stands for.
+fn SnapInfo::handle_of(self s: SnapInfo, i: Nat) → Handle {
+    match s.node(i) { Some(n) => n.handle, None => Handle(0) }
+}
+
+// The nodes a local's type is, the most recent local first.
+fn SnapInfo::local_types(self s: SnapInfo) → List<Nat> { s.locals.map(λ l => l.ty) }
+
+// Whether a head is the global `g` (`None`, a name that did not resolve,
+// is no head).
+fn SHead::is(self h: SHead, g: Option<GlobalRef>) → Bool {
+    match h {
+        SGlobal(r, _) => match g { Some(x) => r.id.same(x.id), None => False },
+        _ => False,
+    }
+}
+
+// Whether a head is constructor number `c` of the type `ty`.
+fn SHead::is_ctor(self h: SHead, ty: Option<GlobalRef>, c: Nat) → Bool {
+    match h {
+        SCtor(r, k, _) => match ty { Some(x) => r.id.same(x.id) && k.same(c), None => False },
+        _ => False,
+    }
+}
+
+// A head's arity as the theory reads it: the call's written arguments.
+fn two_args(xs: List<Nat>) → Option<Pair<Nat, Nat>> {
+    match xs { Cons(a, rest) => match rest { Cons(b, more) => match more { Nil => Some(Pair(a, b)), Cons(_, _) => None }, Nil => None }, Nil => None }
+}
+
+fn one_arg(xs: List<Nat>) → Option<Nat> {
+    match xs { Cons(a, rest) => match rest { Nil => Some(a), Cons(_, _) => None }, Nil => None }
+}
+
+// Each name looked up, `None` where it does not resolve where the `by` is.
+fn lookup_refs(names: List<String>) → Tac<List<Option<GlobalRef>>> {
+    match names {
+        Nil => pure([]),
+        Cons(n, rest) => lookup(n).bind(λ c => lookup_refs(rest).bind(λ rs => pure(Cons(match c { Accepted(g) => Some(g), Refused(_) => None }, rs)))),
+    }
+}
+
+fn ref_at(rs: List<Option<GlobalRef>>, i: Nat) → Option<GlobalRef> {
+    match rs.nth(i) { Some(o) => o, None => None }
+}
+
+// ---------------------------------------------------------------------------
+// Atoms.
+
+// The atoms met so far: each one's node, in the order met (atom `i` is the
+// `i`th), and its handle. `intern` numbers a node.
+record AtomTable { nodes: List<Nat>, handles: List<Handle>, count: Nat }
+
+fn AtomTable::empty() → AtomTable { AtomTable([], [], 0) }
+
+record Interned { table: AtomTable, id: Nat }
+
+fn atom_index_of(xs: List<Nat>, x: Nat) → Option<Nat> {
+    match xs {
+        Nil => None,
+        Cons(y, rest) => match y.same(x) {
+            True => Some(0),
+            False => match atom_index_of(rest, x) { Some(i) => Some(i + 1), None => None },
+        },
+    }
+}
+
+// Node `i`'s atom: the one it already has, or the next number.
+fn AtomTable::intern(self t: AtomTable, s: SnapInfo, i: Nat) → Interned {
+    match atom_index_of(t.nodes, i) {
+        Some(k) => Interned(t, k),
+        None => Interned(AtomTable(t.nodes ++ [i], t.handles ++ [s.handle_of(i)], t.count + 1), t.count),
+    }
+}
+
+// The atoms as a list `Expr` of element type `ty`: `env_cons(a₀, env_cons(a₁,
+// … env_nil(trivial)))`, the `xs` of `env_at(xs, d, i)`. `cons` and `nil` are
+// `env_cons` and `env_nil`, `triv` `trivial`'s handle.
+fn atoms_expr(hs: List<Handle>, ty: Expr, cons: GlobalRef, nil: GlobalRef, triv: Expr) → Expr {
+    match hs {
+        Nil => App(App(Global(nil), ty), triv),
+        Cons(h, rest) => App(App(App(Global(cons), ty), Hd(h)), atoms_expr(rest, ty, cons, nil, triv)),
+    }
+}
+
+// The references `reflect_close` and `env_expr` write.
+record KitRefs { cons: GlobalRef, nil: GlobalRef, rfl: GlobalRef, triv: Handle }
+
+fn kit_refs() → Tac<KitRefs> {
+    lookup("reflect_kit::env_cons").or_fail("reflect_kit: ").bind(λ c =>
+    lookup("reflect_kit::env_nil").or_fail("reflect_kit: ").bind(λ n =>
+    lookup("tactic::rfl").or_fail("reflect_kit: ").bind(λ r =>
+    resolve("trivial").or_fail("reflect_kit: ").bind(λ t => pure(KitRefs(c, n, r, t))))))
+}
+
+fn AtomTable::env_expr(self t: AtomTable, k: KitRefs, ty: Expr) → Expr { atoms_expr(t.handles, ty, k.cons, k.nil, Hd(k.triv)) }
+
+// `f` applied to `args` in order.
+fn apply_all(f: Expr, args: List<Expr>) → Expr {
+    match args { Nil => f, Cons(a, rest) => apply_all(App(f, a), rest) }
+}
+
+// The one proof a reflective tactic writes: `sound(args…, rfl)`, its last
+// premise a verdict the kernel computes to `True`.
+fn reflect_close(k: KitRefs, sound: GlobalRef, args: List<Expr>) → Expr {
+    App(apply_all(Global(sound), args), App(App(Global(k.rfl), Blank), Blank))
+}
