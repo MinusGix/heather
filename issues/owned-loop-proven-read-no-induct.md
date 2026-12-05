@@ -1,6 +1,6 @@
 ---
 title: induct on an owned fn's lifted loop is refused when its body reads xs[i] under the loop test's bound
-status: open
+status: closed
 labels: [ownership,tactics,proofs,loops]
 area: heather-in-heather
 created: 2026-12-05
@@ -40,6 +40,40 @@ read there, but the native code keeps the guard the total read compiles to.
 Wanted: the branch equations (and so `::induct`) for a lifted loop whose
 body reads `xs[i]` / `xs.at(i)` under the loop test's bound, so the
 idiomatic spelling of a scanner is also the provable one.
+
+## Resolution
+
+`induct f::run(…)` and `induct_grind()` reach a lifted loop whose body reads
+`xs[i]` under the loop test's bound, with a single test or an `&&` test, and
+under a read-modify-write `xs[i] := xs[i] + 1`
+(lib/_tests/lang/ownership/owned_loop_read_induct_tests.hthr).
+`examples/owned-native/dropin.hthr`'s `memchr8` now reads `s[i]`, and its
+`run_spec` is still axiom-free. Several things refused the principle:
+
+- **Goal-world scoping** (`goals.rs`). An opaque goal's binding kept its
+  context and type in the goal world, so a goal that mentioned an earlier
+  `#proved` slot was off by the slot's depth. It is now strengthened out of
+  the world, which fixes the principle's "no instance for `Decide<P>`".
+- **The test's evidence** (`function_induction.rs`). It is bound by an
+  applied typed λ, not a `let`: a case over a proposition whose read
+  depends on it does not check with its evidence unfolded.
+- **The induction hypothesis's proof arguments** are rewritten only at
+  the constructors, not with the case's hypothesis renamings, so a write
+  loop's `buf.put(i, …, h := f#found_2(…, h2))` reads the equation's name.
+- **The case's hypothesis names**: a later test's type is read after
+  earlier renamings, so the read's hypothesis is `h3`, not `h4`.
+- **`lift_found`** (`measure.rs`) also lifts a read under an `==` test
+  (`decide_bit<s[i] == c>`, a `TyKind::Eq`), not only an `OfExpr` one.
+  Otherwise each copy of the loop searched its own proof, and the serial
+  replay's obligation was NotConvertible.
+- **Spelling** (`display.rs`, `declarations.rs`, `access.rs`). The
+  qualified speller writes a solver argument `name := …`, so `omega`'s
+  re-parsed atoms keep `at`'s proof. The lifted `f#found_N` proofs get an
+  alias, then a designation, under `f::found_N`, so that spelling
+  re-parses to the same term.
+
+Not covered: `induct_grind()` on a word bound such as `f::run(…) <= n` stalls,
+as it does for a loop with no read; prove those by `induct …; all_goals { bv_omega }`.
 
 ## Related
 - [[owned-behavioral-proof-ergonomics]]
