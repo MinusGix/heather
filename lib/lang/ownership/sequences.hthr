@@ -885,18 +885,24 @@ theorem Seq::words_win_laws(tys: Nat → Type, a: Shape, pad: El(tys, a), me: Sh
 
 // ---------------------------------------------------------------------------
 // Numbered instances (docs/language/ownership-design.md §25.8, F1; §25.9):
-// `Seq::words` and `Seq::vec` read an element at the index's number and hold
-// it inside only below the length; `Seq::words`' windows are its elements
-// from the start, as many as they say. `Seq::list` reads only at a number,
-// and is not numbered.
+// `Seq::words` reads an element at the index's number, holds it inside only
+// below the length, and makes a fresh one as long as the count asks, every
+// element the value given; its windows are its elements from the start, as
+// many as they say. `Seq::list` reads only at a number, and is not
+// numbered; `Seq::vec` reads at the number too, but makes a fresh one of its
+// own fixed length, whatever the count (a fresh object's bytes are as many
+// as the count: issues/owned-io-fresh-buffers.md).
 
 // A numbered instance, at its own type: an element is read at the index's
-// number, and is inside only below the length. (The layout's law
+// number, and is inside only below the length; a fresh one (`make`) is as
+// long as its count's number, each element the value given. (The layout's law
 // `Strs::Laid`, placement.hthr, follows from this and `StrsLaws`:
 // `placement_laid.hthr`.)
 record SeqNum(tys: Nat → Type, T: Type, q: Seq(tys, T)) {
     get_num: (v: T) → (i, j: Ix) → i.toNat() = j.toNat() → q.get(v, i) = q.get(v, j),
     inside_lt: (v: T) → (i: Ix) → q.inside(v, i) = True → i.toNat() < q.len(v),
+    make_len: (n: Ix) → (x: El(tys, q.elem)) → q.len(q.make(n, x)) = n.toNat(),
+    make_get: (n: Ix) → (x: El(tys, q.elem)) → (i: Ix) → i.toNat() < n.toNat() → q.get(q.make(n, x), i) = x,
 }
 
 // Its windows, read as the sequence through `to`: inside only within the
@@ -922,6 +928,8 @@ theorem Seq::words_num(tys: Nat → Type, a: Shape, pad: El(tys, a), win: Option
     SeqNum(
         λ v i i2 e => cong_fn(λ (m: Nat) => v.ix_get(INat(m), pad), e),
         λ v i h => { let h2: ((i.toNat() + 1).leb(v.len()) = True) = h; let r: (i.toNat() < v.len()) = omega(h2); r },
+        λ n x => List::len_replicate(x, n.toNat()),
+        λ n x i lt => cong_fn(λ (o: Option<El(tys, a)>) => o.unwrap_or(pad), List::nth_replicate(x, n.toNat(), i.toNat(), lt)),
     )
 }
 
@@ -942,12 +950,5 @@ theorem Seq::words_win_num(tys: Nat → Type, a: Shape, pad: El(tys, a), me: Sha
                     trans(List::nth_take(v.drop(lo.toNat()), n.toNat(), i.toNat(), lt),
                         trans(List::nth_drop_add(v, lo.toNat(), i.toNat()), cong_fn(λ (m: Nat) => v.nth(m), e2)))))
         },
-    )
-}
-
-theorem Seq::vec_num(tys: Nat → Type, a: Shape, n: Nat, pad: El(tys, a)): SeqNum(tys, [El(tys, a); n], Seq::vec(tys, a, n, pad)) {
-    SeqNum(
-        λ v i i2 e => cong_fn(λ (m: Nat) => vector_get(v, m, pad), e),
-        λ v i h => { let h2: ((i.toNat() + 1).leb(n) = True) = h; let r: (i.toNat() < n) = omega(h2); r },
     )
 }

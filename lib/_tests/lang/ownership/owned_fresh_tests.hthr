@@ -3,8 +3,10 @@
 // `reflect_call_or_fresh`), a new block its local owns, with no `Death`
 // after it (a bump arena never frees). It is checked, runs at level 2
 // (run.hthr: a new live block at the heap's end, the cell owning it), and
-// `place` refuses it: `Fresh` is outside placement's fragment
-// (`place_why` fault 8, `place_diag` reason 1 at a statement of kind 9).
+// `place` places it as one `Alloc` (Stage 4; `placement_sound` covers it,
+// placement_fresh.hthr), inside the fragment `place_complete` covers. The
+// x86 lowering still refuses `Alloc` (Stage 5: grown spans, the arena), so
+// no compiled program changes.
 // Tests, not library: nothing outside lib/_tests imports this module
 // (docs/test-value-audit.md §4.5).
 import logic;
@@ -21,6 +23,8 @@ import level2;
 import run;
 import owned;
 import placement;
+import bytes_level;
+import bytes_level_plan;
 import place_why;
 import place_diag;
 import linux_world;
@@ -78,6 +82,26 @@ fn run2(f: Func, args: List<Nat>) → Option<Out> {
 
 fn zeros(n: Nat) → List<BitVec(8)> { List::replicate(BitVec::ofNat(0), n) }
 
+// Placed and lowered to x86.
+fn lowers(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Bool {
+    (owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.lower_planned())).is_some()
+}
+
+// The placed program's first routine's body.
+fn placed_body(ds: List<owned::TypeDesc>, fs: List<body::Func>) → Option<bytes_level::Body> {
+    owned::place_program(ds, fs).and_then(λ (q: bytes_level::Program) => q.routines.nth(0)).map(λ (r: bytes_level::Routine) => r.body)
+}
+
+fn body_allocs(b: bytes_level::Body) → Bool {
+    match b {
+        Leaf(is) => is.any_bit(λ (i: Instr) => match i { Alloc(_, _, _) => True, _ => False }),
+        Seq(x, y) => body_allocs(x) || body_allocs(y),
+        _ => False,
+    }
+}
+
+fn has_alloc(b: Option<bytes_level::Body>) → Bool { match b { None => False, Some(x) => body_allocs(x) } }
+
 // ---------------------------------------------------------------------------
 // A fresh buffer's length: one `Fresh`, its count the parameter.
 
@@ -98,12 +122,36 @@ theorem fresh_len_checked(): owned::check_ok(fresh_len::schema, fresh_len::ir) =
 theorem fresh_len_runs(): run2(fresh_len::ir, [5]) = Some(Out([Some(5)], [Some(zeros(5))])) { refl }
 theorem fresh_len_runs_empty(): run2(fresh_len::ir, [0]) = Some(Out([Some(0)], [Some(Nil)])) { refl }
 
-// `place` refuses it: `Fresh` is outside the fragment (fault 8 at
-// statement 1), and placement's own walk stops at the same statement
-// (node 1, reason 1, kind 9 `Fresh`, check 2: no slot for it).
-theorem fresh_len_not_placed(): owned::place_prog_ok(fresh_len::schema, [fresh_len::ir]) = False { refl }
-theorem fresh_len_why(): why(fresh_len::schema, [fresh_len::ir]) = [0, 4, 1, 8, 0] { refl }
-theorem fresh_len_diag(): diag(fresh_len::schema, [fresh_len::ir]) = [0, 1, 1, 9, 2, 0] { refl }
+// `place` places it (an `Alloc`), inside the fragment (no fault) and
+// with no fault of placement's own walk; the lowering refuses the
+// `Alloc` until Stage 5.
+theorem fresh_len_placed(): owned::place_prog_ok(fresh_len::schema, [fresh_len::ir]) = True { refl }
+theorem fresh_len_allocates(): has_alloc(placed_body(fresh_len::schema, [fresh_len::ir])) = True { refl }
+theorem fresh_len_why(): why(fresh_len::schema, [fresh_len::ir]) = [] { refl }
+theorem fresh_len_diag(): diag(fresh_len::schema, [fresh_len::ir]) = [] { refl }
+theorem fresh_len_not_lowered(): lowers(fresh_len::schema, [fresh_len::ir]) = False { refl }
+
+// Control: a fresh sequence of 64-bit words is refused (a wider element's
+// fill is not one byte repeated): fault 8 at statement 1.
+fn fresh_words() → Func {
+    Func(Sig([Param(u64_s(), ByTake)], [Result(u64_s(), OFresh)]),
+        Do(Stmt::Lit(WBits(64), 0), Do(Stmt::Fresh(SNamed(1), Arg(0), Loc(0)), Do(Stmt::Len(Place(Loc(0), Nil), WBits(64)), Ret([Loc(0)])))))
+}
+
+fn words_schema() → List<owned::TypeDesc> { [owned::DList(u8_s()), owned::DList(u64_s())] }
+
+theorem fresh_words_not_placed(): owned::place_prog_ok(words_schema(), [fresh_words()]) = False { refl }
+theorem fresh_words_why(): why(words_schema(), [fresh_words()]) = [0, 4, 1, 8, 0] { refl }
+
+// Control: a count narrower than 64 bits is refused (the slot's length is
+// the count's own word).
+fn fresh_narrow() → Func {
+    Func(Sig([Param(SWord(WBits(32)), ByTake)], [Result(u64_s(), OFresh)]),
+        Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Fresh(bytes_s(), Arg(0), Loc(0)), Do(Stmt::Len(Place(Loc(0), Nil), WBits(64)), Ret([Loc(0)])))))
+}
+
+theorem fresh_narrow_not_placed(): owned::place_prog_ok(fresh_len::schema, [fresh_narrow()]) = False { refl }
+theorem fresh_narrow_why(): why(fresh_len::schema, [fresh_narrow()]) = [0, 4, 1, 8, 0] { refl }
 
 // ---------------------------------------------------------------------------
 // A fresh buffer answered: the result is the new block, owned by the
@@ -120,7 +168,11 @@ theorem fresh_buf_checked(): owned::check_ok(fresh_buf::schema, fresh_buf::ir) =
 
 theorem fresh_buf_runs(): run2(fresh_buf::ir, []) = Some(Out([None], [Some(zeros(3))])) { refl }
 
-theorem fresh_buf_not_placed(): owned::place_prog_ok(fresh_buf::schema, [fresh_buf::ir]) = False { refl }
+// `place` places it; the fragment `place_complete` covers answers no
+// fresh result (result 0, fault 2), so this is placed beyond it.
+theorem fresh_buf_placed(): owned::place_prog_ok(fresh_buf::schema, [fresh_buf::ir]) = True { refl }
+theorem fresh_buf_why(): why(fresh_buf::schema, [fresh_buf::ir]) = [0, 2, 0, 2, 0] { refl }
+theorem fresh_buf_not_lowered(): lowers(fresh_buf::schema, [fresh_buf::ir]) = False { refl }
 
 // ---------------------------------------------------------------------------
 // The probe for Stage 2's invariant (docs/language/ownership-design.md §4):

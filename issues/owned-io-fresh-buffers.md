@@ -1,18 +1,19 @@
 ---
-title: owned I/O: a function cannot allocate a buffer (Fresh is not placed)
+title: owned I/O: a function cannot allocate a buffer (Alloc is not lowered)
 status: open
 labels: [ownership,io,native,allocation]
 area: heather-in-heather
 milestone: [nh-ownership]
-code: lib/lang/ownership/placement.hthr:903 @ 123ffb6
+code: lib/lang/ownership/placement_fresh.hthr:1
 created: 2026-12-03
 updated: 2026-12-05
 ---
 
 An I/O `owned fn` takes its buffer from the caller: `heather
 compile-owned … --arg zeros:4096` pre-allocates it in the ELF's prelude.
-There is no way for the function to allocate one (`Stmt::Fresh` is
-outside placement's fragment, `place_why` fault 8), so a program's memory
+There is no way for the function to allocate one (`Stmt::Fresh` is now
+placed as the bytes level's `Alloc`, Stages 3–4 below, but the x86
+lowering refuses `Alloc` until Stage 5), so a program's memory
 is fixed at build time, and a filter that needs a buffer sized by its
 input (a line longer than the buffer, `sort`) cannot be written.
 
@@ -138,7 +139,73 @@ for the stage-2 invariant before its proof.
   and `stays`. `stage_death` may now kill an owning cell. Every placement
   soundness theorem re-proved; `place` still places no `Fresh`, so no
   program changes.
-- Next: Stage 3 (bytes-level `Alloc` node).
+- **Stage 3 done.** `Alloc(output, length, fill)` (`bytes_level.hthr`)
+  makes a block of `length` copies of `fill`'s low byte at the heap's
+  block count, defined and holding no reference (`bytes_memory`'s
+  `Heap::alloc` and its lemmas), and binds its reference at `output`.
+  Deviation from the plan: a third operand, the fill, so Stage 4 places
+  any byte value, not only a zero literal. Validity takes the length and
+  fill as words; a canonical heap stays canonical; fuel monotonicity
+  covers it. `run_renames` is restricted to programs that make no block
+  (`Program::allocates`), since a new block's number is the heap's count.
+  The x86 lowering refuses it (`Instr::emit` answers `None`, as for
+  `Copy`), so no compiled program changes. Probes:
+  `lib/_tests/native/bytes_level/bytes_level_alloc_tests.hthr`.
+- **Stage 4 done** (zero axioms: `placement_sound`, `stage_fresh`).
+  `place` places `Fresh(c, n, v)` (`PEnv::fresh`) where `c` lays out as a
+  sequence of one-byte elements, `n` is a `u64` and `v` is of the element's
+  code: one `Alloc(next, n, v)`, the slot `[ref next, n]` (the count's own
+  id is the length). Wider elements and narrower counts are still refused
+  (fault 8). `placement_fresh.hthr` proves the stage (`StageFresh`, a leaf
+  to an extended injection `fresh_inj`): the old blocks keep their images
+  (each below the block count, so apart from the new block), the new
+  object's encoding is the fill block (`fresh_bytes`, from the new
+  `SeqLaid.made` law: `SeqNum.make_len`/`make_get`), and `HeapEvolves`,
+  `ActWrites`, `Stays` and the new slot hold. The fragment admits the
+  same `Fresh` (`Stmt::fragment`), and `place_complete` is re-proved over
+  it (`pc_st_fresh`). Also found on the way:
+  - **`RoomPast`** (placement_seam): a fresh object's image is the bytes
+    level's next block, which level 2's stores must reach (`ActWrites`).
+    `StageRel`, `AnswerRel` and the path ends carry "every block at or past
+    the block count is writable", and `CallLowerAt`, `PlacementSound` and
+    `EndClause` take it at entry. This adds a premise to `EndToEnd`, but
+    one the lending can always meet: `Loan`'s conditions are all inside a
+    span (`k < spans.size(b)`), so a lending marks the blocks past its
+    arguments written with zero-size spans. The caller owes nothing new,
+    and the shims' SAFETY text is unchanged.
+  - A fresh sequence answered (`OFresh` of a sequence, e.g.
+    `List::replicate(0u8, 3)` returned) is placed too; the fragment
+    `place_complete` covers still excludes it (`Result::fragment`,
+    `place_why` result fault 2).
+  - `Seq::vec` makes a fresh value of its own fixed length, so it is no
+    longer numbered (`Seq::vec_num` removed).
+  Tests: `lib/_tests/lang/ownership/owned_fresh_tests.hthr` (`place`
+  succeeds on `List::replicate(n, 0u8)`, no `place_why`/`place_diag`
+  fault, the `Alloc` emitted, controls for a `u64` element and a `u32`
+  count; the lowering still refuses: `lower_planned` is `None`).
+- **Readiness for Stage 5** (contract and lowering):
+  - *Grown spans.* The contract fixes the spans at entry
+    (`site.Entering(…, blocks.Lent(spans), …)`, `Spans` a total table). An
+    `Alloc` lowers to a bump of an arena pointer, so the contract needs a
+    heap clause where the spans grow: the block at the count gets a span
+    carved from the arena (`at` the old bump, `size` the length, written),
+    and `Loan`'s `writable`/`stored`/`apart` must hold of it. `RoomPast`
+    is the bytes-level half of this already: the lending's zero-size
+    written spans past the arguments are the slots the arena fills.
+  - *The arena stop.* Allocation is unbounded in meaning; the x86 code
+    must compare the bump against the arena's end and stop spent as a
+    guarded call does (`Site::OutOfRoom`, `stop_rooms`), so `EndClause`'s
+    "or it stops spent" covers it.
+  - *Fill.* The arena is zero-filled (ELF `.bss` or fresh `mmap`), so the
+    first lowering may emit a zero fill only and refuse a non-zero `fill`
+    (a byte loop later), as `place` already places any byte.
+  - *Code.* Load bump, add the length, compare, store, bind the old bump
+    as the reference; start code and the ELF image reserve the arena
+    (`compile-owned`, `write-elf`); `run_renames` stays restricted unless
+    the lowering's block numbering is generalized.
+  - *Done when:* `compile-owned` certifies a filter that allocates its own
+    buffer (e.g. a line reader sized by its input).
+- Next: Stage 5.
 
 ## Related
 - [[owned-ergonomics-and-magick]]

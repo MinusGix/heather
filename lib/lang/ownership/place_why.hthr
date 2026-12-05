@@ -26,7 +26,8 @@
 //   2 a `Nat` literal, 3 a read of a whole sequence or record (a copy),
 //   4 a write of a whole sequence or record, 5 a length into a narrow
 //   word (`c` = the width), 6 a view of a word, 7 a take of a part that is
-//   not a word, 8 a fresh sequence (an allocation), 9 a call to a
+//   not a word, 8 a fresh sequence other than of one-byte
+//   elements at a `u64` count (the one `Alloc` makes), 9 a call to a
 //   primitive or a function outside the fragment (`c` = the callee), 10 a
 //   place whose steps are not laid out (an index that is not a word
 //   variable, a field of a sequence, a window of a sequence without one),

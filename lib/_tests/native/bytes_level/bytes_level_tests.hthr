@@ -413,7 +413,7 @@ theorem swapped_blocks_renamed(): BlocksRenamed(swapping(), blocks(), swapped_bl
 theorem cells_words_alike():
     shown(run(cells_program(), swapped_blocks(), fuel(), 0, rename_values(swapping(), cells_args()), swapped(), io())) =
         shown(run(cells_program(), blocks(), fuel(), 0, cells_args(), memory(), io())) {
-    bytes_level_renames::run_words_alike(swapping(), cells_program(), blocks(), swapped_blocks(), swapped_blocks_renamed(), fuel(), 0, cells_args(),
+    bytes_level_renames::run_words_alike(swapping(), cells_program(), refl, blocks(), swapped_blocks(), swapped_blocks_renamed(), fuel(), 0, cells_args(),
         memory(), swapped(), swapped_renamed(), io())
 }
 

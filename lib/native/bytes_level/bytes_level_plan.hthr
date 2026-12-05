@@ -157,6 +157,7 @@ fn plan_instr_reads(i: Instr) → List<Nat> {
         StoreRef(place, value) => [place, value],
         Offset(_, place, amount) => [place, amount],
         Copy(target, source, length) => [target, source, length],
+        Alloc(_, length, fill) => [length, fill],
     }
 }
 
@@ -220,6 +221,7 @@ fn instr_hard(i: Instr) → List<Nat> {
         StoreRef(place, value) => [place, value],
         Offset(_, place, _) => [place],
         Copy(target, source, length) => [target, source, length],
+        Alloc(_, length, fill) => [length, fill],
     }
 }
 

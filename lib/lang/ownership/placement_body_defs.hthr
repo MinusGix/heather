@@ -55,6 +55,86 @@ fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → 
 
 fn Yld(tys: Nat → Type) → Type { List<Cell(tys)> → Mach(tys) → level2::Ran(tys) }
 
+// A fresh sequence (`Stmt::Fresh`): a leaf, as `LeafStage`, but to an
+// injection extended to the new object's block (`placement_fresh`).
+fn StageFresh(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks) → Type {
+    (cd: Shape) → (n, v: Var) → (e: PEnv) → (next: Nat) → (o: SOut) → (Stmt::Fresh(cd, n, v)).place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o) →
+        (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
+        (match o.code as λ _ => Type {
+            Leaf(is) => Halts(tys, strs, fns, call, act, Stmt::Fresh(cd, n, v), m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, Stmt::Fresh(cd, n, v), m, m2) ∧
+                    Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => (run_instrs(blocks, is, c) = Some(c2)) ∧
+                        StepTo(tys, strs, blocks, act, inj, m, c, next, o.env, o.next, inj2, m2, c2)))),
+            _ => False,
+        })
+}
+
+// What `place` made of a fresh sequence: one `Alloc` of a one-byte
+// element's sequence at a 64-bit count, its slot the block and the count.
+record FreshPlaced(tys: Nat → Type, strs: Strs(tys), e: PEnv, c: Shape, sn, sv: PSlot, next: Nat, o: SOut) {
+    el: Shape,
+    wc: Option<Shape>,
+    lay: Shape::layout(tys, strs, c) = LSeq(el, 1, wc),
+    count: sn.code = SWord(WBits(64)),
+    elem: sv.code = el,
+    tn: Typed,
+    tv: Typed,
+    wn: sn.word() = Some(tn),
+    wv: sv.word() = Some(tv),
+    out: o = SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1),
+}
+
+theorem shape_eq_of(a, b: Shape, e: a.same(b) = True): a = b {
+    (match Shape::dec(a, b) as λ z => (match z { Inl(_) => True, Inr(_) => False }) = True → a = b { Inl(q) => λ _ => q, Inr(_) => λ f => absurd(f) })(e)
+}
+
+theorem fresh_placed(tys: Nat → Type, strs: Strs(tys), e: PEnv, c: Shape, sn, sv: PSlot, next: Nat, o: SOut, g: e.fresh(tys, strs, c, sn, sv, next) = Some(o)):
+    FreshPlaced(tys, strs, e, c, sn, sv, next, o)
+{
+    (match hl: Shape::layout(tys, strs, c) as λ ly => (match ly as λ _ => Option<SOut> {
+            LSeq(el, size, _) => match size.same(1) && (sn.code.same(SWord(WBits(64))) && sv.code.same(el)) {
+                False => None,
+                True => match sn.word() {
+                    None => None,
+                    Some(tn) => match sv.word() { None => None, Some(tv) => Some(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1)) },
+                },
+            },
+            LRecord(_) => None,
+            LNone => None,
+        }) = Some(o) → FreshPlaced(tys, strs, e, c, sn, sv, next, o) {
+        LRecord(_) => λ never => absurd(never),
+        LNone => λ never => absurd(never),
+        LSeq(el, size, wc) => λ g1 => (match hb: size.same(1) && (sn.code.same(SWord(WBits(64))) && sv.code.same(el)) as λ bb => (match bb as λ _ => Option<SOut> {
+                False => None,
+                True => match sn.word() {
+                    None => None,
+                    Some(tn) => match sv.word() { None => None, Some(tv) => Some(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1)) },
+                },
+            }) = Some(o) → FreshPlaced(tys, strs, e, c, sn, sv, next, o) {
+            False => λ never => absurd(never),
+            True => λ g2 => {
+                let b1 = Bool::and_true_split(hb);
+                let b2 = Bool::and_true_split(b1.right);
+                let one: (size = 1) = size.same_sound(1, b1.left);
+                (match hw: sn.word() as λ ow => (match ow as λ _ => Option<SOut> {
+                        None => None,
+                        Some(tn) => match sv.word() { None => None, Some(tv) => Some(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1)) },
+                    }) = Some(o) → FreshPlaced(tys, strs, e, c, sn, sv, next, o) {
+                    None => λ never => absurd(never),
+                    Some(tn) => λ g3 => (match hv: sv.word() as λ ov => (match ov as λ _ => Option<SOut> {
+                            None => None, Some(tv) => Some(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1)) }) = Some(o) →
+                            FreshPlaced(tys, strs, e, c, sn, sv, next, o) {
+                        None => λ never => absurd(never),
+                        Some(tv) => λ g4 => FreshPlaced(el := el, wc := wc, lay := trans(hl, cong_fn(λ (z: Nat) => LSeq(el, z, wc), one)),
+                            count := shape_eq_of(sn.code, SWord(WBits(64)), b2.left), elem := shape_eq_of(sv.code, el, b2.right), tn := tn, tv := tv, wn := hw, wv := hv,
+                            out := sym(Option::some_inj(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1), o, g4))),
+                    })(g3),
+                })(g2)
+            },
+        })(g1),
+    })(g)
+}
+
 // Every stage, and the calls answered alike: what the body's simulation is
 // built from.
 record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks) {
@@ -67,6 +147,7 @@ record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
     view: StageView(tys, strs, fns, prim, how, call, blocks),
     take: StageTake(tys, strs, fns, prim, how, call, blocks),
     death: StageDeath(tys, strs, fns, prim, how, call, blocks),
+    fresh: StageFresh(tys, strs, fns, prim, how, call, blocks),
     calling: StageCall(tys, strs, fns, prim, how, call, calls, blocks),
     cast: StageCast(tys, strs, fns, prim, how, call, blocks),
     test: StageTest(tys, strs, blocks),
@@ -178,6 +259,7 @@ record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig:
     stays: Stays(tys, act.h0, h0, a.heap),
     writes: ActWrites(tys, inj2, blocks, act, a.heap),
     injects: HeapInjects(tys, strs, inj2, a.heap, c2.memory),
+    room: RoomPast(blocks, c2.memory),
     io: c2.io = a.io,
     coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
     out: RetOut(tys, strs, sig, tail, inj2, a.heap, a.results, en.args.map(λ (cl: Cell(tys)) => cl.v), c2.locals),
@@ -211,6 +293,7 @@ record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Call
     stays: Stays(tys, act.h0, h0, hj),
     act_writes: ActWrites(tys, inj2, blocks, act, hj),
     injects: HeapInjects(tys, strs, inj2, hj, c2.memory),
+    room: RoomPast(blocks, c2.memory),
     io: c2.io = ioj,
     writes: WritesLent(tys, inj2, blocks, (fns(me)).sig.params, vs),
     fits: ArgsFit(tys, strs, hj, vs),
@@ -233,6 +316,7 @@ record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y:
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, mend.heap),
     stays: Stays(tys, act.h0, h0, mend.heap),
     injects: HeapInjects(tys, strs, inj2, mend.heap, c2.memory),
+    room: RoomPast(blocks, c2.memory),
     io: c2.io = mend.io,
     writes: ActWrites(tys, inj2, blocks, act, mend.heap),
     outs: List<PSlot>,
