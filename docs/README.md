@@ -8,6 +8,7 @@ sits where the code it describes lives, not where its round was filed.
 CLAUDE.md says when each one applies.
 
 - `roadmap.md`: the areas, their priority, the milestones.
+- `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
 - `compilation-vision.md`: the settled principles of native compilation.
 - `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.

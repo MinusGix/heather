@@ -161,8 +161,9 @@ specific situation gives a clear reason not to:
   (`issues/README.md`). Issue files are the single source of truth; don't
   commit an `INDEX.md`.
 - **Docs hygiene**: place new design docs in their area folder (`docs/README.md`),
-  extend existing docs rather than multiplying them, and delete or archive
-  (`docs/archive/`) docs in the same change when their code is removed.
+  extend existing docs rather than multiplying them, delete or archive
+  (`docs/archive/`) docs in the same change when their code is removed, and
+  keep `docs/research-tree-map.md` updated as waves or milestones land.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.
 
