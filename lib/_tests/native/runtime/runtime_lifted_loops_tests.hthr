@@ -289,3 +289,27 @@ runtime fn scan_words(sp: u64, n: u64) → u64 {
 }
 
 theorem scan_words_runs(): scan_words(2, 6) = 2 ∧ scan_words(9, 0) = 0 { ⟨refl, refl⟩ }
+
+// The same loops in a pure `fn`, each a `Loop` of the combinator: the inner
+// one, lifted inside the outer one's `f#step`, is `loop::Loop<S, S>(…).run(…)`
+// spelled qualified, since this module's imports declare constructors named
+// `Loop` (`rt`, `function_ir`) that would otherwise take the head
+// (issues/loop-nested-break-in-pure-fn-unbound-run.md).
+fn scan_words_pure(sp: u64, n: u64) → u64 {
+    let mut i: u64 = 0;
+    let mut count: u64 = 0;
+    while i < n {
+        if i.eq_bit(sp) { i := i + 1; }
+        else {
+            i := i + 1;
+            count := count + 1;
+            while i < n {
+                if i.eq_bit(sp) { break; }
+                i := i + 1;
+            }
+        }
+    }
+    count
+}
+
+theorem scan_words_pure_runs(): scan_words_pure(2, 6) = 2 ∧ scan_words_pure(9, 0) = 0 { ⟨refl, refl⟩ }

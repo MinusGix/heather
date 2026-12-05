@@ -1760,6 +1760,22 @@ impl application::ImplicitApplicationElab for Elaborator {
             // then `bv_omega` (docs/language/ownership-design.md's
             // obligations, `List::at`'s bound under a loop's test).
             None if let Some(term) = arithmetic_default(self, cx, &goal, &obligation.dom_level, span) => {
+                // Recorded as a default's search is: a `decreases` body
+                // lifts the proof into `f#found_N`, found by the same
+                // search (`known`), so its copies name one term
+                // (issues/loop-test-double-proven-read-kernel-refusal.md).
+                if let Some(goals) = self.pass.default_goals.borrow_mut().as_mut()
+                    && let Some(param) = params.get(obligation.param)
+                    && param.searches_context()
+                {
+                    goals.push(defaults::DefaultGoal {
+                        owner: name.to_string(),
+                        index: obligation.param,
+                        name: param.name.clone(),
+                        goal: self.spell_type_source(cx, &goal),
+                        default: Expr { kind: ExprKind::Var(crate::tested::KNOWN_GENERATED.into()), span },
+                    });
+                }
                 sols[obligation.slot] = Sol::Solved(Rc::new(term));
                 Ok(application::ObligationProgress::Solved)
             }
@@ -2031,8 +2047,7 @@ impl measure::BinderTys for Elaborator {
     }
     fn has_context_default(&self, callee: &str) -> bool {
         NameLookup(self).key_of_kinds(callee, &[NameKind::Global])
-            .and_then(|key| self.names.global(&key).map(|g| g.params.iter()
-                .any(|p| p.default.as_ref().is_some_and(|d| defaults::is_context_search(&d.expr)))))
+            .and_then(|key| self.names.global(&key).map(|g| g.params.iter().any(|p| p.searches_context())))
             .unwrap_or(false)
     }
 }

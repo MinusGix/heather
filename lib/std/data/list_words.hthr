@@ -28,3 +28,17 @@ theorem List::len_u64_toNat<A>(self xs: List<A>, h: xs.len() < Nat::pow(2, 64)):
 
 // The proven write: inside the list, the element at `i` is `v`.
 fn List::put_at<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len() := infer) → List<A> { xs.update(i, λ _ => v) }
+
+// A write keeps the length.
+theorem List::len_put_at<A>(self xs: List<A>, i: Nat, v: A, h: i < xs.len()): xs.put_at(i, v, h := h).len() = xs.len() {
+    xs.len_update(i, λ _ => v)
+}
+
+// The same, read off the equation naming a write's result (`xs[i] := v`
+// rebinds `xs`, and `omega` is given the rebinding as `xs' = xs.put_at(…)`):
+// what `omega` states for each such equation in scope, so a second write
+// under the test that bounded the first is in bounds too
+// (issues/word-index-write-forgets-length.md).
+theorem List::len_eq_put_at<A>({ys, xs: List<A>}, {i: Nat}, {v: A}, {h: i < xs.len()}, e: ys = xs.put_at(i, v, h := h)): ys.len() = xs.len() {
+    trans(cong_fn(λ (l: List<A>) => l.len(), e), xs.len_put_at(i, v, h))
+}

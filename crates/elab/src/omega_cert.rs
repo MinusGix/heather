@@ -2891,6 +2891,10 @@ const WORD_RANGE_LEMMA: &str = "bitvec::BitVec::toNat_lt_pow";
 
 const LENGTH_WORD: &str = "list_words::List::len_u64";
 
+/// The proven write, `xs.put_at(i, v)`, and the length it keeps.
+const WRITE: &str = "list_words::List::put_at";
+const LENGTH_OF_WRITE: &str = "list_words::List::len_eq_put_at";
+
 /// A list's length as a word, `xs.len_u64()` (`list_words`), is
 /// `ofNat(xs.len())`, which wraps: at most the length. For each such word
 /// among the atoms, the fact `toNat(xs.len_u64()) <= xs.len()`
@@ -2917,8 +2921,24 @@ fn length_links(
             lists.push(xs);
         }
     }
-    for xs in lists {
-        let proof = format!("list_words::List::len_u64_le({xs})");
+    let mut proofs: Vec<String> = lists.into_iter().map(|xs| format!("list_words::List::len_u64_le({xs})")).collect();
+    // A write keeps the length: for each equation `ys = xs.put_at(…)` in
+    // scope (`xs[i] := v` rebinds `xs` so), `ys.len() = xs.len()`
+    // (`List::len_eq_put_at`, its implicits read off the equation, so the
+    // write's own proof is never spelled). A second write under the test
+    // that bounded the first is then bounded by it too
+    // (issues/word-index-write-forgets-length.md).
+    if elab.lookup_global(LENGTH_OF_WRITE).is_some() {
+        for (name, ty) in local_facts(elab, cx) {
+            let decoded = crate::inductive::decoded(&ty);
+            let Type::Id { rhs, .. } = &*decoded else { continue };
+            if named_args(elab, rhs, WRITE).is_none() {
+                continue;
+            }
+            proofs.push(format!("{LENGTH_OF_WRITE}({name})"));
+        }
+    }
+    for proof in proofs {
         let Ok(expr) = parse_generated_expr(&proof) else { continue };
         let mark = (elab.pass.warnings.borrow().len(), elab.attempt.goal_arena.mark());
         let inferred = elab.generated_scope(|me| me.elab_infer(cx, &expr)).ok();

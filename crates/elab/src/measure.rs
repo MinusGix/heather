@@ -492,31 +492,42 @@ pub(crate) fn found_name(name: &str, n: usize) -> String {
 /// `None` where no call leaves such a proof, or the walk declines (a binder
 /// with no type): the declaration is then lowered as written.
 pub(crate) fn lift_found(decl: &Decl, name: &str, measure: &Expr, tys: &dyn BinderTys) -> Option<(Decl, Vec<Lowered>)> {
-    let mut any = false;
-    let mut scan = |x: &Expr| {
-        if let ExprKind::App { head, .. } = &x.kind {
-            let callee = match &head.kind {
-                ExprKind::TyApp { head, .. } => &head.kind,
-                other => other,
-            };
-            if let ExprKind::Var(n) = callee && n != name && tys.has_context_default(n) {
+    // Whether some call under `e` may leave a proof to a context search,
+    // the propositions of `decide_bit<P>()` (an `if`'s test) among them:
+    // the rewrite lifts the reads there too, and a test read twice has its
+    // equation stated in a lifted obligation
+    // (issues/loop-test-double-proven-read-kernel-refusal.md).
+    fn searches(e: &Expr, name: &str, tys: &dyn BinderTys) -> bool {
+        let mut any = false;
+        crate::surface::walk_expr(e, &mut |x: &Expr| {
+            if let ExprKind::App { head, .. } = &x.kind {
+                let callee = match &head.kind {
+                    ExprKind::TyApp { head, .. } => &head.kind,
+                    other => other,
+                };
+                if let ExprKind::Var(n) = callee && n != name && tys.has_context_default(n) {
+                    any = true;
+                }
+            }
+            if let ExprKind::TyApp { args, .. } = &x.kind {
+                for t in args {
+                    if let TyKind::OfExpr(p) = &t.kind && searches(p, name, tys) {
+                        any = true;
+                    }
+                }
+            }
+            if let ExprKind::Dot { name: member, args: Some(_), .. } = &x.kind && tys.member_has_context_default(member) {
                 any = true;
             }
-        }
-        if let ExprKind::Dot { name: member, args: Some(_), .. } = &x.kind && tys.member_has_context_default(member) {
-            any = true;
-        }
-        if let ExprKind::Index { .. } = &x.kind && tys.member_has_context_default("at") {
-            any = true;
-        }
-    };
-    for s in &decl.body.stmts {
-        match s {
-            Stmt::Let { expr, .. } | Stmt::LetRecord { expr, .. } | Stmt::LetCode { expr, .. } =>
-                crate::surface::walk_expr(expr, &mut scan),
-        }
+            if let ExprKind::Index { .. } = &x.kind && tys.member_has_context_default("at") {
+                any = true;
+            }
+        });
+        any
     }
-    crate::surface::walk_expr(&decl.body.result, &mut scan);
+    let any = decl.body.stmts.iter().any(|s| match s {
+        Stmt::Let { expr, .. } | Stmt::LetRecord { expr, .. } | Stmt::LetCode { expr, .. } => searches(expr, name, tys),
+    }) || searches(&decl.body.result, name, tys);
     if !any { return None; }
     let refs: Vec<&Param> = decl.params.iter().collect();
     let solo = solo(decl, name, measure);
@@ -2619,6 +2630,16 @@ impl<'a> Rewrite<'a> {
         Some(along_let_eqs(&aliases, proof, span))
     }
 
+    /// Whether [`Self::found_proofs`] would lift something at `e`, without
+    /// lifting it: the test before the rewrite that lifts, so an index read
+    /// (`xs[i]`, read as `xs.at(i)`) lifts its proof once, not once for the
+    /// test and again for the rewritten call.
+    fn has_found_goals(&self, e: &Expr) -> bool {
+        let signatures: Vec<_> = self.members.iter().map(|m|
+            (m.name.clone(), pi_over(&m.params, m.result.clone(), e.span))).collect();
+        !self.tys.default_goals(self.decl, &signatures, &self.scope, e).is_empty()
+    }
+
     /// The proofs the call `e` leaves to a context-reading default, each
     /// lifted into `f#found_N` and given back as the named argument that
     /// passes it. `e` is the call as written: the query elaborates it whole,
@@ -3182,7 +3203,7 @@ impl<'a> Rewrite<'a> {
                     kind: ExprKind::Dot { recv: recv.clone(), name: "at".into(), tyargs: vec![], args: Some(vec![(**idx).clone()]), named: vec![] },
                     span: e.span,
                 };
-                !self.found_proofs(&at, &[]).is_empty()
+                self.has_found_goals(&at)
             } => {
                 let at = Expr {
                     kind: ExprKind::Dot { recv: recv.clone(), name: "at".into(), tyargs: vec![], args: Some(vec![(**idx).clone()]), named: vec![] },

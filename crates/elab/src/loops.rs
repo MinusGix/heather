@@ -1349,6 +1349,12 @@ impl Lift<'_> {
     /// state, so the step never meets a state where one fails; each is found
     /// where a pass goes round, under the tests that lead there, as the
     /// decrease is. After the loop each invariant fact is read off its answer.
+    ///
+    /// The library's names are spelled qualified (`loop::Loop`, `loop::Pass`,
+    /// `loop::Again`, …): a module in scope may declare a constructor of the
+    /// same base name (`rt`'s `Tm::Loop`, `function_ir`'s `Node::Loop`), and
+    /// then `Loop<S, S>(…)` does not infer, so `.run` on it reads as an
+    /// ambient `run` (issues/loop-nested-break-in-pure-fn-unbound-run.md).
     #[allow(clippy::too_many_arguments)]
     fn lift_while_loop(
         &mut self,
@@ -1474,7 +1480,7 @@ impl Lift<'_> {
         self.decreases.push((at, crate::traits::render_expr(measure)));
         let lower = Expr {
             kind: ExprKind::App {
-                head: Box::new(var("Lower", end)),
+                head: Box::new(var("loop::Lower", end)),
                 args: vec![],
                 named: vec![
                     heather_syntax::NamedArg { name: "next".into(), name_span: end, expr: next.clone(), span: end },
@@ -1490,16 +1496,16 @@ impl Lift<'_> {
         if exits {
             let result = std::mem::replace(&mut *again.result, var("", end));
             *again.result = leaves(result, &|m, _, at| {
-                if m == heather_syntax::NEXT { call(var("Again", at), vec![lower.clone()], at) } else { call(var("Done", at), vec![next.clone()], at) }
+                if m == heather_syntax::NEXT { call(var("loop::Again", at), vec![lower.clone()], at) } else { call(var("loop::Done", at), vec![next.clone()], at) }
             });
         } else {
-            *again.result = call(var("Again", end), vec![lower], end);
+            *again.result = call(var("loop::Again", end), vec![lower], end);
         }
-        let done = || call(var("Done", span), vec![var("__loop_s", span)], span);
+        let done = || call(var("loop::Done", span), vec![var("__loop_s", span)], span);
         let tested = self.tested(cond, Expr { kind: ExprKind::Block(Box::new(again)), span: body.span }, &done, span);
         // `Pass<S, S>(measure, #s)`.
         let pass_head = Expr {
-            kind: ExprKind::TyApp { head: Box::new(var("Pass", span)), args: vec![state_ty.clone(), state_ty.clone()] },
+            kind: ExprKind::TyApp { head: Box::new(var("loop::Pass", span)), args: vec![state_ty.clone(), state_ty.clone()] },
             span,
         };
         let pass_ty = Ty { kind: TyKind::OfExpr(Box::new(call(pass_head, vec![measure_fn(span), var("__loop_s", span)], span))), span };
@@ -1553,7 +1559,7 @@ impl Lift<'_> {
         let looped = Expr {
             kind: ExprKind::App {
                 head: Box::new(Expr {
-                    kind: ExprKind::TyApp { head: Box::new(var("Loop", span)), args: vec![state_ty.clone(), state_ty.clone()] },
+                    kind: ExprKind::TyApp { head: Box::new(var("loop::Loop", span)), args: vec![state_ty.clone(), state_ty.clone()] },
                     span,
                 }),
                 args: vec![],

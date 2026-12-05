@@ -831,7 +831,7 @@ impl Names {
             .insert(&self.scope.module, &name, NameKind::Global);
         current.by_abs.insert(abs, key.clone());
         if let Some(base) = &member_base
-            && params.iter().any(|p| p.default.as_ref().is_some_and(|d| crate::defaults::is_context_search(&d.expr)))
+            && params.iter().any(|p| p.searches_context())
         {
             current.member_bases.insert(searched_member_base(base));
         }

@@ -64,7 +64,9 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
   `xs[i]` with a `Nat` index is the same read. At a word index `i: u64`,
   `xs[i]` is `xs.at(i.toNat())` and `xs[i] := v` the proven write
   `xs.put_at(i.toNat(), v)` (`import list_words;`), each refused without the
-  bound; `i < xs.len_u64()` (the length as a word) gives it. An `owned fn`
+  bound; `i < xs.len_u64()` (the length as a word) gives it, to every read
+  and write under it (a write keeps the length, `List::len_eq_put_at`, which
+  `omega` states). An `owned fn`
   compiles these to unchecked loads and stores
   (`xs.nth(i).unwrap_or(d)`, total, to a compare and a load).
   Without a proof write the **checked call** `xs.at?(i)` / `f?(args)`: the
