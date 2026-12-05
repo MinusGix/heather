@@ -14,13 +14,15 @@
 //! The decoder proposes only forms the model has, and checks its proposal
 //! against its own mirror of the model's encoder (`encode`), so bytes the
 //! model does not step are refused here with their offset rather than at
-//! the `refl`: an unmodelled opcode (`push`, a memory `movzx`, a 32-bit
-//! operation on R8D–R15D), a modelled operation in an encoding the model
-//! does not write (`8b /r` for `mov r, r`), a relocation (bytes the linker
-//! fills), or a jump that leaves the symbol. GCC -O2's leaf forms (`endbr64`,
-//! `lea`, `cmovcc`, `test`, the zero-extending 32-bit forms, `movzx`/`movsx`
+//! the `refl`: an unmodelled opcode (`push`, a word `movzx`, a RIP-relative
+//! operand), a modelled operation in an encoding the model does not write
+//! (`8b /r` for `mov r, r`), a relocation (bytes the linker fills), or a
+//! jump that leaves the symbol. GCC -O2's leaf forms (`endbr64`, `lea`,
+//! `cmovcc`, `test`, the zero-extending 32-bit forms, `movzx`/`movsx`
 //! between registers) are modelled in the GNU assembler's encodings (stage
-//! D2).
+//! D2), and so are its byte scans' (stage D2b): `movzx`/`movsx` r32 and
+//! `cmp` of a byte in memory (`asm_memory`, x86_64_memory_operand), the
+//! 32-bit operations on R8D–R15D (`Alu32Rex`) and `.p2align`'s NOPs.
 //!
 //! A program that is one block of register instructions and a `ret` also
 //! gets its contract, by `Site::returns_by` over `Site::moves_block`
@@ -345,6 +347,11 @@ enum Ins {
     /// MOVZX/MOVSX between EAX–EDI, no REX.
     ExtendLow(Extend, u8, u8),
     Movsxd(u8, u8),
+    // The forms of stage D2b.
+    /// A 32-bit operation under a REX without W (R8D–R15D): destination, source.
+    Alu32Rex(RrOp, u8, u8),
+    /// A NOP of GNU `as`'s, by its length (1–11).
+    Nop(u8),
 }
 
 /// `LeaAddress`. An index of 4 (RSP) is no index.
@@ -357,6 +364,19 @@ enum Addr {
     /// `[base + disp]`, base not RSP/R12.
     BaseDisp8 { base: u8, disp: u8 },
     BaseDisp32 { base: u8, disp: u32 },
+}
+
+/// `MemAddress`: `[base]` under mod 00 (not RSP/RBP/R12/R13), or a LEA's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MAddr { Base(u8), Lea(Addr) }
+
+/// `MemoryForm`: MOVZX/MOVSX r32 from a byte (`sign`), CMP of a byte with a
+/// `LowByteGpr` (held as the full register's number) or an imm8.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mem {
+    Read { sign: bool, dst: u8, addr: MAddr },
+    CmpReg { addr: MAddr, src: u8 },
+    CmpImm { addr: MAddr, imm: u8 },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -372,6 +392,8 @@ impl Extend {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Item {
     Ins(Ins),
+    /// A byte memory operand (`asm_memory`, x86_64_stack_runs).
+    Mem(Mem),
     Load { dst: u8, base: u8 },
     LoadByte { dst: u8, base: u8 },
     Store { base: u8, src: u8 },
@@ -413,6 +435,7 @@ fn encode(item: Item, here: usize) -> Vec<u8> {
     let rel = |len: usize, target: usize| target as i64 - (here + len) as i64;
     match item {
         Item::Ins(ins) => encode_ins(ins),
+        Item::Mem(m) => mem_bytes(m),
         Item::Load { dst, base } => load_bytes(&[0x8b], dst, base),
         Item::LoadByte { dst, base } => load_bytes(&[0x0f, 0xb6], dst, base),
         Item::Store { base, src } => vec![rex_w(base, src), 0x89, modrm(0, src, base)],
@@ -474,7 +497,66 @@ fn encode_ins(ins: Ins) -> Vec<u8> {
         Ins::ExtendRex(kind, wide, d, s) => vec![0x40 | (wide as u8) << 3 | (d >> 3) << 2 | s >> 3, 0x0f, kind.opcode(), modrm(3, d, s)],
         Ins::ExtendLow(kind, d, s) => vec![0x0f, kind.opcode(), modrm(3, d, s)],
         Ins::Movsxd(d, s) => vec![rex_w(s, d), 0x63, modrm(3, d, s)],
+        // MOV r32, r32 to itself is MovSelf32 in 89 /r, so this form writes 8b /r.
+        Ins::Alu32Rex(op, d, s) => vec![rex_plain(d, s), if op == RrOp::Mov && d == s { 0x8b } else { op.opcode() }, modrm(3, s, d)],
+        Ins::Nop(n) => nop_bytes(n),
     }
+}
+
+/// `nop_bytes`: the NOPs `.p2align` writes, 1 to 11 bytes.
+fn nop_bytes(n: u8) -> Vec<u8> {
+    let long = [0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0];
+    match n {
+        1 => vec![0x90],
+        2 => vec![0x66, 0x90],
+        3 => vec![0x0f, 0x1f, 0x00],
+        4 => vec![0x0f, 0x1f, 0x40, 0x00],
+        5 => vec![0x0f, 0x1f, 0x44, 0x00, 0x00],
+        6 => vec![0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+        7 => vec![0x0f, 0x1f, 0x80, 0, 0, 0, 0],
+        8 => long.to_vec(),
+        9 => [0x66].into_iter().chain(long).collect(),
+        10 => [0x66, 0x2e].into_iter().chain(long).collect(),
+        _ => [0x66, 0x66, 0x2e].into_iter().chain(long).collect(),
+    }
+}
+
+/// The REX.B and REX.X a memory address needs.
+fn maddr_ext(addr: MAddr) -> (u8, u8) {
+    match addr {
+        MAddr::Base(b) => (b >> 3, 0),
+        MAddr::Lea(Addr::SibPlain { base, index, .. } | Addr::SibDisp8 { base, index, .. } | Addr::SibDisp32 { base, index, .. }) => (base >> 3, index >> 3),
+        MAddr::Lea(Addr::BaseDisp8 { base, .. } | Addr::BaseDisp32 { base, .. }) => (base >> 3, 0),
+    }
+}
+
+/// `mem_operand`: the ModRM with `reg` in ModRM.reg, the SIB byte, the displacement.
+fn mem_operand(reg: u8, addr: MAddr) -> Vec<u8> {
+    let sib = |base: u8, index: u8, scale: u8| scale << 6 | (index & 7) << 3 | (base & 7);
+    match addr {
+        MAddr::Base(b) => vec![modrm(0, reg, b)],
+        MAddr::Lea(Addr::SibPlain { base, index, scale }) => vec![modrm(0, reg, 4), sib(base, index, scale)],
+        MAddr::Lea(Addr::SibDisp8 { base, index, scale, disp }) => vec![modrm(1, reg, 4), sib(base, index, scale), disp],
+        MAddr::Lea(Addr::SibDisp32 { base, index, scale, disp }) =>
+            [modrm(2, reg, 4), sib(base, index, scale)].into_iter().chain(le_bytes(disp as u64, 4)).collect(),
+        MAddr::Lea(Addr::BaseDisp8 { base, disp }) => vec![modrm(1, reg, base), disp],
+        MAddr::Lea(Addr::BaseDisp32 { base, disp }) => [modrm(2, reg, base)].into_iter().chain(le_bytes(disp as u64, 4)).collect(),
+    }
+}
+
+/// `MemoryForm::bytes`: a REX without W exactly when a register needs one.
+fn mem_bytes(m: Mem) -> Vec<u8> {
+    let (addr, reg, needs, body): (MAddr, u8, bool, Vec<u8>) = match m {
+        Mem::Read { sign, dst, addr } => (addr, dst, dst >= 8, vec![0x0f, if sign { 0xbe } else { 0xb6 }]),
+        Mem::CmpReg { addr, src } => (addr, src, src >= 4, vec![0x38]),
+        Mem::CmpImm { addr, .. } => (addr, 7, false, vec![0x80]),
+    };
+    let (b, x) = maddr_ext(addr);
+    let mut out = if needs || b | x != 0 { vec![0x40 | (reg >> 3) << 2 | x << 1 | b] } else { vec![] };
+    out.extend(body);
+    out.extend(mem_operand(reg, addr));
+    if let Mem::CmpImm { imm, .. } = m { out.push(imm); }
+    out
 }
 
 /// `lea_bytes`: REX.W 8D, through a SIB byte or a base and displacement.
@@ -535,8 +617,9 @@ fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
     Some(match (rest.first()?, rest.get(1)) {
         (0x8d, _) => "LEA of an address the model lacks (RIP-relative, or no base)",
         (0x0f, Some(0x40..=0x4f)) => "CMOVcc of a width or operand the model lacks",
-        (0x0f, Some(0xb6 | 0xb7 | 0xbe | 0xbf)) | (0x63, _) => "MOVZX/MOVSX/MOVSXD of a memory operand",
-        (0x0f, Some(0x1f)) | (0x90, _) => "a NOP",
+        (0x0f, Some(0xb6 | 0xb7 | 0xbe | 0xbf)) | (0x63, _) => "MOVZX/MOVSX/MOVSXD of a word, of a RIP-relative byte, or into a 64-bit register",
+        (0x0f, Some(0x1f)) | (0x90, _) => "a NOP in an encoding GNU `as` does not write",
+        (0x38 | 0x80, _) => "a byte CMP of an operand the model lacks (RIP-relative, or AH–BH)",
         (0x0f, Some(0x90..=0x9f)) => "SETcc of a condition the model lacks",
         (0x50..=0x57, _) => "PUSH",
         (0x58..=0x5f, _) => "POP",
@@ -545,7 +628,7 @@ fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
         (0xc9, _) => "LEAVE",
         (0xcc, _) => "INT3",
         (0xff, _) => "an indirect jump or call, or INC/DEC/PUSH r/m",
-        (0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 | 0x8b | 0x03 | 0x2b | 0x33 | 0x3b, _) if !w => "a 32-bit operation on R8D–R15D or memory",
+        (0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 | 0x8b | 0x03 | 0x2b | 0x33 | 0x3b, _) if !w => "a 32-bit operation on a memory operand",
         (0x88, _) if rex.is_none() => "a byte store without REX (the model writes it with one)",
         (0x83 | 0x81 | 0xc1 | 0xd1 | 0xd3 | 0xf7, _) => "an immediate, shift or unary operation the model lacks at this operand or width",
         (0x89 | 0x8b | 0x88, _) => "a memory operand the model lacks (index, displacement or RIP-relative)",
@@ -607,6 +690,10 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             }
         }
     }
+    // GNU `as`'s NOPs (stage D2b).
+    if rex.is_none() {
+        if let Some(n) = propose_nop(rest) { return Some(Item::Ins(Ins::Nop(n))); }
+    }
     // The leaf forms with no REX (stage D2).
     if rex.is_none() {
         match op {
@@ -639,6 +726,23 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
     if let (Some(_), 0x0f, Some(kind), Some(&mm)) = (rex, op, m.and_then(Extend::of_opcode), rest.get(2)) {
         let (md, reg, rm) = parts(mm);
         if md == 3 { return Some(Item::Ins(Ins::ExtendRex(kind, w, reg, rm))); }
+    }
+    // Byte memory operands, with or without a REX but never REX.W (stage
+    // D2b). Without REX, ModRM.reg codes 4–7 of a CMP name AH–BH.
+    if !w {
+        let rex_x = rex.map_or(0, |r| (r >> 1 & 1) << 3);
+        let at = if op == 0x0f { 2 } else { 1 };
+        let read = op == 0x0f && matches!(m, Some(0xb6 | 0xbe));
+        if read || op == 0x38 || op == 0x80 {
+            if let Some((addr, reg, len)) = mem_address(rest, at, rex_r, rex_x, rex_b) {
+                match op {
+                    0x0f => return Some(Item::Mem(Mem::Read { sign: m == Some(0xbe), dst: reg, addr })),
+                    0x38 if (rex.is_some() || reg < 4) && LOW_BYTE.iter().any(|&(r, _)| r == reg) => return Some(Item::Mem(Mem::CmpReg { addr, src: reg })),
+                    0x80 if reg == 7 => return Some(Item::Mem(Mem::CmpImm { addr, imm: *rest.get(at + len)? })),
+                    _ => return None,
+                }
+            }
+        }
     }
     rex?;
     if w {
@@ -755,8 +859,21 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
                 let (md, reg, rm) = parts(m?);
                 match md {
                     3 if reg == rm => Some(Item::Ins(Ins::MovSelf32(rm))),
+                    3 => Some(Item::Ins(Ins::Alu32Rex(RrOp::Mov, rm, reg))),
                     _ => None,
                 }
+            }
+            o if RrOp::ALL.iter().any(|r| r.opcode() == o) && parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                Some(Item::Ins(Ins::Alu32Rex(*RrOp::ALL.iter().find(|r| r.opcode() == o)?, rm, reg)))
+            }
+            // `8b /r` writes MOV r32, r32 to itself (89 /r is MovSelf32);
+            // the rest the other way round are proposed so the encoder check
+            // names the encoding the model writes.
+            0x8b | 0x03 | 0x2b | 0x23 | 0x0b | 0x33 | 0x3b if parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                let op = match op { 0x8b => RrOp::Mov, 0x03 => RrOp::Add, 0x2b => RrOp::Sub, 0x23 => RrOp::And, 0x0b => RrOp::Or, 0x33 => RrOp::Xor, _ => RrOp::Cmp };
+                Some(Item::Ins(Ins::Alu32Rex(op, reg, rm)))
             }
             0x88 => {
                 let (md, reg, rm) = parts(m?);
@@ -782,6 +899,46 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             _ => None,
         }
     }
+}
+
+/// GNU `as`'s NOPs, by length: `nop_bytes` read back.
+fn propose_nop(b: &[u8]) -> Option<u8> {
+    let modrm_len = |m: u8| match m { 0x00 => Some(3), 0x40 => Some(4), 0x44 => Some(5), 0x80 => Some(7), 0x84 => Some(8), _ => None };
+    match b {
+        [0x90, ..] => Some(1),
+        [0x66, 0x90, ..] => Some(2),
+        [0x0f, 0x1f, m, ..] => modrm_len(*m),
+        [0x66, 0x0f, 0x1f, m, ..] => Some(if *m == 0x44 { 6 } else { 9 }),
+        [0x66, 0x2e, 0x0f, 0x1f, ..] => Some(10),
+        [0x66, 0x66, 0x2e, 0x0f, 0x1f, ..] => Some(11),
+        _ => None,
+    }
+}
+
+/// The memory address of a ModRM at `rest[at]`: the address, ModRM.reg, and
+/// the bytes the ModRM, SIB and displacement take. RIP-relative and
+/// base-less addresses, and register operands, are none.
+fn mem_address(rest: &[u8], at: usize, rex_r: u8, rex_x: u8, rex_b: u8) -> Option<(MAddr, u8, usize)> {
+    let mm = *rest.get(at)?;
+    let (md, reg, rm) = (mm >> 6, (mm >> 3 & 7) | rex_r, (mm & 7) | rex_b);
+    let disp32 = |i: usize| -> Option<u32> { Some(u32::from_le_bytes(rest.get(i..i + 4)?.try_into().ok()?)) };
+    if md == 3 { return None; }
+    if rm & 7 == 4 {
+        let s = *rest.get(at + 1)?;
+        let (scale, index, base) = (s >> 6, (s >> 3 & 7) | rex_x, (s & 7) | rex_b);
+        return Some(match md {
+            0 if base & 7 != 5 => (MAddr::Lea(Addr::SibPlain { base, index, scale }), reg, 2),
+            1 => (MAddr::Lea(Addr::SibDisp8 { base, index, scale, disp: *rest.get(at + 2)? }), reg, 3),
+            2 => (MAddr::Lea(Addr::SibDisp32 { base, index, scale, disp: disp32(at + 2)? }), reg, 6),
+            _ => return None,
+        });
+    }
+    Some(match md {
+        0 if rm & 7 != 5 => (MAddr::Base(rm), reg, 1),
+        1 => (MAddr::Lea(Addr::BaseDisp8 { base: rm, disp: *rest.get(at + 1)? }), reg, 2),
+        2 => (MAddr::Lea(Addr::BaseDisp32 { base: rm, disp: disp32(at + 1)? }), reg, 5),
+        _ => return None,
+    })
 }
 
 fn load_item(byte: bool, dst: u8, base: u8) -> Item {
@@ -870,7 +1027,8 @@ fn writes(ins: Ins) -> Vec<u8> {
     match ins {
         Ins::Rr(op, a, _) => if op.writes() { vec![a] } else { vec![] },
         Ins::CmpRI8(..) | Ins::CmpRI32(..) | Ins::Endbr64 | Ins::TestRI32(..) | Ins::Test32RI(..) | Ins::TestRI8(..) => vec![],
-        Ins::Alu32(op, d, _) => if op.writes() { vec![d] } else { vec![] },
+        Ins::Alu32(op, d, _) | Ins::Alu32Rex(op, d, _) => if op.writes() { vec![d] } else { vec![] },
+        Ins::Nop(_) => vec![],
         Ins::Lea(d, _) | Ins::Cmov(_, d, _) | Ins::MovRI32Low(d, _) | Ins::ExtendRex(_, _, d, _) | Ins::ExtendLow(_, d, _) | Ins::Movsxd(d, _) => vec![d],
         Ins::MulR(_) | Ins::DivR(_) => vec![0, 2],
         Ins::MovRI(d, _) | Ins::Set(_, d) | Ins::AddRI8(d, _) | Ins::AddRI32(d, _) | Ins::ShiftOne(_, d) | Ins::ShiftImm(_, d, _)
@@ -917,6 +1075,8 @@ fn ins_text(ins: Ins) -> String {
         Ins::ExtendRex(k, wide, d, s) => format!("ExtendRex({}, {}, {}, {})", k.name(), if wide { "True" } else { "False" }, gpr(d), gpr(s)),
         Ins::ExtendLow(k, d, s) => format!("ExtendLow({}, {}, {})", k.name(), GPR32[d as usize], GPR32[s as usize]),
         Ins::Movsxd(d, s) => format!("Movsxd({}, {})", gpr(d), gpr(s)),
+        Ins::Alu32Rex(op, d, s) => format!("Alu32Rex({}, {}, {})", op32_name(op), gpr(d), gpr(s)),
+        Ins::Nop(n) => format!("Nop(Nop{n})"),
     }
 }
 
@@ -940,10 +1100,23 @@ fn addr_text(addr: Addr) -> String {
     }
 }
 
+fn maddr_text(addr: MAddr) -> String {
+    match addr { MAddr::Base(b) => format!("AtBase(P{})", gpr(b)), MAddr::Lea(a) => format!("AtLea({})", addr_text(a)) }
+}
+
+fn mem_text(m: Mem) -> String {
+    match m {
+        Mem::Read { sign, dst, addr } => format!("ByteRead({}, {}, {})", if sign { "True" } else { "False" }, gpr(dst), maddr_text(addr)),
+        Mem::CmpReg { addr, src } => format!("CompareByteReg({}, {})", maddr_text(addr), low_byte(src)),
+        Mem::CmpImm { addr, imm: v } => format!("CompareByteImm({}, {})", maddr_text(addr), imm(v as u64)),
+    }
+}
+
 /// An item as Heather text, its targets by name.
 fn item_text_named(item: Item, name: &dyn Fn(usize) -> usize) -> String {
     match item {
         Item::Ins(ins) => ins_text(ins),
+        Item::Mem(m) => format!("asm_memory({})", mem_text(m)),
         Item::Load { dst, base } => format!("Load(WordLoad(destination := {}, base := {}))", gpr(dst), gpr(base)),
         Item::LoadByte { dst, base } => format!("LoadByte(ByteLoad(destination := {}, base := {}))", gpr(dst), gpr(base)),
         Item::Store { base, src } => format!("Store(WordStore(base := {}, source := {}))", gpr(base), gpr(src)),
@@ -996,6 +1169,7 @@ fn module_text(p: &str, symbol: &str, object: &str, object_digest: &str, found: 
     }
     let _ = writeln!(t, "import bitvec;\nimport list;\nimport logic;\nimport nat;\nimport option;\nimport x86_64;\nimport x86_64_block;");
     let _ = writeln!(t, "import x86_64_fetch;\nimport x86_64_data_read;\nimport x86_64_fetched_code;\nimport x86_64_store;\nimport x86_64_stack;");
+    if lifted.items.iter().any(|&(_, i)| matches!(i, Item::Mem(_))) { let _ = writeln!(t, "import x86_64_memory_operand;"); }
     let _ = writeln!(t, "import x86_64_asm;\nimport x86_64_asm_runs;\nimport x86_64_stack_runs;\n");
     let _ = writeln!(t, "// The symbol's bytes, as the object holds them.");
     let _ = writeln!(t, "fn {p}_bytes() → List<BitVec(8)> {{\n    {}\n}}\n", bytes_text(&found.bytes));
@@ -1122,12 +1296,35 @@ mod tests {
     }
 
     #[test]
-    fn memory_movzx_is_refused_with_its_offset() {
+    fn gcc_byte_scans_lift() {
         // gcc -O2's byte_of: endbr64; movzx eax, byte [rdi]; ret.
-        let bytes = [0xf3, 0x0f, 0x1e, 0xfa, 0x0f, 0xb6, 0x07, 0xc3];
-        let Err(r) = lift(&bytes) else { panic!("lifted a memory movzx") };
-        let text = r.describe(&bytes);
-        assert!(text.contains("byte offset 0x4") && text.contains("0f b6 07 c3") && text.contains("MOVZX"), "{text}");
+        let byte_of = [0xf3, 0x0f, 0x1e, 0xfa, 0x0f, 0xb6, 0x07, 0xc3];
+        assert_eq!(lifted_text(&byte_of), ["Endbr64", "asm_memory(ByteRead(False, Rax, AtBase(PRdi)))", "Ret"]);
+        // sum_bytes' loop: movzx edx, byte [rdi]; add rdi, 1; add rax, rdx;
+        // cmp rdi, rsi; jne back; then xchg ax, ax as padding.
+        let sum = [0x0f, 0xb6, 0x17, 0x48, 0x83, 0xc7, 0x01, 0x48, 0x01, 0xd0, 0x48, 0x39, 0xf7, 0x75, 0xf1, 0x66, 0x90, 0xc3];
+        assert_eq!(lifted_text(&sum), ["asm_memory(ByteRead(False, Rdx, AtBase(PRdi)))", "AddRI8(Rdi, BitVec::ofNat(0x1))", "AddRR(Rax, Rdx)",
+            "CmpRR(Rdi, Rsi)", "JccShort(NE, 0)", "Nop(Nop2)", "Ret"]);
+        // cmp byte [rax], dl; cmp byte [rdi], 0; movsx r8d, byte [rsi + rax + 3]; sub eax, r8d; mov r9d, eax.
+        let more = [0x38, 0x10, 0x80, 0x3f, 0x00, 0x44, 0x0f, 0xbe, 0x44, 0x06, 0x03, 0x44, 0x29, 0xc0, 0x41, 0x89, 0xc1, 0xc3];
+        assert_eq!(lifted_text(&more), ["asm_memory(CompareByteReg(AtBase(PRax), Dl))", "asm_memory(CompareByteImm(AtBase(PRdi), BitVec::ofNat(0x0)))",
+            "asm_memory(ByteRead(True, R8, AtLea(SibDisp8(Rsi, Rax, Times1, BitVec::ofNat(0x3)))))", "Alu32Rex(Sub32, Rax, R8)", "Alu32Rex(Mov32, R9, Rax)", "Ret"]);
+    }
+
+    #[test]
+    fn memory_forms_the_model_lacks_are_refused() {
+        // movzx eax, byte [rip + 0]: RIP-relative, a relocation's operand.
+        let rip = [0x0f, 0xb6, 0x05, 0, 0, 0, 0, 0xc3];
+        let Err(r) = lift(&rip) else { panic!("lifted a RIP-relative movzx") };
+        let text = r.describe(&rip);
+        assert!(text.contains("byte offset 0x0") && text.contains("0f b6 05") && text.contains("MOVZX"), "{text}");
+        // movzx eax, word [rdi]: a word.
+        let word = [0x0f, 0xb7, 0x07, 0xc3];
+        assert!(lift(&word).is_err());
+        // An empty REX the form does not need: not GNU `as`'s encoding.
+        let rex = [0x40, 0x80, 0x3f, 0x00, 0xc3];
+        let Err(r) = lift(&rex) else { panic!("lifted a needless REX") };
+        assert!(r.describe(&rex).contains("80 3f 00"), "{}", r.describe(&rex));
     }
 
     #[test]
@@ -1195,6 +1392,25 @@ mod tests {
                 }
             }
             if a < 8 { items.push(Item::Ins(Ins::MovRI32Low(a, 0xdead_beef))); }
+        }
+        for n in 1..=11 { items.push(Item::Ins(Ins::Nop(n))); }
+        for a in 0..16u8 {
+            for b in 0..16u8 {
+                for op in RrOp::ALL {
+                    // MOV r32, r32 to itself in 89 /r is MovSelf32.
+                    items.push(Item::Ins(Ins::Alu32Rex(op, a, b)));
+                }
+                let mut addrs = vec![MAddr::Lea(Addr::SibDisp8 { base: b, index: a, scale: 1, disp: 0xff }),
+                    MAddr::Lea(Addr::SibDisp32 { base: b, index: 15 - a, scale: 3, disp: 0x100 })];
+                if b & 7 != 4 && b & 7 != 5 { addrs.push(MAddr::Base(b)); }
+                if b & 7 != 5 { addrs.push(MAddr::Lea(Addr::SibPlain { base: b, index: a, scale: 2 })); }
+                if b & 7 != 4 { addrs.extend([MAddr::Lea(Addr::BaseDisp8 { base: b, disp: 3 }), MAddr::Lea(Addr::BaseDisp32 { base: b, disp: 4096 })]); }
+                for addr in addrs {
+                    items.extend([Item::Mem(Mem::Read { sign: false, dst: a, addr }), Item::Mem(Mem::Read { sign: true, dst: a, addr }),
+                        Item::Mem(Mem::CmpImm { addr, imm: 0x80 })]);
+                    if LOW_BYTE.iter().any(|&(r, _)| r == a) { items.push(Item::Mem(Mem::CmpReg { addr, src: a })); }
+                }
+            }
         }
         for item in items {
             let mut bytes = encode(item, 0);

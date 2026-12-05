@@ -12,9 +12,12 @@
 //!   encoder's `refl`: the check is real.
 //! - GCC's default-flags leaves with the D2 forms (`endbr64`, `lea`,
 //!   `cmovcc`, `test`, `xor eax, eax`) lift and check; `add2`'s register
-//!   effect reduces to `rdi + rsi`. A memory `movzx` is refused naming the
-//!   byte offset and the bytes, as is a `mov` in the encoding the model does
-//!   not write.
+//!   effect reduces to `rdi + rsi`. A word `movzx` from memory is refused
+//!   naming the byte offset and the bytes, as is a `mov` in the encoding the
+//!   model does not write.
+//! - GCC's byte scans (stage D2b: `movzx`/`movsx` and `cmp` of a byte in
+//!   memory, `.p2align`'s NOPs, `byte_of`, checksum and search loops) lift
+//!   and check.
 //! - Every form the model has, assembled by GNU `as`, lifts and checks: the
 //!   disassembler's mirror of the encoder agrees with GNU `as` and with the
 //!   library's encoder on all of them.
@@ -25,6 +28,10 @@
 //!   its comparison the wrong way round is refused at the specification,
 //!   the refusal names a counterexample found by evaluation, and a theorem
 //!   built from that counterexample refutes the claim.
+//! - Mode 1 for a loop (stage D3-loops): GCC's `sum_bytes` loop is proved to
+//!   return `examples/owned-native/mode1_loop.hthr`'s `owned fn`'s answer
+//!   (crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr, no axioms); the
+//!   same proof over the loop reading `p[i + 1]` is refused.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -155,24 +162,20 @@ fn lift_obj_gcc_leaf_forms_check() {
 #[test]
 fn lift_obj_refuses_what_the_model_does_not_step() {
     let dir = scratch("refused");
-    let object = leaf_object(&dir);
-    // A byte load zero-extended into EAX: the model's MOVZX forms are
-    // register to register.
-    let out = heather(&["lift-obj", object.to_str().unwrap(), "byte_of"]);
-    let said = text(&out);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    // At 0x4 after GCC's `endbr64`, at 0x0 from a GCC built without CET.
-    assert!(said.contains("cannot lift `byte_of`") && (said.contains("byte offset 0x4") || said.contains("byte offset 0x0"))
-        && said.contains("bytes 0f b6 07") && said.contains("MOVZX"), "{said}");
-
     // `mov rax, rdi` as `8b /r`: an operation the model has, in the encoding
-    // it does not write.
+    // it does not write; and a word zero-extended from memory, which the
+    // model's byte forms do not read.
     let assembly = dir.join("other.s");
-    std::fs::write(&assembly, "    .text\n    .globl other, data_word\nother:\n    {load} mov %rdi, %rax\n    ret\n    .size other, .-other\n\
+    std::fs::write(&assembly, "    .text\n    .globl other, word_of, data_word\nother:\n    {load} mov %rdi, %rax\n    ret\n    .size other, .-other\n\
+        word_of:\n    endbr64\n    movzwl (%rdi), %eax\n    ret\n    .size word_of, .-word_of\n\
         \n    .data\ndata_word:\n    .quad 7\n    .size data_word, 8\n").unwrap();
     let other = dir.join("other.o");
     let built = Command::new("as").arg(&assembly).arg("-o").arg(&other).output().unwrap();
     assert!(built.status.success(), "{}", text(&built));
+    let out = heather(&["lift-obj", other.to_str().unwrap(), "word_of"]);
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("cannot lift `word_of`") && said.contains("byte offset 0x4") && said.contains("bytes 0f b7 07") && said.contains("MOVZX"), "{said}");
     let out = heather(&["lift-obj", other.to_str().unwrap(), "other"]);
     let said = text(&out);
     assert_eq!(out.status.code(), Some(1), "{said}");
@@ -202,6 +205,10 @@ const EVERY_FORM: &str = "    .text\n    .globl every\nevery:\n\
     add $1, %rbx\n    add $1000, %rbx\n    shr %rax\n    shl $3, %r14\n    sar $5, %rdx\n    {rex} bswap %eax\n    bswap %r9d\n\
     cmp $3, %rbx\n    cmp $1000, %rbx\n    {rex} mov $7, %eax\n    mov $9, %r8d\n    {rex} mov %eax, %eax\n    mov %r10d, %r10d\n\
     {rex} ror $7, %ecx\n    imul %rdi, %rax\n    mul %rsi\n    div %rsi\n    shl %cl, %rax\n    sar %cl, %r12\n\
+    movzbl (%rdi), %edx\n    movzbl 3(%rdi,%rsi), %eax\n    movsbl -1(%rdi), %r8d\n    movzbl 4096(%r12,%r13,8), %r15d\n\
+    cmpb $0, (%rdi)\n    cmpb %dl, (%rax)\n    cmpb %sil, (%rdi,%rcx)\n    cmpb $7, 256(%r9,%r12,8)\n\
+    sub %r8d, %eax\n    mov %eax, %r9d\n    add %r10d, %r11d\n    {load} mov %r12d, %r12d\n    xor %r15d, %r15d\n\
+    .nops 1\n    .nops 2\n    .nops 3\n    .nops 4\n    .nops 5\n    .nops 6\n    .nops 7\n    .nops 8\n    .nops 9\n    .nops 10\n    .nops 11\n\
 1:\n    mov (%rdi), %rax\n    mov (%rsp), %rbx\n    mov (%r13), %rcx\n    movzbq (%rsi), %rdx\n    movzbq (%rbp), %r9\n\
     mov %rax, (%rdi)\n    {rex} mov %al, (%rdi)\n    mov %r9b, (%r14)\n    mov %rax, 8(%rsp)\n    mov -8(%rsp), %rcx\n\
     mov %rdx, 4096(%rsp)\n    mov 4096(%rsp), %r15\n    jne 1b\n    jmp 2f\n    je 1b\n    {disp32} jne 2f\n    {disp32} jmp 1b\n\
@@ -221,6 +228,65 @@ fn lift_obj_reads_every_modelled_form() {
     let lifted = std::fs::read_to_string(&module).unwrap();
     assert!(lifted.contains("Guarded(every_block0())") && lifted.contains("CallTo(3)") && !lifted.contains("every_returns"), "{lifted}");
     let out = check(&[&module]);
+    assert!(out.status.success(), "{}", text(&out));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Byte scans as GCC compiles them (`-O2 -c`, stage D2b): a checksum, a
+/// search, a count, a skip and a signed sum. The fallback is GCC 13's
+/// assembly for them.
+const SCANS_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
+    uint64_t sum_bytes(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s; }\n\
+    const uint8_t *find_byte(const uint8_t *p, size_t n, uint8_t c) { for (size_t i = 0; i < n; i++) if (p[i] == c) return p + i; return 0; }\n\
+    size_t count_byte(const uint8_t *p, size_t n, uint8_t c) { size_t k = 0; for (size_t i = 0; i < n; i++) k += p[i] == c; return k; }\n\
+    uint64_t skip_spaces(const uint8_t *p, size_t n) { size_t i = 0; while (i < n && p[i] == ' ') i++; return i; }\n\
+    int32_t sum_signed(const int8_t *p, size_t n) { int32_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s; }\n";
+const SCANS_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
+    je .L4\n    addq %rdi, %rsi\n    xorl %eax, %eax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n\
+    movzbl (%rdi), %edx\n    addq $1, %rdi\n    addq %rdx, %rax\n    cmpq %rsi, %rdi\n    jne .L3\n    ret\n\
+    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size sum_bytes, .-sum_bytes\n\
+    .p2align 4\n    .globl find_byte\nfind_byte:\n    endbr64\n    movq %rdi, %rax\n    testq %rsi, %rsi\n\
+    je .L10\n    addq %rdi, %rsi\n    jmp .L9\n    .p2align 4,,10\n    .p2align 3\n.L12:\n\
+    addq $1, %rax\n    cmpq %rsi, %rax\n    je .L10\n.L9:\n    cmpb %dl, (%rax)\n    jne .L12\n\
+    ret\n    .p2align 4,,10\n    .p2align 3\n.L10:\n    xorl %eax, %eax\n    ret\n\
+    .size find_byte, .-find_byte\n    .p2align 4\n    .globl count_byte\ncount_byte:\n    endbr64\n    testq %rsi, %rsi\n\
+    je .L16\n    addq %rdi, %rsi\n    xorl %eax, %eax\n    .p2align 4,,10\n    .p2align 3\n.L15:\n\
+    xorl %ecx, %ecx\n    cmpb %dl, (%rdi)\n    sete %cl\n    addq $1, %rdi\n    addq %rcx, %rax\n    cmpq %rdi, %rsi\n\
+    jne .L15\n    ret\n    .p2align 4,,10\n    .p2align 3\n.L16:\n    xorl %eax, %eax\n\
+    ret\n    .size count_byte, .-count_byte\n    .p2align 4\n    .globl skip_spaces\nskip_spaces:\n    endbr64\n\
+    movq %rsi, %rax\n    xorl %edx, %edx\n    testq %rsi, %rsi\n    jne .L19\n    ret\n    .p2align 4,,10\n\
+    .p2align 3\n.L21:\n    addq $1, %rdx\n    cmpq %rdx, %rax\n    je .L20\n.L19:\n\
+    cmpb $32, (%rdi,%rdx)\n    je .L21\n    movq %rdx, %rax\n.L20:\n    ret\n    .size skip_spaces, .-skip_spaces\n\
+    .p2align 4\n    .globl sum_signed\nsum_signed:\n    endbr64\n    testq %rsi, %rsi\n    je .L27\n\
+    addq %rdi, %rsi\n    xorl %eax, %eax\n    .p2align 4,,10\n    .p2align 3\n.L26:\n    movsbl (%rdi), %edx\n\
+    addq $1, %rdi\n    addl %edx, %eax\n    cmpq %rsi, %rdi\n    jne .L26\n    ret\n    .p2align 4,,10\n\
+    .p2align 3\n.L27:\n    xorl %eax, %eax\n    ret\n    .size sum_signed, .-sum_signed\n";
+
+#[test]
+fn lift_obj_gcc_byte_scans_check() {
+    let dir = scratch("scans");
+    let leaf = leaf_object(&dir);
+    let scans = compiled(&dir, "scans", SCANS_C, SCANS_S);
+    let mut modules = Vec::new();
+    for (object, symbol, form) in [
+        (&leaf, "byte_of", "asm_memory(ByteRead(False, Rax, AtBase(PRdi)))"),
+        (&scans, "sum_bytes", "asm_memory(ByteRead(False, Rdx, AtBase(PRdi)))"),
+        (&scans, "find_byte", "asm_memory(CompareByteReg(AtBase(PRax), Dl))"),
+        (&scans, "count_byte", "asm_memory(CompareByteReg(AtBase(PRdi), Dl))"),
+        (&scans, "skip_spaces", "asm_memory(CompareByteImm(AtLea(SibPlain(BRdi, Rdx, Times1)), BitVec::ofNat(0x20)))"),
+        (&scans, "sum_signed", "asm_memory(ByteRead(True, Rdx, AtBase(PRdi)))"),
+    ] {
+        let module = dir.join(format!("{symbol}_lifted.hthr"));
+        let out = heather(&["lift-obj", object.to_str().unwrap(), symbol, "-o", module.to_str().unwrap()]);
+        assert!(out.status.success(), "{}", text(&out));
+        let lifted = std::fs::read_to_string(&module).unwrap();
+        assert!(lifted.contains(form) && lifted.contains("import x86_64_memory_operand;"), "{form}:\n{lifted}");
+        modules.push(module);
+    }
+    // The loop's padding is GNU `as`'s NOP, and the loop's JNE goes back.
+    let sum = std::fs::read_to_string(&modules[1]).unwrap();
+    assert!(sum.contains("Nop(Nop2)") && sum.contains("JccShort(NE, 1)"), "{sum}");
+    let out = check(&modules.iter().map(|m| m.as_path()).collect::<Vec<_>>());
     assert!(out.status.success(), "{}", text(&out));
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -365,5 +431,73 @@ fn lift_obj_mode1_meets_the_owned_fn() {
     let module = mode1_module(&dir, &buggy, "c_max_not_refuted.hthr", &[&refuted(&swapped)]);
     let out = check_in(&MODE1_PATHS, &[&module]);
     assert!(!out.status.success() && text(&out).contains("c_max_answers"), "{}", text(&out));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// GCC's `sum_bytes`, and the same loop reading `p[i + 1]` (the negative
+/// control): GCC 13's code, from GCC 13 where it is installed, else its
+/// assembly by GNU `as`. The loop's proof is about these bytes, so another
+/// GCC's (another layout) is not used.
+const SUM_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
+    uint64_t sum_bytes(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i]; return s; }\n";
+const SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
+    je .L4\n    addq %rdi, %rsi\n    xorl %eax, %eax\n    .p2align 4,,10\n    .p2align 3\n.L3:\n\
+    movzbl (%rdi), %edx\n    addq $1, %rdi\n    addq %rdx, %rax\n    cmpq %rsi, %rdi\n    jne .L3\n    ret\n\
+    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n    .size sum_bytes, .-sum_bytes\n";
+const BUGGY_SUM_C: &str = "#include <stdint.h>\n#include <stddef.h>\n\
+    uint64_t sum_bytes(const uint8_t *p, size_t n) { uint64_t s = 0; for (size_t i = 0; i < n; i++) s += p[i + 1]; return s; }\n";
+const BUGGY_SUM_S: &str = "    .text\n    .p2align 4\n    .globl sum_bytes\nsum_bytes:\n    endbr64\n    testq %rsi, %rsi\n\
+    je .L4\n    addq $1, %rdi\n    xorl %eax, %eax\n    addq %rdi, %rsi\n    .p2align 4,,10\n    .p2align 3\n\
+.L3:\n    movzbl (%rdi), %edx\n    addq $1, %rdi\n    addq %rdx, %rax\n    cmpq %rsi, %rdi\n    jne .L3\n\
+    ret\n    .p2align 4,,10\n    .p2align 3\n.L4:\n    xorl %eax, %eax\n    ret\n\
+    .size sum_bytes, .-sum_bytes\n";
+
+fn gcc13_or_as(dir: &Path, stem: &str, source: &str, fallback: &str) -> PathBuf {
+    let version = Command::new("gcc").arg("-dumpversion").output();
+    if matches!(version, Ok(ref out) if out.status.success() && String::from_utf8_lossy(&out.stdout).starts_with("13")) {
+        return compiled(dir, stem, source, fallback);
+    }
+    let object = dir.join(format!("{stem}.o"));
+    let assembly = dir.join(format!("{stem}.s"));
+    std::fs::write(&assembly, fallback).unwrap();
+    let out = Command::new("as").arg(&assembly).arg("-o").arg(&object).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    object
+}
+
+/// `object`'s `sum_bytes` lifted as the module `c_sum` into `dir`, and the
+/// loop's proof beside it.
+fn loop_modules(dir: &Path, object: &Path) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let lifted = dir.join("c_sum.hthr");
+    let out = heather(&["lift-obj", object.to_str().unwrap(), "sum_bytes", "--name", "c_sum", "-o", lifted.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text(&out));
+    let proof = dir.join("c_sum_mode1.hthr");
+    std::fs::copy(root().join("crates/cli/tests/fixtures/lift_obj/c_sum_mode1.hthr"), &proof).unwrap();
+    proof
+}
+
+#[test]
+fn lift_obj_mode1_loop_meets_the_owned_fn() {
+    let dir = scratch("loop");
+    let object = gcc13_or_as(&dir, "sum", SUM_C, SUM_S);
+    let good = dir.join("good");
+    let proof = loop_modules(&good, &object);
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], good.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    // The negative control: the loop reading one byte on lifts, and its
+    // encoder check holds, but the proof is refused, so its contract is
+    // never stated.
+    let buggy = gcc13_or_as(&dir, "sum_buggy", BUGGY_SUM_C, BUGGY_SUM_S);
+    let bad = dir.join("buggy");
+    let proof = loop_modules(&bad, &buggy);
+    let out = check(&[&bad.join("c_sum.hthr")]);
+    assert!(out.status.success(), "{}", text(&out));
+    let paths = [MODE1_PATHS[0], MODE1_PATHS[1], MODE1_PATHS[2], bad.to_str().unwrap()];
+    let out = check_in(&paths, &[&proof]);
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains("unbound name `c_sum_returns`") && !said.contains("c_sum_lifted"), "{said}");
     std::fs::remove_dir_all(dir).unwrap();
 }

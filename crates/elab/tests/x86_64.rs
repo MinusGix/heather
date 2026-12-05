@@ -570,9 +570,10 @@ theorem executable_decoder_rejects_bad_shape_and_opcode():
     And(refl, refl)
 }
 
-theorem executable_decoder_rejects_missing_rex_w_and_memory_modrm():
+// A REX without W is a 32-bit operation (`Alu32Rex`), not a 64-bit one.
+theorem executable_decoder_reads_missing_rex_w_as_32_bit_and_rejects_memory_modrm():
     decode_instruction(Cons(@BitVec::ofNat(8, 64), Cons(@BitVec::ofNat(8, 137),
-        Cons(@BitVec::ofNat(8, 216), Nil)))) = None
+        Cons(@BitVec::ofNat(8, 216), Nil)))) = Some(decoded_canonical(Alu32Rex(Mov32, Rax, Rbx)))
     ∧ decode_instruction(Cons(@BitVec::ofNat(8, 72), Cons(@BitVec::ofNat(8, 137),
         Cons(@BitVec::ofNat(8, 24), Nil)))) = None
 {

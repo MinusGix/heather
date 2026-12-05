@@ -269,6 +269,13 @@ fn Instruction::written(self instruction: Instruction) → Written {
         ExtendRex(_, _, _, _) => Register,
         ExtendLow(_, _, _) => Register,
         Movsxd(_, _) => Register,
+        // The 32-bit ALU on R8D–R15D, as without REX.
+        Alu32Rex(op, _, _) => match op {
+            Mov32 => Register, Add32 => RegisterAndStatus, Sub32 => RegisterAndStatus, And32 => RegisterAndStatus,
+            Or32 => RegisterAndStatus, Xor32 => RegisterAndStatus, Cmp32 => Status, Test32 => Status,
+        },
+        // Padding.
+        Nop(_) => Nothing,
     }
 }
 
@@ -283,6 +290,7 @@ fn every_instruction() → List<Instruction> {
         ImulRR(Rax, Rax), MulR(Rax), ShiftCl(OpShl, Rax), DivR(Rax),
         Endbr64, Lea(Rax, BaseDisp8(MRax, BitVec::ofNat(0))), Cmov(E, Rax, Rax), Alu32Low(Xor32, Eax, Eax),
         MovRI32Low(Eax, BitVec::ofNat(0)), TestRI32(Rax, BitVec::ofNat(0)), Test32RI(Rax, BitVec::ofNat(0)),
-        TestRI8(Al, BitVec::ofNat(0)), ExtendRex(ZeroByte, False, Rax, Rax), ExtendLow(ZeroByte, Eax, Eax), Movsxd(Rax, Rax)]
+        TestRI8(Al, BitVec::ofNat(0)), ExtendRex(ZeroByte, False, Rax, Rax), ExtendLow(ZeroByte, Eax, Eax), Movsxd(Rax, Rax),
+        Alu32Rex(Add32, R8, Rax), Nop(Nop1)]
 }
-theorem inventory_size(): every_instruction().len() = 37 { refl }
+theorem inventory_size(): every_instruction().len() = 39 { refl }

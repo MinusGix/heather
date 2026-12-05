@@ -1,0 +1,93 @@
+// Stage D2b's forms on the bytes GCC 13 (-O2) and the GNU assembler
+// (Binutils 2.42) write for byte scans: MOVZX/MOVSX from memory, CMP of a
+// byte in memory (`MemoryForm`, x86_64_memory_operand), the 32-bit ALU on
+// R8D–R15D (`Alu32Rex`) and the padding NOPs (`Nop`, x86_64). Each form's
+// bytes are the assembler's, and the fetched-step decoder reads them back;
+// bytes that only look like a form are not read as one. Tests, not library
+// (docs/test-value-audit.md §4.5).
+import x86_64; import x86_64_data_read; import x86_64_fetched_code; import x86_64_memory_operand; import x86_64_step_forms;
+import bitvec; import bool; import list; import logic; import nat; import option;
+
+fn b(n: Nat) → BitVec(8) { BitVec::ofNat(n) }
+fn bytes(xs: List<BitVec(8)>) → List<BitVec(8)> { xs }
+fn memory(form: MemoryForm) → Option<StepForm> { Some(FormEmitted(EmitMemory(form))) }
+fn ordinary(instruction: Instruction) → Option<StepForm> { Some(FormEmitted(EmitOrdinary(instruction))) }
+
+// ---------------------------------------------------------------------------
+// The encodings, as `objdump -d` shows GCC's output
+
+// movzx edx, byte [rdi]
+theorem movzx_base_bytes(): ByteRead(False, Rdx, AtBase(PRdi)).bytes() = bytes([b(0x0f), b(0xb6), b(0x17)]) { refl }
+// movzx eax, byte [rdi + rsi]
+theorem movzx_indexed_bytes(): ByteRead(False, Rax, AtLea(SibPlain(BRdi, Rsi, Times1))).bytes() =
+    bytes([b(0x0f), b(0xb6), b(0x04), b(0x37)]) { refl }
+// movzx eax, byte [rdi + 3] and movzx edx, byte [rdi - 1]
+theorem movzx_disp_bytes(): ByteRead(False, Rax, AtLea(BaseDisp8(MRdi, b(3)))).bytes() = bytes([b(0x0f), b(0xb6), b(0x47), b(0x03)]) { refl }
+theorem movzx_negative_disp_bytes(): ByteRead(False, Rdx, AtLea(BaseDisp8(MRdi, b(0xff)))).bytes() =
+    bytes([b(0x0f), b(0xb6), b(0x57), b(0xff)]) { refl }
+// movzx r8d, byte [rsi + rax]: REX.R only
+theorem movzx_rex_bytes(): ByteRead(False, R8, AtLea(SibPlain(BRsi, Rax, Times1))).bytes() =
+    bytes([b(0x44), b(0x0f), b(0xb6), b(0x04), b(0x06)]) { refl }
+// movsx edx, byte [rdi]
+theorem movsx_base_bytes(): ByteRead(True, Rdx, AtBase(PRdi)).bytes() = bytes([b(0x0f), b(0xbe), b(0x17)]) { refl }
+// cmp byte [rdi], 0
+theorem cmp_imm_bytes(): CompareByteImm(AtBase(PRdi), b(0)).bytes() = bytes([b(0x80), b(0x3f), b(0x00)]) { refl }
+// cmp byte [rdi], dl; cmp byte [rax], sil; cmp byte [rdi + rcx], sil
+theorem cmp_reg_bytes(): CompareByteReg(AtBase(PRdi), Dl).bytes() = bytes([b(0x38), b(0x17)]) { refl }
+theorem cmp_sil_bytes(): CompareByteReg(AtBase(PRax), Sil).bytes() = bytes([b(0x40), b(0x38), b(0x30)]) { refl }
+theorem cmp_sil_indexed_bytes(): CompareByteReg(AtLea(SibPlain(BRdi, Rcx, Times1)), Sil).bytes() =
+    bytes([b(0x40), b(0x38), b(0x34), b(0x0f)]) { refl }
+// cmp byte [r9 + 8*r12 + 0x100], 7: REX.B and REX.X with a disp32
+theorem cmp_far_bytes(): CompareByteImm(AtLea(SibDisp32(R9, R12, Times8, BitVec::ofNat(0x100))), b(7)).bytes() =
+    bytes([b(0x43), b(0x80), b(0xbc), b(0xe1), b(0x00), b(0x01), b(0x00), b(0x00), b(0x07)]) { refl }
+// sub eax, r8d; mov r9d, eax
+theorem alu32_rex_bytes_gnu(): canonical_bytes(Alu32Rex(Sub32, Rax, R8)) = bytes([b(0x44), b(0x29), b(0xc0)]) { refl }
+theorem mov32_rex_bytes_gnu(): canonical_bytes(Alu32Rex(Mov32, R9, Rax)) = bytes([b(0x41), b(0x89), b(0xc1)]) { refl }
+// The NOPs `.p2align 4` writes.
+theorem nop_bytes_gnu(): canonical_bytes(Nop(Nop2)) = bytes([b(0x66), b(0x90)]) { refl }
+theorem nop7_bytes_gnu(): canonical_bytes(Nop(Nop7)) = bytes([b(0x0f), b(0x1f), b(0x80), b(0), b(0), b(0), b(0)]) { refl }
+theorem nop11_bytes_gnu(): canonical_bytes(Nop(Nop11)) =
+    bytes([b(0x66), b(0x66), b(0x2e), b(0x0f), b(0x1f), b(0x84), b(0), b(0), b(0), b(0), b(0)]) { refl }
+
+// ---------------------------------------------------------------------------
+// The decoder
+
+theorem movzx_decodes(): decode_step_form([b(0x0f), b(0xb6), b(0x17), b(0x48)]) = memory(ByteRead(False, Rdx, AtBase(PRdi))) { refl }
+theorem movzx_rex_decodes(): decode_step_form([b(0x44), b(0x0f), b(0xb6), b(0x04), b(0x06)]) =
+    memory(ByteRead(False, R8, AtLea(SibPlain(BRsi, Rax, Times1)))) { refl }
+theorem cmp_imm_decodes(): decode_step_form([b(0x80), b(0x3f), b(0x00)]) = memory(CompareByteImm(AtBase(PRdi), b(0))) { refl }
+theorem cmp_sil_decodes(): decode_step_form([b(0x40), b(0x38), b(0x34), b(0x0f)]) =
+    memory(CompareByteReg(AtLea(SibPlain(BRdi, Rcx, Times1)), Sil)) { refl }
+theorem alu32_rex_decodes(): decode_step_form([b(0x44), b(0x29), b(0xc0)]) = ordinary(Alu32Rex(Sub32, Rax, R8)) { refl }
+theorem nop_decodes(): decode_step_form([b(0x0f), b(0x1f), b(0x44), b(0), b(0), b(0xc3)]) = ordinary(Nop(Nop5)) { refl }
+
+// MOVZX from a register is still the leaf-code form, and REX.W 0F B6 from
+// memory still the byte load.
+theorem movzx_register_is_ordinary(): decode_step_form([b(0x0f), b(0xb6), b(0xc0)]) = ordinary(ExtendLow(ZeroByte, Eax, Eax)) { refl }
+theorem byte_load_unchanged(): decode_step_form([b(0x48), b(0x0f), b(0xb6), b(0x07)]) =
+    Some(FormEmitted(EmitLoad(ByteLoad(destination := Rax, base := Rdi)))) { refl }
+// A REX'd CMP byte [m] is no dword store, as it once read.
+theorem cmp_is_not_a_store(): decode_step_form([b(0x40), b(0x38), b(0x17)]) = memory(CompareByteReg(AtBase(PRdi), Dl)) { refl }
+// ADD byte [rdi], 0 (80 /0) is no CMP; [rbp] under mod 00 is RIP-relative.
+theorem add_byte_is_none(): decode_step_form([b(0x80), b(0x07), b(0x00)]) = None { refl }
+theorem rip_relative_is_none(): decode_step_form([b(0x0f), b(0xb6), b(0x05), b(0), b(0), b(0), b(0)]) = None { refl }
+// CMP AH-style codes without REX name AH–BH, which no form reads.
+theorem cmp_ah_is_none(): decode_step_form([b(0x38), b(0x27)]) = None { refl }
+
+// ---------------------------------------------------------------------------
+// The step's meaning
+
+fn zero_flags() → Flags { Flags(cf := False, pf := False, af := False, zf := False, sf := False, of := False, defined := DefinedFlags::none()) }
+
+// MOVSX of 0x80 is -128 in 32 bits, its upper half cleared.
+fn effect(form: MemoryForm, byte: BitVec(8)) → RegisterEffect { memory_effect(form, byte, zero_gprs(), zero_flags()) }
+fn rax_after(form: MemoryForm, byte: BitVec(8)) → BitVec(64) { read_gpr(Rax, effect(form, byte).gprs) }
+fn flags_after(form: MemoryForm, byte: BitVec(8)) → Flags { effect(form, byte).flags }
+
+theorem movsx_extends(): rax_after(ByteRead(True, Rax, AtBase(PRdi)), b(0x80)) =
+    BitVec::ofNat(0xffffff80) { refl }
+theorem movzx_extends(): rax_after(ByteRead(False, Rax, AtBase(PRdi)), b(0x80)) =
+    BitVec::ofNat(0x80) { refl }
+// CMP of equal bytes sets ZF; of 1 against 2 sets CF.
+theorem cmp_equal_zf(): flags_after(CompareByteImm(AtBase(PRdi), b(7)), b(7)).zf = True { refl }
+theorem cmp_below_cf(): flags_after(CompareByteImm(AtBase(PRdi), b(2)), b(1)).cf = True { refl }

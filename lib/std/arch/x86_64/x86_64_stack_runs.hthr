@@ -21,6 +21,7 @@ import x86_64_stack;
 import x86_64_kept;
 import x86_64_asm;
 import x86_64_asm_runs;
+import x86_64_memory_operand;
 import memory;
 import bitvec_shift_nat;
 import bitvec;
@@ -876,6 +877,29 @@ theorem Site::moves_dword_load<M>(self site: Site<M>, writes: ByteWrites<M>, fit
              Exists(found.witness, DwordLoadStep(canonical := found.proof.left, present := found.proof.right.left, execution := refl))⟩);
         Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
             ⟨site.rip_after(s, prog_len(before), dword_load_bytes(load).len(), here), ⟨resident, found.proof.right.right⟩⟩⟩)
+    }
+}
+
+// A byte memory operand (MOVZX/MOVSX r32, byte [m]; CMP byte [m], r8/imm8)
+// as a piece, and the run over it: the byte at the operand's address, below
+// the canonical boundary, read into the destination or compared.
+fn asm_memory(form: MemoryForm) → Asm { Asm::piece(form.bytes(), form.bytes().len(), refl) }
+
+theorem Site::moves_memory<M>(self site: Site<M>, writes: ByteWrites<M>, fits: FillsFit(site.program, no_fills()), k: Nat,
+    before: Prog, name: Nat, form: MemoryForm, at: asm_back(site.program, k) = At(before, name, asm_memory(form)),
+    pre, post: MachineState<M> → Type,
+    step: (s: MachineState<M>) → pre(s) → Exists<BitVec(8)>(λ byte =>
+        (form.address().value(s.gprs).toNat() + 1 <= Nat::pow(2, 47)) ∧
+        ((site.data.read(s.memory, form.address().value(s.gprs)) = Some(byte)) ∧ post(memory_after(form, byte, s))))):
+    site.Moves(writes, prog_len(before), prog_len(before) + form.bytes().len(), pre, post) {
+    λ s here resident holds => {
+        let found = step(s, holds);
+        let after = memory_after(form, found.witness, s);
+        let one: FetchedStep(site.fetch, site.data, s, after) = Exists(EmitMemory(form),
+            ⟨site.item_fetched(fits, s, resident, k, before, name, asm_memory(form), at, here),
+             Exists(found.witness, MemoryStep(canonical := found.proof.left, present := found.proof.right.left, execution := refl))⟩);
+        Exists(after, ⟨machine_steps_of_fetched(site.fetch, site.data, writes, s, after, fetched_steps_one(site.fetch, site.data, s, after, one)),
+            ⟨site.rip_after(s, prog_len(before), form.bytes().len(), here), ⟨resident, found.proof.right.right⟩⟩⟩)
     }
 }
 
