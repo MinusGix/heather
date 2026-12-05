@@ -1,6 +1,6 @@
 ---
 title: bv_decide: false counterexample on a bare borrow_sub_bit
-status: open
+status: closed
 labels: [bitvec,solver,tactics,bug]
 area: tactics
 created: 2026-12-05
@@ -41,3 +41,7 @@ was the workaround.
 Done when `s1`/`s2` above are proved (a probe in
 `lib/_tests/std/tactic/`), or, if the bit is not read, refused without a
 counterexample.
+
+## Log
+
+- 2026-12-05: Fixed. Two causes. (1) The reader did not know `borrow_sub_bit`, so it unfolded it into the ripple (`match borrow_next(head_bit(b), head_bit(a), False) { … }`), which it cannot read; the split on the test then left the case equation `borrow_sub_bit(b, a) = True` as a hypothesis it could not read either. `bv_decide` now reads `borrow_sub_bit` as `<` (`PUlt`), like `unsigned_lt_bit`, which is it by definition. (2) A hypothesis the reader passes over was silently dropped, so the solver's model ignored it and was reported as "the claim is false at …": now a model with such a hypothesis set aside is reported as undecided, naming the hypothesis (`bv_set_aside`), and a model in which a word was read whole names that word and says the values hold only if they are possible together. Probes: `lib/_tests/std/tactic/bv_decide_borrow_tests.hthr` (`s1`, `s2`, `sub_flags`' CF, the `cmovae`/`cmovb` selects through `condition_holds`, a false select answered with a real counterexample, a set-aside hypothesis).
