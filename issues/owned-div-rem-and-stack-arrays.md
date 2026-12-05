@@ -30,6 +30,7 @@ force awkward workarounds in real programs:
 - [[function-ir-divide-rows-remaining]]
 - [[rt-fixed-arrays-and-tables]]
 - [[owned-io-fresh-buffers]]
+- [[native-owned-cold-images-oom]] (its native test can OOM with cold images)
 
 ## Log
 
