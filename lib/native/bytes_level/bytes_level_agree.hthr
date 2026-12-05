@@ -1,0 +1,862 @@
+// Runs that agree where it is read (docs/native/optimizer-design.md header;
+// issues/bytes-level-passes.md): the relation the bytes level's optimizer
+// proves its moves in, and the theorem that a program whose leaves were
+// replaced by leaves that keep it runs as the old one did.
+//
+// - A word id has a view at every width (FunctionIR's valuation,
+//   issues/bytes-level-single-width-locals.md), and a word rule is a theorem
+//   at one width. So two runs are compared where they are read: at a set of
+//   views (`Live`: every view, or a list of width and id), the words of two
+//   configurations agree there, their references, memory and world agree
+//   everywhere (`ConfigAgree`). A view nothing reads may differ: that is
+//   what lets a rule rewrite a node at its width, and a dead node go.
+// - What a node reads to answer at a width is its demands
+//   (`node_demands`): an `Add` at width `w` reads its operands at `w`, a
+//   comparison and a resize read theirs at their own width whatever is
+//   asked of them, and a divide's requirement reads its operands at its
+//   width whenever it runs (`node_always`). A set of views is closed for a
+//   node (`Live::closed_node`) when it holds the views the node reads to
+//   answer each view of its output it holds, and those it always reads.
+//   Every other node, region and routine reads fixed views: a store its
+//   value at its view, a length and a system call's words at 64, a branch's
+//   and a loop's exit bit at 1, a call's, a loop's and a routine's words at
+//   64 (`Instr::closed`, `Body::Sim`).
+// - Where the views agree and are closed, a node, a region, a routine and a
+//   program run alike (`Instr::step_agrees`, `Body::run_sim`): both stuck,
+//   or both done and agreeing, at every fuel. So a program whose routines'
+//   leaves were each replaced by a leaf that keeps agreement
+//   (`LeafSim`, the one thing a move proves) answers what the old one does,
+//   at every fuel (`program_runs_same`), and refines it
+//   (`refines_of_sim`).
+//
+// The relation is equality where it matters, not `Heap::Same`: every move
+// here leaves the heap as the old program left it, so no move needs the
+// heap compared up to the order of its shadow.
+import bytes_level::{run, loop_run};
+import bytes_memory;
+import bytes_level_renames;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_operation;
+import function_ir_state;
+import linux_calls;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// Views
+
+// The word `id` read at width `width`.
+record View { width: Nat, id: Nat }
+
+// The views a routine's run reads: every one, or those listed.
+inductive Live { All, Only(views: List<View>) }
+
+fn views_have(views: List<View>, w, id: Nat) → Bool {
+    match views { Nil => False, Cons(v, rest) => (v.width.same(w) && v.id.same(id)) || views_have(rest, w, id) }
+}
+
+fn Live::has(self live: Live, w, id: Nat) → Bool { match live { All => True, Only(views) => views_have(views, w, id) } }
+
+fn Live::covers(self live: Live, vs: List<View>) → Bool {
+    match vs { Nil => True, Cons(v, rest) => live.has(v.width, v.id) && live.covers(rest) }
+}
+
+fn views_dead(views: List<View>, id: Nat) → Bool { match views { Nil => True, Cons(v, rest) => !v.id.same(id) && views_dead(rest, id) } }
+
+fn views_only_at(views: List<View>, id, w: Nat) → Bool {
+    match views { Nil => True, Cons(v, rest) => (!v.id.same(id) || v.width.same(w)) && views_only_at(rest, id, w) }
+}
+
+// No view of `id` is read.
+fn Live::dead(self live: Live, id: Nat) → Bool {
+    match live { All => False, Only(views) => views_dead(views, id) }
+}
+
+// `id` is read at width `w` and at no other.
+fn Live::only_at(self live: Live, id, w: Nat) → Bool {
+    match live { All => False, Only(views) => views_only_at(views, id, w) }
+}
+
+theorem Live::first(self live: Live, {v: View}, {rest: List<View>}, c: live.covers(Cons(v, rest)) = True): live.has(v.width, v.id) = True {
+    (Bool::and_true_parts(live.has(v.width, v.id), live.covers(rest), c)).left
+}
+
+theorem Live::rest(self live: Live, {v: View}, {rest: List<View>}, c: live.covers(Cons(v, rest)) = True): live.covers(rest) = True {
+    (Bool::and_true_parts(live.has(v.width, v.id), live.covers(rest), c)).right
+}
+
+theorem all_covers(vs: List<View>): Live::All.covers(vs) = True {
+    match vs { Nil => refl, Cons(_, rest) => all_covers(rest) }
+}
+
+theorem covers_append(live: Live, xs, ys: List<View>, c: live.covers(xs ++ ys) = True): (live.covers(xs) = True) ∧ (live.covers(ys) = True) {
+    match xs {
+        Nil => ⟨refl, c⟩,
+        Cons(v, rest) => {
+            let parts = Bool::and_true_parts(live.has(v.width, v.id), live.covers(rest ++ ys), c);
+            let more = covers_append(live, rest, ys, parts.right);
+            {
+                let head: ((live.has(v.width, v.id) && live.covers(rest)) = True) = rewrite(parts.left, more.left, refl);
+                ⟨head, more.right⟩
+            }
+        },
+    }
+}
+
+theorem views_have_dead(views: List<View>, w, id: Nat, dead: views_dead(views, id) = True): views_have(views, w, id) = False {
+    match views {
+        Nil => refl,
+        Cons(v, rest) => {
+            let parts = Bool::and_true_parts(!v.id.same(id), views_dead(rest, id), dead);
+            let other: (v.id.same(id) = False) = Bool::false_of_not_true(parts.left);
+            j(sym(views_have_dead(rest, w, id, parts.right)), λ x _ => ((v.width.same(w) && v.id.same(id)) || x) = False,
+                j(sym(other), λ y _ => ((v.width.same(w) && y) || False) = False, match v.width.same(w) { True => refl, False => refl }))
+        },
+    }
+}
+
+// A dead id is read at no width.
+theorem Live::dead_has(self live: Live, id, w: Nat, dead: live.dead(id) = True): live.has(w, id) = False {
+    (match live as λ l => l.dead(id) = True → l.has(w, id) = False {
+        All => λ never => absurd(never),
+        Only(views) => λ d => views_have_dead(views, w, id, d),
+    })(dead)
+}
+
+theorem views_only_at_has(views: List<View>, id, w, u: Nat, only: views_only_at(views, id, w) = True, has: views_have(views, u, id) = True): u = w {
+    match views {
+        Nil => absurd(has),
+        Cons(v, rest) => {
+            let parts = Bool::and_true_parts(!v.id.same(id) || v.width.same(w), views_only_at(rest, id, w), only);
+            match Bool::or_true_parts(v.width.same(u) && v.id.same(id), views_have(rest, u, id), has) {
+                Inl(here) => {
+                    let both = Bool::and_true_parts(v.width.same(u), v.id.same(id), here);
+                    let at_w: (v.width.same(w) = True) = match Bool::or_true_parts(!v.id.same(id), v.width.same(w), parts.left) {
+                        Inl(not) => absurd(trans(sym(both.right), Bool::false_of_not_true(not))),
+                        Inr(yes) => yes,
+                    };
+                    trans(sym(v.width.same_sound(u, both.left)), v.width.same_sound(w, at_w))
+                },
+                Inr(later) => views_only_at_has(rest, id, w, u, parts.right, later),
+            }
+        },
+    }
+}
+
+// Where `id` is read only at `w`, a view of it that is read is at `w`.
+theorem Live::only_at_has(self live: Live, id, w, u: Nat, only: live.only_at(id, w) = True, has: live.has(u, id) = True): u = w {
+    (match live as λ l => l.only_at(id, w) = True → l.has(u, id) = True → u = w {
+        All => λ never _ => absurd(never),
+        Only(views) => λ o h => views_only_at_has(views, id, w, u, o, h),
+    })(only, has)
+}
+
+// ---------------------------------------------------------------------------
+// What a node reads
+
+// The views a node reads to answer at width `w`.
+fn node_demands(node: Node, w: Nat) → List<View> {
+    match node {
+        Const(_, _, _) => [],
+        Move(_, _, source) => [View(w, source)],
+        Add(_, _, left, right) => [View(w, left), View(w, right)],
+        Sub(_, _, left, right) => [View(w, left), View(w, right)],
+        BitAnd(_, _, left, right) => [View(w, left), View(w, right)],
+        BitOr(_, _, left, right) => [View(w, left), View(w, right)],
+        BitXor(_, _, left, right) => [View(w, left), View(w, right)],
+        ShiftLeft(_, _, value, _) => [View(w, value)],
+        LogicalShiftRight(_, _, value, _) => [View(w, value)],
+        ArithmeticShiftRight(_, _, value, _) => [View(w, value)],
+        UnsignedLessThan(width, _, left, right) => [View(width, left), View(width, right)],
+        SignedLessThan(width, _, left, right) => [View(width, left), View(width, right)],
+        Equal(width, _, left, right) => [View(width, left), View(width, right)],
+        BufferLoad(_, _, _) => [],
+        BufferStore(_, _, _, _) => [],
+        Resize(from, _, _, source) => [View(from, source)],
+        SignResize(from, _, _, source) => [View(from, source)],
+        TableRead(_, _, bits, index, _) => [View(bits, index)],
+        WideLoad(_, _, _, _) => [],
+        WideStore(_, _, _, _, _) => [],
+        ByteSwap(_, _, source) => [View(w, source)],
+        RotateRight(_, _, value, _) => [View(w, value)],
+        Apply(_, _, _, left, right) => [View(w, left), View(w, right)],
+    }
+}
+
+// The views a node reads whenever it runs: a divide's requirement.
+fn node_always(node: Node) → List<View> {
+    match node { Apply(_, width, _, left, right) => [View(width, left), View(width, right)], _ => [] }
+}
+
+// Valuations that agree on what a node reads at a width give it the same
+// answer there.
+theorem Node::value_agrees(self node: Node, live: Live, a, b: Valuation(), w: Nat, pure: node.pure() = True,
+    agree: (u, id: Nat) → live.has(u, id) = True → b(u, id) = a(u, id), covered: live.covers(node_demands(node, w)) = True):
+    node.value(b)(w) = node.value(a)(w) {
+    (match node as λ n => n.pure() = True → live.covers(node_demands(n, w)) = True → n.value(b)(w) = n.value(a)(w) {
+        Const(_, _, _) => λ _ _ => refl,
+        Move(_, _, source) => λ _ c => agree(w, source, live.first(c)),
+        Add(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.add(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+        Sub(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.sub(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+        BitAnd(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.band(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+        BitOr(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bor(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+        BitXor(_, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => x.bxor(y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+        ShiftLeft(_, _, value, amount) => λ _ c => cong_fn(λ (x: BitVec(w)) => x.shift_left(amount), agree(w, value, live.first(c))),
+        LogicalShiftRight(_, _, value, amount) => λ _ c => cong_fn(λ (x: BitVec(w)) => x.shift_right(amount), agree(w, value, live.first(c))),
+        ArithmeticShiftRight(_, _, value, amount) => λ _ c => cong_fn(λ (x: BitVec(w)) => x.arithmetic_shift_right(amount), agree(w, value, live.first(c))),
+        UnsignedLessThan(width, _, left, right) => λ _ c => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.unsigned_lt_bit(y), agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c))))),
+        SignedLessThan(width, _, left, right) => λ _ c => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.signed_lt_bit(y), agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c))))),
+        Equal(width, _, left, right) => λ _ c => cong_fn(λ (bit: Bool) => bit_value(bit, w),
+            eq2(λ (x: BitVec(width)) (y: BitVec(width)) => x.eq_bit(y), agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c))))),
+        BufferLoad(_, _, _) => λ never _ => absurd(never),
+        BufferStore(_, _, _, _) => λ never _ => absurd(never),
+        Resize(from, _, _, source) => λ _ c => cong_fn(λ (x: BitVec(from)) => BitVec::ofNat(x.toNat(), n := w), agree(from, source, live.first(c))),
+        SignResize(from, _, _, source) => λ _ c => cong_fn(λ (x: BitVec(from)) => x.sresize(w), agree(from, source, live.first(c))),
+        TableRead(_, _, bits, index, entries) => λ _ c =>
+            cong_fn(λ (x: BitVec(bits)) => BitVec::ofNat(table_entry(entries, x.toNat()), n := w), agree(bits, index, live.first(c))),
+        WideLoad(_, _, _, _) => λ never _ => absurd(never),
+        WideStore(_, _, _, _, _) => λ never _ => absurd(never),
+        ByteSwap(_, _, source) => λ _ c => cong_fn(λ (x: BitVec(w)) => x.swap_bytes(), agree(w, source, live.first(c))),
+        RotateRight(_, _, value, amount) => λ _ c => cong_fn(λ (x: BitVec(w)) => x.rotr(amount), agree(w, value, live.first(c))),
+        Apply(op, _, _, left, right) => λ _ c => eq2(λ (x: BitVec(w)) (y: BitVec(w)) => Operation::run(op, x, y), agree(w, left, live.first(c)), agree(w, right, live.first(live.rest(c)))),
+    })(pure, covered)
+}
+
+// And they meet its requirement alike.
+theorem Node::defined_agrees(self node: Node, live: Live, a, b: Valuation(),
+    agree: (u, id: Nat) → live.has(u, id) = True → b(u, id) = a(u, id), covered: live.covers(node_always(node)) = True):
+    node.defined(b) = node.defined(a) {
+    (match node as λ n => live.covers(node_always(n)) = True → n.defined(b) = n.defined(a) {
+        Apply(op, width, _, left, right) => λ c => eq2(λ (x: BitVec(width)) (y: BitVec(width)) => Operation::requires_bit(op, x, y),
+            agree(width, left, live.first(c)), agree(width, right, live.first(live.rest(c)))),
+        Const(_, _, _) => λ _ => refl,
+        Move(_, _, _) => λ _ => refl,
+        Add(_, _, _, _) => λ _ => refl,
+        Sub(_, _, _, _) => λ _ => refl,
+        BitAnd(_, _, _, _) => λ _ => refl,
+        BitOr(_, _, _, _) => λ _ => refl,
+        BitXor(_, _, _, _) => λ _ => refl,
+        ShiftLeft(_, _, _, _) => λ _ => refl,
+        LogicalShiftRight(_, _, _, _) => λ _ => refl,
+        ArithmeticShiftRight(_, _, _, _) => λ _ => refl,
+        UnsignedLessThan(_, _, _, _) => λ _ => refl,
+        SignedLessThan(_, _, _, _) => λ _ => refl,
+        Equal(_, _, _, _) => λ _ => refl,
+        BufferLoad(_, _, _) => λ _ => refl,
+        BufferStore(_, _, _, _) => λ _ => refl,
+        Resize(_, _, _, _) => λ _ => refl,
+        SignResize(_, _, _, _) => λ _ => refl,
+        TableRead(_, _, _, _, _) => λ _ => refl,
+        WideLoad(_, _, _, _) => λ _ => refl,
+        WideStore(_, _, _, _, _) => λ _ => refl,
+        ByteSwap(_, _, _) => λ _ => refl,
+        RotateRight(_, _, _, _) => λ _ => refl,
+    })(covered)
+}
+
+// Closed for a node: what it always reads is read, and for each view of
+// its output that is read, what it reads to answer there.
+fn Live::closed_views(self live: Live, views: List<View>, node: Node) → Bool {
+    match views {
+        Nil => True,
+        Cons(v, rest) => (!v.id.same(node_output(node).id) || live.covers(node_demands(node, v.width))) && live.closed_views(rest, node),
+    }
+}
+
+fn Live::closed_node(self live: Live, node: Node) → Bool {
+    match live { All => True, Only(views) => live.covers(node_always(node)) && live.closed_views(views, node) }
+}
+
+theorem closed_views_at(live: Live, node: Node, w: Nat, views: List<View>, closed: live.closed_views(views, node) = True,
+    has: views_have(views, w, node_output(node).id) = True): live.covers(node_demands(node, w)) = True {
+    match views {
+        Nil => absurd(has),
+        Cons(v, rest) => {
+            let parts = Bool::and_true_parts(!v.id.same(node_output(node).id) || live.covers(node_demands(node, v.width)), live.closed_views(rest, node), closed);
+            match Bool::or_true_parts(v.width.same(w) && v.id.same(node_output(node).id), views_have(rest, w, node_output(node).id), has) {
+                Inl(here) => {
+                    let both = Bool::and_true_parts(v.width.same(w), v.id.same(node_output(node).id), here);
+                    let at: (live.covers(node_demands(node, v.width)) = True) =
+                        match Bool::or_true_parts(!v.id.same(node_output(node).id), live.covers(node_demands(node, v.width)), parts.left) {
+                            Inl(not) => absurd(trans(sym(both.right), Bool::false_of_not_true(not))),
+                            Inr(yes) => yes,
+                        };
+                    j(v.width.same_sound(w, both.left), λ x _ => live.covers(node_demands(node, x)) = True, at)
+                },
+                Inr(later) => closed_views_at(live, node, w, rest, parts.right, later),
+            }
+        },
+    }
+}
+
+theorem Live::closed_node_at(self live: Live, node: Node, closed: live.closed_node(node) = True, w: Nat, has: live.has(w, node_output(node).id) = True):
+    live.covers(node_demands(node, w)) = True {
+    (match live as λ l => l.closed_node(node) = True → l.has(w, node_output(node).id) = True → l.covers(node_demands(node, w)) = True {
+        All => λ _ _ => all_covers(node_demands(node, w)),
+        Only(views) => λ c h => closed_views_at(Live::Only(views), node, w, views,
+            (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node), c)).right, h),
+    })(closed, has)
+}
+
+theorem Live::closed_node_always(self live: Live, node: Node, closed: live.closed_node(node) = True): live.covers(node_always(node)) = True {
+    (match live as λ l => l.closed_node(node) = True → l.covers(node_always(node)) = True {
+        All => λ _ => all_covers(node_always(node)),
+        Only(views) => λ c => (Bool::and_true_parts(Live::Only(views).covers(node_always(node)), Live::Only(views).closed_views(views, node), c)).left,
+    })(closed)
+}
+
+// A node's step on valuations that agree where read, the views closed for
+// it: they agree where read after.
+theorem Node::step_agree(self node: Node, live: Live, a, b: Valuation(), pure: node.pure() = True, closed: live.closed_node(node) = True,
+    agree: (u, id: Nat) → live.has(u, id) = True → b(u, id) = a(u, id)): (w, id: Nat) → live.has(w, id) = True → node.step(b)(w, id) = node.step(a)(w, id) {
+    λ w id has => match id.eq_dec(node_output(node).id) {
+        Inl(here) => node.value_agrees(live, a, b, w, pure, agree,
+            live.closed_node_at(node, closed, w, j(here, λ x _ => live.has(w, x) = True, has))),
+        Inr(_) => agree(w, id, has),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Configurations that agree where read
+
+record LocalsAgree(live: Live, a, b: Locals) {
+    words: (w, id: Nat) → live.has(w, id) = True → b.words(w, id) = a.words(w, id),
+    refs: (id: Nat) → b.refs(id) = a.refs(id),
+}
+
+record ConfigAgree(live: Live, a, b: Config) {
+    locals: LocalsAgree(live, a.locals, b.locals),
+    memory: b.memory = a.memory,
+    io: b.io = a.io,
+}
+
+fn locals_agree(live: Live) → Locals → Locals → Type { λ (a: Locals) (b: Locals) => LocalsAgree(live, a, b) }
+
+fn config_agree(live: Live) → Config → Config → Type { λ (a: Config) (b: Config) => ConfigAgree(live, a, b) }
+
+theorem LocalsAgree::same(live: Live, l: Locals): LocalsAgree(live, l, l) { LocalsAgree(words := λ w id _ => refl, refs := λ id => refl) }
+
+theorem ConfigAgree::same(live: Live, c: Config): ConfigAgree(live, c, c) { ConfigAgree(locals := LocalsAgree::same(live, c.locals), memory := refl, io := refl) }
+
+// What holds of the second configuration with the first's memory and world
+// holds of it.
+theorem ConfigAgree::at(P: Config → Type, {live: Live}, {a, b: Config}, agree: ConfigAgree(live, a, b), base: P(Config(b.locals, a.memory, a.io))): P(b) {
+    j(sym(agree.memory), λ m _ => P(Config(b.locals, m, b.io)), j(sym(agree.io), λ o _ => P(Config(b.locals, a.memory, o)), base))
+}
+
+theorem LocalsAgree::set_word({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), id: Nat, value: (w: Nat) → BitVec(w)):
+    LocalsAgree(live, a.set_word(id, value), b.set_word(id, value)) {
+    LocalsAgree(words := λ w y has => match y.eq_dec(id) { Inl(_) => refl, Inr(_) => agree.words(w, y, has) }, refs := agree.refs)
+}
+
+theorem LocalsAgree::set_ref({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), id: Nat, loc: Loc):
+    LocalsAgree(live, a.set_ref(id, loc), b.set_ref(id, loc)) {
+    LocalsAgree(words := agree.words, refs := λ y => match y.same(id) { True => refl, False => agree.refs(y) })
+}
+
+theorem LocalsAgree::word({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), id: Nat, has: live.has(64, id) = True): b.word(id) = a.word(id) {
+    agree.words(64, id, has)
+}
+
+theorem LocalsAgree::view({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), view, id: Nat, has: live.has(view, id) = True):
+    b.view(view, id) = a.view(view, id) {
+    match hs: view.same(64) {
+        True => j(view.same_sound(64, hs), λ x _ => b.words(x, id) = a.words(x, id), agree.words(view, id, has)),
+        False => cong_fn(λ (x: BitVec(view)) => x.resize(64), agree.words(view, id, has)),
+    }
+}
+
+// The views a value of an id reads: a word's at 64.
+fn typed_views(v: Typed) → List<View> { match v.kind { WordKind => [View(64, v.id)], RefKind => [] } }
+
+fn word_views(vs: List<Typed>) → List<View> { match vs { Nil => Nil, Cons(v, rest) => typed_views(v) ++ word_views(rest) } }
+
+theorem LocalsAgree::read({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), v: Typed, covered: live.covers(typed_views(v)) = True):
+    b.read(v) = a.read(v) {
+    (match v.kind as λ k => live.covers(match k { WordKind => [View(64, v.id)], RefKind => [] }) = True →
+            (match k { WordKind => Some(Word(b.word(v.id))), RefKind => b.refs(v.id).map(λ (loc: Loc) => Ref(loc)) }) =
+                (match k { WordKind => Some(Word(a.word(v.id))), RefKind => a.refs(v.id).map(λ (loc: Loc) => Ref(loc)) }) {
+        WordKind => λ c => cong_fn(λ (x: BitVec(64)) => Some(Word(x)), agree.words(64, v.id, live.first(c))),
+        RefKind => λ _ => cong_fn(λ (o: Option<Loc>) => o.map(λ (loc: Loc) => Ref(loc)), agree.refs(v.id)),
+    })(covered)
+}
+
+theorem read_values_agree(live: Live, vs: List<Typed>, a, b: Locals, agree: LocalsAgree(live, a, b)):
+    live.covers(word_views(vs)) = True → read_values(vs, b) = read_values(vs, a) {
+    match vs {
+        Nil => λ _ => refl,
+        Cons(v, rest) => λ covered => {
+            let parts = covers_append(live, typed_views(v), word_views(rest), covered);
+            let unfolded: (b.read(v).and_then(λ (x: Value) => read_values(rest, b).and_then(λ (xs: List<Value>) => Some(Cons(x, xs)))) =
+                    a.read(v).and_then(λ (x: Value) => read_values(rest, a).and_then(λ (xs: List<Value>) => Some(Cons(x, xs))))) =
+                rewrite(agree.read(v, parts.left), read_values_agree(live, rest, a, b, agree, parts.right), refl);
+            unfolded
+        },
+    }
+}
+
+theorem LocalsAgree::bind({live: Live}, {a, b: Locals}, self agree: LocalsAgree(live, a, b), v: Typed, x: Value):
+    Related<Locals>(locals_agree(live), a.bind(v, x), b.bind(v, x)) {
+    match v.kind {
+        WordKind => match x { Word(w) => agree.set_word(v.id, word_value(w)), Ref(_) => trivial },
+        RefKind => match x { Word(_) => trivial, Ref(loc) => agree.set_ref(v.id, loc) },
+    }
+}
+
+theorem bind_values_agree(live: Live, vs: List<Typed>): (values: List<Value>) → (a, b: Locals) → LocalsAgree(live, a, b) →
+    Related<Locals>(locals_agree(live), bind_values(vs, values, a), bind_values(vs, values, b)) {
+    match vs {
+        Nil => λ values a b agree => match values { Nil => agree, Cons(_, _) => trivial },
+        Cons(v, rest) => λ values a b agree => match values {
+            Nil => trivial,
+            Cons(x, xs) => related_then(locals_agree(live), locals_agree(live), agree.bind(v, x), λ l l2 h => bind_values_agree(live, rest, xs, l, l2, h)),
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nodes
+
+// The views a node reads beside its operands' references: a store's value
+// at its view, a length at 64.
+fn Instr::demands(self instr: Instr) → List<View> {
+    match instr {
+        Compute(node) => node_always(node),
+        Load(_, _, _, _) => [],
+        Store(_, view, _, value) => [View(view, value)],
+        LoadRef(_, _) => [],
+        StoreRef(_, _) => [],
+        Offset(_, _, amount) => [View(64, amount)],
+        Copy(_, _, length) => [View(64, length)],
+        Alloc(_, length, fill) => [View(64, length), View(64, fill)],
+    }
+}
+
+// The views read are closed for the node.
+fn Instr::closed(self instr: Instr, live: Live) → Bool {
+    match instr {
+        Compute(node) => live.closed_node(node),
+        Load(_, _, _, _) => True,
+        Store(_, view, _, value) => live.has(view, value),
+        LoadRef(_, _) => True,
+        StoreRef(_, _) => True,
+        Offset(_, _, amount) => live.has(64, amount),
+        Copy(_, _, length) => live.has(64, length),
+        Alloc(_, length, fill) => live.has(64, length) && live.has(64, fill),
+    }
+}
+
+fn instrs_closed(instrs: List<Instr>, live: Live) → Bool {
+    match instrs { Nil => True, Cons(instr, rest) => instr.closed(live) && instrs_closed(rest, live) }
+}
+
+theorem Instr::step_agrees_at(self instr: Instr, live: Live, blocks: Blocks, c: Config, l: Locals, agree: LocalsAgree(live, c.locals, l),
+    closed: instr.closed(live) = True): Related<Config>(config_agree(live), instr.step(blocks, c), instr.step(blocks, Config(l, c.memory, c.io))) {
+    (match instr as λ i => i.closed(live) = True → Related<Config>(config_agree(live), i.step(blocks, c), i.step(blocks, Config(l, c.memory, c.io))) {
+        Compute(node) => λ cl => {
+            let result = λ (v: Bool) (ws: Valuation()) (refs: Nat → Option<Loc>) =>
+                match v { False => None, True => Some(Config(Locals(node.step(ws), refs), c.memory, c.io)) };
+            let same: (node.defined(l.words) = node.defined(c.locals.words)) =
+                node.defined_agrees(live, c.locals.words, l.words, agree.words, live.closed_node_always(node, cl));
+            let unfolded: Related<Config>(config_agree(live), result(node.pure() && node.defined(c.locals.words), c.locals.words, c.locals.refs),
+                    result(node.pure() && node.defined(l.words), l.words, l.refs)) =
+                rewrite(same, match hp: node.pure() && node.defined(c.locals.words) {
+                    False => trivial,
+                    True => ConfigAgree(
+                        locals := LocalsAgree(words := node.step_agree(live, c.locals.words, l.words,
+                            (Bool::and_true_parts(node.pure(), node.defined(c.locals.words), hp)).left, cl, agree.words), refs := agree.refs),
+                        memory := refl, io := refl),
+                });
+            unfolded
+        },
+        Load(_, _, output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+            related_same_then(config_agree(live), refl, λ x => ConfigAgree(locals := agree.set_word(output, word_value(x)), memory := refl, io := refl))),
+        Store(bytes, view, place, value) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+            related_same_then(config_agree(live),
+                cong_fn(λ (x: BitVec(64)) => c.memory.put(blocks.written, loc, Piece::plain(low_bytes(bytes, x))), agree.view(view, value, cl)),
+                λ m => ConfigAgree(locals := agree, memory := refl, io := refl))),
+        LoadRef(output, place) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+            related_same_then(config_agree(live), refl, λ target => ConfigAgree(locals := agree.set_ref(output, target), memory := refl, io := refl))),
+        StoreRef(place, value) => λ _ => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+            related_same_then(config_agree(live), agree.refs(value), λ target =>
+                related_same_then(config_agree(live), refl, λ m => ConfigAgree(locals := agree, memory := refl, io := refl)))),
+        Offset(output, place, amount) => λ cl => related_same_then(config_agree(live), agree.refs(place), λ loc =>
+            j(sym(agree.word(amount, cl)), λ x _ => ConfigAgree(live,
+                    Config(c.locals.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), c.memory, c.io),
+                    Config(l.set_ref(output, Loc(loc.block, loc.offset + x.toNat())), c.memory, c.io)),
+                ConfigAgree(locals := agree.set_ref(output, Loc(loc.block, loc.offset + c.locals.word(amount).toNat())), memory := refl, io := refl))),
+        Copy(target, source, length) => λ cl => related_same_then(config_agree(live), agree.refs(target), λ to =>
+            related_same_then(config_agree(live), agree.refs(source), λ from =>
+                related_same_then(config_agree(live), cong_fn(λ (x: BitVec(64)) => c.memory.copy(blocks.written, to, from, x.toNat()), agree.word(length, cl)),
+                    λ m => ConfigAgree(locals := agree, memory := refl, io := refl)))),
+        Alloc(output, length, fill) => λ cl => {
+            let parts = Bool::and_true_parts(live.has(64, length), live.has(64, fill), cl);
+            let made: (alloc_bytes(l, length, fill) = alloc_bytes(c.locals, length, fill)) =
+                eq2(λ (x: BitVec(64)) (y: BitVec(64)) => fill_block(low_bytes(1, y), x.toNat()), agree.word(length, parts.left), agree.word(fill, parts.right));
+            j(sym(made), λ bytes _ => ConfigAgree(live,
+                    Config(c.locals.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io),
+                    Config(l.set_ref(output, Loc(c.memory.blocks.len(), 0)), c.memory.alloc(bytes), c.io)),
+                ConfigAgree(locals := agree.set_ref(output, Loc(c.memory.blocks.len(), 0)), memory := refl, io := refl))
+        },
+    })(closed)
+}
+
+theorem Instr::step_agrees(self instr: Instr, live: Live, blocks: Blocks, a, b: Config, agree: ConfigAgree(live, a, b), closed: instr.closed(live) = True):
+    Related<Config>(config_agree(live), instr.step(blocks, a), instr.step(blocks, b)) {
+    ConfigAgree::at(λ c => Related<Config>(config_agree(live), instr.step(blocks, a), instr.step(blocks, c)), agree,
+        instr.step_agrees_at(live, blocks, a, b.locals, agree.locals, closed))
+}
+
+theorem run_instrs_agrees(live: Live, blocks: Blocks, instrs: List<Instr>): instrs_closed(instrs, live) = True → (a, b: Config) → ConfigAgree(live, a, b) →
+    Related<Config>(config_agree(live), run_instrs(blocks, instrs, a), run_instrs(blocks, instrs, b)) {
+    match instrs {
+        Nil => λ _ a b agree => agree,
+        Cons(instr, rest) => λ closed a b agree => {
+            let parts = Bool::and_true_parts(instr.closed(live), instrs_closed(rest, live), closed);
+            related_then(config_agree(live), config_agree(live), instr.step_agrees(live, blocks, a, b, agree, parts.left),
+                λ x y h => run_instrs_agrees(live, blocks, rest, parts.right, x, y, h))
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// System calls
+
+fn SysCall::demands(self call: SysCall) → List<View> {
+    match call { Read(fd, _, len, _) => [View(64, fd), View(64, len)], Write(fd, _, len, _) => [View(64, fd), View(64, len)] }
+}
+
+theorem read_landed_agrees(live: Live, blocks: Blocks, c: Config, l: Locals, agree: LocalsAgree(live, c.locals, l), fd: BitVec(64), loc: Loc, n, result: Nat,
+    answer: ReadResult): RanRelated<Config>(config_agree(live), read_landed(blocks, c, fd, loc, n, result, answer),
+        read_landed(blocks, Config(l, c.memory, c.io), fd, loc, n, result, answer)) {
+    match answer {
+        ReadBytes(bytes) => ran_of_same_then(config_agree(live), refl, refl, λ m =>
+            ConfigAgree(locals := agree.set_word(result, word_value(count_word(bytes.take(n).len()))), memory := refl, io := refl)),
+        ReadFailed(errno) => ran_of_same_then(config_agree(live), refl, refl, λ m =>
+            ConfigAgree(locals := agree.set_word(result, word_value(errno_word(errno))), memory := refl, io := refl)),
+    }
+}
+
+theorem SysCall::run_agrees_at(self call: SysCall, live: Live, blocks: Blocks, c: Config, l: Locals, agree: LocalsAgree(live, c.locals, l),
+    covered: live.covers(call.demands()) = True): RanRelated<Config>(config_agree(live), call.run(blocks, c), call.run(blocks, Config(l, c.memory, c.io))) {
+    let c2 = Config(l, c.memory, c.io);
+    (match call as λ k => live.covers(k.demands()) = True → RanRelated<Config>(config_agree(live), k.run(blocks, c), k.run(blocks, c2)) {
+        Read(fd, buf, len, result) => λ cv => {
+            let fd_same: (l.word(fd) = c.locals.word(fd)) = agree.word(fd, live.first(cv));
+            let len_same: (l.word(len) = c.locals.word(len)) = agree.word(len, live.first(live.rest(cv)));
+            ran_of_same_then(config_agree(live), agree.refs(buf), refl, λ loc => {
+                let n = c.locals.word(len).toNat();
+                let unfolded: RanRelated<Config>(config_agree(live), read_into(blocks, c, c.locals.word(fd), loc, n, result),
+                        read_into(blocks, c2, l.word(fd), loc, l.word(len).toNat(), result)) =
+                    rewrite(fd_same, len_same, match c.memory.open(blocks, loc, n) {
+                        False => refl,
+                        True => read_landed_agrees(live, blocks, c, l, agree, c.locals.word(fd), loc, n, result, c.io.world(c.io.past, ReadCmd(c.locals.word(fd), n))),
+                    });
+                unfolded
+            })
+        },
+        Write(fd, buf, len, result) => λ cv => {
+            let fd_same: (l.word(fd) = c.locals.word(fd)) = agree.word(fd, live.first(cv));
+            let len_same: (l.word(len) = c.locals.word(len)) = agree.word(len, live.first(live.rest(cv)));
+            ran_of_same_then(config_agree(live), agree.refs(buf), refl, λ loc =>
+                ran_of_same_then(config_agree(live), cong_fn(λ (x: BitVec(64)) => c.memory.read_bytes(loc, x.toNat()), len_same), refl, λ bytes => {
+                    let unfolded: RanRelated<Config>(config_agree(live), write_landed(c, c.locals.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes))),
+                            write_landed(c2, l.word(fd), bytes, result, c.io.world(c.io.past, WriteCmd(l.word(fd), bytes)))) =
+                        rewrite(fd_same, match c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)) {
+                            Wrote(count) => ConfigAgree(locals := agree.set_word(result, word_value(count_word(count))), memory := refl, io := refl),
+                            WriteFailed(errno) => ConfigAgree(locals := agree.set_word(result, word_value(errno_word(errno))), memory := refl, io := refl),
+                        });
+                    unfolded
+                }))
+        },
+    })(covered)
+}
+
+// ---------------------------------------------------------------------------
+// Loops
+
+fn ended_same() → Ended → Ended → Type { λ (a: Ended) (b: Ended) => b = a }
+
+fn answer_same() → Answer → Answer → Type { λ (a: Answer) (b: Answer) => b = a }
+
+fn StepsAgree(live: Live, step, step2: Nat → Config → Ran<Config>) → Type {
+    (n: Nat) → (c, c2: Config) → ConfigAgree(live, c, c2) → RanRelated<Config>(config_agree(live), step(n, c), step2(n, c2))
+}
+
+fn EndsSame(later, later2: List<Value> → Heap → Io → Ran<Ended>) → Type {
+    (state: List<Value>) → (m: Heap) → (io: Io) → RanRelated<Ended>(ended_same(), later(state, m, io), later2(state, m, io))
+}
+
+theorem loop_pass_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>, exit: Nat,
+    next: List<Typed>, exit_read: live.has(1, exit) = True, next_read: live.covers(word_views(next)) = True, fuel: Nat,
+    later, later2: List<Value> → Heap → Io → Ran<Ended>, each: EndsSame(later, later2)):
+    EndsSame(loop_pass(step, parameters, exit, next, fuel, later), loop_pass(step2, parameters, exit, next, fuel, later2)) {
+    λ state m io => ran_of_same_then(ended_same(), refl, refl, λ l => ran_then(config_agree(live), ended_same(),
+        steps(fuel, Config(l, m, io), Config(l, m, io), ConfigAgree::same(live, Config(l, m, io))), λ after after2 h =>
+            ran_of_same_then(ended_same(), read_values_agree(live, next, after.locals, after2.locals, h.locals, next_read), h.io, λ more => {
+                let unfolded: RanRelated<Ended>(ended_same(),
+                        match after.locals.words(1, exit).head_bit() { False => later(more, after.memory, after.io), True => Done(Ended(more, after.memory, after.io)) },
+                        match after2.locals.words(1, exit).head_bit() { False => later2(more, after2.memory, after2.io), True => Done(Ended(more, after2.memory, after2.io)) }) =
+                    rewrite(h.locals.words(1, exit, exit_read), h.memory, h.io, match after.locals.words(1, exit).head_bit() {
+                        False => each(more, after.memory, after.io),
+                        True => refl,
+                    });
+                unfolded
+            })))
+}
+
+theorem loop_later_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>, exit: Nat,
+    next: List<Typed>, exit_read: live.has(1, exit) = True, next_read: live.covers(word_views(next)) = True, fuel: Nat):
+    EndsSame(loop_later(step, parameters, exit, next, fuel), loop_later(step2, parameters, exit, next, fuel)) {
+    match fuel {
+        Zero => λ state m io => refl,
+        Succ(rest) => loop_pass_agrees(live, step, step2, steps, parameters, exit, next, exit_read, next_read, rest,
+            loop_later(step, parameters, exit, next, rest), loop_later(step2, parameters, exit, next, rest),
+            loop_later_agrees(live, step, step2, steps, parameters, exit, next, exit_read, next_read, rest)),
+    }
+}
+
+theorem loop_run_agrees(live: Live, step, step2: Nat → Config → Ran<Config>, steps: StepsAgree(live, step, step2), parameters: List<Typed>, exit: Nat,
+    next: List<Typed>, exit_read: live.has(1, exit) = True, next_read: live.covers(word_views(next)) = True, fuel: Nat):
+    EndsSame(loop_run(step, parameters, exit, next, fuel), loop_run(step2, parameters, exit, next, fuel)) {
+    loop_pass_agrees(live, step, step2, steps, parameters, exit, next, exit_read, next_read, fuel, loop_later(step, parameters, exit, next, fuel),
+        loop_later(step2, parameters, exit, next, fuel), loop_later_agrees(live, step, step2, steps, parameters, exit, next, exit_read, next_read, fuel))
+}
+
+// ---------------------------------------------------------------------------
+// Regions whose leaves were replaced
+
+// A leaf replaced by one that keeps agreement: the one thing a move proves.
+fn LeafSim(live: Live, old, new: List<Instr>) → Type {
+    (blocks: Blocks) → (a, b: Config) → ConfigAgree(live, a, b) → Related<Config>(config_agree(live), run_instrs(blocks, old, a), run_instrs(blocks, new, b))
+}
+
+// A leaf kept, its views closed, keeps agreement.
+theorem leaf_sim_same(live: Live, instrs: List<Instr>, closed: instrs_closed(instrs, live) = True): LeafSim(live, instrs, instrs) {
+    λ blocks a b agree => run_instrs_agrees(live, blocks, instrs, closed, a, b, agree)
+}
+
+// `new` is `old` with its leaves replaced by leaves that keep agreement,
+// and every other part reads views that are read.
+fn Body::Sim(self old: Body, live: Live, new: Body) → Type {
+    match old {
+        Leaf(instrs) => Exists<List<Instr>>(λ instrs2 => (new = Leaf(instrs2)) ∧ LeafSim(live, instrs, instrs2)),
+        Seq(first, rest) => Exists<Body>(λ first2 => Exists<Body>(λ rest2 => (new = Seq(first2, rest2)) ∧ (first.Sim(live, first2) ∧ rest.Sim(live, rest2)))),
+        Branch(condition, yes, no) => Exists<Body>(λ yes2 => Exists<Body>(λ no2 =>
+            (new = Branch(condition, yes2, no2)) ∧ ((live.has(1, condition) = True) ∧ (yes.Sim(live, yes2) ∧ no.Sim(live, no2))))),
+        Call(callee, arguments, results) => (new = Call(callee, arguments, results)) ∧ (live.covers(word_views(arguments)) = True),
+        Loop(inputs, parameters, inner, exit, next, outputs) => Exists<Body>(λ inner2 =>
+            (new = Loop(inputs, parameters, inner2, exit, next, outputs)) ∧ ((live.covers(word_views(inputs)) = True) ∧ ((live.has(1, exit) = True) ∧
+                ((live.covers(word_views(next)) = True) ∧ inner.Sim(live, inner2))))),
+        Sys(call) => (new = Sys(call)) ∧ (live.covers(call.demands()) = True),
+        Exit(status) => (new = Exit(status)) ∧ (live.has(64, status) = True),
+    }
+}
+
+// Two tables of calls that answer alike.
+fn CallsAlike(calls, calls2: Calls()) → Type {
+    (f: Nat) → (args: List<Value>) → (m: Heap) → (io: Io) → RanRelated<Answer>(answer_same(), calls(f, args, m, io), calls2(f, args, m, io))
+}
+
+theorem Body::run_sim(self old: Body, live: Live, blocks: Blocks, calls, calls2: Calls(), called: CallsAlike(calls, calls2)):
+    (new: Body) → old.Sim(live, new) → (fuel: Nat) → (a, b: Config) → ConfigAgree(live, a, b) →
+    RanRelated<Config>(config_agree(live), old.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) {
+    match old as λ o => (new: Body) → o.Sim(live, new) → (fuel: Nat) → (a, b: Config) → ConfigAgree(live, a, b) →
+            RanRelated<Config>(config_agree(live), o.run(blocks, calls, fuel, a), new.run(blocks, calls2, fuel, b)) {
+        Leaf(instrs) => λ new s fuel a b agree => {
+            let ⟨instrs2, e, leaf⟩ = s;
+            j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Leaf(instrs), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ran_of_related(config_agree(live), agree.io, leaf(blocks, a, b, agree)))
+        },
+        Seq(first, rest) => λ new s fuel a b agree => {
+            let ⟨first2, rest2, e, s1, s2⟩ = s;
+            j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Seq(first, rest), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ran_then(config_agree(live), config_agree(live), first.run_sim(live, blocks, calls, calls2, called, first2, s1, fuel, a, b, agree),
+                    λ x y h => rest.run_sim(live, blocks, calls, calls2, called, rest2, s2, fuel, x, y, h)))
+        },
+        Branch(condition, yes, no) => λ new s fuel a b agree => {
+            let ⟨yes2, no2, e, read, s1, s2⟩ = s;
+            let unfolded: RanRelated<Config>(config_agree(live),
+                    match a.locals.words(1, condition).head_bit() { True => yes.run(blocks, calls, fuel, a), False => no.run(blocks, calls, fuel, a) },
+                    match b.locals.words(1, condition).head_bit() { True => yes2.run(blocks, calls2, fuel, b), False => no2.run(blocks, calls2, fuel, b) }) =
+                rewrite(agree.locals.words(1, condition, read), match a.locals.words(1, condition).head_bit() {
+                    True => yes.run_sim(live, blocks, calls, calls2, called, yes2, s1, fuel, a, b, agree),
+                    False => no.run_sim(live, blocks, calls, calls2, called, no2, s2, fuel, a, b, agree),
+                });
+            j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Branch(condition, yes, no), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)), unfolded)
+        },
+        Call(callee, arguments, results) => λ new s fuel a b agree =>
+            j(sym(s.left), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Call(callee, arguments, results), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), Body::run(Call(callee, arguments, results), blocks, calls, fuel, a),
+                        Body::run(Call(callee, arguments, results), blocks, calls2, fuel, c)), agree,
+                    ran_of_same_then(config_agree(live), read_values_agree(live, arguments, a.locals, b.locals, agree.locals, s.right), refl, λ args =>
+                        ran_then(answer_same(), config_agree(live), called(callee, args, a.memory, a.io), λ ans ans2 (h: ans2 = ans) =>
+                            j(sym(h), λ x _ => RanRelated<Config>(config_agree(live),
+                                    Ran::of(bind_values(results, ans.words, a.locals), ans.io).then(λ (l: Locals) => Done(Config(l, ans.heap, ans.io))),
+                                    Ran::of(bind_values(results, x.words, b.locals), x.io).then(λ (l: Locals) => Done(Config(l, x.heap, x.io)))),
+                                ran_of_then(locals_agree(live), config_agree(live), bind_values_agree(live, results, ans.words, a.locals, b.locals, agree.locals), refl,
+                                    λ l l2 hl => ConfigAgree(locals := hl, memory := refl, io := refl))))))),
+        Loop(inputs, parameters, inner, exit, next, outputs) => λ new s fuel a b agree => {
+            let ⟨inner2, e, inputs_read, exit_read, next_read, s1⟩ = s;
+            j(sym(e), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                    n.run(blocks, calls2, fuel, b)),
+                ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), Body::run(Loop(inputs, parameters, inner, exit, next, outputs), blocks, calls, fuel, a),
+                        Body::run(Loop(inputs, parameters, inner2, exit, next, outputs), blocks, calls2, fuel, c)), agree,
+                    ran_of_same_then(config_agree(live), read_values_agree(live, inputs, a.locals, b.locals, agree.locals, inputs_read), refl, λ state =>
+                        ran_then(ended_same(), config_agree(live),
+                            loop_run_agrees(live, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass), λ (n: Nat) (pass: Config) => inner2.run(blocks, calls2, n, pass),
+                                λ n x y h => inner.run_sim(live, blocks, calls, calls2, called, inner2, s1, n, x, y, h),
+                                parameters, exit, next, exit_read, next_read, fuel, state, a.memory, a.io),
+                            λ end end2 (h: end2 = end) => j(sym(h), λ x _ => RanRelated<Config>(config_agree(live),
+                                    Ran::of(bind_values(outputs, end.state, a.locals), end.io).then(λ (l: Locals) => Done(Config(l, end.memory, end.io))),
+                                    Ran::of(bind_values(outputs, x.state, b.locals), x.io).then(λ (l: Locals) => Done(Config(l, x.memory, x.io)))),
+                                ran_of_then(locals_agree(live), config_agree(live), bind_values_agree(live, outputs, end.state, a.locals, b.locals, agree.locals), refl,
+                                    λ l l2 hl => ConfigAgree(locals := hl, memory := refl, io := refl)))))))
+        },
+        Sys(call) => λ new s fuel a b agree =>
+            j(sym(s.left), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Sys(call), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ConfigAgree::at(λ c => RanRelated<Config>(config_agree(live), call.run(blocks, a), call.run(blocks, c)), agree,
+                    call.run_agrees_at(live, blocks, a, b.locals, agree.locals, s.right))),
+        Exit(status) => λ new s fuel a b agree =>
+            j(sym(s.left), λ n _ => RanRelated<Config>(config_agree(live), Body::run(Exit(status), blocks, calls, fuel, a), n.run(blocks, calls2, fuel, b)),
+                ⟨agree.locals.word(status, s.right), agree.io⟩),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routines and programs
+
+// `new` is `old` with its body's leaves replaced, at views closed for it
+// that its results' words are among.
+fn Routine::Sim(self old: Routine, new: Routine) → Type {
+    Exists<Live>(λ live => Exists<Body>(λ body => (new = Routine(old.parameters, body, old.results)) ∧
+        ((live.covers(word_views(old.results)) = True) ∧ old.body.Sim(live, body))))
+}
+
+fn routine_sim() → Routine → Routine → Type { λ (a: Routine) (b: Routine) => a.Sim(b) }
+
+fn RoutinesSim(olds, news: List<Routine>) → Type {
+    match olds {
+        Nil => match news { Nil => True, Cons(_, _) => False },
+        Cons(old, rest) => match news { Nil => False, Cons(new, rest2) => old.Sim(new) ∧ RoutinesSim(rest, rest2) },
+    }
+}
+
+theorem routines_sim_nth(olds: List<Routine>): (news: List<Routine>) → RoutinesSim(olds, news) → (f: Nat) → Related<Routine>(routine_sim(), olds.nth(f), news.nth(f)) {
+    match olds {
+        Nil => λ news => match news {
+            Nil => λ _ f => trivial,
+            Cons(_, _) => λ never => false_elim(never),
+        },
+        Cons(_, rest) => λ news => match news {
+            Nil => λ never => false_elim(never),
+            Cons(_, rest2) => λ sim f => match f {
+                Zero => sim.left,
+                Succ(g) => routines_sim_nth(rest, rest2, sim.right, g),
+            },
+        },
+    }
+}
+
+theorem Routine::call_sim(self old: Routine, new: Routine, sim: old.Sim(new), blocks: Blocks, calls, calls2: Calls(), called: CallsAlike(calls, calls2),
+    fuel: Nat, args: List<Value>, heap: Heap, io: Io):
+    RanRelated<Answer>(answer_same(), old.call(blocks, calls, fuel, args, heap, io), new.call(blocks, calls2, fuel, args, heap, io)) {
+    let ⟨live, body, e, results_read, s⟩ = sim;
+    j(sym(e), λ n _ => RanRelated<Answer>(answer_same(), old.call(blocks, calls, fuel, args, heap, io), n.call(blocks, calls2, fuel, args, heap, io)),
+        ran_of_same_then(answer_same(), refl, refl, λ l =>
+            ran_then(config_agree(live), answer_same(),
+                old.body.run_sim(live, blocks, calls, calls2, called, body, s, fuel, Config(l, heap, io), Config(l, heap, io), ConfigAgree::same(live, Config(l, heap, io))),
+                λ after after2 h => ran_of_same_then(answer_same(), read_values_agree(live, old.results, after.locals, after2.locals, h.locals, results_read), h.io,
+                    λ words => rewrite(h.memory, h.io, refl)))))
+}
+
+theorem program_sim(olds, news: List<Routine>, sim: RoutinesSim(olds, news), blocks: Blocks, fuel: Nat):
+    CallsAlike(program_calls(olds, blocks, fuel), program_calls(news, blocks, fuel)) {
+    match fuel {
+        Zero => λ f args m io => refl,
+        Succ(rest) => λ f args m io => {
+            let at = routines_sim_nth(olds, news, sim, f);
+            (match olds.nth(f) as λ o => Related<Routine>(routine_sim(), o, news.nth(f)) → RanRelated<Answer>(answer_same(),
+                    match o { None => Stuck(io), Some(routine) => routine.call(blocks, program_calls(olds, blocks, rest), rest, args, m, io) },
+                    match news.nth(f) { None => Stuck(io), Some(routine) => routine.call(blocks, program_calls(news, blocks, rest), rest, args, m, io) }) {
+                None => match news.nth(f) {
+                    None => λ _ => refl,
+                    Some(_) => λ never => false_elim(never),
+                },
+                Some(old) => match news.nth(f) {
+                    None => λ never => false_elim(never),
+                    Some(new) => λ s => old.call_sim(new, s, blocks, program_calls(olds, blocks, rest), program_calls(news, blocks, rest),
+                        program_sim(olds, news, sim, blocks, rest), rest, args, m, io),
+                },
+            })(at)
+        },
+    }
+}
+
+// Outcomes alike by equality are equal.
+theorem ran_same_eq(a, b: Ran<Answer>, rel: RanRelated<Answer>(answer_same(), a, b)): b = a {
+    (match a as λ a0 => RanRelated<Answer>(answer_same(), a0, b) → b = a0 {
+        Done(x) => match b {
+            Done(y) => λ (h: y = x) => cong_fn(λ (z: Answer) => Done<Answer>(z), h),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(_) => λ never => false_elim(never),
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Exited(_, _) => match b {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ h => rewrite(h.left, h.right, refl),
+            Going(_) => λ never => false_elim(never),
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Going(o) => match b {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(o2) => λ (h: o2 = o) => cong_fn(λ (z: Io) => Going<Answer>(z), h),
+            Stuck(_) => λ never => false_elim(never),
+        },
+        Stuck(o) => match b {
+            Done(_) => λ never => false_elim(never),
+            Exited(_, _) => λ never => false_elim(never),
+            Going(_) => λ never => false_elim(never),
+            Stuck(o2) => λ (h: o2 = o) => cong_fn(λ (z: Io) => Stuck<Answer>(z), h),
+        },
+    })(rel)
+}
+
+// A program whose routines' leaves were replaced by leaves that keep
+// agreement runs as the old one, at every fuel.
+theorem program_runs_same(p, q: Program, sim: RoutinesSim(p.routines, q.routines), blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io):
+    run(q, blocks, fuel, f, args, heap, io) = run(p, blocks, fuel, f, args, heap, io) {
+    ran_same_eq(run(p, blocks, fuel, f, args, heap, io), run(q, blocks, fuel, f, args, heap, io), program_sim(p.routines, q.routines, sim, blocks, fuel, f, args, heap, io))
+}
+
+// A program that runs as another at every fuel refines it.
+theorem refines_of_same(p, q: Program,
+    same: (blocks: Blocks) → (n, f: Nat) → (args: List<Value>) → (heap: Heap) → (io: Io) → run(q, blocks, n, f, args, heap, io) = run(p, blocks, n, f, args, heap, io)):
+    Refines(p, q) {
+    λ blocks f args heap io =>
+        ⟨λ n a ran => Exists(n, Exists(a, ⟨trans(same(blocks, n, f, args, heap, io), ran), ⟨refl, ⟨a.heap.same_refl(), refl⟩⟩⟩)),
+         ⟨λ n status o ran => Exists(n, trans(same(blocks, n, f, args, heap, io), ran)),
+          ⟨λ n o ran => Exists(n, Exists(o.past, ⟨j(sym(trans(same(blocks, n, f, args, heap, io), ran)), λ r _ => history(r) = Some(o.past), refl),
+                extends_refl(o.past)⟩)),
+           ⟨λ m h reached => {
+                let mine: (history(run(p, blocks, m, f, args, heap, io)) = Some(h)) = j(same(blocks, m, f, args, heap, io), λ r _ => history(r) = Some(h), reached);
+                Exists(m, Inl(j(sym(history_past(run(p, blocks, m, f, args, heap, io), h, mine)), λ x _ => Extends(x, h), extends_refl(h))))
+            },
+            λ m o stuck => Exists(m, Exists(o, ⟨j(same(blocks, m, f, args, heap, io), λ r _ => stuck_after(r) = Some(o), stuck), extends_refl(o)⟩))⟩⟩⟩⟩
+}
+
+// So it refines the old one.
+theorem refines_of_sim(p, q: Program, sim: RoutinesSim(p.routines, q.routines)): Refines(p, q) {
+    refines_of_same(p, q, λ blocks n f args heap io => program_runs_same(p, q, sim, blocks, n, f, args, heap, io))
+}

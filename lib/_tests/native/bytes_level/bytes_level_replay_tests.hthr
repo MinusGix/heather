@@ -1,0 +1,176 @@
+// Probes of the bytes level's plan replayer and its baseline search
+// (lib/native/bytes_level/bytes_level_replay.hthr, bytes_level_search.hthr),
+// each beside its control: a registered word rule applied where its premise
+// is known (`x + 0`), refused where it is not; a dead node dropped, a read
+// one refused; a load of the bytes just stored answered by the stored word
+// and run to the same answer, refused across a store through another
+// reference and after a copy; a store overwritten dropped, kept where its
+// bytes are read between, the second is narrower or goes through another
+// reference; a store never dropped as a word node is; a rule refused where
+// its output is read at a second width; and a plan for one routine refused
+// for two.
+import bytes_level::{run};
+import bytes_level_agree::{View};
+import bytes_level_replay::{replay};
+import bytes_level_search;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_replay::{Rule};
+import function_ir_rules;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+fn heap0() → Heap { Heap([], [], []) }
+
+fn everywhere() → Blocks { Blocks(λ (_: Nat) => True) }
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn go(p: Program) → Ran<Answer> { run(p, everywhere(), 8, 0, [], heap0(), io0()) }
+
+fn answer_word(o: Ran<Answer>, i: Nat) → Option<Nat> {
+    match o { Done(a) => match a.words.nth(i) { None => None, Some(v) => match v { Word(w) => Some(w.toNat()), Ref(_) => None } }, Exited(_, _) => None,
+        Going(_) => None, Stuck(_) => None }
+}
+
+fn one(instrs: List<Instr>, result: Nat) → Program { Program([Routine([], Leaf(instrs), [word_id(result)])]) }
+
+fn table() → List<Rule> { rules_with([]) }
+
+fn leaf_of(p: Program) → Option<List<Instr>> {
+    match p.routines { Nil => None, Cons(r, _) => match r.body { Leaf(instrs) => Some(instrs), _ => None } }
+}
+
+// The search's edits for a one-leaf routine.
+fn edits_of(p: Program) → List<Edit> {
+    match search([], p) { Nil => Nil, Cons(plan, _) => match plan.leaves { Nil => Nil, Cons(edits, _) => edits } }
+}
+
+fn plan_of(p: Program) → List<RoutinePlan> { search([], p) }
+
+// ---------------------------------------------------------------------------
+// A registered rule: `x + 0` is `x` where the zero is known
+
+fn plus(zero: Nat) → Program { one([Compute(Const(64, 0, 7)), Compute(Const(64, 1, zero)), Compute(Add(64, 2, 0, 1))], 2) }
+
+theorem plus_zero_moved(): leaf_of(optimized([], plus(0))) = Some([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 0)), Compute(Move(64, 2, 0))]) { refl }
+
+theorem plus_zero_runs(): answer_word(go(optimized([], plus(0))), 0) = Some(7) { refl }
+
+// Control: the plan found for `x + 0`, replayed where the added word is
+// one, is refused (its premise is not a known fact).
+theorem plus_one_refused(): replay(table(), plus(1), plan_of(plus(0))) = None { refl }
+
+// And the search keeps `x + 1`.
+theorem plus_one_kept(): leaf_of(optimized([], plus(1))) = leaf_of(plus(1)) { refl }
+
+// ---------------------------------------------------------------------------
+// A dead node dropped
+
+fn spare() → Program { one([Compute(Const(64, 0, 7)), Compute(Const(64, 1, 9)), Compute(Move(64, 2, 0))], 2) }
+
+theorem spare_dropped(): leaf_of(optimized([], spare())) = Some([Compute(Const(64, 0, 7)), Compute(Move(64, 2, 0))]) { refl }
+
+theorem spare_runs(): answer_word(go(optimized([], spare())), 0) = Some(7) { refl }
+
+// Control: dropping the node the answer reads is refused.
+theorem read_drop_refused(): replay(table(), spare(), [RoutinePlan(plan_of(spare()).head_or(RoutinePlan(All, [])).live, [[Edit::Drop]])]) = None { refl }
+
+// ---------------------------------------------------------------------------
+// A load of the bytes just stored
+
+// A block of eight bytes at reference 0; 42 stored there and loaded back.
+fn stored(between: List<Instr>) → Program {
+    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2)] ++ between ++ [Load(8, 64, 3, 0)], 3)
+}
+
+theorem stored_forwarded(): leaf_of(optimized([], stored([]))) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
+
+theorem stored_runs_old(): answer_word(go(stored([])), 0) = Some(42) { refl }
+
+theorem stored_runs_new(): answer_word(go(optimized([], stored([]))), 0) = Some(42) { refl }
+
+// A word node between keeps the store known (and, read nowhere, goes).
+theorem stored_past_node(): leaf_of(optimized([], stored([Compute(Const(64, 4, 5))]))) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Compute(Resize(64, 64, 3, 2))]) { refl }
+
+// Controls: a store through a second reference to the same bytes between
+// (the load reads 5), and a copy between, each refuse the forward.
+fn aliased() → List<Instr> { [Compute(Const(64, 5, 0)), Offset(1, 0, 5), Compute(Const(64, 4, 5)), Store(8, 64, 1, 4)] }
+
+theorem aliased_runs(): answer_word(go(stored(aliased())), 0) = Some(5) { refl }
+
+fn forward_plan(p: Program, between: Nat) → List<RoutinePlan> {
+    [RoutinePlan(All, [List::replicate(Edit::Keep, 5 + between) ++ [Edit::Forward]])]
+}
+
+theorem aliased_refused(): replay(table(), stored(aliased()), forward_plan(stored(aliased()), 4)) = None { refl }
+
+theorem aliased_kept(): leaf_of(optimized([], stored(aliased()))) = leaf_of(stored(aliased())) { refl }
+
+fn copied() → List<Instr> { [Copy(0, 0, 1)] }
+
+theorem copied_refused(): replay(table(), stored(copied()), forward_plan(stored(copied()), 1)) = None { refl }
+
+// The same plan with nothing between is accepted.
+theorem forward_accepted(): replay(table(), stored([]), forward_plan(stored([]), 0)).is_some() = True { refl }
+
+// ---------------------------------------------------------------------------
+// A store overwritten
+
+// 42 stored, then 7 over it at the same place and width, then loaded.
+fn twice(between: List<Instr>, second: Instr) → Program {
+    one([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Store(8, 64, 0, 2)] ++ between ++
+        [Compute(Const(64, 4, 7)), second, Load(8, 64, 3, 0)], 3)
+}
+
+fn over() → Instr { Store(8, 64, 0, 4) }
+
+theorem twice_dropped(): leaf_of(optimized([], twice([], over()))) =
+    Some([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1), Compute(Const(64, 2, 42)), Compute(Const(64, 4, 7)), Store(8, 64, 0, 4),
+        Load(8, 64, 3, 0)]) { refl }
+
+theorem twice_runs_old(): answer_word(go(twice([], over())), 0) = Some(7) { refl }
+
+theorem twice_runs_new(): answer_word(go(optimized([], twice([], over()))), 0) = Some(7) { refl }
+
+fn drop_plan(p: Program) → List<RoutinePlan> { [RoutinePlan(All, [List::replicate(Edit::Keep, 4) ++ [Edit::DropStore]])] }
+
+theorem twice_plan_accepted(): replay(table(), twice([], over()), drop_plan(twice([], over()))).is_some() = True { refl }
+
+// Controls: a load of the first store's bytes between (it reads 42), a
+// second store of four bytes, and one through another reference to the
+// same bytes, each keep the first store.
+theorem read_between_runs(): answer_word(go(Program([Routine([], Leaf([Compute(Const(64, 0, 8)), Compute(Const(64, 1, 0)), Alloc(0, 0, 1),
+    Compute(Const(64, 2, 42)), Store(8, 64, 0, 2), Load(8, 64, 5, 0), Compute(Const(64, 4, 7)), over()]), [word_id(5)])])), 0) = Some(42) { refl }
+
+theorem read_between_refused(): replay(table(), twice([Load(8, 64, 5, 0)], over()), drop_plan(twice([Load(8, 64, 5, 0)], over()))) = None { refl }
+
+theorem narrower_refused(): replay(table(), twice([], Store(4, 64, 0, 4)), drop_plan(twice([], Store(4, 64, 0, 4)))) = None { refl }
+
+theorem aliased_store_refused(): replay(table(), twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 64, 1, 4)),
+    drop_plan(twice([Compute(Const(64, 5, 0)), Offset(1, 0, 5)], Store(8, 64, 1, 4)))) = None { refl }
+
+theorem narrower_kept(): leaf_of(optimized([], twice([], Store(4, 64, 0, 4)))) = leaf_of(twice([], Store(4, 64, 0, 4))) { refl }
+
+// ---------------------------------------------------------------------------
+// Stores, widths, routines
+
+// A store is never dropped as a word node is.
+theorem store_drop_refused(): replay(table(), stored([]), [RoutinePlan(All, [List::replicate(Edit::Keep, 4) ++ [Edit::Drop]])]) = None { refl }
+
+// The rule's node is at 64; the sum read at 32 too refuses it.
+fn wide_live() → Live { Only([View(64, 2), View(32, 2), View(64, 0), View(32, 0), View(32, 1), View(64, 1)]) }
+
+theorem second_width_refused(): replay(table(), plus(0), [RoutinePlan(wide_live(), [edits_of(plus(0))])]) = None { refl }
+
+// A plan for one routine does not fit two.
+theorem plans_counted(): replay(table(), Program([Routine([], Leaf([]), []), Routine([], Leaf([]), [])]), [RoutinePlan(All, [])]) = None { refl }

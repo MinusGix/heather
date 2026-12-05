@@ -1,0 +1,296 @@
+// A baseline search for the bytes level's replayer (bytes_level_replay;
+// docs/native/optimizer-design.md header): it proposes, routine by
+// routine, the views read and each node's edit, and the replayer checks
+// them. The search is trusted for nothing: what it proposes is replayed,
+// so the program answered refines the old one whatever it proposes
+// (`search_sound`), and the plan it gives is always accepted
+// (`search_accepted`): where the replay refuses the plan it found, it
+// gives the plan that keeps everything.
+//
+// - Views read: a fixpoint from the views every part but a word node
+//   reads (a store's value, a branch's bit, a call's words, a routine's
+//   results, a divide's operands), each word node adding the views it reads
+//   to answer the views of its output already read.
+// - Each node, walking a leaf as the replayer does (`Known::after`): a word
+//   node whose output is read nowhere goes; a load of the eight bytes just
+//   stored becomes the stored word; a word node a registered rule rewrites
+//   from the facts (`Matchable::found_at`, function_ir_match, over the facts
+//   as the nodes that wrote their words) becomes the rule's node; anything
+//   else is kept; a store a later store of its width at its place
+//   overwrites, with only word nodes between, goes. Each edit is the first
+//   the replayer's own check accepts.
+import bytes_level::{run, loop_run};
+import bytes_level_agree::{View};
+import bytes_level_replay::{replay};
+import bytes_memory;
+import x86_64_memory_contract;
+import function_ir;
+import function_ir_eval;
+import function_ir_match;
+import function_ir_replay;
+import function_ir_rule;
+import function_ir_rules;
+import nat_map;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// ---------------------------------------------------------------------------
+// Views read
+
+fn views_add(views, more: List<View>) → List<View> {
+    match more {
+        Nil => views,
+        Cons(v, rest) => match views_have(views, v.width, v.id) { True => views_add(views, rest), False => views_add(Cons(v, views), rest) },
+    }
+}
+
+fn instrs_roots(instrs: List<Instr>) → List<View> { match instrs { Nil => Nil, Cons(instr, rest) => instr.demands() ++ instrs_roots(rest) } }
+
+// The views every part but a word node's answer reads.
+fn Body::roots(self body: Body) → List<View> {
+    match body {
+        Leaf(instrs) => instrs_roots(instrs),
+        Seq(first, rest) => first.roots() ++ rest.roots(),
+        Branch(condition, yes, no) => Cons(View(1, condition), yes.roots() ++ no.roots()),
+        Call(_, arguments, _) => word_views(arguments),
+        Loop(inputs, _, inner, exit, next, _) => word_views(inputs) ++ Cons(View(1, exit), word_views(next) ++ inner.roots()),
+        Sys(call) => call.demands(),
+        Exit(status) => [View(64, status)],
+    }
+}
+
+fn instrs_nodes(instrs: List<Instr>) → List<Node> {
+    match instrs { Nil => Nil, Cons(instr, rest) => match instr { Compute(node) => Cons(node, instrs_nodes(rest)), _ => instrs_nodes(rest) } }
+}
+
+fn Body::nodes(self body: Body) → List<Node> {
+    match body {
+        Leaf(instrs) => instrs_nodes(instrs),
+        Seq(first, rest) => first.nodes() ++ rest.nodes(),
+        Branch(_, yes, no) => yes.nodes() ++ no.nodes(),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _, _, _) => inner.nodes(),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
+    }
+}
+
+// What a node reads to answer the views of its output among `views`.
+fn node_wants(node: Node, views: List<View>) → List<View> {
+    match views {
+        Nil => Nil,
+        Cons(v, rest) => match v.id.same(node_output(node).id) { True => node_demands(node, v.width) ++ node_wants(node, rest), False => node_wants(node, rest) },
+    }
+}
+
+fn grow(nodes: List<Node>, views: List<View>) → List<View> {
+    match nodes { Nil => views, Cons(node, rest) => grow(rest, views_add(views, node_wants(node, views))) }
+}
+
+fn close_views(nodes: List<Node>, views: List<View>, fuel: Nat) → List<View> {
+    match fuel {
+        Zero => views,
+        Succ(more) => shared(grow(nodes, views), λ next => match next.len().same(views.len()) { True => views, False => close_views(nodes, next, more) }),
+    }
+}
+
+fn routine_live(r: Routine) → Live {
+    shared(r.body.nodes(), λ nodes => Only(close_views(nodes, views_add(Nil, word_views(r.results) ++ r.body.roots()), 8 * nodes.len() + 8)))
+}
+
+// ---------------------------------------------------------------------------
+// Edits
+
+fn list_fold_right<A, B>(xs: List<A>, base: B, f: A → B → B) → B { match xs { Nil => base, Cons(x, rest) => f(x, list_fold_right(rest, base, f)) } }
+
+// The facts as the walk the matcher reads: the node that wrote each word.
+fn facts_walked(facts: List<Node>) → Walked {
+    Walked(list_fold_right(facts, NatMap::empty(), λ (node: Node) (made: NatMap<Node>) => nat_map_set(made, node_output(node).id, node)), NatMap::empty(),
+        NatMap::empty())
+}
+
+// The rules' edits at a node: each matchable rule's instance there.
+fn rule_edits(matchables: List<Matchable>, node: Node, had: Walked) → List<Edit> {
+    match matchables {
+        Nil => Nil,
+        Cons(m, rest) => match m.found_at(node, had) { None => rule_edits(rest, node, had), Some(found) => Cons(Rule(found.place, found.numbers), rule_edits(rest, node, had)) },
+    }
+}
+
+fn Instr::candidates(self instr: Instr, matchables: List<Matchable>, known: Known) → List<Edit> {
+    match instr {
+        Compute(node) => Cons(Drop, rule_edits(matchables, node, facts_walked(known.after(instr).facts))),
+        Load(_, _, _, _) => [Forward],
+        _ => Nil,
+    }
+}
+
+// The first candidate the replayer accepts, else keep.
+fn first_accepted(instr: Instr, table: List<Rule>, live: Live, known: Known, edits: List<Edit>) → Edit {
+    match edits {
+        Nil => Keep,
+        Cons(edit, rest) => match instr.edited(table, live, known, edit) { None => first_accepted(instr, table, live, known, rest), Some(_) => edit },
+    }
+}
+
+// A store a later one overwrites, with only word nodes between whose
+// views are read: the replayer drops it and goes on after the later one.
+fn store_dropped(live: Live, instr: Instr, rest: List<Instr>) → Option<Overwritten> {
+    match instr {
+        Store(bytes, _, place, _) => overwritten(rest, bytes, place).and_then(λ (o: Overwritten) =>
+            (instrs_closed(computes(o.nodes), live) && live.has(o.view, o.value)).then(Some(o))),
+        _ => None,
+    }
+}
+
+// (`fuel`, the leaf's length, bounds the walk: a dropped store skips ahead.)
+fn leaf_edits_fuel(table: List<Rule>, matchables: List<Matchable>, live: Live, known: Known, instrs: List<Instr>, fuel: Nat) → List<Edit> {
+    match fuel {
+        Zero => Nil,
+        Succ(more) => match instrs {
+            Nil => Nil,
+            Cons(instr, rest) => match store_dropped(live, instr, rest) {
+                Some(o) => Cons(DropStore, leaf_edits_fuel(table, matchables, live, Known::none(), o.tail, more)),
+                None => Cons(first_accepted(instr, table, live, known, instr.candidates(matchables, known)),
+                    leaf_edits_fuel(table, matchables, live, known.after(instr), rest, more)),
+            },
+        },
+    }
+}
+
+fn leaf_edits(table: List<Rule>, matchables: List<Matchable>, live: Live, known: Known, instrs: List<Instr>) → List<Edit> {
+    leaf_edits_fuel(table, matchables, live, known, instrs, instrs.len())
+}
+
+// Each leaf's edits, in the order the replayer reads them.
+fn Body::edits(self body: Body, table: List<Rule>, matchables: List<Matchable>, live: Live) → List<List<Edit>> {
+    match body {
+        Leaf(instrs) => [leaf_edits(table, matchables, live, Known::none(), instrs)],
+        Seq(first, rest) => first.edits(table, matchables, live) ++ rest.edits(table, matchables, live),
+        Branch(_, yes, no) => yes.edits(table, matchables, live) ++ no.edits(table, matchables, live),
+        Call(_, _, _) => Nil,
+        Loop(_, _, inner, _, _, _) => inner.edits(table, matchables, live),
+        Sys(_) => Nil,
+        Exit(_) => Nil,
+    }
+}
+
+fn routine_plan(table: List<Rule>, matchables: List<Matchable>, r: Routine) → RoutinePlan {
+    shared(routine_live(r), λ live => RoutinePlan(live, r.body.edits(table, matchables, live)))
+}
+
+fn routines_plans(table: List<Rule>, matchables: List<Matchable>, routines: List<Routine>) → List<RoutinePlan> {
+    match routines { Nil => Nil, Cons(r, rest) => Cons(routine_plan(table, matchables, r), routines_plans(table, matchables, rest)) }
+}
+
+// The plan that keeps everything: every view read, no edit.
+fn routines_kept(routines: List<Routine>) → List<RoutinePlan> {
+    match routines { Nil => Nil, Cons(_, rest) => Cons(RoutinePlan(All, Nil), routines_kept(rest)) }
+}
+
+// The rules registered, and those the search applies by matching.
+fn search_matchables(entries: List<RuleEntry>) → List<Matchable> { matchable() ++ entries_rewriting(entries_added(entries), rules().len()) }
+
+fn search_with(table: List<Rule>, matchables: List<Matchable>, p: Program) → List<RoutinePlan> {
+    shared(routines_plans(table, matchables, p.routines), λ found => match replay(table, p, found) { Some(_) => found, None => routines_kept(p.routines) })
+}
+
+fn search(entries: List<RuleEntry>, p: Program) → List<RoutinePlan> { search_with(rules_with(entries), search_matchables(entries), p) }
+
+// The program the search's plan gives.
+fn optimized(entries: List<RuleEntry>, p: Program) → Program { replay_with(entries, p, search(entries, p)) }
+
+theorem search_sound(entries: List<RuleEntry>, p: Program): Refines(p, optimized(entries, p)) { replay_with_sound(entries, p, search(entries, p)) }
+
+// ---------------------------------------------------------------------------
+// The kept plan is accepted
+
+theorem instr_closed_all(instr: Instr): instr.closed(All) = True {
+    match instr {
+        Compute(_) => refl,
+        Load(_, _, _, _) => refl,
+        Store(_, _, _, _) => refl,
+        LoadRef(_, _) => refl,
+        StoreRef(_, _) => refl,
+        Offset(_, _, _) => refl,
+        Copy(_, _, _) => refl,
+        Alloc(_, _, _) => refl,
+    }
+}
+
+theorem instrs_closed_all(instrs: List<Instr>): instrs_closed(instrs, All) = True {
+    match instrs {
+        Nil => refl,
+        Cons(instr, rest) => Bool::and_cong(instr_closed_all(instr), instrs_closed_all(rest)),
+    }
+}
+
+theorem replay_body_kept(table: List<Rule>, body: Body): replay_body(table, All, body, Nil) = Some(Shaped(body, Nil)) {
+    match body {
+        Leaf(instrs) => j(sym(instrs_closed_all(instrs)), λ v _ => v.then(Some(instrs)).map(λ (new: List<Instr>) => Shaped(Leaf(new), Nil)) = Some(Shaped(Leaf(instrs), Nil)),
+            refl),
+        Seq(first, rest) => j(sym(replay_body_kept(table, first)), λ o _ =>
+                o.and_then(λ (s: Shaped) => replay_body(table, All, rest, s.leaves).map(λ (t: Shaped) => Shaped(Seq(s.body, t.body), t.leaves))) =
+                    Some(Shaped(Seq(first, rest), Nil)),
+            j(sym(replay_body_kept(table, rest)), λ o _ => o.map(λ (t: Shaped) => Shaped(Seq(first, t.body), t.leaves)) = Some(Shaped(Seq(first, rest), Nil)), refl)),
+        Branch(condition, yes, no) => j(sym(replay_body_kept(table, yes)), λ o _ =>
+                o.and_then(λ (s: Shaped) => replay_body(table, All, no, s.leaves).map(λ (t: Shaped) => Shaped(Branch(condition, s.body, t.body), t.leaves))) =
+                    Some(Shaped(Branch(condition, yes, no), Nil)),
+            j(sym(replay_body_kept(table, no)), λ o _ => o.map(λ (t: Shaped) => Shaped(Branch(condition, yes, t.body), t.leaves)) =
+                Some(Shaped(Branch(condition, yes, no), Nil)), refl)),
+        Call(callee, arguments, results) => j(sym(all_covers(word_views(arguments))), λ v _ =>
+            v.then(Some(Shaped(Call(callee, arguments, results), Nil))) = Some(Shaped(Call(callee, arguments, results), Nil)), refl),
+        Loop(inputs, parameters, inner, exit, next, outputs) => {
+            let kept = Shaped(Loop(inputs, parameters, inner, exit, next, outputs), Nil);
+            let has_exit: (Live::All.has(1, exit) = True) = refl;
+            let inner_kept: (replay_body(table, All, inner, Nil).map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves)) =
+                    Some(kept)) =
+                j(sym(replay_body_kept(table, inner)), λ o _ => o.map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves)) =
+                    Some(kept), refl);
+            j(sym(Bool::and_cong(all_covers(word_views(inputs)), Bool::and_cong(has_exit, all_covers(word_views(next))))), λ v _ =>
+                v.then(replay_body(table, All, inner, Nil).map(λ (s: Shaped) => Shaped(Loop(inputs, parameters, s.body, exit, next, outputs), s.leaves))) =
+                    Some(kept), inner_kept)
+        },
+        Sys(call) => j(sym(all_covers(call.demands())), λ v _ => v.then(Some(Shaped(Sys(call), Nil))) = Some(Shaped(Sys(call), Nil)), refl),
+        Exit(_) => refl,
+    }
+}
+
+theorem replay_routines_kept(table: List<Rule>, routines: List<Routine>): replay_routines(table, routines, routines_kept(routines)) = Some(routines) {
+    match routines {
+        Nil => refl,
+        Cons(r, rest) => {
+            let body_kept: (replay_body(table, All, r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) =
+                    Some(Routine(r.parameters, r.body, r.results))) =
+                j(sym(replay_body_kept(table, r.body)), λ o _ => o.map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results)) =
+                    Some(Routine(r.parameters, r.body, r.results)), refl);
+            let here: (replay_routine(table, r, RoutinePlan(All, Nil)) = Some(Routine(r.parameters, r.body, r.results))) =
+                j(sym(all_covers(word_views(r.results))), λ v _ =>
+                    v.then(replay_body(table, All, r.body, Nil).map(λ (s: Shaped) => Routine(r.parameters, s.body, r.results))) =
+                        Some(Routine(r.parameters, r.body, r.results)), body_kept);
+            j(sym(here), λ o _ => o.and_then(λ (r2: Routine) => replay_routines(table, rest, routines_kept(rest)).map(λ (rest2: List<Routine>) => Cons(r2, rest2))) =
+                    Some(Cons(r, rest)),
+                j(sym(replay_routines_kept(table, rest)), λ o _ => o.map(λ (rest2: List<Routine>) => Cons(Routine(r.parameters, r.body, r.results), rest2)) =
+                    Some(Cons(r, rest)), refl))
+        },
+    }
+}
+
+// The search's plan is always replayed: the replayer never refuses it.
+theorem search_with_accepted(table: List<Rule>, matchables: List<Matchable>, p: Program):
+    Exists<Program>(λ q => replay(table, p, search_with(table, matchables, p)) = Some(q)) {
+    let found = routines_plans(table, matchables, p.routines);
+    (match replay(table, p, found) as λ o => replay(table, p, found) = o →
+            Exists<Program>(λ q => replay(table, p, match o { Some(_) => found, None => routines_kept(p.routines) }) = Some(q)) {
+        Some(q) => λ h => Exists(q, h),
+        None => λ _ => Exists(Program(p.routines), j(sym(replay_routines_kept(table, p.routines)), λ o _ =>
+            o.map(λ (routines: List<Routine>) => Program(routines)) = Some(Program(p.routines)), refl)),
+    })(refl)
+}
+
+theorem search_accepted(entries: List<RuleEntry>, p: Program): Exists<Program>(λ q => replay(rules_with(entries), p, search(entries, p)) = Some(q)) {
+    search_with_accepted(rules_with(entries), search_matchables(entries), p)
+}
