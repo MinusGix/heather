@@ -8,7 +8,7 @@ use heather_core_kernel::expr::{
 };
 use heather_core_kernel::reduce::{Budget, whnf};
 use heather_core_kernel::subst::{lift, subst, subst2, subst3};
-use heather_core_kernel::wire::{decode, encode};
+use heather_core_kernel::wire::{MAX_WIRE_DEPTH, WireError, decode, encode, prune};
 
 fn nat() -> Expr {
     rc(Node::Nat)
@@ -333,7 +333,7 @@ fn sound_fuel_skipping_poisons_dependents_only() {
     // Verify skipped decl 1 is genuinely absent from the trusted Env.
     assert!(report.env.get(1).is_none());
     assert!(report.env.get(2).is_none());
-    let mut budget = Budget(1000);
+    let mut budget = Budget::new(1000);
     let mut ctx = Ctx::new();
     assert_eq!(
         infer(&report.env, &mut ctx, &konst(1), &mut budget),
@@ -345,10 +345,71 @@ fn sound_fuel_skipping_poisons_dependents_only() {
 fn whnf_and_conv_smoke() {
     let env = Env::new();
     let mut ctx = Ctx::new();
-    let mut b = Budget(1000);
+    let mut b = Budget::new(1000);
     let id_fn = lam(nat(), var(0));
     let redex = app(id_fn, num(3));
     assert_eq!(whnf(&env, &redex, true, &mut b).unwrap(), num(3));
     assert!(is_def_eq(&env, &mut ctx, &redex, &num(3), &nat(), &mut b).unwrap());
     assert!(!is_def_eq(&env, &mut ctx, &num(2), &num(3), &nat(), &mut b).unwrap());
+}
+
+#[test]
+fn depth_limits_and_hash_consing_and_pruning() {
+    // 1. Wire decode rejects adversarial deep chains before building deep Rc trees.
+    let mut deep_wire = String::from("k0 1\nn zero\n");
+    for i in 0..=MAX_WIRE_DEPTH {
+        deep_wire.push_str(&format!("n succ {i}\n"));
+    }
+    assert!(matches!(
+        decode(&deep_wire),
+        Err(WireError::DepthLimit { max, .. }) if max == MAX_WIRE_DEPTH
+    ));
+
+    // 2. Runtime Budget depth cap rejects overly nested terms cleanly without overflow.
+    let env = Env::new();
+    let mut ctx = Ctx::new();
+    let mut tight = Budget::with_max_depth(100_000, 16);
+    assert_eq!(infer(&env, &mut ctx, &num(30), &mut tight), Err(Error::DepthLimit));
+
+    // 3. Structural hash-consing deduplicates identical independently allocated subterms.
+    let a = Decl { name: "a".into(), ty: nat(), body: Some(num(5)) };
+    let b = Decl { name: "b".into(), ty: nat(), body: Some(num(5)) };
+    let wire = encode(&[a, b]);
+    // Only one `nat`, one `zero`, and five `succ` lines = 7 `n ` lines total!
+    let node_lines = wire.lines().filter(|l| l.starts_with("n ")).count();
+    assert_eq!(node_lines, 7, "expected structural dedup to 7 nodes:\n{wire}");
+
+    // 4. Cone pruning drops unreachable declarations and remaps Const indices cleanly.
+    let decls = vec![
+        Decl { name: "unused".into(), ty: nat(), body: Some(num(1)) },
+        Decl { name: "base".into(), ty: nat(), body: Some(num(2)) },
+        Decl { name: "also_unused".into(), ty: nat(), body: Some(konst(0)) },
+        Decl { name: "target".into(), ty: nat(), body: Some(succ(konst(1))) },
+    ];
+    let pruned = prune(&decls, &[3]);
+    assert_eq!(pruned.len(), 2);
+    assert_eq!(pruned[0].name, "base");
+    assert_eq!(pruned[1].name, "target");
+    let report = check_env(&pruned, CheckConfig::default());
+    assert_eq!(report.statuses, vec![DeclStatus::Verified; 2]);
+}
+
+#[test]
+fn sigma_eta_chases_newer_defined_head() {
+    // decl 0: p : Σ(_ : Nat). Nat := ⟨1, 2⟩
+    let sig = sigma(nat(), nat());
+    let p_body = pair(nat(), nat(), num(1), num(2));
+    // decl 1: wrap : Σ(_ : Nat). Nat := @0
+    // decl 2: eq : Id(Σ(_ : Nat). Nat, @1, @0) := refl @0
+    let decls = vec![
+        Decl { name: "p".into(), ty: sig.clone(), body: Some(p_body) },
+        Decl { name: "wrap".into(), ty: sig.clone(), body: Some(konst(0)) },
+        Decl {
+            name: "eq".into(),
+            ty: rc(Node::Id(sig.clone(), konst(1), konst(0))),
+            body: Some(rc(Node::Refl(sig, konst(0)))),
+        },
+    ];
+    let report = check_env(&decls, CheckConfig::default());
+    assert_eq!(report.statuses, vec![DeclStatus::Verified; 3]);
 }

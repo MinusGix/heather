@@ -3,6 +3,8 @@
 //! One uniform recursive traversal per operation. Global constants (`Const`)
 //! are always closed and addressed by absolute position, so they are untouched.
 
+use std::rc::Rc;
+
 use crate::expr::{Expr, Node, rc};
 
 /// Map every child of `node` with `f(child, added_binders)`.
@@ -63,6 +65,21 @@ pub fn map_children(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -> Node 
     }
 }
 
+/// Map every child with `f(child, added_binders)`, returning `None` if every
+/// child is pointer-identical (`Rc::ptr_eq`) to the original. Preserves DAG
+/// sharing across `lift` and `subst_at` without duplicating match arms.
+fn map_children_if_changed(node: &Node, mut f: impl FnMut(&Expr, u32) -> Expr) -> Option<Node> {
+    let mut changed = false;
+    let mapped = map_children(node, |c, k| {
+        let nc = f(c, k);
+        if !Rc::ptr_eq(c, &nc) {
+            changed = true;
+        }
+        nc
+    });
+    changed.then_some(mapped)
+}
+
 /// Shift every free variable `>= cutoff` up by `by`.
 pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
     if by == 0 {
@@ -85,7 +102,10 @@ pub fn lift(e: &Expr, by: u32, cutoff: u32) -> Expr {
         | Node::Zero
         | Node::NatLit(_)
         | Node::SEmpty(_) => e.clone(),
-        other => rc(map_children(other, |c, k| lift(c, by, cutoff + k))),
+        other => match map_children_if_changed(other, |c, k| lift(c, by, cutoff + k)) {
+            Some(node) => rc(node),
+            None => e.clone(),
+        },
     }
 }
 
@@ -111,7 +131,10 @@ pub fn subst_at(e: &Expr, val: &Expr, depth: u32) -> Expr {
         | Node::Zero
         | Node::NatLit(_)
         | Node::SEmpty(_) => e.clone(),
-        other => rc(map_children(other, |c, k| subst_at(c, val, depth + k))),
+        other => match map_children_if_changed(other, |c, k| subst_at(c, val, depth + k)) {
+            Some(node) => rc(node),
+            None => e.clone(),
+        },
     }
 }
 

@@ -41,6 +41,7 @@ impl Ctx {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     OutOfFuel,
+    DepthLimit,
     UnboundVar(u32),
     UnknownConst(u32),
     ExpectedSort(String),
@@ -55,6 +56,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::OutOfFuel => write!(f, "out of fuel"),
+            Error::DepthLimit => write!(f, "recursion depth limit exceeded"),
             Error::UnboundVar(i) => write!(f, "unbound local variable #{i}"),
             Error::UnknownConst(c) => write!(f, "unknown or skipped global @{c}"),
             Error::ExpectedSort(got) => write!(f, "expected a Sort, got {got}"),
@@ -104,6 +106,10 @@ pub fn check(
 
 /// Synthesize the unique type of `e` in `(env, ctx)`.
 pub fn infer(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
+    budget.with_depth(|budget| infer_inner(env, ctx, e, budget))
+}
+
+fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Result<Expr, Error> {
     budget.spend()?;
     match &**e {
         Node::Var(i) => ctx.lookup(*i).ok_or(Error::UnboundVar(*i)),
@@ -679,7 +685,7 @@ pub fn check_env(decls: &[Decl], config: CheckConfig) -> CheckReport {
             continue;
         }
 
-        let mut budget = Budget(config.fuel_per_decl);
+        let mut budget = Budget::new(config.fuel_per_decl);
         let mut ctx = Ctx::new();
         let verdict = infer_sort(&env, &mut ctx, &decl.ty, &mut budget).and_then(|_| {
             if let Some(body) = &decl.body {

@@ -8,24 +8,66 @@ use crate::check::Error;
 use crate::expr::{Env, Expr, Node, lam, mk_fin, mk_nth, rc, var};
 use crate::subst::{lift, subst, subst2, subst3};
 
-/// Shared step budget for reduction, conversion, and type checking.
+/// Default maximum recursion depth across `whnf`, `conv`, and `check`.
+pub const DEFAULT_MAX_DEPTH: u32 = 1024;
+
+/// Shared step and recursion-depth budget for reduction, conversion, and typing.
 #[derive(Debug, Clone, Copy)]
-pub struct Budget(pub u64);
+pub struct Budget {
+    pub fuel: u64,
+    pub depth: u32,
+    pub max_depth: u32,
+}
 
 impl Budget {
+    pub fn new(fuel: u64) -> Self {
+        Self {
+            fuel,
+            depth: 0,
+            max_depth: DEFAULT_MAX_DEPTH,
+        }
+    }
+
+    pub fn with_max_depth(fuel: u64, max_depth: u32) -> Self {
+        Self {
+            fuel,
+            depth: 0,
+            max_depth,
+        }
+    }
+
     #[inline]
     pub fn spend(&mut self) -> Result<(), Error> {
-        if self.0 == 0 {
+        if self.fuel == 0 {
             return Err(Error::OutOfFuel);
         }
-        self.0 -= 1;
+        self.fuel -= 1;
         Ok(())
+    }
+
+    /// Run `f` with recursion depth incremented by 1, rejecting past `max_depth`.
+    #[inline]
+    pub fn with_depth<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if self.depth >= self.max_depth {
+            return Err(Error::DepthLimit);
+        }
+        self.depth += 1;
+        let res = f(self);
+        self.depth -= 1;
+        res
     }
 }
 
 /// Weak-head normalize `e`. When `unfold_delta` is false, global definitions
 /// (`Const`) stay folded so conversion can attempt a same-head meet first.
 pub fn whnf(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> Result<Expr, Error> {
+    budget.with_depth(|budget| whnf_inner(env, e, unfold_delta, budget))
+}
+
+fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> Result<Expr, Error> {
     let mut cur = e.clone();
     loop {
         budget.spend()?;

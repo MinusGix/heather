@@ -1,0 +1,102 @@
+//! Minimal standalone `.k0` checker CLI (zero dependencies outside `std`).
+//!
+//! Usage:
+//!   k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] <file.k0>
+
+#![forbid(unsafe_code)]
+
+use std::env;
+use std::fs;
+use std::process;
+
+use heather_core_kernel::check::{CheckConfig, DeclStatus, check_env};
+use heather_core_kernel::wire::decode;
+
+fn main() {
+    let mut args = env::args().skip(1);
+    let mut fuel: u64 = 5_000_000;
+    let mut allow_axioms = false;
+    let mut strict = false;
+    let mut print_verified = false;
+    let mut path: Option<String> = None;
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--fuel" => {
+                let v = args.next().unwrap_or_else(|| die("expected value after --fuel"));
+                fuel = v.parse().unwrap_or_else(|_| die("invalid integer for --fuel"));
+            }
+            "--allow-axioms" => allow_axioms = true,
+            "--strict" => strict = true,
+            "--print-verified" => print_verified = true,
+            "-h" | "--help" => {
+                eprintln!(
+                    "usage: k0-check [--fuel N] [--allow-axioms] [--strict] [--print-verified] <file.k0>"
+                );
+                return;
+            }
+            other if other.starts_with('-') => die(&format!("unknown flag `{other}`")),
+            other => {
+                if path.is_some() {
+                    die("expected a single .k0 file path");
+                }
+                path = Some(other.to_string());
+            }
+        }
+    }
+
+    let path = path.unwrap_or_else(|| die("missing <file.k0> argument"));
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| die(&format!("read `{path}`: {e}")));
+    let decls = decode(&text).unwrap_or_else(|e| die(&format!("decode `{path}`: {e}")));
+
+    let report = check_env(
+        &decls,
+        CheckConfig {
+            fuel_per_decl: fuel,
+            allow_axioms,
+        },
+    );
+
+    let axioms = report
+        .statuses
+        .iter()
+        .filter(|s| matches!(s, DeclStatus::Axiom))
+        .count();
+
+    if print_verified {
+        for (i, st) in report.statuses.iter().enumerate() {
+            if matches!(st, DeclStatus::Verified) {
+                println!("ok\t{i}\t{}", decls[i].name);
+            }
+        }
+    }
+    for (i, st) in report.statuses.iter().enumerate() {
+        if let DeclStatus::Rejected(err) = st {
+            eprintln!("rejected\t{i}\t{}\t{err}", decls[i].name);
+        }
+    }
+
+    println!(
+        "k0-check {path}: {} decls, {} verified, {} axioms, {} skipped-fuel, {} skipped-dep, {} rejected",
+        decls.len(),
+        report.verified_count(),
+        axioms,
+        report.skipped_fuel_count(),
+        report.skipped_dep_count(),
+        report.rejected_count(),
+    );
+
+    let ok = if strict {
+        report.verified_count() == decls.len()
+    } else {
+        report.rejected_count() == 0
+    };
+    if !ok {
+        process::exit(1);
+    }
+}
+
+fn die(msg: &str) -> ! {
+    eprintln!("k0-check: {msg}");
+    process::exit(2);
+}

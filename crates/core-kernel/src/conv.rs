@@ -20,6 +20,16 @@ pub fn is_def_eq_ty(
     b: &Expr,
     budget: &mut Budget,
 ) -> Result<bool, Error> {
+    budget.with_depth(|budget| is_def_eq_ty_inner(env, ctx, a, b, budget))
+}
+
+fn is_def_eq_ty_inner(
+    env: &Env,
+    ctx: &mut Ctx,
+    a: &Expr,
+    b: &Expr,
+    budget: &mut Budget,
+) -> Result<bool, Error> {
     budget.spend()?;
     if Rc::ptr_eq(a, b) {
         return Ok(true);
@@ -82,6 +92,17 @@ pub fn is_def_eq(
     ty: &Expr,
     budget: &mut Budget,
 ) -> Result<bool, Error> {
+    budget.with_depth(|budget| is_def_eq_inner(env, ctx, a, b, ty, budget))
+}
+
+fn is_def_eq_inner(
+    env: &Env,
+    ctx: &mut Ctx,
+    a: &Expr,
+    b: &Expr,
+    ty: &Expr,
+    budget: &mut Budget,
+) -> Result<bool, Error> {
     budget.spend()?;
     if Rc::ptr_eq(a, b) {
         return Ok(true);
@@ -95,20 +116,12 @@ pub fn is_def_eq(
         // Type-level terms (universe elements): delegate to type comparison.
         Node::Sort(_) => is_def_eq_ty(env, ctx, a, b, budget),
 
-        // Function η: compare `a x ≈ b x` under `x : dom`.
+        // Function η: chase newer defined heads for a same-head meet before
+        // η-expanding into `a x ≈ b x` under `x : dom`.
         Node::Pi(dom, cod) => {
-            // Fast path for syntactically identical heads before η-expanding.
-            let a0 = whnf(env, a, false, budget)?;
-            let b0 = whnf(env, b, false, budget)?;
-            if Rc::ptr_eq(&a0, &b0) {
+            let Some((a0, b0)) = try_meet_before_eta(env, ctx, a, b, budget)? else {
                 return Ok(true);
-            }
-            if let (Some(ca), Some(cb)) = (delta_head(env, &a0), delta_head(env, &b0))
-                && ca == cb
-                && eq_neutral(env, ctx, &a0, &b0, budget)?.is_some()
-            {
-                return Ok(true);
-            }
+            };
             let lhs = match &*a0 {
                 Node::Lam(_, body) => body.clone(),
                 _ => app(lift(&a0, 1, 0), var(0)),
@@ -123,20 +136,13 @@ pub fn is_def_eq(
             eq
         }
 
-        // Pair η: try same-head neutral meet first (avoids quadratic expansion
-        // on neutral tuples), then fall back to componentwise projections.
+        // Pair η: chase newer defined heads for a same-head meet before
+        // projecting (avoids quadratic expansion on neutral tuples/records),
+        // then fall back to componentwise projections.
         Node::Sigma(fst_ty, snd_ty) => {
-            let a0 = whnf(env, a, false, budget)?;
-            let b0 = whnf(env, b, false, budget)?;
-            if Rc::ptr_eq(&a0, &b0) {
+            let Some((a0, b0)) = try_meet_before_eta(env, ctx, a, b, budget)? else {
                 return Ok(true);
-            }
-            if let (Some(ca), Some(cb)) = (delta_head(env, &a0), delta_head(env, &b0))
-                && ca == cb
-                && eq_neutral(env, ctx, &a0, &b0, budget)?.is_some()
-            {
-                return Ok(true);
-            }
+            };
             let fa = match &*a0 {
                 Node::Pair(_, _, x, _) => x.clone(),
                 _ => fst(a0.clone()),
@@ -226,6 +232,42 @@ pub fn is_def_eq(
     }
 }
 
+/// Before η-expanding `Pi` or `Sigma`, chase newer defined heads when both
+/// sides are δ-stuck so wrappers meet their callees without projecting.
+/// Stops as soon as one side has no defined head or a same-head meet fails.
+fn try_meet_before_eta(
+    env: &Env,
+    ctx: &mut Ctx,
+    a: &Expr,
+    b: &Expr,
+    budget: &mut Budget,
+) -> Result<Option<(Expr, Expr)>, Error> {
+    let mut a = whnf(env, a, false, budget)?;
+    let mut b = whnf(env, b, false, budget)?;
+    loop {
+        if Rc::ptr_eq(&a, &b) {
+            return Ok(None);
+        }
+        match (delta_head(env, &a), delta_head(env, &b)) {
+            (Some(ca), Some(cb)) if ca == cb => {
+                if eq_neutral(env, ctx, &a, &b, budget)?.is_some() {
+                    return Ok(None);
+                }
+                return Ok(Some((a, b)));
+            }
+            (Some(ca), Some(cb)) if ca > cb => {
+                let a_next = unfold_head_once(env, &a).expect("delta_head was Some");
+                a = whnf(env, &a_next, false, budget)?;
+            }
+            (Some(_), Some(_)) => {
+                let b_next = unfold_head_once(env, &b).expect("delta_head was Some");
+                b = whnf(env, &b_next, false, budget)?;
+            }
+            _ => return Ok(Some((a, b))),
+        }
+    }
+}
+
 /// δ-lazy reduction loop: attempts same-head structural meets before unfolding
 /// definitions, unfolding the newer global (`higher id`) first.
 ///
@@ -278,6 +320,16 @@ fn reduce_for_eq(
 /// Structural comparison of two neutral terms. Returns `Ok(Some(ty))` with the
 /// neutral's inferred type if convertible, or `Ok(None)` if not convertible.
 fn eq_neutral(
+    env: &Env,
+    ctx: &mut Ctx,
+    a: &Expr,
+    b: &Expr,
+    budget: &mut Budget,
+) -> Result<Option<Expr>, Error> {
+    budget.with_depth(|budget| eq_neutral_inner(env, ctx, a, b, budget))
+}
+
+fn eq_neutral_inner(
     env: &Env,
     ctx: &mut Ctx,
     a: &Expr,

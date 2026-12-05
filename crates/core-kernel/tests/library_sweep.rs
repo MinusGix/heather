@@ -12,7 +12,7 @@ use heather_core_kernel::expr::{
     Decl, Expr, Level as KLevel, Node, app, fst, konst, lam, mk_fin, mk_vec, pair, pi, rc, sigma,
     snd, sort, var,
 };
-use heather_core_kernel::wire::{decode, encode};
+use heather_core_kernel::wire::{decode, encode, prune};
 use heather_elab::Elaborator;
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
@@ -434,7 +434,13 @@ fn translate_psi(e: &Elaborator) -> BridgeResult {
     BridgeResult { decls, refused }
 }
 
-fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_all_verified: bool) {
+fn sweep_file(
+    rel_path: &str,
+    out_stem: &str,
+    fuel_per_decl: u64,
+    prune_roots: Option<&[&str]>,
+    require_all_verified: bool,
+) {
     let root = repo_root();
     let modules = loader::load(
         &root.join(rel_path),
@@ -451,16 +457,37 @@ fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_al
         &bridged.refused[..bridged.refused.len().min(10)]
     );
 
-    // Round-trip through `.k0` wire format to exercise serialization + DAG sharing.
-    let wire_text = encode(&bridged.decls);
+    let to_check = if let Some(root_names) = prune_roots {
+        let root_ids: Vec<usize> = root_names
+            .iter()
+            .map(|name| {
+                bridged
+                    .decls
+                    .iter()
+                    .position(|d| d.name == *name)
+                    .unwrap_or_else(|| panic!("{rel_path}: root `{name}` not found"))
+            })
+            .collect();
+        prune(&bridged.decls, &root_ids)
+    } else {
+        bridged.decls
+    };
+
+    // Round-trip through `.k0` wire format (with structural hash-consing).
+    let wire_text = encode(&to_check);
+    if let Some(dir) = std::env::var_os("HEATHER_K0_OUT") {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create HEATHER_K0_OUT");
+        std::fs::write(dir.join(format!("{out_stem}.k0")), &wire_text).expect("write .k0");
+    }
     let decoded = decode(&wire_text).expect("wire decode");
-    assert_eq!(decoded.len(), bridged.decls.len());
+    assert_eq!(decoded.len(), to_check.len());
 
     let report = check_env(
         &decoded,
         CheckConfig {
             fuel_per_decl,
-            allow_axioms,
+            allow_axioms: false,
         },
     );
 
@@ -473,12 +500,6 @@ fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_al
             _ => None,
         })
         .collect();
-    let axioms: Vec<_> = report
-        .statuses
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| matches!(s, DeclStatus::Axiom).then_some((i, &decoded[i].name)))
-        .collect();
     let skipped_fuel: Vec<_> = report
         .statuses
         .iter()
@@ -487,17 +508,19 @@ fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_al
         .collect();
 
     eprintln!(
-        "K0 sweep {rel_path}: {} decls, {} verified, {} axioms, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
+        "K0 sweep {out_stem} ({rel_path}): {} decls, {} verified, {} skipped-fuel, {} skipped-dep, {} rejected, wire {} bytes",
         decoded.len(),
         report.verified_count(),
-        axioms.len(),
         skipped_fuel.len(),
         report.skipped_dep_count(),
         report.rejected_count(),
         wire_text.len(),
     );
     if !skipped_fuel.is_empty() {
-        eprintln!("  skipped-fuel (first 10): {:?}", &skipped_fuel[..skipped_fuel.len().min(10)]);
+        eprintln!(
+            "  skipped-fuel (first 10): {:?}",
+            &skipped_fuel[..skipped_fuel.len().min(10)]
+        );
     }
     assert!(
         rejected.is_empty(),
@@ -509,25 +532,18 @@ fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_al
         assert_eq!(
             report.verified_count(),
             decoded.len(),
-            "{rel_path}: unexpected non-verified decls ({} fuel, {} dep, {} axioms)",
+            "{rel_path}: unexpected non-verified decls ({} fuel, {} dep)",
             report.skipped_fuel_count(),
             report.skipped_dep_count(),
-            axioms.len(),
         );
     }
-    for lemma in [
-        "kernel_reduction::Tm::whnf_inst",
-        "kernel_reduction::Tm::whnf_inst_settled",
-        "kernel_runs::Tm::fold_affine",
-        "kernel_runs::Tm::fold_affine_peeled",
-        "kernel_runs::Tm::fold_sync",
-    ] {
-        if let Some(idx) = decoded.iter().position(|d| d.name == lemma) {
-            eprintln!("  headline {lemma}: {:?}", report.statuses[idx]);
+    if let Some(root_names) = prune_roots {
+        for name in root_names {
+            let idx = decoded.iter().position(|d| d.name == *name).unwrap();
             assert_eq!(
                 report.statuses[idx],
                 DeclStatus::Verified,
-                "headline theorem {lemma} was not verified by K0"
+                "root theorem {name} was not verified by K0"
             );
         }
     }
@@ -535,15 +551,53 @@ fn sweep_file(rel_path: &str, fuel_per_decl: u64, allow_axioms: bool, require_al
 
 #[test]
 fn k0_checks_std_list_closure() {
-    sweep_file("lib/std/data/list.hthr", 5_000_000, false, true);
+    sweep_file("lib/std/data/list.hthr", "std_list", 5_000_000, None, true);
 }
 
 #[test]
-fn k0_checks_kernel_model() {
-    // Note: 39 anonymous lifted sub-proofs (`aux` in `declarations.rs`) currently
-    // do not populate `export_proofs` in `Elaborator` (tracked as a follow-up).
-    // Even with `allow_axioms = false`, K0 verifies the headline theorems as long
-    // as they do not depend on those lifted proofs; here we also verify zero
-    // type errors across all 4,441 declarations.
-    sweep_file("lib/kernel_model/kernel_runs.hthr", 5_000_000, false, false);
+fn k0_checks_kernel_model_pruned() {
+    let roots = [
+        "kernel_reduction::Tm::whnf_inst",
+        "kernel_reduction::Tm::whnf_inst_settled",
+        "kernel_runs::Tm::fold_affine",
+        "kernel_runs::Tm::fold_affine_peeled",
+        "kernel_runs::Tm::fold_sync",
+    ];
+    sweep_file(
+        "lib/kernel_model/kernel_runs.hthr",
+        "kernel_model",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
+}
+
+#[test]
+fn k0_checks_itree_w_types_pruned() {
+    // Exercises tier-2 W-types (`Sup`, `ElimW`) via the ITree monad laws.
+    let roots = [
+        "itree::ITree::bind_ret_r",
+        "itree::ITree::bind_assoc",
+        "itree::ITree::map_id",
+    ];
+    sweep_file(
+        "lib/std/itree/itree.hthr",
+        "std_itree",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
+}
+
+#[test]
+fn k0_checks_world_squash_pruned() {
+    // Exercises `Squash`, `MkSquash`, `ElimSquash`, and `UnsquashEmpty`.
+    let roots = ["world::Squash::exit", "world::Trunc::exit_dec"];
+    sweep_file(
+        "lib/std/core/world.hthr",
+        "std_world",
+        5_000_000,
+        Some(&roots),
+        true,
+    );
 }
