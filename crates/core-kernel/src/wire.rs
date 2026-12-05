@@ -14,10 +14,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::rc::Rc;
 
 use crate::expr::{Decl, Expr, Node, rc};
-use crate::subst::map_children;
+use crate::subst::{for_each_child, map_children};
 
 /// Maximum AST depth accepted by `decode` so untrusted `.k0` inputs cannot
 /// trigger stack overflow in recursive traversals or `Rc<Node>::drop`.
@@ -57,7 +56,7 @@ pub fn encode(decls: &[Decl]) -> String {
         next_id: &mut u32,
         out: &mut String,
     ) -> u32 {
-        let key = Rc::as_ptr(e) as usize;
+        let key = e.ptr_id();
         if let Some(&id) = ptr_intern.get(&key) {
             return id;
         }
@@ -322,22 +321,18 @@ pub fn encode(decls: &[Decl]) -> String {
 /// The pruned slice is still checked from scratch by `check_env`.
 pub fn prune(decls: &[Decl], roots: &[usize]) -> Vec<Decl> {
     fn collect(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
-        let ptr = Rc::as_ptr(e) as usize;
-        if !seen.insert(ptr) {
+        if !seen.insert(e.ptr_id()) {
             return;
         }
         if let Node::Const(id) = &**e {
             out.push(*id as usize);
             return;
         }
-        let _ = map_children(e, |c, _| {
-            collect(c, seen, out);
-            c.clone()
-        });
+        for_each_child(e, |c, _| collect(c, seen, out));
     }
 
     fn remap_expr(e: &Expr, remap: &[Option<u32>], memo: &mut HashMap<usize, Expr>) -> Expr {
-        let ptr = Rc::as_ptr(e) as usize;
+        let ptr = e.ptr_id();
         if let Some(hit) = memo.get(&ptr) {
             return hit.clone();
         }

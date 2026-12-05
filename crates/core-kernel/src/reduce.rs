@@ -6,15 +6,22 @@
 
 use crate::check::Error;
 use crate::expr::{Env, Expr, Node, lam, mk_fin, mk_nth, rc, var};
-use crate::subst::{lift, subst, subst2, subst3};
+use crate::subst::{lift_b, subst_b, subst2_b, subst3_b};
 
 /// Default maximum recursion depth across `whnf`, `conv`, and `check`.
 pub const DEFAULT_MAX_DEPTH: u32 = 1024;
+
+/// Default substitution-node budget multiplier per unit of step fuel.
+pub const SUBST_FUEL_PER_STEP: u64 = 64;
 
 /// Shared step and recursion-depth budget for reduction, conversion, and typing.
 #[derive(Debug, Clone, Copy)]
 pub struct Budget {
     pub fuel: u64,
+    /// Separate open-node visit budget for `lift_b`/`subst_at_b` (`O(fuel)`),
+    /// preventing shared-DAG substitution blowup without disturbing step-fuel
+    /// accounting on normal proofs.
+    pub subst_fuel: u64,
     pub depth: u32,
     pub max_depth: u32,
 }
@@ -23,6 +30,7 @@ impl Budget {
     pub fn new(fuel: u64) -> Self {
         Self {
             fuel,
+            subst_fuel: fuel.saturating_mul(SUBST_FUEL_PER_STEP),
             depth: 0,
             max_depth: DEFAULT_MAX_DEPTH,
         }
@@ -31,6 +39,7 @@ impl Budget {
     pub fn with_max_depth(fuel: u64, max_depth: u32) -> Self {
         Self {
             fuel,
+            subst_fuel: fuel.saturating_mul(SUBST_FUEL_PER_STEP),
             depth: 0,
             max_depth,
         }
@@ -43,6 +52,16 @@ impl Budget {
         }
         self.fuel -= 1;
         Ok(())
+    }
+
+    /// Consume 1 open-node visit from `subst_fuel`. Returns `false` on exhaustion.
+    #[inline]
+    pub fn spend_subst_node(&mut self) -> bool {
+        if self.subst_fuel == 0 {
+            return false;
+        }
+        self.subst_fuel -= 1;
+        true
     }
 
     /// Run `f` with recursion depth incremented by 1, rejecting past `max_depth`.
@@ -83,10 +102,10 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
             Node::App(fun, arg) => {
                 let f = whnf(env, fun, unfold_delta, budget)?;
                 if let Node::Lam(_, body) = &*f {
-                    cur = subst(body, arg);
+                    cur = subst_b(body, arg, budget)?;
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&f, fun) {
+                return Ok(if Expr::ptr_eq(&f, fun) {
                     cur
                 } else {
                     rc(Node::App(f, arg.clone()))
@@ -99,7 +118,7 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                     cur = a.clone();
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&p_w, p) {
+                return Ok(if Expr::ptr_eq(&p_w, p) {
                     cur
                 } else {
                     rc(Node::Fst(p_w))
@@ -112,7 +131,7 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                     cur = b.clone();
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&p_w, p) {
+                return Ok(if Expr::ptr_eq(&p_w, p) {
                     cur
                 } else {
                     rc(Node::Snd(p_w))
@@ -134,7 +153,7 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                             step.clone(),
                             k.clone(),
                         ));
-                        cur = subst2(step, &k, &ih);
+                        cur = subst2_b(step, &k, &ih, budget)?;
                         continue;
                     }
                     Node::Succ(k) => {
@@ -144,11 +163,11 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                             step.clone(),
                             k.clone(),
                         ));
-                        cur = subst2(step, k, &ih);
+                        cur = subst2_b(step, k, &ih, budget)?;
                         continue;
                     }
                     _ => {
-                        return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                        return Ok(if Expr::ptr_eq(&s, scrut) {
                             cur
                         } else {
                             rc(Node::ElimNat(motive.clone(), base.clone(), step.clone(), s))
@@ -161,15 +180,15 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                 let s = whnf(env, scrut, unfold_delta, budget)?;
                 match &*s {
                     Node::Inl(_, _, a) => {
-                        cur = subst(case_l, a);
+                        cur = subst_b(case_l, a, budget)?;
                         continue;
                     }
                     Node::Inr(_, _, b) => {
-                        cur = subst(case_r, b);
+                        cur = subst_b(case_r, b, budget)?;
                         continue;
                     }
                     _ => {
-                        return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                        return Ok(if Expr::ptr_eq(&s, scrut) {
                             cur
                         } else {
                             rc(Node::Case(motive.clone(), case_l.clone(), case_r.clone(), s))
@@ -184,7 +203,7 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                     cur = base.clone();
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&s, eq) {
+                return Ok(if Expr::ptr_eq(&s, eq) {
                     cur
                 } else {
                     rc(Node::J(motive.clone(), base.clone(), s))
@@ -194,10 +213,10 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
             Node::ElimSquash(motive, case, scrut) => {
                 let s = whnf(env, scrut, unfold_delta, budget)?;
                 if let Node::MkSquash(_, a) = &*s {
-                    cur = subst(case, a);
+                    cur = subst_b(case, a, budget)?;
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                return Ok(if Expr::ptr_eq(&s, scrut) {
                     cur
                 } else {
                     rc(Node::ElimSquash(motive.clone(), case.clone(), s))
@@ -210,7 +229,7 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                     cur = a.clone();
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                return Ok(if Expr::ptr_eq(&s, scrut) {
                     cur
                 } else {
                     rc(Node::UnsquashEmpty(s))
@@ -221,17 +240,17 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                 let s = whnf(env, scrut, unfold_delta, budget)?;
                 if let Node::Sup(_, pos, a, f) = &*s {
                     // ih := λ(y : pos[a]). elim_W(motive↑¹, step↑¹, f↑¹ y)
-                    let dom = subst(pos, a);
+                    let dom = subst_b(pos, a, budget)?;
                     let ih_body = rc(Node::ElimW(
-                        lift(motive, 1, 1),
-                        lift(step, 1, 3),
-                        rc(Node::App(lift(f, 1, 0), var(0))),
+                        lift_b(motive, 1, 1, budget)?,
+                        lift_b(step, 1, 3, budget)?,
+                        rc(Node::App(lift_b(f, 1, 0, budget)?, var(0))),
                     ));
                     let ih = lam(dom, ih_body);
-                    cur = subst3(step, a, f, &ih);
+                    cur = subst3_b(step, a, f, &ih, budget)?;
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                return Ok(if Expr::ptr_eq(&s, scrut) {
                     cur
                 } else {
                     rc(Node::ElimW(motive.clone(), step.clone(), s))
@@ -243,25 +262,25 @@ fn whnf_inner(env: &Env, e: &Expr, unfold_delta: bool, budget: &mut Budget) -> R
                 if let Node::Supf(l, shape, arity, a, cs) = &*s {
                     // ih := λ(i : Fin(arity[a])). elim_Wf(motive↑¹, step↑¹, nth(Wf↑¹, arity[a]↑¹, cs↑¹, i))
                     let wf_ty = rc(Node::Wf(*l, shape.clone(), arity.clone()));
-                    let n_a = subst(arity, a);
+                    let n_a = subst_b(arity, a, budget)?;
                     let dom = mk_fin(&n_a);
                     let child = mk_nth(
                         *l,
-                        &lift(&wf_ty, 1, 0),
-                        &lift(&n_a, 1, 0),
-                        &lift(cs, 1, 0),
+                        &lift_b(&wf_ty, 1, 0, budget)?,
+                        &lift_b(&n_a, 1, 0, budget)?,
+                        &lift_b(cs, 1, 0, budget)?,
                         &var(0),
                     );
                     let ih_body = rc(Node::ElimWf(
-                        lift(motive, 1, 1),
-                        lift(step, 1, 3),
+                        lift_b(motive, 1, 1, budget)?,
+                        lift_b(step, 1, 3, budget)?,
                         child,
                     ));
                     let ih = lam(dom, ih_body);
-                    cur = subst3(step, a, cs, &ih);
+                    cur = subst3_b(step, a, cs, &ih, budget)?;
                     continue;
                 }
-                return Ok(if std::rc::Rc::ptr_eq(&s, scrut) {
+                return Ok(if Expr::ptr_eq(&s, scrut) {
                     cur
                 } else {
                     rc(Node::ElimWf(motive.clone(), step.clone(), s))

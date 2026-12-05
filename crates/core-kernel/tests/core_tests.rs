@@ -413,3 +413,37 @@ fn sigma_eta_chases_newer_defined_head() {
     let report = check_env(&decls, CheckConfig::default());
     assert_eq!(report.statuses, vec![DeclStatus::Verified; 3]);
 }
+
+#[test]
+fn metered_subst_prevents_dag_blowup_and_wf_guards_u64_max() {
+    // 1. A 40-deep shared diamond DAG under a β-redex cannot hang on low fuel:
+    //    `subst_b` meters every visited open node against `Budget`.
+    let mut dag = var(0);
+    for _ in 0..40 {
+        dag = pair(nat(), nat(), dag.clone(), dag);
+    }
+    let body = app(lam(nat(), dag), zero());
+    let mut b = Budget::new(500);
+    assert_eq!(whnf(&Env::new(), &body, true, &mut b), Err(Error::OutOfFuel));
+
+    // 2. `Wf(u64::MAX, ...)` is rejected with `LevelOverflow` so `mk_vec` never
+    //    forms an `ElimNat` motive at universe-top `Sort(u64::MAX)`.
+    let wf_max = rc(Node::Wf(u64::MAX, rc(Node::Unit(u64::MAX)), zero()));
+    let report = check_env(
+        &[Decl {
+            name: "wf_max".into(),
+            ty: rc(Node::Sort(u64::MAX)),
+            body: Some(wf_max),
+        }],
+        CheckConfig::default(),
+    );
+    // Checking `d.ty = Sort(u64::MAX)` fails first with `LevelOverflow`; also
+    // verify `infer` directly on `Wf(u64::MAX, ...)` returns `LevelOverflow`.
+    assert_eq!(report.statuses[0], DeclStatus::Rejected(Error::LevelOverflow));
+    let mut b2 = Budget::new(1000);
+    let mut ctx = Ctx::new();
+    assert_eq!(
+        infer(&Env::new(), &mut ctx, &rc(Node::Wf(u64::MAX, rc(Node::Unit(u64::MAX)), zero())), &mut b2),
+        Err(Error::LevelOverflow)
+    );
+}

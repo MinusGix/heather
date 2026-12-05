@@ -5,12 +5,35 @@
 //! - definitional proof irrelevance for `SEq`, `SEmpty`, and `Squash`,
 //! - simple δ-lazy same-head rendezvous (newer global unfolds first).
 
-use std::rc::Rc;
-
 use crate::check::{Ctx, Error, infer};
 use crate::expr::{Env, Expr, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, snd, var};
 use crate::reduce::{Budget, delta_head, unfold_head_once, whnf};
-use crate::subst::{lift, subst, subst2};
+use crate::subst::{lift_b, subst_b, subst2_b};
+
+/// O(1) syntactic equality for atomic leaves (mirrors `CoreKernel.Check.sameLeaf`).
+#[inline]
+fn same_leaf(a: &Expr, b: &Expr) -> bool {
+    Expr::ptr_eq(a, b)
+        || matches!(
+            (&**a, &**b),
+            (Node::Var(i), Node::Var(j)) if i == j
+        )
+        || matches!(
+            (&**a, &**b),
+            (Node::Const(c1), Node::Const(c2)) if c1 == c2
+        )
+        || matches!(
+            (&**a, &**b),
+            (Node::Sort(l1), Node::Sort(l2))
+                | (Node::Unit(l1), Node::Unit(l2))
+                | (Node::Triv(l1), Node::Triv(l2))
+                | (Node::Empty(l1), Node::Empty(l2))
+                | (Node::SEmpty(l1), Node::SEmpty(l2))
+                | (Node::NatLit(l1), Node::NatLit(l2))
+                if l1 == l2
+        )
+        || matches!((&**a, &**b), (Node::Nat, Node::Nat) | (Node::Zero, Node::Zero))
+}
 
 /// Compare two well-typed types `a` and `b` for definitional equality.
 pub fn is_def_eq_ty(
@@ -31,7 +54,7 @@ fn is_def_eq_ty_inner(
     budget: &mut Budget,
 ) -> Result<bool, Error> {
     budget.spend()?;
-    if Rc::ptr_eq(a, b) {
+    if same_leaf(a, b) {
         return Ok(true);
     }
     let Some((a, b)) = reduce_for_eq(env, ctx, a, b, budget)? else {
@@ -104,7 +127,7 @@ fn is_def_eq_inner(
     budget: &mut Budget,
 ) -> Result<bool, Error> {
     budget.spend()?;
-    if Rc::ptr_eq(a, b) {
+    if same_leaf(a, b) {
         return Ok(true);
     }
 
@@ -124,11 +147,11 @@ fn is_def_eq_inner(
             };
             let lhs = match &*a0 {
                 Node::Lam(_, body) => body.clone(),
-                _ => app(lift(&a0, 1, 0), var(0)),
+                _ => app(lift_b(&a0, 1, 0, budget)?, var(0)),
             };
             let rhs = match &*b0 {
                 Node::Lam(_, body) => body.clone(),
-                _ => app(lift(&b0, 1, 0), var(0)),
+                _ => app(lift_b(&b0, 1, 0, budget)?, var(0)),
             };
             ctx.push(dom.clone());
             let eq = is_def_eq(env, ctx, &lhs, &rhs, cod, budget);
@@ -162,7 +185,7 @@ fn is_def_eq_inner(
                 Node::Pair(_, _, _, y) => y.clone(),
                 _ => snd(b0.clone()),
             };
-            let snd_expected = subst(snd_ty, &fa);
+            let snd_expected = subst_b(snd_ty, &fa, budget)?;
             is_def_eq(env, ctx, &sa, &sb, &snd_expected, budget)
         }
 
@@ -209,7 +232,7 @@ fn is_def_eq_inner(
                         if !is_def_eq(env, ctx, a1, a2, shape, budget)? {
                             return Ok(false);
                         }
-                        let f_ty = pi(subst(pos, a1), lift(&ty_w, 1, 0));
+                        let f_ty = pi(subst_b(pos, a1, budget)?, lift_b(&ty_w, 1, 0, budget)?);
                         is_def_eq(env, ctx, f1, f2, &f_ty, budget)
                     }
                     _ => Ok(eq_neutral(env, ctx, &a, &b, budget)?.is_some()),
@@ -220,7 +243,7 @@ fn is_def_eq_inner(
                         if !is_def_eq(env, ctx, a1, a2, shape, budget)? {
                             return Ok(false);
                         }
-                        let cs_ty = mk_vec(*l, &ty_w, &subst(arity, a1));
+                        let cs_ty = mk_vec(*l, &ty_w, &subst_b(arity, a1, budget)?);
                         is_def_eq(env, ctx, cs1, cs2, &cs_ty, budget)
                     }
                     _ => Ok(eq_neutral(env, ctx, &a, &b, budget)?.is_some()),
@@ -245,7 +268,8 @@ fn try_meet_before_eta(
     let mut a = whnf(env, a, false, budget)?;
     let mut b = whnf(env, b, false, budget)?;
     loop {
-        if Rc::ptr_eq(&a, &b) {
+        budget.spend()?;
+        if same_leaf(&a, &b) {
             return Ok(None);
         }
         match (delta_head(env, &a), delta_head(env, &b)) {
@@ -283,7 +307,8 @@ fn reduce_for_eq(
     let mut a = whnf(env, a, false, budget)?;
     let mut b = whnf(env, b, false, budget)?;
     loop {
-        if Rc::ptr_eq(&a, &b) {
+        budget.spend()?;
+        if same_leaf(&a, &b) {
             return Ok(None);
         }
         match (delta_head(env, &a), delta_head(env, &b)) {
@@ -354,7 +379,7 @@ fn eq_neutral_inner(
             if !is_def_eq(env, ctx, a1, a2, dom, budget)? {
                 return Ok(None);
             }
-            Ok(Some(subst(cod, a1)))
+            Ok(Some(subst_b(cod, a1, budget)?))
         }
 
         (Node::Fst(p1), Node::Fst(p2)) => {
@@ -374,7 +399,7 @@ fn eq_neutral_inner(
             let Node::Sigma(_, snd_ty) = &*whnf(env, &p_ty, true, budget)? else {
                 return Ok(None);
             };
-            Ok(Some(subst(snd_ty, &fst(p1.clone()))))
+            Ok(Some(subst_b(snd_ty, &fst(p1.clone()), budget)?))
         }
 
         (Node::ElimEmpty(m1, s1), Node::ElimEmpty(m2, s2)) => {
@@ -388,7 +413,10 @@ fn eq_neutral_inner(
             ctx.push(s_ty_w);
             let eq = is_def_eq_ty(env, ctx, m1, m2, budget)?;
             ctx.pop();
-            Ok(eq.then(|| subst(m1, s1)))
+            if !eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         // Strict empty is irrelevant: skip comparing scrutinees, check their
@@ -405,7 +433,10 @@ fn eq_neutral_inner(
             ctx.push(t1);
             let eq = is_def_eq_ty(env, ctx, m1, m2, budget)?;
             ctx.pop();
-            Ok(eq.then(|| subst(m1, s1)))
+            if !eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         // Squash scrutinees are irrelevant; result is itself a Squash type.
@@ -421,7 +452,10 @@ fn eq_neutral_inner(
             ctx.push(t1);
             let eq = is_def_eq_ty(env, ctx, m1, m2, budget)?;
             ctx.pop();
-            Ok(eq.then(|| rc(Node::Squash(subst(m1, s1)))))
+            if !eq {
+                return Ok(None);
+            }
+            Ok(Some(rc(Node::Squash(subst_b(m1, s1, budget)?))))
         }
 
         // UnsquashEmpty scrutinees live at `∥Empty^l∥` (irrelevant).
@@ -455,8 +489,8 @@ fn eq_neutral_inner(
             }
             // Left branch under x : l_ty
             ctx.push(l_ty.clone());
-            let inl_x = rc(Node::Inl(lift(l_ty, 1, 0), lift(r_ty, 1, 0), var(0)));
-            let ml = subst(&lift(m1, 1, 1), &inl_x);
+            let inl_x = rc(Node::Inl(lift_b(l_ty, 1, 0, budget)?, lift_b(r_ty, 1, 0, budget)?, var(0)));
+            let ml = subst_b(&lift_b(m1, 1, 1, budget)?, &inl_x, budget)?;
             let l_eq = is_def_eq(env, ctx, cl1, cl2, &ml, budget)?;
             ctx.pop();
             if !l_eq {
@@ -464,11 +498,14 @@ fn eq_neutral_inner(
             }
             // Right branch under y : r_ty
             ctx.push(r_ty.clone());
-            let inr_y = rc(Node::Inr(lift(l_ty, 1, 0), lift(r_ty, 1, 0), var(0)));
-            let mr = subst(&lift(m1, 1, 1), &inr_y);
+            let inr_y = rc(Node::Inr(lift_b(l_ty, 1, 0, budget)?, lift_b(r_ty, 1, 0, budget)?, var(0)));
+            let mr = subst_b(&lift_b(m1, 1, 1, budget)?, &inr_y, budget)?;
             let r_eq = is_def_eq(env, ctx, cr1, cr2, &mr, budget)?;
             ctx.pop();
-            Ok(r_eq.then(|| subst(m1, s1)))
+            if !r_eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         (Node::ElimNat(m1, b1, st1, s1), Node::ElimNat(m2, b2, st2, s2)) => {
@@ -485,18 +522,21 @@ fn eq_neutral_inner(
             if !m_eq {
                 return Ok(None);
             }
-            let base_ty = subst(m1, &rc(Node::Zero));
+            let base_ty = subst_b(m1, &rc(Node::Zero), budget)?;
             if !is_def_eq(env, ctx, b1, b2, &base_ty, budget)? {
                 return Ok(None);
             }
             // Step under (k : Nat, ih : m1[k])
             ctx.push(nat);
             ctx.push(m1.clone());
-            let step_ty = subst(&lift(m1, 2, 1), &rc(Node::Succ(var(1))));
+            let step_ty = subst_b(&lift_b(m1, 2, 1, budget)?, &rc(Node::Succ(var(1))), budget)?;
             let st_eq = is_def_eq(env, ctx, st1, st2, &step_ty, budget)?;
             ctx.pop();
             ctx.pop();
-            Ok(st_eq.then(|| subst(m1, s1)))
+            if !st_eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         (Node::J(m1, c1, eq1), Node::J(m2, c2, eq2)) => {
@@ -508,7 +548,7 @@ fn eq_neutral_inner(
             };
             // Motive under (y : A, p : Id(A, lhs, y))
             ctx.push(a_ty.clone());
-            let id_a_y = rc(Node::Id(lift(a_ty, 1, 0), lift(lhs, 1, 0), var(0)));
+            let id_a_y = rc(Node::Id(lift_b(a_ty, 1, 0, budget)?, lift_b(lhs, 1, 0, budget)?, var(0)));
             ctx.push(id_a_y);
             let m_eq = is_def_eq_ty(env, ctx, m1, m2, budget)?;
             ctx.pop();
@@ -516,11 +556,11 @@ fn eq_neutral_inner(
             if !m_eq {
                 return Ok(None);
             }
-            let base_ty = subst2(m1, lhs, &rc(Node::Refl(a_ty.clone(), lhs.clone())));
+            let base_ty = subst2_b(m1, lhs, &rc(Node::Refl(a_ty.clone(), lhs.clone())), budget)?;
             if !is_def_eq(env, ctx, c1, c2, &base_ty, budget)? {
                 return Ok(None);
             }
-            Ok(Some(subst2(m1, rhs, eq1)))
+            Ok(Some(subst2_b(m1, rhs, eq1, budget)?))
         }
 
         (Node::ElimW(m1, st1, s1), Node::ElimW(m2, st2, s2)) => {
@@ -539,23 +579,26 @@ fn eq_neutral_inner(
             }
             // Step under (a : shape, f : Π(y : pos[a]). W, ih : Π(y : pos[a]). m1[f y])
             ctx.push(shape.clone());
-            let f_ty = pi(pos.clone(), lift(&s_ty_w, 2, 0));
+            let f_ty = pi(pos.clone(), lift_b(&s_ty_w, 2, 0, budget)?);
             ctx.push(f_ty);
-            let ih_cod = subst(&lift(m1, 3, 1), &app(var(1), var(0)));
-            let ih_ty = pi(lift(pos, 1, 0), ih_cod);
+            let ih_cod = subst_b(&lift_b(m1, 3, 1, budget)?, &app(var(1), var(0)), budget)?;
+            let ih_ty = pi(lift_b(pos, 1, 0, budget)?, ih_cod);
             ctx.push(ih_ty);
             let sup_af = rc(Node::Sup(
-                lift(shape, 3, 0),
-                lift(pos, 3, 1),
+                lift_b(shape, 3, 0, budget)?,
+                lift_b(pos, 3, 1, budget)?,
                 var(2),
                 var(1),
             ));
-            let st_ty = subst(&lift(m1, 3, 1), &sup_af);
+            let st_ty = subst_b(&lift_b(m1, 3, 1, budget)?, &sup_af, budget)?;
             let st_eq = is_def_eq(env, ctx, st1, st2, &st_ty, budget)?;
             ctx.pop();
             ctx.pop();
             ctx.pop();
-            Ok(st_eq.then(|| subst(m1, s1)))
+            if !st_eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         (Node::ElimWf(m1, st1, s1), Node::ElimWf(m2, st2, s2)) => {
@@ -574,31 +617,34 @@ fn eq_neutral_inner(
             }
             // Step under (a : shape, cs : Vec(W, arity[a]), ih : Π(i : Fin(arity[a])). m1[nth cs i])
             ctx.push(shape.clone());
-            let cs_ty = mk_vec(*l, &lift(&s_ty_w, 1, 0), arity);
+            let cs_ty = mk_vec(*l, &lift_b(&s_ty_w, 1, 0, budget)?, arity);
             ctx.push(cs_ty);
             let nth_call = mk_nth(
                 *l,
-                &lift(&s_ty_w, 3, 0),
-                &lift(arity, 2, 0),
+                &lift_b(&s_ty_w, 3, 0, budget)?,
+                &lift_b(arity, 2, 0, budget)?,
                 &var(1),
                 &var(0),
             );
-            let ih_cod = subst(&lift(m1, 3, 1), &nth_call);
-            let ih_ty = pi(mk_fin(&lift(arity, 1, 0)), ih_cod);
+            let ih_cod = subst_b(&lift_b(m1, 3, 1, budget)?, &nth_call, budget)?;
+            let ih_ty = pi(mk_fin(&lift_b(arity, 1, 0, budget)?), ih_cod);
             ctx.push(ih_ty);
             let supf_acs = rc(Node::Supf(
                 *l,
-                lift(shape, 3, 0),
-                lift(arity, 3, 1),
+                lift_b(shape, 3, 0, budget)?,
+                lift_b(arity, 3, 1, budget)?,
                 var(2),
                 var(1),
             ));
-            let st_ty = subst(&lift(m1, 3, 1), &supf_acs);
+            let st_ty = subst_b(&lift_b(m1, 3, 1, budget)?, &supf_acs, budget)?;
             let st_eq = is_def_eq(env, ctx, st1, st2, &st_ty, budget)?;
             ctx.pop();
             ctx.pop();
             ctx.pop();
-            Ok(st_eq.then(|| subst(m1, s1)))
+            if !st_eq {
+                return Ok(None);
+            }
+            Ok(Some(subst_b(m1, s1, budget)?))
         }
 
         _ => Ok(None),

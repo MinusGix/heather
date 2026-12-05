@@ -7,7 +7,7 @@ use std::fmt;
 use crate::conv::is_def_eq_ty;
 use crate::expr::{Decl, Env, Expr, Level, Node, app, fst, mk_fin, mk_nth, mk_vec, pi, rc, sort, var};
 use crate::reduce::{Budget, whnf};
-use crate::subst::{lift, map_children, subst, subst2};
+use crate::subst::{for_each_child, lift, lift_b, subst_b, subst2_b};
 
 /// Local typing context. `entries.last()` is the innermost binder (`Var(0)`).
 /// Each entry lives in the prefix of the context strictly before it, so
@@ -148,7 +148,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
                 });
             };
             check(env, ctx, arg, dom, budget)?;
-            Ok(subst(cod, arg))
+            subst_b(cod, arg, budget)
         }
 
         // ---- Dependent pairs ----
@@ -167,7 +167,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             ctx.pop();
             let _ = snd_ok?;
             check(env, ctx, a, fst_ty, budget)?;
-            let b_expected = subst(snd_ty, a);
+            let b_expected = subst_b(snd_ty, a, budget)?;
             check(env, ctx, b, &b_expected, budget)?;
             Ok(rc(Node::Sigma(fst_ty.clone(), snd_ty.clone())))
         }
@@ -193,7 +193,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
                     got: format!("{p_ty_w:?}"),
                 });
             };
-            Ok(subst(snd_ty, &fst(p.clone())))
+            subst_b(snd_ty, &fst(p.clone()), budget)
         }
 
         // ---- Unit and Empty ----
@@ -214,7 +214,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             let m_ok = infer_sort(env, ctx, motive, budget);
             ctx.pop();
             let _ = m_ok?;
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
 
         // ---- Binary sums ----
@@ -254,21 +254,21 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
 
             // Left branch under x : l_ty
             ctx.push(l_ty.clone());
-            let inl_x = rc(Node::Inl(lift(l_ty, 1, 0), lift(r_ty, 1, 0), var(0)));
-            let ml = subst(&lift(motive, 1, 1), &inl_x);
+            let inl_x = rc(Node::Inl(lift_b(l_ty, 1, 0, budget)?, lift_b(r_ty, 1, 0, budget)?, var(0)));
+            let ml = subst_b(&lift_b(motive, 1, 1, budget)?, &inl_x, budget)?;
             let l_ok = check(env, ctx, case_l, &ml, budget);
             ctx.pop();
             l_ok?;
 
             // Right branch under y : r_ty
             ctx.push(r_ty.clone());
-            let inr_y = rc(Node::Inr(lift(l_ty, 1, 0), lift(r_ty, 1, 0), var(0)));
-            let mr = subst(&lift(motive, 1, 1), &inr_y);
+            let inr_y = rc(Node::Inr(lift_b(l_ty, 1, 0, budget)?, lift_b(r_ty, 1, 0, budget)?, var(0)));
+            let mr = subst_b(&lift_b(motive, 1, 1, budget)?, &inr_y, budget)?;
             let r_ok = check(env, ctx, case_r, &mr, budget);
             ctx.pop();
             r_ok?;
 
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
 
         // ---- Natural numbers ----
@@ -286,19 +286,19 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             ctx.pop();
             let _ = m_ok?;
 
-            let base_ty = subst(motive, &rc(Node::Zero));
+            let base_ty = subst_b(motive, &rc(Node::Zero), budget)?;
             check(env, ctx, base, &base_ty, budget)?;
 
             ctx.push(nat.clone());
             ctx.push(motive.clone());
-            let step_ty = subst(&lift(motive, 2, 1), &rc(Node::Succ(var(1))));
+            let step_ty = subst_b(&lift_b(motive, 2, 1, budget)?, &rc(Node::Succ(var(1))), budget)?;
             let step_ok = check(env, ctx, step, &step_ty, budget);
             ctx.pop();
             ctx.pop();
             step_ok?;
 
             check(env, ctx, scrut, &nat, budget)?;
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
 
         // ---- Identity (Paulin-Mohring J, no K) ----
@@ -325,16 +325,16 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
                 });
             };
             ctx.push(a_ty.clone());
-            let id_a_y = rc(Node::Id(lift(a_ty, 1, 0), lift(lhs, 1, 0), var(0)));
+            let id_a_y = rc(Node::Id(lift_b(a_ty, 1, 0, budget)?, lift_b(lhs, 1, 0, budget)?, var(0)));
             ctx.push(id_a_y);
             let m_ok = infer_sort(env, ctx, motive, budget);
             ctx.pop();
             ctx.pop();
             let _ = m_ok?;
 
-            let base_ty = subst2(motive, lhs, &rc(Node::Refl(a_ty.clone(), lhs.clone())));
+            let base_ty = subst2_b(motive, lhs, &rc(Node::Refl(a_ty.clone(), lhs.clone())), budget)?;
             check(env, ctx, base, &base_ty, budget)?;
-            Ok(subst2(motive, rhs, eq))
+            subst2_b(motive, rhs, eq, budget)
         }
 
         // ---- Irrelevant / strict formers ----
@@ -366,7 +366,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             let m_ok = infer_sort(env, ctx, motive, budget);
             ctx.pop();
             let _ = m_ok?;
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
 
         Node::Squash(ty) => {
@@ -395,14 +395,14 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             let _ = m_ok?;
 
             ctx.push(src_ty.clone());
-            let packed = rc(Node::MkSquash(lift(src_ty, 1, 0), var(0)));
-            let case_inner = subst(&lift(motive, 1, 1), &packed);
+            let packed = rc(Node::MkSquash(lift_b(src_ty, 1, 0, budget)?, var(0)));
+            let case_inner = subst_b(&lift_b(motive, 1, 1, budget)?, &packed, budget)?;
             let case_ty = rc(Node::Squash(case_inner));
             let c_ok = check(env, ctx, case, &case_ty, budget);
             ctx.pop();
             c_ok?;
 
-            Ok(rc(Node::Squash(subst(motive, scrut))))
+            Ok(rc(Node::Squash(subst_b(motive, scrut, budget)?)))
         }
 
         Node::UnsquashEmpty(scrut) => {
@@ -441,7 +441,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             let _ = p_ok?;
             check(env, ctx, a, shape, budget)?;
             let w_ty = rc(Node::W(shape.clone(), pos.clone()));
-            let f_expected = pi(subst(pos, a), lift(&w_ty, 1, 0));
+            let f_expected = pi(subst_b(pos, a, budget)?, lift_b(&w_ty, 1, 0, budget)?);
             check(env, ctx, f, &f_expected, budget)?;
             Ok(w_ty)
         }
@@ -462,25 +462,25 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
 
             // Step under (a : shape, f : Π(y : pos[a]). W, ih : Π(y : pos[a]). motive[f y])
             ctx.push(shape.clone());
-            let f_ty = pi(pos.clone(), lift(&s_ty_w, 2, 0));
+            let f_ty = pi(pos.clone(), lift_b(&s_ty_w, 2, 0, budget)?);
             ctx.push(f_ty);
-            let ih_cod = subst(&lift(motive, 3, 1), &app(var(1), var(0)));
-            let ih_ty = pi(lift(pos, 1, 0), ih_cod);
+            let ih_cod = subst_b(&lift_b(motive, 3, 1, budget)?, &app(var(1), var(0)), budget)?;
+            let ih_ty = pi(lift_b(pos, 1, 0, budget)?, ih_cod);
             ctx.push(ih_ty);
             let sup_af = rc(Node::Sup(
-                lift(shape, 3, 0),
-                lift(pos, 3, 1),
+                lift_b(shape, 3, 0, budget)?,
+                lift_b(pos, 3, 1, budget)?,
                 var(2),
                 var(1),
             ));
-            let step_ty = subst(&lift(motive, 3, 1), &sup_af);
+            let step_ty = subst_b(&lift_b(motive, 3, 1, budget)?, &sup_af, budget)?;
             let st_ok = check(env, ctx, step, &step_ty, budget);
             ctx.pop();
             ctx.pop();
             ctx.pop();
             st_ok?;
 
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
 
         // ---- Finitary branching trees (Wf) ----
@@ -513,7 +513,7 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
             a_ok?;
             check(env, ctx, a, shape, budget)?;
             let wf_ty = rc(Node::Wf(*l, shape.clone(), arity.clone()));
-            let cs_expected = mk_vec(*l, &wf_ty, &subst(arity, a));
+            let cs_expected = mk_vec(*l, &wf_ty, &subst_b(arity, a, budget)?);
             check(env, ctx, cs, &cs_expected, budget)?;
             Ok(wf_ty)
         }
@@ -534,33 +534,33 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
 
             // Step under (a : shape, cs : Vec(W, arity[a]), ih : Π(i : Fin(arity[a])). motive[nth cs i])
             ctx.push(shape.clone());
-            let cs_ty = mk_vec(*l, &lift(&s_ty_w, 1, 0), arity);
+            let cs_ty = mk_vec(*l, &lift_b(&s_ty_w, 1, 0, budget)?, arity);
             ctx.push(cs_ty);
             let nth_call = mk_nth(
                 *l,
-                &lift(&s_ty_w, 3, 0),
-                &lift(arity, 2, 0),
+                &lift_b(&s_ty_w, 3, 0, budget)?,
+                &lift_b(arity, 2, 0, budget)?,
                 &var(1),
                 &var(0),
             );
-            let ih_cod = subst(&lift(motive, 3, 1), &nth_call);
-            let ih_ty = pi(mk_fin(&lift(arity, 1, 0)), ih_cod);
+            let ih_cod = subst_b(&lift_b(motive, 3, 1, budget)?, &nth_call, budget)?;
+            let ih_ty = pi(mk_fin(&lift_b(arity, 1, 0, budget)?), ih_cod);
             ctx.push(ih_ty);
             let supf_acs = rc(Node::Supf(
                 *l,
-                lift(shape, 3, 0),
-                lift(arity, 3, 1),
+                lift_b(shape, 3, 0, budget)?,
+                lift_b(arity, 3, 1, budget)?,
                 var(2),
                 var(1),
             ));
-            let step_ty = subst(&lift(motive, 3, 1), &supf_acs);
+            let step_ty = subst_b(&lift_b(motive, 3, 1, budget)?, &supf_acs, budget)?;
             let st_ok = check(env, ctx, step, &step_ty, budget);
             ctx.pop();
             ctx.pop();
             ctx.pop();
             st_ok?;
 
-            Ok(subst(motive, scrut))
+            subst_b(motive, scrut, budget)
         }
     }
 }
@@ -629,18 +629,14 @@ impl CheckReport {
 
 /// Collect every `Const(id)` reachable in `e` (DAG-aware via pointer set).
 fn collect_consts(e: &Expr, seen: &mut HashSet<usize>, out: &mut Vec<u32>) {
-    let ptr = std::rc::Rc::as_ptr(e) as usize;
-    if !seen.insert(ptr) {
+    if !seen.insert(e.ptr_id()) {
         return;
     }
     if let Node::Const(id) = &**e {
         out.push(*id);
         return;
     }
-    let _ = map_children(e, |c, _| {
-        collect_consts(c, seen, out);
-        c.clone()
-    });
+    for_each_child(e, |c, _| collect_consts(c, seen, out));
 }
 
 /// Check declarations `0..decls.len()` in order with sound fuel-skipping.

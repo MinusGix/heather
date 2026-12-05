@@ -1,15 +1,58 @@
 //! Core syntax of `K0`: one Russell-style `Expr` sort for layer-free Heather.
 
 use std::fmt;
+use std::ops::Deref;
 use std::rc::Rc;
 
-use crate::subst::lift;
+use crate::subst::{lift, node_loose_bvars};
 
 /// Closed universe level. `Sort(l) : Sort(l + 1)`, non-cumulative.
 pub type Level = u64;
 
-/// Shared expression node. Plain `Rc`, no hidden caches or metadata.
-pub type Expr = Rc<Node>;
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ExprInner {
+    node: Node,
+    /// Strict upper bound on free de Bruijn indices (`0` means closed).
+    loose_bvars: u32,
+}
+
+/// Shared expression node carrying an O(1) `loose_bvars` bound so `lift` and
+/// `subst_at` skip closed / untouched sub-DAGs in O(1) without descending.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Expr(Rc<ExprInner>);
+
+impl Deref for Expr {
+    type Target = Node;
+
+    #[inline]
+    fn deref(&self) -> &Node {
+        &self.0.node
+    }
+}
+
+impl fmt::Debug for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0.node, f)
+    }
+}
+
+impl Expr {
+    #[inline]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        Rc::ptr_eq(&a.0, &b.0)
+    }
+
+    #[inline]
+    pub fn ptr_id(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+
+    /// Strict upper bound on free de Bruijn indices in this expression (`0` = closed).
+    #[inline]
+    pub fn loose_bvars(&self) -> u32 {
+        self.0.loose_bvars
+    }
+}
 
 /// Every primitive expression form in `K0`.
 ///
@@ -152,7 +195,8 @@ impl Env {
 // ---- Constructors ----
 
 pub fn rc(node: Node) -> Expr {
-    Rc::new(node)
+    let loose_bvars = node_loose_bvars(&node);
+    Expr(Rc::new(ExprInner { node, loose_bvars }))
 }
 
 pub fn var(i: u32) -> Expr {
