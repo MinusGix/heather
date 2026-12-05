@@ -311,6 +311,29 @@ impl<'v> Env<'v> {
         }
     }
 
+    /// Pure lookup of a bound de Bruijn index without allocating in an arena:
+    /// returns `Some(Ok(clo))` for an explicit closure entry, `Some(Err(lvl))`
+    /// for the identity prefix, or `None` for a base variable.
+    #[inline]
+    pub fn lookup_bound(&self, i: u32) -> Option<Result<&'v TmClo<'v>, LocalLevel>> {
+        let len = self.len();
+        if i >= len {
+            return None;
+        }
+        let mut cur = self.node;
+        let mut k = i;
+        loop {
+            let Some(n) = cur else {
+                return Some(Err(LocalLevel(len - 1 - i)));
+            };
+            if k == 0 {
+                return Some(Ok(n.val));
+            }
+            k -= 1;
+            cur = n.rest;
+        }
+    }
+
     /// The identity environment of a Γ with `n` concrete entries: entry `j`
     /// (counted from the *outer* end) is the neutral variable at level `j`.
     /// This is the environment at the root of a conversion.

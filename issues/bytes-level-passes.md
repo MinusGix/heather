@@ -24,3 +24,7 @@ The optimizer's word passes and at least forwarding and dead-store elimination r
 ## What it assumes from elsewhere
 
 - **[[bytes-level-language]]** owns `Refines`, `Memory::Same` and the canonical heap.
+
+## Log
+
+- 2026-12-05: Direction settled with Minus (`docs/native/optimizer-design.md` header): consolidate onto `bytes_level` as the single canonical IR (retiring `FunctionIR`'s separate lowering via [[bytes-level-translation]]), build the optimizer here directly in the proved plan-replayer + `registered(RuleEntry)` shape (`Refines(p, replay(p, plan))`) rather than ad-hoc standalone passes, and prove baseline searcher properties (termination / no-rejection) alongside untrusted experimental searchers. Tracked follow-up cleanup after cutover: [[bytes-level-single-width-locals]].

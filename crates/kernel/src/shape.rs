@@ -78,7 +78,7 @@ macro_rules! type_shape {
             IWf { sig: iwf_sig, index: tm }
             M { sig: m_sig, index: tm }
             CtxPi { level: lv, body: ty[0, 1, 0] }
-            TyPi { ctx: other_ctx, arg_level: lv, body_level: lv, body: ty[0, 1, 0] }
+            TyPi { ctx: other_ctx_box, arg_level: lv, body_level: lv, body: ty[0, 1, 0] }
             CodeTy { ctx: other_ctx, level: lv }
             CodeTm { ctx: other_ctx, ty: other_ty, level: lv }
         }

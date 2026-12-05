@@ -179,8 +179,8 @@ pub(crate) mod ity;
 use ity::{ITy, ITyRef, Sel, SndOf, TyForm};
 
 use crate::conv::{
-    conv_ity_cached, head_ity_cached, injection_heads_cached, pair_heads_cached,
-    projection_heads_cached, ConvError, ITyHead,
+    app_heads_cached, conv_ity_cached, head_ity_cached, injection_heads_cached, pair_heads_cached,
+    projection_heads_cached, projection_heads_cached_at, ConvError, ITyHead,
 };
 #[cfg(not(feature = "value-metrics"))]
 use crate::conv::{conv_local_ctx_cached, conv_type_cached};
@@ -1185,6 +1185,10 @@ struct Tc {
     /// (`Sel` or `At`), keyed by shallow fingerprints + `(Ψ, Γ, layer, univs)`.
     ity_convs: RefCell<PtrMap<ITyConvBucket, Vec<ITyConvMemo>>>,
     ity_conv_entries: Cell<usize>,
+    /// Per-gate cache of projection spines on local variables (`fst@`/`snd@`
+    /// chains rooted at `Var(x)` bound at `LocalLevel(lvl)`), valid across all
+    /// extended `Γ` scopes of length `>= lvl + 1`.
+    proj_var_cache: RefCell<PtrMap<ProjVarKey, ProjVarEntry>>,
     /// The typing memo (module docs, §The typing memo): per node and scope,
     /// for this gate.
     judged: RefCell<PtrMap<Scope, Judged>>,
@@ -1363,6 +1367,24 @@ struct ITyConvMemo {
     expected: ITy,
     inferred: ITy,
     level: Level,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ProjVarKey {
+    ty_ptr: usize,
+    lvl: u32,
+    len: u8,
+    bits: u64,
+    psi: RcIdentity<()>,
+    gamma_base: Option<u32>,
+    layer: Layer,
+    univs: u32,
+}
+
+struct ProjVarEntry {
+    _ty: Rc<Type>,
+    levels: Vec<(Level, Level)>,
+    resolved: Option<ITy>,
 }
 
 /// Fast shallow fingerprint of an [`ITy`] for [`Tc::ity_convs`] bucketing.
@@ -1867,6 +1889,7 @@ impl Tc {
             closed_convs: RefCell::new(PtrMap::default()),
             ity_convs: RefCell::new(PtrMap::default()),
             ity_conv_entries: Cell::new(0),
+            proj_var_cache: RefCell::new(PtrMap::default()),
             judged: RefCell::new(PtrMap::default()),
             check_depth: Cell::new(0),
             deferred: RefCell::new(PremiseQueue::new()),
@@ -3040,7 +3063,7 @@ impl Tc {
                 self.level_wf(env, body_level)?;
                 self.ctx_wf(env, Layer::Prog, ctx)?;
                 let e = env.push_global(GlobalBinding::Ty {
-                    ctx: ctx.clone(),
+                    ctx: (**ctx).clone(),
                     layer: Layer::Prog,
                     level: arg_level.clone(),
                 });
@@ -3756,6 +3779,143 @@ impl Tc {
         }
         selections.reverse();
         let depth = env.gamma.entries.len() as u32;
+        if let Term::Var(x) = &**head
+            && selections.len() <= 64
+            && !self.mode.eager()
+            && self.mode.spellings().is_none()
+            && env.layer.type_layer().computes()
+        {
+            let Some(e) = env.gamma.entries.nth_inner(x.0) else {
+                return Err(TypeError::UnboundLocalVar(x.0));
+            };
+            let lvl = depth - (x.0 + 1);
+            let n = selections.len();
+            let mut bits = 0u64;
+            for (i, sel) in selections.iter().enumerate() {
+                if matches!(sel, Sel::Fst) {
+                    bits |= 1u64 << i;
+                }
+            }
+            let key = ProjVarKey {
+                ty_ptr: Rc::as_ptr(&e.ty) as usize,
+                lvl,
+                len: n as u8,
+                bits,
+                psi: RcIdentity(env.psi.bindings.identity()),
+                gamma_base: match env.gamma.base {
+                    CtxBase::Nil => None,
+                    CtxBase::Var(g) => Some(g.key()),
+                },
+                layer: env.layer.type_layer(),
+                univs: env.univs,
+            };
+            let hit = self
+                .proj_var_cache
+                .borrow()
+                .get(&key)
+                .map(|entry| (entry.levels.clone(), entry.resolved.clone()));
+            let (levels, resolved) = if let Some((levels, resolved)) = hit {
+                #[cfg(debug_assertions)]
+                if crate::checks::verify_this_skip() {
+                    let check_ty = ITy::At { ty: Rc::clone(&e.ty), depth: lvl };
+                    let (ref_levels, _) = projection_heads_cached(
+                        &env.psi,
+                        &env.gamma,
+                        env.layer.type_layer(),
+                        &check_ty,
+                        &selections,
+                        self.fuel,
+                        #[cfg(feature = "value-metrics")]
+                        env.value_metrics.as_ref(),
+                        Rc::clone(&env.cache),
+                    )?
+                    .ok_or(TypeError::HeadMismatch)?;
+                    debug_assert_eq!(levels, ref_levels, "proj_var_cache level mismatch");
+                }
+                (levels, resolved)
+            } else {
+                let eval_depth = lvl + 1;
+                let mut cur_tm = Term::var_rc(0);
+                let mut canon_sels = Vec::with_capacity(n);
+                for (i, sel) in selections.iter().enumerate() {
+                    match sel {
+                        Sel::Fst => {
+                            canon_sels.push(Sel::Fst);
+                            if i + 1 < n {
+                                cur_tm = Rc::new(Term::FstAt { pair: cur_tm });
+                            }
+                        }
+                        Sel::Snd(_) => {
+                            canon_sels.push(Sel::Snd(Rc::new(Term::FstAt {
+                                pair: Rc::clone(&cur_tm),
+                            })));
+                            if i + 1 < n {
+                                cur_tm = Rc::new(Term::SndAt { pair: cur_tm });
+                            }
+                        }
+                        _ => unreachable!("projection_at_spine only builds Fst/Snd"),
+                    }
+                }
+                let head_ty = ITy::At { ty: Rc::clone(&e.ty), depth: lvl };
+                let (levels, raw_resolved) = projection_heads_cached_at(
+                    &env.psi,
+                    &env.gamma,
+                    eval_depth,
+                    env.layer.type_layer(),
+                    &head_ty,
+                    &canon_sels,
+                    self.fuel,
+                    #[cfg(feature = "value-metrics")]
+                    env.value_metrics.as_ref(),
+                    Rc::clone(&env.cache),
+                )?
+                .ok_or(TypeError::HeadMismatch)?;
+                let resolved = raw_resolved.map(|r| match r {
+                    ITy::Syn(rc) => {
+                        if crate::bounds::skip_type(&rc, 0) {
+                            ITy::Syn(rc)
+                        } else {
+                            ITy::At { ty: rc, depth: eval_depth }
+                        }
+                    }
+                    ITy::Owned(ty) => {
+                        let rc = Rc::new(ty);
+                        if crate::bounds::skip_type(&rc, 0) {
+                            ITy::Syn(rc)
+                        } else {
+                            ITy::At { ty: rc, depth: eval_depth }
+                        }
+                    }
+                    other @ (ITy::At { .. } | ITy::Sel { .. }) => other,
+                });
+                self.proj_var_cache.borrow_mut().insert(
+                    key,
+                    ProjVarEntry {
+                        _ty: Rc::clone(&e.ty),
+                        levels: levels.clone(),
+                        resolved: resolved.clone(),
+                    },
+                );
+                (levels, resolved)
+            };
+            crate::stats::intro_at_nodes(n as u64);
+            if let Some(resolved) = resolved {
+                let (last_sel, (fst_level, snd_level)) =
+                    selections.last().zip(levels.last()).expect("non-empty projection spine");
+                let level = match last_sel {
+                    Sel::Fst => fst_level.clone(),
+                    _ => snd_level.clone(),
+                };
+                return Ok((resolved, level));
+            }
+            let mut ty = ITy::At { ty: Rc::clone(&e.ty), depth: lvl };
+            let mut level = e.level.clone();
+            for (sel, (fst_level, snd_level)) in selections.into_iter().zip(levels) {
+                level = match &sel { Sel::Fst => fst_level, _ => snd_level };
+                ty = ITy::Sel { of: Rc::new(ty), sel, at_depth: depth };
+            }
+            return Ok((ty, level));
+        }
         let (mut ty, mut level) = match &**head {
             // A variable's type is its entry's, scoped in the entries before
             // it. The selections below are evaluated, where that scope costs
@@ -3806,6 +3966,65 @@ impl Tc {
             head = fun;
         }
         let (mut ty, mut level) = self.tm_infer(env, head)?;
+        if !self.mode.eager()
+            && !self.mode.spells_elims()
+            && env.layer.type_layer().computes()
+            && !spine.is_empty()
+            && !matches!(
+                &ty,
+                ITy::Syn(rc) if matches!(&**rc, Type::Pi { .. })
+            )
+            && !matches!(&ty, ITy::Owned(Type::Pi { .. }))
+        {
+            let args: Vec<&Rc<Term>> = spine.iter().rev().map(|(_, a)| *a).collect();
+            let heads = app_heads_cached(
+                &env.psi,
+                &env.gamma,
+                env.layer.type_layer(),
+                &ty,
+                &args,
+                self.fuel,
+                #[cfg(feature = "value-metrics")]
+                env.value_metrics.as_ref(),
+                Rc::clone(&env.cache),
+            );
+            let depth = env.gamma.entries.len() as u32;
+            let n = args.len();
+            let mut cur_ty = ty;
+            for (i, (dom_level, cod_level, resolved_dom)) in heads.layers.iter().enumerate() {
+                let arg = args[i];
+                let dom_ty = match resolved_dom {
+                    Some(d) => d.clone(),
+                    None => ITy::Sel {
+                        of: Rc::new(cur_ty.clone()),
+                        sel: Sel::Dom,
+                        at_depth: depth,
+                    },
+                };
+                self.tm_check(env, arg, dom_ty.as_ref(), dom_level)?;
+                level = cod_level.clone();
+                if i + 1 < n || heads.result.is_none() {
+                    cur_ty = ITy::Sel {
+                        of: Rc::new(cur_ty),
+                        sel: Sel::App(Rc::clone(arg)),
+                        at_depth: depth,
+                    };
+                }
+            }
+            if heads.layers.len() < n {
+                if let Some(e) = heads.err {
+                    return Err(match e {
+                        ConvError::NotConvertible => TypeError::HeadMismatch,
+                        ConvError::OutOfFuel => TypeError::OutOfFuel,
+                    });
+                }
+                return Err(TypeError::HeadMismatch);
+            }
+            if let Some(res) = heads.result {
+                return Ok((res, level));
+            }
+            return Ok((cur_ty, level));
+        }
         let mut pending: Option<(Rc<Type>, Vec<Rc<Term>>)> = None;
         for &(node, arg) in spine.iter().rev() {
             if !self.mode.spells_elims() {
@@ -5159,7 +5378,7 @@ impl Tc {
                 self.lev_eq(body_level, &lt)?;
                 Ok((
                     Type::TyPi {
-                        ctx: ctx.clone(),
+                        ctx: Box::new(ctx.clone()),
                         arg_level: arg_level.clone(),
                         body_level: body_level.clone(),
                         body: ty,
@@ -5175,7 +5394,7 @@ impl Tc {
                 else {
                     return Err(TypeError::HeadMismatch);
                 };
-                self.ty_check(&env.in_ctx(ctx, Layer::Prog), arg, &arg_level)?;
+                self.ty_check(&env.in_ctx(*ctx, Layer::Prog), arg, &arg_level)?;
                 Ok((
                     body.apply_global(&GlobalSubst::single(GlobalEntry::Ty(Rc::clone(arg)))),
                     body_level,

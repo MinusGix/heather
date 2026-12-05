@@ -72,7 +72,7 @@ fn ext(base: &LocalCtx, ty: Type, level: Level) -> LocalCtx {
 
 /// `U^{id_Δ}`.
 fn gty(var: u32, ctx: &LocalCtx) -> Type {
-    Type::GlobalTy { var: GlobalVar::index(var), subst: LocalSubst::id(ctx) }
+    Type::GlobalTy { var: GlobalVar::index(var), subst: Box::new(LocalSubst::id(ctx)) }
 }
 
 /// `u^{id_Δ}`.
@@ -690,7 +690,7 @@ fn identity_branches() -> Rc<Branches> {
     let gx_lam = ext(&g3, gty(2, &g3), lv(1));
     // tm_elim_nat: (g, x : Nat @ 0) and (g, x : Nat, y : U_M^id @ ℓ)
     let gx_nat = ext(&g4, Type::Nat, Level::Zero);
-    let u_m = Type::GlobalTy { var: GlobalVar::index(3), subst: LocalSubst::id(&gx_nat) };
+    let u_m = Type::GlobalTy { var: GlobalVar::index(3), subst: Box::new(LocalSubst::id(&gx_nat)) };
     let gxy = ext(&gx_nat, u_m.clone(), lv(0));
 
     Rc::new(Branches {
@@ -794,7 +794,7 @@ fn identity_branches() -> Rc<Branches> {
                 lhs: rt(gtm(4, &g6)),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(3),
-                    subst: LocalSubst::id(&gyp),
+                    subst: Box::new(LocalSubst::id(&gyp)),
                 }),
                 case: rt(gtm(2, &g6)),
                 rhs: rt(gtm(1, &g6)),
@@ -847,7 +847,7 @@ fn identity_branches() -> Rc<Branches> {
         // (motive), ℓ' = 0 (scrutinee); telescope g = 2, U_M = 1, u_t = 0.
         tm_elim_empty: {
             let gx_empty = ext(&g2, Type::Empty { level: lv(0) }, lv(0));
-            let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: LocalSubst::id(&gx_empty) };
+            let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: Box::new(LocalSubst::id(&gx_empty)) };
             rt(Term::BoxTm(rt(Term::ElimEmpty {
                 level: lv(1),
                 scrut_level: lv(0),
@@ -964,7 +964,7 @@ fn identity_branches() -> Rc<Branches> {
             };
             let u_m_at_fy = Type::GlobalTy {
                 var: GlobalVar::index(2),
-                subst: LocalSubst::id(&g5).shift_local(3).extended(rt(f_y)),
+                subst: Box::new(LocalSubst::id(&g5).shift_local(3).extended(rt(f_y))),
             };
             let ih_ty = Type::Pi {
                 dom_level: lv(1),
@@ -1070,7 +1070,7 @@ fn identity_branches() -> Rc<Branches> {
                 dom: rty(Type::Fin { len: rt(gtm(3, &gx5).shift_local(1)) }),
                 cod: rty(Type::GlobalTy {
                     var: GlobalVar::index(2),
-                    subst: LocalSubst::id(&g5).shift_local(3).extended(rt(nth_at_i)),
+                    subst: Box::new(LocalSubst::id(&g5).shift_local(3).extended(rt(nth_at_i))),
                 }),
             };
             let gacsi = ext(&gacs, ih_ty, lv(0));
@@ -1113,7 +1113,7 @@ fn identity_branches() -> Rc<Branches> {
                 scrut_level: lv(0),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(1),
-                    subst: LocalSubst::id(&gxe),
+                    subst: Box::new(LocalSubst::id(&gxe)),
                 }),
                 scrut: rt(gtm(0, &g2s)),
             })))
@@ -1146,7 +1146,7 @@ fn identity_branches() -> Rc<Branches> {
                 src_ty: rty(a),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(2),
-                    subst: LocalSubst::id(&gz),
+                    subst: Box::new(LocalSubst::id(&gz)),
                 }),
                 case: rt(gtm(1, &gx)),
                 scrut: rt(gtm(0, &g4s)),
@@ -1456,7 +1456,7 @@ fn elim_empty_branch_recursive_call_is_at_the_scrutinee_level() {
     let branches_claiming = |ty_level: Level, call_level: Level| {
         // box (elim_Empty^{ℓ,ℓ'} (x. U_M^id; u_t^id)) — the identity body.
         let gx_empty = ext(&g2, Type::Empty { level: lv(0) }, lv(0));
-        let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: LocalSubst::id(&gx_empty) };
+        let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: Box::new(LocalSubst::id(&gx_empty)) };
         let boxed = Term::BoxTm(rt(Term::ElimEmpty {
             level: lv(1),
             scrut_level: lv(0),
@@ -1466,7 +1466,7 @@ fn elim_empty_branch_recursive_call_is_at_the_scrutinee_level() {
         // The branch's own type, unchanged: □(g ⊢ U_M^{id, u_t^id/x} @ ℓ).
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g2).extended(rt(gtm(0, &g2))),
+            subst: Box::new(LocalSubst::id(&g2).extended(rt(gtm(0, &g2)))),
         };
         let branch_ty = Type::CodeTm { ctx: g2.clone(), ty: rty(u_m_at_scrut), level: lv(1) };
         // The λ's annotation — the claim about `x_t` under test.
@@ -1582,7 +1582,7 @@ fn type_motive_branch_entries_are_usable_at_their_declared_context_and_level() {
     let gx_empty = ext(&g2, Type::Empty { level: lv(0) }, lv(0));
     let u_m_at_scrut = Type::GlobalTy {
         var: GlobalVar::index(1),
-        subst: LocalSubst::id(&g2).extended(rt(gtm(0, &g2))),
+        subst: Box::new(LocalSubst::id(&g2).extended(rt(gtm(0, &g2)))),
     };
     let elim_empty_branch_ty =
         Type::CodeTm { ctx: g2.clone(), ty: rty(u_m_at_scrut), level: lv(1) };
@@ -1793,7 +1793,7 @@ fn meta_type_formers_require_layer_m() {
     let nested = Type::CtxPi {
         level: c(1),
         body: rty(Type::TyPi {
-            ctx: g_ctx(0),
+            ctx: Box::new(g_ctx(0)),
             arg_level: Level::Zero,
             body_level: c(1),
             body: rty(Type::CodeTm {
@@ -1809,7 +1809,7 @@ fn meta_type_formers_require_layer_m() {
     let nested_ok = Type::CtxPi {
         level: Level::Zero,
         body: rty(Type::TyPi {
-            ctx: g_ctx(0),
+            ctx: Box::new(g_ctx(0)),
             arg_level: Level::Zero,
             body_level: Level::Zero,
             body: rty(Type::CodeTm {
