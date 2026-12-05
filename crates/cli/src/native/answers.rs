@@ -322,6 +322,185 @@ impl ElfAnswers {
     }
 }
 
+const X86_MEMO_MAGIC: &[u8; 6] = b"HX861\0";
+
+/// Remembered untrusted compile outputs for one `compile-x86` invocation,
+/// stored in `<cache>/native-answers/x86-<key>.bin`.
+///
+/// Never trusted on its own: on reload, the caller reconstructs the assembly
+/// text from `(exported, bytes)` and requires a matching cryptographic voucher
+/// in the kernel verdict store (`x86_memo_voucher_key`) binding
+/// `SemanticsIdentity`, the full transitive `(module, sha256(src))` closure,
+/// `certificate_module`, `certificate_text`, `assembly_text`, and
+/// `explain_out`. Any tampering, corruption, or source/semantics change misses
+/// the voucher and falls back to full elaboration, lowering, kernel checking,
+/// and `refuse_assumptions`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct CompileX86Memo {
+    pub(crate) certificate_module: String,
+    pub(crate) certificate_text: String,
+    pub(crate) explain_out: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) exported: Vec<(String, heather_cli::linked::Signature, usize)>,
+}
+
+impl CompileX86Memo {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn path(
+        cache: &Path,
+        keys: &[(String, [u8; 32])],
+        root_name: &str,
+        function: &str,
+        symbol: &str,
+        stack: Option<u64>,
+        entries: &[(String, String)],
+        explain_tag: u8,
+    ) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(b"heather compile-x86 memo v1\0");
+        h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
+        h.update(&(keys.len() as u64).to_le_bytes());
+        for (name, hash) in keys {
+            put(&mut h, name.as_bytes());
+            h.update(hash);
+        }
+        put(&mut h, root_name.as_bytes());
+        put(&mut h, function.as_bytes());
+        put(&mut h, symbol.as_bytes());
+        match stack {
+            Some(n) => {
+                h.update(&[1]);
+                h.update(&n.to_le_bytes());
+            }
+            None => h.update(&[0]),
+        }
+        h.update(&(entries.len() as u64).to_le_bytes());
+        for (m, e) in entries {
+            put(&mut h, m.as_bytes());
+            put(&mut h, e.as_bytes());
+        }
+        h.update(&[explain_tag]);
+        cache.join("native-answers").join(format!("x86-{}.bin", hex(&h.finish())))
+    }
+
+    pub(crate) fn load(path: &Path) -> Option<Self> {
+        let raw = std::fs::read(path).ok()?;
+        let memo = Self::decode(&raw)?;
+        if let Ok(file) = std::fs::File::options().append(true).open(path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Some(memo)
+    }
+
+    pub(crate) fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let buf = self.encode();
+        static X86_PARTIAL_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = X86_PARTIAL_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = path.with_extension(format!("{}.{n}.partial", std::process::id()));
+        std::fs::write(&partial, &buf)?;
+        std::fs::rename(&partial, path)?;
+        Ok(())
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let write_bytes = |buf: &mut Vec<u8>, bytes: &[u8]| {
+            buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            buf.extend_from_slice(bytes);
+        };
+        let mut buf = Vec::with_capacity(
+            X86_MEMO_MAGIC.len()
+                + self.certificate_module.len()
+                + self.certificate_text.len()
+                + self.explain_out.len()
+                + self.bytes.len()
+                + 256,
+        );
+        buf.extend_from_slice(X86_MEMO_MAGIC);
+        write_bytes(&mut buf, self.certificate_module.as_bytes());
+        write_bytes(&mut buf, self.certificate_text.as_bytes());
+        write_bytes(&mut buf, &self.explain_out);
+        write_bytes(&mut buf, &self.bytes);
+        buf.extend_from_slice(&(self.exported.len() as u32).to_le_bytes());
+        for (sym, sig, offset) in &self.exported {
+            write_bytes(&mut buf, sym.as_bytes());
+            buf.extend_from_slice(&(sig.kinds.len() as u32).to_le_bytes());
+            for &kind in &sig.kinds {
+                let tag = match kind {
+                    heather_cli::linked::Kind::Word => 0u8,
+                    heather_cli::linked::Kind::Span => 1u8,
+                    heather_cli::linked::Kind::SpanMut => 2u8,
+                };
+                buf.push(tag);
+            }
+            buf.extend_from_slice(&sig.stack.to_le_bytes());
+            buf.extend_from_slice(&(sig.results as u64).to_le_bytes());
+            buf.extend_from_slice(&(*offset as u64).to_le_bytes());
+        }
+        buf
+    }
+
+    fn decode(raw: &[u8]) -> Option<Self> {
+        if !raw.starts_with(X86_MEMO_MAGIC) {
+            return None;
+        }
+        let mut at = X86_MEMO_MAGIC.len();
+        let read_u32 = |at: &mut usize| -> Option<u32> {
+            let slice = raw.get(*at..*at + 4)?;
+            *at += 4;
+            Some(u32::from_le_bytes(slice.try_into().ok()?))
+        };
+        let read_u64 = |at: &mut usize| -> Option<u64> {
+            let slice = raw.get(*at..*at + 8)?;
+            *at += 8;
+            Some(u64::from_le_bytes(slice.try_into().ok()?))
+        };
+        let read_bytes = |at: &mut usize| -> Option<Vec<u8>> {
+            let len = read_u32(at)? as usize;
+            let slice = raw.get(*at..*at + len)?;
+            *at += len;
+            Some(slice.to_vec())
+        };
+        let read_string = |at: &mut usize| -> Option<String> {
+            String::from_utf8(read_bytes(at)?).ok()
+        };
+        let certificate_module = read_string(&mut at)?;
+        let certificate_text = read_string(&mut at)?;
+        let explain_out = read_bytes(&mut at)?;
+        let bytes = read_bytes(&mut at)?;
+        let exp_count = read_u32(&mut at)? as usize;
+        let mut exported = Vec::with_capacity(exp_count);
+        for _ in 0..exp_count {
+            let sym = read_string(&mut at)?;
+            let klen = read_u32(&mut at)? as usize;
+            let kbytes = raw.get(at..at + klen)?;
+            at += klen;
+            let mut kinds = Vec::with_capacity(klen);
+            for &b in kbytes {
+                kinds.push(match b {
+                    0 => heather_cli::linked::Kind::Word,
+                    1 => heather_cli::linked::Kind::Span,
+                    2 => heather_cli::linked::Kind::SpanMut,
+                    _ => return None,
+                });
+            }
+            let stack = read_u64(&mut at)?;
+            let results = usize::try_from(read_u64(&mut at)?).ok()?;
+            let offset = usize::try_from(read_u64(&mut at)?).ok()?;
+            exported.push((sym, heather_cli::linked::Signature { kinds, stack, results }, offset));
+        }
+        (at == raw.len()).then_some(Self {
+            certificate_module,
+            certificate_text,
+            explain_out,
+            bytes,
+            exported,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +609,47 @@ mod tests {
         assert!(owned_diff_budget.get("oc_bytes").is_none());
         let owned_diff_fn = ElfAnswers::new_owned(Some(&dir), sources, "untab", 1 << 20);
         assert!(owned_diff_fn.get("oc_bytes").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compile_x86_memo_round_trips_and_recovers_from_corruption() {
+        use heather_cli::linked::{Kind, Signature};
+
+        let dir = store("x86-memo-roundtrip");
+        let keys = vec![
+            ("logic".to_string(), heather_cache::sha256::sha256(b"logic src")),
+            ("prog".to_string(), heather_cache::sha256::sha256(b"prog src")),
+        ];
+        let entries = vec![("prog".to_string(), "helper".to_string())];
+        let memo = CompileX86Memo {
+            certificate_module: "f_native_certificate".to_string(),
+            certificate_text: "// cert\ntheorem ok(): True { trivial }\n".to_string(),
+            explain_out: b"rule applied: fold_zero\n".to_vec(),
+            bytes: vec![0x48, 0x89, 0xf8, 0xc3],
+            exported: vec![
+                ("f".to_string(), Signature { kinds: vec![Kind::Span, Kind::SpanMut, Kind::Word], stack: 72, results: 2 }, 16),
+                ("helper".to_string(), Signature { kinds: vec![Kind::Word], stack: 24, results: 1 }, 0),
+            ],
+        };
+        let path = CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 1);
+        assert!(CompileX86Memo::load(&path).is_none());
+        memo.save(&path).unwrap();
+        assert_eq!(CompileX86Memo::load(&path).as_ref(), Some(&memo));
+
+        // Any parameter or source-hash change maps to a distinct path.
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", None, &entries, 1));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &entries, 2));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "g", Some(4096), &entries, 1));
+        assert_ne!(path, CompileX86Memo::path(&dir, &keys, "prog", "f", "f", Some(4096), &[], 1));
+        let mut alt_keys = keys.clone();
+        alt_keys[1].1 = heather_cache::sha256::sha256(b"prog src edited");
+        assert_ne!(path, CompileX86Memo::path(&dir, &alt_keys, "prog", "f", "f", Some(4096), &entries, 1));
+
+        // Corrupt or truncated files fall back cleanly to `None`.
+        std::fs::write(&path, b"HX861\0\xff\xff").unwrap();
+        assert!(CompileX86Memo::load(&path).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
