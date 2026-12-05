@@ -2907,6 +2907,14 @@ theorem stmt_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
     }
 }
 
+// A function's answer keeps the world: done with it, or stuck.
+theorem answer_io_ok(tys: Nat → Type, rs: List<Value(tys)>, h: Heap(tys), io2, io: Io, eio: io2 = io): Ran::IoOk(tys, io, Run::answer(tys, rs, h, io2)) {
+    match Value::all_live(tys, h, rs) as λ b => Ran::IoOk(tys, io, match b { True => Done(Answer(rs, h, io2)), False => Stuck }) {
+        True => eio,
+        False => trivial,
+    }
+}
+
 theorem body_run_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys),
     hcall: (g: Nat) → (vs: List<Value(tys)>) → (h: Heap(tys)) → (io: Io) → Ran::IoOk(tys, io, call(g, vs, h, io)),
     act: Act, me: Nat, b: Body):
@@ -2973,9 +2981,9 @@ theorem run_calls_io_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w
                 run_calls_io_ok(tys, strs, fns, w, prim, f1),
                 Act(Value::lent(tys, (fns(g)).sig.params, vs), h.len()), g, (fns(g)).body,
                 Mach(h, REnv(Cell::args(tys, (fns(g)).sig.params, vs), Nil), io),
-                λ rs m2 => Done(Answer(rs, m2.heap, m2.io)),
+                λ rs m2 => Run::answer(tys, rs, m2.heap, m2.io),
                 λ _ m2 => Done(Answer(Nil, m2.heap, m2.io)),
-                λ _ _ eio => eio,
+                λ rs m2 eio => answer_io_ok(tys, rs, m2.heap, m2.io, io, eio),
                 λ _ _ eio => eio),
         },
     }
@@ -2990,9 +2998,9 @@ theorem run_of_io_ok(tys: Nat → Type, p: Prog(tys), fuel, g: Nat, vs: List<Val
             run_calls_io_ok(tys, p.strs, p.fns, p.w, p.prim, fuel),
             Act(Value::lent(tys, (p.fns(g)).sig.params, vs), h.len()), g, (p.fns(g)).body,
             Mach(h, REnv(Cell::args(tys, (p.fns(g)).sig.params, vs), Nil), io),
-            λ rs m2 => Done(Answer(rs, m2.heap, m2.io)),
+            λ rs m2 => Run::answer(tys, rs, m2.heap, m2.io),
             λ _ m2 => Done(Answer(Nil, m2.heap, m2.io)),
-            λ _ _ eio => eio,
+            λ rs m2 eio => answer_io_ok(tys, rs, m2.heap, m2.io, io, eio),
             λ _ _ eio => eio),
     }
 }

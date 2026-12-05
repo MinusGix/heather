@@ -259,7 +259,7 @@ theorem bs_ret(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(t
         have hw: (xs.map(λ x => Env::get(tys, e, x)) = p.w(me, ds0)) = trans(hW, hex(refl));
         have dok = ret_sound(tys, p, gl.sl, me, vs0, h0, io0, ds0, s, e, m, obj_ref, inv, hio, wo, ast, af, ok.pown, hna, trans(gl.hds, sym(hna)),
             xs, pv.left, pv.right.left, hw);
-        sj_good_done(tys, p, me, fuel, vs0, h0, io0, ds0, Answer(xs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io), dok)
+        sj_good_answer(tys, p, me, fuel, vs0, h0, io0, ds0, xs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io, dok)
     }
 }
 

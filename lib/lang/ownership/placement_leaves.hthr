@@ -87,7 +87,7 @@ theorem len_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Ca
             let lt = lw.right;
             let sb: ((t: Typed) → Mem(t, slot.ids) → t.id < at.next) = λ t mm => match mm { Inl(eq) => j(sym(eq), λ x _ => x.id < at.next, lt), Inr(f) => false_elim(f) };
             let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb,
-                len_slot(tys, strs, inj, m.heap, b, h64, Dyn::len(tys, strs, dd), wa.c1.locals, len, wl), refl, plain_owns(tys, Dyn(SWord(WBits(b)), Width::of_nat(WBits(b), Dyn::len(tys, strs, dd)))));
+                len_slot(tys, strs, inj, m.heap, b, h64, Dyn::len(tys, strs, dd), wa.c1.locals, len, wl), refl, λ _ => refl);
             let ce = config_eq(wa.c1, c, wa.memory, wa.io);
             Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
                     Some(d) => k(Mach::push(tys, m, Cell::plain(tys, Dyn(SWord(WBits(b)), Width::of_nat(WBits(b), Dyn::len(tys, strs, d)))))), None => level2::Stuck }, hmp),
@@ -202,7 +202,7 @@ theorem view_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: C
             };
             let sh = view_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, p, at, dd, pr, el, sz, wc, lay, len, lw.left);
             let live: (value_live(tys, m.heap, cell.v) = True) = cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), pr.obj);
-            let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb, sh, live, λ no => absurd(no));
+            let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb, sh, live, λ f => absurd(f));
             let ce = config_eq(wa.c1, c, wa.memory, wa.io);
             Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => trans(cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
                         None => level2::Stuck,
@@ -289,7 +289,7 @@ theorem rec_view_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
             };
             let sh = rec_view_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, p, at, dd, pr, fs, lay);
             let live: (value_live(tys, m.heap, cell.v) = True) = cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), pr.obj);
-            let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb, sh, live, λ no => absurd(no));
+            let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, wa.c1.locals, wa.agree, slot, cell, at.next, wa.grows, sb, sh, live, λ f => absurd(f));
             let ce = config_eq(wa.c1, c, wa.memory, wa.io);
             Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => trans(cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
                         None => level2::Stuck,
@@ -369,7 +369,7 @@ theorem read_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
 {
     λ act inj m c rel => {
         let cell = REnv::get(tys, m.env, p.root);
-        let is = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, s, got);
+        let is = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, s, got, t, w);
         let ws = word_slot(tys, strs, inj, m.heap, s, cell, c.locals, is, t, w);
         let dx = ws.d;
         let base: (Value::get(tys, strs, m.heap, cell.v, Nil) = Some(dx)) = cong_fn(λ (v: level2::Value(tys)) => Value::get(tys, strs, m.heap, v, Nil), ws.plain);
@@ -379,7 +379,7 @@ theorem read_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
                 lowers := trans(cong_fn(λ (v: level2::Value(tys)) => (value_lower(tys, strs, inj, m.heap, v)).is_some(), sym(ws.plain)), is.lowers),
                 coded := trans(cong_fn(λ (v: level2::Value(tys)) => (Value::get(tys, strs, m.heap, v, Nil)).map(λ (d: Dyn(tys)) => d.code), sym(ws.plain)), is.coded));
         let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, c.locals, Locals::agree_refl(c.locals, next), PSlot(s.code, s.ids), Cell::plain(tys, dx), next,
-            Nat::le_refl(next), slot_below(e, next, rel.below, p.root, s, got), sh, refl, plain_owns(tys, dx));
+            Nat::le_refl(next), slot_below(e, next, rel.below, p.root, s, got), sh, refl, λ _ => refl);
         Inr(Exists(Mach::push(tys, m, Cell::plain(tys, dx)), ⟨read_steps(tys, strs, fns, call, s0, p, runs, act, m, dx, mp), Exists(c, ⟨refl, st⟩)⟩))
     }
 }
@@ -414,7 +414,7 @@ theorem read_cons_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 SlotIs(reads := trans(rv, sym(low)), lowers := j(sym(low), λ q _ => q.is_some() = True, refl), coded := cong_fn(λ (cd: Shape) => Some(cd), sym(code)));
             let g0 = wa.grows;
             let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, l2, ag, PSlot(at.code, [word_id(at.next)]), Cell::plain(tys, dd), at.next + 1, omega(g0),
-                one_below(at.next), sh, refl, plain_owns(tys, dd));
+                one_below(at.next), sh, refl, λ _ => refl);
             Inr(Exists(Mach::push(tys, m, Cell::plain(tys, dd)), ⟨read_steps(tys, strs, fns, call, s0, p, runs, act, m, dd, hmp),
                 Exists(Config(l2, c.memory, c.io), ⟨trans(run3, cong_fn(λ (q: Config) => Some(q), ce)), st⟩)⟩))
         },
@@ -507,11 +507,11 @@ theorem take_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
                     Exists<Config>(λ c2 => (run_instrs(blocks, Nil, c) = Some(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, e.push(s), next, inj, m2, c2))) {
             None => Inl(halts_stuck(tys, strs, fns, call, act, Take(p), m, λ k => trans(take_runs_nil(tys, strs, fns, call, p, hs, act, m, k),
                 cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) { Some(_) => k(Mach::push(tys, m, cell)), None => level2::Stuck }, hv)))),
-            Some(_) => {
+            Some(dv) => {
                 let va = var_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, s, got);
-                let g = rel.good(cell, va.mem);
                 let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, c.locals, Locals::agree_refl(c.locals, next), s, cell, next, Nat::le_refl(next),
-                    slot_below(e, next, rel.below, p.root, s, got), va.holds, g.left, g.right);
+                    slot_below(e, next, rel.below, p.root, s, got), va.holds, get_live(tys, strs, m.heap, cell.v, Nil, dv, hv),
+                    var_owner(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root));
                 Inr(Exists(Mach::push(tys, m, cell), ⟨λ k => trans(take_runs_nil(tys, strs, fns, call, p, hs, act, m, k),
                         cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) { Some(_) => k(Mach::push(tys, m, cell)), None => level2::Stuck }, hv)),
                     Exists(c, ⟨refl, st⟩)⟩))
@@ -1042,8 +1042,8 @@ theorem op_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Cal
     LeafGoal(tys, strs, fns, call, blocks, Op(op, a, b), e, next, op_out(e, WBits(bits), op, ta.id, tb.id, next))
 {
     λ act inj m c rel => {
-        let isa = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, ga);
-        let isb = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, gb);
+        let isa = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, a, sa, ga, ta, wa);
+        let isb = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, b, sb, gb, tb, wb);
         let wsa = word_slot(tys, strs, inj, m.heap, sa, REnv::get(tys, m.env, a), c.locals, isa, ta, wa);
         let wsb = word_slot(tys, strs, inj, m.heap, sb, REnv::get(tys, m.env, b), c.locals, isb, tb, wb);
         let dx = wsa.d;
@@ -1068,7 +1068,7 @@ theorem op_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Cal
         let sh: SlotHolds(tys, strs, inj, m.heap, slot, Cell::plain(tys, r), orun.l2) = λ _ =>
             SlotIs(reads := trans(rv, sym(ol.low)), lowers := j(sym(ol.low), λ q _ => q.is_some() = True, refl), coded := cong_fn(λ (cd: Shape) => Some(cd), ol.code));
         let st = step_push(tys, strs, inj, blocks, act, e, m, c, next, rel, orun.l2, orun.agree,
-            slot, Cell::plain(tys, r), out + 1, Nat::le_trans(next, out, out + 1, orun.past, { omega }), one_below(out), sh, refl, plain_owns(tys, r));
+            slot, Cell::plain(tys, r), out + 1, Nat::le_trans(next, out, out + 1, orun.past, { omega }), one_below(out), sh, refl, λ _ => refl);
         Inr(Exists(Mach::push(tys, m, Cell::plain(tys, r)), ⟨λ k => trans(
                 cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
                     Some(x) => match Mach::val(tys, strs, m, b) as λ _ => level2::Ran(tys) {

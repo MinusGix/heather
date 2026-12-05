@@ -148,6 +148,14 @@ theorem set_cells(tys: Nat → Type, en: REnv(tys), e: PEnv, na: e.na = en.args.
     })(lv)
 }
 
+// An argument after a rebinding: one before, or the new cell.
+theorem set_args_mem(tys: Nat → Type, en: REnv(tys), x: Var, cell: Cell(tys), c2: Cell(tys)): Mem(c2, (REnv::set(tys, en, x, cell)).args) → Mem(c2, en.args) ∨ (c2 = cell) {
+    match x {
+        Arg(i) => λ mm => mem_update(en.args, cell, i, c2, mm),
+        Loc(_) => λ mm => Inl(mm),
+    }
+}
+
 // A word variable rebound whole: the slot at its level is the value's,
 // and level 2's cell there plain.
 theorem rebind_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
@@ -163,6 +171,16 @@ theorem rebind_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
         Plain(_) => λ _ => refl,
         Refer(_) => λ never => absurd(never),
     })(plain);
+    let old_plain: (value_old(tys, act.h0, cell.v) = True) = (match cell.v as λ v => Value::refers(tys, v) = False → value_old(tys, act.h0, v) = True {
+        Plain(_) => λ _ => refl,
+        Refer(_) => λ never => absurd(never),
+    })(plain);
+    let new_plain: (value_new(tys, act.h0, cell.v) = True) = (match cell.v as λ v => Value::refers(tys, v) = False → value_new(tys, act.h0, v) = True {
+        Plain(_) => λ _ => refl,
+        Refer(_) => λ never => absurd(never),
+    })(plain);
+    let si = sh(slot_live_of(tys, m.heap, sv, cell, live));
+    let fsv = fits_of_is(tys, strs, inj, m.heap, sv, cell, c.locals, si, bs_slot_len(tys, strs, inj, m.heap, c.memory, rel.injects, sv, cell, c.locals, si));
     StageRel(
         injects := rel.injects,
         na := trans(rel.na, sym(sc.left)),
@@ -175,8 +193,21 @@ theorem rebind_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
         },
         good := j(sym(sc.right), λ q _ => CellsGood(tys, m.heap, q), λ c2 mm => match mem_update(cs, cell, l, c2, mm) {
             Inl(old) => rel.good(c2, old),
-            Inr(new) => j(sym(new), λ q _ => (value_live(tys, m.heap, q.v) = True) ∧ (q.own = True → Value::refers(tys, q.v) = False), ⟨live, λ _ => plain⟩),
+            Inr(new) => j(sym(new), λ q _ => value_below(tys, m.heap, q.v) = True, live_below(tys, m.heap, cell.v, live)),
         }),
+        base := rel.base,
+        args := λ c2 mm => match set_args_mem(tys, m.env, x, cell, c2, mm) {
+            Inl(old) => rel.args(c2, old),
+            Inr(new) => j(sym(new), λ q _ => (value_live(tys, m.heap, q.v) = True) ∧ (value_old(tys, act.h0, q.v) = True), ⟨live, old_plain⟩),
+        },
+        owners := j(sym(sc.right), λ q _ => OwnersNew(tys, act.h0, q), λ c2 mm => match mem_update(cs, cell, l, c2, mm) {
+            Inl(old) => rel.owners(c2, old),
+            Inr(new) => j(sym(new), λ q _ => q.own = True → value_new(tys, act.h0, q.v) = True, λ _ => new_plain),
+        }),
+        fits := λ k s2 e2 => match nth_update_cases(e.vars, sv, l, k, s2, e2) {
+            Inl(old) => rel.fits(k, s2, old),
+            Inr(new) => j(sym(new), λ q _ => SlotFits(tys, strs, q, c.locals), fsv),
+        },
     )
 }
 
@@ -246,27 +277,15 @@ theorem write_stuck(tys: Nat → Type, strs: Strs(tys), act: Act, m: Mach(tys), 
 // ---------------------------------------------------------------------------
 // The heap after a store: every slot still holds, every cell still live
 
-theorem live_evolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj, h2), v: level2::Value(tys)):
-    value_live(tys, h2, v) = value_live(tys, h, v)
-{
-    match v { Plain(_) => refl, Refer(r) => ev.live(r.b) }
-}
-
 theorem holds_evolves(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj, h2), l: Locals, ss: List<PSlot>):
-    (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj, h2, ss, cs, l)
+    (cs: List<Cell(tys)>) → CellsGood(tys, h, cs) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj, h2, ss, cs, l)
 {
     match ss {
-        Nil => λ cs hs => hs,
-        Cons(s, sr) => λ cs => (match cs as λ q => SlotsHold(tys, strs, inj, h, Cons(s, sr), q, l) → SlotsHold(tys, strs, inj, h2, Cons(s, sr), q, l) {
-            Nil => λ f => f,
-            Cons(c, cr) => λ hs => ⟨λ live2 => {
-                    let is = hs.left(trans(sym(live_evolves(tys, strs, inj, h, h2, ev, c.v)), live2));
-                    let mc = map_code_some(tys, Value::get(tys, strs, h, c.v, Nil), s.code, is.coded);
-                    let ⟨d2, g2, c2, l2⟩ = ev.reads(c.v, mc.witness, mc.proof.left);
-                    SlotIs(reads := trans(is.reads, sym(l2)), lowers := trans(cong_fn(λ (q: Option<List<x86_64_call_contract::Value>>) => q.is_some(), l2), is.lowers),
-                        coded := trans(cong_fn(λ (q: Option<Dyn(tys)>) => q.map(λ (d: Dyn(tys)) => d.code), g2), cong_fn(λ (cd: Shape) => Some(cd), trans(c2, mc.proof.right))))
-                },
-                holds_evolves(tys, strs, inj, h, h2, ev, l, sr, cr, hs.right)⟩,
+        Nil => λ cs _ hs => hs,
+        Cons(s, sr) => λ cs => (match cs as λ q => CellsGood(tys, h, q) → SlotsHold(tys, strs, inj, h, Cons(s, sr), q, l) → SlotsHold(tys, strs, inj, h2, Cons(s, sr), q, l) {
+            Nil => λ _ f => f,
+            Cons(c, cr) => λ g hs => ⟨slot_evolve(tys, strs, inj, h, inj, h2, ev, l, l, s, c, g(c, Inl(refl)), λ _ _ => refl, hs.left),
+                holds_evolves(tys, strs, inj, h, h2, ev, l, sr, cr, λ c3 m3 => g(c3, Inr(m3)), hs.right)⟩,
         }),
     }
 }
@@ -287,9 +306,9 @@ theorem write_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
     LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(Nil), e.set(l, sv), next))
 {
     λ act inj m c rel => {
-        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
+        let isx = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv, tv, wv);
         let wsx = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, x), c.locals, isx, tv, wv);
-        let isr = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, sr, gr);
+        let isr = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, sr, gr, tr, wr);
         let wsr = word_slot(tys, strs, inj, m.heap, sr, REnv::get(tys, m.env, p.root), c.locals, isr, tr, wr);
         let dx = wsx.d;
         let cellr = REnv::get(tys, m.env, p.root);
@@ -308,7 +327,7 @@ theorem write_nil_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 coded := trans(cong_fn(λ (v: level2::Value(tys)) => (Value::get(tys, strs, m.heap, v, Nil)).map(λ (d: Dyn(tys)) => d.code), sym(wsx.plain)), isx.coded));
         let rel2 = rebind_rel(tys, strs, inj, blocks, act, e, m, c, next, rel, p.root, l, lv, sv, newcell, sh, slot_below(e, next, rel.below, x, sv, gv), refl);
         Inr(Exists(m2, ⟨steps, Exists(c, ⟨refl, StepTo(rel := rel2, agree := Locals::agree_refl(c.locals, next), evolves := evolves_refl(tys, strs, inj, m.heap),
-            grows := Nat::le_refl(next))⟩)⟩))
+            grows := Nat::le_refl(next), stays := stays_refl(tys, act.h0, m.heap))⟩)⟩))
     }
 }
 
@@ -345,7 +364,7 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
     LeafGoal(tys, strs, fns, call, blocks, s0, e, next, SOut(leaf(at.instrs ++ [bytes_level::Store(size, 64, at.place, tv.id)]), e, at.next))
 {
     λ act inj m c rel => {
-        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
+        let isx = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv, tv, wv);
         let wsx = word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, x), c.locals, isx, tv, wv);
         let dx = wsx.d;
         let va: (Mach::val(tys, strs, m, x) = Some(dx)) = cong_fn(λ (v: level2::Value(tys)) => Value::get(tys, strs, m.heap, v, Nil), wsx.plain);
@@ -375,7 +394,7 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                         let inj_o = rel.injects.left(rf.b, o, pr.obj);
                         let bs = c.memory.bytes(inj(rf.b));
                         let enc = inj_o.right.left;
-                        let short = inj_o.right.right.right.right;
+                        let short = inj_o.right.right.right.right.left;
                         let np = inj_o.right.right.right.left;
                         let hval = heap_val(tys, strs, m.heap, rf.b, o, pr.obj, inj_o.left);
                         let nw = Sel::write_at(tys, strs, ssr, λ _ => dx, o.val);
@@ -417,20 +436,28 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                             encode_laid(tys, strs, o.val, bs, enc), ne, hput);
                         let cs = m.env.args ++ m.env.locs.rev();
                         let g0 = wa.grows;
+                        let sty = stays_store(tys, act.h0, m.heap, rf.b, o, pr.obj, nw);
                         let rel2: StageRel(tys, strs, inj, blocks, act, e, m2, c2, at.next) = StageRel(
                             injects := inj3,
                             na := rel.na,
-                            holds := holds_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, c1.locals, e.vars, cs,
+                            holds := holds_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, c1.locals, e.vars, cs, rel.good,
                                 holds_agree(tys, strs, inj, m.heap, c.locals, c1.locals, next, wa.agree, e.vars, rel.below, cs, rel.holds)),
                             io := trans(wa.io, rel.io),
                             writes := λ b ss2 may o2 e2 => {
-                                let s = some_of_is_some(level2::Heap::obj(tys, m.heap, b), trans(sym(ev.live(b)), cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), e2)));
-                                rel.writes(b, ss2, may, s.witness, s.proof)
+                                match ev.live(b, cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), e2)) {
+                                    Inl(lv) => { let s = some_of_is_some(level2::Heap::obj(tys, m.heap, b), lv); rel.writes(b, ss2, may, s.witness, s.proof) },
+                                    Inr(past) => false_elim(omega(obj_below(tys, run::Heap::store(tys, m.heap, rf.b, nw), b, cong_fn(λ (ob: Option<Obj(tys)>) => ob.is_some(), e2)),
+                                        store_len(tys, m.heap, rf.b, nw), past)),
+                                }
                             },
                             below := λ k s2 e2 t mm => { let q = rel.below(k, s2, e2, t, mm); omega(q, g0) },
-                            good := λ cc mm => { let g = rel.good(cc, mm); ⟨trans(live_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, cc.v), g.left), g.right⟩ },
+                            good := good_grows(tys, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev.grows, cs, rel.good),
+                            base := { let q = rel.base; omega(q, store_len(tys, m.heap, rf.b, nw)) },
+                            args := args_stay(tys, act.h0, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), sty, m.env.args, rel.args),
+                            owners := rel.owners,
+                            fits := fits_agree(tys, strs, e, c.locals, c1.locals, next, wa.agree, rel.below, rel.fits),
                         );
-                        Inr(Exists(m2, ⟨steps, Exists(c2, ⟨run2, StepTo(rel := rel2, agree := wa.agree, evolves := ev, grows := wa.grows)⟩)⟩))
+                        Inr(Exists(m2, ⟨steps, Exists(c2, ⟨run2, StepTo(rel := rel2, agree := wa.agree, evolves := ev, grows := wa.grows, stays := sty)⟩)⟩))
                     },
                 })
             },
@@ -517,10 +544,19 @@ theorem back_ref_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, cal
     sv: PSlot, gv: e.get(x) = Some(sv), t: Typed, wr: sv.reference() = Some(t)): LeafGoal(tys, strs, fns, call, blocks, Stmt::Back(p, x), e, next, SOut(leaf(Nil), e, next))
 {
     λ act inj m c rel => {
-        let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv);
-        let rs = ref_slot(tys, strs, inj, m.heap, c.memory, rel.injects, sv, REnv::get(tys, m.env, x), c.locals, isx, t, wr);
-        Inr(Exists(m, ⟨λ k => cong_fn(λ (v: level2::Value(tys)) => match v as λ _ => level2::Ran(tys) { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) }, rs.refer),
-            Exists(c, ⟨refl, step_same(tys, strs, inj, blocks, act, e, m, c, next, rel)⟩)⟩))
+        // A cell over a reference slot refers (a plain one is live, and its
+        // slot reads a reference), so level 2's `Back` is nothing, live or not.
+        let cl = REnv::get(tys, m.env, x);
+        have none: ((k: Mach(tys) → level2::Ran(tys)) → (match cl.v as λ _ => level2::Ran(tys) { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) }) = k(m)) =
+            (match hv: cl.v as λ v => (k: Mach(tys) → level2::Ran(tys)) → (match v as λ _ => level2::Ran(tys) { Refer(_) => k(m), Plain(_) => Stmt::write_run(tys, strs, act, m, p, x, k) }) = k(m) {
+                Refer(_) => λ k => refl,
+                Plain(d) => {
+                    let isx = var_is(tys, strs, inj, blocks, act, e, m, c, next, rel, x, sv, gv, slot_live_of(tys, m.heap, sv, cl, j(sym(hv), λ v _ => value_live(tys, m.heap, v) = True, refl)));
+                    let rs = ref_slot(tys, strs, inj, m.heap, c.memory, rel.injects, sv, cl, c.locals, isx, t, wr);
+                    absurd(trans(sym(hv), rs.refer))
+                },
+            });
+        Inr(Exists(m, ⟨none, Exists(c, ⟨refl, step_same(tys, strs, inj, blocks, act, e, m, c, next, rel)⟩)⟩))
     }
 }
 

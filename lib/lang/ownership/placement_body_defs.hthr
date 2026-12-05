@@ -51,7 +51,7 @@ import x86_64_call_contract;
 import linux_world;
 
 // The function's own continuation at a `Ret`: its answer.
-fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → level2::Ran(tys) { λ rs m => level2::Done(level2::Answer(rs, m.heap, m.io)) }
+fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → level2::Ran(tys) { λ rs m => Run::answer(tys, rs, m.heap, m.io) }
 
 fn Yld(tys: Nat → Type) → Type { List<Cell(tys)> → Mach(tys) → level2::Ran(tys) }
 
@@ -76,11 +76,14 @@ record Stages(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
 
 // An environment of slots and one of level 2's, related at a heap and
 // locals: `StageRel`'s part about the variables.
-record EnvRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), e: PEnv, en: REnv(tys), l: Locals, next: Nat) {
+record EnvRel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), e: PEnv, en: REnv(tys), l: Locals, next, h0: Nat) {
     na: e.na = en.args.len(),
     holds: SlotsHold(tys, strs, inj, h, e.vars, en.args ++ en.locs.rev(), l),
     below: e.Below(next),
     good: CellsGood(tys, h, en.args ++ en.locs.rev()),
+    args: ArgsOld(tys, h0, h, en.args),
+    owners: OwnersNew(tys, h0, en.args ++ en.locs.rev()),
+    fits: EnvFits(tys, strs, e, l),
 }
 
 // The leave's ids: in `[lo, hi)`, none twice.
@@ -105,7 +108,7 @@ fn FramesRel(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller
             JShare(_, _) => (cs: List<Cell(tys)>) → (m2: Mach(tys)) → Y(cs, m2) = yld(cs, m2),
             JCopy(rest, env) => Exists<REnv(tys)>(λ en => Exists<Yld(tys)>(λ yld2 => Exists<Nat>(λ nenv =>
                 ((cs: List<Cell(tys)>) → (m2: Mach(tys)) → yld(cs, m2) = run::Body::run(rest, tys, strs, fns, call, act, me, Mach(m2.heap, REnv::push_all(tys, en, cs), m2.io), place_ret0(tys), yld2)) ∧
-                (EnvRel(tys, strs, inj, h, env, en, l, nenv) ∧ ((nenv <= next) ∧ (EnvAvoids(env, lo, hi) ∧
+                (EnvRel(tys, strs, inj, h, env, en, l, nenv, act.h0) ∧ ((nenv <= next) ∧ (EnvAvoids(env, lo, hi) ∧
                     FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, h, l, next, Y, outer, yld2))))))),
         },
     }
@@ -154,12 +157,6 @@ fn RetOut(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, inj: Nat �
     }
 }
 
-// A slot's id count, by its code: a word one, a sequence by reference two
-// (the reference and its length), a record one.
-fn code_len(tys: Nat → Type, strs: Strs(tys), c: Shape) → Nat {
-    match c.word_size() { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }
-}
-
 // The arguments at a `Ret`, one per parameter, each lowered to as many
 // values as its parameter's slot has ids: where each lies in the flat
 // lowering (a loop answering its parameters reads them by position).
@@ -168,14 +165,17 @@ fn ArgsLens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, h: l
         Exists<List<x86_64_call_contract::Value>>(λ x => (value_lower(tys, strs, inj, h, v) = Some(x)) ∧ (x.len() = code_len(tys, strs, p.code))))
 }
 
-// A path ending at a `Ret(rs)` in the environment `en`.
-record RetEnd(tys: Nat → Type, strs: Strs(tys), sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config) {
+// A path ending at a `Ret(rs)` in the environment `en`: every block older
+// than the activation kept live, the activation's stores writable.
+record RetEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, sig: Sig, tail: Leave, rp: List<Var> → Type, inj: Nat → Nat, h0: level2::Heap(tys), a: level2::Answer(tys), c2: Config) {
     rs: List<Var>,
     en: REnv(tys),
     vals: a.results = rs.map(λ x => (REnv::get(tys, en, x)).v),
     sat: rp(rs),
     inj2: Nat → Nat,
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, a.heap),
+    stays: Stays(tys, act.h0, h0, a.heap),
+    writes: ActWrites(tys, inj2, blocks, act, a.heap),
     injects: HeapInjects(tys, strs, inj2, a.heap, c2.memory),
     io: c2.io = a.io,
     coded: (Value::get_all(tys, strs, a.heap, a.results)).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(body::Sig::ret_codes(sig)),
@@ -196,7 +196,7 @@ fn JumpOut(tys: Nat → Type, strs: Strs(tys), tail: Leave, inj: Nat → Nat, h:
 // A path ending at a `Jump`: level 2's call of the function itself, from
 // arguments it lends as `place`'s next state holds them, and the pass's
 // flag zero.
-record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, me: Nat, tail: Leave, inj: Nat → Nat, h0: level2::Heap(tys),
+record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, tail: Leave, inj: Nat → Nat, h0: level2::Heap(tys),
     a: level2::Answer(tys), c2: Config)
 {
     vs: List<level2::Value(tys)>,
@@ -207,6 +207,8 @@ record JumpEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Call
     answer: a = level2::Answer(a1.results, a1.heap, a1.io),
     inj2: Nat → Nat,
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, hj),
+    stays: Stays(tys, act.h0, h0, hj),
+    act_writes: ActWrites(tys, inj2, blocks, act, hj),
     injects: HeapInjects(tys, strs, inj2, hj, c2.memory),
     io: c2.io = ioj,
     writes: WritesLent(tys, inj2, blocks, (fns(me)).sig.params, vs),
@@ -228,6 +230,7 @@ record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y:
     ran: y(cs, mend) = level2::Done(a),
     inj2: Nat → Nat,
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, mend.heap),
+    stays: Stays(tys, act.h0, h0, mend.heap),
     injects: HeapInjects(tys, strs, inj2, mend.heap, c2.memory),
     io: c2.io = mend.io,
     writes: ActWrites(tys, inj2, blocks, act, mend.heap),
@@ -235,6 +238,8 @@ record YieldEnd(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, y:
     shared: first_share(frames_out) = Some(outs),
     holds: SlotsHold(tys, strs, inj2, mend.heap, outs, cs, c2.locals),
     good: CellsGood(tys, mend.heap, cs),
+    owners: OwnersNew(tys, act.h0, cs),
+    fits: SlotsFit(tys, strs, outs, c2.locals),
     below: (k: Nat) → (s: PSlot) → outs.nth(k) = Some(s) → (t: Typed) → Mem(t, s.ids) → t.id < next_out,
     agree: (t: Typed) → t.id < next0 → ¬Mem(t.id, PSlot::ids_of(outs).map(λ (x: Typed) => x.id)) → c2.locals.read(t) = l0.read(t),
 }

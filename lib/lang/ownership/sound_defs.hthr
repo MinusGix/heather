@@ -72,7 +72,7 @@ fn act_of(tys: Nat → Type, p: Prog(tys), me: Nat, vs0: List<Value(tys)>, h0: H
 }
 
 // The function's own continuation for its results.
-fn ret0(tys: Nat → Type) → List<Value(tys)> → Mach(tys) → Ran(tys) { λ rs m => Done(Answer(rs, m.heap, m.io)) }
+fn ret0(tys: Nat → Type) → List<Value(tys)> → Mach(tys) → Ran(tys) { λ rs m => Run::answer(tys, rs, m.heap, m.io) }
 
 // The levels the signature's returned views name as atoms.
 fn Sig::atoms(self sg: Sig) → List<Nat> { sg.results.foldr(λ (r: Result) (acc: List<Nat>) => r.atoms() ++ acc, Nil) }

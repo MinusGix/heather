@@ -4112,6 +4112,38 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
     }
 }
 
+// A fresh buffer, `List::replicate(v, n)`: a new sequence of `n` copies of
+// `v`, `Stmt::Fresh`, which the local it is bound to owns
+// (issues/owned-io-fresh-buffers.md, Stage 1). The count is a word (a
+// literal is bound as a `u64`, `n.toNat()` reads `n`). A bump arena never
+// frees, so no `Death` follows it. Any other two-argument call is a call.
+fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<ReflectedVal> {
+    match str_same(base_name(gn), "replicate") {
+        False => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+        True => match args {
+            Cons(vh, Cons(nh, Nil)) => {
+                let ct <- infer(Hd(h));
+                match ct {
+                    Refused(why) => fail(why, []),
+                    Accepted(th) => {
+                        let oi <- intern_ty(8, e.tbl, th);
+                        match oi {
+                            None => fail("`owned`: `replicate` of an unsupported sequence type", []),
+                            Some(it) => {
+                                let rv <- go(e.with_tbl(it.tbl), vh);
+                                let gi <- reflect_guard_index(go, rv.env, nh);
+                                let vv = rv.var.shift(gi.env.locs.len() - rv.env.locs.len());
+                                pure(rv_plain(gi.env.emit(Stmt::Fresh(it.shape, gi.var, vv), it.shape), Loc(0), it.shape))
+                            },
+                        }
+                    },
+                }
+            },
+            _ => fail("`owned`: `replicate` expects an element and a count", []),
+        },
+    }
+}
+
 // Reflect an expression handle into a `REnv` plus the `Var` holding its value.
 fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
     match fuel {
@@ -4375,7 +4407,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                         None => reflect_user_call(go, e, callee_g, gn, args, 0, False),
                                                                     }
                                                                 },
-                                                                _ => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                                _ => reflect_call_or_fresh(go, e, h, callee_g, gn, args),
                                                             },
                                                         },
                                                     },

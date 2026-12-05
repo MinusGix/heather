@@ -53,63 +53,44 @@ import x86_64_call_contract;
 // ---------------------------------------------------------------------------
 // Slots and cells along a heap's evolution
 
-// A value live after is live before: the same blocks are live.
-theorem live_back(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
-    ev: HeapEvolves(tys, strs, inj, h, inj2, h2), v: level2::Value(tys)): value_live(tys, h2, v) = True → value_live(tys, h, v) = True
-{
-    match v { Plain(_) => λ x => x, Refer(r) => λ x => trans(sym(ev.live(r.b)), x) }
-}
-
-theorem live_fwd(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
-    ev: HeapEvolves(tys, strs, inj, h, inj2, h2), v: level2::Value(tys)): value_live(tys, h, v) = True → value_live(tys, h2, v) = True
-{
-    match v { Plain(_) => λ x => x, Refer(r) => λ x => trans(ev.live(r.b), x) }
-}
-
-// One slot holding its cell, kept along the heap's evolution.
+// One slot holding its cell, kept along the heap's evolution: the cell
+// below the heap's end before.
 theorem hold_evolve(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
-    ev: HeapEvolves(tys, strs, inj, h, inj2, h2), s: PSlot, c: Cell(tys), l: Locals, sh: SlotHolds(tys, strs, inj, h, s, c, l)): SlotHolds(tys, strs, inj2, h2, s, c, l)
+    ev: HeapEvolves(tys, strs, inj, h, inj2, h2), s: PSlot, c: Cell(tys), l: Locals, bl: value_below(tys, h, c.v) = True, sh: SlotHolds(tys, strs, inj, h, s, c, l)):
+    SlotHolds(tys, strs, inj2, h2, s, c, l)
 {
-    λ live2 => {
-        let q = sh(live_back(tys, strs, inj, h, inj2, h2, ev, c.v, live2));
-        let gd = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => d.code, s.code, q.coded);
-        let r = ev.reads(c.v, gd.witness, gd.proof.left);
-        let same: (value_lower(tys, strs, inj2, h2, c.v) = value_lower(tys, strs, inj, h, c.v)) = r.proof.right.right;
-        SlotIs(reads := trans(q.reads, sym(same)),
-            lowers := trans(cong_fn(λ (z: Option<List<x86_64_call_contract::Value>>) => z.is_some(), same), q.lowers),
-            coded := trans(cong_fn(λ (z: Option<Dyn(tys)>) => z.map(λ (d: Dyn(tys)) => d.code), r.proof.left),
-                cong_fn(λ (x: Shape) => Some(x), trans(r.proof.right.left, gd.proof.right))))
-    }
+    slot_evolve(tys, strs, inj, h, inj2, h2, ev, l, l, s, c, bl, λ _ _ => refl, sh)
 }
 
 // Every slot holding its cell, kept along the heap's evolution.
 theorem holds_evolve(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
     ev: HeapEvolves(tys, strs, inj, h, inj2, h2), l: Locals, ss: List<PSlot>):
-    (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj2, h2, ss, cs, l)
+    (cs: List<Cell(tys)>) → CellsGood(tys, h, cs) → SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj2, h2, ss, cs, l)
 {
     match ss {
-        Nil => λ cs hs => hs,
-        Cons(s, sr) => λ cs => (match cs as λ c2 => SlotsHold(tys, strs, inj, h, Cons(s, sr), c2, l) → SlotsHold(tys, strs, inj2, h2, Cons(s, sr), c2, l) {
-            Nil => λ hs => hs,
-            Cons(c, cr) => λ hs => ⟨hold_evolve(tys, strs, inj, h, inj2, h2, ev, s, c, l, hs.left), holds_evolve(tys, strs, inj, h, inj2, h2, ev, l, sr, cr, hs.right)⟩,
+        Nil => λ cs _ hs => hs,
+        Cons(s, sr) => λ cs => (match cs as λ c2 => CellsGood(tys, h, c2) → SlotsHold(tys, strs, inj, h, Cons(s, sr), c2, l) → SlotsHold(tys, strs, inj2, h2, Cons(s, sr), c2, l) {
+            Nil => λ _ hs => hs,
+            Cons(c, cr) => λ g hs => ⟨hold_evolve(tys, strs, inj, h, inj2, h2, ev, s, c, l, g(c, Inl(refl)), hs.left),
+                holds_evolve(tys, strs, inj, h, inj2, h2, ev, l, sr, cr, λ c3 m3 => g(c3, Inr(m3)), hs.right)⟩,
         }),
     }
 }
 
-// Every cell live and owning nothing, kept along the heap's evolution.
+// Every cell below the heap's end, kept along the heap's evolution.
 theorem good_evolve(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
     ev: HeapEvolves(tys, strs, inj, h, inj2, h2), cs: List<Cell(tys)>, g: CellsGood(tys, h, cs)): CellsGood(tys, h2, cs)
 {
-    λ c m => ⟨live_fwd(tys, strs, inj, h, inj2, h2, ev, c.v, (g(c, m)).left), (g(c, m)).right⟩
+    good_grows(tys, h, h2, ev.grows, cs, g)
 }
 
 // The slots of an environment kept along the heap's evolution, and at
 // locals that agree below the slots' ids.
 theorem holds_moved(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys),
     ev: HeapEvolves(tys, strs, inj, h, inj2, h2), l, l2: Locals, next: Nat, a: Locals::Agree(l, l2, next), ss: List<PSlot>, b: slots_below(ss, next),
-    cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l)): SlotsHold(tys, strs, inj2, h2, ss, cs, l2)
+    cs: List<Cell(tys)>, g: CellsGood(tys, h, cs), hs: SlotsHold(tys, strs, inj, h, ss, cs, l)): SlotsHold(tys, strs, inj2, h2, ss, cs, l2)
 {
-    holds_agree(tys, strs, inj2, h2, l, l2, next, a, ss, b, cs, holds_evolve(tys, strs, inj, h, inj2, h2, ev, l, ss, cs, hs))
+    holds_agree(tys, strs, inj2, h2, l, l2, next, a, ss, b, cs, holds_evolve(tys, strs, inj, h, inj2, h2, ev, l, ss, cs, g, hs))
 }
 
 // ---------------------------------------------------------------------------
@@ -726,28 +707,30 @@ record ArgsOut(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::
 
 theorem args_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
     e: PEnv, en: REnv(tys), l: Locals, na: e.na = en.args.len(), hs: SlotsHold(tys, strs, inj, h, e.vars, en.args ++ en.locs.rev(), l),
-    good: CellsGood(tys, h, en.args ++ en.locs.rev()), ps: List<Param>):
-    (xs: List<Var>) → (passed: List<Typed>) → e.call_args(ps, xs) = Some(passed) → ArgsOut(tys, strs, inj, h, en, ps, xs, passed, l)
+    ps: List<Param>):
+    (xs: List<Var>) → ((x: Var) → Mem(x, xs) → value_live(tys, h, (REnv::get(tys, en, x)).v) = True) →
+        (passed: List<Typed>) → e.call_args(ps, xs) = Some(passed) → ArgsOut(tys, strs, inj, h, en, ps, xs, passed, l)
 {
     match ps {
-        Nil => λ xs => (match xs as λ x2 => (passed: List<Typed>) → e.call_args(Nil, x2) = Some(passed) → ArgsOut(tys, strs, inj, h, en, Nil, x2, passed, l) {
-            Cons(_, _) => λ passed f => absurd(f),
-            Nil => λ passed f => j(Option::some_inj(Nil, passed, f), λ q _ => ArgsOut(tys, strs, inj, h, en, Nil, Nil, q, l),
+        Nil => λ xs => (match xs as λ x2 => ((x: Var) → Mem(x, x2) → value_live(tys, h, (REnv::get(tys, en, x)).v) = True) →
+                (passed: List<Typed>) → e.call_args(Nil, x2) = Some(passed) → ArgsOut(tys, strs, inj, h, en, Nil, x2, passed, l) {
+            Cons(_, _) => λ _ passed f => absurd(f),
+            Nil => λ _ passed f => j(Option::some_inj(Nil, passed, f), λ q _ => ArgsOut(tys, strs, inj, h, en, Nil, Nil, q, l),
                 ArgsOut(pass := refl, args := Nil, reads := refl, lowers := refl, ds := Nil, read_all := trivial, coded := refl,
                     kinds := λ i p x f2 => absurd(f2), got := λ x m => false_elim(m))),
         }),
-        Cons(p, pr) => λ xs => (match xs as λ x2 => (passed: List<Typed>) → e.call_args(Cons(p, pr), x2) = Some(passed) → ArgsOut(tys, strs, inj, h, en, Cons(p, pr), x2, passed, l) {
-            Nil => λ passed f => absurd(f),
-            Cons(x, xr) => λ passed ca => {
+        Cons(p, pr) => λ xs => (match xs as λ x2 => ((x: Var) → Mem(x, x2) → value_live(tys, h, (REnv::get(tys, en, x)).v) = True) →
+                (passed: List<Typed>) → e.call_args(Cons(p, pr), x2) = Some(passed) → ArgsOut(tys, strs, inj, h, en, Cons(p, pr), x2, passed, l) {
+            Nil => λ _ passed f => absurd(f),
+            Cons(x, xr) => λ lvs passed ca => {
                 let cc = ca_cons(e, p, pr, x, xr, passed, ca);
                 let s = cc.s;
                 let tl = cc.tail;
                 let rest = tl.witness;
-                let ih = args_rel(tys, strs, inj, h, hb, hi, e, en, l, na, hs, good, pr, xr, rest, tl.proof.left);
+                let ih = args_rel(tys, strs, inj, h, hb, hi, e, en, l, na, hs, pr, xr, λ x3 m3 => lvs(x3, Inr(m3)), rest, tl.proof.left);
                 let c = REnv::get(tys, en, x);
                 let gs = get_holds(tys, strs, inj, h, e, en, l, na, hs, x, s, cc.ge);
-                have gc = good(c, gs.mem);
-                let q = gs.holds(gc.left);
+                let q = gs.holds(slot_live_of(tys, h, s, c, lvs(x, Inl(refl))));
                 let gd = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => d.code, s.code, q.coded);
                 let d = gd.witness;
                 have sp: (s.code = p.code) = shape_same_eq(s.code, p.code, cc.same);
@@ -810,18 +793,127 @@ theorem args_fit(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2
     }
 }
 
+// Level 2's two liveness tests agree: `Value::live` (run.hthr) is the
+// seam's `value_live`.
+theorem live_same(tys: Nat → Type, h: level2::Heap(tys), v: level2::Value(tys)): Value::live(tys, h, v) = value_live(tys, h, v) {
+    match v { Plain(_) => refl, Refer(_) => refl }
+}
+
+theorem all_live_cons(tys: Nat → Type, h: level2::Heap(tys), v: level2::Value(tys), vs: List<level2::Value(tys)>, e: Value::all_live(tys, h, Cons(v, vs)) = True):
+    (Value::live(tys, h, v) = True) ∧ (Value::all_live(tys, h, vs) = True)
+{
+    (match Value::live(tys, h, v) as λ b => (match b as λ _ => Bool { True => Value::all_live(tys, h, vs), False => False }) = True → (b = True) ∧ (Value::all_live(tys, h, vs) = True) {
+        True => λ e2 => ⟨refl, e2⟩,
+        False => λ e2 => absurd(e2),
+    })(e)
+}
+
+// Every cell's value live.
+fn CellsLive(tys: Nat → Type, h: level2::Heap(tys), cs: List<Cell(tys)>) → Type { (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True }
+
+theorem cells_all_live(tys: Nat → Type, h: level2::Heap(tys), cs: List<Cell(tys)>): Value::all_live(tys, h, cs.map(λ (cl: Cell(tys)) => cl.v)) = True → CellsLive(tys, h, cs) {
+    match cs {
+        Nil => λ _ c m => false_elim(m),
+        Cons(c0, rest) => λ al c m => {
+            let al2 = all_live_cons(tys, h, c0.v, rest.map(λ (cl: Cell(tys)) => cl.v), al);
+            match m {
+                Inl(eq) => j(sym(eq), λ y _ => value_live(tys, h, y.v) = True, trans(sym(live_same(tys, h, c0.v)), al2.left)),
+                Inr(mr) => cells_all_live(tys, h, rest, al2.right, c, mr),
+            }
+        },
+    }
+}
+
+// A value passed on is the cell's own, or read from it: the cell is live
+// where the value is.
+theorem pass_live(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), p: Param, c: Cell(tys), v: level2::Value(tys), e: Cell::pass(tys, strs, h, p, c) = Some(v),
+    l: Value::live(tys, h, v) = True): value_live(tys, h, c.v) = True
+{
+    let O = Option<level2::Value(tys)>;
+    let same = λ (e2: Some(c.v) = Some(v)) => trans(cong_fn(λ (x: level2::Value(tys)) => value_live(tys, h, x), Option::some_inj(c.v, v, e2)), trans(sym(live_same(tys, h, v)), l));
+    (match p.mode as λ md => (match md as λ _ => O {
+            ByTake => match c.own && !Shape::plain(tys, strs, p.code) as λ _ => O { True => Some(c.v), False => Value::get(tys, strs, h, c.v, Nil).map(λ (d: Dyn(tys)) => Plain(d)) },
+            ByRead => Some(c.v),
+            ByWrite => Some(c.v),
+        }) = Some(v) → value_live(tys, h, c.v) = True {
+        ByRead => λ e2 => same(e2),
+        ByWrite => λ e2 => same(e2),
+        ByTake => λ e2 => (match c.own && !Shape::plain(tys, strs, p.code) as λ b => (match b as λ _ => O { True => Some(c.v), False => Value::get(tys, strs, h, c.v, Nil).map(λ (d: Dyn(tys)) => Plain(d)) })
+                = Some(v) → value_live(tys, h, c.v) = True {
+            True => λ e3 => same(e3),
+            False => λ e3 => { let g = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => Plain(d), v, e3); get_live(tys, strs, h, c.v, Nil, g.witness, g.proof.left) },
+        })(e2),
+    })(e)
+}
+
+theorem pass_all_live(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), cs: List<Cell(tys)>): (ps: List<Param>) → (vs: List<level2::Value(tys)>) →
+    Cell::pass_all(tys, strs, h, ps, cs) = Some(vs) → Value::all_live(tys, h, vs) = True → (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True
+{
+    match cs {
+        Nil => λ _ _ _ _ c m => false_elim(m),
+        Cons(c0, rest) => λ ps vs e al c m => {
+            let p0 = ps.nth(0).unwrap_or(Param(SWord(WNat), ByRead));
+            (match ep: Cell::pass(tys, strs, h, p0, c0) as λ o => (match o as λ _ => Option<List<level2::Value(tys)>> {
+                    Some(v) => Cell::pass_all(tys, strs, h, ps.drop(1), rest).map(λ (vs2: List<level2::Value(tys)>) => Cons(v, vs2)), None => None }) = Some(vs) →
+                    value_live(tys, h, c.v) = True {
+                None => λ no => absurd(no),
+                Some(v) => λ e2 => (match er: Cell::pass_all(tys, strs, h, ps.drop(1), rest) as λ o2 => o2.map(λ (vs2: List<level2::Value(tys)>) => Cons(v, vs2)) = Some(vs) →
+                        value_live(tys, h, c.v) = True {
+                    None => λ no => absurd(no),
+                    Some(vs2) => λ e3 => {
+                        let al2 = all_live_cons(tys, h, v, vs2, trans(cong_fn(λ (z: List<level2::Value(tys)>) => Value::all_live(tys, h, z), Option::some_inj(Cons(v, vs2), vs, e3)), al));
+                        match m {
+                            Inl(eq) => j(sym(eq), λ y _ => value_live(tys, h, y.v) = True, pass_live(tys, strs, h, p0, c0, v, ep, al2.left)),
+                            Inr(mr) => pass_all_live(tys, strs, h, rest, ps.drop(1), vs2, er, al2.right, c, mr),
+                        }
+                    },
+                })(e2),
+            })(e)
+        },
+    }
+}
+
+// Level 2 lends only live values: every cell lent is live.
+theorem lend_live(tys: Nat → Type, strs: Strs(tys), act: Act, h: level2::Heap(tys), ps: List<Param>, cs: List<Cell(tys)>, vs: List<level2::Value(tys)>,
+    el: Cell::lend_all(tys, strs, act, h, ps, cs) = Some(vs)): (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True
+{
+    let O = Option<List<level2::Value(tys)>>;
+    (match ep: Cell::pass_all(tys, strs, h, ps, cs) as λ o => (match o as λ _ => O { None => None, Some(vs0) => match (Value::lent(tys, ps, vs0)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+            True => match Value::all_live(tys, h, vs0) as λ _ => O { True => Some(vs0), False => None }, False => None } }) = Some(vs) →
+            (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True {
+        None => λ no => absurd(no),
+        Some(vs0) => λ e2 => (match (Value::lent(tys, ps, vs0)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b =>
+                (match b as λ _ => O { True => match Value::all_live(tys, h, vs0) as λ _ => O { True => Some(vs0), False => None }, False => None }) = Some(vs) →
+                (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True {
+            False => λ no => absurd(no),
+            True => λ e3 => (match al: Value::all_live(tys, h, vs0) as λ b2 => (match b2 as λ _ => O { True => Some(vs0), False => None }) = Some(vs) →
+                    (c: Cell(tys)) → Mem(c, cs) → value_live(tys, h, c.v) = True {
+                False => λ no => absurd(no),
+                True => λ _ => pass_all_live(tys, strs, h, cs, ps, vs0, ep, al),
+            })(e3),
+        })(e2),
+    })(el)
+}
+
 theorem lend_inv(tys: Nat → Type, strs: Strs(tys), act: Act, h: level2::Heap(tys), ps: List<Param>, cs: List<Cell(tys)>, vals, vs: List<level2::Value(tys)>,
     ep: Cell::pass_all(tys, strs, h, ps, cs) = Some(vals), el: Cell::lend_all(tys, strs, act, h, ps, cs) = Some(vs)):
     (vs = vals) ∧ ((Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True)
 {
-    have el2: ((match (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => Option<List<level2::Value(tys)>> { True => Some(vals), False => None }) = Some(vs)) =
-        trans(cong_fn(λ (z: Option<List<level2::Value(tys)>>) => match z as λ _ => Option<List<level2::Value(tys)>> {
+    let O = Option<List<level2::Value(tys)>>;
+    have el2: ((match (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+            True => match Value::all_live(tys, h, vals) as λ _ => O { True => Some(vals), False => None }, False => None }) = Some(vs)) =
+        trans(cong_fn(λ (z: O) => match z as λ _ => O {
             None => None,
-            Some(vs2) => match (Value::lent(tys, ps, vs2)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) { True => Some(vs2), False => None },
+            Some(vs2) => match (Value::lent(tys, ps, vs2)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+                True => match Value::all_live(tys, h, vs2) as λ _ => O { True => Some(vs2), False => None }, False => None },
         }, sym(ep)), el);
-    (match ok: (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b => (match b as λ _ => Option<List<level2::Value(tys)>> { True => Some(vals), False => None }) = Some(vs) →
+    (match ok: (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b =>
+            (match b as λ _ => O { True => match Value::all_live(tys, h, vals) as λ _ => O { True => Some(vals), False => None }, False => None }) = Some(vs) →
             (vs = vals) ∧ (b = True) {
-        True => λ e => ⟨sym(Option::some_inj(vals, vs, e)), refl⟩,
+        True => λ e => (match Value::all_live(tys, h, vals) as λ b2 => (match b2 as λ _ => O { True => Some(vals), False => None }) = Some(vs) → (vs = vals) ∧ (True = True) {
+            True => λ e2 => ⟨sym(Option::some_inj(vals, vs, e2)), refl⟩,
+            False => λ e2 => absurd(e2),
+        })(e),
         False => λ e => absurd(e),
     })(el2)
 }
@@ -1059,12 +1151,30 @@ theorem own_ok(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::
     }
 }
 
+// Every owner plain: it owns no block (a result the caller owns is a word:
+// `own_ok`).
+fn OwnersPlain(tys: Nat → Type, cs: List<Cell(tys)>) → Type { (c: Cell(tys)) → Mem(c, cs) → c.own = True → Value::refers(tys, c.v) = False }
+
+theorem owners_plain(tys: Nat → Type, lo: Nat, cs: List<Cell(tys)>, p: OwnersPlain(tys, cs)): OwnersNew(tys, lo, cs) {
+    λ c m o => (match c.v as λ v => Value::refers(tys, v) = False → value_new(tys, lo, v) = True { Plain(_) => λ _ => refl, Refer(_) => λ f => absurd(f) })(p(c, m, o))
+}
+
+theorem owners_plain_append(tys: Nat → Type, xs, ys: List<Cell(tys)>, a: OwnersPlain(tys, xs), b: OwnersPlain(tys, ys)): OwnersPlain(tys, xs ++ ys) {
+    λ c m => match xs.mem_append(ys, c, m) { Inl(mx) => a(c, mx), Inr(my) => b(c, my) }
+}
+
+theorem owners_new_append(tys: Nat → Type, lo: Nat, xs, ys: List<Cell(tys)>, a: OwnersNew(tys, lo, xs), b: OwnersNew(tys, lo, ys)): OwnersNew(tys, lo, xs ++ ys) {
+    λ c m => match xs.mem_append(ys, c, m) { Inl(mx) => a(c, mx), Inr(my) => b(c, my) }
+}
+
 record ResOut(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), sig: Sig, rsig: List<Result>, vals: List<level2::Value(tys)>,
     as: List<x86_64_call_contract::Value>, l: Locals, k: Nat, rr: Pair<List<PSlot>, Nat>) {
     b: Bound(PSlot::ids_of(rr.fst), as, l, k, rr.snd),
     holds: SlotsHold(tys, strs, inj, h, rr.fst, Cell::results(tys, sig, rsig, vals, vals.len()), b.l2),
     good: CellsGood(tys, h, Cell::results(tys, sig, rsig, vals, vals.len())),
+    owns: OwnersPlain(tys, Cell::results(tys, sig, rsig, vals, vals.len())),
     sb: slots_below(rr.fst, rr.snd),
+    fit: SlotsFit(tys, strs, rr.fst, b.l2),
     len: rr.fst.len() = rsig.len(),
 }
 
@@ -1080,7 +1190,7 @@ theorem res_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2
             Cons(_, _) => λ k rr e f => false_elim(f),
             Nil => λ k rr e _ as lw l => j(Option::some_inj(Pair(List::Nil<PSlot>, k), rr, e), λ q _ => ResOut(tys, strs, inj, h, sig, Nil, Nil, as, l, k, q),
                 j(Option::some_inj(Nil, as, lw), λ q _ => ResOut(tys, strs, inj, h, sig, Nil, Nil, q, l, k, Pair(List::Nil<PSlot>, k)),
-                    ResOut(b := bound_nil(l, k), holds := trivial, good := λ c m => false_elim(m), sb := λ kk s e2 => absurd(e2), len := refl))),
+                    ResOut(b := bound_nil(l, k), holds := trivial, good := λ c m => false_elim(m), owns := λ c m => false_elim(m), sb := λ kk s e2 => absurd(e2), fit := λ kk s e2 => absurd(e2), len := refl))),
         }),
         Cons(r, rest) => λ vals => (match vals as λ v2 => (k: Nat) → (rr: Pair<List<PSlot>, Nat>) → Result::slots(tys, strs, Cons(r, rest), k) = Some(rr) →
                 CodesAre(tys, strs, h, v2, Cons(r.code, rest.map(λ (r2: Result) => r2.code))) →
@@ -1103,12 +1213,16 @@ theorem res_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2
                 let own = r.origin.owns(sig.params) && Value::refers(tys, v);
                 have sh: SlotHolds(tys, strs, inj, h, PSlot(r.code, ids.ids), Cell(v, own), ih.b.l2) = λ _ => SlotIs(reads := trans(rx, sym(lc.proof.proof.left)),
                     lowers := cong_fn(λ (z: Option<List<x86_64_call_contract::Value>>) => z.is_some(), lc.proof.proof.left), coded := co.left);
-                have oo = own_ok(tys, strs, inj, h, hb, hi, r, sig.params, v, d, gd.proof.left, gd.proof.right, rc.ok, a1, lc.proof.proof.left);
                 have lv = lowers_live(tys, strs, inj, h, a1, v, lc.proof.proof.left);
                 let cells = Cons(Cell(v, own), Cell::results(tys, sig, rest, vr, vr.len()));
                 have good: CellsGood(tys, h, cells) = λ c m => match m {
-                    Inl(ex) => j(sym(ex), λ x _ => (value_live(tys, h, x.v) = True) ∧ (x.own = True → Value::refers(tys, x.v) = False), ⟨lv, oo⟩),
+                    Inl(ex) => j(sym(ex), λ x _ => value_below(tys, h, x.v) = True, live_below(tys, h, v, lv)),
                     Inr(mr) => ih.good(c, mr),
+                };
+                have oo = own_ok(tys, strs, inj, h, hb, hi, r, sig.params, v, d, gd.proof.left, gd.proof.right, rc.ok, a1, lc.proof.proof.left);
+                have owns: OwnersPlain(tys, cells) = λ c m => match m {
+                    Inl(ex) => j(sym(ex), λ x _ => x.own = True → Value::refers(tys, x.v) = False, oo),
+                    Inr(mr) => ih.owns(c, mr),
                 };
                 have g2 = ih.b.grows;
                 have sb: slots_below(Cons(PSlot(r.code, ids.ids), tl.fst), tl.snd) = λ kk => (match kk as λ k2 => (s: PSlot) → (Cons(PSlot(r.code, ids.ids), tl.fst)).nth(k2) = Some(s) →
@@ -1116,10 +1230,18 @@ theorem res_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2
                     Zero => λ s e2 t m => { let lt = b1.below(t, j(sym(Option::some_inj(PSlot(r.code, ids.ids), s, e2)), λ y _ => Mem(t, y.ids), m)); omega(lt, g2) },
                     Succ(k1) => λ s e2 t m => ih.sb(k1, s, e2, t, m),
                 });
+                have fh: SlotFits(tys, strs, PSlot(r.code, ids.ids), ih.b.l2) = fits_of_is(tys, strs, inj, h, PSlot(r.code, ids.ids), Cell(v, own), ih.b.l2,
+                    sh(slot_live_of(tys, h, PSlot(r.code, ids.ids), Cell(v, own), lv)), fresh_len(tys, strs, r.code, k, ids, rc.fr));
+                have fit: SlotsFit(tys, strs, Cons(PSlot(r.code, ids.ids), tl.fst), ih.b.l2) = λ kk => (match kk as λ k2 => (s: PSlot) →
+                        (Cons(PSlot(r.code, ids.ids), tl.fst)).nth(k2) = Some(s) → SlotFits(tys, strs, s, ih.b.l2) {
+                    Zero => λ s e2 => j(Option::some_inj(PSlot(r.code, ids.ids), s, e2), λ y _ => SlotFits(tys, strs, y, ih.b.l2), fh),
+                    Succ(k1) => λ s e2 => ih.fit(k1, s, e2),
+                });
                 let out: ResOut(tys, strs, inj, h, sig, Cons(r, rest), Cons(v, vr), a1 ++ a2, l, k, Pair(Cons(PSlot(r.code, ids.ids), tl.fst), tl.snd)) = ResOut(b := b,
                     holds := j(sym(cres_step(tys, sig, r, rest, v, vr, vr.len())), λ cs _ => SlotsHold(tys, strs, inj, h, Cons(PSlot(r.code, ids.ids), tl.fst), cs, ih.b.l2), ⟨sh, ih.holds⟩),
                     good := j(sym(cres_step(tys, sig, r, rest, v, vr, vr.len())), λ cs _ => CellsGood(tys, h, cs), good),
-                    sb := sb, len := cong_fn(λ (n: Nat) => Succ(n), ih.len));
+                    owns := j(sym(cres_step(tys, sig, r, rest, v, vr, vr.len())), λ cs _ => OwnersPlain(tys, cs), owns),
+                    sb := sb, fit := fit, len := cong_fn(λ (n: Nat) => Succ(n), ih.len));
                 j(sym(rc.eq), λ q _ => ResOut(tys, strs, inj, h, sig, Cons(r, rest), Cons(v, vr), as, l, k, q),
                     j(sym(lc.proof.proof.right.right), λ q _ => ResOut(tys, strs, inj, h, sig, Cons(r, rest), Cons(v, vr), q, l, k, Pair(Cons(PSlot(r.code, ids.ids), tl.fst), tl.snd)), out))
             },
@@ -1307,6 +1429,15 @@ fn wcells(tys: Nat → Type, f: Nat → level2::Value(tys), is: List<Nat>, wv: L
     (wvals(tys, f, is, wv)).map(λ (v: level2::Value(tys)) => Cell(v, False))
 }
 
+// The written parameters' cells own nothing.
+theorem wcells_plain(tys: Nat → Type, f: Nat → level2::Value(tys), is: List<Nat>, wv: List<level2::Value(tys)>): OwnersPlain(tys, wcells(tys, f, is, wv)) {
+    λ c m o => {
+        let q = (wvals(tys, f, is, wv)).mem_map_inv(λ (v: level2::Value(tys)) => Cell(v, False), c, m);
+        let e1: (False = c.own) = cong_fn(λ (x: Cell(tys)) => x.own, q.proof.right);
+        absurd(trans(e1, o))
+    }
+}
+
 fn word_slot(s: PSlot) → Bool { s.code.word_size().is_some() }
 
 record WrOut(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), ww: Pair<List<PSlot>, Nat>, cells: List<Cell(tys)>, as: List<x86_64_call_contract::Value>,
@@ -1315,6 +1446,7 @@ record WrOut(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::He
     holds: SlotsHold(tys, strs, inj, h, ww.fst, cells, b.l2),
     good: CellsGood(tys, h, cells),
     sb: slots_below(ww.fst, ww.snd),
+    fit: SlotsFit(tys, strs, ww.fst, b.l2),
     len: ww.fst.len() = is_len,
 }
 
@@ -1379,6 +1511,7 @@ record WrCx(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Hea
     hs: SlotsHold(tys, strs, inj, h, e.vars, en.args ++ en.locs.rev(), l0),
     good: CellsGood(tys, h, en.args ++ en.locs.rev()),
     below: slots_below(e.vars, next),
+    fits: EnvFits(tys, strs, e, l0),
     passed: List<Typed>,
     ca: e.call_args(ps, xs) = Some(passed),
     kinds: (i: Nat) → (p: Param) → (x: Var) → ps.nth(i) = Some(p) → xs.nth(i) = Some(x) → ArgKind(tys, p, (REnv::get(tys, en, x)).v),
@@ -1405,7 +1538,7 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
             Cons(_, _) => λ k ww l ag nk e1 f => false_elim(f),
             Nil => λ k ww l ag nk e1 _ as lw => j(Option::some_inj(Pair(List::Nil<PSlot>, k), ww, e1), λ q _ => WrOut(tys, strs, inj2, h2, q, Nil, as, l, k, 0),
                 j(Option::some_inj(Nil, as, lw), λ q _ => WrOut(tys, strs, inj2, h2, Pair(List::Nil<PSlot>, k), Nil, q, l, k, 0),
-                    WrOut(b := bound_nil(l, k), holds := trivial, good := λ c m => false_elim(m), sb := λ kk s e2 => absurd(e2), len := refl))),
+                    WrOut(b := bound_nil(l, k), holds := trivial, good := λ c m => false_elim(m), sb := λ kk s e2 => absurd(e2), fit := λ kk s e2 => absurd(e2), len := refl))),
         }),
         Cons(i, ir) => λ wv => (match wv as λ w2 => (k: Nat) → (ww: Pair<List<PSlot>, Nat>) → (l: Locals) → Locals::Agree(l0, l, next) → next <= k →
                 e.written_slots(ps, xs, Cons(i, ir), k) = Some(ww) → CodesAre(tys, strs, h2, w2, Cons(code_at(ps, i), ir.map(λ (i2: Nat) => code_at(ps, i2)))) →
@@ -1458,7 +1591,7 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
                         have lv = lowers_live(tys, strs, inj2, h2, a1, w, lc.proof.proof.left);
                         let cells = Cons(Cell(w, False), wcells(tys, f, ir, wr));
                         have good: CellsGood(tys, h2, cells) = λ c m => match m {
-                            Inl(ex) => j(sym(ex), λ y _ => (value_live(tys, h2, y.v) = True) ∧ (y.own = True → Value::refers(tys, y.v) = False), ⟨lv, λ no => absurd(no)⟩),
+                            Inl(ex) => j(sym(ex), λ y _ => value_below(tys, h2, y.v) = True, live_below(tys, h2, w, lv)),
                             Inr(mr) => ih.good(c, mr),
                         };
                         have g2 = ih.b.grows;
@@ -1467,8 +1600,15 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
                             Zero => λ s e2 t m => { let lt = one_below(k, t, j(sym(Option::some_inj(slot, s, e2)), λ y _ => Mem(t, y.ids), m)); omega(lt, g2) },
                             Succ(k1) => λ s e2 t m => ih.sb(k1, s, e2, t, m),
                         });
+                        have fh: SlotFits(tys, strs, slot, ih.b.l2) = fits_of_is(tys, strs, inj2, h2, slot, Cell(w, False), ih.b.l2,
+                            sh(slot_live_of(tys, h2, slot, Cell(w, False), lv)), sym(bs_code_len_word(tys, strs, p.code, sz, ws)));
+                        have fit: SlotsFit(tys, strs, Cons(slot, w2.fst), ih.b.l2) = λ kk => (match kk as λ k2 => (s: PSlot) → (Cons(slot, w2.fst)).nth(k2) = Some(s) →
+                                SlotFits(tys, strs, s, ih.b.l2) {
+                            Zero => λ s e2 => j(Option::some_inj(slot, s, e2), λ y _ => SlotFits(tys, strs, y, ih.b.l2), fh),
+                            Succ(k1) => λ s e2 => ih.fit(k1, s, e2),
+                        });
                         let out: WrOut(tys, strs, inj2, h2, Pair(Cons(slot, w2.fst), w2.snd), cells, a1 ++ a2, l, k, Succ(ir.len())) =
-                            WrOut(b := bb, holds := ⟨sh, ih.holds⟩, good := good, sb := sb, len := cong_fn(λ (q: Nat) => Succ(q), ih.len));
+                            WrOut(b := bb, holds := ⟨sh, ih.holds⟩, good := good, sb := sb, fit := fit, len := cong_fn(λ (q: Nat) => Succ(q), ih.len));
                         have ce: (cells = wcells(tys, f, Cons(i, ir), Cons(w, wr))) = cong_fn(λ (y: level2::Value(tys)) => Cons(Cell(y, False), wcells(tys, f, ir, wr)), sym(bw));
                         j(sym(aw.proof.right), λ q _ => WrOut(tys, strs, inj2, h2, q, wcells(tys, f, Cons(i, ir), Cons(w, wr)), as, l, k, Succ(ir.len())),
                             j(sym(lc.proof.proof.right.right), λ q _ => WrOut(tys, strs, inj2, h2, Pair(Cons(slot, w2.fst), w2.snd), wcells(tys, f, Cons(i, ir), Cons(w, wr)), q, l, k, Succ(ir.len())),
@@ -1495,11 +1635,11 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
                         have sbs: ((t: Typed) → Mem(t, s.ids) → t.id < next) = λ t m => cx.below(gs.lv, s, gs.at, t, m);
                         have ag2: Locals::Agree(l0, ih.b.l2, next) = Locals::agree_trans(l0, l, ih.b.l2, next, ag, agree_weaken(l, ih.b.l2, next, k, ih.b.agree, nk));
                         have sh: SlotHolds(tys, strs, inj2, h2, s, Cell(cvx.v, False), ih.b.l2) = recell(tys, strs, inj2, h2, s, cvx, False, ih.b.l2,
-                            hold_agree1(tys, strs, inj2, h2, s, cvx, l0, ih.b.l2, next, ag2, sbs, hold_evolve(tys, strs, inj, h, inj2, h2, cx.ev, s, cvx, l0, gs.holds)));
-                        have lv = live_fwd(tys, strs, inj, h, inj2, h2, cx.ev, cvx.v, (cx.good(cvx, gs.mem)).left);
+                            hold_agree1(tys, strs, inj2, h2, s, cvx, l0, ih.b.l2, next, ag2, sbs, hold_evolve(tys, strs, inj, h, inj2, h2, cx.ev, s, cvx, l0, cx.good(cvx, gs.mem), gs.holds)));
+                        have lv = below_grows(tys, h, h2, cx.ev.grows, cvx.v, cx.good(cvx, gs.mem));
                         let cells = Cons(Cell(cvx.v, False), wcells(tys, f, ir, wr));
                         have good: CellsGood(tys, h2, cells) = λ c m => match m {
-                            Inl(ex) => j(sym(ex), λ y _ => (value_live(tys, h2, y.v) = True) ∧ (y.own = True → Value::refers(tys, y.v) = False), ⟨lv, λ no => absurd(no)⟩),
+                            Inl(ex) => j(sym(ex), λ y _ => value_below(tys, h2, y.v) = True, lv),
                             Inr(mr) => ih.good(c, mr),
                         };
                         have g2 = ih.b.grows;
@@ -1508,9 +1648,17 @@ theorem wr_bind(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
                             Zero => λ s3 e2 t m => { let lt = sbs(t, j(sym(Option::some_inj(s, s3, e2)), λ y _ => Mem(t, y.ids), m)); omega(lt, nk, g2) },
                             Succ(k1) => λ s3 e2 t m => ih.sb(k1, s3, e2, t, m),
                         });
+                        have f0 = cx.fits(gs.lv, s, gs.at);
+                        have fh: SlotFits(tys, strs, s, ih.b.l2) =
+                            ⟨trans(cong_fn(λ (o: Option<List<x86_64_call_contract::Value>>) => o.is_some(), read_values_agree(l0, ih.b.l2, next, ag2, s.ids, sbs)), f0.left), f0.right⟩;
+                        have fit: SlotsFit(tys, strs, Cons(s, w2.fst), ih.b.l2) = λ kk => (match kk as λ k2 => (s3: PSlot) → (Cons(s, w2.fst)).nth(k2) = Some(s3) →
+                                SlotFits(tys, strs, s3, ih.b.l2) {
+                            Zero => λ s3 e2 => j(Option::some_inj(s, s3, e2), λ y _ => SlotFits(tys, strs, y, ih.b.l2), fh),
+                            Succ(k1) => λ s3 e2 => ih.fit(k1, s3, e2),
+                        });
                         let out: WrOut(tys, strs, inj2, h2, Pair(Cons(s, w2.fst), w2.snd), cells, as, l, k, Succ(ir.len())) =
                             WrOut(b := bound_ids(PSlot::ids_of(w2.fst.filter(λ (s2: PSlot) => s2.code.word_size().is_some())),
-                                PSlot::ids_of((Cons(s, w2.fst)).filter(λ (s2: PSlot) => s2.code.word_size().is_some())), as, l, k, w2.snd, cong_fn(λ (q: List<PSlot>) => PSlot::ids_of(q), sym(fle)), ih.b), holds := ⟨sh, ih.holds⟩, good := good, sb := sb, len := cong_fn(λ (q: Nat) => Succ(q), ih.len));
+                                PSlot::ids_of((Cons(s, w2.fst)).filter(λ (s2: PSlot) => s2.code.word_size().is_some())), as, l, k, w2.snd, cong_fn(λ (q: List<PSlot>) => PSlot::ids_of(q), sym(fle)), ih.b), holds := ⟨sh, ih.holds⟩, good := good, sb := sb, fit := fit, len := cong_fn(λ (q: Nat) => Succ(q), ih.len));
                         have ce: (cells = wcells(tys, f, Cons(i, ir), Cons(w, wr))) = cong_fn(λ (y: level2::Value(tys)) => Cons(Cell(y, False), wcells(tys, f, ir, wr)), sym(bw));
                         j(sym(asq.proof.right.proof.right), λ q _ => WrOut(tys, strs, inj2, h2, q, wcells(tys, f, Cons(i, ir), Cons(w, wr)), as, l, k, Succ(ir.len())),
                             j(ce, λ q _ => WrOut(tys, strs, inj2, h2, Pair(Cons(s, w2.fst), w2.snd), q, as, l, k, Succ(ir.len())), out))
@@ -1636,6 +1784,18 @@ theorem below_append(xs: List<PSlot>): (ys: List<PSlot>) → (n: Nat) → slots_
     }
 }
 
+theorem fit_append(tys: Nat → Type, strs: Strs(tys), l: Locals, xs: List<PSlot>): (ys: List<PSlot>) → SlotsFit(tys, strs, xs, l) → SlotsFit(tys, strs, ys, l) →
+    SlotsFit(tys, strs, xs ++ ys, l)
+{
+    match xs {
+        Nil => λ ys fx fy => fy,
+        Cons(x, xr) => λ ys fx fy kk => (match kk as λ k2 => (s: PSlot) → (Cons(x, xr ++ ys)).nth(k2) = Some(s) → SlotFits(tys, strs, s, l) {
+            Zero => λ s e => fx(0, s, e),
+            Succ(k1) => λ s e => fit_append(tys, strs, l, xr, ys, λ k3 s3 e3 => fx(Succ(k3), s3, e3), fy, k1, s, e),
+        }),
+    }
+}
+
 theorem below_weaken(xs: List<PSlot>, n, n2: Nat, b: slots_below(xs, n), le: n <= n2): slots_below(xs, n2) {
     λ kk s e t m => { let lt = b(kk, s, e, t, m); omega(lt, le) }
 }
@@ -1669,7 +1829,7 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
     o: SOut, act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next),
     cp: CallPlaced(tys, prim, how, (fns(g)).sig, g, xs, n, e, next, o, strs), ao: ArgsOut(tys, strs, inj, m.heap, m.env, (fns(g)).sig.params, xs, cp.passed, c.locals),
     a: level2::Answer(tys), a2: x86_64_call_contract::Answer, cr: calls(g, ao.args, c.memory, m.io) = x86_64_call_contract::Done(a2),
-    ar: AnswerRel(tys, strs, (fns(g)).sig, inj, m.heap, a, a2)):
+    ar: AnswerRel(tys, strs, blocks, (fns(g)).sig, inj, m.heap, a, a2)):
     Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => CallRan(calls, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), c, c2) ∧
         StepTo(tys, strs, blocks, act, inj, m, c, next, e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd, inj2,
             Mach(a.heap, REnv::push_all(tys, m.env, Cell::results(tys, (fns(g)).sig, (fns(g)).sig.results, Value::slots(tys, (fns(g)).sig, vals_of(tys, m.env, xs), a.results), n)), a.io), c2)))
@@ -1694,7 +1854,7 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
     let as2 = ls.proof.witness;
     let ro = res_bind(tys, strs, inj2, h2, a2.heap, ar.injects, sig, sig.results, res.take(rn), next, cp.rs, cp.rsl, cR, as1, ls.proof.proof.left, c.locals);
     let cx: WrCx(tys, strs, inj, m.heap, inj2, h2, e, m.env, c.locals, next, sig.params, xs) = WrCx(hb2 := a2.heap, hi2 := ar.injects, ev := ar.evolves, na := rel.na,
-        hs := rel.holds, good := rel.good, below := rel.below, passed := cp.passed, ca := cp.ca, kinds := ao.kinds);
+        hs := rel.holds, good := rel.good, below := rel.below, fits := rel.fits, passed := cp.passed, ca := cp.ca, kinds := ao.kinds);
     let wo = wr_bind(tys, strs, inj, m.heap, inj2, h2, e, m.env, c.locals, next, sig.params, xs, cx, sig.written(), res.drop(rn), cp.rs.snd, cp.ws, ro.b.l2,
         ro.b.agree, ro.b.grows, cp.wsl, cW, as2, ls.proof.proof.right.left);
     let bb = bound_append(PSlot::ids_of(cp.rs.fst), PSlot::ids_of(cp.ws.fst.filter(λ (s: PSlot) => s.code.word_size().is_some())), as1, as2, c.locals, next, cp.rs.snd, cp.ws.snd,
@@ -1717,7 +1877,7 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
     have call_cells: (en2.args ++ en2.locs.rev() = old ++ (cellsR ++ cellsW)) = trans(rp.right, cong_fn(λ (t: List<Cell(tys)>) => old ++ t, nc));
     have pe = penv_push_all(cp.rs.fst ++ cp.ws.fst, e);
     let held = holds_append(tys, strs, inj2, h2, l2, e.vars, old,
-        holds_moved(tys, strs, inj, m.heap, inj2, h2, ar.evolves, c.locals, l2, next, bb.agree, e.vars, rel.below, old, rel.holds),
+        holds_moved(tys, strs, inj, m.heap, inj2, h2, ar.evolves, c.locals, l2, next, bb.agree, e.vars, rel.below, old, rel.good, rel.holds),
         cp.rs.fst ++ cp.ws.fst, cellsR ++ cellsW,
         holds_append(tys, strs, inj2, h2, l2, cp.rs.fst, cellsR, holds_agree(tys, strs, inj2, h2, ro.b.l2, l2, cp.rs.snd, wo.b.agree, cp.rs.fst, ro.sb, cellsR, ro.holds),
             cp.ws.fst, cellsW, wo.holds));
@@ -1727,10 +1887,17 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
     have good: CellsGood(tys, h2, en2.args ++ en2.locs.rev()) = j(sym(call_cells), λ q _ => CellsGood(tys, h2, q),
         good_append(tys, h2, old, cellsR ++ cellsW, good_evolve(tys, strs, inj, m.heap, inj2, h2, ar.evolves, old, rel.good), good_append(tys, h2, cellsR, cellsW, ro.good, wo.good)));
     have na: ((e.push_all(cp.rs.fst ++ cp.ws.fst)).na = en2.args.len()) = trans(cong_fn(λ (q: PEnv) => q.na, pe), trans(rel.na, cong_fn(λ (t: List<Cell(tys)>) => t.len(), sym(rp.left))));
+    // A block live after the call was live before, or the callee made it
+    // (`AnswerRel.made`).
     have writes: ActWrites(tys, inj2, blocks, act, h2) = λ b ss may o2 ob => {
-        have lv: ((level2::Heap::obj(tys, m.heap, b)).is_some() = True) = trans(sym(ar.evolves.live(b)), cong_fn(λ (z: Option<Obj(tys)>) => z.is_some(), ob));
-        let q = some_of_is_some(level2::Heap::obj(tys, m.heap, b), lv);
-        trans(cong_fn(λ (y: Nat) => blocks.written(y), ar.evolves.kept(b, q.witness, q.proof)), rel.writes(b, ss, may, q.witness, q.proof))
+        have l2: ((level2::Heap::obj(tys, h2, b)).is_some() = True) = cong_fn(λ (z: Option<Obj(tys)>) => z.is_some(), ob);
+        match ar.evolves.live(b, l2) {
+            Inl(lv) => {
+                let q = some_of_is_some(level2::Heap::obj(tys, m.heap, b), lv);
+                trans(cong_fn(λ (y: Nat) => blocks.written(y), ar.evolves.kept(b, q.witness, q.proof, l2)), rel.writes(b, ss, may, q.witness, q.proof))
+            },
+            Inr(past) => ar.made(b, o2, ob, past),
+        }
     };
     have g1 = bb.grows;
     have g3 = wo.b.grows;
@@ -1738,10 +1905,26 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
         below_append(cp.rs.fst, cp.ws.fst, cp.ws.snd, below_weaken(cp.rs.fst, cp.rs.snd, cp.ws.snd, ro.sb, g3), wo.sb));
     let bel2: (PEnv(e.na, e.vars ++ (cp.rs.fst ++ cp.ws.fst))).Below(cp.ws.snd) = bel;
     have below: (e.push_all(cp.rs.fst ++ cp.ws.fst)).Below(cp.ws.snd) = j(sym(pe), λ q _ => q.Below(cp.ws.snd), bel2);
+    // The callee kills only what it made: every block older than the
+    // activation stays live (`AnswerRel.stays`), so every argument does.
+    have b0 = rel.base;
+    have stays: Stays(tys, act.h0, m.heap, h2) = stays_lower(tys, act.h0, m.heap.len(), b0, m.heap, h2, ar.stays);
+    have gr = ar.evolves.grows;
+    have base: (act.h0 <= h2.len()) = omega(b0, gr);
+    have args: ArgsOld(tys, act.h0, h2, en2.args) = j(sym(rp.left), λ q _ => ArgsOld(tys, act.h0, h2, q), args_stay(tys, act.h0, m.heap, h2, stays, m.env.args, rel.args));
+    have owners: OwnersNew(tys, act.h0, en2.args ++ en2.locs.rev()) = j(sym(call_cells), λ q _ => OwnersNew(tys, act.h0, q),
+        owners_new_append(tys, act.h0, old, cellsR ++ cellsW, rel.owners,
+            owners_plain(tys, act.h0, cellsR ++ cellsW, owners_plain_append(tys, cellsR, cellsW, ro.owns, wcells_plain(tys, fv(tys, m.env, xs), sig.written(), res.drop(rn))))));
+    // Every slot fits: the old ones kept, the new ones bound.
+    let fl: SlotsFit(tys, strs, e.vars ++ (cp.rs.fst ++ cp.ws.fst), l2) = fit_append(tys, strs, l2, e.vars, cp.rs.fst ++ cp.ws.fst,
+        fits_agree(tys, strs, e, c.locals, l2, next, bb.agree, rel.below, rel.fits),
+        fit_append(tys, strs, l2, cp.rs.fst, cp.ws.fst, slots_fit_agree(tys, strs, cp.rs.fst, ro.b.l2, l2, cp.rs.snd, wo.b.agree, ro.sb, ro.fit), wo.fit));
+    let fl2: EnvFits(tys, strs, PEnv(e.na, e.vars ++ (cp.rs.fst ++ cp.ws.fst)), l2) = fl;
+    have fits: EnvFits(tys, strs, e.push_all(cp.rs.fst ++ cp.ws.fst), l2) = j(sym(pe), λ q _ => EnvFits(tys, strs, q, l2), fl2);
     let m2 = Mach(a.heap, en2, a.io);
     let rel2: StageRel(tys, strs, inj2, blocks, act, e.push_all(cp.rs.fst ++ cp.ws.fst), m2, c2, cp.ws.snd) = StageRel(injects := ar.injects, na := na, holds := holds,
-        io := ar.io, writes := writes, below := below, good := good);
-    Exists(c2, Exists(inj2, ⟨cran, StepTo(rel := rel2, agree := bb.agree, evolves := ar.evolves, grows := g1)⟩))
+        io := ar.io, writes := writes, below := below, good := good, base := base, args := args, owners := owners, fits := fits);
+    Exists(c2, Exists(inj2, ⟨cran, StepTo(rel := rel2, agree := bb.agree, evolves := ar.evolves, grows := g1, stays := stays)⟩))
 }
 
 // Level 2's call, after its arguments are lent, and after the callee ran.
@@ -1785,13 +1968,15 @@ theorem call_out(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Na
     CallOut(tys, strs, fns, call, calls, blocks, g, xs, n, act, inj, m, c, next, g, cp.passed, PSlot::returned(cp.rs.fst, cp.ws.fst), e.push_all(cp.rs.fst ++ cp.ws.fst), cp.ws.snd)
 {
         let sig = (fns(g)).sig;
-        let ao = args_rel(tys, strs, inj, m.heap, c.memory, rel.injects, e, m.env, c.locals, rel.na, rel.holds, rel.good, sig.params, xs, cp.passed, cp.ca);
         let vals = vals_of(tys, m.env, xs);
         let lend = Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs));
         have run_is: ((k: Mach(tys) → level2::Ran(tys)) → (Stmt::Call(g, xs, n)).run(tys, strs, fns, call, act, m, k) = call_k(tys, sig, call, g, n, m, k, lend)) = λ k => refl;
 match el: Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs)) {
             None => Inl(Exists(level2::Stuck, ⟨λ k => trans(run_is(k), cong_fn(λ (z: Option<List<level2::Value(tys)>>) => call_k(tys, sig, call, g, n, m, k, z), el)), refl⟩)),
             Some(vs) => {
+                have lvs: ((x: Var) → Mem(x, xs) → value_live(tys, m.heap, (REnv::get(tys, m.env, x)).v) = True) = λ x mx =>
+                    lend_live(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs), vs, el, REnv::get(tys, m.env, x), xs.mem_map(x, λ (y: Var) => REnv::get(tys, m.env, y), mx));
+                let ao = args_rel(tys, strs, inj, m.heap, c.memory, rel.injects, e, m.env, c.locals, rel.na, rel.holds, sig.params, xs, lvs, cp.passed, cp.ca);
                 have li = lend_inv(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env, xs), vals, vs, ao.pass, el);
                 have rk: ((k: Mach(tys) → level2::Ran(tys)) → (Stmt::Call(g, xs, n)).run(tys, strs, fns, call, act, m, k) = call_k2(tys, sig, n, m, k, vs, call(g, vs, m.heap, m.io))) =
                     λ k => trans(run_is(k), cong_fn(λ (z: Option<List<level2::Value(tys)>>) => call_k(tys, sig, call, g, n, m, k, z), el));
