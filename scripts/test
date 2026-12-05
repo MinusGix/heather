@@ -139,10 +139,10 @@ elif [[ "${1:-}" == --pr ]]; then
   # check: the native library and the machine/OS models it is proved over,
   # write-elf (`crates/cli/src/native.rs` and the module under it), the
   # ownership pipeline `compile-owned` drives (lib/lang/ownership/,
-  # `crates/cli/src/owned*`, examples/owned-native/), the
-  # kernel, or the gates themselves. No merge base with
-  # origin/master (a checkout without it) means run them.
-  native_paths='^(lib/native/|lib/_tests/native/|lib/std/machine/|lib/std/os/|lib/lang/ownership/|crates/cli/src/native(/|\.rs$)|crates/cli/src/owned|crates/cli/tests/native|crates/linked/|crates/kernel/src/|crates/kernel-lib/|examples/owned-native/)'
+  # `crates/cli/src/owned*`, examples/owned-native/), `lift-obj`
+  # (`crates/cli/src/lift_obj.rs`), the kernel, or the gates themselves.
+  # No merge base with origin/master (a checkout without it) means run them.
+  native_paths='^(lib/native/|lib/_tests/native/|lib/std/machine/|lib/std/os/|lib/lang/ownership/|crates/cli/src/native(/|\.rs$)|crates/cli/src/owned|crates/cli/src/lift_obj|crates/cli/tests/native|crates/linked/|crates/kernel/src/|crates/kernel-lib/|examples/owned-native/)'
   native_smoke=compiled_yes_runs_as_gnu_yes
   # Unfiltered, the lane also runs only the test files the diff can affect
   # (scripts/affected-targets.mjs, after the build below: Cargo's dep-info
