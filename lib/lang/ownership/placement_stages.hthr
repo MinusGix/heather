@@ -266,7 +266,7 @@ theorem rel_push(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: B
     let held = holds_agree(tys, strs, inj, m.heap, c.locals, l2, next, ag, e.vars, rel.below, cs, rel.holds);
     let held2 = holds_snoc(tys, strs, inj, m.heap, l2, e.vars, cs, held, s, cell, sh);
     StageRel(
-        injects := rel.injects,
+        injects := rel.injects, room := rel.room,
         na := rel.na,
         holds := j(sym(push_cells(tys, m, cell)), λ x _ => SlotsHold(tys, strs, inj, m.heap, e.vars ++ [s], x, l2), held2),
         io := rel.io,
@@ -499,6 +499,7 @@ theorem step_kill(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: 
     StepTo(
         rel := StageRel(
             injects := injects_kill(tys, strs, inj, m.heap, c.memory, rel.injects, b),
+            room := rel.room,
             na := rel.na,
             holds := slots_kill(tys, strs, inj, m.heap, c.memory, rel.injects, b, c.locals, e.vars, m.env.args ++ m.env.locs.rev(), rel.holds),
             io := rel.io,

@@ -1922,7 +1922,7 @@ theorem done_goal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: N
     let fl2: EnvFits(tys, strs, PEnv(e.na, e.vars ++ (cp.rs.fst ++ cp.ws.fst)), l2) = fl;
     have fits: EnvFits(tys, strs, e.push_all(cp.rs.fst ++ cp.ws.fst), l2) = j(sym(pe), λ q _ => EnvFits(tys, strs, q, l2), fl2);
     let m2 = Mach(a.heap, en2, a.io);
-    let rel2: StageRel(tys, strs, inj2, blocks, act, e.push_all(cp.rs.fst ++ cp.ws.fst), m2, c2, cp.ws.snd) = StageRel(injects := ar.injects, na := na, holds := holds,
+    let rel2: StageRel(tys, strs, inj2, blocks, act, e.push_all(cp.rs.fst ++ cp.ws.fst), m2, c2, cp.ws.snd) = StageRel(injects := ar.injects, room := ar.room, na := na, holds := holds,
         io := ar.io, writes := writes, below := below, good := good, base := base, args := args, owners := owners, fits := fits);
     Exists(c2, Exists(inj2, ⟨cran, StepTo(rel := rel2, agree := bb.agree, evolves := ar.evolves, grows := g1, stays := stays)⟩))
 }
@@ -1983,7 +1983,7 @@ match el: Cell::lend_all(tys, strs, act, m.heap, sig.params, cells_of(tys, m.env
                 match ec: call(g, vs, m.heap, m.io) {
                     Done(a) => {
                         have ec2: (call(g, vals, m.heap, m.io) = level2::Done(a)) = j(li.left, λ v _ => call(g, v, m.heap, m.io) = level2::Done(a), ec);
-                        let clr = cl(vals, m.heap, m.io, inj, c.memory, ao.args, rel.injects, ao.lowers,
+                        let clr = cl(vals, m.heap, m.io, inj, c.memory, ao.args, rel.injects, rel.room, ao.lowers,
                             args_fit(tys, strs, inj, m.heap, c.memory, rel.injects, m.env, sig.params, xs, cp.passed, c.locals, ao),
                             writes_lent(tys, strs, inj, blocks, act, m.heap, c.memory, rel.injects, m.env, sig.params, xs, cp.passed, c.locals, ao, li.right, rel.writes),
                             ao.ds, ao.read_all, ao.coded, a, ec2);

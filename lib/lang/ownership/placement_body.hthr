@@ -2309,19 +2309,19 @@ theorem bs_end_compose(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
             let re = r.right;
             Inl(⟨ee(r.left), RetEnd(rs := re.rs, en := re.en, vals := re.vals, sat := re.sat, inj2 := re.inj2,
                 evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, re.inj2, a.heap, ev, re.evolves), stays := stays_trans(tys, act.h0, h0, h2, a.heap, st, re.stays),
-                writes := re.writes, injects := re.injects, io := re.io, coded := re.coded, out := re.out, shape := re.shape)⟩)
+                writes := re.writes, injects := re.injects, room := re.room, io := re.io, coded := re.coded, out := re.out, shape := re.shape)⟩)
         },
         Inr(o) => match o {
             Inl(r) => {
                 let je = r.right;
                 Inr(Inl(⟨ee(r.left), JumpEnd(vs := je.vs, hj := je.hj, ioj := je.ioj, a1 := je.a1, called := je.called, answer := je.answer, inj2 := je.inj2,
                     evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, je.inj2, je.hj, ev, je.evolves), stays := stays_trans(tys, act.h0, h0, h2, je.hj, st, je.stays),
-                    act_writes := je.act_writes, injects := je.injects, io := je.io, fits := je.fits, writes := je.writes,
+                    act_writes := je.act_writes, injects := je.injects, room := je.room, io := je.io, fits := je.fits, writes := je.writes,
                     ds := je.ds, read_all := je.read_all, coded := je.coded, out := je.out)⟩))
             },
             Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2,
                 evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, ye.inj2, ye.mend.heap, ev, ye.evolves), stays := stays_trans(tys, act.h0, h0, h2, ye.mend.heap, st, ye.stays),
-                injects := ye.injects, io := ye.io, writes := ye.writes,
+                injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
                 outs := ye.outs, shared := ye.shared, holds := ye.holds, good := ye.good, owners := ye.owners, fits := ye.fits, below := ye.below,
                 agree := λ t lt nm => trans(ye.agree(t, omega(lt, le), nm), ag(t, lt))))),
         },
@@ -2489,7 +2489,7 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
             let re: RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a0, c2) = RetEnd(
                 rs := rs, en := m.env, vals := List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v), sat := rsat, inj2 := inj,
                 evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), writes := rel.writes,
-                injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects),
+                injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects), room := j(sym(mem_eq), λ z _ => RoomPast(blocks, z), rel.room),
                 io := trans(io_eq, rel.io),
                 coded := trans(bs_get_all(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, lr), cong_fn(λ (z: List<Shape>) => Some(z), codes)),
                 out := bs_retout(tys, strs, sig, tail, inj, m.heap, vs, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals, c2.locals, vals, cur, rv, rc, p.right.right.right),
@@ -2909,7 +2909,7 @@ theorem bs_jump_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
             let je: JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2) = JumpEnd(
                 vs := jr.vs, hj := m.heap, ioj := m.io, a1 := jr.a1, called := jr.called, answer := jr.answer, inj2 := inj,
                 evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), act_writes := rel.writes,
-                injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects),
+                injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects), room := j(sym(mem_eq), λ z _ => RoomPast(blocks, z), rel.room),
                 io := trans(io_eq, rel.io), fits := fits, writes := writes, ds := ds, read_all := read_all, coded := coded,
                 out := bs_jump_out(tys, strs, tail, inj, m.heap, jr.vs, c.locals, c2.locals, vals, rv, p.right.right.right));
             Exists(c2, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), Inr(Inl(⟨refl, je⟩))⟩)
@@ -3298,7 +3298,7 @@ theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
                 let c2 = Config(lc.l2, c.memory, c.io);
                 let ye: YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, Cons(JShare(env, Some(ts)), outer), sh.snd.snd, a, c2) = YieldEnd(
                     cs := cs, mend := m, ran := trans(fr(cs, m), ran), inj2 := inj, evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap),
-                    injects := rel.injects, io := rel.io, writes := rel.writes, outs := ts, shared := refl,
+                    injects := rel.injects, room := rel.room, io := rel.io, writes := rel.writes, outs := ts, shared := refl,
                     holds := bs_holds_copied(tys, strs, inj, m.heap, c.locals, lc.l2, next, ss, ts, cs, go.holds, fits_ss, so.codes, si.shaped, cp, lc.reads),
                     good := go.good, owners := λ cl mc => rel.owners(cl, go.mem(cl, mc)),
                     fits := bs_fit_of_reads(tys, strs, lc.l2, ts, j(sym(lc.reads), λ o _ => o.is_some() = True, rdss), si.shaped),
@@ -3328,7 +3328,7 @@ theorem bs_end_reframe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
         Inl(r) => Inl(r),
         Inr(o) => match o {
             Inl(r) => Inr(Inl(r)),
-            Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, injects := ye.injects, io := ye.io, writes := ye.writes,
+            Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
                 outs := ye.outs, shared := eq(ye.outs, ye.shared), holds := ye.holds, good := ye.good, stays := ye.stays, owners := ye.owners, fits := ye.fits,
                 below := λ k s g t m => { let q = ye.below(k, s, g, t, m); omega(q, le) }, agree := ye.agree))),
         },
@@ -3364,7 +3364,7 @@ theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                 let ran2: (run::Body::run(rest, tys, strs, fns, call, act, me, m2, place_ret0(tys), yld2) = level2::Done(a)) = trans(sym(p.left(cs, m)), ran);
                 have ss_in: ((s: PSlot) → Mem(s, ss) → Exists<Nat>(λ k => e.vars.nth(k) = Some(s))) = go.slots;
                 let rel2: StageRel(tys, strs, inj, blocks, act, e2, m2, c, next) = StageRel(
-                    injects := rel.injects,
+                    injects := rel.injects, room := rel.room,
                     na := trans(bs_penv_push_all_na(ss, env), trans(er.na, sym(cong_fn(λ (z: List<Cell(tys)>) => z.len(), bs_renv_push_all_args(tys, cs, en))))),
                     holds := j(sym(bs_renv_cells(tys, en, cs)), λ z _ => SlotsHold(tys, strs, inj, m.heap, e2.vars, z, c.locals),
                         j(sym(bs_penv_push_all(ss, env)), λ z _ => SlotsHold(tys, strs, inj, m.heap, z, (en.args ++ en.locs.rev()) ++ cs, c.locals),
@@ -3525,7 +3525,7 @@ theorem bs_branch_run(blocks: Blocks, calls: Calls(), fb, next: Nat, is: List<In
 theorem bs_rel_mono(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, n, n2: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, n), le: n <= n2): StageRel(tys, strs, inj, blocks, act, e, m, c, n2)
 {
-    StageRel(injects := rel.injects, na := rel.na, holds := rel.holds, io := rel.io, writes := rel.writes, below := bs_below_mono(e, n, n2, rel.below, le), good := rel.good,
+    StageRel(injects := rel.injects, room := rel.room, na := rel.na, holds := rel.holds, io := rel.io, writes := rel.writes, below := bs_below_mono(e, n, n2, rel.below, le), good := rel.good,
         base := rel.base, args := rel.args, owners := rel.owners, fits := rel.fits)
 }
 
@@ -3759,6 +3759,7 @@ record ShArm(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, after
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, mend.heap),
     stays: Stays(tys, act.h0, h0, mend.heap),
     injects: HeapInjects(tys, strs, inj2, mend.heap, c2.memory),
+    room: RoomPast(blocks, c2.memory),
     io: c2.io = mend.io,
     writes: ActWrites(tys, inj2, blocks, act, mend.heap),
     holds: SlotsHold(tys, strs, inj2, mend.heap, outs, cs, c2.locals),
@@ -3774,7 +3775,7 @@ theorem bs_sharm_of(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act
     ShArm(tys, strs, blocks, act, after, inj, h0, l0, next, outs, a, c2)
 {
     let same: (ye.outs = outs) = fo_outs(ye.outs, ye.shared);
-    ShArm(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, stays := ye.stays, injects := ye.injects, io := ye.io, writes := ye.writes,
+    ShArm(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, stays := ye.stays, injects := ye.injects, room := ye.room, io := ye.io, writes := ye.writes,
         holds := j(same, λ z _ => SlotsHold(tys, strs, ye.inj2, ye.mend.heap, z, ye.cs, c2.locals), ye.holds), good := ye.good, owners := ye.owners,
         fits := j(same, λ z _ => SlotsFit(tys, strs, z, c2.locals), ye.fits),
         agree := λ t lt => trans(ye.agree(t, omega(lt, le), λ mt => {
@@ -3825,7 +3826,7 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
     let inj3 = sa.inj2;
     let cells = m.env.args ++ m.env.locs.rev();
     let rel3: StageRel(tys, strs, inj3, blocks, act, e3, m3, c3, nn) = StageRel(
-        injects := sa.injects,
+        injects := sa.injects, room := sa.room,
         na := trans(bs_penv_push_all_na(outs, e), trans(rel.na, sym(cong_fn(λ (z: List<Cell(tys)>) => z.len(), bs_renv_push_all_args(tys, sa.cs, m.env))))),
         holds := j(sym(bs_renv_cells(tys, m.env, sa.cs)), λ z _ => SlotsHold(tys, strs, inj3, sa.mend.heap, e3.vars, z, c3.locals),
             j(sym(bs_penv_push_all(outs, e)), λ z _ => SlotsHold(tys, strs, inj3, sa.mend.heap, z, cells ++ sa.cs, c3.locals),

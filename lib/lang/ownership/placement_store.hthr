@@ -182,7 +182,7 @@ theorem rebind_rel(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
     let si = sh(slot_live_of(tys, m.heap, sv, cell, live));
     let fsv = fits_of_is(tys, strs, inj, m.heap, sv, cell, c.locals, si, bs_slot_len(tys, strs, inj, m.heap, c.memory, rel.injects, sv, cell, c.locals, si));
     StageRel(
-        injects := rel.injects,
+        injects := rel.injects, room := rel.room,
         na := trans(rel.na, sym(sc.left)),
         holds := j(sym(sc.right), λ q _ => SlotsHold(tys, strs, inj, m.heap, e.vars.update(l, λ _ => sv), q, c.locals), held),
         io := rel.io,
@@ -439,6 +439,7 @@ theorem write_cons_goal(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, st
                         let sty = stays_store(tys, act.h0, m.heap, rf.b, o, pr.obj, nw);
                         let rel2: StageRel(tys, strs, inj, blocks, act, e, m2, c2, at.next) = StageRel(
                             injects := inj3,
+                            room := room_placed(blocks, c.memory, x86_64_memory_contract::Loc(inj(rf.b), wa.off), Piece::plain(ys), rel.room),
                             na := rel.na,
                             holds := holds_evolves(tys, strs, inj, m.heap, run::Heap::store(tys, m.heap, rf.b, nw), ev, c1.locals, e.vars, cs, rel.good,
                                 holds_agree(tys, strs, inj, m.heap, c.locals, c1.locals, next, wa.agree, e.vars, rel.below, cs, rel.holds)),
