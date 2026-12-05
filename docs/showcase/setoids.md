@@ -138,7 +138,7 @@ choosing representation-sensitive operations intentionally.
 
 Membership evidence remains relevant. The selected-element operations use the
 interface's membership implications; they do not identify stored evidence.
-The [earlier transport round](element-transport-round.md) supplies the
+The earlier transport round (`docs/showcase/element-transport-round.md@794b47cf8`) supplies the
 occurrence-sensitive counterexample for that distinction.
 
 ### Remaining distance from the ideal

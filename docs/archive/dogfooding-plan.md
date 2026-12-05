@@ -1,9 +1,9 @@
 # Dogfooding plan: what stands between Heather and porting itself
 
-> **Historical review (largely superseded by landed work):** Kept because
+> **Archived (2026-12-05, superseded by landed work):** Kept because
 > `function_ir_operation*.hthr` and `runtime_ports_tests.hthr` cite §5.1 /
 > §5.3a. For current native state and `bytes_level` consolidation, see
-> [`docs/native/architecture.md`](architecture.md) and
+> [`docs/native/architecture.md`](../native/architecture.md) and
 > [`docs/research-tree-map.md`](../research-tree-map.md).
 
 Status: **a proposal, 2026-11-19**, written at Minus's request ("drastically

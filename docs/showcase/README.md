@@ -254,17 +254,15 @@ closure and every showcase declaration run in `lib_setoid_mergeable`:
 furnace run -- scripts/test -p heather-elab --test lib_setoid_mergeable
 ```
 
-[The implementation record](manual-mergeable-round.md) contains the gap table,
-explicit compatibility proof, and acceptance boundaries. The broader idealized
-finite-set and subtype examples are still design sketches.
+The broader idealized finite-set and subtype examples are still design sketches
+(historical implementation log: `docs/showcase/manual-mergeable-round.md@794b47cf8`).
 
 ## Composed relational contexts
 
 [`relational_contexts.hthr`](relational_contexts.hthr) constructs a certificate
 for `known ++ (incoming ++ incoming)`, applies a local law beneath that whole
 context, and states the extra evidence required by a surrounding observer.
-It runs in `lib_setoid_mergeable`; [the round notes](relational-context-round.md)
-explain the proof rules and remaining automation work.
+It runs in `lib_setoid_mergeable` (round log: `docs/showcase/relational-context-round.md@794b47cf8`).
 
 ```sh
 scripts/showcase check relational_contexts
@@ -275,8 +273,7 @@ scripts/showcase check relational_contexts
 [`relational_generator_input.hthr`](relational_generator_input.hthr) is ordinary
 client source for `scripts/relational-context-demo`. The driver can emit a checked
 preservation definition, expose a missing observer contract, resume with supplied
-evidence, or leave raw length unproved. [The generator round](relational-generator-round.md)
-documents the explicit request API and its source-level prototype boundary.
+evidence, or leave raw length unproved (round log: `docs/showcase/relational-generator-round.md@794b47cf8`).
 
 [`relational_generator_generated.hthr`](relational_generator_generated.hthr)
 is the saved success output, including the generated `receive_generated`
@@ -288,8 +285,7 @@ certificate. It can be checked directly as an ordinary Heather module.
 with a single goal hole. The source driver selects its proof parameter, recovers
 the shared context, and fills the hole with a checked certificate application.
 It is input to `scripts/relational-context-demo rewrite`, not a completed module
-until the driver fills that hole. [The round notes](contextual-rewrite-round.md)
-cover partial occurrences, missing observer evidence, and the bounded fragment.
+until the driver fills that hole (round log: `docs/showcase/contextual-rewrite-round.md@794b47cf8`).
 
 The [saved generated theorem](contextual_rewrite_generated.hthr) contains the
 ordinary proof emitted by the driver and is independently checked.

@@ -1,8 +1,8 @@
 # From cat to real tools: what blocks the native compiler, and the order to fix it
 
-> **Historical snapshot (completed):** Kept because `lib/native/native_*.hthr`
+> **Archived (2026-12-05, completed):** Kept because `lib/native/native_*.hthr`
 > comments cite its round numbers. All nine `hih-tools` closed and shipped;
-> for the current native stack see [`docs/native/architecture.md`](architecture.md)
+> for the current native stack see [`docs/native/architecture.md`](../native/architecture.md)
 > and [`docs/research-tree-map.md`](../research-tree-map.md).
 
 Status: **plan, 2026-10-26; nothing built.** Written at Minus's request to
