@@ -5502,7 +5502,13 @@ impl Host<'_> {
     fn ctors_request(&self, run: &mut Run, h: u64) -> Result<Vec<CtorView>, Fault> {
         let (s, ty, lvl) = self.committed_goal(run, h, None, "Ctors")?;
         let cx = run.cx(s)?;
-        let Some(ind) = self.inductive_of(&cx, &ty) else {
+        // A flat enum of more than two constructors lowers to a sum of
+        // `Unit`s with no tag to read (inductive-tier0-lowering.md §5.2):
+        // its declaration is found through its spelling, as `Arms` finds it.
+        let found = self.inductive_of(&cx, &ty)
+            .or_else(|| self.display_tag_of(&ty))
+            .or_else(|| self.display_tag_of(&self.unspell_here(&ty)?));
+        let Some(ind) = found else {
             return Err(Fault::Ill(format!("`{}` is not an inductive type", self.display_type(&cx, &ty))));
         };
         if ind.codata || ind.index.is_some() {

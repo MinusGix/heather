@@ -1,0 +1,102 @@
+// Tokens as records, kinds as an enum (issues/owned-packed-records-and-enums-in-buffers.md).
+//
+// `lex_toks` is `nested.hthr`'s `lex_tokens` with its three parallel
+// outputs (`kinds`, `starts`, `ends`) made one `List<Tok>`, and its magic
+// kinds (1, 2, 3) a flat enum. A `List<Tok>` is packed: `Tok`'s three
+// words end to end, record `k` at words `3k`, `3k + 1`, `3k + 2`, so the
+// buffer passed in is `3 * capacity` words. `TokKind` is a `u64`, its
+// constructor's position (`Word` 0, `Digits` 1, `Other` 2), and a `match`
+// on it is a chain of `==` tests.
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import loop;
+import owned;
+
+inductive TokKind { Word, Digits, Other }
+
+record Tok { kind: TokKind, start: u64, end: u64 }
+
+// What a token starting with `b` is.
+owned fn kind_of(b: u8) → TokKind {
+    if b'a' <= b && b <= b'z' { Word } else if b'0' <= b && b <= b'9' { Digits } else { Other }
+}
+
+// Tokens of `text`, spaces skipped, written as records; the count is
+// answered. A run of letters or of digits is one token, any other byte one
+// of its own.
+owned fn lex_toks(text: List<u8>, toks: &mut List<Tok>) → u64 {
+    let mut i: u64 = 0;
+    let mut k: u64 = 0;
+    let mut left: u64 = 4096;
+    while 0 < left decreases left.toNat() {
+        left := left - 1;
+        if text.len() <= i.toNat() {
+            left := 0;
+        } else {
+            let b = text.nth(i.toNat()).unwrap_or(0);
+            if b == b' ' {
+                i := i + 1;
+            } else {
+                let start = i;
+                let kind = kind_of(b);
+                let mut j: u64 = i + 1;
+                match kind {
+                    Word => {
+                        let mut fa: u64 = 4096;
+                        while 0 < fa && b'a' <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= b'z' decreases fa.toNat() {
+                            fa := fa - 1;
+                            j := j + 1;
+                        }
+                    },
+                    Digits => {
+                        let mut fd: u64 = 4096;
+                        while 0 < fd && b'0' <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= b'9' decreases fd.toNat() {
+                            fd := fd - 1;
+                            j := j + 1;
+                        }
+                    },
+                    Other => {},
+                }
+                toks[k.toNat()] := Tok(kind, start, j);
+                i := j;
+                k := k + 1;
+            }
+        }
+    }
+    k
+}
+
+// An interpreter's step over the tokens: each kind weighed by a `match`,
+// a word by its length, digits by ten each, anything else by a hundred.
+owned fn score(toks: List<Tok>, n: u64) → u64 {
+    let mut s: u64 = 0;
+    for i in 0..n {
+        let t = toks.nth(i.toNat()).unwrap_or(Tok(Other, 0, 0));
+        s := s + match t.kind { Word => t.end - t.start, Digits => 10 * (t.end - t.start), Other => 100 };
+    }
+    s
+}
+
+// The first `n` tokens' words emptied in place: each record read, and a
+// word's written back with its end moved to its start.
+owned fn empty_words(toks: &mut List<Tok>, n: u64) {
+    for i in 0..n {
+        let t = toks.nth(i.toNat()).unwrap_or(Tok(Other, 0, 0));
+        match t.kind {
+            Word => { toks[i.toNat()] := Tok(Word, t.start, t.start); },
+            _ => {},
+        }
+    }
+}
+
+fn src() → List<u8> { [97, 98, 32, 49, 50, 51, 43, 120] }
+
+theorem lex_toks_count(): lex_toks(src(), List::replicate(Tok(Other, 0, 0), 8)).value = 4 { refl }
+theorem lex_toks_toks(): (lex_toks(src(), List::replicate(Tok(Other, 0, 0), 4)).after) =
+    [Tok(Word, 0, 2), Tok(Digits, 3, 6), Tok(Other, 6, 7), Tok(Word, 7, 8)] { refl }
+theorem score_val(): score([Tok(Word, 0, 2), Tok(Digits, 3, 6), Tok(Other, 6, 7), Tok(Word, 7, 8)], 4) = 133 { refl }
