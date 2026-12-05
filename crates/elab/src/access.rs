@@ -26,6 +26,7 @@
 
 use crate::Elaborator;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use crate::module_delta::Deltas;
 
 #[derive(Clone)]
@@ -45,12 +46,25 @@ pub(crate) struct AccessTable {
     alias: HashMap<String, String>,
     /// Minted name → why it is refused.
     restricted: HashMap<String, Restriction>,
-    /// Minted → designed, longest minted first so that a replacement never
-    /// eats a prefix of a longer one.
+    /// Minted → designed, in insertion order.
     display: Vec<(String, String)>,
+    /// Lazily built copy of `display` sorted longest-minted-first so that a
+    /// replacement never eats a prefix of a longer one. Reset on mutation so
+    /// module replay pays O(1) per `DeltaEvent::Access` instead of re-sorting.
+    display_sorted: OnceLock<Vec<(String, String)>>,
     /// Owner → its designed members, for the miss diagnostic. An owner with
     /// members is a closed list, so "no such member" can print the list.
     owners: HashMap<String, Vec<String>>,
+}
+
+impl AccessTable {
+    fn sorted_display(&self) -> &[(String, String)] {
+        self.display_sorted.get_or_init(|| {
+            let mut sorted = self.display.clone();
+            sorted.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            sorted
+        })
+    }
 }
 
 impl Elaborator {
@@ -73,7 +87,7 @@ impl Elaborator {
             access
                 .display
                 .push((minted.to_string(), designed.to_string()));
-            access.display.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            access.display_sorted = OnceLock::new();
         }
         if !again && let Some((owner, member)) = designed.rsplit_once("::") {
             access
@@ -97,7 +111,7 @@ impl Elaborator {
         let access = self.representations.access_mut();
         if access.alias.insert(designed.to_string(), minted.to_string()).is_none() {
             access.display.push((minted.to_string(), designed.to_string()));
-            access.display.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            access.display_sorted = OnceLock::new();
         }
     }
 
@@ -204,7 +218,7 @@ impl Elaborator {
     /// deliberately left alone — display is the only place the two disagree.
     pub(crate) fn display_paths(&self, s: &str) -> String {
         let mut out = s.to_string();
-        for (minted, designed) in &self.representations.access().display {
+        for (minted, designed) in self.representations.access().sorted_display() {
             if out.contains(minted.as_str()) {
                 out = out.replace(minted.as_str(), designed);
             }

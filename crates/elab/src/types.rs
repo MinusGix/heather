@@ -5,7 +5,6 @@
 //! fast path, and generated Ψ definitions. They are one invariant and live
 //! here rather than as parallel fields on `Elaborator`.
 
-use std::collections::HashMap;
 use heather_kernel::rc::Rc;
 
 use crate::gendefs::GenDefs;
@@ -49,8 +48,8 @@ pub(crate) fn declaration_tag(module: &str, name: &str) -> u32 {
 #[derive(Clone, Default)]
 struct TypeLayer {
     inductives: NameMap<String, Rc<Inductive>>,
-    by_tag: HashMap<u32, Rc<Inductive>>,
-    iwf_by_shape: HashMap<u32, Rc<Inductive>>,
+    by_tag: NameMap<u32, Rc<Inductive>>,
+    iwf_by_shape: NameMap<u32, Rc<Inductive>>,
     constructors: NameMap<String, (Rc<Inductive>, usize)>,
     /// A mutual group's members (docs/inductives/mutual-inductive-design.md §2): each
     /// member's qualified name to its family and its position there.

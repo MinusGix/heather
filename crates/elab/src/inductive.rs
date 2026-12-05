@@ -859,6 +859,7 @@ fn decode_one_step(tm: &Term) -> Option<Type> {
     })
 }
 
+#[inline]
 pub(crate) fn decoded(t: &Type) -> Cow<'_, Type> {
     if let Type::El { tm, .. } = t
         && let Some(next) = decode_one_step(tm)

@@ -3,6 +3,8 @@
 use std::cell::{Cell, RefCell};
 use heather_kernel::rc::Rc;
 
+use crate::layered::NameMap;
+
 use heather_kernel::level::Level;
 use heather_kernel::subst::{GlobalEntry, GlobalSubst};
 use heather_kernel::term::{CtxBase, LocalCtx, LocalSubst, LocalVar, SubstTail, Term, Type};
@@ -255,6 +257,73 @@ impl Clash {
     pub(crate) fn seen(&self) -> bool {
         self.seen.get()
     }
+
+    #[inline]
+    fn is_opaque(&self) -> bool {
+        self.opaque.get() > 0
+    }
+}
+
+/// Per-`unify_ty_root` DAG memoization and completion state.
+///
+/// Retains `Rc` clones for every visited pair so heap addresses cannot be
+/// reused mid-unification (even for temporaries created by `beta_head` or
+/// `decoded`). Cleared whenever a slot transitions `Unsolved -> Solved` so
+/// rules that branch on whether a meta is solved (flex-head guards,
+/// `zonked_tm`) re-evaluate with the new solution.
+struct UnifyMemo {
+    ty_seen: NameMap<(usize, usize, u32, bool), (Rc<Type>, Rc<Type>)>,
+    tm_seen: NameMap<(usize, usize, u32, bool), (Rc<Term>, Rc<Term>)>,
+    unsolved: usize,
+    skipped_flex: bool,
+}
+
+impl UnifyMemo {
+    #[inline]
+    fn new(sols: &[Sol]) -> Self {
+        let unsolved = sols.iter().filter(|s| matches!(s, Sol::Unsolved)).count();
+        Self {
+            ty_seen: NameMap::default(),
+            tm_seen: NameMap::default(),
+            unsolved,
+            skipped_flex: false,
+        }
+    }
+
+    #[inline]
+    fn done(&self, u: &U<'_>) -> bool {
+        self.unsolved == 0 && u.disagree.is_none() && u.clash.is_none()
+    }
+
+    #[inline]
+    fn note_solved(&mut self) {
+        self.unsolved = self.unsolved.saturating_sub(1);
+        if self.skipped_flex {
+            self.ty_seen.clear();
+            self.tm_seen.clear();
+            self.skipped_flex = false;
+        }
+    }
+
+    #[inline]
+    fn visit_ty(&mut self, pat: &Rc<Type>, subj: &Rc<Type>, d: u32, opaque: bool) -> bool {
+        let key = (Rc::as_ptr(pat) as usize, Rc::as_ptr(subj) as usize, d, opaque);
+        if self.ty_seen.contains_key(&key) {
+            return false;
+        }
+        self.ty_seen.insert(key, (Rc::clone(pat), Rc::clone(subj)));
+        true
+    }
+
+    #[inline]
+    fn visit_tm(&mut self, pat: &Rc<Term>, subj: &Rc<Term>, d: u32, opaque: bool) -> bool {
+        let key = (Rc::as_ptr(pat) as usize, Rc::as_ptr(subj) as usize, d, opaque);
+        if self.tm_seen.contains_key(&key) {
+            return false;
+        }
+        self.tm_seen.insert(key, (Rc::clone(pat), Rc::clone(subj)));
+        true
+    }
 }
 
 /// Note a clash at the current position, if the path to it is injective.
@@ -407,11 +476,12 @@ fn subject_unfolded(u: &U<'_>, s: &Term, d: u32) -> Option<Term> {
 /// The unifier's one write. An open slot takes `s` if [`U::admit`] lets
 /// it; a solved one is compared with `s` when a caller listens
 /// ([`U::disagree`]); a withheld one is never touched.
-fn assign(u: &U<'_>, slot: usize, s: Term, sols: &mut [Sol]) {
+fn assign(u: &U<'_>, slot: usize, s: Term, sols: &mut [Sol], memo: &mut UnifyMemo) {
     match &sols[slot] {
         Sol::Unsolved => {
             if (u.admit)(slot, &s, sols) {
                 sols[slot] = Sol::Solved(Rc::new(s));
+                memo.note_solved();
             }
         }
         Sol::Solved(t) => {
@@ -555,6 +625,56 @@ pub(super) fn unify_ty(
     d: u32,
     sols: &mut [Sol],
 ) {
+    let mut memo = UnifyMemo::new(sols);
+    if memo.done(u) {
+        return;
+    }
+    unify_ty_in(u, pat, subj, n, d, sols, &mut memo);
+}
+
+#[inline]
+fn unify_ty_rc(
+    u: &U<'_>,
+    pat: &Rc<Type>,
+    subj: &Rc<Type>,
+    n: u32,
+    d: u32,
+    sols: &mut [Sol],
+    memo: &mut UnifyMemo,
+) {
+    if memo.done(u) {
+        return;
+    }
+    if u.clash.is_none()
+        && matches!(&**pat, Type::Nat | Type::Ty(_) | Type::Unit { .. } | Type::Empty { .. } | Type::SEmpty { .. })
+    {
+        return;
+    }
+    if (Rc::strong_count(pat) == 1 && Rc::strong_count(subj) == 1)
+        || matches!(&**pat, Type::El { tm, .. } if matches!(&**tm, Term::GlobalTm { var, .. } if var.innermost(n).is_some()))
+    {
+        unify_ty_in(u, pat, subj, n, d, sols, memo);
+        return;
+    }
+    let opaque = u.clash.is_some_and(Clash::is_opaque);
+    if !memo.visit_ty(pat, subj, d, opaque) {
+        return;
+    }
+    unify_ty_in(u, pat, subj, n, d, sols, memo);
+}
+
+fn unify_ty_in(
+    u: &U<'_>,
+    pat: &Type,
+    subj: &Type,
+    n: u32,
+    d: u32,
+    sols: &mut [Sol],
+    memo: &mut UnifyMemo,
+) {
+    if memo.done(u) {
+        return;
+    }
     // The `El` rule. Checked before the congruence so that `El ?A` meeting a
     // *decoded* `El t` still solves rather than descending into the code.
     if let Type::El { tm, level } = pat
@@ -578,11 +698,11 @@ pub(super) fn unify_ty(
         // non-variable payload, and the today-unreachable permuted or
         // dropping renamings — is declined, which learn-only always permits.
         if writable(u, slot as usize, sols)
-            && *subst == embed(u.gamma, d)
+            && is_embed(subst, u.gamma, d)
             && let Some(s) = u.subject_ty(subj, d)
             && let Some(c) = code::code_of(&s)
         {
-            assign(u, slot as usize, c, sols);
+            assign(u, slot as usize, c, sols, memo);
         }
         return;
     }
@@ -625,9 +745,9 @@ pub(super) fn unify_ty(
                 ..
             },
         ) => {
-            unify_ty(u, t1, t2, n, d, sols);
-            unify_tm(u, a1, a2, n, d, sols);
-            unify_tm(u, b1, b2, n, d, sols);
+            unify_ty_rc(u, t1, t2, n, d, sols, memo);
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d, sols, memo);
         }
         // `Π`/`Σ`/`W` bind in their second component; `+` does not.
         (
@@ -654,8 +774,8 @@ pub(super) fn unify_ty(
                 shape: a2, pos: b2, ..
             },
         ) => {
-            unify_ty(u, a1, a2, n, d, sols);
-            unify_ty(u, b1, b2, n, d + 1, sols);
+            unify_ty_rc(u, a1, a2, n, d, sols, memo);
+            unify_ty_rc(u, b1, b2, n, d + 1, sols, memo);
         }
         (
             Type::Sum {
@@ -665,8 +785,8 @@ pub(super) fn unify_ty(
                 lhs: a2, rhs: b2, ..
             },
         ) => {
-            unify_ty(u, a1, a2, n, d, sols);
-            unify_ty(u, b1, b2, n, d, sols);
+            unify_ty_rc(u, a1, a2, n, d, sols, memo);
+            unify_ty_rc(u, b1, b2, n, d, sols, memo);
         }
         (
             Type::Vec {
@@ -676,8 +796,8 @@ pub(super) fn unify_ty(
                 elem: e2, len: k2, ..
             },
         ) => {
-            unify_ty(u, e1, e2, n, d, sols);
-            unify_tm(u, k1, k2, n, d, sols);
+            unify_ty_rc(u, e1, e2, n, d, sols, memo);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
         }
         // A `Wf`'s arity is scoped under its shape binder — the same +1 a `Σ`
         // tail gets, and the reason this is not a flat structural walk.
@@ -693,15 +813,15 @@ pub(super) fn unify_ty(
                 ..
             },
         ) => {
-            unify_ty(u, s1, s2, n, d, sols);
-            unify_tm(u, a1, a2, n, d + 1, sols);
+            unify_ty_rc(u, s1, s2, n, d, sols, memo);
+            unify_tm_rc(u, a1, a2, n, d + 1, sols, memo);
         }
         (Type::Fin { len: k1 }, Type::Fin { len: k2 }) => {
-            unify_tm(u, k1, k2, n, d, sols);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
         }
         // `∥A∥`: the payload type is learned from (`Decide<∥P∥>`'s `P`).
         (Type::Squash { ty: a1, .. }, Type::Squash { ty: a2, .. }) => {
-            unify_ty(u, a1, a2, n, d, sols);
+            unify_ty_rc(u, a1, a2, n, d, sols, memo);
         }
         // A codata instance `M(I; S; P; next)(j)`: the shape binds the index,
         // the positions index and shape, `next` all three
@@ -709,12 +829,12 @@ pub(super) fn unify_ty(
         // a constructor's field is learned under those binders.
         (Type::M { sig: g1, index: j1 }, Type::M { sig: g2, index: j2 }) => {
             if !Rc::ptr_eq(g1, g2) {
-                unify_ty(u, &g1.idx, &g2.idx, n, d, sols);
-                unify_ty(u, &g1.shape, &g2.shape, n, d + 1, sols);
-                unify_ty(u, &g1.pos, &g2.pos, n, d + 2, sols);
-                unify_tm(u, &g1.next, &g2.next, n, d + 3, sols);
+                unify_ty_rc(u, &g1.idx, &g2.idx, n, d, sols, memo);
+                unify_ty_rc(u, &g1.shape, &g2.shape, n, d + 1, sols, memo);
+                unify_ty_rc(u, &g1.pos, &g2.pos, n, d + 2, sols, memo);
+                unify_tm_rc(u, &g1.next, &g2.next, n, d + 3, sols, memo);
             }
-            unify_tm(u, j1, j2, n, d, sols);
+            unify_tm_rc(u, j1, j2, n, d, sols, memo);
         }
         // An `IWf`-route family instance (docs/kernel/iwf-former-design.md §8): the
         // arity and output index are scoped under the shape binder, the child
@@ -722,13 +842,13 @@ pub(super) fn unify_ty(
         // the shape, where its stored fields mention it.
         (Type::IWf { sig: g1, index: j1 }, Type::IWf { sig: g2, index: j2 }) => {
             if !Rc::ptr_eq(g1, g2) {
-                unify_ty(u, &g1.idx, &g2.idx, n, d, sols);
-                unify_ty(u, &g1.shape, &g2.shape, n, d, sols);
-                unify_tm(u, &g1.arity, &g2.arity, n, d + 1, sols);
-                unify_tm(u, &g1.out, &g2.out, n, d + 1, sols);
-                unify_tm(u, &g1.child, &g2.child, n, d + 2, sols);
+                unify_ty_rc(u, &g1.idx, &g2.idx, n, d, sols, memo);
+                unify_ty_rc(u, &g1.shape, &g2.shape, n, d, sols, memo);
+                unify_tm_rc(u, &g1.arity, &g2.arity, n, d + 1, sols, memo);
+                unify_tm_rc(u, &g1.out, &g2.out, n, d + 1, sols, memo);
+                unify_tm_rc(u, &g1.child, &g2.child, n, d + 2, sols, memo);
             }
-            unify_tm(u, j1, j2, n, d, sols);
+            unify_tm_rc(u, j1, j2, n, d, sols, memo);
         }
         (
             Type::DVec {
@@ -738,11 +858,11 @@ pub(super) fn unify_ty(
                 len: k2, fam: f2, ..
             },
         ) => {
-            unify_tm(u, k1, k2, n, d, sols);
-            unify_ty(u, f1, f2, n, d + 1, sols);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
+            unify_ty_rc(u, f1, f2, n, d + 1, sols, memo);
         }
         (Type::El { tm: t1, .. }, Type::El { tm: t2, .. }) => {
-            unify_tm(u, t1, t2, n, d, sols);
+            unify_tm_rc(u, t1, t2, n, d, sols, memo);
         }
         // `El(?C(x̄))`, a Miller pattern, against a type former: the family's
         // value is the former's code abstracted over the arguments
@@ -754,7 +874,7 @@ pub(super) fn unify_ty(
         // `?C := List` from `List(Nat)`, refused by the kernel later.
         (Type::El { tm, .. }, s) if !matches!(s, Type::El { .. }) && miller_spine(u, tm, n, d, sols).is_some() => {
             if let Some(c) = code::code_of(s) {
-                unify_tm(u, tm, &c, n, d, sols);
+                unify_tm_in(u, tm, &c, n, d, sols, memo);
             }
         }
         // A pattern spelled through a declaration's code, `El(app(D#code;
@@ -768,7 +888,7 @@ pub(super) fn unify_ty(
         (Type::El { tm, .. }, s)
             if !matches!(s, Type::El { .. })
                 && (committed_head(tm, n) || flex_applied_head(tm, n))
-                && zonked_tm(tm, n, sols).is_none() =>
+                && has_unsolved_tm(tm, n, sols) =>
         {
             let flex = !committed_head(tm, n);
             let Some(s0) = u.subject_ty(s, d) else { return };
@@ -781,7 +901,7 @@ pub(super) fn unify_ty(
                     Some((m, _)) => c.shift_global(m),
                     None => (*c).clone(),
                 };
-                opaquely(u, || flex_spine(u, tm, &c.apply_local(&embed(u.gamma, d)), n, d, sols));
+                opaquely(u, || flex_spine(u, tm, &c.apply_local(&embed(u.gamma, d)), n, d, sols, memo));
                 return;
             }
             // `?M(p)` against a declaration with a declared slot: `?M` is the
@@ -789,7 +909,7 @@ pub(super) fn unify_ty(
             // the head with the leading arguments.
             if flex
                 && let Some(Type::El { tm: r, .. }) = &respelled
-                && opaquely(u, || slot_pair(u, tm, r, n, d, sols))
+                && opaquely(u, || slot_pair(u, tm, r, n, d, sols, memo))
             {
                 return;
             }
@@ -798,7 +918,7 @@ pub(super) fn unify_ty(
                     Some((m, _)) => r.shift_global(m),
                     None => r,
                 };
-                unify_ty(u, pat, &r.apply_local(&embed(u.gamma, d)), n, d, sols);
+                unify_ty_in(u, pat, &r.apply_local(&embed(u.gamma, d)), n, d, sols, memo);
             }
         }
         // A former against `El` of a code a definition computes: the
@@ -807,11 +927,11 @@ pub(super) fn unify_ty(
         // (issues/unifier-lazy-delta.md) — a hypothesis `Lt(x, y)` against a
         // domain spelled as the `Id` or `Π` its definition is.
         (p, Type::El { level, tm })
-            if !matches!(p, Type::El { .. } | Type::Ty(_)) && reducible(tm) && zonked(pat, n, sols).is_none() =>
+            if !matches!(p, Type::El { .. } | Type::Ty(_)) && reducible(tm) && has_unsolved_ty(pat, n, sols) =>
         {
             if let Some(r) = subject_unfolded(u, tm, d) {
                 let unfolded = Type::El { level: level.clone(), tm: Rc::new(r) };
-                unify_ty(u, pat, &unfolded, n, d, sols);
+                unify_ty_in(u, pat, &unfolded, n, d, sols, memo);
             }
         }
         // `Nat`/`Unit`/`Empty`/`Ty` and every mismatched pairing: nothing to
@@ -918,15 +1038,76 @@ fn matching_value_spine(u: &U<'_>, pat: &Term, subj: &Term, d: u32) -> bool {
     true
 }
 
+#[cfg(test)]
 fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]) {
+    let mut memo = UnifyMemo::new(sols);
+    if memo.done(u) {
+        return;
+    }
+    unify_tm_in(u, pat, subj, n, d, sols, &mut memo);
+}
+
+#[inline]
+fn unify_tm_rc(
+    u: &U<'_>,
+    pat: &Rc<Term>,
+    subj: &Rc<Term>,
+    n: u32,
+    d: u32,
+    sols: &mut [Sol],
+    memo: &mut UnifyMemo,
+) {
+    if memo.done(u) {
+        return;
+    }
+    if let Term::GlobalTm { var, subst } = &**pat {
+        if var.innermost(n).is_some() {
+            unify_tm_in(u, pat, subj, n, d, sols, memo);
+            return;
+        }
+        if subst.terms.is_empty() && u.clash.is_none() {
+            return;
+        }
+    }
+    if u.clash.is_none()
+        && matches!(
+            &**pat,
+            Term::Var(_)
+                | Term::TmNat
+                | Term::TmTy(_)
+                | Term::TmUnit { .. }
+                | Term::TmEmpty { .. }
+                | Term::TmSEmpty { .. }
+                | Term::Zero
+                | Term::NatLit(_)
+                | Term::Triv { .. }
+        )
+    {
+        return;
+    }
+    if Rc::strong_count(pat) == 1 && Rc::strong_count(subj) == 1 {
+        unify_tm_in(u, pat, subj, n, d, sols, memo);
+        return;
+    }
+    let opaque = u.clash.is_some_and(Clash::is_opaque);
+    if !memo.visit_tm(pat, subj, d, opaque) {
+        return;
+    }
+    unify_tm_in(u, pat, subj, n, d, sols, memo);
+}
+
+fn unify_tm_in(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol], memo: &mut UnifyMemo) {
+    if memo.done(u) {
+        return;
+    }
     if let Term::GlobalTm { var, subst } = pat
         && let Some(slot) = var.innermost(n)
     {
         if writable(u, slot as usize, sols)
-            && *subst == embed(u.gamma, d)
+            && is_embed(subst, u.gamma, d)
             && let Some(s) = u.subject_tm(subj, d)
         {
-            assign(u, slot as usize, s, sols);
+            assign(u, slot as usize, s, sols, memo);
         }
         return;
     }
@@ -943,7 +1124,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
     if p.is_some() || s.is_some() {
         let pat = p.as_ref().unwrap_or(pat);
         let subj = s.as_ref().unwrap_or(subj);
-        return unify_tm(u, pat, subj, n, d, sols);
+        return unify_tm_in(u, pat, subj, n, d, sols, memo);
     }
     // A Miller pattern `?C(x̄)`, its arguments distinct binders the walk
     // entered, against a subject the congruence below would not align with
@@ -963,29 +1144,29 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             || u.subject_tm(subj, d).is_some()
             || !matching_value_spine(u, pat, subj, d)
             || !eta_spine_args(subj, &args))
-        && miller(u, slot, &args, subj, d, sols)
+        && miller(u, slot, &args, subj, d, sols, memo)
     {
         return;
     }
     match (pat, subj) {
-        (Term::Succ(a), Term::Succ(b)) => unify_tm(u, a, b, n, d, sols),
+        (Term::Succ(a), Term::Succ(b)) => unify_tm_rc(u, a, b, n, d, sols, memo),
         // A numeral is `Succ^k(Zero)` (kernel `NatLit`), so `Succ(?n) ≟ 8`
         // learns `?n := 7` — the width a method on `BitVec(Succ(n))` needs
         // at a literal-width receiver. Learn-only, like every case here.
         (Term::Succ(a), Term::NatLit(k)) if !k.is_zero() => {
-            unify_tm(u, a, &heather_kernel::term::nat_lit_pred(k), n, d, sols)
+            unify_tm_in(u, a, &heather_kernel::term::nat_lit_pred(k), n, d, sols, memo)
         }
         (Term::NatLit(k), Term::Succ(b)) if !k.is_zero() => {
-            unify_tm(u, &heather_kernel::term::nat_lit_pred(k), b, n, d, sols)
+            unify_tm_in(u, &heather_kernel::term::nat_lit_pred(k), b, n, d, sols, memo)
         }
         // `?n + 1` against `Succ(m)` or a positive numeral: the pattern
         // steps once, as `Nat::add` does on its second argument, and its
         // predecessor meets the subject's. Learn-only; the kernel judges.
         (p, Term::Succ(b)) if spelling::is_app(p) && let Some(q) = (u.succ_pred)(p) => {
-            unify_tm(u, &q, b, n, d, sols)
+            unify_tm_in(u, &q, b, n, d, sols, memo)
         }
         (p, Term::NatLit(k)) if !k.is_zero() && spelling::is_app(p) && let Some(q) = (u.succ_pred)(p) => {
-            unify_tm(u, &q, &heather_kernel::term::nat_lit_pred(k), n, d, sols)
+            unify_tm_in(u, &q, &heather_kernel::term::nat_lit_pred(k), n, d, sols, memo)
         }
         // Both sides `_ + k`: `?m + 1` against `m + Succ(j)` is
         // `Succ(?m)` against `Succ(m + j)`, so the predecessors meet.
@@ -994,7 +1175,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             && let Some(q) = (u.succ_pred)(p)
             && let Some(r) = (u.succ_pred)(s) =>
         {
-            unify_tm(u, &q, &r, n, d, sols)
+            unify_tm_in(u, &q, &r, n, d, sols, memo)
         }
         // `?n + 1` against a call that computes to a successor: the subject
         // takes its weak head, as for a canonical pattern below.
@@ -1016,7 +1197,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 Term::NatLit(k) => heather_kernel::term::nat_lit_pred(k),
                 _ => unreachable!("matched a successor or numeral"),
             };
-            unify_tm(u, &q, &below, n, d, sols)
+            unify_tm_in(u, &q, &below, n, d, sols, memo)
         }
         // Either spelling on either side: `app` and `app@` are one former
         // (`docs/elaborator/app-by-head-type-design.md` §6.2), and this congruence
@@ -1050,7 +1231,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             {
                 let p2 = partially_zonked_tm(pat, n, sols, u.gamma);
                 if let Some(r) = spelling::beta_head(&p2) {
-                    return unify_tm(u, &r, subj, n, d, sols);
+                    return unify_tm_in(u, &r, subj, n, d, sols, memo);
                 }
             }
             // `?M(p)` against a declaration's code spine with a declared
@@ -1063,7 +1244,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 && spine_len(pat) == 1
                 && matches!(spine_head(s), Term::GlobalTm { .. })
                 && let Some(s0) = u.subject_tm(s, d)
-                && opaquely(u, || slot_pair(u, pat, &s0, n, d, sols))
+                && opaquely(u, || slot_pair(u, pat, &s0, n, d, sols, memo))
             {
                 return;
             }
@@ -1079,6 +1260,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 && sols[slot as usize].solved().is_none()
                 && !matching_value_spine(u, pat, subj, d)
             {
+                memo.skipped_flex = true;
                 return;
             }
             // The aligned spine is a guess when the subject's is longer: the
@@ -1087,6 +1269,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             if let Some(slot) = guess_at(head, n, pat, subj, sols)
                 && !u.guesses.take(slot)
             {
+                memo.skipped_flex = true;
                 return;
             }
             // Two rigid spines of different lengths are never the same
@@ -1120,12 +1303,12 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 || u.distinct_heads(head, spine_head(s), n)
                 || case_against_call;
             if mismatch {
-                unify_unfolded(u, pat, s, n, d, sols);
+                unify_unfolded(u, pat, s, n, d, sols, memo);
                 return;
             }
             opaquely(u, || {
-                unify_tm(u, f1, f2, n, d, sols);
-                unify_tm(u, a1, a2, n, d, sols);
+                unify_tm_rc(u, f1, f2, n, d, sols, memo);
+                unify_tm_rc(u, a1, a2, n, d, sols, memo);
             });
         }
         // Constructor values (issues/unify-through-constructor-values.md). An
@@ -1145,14 +1328,14 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
             Term::Sup { label: l1, children: c1, .. },
             Term::Sup { label: l2, children: c2, .. },
         ) => {
-            unify_tm(u, l1, l2, n, d, sols);
-            unify_tm(u, c1, c2, n, d, sols);
+            unify_tm_rc(u, l1, l2, n, d, sols, memo);
+            unify_tm_rc(u, c1, c2, n, d, sols, memo);
         }
-        (p, s) if pair_of(p).is_some() && pair_of(s).is_some() => {
-            let (a1, b1) = pair_of(p).expect("a pair");
-            let (a2, b2) = pair_of(s).expect("a pair");
-            unify_tm(u, a1, a2, n, d, sols);
-            unify_tm(u, b1, b2, n, d, sols);
+        (p, s) if pair_of_rc(p).is_some() && pair_of_rc(s).is_some() => {
+            let (a1, b1) = pair_of_rc(p).expect("a pair");
+            let (a2, b2) = pair_of_rc(s).expect("a pair");
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d, sols, memo);
         }
         // A pair against a local, or a projection of one, that stands for a
         // pair: Σ's η, `x ≡ (fst@(x), snd@(x))`. A case split hands a
@@ -1163,14 +1346,14 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
         (p, s) if pair_of(p).is_some() && local_path(s) => {
             let (a1, b1) = pair_of(p).expect("a pair");
             let s = Rc::new(s.clone());
-            unify_tm(u, a1, &Term::FstAt { pair: Rc::clone(&s) }, n, d, sols);
-            unify_tm(u, b1, &Term::SndAt { pair: s }, n, d, sols);
+            unify_tm_in(u, a1, &Term::FstAt { pair: Rc::clone(&s) }, n, d, sols, memo);
+            unify_tm_in(u, b1, &Term::SndAt { pair: s }, n, d, sols, memo);
         }
-        (p, s) if injection_of(p).is_some() && injection_of(s).is_some() => {
-            let (left1, v1) = injection_of(p).expect("an injection");
-            let (left2, v2) = injection_of(s).expect("an injection");
+        (p, s) if injection_of_rc(p).is_some() && injection_of_rc(s).is_some() => {
+            let (left1, v1) = injection_of_rc(p).expect("an injection");
+            let (left2, v2) = injection_of_rc(s).expect("an injection");
             if left1 == left2 {
-                unify_tm(u, v1, v2, n, d, sols);
+                unify_tm_rc(u, v1, v2, n, d, sols, memo);
             } else {
                 clash(u);
             }
@@ -1183,15 +1366,15 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
         // both sides pairs the receivers. A projection is not injective, so
         // `?x := x` is one solution, not the only one: learn-only, like the
         // application congruence above, and the kernel judges the call.
-        (p, s) if projection_of(p).is_some() && projection_of(s).is_some() => {
-            let (first1, r1) = projection_of(p).expect("a projection");
-            let (first2, r2) = projection_of(s).expect("a projection");
+        (p, s) if projection_of_rc(p).is_some() && projection_of_rc(s).is_some() => {
+            let (first1, r1) = projection_of_rc(p).expect("a projection");
+            let (first2, r2) = projection_of_rc(s).expect("a projection");
             if first1 == first2 {
-                opaquely(u, || unify_tm(u, r1, r2, n, d, sols));
+                opaquely(u, || unify_tm_rc(u, r1, r2, n, d, sols, memo));
             }
         }
         (Term::Lam { body: b1, .. }, Term::Lam { body: b2, .. }) => {
-            unify_tm(u, b1, b2, n, d + 1, sols);
+            unify_tm_rc(u, b1, b2, n, d + 1, sols, memo);
         }
         // A call against a projection: a record field read through its
         // accessor in the pattern, `Opens::has<?P>(?ax(a, k))`, where the
@@ -1200,9 +1383,9 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
         // only; here the pattern is the side that has to step, so its head
         // constant unfolds and the β-redex it leaves is met again
         // (issues/implicit-constant-family-record-parameter.md).
-        (p, s) if spelling::is_app(p) && projection_of(s).is_some() && zonked_tm(p, n, sols).is_none() => {
+        (p, s) if spelling::is_app(p) && projection_of(s).is_some() && has_unsolved_tm(p, n, sols) => {
             if let Some(r) = pattern_unfolded(u, p) {
-                unify_tm(u, &r, s, n, d, sols);
+                unify_tm_in(u, &r, s, n, d, sols, memo);
             }
         }
         // A canonical pattern against a subject that has to compute before
@@ -1222,7 +1405,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                     Some((m, _)) => w.shift_global(m),
                     None => w,
                 };
-                unify_tm(u, pat, &w.apply_local(&embed(u.gamma, d)), n, d, sols);
+                unify_tm_in(u, pat, &w.apply_local(&embed(u.gamma, d)), n, d, sols, memo);
             }
         }
         // A declared-index family's type is `El` of an **index recursion
@@ -1251,10 +1434,10 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 ..
             },
         ) => opaquely(u, || {
-            unify_ty(u, m1, m2, n, d + 1, sols);
-            unify_tm(u, b1, b2, n, d, sols);
-            unify_tm(u, s1, s2, n, d + 2, sols);
-            unify_tm(u, t1, t2, n, d, sols);
+            unify_ty_rc(u, m1, m2, n, d + 1, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d, sols, memo);
+            unify_tm_rc(u, s1, s2, n, d + 2, sols, memo);
+            unify_tm_rc(u, t1, t2, n, d, sols, memo);
         }),
         // Two case analyses over a sum: a `match` on a two-constructor type
         // (`Bool`'s `if`, a lowered `if h:`) is one. Their arms pair, each
@@ -1282,12 +1465,12 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 ..
             },
         ) => opaquely(u, || {
-            unify_ty(u, a1, a2, n, d, sols);
-            unify_ty(u, b1, b2, n, d, sols);
-            unify_tm(u, t1, t2, n, d, sols);
-            unify_ty(u, m1, m2, n, d + 1, sols);
-            unify_tm(u, l1, l2, n, d + 1, sols);
-            unify_tm(u, r1, r2, n, d + 1, sols);
+            unify_ty_rc(u, a1, a2, n, d, sols, memo);
+            unify_ty_rc(u, b1, b2, n, d, sols, memo);
+            unify_tm_rc(u, t1, t2, n, d, sols, memo);
+            unify_ty_rc(u, m1, m2, n, d + 1, sols, memo);
+            unify_tm_rc(u, l1, l2, n, d + 1, sols, memo);
+            unify_tm_rc(u, r1, r2, n, d + 1, sols, memo);
         }),
         (
             Term::TmPi {
@@ -1325,33 +1508,33 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 ..
             },
         ) => {
-            unify_tm(u, a1, a2, n, d, sols);
-            unify_tm(u, b1, b2, n, d + 1, sols);
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d + 1, sols, memo);
         }
         (Term::TmDVec { len: k1, fam: f1, .. }, Term::TmDVec { len: k2, fam: f2, .. }) => {
-            unify_tm(u, k1, k2, n, d, sols);
-            unify_tm(u, f1, f2, n, d + 1, sols);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
+            unify_tm_rc(u, f1, f2, n, d + 1, sols, memo);
         }
         (
             Term::TmIWf { idx: x1, shape: s1, arity: a1, out: o1, child: c1, index: m1, .. },
             Term::TmIWf { idx: x2, shape: s2, arity: a2, out: o2, child: c2, index: m2, .. },
         ) => {
-            unify_tm(u, x1, x2, n, d, sols);
-            unify_tm(u, s1, s2, n, d, sols);
-            unify_tm(u, a1, a2, n, d + 1, sols);
-            unify_tm(u, o1, o2, n, d + 1, sols);
-            unify_tm(u, c1, c2, n, d + 2, sols);
-            unify_tm(u, m1, m2, n, d, sols);
+            unify_tm_rc(u, x1, x2, n, d, sols, memo);
+            unify_tm_rc(u, s1, s2, n, d, sols, memo);
+            unify_tm_rc(u, a1, a2, n, d + 1, sols, memo);
+            unify_tm_rc(u, o1, o2, n, d + 1, sols, memo);
+            unify_tm_rc(u, c1, c2, n, d + 2, sols, memo);
+            unify_tm_rc(u, m1, m2, n, d, sols, memo);
         }
         (
             Term::TmM { idx: x1, shape: s1, pos: p1, next: o1, index: j1, .. },
             Term::TmM { idx: x2, shape: s2, pos: p2, next: o2, index: j2, .. },
         ) => {
-            unify_tm(u, x1, x2, n, d, sols);
-            unify_tm(u, s1, s2, n, d + 1, sols);
-            unify_tm(u, p1, p2, n, d + 2, sols);
-            unify_tm(u, o1, o2, n, d + 3, sols);
-            unify_tm(u, j1, j2, n, d, sols);
+            unify_tm_rc(u, x1, x2, n, d, sols, memo);
+            unify_tm_rc(u, s1, s2, n, d + 1, sols, memo);
+            unify_tm_rc(u, p1, p2, n, d + 2, sols, memo);
+            unify_tm_rc(u, o1, o2, n, d + 3, sols, memo);
+            unify_tm_rc(u, j1, j2, n, d, sols, memo);
         }
         (
             Term::TmSum {
@@ -1361,11 +1544,11 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 lhs: a2, rhs: b2, ..
             },
         ) => {
-            unify_tm(u, a1, a2, n, d, sols);
-            unify_tm(u, b1, b2, n, d, sols);
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d, sols, memo);
         }
         (Term::TmSquash { ty: a1, .. }, Term::TmSquash { ty: a2, .. }) => {
-            unify_tm(u, a1, a2, n, d, sols);
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
         }
         (
             Term::TmVec {
@@ -1375,11 +1558,11 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 elem: e2, len: k2, ..
             },
         ) => {
-            unify_tm(u, e1, e2, n, d, sols);
-            unify_tm(u, k1, k2, n, d, sols);
+            unify_tm_rc(u, e1, e2, n, d, sols, memo);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
         }
         (Term::TmFin { len: k1 }, Term::TmFin { len: k2 }) => {
-            unify_tm(u, k1, k2, n, d, sols);
+            unify_tm_rc(u, k1, k2, n, d, sols, memo);
         }
         (
             Term::TmId {
@@ -1409,15 +1592,15 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
                 ..
             },
         ) => {
-            unify_tm(u, t1, t2, n, d, sols);
-            unify_tm(u, a1, a2, n, d, sols);
-            unify_tm(u, b1, b2, n, d, sols);
+            unify_tm_rc(u, t1, t2, n, d, sols, memo);
+            unify_tm_rc(u, a1, a2, n, d, sols, memo);
+            unify_tm_rc(u, b1, b2, n, d, sols, memo);
         }
         // Any other pairing: the two do not meet as they stand, and the
         // subject may still compute to something that does — a field type
         // read through a projection, `fst(⟨λ b => BitVec(64), …⟩)`, or a
         // definition's body. The δ-lazy order's step, as at a head mismatch.
-        _ => unify_unfolded(u, pat, subj, n, d, sols),
+        _ => unify_unfolded(u, pat, subj, n, d, sols, memo),
     }
 }
 
@@ -1429,7 +1612,7 @@ fn unify_tm(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]
 /// (issues/closed-verdict-evaluated-twice.md) — and only a subject that can
 /// step: one headed by a global, a β-redex or an eliminator. Each hop is a
 /// strict reduct, so the chain ends where the subject stops reducing.
-fn unify_unfolded(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]) {
+fn unify_unfolded(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol], memo: &mut UnifyMemo) {
     // Two canonical forms of different kinds: neither steps, so they are
     // different values ([`Clash`]).
     if let (Some(a), Some(b)) = (canonical_kind(pat), canonical_kind(subj))
@@ -1438,11 +1621,11 @@ fn unify_unfolded(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut
         clash(u);
         return;
     }
-    if inert_pattern(pat) || !reducible(subj) || zonked_tm(pat, n, sols).is_some() {
+    if inert_pattern(pat) || !reducible(subj) || !has_unsolved_tm(pat, n, sols) {
         return;
     }
     if let Some(r) = subject_unfolded(u, subj, d) {
-        unify_tm(u, pat, &r, n, d, sols);
+        unify_tm_in(u, pat, &r, n, d, sols, memo);
     }
 }
 
@@ -1518,7 +1701,7 @@ pub(super) fn canonical(t: &Term) -> bool {
 fn canonical_pattern(t: &Term) -> bool {
     matches!(t, Term::Succ(_) | Term::Supf { .. } | Term::Sup { .. })
         || pair_of(t).is_some()
-        || injection_of(t).is_some()
+        || injection_of_rc(t).is_some()
 }
 
 /// Is the spine's head a **committed** global — in the pattern's scratch
@@ -1550,7 +1733,7 @@ fn miller_spine(u: &U<'_>, pat: &Term, n: u32, d: u32, sols: &[Sol]) -> Option<(
     args.reverse();
     let Term::GlobalTm { var, subst } = head else { return None };
     let slot = var.innermost(n)? as usize;
-    (matches!(sols[slot], Sol::Unsolved) && *subst == embed(u.gamma, d)).then_some((slot, args))
+    (matches!(sols[slot], Sol::Unsolved) && is_embed(subst, u.gamma, d)).then_some((slot, args))
 }
 
 /// Do the last `args.len()` arguments of `subj`'s application spine equal
@@ -1579,7 +1762,7 @@ fn eta_spine_args(mut subj: &Term, args: &[u32]) -> bool {
 /// solution is held to anyway ([`U::admit`]). `true` when the pattern was
 /// answered, whether or not the slot took the solution; `false` leaves the
 /// pairing to the other rules.
-fn miller(u: &U<'_>, slot: usize, args: &[u32], subj: &Term, d: u32, sols: &mut [Sol]) -> bool {
+fn miller(u: &U<'_>, slot: usize, args: &[u32], subj: &Term, d: u32, sols: &mut [Sol], memo: &mut UnifyMemo) -> bool {
     let m = u.gamma.entries.len() as u32;
     let k = args.len() as u32;
     // `subj` is scoped in `gamma` and the `d` walked binders; the body is in
@@ -1591,13 +1774,13 @@ fn miller(u: &U<'_>, slot: usize, args: &[u32], subj: &Term, d: u32, sols: &mut 
             CtxBase::Nil => SubstTail::Empty,
             CtxBase::Var(g) => SubstTail::Wk { len: m + k, ctx_var: g },
         };
-        let mut terms: Vec<Rc<Term>> = (0..m).map(|j| Rc::new(Term::Var(LocalVar(m + k - 1 - j)))).collect();
+        let mut terms: Vec<Rc<Term>> = (0..m).map(|j| Term::var_rc(m + k - 1 - j)).collect();
         for p in 0..d {
             let i = d - 1 - p;
-            terms.push(Rc::new(match args.iter().position(|&a| a == i) {
-                Some(j) => Term::Var(LocalVar(k - 1 - j as u32)),
-                None => marker.clone(),
-            }));
+            terms.push(match args.iter().position(|&a| a == i) {
+                Some(j) => Term::var_rc(k - 1 - j as u32),
+                None => Rc::new(marker.clone()),
+            });
         }
         subj.apply_local(&LocalSubst { tail, terms })
     };
@@ -1626,7 +1809,7 @@ fn miller(u: &U<'_>, slot: usize, args: &[u32], subj: &Term, d: u32, sols: &mut 
         dom,
         body: Rc::new(body),
     });
-    assign(u, slot, solution, sols);
+    assign(u, slot, solution, sols, memo);
     true
 }
 
@@ -1667,7 +1850,7 @@ fn flex_applied_head(mut t: &Term, n: u32) -> bool {
 /// into its body; so the first-order rule is applied here directly: `?M`
 /// takes `C` with the leading arguments, and the last `|p̄|` arguments pair
 /// with the pattern's. Learn-only, like every rule here.
-fn flex_spine(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]) {
+fn flex_spine(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol], memo: &mut UnifyMemo) {
     let mut pargs = Vec::new();
     let mut head = pat;
     while let Some((fun, arg)) = spelling::app_of(head) {
@@ -1679,6 +1862,7 @@ fn flex_spine(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [So
     if let Some(slot) = guess_at(head, n, pat, subj, sols)
         && !u.guesses.take(slot)
     {
+        memo.skipped_flex = true;
         return;
     }
     let mut sargs = Vec::new();
@@ -1690,9 +1874,9 @@ fn flex_spine(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [So
         sargs.push(arg);
         prefix = fun;
     }
-    unify_tm(u, head, prefix, n, d, sols);
+    unify_tm_in(u, head, prefix, n, d, sols, memo);
     for (p, a) in pargs.into_iter().zip(sargs) {
-        unify_tm(u, p, a, n, d, sols);
+        unify_tm_rc(u, p, a, n, d, sols, memo);
     }
 }
 
@@ -1702,7 +1886,7 @@ fn flex_spine(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [So
 /// [`U::subject_metas`], in the committed world), as [`U::subject_tm`] and the
 /// re-spelling arm hand it over. `false`, learning nothing, when the pattern
 /// is not a meta applied to one argument or `D` declares no slot.
-fn slot_pair(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol]) -> bool {
+fn slot_pair(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol], memo: &mut UnifyMemo) -> bool {
     let Some((pfun, parg)) = spelling::app_of(pat) else { return false };
     if !matches!(&**pfun, Term::GlobalTm { var, .. } if var.innermost(n).is_some()) {
         return false;
@@ -1715,8 +1899,8 @@ fn slot_pair(u: &U<'_>, pat: &Term, subj: &Term, n: u32, d: u32, sols: &mut [Sol
         };
         t.apply_local(&embed(u.gamma, d))
     };
-    unify_tm(u, pfun, &lift(c), n, d, sols);
-    unify_tm(u, parg, &lift(a), n, d, sols);
+    unify_tm_in(u, pfun, &lift(c), n, d, sols, memo);
+    unify_tm_in(u, parg, &lift(a), n, d, sols, memo);
     true
 }
 
@@ -1750,6 +1934,13 @@ fn pair_of(t: &Term) -> Option<(&Term, &Term)> {
     }
 }
 
+fn pair_of_rc(t: &Term) -> Option<(&Rc<Term>, &Rc<Term>)> {
+    match t {
+        Term::Pair { fst, snd, .. } | Term::PairAt { fst, snd, .. } => Some((fst, snd)),
+        _ => None,
+    }
+}
+
 /// Which component a projection takes (`true` for `fst`), and its
 /// receiver, in either spelling.
 /// A local variable, or a chain of projections out of one: a neutral the
@@ -1769,14 +1960,37 @@ fn projection_of(t: &Term) -> Option<(bool, &Term)> {
     }
 }
 
+fn projection_of_rc(t: &Term) -> Option<(bool, &Rc<Term>)> {
+    match t {
+        Term::Fst { pair, .. } | Term::FstAt { pair } => Some((true, pair)),
+        Term::Snd { pair, .. } | Term::SndAt { pair } => Some((false, pair)),
+        _ => None,
+    }
+}
+
 /// Which side an injection takes (`true` for `inl`), and its payload, in
 /// either spelling.
-fn injection_of(t: &Term) -> Option<(bool, &Term)> {
+fn injection_of_rc(t: &Term) -> Option<(bool, &Rc<Term>)> {
     match t {
         Term::Inl { val, .. } | Term::InlAt { val, .. } => Some((true, val)),
         Term::Inr { val, .. } | Term::InrAt { val, .. } => Some((false, val)),
         _ => None,
     }
+}
+
+#[inline]
+fn all_solved(n: u32, sols: &[Sol]) -> bool {
+    sols[..n as usize].iter().all(|s| s.solved().is_some())
+}
+
+#[inline]
+fn has_unsolved_ty(dom: &Type, n: u32, sols: &[Sol]) -> bool {
+    !all_solved(n, sols) && zonked(dom, n, sols).is_none()
+}
+
+#[inline]
+fn has_unsolved_tm(t: &Term, n: u32, sols: &[Sol]) -> bool {
+    !all_solved(n, sols) && zonked_tm(t, n, sols).is_none()
 }
 
 /// A parameter domain with the meta block substituted away — `Some` exactly
@@ -1805,6 +2019,9 @@ pub(super) fn zonked(dom: &Type, n: u32, sols: &[Sol]) -> Option<Type> {
         dom.apply_global(&GlobalSubst { entries })
     };
     let a = with(Term::Zero);
+    if all_solved(n, sols) {
+        return Some(a);
+    }
     (a == with(Term::Succ(Rc::new(Term::Zero)))).then_some(a)
 }
 
@@ -1852,6 +2069,9 @@ pub(crate) fn zonked_tm(t: &Term, n: u32, sols: &[Sol]) -> Option<Term> {
         t.apply_global(&GlobalSubst { entries })
     };
     let a = with(Term::Zero);
+    if all_solved(n, sols) {
+        return Some(a);
+    }
     (a == with(Term::Succ(Rc::new(Term::Zero)))).then_some(a)
 }
 
@@ -1869,7 +2089,7 @@ fn drop_binders(gamma: &LocalCtx, d: u32) -> LocalSubst {
         CtxBase::Var(g) => SubstTail::Wk { len: m, ctx_var: g },
     };
     let terms = (0..m)
-        .map(|k| Rc::new(Term::Var(LocalVar(m - 1 - k))))
+        .map(|k| Term::var_rc(m - 1 - k))
         .chain((0..d).map(|_| Rc::new(Term::Zero)))
         .collect();
     LocalSubst { tail, terms }
@@ -1908,11 +2128,11 @@ pub(crate) fn mentions_binder(t: &Type, m: u32, d: u32) -> bool {
     let terms = (0..m)
         .map(|k| {
             let idx = m - 1 - k;
-            Rc::new(if idx == d {
-                Term::Zero
+            if idx == d {
+                Rc::new(Term::Zero)
             } else {
-                Term::Var(LocalVar(idx))
-            })
+                Term::var_rc(idx)
+            }
         })
         .collect();
     t.apply_local(&LocalSubst { tail, terms }) != *t
@@ -1925,6 +2145,26 @@ pub(crate) fn strengthen_ty(gamma: &LocalCtx, t: &Type, d: u32) -> Option<Type> 
     }
     let s = t.apply_local(&drop_binders(gamma, d));
     (s.shift_local(d) == *t).then_some(s)
+}
+
+/// Zero-allocation check for `*subst == embed(gamma, extra)`.
+#[inline]
+fn is_embed(subst: &LocalSubst, gamma: &LocalCtx, extra: u32) -> bool {
+    let m = gamma.entries.len() as u32;
+    let tail_ok = match (gamma.base, subst.tail) {
+        (CtxBase::Nil, SubstTail::Empty) => true,
+        (CtxBase::Var(g), SubstTail::Wk { len, ctx_var }) => len == m + extra && ctx_var == g,
+        _ => false,
+    };
+    if !tail_ok || subst.terms.len() != m as usize {
+        return false;
+    }
+    for (j, t) in subst.terms.iter().enumerate() {
+        if !matches!(&**t, Term::Var(LocalVar(i)) if *i == m + extra - 1 - j as u32) {
+            return false;
+        }
+    }
+    true
 }
 
 /// The identity substitution of `gamma`, weakened so its source is `gamma`
@@ -1940,7 +2180,7 @@ pub(crate) fn embed(gamma: &LocalCtx, extra: u32) -> LocalSubst {
         },
     };
     let terms = (0..m)
-        .map(|j| Rc::new(Term::Var(LocalVar(m + extra - 1 - j))))
+        .map(|j| Term::var_rc(m + extra - 1 - j))
         .collect();
     LocalSubst { tail, terms }
 }

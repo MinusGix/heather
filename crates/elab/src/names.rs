@@ -198,7 +198,7 @@ struct NameLayer {
     module_scopes: NameMap<String, Scope>,
     index: NameIndex,
     globals: NameMap<String, GlobalInfo>,
-    by_abs: HashMap<u32, String>,
+    by_abs: NameMap<u32, String>,
     member_bases: NameSet<String>,
     surface_decls: NameMap<String, Rc<Decl>>,
 }

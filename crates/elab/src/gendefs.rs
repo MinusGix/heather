@@ -33,6 +33,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use heather_kernel::rc::Rc;
 
+use crate::layered::NameMap;
+
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
 use heather_kernel::term::{
@@ -506,9 +508,12 @@ impl Holes<'_> {
     /// type hole quotes `subject` via `code_of_rc_root` (hitting `CODE_CACHE`
     /// at the root and preserving canonical `Rc<Term>` pointer identity).
     #[inline]
-    fn ty_rc(&mut self, template: &Type, subject: &Rc<Type>, md: u32) -> Option<()> {
+    fn ty_rc(&mut self, template: &Rc<Type>, subject: &Rc<Type>, md: u32) -> Option<()> {
+        if self.total == 0 && Rc::ptr_eq(template, subject) {
+            return Some(());
+        }
         if md == 0
-            && let Type::El { tm, .. } = template
+            && let Type::El { tm, .. } = &**template
             && let Term::Var(LocalVar(v)) = &**tm
             && let Some(i) = self.hole(*v, 0)
             && i < self.np
@@ -716,9 +721,12 @@ impl Holes<'_> {
     }
 
     #[inline]
-    fn tm_rc(&mut self, template: &Term, subject: &Rc<Term>, md: u32) -> Option<()> {
+    fn tm_rc(&mut self, template: &Rc<Term>, subject: &Rc<Term>, md: u32) -> Option<()> {
+        if self.total == 0 && Rc::ptr_eq(template, subject) {
+            return Some(());
+        }
         if md == 0
-            && let Term::Var(LocalVar(v)) = template
+            && let Term::Var(LocalVar(v)) = &**template
             && let Some(i) = self.hole(*v, 0)
         {
             return self.place_tm_hole(i, Rc::clone(subject));
@@ -791,8 +799,8 @@ impl Holes<'_> {
             (a, b) if crate::spelling::is_app(a) && crate::spelling::is_app(b) => {
                 let (f1, a1) = crate::spelling::app_of(a)?;
                 let (f2, a2) = crate::spelling::app_of(b)?;
-                self.tm(f1, f2, md)?;
-                self.tm(a1, a2, md)
+                self.tm_rc(f1, f2, md)?;
+                self.tm_rc(a1, a2, md)
             }
             (
                 Term::Fst {
@@ -1281,16 +1289,16 @@ fn spine_agreement(spine: &crate::inductive::Spine, codes: &SpineCodes) -> (Vec<
 #[derive(Clone, Default)]
 struct GenDefLayer {
     /// Key → absolute Ψ index (the `GlobalInfo::abs` convention).
-    by_key: HashMap<GenDef, u32>,
+    by_key: NameMap<GenDef, u32>,
     /// Absolute Ψ index → key. The recognizers' half.
-    by_abs: HashMap<u32, GenDef>,
+    by_abs: NameMap<u32, GenDef>,
     /// Per route-1 declaration tag with a registered [`GenDef::Fam`], the two
     /// levels an occurrence needs to spell `El l (D#fam^δ i)`: the family's
     /// own level `l` and the index type's `l_I`. They are a property of the
     /// declaration, not of the use site — which holds only because the
     /// definition exists solely for an unparameterized declaration, where the
     /// two-pass level computation has one answer forever (design §5).
-    fam_lvl: HashMap<u32, (Level, Level)>,
+    fam_lvl: NameMap<u32, (Level, Level)>,
     /// Per declaration tag with a registered [`GenDef::TyCode`], the
     /// **inline** `⟦D⟧` the code was minted from and its level.
     ///
@@ -1302,14 +1310,14 @@ struct GenDefLayer {
     /// else. (Tags are unique per declaration and codes are minted only for
     /// unparameterized declarations, so this can only ever *decline*; it costs
     /// one structural comparison per `match` and buys the property outright.)
-    ty_code: HashMap<u32, (Rc<Type>, Level)>,
+    ty_code: NameMap<u32, (Rc<Type>, Level)>,
     /// Per declaration tag with a registered [`GenDef::TyCodeFn`], the open
     /// template and statement the definition was minted from
     /// ([`TyCodeFn`]) — the use-site guard, exactly as
     /// [`GenDefLayer::ty_code`]'s inline copy is, with the hole-matching and
     /// re-lowering of `docs/inductives/per-instantiation-type-codes-design.md` §4.1 in
     /// place of one structural comparison.
-    ty_code_fn: HashMap<u32, TyCodeFn>,
+    ty_code_fn: NameMap<u32, TyCodeFn>,
     /// Per declaration tag with a registered [`GenDef::ShapeCode`] **and**
     /// [`GenDef::ArityFn`], the **inline** `Wf` slot pair the two were minted
     /// from and the declaration's level.
@@ -1321,12 +1329,12 @@ struct GenDefLayer {
     /// together or not at all — a spelled shape with an inline arity would be
     /// correct but is never useful, and the pairing is what lets every use
     /// site ask one question (design §2.3).
-    wf_slots: HashMap<u32, WfSlots>,
+    wf_slots: NameMap<u32, WfSlots>,
     /// Per declaration tag whose whole spine registered (a recursive one's:
     /// its shape's)
     /// ([`GeneratedDefsMut::register_spine_codes`]), the inline spine the codes
     /// were minted from — the use-site guard, written all-or-nothing.
-    spine_codes: HashMap<u32, SpineCodes>,
+    spine_codes: NameMap<u32, SpineCodes>,
 }
 
 /// [`GenDefLayer`]'s tables, as the layer index numbers them.
@@ -3896,7 +3904,7 @@ impl GeneratedDefs<'_> {
         &self,
         entry: &TyCodeFn,
         args: &[Rc<Term>],
-        unspell: impl Fn(&Type) -> Option<Type>,
+        mut unspell: impl FnMut(&Type) -> Option<Type>,
     ) -> Option<Vec<Rc<Term>>> {
         if args.len() != pi_arity(&entry.stmt) {
             return None;
@@ -4051,6 +4059,32 @@ impl GeneratedDefs<'_> {
         if !gdefs.has_ty_codes() && !gdefs.has_ty_code_fns() {
             return None;
         }
+        let mut memo: NameMap<usize, (Rc<Type>, Option<Rc<Type>>)> = NameMap::default();
+        self.unspell_ty_deep_in(ty, &mut memo)
+    }
+
+    fn unspell_ty_deep_rc(
+        &self,
+        ty: &Rc<Type>,
+        memo: &mut NameMap<usize, (Rc<Type>, Option<Rc<Type>>)>,
+    ) -> Option<Rc<Type>> {
+        if Rc::strong_count(ty) == 1 {
+            return self.unspell_ty_deep_in(ty, memo).map(Rc::new);
+        }
+        let key = Rc::as_ptr(ty) as usize;
+        if let Some((_, cached)) = memo.get(&key) {
+            return cached.clone();
+        }
+        let res = self.unspell_ty_deep_in(ty, memo).map(Rc::new);
+        memo.insert(key, (Rc::clone(ty), res.clone()));
+        res
+    }
+
+    fn unspell_ty_deep_in(
+        &self,
+        ty: &Type,
+        memo: &mut NameMap<usize, (Rc<Type>, Option<Rc<Type>>)>,
+    ) -> Option<Type> {
         if let Type::El { tm, .. } = ty
             && let Term::GlobalTm { var, .. } = &**tm
             && let Some(key) = self.gen_def_of(*var)
@@ -4066,7 +4100,7 @@ impl GeneratedDefs<'_> {
             && let Some((GenDef::TyCodeFn(tag), args)) = self.gen_app_of(tm)
             && let Some(entry) = self.ty_code_fn_entry(tag)
             && let Some(args) =
-                self.inlined_arguments(&entry, &args, |el| self.unspell_ty_deep(el))
+                self.inlined_arguments(&entry, &args, |el| self.unspell_ty_deep_in(el, memo))
         {
             let inline = instance_of_template(&entry, &args);
             // An argument that is itself a type constructor — a partial
@@ -4082,15 +4116,12 @@ impl GeneratedDefs<'_> {
                 matches!(h, Term::GlobalTm { var, .. }
                     if matches!(self.gen_def_of(*var), Some(GenDef::TyCodeFn(_))))
             });
-            if constructor_arg && let Some(deeper) = self.unspell_ty_deep(&inline) {
+            if constructor_arg && let Some(deeper) = self.unspell_ty_deep_in(&inline, memo) {
                 return Some(deeper);
             }
             return Some(inline);
         }
-        let or = |orig: &Rc<Type>, new: Option<Type>| match new {
-            Some(t) => Rc::new(t),
-            None => Rc::clone(orig),
-        };
+        let or = |orig: &Rc<Type>, new: Option<Rc<Type>>| new.unwrap_or_else(|| Rc::clone(orig));
         match ty {
             Type::Pi {
                 dom_level,
@@ -4098,8 +4129,8 @@ impl GeneratedDefs<'_> {
                 dom,
                 cod,
             } => {
-                let ndom = self.unspell_ty_deep(dom);
-                let ncod = self.unspell_ty_deep(cod);
+                let ndom = self.unspell_ty_deep_rc(dom, memo);
+                let ncod = self.unspell_ty_deep_rc(cod, memo);
                 if ndom.is_none() && ncod.is_none() {
                     return None;
                 }
@@ -4116,8 +4147,8 @@ impl GeneratedDefs<'_> {
                 fst,
                 snd,
             } => {
-                let nfst = self.unspell_ty_deep(fst);
-                let nsnd = self.unspell_ty_deep(snd);
+                let nfst = self.unspell_ty_deep_rc(fst, memo);
+                let nsnd = self.unspell_ty_deep_rc(snd, memo);
                 if nfst.is_none() && nsnd.is_none() {
                     return None;
                 }
@@ -4134,8 +4165,8 @@ impl GeneratedDefs<'_> {
                 lhs,
                 rhs,
             } => {
-                let nl = self.unspell_ty_deep(lhs);
-                let nr = self.unspell_ty_deep(rhs);
+                let nl = self.unspell_ty_deep_rc(lhs, memo);
+                let nr = self.unspell_ty_deep_rc(rhs, memo);
                 if nl.is_none() && nr.is_none() {
                     return None;
                 }
@@ -4147,10 +4178,10 @@ impl GeneratedDefs<'_> {
                 })
             }
             Type::Vec { level, elem, len } => {
-                let ne = self.unspell_ty_deep(elem)?;
+                let ne = self.unspell_ty_deep_rc(elem, memo)?;
                 Some(Type::Vec {
                     level: level.clone(),
-                    elem: Rc::new(ne),
+                    elem: ne,
                     len: Rc::clone(len),
                 })
             }
@@ -4159,14 +4190,14 @@ impl GeneratedDefs<'_> {
                 shape,
                 arity,
             } => {
-                let ns = self.unspell_ty_deep(shape);
+                let ns = self.unspell_ty_deep_rc(shape, memo);
                 let na = self.unspell_arity_deep(arity);
                 if ns.is_none() && na.is_none() {
                     return None;
                 }
                 Some(Type::Wf {
                     level: level.clone(),
-                    shape: ns.map_or_else(|| Rc::clone(shape), Rc::new),
+                    shape: or(shape, ns),
                     arity: na.map_or_else(|| Rc::clone(arity), Rc::new),
                 })
             }
@@ -4176,10 +4207,10 @@ impl GeneratedDefs<'_> {
                 lhs,
                 rhs,
             } => {
-                let nt = self.unspell_ty_deep(ty)?;
+                let nt = self.unspell_ty_deep_rc(ty, memo)?;
                 Some(Type::Id {
                     level: level.clone(),
-                    ty: Rc::new(nt),
+                    ty: nt,
                     lhs: Rc::clone(lhs),
                     rhs: Rc::clone(rhs),
                 })
@@ -4190,10 +4221,10 @@ impl GeneratedDefs<'_> {
                 lhs,
                 rhs,
             } => {
-                let nt = self.unspell_ty_deep(ty)?;
+                let nt = self.unspell_ty_deep_rc(ty, memo)?;
                 Some(Type::SEq {
                     level: level.clone(),
-                    ty: Rc::new(nt),
+                    ty: nt,
                     lhs: Rc::clone(lhs),
                     rhs: Rc::clone(rhs),
                 })
