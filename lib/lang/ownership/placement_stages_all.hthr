@@ -31,6 +31,7 @@ import placement_leaves;
 import placement_store;
 import placement_call;
 import placement_leave;
+import placement_fresh;
 
 theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(),
     blocks: Blocks, lower: CallsLower(tys, strs, fns, prim, how, call, blocks, calls)): Stages(tys, strs, fns, prim, how, call, calls, blocks)
@@ -45,6 +46,7 @@ theorem stages_of(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), l
         view := stage_view(tys, strs, sl, laid, fns, prim, how, call, blocks),
         take := stage_take(tys, strs, sl, laid, fns, prim, how, call, blocks),
         death := stage_death(tys, strs, fns, prim, how, call, blocks),
+        fresh := stage_fresh(tys, strs, laid, fns, prim, how, call, blocks),
         calling := stage_call_seam(tys, strs, fns, prim, how, call, calls, blocks),
         test := stage_test(tys, strs, blocks),
         ret := stage_ret(blocks),

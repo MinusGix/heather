@@ -667,7 +667,25 @@ theorem bs_place_ok(tys: Nat → Type, cx: PCx(tys), st: Stmt, e: PEnv, next: Na
             },
             Cons(_, _) => bs_read_place(tys, strs, e, p, next, o, g),
         },
-        Stmt::Fresh(_, _, _) => absurd(g),
+        Stmt::Fresh(cd, n, v) => match hn: e.get(n) {
+            None => absurd(g),
+            Some(sn) => match hv: e.get(v) {
+                None => absurd(g),
+                Some(sv) => {
+                    let fp = fresh_placed(tys, strs, e, cd, sn, sv, next, o, g);
+                    let tn_in: Mem(fp.tn, sn.ids) = j(sym((placement_inject::word_ids(sn, fp.tn, fp.wn)).left), λ z _ => Mem(fp.tn, z), Inl(refl));
+                    j(sym(fp.out), λ x _ => PlaceOk(e, next, x),
+                        PlaceOk(grows := bs_le_succ(next), from := bs_from_push(e, next, e, bs_from_self(e, next), PSlot(cd, [ref_id(next), fp.tn]),
+                            λ t m => match m {
+                                Inl(q) => j(sym(q), λ y _ => Okid(e, next, y.id), Inr(Nat::le_refl(next))),
+                                Inr(m2) => match m2 {
+                                    Inl(q) => j(sym(q), λ y _ => Okid(e, next, y.id), bs_slot_get(e, next, n, sn, hn, fp.tn, tn_in)),
+                                    Inr(f) => false_elim(f),
+                                },
+                            })))
+                },
+            },
+        },
         Stmt::Call(gi, args, n) => match hp: cx.prim(gi) {
             True => absurd(g),
             False => match hc: e.call_args((cx.sigs(gi)).params, args) {
@@ -1960,6 +1978,39 @@ theorem bs_call_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
     })(q)
 }
 
+// A fresh sequence's leaf: to an injection the stage names.
+theorem bs_fresh_res(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), calls: Calls(), blocks: Blocks, act: Act, s: Stmt, m: Mach(tys), c: Config, next: Nat,
+    code: bytes_level::Body, e2: PEnv, next2: Nat, inj: Nat → Nat, fb: Nat,
+    q: (match code as λ _ => Type {
+            Leaf(is) => Halts(tys, strs, fns, call, act, s, m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s, m, m2) ∧
+                    Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, e2, next2, inj2, m2, c2)))),
+            _ => False,
+        })): StepRes(tys, strs, fns, call, calls, blocks, act, s, m, c, next, code, e2, next2, inj, fb)
+{
+    (match code as λ cd => (match cd as λ _ => Type {
+            Leaf(is) => Halts(tys, strs, fns, call, act, s, m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, s, m, m2) ∧
+                    Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => (run_instrs(blocks, is, c) = Some(c2)) ∧ StepTo(tys, strs, blocks, act, inj, m, c, next, e2, next2, inj2, m2, c2)))),
+            _ => False,
+        }) → StepRes(tys, strs, fns, call, calls, blocks, act, s, m, c, next, cd, e2, next2, inj, fb) {
+        Leaf(is) => λ q2 => match q2 {
+            Inl(hl) => Inl(hl),
+            Inr(ex) => {
+                let c2 = ex.proof.right.witness;
+                let p = ex.proof.right.proof.proof;
+                Inr(Exists(ex.witness, ⟨ex.proof.left, Exists(c2, Exists(ex.proof.right.proof.witness, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), p.right⟩))⟩))
+            },
+        },
+        Seq(_, _) => λ f => false_elim(f),
+        Branch(_, _, _) => λ f => false_elim(f),
+        Call(_, _, _) => λ f => false_elim(f),
+        Loop(_, _, _, _, _, _) => λ f => false_elim(f),
+        Sys(_) => λ f => false_elim(f),
+        Exit(_) => λ f => false_elim(f),
+    })(q)
+}
+
 theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), calls: Calls(), blocks: Blocks,
     st: Stages(tys, strs, fns, prim, how, call, calls, blocks), s: Stmt, e: PEnv, next: Nat, o: SOut, hp: s.place(tys, stage_cx(tys, strs, fns, prim, how), e, next) = Some(o),
     act: Act, inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), fb: Nat,
@@ -1975,7 +2026,8 @@ theorem bs_do_step(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
         Stmt::Len(p, w) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Stmt::Len(p, w), m, c, next, o.code, o.env, o.next, inj, fb, st.len(p, w, e, next, o, hp, act, inj, m, c, rel)),
         View(p, md) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, View(p, md), m, c, next, o.code, o.env, o.next, inj, fb, st.view(p, md, e, next, o, hp, act, inj, m, c, rel)),
         Take(p) => bs_leaf_res(tys, strs, fns, call, calls, blocks, act, Take(p), m, c, next, o.code, o.env, o.next, inj, fb, st.take(p, e, next, o, hp, act, inj, m, c, rel)),
-        Stmt::Fresh(_, _, _) => absurd(hp),
+        Stmt::Fresh(cd, n, v) => bs_fresh_res(tys, strs, fns, call, calls, blocks, act, Stmt::Fresh(cd, n, v), m, c, next, o.code, o.env, o.next, inj, fb,
+            st.fresh(cd, n, v, e, next, o, hp, act, inj, m, c, rel)),
         Stmt::Call(g, xs, n) => match hw: how(g) {
             Plain => bs_call_res(tys, strs, fns, call, calls, blocks, act, Stmt::Call(g, xs, n), m, c, next, o.code, o.env, o.next, inj, fb,
                 st.calling(g, xs, n, e, next, o, hp, hw, st.lower, act, inj, m, c, rel)),
@@ -2169,7 +2221,16 @@ theorem bs_shape_place(tys: Nat → Type, cx: PCx(tys), sig: Sig, st: Stmt, e: P
             },
             Cons(_, _) => bs_shape_read(tys, strs, sig, e, a, p, next, o, g),
         },
-        Stmt::Fresh(_, _, _) => absurd(g),
+        Stmt::Fresh(cd, n, v) => match hn: e.get(n) {
+            None => absurd(g),
+            Some(sn) => match hv: e.get(v) {
+                None => absurd(g),
+                Some(sv) => {
+                    let fp = fresh_placed(tys, strs, e, cd, sn, sv, next, o, g);
+                    j(sym(fp.out), λ x _ => ArgShape(tys, strs, sig, x.env), bs_shape_push(tys, strs, sig, e, a, PSlot(cd, [ref_id(next), fp.tn])))
+                },
+            },
+        },
         Stmt::Call(gi, args, n) => match hp: cx.prim(gi) {
             True => absurd(g),
             False => match hc: e.call_args((cx.sigs(gi)).params, args) {
