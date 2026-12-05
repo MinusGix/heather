@@ -1,0 +1,89 @@
+// Word division and remainder in `owned fn`s
+// (issues/owned-div-rem-and-stack-arrays.md): `/` and `%` on a word are
+// Heather's `BitVec::udiv` and `urem`, total (by zero the quotient is all
+// ones and the remainder the dividend). Placement guards the machine's
+// `DIV` so it never meets a zero divisor (lib/lang/ownership/placement.hthr,
+// `divide_nodes`), and each is compiled and certified by
+// `heather compile-owned` with no axiom:
+//
+//     heather compile-owned arith.hthr gcd --run --arg 84 --arg 36
+//     heather compile-owned arith.hthr digit_sum --run --arg 1234567
+//     heather compile-owned arith.hthr buckets --run --arg zeros:5 --arg 3,8,13,21,34,55 --arg 6 --arg 5
+import bool;
+import nat;
+import option;
+import list;
+import bitvec;
+import bitvec_div;
+import loop;
+import owned;
+import list_words;
+
+// Euclid's greatest common divisor: the divisor a word the program reads,
+// so its `%` is the machine's `DIV`. The pass count `left` bounds the loop
+// (no quotient chain of 64-bit words is longer than 93 steps).
+owned fn gcd(a, b: u64) → u64 {
+    let mut x: u64 = a;
+    let mut y: u64 = b;
+    let mut left: u64 = 128;
+    while 0 < left decreases left.toNat() {
+        left -= 1;
+        if y == 0 {
+            left := 0;
+        } else {
+            let r = x % y;
+            x := y;
+            y := r;
+        }
+    }
+    x
+}
+
+// The sum of a word's decimal digits: `% 10` and `/ 10` per digit.
+owned fn digit_sum(n: u64) → u64 {
+    let mut rest: u64 = n;
+    let mut sum: u64 = 0;
+    let mut left: u64 = 20;
+    while 0 < left decreases left.toNat() {
+        left -= 1;
+        sum += rest % 10;
+        rest := rest / 10;
+    }
+    sum
+}
+
+// How many decimal digits a word has (one for zero).
+owned fn decimal_len(n: u64) → u64 {
+    let mut rest: u64 = n / 10;
+    let mut len: u64 = 1;
+    let mut left: u64 = 20;
+    while 0 < left decreases left.toNat() {
+        left -= 1;
+        if 0 < rest {
+            len += 1;
+        }
+        rest := rest / 10;
+    }
+    len
+}
+
+// A hash table's bucket histogram: each of the first `n` keys counted in
+// bucket `key % cap`, `cap` any word (not a power of two). A `cap` of zero
+// puts each key in its own place (`urem`'s dividend), past `counts`' end
+// for every key at least its length, where the write does nothing.
+owned fn buckets(counts: &mut List<u64>, keys: List<u64>, n, cap: u64) {
+    for i in 0..n {
+        if i < keys.len_u64() {
+            let key = keys.nth(i.toNat()).unwrap_or(0);
+            let k = key % cap;
+            let c = counts.nth(k.toNat()).unwrap_or(0);
+            counts[k.toNat()] := c + 1;
+        }
+    }
+}
+
+// Division of `u32` words: held zero-extended in 64-bit registers, divided
+// there and settled back (`BitVec::resize_udiv`).
+owned fn div32(a, b: u32) → u32 {
+    a / b + a % b
+}

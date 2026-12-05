@@ -58,6 +58,17 @@ a lexer writing each token's kind and bounds from two inner scanning loops
 (`lex_tokens`), and a loop under an `invariant` (`count_up`), the fact
 erased from its code.
 
+`arith.hthr` divides: `/` and `%` on words are Heather's total
+`BitVec::udiv` and `urem` (by zero, all ones and the dividend), compiled to
+the machine's `DIV` behind a branch-free guard so it never meets a zero
+divisor: Euclid's `gcd`, `digit_sum` and `decimal_len` (`% 10`, `/ 10`), a
+hash-bucket histogram (`buckets`, `key % cap` for any `cap`) and `div32` on
+`u32`s.
+
+```sh
+heather compile-owned examples/owned-native/arith.hthr gcd --run --arg 1071 --arg 462
+```
+
 `filters.hthr` holds Linux filters that read real standard input and write
 real standard output (`io::read`, `io::write`, `io::exit`;
 `docs/native/owned-native-cli.md` §6): `echo_once`, `cat`, `untab` and
