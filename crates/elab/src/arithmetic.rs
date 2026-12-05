@@ -280,6 +280,12 @@ impl<T> AtomTable<T> {
         }
     }
 
+    pub(crate) fn push(&mut self, value: T) -> AtomId {
+        let index = self.entries.len();
+        self.entries.push(value);
+        AtomId(index)
+    }
+
     pub fn find(&self, equivalent: impl FnMut(&T) -> bool) -> Option<AtomId> {
         self.entries.iter().position(equivalent).map(AtomId)
     }

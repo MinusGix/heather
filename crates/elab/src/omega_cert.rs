@@ -492,6 +492,7 @@ struct Normalized {
     proof: String,
 }
 
+#[derive(Clone)]
 struct ReflectedAtom {
     term: Rc<Term>,
     source: String,
@@ -1042,9 +1043,77 @@ pub(crate) struct LocalFact {
     pub(crate) term: Rc<Term>,
     pub(crate) ty: Type,
     pub(crate) level: Level,
+    unfolded_rel: std::cell::OnceCell<Option<Type>>,
+    sides: std::cell::OnceCell<Option<(bool, Rc<Term>, Rc<Term>)>>,
+}
+
+impl LocalFact {
+    /// Cached result of unfolding `self.ty` as a defined proposition to a
+    /// relation or negated relation. Computed at most once per `omega` call.
+    fn unfolded_relation(&self, elab: &Elaborator, cx: &Cx) -> Option<&Type> {
+        self.unfolded_rel
+            .get_or_init(|| {
+                let reads = |ty: &Type| {
+                    reads_as_relation(elab, cx, ty) || negated_domain(elab, cx, ty).is_some()
+                };
+                unfolded_proposition(elab, cx, &self.ty, reads)
+            })
+            .as_ref()
+    }
+
+    /// Cached [`integral_sides`] of `self.ty`, reusing [`Self::unfolded_relation`]
+    /// so `split_*` passes never re-unfold non-relation propositions.
+    fn integral_sides(&self, elab: &Elaborator, cx: &Cx) -> Option<&(bool, Rc<Term>, Rc<Term>)> {
+        self.sides
+            .get_or_init(|| {
+                let contracted = crate::spelling::beta_head_ty(&self.ty);
+                let ty = contracted.as_ref().unwrap_or(&self.ty);
+                let stated = |ty: &Type| {
+                    let decoded = crate::inductive::decoded(ty);
+                    let int = relation_args(elab, ty)
+                        .or_else(|| strict_relation_args(elab, ty))
+                        .or_else(|| equality_args(elab, cx, &decoded));
+                    let nat = || {
+                        nat_relation_args(elab, ty)
+                            .or_else(|| nat_strict_relation_args(elab, ty))
+                            .or_else(|| nat_equality_args(elab, cx, &decoded))
+                    };
+                    match int {
+                        Some((l, r)) => Some((false, Rc::clone(l), Rc::clone(r))),
+                        None => nat().map(|(l, r)| (true, Rc::clone(l), Rc::clone(r))),
+                    }
+                };
+                if let Some(res) = stated(ty) {
+                    return Some(res);
+                }
+                if contracted.is_none() {
+                    if let Some(unfolded) = self.unfolded_relation(elab, cx) {
+                        if reads_as_relation(elab, cx, unfolded) {
+                            if let Some(res) = stated(unfolded) {
+                                return Some(res);
+                            }
+                        } else if let Some(res) = unfolded_proposition(elab, cx, ty, |t| reads_as_relation(elab, cx, t)).and_then(|t| stated(&t)) {
+                            return Some(res);
+                        }
+                    }
+                } else if let Some(res) = unfolded_proposition(elab, cx, ty, |t| reads_as_relation(elab, cx, t)).and_then(|t| stated(&t)) {
+                    return Some(res);
+                }
+                let dom = negated_domain(elab, cx, ty)?;
+                stated(&dom).or_else(|| {
+                    unfolded_proposition(elab, cx, &dom, |t| reads_as_relation(elab, cx, t))
+                        .and_then(|t| stated(&t))
+                })
+            })
+            .as_ref()
+    }
 }
 
 pub(crate) fn local_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<LocalFact> {
+    local_fact_entries_with(elab, cx, true)
+}
+
+fn local_fact_entries_with(elab: &Elaborator, cx: &Cx, check_spellable: bool) -> Vec<LocalFact> {
     let narrowing = elab.scope.omega_only.borrow().clone();
     let mut seen = std::collections::HashSet::new();
     let mut facts = Vec::new();
@@ -1066,7 +1135,7 @@ pub(crate) fn local_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<LocalFact> {
         }
         add_phase(|p| &mut p.locals_read, 1);
         if let Ok((term, ty, level)) = elab.resolve_reading(cx, name, heather_syntax::Span { start: 0, end: 0 }) {
-            push_conjuncts(elab, cx, name.to_string(), Rc::new(term), ty, level, &mut facts);
+            push_conjuncts(elab, cx, name.to_string(), Rc::new(term), ty, level, check_spellable, &mut facts);
         }
     }
     facts
@@ -1077,7 +1146,16 @@ pub(crate) fn local_fact_entries(elab: &Elaborator, cx: &Cx) -> Vec<LocalFact> {
 /// unifier does (`spelling::beta_head`): an `Exists`'s `.proof` is typed
 /// `(λ k => P(k))(e.witness)`, and read raw no relation is visible in it
 /// (issues/omega-redex-typed-fact-ignored.md).
-fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: Type, level: Level, out: &mut Vec<LocalFact>) {
+fn push_conjuncts(
+    elab: &Elaborator,
+    cx: &Cx,
+    name: String,
+    term: Rc<Term>,
+    ty: Type,
+    level: Level,
+    check_spellable: bool,
+    out: &mut Vec<LocalFact>,
+) {
     let ty = crate::spelling::beta_head_ty(&ty).unwrap_or(ty);
     if let Some(ind) = elab.display_tag_of(&ty)
         && crate::goal_combinators::conjunction(&ind)
@@ -1093,7 +1171,7 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
             .collect();
         if let Some(sides) = sides {
             for (side_name, side, side_ty, side_level) in sides {
-                push_conjuncts(elab, cx, side_name, side, side_ty, side_level, out);
+                push_conjuncts(elab, cx, side_name, side, side_ty, side_level, check_spellable, out);
             }
             return;
         }
@@ -1105,11 +1183,48 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
     // a few levels deep.
     let fields = match elab.display_tag_of(&ty) {
         Some(ind) if ind.is_record && !ind.codata && !ind.recursive && ind.index.is_none() && ind.ctors.len() == 1 && name.matches('.').count() < 3 => {
-            let named: Vec<(usize, String)> = ind.ctors[0].fields.iter().enumerate().filter_map(|(idx, (field, _))| field.clone().map(|f| (idx, f))).collect();
+            use heather_syntax::TyKind;
+            let named: Vec<(usize, String)> = ind.ctors[0]
+                .fields
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, (field, fty))| {
+                    let f = field.clone()?;
+                    if matches!(
+                        fty.kind,
+                        TyKind::Fn { .. }
+                            | TyKind::Nat
+                            | TyKind::Univ { .. }
+                            | TyKind::Vec { .. }
+                            | TyKind::Fin(_)
+                            | TyKind::Ctx
+                            | TyKind::TyCode { .. }
+                            | TyKind::Code { .. }
+                    ) {
+                        return None;
+                    }
+                    Some((idx, f))
+                })
+                .collect();
             let mut read = Vec::new();
             for (idx, field) in named {
                 let Ok((side, side_ty, side_level)) = elab.project_field(cx, &ind, &ty, Rc::clone(&term), idx, heather_syntax::Span { start: 0, end: 0 }) else { continue };
-                if matches!(&*crate::inductive::decoded(&side_ty), Type::Pi { .. } | Type::UPi { .. }) {
+                let decoded_side = crate::inductive::decoded(&side_ty);
+                if matches!(
+                    &*decoded_side,
+                    Type::Pi { .. }
+                        | Type::UPi { .. }
+                        | Type::Nat
+                        | Type::Unit { .. }
+                        | Type::Ty(_)
+                        | Type::Fin { .. }
+                        | Type::Vec { .. }
+                        | Type::DVec { .. }
+                        | Type::W { .. }
+                        | Type::Wf { .. }
+                        | Type::IWf { .. }
+                        | Type::M { .. }
+                ) {
                     continue;
                 }
                 // A field the generated proofs could not name is left out:
@@ -1117,7 +1232,7 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
                 // code) states `len(put(…).bytes) = …`, which has no
                 // source spelling, and a fact that does not spell fails
                 // `bv_omega`'s whole call.
-                if elab.spell_type_source(cx, &side_ty).is_none() {
+                if check_spellable && elab.spell_type_source(cx, &side_ty).is_none() {
                     continue;
                 }
                 read.push((format!("{name}.{field}"), Rc::new(side), side_ty, side_level));
@@ -1126,9 +1241,16 @@ fn push_conjuncts(elab: &Elaborator, cx: &Cx, name: String, term: Rc<Term>, ty: 
         }
         _ => Vec::new(),
     };
-    out.push(LocalFact { name, term, ty, level });
+    out.push(LocalFact {
+        name,
+        term,
+        ty,
+        level,
+        unfolded_rel: std::cell::OnceCell::new(),
+        sides: std::cell::OnceCell::new(),
+    });
     for (field_name, side, side_ty, side_level) in fields {
-        push_conjuncts(elab, cx, field_name, side, side_ty, side_level, out);
+        push_conjuncts(elab, cx, field_name, side, side_ty, side_level, check_spellable, out);
     }
 }
 
@@ -2904,6 +3026,7 @@ const LENGTH_OF_WRITE: &str = "list_words::List::len_eq_put_at";
 fn length_links(
     elab: &Elaborator,
     cx: &Cx,
+    facts: &[LocalFact],
     atoms: &mut AtomTable<ReflectedAtom>,
     relations: &mut Vec<ReflectedConstraint<AffineSyntax, String>>,
     names: &mut Vec<String>,
@@ -2929,13 +3052,13 @@ fn length_links(
     // that bounded the first is then bounded by it too
     // (issues/word-index-write-forgets-length.md).
     if elab.lookup_global(LENGTH_OF_WRITE).is_some() {
-        for (name, ty) in local_facts(elab, cx) {
-            let decoded = crate::inductive::decoded(&ty);
+        for fact in facts {
+            let decoded = crate::inductive::decoded(&fact.ty);
             let Type::Id { rhs, .. } = &*decoded else { continue };
             if named_args(elab, rhs, WRITE).is_none() {
                 continue;
             }
-            proofs.push(format!("{LENGTH_OF_WRITE}({name})"));
+            proofs.push(format!("{LENGTH_OF_WRITE}({})", fact.name));
         }
     }
     for proof in proofs {
@@ -2969,25 +3092,28 @@ type Reflection = (Vec<InitialAssumption>, String, Vec<String>, Option<Vec<Strin
 fn collect_ordinary(
     elab: &Elaborator,
     cx: &Cx,
+    facts: &[LocalFact],
     keep: Option<&std::collections::HashSet<String>>,
 ) -> Result<Option<Collected>, String> {
     let mut atoms = AtomTable::default();
     let mut relations = Vec::new();
     let mut names = Vec::new();
     let mut skipped = Vec::new();
-    for (name, ty) in local_facts(elab, cx) {
+    for fact in facts {
+        let name = &fact.name;
+        let ty = &fact.ty;
         if name.starts_with("__cutsat_nat_eq_") || name.starts_with("__cutsat_int_eq_") {
             continue;
         }
-        if keep.is_some_and(|keep| !keep.contains(&name)) {
+        if keep.is_some_and(|keep| !keep.contains(name)) {
             continue;
         }
-        if relation_args(elab, &ty).is_some_and(|(left, right)|
+        if relation_args(elab, ty).is_some_and(|(left, right)|
             dot_args(elab, left).is_some() || dot_args(elab, right).is_some()) {
             return Ok(None);
         }
         let saved_atoms = atoms.iter().len();
-        let reflected = reflect_ordinary_relation(elab, cx, &name, &ty, &mut atoms);
+        let reflected = reflect_ordinary_relation_fact(elab, cx, fact, &mut atoms);
         match reflected {
             Ok(Some(relation)) => relations.push(relation),
             Ok(None) => continue,
@@ -2999,14 +3125,49 @@ fn collect_ordinary(
             Err(error) => return Err(error),
         }
 
-        names.push(name);
+        names.push(name.clone());
     }
     if relations.is_empty() && skipped.is_empty() {
         return Ok(None);
     }
-    length_links(elab, cx, &mut atoms, &mut relations, &mut names);
+    length_links(elab, cx, facts, &mut atoms, &mut relations, &mut names);
     let ranges = word_ranges(elab, cx, &atoms);
     Ok(Some(Collected { atoms, relations, names, skipped, ranges }))
+}
+
+fn reflect_ordinary_relation_fact(
+    elab: &Elaborator,
+    cx: &Cx,
+    fact: &LocalFact,
+    atoms: &mut AtomTable<ReflectedAtom>,
+) -> Result<Option<ReflectedConstraint<AffineSyntax, String>>, String> {
+    let name = &fact.name;
+    let ty = &fact.ty;
+    let saved_atoms = atoms.iter().len();
+    match reflect_stated_relation(elab, cx, name, ty, atoms) {
+        Ok(Some(relation)) => return Ok(Some(relation)),
+        Ok(None) => {}
+        Err(error) if error.contains("could not spell") => {
+            let beta_redex = |tm: &Rc<Term>| {
+                crate::spelling::app_of(tm).is_some_and(|(fun, _)| matches!(&**fun, Term::Lam { .. }))
+            };
+            let decoded = crate::inductive::decoded(ty);
+            let Type::Id { lhs, rhs, .. } = &*decoded else {
+                return Err(error);
+            };
+            if !beta_redex(lhs) && !beta_redex(rhs) {
+                return Err(error);
+            }
+            let simplified = crate::goal_combinators::simplify_goal(elab, cx, &decoded);
+            atoms.truncate(saved_atoms);
+            return reflect_stated_relation(elab, cx, name, &simplified, atoms);
+        }
+        Err(error) => return Err(error),
+    }
+    match fact.unfolded_relation(elab, cx) {
+        Some(unfolded) => reflect_stated_relation(elab, cx, name, unfolded, atoms),
+        None => Ok(None),
+    }
 }
 
 /// Reflect one fact. The caller rolls back its atoms if source spelling fails.
@@ -3352,6 +3513,184 @@ fn relevant_layers(collected: &Collected) -> Vec<std::collections::HashSet<Strin
     layers
 }
 
+/// Subset an already-reflected [`Collected`] to the relations named in `keep`,
+/// compacting the atom table and remapping atom indices without re-running
+/// reflection, unfolding, `length_links`, or `word_ranges`.
+fn subset_collected(all: &Collected, keep: &std::collections::HashSet<String>) -> Option<Collected> {
+    fn visit_atoms(
+        syntax: &AffineSyntax,
+        all_atoms: &[ReflectedAtom],
+        seen: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
+        match syntax {
+            AffineSyntax::Atom { index, .. } => {
+                let idx = index.index();
+                if !seen[idx] {
+                    seen[idx] = true;
+                    if let Some(division) = &all_atoms[idx].division {
+                        visit_atoms(&division.dividend, all_atoms, seen, order);
+                    }
+                    order.push(idx);
+                }
+            }
+            AffineSyntax::Mod { expanded: inner, .. }
+            | AffineSyntax::NatMod { expanded: inner, .. }
+            | AffineSyntax::ModZero { dividend: inner, .. }
+            | AffineSyntax::NatModZero { dividend: inner, .. }
+            | AffineSyntax::Neg { inner }
+            | AffineSyntax::NatScale { inner, .. }
+            | AffineSyntax::Scale { inner, .. } => visit_atoms(inner, all_atoms, seen, order),
+            AffineSyntax::Add { left, right } | AffineSyntax::NatAdd { left, right, .. } => {
+                visit_atoms(left, all_atoms, seen, order);
+                visit_atoms(right, all_atoms, seen, order);
+            }
+            AffineSyntax::Const { .. }
+            | AffineSyntax::DivZero { .. }
+            | AffineSyntax::NatDivZero { .. } => {}
+        }
+    }
+    fn remap_syntax(syntax: &AffineSyntax, remap: &[Option<AtomId>]) -> AffineSyntax {
+        match syntax {
+            AffineSyntax::Const { value, source } => AffineSyntax::Const {
+                value: *value,
+                source: source.clone(),
+            },
+            AffineSyntax::Atom { index, source } => AffineSyntax::Atom {
+                index: remap[index.index()].expect("kept atom must be remapped"),
+                source: source.clone(),
+            },
+            AffineSyntax::Mod { source, dividend_source, divisor_source, expanded } => AffineSyntax::Mod {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+                divisor_source: divisor_source.clone(),
+                expanded: Box::new(remap_syntax(expanded, remap)),
+            },
+            AffineSyntax::DivZero { source, dividend_source } => AffineSyntax::DivZero {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+            },
+            AffineSyntax::ModZero { source, dividend_source, dividend } => AffineSyntax::ModZero {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+                dividend: Box::new(remap_syntax(dividend, remap)),
+            },
+            AffineSyntax::NatMod { source, dividend_source, divisor_source, expanded } => AffineSyntax::NatMod {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+                divisor_source: divisor_source.clone(),
+                expanded: Box::new(remap_syntax(expanded, remap)),
+            },
+            AffineSyntax::NatDivZero { source, dividend_source } => AffineSyntax::NatDivZero {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+            },
+            AffineSyntax::NatModZero { source, dividend_source, dividend } => AffineSyntax::NatModZero {
+                source: source.clone(),
+                dividend_source: dividend_source.clone(),
+                dividend: Box::new(remap_syntax(dividend, remap)),
+            },
+            AffineSyntax::Add { left, right } => AffineSyntax::Add {
+                left: Box::new(remap_syntax(left, remap)),
+                right: Box::new(remap_syntax(right, remap)),
+            },
+            AffineSyntax::Neg { inner } => AffineSyntax::Neg {
+                inner: Box::new(remap_syntax(inner, remap)),
+            },
+            AffineSyntax::NatAdd { left_nat, right_nat, left, right } => AffineSyntax::NatAdd {
+                left_nat: left_nat.clone(),
+                right_nat: right_nat.clone(),
+                left: Box::new(remap_syntax(left, remap)),
+                right: Box::new(remap_syntax(right, remap)),
+            },
+            AffineSyntax::NatScale { factor, factor_on_left, factor_nat, inner_nat, inner } => AffineSyntax::NatScale {
+                factor: *factor,
+                factor_on_left: *factor_on_left,
+                factor_nat: factor_nat.clone(),
+                inner_nat: inner_nat.clone(),
+                inner: Box::new(remap_syntax(inner, remap)),
+            },
+            AffineSyntax::Scale { factor, factor_on_left, inner } => AffineSyntax::Scale {
+                factor: *factor,
+                factor_on_left: *factor_on_left,
+                inner: Box::new(remap_syntax(inner, remap)),
+            },
+        }
+    }
+
+    let kept_indices: Vec<usize> = all
+        .names
+        .iter()
+        .enumerate()
+        .filter_map(|(i, name)| keep.contains(name).then_some(i))
+        .collect();
+    if kept_indices.is_empty() {
+        return None;
+    }
+    let atom_count = all.atoms.iter().len();
+    let all_atoms: Vec<ReflectedAtom> = all.atoms.iter().cloned().collect();
+    let mut seen = vec![false; atom_count];
+    let mut order = Vec::new();
+    for &i in &kept_indices {
+        visit_atoms(&all.relations[i].lhs, &all_atoms, &mut seen, &mut order);
+        visit_atoms(&all.relations[i].rhs, &all_atoms, &mut seen, &mut order);
+    }
+    let mut remap: Vec<Option<AtomId>> = vec![None; atom_count];
+    let mut new_id_table = AtomTable::default();
+    for &old_idx in &order {
+        let new_id = new_id_table.push(());
+        remap[old_idx] = Some(new_id);
+    }
+    let mut atoms = AtomTable::default();
+    for &old_idx in &order {
+        let entry = &all_atoms[old_idx];
+        atoms.push(ReflectedAtom {
+            term: Rc::clone(&entry.term),
+            source: entry.source.clone(),
+            nat_source: entry.nat_source.clone(),
+            division: entry.division.as_ref().map(|d| DivisionAtom {
+                dividend: remap_syntax(&d.dividend, &remap),
+                dividend_source: d.dividend_source.clone(),
+                divisor: d.divisor,
+                natural: d.natural,
+            }),
+        });
+    }
+    let relations = kept_indices
+        .iter()
+        .map(|&i| {
+            let r = &all.relations[i];
+            ReflectedConstraint {
+                domain: r.domain,
+                lhs: remap_syntax(&r.lhs, &remap),
+                relation: r.relation,
+                rhs: remap_syntax(&r.rhs, &remap),
+                evidence: r.evidence.clone(),
+            }
+        })
+        .collect();
+    let names = kept_indices.iter().map(|&i| all.names[i].clone()).collect();
+    let ranges = all
+        .ranges
+        .iter()
+        .filter_map(|r| {
+            let atom = remap[r.atom.index()]?;
+            Some(WordRange {
+                atom,
+                top: r.top,
+                evidence: r.evidence.clone(),
+            })
+        })
+        .collect();
+    Some(Collected {
+        atoms,
+        relations,
+        names,
+        skipped: Vec::new(),
+        ranges,
+    })
+}
+
 /// Render collected relations as Omega's initial facts over their atom list.
 fn reflect_collected(collected: Collected) -> Result<Reflection, String> {
     let Collected { atoms, mut relations, ranges, .. } = collected;
@@ -3690,36 +4029,36 @@ fn parent<'a>(
 
 /// The first `≠` fact as a two-way split. `cutsat_read_equalities` skips
 /// equation disequalities: CutSat already had them (`Relation::Ne`).
-fn split_disequality(elab: &Elaborator, cx: &Cx, cutsat_read_equalities: bool) -> Result<Option<Certificate>, String> {
-    for (name, ty) in local_facts(elab, cx) {
-        let Some(domain) = negated_domain(elab, cx, &ty) else {
+fn split_disequality(elab: &Elaborator, cx: &Cx, facts: &[LocalFact], cutsat_read_equalities: bool) -> Result<Option<Certificate>, String> {
+    for fact in facts {
+        let name = &fact.name;
+        let ty = &fact.ty;
+        let Some(domain) = negated_domain(elab, cx, ty) else {
             continue;
         };
         let decoded = crate::inductive::decoded(&domain);
-        let disequality = &name;
+        let disequality = name;
         if cutsat_read_equalities
             && (equality_args(elab, cx, &decoded).is_some() || nat_equality_args(elab, cx, &decoded).is_some())
         {
             continue;
         }
+        let try_spell = |r: Result<String, String>| -> Result<Option<String>, String> {
+            match r {
+                Ok(s) => Ok(Some(s)),
+                Err(e) if e.contains("could not spell") => Ok(None),
+                Err(e) => Err(e),
+            }
+        };
         let (left, right, disequality, lemma) =
             if let Some((left, right)) = equality_args(elab, cx, &decoded) {
-                (
-                    int_term_source(elab, cx, left)?,
-                    int_term_source(elab, cx, right)?,
-                    disequality.clone(),
-                    "omega::diseq_elim",
-                )
+                let (Some(l), Some(r)) = (try_spell(int_term_source(elab, cx, left))?, try_spell(int_term_source(elab, cx, right))?) else { continue };
+                (l, r, disequality.clone(), "omega::diseq_elim")
             } else if let Some((left, right)) = nat_equality_args(elab, cx, &decoded) {
-                (
-                    nat_term_source(elab, cx, left)?,
-                    nat_term_source(elab, cx, right)?,
-                    disequality.clone(),
-                    "omega::nat_diseq_elim",
-                )
+                let (Some(l), Some(r)) = (try_spell(nat_term_source(elab, cx, left))?, try_spell(nat_term_source(elab, cx, right))?) else { continue };
+                (l, r, disequality.clone(), "omega::nat_diseq_elim")
             } else if let Some((divisor, dividend)) = int_divides_args(elab, &domain) {
-                let divisor = int_term_source(elab, cx, divisor)?;
-                let dividend = int_term_source(elab, cx, dividend)?;
+                let (Some(divisor), Some(dividend)) = (try_spell(int_term_source(elab, cx, divisor))?, try_spell(int_term_source(elab, cx, dividend))?) else { continue };
                 (
                     format!("int::Int::mod({dividend}, {divisor})"),
                     int(0),
@@ -3727,8 +4066,7 @@ fn split_disequality(elab: &Elaborator, cx: &Cx, cutsat_read_equalities: bool) -
                     "omega::diseq_elim",
                 )
             } else if let Some((divisor, dividend)) = nat_divides_args(elab, &domain) {
-                let divisor = nat_term_source(elab, cx, divisor)?;
-                let dividend = nat_term_source(elab, cx, dividend)?;
+                let (Some(divisor), Some(dividend)) = (try_spell(nat_term_source(elab, cx, divisor))?, try_spell(nat_term_source(elab, cx, dividend))?) else { continue };
                 let remainder = format!("nat::Nat::mod({dividend}, {divisor})");
                 (
                     remainder,
@@ -3782,16 +4120,17 @@ fn split_key(name: &str) -> String {
     format!("{:x}", hasher.finish())
 }
 
-fn split_connective(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
-    let facts = local_facts(elab, cx);
+fn split_connective(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
     let split: std::collections::HashSet<&str> = facts
         .iter()
-        .filter_map(|(name, _)| name.strip_prefix(SPLIT_BINDER)?.split('_').next())
+        .filter_map(|f| f.name.strip_prefix(SPLIT_BINDER)?.split('_').next())
         .collect();
     if split.len() >= CONNECTIVE_SPLITS {
         return Ok(None);
     }
-    for (name, ty) in &facts {
+    for fact in facts {
+        let name = &fact.name;
+        let ty = &fact.ty;
         let key = split_key(name);
         if split.contains(key.as_str()) {
             continue;
@@ -3907,17 +4246,16 @@ fn nat_subtractions(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, out: &mut Vec<Rc<
 /// again with the case's two facts beside the rest, so the subtraction stays
 /// one atom that both now constrain. The fact nearest the goal is asked
 /// first; a subtraction a case equation already names is settled.
-fn split_nat_subtraction(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
+fn split_nat_subtraction(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
     if elab.key_of("omega::nat_sub_elim").is_none() {
         return Ok(None);
     }
-    let facts = local_facts(elab, cx);
-    let spelled_subtractions = |ty: &Type| {
+    let spelled_subtractions = |fact: &LocalFact| {
         let mut found = Vec::new();
-        if let Some((_, left, right)) = integral_sides(elab, cx, ty) {
+        if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
             let mut terms = Vec::new();
-            nat_subtractions(elab, cx, &left, &mut terms);
-            nat_subtractions(elab, cx, &right, &mut terms);
+            nat_subtractions(elab, cx, left, &mut terms);
+            nat_subtractions(elab, cx, right, &mut terms);
             found.extend(terms.into_iter().filter_map(|tm| {
                 let args = named_args(elab, &tm, "nat::Nat::sub")?;
                 Some((
@@ -3931,20 +4269,23 @@ fn split_nat_subtraction(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificat
     };
     let case_equations: Vec<_> = facts
         .iter()
-        .filter(|(name, _)| name.starts_with(SUB_CASE) && name.ends_with("_eq"))
+        .filter(|f| f.name.starts_with(SUB_CASE) && f.name.ends_with("_eq"))
         .collect();
     if case_equations.len() >= SUB_SPLIT_LIMIT {
         return Ok(None);
     }
     let settled: std::collections::HashSet<String> = case_equations
         .iter()
-        .filter_map(|(_, ty)| spelled_subtractions(ty).into_iter().next())
+        .filter_map(|f| spelled_subtractions(f).into_iter().next())
         .map(|(source, _, _)| source)
         .collect();
     let k = case_equations.len();
-    for (_, ty) in facts.iter().rev() {
+    for fact in facts.iter().rev() {
+        // Split the innermost unsettled subtraction first so nested chains like
+        // `(a - 1) - b` close dead branches immediately without re-splitting
+        // the inner subtraction in both arms.
         let Some((_, minuend, subtrahend)) =
-            spelled_subtractions(ty).into_iter().find(|(source, _, _)| !settled.contains(source))
+            spelled_subtractions(fact).into_iter().rev().find(|(source, _, _)| !settled.contains(source))
         else {
             continue;
         };
@@ -4002,17 +4343,16 @@ fn int_to_nats(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, out: &mut Vec<Rc<Term>
 /// `0 <= x` with `OfNat(x.toNat()) = x`, or `x < 0` with `x.toNat() = 0`.
 /// Each branch is `omega` again, so the read stays one Nat atom that the
 /// case ties to the integer `x`. A read a case equation names is settled.
-fn split_int_to_nat(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
+fn split_int_to_nat(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
     if elab.key_of("omega::int_to_nat_elim").is_none() {
         return Ok(None);
     }
-    let facts = local_facts(elab, cx);
-    let spelled_reads = |ty: &Type| {
+    let spelled_reads = |fact: &LocalFact| {
         let mut found = Vec::new();
-        if let Some((_, left, right)) = integral_sides(elab, cx, ty) {
+        if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
             let mut terms = Vec::new();
-            int_to_nats(elab, cx, &left, &mut terms);
-            int_to_nats(elab, cx, &right, &mut terms);
+            int_to_nats(elab, cx, left, &mut terms);
+            int_to_nats(elab, cx, right, &mut terms);
             found.extend(terms.into_iter().filter_map(|tm| {
                 let args = named_args(elab, &tm, "int::Int::toNat")?;
                 Some((nat_term_source(elab, cx, &tm).ok()?, int_term_source(elab, cx, args[0]).ok()?))
@@ -4022,19 +4362,19 @@ fn split_int_to_nat(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, S
     };
     let case_equations: Vec<_> = facts
         .iter()
-        .filter(|(name, _)| name.starts_with(TO_NAT_CASE) && name.ends_with("_eq"))
+        .filter(|f| f.name.starts_with(TO_NAT_CASE) && f.name.ends_with("_eq"))
         .collect();
     if case_equations.len() >= SUB_SPLIT_LIMIT {
         return Ok(None);
     }
     let settled: std::collections::HashSet<String> = case_equations
         .iter()
-        .filter_map(|(_, ty)| spelled_reads(ty).into_iter().next())
+        .filter_map(|f| spelled_reads(f).into_iter().next())
         .map(|(source, _)| source)
         .collect();
     let k = case_equations.len();
-    for (_, ty) in facts.iter().rev() {
-        let Some((_, x)) = spelled_reads(ty).into_iter().find(|(source, _)| !settled.contains(source)) else {
+    for fact in facts.iter().rev() {
+        let Some((_, x)) = spelled_reads(fact).into_iter().find(|(source, _)| !settled.contains(source)) else {
             continue;
         };
         let source = format!(
@@ -4107,14 +4447,13 @@ fn max_min_reads(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, out: &mut Vec<(Rc<Te
 /// case's equation names; the certificate cites the `max_eq_*`/`min_eq_*`
 /// theorems and never unfolds the definition. A read a case equation names is
 /// settled (issues/omega-reads-min-max.md, design §20).
-fn split_max_min(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
-    let facts = local_facts(elab, cx);
-    let spelled_reads = |ty: &Type| {
+fn split_max_min(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
+    let spelled_reads = |fact: &LocalFact| {
         let mut found = Vec::new();
-        if let Some((_, left, right)) = integral_sides(elab, cx, ty) {
+        if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
             let mut terms = Vec::new();
-            max_min_reads(elab, cx, &left, &mut terms);
-            max_min_reads(elab, cx, &right, &mut terms);
+            max_min_reads(elab, cx, left, &mut terms);
+            max_min_reads(elab, cx, right, &mut terms);
             found.extend(terms.into_iter().filter_map(|(tm, row)| {
                 let (name, int, _) = MAX_MIN_READS[row];
                 let args = named_args(elab, &tm, name)?;
@@ -4126,20 +4465,20 @@ fn split_max_min(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, Stri
     };
     let case_equations: Vec<_> = facts
         .iter()
-        .filter(|(name, _)| name.starts_with(MAX_MIN_CASE) && name.ends_with("_eq"))
+        .filter(|f| f.name.starts_with(MAX_MIN_CASE) && f.name.ends_with("_eq"))
         .collect();
     if case_equations.len() >= SUB_SPLIT_LIMIT {
         return Ok(None);
     }
     let settled: std::collections::HashSet<String> = case_equations
         .iter()
-        .filter_map(|(_, ty)| spelled_reads(ty).into_iter().next())
+        .filter_map(|f| spelled_reads(f).into_iter().next())
         .map(|(source, _, _, _)| source)
         .collect();
     let k = case_equations.len();
-    for (_, ty) in facts.iter().rev() {
+    for fact in facts.iter().rev() {
         let Some((_, row, a, b)) =
-            spelled_reads(ty).into_iter().find(|(source, _, _, _)| !settled.contains(source))
+            spelled_reads(fact).into_iter().find(|(source, _, _, _)| !settled.contains(source))
         else {
             continue;
         };
@@ -4207,18 +4546,17 @@ fn nat_open_divisions(elab: &Elaborator, cx: &Cx, tm: &Rc<Term>, out: &mut Vec<(
 /// pays for them; a `0 < n` or `n ≠ 0` in scope refutes the zero branch at
 /// once. A pair a case fact already names is settled
 /// (issues/omega-nonliteral-div-mod-facts.md, design §25).
-fn split_nat_division(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
+fn split_nat_division(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
     const LEMMA: &str = "omega::nat_divmod_elim";
     if elab.key_of(LEMMA).is_none() {
         return Ok(None);
     }
-    let facts = local_facts(elab, cx);
-    let spelled_pairs = |ty: &Type| {
+    let spelled_pairs = |fact: &LocalFact| {
         let mut found = Vec::new();
-        if let Some((_, left, right)) = integral_sides(elab, cx, ty) {
+        if let Some((_, left, right)) = fact.integral_sides(elab, cx) {
             let mut pairs = Vec::new();
-            nat_open_divisions(elab, cx, &left, &mut pairs);
-            nat_open_divisions(elab, cx, &right, &mut pairs);
+            nat_open_divisions(elab, cx, left, &mut pairs);
+            nat_open_divisions(elab, cx, right, &mut pairs);
             found.extend(pairs.into_iter().filter_map(|(dividend, divisor)| {
                 Some((nat_term_source(elab, cx, &dividend).ok()?, nat_term_source(elab, cx, &divisor).ok()?))
             }));
@@ -4227,16 +4565,16 @@ fn split_nat_division(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>,
     };
     let settling: Vec<_> = facts
         .iter()
-        .filter(|(name, _)| name.starts_with(DIVMOD_CASE) && name.ends_with("_mod"))
+        .filter(|f| f.name.starts_with(DIVMOD_CASE) && f.name.ends_with("_mod"))
         .collect();
     if settling.len() >= SUB_SPLIT_LIMIT {
         return Ok(None);
     }
     let settled: std::collections::HashSet<(String, String)> =
-        settling.iter().filter_map(|(_, ty)| spelled_pairs(ty).into_iter().next()).collect();
+        settling.iter().filter_map(|f| spelled_pairs(f).into_iter().next()).collect();
     let k = settling.len();
-    for (_, ty) in facts.iter().rev() {
-        let Some((x, n)) = spelled_pairs(ty).into_iter().find(|pair| !settled.contains(pair)) else {
+    for fact in facts.iter().rev() {
+        let Some((x, n)) = spelled_pairs(fact).into_iter().find(|pair| !settled.contains(pair)) else {
             continue;
         };
         let p = format!("{DIVMOD_CASE}{k}");
@@ -4546,7 +4884,7 @@ impl GuardEmitter<'_> {
 /// inside it, and what it leaves open is the next round's. A round is
 /// written only when some guard has a connective or a comparison to read:
 /// a context of bare Bool atoms is left as it was.
-fn split_bool_guards(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, String> {
+fn split_bool_guards(elab: &Elaborator, cx: &Cx, facts: &[LocalFact]) -> Result<Option<Certificate>, String> {
     if elab.key_of("omega::guard_and").is_none() {
         return Ok(None);
     }
@@ -4562,7 +4900,7 @@ fn split_bool_guards(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, 
     let mut aliases = Vec::new();
     let mut settles = Vec::new();
     let mut readable = false;
-    for fact in local_fact_entries(elab, cx) {
+    for fact in facts {
         if fact.name.starts_with(GUARD_PART) || fact.name.starts_with(GUARD_UNFOLD) || settled.contains(&fact.name) {
             continue;
         }
@@ -4583,18 +4921,18 @@ fn split_bool_guards(elab: &Elaborator, cx: &Cx) -> Result<Option<Certificate>, 
             };
             readable |= guard_reads_by_structure(elab, &b);
             items.push(GuardItem { evidence, term: b, positive: true, negated: false, equation: false });
-            settles.push(fact.name);
+            settles.push(fact.name.clone());
         } else if let Some(domain) = negated_domain(elab, cx, &fact.ty)
             && let Some(b) = is_true_arg(elab, &domain)
         {
             readable |= guard_reads_by_structure(elab, b) || unfold_guard(elab, cx, b).is_some();
             items.push(GuardItem { evidence: fact.name.clone(), term: Rc::clone(b), positive: false, negated: true, equation: false });
-            settles.push(fact.name);
+            settles.push(fact.name.clone());
         } else if let Some((b, value, flipped)) = bool_equation(elab, cx, &fact.ty) {
             readable |= guard_reads_by_structure(elab, &b) || unfold_guard(elab, cx, &b).is_some();
             let evidence = if flipped { format!("sym({})", fact.name) } else { fact.name.clone() };
             items.push(GuardItem { evidence, term: b, positive: value, negated: false, equation: true });
-            settles.push(fact.name);
+            settles.push(fact.name.clone());
         }
     }
     // Bare atoms alone: one fact `r.IsTrue()` beside `¬r.IsTrue()` still
@@ -4895,6 +5233,39 @@ fn goal_connective_step(elab: &Elaborator, cx: &Cx, expected: &Type) -> Result<O
     ))
 }
 
+/// Fast syntactic check for terms that `omega` splits via case elimination
+/// (`Nat::sub`, `Int::toNat`, `max`/`min`, `Nat::div`/`mod`). Used to decide
+/// whether an equality goal should refute `¬(a = b)` once (sharing all case
+/// splits across both directions) instead of splitting `a <= b` and `b <= a`
+/// up front via `le_antisym`.
+fn has_split_op(elab: &Elaborator, tm: &Rc<Term>) -> bool {
+    const OPS: [&str; 8] = [
+        "nat::Nat::sub",
+        "int::Int::toNat",
+        "nat::Nat::max",
+        "nat::Nat::min",
+        "int::Int::max",
+        "int::Int::min",
+        "nat::Nat::div",
+        "nat::Nat::mod",
+    ];
+    if let Term::Succ(inner) = &**tm {
+        return has_split_op(elab, inner);
+    }
+    if OPS.iter().any(|op| named_args(elab, tm, op).is_some()) {
+        return true;
+    }
+    let (head, args) = app_spine(tm);
+    if !matches!(head, Term::Lam { .. }) {
+        for arg in args {
+            if has_split_op(elab, arg) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn reconstruct(
     elab: &Elaborator,
     cx: &Cx,
@@ -4946,11 +5317,27 @@ pub(crate) fn reconstruct(
             report: wrapper_report("nat::Nat::le_antisym", 0),
         });
     }
-    if let Some((left, right)) =
+    if let Some((left_tm, right_tm)) =
         equality_args(elab, cx, expected).or_else(|| equality_args(elab, cx, &decoded_expected))
     {
-        let left = int_term_source(elab, cx, left)?;
-        let right = int_term_source(elab, cx, right)?;
+        let left = int_term_source(elab, cx, left_tm)?;
+        let right = int_term_source(elab, cx, right_tm)?;
+        if (has_split_op(elab, left_tm) || has_split_op(elab, right_tm))
+            && elab.key_of("logic::or_resolve").is_some()
+            && elab.key_of("omega::int_eq_em").is_some()
+        {
+            let source = format!(
+                "logic::or_resolve(omega::int_eq_em({}, {}), __omega_negated_goal ⊢ omega)",
+                left, right,
+            );
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                expr: parse_generated_expr(&source)?,
+                source,
+                report: wrapper_report("omega::int_eq_em", 0),
+            });
+        }
         // Antisymmetry keeps equality goal closure inside the already
         // certified inequality frontend. Each recursive invocation builds and
         // kernel-checks its own contradiction under the opposite strict bound.
@@ -4963,11 +5350,27 @@ pub(crate) fn reconstruct(
             report: wrapper_report("int::Int::le_antisym", 0),
         });
     }
-    if let Some((left, right)) = nat_equality_args(elab, cx, expected)
+    if let Some((left_tm, right_tm)) = nat_equality_args(elab, cx, expected)
         .or_else(|| nat_equality_args(elab, cx, &decoded_expected))
     {
-        let left = nat_term_source(elab, cx, left)?;
-        let right = nat_term_source(elab, cx, right)?;
+        let left = nat_term_source(elab, cx, left_tm)?;
+        let right = nat_term_source(elab, cx, right_tm)?;
+        if (has_split_op(elab, left_tm) || has_split_op(elab, right_tm))
+            && elab.key_of("logic::or_resolve").is_some()
+            && elab.key_of("omega::nat_eq_em").is_some()
+        {
+            let source = format!(
+                "logic::or_resolve(omega::nat_eq_em({}, {}), __omega_negated_goal ⊢ omega)",
+                left, right,
+            );
+            return Ok(Certificate {
+                atoms: None,
+                guards: None,
+                expr: parse_generated_expr(&source)?,
+                source,
+                report: wrapper_report("omega::nat_eq_em", 0),
+            });
+        }
         let source = format!("nat::Nat::le_antisym({}, {}, omega, omega)", left, right);
         return Ok(Certificate {
             atoms: None,
@@ -5061,7 +5464,11 @@ pub(crate) fn reconstruct(
         return Ok(certificate);
     }
     // `True`, which a disjunct or a conjunct of one may be.
-    if elab.display_type(cx, expected) == "True" {
+    let expected_is_empty = matches!(expected, Type::Empty { .. })
+        || matches!(expected, Type::El { tm, .. } if matches!(&**tm, Term::TmEmpty { .. }));
+    let expected_is_unit = matches!(expected, Type::Unit { .. })
+        || matches!(expected, Type::El { tm, .. } if matches!(&**tm, Term::TmUnit { .. }));
+    if expected_is_unit || (!expected_is_empty && elab.display_type(cx, expected) == "True") {
         let source = "trivial".to_string();
         return Ok(Certificate {
             atoms: None,
@@ -5071,7 +5478,7 @@ pub(crate) fn reconstruct(
             report: wrapper_report("trivial", 0),
         });
     }
-    if elab.display_type(cx, expected) != "False" {
+    if !expected_is_empty && elab.display_type(cx, expected) != "False" {
         // A goal a definition unfolds to (`counts_advance([c], next, s)` is
         // `c(next) <= Succ(c(s))`, and `counts_advance(Nil, …)` is `True`):
         // unfold its head step by step until it is a goal this frontend
@@ -5124,8 +5531,11 @@ pub(crate) fn reconstruct(
     }
 
     take_stopped();
+    let all_facts = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
+        local_fact_entries_with(elab, cx, false)
+    });
     let ordinary = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
-        collect_ordinary(elab, cx, None)
+        collect_ordinary(elab, cx, &all_facts, None)
     })?;
     let skipped = ordinary.as_ref().map(|all| all.skipped.clone()).unwrap_or_default();
     let flags = (allow_disequality_split, allow_connective_split, allow_cutsat);
@@ -5135,44 +5545,44 @@ pub(crate) fn reconstruct(
         // records a failure: it is the one that answers.
         for keep in relevant_layers(&all) {
             let Some(relevant) = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
-                collect_ordinary(elab, cx, Some(&keep))
-            })?
+                subset_collected(&all, &keep)
+            })
             else {
                 continue;
             };
             let reflection = timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || {
                 reflect_collected(relevant)
             })?;
-            if let Ok(certificate) = refute(elab, cx, flags, reflection, false) {
+            if let Ok(certificate) = refute(elab, cx, &all_facts, flags, reflection, false) {
                 return Ok(certificate);
             }
         }
         timed(|p| &mut p.reflect_ns, crate::stats::Timer::OmegaReflect, || reflect_collected(all))?
     } else {
             let mut explicit = Vec::new();
-            for (name, ty) in local_facts(elab, cx) {
+            for fact in &all_facts {
                 // A hypothesis this renderer cannot spell is one Omega cannot
                 // use, not a reason to abandon the goal: skip it and reflect
                 // the rest (issues/omega-renders-member-by-base-name.md). The
                 // context of a generated body holds entries with no surface
                 // form at all — a `decreases` group's ih is one.
-                if let Ok(Some(fact)) = reflect_assumption(elab, cx, &name, &ty) {
+                if let Ok(Some(fact)) = reflect_assumption(elab, cx, &fact.name, &fact.ty) {
                     explicit.push(fact);
                 }
             }
             let Some(first) = explicit.first() else {
-                if let Some(certificate) = split_bool_guards(elab, cx)? {
+                if let Some(certificate) = split_bool_guards(elab, cx, &all_facts)? {
                     return Ok(certificate);
                 }
-                if allow_disequality_split && let Some(certificate) = split_disequality(elab, cx, false)? {
+                if allow_disequality_split && let Some(certificate) = split_disequality(elab, cx, &all_facts, false)? {
                     return Ok(certificate);
                 }
-                if allow_connective_split && let Some(certificate) = split_connective(elab, cx)? {
+                if allow_connective_split && let Some(certificate) = split_connective(elab, cx, &all_facts)? {
                     return Ok(certificate);
                 }
-                let locals = local_facts(elab, cx)
-                    .into_iter()
-                    .map(|(name, ty)| format!("{name}: {}", elab.display_type(cx, &ty)))
+                let locals = all_facts
+                    .iter()
+                    .map(|fact| format!("{}: {}", fact.name, elab.display_type(cx, &fact.ty)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 return Err(format!(
@@ -5201,7 +5611,7 @@ pub(crate) fn reconstruct(
             (facts, atoms_source, indexed_atom_labels(atom_count), None, None)
         };
     let stops = take_stopped();
-    refute(elab, cx, flags, reflection, true).map_err(|error| {
+    refute(elab, cx, &all_facts, flags, reflection, true).map_err(|error| {
         let error = if skipped.is_empty() { error } else {
             format!("{error}; skipped unspellable facts [{}]", skipped.join(", "))
         };
@@ -5217,12 +5627,13 @@ pub(crate) fn reconstruct(
 fn refute(
     elab: &Elaborator,
     cx: &Cx,
+    all_facts: &[LocalFact],
     flags: (bool, bool, bool),
     (reflected, atoms_source, atom_labels, cut_atom_sources, atoms_literal): Reflection,
     record_failure: bool,
 ) -> Result<Certificate, String> {
     let mut certificate =
-        refute_spelled(elab, cx, flags, (reflected, atoms_source, atom_labels, cut_atom_sources), record_failure)?;
+        refute_spelled(elab, cx, all_facts, flags, (reflected, atoms_source, atom_labels, cut_atom_sources), record_failure)?;
     if certificate.source.contains(ATOMS) {
         certificate.atoms = atoms_literal;
     }
@@ -5232,6 +5643,7 @@ fn refute(
 fn refute_spelled(
     elab: &Elaborator,
     cx: &Cx,
+    all_facts: &[LocalFact],
     (allow_disequality_split, allow_connective_split, allow_cutsat): (bool, bool, bool),
     (reflected, atoms_source, atom_labels, cut_atom_sources): (Vec<InitialAssumption>, String, Vec<String>, Option<Vec<String>>),
     record_failure: bool,
@@ -5239,11 +5651,6 @@ fn refute_spelled(
     let atom_count = atom_labels.len();
 
     let mut problem = Problem::new();
-    let reflected_debug = reflected
-        .iter()
-        .map(|fact| format!("{:?} {:?}", fact.coeffs, fact.interval))
-        .collect::<Vec<_>>()
-        .join(", ");
     for fact in reflected.iter().filter(|fact| fact.disequality.is_none()) {
         problem
             .assume(fact.coeffs.as_slice().to_vec(), fact.interval)
@@ -5301,37 +5708,47 @@ fn refute_spelled(
         // Bool guards first, and only in the attempt that answers: a round
         // reads every guard at once, and the splits below read its parts
         // inside it.
-        if record_failure && let Some(certificate) = split_bool_guards(elab, cx)? {
+        if record_failure && let Some(certificate) = split_bool_guards(elab, cx, all_facts)? {
             return Ok(certificate);
         }
         // A CutSat model already satisfies every `=`/`≠` it was given, so
         // splitting one of those would only re-find it; other disequality
         // shapes (`¬(d ∣ e)`) still split.
         if allow_disequality_split
-            && let Some(certificate) = split_disequality(elab, cx, cut_model.is_some())?
+            && let Some(certificate) = split_disequality(elab, cx, all_facts, cut_model.is_some())?
         {
             return Ok(certificate);
         }
-        if allow_connective_split && let Some(certificate) = split_connective(elab, cx)? {
+        if allow_connective_split && let Some(certificate) = split_connective(elab, cx, all_facts)? {
             return Ok(certificate);
         }
         // Last, so a goal that closes today closes as it did; and only in the
         // attempt that answers, since its branches read every fact anyway.
-        if record_failure && let Some(certificate) = split_nat_subtraction(elab, cx)? {
+        if record_failure && let Some(certificate) = split_nat_subtraction(elab, cx, all_facts)? {
             return Ok(certificate);
         }
-        if record_failure && let Some(certificate) = split_int_to_nat(elab, cx)? {
+        if record_failure && let Some(certificate) = split_int_to_nat(elab, cx, all_facts)? {
             return Ok(certificate);
         }
-        if record_failure && let Some(certificate) = split_max_min(elab, cx)? {
+        if record_failure && let Some(certificate) = split_max_min(elab, cx, all_facts)? {
             return Ok(certificate);
         }
-        if record_failure && let Some(certificate) = split_nat_division(elab, cx)? {
+        if record_failure && let Some(certificate) = split_nat_division(elab, cx, all_facts)? {
             return Ok(certificate);
         }
-        let local_types = local_facts(elab, cx)
-            .into_iter()
-            .map(|(name, ty)| format!("{name}: {}", elab.display_type(cx, &ty)))
+        if !record_failure {
+            // Intermediate relevance layer: the caller ignores this error and
+            // widens to the next layer, so skip formatting every local's type.
+            return Err(String::new());
+        }
+        let reflected_debug = reflected
+            .iter()
+            .map(|fact| format!("{:?} {:?}", fact.coeffs, fact.interval))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let local_types = all_facts
+            .iter()
+            .map(|fact| format!("{}: {}", fact.name, elab.display_type(cx, &fact.ty)))
             .collect::<Vec<_>>()
             .join(", ");
         let residual = residual
