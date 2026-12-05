@@ -82,7 +82,7 @@ fn ext(base: &LocalCtx, ty: Type, level: Level) -> LocalCtx {
 }
 
 fn gty(var: u32, ctx: &LocalCtx) -> Type {
-    Type::GlobalTy { var: GlobalVar::index(var), subst: LocalSubst::id(ctx) }
+    Type::GlobalTy { var: GlobalVar::index(var), subst: Box::new(LocalSubst::id(ctx)) }
 }
 
 fn gtm(var: u32, ctx: &LocalCtx) -> Term {
@@ -317,7 +317,7 @@ pub fn gen_wt_type(env: &WtEnv, r: &mut Rng, b: u32) -> (Rc<Type>, Level) {
                 let level = level.clone();
                 let ctx = ctx.shift_global(x + 1);
                 let Some(subst) = gen_wt_subst(env, r, b / 2, &ctx) else { continue };
-                return (rty(Type::GlobalTy { var: GlobalVar::index(x), subst }), level);
+                return (rty(Type::GlobalTy { var: GlobalVar::index(x), subst: Box::new(subst) }), level);
             }
             5 if b > 0 && env.layer == Layer::Meta => {
                 let e = env.push_global(GlobalBinding::Ctx);
@@ -334,7 +334,7 @@ pub fn gen_wt_type(env: &WtEnv, r: &mut Rng, b: u32) -> (Rc<Type>, Level) {
                 });
                 let (body, bl) = gen_wt_type(&e, r, b / 2);
                 return (
-                    rty(Type::TyPi { ctx, arg_level: al, body_level: bl.clone(), body }),
+                    rty(Type::TyPi { ctx: Box::new(ctx), arg_level: al, body_level: bl.clone(), body }),
                     bl,
                 );
             }
@@ -770,13 +770,13 @@ pub fn gen_wt_term_at(
         }
         Type::TyPi { ctx, arg_level, body_level, body } if b > 0 && env.layer == Layer::Meta => {
             let e = env.push_global(GlobalBinding::Ty {
-                ctx: ctx.clone(),
+                ctx: (**ctx).clone(),
                 layer: Layer::Prog,
                 level: arg_level.clone(),
             });
             gen_wt_term_at(&e, r, b - 1, body, body_level).map(|body| {
                 rt(Term::TyLam {
-                    ctx: ctx.clone(),
+                    ctx: (**ctx).clone(),
                     arg_level: arg_level.clone(),
                     body_level: body_level.clone(),
                     body,
@@ -1112,7 +1112,7 @@ pub fn gen_wt_term(env: &WtEnv, r: &mut Rng, b: u32) -> (Rc<Term>, Rc<Type>, Lev
                         body,
                     }),
                     rty(Type::TyPi {
-                        ctx,
+                        ctx: Box::new(ctx),
                         arg_level: al,
                         body_level: bl.clone(),
                         body: bty,
@@ -1124,7 +1124,7 @@ pub fn gen_wt_term(env: &WtEnv, r: &mut Rng, b: u32) -> (Rc<Term>, Rc<Type>, Lev
                 let (f, fty, _) = gen_wt_term(env, r, b / 2);
                 let Ok(w) = whnf_type(&fty, &env.gamma, FUEL) else { continue };
                 let Type::TyPi { ctx, arg_level, body_level, body } = w else { continue };
-                let de = env.in_ctx(ctx, Layer::Prog);
+                let de = env.in_ctx(*ctx, Layer::Prog);
                 let Some(arg) = gen_wt_type_at(&de, r, b / 2, &arg_level) else { continue };
                 let res = body.apply_global(&heather_kernel::subst::GlobalSubst::single(
                     heather_kernel::subst::GlobalEntry::Ty(Rc::clone(&arg)),
@@ -2009,7 +2009,7 @@ pub fn perturb_conv(
                 body: rt(Term::CtxApp { fun: rt(t.shift_global(1)), ctx: g_ctx(0) }),
             },
             Type::TyPi { ctx, arg_level, body_level, .. } => Term::TyLam {
-                ctx: ctx.clone(),
+                ctx: (**ctx).clone(),
                 arg_level: arg_level.clone(),
                 body_level: body_level.clone(),
                 body: rt(Term::TyApp {
@@ -2200,7 +2200,7 @@ pub fn identity_branches() -> Rc<Branches> {
     let gx_tmpi = ext(&g2, Type::El { level: lv(1), tm: rt(gtm(1, &g2)) }, lv(1));
     let gx_lam = ext(&g3, gty(2, &g3), lv(1));
     let gx_nat = ext(&g4, Type::Nat, Level::Zero);
-    let u_m = Type::GlobalTy { var: GlobalVar::index(3), subst: LocalSubst::id(&gx_nat) };
+    let u_m = Type::GlobalTy { var: GlobalVar::index(3), subst: Box::new(LocalSubst::id(&gx_nat)) };
     let gxy = ext(&gx_nat, u_m.clone(), lv(0));
 
     Rc::new(Branches {
@@ -2285,7 +2285,7 @@ pub fn identity_branches() -> Rc<Branches> {
                 lhs: rt(gtm(4, &g6)),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(3),
-                    subst: LocalSubst::id(&gyp),
+                    subst: Box::new(LocalSubst::id(&gyp)),
                 }),
                 case: rt(gtm(2, &g6)),
                 rhs: rt(gtm(1, &g6)),
@@ -2334,7 +2334,7 @@ pub fn identity_branches() -> Rc<Branches> {
         // (motive), ℓ' = 0 (scrutinee); telescope g = 2, U_M = 1, u_t = 0.
         tm_elim_empty: {
             let gx_empty = ext(&g2, Type::Empty { level: lv(0) }, lv(0));
-            let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: LocalSubst::id(&gx_empty) };
+            let u_m_e = Type::GlobalTy { var: GlobalVar::index(1), subst: Box::new(LocalSubst::id(&gx_empty)) };
             rt(Term::BoxTm(rt(Term::ElimEmpty {
                 level: lv(1),
                 scrut_level: lv(0),
@@ -2450,7 +2450,7 @@ pub fn identity_branches() -> Rc<Branches> {
             };
             let u_m_at_fy = Type::GlobalTy {
                 var: GlobalVar::index(2),
-                subst: LocalSubst::id(&g5).shift_local(3).extended(rt(f_y)),
+                subst: Box::new(LocalSubst::id(&g5).shift_local(3).extended(rt(f_y))),
             };
             let ih_ty = Type::Pi {
                 dom_level: lv(1),
@@ -2556,7 +2556,7 @@ pub fn identity_branches() -> Rc<Branches> {
                 dom: rty(Type::Fin { len: rt(gtm(3, &gx5).shift_local(1)) }),
                 cod: rty(Type::GlobalTy {
                     var: GlobalVar::index(2),
-                    subst: LocalSubst::id(&g5).shift_local(3).extended(rt(nth_at_i)),
+                    subst: Box::new(LocalSubst::id(&g5).shift_local(3).extended(rt(nth_at_i))),
                 }),
             };
             let gacsi = ext(&gacs, ih_ty, lv(0));
@@ -2598,7 +2598,7 @@ pub fn identity_branches() -> Rc<Branches> {
                 scrut_level: lv(0),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(1),
-                    subst: LocalSubst::id(&gxe),
+                    subst: Box::new(LocalSubst::id(&gxe)),
                 }),
                 scrut: rt(gtm(0, &g2)),
             })))
@@ -2631,7 +2631,7 @@ pub fn identity_branches() -> Rc<Branches> {
                 src_ty: rty(a),
                 motive: rty(Type::GlobalTy {
                     var: GlobalVar::index(2),
-                    subst: LocalSubst::id(&gz),
+                    subst: Box::new(LocalSubst::id(&gz)),
                 }),
                 case: rt(gtm(1, &gx)),
                 scrut: rt(gtm(0, &g4s)),

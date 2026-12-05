@@ -1,5 +1,17 @@
 # Owned Native Ergonomics & "Magick" Roadmap
 
+> **Status (2026-12-05 — mostly landed in Waves 1–4):** Almost all of Tiers
+> 1–2 (`&mut` nested loops, `place_diag`, auto-`decreases`, `xs[i]` auto-bounds,
+> `else if`/`+=`/`!=`/`b'a'`, `induct_grind` on `xs[i]` loops, `bv_omega` word
+> guards, closed-form `crates/linked` `OWNED.tsv`) and much of Tier 3 (unsigned
+> `/`/`%`, `.as_u8()` casts, flat enums, multi-arm `match`, uniform-width packed
+> `List<Tok>`, `Fresh` Stages 1–4) have now shipped. Remaining items live in
+> `issues/owned-io-fresh-buffers.md` (Stage 5),
+> `issues/owned-packed-records-followups.md`, and
+> `issues/owned-div-rem-and-stack-arrays.md` (Part 2 stack arrays). For the
+> live overview, see [`docs/native/architecture.md`](architecture.md) and
+> [`docs/research-tree-map.md`](../research-tree-map.md).
+
 Where `owned fn` → native x86-64 (`heather compile-owned`,
 `docs/native/owned-native-cli.md`) stands today, what a 3-program real-world
 stress test exposed, and the prioritized roadmap to make writing *and proving*

@@ -672,7 +672,12 @@ pub fn traced<R>(elaborator: &Elaborator, name: &str, read: impl FnOnce() -> R) 
 /// `read` returns, which is what [`Reads::full`] and [`read_sharing`] bound.
 pub fn with_reads<R>(elaborator: &Elaborator, read: impl FnOnce(&Reads<'_, '_>) -> R) -> R {
     let arena = ValueArena::new();
-    read(&Reads { elaborator, reader: Reader::new(elaborator, &arena), started: heather_kernel::stats::snapshot().eval_steps })
+    read(&Reads {
+        elaborator,
+        reader: Reader::new(elaborator, &arena),
+        run: std::cell::OnceCell::new(),
+        started: heather_kernel::stats::snapshot().eval_steps,
+    })
 }
 
 /// The evaluator steps a session takes before it is [`Reads::full`]. A step
@@ -702,7 +707,12 @@ pub fn read_sharing<T, E>(elaborator: &Elaborator, count: usize, mut read: impl 
 
 /// A session of reads ([`with_reads`]): the world read, and the evaluator's
 /// step count on this thread as the session started.
-pub struct Reads<'a, 'v> { elaborator: &'a Elaborator, reader: Reader<'a, 'v>, started: u64 }
+pub struct Reads<'a, 'v> {
+    elaborator: &'a Elaborator,
+    reader: Reader<'a, 'v>,
+    run: std::cell::OnceCell<RunSession>,
+    started: u64,
+}
 
 impl Reads<'_, '_> {
     /// Whether the session holds as much as one should ([`read_sharing`]).
@@ -721,7 +731,8 @@ impl Reads<'_, '_> {
     /// it is read, so nothing past the cap is evaluated (`heather eval`'s
     /// bound on what it prints).
     pub fn numbers_up_to(&self, name: &str, cap: usize) -> Result<(Vec<u64>, bool), SourceError> {
-        self.numbers_by(None, name, cap)
+        let session = self.run.get_or_init(|| RunSession::new(self.elaborator));
+        self.numbers_by(Some(session), name, cap)
     }
 
     /// [`Self::numbers_up_to`], on `session`'s machine where one is given.

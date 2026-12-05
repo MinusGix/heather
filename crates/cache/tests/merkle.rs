@@ -61,7 +61,7 @@ fn every_reference_site(k: u32) -> Vec<(&'static str, Term)> {
 fn every_site_of(g: GlobalVar) -> Vec<(&'static str, Term)> {
     let (tm, ty) = (
         Term::GlobalTm { var: g, subst: id_subst() },
-        Type::GlobalTy { var: g, subst: id_subst() },
+        Type::GlobalTy { var: g, subst: Box::new(id_subst()) },
     );
     vec![
         ("Term::GlobalTm", tm),

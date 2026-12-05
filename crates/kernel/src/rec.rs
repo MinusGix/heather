@@ -52,7 +52,7 @@ pub(crate) fn ext_ctx(base: &LocalCtx, ty: Type, level: Level) -> LocalCtx {
 
 /// `U^{id_Δ}` for the global type variable `var` with index context `ctx`.
 pub(crate) fn gty(var: u32, ctx: &LocalCtx) -> Type {
-    Type::GlobalTy { var: GlobalVar::index(var), subst: LocalSubst::id(ctx) }
+    Type::GlobalTy { var: GlobalVar::index(var), subst: Box::new(LocalSubst::id(ctx)) }
 }
 
 /// `u^{id_Δ}` for the global term variable `var` with index context `ctx`.
@@ -1225,7 +1225,7 @@ pub(crate) fn branch_specs(
         let gt = gt(1, 5);
         // telescope view: g = 4, U_M = 3, u_s = 2, u_s' = 1, u_t = 0
         let gx = ext_ctx(&g_ctx(4), Type::Nat, Level::Zero);
-        let motive_code = Type::GlobalTy { var: GlobalVar::index(3), subst: LocalSubst::id(&gx) };
+        let motive_code = Type::GlobalTy { var: GlobalVar::index(3), subst: Box::new(LocalSubst::id(&gx)) };
         let gxy = ext_ctx(&gx, motive_code.clone(), lvar(0));
         let x_m = inst_ty_motive(
             m_ty,
@@ -1237,7 +1237,7 @@ pub(crate) fn branch_specs(
         );
         let u_m_at_zero = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(Term::Zero)),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(Term::Zero))),
         };
         let x_s = inst_tm_motive(
             m_tm,
@@ -1250,9 +1250,11 @@ pub(crate) fn branch_specs(
         );
         let u_m_at_succ = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(4))
-                .shift_local(2)
-                .extended(Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(1)))))),
+            subst: Box::new(
+                LocalSubst::id(&g_ctx(4))
+                    .shift_local(2)
+                    .extended(Rc::new(Term::Succ(Rc::new(Term::Var(LocalVar(1)))))),
+            ),
         };
         let x_s2 = inst_tm_motive(
             m_tm,
@@ -1286,7 +1288,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4))))),
         };
         BranchSpec {
             tele: Tele {
@@ -1303,7 +1305,7 @@ pub(crate) fn branch_specs(
                         layer: Layer::Code,
                         ty: Rc::new(Type::GlobalTy {
                             var: GlobalVar::index(0),
-                            subst: LocalSubst::id(&g_ctx(1)).extended(Rc::new(Term::Zero)),
+                            subst: Box::new(LocalSubst::id(&g_ctx(1)).extended(Rc::new(Term::Zero))),
                         }),
                         level: lvar(0),
                         body: None,
@@ -1313,18 +1315,20 @@ pub(crate) fn branch_specs(
                             let gx = ext_ctx(&g_ctx(2), Type::Nat, Level::Zero);
                             let y_ty = Type::GlobalTy {
                                 var: GlobalVar::index(1),
-                                subst: LocalSubst::id(&gx),
+                                subst: Box::new(LocalSubst::id(&gx)),
                             };
                             ext_ctx(&gx, y_ty, lvar(0))
                         },
                         layer: Layer::Code,
                         ty: Rc::new(Type::GlobalTy {
                             var: GlobalVar::index(1),
-                            subst: LocalSubst::id(&g_ctx(2))
-                                .shift_local(2)
-                                .extended(Rc::new(Term::Succ(Rc::new(Term::Var(
-                                    LocalVar(1),
-                                ))))),
+                            subst: Box::new(
+                                LocalSubst::id(&g_ctx(2))
+                                    .shift_local(2)
+                                    .extended(Rc::new(Term::Succ(Rc::new(Term::Var(
+                                        LocalVar(1),
+                                    ))))),
+                            ),
                         }),
                         level: lvar(0),
                         body: None,
@@ -1499,7 +1503,7 @@ pub(crate) fn branch_specs(
         };
         let u_t_at_arg = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4))))),
         };
         BranchSpec {
             tele: Tele {
@@ -1727,7 +1731,7 @@ pub(crate) fn branch_specs(
             rhs: Rc::new(Term::Var(LocalVar(0))),
         };
         let gyp = ext_ctx(&gy, p_ty, lvar(1));
-        let motive_code = Type::GlobalTy { var: GlobalVar::index(3), subst: LocalSubst::id(&gyp) };
+        let motive_code = Type::GlobalTy { var: GlobalVar::index(3), subst: Box::new(LocalSubst::id(&gyp)) };
         let x_s = inst_ty_motive(
             m_ty,
             (2, 7, 0),
@@ -1760,9 +1764,11 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_refl = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(6))
-                .extended(Rc::new(gtm(4, &g_ctx(6))))
-                .extended(Rc::new(refl_a)),
+            subst: Box::new(
+                LocalSubst::id(&g_ctx(6))
+                    .extended(Rc::new(gtm(4, &g_ctx(6))))
+                    .extended(Rc::new(refl_a)),
+            ),
         };
         let x_c = inst_tm_motive(
             m_tm,
@@ -1809,9 +1815,11 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(6))
-                .extended(Rc::new(gtm(1, &g_ctx(6))))
-                .extended(Rc::new(gtm(0, &g_ctx(6)))),
+            subst: Box::new(
+                LocalSubst::id(&g_ctx(6))
+                    .extended(Rc::new(gtm(1, &g_ctx(6))))
+                    .extended(Rc::new(gtm(0, &g_ctx(6)))),
+            ),
         };
         BranchSpec {
             tele: Tele {
@@ -1845,13 +1853,15 @@ pub(crate) fn branch_specs(
                         layer: Layer::Code,
                         ty: Rc::new(Type::GlobalTy {
                             var: GlobalVar::index(0),
-                            subst: LocalSubst::id(&g_ctx(3))
-                                .extended(Rc::new(gtm(1, &g_ctx(3))))
-                                .extended(Rc::new(Term::Refl {
-                                    level: lvar(1),
-                                    ty: Rc::new(gty(2, &g_ctx(3))),
-                                    tm: Rc::new(gtm(1, &g_ctx(3))),
-                                })),
+                            subst: Box::new(
+                                LocalSubst::id(&g_ctx(3))
+                                    .extended(Rc::new(gtm(1, &g_ctx(3))))
+                                    .extended(Rc::new(Term::Refl {
+                                        level: lvar(1),
+                                        ty: Rc::new(gty(2, &g_ctx(3))),
+                                        tm: Rc::new(gtm(1, &g_ctx(3))),
+                                    })),
+                            ),
                         }),
                         level: lvar(0),
                         body: None,
@@ -2014,7 +2024,7 @@ pub(crate) fn branch_specs(
         );
         let u_t_at_ua = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(1, &g_ctx(4)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(1, &g_ctx(4))))),
         };
         let x_b = inst_tm_motive(
             m_tm,
@@ -2062,8 +2072,10 @@ pub(crate) fn branch_specs(
                         layer: Layer::Code,
                         ty: Rc::new(Type::GlobalTy {
                             var: GlobalVar::index(1),
-                            subst: LocalSubst::id(&g_ctx(3))
-                                .extended(Rc::new(gtm(0, &g_ctx(3)))),
+                            subst: Box::new(
+                                LocalSubst::id(&g_ctx(3))
+                                    .extended(Rc::new(gtm(0, &g_ctx(3)))),
+                            ),
                         }),
                         level: lvar(0),
                         body: None,
@@ -2234,7 +2246,7 @@ pub(crate) fn branch_specs(
         };
         let u_t_at_fst = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g_ctx(3)).extended(Rc::new(fst_code)),
+            subst: Box::new(LocalSubst::id(&g_ctx(3)).extended(Rc::new(fst_code))),
         };
         let sigma_up = Type::Sigma {
             fst_level: lvar(1),
@@ -2350,7 +2362,7 @@ pub(crate) fn branch_specs(
         // gains a *second* universe rather than a first.
         let empty = Type::Empty { level: lvar(0) };
         let gx = ext_ctx(&g_ctx(2), empty.clone(), lvar(0));
-        let motive_code = Type::GlobalTy { var: GlobalVar::index(1), subst: LocalSubst::id(&gx) };
+        let motive_code = Type::GlobalTy { var: GlobalVar::index(1), subst: Box::new(LocalSubst::id(&gx)) };
         let x_m = inst_ty_motive(
             m_ty,
             (2, 3, 0),
@@ -2379,7 +2391,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g_ctx(2)).extended(Rc::new(gtm(0, &g_ctx(2)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(2)).extended(Rc::new(gtm(0, &g_ctx(2))))),
         };
         BranchSpec {
             tele: Tele {
@@ -2734,11 +2746,11 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_inl = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(6)).shift_local(1).extended(Rc::new(inl_x)),
+            subst: Box::new(LocalSubst::id(&g_ctx(6)).shift_local(1).extended(Rc::new(inl_x))),
         };
         let u_m_at_inr = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(6)).shift_local(1).extended(Rc::new(inr_y)),
+            subst: Box::new(LocalSubst::id(&g_ctx(6)).shift_local(1).extended(Rc::new(inr_y))),
         };
         let x_a = inst_ty_motive(
             m_ty,
@@ -2805,7 +2817,7 @@ pub(crate) fn branch_specs(
         // Result type U_M^{id, u_t^id/z}.
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(3),
-            subst: LocalSubst::id(&g_ctx(6)).extended(Rc::new(gtm(0, &g_ctx(6)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(6)).extended(Rc::new(gtm(0, &g_ctx(6))))),
         };
         // -- global bindings, each scoped in its own Ψ-prefix --
         // U_M's context (g, z : sum), prefix (g, U_A, U_B): g=2, U_A=1, U_B=0.
@@ -2826,7 +2838,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_bind_l = Type::GlobalTy {
             var: GlobalVar::index(0),
-            subst: LocalSubst::id(&g_ctx(3)).shift_local(1).extended(Rc::new(inl_x_l)),
+            subst: Box::new(LocalSubst::id(&g_ctx(3)).shift_local(1).extended(Rc::new(inl_x_l))),
         };
         // u_r's binding, prefix (g, U_A, U_B, U_M, u_l): g=4, U_A=3, U_B=2,
         // U_M=1.
@@ -2839,7 +2851,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_bind_r = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g_ctx(4)).shift_local(1).extended(Rc::new(inr_y_r)),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).shift_local(1).extended(Rc::new(inr_y_r))),
         };
         // u_t's binding, prefix (g, U_A, U_B, U_M, u_l, u_r): g=5, U_A=4, U_B=3.
         let sum_ut = Type::Sum {
@@ -3082,7 +3094,7 @@ pub(crate) fn branch_specs(
         };
         let u_t_at_ua = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(1, &g_ctx(4)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(1, &g_ctx(4))))),
         };
         let f_ty = Type::Pi {
             dom_level: lvar(0),
@@ -3118,7 +3130,7 @@ pub(crate) fn branch_specs(
         };
         let u_t_at_ua_bind = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g_ctx(3)).extended(Rc::new(gtm(0, &g_ctx(3)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(3)).extended(Rc::new(gtm(0, &g_ctx(3))))),
         };
         let f_ty_bind = Type::Pi {
             dom_level: lvar(0),
@@ -3217,7 +3229,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_fy = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(5)).shift_local(3).extended(Rc::new(f_y)),
+            subst: Box::new(LocalSubst::id(&g_ctx(5)).shift_local(3).extended(Rc::new(f_y))),
         };
         let ih_ty = Type::Pi {
             dom_level: lvar(1),
@@ -3239,9 +3251,11 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_sup = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(5))
-                .shift_local(3)
-                .extended(Rc::new(sup_af.shift_local(1))),
+            subst: Box::new(
+                LocalSubst::id(&g_ctx(5))
+                    .shift_local(3)
+                    .extended(Rc::new(sup_af.shift_local(1))),
+            ),
         };
         let x_s = inst_ty_motive(
             m_ty,
@@ -3297,7 +3311,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(5)).extended(Rc::new(gtm(0, &g_ctx(5)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(5)).extended(Rc::new(gtm(0, &g_ctx(5))))),
         };
         // -- global bindings, each scoped in its own Ψ-prefix --
         // U_M's context (g, z : W), prefix (g, U_S, U_T): g=2, U_S=1, U_T=0.
@@ -3333,7 +3347,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_fy3 = Type::GlobalTy {
             var: GlobalVar::index(0),
-            subst: LocalSubst::id(&g_ctx(3)).shift_local(3).extended(Rc::new(f_y3)),
+            subst: Box::new(LocalSubst::id(&g_ctx(3)).shift_local(3).extended(Rc::new(f_y3))),
         };
         let ih_ty3 = Type::Pi {
             dom_level: lvar(1),
@@ -3355,9 +3369,11 @@ pub(crate) fn branch_specs(
         };
         let u_m_bind_s = Type::GlobalTy {
             var: GlobalVar::index(0),
-            subst: LocalSubst::id(&g_ctx(3))
-                .shift_local(3)
-                .extended(Rc::new(sup3.shift_local(1))),
+            subst: Box::new(
+                LocalSubst::id(&g_ctx(3))
+                    .shift_local(3)
+                    .extended(Rc::new(sup3.shift_local(1))),
+            ),
         };
         // u_t's binding, prefix (g, U_S, U_T, U_M, u_s): g=4, U_S=3, U_T=2.
         let gx4 = ext_ctx(&g_ctx(4), gty(3, &g_ctx(4)), lvar(2));
@@ -3989,7 +4005,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g5).extended(Rc::new(gtm(0, &g5))),
+            subst: Box::new(LocalSubst::id(&g5).extended(Rc::new(gtm(0, &g5)))),
         };
         // -- global bindings, each scoped in its own Ψ-prefix --
         // U_M's context (g, z : Wf), prefix (g, U_S, u_n): g=2, U_S=1, u_n=0.
@@ -4367,7 +4383,7 @@ pub(crate) fn branch_specs(
         // U_M = 1, u_t = 0
         let sempty = Type::SEmpty { level: lvar(0) };
         let gx = ext_ctx(&g_ctx(2), sempty.clone(), lvar(0));
-        let motive_code = Type::GlobalTy { var: GlobalVar::index(1), subst: LocalSubst::id(&gx) };
+        let motive_code = Type::GlobalTy { var: GlobalVar::index(1), subst: Box::new(LocalSubst::id(&gx)) };
         let x_m = inst_ty_motive(
             m_ty,
             (2, 3, 0),
@@ -4394,7 +4410,7 @@ pub(crate) fn branch_specs(
         };
         let u_m_at_scrut = Type::GlobalTy {
             var: GlobalVar::index(1),
-            subst: LocalSubst::id(&g_ctx(2)).extended(Rc::new(gtm(0, &g_ctx(2)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(2)).extended(Rc::new(gtm(0, &g_ctx(2))))),
         };
         BranchSpec {
             tele: Tele {
@@ -4570,7 +4586,7 @@ pub(crate) fn branch_specs(
         let sq_a4 = Type::Squash { level: lvar(1), ty: Rc::new(a4.clone()) };
         let gz4 = ext_ctx(&g_ctx(4), sq_a4.clone(), lvar(1));
         let gx4 = ext_ctx(&g_ctx(4), a4.clone(), lvar(1));
-        let motive_code = Type::GlobalTy { var: GlobalVar::index(2), subst: LocalSubst::id(&gz4) };
+        let motive_code = Type::GlobalTy { var: GlobalVar::index(2), subst: Box::new(LocalSubst::id(&gz4)) };
         let packed_x = Term::Squash {
             level: lvar(1),
             ty: Rc::new(a4.shift_local(1)),
@@ -4578,12 +4594,12 @@ pub(crate) fn branch_specs(
         };
         let b_at_x = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(4)).shift_local(1).extended(Rc::new(packed_x)),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).shift_local(1).extended(Rc::new(packed_x))),
         };
         let branch_ty = Type::Squash { level: lvar(0), ty: Rc::new(b_at_x) };
         let result_inner = Type::GlobalTy {
             var: GlobalVar::index(2),
-            subst: LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4)))),
+            subst: Box::new(LocalSubst::id(&g_ctx(4)).extended(Rc::new(gtm(0, &g_ctx(4))))),
         };
         let result_ty = Type::Squash { level: lvar(0), ty: Rc::new(result_inner) };
 
@@ -4642,7 +4658,7 @@ pub(crate) fn branch_specs(
         };
         let b_bind = Type::GlobalTy {
             var: GlobalVar::index(0),
-            subst: LocalSubst::id(&g_ctx(2)).shift_local(1).extended(Rc::new(packed_bind)),
+            subst: Box::new(LocalSubst::id(&g_ctx(2)).shift_local(1).extended(Rc::new(packed_bind))),
         };
         let q_ty = Type::Squash { level: lvar(1), ty: Rc::new(gty(2, &g_ctx(3))) };
         BranchSpec {

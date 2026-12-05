@@ -1,5 +1,11 @@
 # Native roadmap: a linked lexer, and cryptography
 
+> **Historical roadmap (core targets landed):** Kept for design rationale and
+> section citations. Both SHA-256/SHA-512 and the lexer scanner (`scan_token` /
+> `scan_tokens`) are now linked in `crates/linked/generated/`; for current
+> state see [`docs/native/architecture.md`](architecture.md) and
+> [`docs/research-tree-map.md`](../research-tree-map.md).
+
 Status: **a roadmap, 2026-11-10**, written at Minus's request: where native
 compilation has to get for (1) Heather's lexer, written in Heather, linked
 directly into the compiler, and (2) cryptography that is verified and runs

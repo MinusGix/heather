@@ -211,6 +211,14 @@ other areas, and what is ready to be worked on now.
 
 ## The areas
 
+> **Note (2026-12-05):** The "Where it stands" paragraphs below are the
+> original October 2026 snapshots (see `issues/area-notes-and-roadmap-map.md`).
+> For the current capability state across Heather-in-Heather, Verified Linux /
+> drop-in `.o` replacement, Tactics, and downstream horizons, read
+> [`docs/research-tree-map.md`](research-tree-map.md),
+> [`docs/native/architecture.md`](native/architecture.md), and
+> [`docs/kernel/type-theory-ledger.md`](kernel/type-theory-ledger.md).
+
 ### Heather in Heather (`heather-in-heather`)
 
 **Goal.** Heather should give a good programming-language experience, have
