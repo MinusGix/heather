@@ -1,0 +1,973 @@
+//! `heather lift-obj <file.o> <symbol>`: read a function out of an ELF
+//! object and write a Heather module that proves, by evaluation, that the
+//! model's encoder lays a proposed program out as exactly its bytes
+//! (docs/native/verified-drop-in-equivalence-design.md §3.1, stage D1;
+//! docs/surveys/foreign-binaries-survey.md §3.1 (b) and §3.2).
+//!
+//! Everything here is untrusted. The ELF reader finds the symbol's bytes,
+//! the decoder proposes an `x86_64_asm::Prog` for them, and the module
+//! states `assemble(no_fills(), prog, Nil) = bytes` by `refl`: the kernel
+//! runs the *encoder*, never `decode_step_form`, which is complete only on
+//! the forms the emitter writes (it reads GCC's `lea` as a store). A wrong
+//! proposal is a module the kernel refuses, never a wrong theorem.
+//!
+//! The decoder proposes only forms the model has, and checks its proposal
+//! against its own mirror of the model's encoder (`encode`), so bytes the
+//! model does not step are refused here with their offset rather than at
+//! the `refl`: an unmodelled opcode (`lea`, `cmov`, `push`, `endbr64`, a
+//! 32-bit operation), a modelled operation in an encoding the model does not
+//! write (`8b /r` for `mov r, r`, a byte store without REX), a relocation
+//! (bytes the linker fills), or a jump that leaves the symbol.
+//!
+//! A program that is one block of register instructions and a `ret` also
+//! gets its contract, by `Site::returns_by` over `Site::moves_block`
+//! (`<p>_returns`): entered anywhere with its bytes resident and a return
+//! address on the stack, it returns there with every register the block's
+//! register effect and memory untouched. That is rung 1 of the survey's
+//! ladder (§4), with the register effect (`<p>_regs`) stated as the block's
+//! own execution, which a caller reduces by `refl`.
+
+use std::fmt::Write as _;
+use std::process::ExitCode;
+
+use crate::color;
+
+const USAGE: &str = "usage: heather lift-obj <file.o> <symbol> [-o <output.hthr>] [--name <prefix>]";
+
+pub fn run(args: &[String]) -> ExitCode {
+    let fail = |msg: String| {
+        eprintln!("{}: {msg}", color::error_label(color::stderr_enabled()));
+        ExitCode::from(1)
+    };
+    let mut positional = Vec::new();
+    let mut output = None;
+    let mut name = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "-o" | "--output" => match it.next() { Some(v) => output = Some(v.clone()), None => { eprintln!("{USAGE}"); return ExitCode::from(2) } },
+            "--name" => match it.next() { Some(v) => name = Some(v.clone()), None => { eprintln!("{USAGE}"); return ExitCode::from(2) } },
+            _ => positional.push(arg.clone()),
+        }
+    }
+    let [path, symbol] = positional.as_slice() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let file = match std::fs::read(path) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("{path}: {e}")),
+    };
+    let found = match read_symbol(&file, symbol) {
+        Ok(s) => s,
+        Err(e) => return fail(format!("{path}: {e}")),
+    };
+    let prefix = name.unwrap_or_else(|| sanitize(symbol));
+    if let Some(r) = found.relocations.first() {
+        return fail(format!("{path}: cannot lift `{symbol}`: a relocation (type {}, against `{}`) at byte offset {:#x} ({}): \
+            those bytes are a placeholder the linker fills, and lift-obj reads only closed code",
+            r.kind, r.target, r.offset, hex_bytes(&found.bytes[r.offset as usize..(r.offset as usize + 4).min(found.bytes.len())])));
+    }
+    let lifted = match lift(&found.bytes) {
+        Ok(l) => l,
+        Err(r) => return fail(format!("{path}: cannot lift `{symbol}`: {}", r.describe(&found.bytes))),
+    };
+    let object = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+    let text = module_text(&prefix, symbol, &object, &heather_cache::sha256::hex(&heather_cache::sha256::sha256(&file)), &found, &lifted);
+    match output {
+        Some(out) => {
+            if let Err(e) = std::fs::write(&out, &text) {
+                return fail(format!("{out}: {e}"));
+            }
+            println!("lifted `{symbol}`: {} bytes, {} items{}; wrote {out}", found.bytes.len(), lifted.items.len(),
+                if returns_shape(&lifted).is_some() { ", with its `Site::Returns` contract" } else { "" });
+            println!("check it with: heather check --deny-axioms {out}");
+        }
+        None => print!("{text}"),
+    }
+    ExitCode::SUCCESS
+}
+
+fn sanitize(symbol: &str) -> String {
+    let mut s: String = symbol.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if !s.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        s.insert_str(0, "f_");
+    }
+    s
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+// ---------------------------------------------------------------------------
+// ELF64: the symbol's bytes and the relocations that land in them.
+
+pub(crate) struct Symbol {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) section: String,
+    pub(crate) offset: u64,
+    pub(crate) relocations: Vec<Relocation>,
+}
+
+pub(crate) struct Relocation {
+    /// From the symbol's first byte.
+    pub(crate) offset: u64,
+    pub(crate) kind: u32,
+    pub(crate) target: String,
+}
+
+struct Section {
+    name: u32,
+    kind: u32,
+    flags: u64,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+    info: u32,
+}
+
+fn le(bytes: &[u8], at: usize, n: usize) -> Result<u64, String> {
+    let slice = bytes.get(at..at + n).ok_or_else(|| format!("truncated ELF file (reading {n} bytes at {at:#x})"))?;
+    Ok(slice.iter().rev().fold(0u64, |acc, &b| acc << 8 | b as u64))
+}
+
+fn c_str(bytes: &[u8], at: usize) -> Result<String, String> {
+    let rest = bytes.get(at..).ok_or_else(|| format!("string table offset {at:#x} is past the file"))?;
+    let end = rest.iter().position(|&b| b == 0).ok_or_else(|| "unterminated string in a string table".to_string())?;
+    Ok(String::from_utf8_lossy(&rest[..end]).into_owned())
+}
+
+pub(crate) fn read_symbol(file: &[u8], wanted: &str) -> Result<Symbol, String> {
+    if file.get(..4) != Some(b"\x7fELF".as_slice()) {
+        return Err("not an ELF file".into());
+    }
+    if file[4] != 2 || file[5] != 1 {
+        return Err("not a little-endian 64-bit ELF file".into());
+    }
+    let machine = le(file, 18, 2)?;
+    if machine != 62 {
+        return Err(format!("ELF machine {machine}, not x86-64 (62)"));
+    }
+    let shoff = le(file, 0x28, 8)? as usize;
+    let shentsize = le(file, 0x3a, 2)? as usize;
+    let shnum = le(file, 0x3c, 2)? as usize;
+    let shstrndx = le(file, 0x3e, 2)? as usize;
+    if shentsize < 64 {
+        return Err(format!("section header entries of {shentsize} bytes"));
+    }
+    let mut sections = Vec::with_capacity(shnum);
+    for i in 0..shnum {
+        let at = shoff + i * shentsize;
+        sections.push(Section {
+            name: le(file, at, 4)? as u32,
+            kind: le(file, at + 4, 4)? as u32,
+            flags: le(file, at + 8, 8)?,
+            addr: le(file, at + 16, 8)?,
+            offset: le(file, at + 24, 8)?,
+            size: le(file, at + 32, 8)?,
+            link: le(file, at + 40, 4)? as u32,
+            info: le(file, at + 44, 4)? as u32,
+        });
+    }
+    let names = sections.get(shstrndx).ok_or("no section name table")?;
+    let section_name = |s: &Section| c_str(file, (names.offset + s.name as u64) as usize);
+    let data = |s: &Section| -> Result<&[u8], String> {
+        if s.kind == 8 {
+            return Err("a section with no bytes in the file (NOBITS)".into());
+        }
+        file.get(s.offset as usize..(s.offset + s.size) as usize).ok_or_else(|| "a section past the end of the file".to_string())
+    };
+    // Symbol tables: `.symtab` (SHT_SYMTAB), else `.dynsym` (SHT_DYNSYM).
+    let tables: Vec<usize> = sections.iter().enumerate().filter(|(_, s)| s.kind == 2).map(|(i, _)| i)
+        .chain(sections.iter().enumerate().filter(|(_, s)| s.kind == 11).map(|(i, _)| i)).collect();
+    if tables.is_empty() {
+        return Err("no symbol table (a stripped file?)".into());
+    }
+    let mut seen_undefined = false;
+    for &t in &tables {
+        let table = &sections[t];
+        let strings = sections.get(table.link as usize).ok_or("a symbol table without its string table")?;
+        let entries = data(table)?;
+        let symbol_name = |at: usize| -> Result<String, String> {
+            let name = le(entries, at, 4)? as usize;
+            c_str(file, strings.offset as usize + name)
+        };
+        for k in 0..entries.len() / 24 {
+            let at = k * 24;
+            if symbol_name(at)? != wanted {
+                continue;
+            }
+            let shndx = le(entries, at + 6, 2)? as usize;
+            let value = le(entries, at + 8, 8)?;
+            let size = le(entries, at + 16, 8)?;
+            if shndx == 0 {
+                seen_undefined = true;
+                continue;
+            }
+            if shndx >= 0xff00 {
+                return Err(format!("`{wanted}` is not in a section (section index {shndx:#x})"));
+            }
+            let section = sections.get(shndx).ok_or_else(|| format!("`{wanted}` names section {shndx}, which does not exist"))?;
+            let sname = section_name(section)?;
+            if section.flags & 4 == 0 {
+                return Err(format!("`{wanted}` is in `{sname}`, which is not executable: it is data, not code"));
+            }
+            if size == 0 {
+                return Err(format!("`{wanted}` has size 0 in the symbol table, so its bytes are not known"));
+            }
+            let start = value.checked_sub(section.addr).ok_or_else(|| format!("`{wanted}` lies before its section"))?;
+            let bytes = data(section)?.get(start as usize..(start + size) as usize)
+                .ok_or_else(|| format!("`{wanted}` ({size} bytes at {start:#x}) runs past its section `{sname}`"))?.to_vec();
+            let relocations = relocations_in(file, &sections, shndx, start, size)?;
+            return Ok(Symbol { bytes, section: sname, offset: start, relocations });
+        }
+    }
+    if seen_undefined {
+        Err(format!("`{wanted}` is undefined here: the object only calls it"))
+    } else {
+        Err(format!("no symbol `{wanted}`"))
+    }
+}
+
+/// The relocations of section `target` whose four or eight bytes start in
+/// `[start, start + size)`, by offset from `start`.
+fn relocations_in(file: &[u8], sections: &[Section], target: usize, start: u64, size: u64) -> Result<Vec<Relocation>, String> {
+    let mut out = Vec::new();
+    for s in sections {
+        // SHT_RELA (4) and SHT_REL (9) for this section.
+        if (s.kind != 4 && s.kind != 9) || s.info as usize != target {
+            continue;
+        }
+        let entry = if s.kind == 4 { 24 } else { 16 };
+        let bytes = file.get(s.offset as usize..(s.offset + s.size) as usize).ok_or("a relocation section past the end of the file")?;
+        let symtab = sections.get(s.link as usize);
+        for k in 0..bytes.len() / entry {
+            let at = k * entry;
+            let offset = le(bytes, at, 8)?;
+            let info = le(bytes, at + 8, 8)?;
+            if offset < start || offset >= start + size {
+                continue;
+            }
+            let index = (info >> 32) as usize;
+            let target = match symtab {
+                Some(table) => {
+                    let strings = &sections[table.link as usize];
+                    let name = le(file, table.offset as usize + index * 24, 4)? as usize;
+                    let n = c_str(file, strings.offset as usize + name)?;
+                    if n.is_empty() { format!("symbol #{index}") } else { n }
+                }
+                None => format!("symbol #{index}"),
+            };
+            out.push(Relocation { offset: offset - start, kind: info as u32, target });
+        }
+    }
+    out.sort_by_key(|r| r.offset);
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// The model's forms, mirrored: `x86_64.hthr`'s `Instruction` and
+// `x86_64_asm.hthr`'s `Asm` items.
+
+const GPR: [&str; 16] = ["Rax", "Rcx", "Rdx", "Rbx", "Rsp", "Rbp", "Rsi", "Rdi", "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15"];
+const CC: [&str; 16] = ["O", "NO", "B", "AE", "E", "NE", "BE", "A", "S", "NS", "P", "NP", "L", "GE", "LE", "G"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RrOp { Mov, Add, Sub, And, Or, Xor, Cmp, Test }
+
+impl RrOp {
+    const ALL: [RrOp; 8] = [RrOp::Mov, RrOp::Add, RrOp::Sub, RrOp::And, RrOp::Or, RrOp::Xor, RrOp::Cmp, RrOp::Test];
+    fn opcode(self) -> u8 {
+        match self { RrOp::Mov => 0x89, RrOp::Add => 0x01, RrOp::Sub => 0x29, RrOp::And => 0x21, RrOp::Or => 0x09, RrOp::Xor => 0x31, RrOp::Cmp => 0x39, RrOp::Test => 0x85 }
+    }
+    fn name(self) -> &'static str {
+        match self { RrOp::Mov => "MovRR", RrOp::Add => "AddRR", RrOp::Sub => "SubRR", RrOp::And => "AndRR", RrOp::Or => "OrRR", RrOp::Xor => "XorRR", RrOp::Cmp => "CmpRR", RrOp::Test => "TestRR" }
+    }
+    fn writes(self) -> bool { !matches!(self, RrOp::Cmp | RrOp::Test) }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shift { Shl, Shr, Sar }
+
+impl Shift {
+    /// The ModRM.reg digit (`ShiftOp::extension`).
+    fn digit(self) -> u8 { match self { Shift::Shl => 4, Shift::Shr => 5, Shift::Sar => 7 } }
+    fn of_digit(d: u8) -> Option<Shift> { match d { 4 => Some(Shift::Shl), 5 => Some(Shift::Shr), 7 => Some(Shift::Sar), _ => None } }
+    fn name(self) -> &'static str { match self { Shift::Shl => "OpShl", Shift::Shr => "OpShr", Shift::Sar => "OpSar" } }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SetCc { Below, Less, Equal }
+
+/// `LowByteGpr`: AL–BL (codes 0–3, no REX), BPL/SIL/DIL (codes 5–7 under an
+/// empty REX), R8B–R15B (REX.B). Held as the full register's number.
+const LOW_BYTE: [(u8, &str); 15] = [(0, "Al"), (1, "Cl"), (2, "Dl"), (3, "Bl"), (5, "Bpl"), (6, "Sil"), (7, "Dil"),
+    (8, "R8b"), (9, "R9b"), (10, "R10b"), (11, "R11b"), (12, "R12b"), (13, "R13b"), (14, "R14b"), (15, "R15b")];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ins {
+    Rr(RrOp, u8, u8),
+    MovRI(u8, u64),
+    Set(SetCc, u8),
+    AddRI8(u8, u8),
+    AddRI32(u8, u32),
+    ShiftOne(Shift, u8),
+    ShiftImm(Shift, u8, u8),
+    Bswap32(u8),
+    CmpRI8(u8, u8),
+    CmpRI32(u8, u32),
+    MovRI32(u8, u32),
+    MovSelf32(u8),
+    RorRI32(u8, u8),
+    ImulRR(u8, u8),
+    MulR(u8),
+    DivR(u8),
+    ShiftCl(Shift, u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Item {
+    Ins(Ins),
+    Load { dst: u8, base: u8 },
+    LoadByte { dst: u8, base: u8 },
+    Store { base: u8, src: u8 },
+    StoreByte { base: u8, src: u8 },
+    Spill { src: u8, off: u8 },
+    Reload { dst: u8, off: u8 },
+    SpillFar { src: u8, off: u32 },
+    ReloadFar { dst: u8, off: u32 },
+    /// A JCC, JMP or CALL: its target as an offset into the symbol.
+    Jcc { cc: u8, target: usize, short: bool },
+    Jmp { target: usize, short: bool },
+    Call { target: usize },
+    Ret,
+    Syscall,
+}
+
+fn rex_w(rm: u8, reg: u8) -> u8 { 0x48 | (reg >> 3) << 2 | rm >> 3 }
+fn rex_plain(rm: u8, reg: u8) -> u8 { 0x40 | (reg >> 3) << 2 | rm >> 3 }
+fn modrm(md: u8, reg: u8, rm: u8) -> u8 { md << 6 | (reg & 7) << 3 | (rm & 7) }
+fn rr(opcode: u8, rm: u8, reg: u8) -> Vec<u8> { vec![rex_w(rm, reg), opcode, modrm(3, reg, rm)] }
+
+/// `byte_load_bytes` / `word_load_bytes`: through a bare base, RSP and R12
+/// by a SIB byte, RBP and R13 by a zero displacement.
+fn load_bytes(prefix: &[u8], dst: u8, base: u8) -> Vec<u8> {
+    let displaced = base & 7 == 5;
+    let mut out = vec![rex_w(base, dst)];
+    out.extend_from_slice(prefix);
+    out.push(modrm(displaced as u8, dst, base));
+    if base & 7 == 4 { out.push(0x24); }
+    if displaced { out.push(0); }
+    out
+}
+
+fn le_bytes(value: u64, n: usize) -> impl Iterator<Item = u8> { (0..n).map(move |i| (value >> (8 * i)) as u8) }
+
+/// The bytes the model's encoder writes for an item (`asm_bytes`), a jump's
+/// displacement taken from its target and its own offset `here`.
+fn encode(item: Item, here: usize) -> Vec<u8> {
+    let rel = |len: usize, target: usize| target as i64 - (here + len) as i64;
+    match item {
+        Item::Ins(ins) => encode_ins(ins),
+        Item::Load { dst, base } => load_bytes(&[0x8b], dst, base),
+        Item::LoadByte { dst, base } => load_bytes(&[0x0f, 0xb6], dst, base),
+        Item::Store { base, src } => vec![rex_w(base, src), 0x89, modrm(0, src, base)],
+        Item::StoreByte { base, src } => vec![rex_plain(base, src), 0x88, modrm(0, src, base)],
+        Item::Spill { src, off } => vec![rex_w(4, src), 0x89, modrm(1, src, 4), 0x24, off],
+        Item::Reload { dst, off } => vec![rex_w(4, dst), 0x8b, modrm(1, dst, 4), 0x24, off],
+        Item::SpillFar { src, off } => [rex_w(4, src), 0x89, modrm(2, src, 4), 0x24].into_iter().chain(le_bytes(off as u64, 4)).collect(),
+        Item::ReloadFar { dst, off } => [rex_w(4, dst), 0x8b, modrm(2, dst, 4), 0x24].into_iter().chain(le_bytes(off as u64, 4)).collect(),
+        Item::Jcc { cc, target, short: true } => vec![0x70 + cc, rel(2, target) as u8],
+        Item::Jcc { cc, target, short: false } => [0x0f, 0x80 + cc].into_iter().chain(le_bytes(rel(6, target) as u64, 4)).collect(),
+        Item::Jmp { target, short: true } => vec![0xeb, rel(2, target) as u8],
+        Item::Jmp { target, short: false } => [0xe9].into_iter().chain(le_bytes(rel(5, target) as u64, 4)).collect(),
+        Item::Call { target } => [0xe8].into_iter().chain(le_bytes(rel(5, target) as u64, 4)).collect(),
+        Item::Ret => vec![0xc3],
+        Item::Syscall => vec![0x0f, 0x05],
+    }
+}
+
+fn encode_ins(ins: Ins) -> Vec<u8> {
+    match ins {
+        Ins::Rr(op, a, b) => rr(op.opcode(), a, b),
+        Ins::MovRI(d, imm) => [rex_w(d, 0), 0xb8 + (d & 7)].into_iter().chain(le_bytes(imm, 8)).collect(),
+        Ins::Set(cc, d) => {
+            let opcode = match cc { SetCc::Below => 0x92, SetCc::Less => 0x9c, SetCc::Equal => 0x94 };
+            let body = [0x0f, opcode, 0xc0 + (d & 7)];
+            match d { 0..=3 => body.to_vec(), 5..=7 => [0x40].into_iter().chain(body).collect(), _ => [0x41].into_iter().chain(body).collect() }
+        }
+        Ins::AddRI8(d, imm) => vec![rex_w(d, 0), 0x83, modrm(3, 0, d), imm],
+        Ins::AddRI32(d, imm) => [rex_w(d, 0), 0x81, modrm(3, 0, d)].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::ShiftOne(op, d) => rr(0xd1, d, op.digit()),
+        Ins::ShiftImm(op, d, imm) => vec![rex_w(d, op.digit()), 0xc1, modrm(3, op.digit(), d), imm],
+        Ins::Bswap32(d) => vec![rex_plain(d, 0), 0x0f, 0xc8 + (d & 7)],
+        Ins::CmpRI8(l, imm) => vec![rex_w(l, 7), 0x83, modrm(3, 7, l), imm],
+        Ins::CmpRI32(l, imm) => [rex_w(l, 7), 0x81, modrm(3, 7, l)].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::MovRI32(d, imm) => [rex_plain(d, 0), 0xb8 + (d & 7)].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::MovSelf32(d) => vec![rex_plain(d, d), 0x89, modrm(3, d, d)],
+        Ins::RorRI32(d, imm) => vec![rex_plain(d, 1), 0xc1, modrm(3, 1, d), imm],
+        Ins::ImulRR(d, s) => vec![rex_w(s, d), 0x0f, 0xaf, modrm(3, d, s)],
+        Ins::MulR(s) => rr(0xf7, s, 4),
+        Ins::DivR(s) => rr(0xf7, s, 6),
+        Ins::ShiftCl(op, d) => rr(0xd3, d, op.digit()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Decoding: a proposal, checked against `encode`.
+
+pub(crate) enum Refusal {
+    /// No modelled form starts with the bytes at `offset`.
+    Unmodelled { offset: usize },
+    /// The bytes read as a modelled operation, in an encoding the model's
+    /// encoder does not write.
+    NotCanonical { offset: usize, len: usize, form: String, canonical: Vec<u8> },
+    /// A jump or call whose target is outside the symbol or inside an
+    /// instruction.
+    Lands { offset: usize, target: usize, why: &'static str },
+    Empty,
+}
+
+impl Refusal {
+    pub(crate) fn describe(&self, bytes: &[u8]) -> String {
+        let shown = |offset: usize, len: usize| hex_bytes(&bytes[offset..(offset + len).min(bytes.len())]);
+        match self {
+            Refusal::Unmodelled { offset } => {
+                let what = guess_mnemonic(&bytes[*offset..]).map(|m| format!(" ({m})")).unwrap_or_default();
+                format!("no modelled x86-64 form starts at byte offset {offset:#x}: bytes {}{what}. \
+                    The model has no step for them (x86_64_stack.hthr), so nothing about this function can be proved until it does \
+                    (docs/native/verified-drop-in-equivalence-design.md, stage D2)", shown(*offset, 8))
+            }
+            Refusal::NotCanonical { offset, len, form, canonical } => format!(
+                "the bytes at byte offset {offset:#x} ({}) read as `{form}`, but the model's encoder writes that as {}: \
+                 an encoding the model does not step", shown(*offset, *len), hex_bytes(canonical)),
+            Refusal::Lands { offset, target, why } => {
+                let at = if *target == usize::MAX { "before the symbol".to_string() } else { format!("at {target:#x}") };
+                format!("the jump at byte offset {offset:#x} ({}) lands {at}, {why}", shown(*offset, 6))
+            }
+            Refusal::Empty => "the symbol has no bytes".into(),
+        }
+    }
+}
+
+/// A name for common bytes the model lacks, to say what the refusal means.
+fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
+    let (rex, rest) = match b.first() { Some(&x) if x & 0xf0 == 0x40 => (Some(x), &b[1..]), _ => (None, b) };
+    let w = rex.map_or(false, |r| r & 8 != 0);
+    Some(match (rest.first()?, rest.get(1)) {
+        (0xf3, Some(0x0f)) if rest.get(2) == Some(&0x1e) => "ENDBR64: compile with -fcf-protection=none",
+        (0x8d, _) => "LEA",
+        (0x0f, Some(0x40..=0x4f)) => "CMOVcc",
+        (0x0f, Some(0xb6 | 0xb7)) => if w { "MOVZX of this width or operand" } else { "MOVZX into a 32-bit register" },
+        (0x0f, Some(0xbe | 0xbf)) | (0x63, _) => "MOVSX/MOVSXD",
+        (0x0f, Some(0x1f)) | (0x90, _) => "a NOP",
+        (0x0f, Some(0x90..=0x9f)) => "SETcc of a condition the model lacks",
+        (0x50..=0x57, _) => "PUSH",
+        (0x58..=0x5f, _) => "POP",
+        (0x66, _) => "an operand-size prefix (a 16-bit or SSE form)",
+        (0xf2 | 0xf3, _) => "a REP or SSE prefix",
+        (0xc9, _) => "LEAVE",
+        (0xcc, _) => "INT3",
+        (0xff, _) => "an indirect jump or call, or INC/DEC/PUSH r/m",
+        (0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 | 0x8b | 0x03 | 0x2b | 0x33 | 0x3b, _) if !w => "a 32-bit operation (no REX.W)",
+        (0xb8..=0xbf, _) if rex.is_none() => "MOV r32, imm32 without REX (the model writes it with one)",
+        (0x88, _) if rex.is_none() => "a byte store without REX (the model writes it with one)",
+        (0x83 | 0x81 | 0xc1 | 0xd1 | 0xd3 | 0xf7, _) => "an immediate, shift or unary operation the model lacks at this operand or width",
+        (0x89 | 0x8b | 0x88, _) => "a memory operand the model lacks (index, displacement or RIP-relative)",
+        (0xe8, _) => "a CALL outside the symbol",
+        _ => return None,
+    })
+}
+
+/// The item at the start of `b` (`here` its offset in the symbol), checked
+/// to be exactly the model's encoding.
+fn decode(b: &[u8], here: usize) -> Result<Item, Refusal> {
+    let item = propose(b, here).ok_or(Refusal::Unmodelled { offset: here })?;
+    let canonical = encode(item, here);
+    if b.get(..canonical.len()) != Some(canonical.as_slice()) {
+        let len = canonical.len().min(b.len());
+        return Err(Refusal::NotCanonical { offset: here, len, form: item_text(item), canonical });
+    }
+    Ok(item)
+}
+
+fn propose(b: &[u8], here: usize) -> Option<Item> {
+    let (rex, rest) = match b.first()? { &x if x & 0xf0 == 0x40 => (Some(x), &b[1..]), _ => (None, b) };
+    let w = rex.map_or(false, |r| r & 8 != 0);
+    let rex_r = rex.map_or(0, |r| (r >> 2 & 1) << 3);
+    let rex_b = rex.map_or(0, |r| (r & 1) << 3);
+    let op = *rest.first()?;
+    let m = rest.get(1).copied();
+    let parts = |m: u8| (m >> 6, (m >> 3 & 7) | rex_r, (m & 7) | rex_b);
+    // A target before the symbol is `usize::MAX`, which `lift` refuses as outside it.
+    let rel8 = |at: usize| -> Option<usize> { let d = *b.get(at)? as i8 as i64; Some(usize::try_from(here as i64 + at as i64 + 1 + d).unwrap_or(usize::MAX)) };
+    let rel32 = |at: usize| -> Option<usize> {
+        let d = i32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as i64;
+        Some(usize::try_from(here as i64 + at as i64 + 4 + d).unwrap_or(usize::MAX))
+    };
+    // Forms with no REX.
+    if rex.is_none() {
+        match op {
+            0xc3 => return Some(Item::Ret),
+            0x70..=0x7f => return Some(Item::Jcc { cc: op - 0x70, target: rel8(1)?, short: true }),
+            0xeb => return Some(Item::Jmp { target: rel8(1)?, short: true }),
+            0xe9 => return Some(Item::Jmp { target: rel32(1)?, short: false }),
+            0xe8 => return Some(Item::Call { target: rel32(1)? }),
+            0x0f => match m? {
+                0x05 => return Some(Item::Syscall),
+                c @ 0x80..=0x8f => return Some(Item::Jcc { cc: c - 0x80, target: rel32(2)?, short: false }),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    // SETcc: no REX for AL–BL, an empty REX for BPL/SIL/DIL, REX.B for R8B up.
+    if op == 0x0f {
+        if let (Some(c @ (0x92 | 0x9c | 0x94)), Some(&mm)) = (m, rest.get(2)) {
+            let (md, digit, rm) = (mm >> 6, mm >> 3 & 7, (mm & 7) | rex_b);
+            // Without REX, codes 4–7 name AH–BH, which are not modelled.
+            if md == 3 && digit == 0 && (rex.is_some() || rm < 4) && LOW_BYTE.iter().any(|&(r, _)| r == rm) {
+                let cc = match c { 0x92 => SetCc::Below, 0x9c => SetCc::Less, _ => SetCc::Equal };
+                return Some(Item::Ins(Ins::Set(cc, rm)));
+            }
+        }
+    }
+    rex?;
+    if w {
+        match op {
+            o if RrOp::ALL.iter().any(|r| r.opcode() == o) && parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                return Some(Item::Ins(Ins::Rr(*RrOp::ALL.iter().find(|r| r.opcode() == o)?, rm, reg)));
+            }
+            // The register forms with the operands the other way round
+            // (`8b /r` for MOV, `03 /r` for ADD, …): proposed as the
+            // operation, so the encoder check names the encoding the model
+            // writes instead.
+            0x8b | 0x03 | 0x2b | 0x23 | 0x0b | 0x33 | 0x3b if parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                let op = match op { 0x8b => RrOp::Mov, 0x03 => RrOp::Add, 0x2b => RrOp::Sub, 0x23 => RrOp::And, 0x0b => RrOp::Or, 0x33 => RrOp::Xor, _ => RrOp::Cmp };
+                return Some(Item::Ins(Ins::Rr(op, reg, rm)));
+            }
+            0xb8..=0xbf => {
+                let imm = u64::from_le_bytes(rest.get(1..9)?.try_into().ok()?);
+                return Some(Item::Ins(Ins::MovRI((op & 7) | rex_b, imm)));
+            }
+            0x83 | 0x81 => {
+                let (md, reg, rm) = parts(m?);
+                if md != 3 || rex_r != 0 { return None; }
+                return match (op, reg) {
+                    (0x83, 0) => Some(Item::Ins(Ins::AddRI8(rm, *rest.get(2)?))),
+                    (0x83, 7) => Some(Item::Ins(Ins::CmpRI8(rm, *rest.get(2)?))),
+                    (0x81, 0) => Some(Item::Ins(Ins::AddRI32(rm, u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?)))),
+                    (0x81, 7) => Some(Item::Ins(Ins::CmpRI32(rm, u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?)))),
+                    _ => None,
+                };
+            }
+            0xd1 | 0xc1 | 0xd3 => {
+                let (md, reg, rm) = parts(m?);
+                let shift = Shift::of_digit(reg)?;
+                if md != 3 { return None; }
+                return Some(Item::Ins(match op { 0xd1 => Ins::ShiftOne(shift, rm), 0xd3 => Ins::ShiftCl(shift, rm), _ => Ins::ShiftImm(shift, rm, *rest.get(2)?) }));
+            }
+            0xf7 => {
+                let (md, reg, rm) = parts(m?);
+                if md != 3 { return None; }
+                return match reg { 4 => Some(Item::Ins(Ins::MulR(rm))), 6 => Some(Item::Ins(Ins::DivR(rm))), _ => None };
+            }
+            0x0f if m? == 0xaf => {
+                let (md, reg, rm) = parts(*rest.get(2)?);
+                if md != 3 { return None; }
+                return Some(Item::Ins(Ins::ImulRR(reg, rm)));
+            }
+            0x89 | 0x8b | 0x0f => {
+                let load_byte = op == 0x0f;
+                if load_byte && m? != 0xb6 { return None; }
+                let mm = if load_byte { *rest.get(2)? } else { m? };
+                let (md, reg, rm) = parts(mm);
+                let sib = rest.get(if load_byte { 3 } else { 2 }).copied();
+                return match (md, rm & 7) {
+                    // [rsp + disp8] and [rsp + disp32]: the stack forms.
+                    (1, 4) if rm == 4 && sib == Some(0x24) && !load_byte => {
+                        let off = *rest.get(3)?;
+                        Some(if op == 0x89 { Item::Spill { src: reg, off } } else { Item::Reload { dst: reg, off } })
+                    }
+                    (2, 4) if rm == 4 && sib == Some(0x24) && !load_byte => {
+                        let off = u32::from_le_bytes(rest.get(3..7)?.try_into().ok()?);
+                        Some(if op == 0x89 { Item::SpillFar { src: reg, off } } else { Item::ReloadFar { dst: reg, off } })
+                    }
+                    // Through a bare base: RSP and R12 by SIB 0x24, RBP and R13 by a zero byte.
+                    (0, 4) if op != 0x89 && sib == Some(0x24) => Some(load_item(load_byte, reg, rm)),
+                    (1, 5) if op != 0x89 && sib == Some(0) => Some(load_item(load_byte, reg, rm)),
+                    (0, r) if r != 4 && r != 5 => Some(if op == 0x89 { Item::Store { base: rm, src: reg } } else { load_item(load_byte, reg, rm) }),
+                    _ => None,
+                };
+            }
+            _ => None,
+        }
+    } else {
+        match op {
+            0x89 => {
+                let (md, reg, rm) = parts(m?);
+                match md {
+                    3 if reg == rm => Some(Item::Ins(Ins::MovSelf32(rm))),
+                    _ => None,
+                }
+            }
+            0x88 => {
+                let (md, reg, rm) = parts(m?);
+                if md == 0 && rm & 7 != 4 && rm & 7 != 5 { Some(Item::StoreByte { base: rm, src: reg }) } else { None }
+            }
+            0xb8..=0xbf => Some(Item::Ins(Ins::MovRI32((op & 7) | rex_b, u32::from_le_bytes(rest.get(1..5)?.try_into().ok()?)))),
+            0x0f => match m? {
+                c @ 0xc8..=0xcf => Some(Item::Ins(Ins::Bswap32((c & 7) | rex_b))),
+                _ => None,
+            },
+            0xc1 => {
+                let (md, reg, rm) = parts(m?);
+                if md == 3 && reg == 1 { Some(Item::Ins(Ins::RorRI32(rm, *rest.get(2)?))) } else { None }
+            }
+            _ => None,
+        }
+    }
+}
+
+fn load_item(byte: bool, dst: u8, base: u8) -> Item {
+    if byte { Item::LoadByte { dst, base } } else { Item::Load { dst, base } }
+}
+
+// ---------------------------------------------------------------------------
+// The program.
+
+pub(crate) struct Lifted {
+    /// Each item with its offset.
+    items: Vec<(usize, Item)>,
+}
+
+pub(crate) fn lift(bytes: &[u8]) -> Result<Lifted, Refusal> {
+    if bytes.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    let mut items = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let item = decode(&bytes[at..], at)?;
+        let len = encode(item, at).len();
+        items.push((at, item));
+        at += len;
+    }
+    let starts: std::collections::BTreeSet<usize> = items.iter().map(|&(o, _)| o).collect();
+    for &(offset, item) in &items {
+        if let Item::Jcc { target, .. } | Item::Jmp { target, .. } | Item::Call { target } = item {
+            if target >= bytes.len() {
+                return Err(Refusal::Lands { offset, target, why: "outside the symbol (a tail call or a jump to another function)" });
+            }
+            if !starts.contains(&target) {
+                return Err(Refusal::Lands { offset, target, why: "inside an instruction" });
+            }
+        }
+    }
+    Ok(Lifted { items })
+}
+
+fn targets(lifted: &Lifted) -> Vec<usize> {
+    let mut out: Vec<usize> = lifted.items.iter().filter_map(|&(_, item)| match item {
+        Item::Jcc { target, .. } | Item::Jmp { target, .. } | Item::Call { target } => Some(target),
+        _ => None,
+    }).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The program's items as `Asm` items: runs of instructions joined into
+/// blocks (cut where a jump lands), each with its name (0 for none, else
+/// its position among the targets, from 1).
+enum Piece {
+    Block { offset: usize, ins: Vec<Ins> },
+    Item { offset: usize, item: Item },
+}
+
+fn pieces(lifted: &Lifted) -> Vec<Piece> {
+    let landed = targets(lifted);
+    let mut out: Vec<Piece> = Vec::new();
+    for &(offset, item) in &lifted.items {
+        match item {
+            Item::Ins(ins) => match out.last_mut() {
+                Some(Piece::Block { ins: run, .. }) if landed.binary_search(&offset).is_err() => run.push(ins),
+                _ => out.push(Piece::Block { offset, ins: vec![ins] }),
+            },
+            _ => out.push(Piece::Item { offset, item }),
+        }
+    }
+    out
+}
+
+/// A one-block program closed by `ret`, with no division and no write to
+/// RSP: the instructions, for `<p>_returns`.
+fn returns_shape(lifted: &Lifted) -> Option<Vec<Ins>> {
+    let ps = pieces(lifted);
+    match ps.as_slice() {
+        [Piece::Block { ins, .. }, Piece::Item { item: Item::Ret, .. }] if ins.iter().all(|&i| !matches!(i, Ins::DivR(_)) && !writes(i).contains(&4)) => Some(ins.clone()),
+        _ => None,
+    }
+}
+
+/// The registers an instruction writes.
+fn writes(ins: Ins) -> Vec<u8> {
+    match ins {
+        Ins::Rr(op, a, _) => if op.writes() { vec![a] } else { vec![] },
+        Ins::CmpRI8(..) | Ins::CmpRI32(..) => vec![],
+        Ins::MulR(_) | Ins::DivR(_) => vec![0, 2],
+        Ins::MovRI(d, _) | Ins::Set(_, d) | Ins::AddRI8(d, _) | Ins::AddRI32(d, _) | Ins::ShiftOne(_, d) | Ins::ShiftImm(_, d, _)
+        | Ins::Bswap32(d) | Ins::MovRI32(d, _) | Ins::MovSelf32(d) | Ins::RorRI32(d, _) | Ins::ImulRR(d, _) | Ins::ShiftCl(_, d) => vec![d],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The module.
+
+fn imm(value: u64) -> String { format!("BitVec::ofNat({value:#x})") }
+fn gpr(r: u8) -> &'static str { GPR[r as usize] }
+
+fn ins_text(ins: Ins) -> String {
+    match ins {
+        Ins::Rr(op, a, b) => format!("{}({}, {})", op.name(), gpr(a), gpr(b)),
+        Ins::MovRI(d, v) => format!("MovRI({}, {})", gpr(d), imm(v)),
+        Ins::Set(cc, d) => {
+            let name = LOW_BYTE.iter().find(|&&(r, _)| r == d).map_or("?", |&(_, n)| n);
+            format!("{}({name})", match cc { SetCc::Below => "SetBelow", SetCc::Less => "SetLess", SetCc::Equal => "SetEqual" })
+        }
+        Ins::AddRI8(d, v) => format!("AddRI8({}, {})", gpr(d), imm(v as u64)),
+        Ins::AddRI32(d, v) => format!("AddRI32({}, {})", gpr(d), imm(v as u64)),
+        Ins::ShiftOne(op, d) => format!("ShiftOne({}, {})", op.name(), gpr(d)),
+        Ins::ShiftImm(op, d, v) => format!("ShiftImm({}, {}, {})", op.name(), gpr(d), imm(v as u64)),
+        Ins::Bswap32(d) => format!("Bswap32({})", gpr(d)),
+        Ins::CmpRI8(l, v) => format!("CmpRI8({}, {})", gpr(l), imm(v as u64)),
+        Ins::CmpRI32(l, v) => format!("CmpRI32({}, {})", gpr(l), imm(v as u64)),
+        Ins::MovRI32(d, v) => format!("MovRI32({}, {})", gpr(d), imm(v as u64)),
+        Ins::MovSelf32(d) => format!("MovSelf32({})", gpr(d)),
+        Ins::RorRI32(d, v) => format!("RorRI32({}, {})", gpr(d), imm(v as u64)),
+        Ins::ImulRR(d, s) => format!("ImulRR({}, {})", gpr(d), gpr(s)),
+        Ins::MulR(s) => format!("MulR({})", gpr(s)),
+        Ins::DivR(s) => format!("DivR({})", gpr(s)),
+        Ins::ShiftCl(op, d) => format!("ShiftCl({}, {})", op.name(), gpr(d)),
+    }
+}
+
+/// An item as Heather text, its targets by name.
+fn item_text_named(item: Item, name: &dyn Fn(usize) -> usize) -> String {
+    match item {
+        Item::Ins(ins) => ins_text(ins),
+        Item::Load { dst, base } => format!("Load(WordLoad(destination := {}, base := {}))", gpr(dst), gpr(base)),
+        Item::LoadByte { dst, base } => format!("LoadByte(ByteLoad(destination := {}, base := {}))", gpr(dst), gpr(base)),
+        Item::Store { base, src } => format!("Store(WordStore(base := {}, source := {}))", gpr(base), gpr(src)),
+        Item::StoreByte { base, src } => format!("StoreByte(ByteStore(base := {}, source := {}))", gpr(base), gpr(src)),
+        Item::Spill { src, off } => format!("Spill(StackStore(source := {}, offset := {}))", gpr(src), imm(off as u64)),
+        Item::Reload { dst, off } => format!("Reload(StackLoad(destination := {}, offset := {}))", gpr(dst), imm(off as u64)),
+        Item::SpillFar { src, off } => format!("Asm::SpillFar(StackStoreFar(source := {}, offset := {}))", gpr(src), imm(off as u64)),
+        Item::ReloadFar { dst, off } => format!("Asm::ReloadFar(StackLoadFar(destination := {}, offset := {}))", gpr(dst), imm(off as u64)),
+        Item::Jcc { cc, target, short } => format!("{}({}, {})", if short { "JccShort" } else { "Jcc" }, CC[cc as usize], name(target)),
+        Item::Jmp { target, short } => format!("{}({})", if short { "JmpShort" } else { "Jmp" }, name(target)),
+        Item::Call { target } => format!("CallTo({})", name(target)),
+        Item::Ret => "Ret".into(),
+        Item::Syscall => "Syscall".into(),
+    }
+}
+
+fn item_text(item: Item) -> String { item_text_named(item, &|t| t) }
+
+fn bytes_text(bytes: &[u8]) -> String {
+    let mut out = String::from("[");
+    for (i, chunk) in bytes.chunks(8).enumerate() {
+        if i > 0 { out.push_str(",\n    "); }
+        out.push_str(&chunk.iter().map(|b| format!("BitVec::ofNat({b:#04x})")).collect::<Vec<_>>().join(", "));
+    }
+    out.push(']');
+    out
+}
+
+fn module_text(p: &str, symbol: &str, object: &str, object_digest: &str, found: &Symbol, lifted: &Lifted) -> String {
+    let digest = heather_cache::sha256::hex(&heather_cache::sha256::sha256(&found.bytes));
+    let landed = targets(lifted);
+    let name = |offset: usize| landed.binary_search(&offset).map_or(0, |i| i + 1);
+    let returns = returns_shape(lifted);
+    let mut t = String::new();
+    let _ = writeln!(t, "// `{symbol}`, lifted by `heather lift-obj` from an ELF object: an untrusted");
+    let _ = writeln!(t, "// reading, checked through the model's encoder");
+    let _ = writeln!(t, "// (docs/native/verified-drop-in-equivalence-design.md §3.1, stage D1).");
+    let _ = writeln!(t, "//");
+    let _ = writeln!(t, "// object: {object}, sha256 {object_digest}");
+    let _ = writeln!(t, "// symbol: {symbol}, {} bytes at {:#x} of `{}`, sha256 {digest}", found.bytes.len(), found.offset, found.section);
+    let _ = writeln!(t, "//");
+    let _ = writeln!(t, "// The disassembler that proposed `{p}_prog` is untrusted. `{p}_lifted` checks by");
+    let _ = writeln!(t, "// evaluation that the encoder lays it out as exactly the symbol's bytes, so a");
+    let _ = writeln!(t, "// theorem about a `Site` of `{p}_prog` (whose residency is stated over");
+    let _ = writeln!(t, "// `assemble`) is a theorem about those bytes in memory. The premise left is");
+    let _ = writeln!(t, "// that these bytes are the ones that run (the digests above pin which).");
+    let _ = writeln!(t, "//");
+    for &(offset, item) in &lifted.items {
+        let _ = writeln!(t, "//   {offset:#06x}  {:<26} {}", hex_bytes(&encode(item, offset)), item_text_named(item, &name));
+    }
+    let _ = writeln!(t, "import bitvec;\nimport list;\nimport logic;\nimport nat;\nimport option;\nimport x86_64;\nimport x86_64_block;");
+    let _ = writeln!(t, "import x86_64_fetch;\nimport x86_64_data_read;\nimport x86_64_fetched_code;\nimport x86_64_store;\nimport x86_64_stack;");
+    let _ = writeln!(t, "import x86_64_asm;\nimport x86_64_asm_runs;\nimport x86_64_stack_runs;\n");
+    let _ = writeln!(t, "// The symbol's bytes, as the object holds them.");
+    let _ = writeln!(t, "fn {p}_bytes() → List<BitVec(8)> {{\n    {}\n}}\n", bytes_text(&found.bytes));
+    // The program, a label per item.
+    let ps = pieces(lifted);
+    let block_name = |i: usize| format!("{p}_block{i}");
+    let mut blocks = 0;
+    let mut prog = String::from("Start");
+    for piece in &ps {
+        let (offset, text) = match piece {
+            Piece::Block { offset, ins } => {
+                let guarded = ins.iter().any(|i| matches!(i, Ins::DivR(_)));
+                let _ = writeln!(t, "fn {}() → List<Instruction> {{ [{}] }}", block_name(blocks), ins.iter().map(|&i| ins_text(i)).collect::<Vec<_>>().join(", "));
+                let text = format!("{}({}())", if guarded { "Guarded" } else { "Block" }, block_name(blocks));
+                blocks += 1;
+                (*offset, text)
+            }
+            Piece::Item { offset, item } => (*offset, item_text_named(*item, &name)),
+        };
+        prog = match name(offset) { 0 => format!("then({prog}, {text})"), n => format!("At({prog}, {n}, {text})") };
+        // The program before the final `ret`, for the contract.
+        if returns.is_some() && matches!(piece, Piece::Block { .. }) {
+            let _ = writeln!(t, "fn {p}_body() → Prog {{ {prog} }}");
+            prog = format!("{p}_body()");
+        }
+    }
+    let _ = writeln!(t, "\n// The program the disassembler proposes.");
+    let _ = writeln!(t, "fn {p}_prog() → Prog {{ {prog} }}\n");
+    let _ = writeln!(t, "// The encoder's check: the program is exactly the symbol's bytes.");
+    let _ = writeln!(t, "theorem {p}_lifted(): assemble(no_fills(), {p}_prog(), Nil) = {p}_bytes() {{ refl }}");
+    if returns.is_some() {
+        let _ = write!(t, "{}", returns_text(p));
+    } else {
+        let _ = writeln!(t, "\n// No `Site::Returns` contract is generated: that is written for one block of");
+        let _ = writeln!(t, "// register instructions closed by `ret`; a program with branches, loads or");
+        let _ = writeln!(t, "// stores is reasoned about through `Wp` (linux_x86_64_wp.hthr).");
+    }
+    t
+}
+
+fn returns_text(p: &str) -> String {
+    let pre = "(read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧ (read_word(data, s0.memory, stack.at(i)) = Some(ret))";
+    format!(r#"
+// The block's register effect, from any state: it reads no flag it did not
+// set, so it is a function of the registers alone.
+fn {p}_regs(g: Gprs) → Gprs {{ execute_block_normal<True>({p}_block0(), MachineState<True>(g, clear_flags(), BitVec::zero(), trivial)).gprs }}
+// RET's effect on the registers: the return address popped.
+fn {p}_popped(g: Gprs) → Gprs {{ write_gpr(Rsp, read_gpr(Rsp, g).add(BitVec::ofNat(8)), g) }}
+
+// The contract (rung 1 of the survey's ladder, with the register effect):
+// in any memory model, wherever the bytes are resident, entered with a
+// return address on the stack, the code returns there with the stack
+// pointer popped, every register the block's effect and memory untouched.
+theorem {p}_returns<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, origin: BitVec(64), stack: Stack<M>(fetch, data)):
+    Site<M>(fetch, data, {p}_prog(), Nil, origin).Returns(stack, 0, λ _ _ => True,
+        λ _ s t => (t.gprs = {p}_popped({p}_regs(s.gprs))) ∧ (t.memory = s.memory)) {{
+    let site = Site<M>(fetch, data, {p}_prog(), Nil, origin);
+    site.returns_by(stack, trivial, 0, 0, {p}_body(), 0, refl, λ _ _ => True,
+        λ _ s t => (t.gprs = {p}_popped({p}_regs(s.gprs))) ∧ (t.memory = s.memory),
+        λ s0 i ret => site.moves_weaken(stack.writes, 0, prog_len({p}_body()),
+            λ (s: MachineState<M>) => (s.gprs = s0.gprs) ∧ ((s.memory = s0.memory) ∧ ({pre})),
+            λ (t: MachineState<M>) => (t.gprs = {p}_regs(s0.gprs)) ∧ ((t.memory = s0.memory) ∧ ({pre})),
+            λ (s: MachineState<M>) => (s = s0) ∧ ((read_gpr(Rsp, s0.gprs) = stack.at(i)) ∧ (i + 8 <= stack.size ∧
+                (True ∧ read_word(data, s0.memory, stack.at(i)) = Some(ret)))),
+            λ (t: MachineState<M>) => (read_gpr(Rsp, t.gprs) = stack.at(i)) ∧
+                ((read_word(data, t.memory, stack.at(i)) = Some(ret)) ∧
+                    ((return_near_after(ret, t).gprs = {p}_popped({p}_regs(s0.gprs))) ∧ (return_near_after(ret, t).memory = s0.memory))),
+            site.moves_block(stack.writes, trivial, 1, Start, 0, {p}_block0(), refl, refl,
+                λ (g: Gprs) (m: M) => (g = s0.gprs) ∧ ((m = s0.memory) ∧ ({pre})),
+                λ (g: Gprs) (m: M) => (g = {p}_regs(s0.gprs)) ∧ ((m = s0.memory) ∧ ({pre})),
+                λ s m held => {{
+                    let same: (execute_block_normal({p}_block0(), s).gprs = {p}_regs(s.gprs)) = refl;
+                    ⟨trans(same, cong_fn<Gprs, Gprs>(λ g => {p}_regs(g), held.left)), held.right⟩
+                }}),
+            λ s held => {{
+                let e = held.left;
+                ⟨cong_fn<MachineState<M>, Gprs>(λ x => x.gprs, e), ⟨cong_fn<MachineState<M>, M>(λ x => x.memory, e),
+                    ⟨held.right.left, held.right.right.right.right⟩⟩⟩
+            }},
+            λ t held => {{
+                let rsp: (read_gpr(Rsp, t.gprs) = stack.at(i)) =
+                    trans(cong_fn<Gprs, BitVec(64)>(λ g => read_gpr(Rsp, g), held.left), held.right.right.left);
+                let mem = held.right.left;
+                ⟨rsp, ⟨j(sym(mem), λ m _ => read_word(data, m, stack.at(i)) = Some(ret), held.right.right.right),
+                    ⟨cong_fn<Gprs, Gprs>(λ g => {p}_popped(g), held.left), mem⟩⟩⟩
+            }}))
+}}
+"#)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lifted_text(bytes: &[u8]) -> Vec<String> {
+        lift(bytes).ok().unwrap().items.iter().map(|&(_, i)| item_text(i)).collect()
+    }
+
+    #[test]
+    fn gcc_mix_lifts_to_register_forms() {
+        // gcc -O2 -fcf-protection=none: (a ^ b) - (a & b).
+        let bytes = [0x48, 0x89, 0xf8, 0x48, 0x21, 0xf7, 0x48, 0x31, 0xf0, 0x48, 0x29, 0xf8, 0xc3];
+        assert_eq!(lifted_text(&bytes), ["MovRR(Rax, Rdi)", "AndRR(Rdi, Rsi)", "XorRR(Rax, Rsi)", "SubRR(Rax, Rdi)", "Ret"]);
+        assert!(returns_shape(&lift(&bytes).ok().unwrap()).is_some());
+    }
+
+    #[test]
+    fn lea_is_refused_with_its_offset() {
+        // gcc -O2's add2: lea rax, [rdi + rsi]; ret.
+        let bytes = [0x48, 0x8d, 0x04, 0x37, 0xc3];
+        let Err(r) = lift(&bytes) else { panic!("lifted lea") };
+        let text = r.describe(&bytes);
+        assert!(text.contains("byte offset 0x0") && text.contains("48 8d 04 37 c3") && text.contains("LEA"), "{text}");
+    }
+
+    #[test]
+    fn non_canonical_mov_is_refused() {
+        // 8b /r: mov rax, rdi the other way round; the model writes 89 /r.
+        let bytes = [0x48, 0x8b, 0xc7, 0xc3];
+        let Err(r) = lift(&bytes) else { panic!("lifted 8b /r") };
+        let text = r.describe(&bytes);
+        assert!(text.contains("byte offset 0x0") && text.contains("MovRR(Rax, Rdi)") && text.contains("48 89 f8"), "{text}");
+    }
+
+    #[test]
+    fn every_item_reads_back_as_itself() {
+        let mut items = vec![Item::Ret, Item::Syscall];
+        for a in 0..16u8 {
+            for b in 0..16u8 {
+                for op in RrOp::ALL { items.push(Item::Ins(Ins::Rr(op, a, b))); }
+                items.push(Item::Ins(Ins::ImulRR(a, b)));
+                items.push(Item::Load { dst: a, base: b });
+                items.push(Item::LoadByte { dst: a, base: b });
+                if b & 7 != 4 && b & 7 != 5 {
+                    items.push(Item::Store { base: b, src: a });
+                    items.push(Item::StoreByte { base: b, src: a });
+                }
+            }
+            for s in [Shift::Shl, Shift::Shr, Shift::Sar] {
+                items.extend([Item::Ins(Ins::ShiftOne(s, a)), Item::Ins(Ins::ShiftImm(s, a, 9)), Item::Ins(Ins::ShiftCl(s, a))]);
+            }
+            items.extend([Item::Ins(Ins::MovRI(a, 0x1122334455667788)), Item::Ins(Ins::AddRI8(a, 0xff)), Item::Ins(Ins::AddRI32(a, 0x8000_0000)),
+                Item::Ins(Ins::Bswap32(a)), Item::Ins(Ins::CmpRI8(a, 3)), Item::Ins(Ins::CmpRI32(a, 1000)), Item::Ins(Ins::MovRI32(a, 7)),
+                Item::Ins(Ins::MovSelf32(a)), Item::Ins(Ins::RorRI32(a, 7)), Item::Ins(Ins::MulR(a)), Item::Ins(Ins::DivR(a)),
+                Item::Spill { src: a, off: 8 }, Item::Reload { dst: a, off: 0xf8 }, Item::SpillFar { src: a, off: 4096 }, Item::ReloadFar { dst: a, off: 4096 }]);
+        }
+        for &(r, _) in &LOW_BYTE {
+            for cc in [SetCc::Below, SetCc::Less, SetCc::Equal] { items.push(Item::Ins(Ins::Set(cc, r))); }
+        }
+        for item in items {
+            let mut bytes = encode(item, 0);
+            bytes.extend([0xc3; 8]);
+            match decode(&bytes, 0) {
+                Ok(back) => assert_eq!(back, item, "{item:?} as {}", hex_bytes(&encode(item, 0))),
+                Err(r) => panic!("{item:?}: {}", r.describe(&bytes)),
+            }
+        }
+    }
+}

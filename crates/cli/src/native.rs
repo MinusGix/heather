@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use heather_cache::module_image::ImageFreshness;
 use heather_elab::{Elaborator, LintProfile, SemanticImage};
-use heather_cli::{loader, semantic::{SemanticSession, SessionSnapshot}};
+use heather_cli::{loader, semantic::{SemanticSession, SessionSnapshot, SharedDeltaCache}};
 
 mod allocator;
 pub(crate) mod answers;
@@ -48,8 +48,8 @@ pub(crate) struct NativeWorldCache {
 }
 
 impl NativeWorldCache {
-    const MAX_BASE_SNAPSHOTS: usize = 10;
-    const MAX_FULL_SNAPSHOTS: usize = 12;
+    const MAX_BASE_SNAPSHOTS: usize = 8;
+    const MAX_FULL_SNAPSHOTS: usize = 10;
 
     fn matches(
         s: &NativeWorldSnapshot,
@@ -145,6 +145,7 @@ pub(crate) struct NativeDaemonCtx<'a> {
     pub(crate) open_cache: &'a dyn Fn(&Path, &mut dyn std::io::Write) -> (PathBuf, Arc<heather_cache::Cache>),
     pub(crate) save_cache: &'a dyn Fn(&Path, &Path, &heather_cache::Cache, &mut dyn std::io::Write),
     pub(crate) in_process_cache: &'a heather_cache::Cache,
+    pub(crate) shared_deltas: &'a Arc<SharedDeltaCache>,
 }
 
 pub(crate) fn resolve_in(cwd: &Path, path: &Path) -> PathBuf {
@@ -183,7 +184,10 @@ pub(crate) fn load_prefix_and_modules(
         };
         elab.set_kernel_workers(width);
         elab.set_gate(Arc::clone(&gate));
-        let session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
+        let mut session = SemanticSession::new(cache_dir.map(Path::to_path_buf)).with_freshness(freshness);
+        if let Some(ctx) = d {
+            session = session.with_shared_deltas(Arc::clone(ctx.shared_deltas));
+        }
         Ok((elab, session))
     };
 
@@ -191,11 +195,14 @@ pub(crate) fn load_prefix_and_modules(
         let mut elab = snap.image.elaborator();
         elab.set_kernel_workers(width);
         elab.set_gate(Arc::clone(&gate));
-        let session = SemanticSession::from_snapshot(
+        let mut session = SemanticSession::from_snapshot(
             &snap.session,
             cache_dir.map(Path::to_path_buf),
             freshness,
         );
+        if let Some(ctx) = daemon {
+            session = session.with_shared_deltas(Arc::clone(ctx.shared_deltas));
+        }
         (elab, session)
     };
 

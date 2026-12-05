@@ -54,20 +54,47 @@ fn linked_exports_are_what_the_compiler_emits() {
         args.push("--asm".to_string());
         (row.symbol.clone(), args)
     }));
+    // Round-robin interleave compiles across distinct source modules so the 4
+    // worker threads warm each module's resident snapshot once before running
+    // the remaining exports from that same module.
+    let mut by_module: std::collections::BTreeMap<String, std::collections::VecDeque<(String, Vec<String>)>> =
+        std::collections::BTreeMap::new();
+    for item in compiles.iter().cloned() {
+        let module_key = item.1.get(1).cloned().unwrap_or_default();
+        by_module.entry(module_key).or_default().push_back(item);
+    }
+    let mut interleaved = std::collections::VecDeque::with_capacity(compiles.len());
+    while !by_module.is_empty() {
+        let mut empty = Vec::new();
+        for (k, q) in &mut by_module {
+            if let Some(item) = q.pop_front() {
+                interleaved.push_back(item);
+            }
+            if q.is_empty() {
+                empty.push(k.clone());
+            }
+        }
+        for k in empty {
+            by_module.remove(&k);
+        }
+    }
     // One compiler per export, four at a time as the library gate runs its
     // folders (`library.rs`): an export costs a certificate, and the
     // scanner alone is two dozen of them.
-    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(compiles.clone()));
+    let queue = std::sync::Mutex::new(interleaved);
     let failures = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| loop {
                 let Some((symbol, args)) = queue.lock().expect("queue").pop_front() else { break };
                 let assembly = output.join(format!("{symbol}.s"));
-                let result = Command::new(env!("CARGO_BIN_EXE_heather"))
-                    .current_dir(&root)
-                    .args(&args).arg(&assembly)
-                    .output().unwrap();
+                let result = {
+                    let _slot = heather_cli::showcase::bounded_compile_slot();
+                    Command::new(env!("CARGO_BIN_EXE_heather"))
+                        .current_dir(&root)
+                        .args(&args).arg(&assembly)
+                        .output().unwrap()
+                };
                 let command = args[..3].join(" ");
                 if !result.status.success() {
                     // The exit status says a kill (a signal, empty stderr: the
@@ -144,8 +171,17 @@ fn what_the_contract_does_not_take_is_refused() {
         ("count_newlines", "newlines_from", "--entry `newlines_from` is not `<module>::<function>`"),
         ("raise_span", "native_tool_spans::raise_word", "stores into its span: compile-x86 exports another function of a program only where the program stores into no span"),
     ];
-    let total_cases = wide_cases.len() + entry_cases.len();
-    let queue = std::sync::Mutex::new((0..total_cases).collect::<std::collections::VecDeque<_>>());
+    // Run one `wide.hthr` case alongside `entry_cases` first so `wide.hthr` is
+    // elaborated once (warming the daemon snapshot) before `wide_cases[1..]` run.
+    let mut order = Vec::with_capacity(wide_cases.len() + entry_cases.len());
+    order.push(0usize);
+    for j in 0..entry_cases.len() {
+        order.push(wide_cases.len() + j);
+    }
+    for i in 1..wide_cases.len() {
+        order.push(i);
+    }
+    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(order));
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| loop {
@@ -153,10 +189,13 @@ fn what_the_contract_does_not_take_is_refused() {
                 if idx < wide_cases.len() {
                     let (function, why) = wide_cases[idx];
                     let output = dir.join(format!("{function}.s"));
-                    let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-                        .arg("compile-x86").arg(&wide).args([function, "-o"]).arg(&output)
-                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-                        .output().unwrap();
+                    let result = {
+                        let _slot = heather_cli::showcase::bounded_compile_slot();
+                        Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                            .arg("compile-x86").arg(&wide).args([function, "-o"]).arg(&output)
+                            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                            .output().unwrap()
+                    };
                     let stderr = String::from_utf8_lossy(&result.stderr);
                     assert!(!result.status.success() && stderr.contains(why), "{function}: {stderr}");
                     assert!(!output.exists(), "{function}: a refused function wrote assembly");
@@ -164,10 +203,13 @@ fn what_the_contract_does_not_take_is_refused() {
                     let j = idx - wide_cases.len();
                     let (function, entry, why) = entry_cases[j];
                     let output = dir.join(format!("{function}_{j}.s"));
-                    let result = Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
-                        .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
-                        .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
-                        .output().unwrap();
+                    let result = {
+                        let _slot = heather_cli::showcase::bounded_compile_slot();
+                        Command::new(env!("CARGO_BIN_EXE_heather")).current_dir(&root)
+                            .arg("compile-x86").arg(&spans).args([function, "--entry", entry, "-o"]).arg(&output)
+                            .args(heather_cli::showcase::native_image_args()).args(["--kernel-workers", "1"])
+                            .output().unwrap()
+                    };
                     let stderr = String::from_utf8_lossy(&result.stderr);
                     assert!(!result.status.success() && stderr.contains(why), "{function} --entry {entry}: {stderr}");
                     assert!(!output.exists(), "{function} --entry {entry}: a refused entry wrote assembly");

@@ -20,7 +20,7 @@ use heather_cache::merkle::Hash;
 use heather_cache::module_image::SemanticsIdentity;
 use heather_elab::{Elaborator, SemanticImage, stats};
 
-use heather_cli::semantic::{HotCache, SemanticSession};
+use heather_cli::semantic::{HotCache, SemanticSession, SharedDeltaCache};
 use heather_cli::{expect, loader};
 
 use crate::{Opts, color, parse_check_args_in, roots_for_path, search_for_path};
@@ -308,10 +308,14 @@ pub fn try_client_fast_path(args: &[String]) -> Option<ExitCode> {
         forwarded.push("--timings".to_string());
         forwarded.push(t);
     }
-    let allow_railed_spawn = explicit_daemon
-        || socket.is_some()
-        || std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty());
+    let has_socket = socket.is_some();
     let sock = socket.unwrap_or_else(default_socket_path);
+    let is_suite_sock = std::env::var_os("HEATHER_SUITE_DAEMON_SOCKET")
+        .is_some_and(|s| Path::new(&s) == sock.as_path());
+    let allow_railed_spawn = explicit_daemon
+        || has_socket
+        || (!is_suite_sock
+            && std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty()));
     client_request(&sock, REQ_CHECK, &forwarded, explicit_daemon, allow_railed_spawn)
 }
 
@@ -424,10 +428,14 @@ fn try_native_client_fast_path(req: u8, rest: &[String]) -> Option<ExitCode> {
         forwarded.push("--support-dir".to_string());
         forwarded.push(dir);
     }
-    let allow_railed_spawn = explicit_daemon
-        || socket.is_some()
-        || std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty());
+    let has_socket = socket.is_some();
     let sock = socket.unwrap_or_else(default_socket_path);
+    let is_suite_sock = std::env::var_os("HEATHER_SUITE_DAEMON_SOCKET")
+        .is_some_and(|s| Path::new(&s) == sock.as_path());
+    let allow_railed_spawn = explicit_daemon
+        || has_socket
+        || (!is_suite_sock
+            && std::env::var_os("HEATHER_DAEMON_SOCKET").is_some_and(|v| !v.is_empty()));
     client_request(&sock, req, &forwarded, explicit_daemon, allow_railed_spawn)
 }
 
@@ -466,6 +474,11 @@ pub struct ResidentState {
     /// cacheless): isolated `HotCache` so fresh `--cache-dir` runs always build
     /// into their own store and never borrow from another cache directory.
     hot_by_scope: Mutex<HashMap<Option<PathBuf>, HotCache>>,
+    /// Cross-scope in-RAM delta cache (`SemanticsIdentity::current()`): avoids
+    /// cold-elaborating shared library prefixes like `lib/std` across separate
+    /// temporary `--cache-dir`s while still kernel-replaying and publishing
+    /// into each caller's own store.
+    shared_deltas: Arc<SharedDeltaCache>,
     /// Resident prefix snapshots of loaded native compiler worlds (`SUPPORT`,
     /// `WRITE_ELF_IMPORTS`, and recently compiled source closures) shared across
     /// concurrent `compile-x86` and `write-elf` requests.
@@ -492,6 +505,7 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
+            shared_deltas: Arc::new(SharedDeltaCache::new()),
             native_worlds: Mutex::new(crate::native::NativeWorldCache::default()),
             native_base_lock: Mutex::new(()),
             started_at: Instant::now(),
@@ -507,6 +521,9 @@ impl ResidentState {
         err: &mut dyn Write,
     ) -> (PathBuf, Arc<Cache>) {
         let key = cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.to_path_buf());
+        if cache_dir.join("semantic-images").is_dir() {
+            self.shared_deltas.register_store(key.clone());
+        }
         let entries_path = cache_dir.join("entries-v1.tsv");
         let journal_path = cache_dir.join("entries-v1.d");
         let cur_entries_stamp = file_stamp(&entries_path);
@@ -618,6 +635,7 @@ impl ResidentState {
             open_cache: &open_cache,
             save_cache: &save_cache,
             in_process_cache: &self.in_process_cache,
+            shared_deltas: &self.shared_deltas,
         };
         match req {
             REQ_COMPILE_X86 => crate::native::run_in_daemon(cwd, args, &ctx),
@@ -708,7 +726,7 @@ impl ResidentState {
         let own = (!opts.cache).then(|| Arc::new(self.in_process_cache.fork()));
         let mut hot = {
             let mut scopes = self.hot_by_scope.lock().unwrap();
-            if scopes.len() > 16 && !scopes.contains_key(&cache_scope) {
+            if scopes.len() > 4 && !scopes.contains_key(&cache_scope) {
                 scopes.clear();
             }
             scopes.entry(cache_scope.clone()).or_default().clone()
@@ -775,6 +793,9 @@ impl ResidentState {
             }
             if opts.expectations {
                 semantic = semantic.with_expectations();
+            }
+            if opts.timings.is_none() {
+                semantic = semantic.with_shared_deltas(Arc::clone(&self.shared_deltas));
             }
 
             let mut forced_items = 0;
@@ -1510,17 +1531,17 @@ fn serve_unix(args: &[String]) -> ExitCode {
     // Bounded concurrent client worker tracking (serves parallel clients such
     // as `tests/library.rs` / `tests/native_linked.rs` concurrently on shared
     // RAM state while capping live Elaborator forks to keep RSS bounded).
-    let max_workers = if caller_has_tight_rlimits() {
-        1
-    } else if let Ok(w) = std::env::var("HEATHER_DAEMON_WORKERS")
+    let max_workers = if let Ok(w) = std::env::var("HEATHER_DAEMON_WORKERS")
         && let Ok(n) = w.parse::<usize>()
         && n > 0
     {
-        n.clamp(1, 16)
+        n.clamp(1, 8)
+    } else if caller_has_tight_rlimits() {
+        1
     } else {
         std::thread::available_parallelism()
             .map_or(2, |n| n.get())
-            .clamp(2, 8)
+            .clamp(2, 6)
     };
     let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
 

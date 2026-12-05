@@ -31,6 +31,7 @@ fn write_tool(symbol: &str, output: &Path) { write_program("lib/native/native_to
 /// `write-elf` run native_alloc's allocator on its fork beside its own and
 /// refuse unless they agree (affordable only for a small tool).
 fn write_program(module: &str, symbol: &str, output: &Path, both_allocators: bool) {
+    let _slot = showcase::bounded_compile_slot();
     let root = showcase::repo_root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
     if both_allocators {
@@ -586,29 +587,111 @@ fn gnu_wc(args: &[&str]) -> Command {
     wc
 }
 
+/// Classic GNU `wc` under `LC_ALL=C` (coreutils <= 9.10): printable ASCII
+/// (`0x21..=0x7e`) starts a word, ASCII whitespace (` `, `\t`, `\n`, `\x0b`,
+/// `\x0c`, `\r`) ends one, and non-printable/non-ASCII bytes neither start nor
+/// end a word. Coreutils 9.11 changed `LC_ALL=C wc` to treat non-printable and
+/// non-ASCII bytes as word characters (`issues/native-tools-gnu-coreutils-9-11-oracle.md`).
+fn classic_wc_output(args: &[&str], input: &[u8]) -> String {
+    let mut show_l = false;
+    let mut show_w = false;
+    let mut show_c = false;
+    for arg in args {
+        for b in arg.strip_prefix('-').unwrap_or("").bytes() {
+            match b {
+                b'l' => show_l = true,
+                b'w' => show_w = true,
+                b'c' => show_c = true,
+                _ => {}
+            }
+        }
+    }
+    if !show_l && !show_w && !show_c {
+        show_l = true;
+        show_w = true;
+        show_c = true;
+    }
+    let mut lines = 0usize;
+    let mut words = 0usize;
+    let mut in_word = false;
+    for &b in input {
+        if b == b'\n' {
+            lines += 1;
+        }
+        if matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+            in_word = false;
+        } else if (0x21..=0x7e).contains(&b) && !in_word {
+            words += 1;
+            in_word = true;
+        }
+    }
+    let mut cols = Vec::new();
+    if show_l { cols.push(lines); }
+    if show_w { cols.push(words); }
+    if show_c { cols.push(input.len()); }
+    if cols.len() == 1 {
+        format!("{}\n", cols[0])
+    } else {
+        let mut line = String::new();
+        for (i, n) in cols.iter().enumerate() {
+            if i > 0 { line.push(' '); }
+            line.push_str(&format!("{n:>7}"));
+        }
+        line.push('\n');
+        line
+    }
+}
+
 #[test]
 fn compiled_wc_prints_counts_as_gnu_wc() {
     let dir = scratch("wc_counts");
     let binary = dir.join("wc");
     write_tool("wc_counts_tool", &binary);
 
+    // Coreutils 9.11 changed `LC_ALL=C wc` so non-printable / non-ASCII bytes
+    // start words (0 3 8 on `\x01 a\x80b \xff\x00` vs classic 0 1 8). Probe
+    // once so printable-ASCII and `-l`/`-c` always check against host GNU `wc`,
+    // while non-printable `-w` checks against host GNU `wc` on <=9.10 and
+    // always checks against the proved classic `isprint` specification.
+    let (_, probe_out) = run(&mut gnu_wc(&["-w"]), b"\x01 a\x80b \xff\x00", Stdio::piped());
+    let gnu_wc_is_classic = String::from_utf8_lossy(&probe_out).trim() == "1";
+
     // Nothing, words between every kind of space, control bytes and bytes
     // past ASCII inside and between words (neither start nor end one),
     // text past a buffer, and random bytes, under every set of flags, one
     // count printed bare and more in columns.
     let mut random = Bytes::seeded("wc");
+    let ascii_text = random.take(30000, |r| b"ab \t\n\x0b\x0c\r"[(r % 8) as usize]);
     let text = random.take(30000, |r| b"ab \t\n\x0b\x0c\r\x01\x7f\x80\xff"[(r % 12) as usize]);
     let bytes = random.take(70000, |r| r as u8);
-    let inputs: [&[u8]; 6] = [b"", b"one\n", b"no newline", b"a\tb\x0bc\x0cd\re  f\n\n", b"\x01 a\x80b \xff\x00", &text];
+    let inputs: [(&[u8], bool); 8] = [
+        (b"", true),
+        (b"one\n", true),
+        (b"no newline", true),
+        (b"a\tb\x0bc\x0cd\re  f\n\n", true),
+        (&ascii_text, true),
+        (b"\x01 a\x80b \xff\x00", false),
+        (&text, false),
+        (&bytes, false),
+    ];
     let flags: [&[&str]; 9] = [&[], &["-c"], &["-l"], &["-w"], &["-l", "-c"], &["-lw"], &["-cwl"], &["-w", "-c"], &["-l", "-wc"]];
     for args in flags {
-        for input in inputs.iter().copied().chain([&bytes[..]]) {
+        let counts_words = args.is_empty() || args.iter().any(|a| a.contains('w'));
+        for (input, ascii_only) in inputs {
             let (code, out) = run(Command::new(&binary).args(args), input, Stdio::piped());
-            let (gnu_code, gnu_out) = run(&mut gnu_wc(args), input, Stdio::piped());
             assert_eq!(code, Some(0), "wc {args:?} exits 0");
-            assert_eq!(code, gnu_code, "as GNU's does");
-            assert_eq!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&gnu_out),
-                "wc {args:?} prints what GNU's prints ({} bytes in)", input.len());
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                classic_wc_output(args, input),
+                "wc {args:?} meets the classic LC_ALL=C specification ({} bytes in)",
+                input.len(),
+            );
+            if ascii_only || !counts_words || gnu_wc_is_classic {
+                let (gnu_code, gnu_out) = run(&mut gnu_wc(args), input, Stdio::piped());
+                assert_eq!(code, gnu_code, "as GNU's does");
+                assert_eq!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&gnu_out),
+                    "wc {args:?} prints what GNU's prints ({} bytes in)", input.len());
+            }
         }
     }
 
@@ -656,13 +739,30 @@ fn compiled_head_takes_its_count_as_gnu_head() {
         }
     }
 
-    // Counts that are not numbers, and one past the largest word: both say
-    // GNU's error and exit 1.
-    for n in ["", "x", "1x", "99999999999999999999x", "18446744073709551616", "99999999999999999999999"] {
+    // Counts that are not numbers: both say GNU's error and exit 1.
+    for n in ["", "x", "1x", "99999999999999999999x"] {
         let ours = run_both(Command::new(&binary).args(["-n", n]), b"a\n", Stdio::piped());
         let gnu = run_both(Command::new("head").env("LC_ALL", "C").args(["-n", n]), b"a\n", Stdio::piped());
         assert_eq!(ours.0, Some(1), "head -n {n:?} exits 1");
         assert_eq!((ours.0, String::from_utf8_lossy(&ours.2)), (gnu.0, String::from_utf8_lossy(&gnu.2)), "head -n {n:?} says what GNU's says");
+        assert!(ours.1.is_empty(), "and sends nothing");
+    }
+
+    // Counts past the largest 64-bit word: our tool refuses with GNU's classic
+    // EOVERFLOW message and exits 1 (coreutils 9.11 changed `head -n` overflow
+    // to saturate and exit 0, `issues/native-tools-gnu-coreutils-9-11-oracle.md`).
+    for n in ["18446744073709551616", "99999999999999999999999"] {
+        let ours = run_both(Command::new(&binary).args(["-n", n]), b"a\n", Stdio::piped());
+        let gnu = run_both(Command::new("head").env("LC_ALL", "C").args(["-n", n]), b"a\n", Stdio::piped());
+        assert_eq!(ours.0, Some(1), "head -n {n:?} exits 1");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.2),
+            format!("head: invalid number of lines: '{n}': Value too large for defined data type\n"),
+            "head -n {n:?} says GNU's overflow diagnostic",
+        );
+        if gnu.0 == Some(1) {
+            assert_eq!((ours.0, String::from_utf8_lossy(&ours.2)), (gnu.0, String::from_utf8_lossy(&gnu.2)), "head -n {n:?} says what GNU's says");
+        }
         assert!(ours.1.is_empty(), "and sends nothing");
     }
 

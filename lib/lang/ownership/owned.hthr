@@ -737,6 +737,12 @@ fn op_of_name(bn: String) → Option<Prim> {
             True => Some(PSub),
             False => match str_same(bn, "mul") {
                 True => Some(PMul),
+                // `/` and `%`: `BitVec::udiv` and `urem` at a word, `Nat::div`
+                // and `mod` at a natural.
+                False => match str_same(bn, "udiv") || str_same(bn, "div") {
+                True => Some(PUDiv),
+                False => match str_same(bn, "urem") || str_same(bn, "mod") {
+                True => Some(PURem),
                 // `&`, `|` (designated at `BitVec(n)`) and `bxor`.
                 False => match str_same(bn, "band") {
                     True => Some(PAnd),
@@ -744,6 +750,8 @@ fn op_of_name(bn: String) → Option<Prim> {
                         True => Some(POr),
                         False => match str_same(bn, "bxor") { True => Some(PXor), False => None },
                     },
+                },
+                },
                 },
             },
         },
@@ -4104,6 +4112,38 @@ fn reflect_fold(go: REnv → Handle → Tac<ReflectedVal>, fuel: Nat, e: REnv, f
     }
 }
 
+// A fresh buffer, `List::replicate(v, n)`: a new sequence of `n` copies of
+// `v`, `Stmt::Fresh`, which the local it is bound to owns
+// (issues/owned-io-fresh-buffers.md, Stage 1). The count is a word (a
+// literal is bound as a `u64`, `n.toNat()` reads `n`). A bump arena never
+// frees, so no `Death` follows it. Any other two-argument call is a call.
+fn reflect_call_or_fresh(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, h: Handle, callee_g: GlobalRef, gn: String, args: List<Handle>) → Tac<ReflectedVal> {
+    match str_same(base_name(gn), "replicate") {
+        False => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+        True => match args {
+            Cons(vh, Cons(nh, Nil)) => {
+                let ct <- infer(Hd(h));
+                match ct {
+                    Refused(why) => fail(why, []),
+                    Accepted(th) => {
+                        let oi <- intern_ty(8, e.tbl, th);
+                        match oi {
+                            None => fail("`owned`: `replicate` of an unsupported sequence type", []),
+                            Some(it) => {
+                                let rv <- go(e.with_tbl(it.tbl), vh);
+                                let gi <- reflect_guard_index(go, rv.env, nh);
+                                let vv = rv.var.shift(gi.env.locs.len() - rv.env.locs.len());
+                                pure(rv_plain(gi.env.emit(Stmt::Fresh(it.shape, gi.var, vv), it.shape), Loc(0), it.shape))
+                            },
+                        }
+                    },
+                }
+            },
+            _ => fail("`owned`: `replicate` expects an element and a count", []),
+        },
+    }
+}
+
 // Reflect an expression handle into a `REnv` plus the `Var` holding its value.
 fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
     match fuel {
@@ -4367,7 +4407,7 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                                                         None => reflect_user_call(go, e, callee_g, gn, args, 0, False),
                                                                     }
                                                                 },
-                                                                _ => reflect_user_call(go, e, callee_g, gn, args, 0, False),
+                                                                _ => reflect_call_or_fresh(go, e, h, callee_g, gn, args),
                                                             },
                                                         },
                                                     },
@@ -4474,7 +4514,7 @@ def qk_mwrite: Mode = Writing;
 fn qk_prim(code, k: Nat) → Prim {
     match code { Zero => PAdd, Succ(c1) => match c1 { Zero => PSub, Succ(c2) => match c2 { Zero => PMul, Succ(c3) => match c3 { Zero => PAnd,
         Succ(c4) => match c4 { Zero => POr, Succ(c5) => match c5 { Zero => PXor, Succ(c6) => match c6 { Zero => PShl(k),
-        Succ(c7) => match c7 { Zero => PShr(k), Succ(_) => PRotr(k) } } } } } } } }
+        Succ(c7) => match c7 { Zero => PShr(k), Succ(c8) => match c8 { Zero => PRotr(k), Succ(c9) => match c9 { Zero => PUDiv, Succ(_) => PURem } } } } } } } } } }
 }
 fn qk_op(op: Prim, a, b: Var) → Stmt { Stmt::Op(op, a, b) }
 fn qk_lit(w: Width, n: Nat) → Stmt { Stmt::Lit(w, n) }
@@ -4725,9 +4765,9 @@ fn q_place(q: QRefs, p: Place) → Expr {
 
 fn q_mode(q: QRefs, m: Mode) → Expr { match m { Reading => Global(q.mread), Writing => Global(q.mwrite) } }
 
-fn prim_code(p: Prim) → Nat { match p { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8 } }
+fn prim_code(p: Prim) → Nat { match p { PAdd => 0, PSub => 1, PMul => 2, PAnd => 3, POr => 4, PXor => 5, PShl(_) => 6, PShr(_) => 7, PRotr(_) => 8, PUDiv => 9, PURem => 10 } }
 
-fn prim_amount(p: Prim) → Nat { match p { PShl(k) => k, PShr(k) => k, PRotr(k) => k, PAdd => 0, PSub => 0, PMul => 0, PAnd => 0, POr => 0, PXor => 0 } }
+fn prim_amount(p: Prim) → Nat { match p { PShl(k) => k, PShr(k) => k, PRotr(k) => k, PAdd => 0, PSub => 0, PMul => 0, PAnd => 0, POr => 0, PXor => 0, PUDiv => 0, PURem => 0 } }
 
 fn q_prim(q: QRefs, p: Prim) → Expr { ap2(Global(q.pprim), NatLit(prim_code(p)), NatLit(prim_amount(p))) }
 

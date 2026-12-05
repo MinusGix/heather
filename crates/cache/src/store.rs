@@ -67,13 +67,13 @@ pub const LEGACY_FORMAT: &str = "3";
 
 /// A kernel's section is dropped by the next save when no run of that kernel
 /// has saved (or refreshed its stamp) for this long. Long enough that a
-/// worktree left alone over a holiday comes back warm; short enough that the
-/// kernels of a busy week of rounds do not pile up.
-pub const MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+/// worktree left alone for a week comes back warm; short enough that old
+/// kernels do not bloat the shared store.
+pub const MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 
 /// At most this many kernels' sections are kept, the most recently used. A
 /// bound on the file whatever the clock says.
-pub const MAX_KERNELS: usize = 16;
+pub const MAX_KERNELS: usize = 4;
 
 /// A loaded section's stamp is refreshed by a save once it is this old, even
 /// when the run recorded nothing new: a kernel whose every declaration hits
@@ -131,6 +131,9 @@ pub struct Store {
     /// one: what [`Store::wants_save`] reads to keep a warm kernel from
     /// ageing out.
     pub used: Option<u64>,
+    /// True when the base file held more than [`MAX_KERNELS`] sections on load,
+    /// so the next save compacts and prunes stale sections immediately.
+    pub needs_prune: bool,
     /// The keys inserted since the last save: what a journal save writes.
     /// Behind a lock because a save takes `&self` (the build worker saves
     /// after every module and keeps the store).
@@ -179,7 +182,7 @@ pub fn now_secs() -> u64 {
 
 impl Store {
     pub fn empty(dir: PathBuf) -> Store {
-        Store { dir, entries: BTreeMap::new(), dirty: false, used: None, fresh: Default::default() }
+        Store { dir, entries: BTreeMap::new(), dirty: false, used: None, needs_prune: false, fresh: Default::default() }
     }
 
     pub fn journal(dir: &Path) -> PathBuf {
@@ -269,16 +272,19 @@ impl Store {
             Ok(s) => s,
             Err(r) => return Err((Store::empty(dir), r)),
         };
+        let needs_prune = sections.len() > MAX_KERNELS;
         let Some(mine) = sections.iter().find(|s| s.kernel == kernel_semantics) else {
             let entries = sections.iter().map(Section::line_count).sum();
             let kernels = sections.len();
-            return Err((Store::empty(dir), Rejected::KernelChanged { entries, kernels }));
+            let mut empty = Store::empty(dir);
+            empty.needs_prune = needs_prune;
+            return Err((empty, Rejected::KernelChanged { entries, kernels }));
         };
         // Only this kernel's section is verified entry by entry: another
         // kernel's damage is that kernel's miss (and is dropped by the next
         // save), never this reader's.
         match mine.entries() {
-            Ok(entries) => Ok(Store { dir, entries, dirty: false, used: mine.used, fresh: Default::default() }),
+            Ok(entries) => Ok(Store { dir, entries, dirty: false, used: mine.used, needs_prune, fresh: Default::default() }),
             Err(r) => Err((Store::empty(dir), r)),
         }
     }
@@ -309,6 +315,7 @@ impl Store {
     /// subsequent read-only requests.
     pub fn mark_saved(&mut self, now: u64) {
         self.dirty = false;
+        self.needs_prune = false;
         self.used = Some(now);
     }
 
@@ -331,7 +338,7 @@ impl Store {
     pub fn save_with(&self, kernel_semantics: &str, now: u64, journal_above: u64) -> std::io::Result<()> {
         let stamp_due = self.used.is_some_and(|used| now.saturating_sub(used) >= REFRESH_SECS);
         let base_len = std::fs::metadata(Store::path(&self.dir)).map_or(0, |m| m.len());
-        if stamp_due || base_len < journal_above {
+        if stamp_due || self.needs_prune || base_len < journal_above {
             return self.rewrite_at(kernel_semantics, now);
         }
         self.append(kernel_semantics, now)?;

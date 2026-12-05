@@ -6,7 +6,7 @@ area: heather-in-heather
 milestone: [nh-ownership]
 code: lib/lang/ownership/placement.hthr:903 @ 123ffb6
 created: 2026-12-03
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 An I/O `owned fn` takes its buffer from the caller: `heather
@@ -114,6 +114,31 @@ Each stage merges on its own, zero axioms, existing programs unchanged.
 Stages 2 and 5 are the large ones (each thousands of lines across many
 files). docs/language/ownership-design.md §4's guardrails apply: an oracle
 for the stage-2 invariant before its proof.
+
+## Progress (2026-12-05)
+
+- **Stage 1 done.** `List::replicate(n, 0u8)` in an `owned fn` reflects as
+  `Stmt::Fresh` (no `Death` for its owner); it checks, runs at level 2 by
+  `refl`, and `place` refuses it with fault 8 (`lib/_tests/lang/ownership/owned_fresh_tests.hthr`).
+- **Level 2 fix found on the way.** A probe showed a dead reference handed
+  on unread (a call argument, a returned result) was not stuck at level 2,
+  so a stage could not learn a cell live from level 2 going on. Now
+  `Cell::lend_all` and `Run::answer` are stuck on a dead value;
+  `check_sound` re-proved.
+- **Stage 2 done** (zero axioms: `ownership_end_to_end`). In
+  `placement_seam`: `CellsGood` is only "below the heap's end" (owning
+  cells admitted); `SlotHolds` constrains a slot where its cell is live or
+  it is a word (`slot_live`); `HeapEvolves.live` is "live after ⇒ live
+  before, or past the old end", `inj_extends` keeps images only of blocks
+  still live; `HeapInjects` puts every live image below the block count.
+  `StageRel` gained `base`, `args` (`ArgsOld`), `owners` (`OwnersNew`: a
+  death kills only a block the activation made) and `fits` (`EnvFits`: a
+  yield copies a dead cell's slot like a live one); `StepTo` gained `stays`
+  (blocks older than the activation stay live); `AnswerRel` gained `made`
+  and `stays`. `stage_death` may now kill an owning cell. Every placement
+  soundness theorem re-proved; `place` still places no `Fresh`, so no
+  program changes.
+- Next: Stage 3 (bytes-level `Alloc` node).
 
 ## Related
 - [[owned-ergonomics-and-magick]]

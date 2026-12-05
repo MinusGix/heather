@@ -1,0 +1,498 @@
+// `uf_find` and `uf_union` (owned_union_find_tests.hthr) meet the level-2
+// specification's precondition at every argument list a caller can pass
+// (`SpecTotal`, spec_closed.hthr): their programs as `owned::program_fns`
+// gives them, written out (`find_prog`, `union_prog`), each function's
+// obligations walked rule by rule (spec_closed.hthr's `wk_`, `mc_`, `od_`),
+// and the loop's rank its fuel. owned_union_find_tests.hthr restates each at
+// the published `program` (the two are the same term, by conversion), the
+// theorem the linked export's certificate names
+// (issues/owned-linked-closed-form-precondition.md).
+//
+// The ranks: the loop's is its fuel; `uf_find`'s is `n + 1` (it calls the
+// loop at fuel `n`); `uf_union`'s is `n + 2` (it calls `uf_find` twice).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import bitvec;
+import bitvec_omega;
+import reflect_bitvec;
+import steps;
+import shape;
+import body;
+import verdict;
+import owned;
+import owned_spec;
+import placement_seam;
+import spec_world;
+import spec_closed;
+
+fn ds() → List<owned::TypeDesc> { [DList(SWord(WBits(64))), DRecord(Object, [SNamed(0), SWord(WBits(64)), SWord(WBits(64))])] }
+fn T() → Nat → Type { spec_tys(ds()) }
+fn S() → Strs(T()) { spec_strs(ds()) }
+
+fn loop_body() → Body {
+    Do(Lit(WBits(64), 0), Join(TLt(Loc(0), Arg(2)), Do(Len(Place(Arg(0), Nil), WBits(64)), Join(TLt(Arg(1), Loc(0)), Do(Read(Place(Arg(0), [SElem(Var(1))])), Yield([Loc(0)])), Do(Lit(WBits(64), 0), Yield([Loc(0)])), Join(TEq(Loc(0), Arg(1)), Ret([Arg(1), Arg(2), Arg(0)]), Do(Len(Place(Arg(0), Nil), WBits(64)), Join(TLt(Loc(1), Loc(0)), Do(Read(Place(Arg(0), [SElem(Var(4))])), Yield([Loc(0)])), Do(Lit(WBits(64), 0), Yield([Loc(0)])), Do(Len(Place(Arg(0), Nil), WBits(64)), Join(TLt(Arg(1), Loc(0)), Do(Write(Place(Arg(0), [SElem(Var(1))]), Loc(1)), Yield([Arg(0)])), Yield([Arg(0)]), Do(Lit(WBits(64), 1), Do(Op(PSub, Arg(2), Loc(0)), Jump([Loc(2), Loc(4), Loc(0)]))))))), Ret([Arg(1), Arg(2), Arg(0)])))), Ret([Arg(1), Arg(2), Arg(0)]), Ret([Arg(1), Arg(2), Arg(0)])))
+}
+
+// The loop's answer codes: its two words, then its list.
+fn loop_codes() → List<Param> { [Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(64)), ByTake), Param(SNamed(0), ByTake)] }
+
+fn loop_args(P: El(T(), SNamed(0)), x, f: El(T(), SWord(WBits(64)))) → List<Dyn(T())> { [Dyn(SNamed(0), P), Dyn(SWord(WBits(64)), x), Dyn(SWord(WBits(64)), f)] }
+
+fn dec1(f: El(T(), SWord(WBits(64)))) → El(T(), SWord(WBits(64))) { Width::op(WBits(64), PSub, f, Width::of_nat(WBits(64), 1)) }
+
+theorem loop_walk(w: Callees(T()), z: Sm(T(), S(), w), lp: Nat, ok: Nat → List<Dyn(T())> → Bool, P: El(T(), SNamed(0)), x, f: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), loop_args(P, x, f)),
+    hok: (P2: El(T(), SNamed(0))) → (y: El(T(), SWord(WBits(64)))) → Small(T(), S(), loop_args(P2, y, dec1(f))) →
+        Width::lt(WBits(64), Width::of_nat(WBits(64), 0), f) = True → ok(lp, loop_args(P2, y, dec1(f))) = True):
+    loop_body().walk(T(), S(), w, lp, Env::start(T(), loop_args(P, x, f)), ok, λ _ => True) = True
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), loop_args(P, x, f))) = ⟨hP, trivial⟩;
+    wk_do(z, es0, refl, refl, λ es1 => wk_xjoin(refl,
+        λ hb => wk_do(z, es1, refl, refl, λ es2 => wk_yjoin1(z, es2, SWord(WBits(64)), refl, refl, refl, wk_do(z, es2, refl, refl, λ _ => refl), wk_do(z, es2, refl, refl, λ _ => refl),
+            λ b => match b { True => refl, False => refl },
+            λ p es3 => wk_xjoin(refl, λ _ => refl,
+                λ _ => wk_do(z, es3, refl, refl, λ es4 => wk_yjoin1(z, es4, SWord(WBits(64)), refl, refl, refl, wk_do(z, es4, refl, refl, λ _ => refl), wk_do(z, es4, refl, refl, λ _ => refl),
+                    λ b => match b { True => refl, False => refl },
+                    λ g es5 => wk_do(z, es5, refl, refl, λ es6 => wk_yjoin1(z, es6, SNamed(0), refl, refl, refl, wk_do(z, es6, refl, refl, λ _ => refl), refl,
+                        λ b => match b { True => refl, False => refl },
+                        λ P2 es7 => wk_do(z, es7, refl, refl, λ es8 => wk_do(z, es8, refl, refl, λ es9 => hok(P2, g, sm_args(es9, [Loc(2), Loc(4), Loc(0)]), hb)))))))))),
+        λ _ => refl))
+}
+
+theorem loop_answers(w: Callees(T()), lp: Nat, P: El(T(), SNamed(0)), x, f: El(T(), SWord(WBits(64))),
+    gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(lp, a0), loop_codes()) = True):
+    Dyn::coded(T(), loop_body().mean(List<Dyn(T())>, T(), S(), w, lp, Env::start(T(), loop_args(P, x, f)), λ rs => rs, λ _ => Nil), loop_codes()) = True
+{
+    mc_do(mc_xjoin(refl,
+        λ _ => mc_do(mc_yjoin1(SWord(WBits(64)), refl, λ b => match b { True => refl, False => refl },
+            λ p => mc_xjoin(refl, λ _ => refl,
+                λ _ => mc_do(mc_yjoin1(SWord(WBits(64)), refl, λ b => match b { True => refl, False => refl },
+                    λ g => mc_do(mc_yjoin1(SNamed(0), refl, λ b => match b { True => refl, False => refl },
+                        λ P2 => mc_do(mc_do(mc_jump(gc)))))))))),
+        λ _ => refl))
+}
+
+fn loop_owes(lp: Nat) → Owes {
+    ODo(Nil, OJoin(ODo([RLen(Place(Arg(0), Nil), WBits(64))], OJoin(ODo([RAccess(Place(Arg(0), [SElem(Var(1))]))], OEnd), ODo(Nil, OEnd),
+        OJoin(OEnd, ODo([RLen(Place(Arg(0), Nil), WBits(64))], OJoin(ODo([RAccess(Place(Arg(0), [SElem(Var(4))]))], OEnd), ODo(Nil, OEnd),
+            ODo([RLen(Place(Arg(0), Nil), WBits(64))], OJoin(ODo([RAccess(Place(Arg(0), [SElem(Var(1))]))], OEnd), OEnd,
+                ODo(Nil, ODo(Nil, OJump([RPre(lp, [Loc(2), Loc(4), Loc(0)]), RMeasure(lp, [Loc(2), Loc(4), Loc(0)])]))))))), OEnd))), OEnd, OEnd))
+}
+
+theorem loop_owes_hold(w: Callees(T()), z: Sm(T(), S(), w), lp: Nat, Pr: Pres(T()), need: Need(T()), P: El(T(), SNamed(0)), x, f: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), loop_args(P, x, f)),
+    hw: loop_body().walk(T(), S(), w, lp, Env::start(T(), loop_args(P, x, f)), λ g2 a2 => sc_below(need(g2, a2), need(lp, loop_args(P, x, f))), λ _ => True) = True,
+    hpre: (P2: El(T(), SNamed(0))) → (y: El(T(), SWord(WBits(64)))) → Small(T(), S(), loop_args(P2, y, dec1(f))) →
+        Width::lt(WBits(64), Width::of_nat(WBits(64), 0), f) = True → Pr(lp, loop_args(P2, y, dec1(f)))):
+    (loop_owes(lp)).Holds(T(), sw_ctx(T(), S(), w, lp, Pr, need, loop_args(P, x, f)), loop_body(), Env::start(T(), loop_args(P, x, f)), λ _ => True)
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), loop_args(P, x, f))) = ⟨hP, trivial⟩;
+    od_do(z, es0, refl, hw, λ Ty t => t, λ es1 hw1 => od_xjoin(refl, hw1,
+        λ hb hwy => od_do(z, es1, refl, hwy, λ Ty t => ⟨sm_at(es1, Arg(0)), t⟩, λ es2 hw2 =>
+            od_yjoin1(z, es2, SWord(WBits(64)), refl, refl, refl, hw2, λ b => match b { True => refl, False => refl },
+                λ hb2 hwa => od_do(z, es2, refl, hwa, λ Ty t => ⟨sc_access(List::len(P), x, sm_at(es2, Arg(0)), hb2), t⟩, λ _ _ => trivial),
+                λ _ hwb => od_do(z, es2, refl, hwb, λ Ty t => t, λ _ _ => trivial),
+                λ p es3 hw3 => od_xjoin(refl, hw3, λ _ _ => trivial,
+                    λ _ hw4 => od_do(z, es3, refl, hw4, λ Ty t => ⟨sm_at(es3, Arg(0)), t⟩, λ es4 hw5 =>
+                        od_yjoin1(z, es4, SWord(WBits(64)), refl, refl, refl, hw5, λ b => match b { True => refl, False => refl },
+                            λ hb3 hwa => od_do(z, es4, refl, hwa, λ Ty t => ⟨sc_access(List::len(P), p, sm_at(es4, Arg(0)), hb3), t⟩, λ _ _ => trivial),
+                            λ _ hwb => od_do(z, es4, refl, hwb, λ Ty t => t, λ _ _ => trivial),
+                            λ g es5 hw6 => od_do(z, es5, refl, hw6, λ Ty t => ⟨sm_at(es5, Arg(0)), t⟩, λ es6 hw7 =>
+                                od_yjoin1(z, es6, SNamed(0), refl, refl, refl, hw7, λ b => match b { True => refl, False => refl },
+                                    λ hb4 hwa => od_do(z, es6, refl, hwa, λ Ty t => ⟨sc_access(List::len(P), x, sm_at(es6, Arg(0)), hb4), t⟩, λ _ _ => trivial),
+                                    λ _ _ => trivial,
+                                    λ P2 es7 hw8 => od_do(z, es7, refl, hw8, λ Ty t => t, λ es8 hw9 => od_do(z, es8, refl, hw9, λ Ty t => t, λ es9 hw10 =>
+                                        ⟨hpre(P2, g, sm_args(es9, [Loc(2), Loc(4), Loc(0)]), hb),
+                                         ⟨sc_below_lt(need(lp, loop_args(P2, g, dec1(f))), need(lp, loop_args(P, x, f)), hw10), trivial⟩⟩))))))))),
+        λ _ _ => trivial))
+}
+
+// ---------------------------------------------------------------------------
+// `uf_find`: the loop called, its list written back
+
+fn find_body(lp: Nat) → Body { Do(Call(lp, [Arg(0), Arg(2), Arg(1)], 3), Do(Back(Place(Arg(0), Nil), Loc(0)), Do(Death(Place(Loc(0), Nil)), Ret([Loc(2), Arg(0)])))) }
+
+fn find_codes() → List<Param> { [Param(SWord(WBits(64)), ByTake), Param(SNamed(0), ByTake)] }
+
+fn find_args(P: El(T(), SNamed(0)), n, s: El(T(), SWord(WBits(64)))) → List<Dyn(T())> { [Dyn(SNamed(0), P), Dyn(SWord(WBits(64)), n), Dyn(SWord(WBits(64)), s)] }
+
+fn find_owes(lp: Nat) → Owes {
+    ODo([RPre(lp, [Arg(0), Arg(2), Arg(1)]), RMeasure(lp, [Arg(0), Arg(2), Arg(1)])], ODo(Nil, ODo(Nil, OEnd)))
+}
+
+theorem find_walk(w: Callees(T()), z: Sm(T(), S(), w), lp, me: Nat, ok: Nat → List<Dyn(T())> → Bool, P: El(T(), SNamed(0)), n, s: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), find_args(P, n, s)), gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(lp, a0), loop_codes()) = True,
+    hok: Small(T(), S(), loop_args(P, s, n)) → ok(lp, loop_args(P, s, n)) = True):
+    (find_body(lp)).walk(T(), S(), w, me, Env::start(T(), find_args(P, n, s)), ok, λ _ => True) = True
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), find_args(P, n, s))) = ⟨hP, trivial⟩;
+    wk_call3(z, es0, SWord(WBits(64)), SWord(WBits(64)), SNamed(0), gc, hok(sm_args(es0, [Arg(0), Arg(2), Arg(1)])),
+        λ v1 v2 v3 es1 => wk_do(z, es1, refl, refl, λ es2 => wk_do(z, es2, refl, refl, λ _ => refl)))
+}
+
+theorem find_answers(w: Callees(T()), lp, me: Nat, P: El(T(), SNamed(0)), n, s: El(T(), SWord(WBits(64))),
+    gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(lp, a0), loop_codes()) = True):
+    Dyn::coded(T(), (find_body(lp)).mean(List<Dyn(T())>, T(), S(), w, me, Env::start(T(), find_args(P, n, s)), λ rs => rs, λ _ => Nil), find_codes()) = True
+{
+    mc_call3(SWord(WBits(64)), SWord(WBits(64)), SNamed(0), gc, λ v1 v2 v3 => mc_do(mc_do(refl)))
+}
+
+theorem find_owes_hold(w: Callees(T()), z: Sm(T(), S(), w), lp, me: Nat, Pr: Pres(T()), need: Need(T()), P: El(T(), SNamed(0)), n, s: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), find_args(P, n, s)), gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(lp, a0), loop_codes()) = True,
+    hw: (find_body(lp)).walk(T(), S(), w, me, Env::start(T(), find_args(P, n, s)), λ g2 a2 => sc_below(need(g2, a2), need(me, find_args(P, n, s))), λ _ => True) = True,
+    hpre: Small(T(), S(), loop_args(P, s, n)) → Pr(lp, loop_args(P, s, n))):
+    (find_owes(lp)).Holds(T(), sw_ctx(T(), S(), w, me, Pr, need, find_args(P, n, s)), find_body(lp), Env::start(T(), find_args(P, n, s)), λ _ => True)
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), find_args(P, n, s))) = ⟨hP, trivial⟩;
+    od_call3(z, es0, SWord(WBits(64)), SWord(WBits(64)), SNamed(0), gc, hw,
+        λ hok Ty t => ⟨hpre(sm_args(es0, [Arg(0), Arg(2), Arg(1)])), ⟨sc_below_lt(need(lp, loop_args(P, s, n)), need(me, find_args(P, n, s)), hok), t⟩⟩,
+        λ v1 v2 v3 es1 hw1 => od_do(z, es1, refl, hw1, λ Ty t => t, λ es2 hw2 => od_do(z, es2, refl, hw2, λ Ty t => t, λ _ _ => trivial)))
+}
+
+// ---------------------------------------------------------------------------
+// `uf_union`: two finds, then the link
+
+// Link the root at index `i` (a local, its atom `Var(k)`) under the one at
+// `v`, where the root is inside.
+fn union_link(i, k, v: Nat) → Body {
+    Do(Len(Place(Arg(0), Nil), WBits(64)), Join(TLt(Loc(i + 1), Loc(0)), Do(Write(Place(Arg(0), [SElem(Var(k))]), Loc(v + 1)), Yield([Arg(0)])), Yield([Arg(0)]), Ret([Loc(v + 2), Loc(0)])))
+}
+
+fn union_body() → Body {
+    Do(Call(1, [Arg(0), Arg(1), Arg(2)], 2), Do(Back(Place(Arg(0), Nil), Loc(0)), Do(Death(Place(Loc(0), Nil)),
+    Do(Call(1, [Arg(0), Arg(1), Arg(3)], 2), Do(Back(Place(Arg(0), Nil), Loc(0)), Do(Death(Place(Loc(0), Nil)),
+    Join(TLt(Loc(3), Loc(1)), union_link(3, 8, 1), Join(TLt(Loc(1), Loc(3)), union_link(1, 6, 3), Ret([Loc(3), Arg(0)]), Ret([Loc(3), Arg(0)])), union_link(3, 8, 1))))))))
+}
+
+fn union_args(P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64)))) → List<Dyn(T())> {
+    [Dyn(SNamed(0), P), Dyn(SWord(WBits(64)), n), Dyn(SWord(WBits(64)), a), Dyn(SWord(WBits(64)), b)]
+}
+
+fn union_link_owes(k: Nat) → Owes { ODo([RLen(Place(Arg(0), Nil), WBits(64))], OJoin(ODo([RAccess(Place(Arg(0), [SElem(Var(k))]))], OEnd), OEnd, OEnd)) }
+
+fn union_owes() → Owes {
+    ODo([RPre(1, [Arg(0), Arg(1), Arg(2)]), RMeasure(1, [Arg(0), Arg(1), Arg(2)])], ODo(Nil, ODo(Nil,
+    ODo([RPre(1, [Arg(0), Arg(1), Arg(3)]), RMeasure(1, [Arg(0), Arg(1), Arg(3)])], ODo(Nil, ODo(Nil,
+    OJoin(union_link_owes(8), OJoin(union_link_owes(6), OEnd, OEnd), union_link_owes(8))))))))
+}
+
+theorem union_walk(w: Callees(T()), z: Sm(T(), S(), w), me: Nat, ok: Nat → List<Dyn(T())> → Bool, P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), union_args(P, n, a, b)), gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(1, a0), find_codes()) = True,
+    hok: (Q: El(T(), SNamed(0))) → (y: El(T(), SWord(WBits(64)))) → Small(T(), S(), find_args(Q, n, y)) → ok(1, find_args(Q, n, y)) = True):
+    union_body().walk(T(), S(), w, me, Env::start(T(), union_args(P, n, a, b)), ok, λ _ => True) = True
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), union_args(P, n, a, b))) = ⟨hP, trivial⟩;
+    wk_call2(z, es0, SWord(WBits(64)), SNamed(0), gc, hok(P, a, sm_args(es0, [Arg(0), Arg(1), Arg(2)])), λ ra P1 es1 =>
+        wk_do(z, es1, refl, refl, λ es2 => wk_do(z, es2, refl, refl, λ es3 =>
+        wk_call2(z, es3, SWord(WBits(64)), SNamed(0), gc, hok(P1, b, sm_args(es3, [Arg(0), Arg(1), Arg(3)])), λ rb P2 es4 =>
+        wk_do(z, es4, refl, refl, λ es5 => wk_do(z, es5, refl, refl, λ es6 =>
+        wk_xjoin(refl,
+            λ _ => wk_do(z, es6, refl, refl, λ e7 => wk_yjoin1(z, e7, SNamed(0), refl, refl, refl, wk_do(z, e7, refl, refl, λ _ => refl), refl,
+                λ c => match c { True => refl, False => refl }, λ _ _ => refl)),
+            λ _ => wk_xjoin(refl,
+                λ _ => wk_do(z, es6, refl, refl, λ e7 => wk_yjoin1(z, e7, SNamed(0), refl, refl, refl, wk_do(z, e7, refl, refl, λ _ => refl), refl,
+                    λ c => match c { True => refl, False => refl }, λ _ _ => refl)),
+                λ _ => refl))))))))
+}
+
+theorem union_answers(w: Callees(T()), me: Nat, P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64))),
+    gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(1, a0), find_codes()) = True):
+    Dyn::coded(T(), union_body().mean(List<Dyn(T())>, T(), S(), w, me, Env::start(T(), union_args(P, n, a, b)), λ rs => rs, λ _ => Nil), find_codes()) = True
+{
+    mc_call2(SWord(WBits(64)), SNamed(0), gc, λ ra P1 => mc_do(mc_do(mc_call2(SWord(WBits(64)), SNamed(0), gc, λ rb P2 => mc_do(mc_do(
+        mc_xjoin(refl,
+            λ _ => mc_do(mc_yjoin1(SNamed(0), refl, λ c => match c { True => refl, False => refl }, λ _ => refl)),
+            λ _ => mc_xjoin(refl, λ _ => mc_do(mc_yjoin1(SNamed(0), refl, λ c => match c { True => refl, False => refl }, λ _ => refl)), λ _ => refl))))))))
+}
+
+theorem union_owes_hold(w: Callees(T()), z: Sm(T(), S(), w), me: Nat, Pr: Pres(T()), need: Need(T()), P: El(T(), SNamed(0)), n, a, b: El(T(), SWord(WBits(64))),
+    hP: Small(T(), S(), union_args(P, n, a, b)), gc: (a0: List<Dyn(T())>) → Dyn::coded(T(), w(1, a0), find_codes()) = True,
+    hw: union_body().walk(T(), S(), w, me, Env::start(T(), union_args(P, n, a, b)), λ g2 a2 => sc_below(need(g2, a2), need(me, union_args(P, n, a, b))), λ _ => True) = True,
+    hpre: (Q: El(T(), SNamed(0))) → (y: El(T(), SWord(WBits(64)))) → Small(T(), S(), find_args(Q, n, y)) → Pr(1, find_args(Q, n, y))):
+    union_owes().Holds(T(), sw_ctx(T(), S(), w, me, Pr, need, union_args(P, n, a, b)), union_body(), Env::start(T(), union_args(P, n, a, b)), λ _ => True)
+{
+    let es0: EnvSmall(T(), S(), Env::start(T(), union_args(P, n, a, b))) = ⟨hP, trivial⟩;
+    let me_need = need(me, union_args(P, n, a, b));
+    od_call2(z, es0, SWord(WBits(64)), SNamed(0), gc, hw,
+        λ hok Ty t => ⟨hpre(P, a, sm_args(es0, [Arg(0), Arg(1), Arg(2)])), ⟨sc_below_lt(need(1, find_args(P, n, a)), me_need, hok), t⟩⟩, λ ra P1 es1 hw1 =>
+        od_do(z, es1, refl, hw1, λ Ty t => t, λ es2 hw2 => od_do(z, es2, refl, hw2, λ Ty t => t, λ es3 hw3 =>
+        od_call2(z, es3, SWord(WBits(64)), SNamed(0), gc, hw3,
+            λ hok Ty t => ⟨hpre(P1, b, sm_args(es3, [Arg(0), Arg(1), Arg(3)])), ⟨sc_below_lt(need(1, find_args(P1, n, b)), me_need, hok), t⟩⟩, λ rb P2 es4 hw4 =>
+        od_do(z, es4, refl, hw4, λ Ty t => t, λ es5 hw5 => od_do(z, es5, refl, hw5, λ Ty t => t, λ es6 hw6 =>
+        od_xjoin(refl, hw6,
+            λ _ hwy => od_do(z, es6, refl, hwy, λ Ty t => ⟨sm_at(es6, Arg(0)), t⟩, λ e7 hw7 =>
+                od_yjoin1(z, e7, SNamed(0), refl, refl, refl, hw7, λ c => match c { True => refl, False => refl },
+                    λ hb hwa => od_do(z, e7, refl, hwa, λ Ty t => ⟨sc_access(List::len(P2), ra, sm_at(e7, Arg(0)), hb), t⟩, λ _ _ => trivial),
+                    λ _ _ => trivial, λ _ _ _ => trivial)),
+            λ _ hwn => od_xjoin(refl, hwn,
+                λ _ hwy => od_do(z, es6, refl, hwy, λ Ty t => ⟨sm_at(es6, Arg(0)), t⟩, λ e7 hw7 =>
+                    od_yjoin1(z, e7, SNamed(0), refl, refl, refl, hw7, λ c => match c { True => refl, False => refl },
+                        λ hb hwa => od_do(z, e7, refl, hwa, λ Ty t => ⟨sc_access(List::len(P2), rb, sm_at(e7, Arg(0)), hb), t⟩, λ _ _ => trivial),
+                        λ _ _ => trivial, λ _ _ _ => trivial)),
+                λ _ _ => trivial))))))))
+}
+
+// ---------------------------------------------------------------------------
+// The programs
+
+fn find_sig() → Sig { Sig([Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(64)), ByTake)], [Result(SWord(WBits(64)), OFresh)]) }
+fn loop_sig() → Sig {
+    Sig([Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(64)), ByTake)], [Result(SWord(WBits(64)), OFresh), Result(SWord(WBits(64)), OFresh)])
+}
+fn union_sig() → Sig {
+    Sig([Param(SNamed(0), ByWrite), Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(64)), ByTake), Param(SWord(WBits(64)), ByTake)], [Result(SWord(WBits(64)), OFresh)])
+}
+fn find_prog() → List<Func> { [Func(find_sig(), find_body(1)), Func(loop_sig(), loop_body())] }
+fn union_prog() → List<Func> { [Func(union_sig(), union_body()), Func(find_sig(), find_body(2)), Func(loop_sig(), loop_body())] }
+
+// ---------------------------------------------------------------------------
+// The schema's lengths, the rank's arithmetic
+
+fn W64() → Shape { SWord(WBits(64)) }
+fn DF() → (k: Nat) → T()(k) { spec_dflt(ds()) }
+fn wd(a: List<Dyn(T())>, i: Nat) → Nat { Dyn::index(T(), a.nth(i).unwrap_or(Dyn::none(T()))) }
+
+theorem uf_elems(): ElemsSmall(T(), S()) {
+    λ i d => match d {
+        Dyn(c, v) => (match c as λ c0 => (v0: El(T(), c0)) → Width::Holds(WBits(64), Dyn::len(T(), S(), Dyn::at(T(), S(), OnSeq(SeqOne(i)), Dyn(c0, v0)))) {
+            SWord(_) => λ _ => sc_zero_small(),
+            SNamed(k) => match k as λ k0 => (v0: El(T(), SNamed(k0))) → Width::Holds(WBits(64), Dyn::len(T(), S(), Dyn::at(T(), S(), OnSeq(SeqOne(i)), Dyn(SNamed(k0), v0)))) {
+                Zero => λ _ => sc_zero_small(),
+                Succ(k1) => match k1 as λ k2 => (v0: El(T(), SNamed(Succ(k2)))) → Width::Holds(WBits(64), Dyn::len(T(), S(), Dyn::at(T(), S(), OnSeq(SeqOne(i)), Dyn(SNamed(Succ(k2)), v0)))) {
+                    Zero => λ _ => sc_zero_small(),
+                    Succ(_) => λ _ => sc_zero_small(),
+                },
+            },
+        })(v),
+    }
+}
+
+theorem uf_dflt_small(): (c: Shape) → Width::Holds(WBits(64), Dyn::len(T(), S(), Dyn(c, Shape::dflt(T(), DF(), c)))) {
+    λ c => match c {
+        SWord(_) => sc_zero_small(),
+        SNamed(k) => match k { Zero => sc_zero_small(), Succ(k1) => match k1 { Zero => sc_zero_small(), Succ(_) => sc_zero_small() } },
+    }
+}
+
+theorem dec_lt(f: El(T(), SWord(WBits(64))), h: Width::lt(WBits(64), Width::of_nat(WBits(64), 0), f) = True): Width::to_nat(WBits(64), dec1(f)) < Width::to_nat(WBits(64), f) {
+    let lt: (BitVec::ofNat(0, n := 64) < f) = (BitVec::unsigned_lt_bit_true_iff(64, BitVec::ofNat(0), f)).mp(h);
+    let r: ((f - BitVec::ofNat(1, n := 64)).toNat() < f.toNat()) = bv_omega;
+    r
+}
+
+theorem w_bound(x: El(T(), SWord(WBits(64))), k: Nat, hk: k < 4): Width::to_nat(WBits(64), x) + k < spec_bound() {
+    let lt: (x.toNat() < Nat::pow(2, 64)) = BitVec::toNat_lt_pow(64, x);
+    let e1: (Nat::pow(2, 64) = 18446744073709551616) = refl;
+    let e3: (Nat::pow(2, 65) = 36893488147419103232) = refl;
+    let le: (Nat::pow(2, 65) <= Nat::pow(2, 128)) = Nat::pow_le_pow_r(2, 65, 128, { omega }, { omega });
+    let r: (x.toNat() + k < Nat::pow(2, 128)) = { omega(lt, e1, e3, le, hk) };
+    r
+}
+
+theorem sb_one(): 0 + 1 < spec_bound() {
+    let e3: (Nat::pow(2, 65) = 36893488147419103232) = refl;
+    let le: (Nat::pow(2, 65) <= Nat::pow(2, 128)) = Nat::pow_le_pow_r(2, 65, 128, { omega }, { omega });
+    let r: (0 + 1 < Nat::pow(2, 128)) = { omega(e3, le) };
+    r
+}
+
+theorem w_succ(x: El(T(), SWord(WBits(64))), k: Nat): Width::to_nat(WBits(64), x) + k < Width::to_nat(WBits(64), x) + (k + 1) { omega }
+
+// ---------------------------------------------------------------------------
+// `uf_find`'s program: [find, loop]
+
+fn FF() → List<Func> { find_prog() }
+fn FN() → Nat → Func { funcs_at(FF()) }
+fn find_rank(g: Nat, a: List<Dyn(T())>) → Nat { match g { Zero => wd(a, 1) + 1, Succ(k) => match k { Zero => wd(a, 2), Succ(_) => 0 } } }
+fn FR() → Nat → List<Dyn(T())> → Nat { λ g a => find_rank(g, a) }
+fn modes(fns: Nat → Func, g: Nat) → List<PMode> { (fns(g)).sig.params.map(λ p => p.mode) }
+
+fn WalkK(fns: Nat → Func, rank: Nat → List<Dyn(T())> → Nat, w: Callees(T()), g: Nat, a: List<Dyn(T())>) → Type {
+    Inv(T(), S(), fns, g, a) → (ok: Nat → List<Dyn(T())> → Bool) →
+        ((g2: Nat) → (a2: List<Dyn(T())>) → Inv(T(), S(), fns, g2, a2) → rank(g2, a2) < rank(g, a) → ok(g2, a2) = True) →
+        (fns(g)).body.walk(T(), S(), w, g, Env::start(T(), a), ok, λ _ => True) = True
+}
+
+theorem ff_walks(w: Callees(T()), good: Good(T(), S(), FN(), w), g: Nat, a: List<Dyn(T())>): WalkK(FN(), FR(), w, g, a) {
+    let z: Sm(T(), S(), w) = Sm(spec_laws(ds()), uf_elems(), good.right);
+    match g {
+        Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => WalkK(FN(), FR(), w, 0, a0),
+            λ Pl n s => λ inv2 ok hr => find_walk(w, z, 1, 0, ok, Pl, n, s, inv2.right, good.left(1),
+                λ sm => hr(1, loop_args(Pl, s, n), ⟨refl, sm⟩, w_succ(n, 0))),
+            a, modes(FN(), 0), inv.left, inv),
+        Succ(k) => match k {
+            Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => WalkK(FN(), FR(), w, 1, a0),
+                λ Pl x f => λ inv2 ok hr => loop_walk(w, z, 1, ok, Pl, x, f, inv2.right,
+                    λ P2 y sm hb => hr(1, loop_args(P2, y, dec1(f)), ⟨refl, sm⟩, dec_lt(f, hb))),
+                a, modes(FN(), 1), inv.left, inv),
+            Succ(_) => λ _ _ _ => refl,
+        },
+    }
+}
+
+fn AnsK(fns: Nat → Func, w: Callees(T()), g: Nat, a: List<Dyn(T())>) → Type {
+    Dyn::Coded(T(), (fns(g)).denote(T(), S(), w, g, a), Shape::params((fns(g)).sig.ret_codes()))
+}
+
+theorem ff_answers(w: Callees(T()), good: Good(T(), S(), FN(), w), g: Nat, a: List<Dyn(T())>, inv: Inv(T(), S(), FN(), g, a)): AnsK(FN(), w, g, a) {
+    match g {
+        Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => AnsK(FN(), w, 0, a0),
+            λ Pl n s => find_answers(w, 1, 0, Pl, n, s, good.left(1)), a, modes(FN(), 0), inv.left),
+        Succ(k) => match k {
+            Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => AnsK(FN(), w, 1, a0),
+                λ Pl x f => loop_answers(w, 1, Pl, x, f, good.left(1)), a, modes(FN(), 1), inv.left),
+            Succ(_) => refl,
+        },
+    }
+}
+
+fn OwesK(fns: Nat → Func, rank: Nat → List<Dyn(T())> → Nat, P: Pres(T()), g: Nat, a: List<Dyn(T())>) → Type {
+    Inv(T(), S(), fns, g, a) →
+    (fns(g)).body.walk(T(), S(), spec_world(T(), S(), fns, DF()), g, Env::start(T(), a),
+        λ g2 a2 => sc_below(spec_need(T(), S(), fns, DF(), g2, a2), spec_need(T(), S(), fns, DF(), g, a)), λ _ => True) = True →
+    ((g2: Nat) → (a2: List<Dyn(T())>) → Inv(T(), S(), fns, g2, a2) → rank(g2, a2) < rank(g, a) → P(g2, a2)) →
+    (spec_vd(T(), S(), fns, True, g)).Due(T(), spec_cx(T(), S(), fns, DF(), True, P, g, a), fns(g))
+}
+
+theorem ff_owes_at(good: Good(T(), S(), FN(), spec_world(T(), S(), FN(), DF())), Pr: Pres(T()), g: Nat, a: List<Dyn(T())>): OwesK(FN(), FR(), Pr, g, a) {
+    let z: Sm(T(), S(), spec_world(T(), S(), FN(), DF())) = Sm(spec_laws(ds()), uf_elems(), good.right);
+    match g {
+        Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => OwesK(FN(), FR(), Pr, 0, a0),
+            λ Pl n s => λ inv2 hw hp => find_owes_hold(spec_world(T(), S(), FN(), DF()), z, 1, 0, Pr, spec_need(T(), S(), FN(), DF()), Pl, n, s, inv2.right, good.left(1), hw,
+                λ sm => hp(1, loop_args(Pl, s, n), ⟨refl, sm⟩, w_succ(n, 0))),
+            a, modes(FN(), 0), inv.left, inv),
+        Succ(k) => match k {
+            Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => OwesK(FN(), FR(), Pr, 1, a0),
+                λ Pl x f => λ inv2 hw hp => loop_owes_hold(spec_world(T(), S(), FN(), DF()), z, 1, Pr, spec_need(T(), S(), FN(), DF()), Pl, x, f, inv2.right, hw,
+                    λ P2 y sm hb => hp(1, loop_args(P2, y, dec1(f)), ⟨refl, sm⟩, dec_lt(f, hb))),
+                a, modes(FN(), 1), inv.left, inv),
+            Succ(_) => λ _ _ _ => trivial,
+        },
+    }
+}
+
+fn BoundK(fns: Nat → Func, rank: Nat → List<Dyn(T())> → Nat, g: Nat, a: List<Dyn(T())>) → Type { rank(g, a) + 1 < spec_bound() }
+
+theorem ff_bounded(g: Nat, a: List<Dyn(T())>, inv: Inv(T(), S(), FN(), g, a)): BoundK(FN(), FR(), g, a) {
+    match g {
+        Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => BoundK(FN(), FR(), 0, a0),
+            λ Pl n s => w_bound(n, 2, { omega }), a, modes(FN(), 0), inv.left),
+        Succ(k) => match k {
+            Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => BoundK(FN(), FR(), 1, a0),
+                λ Pl x f => w_bound(f, 1, { omega }), a, modes(FN(), 1), inv.left),
+            Succ(_) => sb_one(),
+        },
+    }
+}
+
+theorem ff_shallow(g: Nat): sc_shallow((FN()(g)).body) = True {
+    match g { Zero => refl, Succ(k) => match k { Zero => refl, Succ(_) => refl } }
+}
+
+theorem ff_closed(): Closed(T(), S(), FN(), DF(), FR()) {
+    Closed(spec_laws(ds()), uf_elems(), ff_shallow, ff_walks, ff_answers, λ good g a inv hw Pr => ff_owes_at(good, Pr, g, a, inv, hw), ff_bounded, uf_dflt_small())
+}
+
+theorem find_prog_total(): SpecTotal(T(), S(), FF(), DF()) { spec_total(T(), S(), FF(), DF(), FR(), ff_closed(), refl) }
+
+// ---------------------------------------------------------------------------
+// `uf_union`'s program: [union, find, loop]
+
+fn UL() → List<Func> { union_prog() }
+fn UN() → Nat → Func { funcs_at(UL()) }
+fn union_rank(g: Nat, a: List<Dyn(T())>) → Nat {
+    match g { Zero => wd(a, 1) + 2, Succ(k) => match k { Zero => wd(a, 1) + 1, Succ(k2) => match k2 { Zero => wd(a, 2), Succ(_) => 0 } } }
+}
+fn UR() → Nat → List<Dyn(T())> → Nat { λ g a => union_rank(g, a) }
+
+theorem uu_walks(w: Callees(T()), good: Good(T(), S(), UN(), w), g: Nat, a: List<Dyn(T())>): WalkK(UN(), UR(), w, g, a) {
+    let z: Sm(T(), S(), w) = Sm(spec_laws(ds()), uf_elems(), good.right);
+    match g {
+        Zero => λ inv => sc_vals4(T(), SNamed(0), W64(), W64(), W64(), λ a0 => WalkK(UN(), UR(), w, 0, a0),
+            λ Pl n x y => λ inv2 ok hr => union_walk(w, z, 0, ok, Pl, n, x, y, inv2.right, good.left(1),
+                λ Q v sm => hr(1, find_args(Q, n, v), ⟨refl, sm⟩, w_succ(n, 1))),
+            a, modes(UN(), 0), inv.left, inv),
+        Succ(k) => match k {
+            Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => WalkK(UN(), UR(), w, 1, a0),
+                λ Pl n s => λ inv2 ok hr => find_walk(w, z, 2, 1, ok, Pl, n, s, inv2.right, good.left(2),
+                    λ sm => hr(2, loop_args(Pl, s, n), ⟨refl, sm⟩, w_succ(n, 0))),
+                a, modes(UN(), 1), inv.left, inv),
+            Succ(k2) => match k2 {
+                Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => WalkK(UN(), UR(), w, 2, a0),
+                    λ Pl x f => λ inv2 ok hr => loop_walk(w, z, 2, ok, Pl, x, f, inv2.right,
+                        λ P2 y sm hb => hr(2, loop_args(P2, y, dec1(f)), ⟨refl, sm⟩, dec_lt(f, hb))),
+                    a, modes(UN(), 2), inv.left, inv),
+                Succ(_) => λ _ _ _ => refl,
+            },
+        },
+    }
+}
+
+theorem uu_answers(w: Callees(T()), good: Good(T(), S(), UN(), w), g: Nat, a: List<Dyn(T())>, inv: Inv(T(), S(), UN(), g, a)): AnsK(UN(), w, g, a) {
+    match g {
+        Zero => sc_vals4(T(), SNamed(0), W64(), W64(), W64(), λ a0 => AnsK(UN(), w, 0, a0),
+            λ Pl n x y => union_answers(w, 0, Pl, n, x, y, good.left(1)), a, modes(UN(), 0), inv.left),
+        Succ(k) => match k {
+            Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => AnsK(UN(), w, 1, a0),
+                λ Pl n s => find_answers(w, 2, 1, Pl, n, s, good.left(2)), a, modes(UN(), 1), inv.left),
+            Succ(k2) => match k2 {
+                Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => AnsK(UN(), w, 2, a0),
+                    λ Pl x f => loop_answers(w, 2, Pl, x, f, good.left(2)), a, modes(UN(), 2), inv.left),
+                Succ(_) => refl,
+            },
+        },
+    }
+}
+
+theorem uu_owes_at(good: Good(T(), S(), UN(), spec_world(T(), S(), UN(), DF())), Pr: Pres(T()), g: Nat, a: List<Dyn(T())>): OwesK(UN(), UR(), Pr, g, a) {
+    let z: Sm(T(), S(), spec_world(T(), S(), UN(), DF())) = Sm(spec_laws(ds()), uf_elems(), good.right);
+    match g {
+        Zero => λ inv => sc_vals4(T(), SNamed(0), W64(), W64(), W64(), λ a0 => OwesK(UN(), UR(), Pr, 0, a0),
+            λ Pl n x y => λ inv2 hw hp => union_owes_hold(spec_world(T(), S(), UN(), DF()), z, 0, Pr, spec_need(T(), S(), UN(), DF()), Pl, n, x, y, inv2.right, good.left(1), hw,
+                λ Q v sm => hp(1, find_args(Q, n, v), ⟨refl, sm⟩, w_succ(n, 1))),
+            a, modes(UN(), 0), inv.left, inv),
+        Succ(k) => match k {
+            Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => OwesK(UN(), UR(), Pr, 1, a0),
+                λ Pl n s => λ inv2 hw hp => find_owes_hold(spec_world(T(), S(), UN(), DF()), z, 2, 1, Pr, spec_need(T(), S(), UN(), DF()), Pl, n, s, inv2.right, good.left(2), hw,
+                    λ sm => hp(2, loop_args(Pl, s, n), ⟨refl, sm⟩, w_succ(n, 0))),
+                a, modes(UN(), 1), inv.left, inv),
+            Succ(k2) => match k2 {
+                Zero => λ inv => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => OwesK(UN(), UR(), Pr, 2, a0),
+                    λ Pl x f => λ inv2 hw hp => loop_owes_hold(spec_world(T(), S(), UN(), DF()), z, 2, Pr, spec_need(T(), S(), UN(), DF()), Pl, x, f, inv2.right, hw,
+                        λ P2 y sm hb => hp(2, loop_args(P2, y, dec1(f)), ⟨refl, sm⟩, dec_lt(f, hb))),
+                    a, modes(UN(), 2), inv.left, inv),
+                Succ(_) => λ _ _ _ => trivial,
+            },
+        },
+    }
+}
+
+theorem uu_bounded(g: Nat, a: List<Dyn(T())>, inv: Inv(T(), S(), UN(), g, a)): BoundK(UN(), UR(), g, a) {
+    match g {
+        Zero => sc_vals4(T(), SNamed(0), W64(), W64(), W64(), λ a0 => BoundK(UN(), UR(), 0, a0),
+            λ Pl n x y => w_bound(n, 3, { omega }), a, modes(UN(), 0), inv.left),
+        Succ(k) => match k {
+            Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => BoundK(UN(), UR(), 1, a0),
+                λ Pl n s => w_bound(n, 2, { omega }), a, modes(UN(), 1), inv.left),
+            Succ(k2) => match k2 {
+                Zero => sc_vals3(T(), SNamed(0), W64(), W64(), λ a0 => BoundK(UN(), UR(), 2, a0),
+                    λ Pl x f => w_bound(f, 1, { omega }), a, modes(UN(), 2), inv.left),
+                Succ(_) => sb_one(),
+            },
+        },
+    }
+}
+
+theorem uu_shallow(g: Nat): sc_shallow((UN()(g)).body) = True {
+    match g { Zero => refl, Succ(k) => match k { Zero => refl, Succ(k2) => match k2 { Zero => refl, Succ(_) => refl } } }
+}
+
+theorem uu_closed(): Closed(T(), S(), UN(), DF(), UR()) {
+    Closed(spec_laws(ds()), uf_elems(), uu_shallow, uu_walks, uu_answers, λ good g a inv hw Pr => uu_owes_at(good, Pr, g, a, inv, hw), uu_bounded, uf_dflt_small())
+}
+
+theorem union_prog_total(): SpecTotal(T(), S(), UL(), DF()) { spec_total(T(), S(), UL(), DF(), UR(), uu_closed(), refl) }

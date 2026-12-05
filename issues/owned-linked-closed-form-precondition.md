@@ -1,11 +1,11 @@
 ---
 title: linked owned fn: prove spec_pres holds at every coded argument (closed-form precondition for safe wrappers)
-status: open
+status: closed
 labels: [ownership,native,linking,proof]
 area: heather-in-heather
 milestone: [nh-ownership]
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 A linked `owned fn` (`crates/linked/generated/OWNED.tsv`,
@@ -36,3 +36,24 @@ comment names this as the one premise taken on the program's shape.
 ## Related
 - [[owned-linked-exports]]
 - [[compile-owned-end-to-end-certificate]]
+
+## Log
+
+- 2026-12-05: Done, per export, with no axioms. `lib/lang/ownership/spec_closed.hthr` proves
+  `spec_total`: a program whose functions meet `Closed` (each call reached is of
+  coded, word-length arguments at a smaller `rank`; answers coded; what the
+  verdict owes holds given smaller callees) meets `SpecTotal`, `spec_pres` at
+  every argument list coded at the signature whose sequences' lengths fit a word
+  (`Inv`), which is every argument a Rust caller's words and slices make.
+  Smallness is generic (`sm_stmt`, `sm_mean` over `sc_shallow` bodies and an
+  `ElemsSmall` schema); the file's rules (`wk_`, `mc_`, `od_`) discharge
+  `Closed`'s obligations by walking a body.
+  `lib/_tests/lang/ownership/owned_union_find_pres_tests.hthr` walks `uf_find`'s and
+  `uf_union`'s programs (ranks: fuel, `n + 1`, `n + 2`), and
+  `owned_union_find_tests.hthr` restates them at the published programs
+  (`uf_find_pres_total`, `uf_union_pres_total`, by conversion).
+  `heather compile-owned` restates a source's `<function>_pres_total` in the
+  certificate (`<p>_pres_total`, kernel-checked) and writes `# precondition:
+  closed` in the `.s`; `heather_cli::linked::owned_rs` writes a safe wrapper
+  citing it, or a `pub unsafe fn` with a `# Safety` section where the line says
+  `open`. `generated/owned.rs` no longer takes `spec_pres` on the program's shape.

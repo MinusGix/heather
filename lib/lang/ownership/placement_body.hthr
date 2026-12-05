@@ -29,6 +29,7 @@ import placement_stages;
 import placement_body_defs;
 import placement_inline;
 import placement_inline_stage;
+import placement_call;
 import bytes_memory;
 import bytes_level;
 import bytes_level_scope;
@@ -546,6 +547,7 @@ theorem bs_op_id_past(op: Prim, bits, next: Nat): next <= op_id(op, bits, next) 
         PAdd => Nat::le_refl(next), PSub => Nat::le_refl(next), PMul => Nat::le_refl(next),
         PAnd => Nat::le_refl(next), POr => Nat::le_refl(next), PXor => Nat::le_refl(next),
         PShl(_) => Nat::le_refl(next), PShr(_) => Nat::le_refl(next),
+        PUDiv => { omega }, PURem => { omega },
     };
     Nat::le_trans(next, op.top(next), op_id(op, bits, next), top, bs_settled_past(bits, op.top(next)))
 }
@@ -1086,34 +1088,6 @@ theorem bs_go_frames(tys: Nat → Type, cx: PCx(tys), sig: Sig, tail: Leave, fue
 // ---------------------------------------------------------------------------
 // The heap evolving, and what it carries
 
-theorem bs_some_of<A>(o: Option<A>, e: o.is_some() = True): Exists<A>(λ a => o = Some(a)) {
-    (match o as λ q => q.is_some() = True → Exists<A>(λ a => q = Some(a)) { None => λ no => absurd(no), Some(a) => λ _ => Exists(a, refl) })(e)
-}
-
-theorem bs_evolves_trans(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), inj3: Nat → Nat, h3: level2::Heap(tys),
-    a: HeapEvolves(tys, strs, inj, h, inj2, h2), b: HeapEvolves(tys, strs, inj2, h2, inj3, h3)): HeapEvolves(tys, strs, inj, h, inj3, h3)
-{
-    HeapEvolves(
-        live := λ c => trans(b.live(c), a.live(c)),
-        kept := λ c o lv => {
-            let l2: ((level2::Heap::obj(tys, h2, c)).is_some() = True) = trans(a.live(c), j(sym(lv), λ x _ => x.is_some() = True, refl));
-            let ex = bs_some_of(level2::Heap::obj(tys, h2, c), l2);
-            trans(b.kept(c, ex.witness, ex.proof), a.kept(c, o, lv))
-        },
-        reads := λ v d g => {
-            let x = a.reads(v, d, g);
-            let y = b.reads(v, x.witness, x.proof.left);
-            Exists(y.witness, ⟨y.proof.left, ⟨trans(y.proof.right.left, x.proof.right.left), trans(y.proof.right.right, x.proof.right.right)⟩⟩)
-        },
-    )
-}
-
-theorem bs_live_back(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
-    v: level2::Value(tys)): value_live(tys, h2, v) = value_live(tys, h, v)
-{
-    match hv: v { Plain(_) => refl, Refer(r) => ev.live(r.b) }
-}
-
 theorem bs_read_values_eq(l, l2: Locals, ids: List<Typed>): ((t: Typed) → Mem(t, ids) → l2.read(t) = l.read(t)) → read_values(ids, l2) = read_values(ids, l) {
     match ids {
         Nil => λ _ => refl,
@@ -1123,36 +1097,16 @@ theorem bs_read_values_eq(l, l2: Locals, ids: List<Typed>): ((t: Typed) → Mem(
     }
 }
 
-theorem bs_is_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
-    l, l2: Locals, s: PSlot, c: Cell(tys), ag: (t: Typed) → Mem(t, s.ids) → l2.read(t) = l.read(t), si: SlotIs(tys, strs, inj, h, s, c, l)): SlotIs(tys, strs, inj2, h2, s, c, l2)
-{
-    let got = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => d.code, s.code, si.coded);
-    let rd = ev.reads(c.v, got.witness, got.proof.left);
-    let low: (value_lower(tys, strs, inj2, h2, c.v) = value_lower(tys, strs, inj, h, c.v)) = rd.proof.right.right;
-    SlotIs(
-        reads := trans(bs_read_values_eq(l, l2, s.ids, ag), trans(si.reads, sym(low))),
-        lowers := j(sym(low), λ x _ => x.is_some() = True, si.lowers),
-        coded := trans(cong_fn(λ (o: Option<Dyn(tys)>) => o.map(λ (d: Dyn(tys)) => d.code), rd.proof.left),
-            cong_fn(λ (x: Shape) => Some(x), trans(rd.proof.right.left, got.proof.right))),
-    )
-}
-
-theorem bs_holds_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
-    l, l2: Locals, s: PSlot, c: Cell(tys), ag: (t: Typed) → Mem(t, s.ids) → l2.read(t) = l.read(t), sh: SlotHolds(tys, strs, inj, h, s, c, l)): SlotHolds(tys, strs, inj2, h2, s, c, l2)
-{
-    λ live => bs_is_move(tys, strs, inj, h, inj2, h2, ev, l, l2, s, c, ag, sh(trans(sym(bs_live_back(tys, strs, inj, h, inj2, h2, ev, c.v)), live)))
-}
-
 theorem bs_holds_all_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
-    l, l2: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → ((t: Typed) → Mem(t, PSlot::ids_of(ss)) → l2.read(t) = l.read(t)) →
+    l, l2: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → CellsGood(tys, h, cs) → ((t: Typed) → Mem(t, PSlot::ids_of(ss)) → l2.read(t) = l.read(t)) →
     SlotsHold(tys, strs, inj, h, ss, cs, l) → SlotsHold(tys, strs, inj2, h2, ss, cs, l2)
 {
     match ss {
-        Nil => λ cs ag hs => hs,
+        Nil => λ cs g ag hs => hs,
         Cons(s, sr) => λ cs => match hc: cs {
-            Nil => λ ag f => f,
-            Cons(c, cr) => λ ag hs => ⟨bs_holds_move(tys, strs, inj, h, inj2, h2, ev, l, l2, s, c, λ t m => ag(t, s.ids.mem_append_l(PSlot::ids_of(sr), t, m)), hs.left),
-                bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, sr, cr, λ t m => ag(t, s.ids.mem_append_r(PSlot::ids_of(sr), t, m)), hs.right)⟩,
+            Nil => λ g ag f => f,
+            Cons(c, cr) => λ g ag hs => ⟨slot_evolve(tys, strs, inj, h, inj2, h2, ev, l, l2, s, c, g(c, Inl(refl)), λ t m => ag(t, s.ids.mem_append_l(PSlot::ids_of(sr), t, m)), hs.left),
+                bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, sr, cr, λ c3 m3 => g(c3, Inr(m3)), λ t m => ag(t, s.ids.mem_append_r(PSlot::ids_of(sr), t, m)), hs.right)⟩,
         },
     }
 }
@@ -1160,7 +1114,7 @@ theorem bs_holds_all_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, 
 theorem bs_good_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
     cs: List<Cell(tys)>, g: CellsGood(tys, h, cs)): CellsGood(tys, h2, cs)
 {
-    λ c m => { let q = g(c, m); ⟨trans(bs_live_back(tys, strs, inj, h, inj2, h2, ev, c.v), q.left), q.right⟩ }
+    good_grows(tys, h, h2, ev.grows, cs, g)
 }
 
 theorem bs_mem_ids_of(ss: List<PSlot>, t: Typed): Mem(t, PSlot::ids_of(ss)) → Exists<Nat>(λ k => Exists<PSlot>(λ s => (ss.nth(k) = Some(s)) ∧ Mem(t, s.ids))) {
@@ -1179,17 +1133,19 @@ theorem bs_below_mem(e: PEnv, n: Nat, b: e.Below(n), t: Typed, m: Mem(t, PSlot::
 }
 
 theorem bs_envrel_move(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
-    l, l2: Locals, env: PEnv, en: REnv(tys), nenv: Nat, ag: Locals::Agree(l, l2, nenv), r: EnvRel(tys, strs, inj, h, env, en, l, nenv)): EnvRel(tys, strs, inj2, h2, env, en, l2, nenv)
+    l, l2: Locals, env: PEnv, en: REnv(tys), nenv, h0: Nat, st: Stays(tys, h0, h, h2), ag: Locals::Agree(l, l2, nenv), r: EnvRel(tys, strs, inj, h, env, en, l, nenv, h0)):
+    EnvRel(tys, strs, inj2, h2, env, en, l2, nenv, h0)
 {
     EnvRel(na := r.na,
-        holds := bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env.vars, en.args ++ en.locs.rev(), λ t m => ag(t, bs_below_mem(env, nenv, r.below, t, m)), r.holds),
-        below := r.below, good := bs_good_move(tys, strs, inj, h, inj2, h2, ev, en.args ++ en.locs.rev(), r.good))
+        holds := bs_holds_all_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env.vars, en.args ++ en.locs.rev(), r.good, λ t m => ag(t, bs_below_mem(env, nenv, r.below, t, m)), r.holds),
+        below := r.below, good := bs_good_move(tys, strs, inj, h, inj2, h2, ev, en.args ++ en.locs.rev(), r.good),
+        args := args_stay(tys, h0, h, h2, st, en.args, r.args), owners := r.owners, fits := fits_agree(tys, strs, env, l, l2, nenv, ag, r.below, r.fits))
 }
 
 theorem bs_agree_below(l, l2: Locals, n, n2: Nat, a: Locals::Agree(l, l2, n2), le: n <= n2): Locals::Agree(l, l2, n) { λ t lt => a(t, omega(lt, le)) }
 
 theorem bs_frames_move(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), act: Act, me: Nat, lo, hi: Nat, Y: Yld(tys),
-    inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2),
+    inj: Nat → Nat, h: level2::Heap(tys), inj2: Nat → Nat, h2: level2::Heap(tys), ev: HeapEvolves(tys, strs, inj, h, inj2, h2), st: Stays(tys, act.h0, h, h2),
     l, l2: Locals, next, next2: Nat, ag: Locals::Agree(l, l2, next), le: next <= next2, frames: List<JFrame>): (yld: Yld(tys)) →
     FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, h, l, next, Y, frames, yld) → FramesRel(tys, strs, fns, call, act, me, lo, hi, inj2, h2, l2, next2, Y, frames, yld)
 {
@@ -1203,9 +1159,9 @@ theorem bs_frames_move(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
                 let nenv = q.proof.proof.witness;
                 let p = q.proof.proof.proof;
                 let ne = p.right.right.left;
-                Exists(en, Exists(y2, Exists(nenv, ⟨p.left, ⟨bs_envrel_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env, en, nenv, bs_agree_below(l, l2, nenv, next, ag, ne), p.right.left),
+                Exists(en, Exists(y2, Exists(nenv, ⟨p.left, ⟨bs_envrel_move(tys, strs, inj, h, inj2, h2, ev, l, l2, env, en, nenv, act.h0, st, bs_agree_below(l, l2, nenv, next, ag, ne), p.right.left),
                     ⟨Nat::le_trans(nenv, next, next2, ne, le), ⟨p.right.right.right.left,
-                        bs_frames_move(tys, strs, fns, call, act, me, lo, hi, Y, inj, h, inj2, h2, ev, l, l2, next, next2, ag, le, outer, y2, p.right.right.right.right)⟩⟩⟩⟩)))
+                        bs_frames_move(tys, strs, fns, call, act, me, lo, hi, Y, inj, h, inj2, h2, ev, st, l, l2, next, next2, ag, le, outer, y2, p.right.right.right.right)⟩⟩⟩⟩)))
             },
         },
     }
@@ -1664,20 +1620,12 @@ theorem bs_var_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks
     })(got)
 }
 
-// The cell is good, so live: its slot is.
-theorem bs_var_is(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
-    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), v: Var, s: PSlot, got: e.get(v) = Some(s)):
-    SlotIs(tys, strs, inj, m.heap, s, REnv::get(tys, m.env, v), c.locals)
-{
-    let va = bs_var_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, v, s, got);
-    va.holds((rel.good(REnv::get(tys, m.env, v), va.mem)).left)
-}
-
 // A list of variables' slots: each holds its cell, each cell good, each slot
 // the environment's.
 record GetsOut(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), e: PEnv, en: REnv(tys), l: Locals, xs: List<Var>, ss: List<PSlot>) {
     holds: SlotsHold(tys, strs, inj, h, ss, xs.map(λ x => REnv::get(tys, en, x)), l),
     good: CellsGood(tys, h, xs.map(λ x => REnv::get(tys, en, x))),
+    mem: (cl: Cell(tys)) → Mem(cl, xs.map(λ x => REnv::get(tys, en, x))) → Mem(cl, en.args ++ en.locs.rev()),
     slots: (s: PSlot) → Mem(s, ss) → Exists<Nat>(λ k => e.vars.nth(k) = Some(s)),
 }
 
@@ -1686,7 +1634,7 @@ theorem bs_gets(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Bl
 {
     match xs {
         Nil => λ ss g => j(Option::some_inj(Nil, ss, g), λ y _ => GetsOut(tys, strs, inj, m.heap, e, m.env, c.locals, Nil, y),
-            GetsOut(holds := trivial, good := λ cl f => false_elim(f), slots := λ s f => false_elim(f))),
+            GetsOut(holds := trivial, good := λ cl f => false_elim(f), mem := λ cl f => false_elim(f), slots := λ s f => false_elim(f))),
         Cons(x, rest) => λ ss g => match hg: e.get(x) {
             None => absurd(g),
             Some(s) => match hr: e.gets(rest) {
@@ -1696,8 +1644,9 @@ theorem bs_gets(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Bl
                     let va = bs_var_slot(tys, strs, inj, blocks, act, e, m, c, next, rel, x, s, hg);
                     let res: GetsOut(tys, strs, inj, m.heap, e, m.env, c.locals, Cons(x, rest), Cons(s, sr)) = GetsOut(
                         holds := ⟨va.holds, ih.holds⟩,
-                        good := λ cl mc => match mc { Inl(q) => j(sym(q), λ y _ => (value_live(tys, m.heap, y.v) = True) ∧ (y.own = True → Value::refers(tys, y.v) = False), rel.good(REnv::get(tys, m.env, x), va.mem)),
+                        good := λ cl mc => match mc { Inl(q) => j(sym(q), λ y _ => value_below(tys, m.heap, y.v) = True, rel.good(REnv::get(tys, m.env, x), va.mem)),
                             Inr(mr) => ih.good(cl, mr) },
+                        mem := λ cl mc => match mc { Inl(q) => j(sym(q), λ y _ => Mem(y, m.env.args ++ m.env.locs.rev()), va.mem), Inr(mr) => ih.mem(cl, mr) },
                         slots := λ s2 ms => match ms { Inl(q) => j(sym(q), λ y _ => Exists<Nat>(λ k => e.vars.nth(k) = Some(y)), bs_get_nth(e, x, s, hg)), Inr(mr) => ih.slots(s2, mr) });
                     j(Option::some_inj(Cons(s, sr), ss, g), λ y _ => GetsOut(tys, strs, inj, m.heap, e, m.env, c.locals, Cons(x, rest), y), res)
                 },
@@ -1739,14 +1688,14 @@ record ReadsLower(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level
 }
 
 theorem bs_reads_lower(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) →
-    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) → ReadsLower(tys, strs, inj, h, PSlot::ids_of(ss), cs.map(λ (cl: Cell(tys)) => cl.v), l)
+    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsLive(tys, h, cs) → ReadsLower(tys, strs, inj, h, PSlot::ids_of(ss), cs.map(λ (cl: Cell(tys)) => cl.v), l)
 {
     match ss {
         Nil => λ cs => match hc: cs { Nil => λ _ _ => ReadsLower(reads := refl, some := refl), Cons(_, _) => λ f => false_elim(f) },
         Cons(s, sr) => λ cs => match hc: cs {
             Nil => λ f => false_elim(f),
             Cons(c, cr) => λ hs gd => {
-                let si = hs.left((gd(c, Inl(refl))).left);
+                let si = hs.left(slot_live_of(tys, h, s, c, gd(c, Inl(refl))));
                 let ih = bs_reads_lower(tys, strs, inj, h, l, sr, cr, hs.right, λ c2 m => gd(c2, Inr(m)));
                 let a = bs_some_of(value_lower(tys, strs, inj, h, c.v), si.lowers);
                 let b = bs_some_of(values_lower(tys, strs, inj, h, cr.map(λ (cl: Cell(tys)) => cl.v)), ih.some);
@@ -1831,6 +1780,10 @@ theorem bs_holds_drop(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: l
     }
 }
 
+theorem bs_live_sub(tys: Nat → Type, h: level2::Heap(tys), cs, cs2: List<Cell(tys)>, g: CellsLive(tys, h, cs), sub: (c: Cell(tys)) → Mem(c, cs2) → Mem(c, cs)): CellsLive(tys, h, cs2) {
+    λ c m => g(c, sub(c, m))
+}
+
 theorem bs_good_sub(tys: Nat → Type, h: level2::Heap(tys), cs, cs2: List<Cell(tys)>, g: CellsGood(tys, h, cs), sub: (c: Cell(tys)) → Mem(c, cs2) → Mem(c, cs)): CellsGood(tys, h, cs2) {
     λ c m => g(c, sub(c, m))
 }
@@ -1861,7 +1814,7 @@ theorem bs_cons_inj<A>(a, b: A, xs, ys: List<A>, e: Cons(a, xs) = Cons(b, ys)): 
 fn wfilt(s: PSlot) → Bool { s.code.word_size().is_some() }
 
 theorem bs_rl_written(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, sig: Sig, ss: List<PSlot>): (cs: List<Cell(tys)>) → (is: List<Nat>) →
-    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) → PSlot::codes(ss) = is.map(λ i => wcode(sig, i)) →
+    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsLive(tys, h, cs) → PSlot::codes(ss) = is.map(λ i => wcode(sig, i)) →
     ReadsLower(tys, strs, inj, h, PSlot::ids_of(ss.filter(λ s => s.code.word_size().is_some())),
         is.zip(cs.map(λ (cl: Cell(tys)) => cl.v)).filter(wkeep(tys, sig)).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd), l)
 {
@@ -1885,7 +1838,7 @@ theorem bs_rl_written(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: l
                         (match b2 { True => Cons(Pair(i, c.v), zs), False => zs }).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd), l);
                     let same: goal(wkeep(tys, sig, Pair(i, c.v)), wkeep(tys, sig, Pair(i, c.v))) = (match wkeep(tys, sig, Pair(i, c.v)) as λ bb => goal(bb, bb) {
                         True => bs_rl_append(tys, strs, inj, h, l, s.ids, PSlot::ids_of(fs), [c.v], zs.map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd),
-                            bs_rl_one(tys, strs, inj, h, l, s, c, hs.left((gd(c, Inl(refl))).left)), ih),
+                            bs_rl_one(tys, strs, inj, h, l, s, c, hs.left(slot_live_of(tys, h, s, c, gd(c, Inl(refl))))), ih),
                         False => ih,
                     });
                     j(sym(eqb), λ x _ => goal(x, wkeep(tys, sig, Pair(i, c.v))), same)
@@ -1906,14 +1859,14 @@ theorem bs_codes_drop(ss: List<PSlot>, sig: Sig, codes: PSlot::codes(ss) = place
 }
 
 theorem bs_rl_ret(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, sig: Sig, ss: List<PSlot>, cs: List<Cell(tys)>,
-    hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsGood(tys, h, cs), codes: PSlot::codes(ss) = placement::Sig::ret_codes(sig)):
+    hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsLive(tys, h, cs), codes: PSlot::codes(ss) = placement::Sig::ret_codes(sig)):
     ReadsLower(tys, strs, inj, h, ret_values(ss, sig.results.len()), Sig::returned(tys, sig, cs.map(λ (cl: Cell(tys)) => cl.v)), l)
 {
     let n = sig.results.len();
     let vs = cs.map(λ (cl: Cell(tys)) => cl.v);
-    let a = bs_reads_lower(tys, strs, inj, h, l, ss.take(n), cs.take(n), bs_holds_take(tys, strs, inj, h, l, ss, cs, n, hs), bs_good_sub(tys, h, cs, cs.take(n), gd, λ c m => cs.mem_take(c, n, m)));
+    let a = bs_reads_lower(tys, strs, inj, h, l, ss.take(n), cs.take(n), bs_holds_take(tys, strs, inj, h, l, ss, cs, n, hs), bs_live_sub(tys, h, cs, cs.take(n), gd, λ c m => cs.mem_take(c, n, m)));
     let b = bs_rl_written(tys, strs, inj, h, l, sig, ss.drop(n), cs.drop(n), sig.written(), bs_holds_drop(tys, strs, inj, h, l, ss, cs, n, hs),
-        bs_good_sub(tys, h, cs, cs.drop(n), gd, λ c m => cs.mem_drop(c, n, m)), bs_codes_drop(ss, sig, codes));
+        bs_live_sub(tys, h, cs, cs.drop(n), gd, λ c m => cs.mem_drop(c, n, m)), bs_codes_drop(ss, sig, codes));
     let ab = bs_rl_append(tys, strs, inj, h, l, PSlot::ids_of(ss.take(n)), PSlot::ids_of(ss.drop(n).filter(λ s => s.code.word_size().is_some())),
         cs.take(n).map(λ (cl: Cell(tys)) => cl.v), sig.written().zip(cs.drop(n).map(λ (cl: Cell(tys)) => cl.v)).filter(wkeep(tys, sig)).map(λ (q: Pair<Nat, level2::Value(tys)>) => q.snd), a, b);
     let e1: (vs.take(n) = cs.take(n).map(λ (cl: Cell(tys)) => cl.v)) = bs_map_take(cs, λ (cl: Cell(tys)) => cl.v, n);
@@ -2268,23 +2221,6 @@ theorem bs_nth_map_inv<A, B>(xs: List<A>, f: A → B): (i: Nat) → (y: B) → x
     }
 }
 
-theorem bs_read_len(l: Locals, ids: List<Typed>): (vs: List<x86_64_call_contract::Value>) → read_values(ids, l) = Some(vs) → vs.len() = ids.len() {
-    match ids {
-        Nil => λ vs e => cong_fn(λ (z: List<x86_64_call_contract::Value>) => z.len(), sym(Option::some_inj(Nil, vs, e))),
-        Cons(t, rest) => λ vs e => (match l.read(t) as λ o => (l.read(t) = o) →
-                o.and_then(λ (q: x86_64_call_contract::Value) => read_values(rest, l).and_then(λ (qs: List<x86_64_call_contract::Value>) => Some(Cons(q, qs)))) = Some(vs) →
-                vs.len() = Succ(rest.len()) {
-            None => λ _ no => absurd(no),
-            Some(x) => λ _ e1 => (match read_values(rest, l) as λ o => (read_values(rest, l) = o) → o.and_then(λ (qs: List<x86_64_call_contract::Value>) => Some(Cons(x, qs))) = Some(vs) →
-                    vs.len() = Succ(rest.len()) {
-                None => λ _ no => absurd(no),
-                Some(xs) => λ h2 e2 => trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => z.len(), sym(Option::some_inj(Cons(x, xs), vs, e2))),
-                    cong_fn(λ (n: Nat) => Succ(n), bs_read_len(l, rest, xs, h2))),
-            })(refl, e1),
-        })(refl, e),
-    }
-}
-
 // The parameters' slots hold the arguments: each lowered to its count.
 theorem bs_args_lens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), ash: ArgShape(tys, strs, sig, e)): ArgsLens(tys, strs, sig, inj, m.heap, m.env.args.map(λ (cl: Cell(tys)) => cl.v))
@@ -2296,7 +2232,9 @@ theorem bs_args_lens(tys: Nat → Type, strs: Strs(tys), sig: Sig, inj: Nat → 
         let found = bs_slots_nth(tys, strs, inj, m.heap, c.locals, e.vars, cells, rel.holds, i, sl.witness, sl.proof.left);
         let at: (cells.nth(i) = Some(cl.witness)) = m.env.args.nth_append_l(m.env.locs.rev(), i, cl.witness, cl.proof.left);
         let same: (found.witness = cl.witness) = Option::some_inj(found.witness, cl.witness, trans(sym(found.proof.left), at));
-        let si = found.proof.right((rel.good(found.witness, List::nth_mem(cells, i, found.witness, found.proof.left))).left);
+        let live: (value_live(tys, m.heap, found.witness.v) = True) =
+            j(sym(same), λ z _ => value_live(tys, m.heap, z.v) = True, (rel.args(cl.witness, List::nth_mem(m.env.args, i, cl.witness, cl.proof.left))).left);
+        let si = found.proof.right(slot_live_of(tys, m.heap, sl.witness, found.witness, live));
         let w = bs_some_of(value_lower(tys, strs, inj, m.heap, found.witness.v), si.lowers);
         let vv: (found.witness.v = v) = trans(cong_fn(λ (z: Cell(tys)) => z.v, same), cl.proof.right);
         Exists(w.witness, ⟨j(vv, λ z _ => value_lower(tys, strs, inj, m.heap, z) = Some(w.witness), w.proof),
@@ -2341,8 +2279,8 @@ theorem bs_entry_shape(tys: Nat → Type, strs: Strs(tys), sig: Sig, n: Nat, ps:
 fn PathEnd(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type, y: Yld(tys),
     ex: Bool, inj: Nat → Nat, h0: level2::Heap(tys), l0: Locals, next0: Nat, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), c2: Config) → Type
 {
-    ((ex = True) ∧ RetEnd(tys, strs, sig, tail, rp, inj, h0, a, c2)) ∨
-        (((ex = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, h0, a, c2)) ∨ YieldEnd(tys, strs, blocks, act, y, inj, h0, l0, next0, fo, no, a, c2))
+    ((ex = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, h0, a, c2)) ∨
+        (((ex = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, h0, a, c2)) ∨ YieldEnd(tys, strs, blocks, act, y, inj, h0, l0, next0, fo, no, a, c2))
 }
 
 // The body's simulation, given the shared outputs' ids apart from every
@@ -2364,25 +2302,27 @@ fn BodySimOk(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: Nat �
 theorem bs_end_compose(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, act: Act, me: Nat, sig: Sig, tail: Leave, rp: List<Var> → Type, y: Yld(tys),
     ex, ex2: Bool, inj, inj2: Nat → Nat, h0, h2: level2::Heap(tys), l0, l2: Locals, n0, n2: Nat, fo: List<JFrame>, no: Nat, a: level2::Answer(tys), c2: Config,
     pe: PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex2, inj2, h2, l2, n2, fo, no, a, c2), ev: HeapEvolves(tys, strs, inj, h0, inj2, h2),
-    ag: Locals::Agree(l0, l2, n0), le: n0 <= n2, ee: ex2 = True → ex = True): PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2)
+    st: Stays(tys, act.h0, h0, h2), ag: Locals::Agree(l0, l2, n0), le: n0 <= n2, ee: ex2 = True → ex = True): PathEnd(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, h0, l0, n0, fo, no, a, c2)
 {
     match pe {
         Inl(r) => {
             let re = r.right;
             Inl(⟨ee(r.left), RetEnd(rs := re.rs, en := re.en, vals := re.vals, sat := re.sat, inj2 := re.inj2,
-                evolves := bs_evolves_trans(tys, strs, inj, h0, inj2, h2, re.inj2, a.heap, ev, re.evolves), injects := re.injects, io := re.io, coded := re.coded, out := re.out,
-                shape := re.shape)⟩)
+                evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, re.inj2, a.heap, ev, re.evolves), stays := stays_trans(tys, act.h0, h0, h2, a.heap, st, re.stays),
+                writes := re.writes, injects := re.injects, io := re.io, coded := re.coded, out := re.out, shape := re.shape)⟩)
         },
         Inr(o) => match o {
             Inl(r) => {
                 let je = r.right;
                 Inr(Inl(⟨ee(r.left), JumpEnd(vs := je.vs, hj := je.hj, ioj := je.ioj, a1 := je.a1, called := je.called, answer := je.answer, inj2 := je.inj2,
-                    evolves := bs_evolves_trans(tys, strs, inj, h0, inj2, h2, je.inj2, je.hj, ev, je.evolves), injects := je.injects, io := je.io, fits := je.fits, writes := je.writes,
+                    evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, je.inj2, je.hj, ev, je.evolves), stays := stays_trans(tys, act.h0, h0, h2, je.hj, st, je.stays),
+                    act_writes := je.act_writes, injects := je.injects, io := je.io, fits := je.fits, writes := je.writes,
                     ds := je.ds, read_all := je.read_all, coded := je.coded, out := je.out)⟩))
             },
             Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2,
-                evolves := bs_evolves_trans(tys, strs, inj, h0, inj2, h2, ye.inj2, ye.mend.heap, ev, ye.evolves), injects := ye.injects, io := ye.io, writes := ye.writes,
-                outs := ye.outs, shared := ye.shared, holds := ye.holds, good := ye.good, below := ye.below,
+                evolves := heap_evolves_trans(tys, strs, inj, h0, inj2, h2, ye.inj2, ye.mend.heap, ev, ye.evolves), stays := stays_trans(tys, act.h0, h0, h2, ye.mend.heap, st, ye.stays),
+                injects := ye.injects, io := ye.io, writes := ye.writes,
+                outs := ye.outs, shared := ye.shared, holds := ye.holds, good := ye.good, owners := ye.owners, fits := ye.fits, below := ye.below,
                 agree := λ t lt nm => trans(ye.agree(t, omega(lt, le), nm), ag(t, lt))))),
         },
     }
@@ -2407,7 +2347,7 @@ theorem bs_slot_of_ids(ss: List<PSlot>, x: Typed, m: Mem(x, PSlot::ids_of(ss))):
 }
 
 theorem bs_get_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) →
-    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) →
+    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsLive(tys, h, cs) →
     (Value::get_all(tys, strs, h, cs.map(λ (cl: Cell(tys)) => cl.v))).map(λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code)) = Some(PSlot::codes(ss))
 {
     match ss {
@@ -2415,7 +2355,7 @@ theorem bs_get_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: leve
         Cons(s, sr) => λ cs => match hc: cs {
             Nil => λ f => false_elim(f),
             Cons(c, cr) => λ hs gd => {
-                let si = hs.left((gd(c, Inl(refl))).left);
+                let si = hs.left(slot_live_of(tys, h, s, c, gd(c, Inl(refl))));
                 let got = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => d.code, s.code, si.coded);
                 let ih = bs_get_all(tys, strs, inj, h, l, sr, cr, hs.right, λ c2 m => gd(c2, Inr(m)));
                 let rest = map_some(Value::get_all(tys, strs, h, cr.map(λ (cl: Cell(tys)) => cl.v)), λ (ds: List<Dyn(tys)>) => ds.map(λ (d: Dyn(tys)) => d.code), PSlot::codes(sr), ih);
@@ -2529,7 +2469,7 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
     tail: Leave, rp: List<Var> → Type, y: Yld(tys), rs: List<Var>, frames: List<JFrame>, e: PEnv, next: Nat, code: bytes_level::Body,
     inj: Nat → Nat, m: Mach(tys), c: Config, rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), ash: ArgShape(tys, strs, sig, e), rsat: RetsSat(rp, Ret(rs)), fb: Nat, vals, cur: List<Typed>, ss: List<PSlot>,
     codes: PSlot::codes(ss) = placement::Sig::ret_codes(sig),
-    go: GetsOut(tys, strs, inj, m.heap, e, m.env, c.locals, rs, ss),
+    go: GetsOut(tys, strs, inj, m.heap, e, m.env, c.locals, rs, ss), lr: CellsLive(tys, m.heap, rs.map(λ x => REnv::get(tys, m.env, x))),
     rv: ReadsLower(tys, strs, inj, m.heap, vals, Sig::returned(tys, sig, (rs.map(λ x => REnv::get(tys, m.env, x))).map(λ (cl: Cell(tys)) => cl.v)), c.locals),
     rc: ReadsLower(tys, strs, inj, m.heap, cur, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals),
     stg: StageRetOut(blocks, tail, vals, cur, c, code)):
@@ -2546,12 +2486,12 @@ theorem bs_ret_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: 
             let p = ex.proof;
             let mem_eq = p.right.left;
             let io_eq = p.right.right.left;
-            let re: RetEnd(tys, strs, sig, tail, rp, inj, m.heap, a0, c2) = RetEnd(
+            let re: RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a0, c2) = RetEnd(
                 rs := rs, en := m.env, vals := List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v), sat := rsat, inj2 := inj,
-                evolves := evolves_refl(tys, strs, inj, m.heap),
+                evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), writes := rel.writes,
                 injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects),
                 io := trans(io_eq, rel.io),
-                coded := trans(bs_get_all(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, go.good), cong_fn(λ (z: List<Shape>) => Some(z), codes)),
+                coded := trans(bs_get_all(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, lr), cong_fn(λ (z: List<Shape>) => Some(z), codes)),
                 out := bs_retout(tys, strs, sig, tail, inj, m.heap, vs, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals, c2.locals, vals, cur, rv, rc, p.right.right.right),
                 shape := bs_args_lens(tys, strs, sig, inj, blocks, act, e, m, c, next, rel, ash));
             Exists(c2, ⟨cong_fn(λ (o: Option<Config>) => Ran::of(o, c.io), p.left), Inl(⟨refl, re⟩)⟩)
@@ -2580,11 +2520,15 @@ theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
     let cur = PSlot::ids_of(e.vars.take(e.na));
     let go = bs_gets(tys, strs, inj, blocks, act, e, m, c, next, rel, rs, ss, rp0.got);
     let cs = rs.map(λ x => REnv::get(tys, m.env, x));
-    let rv = bs_rl_ret(tys, strs, inj, m.heap, c.locals, sig, ss, cs, go.holds, go.good, rp0.codes);
+    have done = Run::answer_done(tys, rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io, a, ran);
+    have vs_eq: (cs.map(λ (cl: Cell(tys)) => cl.v) = rs.map(λ x => (REnv::get(tys, m.env, x)).v)) = List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v);
+    // Level 2 answers only live results.
+    have lr: CellsLive(tys, m.heap, cs) = cells_all_live(tys, m.heap, cs, trans(cong_fn(λ (z: List<level2::Value(tys)>) => Value::all_live(tys, m.heap, z), vs_eq), done.left));
+    let rv = bs_rl_ret(tys, strs, inj, m.heap, c.locals, sig, ss, cs, go.holds, lr, rp0.codes);
     let allc = m.env.args ++ m.env.locs.rev();
     have targs: (allc.take(e.na) = m.env.args) = bs_take_args(tys, m.env, e.na, rel.na);
     let rc0 = bs_reads_lower(tys, strs, inj, m.heap, c.locals, e.vars.take(e.na), allc.take(e.na), bs_holds_take(tys, strs, inj, m.heap, c.locals, e.vars, allc, e.na, rel.holds),
-        bs_good_sub(tys, m.heap, allc, allc.take(e.na), rel.good, λ cl mc => allc.mem_take(cl, e.na, mc)));
+        λ cl mc => (rel.args(cl, j(targs, λ z _ => Mem(cl, z), mc))).left);
     let rc: ReadsLower(tys, strs, inj, m.heap, cur, m.env.args.map(λ (cl: Cell(tys)) => cl.v), c.locals) =
         j(targs, λ z _ => ReadsLower(tys, strs, inj, m.heap, cur, z.map(λ (cl: Cell(tys)) => cl.v), c.locals), rc0);
     have mems: ((x: Typed) → Mem(x, vals ++ cur) → SlotAt(e, next, x)) = λ x mx => match vals.mem_append(cur, x, mx) {
@@ -2600,10 +2544,8 @@ theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
     let stg = st.ret(tail, vals, cur, e, next, rp0.code, rp0.leaf, bs_leave_ok(tail, lo, hi, lv, e, av, next, hn), mems, c,
         bs_some_is(read_values(vals, c.locals), values_lower(tys, strs, inj, m.heap, Sig::returned(tys, sig, cs.map(λ (cl: Cell(tys)) => cl.v))), rv.reads, rv.some),
         bs_some_is(read_values(cur, c.locals), values_lower(tys, strs, inj, m.heap, m.env.args.map(λ (cl: Cell(tys)) => cl.v)), rc.reads, rc.some));
-    have answer: (level2::Answer(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io) = a) =
-        bs_done_inj(tys, level2::Answer(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io), a, ran);
-    have vs_eq: (cs.map(λ (cl: Cell(tys)) => cl.v) = rs.map(λ x => (REnv::get(tys, m.env, x)).v)) = List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v);
-    let core = bs_ret_end(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, rs, frames, e, next, rp0.code, inj, m, c, rel, ash, rsat, fb, vals, cur, ss, rp0.codes, go, rv, rc, stg);
+    have answer: (level2::Answer(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io) = a) = done.right;
+    let core = bs_ret_end(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, rs, frames, e, next, rp0.code, inj, m, c, rel, ash, rsat, fb, vals, cur, ss, rp0.codes, go, lr, rv, rc, stg);
     let ea: (level2::Answer(cs.map(λ (cl: Cell(tys)) => cl.v), m.heap, m.io) = a) = trans(cong_fn(λ (z: List<level2::Value(tys)>) => level2::Answer(z, m.heap, m.io), vs_eq), answer);
     j(sym(rp0.is_out), λ o _ => RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Ret(rs), frames), inj, m, c, next, o, a, fb),
         j(ea, λ z _ => RetGoal(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, reach_exits(Ret(rs), frames), inj, m, c, next, BOut(rp0.code, next + 1, frames), z, fb), core))
@@ -2638,36 +2580,6 @@ theorem bs_value_read_of_get(tys: Nat → Type, strs: Strs(tys), h: level2::Heap
             })(g2),
         })(g),
     })(hg)
-}
-
-record ReferGet(tys: Nat → Type, strs: Strs(tys), h: level2::Heap(tys), r: level2::Ref, d: Dyn(tys)) {
-    o: Obj(tys),
-    obj: level2::Heap::obj(tys, h, r.b) = Some(o),
-    holes: o.holes = Nil,
-    fit: Sel::fit(tys, strs, r.sels, o.val) = True,
-    val: Sel::read_at(tys, strs, r.sels, o.val) = d,
-}
-
-theorem bs_refer_get(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    r: level2::Ref, d: Dyn(tys), g: Value::get(tys, strs, h, Refer(r), Nil) = Some(d)): ReferGet(tys, strs, h, r, d)
-{
-    (match level2::Heap::obj(tys, h, r.b) as λ ob => (level2::Heap::obj(tys, h, r.b) = ob) →
-            (match (match ob { Some(o) => Obj::read(tys, strs, h, h.len(), o), None => None }) { Some(d0) => Sel::get(tys, strs, r.sels ++ Nil, d0), None => None }) = Some(d) →
-            ReferGet(tys, strs, h, r, d) {
-        None => λ _ no => absurd(no),
-        Some(o) => λ ho g2 => {
-            let nh: (o.holes = Nil) = ((hi.left)(r.b, o, ho)).left;
-            let rd: (Obj::read(tys, strs, h, h.len(), o) = Some(o.val)) = read_no_holes(tys, strs, h, h.len(), o, nh);
-            let g3: (Sel::get(tys, strs, r.sels ++ Nil, o.val) = Some(d)) =
-                j(rd, λ od _ => (match od { Some(d0) => Sel::get(tys, strs, r.sels ++ Nil, d0), None => None }) = Some(d), g2);
-            let g4: (Sel::get(tys, strs, r.sels, o.val) = Some(d)) = j(r.sels.append_nil(), λ q _ => Sel::get(tys, strs, q, o.val) = Some(d), g3);
-            (match Sel::fit(tys, strs, r.sels, o.val) as λ b => (Sel::fit(tys, strs, r.sels, o.val) = b) →
-                    (match b { True => Some(Sel::read_at(tys, strs, r.sels, o.val)), False => None }) = Some(d) → ReferGet(tys, strs, h, r, d) {
-                True => λ hf e => ReferGet(o := o, obj := ho, holes := nh, fit := hf, val := Option::some_inj(Sel::read_at(tys, strs, r.sels, o.val), d, e)),
-                False => λ _ no => absurd(no),
-            })(refl, g4)
-        },
-    })(refl, g)
 }
 
 // A referring cell's slot is not a word's.
@@ -2726,7 +2638,7 @@ theorem bs_pass_one(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
 theorem bs_drop_one<A>(x: A, xs: List<A>): (Cons(x, xs)).drop(1) = xs { List::drop_zero(xs) }
 
 theorem bs_pass_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → (ps: List<Param>) → (vs: List<level2::Value(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) →
+    l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → (ps: List<Param>) → (vs: List<level2::Value(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsLive(tys, h, cs) →
     PSlot::codes(ss) = ps.map(λ (p: Param) => p.code) → ps.all_bit(λ (p: Param) => p.placed()) = True → Cell::pass_all(tys, strs, h, ps, cs) = Some(vs) →
     vs = cs.map(λ (cl: Cell(tys)) => cl.v)
 {
@@ -2744,7 +2656,7 @@ theorem bs_pass_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
                         Some(v) => match h2: Cell::pass_all(tys, strs, h, (Cons(p, pr)).drop(1), cr) {
                             None => absurd(g),
                             Some(vr) => {
-                                let si = hs.left((gd(c, Inl(refl))).left);
+                                let si = hs.left(slot_live_of(tys, h, s, c, gd(c, Inl(refl))));
                                 let e1 = bs_pass_one(tys, strs, inj, h, hb, hi, l, p, c, s, si, parts.left, pls.left, v, h1);
                                 let e2 = bs_pass_all(tys, strs, inj, h, hb, hi, l, sr, cr, pr, vr, hs.right, λ c2 m => gd(c2, Inr(m)), parts.right, pls.right, j(bs_drop_one(p, pr), λ z _ => Cell::pass_all(tys, strs, h, z, cr) = Some(vr), h2));
                                 trans(sym(Option::some_inj(Cons(v, vr), vs, g)), eq2(λ (x: level2::Value(tys)) (xs: List<level2::Value(tys)>) => Cons(x, xs), e1, e2))
@@ -2811,12 +2723,12 @@ record ArgRefer(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2:
 }
 
 theorem bs_arg_refer(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsGood(tys, h, cs), i: Nat, r: level2::Ref,
+    l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsLive(tys, h, cs), i: Nat, r: level2::Ref,
     e: (cs.map(λ (cl: Cell(tys)) => cl.v)).nth(i) = Some(Refer(r))): ArgRefer(tys, strs, inj, h, r)
 {
     let x = bs_nth_map_inv(cs, λ (cl: Cell(tys)) => cl.v, i, Refer(r), e);
     let sl = bs_cells_nth(tys, strs, inj, h, l, ss, cs, hs, i, x.witness, x.proof.left);
-    let si = sl.proof((gd(x.witness, List::nth_mem(cs, i, x.witness, x.proof.left))).left);
+    let si = sl.proof(slot_live_of(tys, h, sl.witness, x.witness, gd(x.witness, List::nth_mem(cs, i, x.witness, x.proof.left))));
     let got = map_some(Value::get(tys, strs, h, x.witness.v, Nil), λ (d: Dyn(tys)) => d.code, sl.witness.code, si.coded);
     let g2: (Value::get(tys, strs, h, Refer(r), Nil) = Some(got.witness)) = j(x.proof.right, λ z _ => Value::get(tys, strs, h, z, Nil) = Some(got.witness), got.proof.left);
     ArgRefer(d := got.witness, rg := bs_refer_get(tys, strs, inj, h, hb, hi, r, got.witness, g2))
@@ -2825,7 +2737,7 @@ theorem bs_arg_refer(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: le
 theorem bs_obj_bare(tys: Nat → Type, o: Obj(tys), nh: o.holes = Nil): o = Obj(o.val, Nil) { cong_fn(λ (z: List<HoleAt>) => Obj(o.val, z), nh) }
 
 theorem bs_args_fit(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsGood(tys, h, cs)): ArgsFit(tys, strs, h, cs.map(λ (cl: Cell(tys)) => cl.v))
+    l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsLive(tys, h, cs)): ArgsFit(tys, strs, h, cs.map(λ (cl: Cell(tys)) => cl.v))
 {
     λ i r e => {
         let ar = bs_arg_refer(tys, strs, inj, h, hb, hi, l, ss, cs, hs, gd, i, r, e);
@@ -2834,7 +2746,7 @@ theorem bs_args_fit(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
 }
 
 theorem bs_writes_lent(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    blocks: Blocks, act: Act, wr: ActWrites(tys, inj, blocks, act, h), l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsGood(tys, h, cs),
+    blocks: Blocks, act: Act, wr: ActWrites(tys, inj, blocks, act, h), l: Locals, ss: List<PSlot>, cs: List<Cell(tys)>, hs: SlotsHold(tys, strs, inj, h, ss, cs, l), gd: CellsLive(tys, h, cs),
     ps: List<Param>, may: (Value::lent(tys, ps, cs.map(λ (cl: Cell(tys)) => cl.v))).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True):
     WritesLent(tys, inj, blocks, ps, cs.map(λ (cl: Cell(tys)) => cl.v))
 {
@@ -2848,7 +2760,7 @@ theorem bs_writes_lent(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: 
 theorem bs_same_of(a, b: Shape, e: a = b): a.same(b) = True { j(e, λ c _ => a.same(c) = True, Shape::same_self(a)) }
 
 theorem bs_read_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l: Locals, ss: List<PSlot>): (cs: List<Cell(tys)>) → (ps: List<Param>) →
-    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) → PSlot::codes(ss) = ps.map(λ (p: Param) => p.code) →
+    SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsLive(tys, h, cs) → PSlot::codes(ss) = ps.map(λ (p: Param) => p.code) →
     Exists<List<Dyn(tys)>>(λ ds => Value::ReadAll(tys, strs, h, h.len(), cs.map(λ (cl: Cell(tys)) => cl.v), ds) ∧ Dyn::Coded(tys, ds, ps))
 {
     match ss {
@@ -2862,7 +2774,7 @@ theorem bs_read_all(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: lev
                 Nil => λ _ _ no => absurd(no),
                 Cons(p, pr) => λ hs gd ce => {
                     let parts = bs_cons_inj(s.code, p.code, PSlot::codes(sr), pr.map(λ (q: Param) => q.code), ce);
-                    let si = hs.left((gd(c, Inl(refl))).left);
+                    let si = hs.left(slot_live_of(tys, h, s, c, gd(c, Inl(refl))));
                     let got = map_some(Value::get(tys, strs, h, c.v, Nil), λ (d: Dyn(tys)) => d.code, s.code, si.coded);
                     let ih = bs_read_all(tys, strs, inj, h, l, sr, cr, pr, hs.right, λ c2 m => gd(c2, Inr(m)), parts.right);
                     let same: (got.witness.code.same(p.code) = True) = bs_same_of(got.witness.code, p.code, trans(got.proof.right, parts.left));
@@ -2909,6 +2821,7 @@ record JumpRan(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Call
     vs: List<level2::Value(tys)>,
     passed: Cell::pass_all(tys, strs, m.heap, (fns(me)).sig.params, xs.map(λ x => REnv::get(tys, m.env, x))) = Some(vs),
     may: (Value::lent(tys, (fns(me)).sig.params, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True,
+    live: Value::all_live(tys, m.heap, vs) = True,
     a1: level2::Answer(tys),
     called: call(me, vs, m.heap, m.io) = level2::Done(a1),
     answer: a = level2::Answer(a1.results, a1.heap, a1.io),
@@ -2925,22 +2838,30 @@ theorem bs_jump_ran(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
         Going(io2) => level2::Going(io2),
         Stuck => level2::Stuck,
     };
+    let O = Option<List<level2::Value(tys)>>;
     (match Cell::pass_all(tys, strs, m.heap, ps, cs) as λ o => (Cell::pass_all(tys, strs, m.heap, ps, cs) = o) →
-            (match (match o as λ _ => Option<List<level2::Value(tys)>> { None => None, Some(vs) => match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => Option<List<level2::Value(tys)>> { True => Some(vs), False => None } })
+            (match (match o as λ _ => O { None => None, Some(vs) => match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+                    True => match Value::all_live(tys, m.heap, vs) as λ _ => O { True => Some(vs), False => None }, False => None } })
                 as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs) => k(vs) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
         None => λ _ no => absurd(no),
         Some(vs) => λ hp => (match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b =>
                 ((Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = b) →
-                (match (match b as λ _ => Option<List<level2::Value(tys)>> { True => Some(vs), False => None }) as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                (match (match b as λ _ => O { True => match Value::all_live(tys, m.heap, vs) as λ _ => O { True => Some(vs), False => None }, False => None })
+                    as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
             False => λ _ no => absurd(no),
-            True => λ hm g => (match call(me, vs, m.heap, m.io) as λ r => (call(me, vs, m.heap, m.io) = r) →
-                    (match r as λ _ => level2::Ran(tys) { Done(a1) => place_ret0(tys, a1.results, Mach(a1.heap, m.env, a1.io)), Exited(st, io2) => level2::Exited(st, io2), Going(io2) => level2::Going(io2), Stuck => level2::Stuck })
-                        = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
-                Done(a1) => λ hc g2 => JumpRan(vs := vs, passed := hp, may := hm, a1 := a1, called := hc, answer := sym(bs_done_inj(tys, level2::Answer(a1.results, a1.heap, a1.io), a, g2))),
-                Exited(_, _) => λ _ no => absurd(no),
-                Going(_) => λ _ no => absurd(no),
-                Stuck => λ _ no => absurd(no),
-            })(refl, g),
+            True => λ hm g0 => (match Value::all_live(tys, m.heap, vs) as λ b2 => (Value::all_live(tys, m.heap, vs) = b2) →
+                    (match (match b2 as λ _ => O { True => Some(vs), False => None }) as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) →
+                    JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                False => λ _ no => absurd(no),
+                True => λ hl g => (match call(me, vs, m.heap, m.io) as λ r => (call(me, vs, m.heap, m.io) = r) →
+                        (match r as λ _ => level2::Ran(tys) { Done(a1) => place_ret0(tys, a1.results, Mach(a1.heap, m.env, a1.io)), Exited(st, io2) => level2::Exited(st, io2), Going(io2) => level2::Going(io2), Stuck => level2::Stuck })
+                            = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                    Done(a1) => λ hc g2 => JumpRan(vs := vs, passed := hp, may := hm, live := hl, a1 := a1, called := hc, answer := sym((Run::answer_done(tys, a1.results, a1.heap, a1.io, a, g2)).right)),
+                    Exited(_, _) => λ _ no => absurd(no),
+                    Going(_) => λ _ no => absurd(no),
+                    Stuck => λ _ no => absurd(no),
+                })(refl, g),
+            })(refl, g0),
         })(refl),
     })(refl, ran)
 }
@@ -2985,9 +2906,9 @@ theorem bs_jump_end(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
             let p = ex.proof;
             let mem_eq = p.right.left;
             let io_eq = p.right.right.left;
-            let je: JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, m.heap, a, c2) = JumpEnd(
+            let je: JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2) = JumpEnd(
                 vs := jr.vs, hj := m.heap, ioj := m.io, a1 := jr.a1, called := jr.called, answer := jr.answer, inj2 := inj,
-                evolves := evolves_refl(tys, strs, inj, m.heap),
+                evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap), act_writes := rel.writes,
                 injects := j(sym(mem_eq), λ z _ => HeapInjects(tys, strs, inj, m.heap, z), rel.injects),
                 io := trans(io_eq, rel.io), fits := fits, writes := writes, ds := ds, read_all := read_all, coded := coded,
                 out := bs_jump_out(tys, strs, tail, inj, m.heap, jr.vs, c.locals, c2.locals, vals, rv, p.right.right.right));
@@ -3020,15 +2941,17 @@ theorem bs_case_jump(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     have pse: (ps = sig.params) = cong_fn(λ (z: Sig) => z.params, msig);
     have codes: (PSlot::codes(ss) = ps.map(λ (p: Param) => p.code)) = trans(jp.codes, cong_fn(λ (z: List<Param>) => z.map(λ (p: Param) => p.code), sym(pse)));
     have pl: (ps.all_bit(λ (p: Param) => p.placed()) = True) = j(sym(pse), λ z _ => z.all_bit(λ (p: Param) => p.placed()) = True, placed);
-    have vs_eq: (jr.vs = cs.map(λ (cl: Cell(tys)) => cl.v)) = bs_pass_all(tys, strs, inj, m.heap, c.memory, rel.injects, c.locals, ss, cs, ps, jr.vs, go.holds, go.good, codes, pl, jr.passed);
-    let rv0 = bs_reads_lower(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, go.good);
+    // Level 2 lends only live values: every cell passed is live.
+    have lj: CellsLive(tys, m.heap, cs) = pass_all_live(tys, strs, m.heap, cs, ps, jr.vs, jr.passed, jr.live);
+    have vs_eq: (jr.vs = cs.map(λ (cl: Cell(tys)) => cl.v)) = bs_pass_all(tys, strs, inj, m.heap, c.memory, rel.injects, c.locals, ss, cs, ps, jr.vs, go.holds, lj, codes, pl, jr.passed);
+    let rv0 = bs_reads_lower(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, lj);
     let rv: ReadsLower(tys, strs, inj, m.heap, vals, jr.vs, c.locals) = j(sym(vs_eq), λ z _ => ReadsLower(tys, strs, inj, m.heap, vals, z, c.locals), rv0);
-    let rall = bs_read_all(tys, strs, inj, m.heap, c.locals, ss, cs, ps, go.holds, go.good, codes);
-    let fits: ArgsFit(tys, strs, m.heap, jr.vs) = j(sym(vs_eq), λ z _ => ArgsFit(tys, strs, m.heap, z), bs_args_fit(tys, strs, inj, m.heap, c.memory, rel.injects, c.locals, ss, cs, go.holds, go.good));
+    let rall = bs_read_all(tys, strs, inj, m.heap, c.locals, ss, cs, ps, go.holds, lj, codes);
+    let fits: ArgsFit(tys, strs, m.heap, jr.vs) = j(sym(vs_eq), λ z _ => ArgsFit(tys, strs, m.heap, z), bs_args_fit(tys, strs, inj, m.heap, c.memory, rel.injects, c.locals, ss, cs, go.holds, lj));
     let may2: ((Value::lent(tys, ps, cs.map(λ (cl: Cell(tys)) => cl.v))).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True) =
         j(vs_eq, λ z _ => (Value::lent(tys, ps, z)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True, jr.may);
     let writes: WritesLent(tys, inj, blocks, ps, jr.vs) = j(sym(vs_eq), λ z _ => WritesLent(tys, inj, blocks, ps, z),
-        bs_writes_lent(tys, strs, inj, m.heap, c.memory, rel.injects, blocks, act, rel.writes, c.locals, ss, cs, go.holds, go.good, ps, may2));
+        bs_writes_lent(tys, strs, inj, m.heap, c.memory, rel.injects, blocks, act, rel.writes, c.locals, ss, cs, go.holds, lj, ps, may2));
     let rd: ((read_values(vals, c.locals)).is_some() = True) = bs_some_is(read_values(vals, c.locals), values_lower(tys, strs, inj, m.heap, jr.vs), rv.reads, rv.some);
     let mems: ((x: Typed) → Mem(x, vals) → SlotAt(e, next, x)) = λ x mx => {
         let q = bs_slot_of_ids(ss, x, mx);
@@ -3108,82 +3031,6 @@ theorem bs_push_all_slot(env: PEnv, ss: List<PSlot>, P: PSlot → Type, a: (s: P
     }
 }
 
-// ---------------------------------------------------------------------------
-// A live slot has its code's count of ids
-
-theorem bs_code_len_word(tys: Nat → Type, strs: Strs(tys), c: Shape, sz: Nat, hz: c.word_size() = Some(sz)): code_len(tys, strs, c) = 1 {
-    j(sym(hz), λ z _ => (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }) = 1, refl)
-}
-
-theorem bs_code_len_laid(tys: Nat → Type, strs: Strs(tys), c: Shape, ly: Layout, hl: Shape::layout(tys, strs, c) = ly, some: (ly = LNone) → False):
-    code_len(tys, strs, c) = (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 })
-{
-    let nw = Shape::laid_no_word(tys, strs, c, ly, hl, some);
-    j(sym(nw), λ z _ => (match z { Some(_) => 1, None => match Shape::layout(tys, strs, c) { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 } }) =
-        (match ly { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }), cong_fn(λ (y: Layout) => match y { LSeq(_, _, _) => 2, LRecord(_) => 1, LNone => 0 }, hl))
-}
-
-theorem bs_lower_len(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    v: level2::Value(tys), code: Shape, coded: (Value::get(tys, strs, h, v, Nil)).map(λ (d: Dyn(tys)) => d.code) = Some(code),
-    w: List<x86_64_call_contract::Value>, low: value_lower(tys, strs, inj, h, v) = Some(w)): w.len() = code_len(tys, strs, code)
-{
-    let got = map_some(Value::get(tys, strs, h, v, Nil), λ (d: Dyn(tys)) => d.code, code, coded);
-    (match v as λ v0 => Value::get(tys, strs, h, v0, Nil) = Some(got.witness) → value_lower(tys, strs, inj, h, v0) = Some(w) → w.len() = code_len(tys, strs, code) {
-        Plain(d) => λ g2 lw => {
-            let dd: (d = got.witness) = Option::some_inj(d, got.witness, g2);
-            let dc: (d.code = code) = trans(cong_fn(λ (x: Dyn(tys)) => x.code, dd), got.proof.right);
-            (match d.code.word_size() as λ z => (d.code.word_size() = z) →
-                    (match z as λ _ => Option<List<x86_64_call_contract::Value>> { Some(_) => Some([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))]), None => None }) = Some(w) →
-                    w.len() = code_len(tys, strs, code) {
-                None => λ _ no => absurd(no),
-                Some(sz) => λ hz e => trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => z.len(), sym(Option::some_inj([x86_64_call_contract::Word(BitVec::ofNat(Dyn::index(tys, d)))], w, e))),
-                    sym(bs_code_len_word(tys, strs, code, sz, trans(cong_fn(λ (x: Shape) => x.word_size(), sym(dc)), hz)))),
-            })(refl, lw)
-        },
-        Refer(r) => λ g2 lw => {
-            let rg = bs_refer_get(tys, strs, inj, h, hb, hi, r, got.witness, g2);
-            let lw2: (Ref::lower(tys, strs, inj, r, Some(rg.o)) = Some(w)) = j(rg.obj, λ ob _ => Ref::lower(tys, strs, inj, r, ob) = Some(w), lw);
-            (match Sel::locate(tys, strs, rg.o.val, r.sels, 0) as λ lo => (Sel::locate(tys, strs, rg.o.val, r.sels, 0) = lo) →
-                    (match lo as λ _ => Option<List<x86_64_call_contract::Value>> { None => None, Some(at) => match Shape::layout(tys, strs, at.snd.code) {
-                        LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
-                        LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst))]),
-                        LNone => None,
-                    } }) = Some(w) → w.len() = code_len(tys, strs, code) {
-                None => λ _ no => absurd(no),
-                Some(at) => λ hl q => {
-                    let same: (at.snd = got.witness) = trans(locate_reads(tys, strs, r.sels, rg.o.val, 0, at, hl), rg.val);
-                    let code_eq: (at.snd.code = code) = trans(cong_fn(λ (x: Dyn(tys)) => x.code, same), got.proof.right);
-                    (match Shape::layout(tys, strs, at.snd.code) as λ ly => (Shape::layout(tys, strs, at.snd.code) = ly) →
-                            (match ly as λ _ => Option<List<x86_64_call_contract::Value>> {
-                                LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
-                                LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst))]),
-                                LNone => None,
-                            }) = Some(w) → w.len() = code_len(tys, strs, code) {
-                        LNone => λ _ no => absurd(no),
-                        LSeq(el, size, win) => λ hy e => {
-                            let hy2: (Shape::layout(tys, strs, code) = LSeq(el, size, win)) = trans(cong_fn(λ (x: Shape) => Shape::layout(tys, strs, x), sym(code_eq)), hy);
-                            trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => z.len(), sym(Option::some_inj([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst)),
-                                x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))], w, e))), sym(bs_code_len_laid(tys, strs, code, LSeq(el, size, win), hy2, λ no => absurd(no))))
-                        },
-                        LRecord(fs) => λ hy e => {
-                            let hy2: (Shape::layout(tys, strs, code) = LRecord(fs)) = trans(cong_fn(λ (x: Shape) => Shape::layout(tys, strs, x), sym(code_eq)), hy);
-                            trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => z.len(), sym(Option::some_inj([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj(r.b), at.fst))], w, e))),
-                                sym(bs_code_len_laid(tys, strs, code, LRecord(fs), hy2, λ no => absurd(no))))
-                        },
-                    })(refl, q)
-                },
-            })(refl, lw2)
-        },
-    })(got.proof.left, low)
-}
-
-theorem bs_slot_len(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    s: PSlot, c: Cell(tys), l: Locals, si: SlotIs(tys, strs, inj, h, s, c, l)): s.ids.len() = code_len(tys, strs, s.code)
-{
-    let w = bs_some_of(value_lower(tys, strs, inj, h, c.v), si.lowers);
-    trans(sym(bs_read_len(l, s.ids, w.witness, trans(si.reads, w.proof))), bs_lower_len(tys, strs, inj, h, hb, hi, c.v, s.code, si.coded, w.witness, w.proof))
-}
-
 theorem bs_read_split(l: Locals, a: List<Typed>): (b: List<Typed>) → (z: List<x86_64_call_contract::Value>) → read_values(a ++ b, l) = Some(z) →
     Exists<List<x86_64_call_contract::Value>>(λ x => Exists<List<x86_64_call_contract::Value>>(λ y => (read_values(a, l) = Some(x)) ∧ ((read_values(b, l) = Some(y)) ∧ (z = x ++ y))))
 {
@@ -3225,37 +3072,142 @@ theorem bs_append_cancel<A>(x: List<A>): (x2, y, y2: List<A>) → x.len() = x2.l
     }
 }
 
-theorem bs_holds_copied(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
-    l, l2: Locals, ss: List<PSlot>): (ts: List<PSlot>) → (cs: List<Cell(tys)>) → SlotsHold(tys, strs, inj, h, ss, cs, l) → CellsGood(tys, h, cs) →
-    PSlot::codes(ts) = PSlot::codes(ss) → Shaped(tys, strs, ts) → read_values(PSlot::ids_of(ts), l2) = read_values(PSlot::ids_of(ss), l) → SlotsHold(tys, strs, inj, h, ts, cs, l2)
+// A copy pairs ids of one kind: a word slot copied from is a word slot.
+fn bs_word_ids(ids: List<Typed>) → Option<Typed> { match ids { Cons(t, rest) => match rest { Nil => match t.kind { WordKind => Some(t), RefKind => None }, Cons(_, _) => None }, Nil => None } }
+
+theorem bs_map_is_some<A, B>(o: Option<A>, f: A → B): (o.map(f)).is_some() = o.is_some() { match o { None => refl, Some(_) => refl } }
+
+theorem bs_copies_split(zero: Nat, a: List<Typed>): (b, c, d: List<Typed>) → a.len() = c.len() → (copies(a ++ b, c ++ d, zero)).is_some() = True →
+    ((copies(a, c, zero)).is_some() = True) ∧ ((copies(b, d, zero)).is_some() = True)
+{
+    match a {
+        Nil => λ b c => match hc: c { Nil => λ d _ e => ⟨refl, e⟩, Cons(_, _) => λ d no => absurd(no) },
+        Cons(x, ar) => λ b c => match hc: c {
+            Nil => λ d no => absurd(no),
+            Cons(y, cr) => λ d le e => (match ValueKind::same(x.kind, y.kind) as λ k =>
+                    (match k as λ _ => Option<List<Instr>> { False => None, True => copies(ar ++ b, cr ++ d, zero).map(λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest)) }).is_some() = True →
+                    ((match k as λ _ => Option<List<Instr>> { False => None, True => copies(ar, cr, zero).map(λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest)) }).is_some() = True) ∧
+                    ((copies(b, d, zero)).is_some() = True) {
+                False => λ no => absurd(no),
+                True => λ e2 => {
+                    let ih = bs_copies_split(zero, ar, b, cr, d, Nat::pred_eq(le),
+                        trans(sym(bs_map_is_some(copies(ar ++ b, cr ++ d, zero), λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest))), e2));
+                    ⟨trans(bs_map_is_some(copies(ar, cr, zero), λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest)), ih.left), ih.right⟩
+                },
+            })(e),
+        },
+    }
+}
+
+theorem bs_copies_word(zero: Nat, a: List<Typed>): (b: List<Typed>) → (copies(a, b, zero)).is_some() = True → (bs_word_ids(a)).is_some() = True → (bs_word_ids(b)).is_some() = True {
+    match a {
+        Nil => λ b _ no => absurd(no),
+        Cons(x, ar) => match ha: ar {
+            Cons(_, _) => λ b _ no => absurd(no),
+            Nil => λ b => match hb: b {
+                Nil => λ no _ => absurd(no),
+                Cons(y, br) => (match x.kind as λ kx =>
+                        (match ValueKind::same(kx, y.kind) as λ _ => Option<List<Instr>> {
+                            False => None, True => copies(Nil, br, zero).map(λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest)) }).is_some() = True →
+                        (match kx as λ _ => Option<Typed> { WordKind => Some(x), RefKind => None }).is_some() = True →
+                        (bs_word_ids(Cons(y, br))).is_some() = True {
+                    RefKind => λ _ no => absurd(no),
+                    WordKind => λ e1 _ => (match y.kind as λ ky =>
+                            (match ValueKind::same(WordKind, ky) as λ _ => Option<List<Instr>> {
+                                False => None, True => copies(Nil, br, zero).map(λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest)) }).is_some() = True →
+                            (match br as λ _ => Option<Typed> { Nil => match ky as λ _ => Option<Typed> { WordKind => Some(y), RefKind => None }, Cons(_, _) => None }).is_some() = True {
+                        RefKind => λ no => absurd(no),
+                        WordKind => λ e => (match br as λ b0 => (copies(Nil, b0, zero).map(λ (rest: List<Instr>) => Cons(copy_into(x, y, zero), rest))).is_some() = True →
+                                (match b0 as λ _ => Option<Typed> { Nil => Some(y), Cons(_, _) => None }).is_some() = True {
+                            Nil => λ _ => refl,
+                            Cons(_, _) => λ no => absurd(no),
+                        })(e),
+                    })(e1),
+                }),
+            },
+        },
+    }
+}
+
+// A slot copied from another, the same cell: live where the source is.
+theorem bs_live_copied(tys: Nat → Type, h: level2::Heap(tys), t, s: PSlot, c: Cell(tys), zero: Nat, cp: (copies(t.ids, s.ids, zero)).is_some() = True,
+    lv: slot_live(tys, h, t, c) = True): slot_live(tys, h, s, c) = True
+{
+    (match value_live(tys, h, c.v) as λ b => (b || t.word().is_some()) = True → (b || s.word().is_some()) = True {
+        True => λ _ => refl,
+        False => λ w => bs_copies_word(zero, t.ids, s.ids, cp, w),
+    })(lv)
+}
+
+// Fitting slots read together.
+theorem bs_reads_fit(tys: Nat → Type, strs: Strs(tys), l: Locals, ss: List<PSlot>): ((s: PSlot) → Mem(s, ss) → SlotFits(tys, strs, s, l)) →
+    (read_values(PSlot::ids_of(ss), l)).is_some() = True
 {
     match ss {
-        Nil => λ ts => match ht: ts { Nil => λ cs hs _ _ _ _ => hs, Cons(_, _) => λ cs _ _ no => absurd(no) },
+        Nil => λ _ => refl,
+        Cons(s, sr) => λ f => {
+            let a = bs_some_of(read_values(s.ids, l), (f(s, Inl(refl))).left);
+            let b = bs_some_of(read_values(PSlot::ids_of(sr), l), bs_reads_fit(tys, strs, l, sr, λ s2 m => f(s2, Inr(m))));
+            j(sym(bs_read_append(l, s.ids, PSlot::ids_of(sr), a.witness, b.witness, a.proof, b.proof)), λ o _ => o.is_some() = True, refl)
+        },
+    }
+}
+
+// Slots read together, each at its code's count: each fits.
+theorem bs_fit_of_reads(tys: Nat → Type, strs: Strs(tys), l: Locals, ts: List<PSlot>): (read_values(PSlot::ids_of(ts), l)).is_some() = True → Shaped(tys, strs, ts) →
+    SlotsFit(tys, strs, ts, l)
+{
+    match ts {
+        Nil => λ _ _ k s e => absurd(e),
+        Cons(t, tr) => λ rd sh => {
+            let w = bs_some_of(read_values(t.ids ++ PSlot::ids_of(tr), l), rd);
+            let sp = bs_read_split(l, t.ids, PSlot::ids_of(tr), w.witness, w.proof);
+            let p = sp.proof.proof;
+            let ft: SlotFits(tys, strs, t, l) = ⟨j(sym(p.left), λ o _ => o.is_some() = True, refl), sh(t, Inl(refl))⟩;
+            let ih = bs_fit_of_reads(tys, strs, l, tr, j(sym(p.right.left), λ o _ => o.is_some() = True, refl), λ s2 m => sh(s2, Inr(m)));
+            λ kk => (match kk as λ k2 => (s: PSlot) → (Cons(t, tr)).nth(k2) = Some(s) → SlotFits(tys, strs, s, l) {
+                Zero => λ s e => j(Option::some_inj(t, s, e), λ y _ => SlotFits(tys, strs, y, l), ft),
+                Succ(k1) => λ s e => ih(k1, s, e),
+            })
+        },
+    }
+}
+
+// Slots copied from fitting slots hold the same cells: a dead cell's copy
+// is a word slot only where its source is.
+theorem bs_holds_copied(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), l, l2: Locals, zero: Nat, ss: List<PSlot>): (ts: List<PSlot>) → (cs: List<Cell(tys)>) →
+    SlotsHold(tys, strs, inj, h, ss, cs, l) → ((s: PSlot) → Mem(s, ss) → SlotFits(tys, strs, s, l)) → PSlot::codes(ts) = PSlot::codes(ss) → Shaped(tys, strs, ts) →
+    (copies(PSlot::ids_of(ts), PSlot::ids_of(ss), zero)).is_some() = True → read_values(PSlot::ids_of(ts), l2) = read_values(PSlot::ids_of(ss), l) → SlotsHold(tys, strs, inj, h, ts, cs, l2)
+{
+    match ss {
+        Nil => λ ts => match ht: ts { Nil => λ cs hs _ _ _ _ _ => hs, Cons(_, _) => λ cs _ _ no => absurd(no) },
         Cons(s, sr) => λ ts => match ht: ts {
             Nil => λ cs _ _ no => absurd(no),
             Cons(t, tr) => λ cs => match hc: cs {
                 Nil => λ f => false_elim(f),
-                Cons(c, cr) => λ hs gd ce sh rd => {
+                Cons(c, cr) => λ hs fit ce sh cp rd => {
                     let parts = bs_cons_inj(t.code, s.code, PSlot::codes(tr), PSlot::codes(sr), ce);
-                    let si = hs.left((gd(c, Inl(refl))).left);
-                    let rest = bs_reads_lower(tys, strs, inj, h, l, sr, cr, hs.right, λ c2 m => gd(c2, Inr(m)));
-                    let wx = bs_some_of(value_lower(tys, strs, inj, h, c.v), si.lowers);
-                    let wy = bs_some_of(values_lower(tys, strs, inj, h, cr.map(λ (cl: Cell(tys)) => cl.v)), rest.some);
-                    let rx: (read_values(s.ids, l) = Some(wx.witness)) = trans(si.reads, wx.proof);
-                    let ry: (read_values(PSlot::ids_of(sr), l) = Some(wy.witness)) = trans(rest.reads, wy.proof);
+                    let fs = fit(s, Inl(refl));
+                    let wx = bs_some_of(read_values(s.ids, l), fs.left);
+                    let wy = bs_some_of(read_values(PSlot::ids_of(sr), l), bs_reads_fit(tys, strs, l, sr, λ s2 m => fit(s2, Inr(m))));
+                    let rx: (read_values(s.ids, l) = Some(wx.witness)) = wx.proof;
+                    let ry: (read_values(PSlot::ids_of(sr), l) = Some(wy.witness)) = wy.proof;
                     let whole: (read_values(t.ids ++ PSlot::ids_of(tr), l2) = Some(wx.witness ++ wy.witness)) = trans(rd, bs_read_append(l, s.ids, PSlot::ids_of(sr), wx.witness, wy.witness, rx, ry));
                     let sp = bs_read_split(l2, t.ids, PSlot::ids_of(tr), wx.witness ++ wy.witness, whole);
                     let x2 = sp.witness;
                     let y2 = sp.proof.witness;
                     let q = sp.proof.proof;
                     let tlen: (t.ids.len() = code_len(tys, strs, t.code)) = sh(t, Inl(refl));
-                    let slen: (s.ids.len() = code_len(tys, strs, s.code)) = bs_slot_len(tys, strs, inj, h, hb, hi, s, c, l, si);
-                    let lx: (x2.len() = wx.witness.len()) = trans(bs_read_len(l2, t.ids, x2, q.left), trans(tlen, trans(cong_fn(λ (z: Shape) => code_len(tys, strs, z), parts.left),
-                        trans(sym(slen), sym(bs_read_len(l, s.ids, wx.witness, rx))))));
+                    let ts_len: (t.ids.len() = s.ids.len()) = trans(tlen, trans(cong_fn(λ (z: Shape) => code_len(tys, strs, z), parts.left), sym(fs.right)));
+                    let lx: (x2.len() = wx.witness.len()) = trans(bs_read_len(l2, t.ids, x2, q.left), trans(ts_len, sym(bs_read_len(l, s.ids, wx.witness, rx))));
                     let can = bs_append_cancel(x2, wx.witness, y2, wy.witness, lx, sym(q.right.right));
-                    let st: SlotIs(tys, strs, inj, h, t, c, l2) = SlotIs(reads := trans(q.left, trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => Some(z), can.left), sym(wx.proof))),
-                        lowers := si.lowers, coded := trans(si.coded, cong_fn(λ (z: Shape) => Some(z), sym(parts.left))));
-                    ⟨λ _ => st, bs_holds_copied(tys, strs, inj, h, hb, hi, l, l2, sr, tr, cr, hs.right, λ c2 m => gd(c2, Inr(m)), parts.right, λ s2 m => sh(s2, Inr(m)),
+                    let cps = bs_copies_split(zero, t.ids, PSlot::ids_of(tr), s.ids, PSlot::ids_of(sr), ts_len, cp);
+                    let st: SlotHolds(tys, strs, inj, h, t, c, l2) = λ lv => {
+                        let si = hs.left(bs_live_copied(tys, h, t, s, c, zero, cps.left, lv));
+                        SlotIs(reads := trans(q.left, trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => Some(z), can.left), trans(sym(rx), si.reads))),
+                            lowers := si.lowers, coded := trans(si.coded, cong_fn(λ (z: Shape) => Some(z), sym(parts.left))))
+                    };
+                    ⟨st, bs_holds_copied(tys, strs, inj, h, l, l2, zero, sr, tr, cr, hs.right, λ s2 m => fit(s2, Inr(m)), parts.right, λ s2 m => sh(s2, Inr(m)), cps.right,
                         trans(q.right.left, trans(cong_fn(λ (z: List<x86_64_call_contract::Value>) => Some(z), can.right), sym(ry))))⟩
                 },
             },
@@ -3323,7 +3275,10 @@ theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
                 let go = bs_gets(tys, strs, inj, blocks, act, e, m, c, next, rel, os, ss, hs);
                 let cs = os.map(λ x => REnv::get(tys, m.env, x));
                 let si = bs_share_ids(tys, strs, outs, ts, sh.snd.snd, e, next, rel.below, so.side, sok);
-                let rl = bs_reads_lower(tys, strs, inj, m.heap, c.locals, ss, cs, go.holds, go.good);
+                // The sources fit, as every slot does: they read (a dead cell's slot too).
+                have fits_ss: ((s: PSlot) → Mem(s, ss) → SlotFits(tys, strs, s, c.locals)) = λ s ms => { let k = go.slots(s, ms); rel.fits(k.witness, s, k.proof) };
+                have rdss: ((read_values(PSlot::ids_of(ss), c.locals)).is_some() = True) = bs_reads_fit(tys, strs, c.locals, ss, fits_ss);
+                have cp: ((copies(PSlot::ids_of(ts), PSlot::ids_of(ss), next)).is_some() = True) = cong_fn(λ (o: Option<List<Instr>>) => o.is_some(), so.copied);
                 // A source's slot is the environment's: below `next`, apart from the outputs.
                 have src: ((t: Typed) → Mem(t, PSlot::ids_of(ss)) → SlotAt(e, next, t)) = λ t mt => {
                     let q = bs_slot_of_ids(ss, t, mt);
@@ -3339,14 +3294,14 @@ theorem bs_case_share(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
                             j(sym(w.proof.right), λ z _ => Mem(z, nids(PSlot::ids_of(ts))), bs_mem_nids(PSlot::ids_of(ts), d, md)))
                     },
                     λ d md => si.not_zero(d.id, bs_mem_nids(PSlot::ids_of(ts), d, md)),
-                    λ t mt eq => { let q = (src(t, mt)).left; omega(q, eq) },
-                    bs_some_is(read_values(PSlot::ids_of(ss), c.locals), values_lower(tys, strs, inj, m.heap, cs.map(λ (cl: Cell(tys)) => cl.v)), rl.reads, rl.some));
+                    λ t mt eq => { let q = (src(t, mt)).left; omega(q, eq) }, rdss);
                 let c2 = Config(lc.l2, c.memory, c.io);
                 let ye: YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, Cons(JShare(env, Some(ts)), outer), sh.snd.snd, a, c2) = YieldEnd(
-                    cs := cs, mend := m, ran := trans(fr(cs, m), ran), inj2 := inj, evolves := evolves_refl(tys, strs, inj, m.heap), injects := rel.injects, io := rel.io,
-                    writes := rel.writes, outs := ts, shared := refl,
-                    holds := bs_holds_copied(tys, strs, inj, m.heap, c.memory, rel.injects, c.locals, lc.l2, ss, ts, cs, go.holds, go.good, so.codes, si.shaped, lc.reads),
-                    good := go.good,
+                    cs := cs, mend := m, ran := trans(fr(cs, m), ran), inj2 := inj, evolves := evolves_refl(tys, strs, inj, m.heap), stays := stays_refl(tys, act.h0, m.heap),
+                    injects := rel.injects, io := rel.io, writes := rel.writes, outs := ts, shared := refl,
+                    holds := bs_holds_copied(tys, strs, inj, m.heap, c.locals, lc.l2, next, ss, ts, cs, go.holds, fits_ss, so.codes, si.shaped, cp, lc.reads),
+                    good := go.good, owners := λ cl mc => rel.owners(cl, go.mem(cl, mc)),
+                    fits := bs_fit_of_reads(tys, strs, lc.l2, ts, j(sym(lc.reads), λ o _ => o.is_some() = True, rdss), si.shaped),
                     below := λ k s gk t mt => (si.below(t.id, bs_mem_nids(PSlot::ids_of(ts), t, bs_ids_of_mem(ts, s, List::nth_mem(ts, k, s, gk), t, mt)))).right,
                     agree := λ t lt nm => lc.kept(t, nm, λ eq => { omega(lt, eq) }));
                 let run_eq: (bytes_level::Body::run(leaf(zero_for(PSlot::ids_of(ts), next) ++ so.is), blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) =
@@ -3374,7 +3329,7 @@ theorem bs_end_reframe(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, ca
         Inr(o) => match o {
             Inl(r) => Inr(Inl(r)),
             Inr(ye) => Inr(Inr(YieldEnd(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, injects := ye.injects, io := ye.io, writes := ye.writes,
-                outs := ye.outs, shared := eq(ye.outs, ye.shared), holds := ye.holds, good := ye.good,
+                outs := ye.outs, shared := eq(ye.outs, ye.shared), holds := ye.holds, good := ye.good, stays := ye.stays, owners := ye.owners, fits := ye.fits,
                 below := λ k s g t m => { let q = ye.below(k, s, g, t, m); omega(q, le) }, agree := ye.agree))),
         },
     }
@@ -3418,7 +3373,13 @@ theorem bs_case_copy(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
                     below := λ k s gk => bs_push_all_slot(env, ss, λ s2 => (t: Typed) → Mem(t, s2.ids) → t.id < next,
                         λ s2 m3 t mt => { let q = bs_vars_of(env, λ s3 => (t3: Typed) → Mem(t3, s3.ids) → t3.id < nenv, er.below, s2, m3, t, mt); omega(q, ne) },
                         λ s2 m3 t mt => { let k2 = ss_in(s2, m3); rel.below(k2.witness, s2, k2.proof, t, mt) }, k, s, gk),
-                    good := j(sym(bs_renv_cells(tys, en, cs)), λ z _ => CellsGood(tys, m.heap, z), bs_good_append(tys, m.heap, en.args ++ en.locs.rev(), cs, er.good, go.good)));
+                    good := j(sym(bs_renv_cells(tys, en, cs)), λ z _ => CellsGood(tys, m.heap, z), bs_good_append(tys, m.heap, en.args ++ en.locs.rev(), cs, er.good, go.good)),
+                    base := rel.base,
+                    args := j(sym(bs_renv_push_all_args(tys, cs, en)), λ z _ => ArgsOld(tys, act.h0, m.heap, z), er.args),
+                    owners := j(sym(bs_renv_cells(tys, en, cs)), λ z _ => OwnersNew(tys, act.h0, z),
+                        owners_new_append(tys, act.h0, en.args ++ en.locs.rev(), cs, er.owners, λ cl mc => rel.owners(cl, go.mem(cl, mc)))),
+                    fits := j(sym(bs_penv_push_all(ss, env)), λ z _ => SlotsFit(tys, strs, z, c.locals), fit_append(tys, strs, c.locals, env.vars, ss, er.fits,
+                        λ k s gk => { let k2 = ss_in(s, List::nth_mem(ss, k, s, gk)); rel.fits(k2.witness, s, k2.proof) })));
                 let av2: EnvAvoids(e2, lo, hi) = λ k s gk => bs_push_all_slot(env, ss, λ s2 => (t: Typed) → Mem(t, s2.ids) → (t.id < lo) ∨ (hi <= t.id),
                     bs_vars_of(env, λ s3 => (t3: Typed) → Mem(t3, s3.ids) → (t3.id < lo) ∨ (hi <= t3.id), p.right.right.right.left),
                     λ s2 m3 t mt => { let k2 = ss_in(s2, m3); av(k2.witness, s2, k2.proof, t, mt) }, k, s, gk);
@@ -3489,11 +3450,11 @@ theorem bs_case_do(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim: 
                         let g0 = stp.grows;
                         let ih2 = ih(rest, frames, o.env, o.next, r, hr, inj2, m2, c2, stp.rel, omega(hn, g0), bs_avoids_from(e, lo, hi, next, av, hn, o.env, po.from),
                             bs_shares_from(tys, strs, frames, e, e, next, o.env, o.next, sok, sok, λ k2 s2 gk t mt => match po.from(k2, s2, gk, t, mt) { Inl(i) => Inl(i), Inr(ge) => Inr(Inr(ge)) }, g0),
-                            bs_shape_place(tys, cx, sig, s, e, ash, next, o, hp), fsh, y, yld, bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj2, m2.heap, stp.evolves, c.locals, c2.locals, next, o.next, stp.agree, g0, frames, yld, fr),
+                            bs_shape_place(tys, cx, sig, s, e, ash, next, o, hp), fsh, y, yld, bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj2, m2.heap, stp.evolves, stp.stays, c.locals, c2.locals, next, o.next, stp.agree, g0, frames, yld, fr),
                             rsat, fsat, a, ran2, fb, il);
                         Exists(ih2.witness, ⟨trans(cong_fn(λ (z: x86_64_call_contract::Ran<Config>) => z.then(λ (mid: Config) => bytes_level::Body::run(r.code, blocks, calls, fb, mid)), q.left), ih2.proof.left),
                             bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Do(s, rest), frames), reach_exits(rest, frames), inj, inj2, m.heap, m2.heap,
-                                c.locals, c2.locals, next, o.next, r.frames, r.next, a, ih2.witness, ih2.proof.right, stp.evolves, stp.agree, g0, λ e3 => e3)⟩)
+                                c.locals, c2.locals, next, o.next, r.frames, r.next, a, ih2.witness, ih2.proof.right, stp.evolves, stp.stays, stp.agree, g0, λ e3 => e3)⟩)
                     },
                 };
                 j(Option::some_inj(BOut(bytes_level::Seq(o.code, r.code), r.next, r.frames), out, g),
@@ -3564,13 +3525,14 @@ theorem bs_branch_run(blocks: Blocks, calls: Calls(), fb, next: Nat, is: List<In
 theorem bs_rel_mono(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, n, n2: Nat,
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, n), le: n <= n2): StageRel(tys, strs, inj, blocks, act, e, m, c, n2)
 {
-    StageRel(injects := rel.injects, na := rel.na, holds := rel.holds, io := rel.io, writes := rel.writes, below := bs_below_mono(e, n, n2, rel.below, le), good := rel.good)
+    StageRel(injects := rel.injects, na := rel.na, holds := rel.holds, io := rel.io, writes := rel.writes, below := bs_below_mono(e, n, n2, rel.below, le), good := rel.good,
+        base := rel.base, args := rel.args, owners := rel.owners, fits := rel.fits)
 }
 
 theorem bs_envrel_of(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, n: Nat,
-    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, n)): EnvRel(tys, strs, inj, m.heap, e, m.env, c.locals, n)
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, n)): EnvRel(tys, strs, inj, m.heap, e, m.env, c.locals, n, act.h0)
 {
-    EnvRel(na := rel.na, holds := rel.holds, below := rel.below, good := rel.good)
+    EnvRel(na := rel.na, holds := rel.holds, below := rel.below, good := rel.good, args := rel.args, owners := rel.owners, fits := rel.fits)
 }
 
 theorem bs_bool_yes(a, b, r, f: Bool, h: (a || (r || f)) = True): ((a || b || r) || f) = True {
@@ -3660,9 +3622,9 @@ theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
     let le0: (next <= nx) = omega(le_nx);
     let eb: e.Below(next + 1) = rel1.below;
     let sF: SharesOk(tys, strs, F, e, nx) = bs_shares_step(tys, strs, next + 1, nx, le_nx, frames, F, e, next, stepF, sok, bs_le_succ(next), eb);
-    let frF = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj, m.heap, evolves_refl(tys, strs, inj, m.heap), c.locals, c1.locals, next, nx, ag1, le0, F, yld,
+    let frF = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj, m.heap, evolves_refl(tys, strs, inj, m.heap), stays_refl(tys, act.h0, m.heap), c.locals, c1.locals, next, nx, ag1, le0, F, yld,
         bs_framesrel_step(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c.locals, next, y, next + 1, nx, frames, F, yld, stepF, fr));
-    let envr = bs_envrel_move(tys, strs, inj, m.heap, inj, m.heap, evolves_refl(tys, strs, inj, m.heap), c.locals, c1.locals, e, m.env, next, ag1,
+    let envr = bs_envrel_move(tys, strs, inj, m.heap, inj, m.heap, evolves_refl(tys, strs, inj, m.heap), c.locals, c1.locals, e, m.env, next, act.h0, stays_refl(tys, act.h0, m.heap), ag1,
         bs_envrel_of(tys, strs, inj, blocks, act, e, m, c, next, rel));
     let frA: FramesRel(tys, strs, fns, call, act, me, lo, hi, inj, m.heap, c1.locals, nx, y, Cons(JCopy(rest, e), F), after) =
         Exists(m.env, Exists(yld, Exists(next, ⟨λ cs m2 => refl, ⟨envr, ⟨le0, ⟨av, frF⟩⟩⟩⟩)));
@@ -3670,7 +3632,7 @@ theorem bs_copy_arm(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
         ⟨sF, ⟨sF, bs_below_mono(e, next + 1, nx, eb, le_nx)⟩⟩, ash, ⟨ash, bs_fshape_step(tys, strs, sig, next + 1, nx, frames, F, stepF, fsh)⟩, y, after, frA, rsat_arm,
         ⟨rsat_rest, bs_framessat_step(tys, strs, rp, next + 1, nx, frames, F, stepF, fsat)⟩, a, arm_ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, reach_exits(arm, Cons(JCopy(rest, e), F)), inj, inj, m.heap, m.heap, c.locals, c1.locals,
-        next, nx, ox.frames, ox.next, a, res.witness, res.proof.right, evolves_refl(tys, strs, inj, m.heap), ag1, le0, ex_ok);
+        next, nx, ox.frames, ox.next, a, res.witness, res.proof.right, evolves_refl(tys, strs, inj, m.heap), stays_refl(tys, act.h0, m.heap), ag1, le0, ex_ok);
     Exists(res.witness, ⟨res.proof.left, bs_end_reframe(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, ex, inj, m.heap, c.locals, next, ox.frames, fo2, ox.next, no2, a,
         res.witness, pe, fo_ok, no_le)⟩)
 }
@@ -3795,11 +3757,14 @@ record ShArm(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act, after
     ran: after(cs, mend) = level2::Done(a),
     inj2: Nat → Nat,
     evolves: HeapEvolves(tys, strs, inj, h0, inj2, mend.heap),
+    stays: Stays(tys, act.h0, h0, mend.heap),
     injects: HeapInjects(tys, strs, inj2, mend.heap, c2.memory),
     io: c2.io = mend.io,
     writes: ActWrites(tys, inj2, blocks, act, mend.heap),
     holds: SlotsHold(tys, strs, inj2, mend.heap, outs, cs, c2.locals),
     good: CellsGood(tys, mend.heap, cs),
+    owners: OwnersNew(tys, act.h0, cs),
+    fits: SlotsFit(tys, strs, outs, c2.locals),
     agree: Locals::Agree(l0, c2.locals, next),
 }
 
@@ -3809,8 +3774,9 @@ theorem bs_sharm_of(tys: Nat → Type, strs: Strs(tys), blocks: Blocks, act: Act
     ShArm(tys, strs, blocks, act, after, inj, h0, l0, next, outs, a, c2)
 {
     let same: (ye.outs = outs) = fo_outs(ye.outs, ye.shared);
-    ShArm(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, injects := ye.injects, io := ye.io, writes := ye.writes,
-        holds := j(same, λ z _ => SlotsHold(tys, strs, ye.inj2, ye.mend.heap, z, ye.cs, c2.locals), ye.holds), good := ye.good,
+    ShArm(cs := ye.cs, mend := ye.mend, ran := ye.ran, inj2 := ye.inj2, evolves := ye.evolves, stays := ye.stays, injects := ye.injects, io := ye.io, writes := ye.writes,
+        holds := j(same, λ z _ => SlotsHold(tys, strs, ye.inj2, ye.mend.heap, z, ye.cs, c2.locals), ye.holds), good := ye.good, owners := ye.owners,
+        fits := j(same, λ z _ => SlotsFit(tys, strs, z, c2.locals), ye.fits),
         agree := λ t lt => trans(ye.agree(t, omega(lt, le), λ mt => {
                 let mt2: Mem(t.id, nids(PSlot::ids_of(outs))) = j(same, λ z _ => Mem(t.id, nids(PSlot::ids_of(z))), mt);
                 let q = (ge(t.id, mt2)).left;
@@ -3864,14 +3830,20 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
         holds := j(sym(bs_renv_cells(tys, m.env, sa.cs)), λ z _ => SlotsHold(tys, strs, inj3, sa.mend.heap, e3.vars, z, c3.locals),
             j(sym(bs_penv_push_all(outs, e)), λ z _ => SlotsHold(tys, strs, inj3, sa.mend.heap, z, cells ++ sa.cs, c3.locals),
                 bs_holds_append(tys, strs, inj3, sa.mend.heap, c3.locals, e.vars, cells, outs, sa.cs,
-                    bs_holds_all_move(tys, strs, inj, m.heap, inj3, sa.mend.heap, sa.evolves, c.locals, c3.locals, e.vars, cells,
+                    bs_holds_all_move(tys, strs, inj, m.heap, inj3, sa.mend.heap, sa.evolves, c.locals, c3.locals, e.vars, cells, rel.good,
                         λ t mt => sa.agree(t, bs_below_mem(e, next, rel.below, t, mt)), rel.holds), sa.holds))),
         io := sa.io, writes := sa.writes,
         below := λ k s gk => bs_push_all_slot(e, outs, λ s2 => (t: Typed) → Mem(t, s2.ids) → t.id < nn,
             λ s2 m2 t mt => { let q = bs_vars_of(e, λ s3 => (t3: Typed) → Mem(t3, s3.ids) → t3.id < next, rel.below, s2, m2, t, mt); omega(q, le_y) },
             λ s2 m2 t mt => (fresh.range(t.id, bs_mem_nids(PSlot::ids_of(outs), t, bs_ids_of_mem(outs, s2, m2, t, mt)))).right, k, s, gk),
         good := j(sym(bs_renv_cells(tys, m.env, sa.cs)), λ z _ => CellsGood(tys, sa.mend.heap, z),
-            bs_good_append(tys, sa.mend.heap, cells, sa.cs, bs_good_move(tys, strs, inj, m.heap, inj3, sa.mend.heap, sa.evolves, cells, rel.good), sa.good)));
+            bs_good_append(tys, sa.mend.heap, cells, sa.cs, bs_good_move(tys, strs, inj, m.heap, inj3, sa.mend.heap, sa.evolves, cells, rel.good), sa.good)),
+        base := { let b0 = rel.base; let gr = sa.evolves.grows; omega(b0, gr) },
+        args := j(sym(bs_renv_push_all_args(tys, sa.cs, m.env)), λ z _ => ArgsOld(tys, act.h0, sa.mend.heap, z),
+            args_stay(tys, act.h0, m.heap, sa.mend.heap, sa.stays, m.env.args, rel.args)),
+        owners := j(sym(bs_renv_cells(tys, m.env, sa.cs)), λ z _ => OwnersNew(tys, act.h0, z), owners_new_append(tys, act.h0, cells, sa.cs, rel.owners, sa.owners)),
+        fits := j(sym(bs_penv_push_all(outs, e)), λ z _ => SlotsFit(tys, strs, z, c3.locals),
+            fit_append(tys, strs, c3.locals, e.vars, outs, fits_agree(tys, strs, e, c.locals, c3.locals, next, sa.agree, rel.below, rel.fits), sa.fits)));
     let av3: EnvAvoids(e3, lo, hi) = λ k s gk => bs_push_all_slot(e, outs, λ s2 => (t: Typed) → Mem(t, s2.ids) → (t.id < lo) ∨ (hi <= t.id),
         bs_vars_of(e, λ s3 => (t3: Typed) → Mem(t3, s3.ids) → (t3.id < lo) ∨ (hi <= t3.id), av),
         λ s2 m2 t mt => { let q = (fresh.range(t.id, bs_mem_nids(PSlot::ids_of(outs), t, bs_ids_of_mem(outs, s2, m2, t, mt)))).left; Inr(omega(q, hn)) }, k, s, gk);
@@ -3880,10 +3852,10 @@ theorem bs_share_rest(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, pri
             λ s2 m2 t mt => { let k2 = bs_mem_nth(e.vars, s2, m2); Inl(Exists(k2.witness, Exists(s2, ⟨k2.proof, Exists(t, ⟨mt, refl⟩)⟩))) },
             λ s2 m2 t mt => { let q = (fresh.range(t.id, bs_mem_nids(PSlot::ids_of(outs), t, bs_ids_of_mem(outs, s2, m2, t, mt)))).left; Inr(Inr(omega(q))) }, k, s, gk),
         omega(le_y));
-    let fr3 = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj3, sa.mend.heap, sa.evolves, c.locals, c3.locals, next, nn, sa.agree, omega(le_y), frames, yld, fr);
+    let fr3 = bs_frames_move(tys, strs, fns, call, act, me, lo, hi, y, inj, m.heap, inj3, sa.mend.heap, sa.evolves, sa.stays, c.locals, c3.locals, next, nn, sa.agree, omega(le_y), frames, yld, fr);
     let res = ih(rest, frames, e3, nn, ro, hr3, inj3, m3, c3, rel3, omega(hn, le_y), av3, sok3, bs_shape_push_all(tys, strs, sig, outs, e, ash), fsh, y, yld, fr3, rsat_rest, fsat, a, sa.ran, fb, il);
     let pe = bs_end_compose(tys, strs, fns, call, blocks, act, me, sig, tail, rp, y, reach_exits(Join(t, yes, no, rest), frames), reach_exits(rest, frames), inj, inj3, m.heap, sa.mend.heap,
-        c.locals, c3.locals, next, nn, ro.frames, ro.next, a, res.witness, res.proof.right, sa.evolves, sa.agree, omega(le_y), λ q => bs_ex_rest(t, yes, no, rest, frames, q));
+        c.locals, c3.locals, next, nn, ro.frames, ro.next, a, res.witness, res.proof.right, sa.evolves, sa.stays, sa.agree, omega(le_y), λ q => bs_ex_rest(t, yes, no, rest, frames, q));
     Exists(res.witness, ⟨res.proof.left, pe⟩)
 }
 
@@ -4088,8 +4060,8 @@ theorem body_sim_nil(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim
     rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), hn: hi <= next, av: EnvAvoids(e, lo, hi), ash: ArgShape(tys, strs, sig, e), y, yld: Yld(tys), rsat: RetsSat(rp, b),
     a: level2::Answer(tys), ran: run::Body::run(b, tys, strs, fns, call, act, me, m, place_ret0(tys), yld) = level2::Done(a), fb: Nat, il: InlineLower(tys, strs, fns, prim, how, call, blocks, calls, fb)):
     Exists<Config>(λ c2 => (bytes_level::Body::run(out.code, blocks, calls, fb, c) = x86_64_call_contract::Done(c2)) ∧
-        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, sig, tail, rp, inj, m.heap, a, c2)) ∨
-            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, me, tail, inj, m.heap, a, c2)) ∨
+        (((reach_exits(b, Nil) = True) ∧ RetEnd(tys, strs, blocks, act, sig, tail, rp, inj, m.heap, a, c2)) ∨
+            (((reach_exits(b, Nil) = True) ∧ JumpEnd(tys, strs, fns, call, blocks, act, me, tail, inj, m.heap, a, c2)) ∨
                 YieldEnd(tys, strs, blocks, act, y, inj, m.heap, c.locals, next, out.frames, out.next, a, c2))))
 {
     body_sim_ok(tys, strs, fns, prim, how, call, calls, blocks, act, me, sig, tail, rp, lo, hi, st, lv, msig, placed, fuel, b, Nil, e, next, out, g, inj, m, c, rel, hn, av, trivial, ash, trivial,

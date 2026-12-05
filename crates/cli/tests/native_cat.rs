@@ -29,6 +29,7 @@ fn write_elf(file: &str, source: &str, output: &Path) -> std::process::Output {
 }
 
 fn write_elf_with(file: &str, source: &str, output: &Path, options: &[&str]) -> std::process::Output {
+    let _slot = showcase::bounded_compile_slot();
     let root = showcase::repo_root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_heather"));
     cmd.current_dir(&root)

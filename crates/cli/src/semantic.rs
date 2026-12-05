@@ -17,7 +17,7 @@ use std::fmt;
 use std::io::Write as _;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use heather_cache::merkle::{self, Hash};
 use heather_cache::module_image::{
@@ -289,6 +289,194 @@ pub struct SessionSnapshot {
     done: Vec<(String, Finished)>,
 }
 
+/// Cross-scope in-RAM cache of deltas produced or verified in this process
+/// (`SemanticsIdentity::current()`).
+///
+/// Used only on a cache miss (after scope-local `HotCache` and disk `--cache-dir`
+/// both miss) so separate temporary `--cache-dir`s and uncached `--deny-axioms`
+/// runs do not cold-elaborate shared library prefixes like `lib/std` repeatedly.
+/// Every reused delta is still replayed through the caller's own `Elaborator` /
+/// `KernelGate` and published to the caller's own `--cache-dir` with
+/// `replayed: false`, preserving exact per-scope disk and verdict semantics.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SharedDeltaKey {
+    key: ModuleCacheKey,
+    review_lints: bool,
+    meaning_check: bool,
+}
+
+#[derive(Clone)]
+struct SharedDeltaEntry {
+    canon_order: Vec<String>,
+    delta: Arc<ModuleDelta>,
+    warnings: Vec<Warning>,
+    lookups: Option<Vec<String>>,
+}
+
+struct SharedDeltaState {
+    entries: HashMap<SharedDeltaKey, (SharedDeltaEntry, u64)>,
+    in_flight: HashSet<SharedDeltaKey>,
+    fallback_stores: Vec<(PathBuf, ModuleImageCache)>,
+    tick: u64,
+    max_entries: usize,
+}
+
+pub struct SharedDeltaCache {
+    state: Mutex<SharedDeltaState>,
+    cvar: Condvar,
+}
+
+enum SharedDeltaSlot<'a> {
+    Hit(SharedDeltaEntry),
+    Build(SharedDeltaGuard<'a>),
+}
+
+struct SharedDeltaGuard<'a> {
+    cache: &'a SharedDeltaCache,
+    key: SharedDeltaKey,
+    finished: bool,
+}
+
+impl SharedDeltaGuard<'_> {
+    fn finish(mut self, entry: SharedDeltaEntry) {
+        self.finished = true;
+        let mut st = self.cache.state.lock().unwrap();
+        st.tick += 1;
+        let tick = st.tick;
+        st.entries.insert(self.key, (entry, tick));
+        if st.entries.len() > st.max_entries {
+            if let Some(oldest) = st
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, u))| *u)
+                .map(|(k, _)| *k)
+            {
+                st.entries.remove(&oldest);
+            }
+        }
+        st.in_flight.remove(&self.key);
+        self.cache.cvar.notify_all();
+    }
+}
+
+impl Drop for SharedDeltaGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let mut st = self.cache.state.lock().unwrap();
+            st.in_flight.remove(&self.key);
+            self.cache.cvar.notify_all();
+        }
+    }
+}
+
+impl Default for SharedDeltaCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SharedDeltaCache {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(SharedDeltaState {
+                entries: HashMap::new(),
+                in_flight: HashSet::new(),
+                fallback_stores: Vec::new(),
+                tick: 0,
+                max_entries: 48,
+            }),
+            cvar: Condvar::new(),
+        }
+    }
+
+    /// Register a populated on-disk cache directory as a read-only exact-build
+    /// fallback for misses in other scopes (e.g. fresh temp `--cache-dir`s).
+    /// Every loaded delta is still replayed through the caller's own kernel gate.
+    pub fn register_store(&self, dir: PathBuf) {
+        let mut st = self.state.lock().unwrap();
+        if st.fallback_stores.iter().any(|(p, _)| p == &dir) {
+            return;
+        }
+        if st.fallback_stores.len() >= 16 {
+            st.fallback_stores.remove(0);
+        }
+        let cache = ModuleImageCache::new(dir.clone());
+        st.fallback_stores.push((dir, cache));
+    }
+
+    fn try_load_fallback(
+        &self,
+        key: ModuleCacheKey,
+        psi: &GlobalCtx,
+        src_len: usize,
+    ) -> Option<(ModuleDelta, Vec<Warning>, Option<Vec<String>>)> {
+        let stores: Vec<ModuleImageCache> = {
+            let st = self.state.lock().unwrap();
+            st.fallback_stores.iter().map(|(_, c)| c.clone()).collect()
+        };
+        for store in stores {
+            if let Ok(Some(loaded)) = store.load(key, psi.clone(), src_len, ImageFreshness::Exact)
+                && loaded.stale.is_none()
+                && loaded.refusals == 0
+            {
+                return Some((
+                    loaded.delta,
+                    loaded.warnings,
+                    loaded.world.map(|w| w.lookups),
+                ));
+            }
+        }
+        None
+    }
+
+    fn contains(&self, key: &SharedDeltaKey) -> bool {
+        self.state.lock().unwrap().entries.contains_key(key)
+    }
+
+    fn insert_passive(&self, key: SharedDeltaKey, entry: SharedDeltaEntry) {
+        let mut st = self.state.lock().unwrap();
+        if st.entries.contains_key(&key) {
+            return;
+        }
+        st.tick += 1;
+        let tick = st.tick;
+        st.entries.insert(key, (entry, tick));
+        if st.entries.len() > st.max_entries {
+            if let Some(oldest) = st
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, u))| *u)
+                .map(|(k, _)| *k)
+            {
+                st.entries.remove(&oldest);
+            }
+        }
+    }
+
+    fn acquire(&self, key: SharedDeltaKey) -> SharedDeltaSlot<'_> {
+        let mut st = self.state.lock().unwrap();
+        loop {
+            if st.entries.contains_key(&key) {
+                st.tick += 1;
+                let next_tick = st.tick;
+                let (entry, used) = st.entries.get_mut(&key).unwrap();
+                *used = next_tick;
+                return SharedDeltaSlot::Hit(entry.clone());
+            }
+            if st.in_flight.contains(&key) {
+                st = self.cvar.wait(st).unwrap();
+                continue;
+            }
+            st.in_flight.insert(key);
+            return SharedDeltaSlot::Build(SharedDeltaGuard {
+                cache: self,
+                key,
+                finished: false,
+            });
+        }
+    }
+}
+
 /// Key for an in-RAM resident module cache hit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct HotKey {
@@ -511,6 +699,9 @@ pub struct SemanticSession {
     retain_hot: bool,
     /// In-RAM previous-version deltas supplied by a resident `HotCache`.
     hot_previous: HashMap<(String, Vec<[u8; 32]>), HotPrevious>,
+    /// Optional cross-scope resident delta cache for avoiding repeated cold
+    /// elaboration of shared library prefixes across temporary cache dirs.
+    shared_deltas: Option<Arc<SharedDeltaCache>>,
     /// The modules in the caller's elaborator, in order, with their Ψ ranges.
     process: Vec<(String, Range<usize>)>,
     base: Option<Base>,
@@ -616,6 +807,7 @@ impl SemanticSession {
             process_world: true,
             retain_hot: false,
             hot_previous: HashMap::new(),
+            shared_deltas: None,
             process: Vec::new(),
             base: None,
             done: HashMap::new(),
@@ -690,6 +882,12 @@ impl SemanticSession {
 
     pub fn set_hot_previous(&mut self, previous: HashMap<(String, Vec<[u8; 32]>), HotPrevious>) {
         self.hot_previous = previous;
+    }
+
+    /// Attach a cross-scope resident delta cache shared across daemon requests.
+    pub fn with_shared_deltas(mut self, shared: Arc<SharedDeltaCache>) -> Self {
+        self.shared_deltas = Some(shared);
+        self
     }
 
     /// Modules served directly from an in-RAM [`HotCache`], counted in
@@ -1437,6 +1635,7 @@ impl SemanticSession {
             images: self.images_usable.then(|| self.images.as_ref().expect("usable cache").clone()),
             world_view,
             hot_previous,
+            shared_deltas: self.shared_deltas.clone(),
         }))
     }
 
@@ -2379,6 +2578,78 @@ impl SemanticSession {
         self.hit = None;
         self.last_world_record = None;
         if !self.images_usable {
+            let shared_key = SharedDeltaKey {
+                key,
+                review_lints: elab.review_lints(),
+                meaning_check: elab.meaning_check(),
+            };
+            let shared_guard = if self.audit.is_none()
+                && self.only.is_empty()
+                && let Some(shared) = self.shared_deltas.as_ref()
+            {
+                match shared.acquire(shared_key) {
+                    SharedDeltaSlot::Hit(entry) => {
+                        if entry.canon_order == *canon.order
+                            && let Some(delta) = entry.delta.over_prefix(elab.psi().clone())
+                            && stats::timed(stats::Timer::ImageRecheck, || {
+                                elab.replay_module_delta(&delta, &dependencies)
+                            })
+                            .is_ok()
+                        {
+                            elab.take_omega_reports();
+                            elab.take_warnings();
+                            return (
+                                ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings: entry.warnings,
+                                    replayed: false,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices,
+                                },
+                                Some(delta),
+                            );
+                        }
+                        None
+                    }
+                    SharedDeltaSlot::Build(guard) => {
+                        if !elab.review_lints()
+                            && !elab.meaning_check()
+                            && let Some((delta, warnings, lookups)) =
+                                shared.try_load_fallback(key, elab.psi(), module.src.len())
+                            && stats::timed(stats::Timer::ImageRecheck, || {
+                                elab.replay_module_delta(&delta, &dependencies)
+                            })
+                            .is_ok()
+                        {
+                            elab.take_omega_reports();
+                            elab.take_warnings();
+                            guard.finish(SharedDeltaEntry {
+                                canon_order: canon.order.to_vec(),
+                                delta: Arc::new(delta.clone()),
+                                warnings: warnings.clone(),
+                                lookups,
+                            });
+                            return (
+                                ModuleOutcome {
+                                    errors: Vec::new(),
+                                    warnings,
+                                    replayed: false,
+                                    replayed_items: 0,
+                                    forced_items: 0,
+                                    expected_refusals: 0,
+                                    notices,
+                                },
+                                Some(delta),
+                            );
+                        }
+                        Some(guard)
+                    }
+                }
+            } else {
+                None
+            };
             let hot_prev = self
                 .hot_previous
                 .get(&(module.name.clone(), dependencies.ordered_interface_hashes().to_vec()))
@@ -2395,10 +2666,19 @@ impl SemanticSession {
             return match checked {
                 Ok((delta, replayed_items)) => {
                     self.replayed_items += replayed_items;
+                    let warnings = elab.take_warnings();
+                    if let Some(guard) = shared_guard {
+                        guard.finish(SharedDeltaEntry {
+                            canon_order: canon.order.to_vec(),
+                            delta: Arc::new(delta.clone()),
+                            warnings: warnings.clone(),
+                            lookups: None,
+                        });
+                    }
                     (
                         ModuleOutcome {
                             errors: Vec::new(),
-                            warnings: elab.take_warnings(),
+                            warnings,
                             replayed: false,
                             replayed_items,
                             forced_items: 0,
@@ -2456,6 +2736,27 @@ impl SemanticSession {
                             self.hit = Some(Hit { content: loaded.content, identity: loaded.interface_hash });
                             self.last_world_record = loaded.world.map(Arc::new);
                             self.note_stale(&module.name, loaded.stale, &mut notices);
+                            if loaded.stale.is_none()
+                                && loaded.refusals == 0
+                                && let Some(shared) = self.shared_deltas.as_ref()
+                            {
+                                let skey = SharedDeltaKey {
+                                    key,
+                                    review_lints: elab.review_lints(),
+                                    meaning_check: elab.meaning_check(),
+                                };
+                                if !shared.contains(&skey) {
+                                    shared.insert_passive(
+                                        skey,
+                                        SharedDeltaEntry {
+                                            canon_order: canon.order.to_vec(),
+                                            delta: Arc::new(loaded.delta.clone()),
+                                            warnings: loaded.warnings.clone(),
+                                            lookups: self.last_world_record.as_ref().map(|r| r.lookups.clone()),
+                                        },
+                                    );
+                                }
+                            }
                             return (
                                 ModuleOutcome {
                                     errors: Vec::new(),
@@ -2585,6 +2886,144 @@ impl SemanticSession {
         }
         let images = self.images.as_ref().expect("usable images have a cache");
 
+        let shared_key = SharedDeltaKey {
+            key,
+            review_lints: elab.review_lints(),
+            meaning_check: elab.meaning_check(),
+        };
+        let shared_guard = if self.audit.is_none()
+            && self.only.is_empty()
+            && let Some(shared) = self.shared_deltas.as_ref()
+        {
+            match shared.acquire(shared_key) {
+                SharedDeltaSlot::Hit(entry) => {
+                    if entry.canon_order == *canon.order
+                        && let Some(delta) = entry.delta.over_prefix(elab.psi().clone())
+                        && stats::timed(stats::Timer::ImageRecheck, || {
+                            elab.replay_module_delta(&delta, &dependencies)
+                        })
+                        .is_ok()
+                    {
+                        elab.take_omega_reports();
+                        elab.take_warnings();
+                        let warnings = entry.warnings;
+                        let record = view.zip(entry.lookups).and_then(|(view, lookups)| {
+                            stats::timed(stats::Timer::ImageRelocate, || {
+                                world_record(&world, &merkle, start, &delta, &view, lookups)
+                            })
+                        });
+                        match stats::timed(stats::Timer::ImagePublish, || {
+                            images.publish_world_with_content(
+                                key,
+                                &delta,
+                                &warnings,
+                                SemanticsIdentity::current(),
+                                record.as_ref().map(|r| (source, r)),
+                            )
+                        }) {
+                            Ok((identity, content)) => {
+                                if let Some(gate) = elab.gate()
+                                    && let Some(replay) =
+                                        self.replay_key_for(&canon.order, &content, delta.opened_dependencies_count())
+                                {
+                                    gate.replay_accepted(&replay);
+                                }
+                                self.hit = Some(Hit { content, identity });
+                            }
+                            Err(error) => {
+                                notices.push(CacheNotice {
+                                    module: module.name.clone(),
+                                    kind: CacheNoticeKind::PublishFailed,
+                                    error: error.to_string(),
+                                });
+                            }
+                        }
+                        self.last_world_record = record.map(Arc::new);
+                        return (
+                            ModuleOutcome {
+                                errors: Vec::new(),
+                                warnings,
+                                replayed: false,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: 0,
+                                notices,
+                            },
+                            Some(delta),
+                        );
+                    }
+                    None
+                }
+                SharedDeltaSlot::Build(guard) => {
+                    if !elab.review_lints()
+                        && !elab.meaning_check()
+                        && let Some((delta, warnings, lookups)) =
+                            shared.try_load_fallback(key, elab.psi(), module.src.len())
+                        && stats::timed(stats::Timer::ImageRecheck, || {
+                            elab.replay_module_delta(&delta, &dependencies)
+                        })
+                        .is_ok()
+                    {
+                        elab.take_omega_reports();
+                        elab.take_warnings();
+                        guard.finish(SharedDeltaEntry {
+                            canon_order: canon.order.to_vec(),
+                            delta: Arc::new(delta.clone()),
+                            warnings: warnings.clone(),
+                            lookups: lookups.clone(),
+                        });
+                        let record = view.zip(lookups).and_then(|(view, lookups)| {
+                            stats::timed(stats::Timer::ImageRelocate, || {
+                                world_record(&world, &merkle, start, &delta, &view, lookups)
+                            })
+                        });
+                        match stats::timed(stats::Timer::ImagePublish, || {
+                            images.publish_world_with_content(
+                                key,
+                                &delta,
+                                &warnings,
+                                SemanticsIdentity::current(),
+                                record.as_ref().map(|r| (source, r)),
+                            )
+                        }) {
+                            Ok((identity, content)) => {
+                                if let Some(gate) = elab.gate()
+                                    && let Some(replay) =
+                                        self.replay_key_for(&canon.order, &content, delta.opened_dependencies_count())
+                                {
+                                    gate.replay_accepted(&replay);
+                                }
+                                self.hit = Some(Hit { content, identity });
+                            }
+                            Err(error) => {
+                                notices.push(CacheNotice {
+                                    module: module.name.clone(),
+                                    kind: CacheNoticeKind::PublishFailed,
+                                    error: error.to_string(),
+                                });
+                            }
+                        }
+                        self.last_world_record = record.map(Arc::new);
+                        return (
+                            ModuleOutcome {
+                                errors: Vec::new(),
+                                warnings,
+                                replayed: false,
+                                replayed_items: 0,
+                                forced_items: 0,
+                                expected_refusals: 0,
+                                notices,
+                            },
+                            Some(delta),
+                        );
+                    }
+                    Some(guard)
+                }
+            }
+        } else {
+            None
+        };
+
         // A source miss with a previous image of this module over the same
         // dependencies: the unchanged declarations are reproduced from its
         // slices and the rest elaborated
@@ -2671,6 +3110,14 @@ impl SemanticSession {
         };
         self.replayed_items += replayed_items;
         let warnings = elab.take_warnings();
+        if let Some(guard) = shared_guard {
+            guard.finish(SharedDeltaEntry {
+                canon_order: canon.order.to_vec(),
+                delta: Arc::new(delta.clone()),
+                warnings: warnings.clone(),
+                lookups: lookups.clone(),
+            });
+        }
         if let Some(audited) = audited {
             self.audit(&module.name, audited, &delta);
         }
@@ -3238,6 +3685,7 @@ pub struct PreparedModule {
     images: Option<ModuleImageCache>,
     world_view: Option<(Vec<WorldModule>, Vec<Option<Hash>>)>,
     hot_previous: Option<HotPrevious>,
+    shared_deltas: Option<Arc<SharedDeltaCache>>,
 }
 
 /// Result returned from a worker thread to [`SemanticSession::commit_parallel`].
@@ -3343,6 +3791,27 @@ impl PreparedModule {
                                     {
                                         gate.replay_accepted(rkey);
                                     }
+                                    if loaded.stale.is_none()
+                                        && loaded.refusals == 0
+                                        && let Some(shared) = self.shared_deltas.as_ref()
+                                    {
+                                        let skey = SharedDeltaKey {
+                                            key: self.key,
+                                            review_lints: self.review_lints,
+                                            meaning_check: self.meaning_check,
+                                        };
+                                        if !shared.contains(&skey) {
+                                            shared.insert_passive(
+                                                skey,
+                                                SharedDeltaEntry {
+                                                    canon_order: self.canon_order.clone(),
+                                                    delta: Arc::new(loaded.delta.clone()),
+                                                    warnings: loaded.warnings.clone(),
+                                                    lookups: loaded.world.as_ref().map(|r| r.lookups.clone()),
+                                                },
+                                            );
+                                        }
+                                    }
                                     let state = Some(elab.semantic_image());
                                     replayed_result = Some((
                                         ModuleOutcome {
@@ -3392,6 +3861,172 @@ impl PreparedModule {
                     let view = self.world_view.as_ref().and_then(|(w, m)| {
                         stats::timed(stats::Timer::ImageRelocate, || observe_world(w, m, &elab, &self.module))
                     });
+                    let shared_key = SharedDeltaKey {
+                        key: self.key,
+                        review_lints: self.review_lints,
+                        meaning_check: self.meaning_check,
+                    };
+                    let mut shared_reused = None;
+                    let shared_guard = if let Some(shared) = self.shared_deltas.as_ref() {
+                        match shared.acquire(shared_key) {
+                            SharedDeltaSlot::Hit(entry) => {
+                                if entry.canon_order == self.canon_order
+                                    && let Some(delta) = entry.delta.over_prefix(elab.psi().clone())
+                                    && stats::timed(stats::Timer::ImageRecheck, || {
+                                        elab.replay_module_delta(&delta, &self.dependencies)
+                                    })
+                                    .is_ok()
+                                {
+                                    elab.take_omega_reports();
+                                    elab.take_warnings();
+                                    let warnings = entry.warnings;
+                                    let state = Some(elab.semantic_image());
+                                    let record = self.world_view.as_ref().zip(view.as_ref().zip(entry.lookups)).and_then(
+                                        |((w, m), (view, lookups))| {
+                                            stats::timed(stats::Timer::ImageRelocate, || {
+                                                world_record(w, m, self.start, &delta, view, lookups)
+                                            })
+                                        },
+                                    );
+                                    let source = self.source.expect("source key for cacheable module");
+                                    let hit = match stats::timed(stats::Timer::ImagePublish, || {
+                                        images.publish_world_with_content(
+                                            self.key,
+                                            &delta,
+                                            &warnings,
+                                            SemanticsIdentity::current(),
+                                            record.as_ref().map(|r| (source, r)),
+                                        )
+                                    }) {
+                                        Ok((identity, content)) => {
+                                            if let Some(gate) = elab.gate()
+                                                && let Some(replay) = replay_key_for_deps(
+                                                    self.base_len,
+                                                    &self.canon_deps,
+                                                    &content,
+                                                    delta.opened_dependencies_count(),
+                                                )
+                                            {
+                                                gate.replay_accepted(&replay);
+                                            }
+                                            Some(Hit { content, identity })
+                                        }
+                                        Err(error) => {
+                                            notices.push(CacheNotice {
+                                                module: self.module.name.clone(),
+                                                kind: CacheNoticeKind::PublishFailed,
+                                                error: error.to_string(),
+                                            });
+                                            None
+                                        }
+                                    };
+                                    shared_reused = Some((
+                                        ModuleOutcome {
+                                            errors: Vec::new(),
+                                            warnings,
+                                            replayed: false,
+                                            replayed_items: 0,
+                                            forced_items: 0,
+                                            expected_refusals: 0,
+                                            notices: std::mem::take(&mut notices),
+                                        },
+                                        Some(delta),
+                                        state,
+                                        hit,
+                                        record,
+                                        false,
+                                        0,
+                                    ));
+                                }
+                                None
+                            }
+                            SharedDeltaSlot::Build(guard) => {
+                                if !self.review_lints
+                                    && !self.meaning_check
+                                    && let Some((delta, warnings, lookups)) =
+                                        shared.try_load_fallback(self.key, elab.psi(), self.module.src.len())
+                                    && stats::timed(stats::Timer::ImageRecheck, || {
+                                        elab.replay_module_delta(&delta, &self.dependencies)
+                                    })
+                                    .is_ok()
+                                {
+                                    elab.take_omega_reports();
+                                    elab.take_warnings();
+                                    guard.finish(SharedDeltaEntry {
+                                        canon_order: self.canon_order.clone(),
+                                        delta: Arc::new(delta.clone()),
+                                        warnings: warnings.clone(),
+                                        lookups: lookups.clone(),
+                                    });
+                                    let state = Some(elab.semantic_image());
+                                    let record = self.world_view.as_ref().zip(view.as_ref().zip(lookups)).and_then(
+                                        |((w, m), (view, lookups))| {
+                                            stats::timed(stats::Timer::ImageRelocate, || {
+                                                world_record(w, m, self.start, &delta, view, lookups)
+                                            })
+                                        },
+                                    );
+                                    let source = self.source.expect("source key for cacheable module");
+                                    let hit = match stats::timed(stats::Timer::ImagePublish, || {
+                                        images.publish_world_with_content(
+                                            self.key,
+                                            &delta,
+                                            &warnings,
+                                            SemanticsIdentity::current(),
+                                            record.as_ref().map(|r| (source, r)),
+                                        )
+                                    }) {
+                                        Ok((identity, content)) => {
+                                            if let Some(gate) = elab.gate()
+                                                && let Some(replay) = replay_key_for_deps(
+                                                    self.base_len,
+                                                    &self.canon_deps,
+                                                    &content,
+                                                    delta.opened_dependencies_count(),
+                                                )
+                                            {
+                                                gate.replay_accepted(&replay);
+                                            }
+                                            Some(Hit { content, identity })
+                                        }
+                                        Err(error) => {
+                                            notices.push(CacheNotice {
+                                                module: self.module.name.clone(),
+                                                kind: CacheNoticeKind::PublishFailed,
+                                                error: error.to_string(),
+                                            });
+                                            None
+                                        }
+                                    };
+                                    shared_reused = Some((
+                                        ModuleOutcome {
+                                            errors: Vec::new(),
+                                            warnings,
+                                            replayed: false,
+                                            replayed_items: 0,
+                                            forced_items: 0,
+                                            expected_refusals: 0,
+                                            notices: std::mem::take(&mut notices),
+                                        },
+                                        Some(delta),
+                                        state,
+                                        hit,
+                                        record,
+                                        false,
+                                        0,
+                                    ));
+                                    None
+                                } else {
+                                    Some(guard)
+                                }
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(res) = shared_reused {
+                        res
+                    } else {
                     let hot_prev = self.hot_previous.as_ref().and_then(|hp| {
                         hp.delta
                             .over_prefix(elab.psi().clone())
@@ -3453,6 +4088,14 @@ impl PreparedModule {
                         Ok((delta, replayed_items)) => {
                             elab.take_omega_reports();
                             let warnings = elab.take_warnings();
+                            if let Some(guard) = shared_guard {
+                                guard.finish(SharedDeltaEntry {
+                                    canon_order: self.canon_order.clone(),
+                                    delta: Arc::new(delta.clone()),
+                                    warnings: warnings.clone(),
+                                    lookups: lookups.clone(),
+                                });
+                            }
                             let state = Some(elab.semantic_image());
                             let record = self.world_view.as_ref().zip(view.zip(lookups)).and_then(|((w, m), (view, lookups))| {
                                 stats::timed(stats::Timer::ImageRelocate, || {
@@ -3527,8 +4170,96 @@ impl PreparedModule {
                             0,
                         ),
                     }
+                    }
                 }
             } else {
+                let shared_key = SharedDeltaKey {
+                    key: self.key,
+                    review_lints: self.review_lints,
+                    meaning_check: self.meaning_check,
+                };
+                let mut shared_reused = None;
+                let shared_guard = if let Some(shared) = self.shared_deltas.as_ref() {
+                    match shared.acquire(shared_key) {
+                        SharedDeltaSlot::Hit(entry) => {
+                            if entry.canon_order == self.canon_order
+                                && let Some(delta) = entry.delta.over_prefix(elab.psi().clone())
+                                && stats::timed(stats::Timer::ImageRecheck, || {
+                                    elab.replay_module_delta(&delta, &self.dependencies)
+                                })
+                                .is_ok()
+                            {
+                                elab.take_omega_reports();
+                                elab.take_warnings();
+                                let state = Some(elab.semantic_image());
+                                shared_reused = Some((
+                                    ModuleOutcome {
+                                        errors: Vec::new(),
+                                        warnings: entry.warnings,
+                                        replayed: false,
+                                        replayed_items: 0,
+                                        forced_items: 0,
+                                        expected_refusals: 0,
+                                        notices: std::mem::take(&mut notices),
+                                    },
+                                    Some(delta),
+                                    state,
+                                    None,
+                                    None,
+                                    false,
+                                    0,
+                                ));
+                            }
+                            None
+                        }
+                        SharedDeltaSlot::Build(guard) => {
+                            if !self.review_lints
+                                && !self.meaning_check
+                                && let Some((delta, warnings, lookups)) =
+                                    shared.try_load_fallback(self.key, elab.psi(), self.module.src.len())
+                                && stats::timed(stats::Timer::ImageRecheck, || {
+                                    elab.replay_module_delta(&delta, &self.dependencies)
+                                })
+                                .is_ok()
+                            {
+                                elab.take_omega_reports();
+                                elab.take_warnings();
+                                guard.finish(SharedDeltaEntry {
+                                    canon_order: self.canon_order.clone(),
+                                    delta: Arc::new(delta.clone()),
+                                    warnings: warnings.clone(),
+                                    lookups,
+                                });
+                                let state = Some(elab.semantic_image());
+                                shared_reused = Some((
+                                    ModuleOutcome {
+                                        errors: Vec::new(),
+                                        warnings,
+                                        replayed: false,
+                                        replayed_items: 0,
+                                        forced_items: 0,
+                                        expected_refusals: 0,
+                                        notices: std::mem::take(&mut notices),
+                                    },
+                                    Some(delta),
+                                    state,
+                                    None,
+                                    None,
+                                    false,
+                                    0,
+                                ));
+                                None
+                            } else {
+                                Some(guard)
+                            }
+                        }
+                    }
+                } else {
+                    None
+                };
+                if let Some(res) = shared_reused {
+                    res
+                } else {
                 let hot_prev = self
                     .hot_previous
                     .as_ref()
@@ -3550,6 +4281,14 @@ impl PreparedModule {
                 match checked {
                     Ok((delta, replayed_items)) => {
                         let warnings = elab.take_warnings();
+                        if let Some(guard) = shared_guard {
+                            guard.finish(SharedDeltaEntry {
+                                canon_order: self.canon_order.clone(),
+                                delta: Arc::new(delta.clone()),
+                                warnings: warnings.clone(),
+                                lookups: None,
+                            });
+                        }
                         let state = Some(elab.semantic_image());
                         (
                             ModuleOutcome {
@@ -3586,6 +4325,7 @@ impl PreparedModule {
                         false,
                         0,
                     ),
+                }
                 }
             }
         };
