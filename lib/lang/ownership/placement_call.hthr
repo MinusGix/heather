@@ -814,14 +814,21 @@ theorem lend_inv(tys: Nat → Type, strs: Strs(tys), act: Act, h: level2::Heap(t
     ep: Cell::pass_all(tys, strs, h, ps, cs) = Some(vals), el: Cell::lend_all(tys, strs, act, h, ps, cs) = Some(vs)):
     (vs = vals) ∧ ((Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = True)
 {
-    have el2: ((match (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => Option<List<level2::Value(tys)>> { True => Some(vals), False => None }) = Some(vs)) =
-        trans(cong_fn(λ (z: Option<List<level2::Value(tys)>>) => match z as λ _ => Option<List<level2::Value(tys)>> {
+    let O = Option<List<level2::Value(tys)>>;
+    have el2: ((match (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+            True => match Value::all_live(tys, h, vals) as λ _ => O { True => Some(vals), False => None }, False => None }) = Some(vs)) =
+        trans(cong_fn(λ (z: O) => match z as λ _ => O {
             None => None,
-            Some(vs2) => match (Value::lent(tys, ps, vs2)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) { True => Some(vs2), False => None },
+            Some(vs2) => match (Value::lent(tys, ps, vs2)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+                True => match Value::all_live(tys, h, vs2) as λ _ => O { True => Some(vs2), False => None }, False => None },
         }, sym(ep)), el);
-    (match ok: (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b => (match b as λ _ => Option<List<level2::Value(tys)>> { True => Some(vals), False => None }) = Some(vs) →
+    (match ok: (Value::lent(tys, ps, vals)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b =>
+            (match b as λ _ => O { True => match Value::all_live(tys, h, vals) as λ _ => O { True => Some(vals), False => None }, False => None }) = Some(vs) →
             (vs = vals) ∧ (b = True) {
-        True => λ e => ⟨sym(Option::some_inj(vals, vs, e)), refl⟩,
+        True => λ e => (match Value::all_live(tys, h, vals) as λ b2 => (match b2 as λ _ => O { True => Some(vals), False => None }) = Some(vs) → (vs = vals) ∧ (True = True) {
+            True => λ e2 => ⟨sym(Option::some_inj(vals, vs, e2)), refl⟩,
+            False => λ e2 => absurd(e2),
+        })(e),
         False => λ e => absurd(e),
     })(el2)
 }

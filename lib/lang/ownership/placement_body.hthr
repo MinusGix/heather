@@ -2601,7 +2601,7 @@ theorem bs_case_ret(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, prim:
         bs_some_is(read_values(vals, c.locals), values_lower(tys, strs, inj, m.heap, Sig::returned(tys, sig, cs.map(λ (cl: Cell(tys)) => cl.v))), rv.reads, rv.some),
         bs_some_is(read_values(cur, c.locals), values_lower(tys, strs, inj, m.heap, m.env.args.map(λ (cl: Cell(tys)) => cl.v)), rc.reads, rc.some));
     have answer: (level2::Answer(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io) = a) =
-        bs_done_inj(tys, level2::Answer(rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io), a, ran);
+        (Run::answer_done(tys, rs.map(λ x => (REnv::get(tys, m.env, x)).v), m.heap, m.io, a, ran)).right;
     have vs_eq: (cs.map(λ (cl: Cell(tys)) => cl.v) = rs.map(λ x => (REnv::get(tys, m.env, x)).v)) = List::map_map(rs, λ x => REnv::get(tys, m.env, x), λ (cl: Cell(tys)) => cl.v);
     let core = bs_ret_end(tys, strs, fns, call, calls, blocks, act, me, sig, tail, rp, y, rs, frames, e, next, rp0.code, inj, m, c, rel, ash, rsat, fb, vals, cur, ss, rp0.codes, go, rv, rc, stg);
     let ea: (level2::Answer(cs.map(λ (cl: Cell(tys)) => cl.v), m.heap, m.io) = a) = trans(cong_fn(λ (z: List<level2::Value(tys)>) => level2::Answer(z, m.heap, m.io), vs_eq), answer);
@@ -2925,22 +2925,30 @@ theorem bs_jump_ran(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call:
         Going(io2) => level2::Going(io2),
         Stuck => level2::Stuck,
     };
+    let O = Option<List<level2::Value(tys)>>;
     (match Cell::pass_all(tys, strs, m.heap, ps, cs) as λ o => (Cell::pass_all(tys, strs, m.heap, ps, cs) = o) →
-            (match (match o as λ _ => Option<List<level2::Value(tys)>> { None => None, Some(vs) => match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => Option<List<level2::Value(tys)>> { True => Some(vs), False => None } })
+            (match (match o as λ _ => O { None => None, Some(vs) => match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ _ => O {
+                    True => match Value::all_live(tys, m.heap, vs) as λ _ => O { True => Some(vs), False => None }, False => None } })
                 as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs) => k(vs) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
         None => λ _ no => absurd(no),
         Some(vs) => λ hp => (match (Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) as λ b =>
                 ((Value::lent(tys, ps, vs)).all_bit(λ (r: level2::Ref) => act.may(r.b, r.sels)) = b) →
-                (match (match b as λ _ => Option<List<level2::Value(tys)>> { True => Some(vs), False => None }) as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                (match (match b as λ _ => O { True => match Value::all_live(tys, m.heap, vs) as λ _ => O { True => Some(vs), False => None }, False => None })
+                    as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
             False => λ _ no => absurd(no),
-            True => λ hm g => (match call(me, vs, m.heap, m.io) as λ r => (call(me, vs, m.heap, m.io) = r) →
-                    (match r as λ _ => level2::Ran(tys) { Done(a1) => place_ret0(tys, a1.results, Mach(a1.heap, m.env, a1.io)), Exited(st, io2) => level2::Exited(st, io2), Going(io2) => level2::Going(io2), Stuck => level2::Stuck })
-                        = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
-                Done(a1) => λ hc g2 => JumpRan(vs := vs, passed := hp, may := hm, a1 := a1, called := hc, answer := sym(bs_done_inj(tys, level2::Answer(a1.results, a1.heap, a1.io), a, g2))),
-                Exited(_, _) => λ _ no => absurd(no),
-                Going(_) => λ _ no => absurd(no),
-                Stuck => λ _ no => absurd(no),
-            })(refl, g),
+            True => λ hm g0 => (match Value::all_live(tys, m.heap, vs) as λ b2 =>
+                    (match (match b2 as λ _ => O { True => Some(vs), False => None }) as λ _ => level2::Ran(tys) { None => level2::Stuck, Some(vs2) => k(vs2) }) = level2::Done(a) →
+                    JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                False => λ no => absurd(no),
+                True => λ g => (match call(me, vs, m.heap, m.io) as λ r => (call(me, vs, m.heap, m.io) = r) →
+                        (match r as λ _ => level2::Ran(tys) { Done(a1) => place_ret0(tys, a1.results, Mach(a1.heap, m.env, a1.io)), Exited(st, io2) => level2::Exited(st, io2), Going(io2) => level2::Going(io2), Stuck => level2::Stuck })
+                            = level2::Done(a) → JumpRan(tys, strs, fns, call, act, me, m, xs, a) {
+                    Done(a1) => λ hc g2 => JumpRan(vs := vs, passed := hp, may := hm, a1 := a1, called := hc, answer := sym((Run::answer_done(tys, a1.results, a1.heap, a1.io, a, g2)).right)),
+                    Exited(_, _) => λ _ no => absurd(no),
+                    Going(_) => λ _ no => absurd(no),
+                    Stuck => λ _ no => absurd(no),
+                })(refl, g),
+            })(g0),
         })(refl),
     })(refl, ran)
 }

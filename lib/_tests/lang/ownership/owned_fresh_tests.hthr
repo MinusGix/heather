@@ -121,3 +121,53 @@ theorem fresh_buf_checked(): owned::check_ok(fresh_buf::schema, fresh_buf::ir) =
 theorem fresh_buf_runs(): run2(fresh_buf::ir, []) = Some(Out([None], [Some(zeros(3))])) { refl }
 
 theorem fresh_buf_not_placed(): owned::place_prog_ok(fresh_buf::schema, [fresh_buf::ir]) = False { refl }
+
+// ---------------------------------------------------------------------------
+// The probe for Stage 2's invariant (docs/language/ownership-design.md §4):
+// once an owner's `Death` kills its block, a cell still referring to it (a
+// view of it, or the owner itself) is dead, and level 2 may hand it on
+// without reading it, to a callee lent it to read or as an answer. Level 2
+// is stuck there (`Cell::lend_all`, `Func::run`'s answer: run.hthr), so a
+// dead cell is inert and the placement invariant need not keep every cell
+// live (`CellsGood`, placement_seam.hthr).
+
+fn run_prog(fs: List<Func>, args: List<Nat>) → Option<Out> {
+    let fns = λ (g: Nat) => fs.nth(g).unwrap_or(Func(Sig(Nil, Nil), Ret(Nil)));
+    match Run::of(tys(), strs(), fns, λ _ _ => Nil, λ _ => False, 4, 0, args.map(u64_v), Nil, io0()) {
+        Done(a) => Some(Out(a.results.map(λ v => word_of(a.heap, v)), a.heap.map(block_bytes))),
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck => None,
+    }
+}
+
+// A callee lent a buffer to read, which it does not read: seven.
+fn seven() → Func { Func(Sig([Param(bytes_s(), ByRead)], [Result(u64_s(), OFresh)]), Do(Stmt::Lit(WBits(64), 7), Ret([Loc(0)]))) }
+
+// A fresh buffer viewed, the buffer killed, the view lent on.
+fn dead_view_lent() → Func {
+    Func(Sig(Nil, [Result(u64_s(), OFresh)]),
+        Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Lit(WBits(64), 3), Do(Stmt::Fresh(bytes_s(), Loc(0), Loc(1)),
+        Do(Stmt::View(Place(Loc(0), Nil), Reading), Do(Stmt::Death(Place(Loc(1), Nil)),
+        Do(Stmt::Call(1, [Loc(0)], 1), Ret([Loc(0)]))))))))
+}
+
+// A fresh buffer killed, then answered.
+fn dead_answered() → Func {
+    Func(Sig(Nil, [Result(bytes_s(), OFresh)]),
+        Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Lit(WBits(64), 3), Do(Stmt::Fresh(bytes_s(), Loc(0), Loc(1)),
+        Do(Stmt::Death(Place(Loc(0), Nil)), Ret([Loc(0)]))))))
+}
+
+// Not killed, both run: the block stays live.
+fn live_view_lent() → Func {
+    Func(Sig(Nil, [Result(u64_s(), OFresh)]),
+        Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Lit(WBits(64), 3), Do(Stmt::Fresh(bytes_s(), Loc(0), Loc(1)),
+        Do(Stmt::View(Place(Loc(0), Nil), Reading), Do(Stmt::Call(1, [Loc(0)], 1), Ret([Loc(0)])))))))
+}
+
+theorem live_view_lent_runs(): run_prog([live_view_lent(), seven()], []) = Some(Out([Some(7)], [Some(zeros(3))])) { refl }
+
+theorem dead_view_lent_stuck(): run_prog([dead_view_lent(), seven()], []) = None { refl }
+
+theorem dead_answered_stuck(): run_prog([dead_answered()], []) = None { refl }

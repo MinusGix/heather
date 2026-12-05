@@ -1583,8 +1583,12 @@ theorem CallArgs::lend_all({tys: Nat → Type}, {cx: Ctx(tys)}, {h0: Heap(tys)},
     Cell::lend_all(tys, cx.strs, act, m.heap, ps, xs.map(λ x => REnv::get(tys, m.env, x))) = Some(ca.vs)
 {
     have ok: (Value::lent(tys, ps, ca.vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) = True) = list_all_bit_of(Value::lent(tys, ps, ca.vs), λ (r: Ref) => act.may(r.b, r.sels), ca.lent_may);
-    trans(cong_fn(λ o => match o { None => None, Some(vs) => match Value::lent(tys, ps, vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) { True => Some(vs), False => None } }, ca.pass_all),
-        cong_fn(λ bb => match bb { True => Some(ca.vs), False => None }, ok))
+    have live: (Value::all_live(tys, m.heap, ca.vs) = True) = Value::read_all_live(tys, cx.strs, m.heap, m.heap.len(), ca.vs, xs.map(λ x => Env::get(tys, e, x)), ca.read_all);
+    let O = Option<List<Value(tys)>>;
+    trans(cong_fn(λ (o: O) => match o as λ _ => O { None => None, Some(vs) => match Value::lent(tys, ps, vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) as λ _ => O {
+            True => match Value::all_live(tys, m.heap, vs) as λ _ => O { True => Some(vs), False => None }, False => None } }, ca.pass_all),
+        trans(cong_fn(λ (bb: Bool) => match bb as λ _ => O { True => match Value::all_live(tys, m.heap, ca.vs) as λ _ => O { True => Some(ca.vs), False => None }, False => None }, ok),
+            cong_fn(λ (bb: Bool) => match bb as λ _ => O { True => Some(ca.vs), False => None }, live)))
 }
 
 theorem list_same_len_of_shape_same(xs, ys: List<Shape>, h: Shape::same_list(xs, ys) = True): xs.len() = ys.len() {

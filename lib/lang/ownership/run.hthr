@@ -38,6 +38,11 @@
 //   the value it selects in (an element past a sequence's end, a field a
 //   record does not have), which is where the accessors' preconditions
 //   (`RAccess`) bite at this level, since the meaning's reads are total.
+//   A reference handed on unread is checked live as well: an argument lent
+//   to a call or a jump (`Cell::lend_all`) and an answer (`Run::answer`).
+//   Once a death kills a block, a view of it or its owner's cell refers to
+//   a dead block; handing one on is stuck, as reading it is, so a dead cell
+//   is inert (issues/owned-io-fresh-buffers.md).
 // - **A world statement** (`Sys`) is where level 2 stops: going, with the
 //   world so far. It does not run the world yet; the bytes level does (§3.4).
 // - **Fuel.** The run of a function at a fuel runs its body with its calls
@@ -219,14 +224,28 @@ fn Cell::pass_all(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), ps: List<Par
     }
 }
 
+// Whether a value is over a live block: a plain one always.
+fn Value::live(tys: Nat → Type, h: Heap(tys), v: Value(tys)) → Bool {
+    match v { Plain(_) => True, Refer(r) => (Heap::obj(tys, h, r.b)).is_some() }
+}
+
+fn Value::all_live(tys: Nat → Type, h: Heap(tys), vs: List<Value(tys)>) → Bool {
+    match vs { Nil => True, Cons(v, rest) => match Value::live(tys, h, v) { True => Value::all_live(tys, h, rest), False => False } }
+}
+
 // A call's arguments as the callee takes them, where the caller may change
 // every reference it lends to change (`Act::may`): a callee changes only
 // what its caller may, so a block lent to read is never written below it
-// (docs/language/ownership-design.md §3.2, P1). Stuck otherwise.
+// (docs/language/ownership-design.md §3.2, P1), and every value passed is
+// over a live block: a reference whose block a death killed is not handed
+// on unread (issues/owned-io-fresh-buffers.md, Stage 2). Stuck otherwise.
 fn Cell::lend_all(tys: Nat → Type, strs: Strs(tys), act: Act, h: Heap(tys), ps: List<Param>, cs: List<Cell(tys)>) → Option<List<Value(tys)>> {
     match Cell::pass_all(tys, strs, h, ps, cs) {
         None => None,
-        Some(vs) => match Value::lent(tys, ps, vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) { True => Some(vs), False => None },
+        Some(vs) => match Value::lent(tys, ps, vs).all_bit(λ (r: Ref) => act.may(r.b, r.sels)) {
+            True => match Value::all_live(tys, h, vs) { True => Some(vs), False => None },
+            False => None,
+        },
     }
 }
 
@@ -423,11 +442,30 @@ fn Body::run(self b: Body, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func
     }
 }
 
+// A function's answer: its results, where every one is over a live block
+// (as `Cell::lend_all` passes no reference a death killed); stuck otherwise.
+fn Run::answer(tys: Nat → Type, rs: List<Value(tys)>, h: Heap(tys), io: Io) → Ran(tys) {
+    match Value::all_live(tys, h, rs) { True => Done(Answer(rs, h, io)), False => Stuck }
+}
+
+theorem Run::answer_live(tys: Nat → Type, rs: List<Value(tys)>, h: Heap(tys), io: Io, l: Value::all_live(tys, h, rs) = True): Run::answer(tys, rs, h, io) = Done(Answer(rs, h, io)) {
+    cong_fn(λ (b: Bool) => match b { True => Done(Answer(rs, h, io)), False => Stuck }, l)
+}
+
+theorem Run::answer_done(tys: Nat → Type, rs: List<Value(tys)>, h: Heap(tys), io: Io, a: Answer(tys), e: Run::answer(tys, rs, h, io) = Done(a)):
+    (Value::all_live(tys, h, rs) = True) ∧ (Answer(rs, h, io) = a)
+{
+    (match Value::all_live(tys, h, rs) as λ b => (match b as λ _ => Ran(tys) { True => Done(Answer(rs, h, io)), False => Stuck }) = Done(a) → (b = True) ∧ (Answer(rs, h, io) = a) {
+        True => λ e2 => ⟨refl, cong_fn(λ (r: Ran(tys)) => match r as λ _ => Answer(tys) { Done(z) => z, Exited(_, _) => Answer(rs, h, io), Going(_) => Answer(rs, h, io), Stuck => Answer(rs, h, io) }, e2)⟩,
+        False => λ e2 => absurd(e2),
+    })(e)
+}
+
 // A function's run with its calls through `call`: from its arguments, the
 // heap and the world, its answer.
 fn Func::run(self f: Func, tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), me: Nat, vs: List<Value(tys)>, h: Heap(tys), io: Io) → Ran(tys) {
     f.body.run(tys, strs, fns, call, Act(Value::lent(tys, f.sig.params, vs), h.len()), me, Mach(h, REnv(Cell::args(tys, f.sig.params, vs), Nil), io),
-        λ rs m => Done(Answer(rs, m.heap, m.io)), λ _ m => Done(Answer(Nil, m.heap, m.io)))
+        λ rs m => Run::answer(tys, rs, m.heap, m.io), λ _ m => Done(Answer(Nil, m.heap, m.io)))
 }
 
 // A primitive's run: its arguments read through the heap, its results the

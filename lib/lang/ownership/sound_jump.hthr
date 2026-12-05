@@ -602,7 +602,7 @@ theorem sj_done_ok(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), m
 // The run's outcome, handed to the function's own continuation
 
 fn sj_ret(tys: Nat → Type, r: Ran(tys)) → Ran(tys) {
-    match r { Done(a) => Done(Answer(a.results, a.heap, a.io)), Exited(st, io2) => Exited(st, io2), Going(io2) => Going(io2), Stuck => Stuck }
+    match r { Done(a) => Run::answer(tys, a.results, a.heap, a.io), Exited(st, io2) => Exited(st, io2), Going(io2) => Going(io2), Stuck => Stuck }
 }
 
 theorem sj_good_done(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
@@ -620,6 +620,15 @@ theorem sj_good_done(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<V
           Some(_) => trivial,
           None => λ io2 eq => absurd(eq),
        }⟩⟩⟩
+}
+
+// An answer as `SafeAt` asks it is done: its results read, so are live.
+theorem sj_good_answer(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
+    rs: List<Value(tys)>, h: Heap(tys), io: Io, dok: DoneOk(tys, p, me, vs0, h0, io0, ds0, Answer(rs, h, io))):
+    RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, Run::answer(tys, rs, h, io))
+{
+    j(sym(Run::answer_live(tys, rs, h, io, Value::read_all_live(tys, p.strs, h, h.len(), rs, p.w(me, ds0), dok.left))),
+        λ r _ => RanGood(tys, p, me, fuel, vs0, h0, io0, ds0, r), sj_good_done(tys, p, me, fuel, vs0, h0, io0, ds0, Answer(rs, h, io), dok))
 }
 
 theorem sj_good_going(tys: Nat → Type, p: Prog(tys), me, fuel: Nat, vs0: List<Value(tys)>, h0: Heap(tys), io0: Io, ds0: List<Dyn(tys)>,
@@ -752,7 +761,7 @@ theorem jump_sound(tys: Nat → Type, p: Prog(tys), sl: StrsLaws(tys, p.strs), m
                 {
                     Stuck => λ e_st => false_elim(sa.left(e_st)),
                     Exited(_, _) => λ e_ex => false_elim(j(e_ex, λ r0 _ => Ran::IoOk(tys, m.io, r0), hiok)),
-                    Done(a) => λ e_dn => sj_good_done(tys, p, me, Succ(f1), vs0, h0, io0, ds0, Answer(a.results, a.heap, a.io),
+                    Done(a) => λ e_dn => sj_good_answer(tys, p, me, Succ(f1), vs0, h0, io0, ds0, a.results, a.heap, a.io,
                         sj_done_ok(tys, p, sl, me, vs0, h0, io0, ds0, s, e, m, obj_ref, inv, hio, wo, ast, af, po, pto, hna, hds, xs, hc,
                             kept.left, kept.right, nl.st, ca, hw, a, sa.right.right.left(a, e_dn))),
                     Going(io2) => λ e_go => {

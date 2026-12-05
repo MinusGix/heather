@@ -271,9 +271,9 @@ theorem run_of_ok(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, w: body
             run_calls_io_ok(tys, strs, fns, w, prim, fuel),
             Act(Value::lent(tys, (fns(g)).sig.params, vs), h.len()), g, (fns(g)).body,
             Mach(h, REnv(Cell::args(tys, (fns(g)).sig.params, vs), Nil), io),
-            λ rs m2 => level2::Done(level2::Answer(rs, m2.heap, m2.io)),
+            λ rs m2 => Run::answer(tys, rs, m2.heap, m2.io),
             λ _ m2 => level2::Done(level2::Answer(Nil, m2.heap, m2.io)),
-            λ _ _ eio => eio,
+            λ rs m2 eio => answer_io_ok(tys, rs, m2.heap, m2.io, io, eio),
             λ _ _ eio => eio),
     }
 }

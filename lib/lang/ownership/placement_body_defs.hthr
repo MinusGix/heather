@@ -51,7 +51,7 @@ import x86_64_call_contract;
 import linux_world;
 
 // The function's own continuation at a `Ret`: its answer.
-fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → level2::Ran(tys) { λ rs m => level2::Done(level2::Answer(rs, m.heap, m.io)) }
+fn place_ret0(tys: Nat → Type) → List<level2::Value(tys)> → Mach(tys) → level2::Ran(tys) { λ rs m => Run::answer(tys, rs, m.heap, m.io) }
 
 fn Yld(tys: Nat → Type) → Type { List<Cell(tys)> → Mach(tys) → level2::Ran(tys) }
 

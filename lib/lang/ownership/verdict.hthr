@@ -200,6 +200,35 @@ fn Value::ReadAll(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), fuel: Nat, v
     }
 }
 
+// A value read is over a live block, so values read are all live: the
+// run hands them on (`Cell::lend_all`, `Run::answer`).
+theorem Value::read_live(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), fuel: Nat, v: Value(tys), d: Dyn(tys),
+    e: Value::read(tys, v, strs, h, fuel) = Some(d)): Value::live(tys, h, v) = True
+{
+    (match v as λ v2 => Value::read(tys, v2, strs, h, fuel) = Some(d) → Value::live(tys, h, v2) = True {
+        Plain(_) => λ _ => refl,
+        Refer(r) => λ e2 => (match Heap::obj(tys, h, r.b) as λ ob =>
+                (match ob { Some(o) => Obj::read(tys, strs, h, fuel, o).map(λ d2 => Sel::read_at(tys, strs, r.sels, d2)), None => None }) = Some(d) → ob.is_some() = True {
+            Some(_) => λ _ => refl,
+            None => λ no => absurd(no),
+        })(e2),
+    })(e)
+}
+
+theorem Value::read_all_live(tys: Nat → Type, strs: Strs(tys), h: Heap(tys), fuel: Nat, vs: List<Value(tys)>):
+    (ds: List<Dyn(tys)>) → Value::ReadAll(tys, strs, h, fuel, vs, ds) → Value::all_live(tys, h, vs) = True
+{
+    match vs {
+        Nil => λ _ _ => refl,
+        Cons(v, vr) => λ ds => (match ds as λ ds2 => Value::ReadAll(tys, strs, h, fuel, Cons(v, vr), ds2) → Value::all_live(tys, h, Cons(v, vr)) = True {
+            Nil => λ no => false_elim(no),
+            Cons(d, dr) => λ ra => j(sym(Value::read_live(tys, strs, h, fuel, v, d, ra.left)),
+                λ b _ => (match b { True => Value::all_live(tys, h, vr), False => False }) = True,
+                Value::read_all_live(tys, strs, h, fuel, vr, dr, ra.right)),
+        }),
+    }
+}
+
 // `PMode::changes` and `Value::lent` are `run.hthr`'s: the run's stores are
 // stuck outside what the activation was lent to change (`Act`).
 
