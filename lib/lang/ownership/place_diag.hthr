@@ -100,7 +100,7 @@ fn frame6(f, at, reason, a, b, c: Nat) → List<Nat> { [f, at, reason, a, b, c] 
 fn stmt_kind(st: Stmt) → Nat {
     match st {
         Op(_, _, _) => 1, Stmt::Lit(_, _) => 2, Stmt::Read(_) => 3, Stmt::Write(_, _) => 4, Stmt::Back(_, _) => 5, Stmt::Len(_, _) => 6,
-        View(_, _) => 7, Take(_) => 8, Stmt::Fresh(_, _, _) => 9, Stmt::Call(_, _, _) => 10, Death(_) => 11, Stmt::Sys(_) => 12,
+        View(_, _) => 7, Take(_) => 8, Stmt::Fresh(_, _, _) => 9, Stmt::Call(_, _, _) => 10, Death(_) => 11, Stmt::Sys(_) => 12, Stmt::Cast(_, _) => 13,
     }
 }
 
@@ -115,7 +115,7 @@ fn stmt_vars(st: Stmt) → List<Var> {
     match st {
         Op(_, a, b) => [a, b], Stmt::Lit(_, _) => Nil, Stmt::Read(p) => place_vars(p), Stmt::Write(p, v) => Cons(v, place_vars(p)),
         Stmt::Back(p, v) => Cons(v, place_vars(p)), Stmt::Len(p, _) => place_vars(p), View(p, _) => place_vars(p), Take(p) => place_vars(p),
-        Stmt::Fresh(_, _, _) => Nil, Stmt::Call(_, xs, _) => xs, Death(_) => Nil, Stmt::Sys(op) => sys_vars(op),
+        Stmt::Fresh(_, _, _) => Nil, Stmt::Call(_, xs, _) => xs, Death(_) => Nil, Stmt::Sys(op) => sys_vars(op), Stmt::Cast(v, _) => [v],
     }
 }
 

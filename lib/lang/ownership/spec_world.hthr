@@ -62,7 +62,7 @@ theorem sw_and_i(a, b: Bool, ha: a = True, hb: b = True): (a && b) = True {
 fn Stmt::calls_ok(self s: Stmt, tys: Nat → Type, e: Env(tys), ok: Nat → List<Dyn(tys)> → Bool) → Bool {
     match s {
         Call(g, args, _) => ok(g, args.map(λ x => Env::get(tys, e, x))),
-        Op(_, _, _) => True, Lit(_, _) => True, Read(_) => True, Write(_, _) => True, Back(_, _) => True, Len(_, _) => True, View(_, _) => True,
+        Op(_, _, _) => True, Lit(_, _) => True, Read(_) => True, Write(_, _) => True, Back(_, _) => True, Len(_, _) => True, Cast(_, _) => True, View(_, _) => True,
         Take(_) => True, Fresh(_, _, _) => True, Death(_) => True, Sys(_) => True,
     }
 }
@@ -99,7 +99,7 @@ theorem Stmt::eval_agree(self s: Stmt, tys: Nat → Type, strs: Strs(tys), w1, w
     match s {
         Call(g, args, n) => λ h => cong_fn(λ (rs: List<Dyn(tys)>) => Env::push_all(tys, e, Dyn::take_n(tys, rs, n)), agree(g, args.map(λ x => Env::get(tys, e, x)), h)),
         Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
-        Len(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
+        Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
     }
 }
 
@@ -192,7 +192,7 @@ theorem Body::walk_move(self b: Body, tys: Nat → Type, strs: Strs(tys), w1, w2
             have c2: (s.calls_ok(tys, e, ok2) = True) = (match s as λ s2 => s2.calls_ok(tys, e, ok1) = True → s2.calls_ok(tys, e, ok2) = True {
                 Call(g, args, _) => λ h => (step(g, args.map(λ x => Env::get(tys, e, x)), h)).right,
                 Op(_, _, _) => λ _ => refl, Lit(_, _) => λ _ => refl, Read(_) => λ _ => refl, Write(_, _) => λ _ => refl, Back(_, _) => λ _ => refl,
-                Len(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
+                Len(_, _) => λ _ => refl, Cast(_, _) => λ _ => refl, View(_, _) => λ _ => refl, Take(_) => λ _ => refl, Fresh(_, _, _) => λ _ => refl, Death(_) => λ _ => refl, Sys(_) => λ _ => refl,
             })(hc);
             have ih = rest.walk_move(tys, strs, w1, w2, me, ok1, ok2, step, e1, yk1, yk2, sw_and_r(s.calls_ok(tys, e, ok1), rest.walk(tys, strs, w1, me, e1, ok1, yk1), hw), hy);
             sw_and_i(s.calls_ok(tys, e, ok2), rest.walk(tys, strs, w2, me, s.eval(Env(tys), tys, strs, w2, e, λ x => x), ok2, yk2), c2,

@@ -1192,7 +1192,7 @@ fn place_report(numbers: &[u64], names: &Option<Vec<String>>) -> Option<String> 
 fn place_fault(reason: u64, a: u64, b: u64, c: u64, function: &dyn Fn(u64) -> String, f: u64, names: &Option<Vec<String>>) -> String {
     let kind = |k: u64| match k {
         1 => "an arithmetic statement", 2 => "a literal", 3 => "a read", 4 => "a write", 5 => "a write-back", 6 => "a length", 7 => "a view",
-        8 => "a take", 9 => "an allocation", 10 => "a call", 11 => "a release", _ => "a world statement",
+        8 => "a take", 9 => "an allocation", 10 => "a call", 11 => "a release", 13 => "a width conversion", _ => "a world statement",
     };
     let param = |i: u64| match (f, names.as_ref().and_then(|ns| ns.get(i as usize))) {
         (0, Some(name)) => format!("parameter `{name}`"),
@@ -1263,6 +1263,7 @@ fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
             9 => format!("calls {}, a primitive or a function outside the fragment", routine_name(c)),
             10 => "steps through a place that is not laid out (an index that is not a word variable, or a part its type does not have)".into(),
             11 => format!("makes a value with no layout at the bytes level{}", if c == 0 { " (a `Nat`)" } else { "" }),
+            13 => format!("converts a word to a {} word: placed widths are 8, 16, 32 and 64 bits", width(c)),
             _ => "is outside the fragment".into(),
         }),
         _ => format!("in {at}, its body has a shape the walk does not follow"),

@@ -1,0 +1,234 @@
+// The bounds of the machine words, by name, so a proof never spells
+// `18446744073709551616`: the moduli `2^n`, the unsigned and signed least
+// and greatest values, and the facts that tie a word to them, each in the
+// form `omega` and `bv_omega` read (a closed `Nat` or `Int` constant, a
+// `toNat` or `toInt` against it).
+//
+// Two families, by what a statement is about:
+//
+//   - the naturals and integers a proof compares against: `U8_MOD` …
+//     `U64_MOD` (`2^n`), `U8_MAX` … `U64_MAX` (`2^n - 1`), `I8_HALF` …
+//     `I64_HALF` (`2^(n-1)`, the signed range's magnitude), and the `Int`s
+//     `I8_MIN` … `I64_MAX`. Each is its literal, so `omega` reads it as a
+//     number and `refl` checks it against `Nat::pow(2, n)`;
+//   - the words themselves at any width: `BitVec::min_value()`,
+//     `BitVec::max_value()` (`0` and all ones), `SInt::min_value()`,
+//     `SInt::max_value()`, and `BitVec::modulus(n)`, `2^n` as a function of
+//     the width, which is the form the generic laws state.
+//
+// A `u64` is not a namespace (`u` is a width family, docs/library/
+// fixed-width-integers-design.md §2), so the per-width names are top-level
+// constants rather than Rust's `u64::MAX`; `U64_MAX` is the `Nat`, and the
+// `u64` word is `BitVec::max_value()` at width 64.
+import nat;
+import int;
+import logic;
+import bitvec;
+import bitvec_div;
+import sint;
+import omega;
+
+// ---------------------------------------------------------------------------
+// Moduli and unsigned bounds, as naturals
+
+// `2^n`: the number of words of width `n`; every word's `toNat` is below it.
+fn BitVec::modulus(n: Nat) → Nat { Nat::pow(2, n) }
+
+def U8_MOD: Nat = 256;
+def U16_MOD: Nat = 65536;
+def U32_MOD: Nat = 4294967296;
+def U64_MOD: Nat = 18446744073709551616;
+
+def U8_MAX: Nat = 255;
+def U16_MAX: Nat = 65535;
+def U32_MAX: Nat = 4294967295;
+def U64_MAX: Nat = 18446744073709551615;
+
+// Half a modulus, `2^(n-1)`: the magnitude of a signed word's least value,
+// and one past its greatest.
+def I8_HALF: Nat = 128;
+def I16_HALF: Nat = 32768;
+def I32_HALF: Nat = 2147483648;
+def I64_HALF: Nat = 9223372036854775808;
+
+theorem U8_MOD_pow(): U8_MOD = Nat::pow(2, 8) { refl }
+theorem U16_MOD_pow(): U16_MOD = Nat::pow(2, 16) { refl }
+theorem U32_MOD_pow(): U32_MOD = Nat::pow(2, 32) { refl }
+theorem U64_MOD_pow(): U64_MOD = Nat::pow(2, 64) { refl }
+
+theorem U8_MOD_modulus(): BitVec::modulus(8) = U8_MOD { refl }
+theorem U16_MOD_modulus(): BitVec::modulus(16) = U16_MOD { refl }
+theorem U32_MOD_modulus(): BitVec::modulus(32) = U32_MOD { refl }
+theorem U64_MOD_modulus(): BitVec::modulus(64) = U64_MOD { refl }
+
+theorem U8_MAX_succ(): U8_MAX + 1 = U8_MOD { refl }
+theorem U16_MAX_succ(): U16_MAX + 1 = U16_MOD { refl }
+theorem U32_MAX_succ(): U32_MAX + 1 = U32_MOD { refl }
+theorem U64_MAX_succ(): U64_MAX + 1 = U64_MOD { refl }
+
+theorem I8_HALF_pow(): I8_HALF = Nat::pow(2, 7) { refl }
+theorem I16_HALF_pow(): I16_HALF = Nat::pow(2, 15) { refl }
+theorem I32_HALF_pow(): I32_HALF = Nat::pow(2, 31) { refl }
+theorem I64_HALF_pow(): I64_HALF = Nat::pow(2, 63) { refl }
+
+theorem I8_HALF_twice(): I8_HALF + I8_HALF = U8_MOD { refl }
+theorem I16_HALF_twice(): I16_HALF + I16_HALF = U16_MOD { refl }
+theorem I32_HALF_twice(): I32_HALF + I32_HALF = U32_MOD { refl }
+theorem I64_HALF_twice(): I64_HALF + I64_HALF = U64_MOD { refl }
+
+// The widths nest: each modulus is the narrower one's square.
+theorem U16_MOD_square(): U8_MOD * U8_MOD = U16_MOD { refl }
+theorem U32_MOD_square(): U16_MOD * U16_MOD = U32_MOD { refl }
+theorem U64_MOD_square(): U32_MOD * U32_MOD = U64_MOD { refl }
+
+// ---------------------------------------------------------------------------
+// Signed bounds, as integers
+
+def I8_MIN: Int = -OfNat(128);
+def I8_MAX: Int = OfNat(127);
+def I16_MIN: Int = -OfNat(32768);
+def I16_MAX: Int = OfNat(32767);
+def I32_MIN: Int = -OfNat(2147483648);
+def I32_MAX: Int = OfNat(2147483647);
+def I64_MIN: Int = -OfNat(9223372036854775808);
+def I64_MAX: Int = OfNat(9223372036854775807);
+
+theorem I8_MIN_half(): I8_MIN = -OfNat(I8_HALF) { refl }
+theorem I16_MIN_half(): I16_MIN = -OfNat(I16_HALF) { refl }
+theorem I32_MIN_half(): I32_MIN = -OfNat(I32_HALF) { refl }
+theorem I64_MIN_half(): I64_MIN = -OfNat(I64_HALF) { refl }
+
+theorem I8_MAX_half(): I8_MAX = OfNat(I8_HALF - 1) { refl }
+theorem I16_MAX_half(): I16_MAX = OfNat(I16_HALF - 1) { refl }
+theorem I32_MAX_half(): I32_MAX = OfNat(I32_HALF - 1) { refl }
+theorem I64_MAX_half(): I64_MAX = OfNat(I64_HALF - 1) { refl }
+
+// ---------------------------------------------------------------------------
+// The words: least and greatest at every width
+
+// Unsigned: zero and all ones.
+fn BitVec::min_value({n: Nat}) → BitVec(n) { BitVec::zero() }
+fn BitVec::max_value({n: Nat}) → BitVec(n) { BitVec::all_ones() }
+
+// Signed: the sign bit alone, and every bit but it. At width zero both are
+// the one word.
+fn SInt::min_value({n: Nat}) → SInt(n) { SInt::ofNat(Nat::pow(2, n - 1)) }
+fn SInt::max_value({n: Nat}) → SInt(n) { SInt::ofNat(Nat::pow(2, n - 1) - 1) }
+
+theorem BitVec::min_value_toNat(n: Nat): BitVec::min_value(n := n).toNat() = 0 { BitVec::zero_toNat(n) }
+
+theorem BitVec::max_value_toNat(n: Nat): BitVec::max_value(n := n).toNat() + 1 = BitVec::modulus(n) {
+    match n as λ k => BitVec::max_value(n := k).toNat() + 1 = BitVec::modulus(k) {
+        Zero => refl,
+        Succ(k, ih) => {
+            let tail: (BitVec::max_value(n := k).toNat() + 1 = Nat::pow(2, k)) = ih;
+            let step: (BitVec::max_value(n := k + 1).toNat() = 1 + 2 * BitVec::max_value(n := k).toNat()) = refl;
+            let pow: (Nat::pow(2, k + 1) = Nat::pow(2, k) * 2) = refl;
+            omega(tail, step, pow)
+        },
+    }
+}
+
+// The words' values at the four widths, by computation.
+theorem BitVec::u8_max_value_toNat(): BitVec::max_value(n := 8).toNat() = U8_MAX { refl }
+theorem BitVec::u16_max_value_toNat(): BitVec::max_value(n := 16).toNat() = U16_MAX { refl }
+theorem BitVec::u32_max_value_toNat(): BitVec::max_value(n := 32).toNat() = U32_MAX { refl }
+theorem BitVec::u64_max_value_toNat(): BitVec::max_value(n := 64).toNat() = U64_MAX { refl }
+
+theorem SInt::i8_min_value_toInt(): SInt::min_value(n := 8).toInt() = I8_MIN { refl }
+theorem SInt::i8_max_value_toInt(): SInt::max_value(n := 8).toInt() = I8_MAX { refl }
+theorem SInt::i16_min_value_toInt(): SInt::min_value(n := 16).toInt() = I16_MIN { refl }
+theorem SInt::i16_max_value_toInt(): SInt::max_value(n := 16).toInt() = I16_MAX { refl }
+theorem SInt::i32_min_value_toInt(): SInt::min_value(n := 32).toInt() = I32_MIN { refl }
+theorem SInt::i32_max_value_toInt(): SInt::max_value(n := 32).toInt() = I32_MAX { refl }
+theorem SInt::i64_min_value_toInt(): SInt::min_value(n := 64).toInt() = I64_MIN { refl }
+theorem SInt::i64_max_value_toInt(): SInt::max_value(n := 64).toInt() = I64_MAX { refl }
+
+// ---------------------------------------------------------------------------
+// Every word is within its width's bounds
+
+theorem BitVec::toNat_lt_modulus(n: Nat, x: BitVec(n)): x.toNat() < BitVec::modulus(n) { BitVec::toNat_lt_pow(n, x) }
+
+theorem BitVec::toNat_le_max_value(n: Nat, x: BitVec(n)): x.toNat() <= BitVec::max_value(n := n).toNat() {
+    let lt: (x.toNat() < BitVec::modulus(n)) = BitVec::toNat_lt_pow(n, x);
+    let top = BitVec::max_value_toNat(n);
+    omega(lt, top)
+}
+
+// In the order's own spelling: `min_value() <= x <= max_value()`.
+theorem BitVec::min_value_le(n: Nat, x: BitVec(n)): BitVec::min_value(n := n).unsigned_le(x) {
+    let z: (BitVec::min_value(n := n).toNat() = 0) = BitVec::zero_toNat(n);
+    omega(z)
+}
+
+theorem BitVec::le_max_value(n: Nat, x: BitVec(n)): x.unsigned_le(BitVec::max_value()) { BitVec::toNat_le_max_value(n, x) }
+
+theorem BitVec::u8_toNat_lt(x: u8): x.toNat() < U8_MOD { BitVec::toNat_lt_pow(8, x) }
+theorem BitVec::u16_toNat_lt(x: u16): x.toNat() < U16_MOD { BitVec::toNat_lt_pow(16, x) }
+theorem BitVec::u32_toNat_lt(x: u32): x.toNat() < U32_MOD { BitVec::toNat_lt_pow(32, x) }
+theorem BitVec::u64_toNat_lt(x: u64): x.toNat() < U64_MOD { BitVec::toNat_lt_pow(64, x) }
+
+theorem BitVec::u8_toNat_le(x: u8): x.toNat() <= U8_MAX { omega(BitVec::u8_toNat_lt(x)) }
+theorem BitVec::u16_toNat_le(x: u16): x.toNat() <= U16_MAX { omega(BitVec::u16_toNat_lt(x)) }
+theorem BitVec::u32_toNat_le(x: u32): x.toNat() <= U32_MAX { omega(BitVec::u32_toNat_lt(x)) }
+theorem BitVec::u64_toNat_le(x: u64): x.toNat() <= U64_MAX { omega(BitVec::u64_toNat_lt(x)) }
+
+// Signed: `-2^k <= x.toInt() < 2^k` at width `k + 1`.
+theorem BitVec::toInt_ge(k: Nat, x: BitVec(k + 1)): -OfNat(Nat::pow(2, k)) <= x.toInt() {
+    let top: (x.toNat() < Nat::pow(2, k + 1)) = BitVec::toNat_lt_pow(k + 1, x);
+    let pow: (Nat::pow(2, k + 1) = Nat::pow(2, k) * 2) = refl;
+    match Nat::lt_or_ge(x.toNat(), Nat::pow(2, k)) {
+        Inl(small) => {
+            let v = BitVec::toInt_small(k, x, small);
+            omega(v)
+        },
+        Inr(large) => {
+            let v = BitVec::toInt_large(k, x, large);
+            let d: (Nat::pow(2, k + 1) - x.toNat() <= Nat::pow(2, k)) = omega(top, pow, large);
+            omega(v, d)
+        },
+    }
+}
+
+theorem BitVec::toInt_lt(k: Nat, x: BitVec(k + 1)): x.toInt() < OfNat(Nat::pow(2, k)) {
+    match Nat::lt_or_ge(x.toNat(), Nat::pow(2, k)) {
+        Inl(small) => {
+            let v = BitVec::toInt_small(k, x, small);
+            omega(v, small)
+        },
+        Inr(large) => {
+            let v = BitVec::toInt_large(k, x, large);
+            let top: (x.toNat() < Nat::pow(2, k + 1)) = BitVec::toNat_lt_pow(k + 1, x);
+            let d: (0 < Nat::pow(2, k + 1) - x.toNat()) = omega(top);
+            omega(v, d)
+        },
+    }
+}
+
+theorem SInt::toInt_ge(k: Nat, x: SInt(k + 1)): -OfNat(Nat::pow(2, k)) <= x.toInt() { BitVec::toInt_ge(k, x.bits) }
+theorem SInt::toInt_lt(k: Nat, x: SInt(k + 1)): x.toInt() < OfNat(Nat::pow(2, k)) { BitVec::toInt_lt(k, x.bits) }
+
+theorem SInt::i8_toInt_bounds(x: i8): I8_MIN <= x.toInt() ∧ x.toInt() <= I8_MAX {
+    let lo = SInt::toInt_ge(7, x);
+    let hi = SInt::toInt_lt(7, x);
+    let p: (Nat::pow(2, 7) = 128) = refl;
+    ⟨omega(lo, p), omega(hi, p)⟩
+}
+theorem SInt::i16_toInt_bounds(x: i16): I16_MIN <= x.toInt() ∧ x.toInt() <= I16_MAX {
+    let lo = SInt::toInt_ge(15, x);
+    let hi = SInt::toInt_lt(15, x);
+    let p: (Nat::pow(2, 15) = 32768) = refl;
+    ⟨omega(lo, p), omega(hi, p)⟩
+}
+theorem SInt::i32_toInt_bounds(x: i32): I32_MIN <= x.toInt() ∧ x.toInt() <= I32_MAX {
+    let lo = SInt::toInt_ge(31, x);
+    let hi = SInt::toInt_lt(31, x);
+    let p: (Nat::pow(2, 31) = 2147483648) = refl;
+    ⟨omega(lo, p), omega(hi, p)⟩
+}
+theorem SInt::i64_toInt_bounds(x: i64): I64_MIN <= x.toInt() ∧ x.toInt() <= I64_MAX {
+    let lo = SInt::toInt_ge(63, x);
+    let hi = SInt::toInt_lt(63, x);
+    let p: (Nat::pow(2, 63) = 9223372036854775808) = refl;
+    ⟨omega(lo, p), omega(hi, p)⟩
+}

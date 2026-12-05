@@ -17,6 +17,7 @@ import nat;
 import option;
 import list;
 import bitvec;
+import bitvec_bounds;
 import loop;
 import tactics;
 import owned;
@@ -80,7 +81,7 @@ theorem below_len(s: List<u8>, i: u64, h: i < s.len_u64()): i.toNat() < s.len() 
     let h1: i < BitVec::ofNat(s.len()) = h;
     bv_omega
 }
-theorem past_len(s: List<u8>, i: u64, fits: s.len() < 18446744073709551616, h: i < s.len_u64() → False): s.len() <= i.toNat() {
+theorem past_len(s: List<u8>, i: u64, fits: s.len() < U64_MOD, h: i < s.len_u64() → False): s.len() <= i.toNat() {
     let h1: i < BitVec::ofNat(s.len()) → False = h;
     bv_omega
 }
@@ -89,7 +90,7 @@ theorem past_len(s: List<u8>, i: u64, fits: s.len() < 18446744073709551616, h: i
 // The loop, by induction on its lifted `memchr8::run`: entered at `i`, with
 // no `c` before `i` and `i <= n`, it leaves at the first `c` where that is
 // below `n`, and at `n` where it is not.
-theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < 18446744073709551616, hi: i.toNat() <= first_index(s, c), hn: i <= n):
+theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < U64_MOD, hi: i.toNat() <= first_index(s, c), hn: i <= n):
     (first_index(s, c) < n.toNat() → memchr8::run(s, c, n, i).toNat() = first_index(s, c)) ∧
     (n.toNat() <= first_index(s, c) → memchr8::run(s, c, n, i) = n) {
     induct memchr8::run(s, c, n, i) {
@@ -123,12 +124,12 @@ theorem run_spec(s: List<u8>, c: u8, n, i: u64, fits: s.len() < 1844674407370955
 
 // `memchr8(s, c, n)` is the index of the first `c` in `s` where that is
 // below `n`, and `n` where it is not (for a list whose length fits a word).
-theorem memchr8_found(s: List<u8>, c: u8, n: u64, fits: s.len() < 18446744073709551616, h: first_index(s, c) < n.toNat()):
+theorem memchr8_found(s: List<u8>, c: u8, n: u64, fits: s.len() < U64_MOD, h: first_index(s, c) < n.toNat()):
     memchr8(s, c, n).toNat() = first_index(s, c) {
     let ⟨found, _⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
     found(h)
 }
-theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len() < 18446744073709551616, h: n.toNat() <= first_index(s, c)):
+theorem memchr8_absent(s: List<u8>, c: u8, n: u64, fits: s.len() < U64_MOD, h: n.toNat() <= first_index(s, c)):
     memchr8(s, c, n) = n {
     let ⟨_, absent⟩ = run_spec(s, c, n, 0, fits, omega, bv_omega);
     absent(h)

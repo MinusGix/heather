@@ -850,6 +850,7 @@ fn Stmt::codes_by(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat �
         Write(p, v) => match Shape::steps_ok(tys, strs, p.steps, cd(p.root)) { Some(c) => cd(v).same(c), None => False },
         Back(p, v) => match Shape::steps_ok(tys, strs, p.steps, cd(p.root)) { Some(c) => cd(v).same(c), None => False },
         Len(p, _) => match Shape::steps_ok(tys, strs, p.steps, cd(p.root)) { Some(c) => Shape::is_seq(tys, strs, c), None => False },
+        Cast(v, _) => cd(v).is_word(),
         View(p, _) => match Shape::steps_ok(tys, strs, p.steps, cd(p.root)) { Some(_) => True, None => False },
         Take(p) => match Shape::steps_ok(tys, strs, p.steps, cd(p.root)) { Some(_) => True, None => False },
         Fresh(c, n, v) => match c {
@@ -874,6 +875,7 @@ fn Stmt::pushes_by(self st: Stmt, tys: Nat → Type, strs: Strs(tys), sigs: Nat 
         Write(_, _) => Nil,
         Back(_, _) => Nil,
         Len(_, w) => [SWord(w)],
+        Cast(_, w) => [SWord(w)],
         View(p, _) => [(Shape::steps_ok(tys, strs, p.steps, cd(p.root))).unwrap_or(SWord(WNat))],
         Take(p) => [(Shape::steps_ok(tys, strs, p.steps, cd(p.root))).unwrap_or(SWord(WNat))],
         Fresh(c, _, _) => [c],
@@ -1298,6 +1300,66 @@ theorem pc_st_lit(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
             let sl = PSlot(SWord(w), [word_id(next)]);
             ⟨sym(ec), Exists(SOut(leaf([Compute(Const(64, next, lit_word(w.bits(), n)))]), e.push(sl), next + 1), ⟨match h2: w.size() { None => false_elim(absurd(trans(sym(h2), hs))), Some(_) => refl },
                 j(ec, λ l _ => EnvRel(tys, strs, sig, e.push(sl), ce.push_all(l)), pc_rel_one(tys, strs, sig, e, ce, rel, sl, pc_word_slot_ok(tys, strs, SWord(w), z, hs, next), SWord(w), refl))⟩)⟩
+        },
+    }
+}
+
+// A width conversion of a word of any size, to any size: placed, the
+// source's 64-bit view settled to the target width (`PEnv::cast`).
+theorem pc_cast_core(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, cp: Nat → Bool, how: Nat → Callee, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), v: Var, w: Width, next: Nat,
+    c: Shape, z, zw: Nat, hga: ce.get(v) = Some(c), csz: c.word_size() = Some(z), wsz: w.size() = Some(zw)):
+    Exists<SOut>(λ o => ((Stmt::Cast(v, w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all([SWord(w)])))
+{
+    let wd = pc_sized(c, z, csz);
+    let cw: (c = SWord(wd.witness)) = wd.proof.left;
+    match h1: e.get(v) {
+        None => false_elim(absurd(trans(sym(pc_none_of(tys, strs, sig, e, ce, rel, v, h1)), hga))),
+        Some(sv) => {
+            let fa = pc_slot_of(tys, strs, sig, e, ce, rel, v, sv, h1);
+            let svc: (sv.code = c) = Option::some_inj(sv.code, c, trans(sym(fa.left), hga));
+            let wa = pc_word_of(tys, strs, sv, fa.right, z, trans(cong_fn(λ (x: Shape) => x.word_size(), svc), csz));
+            match h3: sv.code {
+                SNamed(k) => false_elim(absurd(trans(sym(h3), trans(svc, cw)))),
+                SWord(wv) => {
+                    let wc: (SWord(wv) = c) = trans(sym(h3), svc);
+                    let vsz: ((SWord(wv)).word_size() = Some(z)) = trans(cong_fn(λ (x: Shape) => x.word_size(), wc), csz);
+                    match h8: wv.size() {
+                        None => false_elim(absurd(trans(sym(h8), vsz))),
+                        Some(_) => match h9: w.size() {
+                            None => false_elim(absurd(trans(sym(h9), wsz))),
+                            Some(_) => match h4: sv.word() {
+                                None => false_elim(absurd(trans(sym(h4), wa.proof))),
+                                Some(t) => {
+                                    let sl = PSlot(SWord(w), [word_id(settled(w.bits(), t.id, next))]);
+                                    Exists(SOut(leaf(settle(w.bits(), t.id, next)), e.push(sl), settle_next(w.bits(), next)), ⟨refl,
+                                        pc_rel_one(tys, strs, sig, e, ce, rel, sl, pc_word_slot_ok(tys, strs, SWord(w), zw, wsz, settled(w.bits(), t.id, next)), SWord(w), refl)⟩)
+                                },
+                            },
+                        },
+                    }
+                },
+            }
+        },
+    }
+}
+
+theorem pc_st_cast(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat, v: Var, w: Width):
+    (Stmt::Cast(v, w)).fragment(tys, strs, sigs, prim, ce) = Some(cs) →
+    (cs = (Stmt::Cast(v, w)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
+    Exists<SOut>(λ o => ((Stmt::Cast(v, w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+{
+    match hga: ce.get(v) {
+        None => λ never => absurd(never),
+        Some(c) => match hz: c.word_size() {
+            None => λ never => absurd(never),
+            Some(z) => match hw: w.size() {
+                None => λ never => absurd(never),
+                Some(zw) => λ hf => {
+                    let ec: ([SWord(w)] = cs) = Option::some_inj([SWord(w)], cs, hf);
+                    ⟨sym(ec), j(ec, λ l _ => Exists<SOut>(λ o => ((Stmt::Cast(v, w)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(l))),
+                        pc_cast_core(tys, strs, sigs, cp, how, sig, e, ce, rel, v, w, next, c, z, zw, hga, hz, hw))⟩
+                },
+            },
         },
     }
 }
@@ -2137,6 +2199,7 @@ theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         Stmt::Write(p, v) => λ f c => pc_st_write(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
         Stmt::Back(p, v) => λ f c => pc_st_back(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, v, f, c),
         Stmt::Len(p, w) => λ f _ => pc_st_len(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, w, f),
+        Stmt::Cast(v, w) => λ f _ => pc_st_cast(tys, strs, sigs, prim, cp, how, sig, e, ce, rel, cs, next, v, w, f),
         View(p, md) => λ f _ => pc_st_view(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, md, f),
         Take(p) => λ f _ => pc_st_take(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, f),
         Stmt::Fresh(c, n, v) => λ f _ => pc_st_fresh(tys, strs, sigs, prim, cp, how, sig, e, ce, rel, cs, next, c, n, v, f),
@@ -2561,6 +2624,13 @@ theorem pc_push_eq(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         Stmt::Write(p, v) => λ f => pc_push_write(tys, strs, sigs, prim, ce, cs, p, v, f),
         Stmt::Back(p, v) => λ f => pc_push_back(tys, strs, sigs, prim, ce, cs, p, v, f),
         Stmt::Len(p, w) => λ f => pc_push_len(tys, strs, sigs, prim, ce, cs, p, w, f),
+        Stmt::Cast(v, w) => match ce.get(v) {
+            None => λ never => absurd(never),
+            Some(c) => match c.word_size() {
+                None => λ never => absurd(never),
+                Some(_) => match w.size() { None => λ never => absurd(never), Some(_) => λ f => sym(Option::some_inj([SWord(w)], cs, f)) },
+            },
+        },
         View(p, md) => λ f => pc_push_view(tys, strs, sigs, prim, ce, cs, p.root, p.steps, md, f),
         Take(p) => λ f => pc_push_take(tys, strs, sigs, prim, ce, cs, p.root, p.steps, f),
         Stmt::Fresh(c, n, v) => λ f => (pc_st_fresh_codes(tys, strs, sigs, prim, ce, cs, c, n, v, f)).left,
@@ -3962,6 +4032,15 @@ theorem pc_v_len(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Na
     }
 }
 
+theorem pc_v_cast(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, s: CSt, wf: WFt(s), nx: checker::Next, v: Var, w: Width):
+    (Stmt::Cast(v, w)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx) → Grows(s, nx.st, (Stmt::Cast(v, w)).pushes_by(tys, strs, sigs, λ x => s.code(x)))
+{
+    match s.read_var(tys, strs, v) {
+        None => λ never => absurd(never),
+        Some(g) => λ h => pc_next_push(s, s, SWord(w), KPlain, g.rs, nx, h, pc_grows_refl(s, wf)),
+    }
+}
+
 theorem pc_v_fresh(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, mo: Bool, s: CSt, wf: WFt(s), nx: checker::Next, c: Shape, n, v: Var):
     (Stmt::Fresh(c, n, v)).verdict(tys, strs, sigs, prim, mo, s) = Some(nx) → Grows(s, nx.st, (Stmt::Fresh(c, n, v)).pushes_by(tys, strs, sigs, λ x => s.code(x)))
 {
@@ -4348,6 +4427,7 @@ theorem pc_v_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
         Stmt::Write(p, v) => match !s.back_of(p, v) { False => λ never => absurd(never), True => λ h2 => pc_v_write(tys, strs, s, wf, nx, p, v, h2) },
         Stmt::Back(p, v) => match s.back_of(p, v) { False => λ never => absurd(never), True => λ h2 => pc_v_write(tys, strs, s, wf, nx, p, v, h2) },
         Stmt::Len(p, w) => λ h2 => pc_v_len(tys, strs, sigs, prim, mo, s, wf, nx, p, w, h2),
+        Stmt::Cast(v, w) => λ h2 => pc_v_cast(tys, strs, sigs, prim, mo, s, wf, nx, v, w, h2),
         View(p, md) => λ h2 => pc_v_view(tys, strs, sigs, prim, mo, s, wf, nx, p, md, h2),
         Take(p) => λ h2 => pc_v_take(tys, strs, sigs, prim, mo, s, wf, nx, p.root, p.steps, h2),
         Stmt::Fresh(c, n, v) => λ h2 => pc_v_fresh(tys, strs, sigs, prim, mo, s, wf, nx, c, n, v, h2),
@@ -4361,7 +4441,7 @@ theorem pc_v_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: N
 // `Stmt::code_ok` is `codes_by` at the state's codes.
 theorem pc_code_ok_by(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, s: CSt, st: Stmt): st.code_ok(tys, strs, sigs, s) = st.codes_by(tys, strs, sigs, λ x => s.code(x)) {
     match st {
-        Op(_, _, _) => refl, Stmt::Lit(_, _) => refl, Stmt::Read(_) => refl, Stmt::Write(_, _) => refl, Stmt::Back(_, _) => refl, Stmt::Len(_, _) => refl,
+        Op(_, _, _) => refl, Stmt::Lit(_, _) => refl, Stmt::Read(_) => refl, Stmt::Write(_, _) => refl, Stmt::Back(_, _) => refl, Stmt::Len(_, _) => refl, Stmt::Cast(_, _) => refl,
         View(_, _) => refl, Take(_) => refl, Stmt::Fresh(_, _, _) => refl, Stmt::Call(_, _, _) => refl, Death(_) => refl,
         Stmt::Sys(op) => match op { SRead(_, _, _) => refl, SWrite(_, _, _) => refl, SExit(_) => refl },
     }
@@ -4385,6 +4465,7 @@ theorem pc_codes_by_ext(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, c
         Stmt::Write(p, v) => pc_cong2(λ (cr: Shape) (cv: Shape) => match Shape::steps_ok(tys, strs, p.steps, cr) as λ _ => Bool { Some(c) => cv.same(c), None => False }, e(p.root), e(v)),
         Stmt::Back(p, v) => pc_cong2(λ (cr: Shape) (cv: Shape) => match Shape::steps_ok(tys, strs, p.steps, cr) as λ _ => Bool { Some(c) => cv.same(c), None => False }, e(p.root), e(v)),
         Stmt::Len(p, _) => cong_fn(λ (c: Shape) => match Shape::steps_ok(tys, strs, p.steps, c) as λ _ => Bool { Some(c2) => Shape::is_seq(tys, strs, c2), None => False }, e(p.root)),
+        Stmt::Cast(v, _) => cong_fn(λ (c: Shape) => c.is_word(), e(v)),
         View(p, _) => cong_fn(λ (c: Shape) => match Shape::steps_ok(tys, strs, p.steps, c) as λ _ => Bool { Some(_) => True, None => False }, e(p.root)),
         Take(p) => cong_fn(λ (c: Shape) => match Shape::steps_ok(tys, strs, p.steps, c) as λ _ => Bool { Some(_) => True, None => False }, e(p.root)),
         Stmt::Fresh(c, n, v) => pc_cong2(λ (cn: Shape) (cv: Shape) => match c as λ _ => Bool {
@@ -4411,6 +4492,7 @@ theorem pc_pushes_ext(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, cd1
         Stmt::Write(_, _) => refl,
         Stmt::Back(_, _) => refl,
         Stmt::Len(_, _) => refl,
+        Stmt::Cast(_, _) => refl,
         View(p, _) => cong_fn(λ (c: Shape) => [(Shape::steps_ok(tys, strs, p.steps, c)).unwrap_or(SWord(WNat))], e(p.root)),
         Take(p) => cong_fn(λ (c: Shape) => [(Shape::steps_ok(tys, strs, p.steps, c)).unwrap_or(SWord(WNat))], e(p.root)),
         Stmt::Fresh(_, _, _) => refl,

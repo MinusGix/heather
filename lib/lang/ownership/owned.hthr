@@ -229,6 +229,14 @@ fn ends_run(cs: List<Char>) → Bool {
 
 // A length's width by its name: `xs.len()`, a natural, and `xs.len_u64()`
 // (`list_words`), `ofNat(xs.len())`, the length read at 64 bits.
+// A width conversion's target, by name (`Stmt::Cast`): `as_u8` …
+// `as_u64` (lib/std/bitvec/bitvec_resize.hthr); `resize` takes its width
+// as an argument.
+fn cast_width(bn: String) → Option<Width> {
+    match str_same(bn, "as_u8") { True => Some(WBits(8)), False => match str_same(bn, "as_u16") { True => Some(WBits(16)),
+        False => match str_same(bn, "as_u32") { True => Some(WBits(32)), False => match str_same(bn, "as_u64") { True => Some(WBits(64)), False => None } } } }
+}
+
 fn len_width(bn: String) → Option<Width> {
     match str_same(bn, "len") { True => Some(WNat), False => match str_same(bn, "len_u64") { True => Some(WBits(64)), False => None } }
 }
@@ -2014,6 +2022,15 @@ fn unwrap_to_nat(h: Handle) → Tac<Handle> {
             False => pure(h),
         },
         _ => pure(h),
+    }
+}
+
+// A word reflected and read at width `w`.
+fn reflect_cast(go: REnv → Handle → Tac<ReflectedVal>, e: REnv, xh: Handle, w: Width) → Tac<ReflectedVal> {
+    let rx <- go(e, xh);
+    match rx.shape {
+        SWord(_) => pure(rv_plain(rx.env.emit(Stmt::Cast(rx.var, w), SWord(w)), Loc(0), SWord(w))),
+        SNamed(_) => fail("`owned`: a width conversion of a value that is not a word", []),
     }
 }
 
@@ -4136,6 +4153,7 @@ fn erase_stmt(sigs: Nat → Sig, isw: Shape → Bool, e: WEnv, st: Stmt) → WSt
         Write(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Write(e.place(p), e.var(v))], e) },
         Back(p, v) => match e.is(p.root) || e.is(v) { True => WStmt(Nil, e), False => WStmt([Back(e.place(p), e.var(v))], e) },
         Len(p, w) => WStmt([Len(e.place(p), w)], e.push(False)),
+        Cast(v, w) => WStmt([Cast(e.var(v), w)], e.push(False)),
         View(p, m) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([View(e.place(p), m)], e.push(False)) },
         Take(p) => match e.is(p.root) { True => WStmt(Nil, e.push(True)), False => WStmt([Take(e.place(p))], e.push(False)) },
         Fresh(c, n, v) => WStmt([Fresh(c, e.var(n), e.var(v))], e.push(False)),
@@ -4296,6 +4314,7 @@ fn stmt_has_arg(st: Stmt, i: Nat) → Bool {
         Write(p, v) => place_has_arg(p, i) || var_is_arg(v, i),
         Back(p, v) => place_has_arg(p, i) || var_is_arg(v, i),
         Len(p, _) => place_has_arg(p, i),
+        Cast(v, _) => var_is_arg(v, i),
         View(p, _) => place_has_arg(p, i),
         Take(p) => place_has_arg(p, i),
         Fresh(_, n, v) => var_is_arg(n, i) || var_is_arg(v, i),
@@ -4800,7 +4819,23 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                     },
                                     _ => fail("`owned`: `" ++ gn ++ "` expects a word and an amount", []),
                                   },
-                                  None => match len_width(bn) {
+                                  None => match cast_width(bn) {
+                                   Some(cw) => match args {
+                                       Cons(xh, Nil) => reflect_cast(go, e, xh, cw),
+                                       _ => fail("`owned`: `" ++ bn ++ "` expects 1 argument", []),
+                                   },
+                                   None => match str_same(bn, "resize") {
+                                   True => match args {
+                                       Cons(xh, Cons(wh, Nil)) => {
+                                           let om <- nat_of_handle(80, wh);
+                                           match om {
+                                               Some(m) => reflect_cast(go, e, xh, WBits(m)),
+                                               None => fail("`owned`: the width of `resize` must be a constant (`x.resize(8)`)", []),
+                                           }
+                                       },
+                                       _ => fail("`owned`: `resize` expects a word and a width", []),
+                                   },
+                                   False => match len_width(bn) {
                                     Some(w) => match args {
                                         Cons(xh, Nil) => reflect_expr(f, e, xh).bind(λ rx =>
                                             pure(rv_plain(len_of(rx.env, rx.var, rx.shape, w), Loc(0), SWord(w)))),
@@ -4917,6 +4952,8 @@ fn reflect_expr(fuel: Nat, e: REnv, h: Handle) → Tac<ReflectedVal> {
                                         },
                                     },
                                 },
+                                   },
+                                   },
                                 },
                             },
                         },
@@ -5023,6 +5060,7 @@ fn qk_read(p: Place) → Stmt { Stmt::Read(p) }
 fn qk_write(p: Place, v: Var) → Stmt { Stmt::Write(p, v) }
 fn qk_back(p: Place, v: Var) → Stmt { Stmt::Back(p, v) }
 fn qk_len(p: Place, w: Width) → Stmt { Stmt::Len(p, w) }
+fn qk_cast(v: Var, w: Width) → Stmt { Stmt::Cast(v, w) }
 fn qk_view(p: Place, m: Mode) → Stmt { Stmt::View(p, m) }
 fn qk_take(p: Place) → Stmt { Stmt::Take(p) }
 fn qk_fresh(c: Shape, n, v: Var) → Stmt { Stmt::Fresh(c, n, v) }
@@ -5113,6 +5151,7 @@ record QRefs {
     sys_read: GlobalRef,
     sys_write: GlobalRef,
     sys_exit: GlobalRef,
+    scast: GlobalRef,
 }
 
 fn need_ref(name: String) → Tac<GlobalRef> {
@@ -5190,12 +5229,13 @@ fn load_qrefs() → Tac<QRefs> {
     let sys_read <- need_ref("owned::qk_sys_read");
     let sys_write <- need_ref("owned::qk_sys_write");
     let sys_exit <- need_ref("owned::qk_sys_exit");
+    let scast <- need_ref("owned::qk_cast");
     pure(QRefs(nil, cons, wnat, wbits, sword, snamed, sh_plain, sh_object, sh_linear, dlist, drecord, dopaque,
         by_take, by_read, by_write, ofresh, oparam, oview, param, result, sig, func, varg, vloc, alit, avar,
         sfield, selem, swin, place, mread, mwrite, pprim, sop, slit, sread, swrite, sback, slen,
         sview, stake, sfresh, scall, sdeath, tlt, tle, teq, bret, byield, bdo, bjoin, bjump,
         func_t, schema_t, sig_list_t, check_ok_r, check_ok_with_r, place_ok_r, btrue, rfl,
-        bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, sys_read, sys_write, sys_exit))
+        bfalse, func_list_t, check_prog_ok_r, place_prog_ok_r, sys_read, sys_write, sys_exit, scast))
 }
 
 fn ap1(f: Expr, a: Expr) → Expr { Expr::App(f, a) }
@@ -5280,6 +5320,7 @@ fn q_stmt(q: QRefs, s: Stmt) → Expr {
         Stmt::Write(p, v) => ap2(Global(q.swrite), q_place(q, p), q_var(q, v)),
         Stmt::Back(p, v) => ap2(Global(q.sback), q_place(q, p), q_var(q, v)),
         Stmt::Len(p, w) => ap2(Global(q.slen), q_place(q, p), q_width(q, w)),
+        Stmt::Cast(v, w) => ap2(Global(q.scast), q_var(q, v), q_width(q, w)),
         Stmt::View(p, m) => ap2(Global(q.sview), q_place(q, p), q_mode(q, m)),
         Stmt::Take(p) => ap1(Global(q.stake), q_place(q, p)),
         Stmt::Fresh(c, n, v) => ap3(Global(q.sfresh), q_shape(q, c), q_var(q, n), q_var(q, v)),
