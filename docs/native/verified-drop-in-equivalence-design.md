@@ -382,6 +382,11 @@ CMOVBE for CMOVAE): it lifts, its bytes check, and the kernel refuses
 `c_max_meets_spec`, while `c_max_refuted`, the statement that it does
 *not* meet the specification, is proved at the witness `a = 2, b = 1`.
 
+The Heather side compiles and certifies: `heather compile-owned
+mode1.hthr max_u64 --asm max_u64.s` places one routine of 21 bytes and
+kernel-checks its `EndToEnd` certificate (about ten minutes on a
+cold cache, so no test runs it).
+
 What D3 does not give yet. The Heather side is the `owned fn`'s meaning,
 which `compile-owned` certifies its bytes against through `EndToEnd` at the
 specification world (D0's limitation above), so "the two objects agree" is
