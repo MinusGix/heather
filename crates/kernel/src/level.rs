@@ -408,7 +408,12 @@ impl Level {
 
     /// The level as a closed constant, if it is one. Every variable-free
     /// level is: `2 ⊔ 1` is `2`.
+    #[inline]
     pub fn as_constant(&self) -> Option<u64> {
+        let raw = self.0.get();
+        if (raw & ((1 << TAG_BITS) - 1)) == CONST {
+            return Some(u64::from(raw >> TAG_BITS));
+        }
         match self.form() {
             Form::Const(k) => Some(k),
             Form::Join(j) if j.vars.is_empty() => j.konst,

@@ -22,7 +22,9 @@
 
 use heather_kernel::rc::Rc;
 
-use heather_cache::merkle::{Hash, interface_hash, term_hash};
+use heather_cache::merkle::{
+    DigestMemo, Hash, check_key, check_key_memo, interface_hash, interface_hash_memo, term_hash,
+};
 use heather_cache::sha256::sha256;
 use heather_kernel::layer::Layer;
 use heather_kernel::level::{Level, UnivVar};
@@ -690,4 +692,79 @@ fn a_shared_term_is_walked_once_and_hashes_as_its_tree() {
         assert_eq!(shared, term_hash(&p, 1, &doubling(depth, false)), "sharing leaked into the hash at depth {depth}");
         assert_ne!(shared, term_hash(&p, 1, &doubling(depth + 1, true)));
     }
+}
+
+/// Cross-declaration `DigestMemo` (gated by `Mark::MERKLE_BIG`) agrees bit-for-bit
+/// with fresh walks across shared `>= DIGEST_AT` subtrees, small shared parents
+/// owning unique large children, growing prefixes, and poisoned prefixes.
+#[test]
+fn digest_memo_matches_fresh_walk_across_sharing_and_poisoning() {
+    let mut p = prefix(2);
+    let mut memo = DigestMemo::default();
+    let big_child = doubling(12, true);
+    // Small shared parent (< DIGEST_AT once `big_child` digests to 33 B) owning
+    // a unique large child (`strong_count == 1`).
+    let small_parent = Rc::new(Term::Succ(big_child));
+    let b1 = GlobalBinding::Tm {
+        ctx: LocalCtx::nil(),
+        layer: Layer::Code,
+        ty: Rc::new(Type::Nat),
+        level: Level::Zero,
+        body: Some(Rc::new(Term::TmSigma {
+            fst_level: Level::Zero,
+            snd_level: Level::Zero,
+            fst: Rc::clone(&small_parent),
+            snd: Rc::clone(&small_parent),
+        })),
+    };
+    let h1_memo = interface_hash_memo(&p, &b1, &mut memo).unwrap();
+    let h1_fresh = interface_hash(&p, &b1).unwrap();
+    assert_eq!(h1_memo, h1_fresh);
+
+    // Growing prefix: second declaration reusing `small_parent` and referencing b1.
+    p.push(Some(h1_memo));
+    let b2 = GlobalBinding::Tm {
+        ctx: LocalCtx::nil(),
+        layer: Layer::Code,
+        ty: Rc::new(Type::Nat),
+        level: Level::Zero,
+        body: Some(Rc::new(Term::TmSigma {
+            fst_level: Level::Zero,
+            snd_level: Level::Zero,
+            fst: Rc::clone(&small_parent),
+            snd: Rc::new(Term::GlobalTm { var: GlobalVar::constant(2), subst: id_subst() }),
+        })),
+    };
+    let h2_memo = interface_hash_memo(&p, &b2, &mut memo).unwrap();
+    let h2_fresh = interface_hash(&p, &b2).unwrap();
+    assert_eq!(h2_memo, h2_fresh);
+    assert_eq!(
+        check_key_memo(&p, &small_parent, true, &h2_memo, &mut memo),
+        check_key(&p, &small_parent, true, &h2_fresh),
+    );
+
+    // Poisoned walk referencing out-of-range constant must not poison `memo`
+    // once the prefix grows to include that constant.
+    let future_ref = Rc::new(Term::GlobalTm { var: GlobalVar::constant(3), subst: id_subst() });
+    let mut big_with_future = future_ref;
+    for _ in 0..8 {
+        big_with_future = Rc::new(Term::TmSigma {
+            fst_level: Level::Zero,
+            snd_level: Level::Zero,
+            fst: Rc::clone(&big_with_future),
+            snd: Rc::clone(&big_with_future),
+        });
+    }
+    let b3 = GlobalBinding::Tm {
+        ctx: LocalCtx::nil(),
+        layer: Layer::Code,
+        ty: Rc::new(Type::Nat),
+        level: Level::Zero,
+        body: Some(Rc::clone(&big_with_future)),
+    };
+    assert_eq!(interface_hash_memo(&p, &b3, &mut memo), None);
+    p.push(Some(h2_memo));
+    let h3_memo = interface_hash_memo(&p, &b3, &mut memo).unwrap();
+    let h3_fresh = interface_hash(&p, &b3).unwrap();
+    assert_eq!(h3_memo, h3_fresh);
 }

@@ -73,16 +73,16 @@ const _: () = {
 };
 
 /// How many indices a head's mask of used indices covers.
-pub(crate) const USES_BITS: u32 = 59;
+pub(crate) const USES_BITS: u32 = 58;
 
 pub(crate) const USES: u64 = (1 << USES_BITS) - 1;
 /// Set when any variable at or above [`USES_BITS`] occurred in the subtree
 /// (even under binders), meaning [`USES`] may have lost bits past the mask
 /// width. When clear, `bound <= USES_BITS` and `USES` is exact.
-pub(crate) const USES_INEXACT: u64 = 1 << 59;
-const LOCAL: u64 = 1 << 60;
-pub(crate) const HAS_WK: u64 = 1 << 61;
-const GLOBAL: u64 = 1 << 62;
+pub(crate) const USES_INEXACT: u64 = 1 << 58;
+const LOCAL: u64 = 1 << 59;
+pub(crate) const HAS_WK: u64 = 1 << 60;
+const GLOBAL: u64 = 1 << 61;
 
 /// A property of a node's value that a client of the kernel has established
 /// and wants not to establish again: one bit of the head, set by
@@ -101,6 +101,11 @@ impl Mark {
     /// The elaborator's "nothing under this type is the decoding of a code
     /// literal" (`heather_elab::inductive::decode_deep`).
     pub const DECODED: Mark = Mark(1 << 63);
+    /// The cache's "this node's Merkle encoding reaches `DIGEST_AT` bytes and
+    /// is hashed as a standalone node digest" (`heather_cache::merkle`).
+    /// Pure function of the immutable syntax node: every global reference has a
+    /// fixed 33- or 5-byte framing width independent of Ψ.
+    pub const MERKLE_BIG: Mark = Mark(1 << 62);
 }
 
 impl Head {

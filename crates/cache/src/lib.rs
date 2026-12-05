@@ -189,6 +189,9 @@ struct PrefixState {
     /// Prefixes of other Ψs this gate was asked about lately, most recent
     /// last, each with the mark of the Ψ it describes in full.
     worlds: Vec<(heather_kernel::term::GlobalMark, Vec<Option<Hash>>)>,
+    /// Cross-declaration Merkle node-digest memo for the current `prefix`;
+    /// cleared whenever `prefix` is truncated, replaced, or switched.
+    digests: merkle::DigestMemo,
 }
 
 /// How many other Ψs' prefixes [`PrefixState::worlds`] keeps.
@@ -344,6 +347,7 @@ impl Cache {
         local.mark = None;
         local.open.clear();
         local.worlds.clear();
+        local.digests.clear();
     }
 }
 
@@ -392,6 +396,7 @@ impl PrefixState {
                 let (mark, prefix) = self.worlds.remove(k);
                 self.mark = Some(mark);
                 self.prefix = prefix;
+                self.digests.clear();
                 common = c;
             }
             if let Some((mark, prefix)) = current {
@@ -439,6 +444,7 @@ impl PrefixState {
                 self.pending = None;
                 self.statement = None;
                 self.open.split_off(&(c + 1));
+                self.digests.clear();
                 common = c;
             }
         }
@@ -449,6 +455,7 @@ impl PrefixState {
             // A question asked past the common part was asked about another
             // Ψ's declaration.
             self.open.split_off(&(common + 1));
+            self.digests.clear();
         }
         let hashed_start = self.prefix.len();
         while self.prefix.len() < psi.bindings.len() {
@@ -461,7 +468,7 @@ impl PrefixState {
                 _ if i >= psi.consts() => None,
                 (Some((idx, h)), _) if idx == i => h,
                 (_, Some((idx, b, h))) if idx == i && b == psi.bindings[i] => h,
-                _ => merkle::interface_hash(&self.prefix, &psi.bindings[i]),
+                _ => merkle::interface_hash_memo(&self.prefix, &psi.bindings[i], &mut self.digests),
             };
             self.prefix.push(h);
         }
@@ -506,7 +513,7 @@ impl PrefixState {
         let iface = match &self.statement {
             Some((idx, b, h)) if *idx == at && b == binding => *h,
             _ => {
-                let h = merkle::interface_hash(&self.prefix, binding);
+                let h = merkle::interface_hash_memo(&self.prefix, binding, &mut self.digests);
                 self.statement = Some((at, binding.clone(), h));
                 h
             }
@@ -546,13 +553,13 @@ impl PrefixState {
         if std::env::var_os("HEATHER_MERKLE_SHARE").is_some() {
             eprintln!("merkle-item\t{}\t{}\t{}", item.name, self.prefix.len(), item.opaque);
         }
-        let iface = merkle::interface_hash(&self.prefix, &binding);
+        let iface = merkle::interface_hash_memo(&self.prefix, &binding, &mut self.digests);
         if item.lands_in_psi {
             self.pending = Some((self.prefix.len(), iface));
         }
         let answer = (|| {
             let iface = iface?;
-            let key = merkle::check_key(&self.prefix, item.body, item.opaque, &iface)?;
+            let key = merkle::check_key_memo(&self.prefix, item.body, item.opaque, &iface, &mut self.digests)?;
             let key = match psi.withheld.as_deref() {
                 Some(withheld) => {
                     let mut h = crate::sha256::Sha256::new();
@@ -721,6 +728,7 @@ impl KernelGate for Cache {
             mark: snap.mark.clone(),
             open: BTreeMap::new(),
             worlds: snap.worlds.clone(),
+            digests: merkle::DigestMemo::default(),
         };
         drop(snap);
         Some(Arc::new(Cache {

@@ -95,6 +95,7 @@
 
 use heather_kernel::layer::Layer;
 use heather_kernel::level::Level;
+use heather_kernel::rc::{Mark, Rc};
 use heather_kernel::term::{
     Branches, CtxBase, CtxEntry, GlobalBinding, GlobalRef, GlobalVar, IWfSig, MSig, LocalCtx, LocalSubst, Motives, SubstTail, Term,
     Type,
@@ -327,6 +328,35 @@ struct Walk<'a> {
     /// second occurrence is its digest without walking it again.
     terms: std::collections::HashMap<usize, Hash, BuildAddr>,
     types: std::collections::HashMap<usize, Hash, BuildAddr>,
+    /// Optional cross-declaration digest memo over one monotonically growing
+    /// `Prefix` (`DigestMemo`). Only probed when `Rc::marked(rc, Mark::MERKLE_BIG)`
+    /// is set so `< DIGEST_AT` nodes pay zero HashMap lookups.
+    shared: Option<&'a mut DigestMemo>,
+    /// Whether this walk may insert newly hashed `>= DIGEST_AT` shared nodes
+    /// into `shared` (`true` for interface hashes whose nodes live in Ψ;
+    /// `false` for ephemeral proof bodies so `DigestMemo` retains no proof AST).
+    insert_shared: bool,
+}
+
+/// Cross-declaration memo of standalone node digests (`>= DIGEST_AT` bytes)
+/// valid for a single monotonically growing [`Prefix`]. Retains `Rc` clones of
+/// cached nodes (which already live in Ψ) so addresses cannot be reused (no ABA).
+/// Must be cleared whenever the owning `Prefix` is truncated or switched.
+#[derive(Default)]
+pub struct DigestMemo {
+    terms: std::collections::HashMap<usize, (Rc<Term>, Hash), BuildAddr>,
+    types: std::collections::HashMap<usize, (Rc<Type>, Hash), BuildAddr>,
+}
+
+/// Cap per sort on `DigestMemo` so table memory stays bounded (~3 MiB worst case;
+/// cached nodes already live in Ψ so no extra AST memory is retained).
+const DIGEST_MEMO_CAP: usize = 65_536;
+
+impl DigestMemo {
+    pub fn clear(&mut self) {
+        self.terms.clear();
+        self.types.clear();
+    }
 }
 
 /// Addresses hash as themselves, mixed: the node memos are looked up at
@@ -398,6 +428,16 @@ impl Drop for Walk<'_> {
 
 impl<'a> Walk<'a> {
     fn new(domain: &[u8], prefix: &'a Prefix, len: u32) -> Walk<'a> {
+        Self::new_with(domain, prefix, len, None, false)
+    }
+
+    fn new_with(
+        domain: &[u8],
+        prefix: &'a Prefix,
+        len: u32,
+        shared: Option<&'a mut DigestMemo>,
+        insert_shared: bool,
+    ) -> Walk<'a> {
         let (buf, terms, types) = WALK_SCRATCH
             .try_with(|cell| cell.borrow_mut().take())
             .ok()
@@ -415,6 +455,8 @@ impl<'a> Walk<'a> {
             open: 0,
             terms,
             types,
+            shared,
+            insert_shared,
         };
         w.buf.extend_from_slice(domain);
         w
@@ -430,7 +472,7 @@ impl<'a> Walk<'a> {
     /// in memory is walked once per declaration, not once per occurrence
     /// (`issues/image-tree-walks-let-shared-terms.md`).
     #[inline]
-    fn node<T>(&mut self, node: &T, types: bool, walk: impl FnOnce(&mut Self, &T)) {
+    fn node_ref<T>(&mut self, node: &T, types: bool, walk: impl FnOnce(&mut Self, &T)) {
         let addr = node as *const T as usize;
         let memo = if types { &self.types } else { &self.terms };
         if !memo.is_empty() {
@@ -450,6 +492,114 @@ impl<'a> Walk<'a> {
             let h = hasher.finish();
             self.buf.truncate(start);
             if types { &mut self.types } else { &mut self.terms }.insert(addr, h);
+            self.digest(&h);
+        }
+    }
+
+    /// `Rc`-aware version of [`Self::node_ref`]: skips all HashMap probes for
+    /// nodes that have never reached `DIGEST_AT` (`!Mark::MERKLE_BIG`), skips
+    /// all inserts for unshared nodes (`strong_count == 1`), and shares
+    /// `>= DIGEST_AT` digests across declarations through [`DigestMemo`].
+    #[inline]
+    fn ty_node_rc(&mut self, rc: &Rc<Type>) {
+        if Rc::marked(rc, Mark::MERKLE_BIG) {
+            let addr = Rc::as_ptr(rc) as usize;
+            if let Some(shared) = self.shared.as_deref() {
+                if let Some((_, h)) = shared.types.get(&addr) {
+                    let h = *h;
+                    self.digest(&h);
+                    return;
+                }
+            }
+            if !self.types.is_empty() {
+                if let Some(h) = self.types.get(&addr).copied() {
+                    self.digest(&h);
+                    return;
+                }
+            }
+        }
+        let start = self.buf.len();
+        let was_poisoned = self.poisoned;
+        self.open += 1;
+        self.ty_node(rc);
+        self.open -= 1;
+        if self.buf.len() - start >= DIGEST_AT {
+            let mut hasher = Sha256::new();
+            hasher.update(DOMAIN_NODE);
+            hasher.update(&self.buf[start..]);
+            let h = hasher.finish();
+            self.buf.truncate(start);
+            Rc::mark(rc, Mark::MERKLE_BIG);
+            let addr = Rc::as_ptr(rc) as usize;
+            let stored_shared = if self.insert_shared && !was_poisoned && !self.poisoned {
+                if let Some(shared) = self.shared.as_deref_mut() {
+                    if shared.types.len() < DIGEST_MEMO_CAP {
+                        shared.types.insert(addr, (Rc::clone(rc), h));
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if !stored_shared {
+                self.types.insert(addr, h);
+            }
+            self.digest(&h);
+        }
+    }
+
+    #[inline]
+    fn term_node_rc(&mut self, rc: &Rc<Term>) {
+        if Rc::marked(rc, Mark::MERKLE_BIG) {
+            let addr = Rc::as_ptr(rc) as usize;
+            if let Some(shared) = self.shared.as_deref() {
+                if let Some((_, h)) = shared.terms.get(&addr) {
+                    let h = *h;
+                    self.digest(&h);
+                    return;
+                }
+            }
+            if !self.terms.is_empty() {
+                if let Some(h) = self.terms.get(&addr).copied() {
+                    self.digest(&h);
+                    return;
+                }
+            }
+        }
+        let start = self.buf.len();
+        let was_poisoned = self.poisoned;
+        self.open += 1;
+        self.term_node(rc);
+        self.open -= 1;
+        if self.buf.len() - start >= DIGEST_AT {
+            let mut hasher = Sha256::new();
+            hasher.update(DOMAIN_NODE);
+            hasher.update(&self.buf[start..]);
+            let h = hasher.finish();
+            self.buf.truncate(start);
+            Rc::mark(rc, Mark::MERKLE_BIG);
+            let addr = Rc::as_ptr(rc) as usize;
+            let stored_shared = if self.insert_shared && !was_poisoned && !self.poisoned {
+                if let Some(shared) = self.shared.as_deref_mut() {
+                    if shared.terms.len() < DIGEST_MEMO_CAP {
+                        shared.terms.insert(addr, (Rc::clone(rc), h));
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if !stored_shared {
+                self.terms.insert(addr, h);
+            }
             self.digest(&h);
         }
     }
@@ -684,7 +834,8 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
-    fn ty(&mut self, t: &Type) {
+    fn ty(&mut self, rc: &Rc<Type>) {
+        let t: &Type = rc;
         // Leaves whose encoding is bounded well below `DIGEST_AT` (512 bytes)
         // can never be hashed as a node digest or appear in `self.types`.
         let small_leaf = match t {
@@ -699,7 +850,24 @@ impl<'a> Walk<'a> {
             self.ty_node(t);
             return;
         }
-        self.node(t, true, Self::ty_node)
+        self.ty_node_rc(rc)
+    }
+
+    #[inline]
+    fn ty_ref(&mut self, t: &Type) {
+        let small_leaf = match t {
+            Type::Nat => true,
+            Type::Ty(l)
+            | Type::Unit { level: l }
+            | Type::Empty { level: l }
+            | Type::SEmpty { level: l } => l.as_constant().is_some(),
+            _ => false,
+        };
+        if small_leaf {
+            self.ty_node(t);
+            return;
+        }
+        self.node_ref(t, true, Self::ty_node)
     }
 
     fn ty_node(&mut self, t: &Type) {
@@ -845,7 +1013,8 @@ impl<'a> Walk<'a> {
     }
 
     #[inline]
-    fn term(&mut self, t: &Term) {
+    fn term(&mut self, rc: &Rc<Term>) {
+        let t: &Term = rc;
         // Leaves whose encoding is bounded well below `DIGEST_AT` (512 bytes)
         // can never be hashed as a node digest or appear in `self.terms`.
         let small_leaf = match t {
@@ -865,7 +1034,29 @@ impl<'a> Walk<'a> {
             self.term_node(t);
             return;
         }
-        self.node(t, false, Self::term_node)
+        self.term_node_rc(rc)
+    }
+
+    #[inline]
+    fn term_ref(&mut self, t: &Term) {
+        let small_leaf = match t {
+            Term::Var(_) | Term::Zero | Term::TmNat => true,
+            Term::NatLit(n) => n.as_u64().is_some(),
+            Term::Triv { level: l }
+            | Term::TmTy(l)
+            | Term::TmUnit { level: l }
+            | Term::TmEmpty { level: l }
+            | Term::TmSEmpty { level: l } => l.as_constant().is_some(),
+            Term::GlobalTm { subst, .. } => {
+                matches!(subst.tail, SubstTail::Empty) && subst.terms.is_empty()
+            }
+            _ => false,
+        };
+        if small_leaf {
+            self.term_node(t);
+            return;
+        }
+        self.node_ref(t, false, Self::term_node)
     }
 
     fn term_node(&mut self, t: &Term) {
@@ -1596,6 +1787,19 @@ pub fn interface_hash(prefix: &Prefix, b: &GlobalBinding) -> Option<Hash> {
     w.finish()
 }
 
+/// [`interface_hash`] sharing `>= DIGEST_AT` node digests across declarations
+/// over one monotonically growing `prefix`.
+pub fn interface_hash_memo(
+    prefix: &Prefix,
+    b: &GlobalBinding,
+    memo: &mut DigestMemo,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    let mut w = Walk::new_with(DOMAIN_IFACE, prefix, prefix.len() as u32, Some(memo), true);
+    w.binding(b);
+    w.finish()
+}
+
 /// An explicit assumption's interface. Its kernel binding is intentionally
 /// the same opaque `Tm` shape as a theorem; the distinct domain is the
 /// elaborator-side trust fact that must still invalidate cache dependents.
@@ -1629,7 +1833,31 @@ pub fn check_key(prefix: &Prefix, body: &Term, opaque: bool, iface: &Hash) -> Op
     let mut w = Walk::new(DOMAIN_CHECK, prefix, prefix.len() as u32);
     w.buf.extend_from_slice(iface);
     w.tag(tag::KEY_PROOF);
-    w.term(body);
+    w.term_ref(body);
+    w.finish()
+}
+
+/// [`check_key`] reading shared `>= DIGEST_AT` node digests from `memo` without
+/// inserting ephemeral proof nodes into it.
+pub fn check_key_memo(
+    prefix: &Prefix,
+    body: &Term,
+    opaque: bool,
+    iface: &Hash,
+    memo: &mut DigestMemo,
+) -> Option<Hash> {
+    let _phase = heather_elab::stats::guard(heather_elab::stats::Timer::MerkleWalk);
+    if !opaque {
+        let mut h = Sha256::new();
+        h.update(DOMAIN_CHECK);
+        h.update(iface);
+        h.update(&[tag::KEY_DEF]);
+        return Some(h.finish());
+    }
+    let mut w = Walk::new_with(DOMAIN_CHECK, prefix, prefix.len() as u32, Some(memo), false);
+    w.buf.extend_from_slice(iface);
+    w.tag(tag::KEY_PROOF);
+    w.term_ref(body);
     w.finish()
 }
 
@@ -1666,7 +1894,7 @@ pub fn statement_key(_prefix: &Prefix, iface: &Hash) -> Option<Hash> {
 /// registry projection (`docs/infrastructure/module-interface-cutoff-design.md` §4).
 pub fn term_hash(prefix: &Prefix, len: u32, t: &Term) -> Option<Hash> {
     let mut w = Walk::new(DOMAIN_IFACE, prefix, len);
-    w.term(t);
+    w.term_ref(t);
     w.finish()
 }
 
@@ -1675,6 +1903,6 @@ pub fn term_hash(prefix: &Prefix, len: u32, t: &Term) -> Option<Hash> {
 /// projection (`docs/infrastructure/module-interface-cutoff-design.md` §4).
 pub fn type_hash(prefix: &Prefix, len: u32, t: &Type) -> Option<Hash> {
     let mut w = Walk::new(DOMAIN_IFACE, prefix, len);
-    w.ty(t);
+    w.ty_ref(t);
     w.finish()
 }
