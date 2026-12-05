@@ -1,0 +1,241 @@
+// A run of the bytes level only grows its heap (issues/owned-io-fresh-buffers.md
+// Stage 5): every heap a run answers has at least the blocks it started
+// with, each as long as it was (`Heap::Grows`). A store or copy changes
+// bytes inside a block, a new block is appended, and a call's answer grows
+// the heap by the same argument, fuel by fuel, as bytes_level_canonical
+// proves a heap stays canonical (`run_grows`).
+//
+// The x86 lowering of `Alloc` fixes one set of spans for a whole run from
+// the run's final heap (the arena's blocks laid end to end): every heap the
+// run passes through grows into it, so what the final heap says of a block
+// it says of every earlier heap holding that block.
+import bytes_level::{run};
+import bytes_level_canonical;
+import bytes_memory;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import function_ir;
+import function_ir_eval;
+import linux_calls;
+import linux_world;
+import bitvec;
+import bool;
+import list;
+import logic;
+import nat;
+import option;
+
+// `after` has every block of `before`, each as long.
+fn Heap::Grows(self before: Heap, after: Heap) → Type {
+    (before.blocks.len() <= after.blocks.len()) ∧ ((b: Nat) → b < before.blocks.len() → after.bytes(b).len() = before.bytes(b).len())
+}
+
+theorem Heap::grows_refl(self h: Heap): h.Grows(h) { ⟨h.blocks.len().le_refl(), λ b _ => refl⟩ }
+
+theorem Heap::grows_trans(self a: Heap, b, c: Heap, ab: a.Grows(b), bc: b.Grows(c)): a.Grows(c) {
+    ⟨Nat::le_trans(a.blocks.len(), b.blocks.len(), c.blocks.len(), ab.left, bc.left),
+     λ k short => trans(bc.right(k, Nat::le_trans(k + 1, a.blocks.len(), b.blocks.len(), short, ab.left)), ab.right(k, short))⟩
+}
+
+// A piece placed where it fits keeps every block's length and the count.
+theorem Heap::placed_grows(self h: Heap, loc: Loc, piece: Piece, fits: loc.offset + piece.bytes.len() <= h.bytes(loc.block).len()):
+    h.Grows(h.placed(loc, piece)) {
+    let count: (h.placed(loc, piece).blocks.len() = h.blocks.len()) =
+        h.blocks.len_update(loc.block, λ (xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes));
+    ⟨j(sym(count), λ x _ => h.blocks.len() <= x, h.blocks.len().le_refl()), λ b _ => h.placed_len(loc, piece, fits, b)⟩
+}
+
+theorem Heap::put_grows(self h: Heap, written: Nat → Bool, loc: Loc, piece: Piece, after: Heap, put: h.put(written, loc, piece) = Some(after)):
+    h.Grows(after) {
+    let facts = h.put_some(written, loc, piece, after, put);
+    j(facts.right.right, λ x _ => h.Grows(x), h.placed_grows(loc, piece, h.fits_parts(loc, piece.bytes.len(), facts.right.left).left))
+}
+
+theorem Heap::copy_grows(self h: Heap, written: Nat → Bool, target, source: Loc, n: Nat, after: Heap,
+    copied: h.copy(written, target, source, n) = Some(after)): h.Grows(after) {
+    h.put_grows(written, target, h.piece(source, n), after, h.copy_some(written, target, source, n, after, copied).right)
+}
+
+theorem Heap::alloc_grows(self h: Heap, bytes: List<BitVec(8)>): h.Grows(h.alloc(bytes)) {
+    ⟨j(sym(h.alloc_count(bytes)), λ x _ => h.blocks.len() <= x, { omega }),
+     λ b short => cong_fn<List<BitVec(8)>, Nat>(λ l => l.len(), h.alloc_bytes_old(bytes, b, { omega(short) }))⟩
+}
+
+fn grown_heap(h0: Heap) → Heap → Type { λ (m: Heap) => h0.Grows(m) }
+
+fn grown_config(h0: Heap) → Config → Type { λ (c: Config) => h0.Grows(c.memory) }
+
+fn grown_answer(h0: Heap) → Answer → Type { λ (a: Answer) => h0.Grows(a.heap) }
+
+fn grown_ended(h0: Heap) → Ended → Type { λ (e: Ended) => h0.Grows(e.memory) }
+
+// A table of calls whose every answer grows the heap it was given.
+fn KeepsGrowing(calls: Calls()) → Type {
+    (h0: Heap) → (f: Nat) → (args: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) → RanAll<Answer>(grown_answer(h0), calls(f, args, m, io))
+}
+
+// ---------------------------------------------------------------------------
+// Nodes, leaves, system calls, loops, regions
+
+theorem put_grown(h0, m: Heap, grown: h0.Grows(m), written: Nat → Bool, loc: Loc, piece: Piece):
+    EveryAnswer<Heap>(grown_heap(h0), m.put(written, loc, piece)) {
+    every_answer_of(grown_heap(h0), m.put(written, loc, piece), λ after put => h0.grows_trans(m, after, grown, m.put_grows(written, loc, piece, after, put)))
+}
+
+theorem Instr::step_grows(self instr: Instr, blocks: Blocks, h0: Heap, c: Config, grown: h0.Grows(c.memory)):
+    EveryAnswer<Config>(grown_config(h0), instr.step(blocks, c)) {
+    match instr {
+        Compute(node) => match node.pure() && node.defined(c.locals.words) { False => trivial, True => grown },
+        Load(_, _, _, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ x => grown)),
+        Store(bytes, view, _, value) => every_answer_any(grown_config(h0), λ loc =>
+            every_answer_then(grown_heap(h0), grown_config(h0),
+                put_grown(h0, c.memory, grown, blocks.written, loc, Piece::plain(low_bytes(bytes, c.locals.view(view, value)))), λ m h => h)),
+        LoadRef(_, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ target => grown)),
+        StoreRef(_, _) => every_answer_any(grown_config(h0), λ loc => every_answer_any(grown_config(h0), λ target =>
+            every_answer_then(grown_heap(h0), grown_config(h0), put_grown(h0, c.memory, grown, blocks.written, loc, Piece::reference(target)), λ m h => h))),
+        Offset(_, _, _) => every_answer_any(grown_config(h0), λ loc => grown),
+        Copy(_, _, length) => every_answer_any(grown_config(h0), λ to => every_answer_any(grown_config(h0), λ from =>
+            every_answer_then(grown_heap(h0), grown_config(h0),
+                every_answer_of(grown_heap(h0), c.memory.copy(blocks.written, to, from, c.locals.word(length).toNat()),
+                    λ after copied => h0.grows_trans(c.memory, after, grown,
+                        c.memory.copy_grows(blocks.written, to, from, c.locals.word(length).toNat(), after, copied))),
+                λ m h => h))),
+        Alloc(_, length, fill) => h0.grows_trans(c.memory, c.memory.alloc(alloc_bytes(c.locals, length, fill)), grown,
+            c.memory.alloc_grows(alloc_bytes(c.locals, length, fill))),
+    }
+}
+
+theorem run_instrs_grows(blocks: Blocks, h0: Heap, instrs: List<Instr>): (c: Config) → h0.Grows(c.memory) →
+    EveryAnswer<Config>(grown_config(h0), run_instrs(blocks, instrs, c)) {
+    match instrs {
+        Nil => λ c grown => grown,
+        Cons(instr, rest) => λ c grown => every_answer_then(grown_config(h0), grown_config(h0), instr.step_grows(blocks, h0, c, grown),
+            λ after h => run_instrs_grows(blocks, h0, rest, after, h)),
+    }
+}
+
+theorem put_grown_ran(h0, m: Heap, grown: h0.Grows(m), blocks: Blocks, loc: Loc, piece: Piece, io: Io):
+    RanAll<Heap>(grown_heap(h0), Ran::of(m.put(blocks.written, loc, piece), io)) {
+    ran_all_of(grown_heap(h0), io, put_grown(h0, m, grown, blocks.written, loc, piece))
+}
+
+theorem SysCall::run_grows(self call: SysCall, blocks: Blocks, h0: Heap, c: Config, grown: h0.Grows(c.memory)):
+    RanAll<Config>(grown_config(h0), call.run(blocks, c)) {
+    match call {
+        Read(fd, _, len, result) => ran_all_of_any(grown_config(h0), λ loc => {
+            let n = c.locals.word(len).toNat();
+            match c.memory.open(blocks, loc, n) {
+                False => trivial,
+                True => match c.io.world(c.io.past, ReadCmd(c.locals.word(fd), n)) as λ answer =>
+                        RanAll<Config>(grown_config(h0), read_landed(blocks, c, c.locals.word(fd), loc, n, result, answer)) {
+                    ReadBytes(bytes) => ran_all_then(grown_heap(h0), grown_config(h0),
+                        put_grown_ran(h0, c.memory, grown, blocks, loc, Piece::plain(bytes.take(n)), c.io), λ m h => h),
+                    ReadFailed(_) => ran_all_then(grown_heap(h0), grown_config(h0),
+                        put_grown_ran(h0, c.memory, grown, blocks, loc, Piece::undefined(n), c.io), λ m h => h),
+                },
+            }
+        }),
+        Write(fd, _, _, _) => ran_all_of_any(grown_config(h0), λ loc => ran_all_of_any(grown_config(h0), λ bytes =>
+            match c.io.world(c.io.past, WriteCmd(c.locals.word(fd), bytes)) {
+                Wrote(_) => grown,
+                WriteFailed(_) => grown,
+            })),
+    }
+}
+
+theorem loop_pass_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
+    steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
+    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat, later: List<Value> → Heap → Io → Ran<Ended>,
+    each: (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) → RanAll<Ended>(grown_ended(h0), later(state, m, io))):
+    (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
+    RanAll<Ended>(grown_ended(h0), loop_pass(step, parameters, exit, next, fuel, later, state, m, io)) {
+    λ state m io grown => ran_all_of_any(grown_ended(h0), λ l =>
+        ran_all_then(grown_config(h0), grown_ended(h0), steps(fuel, Config(l, m, io), grown), λ after h =>
+            ran_all_of_any(grown_ended(h0), λ more => match after.locals.words(1, exit).head_bit() {
+                False => each(more, after.memory, after.io, h),
+                True => h,
+            })))
+}
+
+theorem loop_later_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
+    steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
+    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
+    RanAll<Ended>(grown_ended(h0), loop_later(step, parameters, exit, next, fuel, state, m, io)) {
+    match fuel {
+        Zero => λ state m io grown => trivial,
+        Succ(rest) => loop_pass_grows_heap(h0, step, steps, parameters, exit, next, rest, loop_later(step, parameters, exit, next, rest),
+            loop_later_grows_heap(h0, step, steps, parameters, exit, next, rest)),
+    }
+}
+
+theorem loop_run_grows_heap(h0: Heap, step: Nat → Config → Ran<Config>,
+    steps: (n: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), step(n, c)),
+    parameters: List<Typed>, exit: Nat, next: List<Typed>, fuel: Nat):
+    (state: List<Value>) → (m: Heap) → (io: Io) → h0.Grows(m) →
+    RanAll<Ended>(grown_ended(h0), loop_run(step, parameters, exit, next, fuel, state, m, io)) {
+    loop_pass_grows_heap(h0, step, steps, parameters, exit, next, fuel, loop_later(step, parameters, exit, next, fuel),
+        loop_later_grows_heap(h0, step, steps, parameters, exit, next, fuel))
+}
+
+theorem Body::run_grows_heap(self body: Body, blocks: Blocks, calls: Calls(), keeps: KeepsGrowing(calls), h0: Heap):
+    (fuel: Nat) → (c: Config) → h0.Grows(c.memory) → RanAll<Config>(grown_config(h0), body.run(blocks, calls, fuel, c)) {
+    match body {
+        Leaf(instrs) => λ fuel c grown => ran_all_of(grown_config(h0), c.io, run_instrs_grows(blocks, h0, instrs, c, grown)),
+        Seq(first, rest) => λ fuel c grown => ran_all_then(grown_config(h0), grown_config(h0), first.run_grows_heap(blocks, calls, keeps, h0, fuel, c, grown),
+            λ mid h => rest.run_grows_heap(blocks, calls, keeps, h0, fuel, mid, h)),
+        Branch(condition, yes, no) => λ fuel c grown => match c.locals.words(1, condition).head_bit() {
+            True => yes.run_grows_heap(blocks, calls, keeps, h0, fuel, c, grown),
+            False => no.run_grows_heap(blocks, calls, keeps, h0, fuel, c, grown),
+        },
+        Call(callee, _, _) => λ fuel c grown => ran_all_of_any(grown_config(h0), λ args =>
+            ran_all_then(grown_answer(h0), grown_config(h0), keeps(h0, callee, args, c.memory, c.io, grown),
+                λ answer h => ran_all_of_any(grown_config(h0), λ l => h))),
+        Loop(_, parameters, inner, exit, next, _) => λ fuel c grown =>
+            ran_all_of_any(grown_config(h0), λ state => ran_all_then(grown_ended(h0), grown_config(h0),
+                loop_run_grows_heap(h0, λ (n: Nat) (pass: Config) => inner.run(blocks, calls, n, pass),
+                    λ n pass h => inner.run_grows_heap(blocks, calls, keeps, h0, n, pass, h), parameters, exit, next, fuel, state, c.memory, c.io, grown),
+                λ end h => ran_all_of_any(grown_config(h0), λ l => h))),
+        Sys(call) => λ fuel c grown => call.run_grows(blocks, h0, c, grown),
+        Exit(_) => λ fuel c grown => trivial,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Routines and programs
+
+theorem Routine::call_grows_heap(self routine: Routine, blocks: Blocks, calls: Calls(), keeps: KeepsGrowing(calls), h0: Heap, fuel: Nat,
+    args: List<Value>, m: Heap, io: Io, grown: h0.Grows(m)): RanAll<Answer>(grown_answer(h0), routine.call(blocks, calls, fuel, args, m, io)) {
+    ran_all_of_any(grown_answer(h0), λ l =>
+        ran_all_then(grown_config(h0), grown_answer(h0), routine.body.run_grows_heap(blocks, calls, keeps, h0, fuel, Config(l, m, io), grown),
+            λ after h => ran_all_of_any(grown_answer(h0), λ words => h)))
+}
+
+theorem program_grows_heap(routines: List<Routine>, blocks: Blocks, fuel: Nat): KeepsGrowing(program_calls(routines, blocks, fuel)) {
+    match fuel {
+        Zero => λ h0 f args m io grown => trivial,
+        Succ(rest) => λ h0 f args m io grown => match routines.nth(f) {
+            None => trivial,
+            Some(routine) => routine.call_grows_heap(blocks, program_calls(routines, blocks, rest), program_grows_heap(routines, blocks, rest), h0, rest,
+                args, m, io, grown),
+        },
+    }
+}
+
+// A call done grows the heap it was given.
+theorem calls_grow(calls: Calls(), keeps: KeepsGrowing(calls), f: Nat, args: List<Value>, heap: Heap, io: Io, a: Answer,
+    ran: calls(f, args, heap, io) = Done(a)): heap.Grows(a.heap) {
+    j(ran, λ o _ => RanAll<Answer>(grown_answer(heap), o), keeps(heap, f, args, heap, io, heap.grows_refl()))
+}
+
+// A body done grows the heap it started with.
+theorem Body::ran_grows_heap(self body: Body, blocks: Blocks, calls: Calls(), keeps: KeepsGrowing(calls), fuel: Nat, c, after: Config,
+    ran: body.run(blocks, calls, fuel, c) = Done(after)): c.memory.Grows(after.memory) {
+    j(ran, λ o _ => RanAll<Config>(grown_config(c.memory), o), body.run_grows_heap(blocks, calls, keeps, c.memory, fuel, c, c.memory.grows_refl()))
+}
+
+// A run done answers a heap grown from the one it was given.
+theorem run_grows_heap(p: Program, blocks: Blocks, fuel, f: Nat, args: List<Value>, heap: Heap, io: Io, a: Answer,
+    ran: run(p, blocks, fuel, f, args, heap, io) = Done(a)): heap.Grows(a.heap) {
+    calls_grow(program_calls(p.routines, blocks, fuel), program_grows_heap(p.routines, blocks, fuel), f, args, heap, io, a, ran)
+}
