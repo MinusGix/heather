@@ -99,15 +99,18 @@ impl Sha256 {
 
     pub fn finish(mut self) -> [u8; 32] {
         let bits = self.total.wrapping_mul(8);
-        self.update(&[0x80]);
-        // `update` moved `total` on, but padding length is fixed by the
-        // pre-padding length captured above, so drive the zeros off buf_len.
-        while self.buf_len != 56 {
-            self.update(&[0]);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            let block = self.buf;
+            self.compress_blocks(&block);
+            self.buf_len = 0;
         }
-        let block_tail = bits.to_be_bytes();
-        self.update(&block_tail);
-        debug_assert_eq!(self.buf_len, 0);
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bits.to_be_bytes());
+        let block = self.buf;
+        self.compress_blocks(&block);
         let mut out = [0u8; 32];
         for (i, w) in self.state.iter().enumerate() {
             out[i * 4..i * 4 + 4].copy_from_slice(&w.to_be_bytes());
