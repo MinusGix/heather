@@ -55,8 +55,10 @@ under a read-modify-write `xs[i] := xs[i] + 1`
   `#proved` slot was off by the slot's depth. It is now strengthened out of
   the world, which fixes the principle's "no instance for `Decide<P>`".
 - **The test's evidence** (`function_induction.rs`). It is bound by an
-  applied typed λ, not a `let`: a case over a proposition whose read
-  depends on it does not check with its evidence unfolded.
+  applied typed λ, not a `let`. The elaborator sees through a `let`
+  alias, so a read's bound proof was spelled over the evidence term in the
+  arm and over the binder in the case, and the kernel did not convert the
+  two.
 - **The induction hypothesis's proof arguments** are rewritten only at
   the constructors, not with the case's hypothesis renamings, so a write
   loop's `buf.put(i, …, h := f#found_2(…, h2))` reads the equation's name.
