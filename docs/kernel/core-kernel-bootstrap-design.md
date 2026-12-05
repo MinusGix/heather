@@ -228,6 +228,38 @@ dependencies, compiles to native `k0_lean` via `lake build`):
   pointer equality or keeping `sameLeaf` is a nice comparison point once `Spec`
   soundness proofs start.
 
+### 4.6 Mechanized `Spec`, `NatLit` conservativity, and checker soundness (`CoreKernel/Spec/`)
+
+Added a 4,612-LOC mechanized specification and proof suite in
+`crates/core-kernel/lean/CoreKernel/Spec/` targeting the exact executable Lean 4
+`K0` twin — **zero `sorry`, zero warnings, zero extra axioms** (audited via
+`#print axioms`: every headline theorem depends only on Lean's standard
+`[propext, Classical.choice, Quot.sound]`):
+
+| Module | LOC | What it proves |
+|---|---:|---|
+| `CoreKernel/Spec/Reduction.lean` | 468 | Declarative `Step` / `Reduces`; unconditional `unfoldHeadOnce_sound` and `whnf_sound` (all 11 redex rules); derived `Vec`/`Fin` reduction laws (`mkVec_zero_reduces`, `mkFin_zero_reduces`, `mkFin_succ_reduces`). |
+| `CoreKernel/Spec/NatLitConservativity.lean` | 289 | Syntactic desugaring `desugar : Expr → Expr` (`natLit n ↦ succ^n zero`); proves `desugar_natLitFree`, commutation with `lift`/`subst`/`subst2`/`subst3`/`mkVec`/`mkFin`/`mkNth`, `desugar_step`, `desugar_reduces`, and `desugar_whnf_sound`. |
+| `CoreKernel/Spec/Declarative.lean` | 638 | Human-auditable mutual inductive `HasType` (all 38 AST forms) and `DefEq` (β/ι/δ, `natLit` equations, `Unit`/`Pi`/`Sigma` η, `SEq`/`SEmpty`/`Squash` irrelevance, full congruences); proves `reduces_to_defEq`, full typing & conversion conservativity `desugar_hasType` / `desugar_defEq`, and `natLit_empty_conservative` (`NatLit` adds zero logical strength). |
+| `CoreKernel/Spec/Soundness.lean` | 3,217 | **Part 1 (unconditional, zero hypotheses)**: `checkEnv_sizes`, `checkEnv_non_accepted_absent` (sound fuel-skipping: skipped/rejected decls never enter `env`), `checkEnv_no_axioms` (`allowAxioms = false` guarantees every slot has a body and status `.verified`), and `checkEnv_accepted_verified` (every admitted decl passed `checkDecl` in its verified prefix with all `declRefs` strictly `< i` and present). **Part 2 (relative to explicit `SoundnessMeta env`)**: unconditional syntax-directed `HasType` inversion (`hasType_inv`), `hasType_mkVec`, and strong-induction soundness of all 10 mutually recursive functions in `Check.lean` (`isDefEqTy_sound`, `isDefEq_sound`, `eqNeutral_sound`, `inferSort_sound`, `check_sound`, `infer_sound`, `checkDecl_sound`) plus the `NatLit`-free end-to-end corollaries `infer_desugar_sound` / `checkDecl_desugar_sound`. |
+
+**Subtle edge case caught by the soundness proof:** proving `hasType_mkVec` for
+`Wf`/`Supf` caught that `Wf(u64::MAX, ...)` synthesized `mkVec(u64::MAX, ...)`
+whose `ElimNat` motive `Sort(u64::MAX)` has no successor sort under 64-bit
+levels (`Sort(u64::MAX)` would overflow). Added the `l == u64::MAX` /
+`LevelOverflow` guard in both `crates/core-kernel/src/check.rs` and
+`CoreKernel/Check.lean` (plus `HasType.wf`/`HasType.supf`), making
+`hasType_mkVec` a 100% theorem.
+
+**Clean separation of metatheory (`SoundnessMeta env`)**: `Soundness.lean`
+explicitly isolates the standard MLTT+`Wf` metatheoretic premises (subject
+reduction, validity, type uniqueness, context conversion, weakening,
+substitution, type-former injectivity, and non-overflowing `UInt32` de Bruijn
+identities for well-typed terms) inside `structure SoundnessMeta (env : Env)`.
+Proving those premises — or discharging the `UInt32` non-overflow laws directly
+from context-size bounds — can now proceed incrementally without touching the
+checker soundness proof.
+
 ---
 
 ## 5. `C0` micro-compiler sketch (for Rung 1, kept intentionally tiny)
@@ -329,3 +361,15 @@ binary, `C0` trades all code quality for proof simplicity:
   (15/15, tier-2 `W`), and `std_world.k0` (18/18, `Squash`/`UnsquashEmpty`);
   Lean 4 also checked 5,549/6,449 decls of unpruned `std_creal.k0` (0 rejected).
   Documented remaining sharp edges (§4.5).
+- **2026-12-05**: Added declarative `Spec`, full `NatLit` conservativity, and
+  mechanized soundness proofs in `crates/core-kernel/lean/CoreKernel/Spec/`
+  (`Reduction.lean`, `NatLitConservativity.lean`, `Declarative.lean`,
+  `Soundness.lean`; 4,612 LOC total, zero `sorry`, zero warnings, audited to
+  depend only on `[propext, Classical.choice, Quot.sound]`). Proved
+  unconditional `whnf_sound`, `unfoldHeadOnce_sound`, `desugar_hasType` /
+  `desugar_defEq` / `natLit_empty_conservative`, unconditional `checkEnv`
+  sound fuel-skipping & no-axiom invariants, and strong-induction soundness of
+  all 10 checker functions in `Check.lean` relative to `SoundnessMeta`. Caught
+  and fixed a `u64::MAX` level-overflow edge case in `Wf`/`Supf` across both
+  Rust `K0` and Lean `K0` (`scripts/test -p heather-core-kernel` 13/13 green;
+  `k0_lean --strict` verified on all 4 certificates).

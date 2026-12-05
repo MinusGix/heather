@@ -738,12 +738,14 @@ def infer (env : Env) (ctx : Ctx) (e : Expr) (fuel : Nat) : FuelRes Expr fuel :=
 
     -- Finitary branching trees (Wf)
     | .wf l shape arity =>
+      if l == UInt64.size.toUInt64 - 1 then .error .levelOverflow else
       bindF sl, r1 ← inferSort env ctx shape fuel';
       if sl != l then .error (.levelMismatch l sl) else
       bindF _, r2 ← check env (ctx.push shape) arity .nat r1;
       okFuel (.sort l) r2
 
     | .supf l shape arity a cs =>
+      if l == UInt64.size.toUInt64 - 1 then .error .levelOverflow else
       bindF sl, r1 ← inferSort env ctx shape fuel';
       if sl != l then .error (.levelMismatch l sl) else
       bindF _, r2 ← check env (ctx.push shape) arity .nat r1;
@@ -806,6 +808,30 @@ def collectConsts (e : Expr) (acc : Array UInt32 := #[]) : Array UInt32 :=
   | .pair a b c d | .case a b c d | .elimNat a b c d | .sup a b c d | .supf _ a b c d =>
       collectConsts d (collectConsts c (collectConsts b (collectConsts a acc)))
 
+/-- All `const id` references appearing in a declaration's type and optional body. -/
+def declRefs (d : Decl) : Array UInt32 :=
+  let refs := collectConsts d.ty
+  match d.body with
+  | none => refs
+  | some b => collectConsts b refs
+
+/-- Scan `refs[k..]` against prefix `env` of length `idx`, reporting the first
+    out-of-scope reference (`>= idx`) or collecting missing prefix dependencies. -/
+def scanRefs (env : Env) (idx : Nat) (refs : Array UInt32) (k : Nat)
+    (badDeps : Array UInt32) : Option UInt32 × Array UInt32 :=
+  if hk : k < refs.size then
+    let r := refs[k]
+    if r.toNat >= idx then
+      (some r, badDeps)
+    else
+      let badDeps' :=
+        if (env.get r).isNone && !badDeps.contains r then badDeps.push r
+        else badDeps
+      scanRefs env idx refs (k + 1) badDeps'
+  else
+    (none, badDeps)
+termination_by refs.size - k
+
 /-- Check a single declaration in the verified prefix `env`. -/
 def checkDecl (env : Env) (d : Decl) (fuel : Nat) : Except Error Unit :=
   match inferSort env #[] d.ty fuel with
@@ -818,44 +844,41 @@ def checkDecl (env : Env) (d : Decl) (fuel : Nat) : Except Error Unit :=
       | .error err => .error err
       | .ok _ => .ok ()
 
-/-- Check declarations `0..decls.size` in order with sound fuel-skipping. -/
-def checkEnv (decls : Array Decl) (cfg : CheckConfig := {}) : CheckReport := Id.run do
-  let mut env : Env := {}
-  let mut statuses : Array DeclStatus := Array.mkEmpty decls.size
-  for idx in [:decls.size] do
-    let d := decls[idx]!
-    let mut refs := collectConsts d.ty
-    if let some b := d.body then
-      refs := collectConsts b refs
-    let mut outOfScope : Option UInt32 := none
-    let mut badDeps : Array UInt32 := #[]
-    for r in refs do
-      if r.toNat >= idx then
-        outOfScope := some r
-        break
-      if (env.get r).isNone then
-        if !badDeps.contains r then
-          badDeps := badDeps.push r
-    if let some r := outOfScope then
-      env := env.push none
-      statuses := statuses.push (.rejected (.unknownConst r))
-    else if !badDeps.isEmpty then
-      env := env.push none
-      statuses := statuses.push (.skippedDependsOn badDeps)
+/-- Single step of `checkEnv`: inspect dependencies and check declaration `d`
+    against the verified prefix `env`. -/
+def checkEnvStep (cfg : CheckConfig) (env : Env) (statuses : Array DeclStatus) (d : Decl) :
+    Env × Array DeclStatus :=
+  let idx := env.slots.size
+  let refs := declRefs d
+  let (outOfScope, badDeps) := scanRefs env idx refs 0 #[]
+  match outOfScope with
+  | some r => (env.push none, statuses.push (.rejected (.unknownConst r)))
+  | none =>
+    if !badDeps.isEmpty then
+      (env.push none, statuses.push (.skippedDependsOn badDeps))
     else if d.body.isNone && !cfg.allowAxioms then
-      env := env.push none
-      statuses := statuses.push (.rejected (.axiomDisallowed d.name))
+      (env.push none, statuses.push (.rejected (.axiomDisallowed d.name)))
     else
       match checkDecl env d cfg.fuelPerDecl with
       | .ok () =>
-        env := env.push (some d)
-        statuses := statuses.push (if d.body.isSome then .verified else .axiom_)
+        (env.push (some d), statuses.push (if d.body.isSome then .verified else .axiom_))
       | .error .outOfFuel =>
-        env := env.push none
-        statuses := statuses.push .skippedFuel
+        (env.push none, statuses.push .skippedFuel)
       | .error err =>
-        env := env.push none
-        statuses := statuses.push (.rejected err)
-  return { env, statuses }
+        (env.push none, statuses.push (.rejected err))
+
+/-- Tail-recursive declaration checker over `decls[idx..]`. -/
+def checkEnvLoop (decls : Array Decl) (cfg : CheckConfig) (idx : Nat)
+    (env : Env) (statuses : Array DeclStatus) : CheckReport :=
+  if h : idx < decls.size then
+    let (env', statuses') := checkEnvStep cfg env statuses decls[idx]
+    checkEnvLoop decls cfg (idx + 1) env' statuses'
+  else
+    { env, statuses }
+termination_by decls.size - idx
+
+/-- Check declarations `0..decls.size` in order with sound fuel-skipping. -/
+def checkEnv (decls : Array Decl) (cfg : CheckConfig := {}) : CheckReport :=
+  checkEnvLoop decls cfg 0 {} (Array.mkEmpty decls.size)
 
 end CoreKernel

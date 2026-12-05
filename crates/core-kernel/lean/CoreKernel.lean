@@ -4,3 +4,7 @@ import CoreKernel.Fuel
 import CoreKernel.Reduce
 import CoreKernel.Check
 import CoreKernel.Wire
+import CoreKernel.Spec.Reduction
+import CoreKernel.Spec.NatLitConservativity
+import CoreKernel.Spec.Declarative
+import CoreKernel.Spec.Soundness

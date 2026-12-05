@@ -485,6 +485,9 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
 
         // ---- Finitary branching trees (Wf) ----
         Node::Wf(l, shape, arity) => {
+            if *l == u64::MAX {
+                return Err(Error::LevelOverflow);
+            }
             let sl = infer_sort(env, ctx, shape, budget)?;
             if sl != *l {
                 return Err(Error::LevelMismatch { expected: *l, got: sl });
@@ -497,6 +500,9 @@ fn infer_inner(env: &Env, ctx: &mut Ctx, e: &Expr, budget: &mut Budget) -> Resul
         }
 
         Node::Supf(l, shape, arity, a, cs) => {
+            if *l == u64::MAX {
+                return Err(Error::LevelOverflow);
+            }
             let sl = infer_sort(env, ctx, shape, budget)?;
             if sl != *l {
                 return Err(Error::LevelMismatch { expected: *l, got: sl });

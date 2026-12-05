@@ -42,3 +42,4 @@ updated: 2026-12-05
   - Documented remaining sharp edges in
     `docs/kernel/core-kernel-bootstrap-design.md` §4.5 (notably unmetered
     DAG-to-tree expansion inside `subst`/`lift` on unpruned `creal` proofs).
+- 2026-12-05: Mechanized K0 declarative Spec, NatLit conservativity, and Lean 4 checker soundness (CoreKernel/Spec/{Reduction,NatLitConservativity,Declarative,Soundness}.lean, 4,612 LOC, zero sorry/warnings, audited via #print axioms); caught and fixed u64::MAX level-overflow edge case in Wf/Supf across Rust and Lean K0.
