@@ -820,7 +820,7 @@ fn oc_cyclic() → Bool { any_guard(oc_prog_guards()) }
 fn oc_init_names() → Nat { match oc_cyclic() { False => oc_q().routines.len(), True => oc_q().routines.len() + 1 } }
 
 // 0 where every stage answers; 1 placement refused (and why), 2 the plan
-// (the routine, then every routine's words in), 3 the lowering (and whether its rooms settled), 4 the
+// (the routine, then every routine's words in), 3 the lowering (whether its rooms settled, whether it allocates), 4 the
 // start (the room it needs, whether its call lands, whether the code has
 // no holes).
 fn oc_stage() → List<Nat> {
@@ -831,7 +831,7 @@ fn oc_stage() → List<Nat> {
             Some(q) => match oc_ps_opt() {
                 None => Cons(2, oc_plan_fail(q.routines, q.routines.len(), match q.guards() { True => 5, False => 6 }, 0) ++ oc_arities(q.routines)),
                 Some(ps) => match q.lower(ps) {
-                    None => [3, oc_bool(rooms_settled(q.routines, oc_prog_guards(), oc_prog_rooms()))],
+                    None => [3, oc_bool(rooms_settled(q.routines, oc_prog_guards(), oc_prog_rooms())), oc_bool(q.allocates())],
                     Some(prog) => match start_fits(q, prog, 0, oc_budget()) {
                         False => [4, oc_prog_rooms()(0) + 8, oc_bool(start_lands(prog, 0, oc_budget())), oc_bool(prog.no_holes())],
                         True => [0],
@@ -1183,6 +1183,7 @@ fn refusal(function: &str, stage: &[u64], names: &Option<Vec<String>>, budget: u
         [2, routine, ..] => format!("{head}: the register plan (`Program::plan`, bytes_level_plan.hthr) found no registers for {} (routine {routine}); the planner is untrusted and partial: a plan it cannot find is a gap in it, not in the lowering",
             routine_name(*routine)),
         [2] => format!("{head}: the register plan (`Program::plan`) refused it"),
+        [3, 0, 1, ..] => format!("{head}: the lowering (`Program::lower`) refused it: it allocates (`List::replicate` makes a fresh buffer), and the x86 lowering does not place an allocation yet (issues/owned-io-fresh-buffers.md, Stage 5)"),
         [3, settled, ..] => if *settled == 0 {
             format!("{head}: the lowering (`Program::lower`) refused it: its table of stack room by routine does not settle")
         } else {

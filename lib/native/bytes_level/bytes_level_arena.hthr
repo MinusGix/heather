@@ -249,3 +249,8 @@ theorem Loan::arena_alloc<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
         arena := j(sym(on), λ o _ => ArenaIn<M>(data, spans, o, made, after), arena),
     )
 }
+
+// A part that makes a block makes the whole make one (`Body::allocates`).
+theorem or_true_by_l(a, b: Bool, h: a = True): (a || b) = True { j(sym(h), λ x _ => (x || b) = True, refl) }
+
+theorem or_true_by_r(a, b: Bool, h: b = True): (a || b) = True { match a { True => refl, False => h } }

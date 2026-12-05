@@ -372,7 +372,10 @@ fn Program::refusal(self p: Program, placement: List<Place>) → String {
     let stop = p.routines.len() + 1;
     let names = match guarded { True => stop, False => p.routines.len() };
     match rooms_settled(p.routines, program_guards(p.routines), routine_rooms(p.routines)) {
-        False => "the table of rooms by routine does not settle",
+        False => match p.allocates() {
+            True => "the program allocates (`Alloc`), which this lowering does not place yet",
+            False => "the table of rooms by routine does not settle",
+        },
         True => match p.valid() {
             False => "the program is not valid: routine " ++ refusal_number(first_invalid_routine(program_signatures(p.routines), p.routines, 0))
                 ++ " is the first that does not check",

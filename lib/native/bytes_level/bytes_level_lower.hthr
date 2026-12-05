@@ -23,6 +23,9 @@
 //   which is its meaning being defined.
 import bytes_memory;
 import bytes_level;
+import bytes_level_canonical;
+import bytes_level_grows;
+import bytes_level_arena;
 import x86_64_memory_contract;
 import x86_64_call_contract;
 import function_ir;
@@ -746,9 +749,25 @@ theorem store_ref_emits<M>(saves: Nat, site: Site<M>, laid: site.program.laid_ou
 // A new block: the reference at `output` is to the heap's next block, and
 // the heap after is the one before with that block made from the words'
 // values (`Heap::alloc`).
+fn ArenaRoom(spans: Spans, ar: Option<Arena>, n, len: Nat) → Type { match ar { None => True, Some(a) => a.first <= n → Chain(spans, a, n, len) } }
+
+// With an arena, the run's prophecy at the new block: where it fits, its
+// span is as long and the next starts where it ends (`Chain`).
 fn Allocs(spans: Spans, values: Valuation(), before, after: Heap, output, length, fill: Nat) → Type {
-    (values(64, output) = Loc(before.blocks.len(), 0).address(spans)) ∧
-        (after = before.alloc(fill_block(low_bytes(1, values(64, fill)), values(64, length).toNat())))
+    ((values(64, output) = Loc(before.blocks.len(), 0).address(spans)) ∧
+        (after = before.alloc(fill_block(low_bytes(1, values(64, fill)), values(64, length).toNat())))) ∧
+        ArenaRoom(spans, spans.arena, before.blocks.len(), values(64, length).toNat())
+}
+
+// The prophecy at the heap a block was made in, from the prophecy after.
+theorem arena_room_of(spans: Spans, ar: Option<Arena>, h: Heap, bytes: List<BitVec(8)>, len: Nat, long: bytes.len() = len,
+    con: ArenaConsistent(spans, ar, h.alloc(bytes))): ArenaRoom(spans, ar, h.blocks.len(), len) {
+    (match ar as λ o => ArenaConsistent(spans, o, h.alloc(bytes)) → ArenaRoom(spans, o, h.blocks.len(), len) {
+        None => λ _ => trivial,
+        Some(a) => λ c low => j(trans(cong_fn<List<BitVec(8)>, Nat>(λ xs => xs.len(), h.alloc_bytes_new(bytes)), long),
+            λ x _ => Chain(spans, a, h.blocks.len(), x),
+            c(h.blocks.len(), low, j(sym(h.alloc_count(bytes)), λ x _ => h.blocks.len() < x, { omega }))),
+    })(con)
 }
 
 fn Offsets(spans: Spans, values: Valuation(), output, place, amount: Nat) → Type {
@@ -1597,7 +1616,8 @@ theorem copy_holds(target, source, length: Nat, blocks: Blocks, spans: Spans, va
 theorem alloc_holds(output, length, fill: Nat, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
     checked: Instr::Alloc(output, length, fill).check(kinds) = Some(bound),
     stepped: Instr::Alloc(output, length, fill).step(blocks, c) = Some(after),
-    agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound)):
+    agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound),
+    con: ArenaConsistent(spans, spans.arena, after.memory)):
     Allocs(spans, values, c.memory, after.memory, output, length, fill) {
     let loc = Loc(c.memory.blocks.len(), 0);
     let e: (Config(c.locals.set_ref(output, loc), c.memory.alloc(alloc_bytes(c.locals, length, fill)), c.io) = after) =
@@ -1613,8 +1633,15 @@ theorem alloc_holds(output, length, fill: Nat, blocks: Blocks, spans: Spans, val
             let at: (values(64, output) = loc.address(spans)) =
                 after.locals.ref_set(spans, values, bound, output, bind_kind_has(ref_id(output), kinds, bound, bind), later, c.locals, loc,
                     cong_fn<Config, Locals>(λ y => y.locals, e));
-            ⟨at, trans(cong_fn<Config, Heap>(λ y => y.memory, sym(e)),
-                eq2(λ (a: BitVec(64)) (b: BitVec(64)) => c.memory.alloc(fill_block(low_bytes(1, a), b.toNat())), sym(wf), sym(wl)))⟩
+            let bytes = alloc_bytes(c.locals, length, fill);
+            let made: (after.memory = c.memory.alloc(bytes)) = cong_fn<Config, Heap>(λ y => y.memory, sym(e));
+            let one: (low_bytes(1, c.locals.word(fill)).len() = 1) = refl;
+            let long: (bytes.len() = values(64, length).toNat()) =
+                trans(fill_block_len(low_bytes(1, c.locals.word(fill)), c.locals.word(length).toNat()),
+                    j(sym(wl), λ w _ => c.locals.word(length).toNat() * low_bytes(1, c.locals.word(fill)).len() = w.toNat(), { omega }));
+            ⟨⟨at, trans(made, eq2(λ (a: BitVec(64)) (b: BitVec(64)) => c.memory.alloc(fill_block(low_bytes(1, a), b.toNat())), sym(wf), sym(wl)))⟩,
+             arena_room_of(spans, spans.arena, c.memory, bytes, values(64, length).toNat(), long,
+                j(made, λ h _ => ArenaConsistent(spans, spans.arena, h), con))⟩
         },
     }
 }
@@ -1623,7 +1650,8 @@ theorem alloc_holds(output, length, fill: Nat, blocks: Blocks, spans: Spans, val
 // its meaning.
 theorem Instr::holds_of(self instr: Instr, blocks: Blocks, spans: Spans, values: Valuation(), kinds, bound: List<Typed>, c, after: Config,
     checked: instr.check(kinds) = Some(bound), stepped: instr.step(blocks, c) = Some(after),
-    agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound)):
+    agrees: c.locals.Agrees(spans, values, kinds), later: after.locals.Agrees(spans, values, bound),
+    con: instr.allocates() = True → ArenaConsistent(spans, spans.arena, after.memory)):
     instr.Holds(spans, blocks, values, c.memory, after.memory) {
     match instr {
         Compute(node) => compute_holds(node, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
@@ -1633,7 +1661,7 @@ theorem Instr::holds_of(self instr: Instr, blocks: Blocks, spans: Spans, values:
         StoreRef(place, value) => store_ref_holds(place, value, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
         Offset(output, place, amount) => offset_holds(output, place, amount, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
         Copy(target, source, length) => copy_holds(target, source, length, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees),
-        Alloc(output, length, fill) => alloc_holds(output, length, fill, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later),
+        Alloc(output, length, fill) => alloc_holds(output, length, fill, blocks, spans, values, kinds, bound, c, after, checked, stepped, agrees, later, con(refl)),
     }
 }
 
@@ -1656,18 +1684,22 @@ theorem run_agrees_now(spans: Spans, values: Valuation(), blocks: Blocks, instrs
 // the facts its code is proved under (`emit_instrs_emits`).
 theorem run_instrs_holds(blocks: Blocks, spans: Spans, values: Valuation(), instrs: List<Instr>): (kinds, bound: List<Typed>) → (c, after: Config) →
     check_instrs(instrs, kinds) = Some(bound) → run_instrs(blocks, instrs, c) = Some(after) → RunAgrees(spans, values, blocks, instrs, kinds, c) →
-    InstrsHold(spans, blocks, values, instrs, c.memory, after.memory) {
+    (instrs_allocate(instrs) = True → ArenaConsistent(spans, spans.arena, after.memory)) → InstrsHold(spans, blocks, values, instrs, c.memory, after.memory) {
     match instrs {
-        Nil => λ kinds bound c after checked ran agrees => cong_fn<Config, Heap>(λ y => y.memory, sym(Option::some_inj(c, after, ran))),
-        Cons(instr, rest) => λ kinds bound c after checked ran agrees => {
+        Nil => λ kinds bound c after checked ran agrees con => cong_fn<Config, Heap>(λ y => y.memory, sym(Option::some_inj(c, after, ran))),
+        Cons(instr, rest) => λ kinds bound c after checked ran agrees con => {
             let checked_first = Option::and_then_some(instr.check(kinds), λ (k: List<Typed>) => check_instrs(rest, k), bound, checked);
             let ran_first = Option::and_then_some(instr.step(blocks, c), λ (m: Config) => run_instrs(blocks, rest, m), after, ran);
             let mid = ran_first.witness;
             let k = checked_first.witness;
             let next = agrees.right(k, checked_first.proof.left, mid, ran_first.proof.left);
+            let grown: mid.memory.Grows(after.memory) = j(ran_first.proof.right, λ o _ => EveryAnswer<Config>(grown_config(mid.memory), o),
+                run_instrs_grows(blocks, mid.memory, rest, mid, mid.memory.grows_refl()));
             Exists(mid.memory, ⟨instr.holds_of(blocks, spans, values, kinds, k, c, mid, checked_first.proof.left, ran_first.proof.left, agrees.left,
-                    run_agrees_now(spans, values, blocks, rest, k, mid, next)),
-                run_instrs_holds(blocks, spans, values, rest, k, bound, mid, after, checked_first.proof.right, ran_first.proof.right, next)⟩)
+                    run_agrees_now(spans, values, blocks, rest, k, mid, next),
+                    λ e => arena_consistent_grows(spans, spans.arena, mid.memory, after.memory, grown, con(or_true_by_l(instr.allocates(), instrs_allocate(rest), e)))),
+                run_instrs_holds(blocks, spans, values, rest, k, bound, mid, after, checked_first.proof.right, ran_first.proof.right, next,
+                    λ e => con(or_true_by_r(instr.allocates(), instrs_allocate(rest), e)))⟩)
         },
     }
 }
