@@ -1171,22 +1171,26 @@ impl DeclarationsMut<'_> {
         // lifted proof the declaration is lowered as written, and the proof
         // is searched for at its call as before.
         let with_found;
-        let mut found_names: Vec<String> = Vec::new();
         let found_result = {
             let tys = crate::measure_context::CachedMeasureContext::new(self.0);
             measure::lift_found(decl, &self_name, &measure, &tys)
         };
+        let mut found_names: Vec<String> = Vec::new();
         let decl = match found_result {
-            Some((lifted, proofs)) if proofs.iter().all(|p| self.elab_decl_one(&p.decl, Some(&p.obligations)).is_ok()) => {
-                // Spellable, as `f::run::found_1`: a statement that reads one
-                // (an `if`'s equation over `xs.at(i, h := f#found_1(…))`) is
-                // spelled for re-parsing by `omega`, which otherwise leaves
-                // the proof to a search that finds another term
-                // (issues/owned-loop-proven-read-no-induct.md).
-                for p in &proofs {
+            // Each spellable, as `f::run::found_1`, once it is declared: a
+            // statement that reads one (an `if`'s equation over
+            // `xs.at(i, h := f#found_1(…))`, or a later found proof's own
+            // premise, a read nested in a read) is spelled for re-parsing by
+            // `omega`, which otherwise leaves the proof to a search that
+            // finds another term (issues/owned-loop-proven-read-no-induct.md).
+            Some((lifted, proofs)) if proofs.iter().all(|p| {
+                let ok = self.elab_decl_one(&p.decl, Some(&p.obligations)).is_ok();
+                if ok {
                     self.alias_access(&p.decl.name.replace('#', "::"), &p.decl.name);
-                    found_names.push(p.decl.name.clone());
                 }
+                ok
+            }) => {
+                found_names = proofs.iter().map(|p| p.decl.name.clone()).collect();
                 with_found = lifted;
                 &with_found
             }
@@ -1321,6 +1325,9 @@ impl DeclarationsMut<'_> {
                 }
             }
         }
+        // Designated once the declaration is done, as `f::run::found_1`: a
+        // statement spelled later, outside generated text (the equations
+        // `induct` asks for), names it so.
         for minted in &found_names {
             self.designate_access(&minted.replace('#', "::"), minted);
         }
