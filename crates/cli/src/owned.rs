@@ -316,6 +316,7 @@ fn compile_in(
             budget: o.budget,
             places: Some(places.join(", ")),
             staging: Some(staging),
+            pres: None,
         };
         (defs, lowered, params, results)
     } else {
@@ -333,7 +334,7 @@ fn compile_in(
         }
         let has_program = names_it("List<body::Func>", &format!("{f}::program"));
         let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
-        let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None };
+        let mut defs = Defs { root: &root.name, schema: format!("{f}::schema"), program, budget: o.budget, places: None, staging: None, pres: None };
 
         let probe = defs.probe();
         let mut probe_elab = elab.fork();
@@ -406,7 +407,18 @@ fn compile_in(
         };
         (defs, lowered, params, results)
     };
-    let _ = &mut defs;
+    // The precondition in closed form: a theorem `<function>_pres_total` of
+    // the source, `SpecTotal` at its program (spec_closed.hthr: `spec_pres`
+    // at every argument list coded at the signature whose sequences' lengths
+    // fit a word), which the certificate restates. Without one the
+    // precondition is open, and `crates/linked` declares the export's
+    // wrapper `unsafe` (`heather_cli::linked::owned_rs`).
+    defs.pres = o.certify.then(|| format!("{f}_pres_total")).filter(|name| {
+        let mut fork = elab.fork();
+        fork.elab_module_source("heather_owned_pres", &format!("import {};\nimport owned;\nimport owned_spec;\nimport spec_closed;\n\
+            theorem e(): SpecTotal(spec_tys({f}::schema), spec_strs({f}::schema), owned::program_fns({}), spec_dflt({f}::schema)) {{ {name}() }}\n",
+            root.name, defs.program)).is_ok()
+    });
     let signature = image::signature(&o.function, &params, &results);
     let routines = lowered.labels.len();
     let _ = writeln!(out, "`{}` ({}): placed as {routines} routine{}, planned and lowered: {} bytes of code, the start code {} bytes after it (stack budget {})",
@@ -490,6 +502,13 @@ fn compile_in(
             format!("C: {declaration}"),
             "the shim clears the bits above a narrow word parameter, which System V leaves unspecified.".to_string(),
             image::stack_line(&lowered),
+            // Whether the certificate states the precondition in closed form,
+            // as `crates/linked` reads it (`OwnedSignature::read`).
+            match (&defs.pres, &certificate_path) {
+                (Some(_), Some(_)) => format!("precondition: closed (`{prefix}_pres_total`, `SpecTotal`): `spec_pres` holds at every argument list \
+                    coded at the signature whose sequences' lengths fit a word"),
+                _ => format!("precondition: open: no `{}_pres_total` (`SpecTotal`) states `spec_pres` in closed form; the caller meets it", o.function),
+            },
         ];
         let text = image::assembly(symbol, &lowered, &image::narrow_words(&params), &about);
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -611,7 +630,9 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// `places`: the plan written out, once the probe has read it (the
 /// certificate's); `None` plans in the module (the probe's and the refusal
 /// report's, read on the untrusted evaluator).
-struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging> }
+// `pres`: the source's theorem stating the level-2 precondition in closed
+// form at the program (`SpecTotal`, spec_closed.hthr), where it has one.
+struct Defs<'a> { root: &'a str, schema: String, program: String, budget: u64, places: Option<String>, staging: Option<staged::Staging>, pres: Option<String> }
 
 impl Defs<'_> {
     fn head(&self, p: &str, extra: &[&str]) -> String {
@@ -840,6 +861,9 @@ fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, program_guards(oc_q(
     /// them.
     fn certificate(&self, p: &str, bytes: &[u8], program_len: usize, signature: &str, recheck: &str) -> Result<String, String> {
         let budget = self.budget;
+        let pres = if self.pres.is_some() { format!("// - `{p}_pres_total`: that precondition (`spec_pres`) holds at every argument list coded\n\
+//   at the signature whose sequences' lengths fit a word (`SpecTotal`, spec_closed.hthr): a\n\
+//   Rust caller's words and slices meet it by type. The source's own theorem, restated.\n") } else { String::new() };
         let mut text = format!("// Certificate for `owned fn` {signature}, written by `heather compile-owned`\n\
 // (crates/cli/src/owned.rs) and checked by the kernel before its outputs were written.\n\
 //\n\
@@ -864,7 +888,7 @@ fn oc_rooms() → List<Nat> { rooms_rounds(oc_q().routines, program_guards(oc_q(
 //   both by computation. Loops are inlined\n\
 //   into their callers' routines (`Callee::Inline`); an entry that is itself a loop is\n\
 //   called by `owned::loop_entry` (`owned::program_fns`), whose program this states.\n\
-//\n\
+{pres}//\n\
 // Outside the proof: the ELF's headers and argument prelude, the `--report` harness,\n\
 // and the `.s` file's System V shim.\n\
 //\n\
@@ -901,6 +925,9 @@ theorem {p}_end_to_end<M>(fetch: FetchAccess<M>, data: ByteReadAccess<M>, last: 
         fetch, data, last, origin, stack, top, spans, blocks)
 }}
 "#));
+        if let Some(name) = &self.pres {
+            text.push_str(&format!("\ntheorem {p}_pres_total(): SpecTotal(spec_tys({p}_ds()), spec_strs({p}_ds()), {p}_pf(), spec_dflt({p}_ds())) {{ {name}() }}\n"));
+        }
         Ok(text)
     }
 }

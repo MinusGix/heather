@@ -167,12 +167,27 @@ evaluates it:
   coded arguments on which the recursion ends and the verdict's owed
   residuals (`Due`) hold, with callees' preconditions one depth down.
 
-**What `<p>_end_to_end` does not give:** a closed-form precondition. The
-theorem holds at arguments meeting `spec_pres`, which is decidable per
-depth but is stated as the residuals the checker owes, not as the surface
-`requires`/`decreases` clauses; the surface `decreases` proof is not
-carried into it. Records and lists of non-word elements are opaque in the
-lawful schema (above).
+**The precondition in closed form (`<p>_pres_total`):** `<p>_end_to_end`
+holds at arguments meeting `spec_pres`, which is decidable per depth but
+is stated as the residuals the checker owes, not as the surface
+`requires`/`decreases` clauses. Where the source proves
+`<function>_pres_total(): SpecTotal(spec_tys(f::schema), spec_strs(f::schema),
+owned::program_fns(f::program), spec_dflt(f::schema))`
+(lib/lang/ownership/spec_closed.hthr), the certificate restates it as
+`<p>_pres_total`: `spec_pres` holds at every argument list coded at the
+signature whose sequences' lengths fit a word (`Inv`), which is every
+argument a caller passing words and slices can make. `SpecTotal` is
+concluded from `Closed` (`spec_total`): per function, that every call its
+meaning reaches is of such arguments at a smaller `rank` (a loop's
+`decreases` measure, restated), that it answers coded, and that what the
+verdict owes holds given smaller callees; `spec_closed.hthr`'s rules
+(`wk_`, `mc_`, `od_`) discharge these over a body by walking it, for bodies
+whose writes keep lengths (`sc_shallow`) over a schema whose sequences hold
+words (`ElemsSmall`). `lib/_tests/lang/ownership/owned_union_find_pres.hthr`
+is the worked case (`uf_find`, `uf_union`). Without such a theorem the
+certificate states none, and the `.s` file says the precondition is open.
+Records and lists of non-word elements are opaque in the lawful schema
+(above).
 
 ## 3. Placement refusals: `place_why`
 
@@ -341,9 +356,11 @@ recompiles every row and compares the assembly byte for byte.
 
 Refused, by name: a record parameter, a sequence taken by `move`, an answer
 that is a view or more than two words, and a program with a guarded call (it
-would exit the caller's process when the stack's room is spent). The wrapper
-takes the precondition (`spec_pres`) on the program's shape, as it is not
-stated in closed form (issues/owned-linked-closed-form-precondition.md).
+would exit the caller's process when the stack's room is spent). The
+precondition (`spec_pres`) is the `.s` file's `# precondition:` line: `closed`
+where the certificate states `<p>_pres_total` (§2), and the wrapper is safe,
+its `SAFETY` comment citing it; `open` otherwise, and the wrapper is a `pub
+unsafe fn` whose `# Safety` section leaves the precondition to the caller.
 
 The first export is path-halving union-find, `uf_find` and `uf_union` of
 `lib/_tests/lang/ownership/owned_union_find_tests.hthr`, proved correct
