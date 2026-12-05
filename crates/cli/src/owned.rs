@@ -253,7 +253,7 @@ fn compile_in(
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
     let o = options_in(cwd, args)?;
-    if vouched_only && (!o.certify || o.freshness != ImageFreshness::Exact || o.cache.is_none()) {
+    if vouched_only && (!o.certify || o.cache.is_none()) {
         return Err(crate::native::FAST_LANE_MISS.into());
     }
     let imports: Vec<&str> = IMPORTS.iter().chain(REFUSAL_IMPORTS).chain(if o.certify { CERT_IMPORTS } else { &[] }).copied().collect();
@@ -296,11 +296,6 @@ fn compile_in(
         }
     };
 
-    let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
-    let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
-        .iter()
-        .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
-        .collect();
     let keys: Vec<(String, [u8; 32])> = sources
         .iter()
         .zip(source_hashes.iter())
@@ -333,6 +328,11 @@ fn compile_in(
                       err: &mut dyn std::io::Write|
      -> Result<(), String> {
         if world.is_none() {
+            let stdlib_dir = cwd.join(loader::STDLIB_DIR).canonicalize().ok();
+            let to_load: Vec<(loader::Module, LintProfile, bool)> = sources
+                .iter()
+                .map(|m| (m.clone(), m.lint_profile_with(stdlib_dir.as_deref()), false))
+                .collect();
             let loaded = match load_prefix_and_modules(
                 daemon,
                 o.cache.as_deref(),
@@ -359,7 +359,7 @@ fn compile_in(
     let (defs, lowered, params, results, signature, certificate_text, cert_voucher, cert_vouched) =
         match cached {
             Some((has_program, Some(has_pres), (lowered, params, results, places, staging)))
-                if o.certify && o.freshness == ImageFreshness::Exact =>
+                if o.certify =>
             {
                 let program = if has_program { format!("{f}::program") } else { format!("[{f}::ir]") };
                 let defs = Defs {
@@ -373,12 +373,12 @@ fn compile_in(
                 };
                 let signature = image::signature(&o.function, &params, &results);
                 let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
-                let voucher = crate::native::cert_voucher_key(&keys, &cert_module_name, &certificate_text);
-                let vouched = gate.admits_replay(&voucher);
+                let vouchers = crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text);
+                let vouched = crate::native::admits_voucher(gate.as_ref(), vouchers);
                 if vouched_only && !vouched {
                     return Err(crate::native::FAST_LANE_MISS.into());
                 }
-                (defs, lowered, params, results, signature, certificate_text, Some(voucher), vouched)
+                (defs, lowered, params, results, signature, certificate_text, Some(vouchers.0), vouched)
             }
             cached => {
             if vouched_only {
@@ -516,10 +516,11 @@ fn compile_in(
             };
             let signature = image::signature(&o.function, &params, &results);
             let certificate_text = defs.certificate(&prefix, &lowered.bytes, lowered.program_len, &signature, &recheck)?;
-            let voucher = (o.certify && o.freshness == ImageFreshness::Exact)
-                .then(|| crate::native::cert_voucher_key(&keys, &cert_module_name, &certificate_text));
-            let vouched = voucher.is_some_and(|v| gate.admits_replay(&v));
-            (defs, lowered, params, results, signature, certificate_text, voucher, vouched)
+            let vouchers = o
+                .certify
+                .then(|| crate::native::cert_voucher_keys(o.freshness, &keys, &cert_module_name, &certificate_text));
+            let vouched = vouchers.is_some_and(|v| crate::native::admits_voucher(gate.as_ref(), v));
+            (defs, lowered, params, results, signature, certificate_text, vouchers.map(|v| v.0), vouched)
             }
         };
     let _ = &defs;

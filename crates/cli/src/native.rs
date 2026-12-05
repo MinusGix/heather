@@ -31,6 +31,7 @@ pub(crate) struct NativeWorldSnapshot {
     pub(crate) modules: Vec<(String, [u8; 32])>,
     pub(crate) image: Arc<SemanticImage>,
     pub(crate) session: SessionSnapshot,
+    pub(crate) warnings: Vec<(usize, Vec<heather_elab::Warning>)>,
 }
 
 /// Two-tier bounded LRU cache of resident native module-world prefix snapshots
@@ -41,15 +42,28 @@ pub(crate) struct NativeWorldSnapshot {
 /// `WRITE_ELF_IMPORTS`, `SUPPORT + runtime`, `SUPPORT + runtime_file`) in their
 /// own pinned tier prevents leaf modules from evicting shared ~100–140 module
 /// worlds while capping total RAM to at most 4 base + 2 full snapshots.
-#[derive(Default)]
 pub(crate) struct NativeWorldCache {
     bases: Vec<Arc<NativeWorldSnapshot>>,
     fulls: Vec<Arc<NativeWorldSnapshot>>,
+    max_bases: usize,
+    max_fulls: usize,
+}
+
+impl Default for NativeWorldCache {
+    fn default() -> Self {
+        Self::with_limits(4, 4)
+    }
 }
 
 impl NativeWorldCache {
-    const MAX_BASE_SNAPSHOTS: usize = 6;
-    const MAX_FULL_SNAPSHOTS: usize = 6;
+    pub(crate) fn with_limits(max_bases: usize, max_fulls: usize) -> Self {
+        Self {
+            bases: Vec::new(),
+            fulls: Vec::new(),
+            max_bases: max_bases.max(1),
+            max_fulls: max_fulls.max(1),
+        }
+    }
 
     pub(crate) fn stats(&self) -> (usize, usize, usize, usize) {
         let mut states = 0usize;
@@ -68,8 +82,10 @@ impl NativeWorldCache {
         freshness: ImageFreshness,
         wanted: &[(String, [u8; 32])],
     ) -> bool {
+        let freshness_ok = s.freshness == freshness
+            || (freshness == ImageFreshness::AcceptStale && s.freshness == ImageFreshness::Exact);
         &s.cache_scope == cache_scope
-            && s.freshness == freshness
+            && freshness_ok
             && s.modules.len() <= wanted.len()
             && s.modules.as_slice() == &wanted[..s.modules.len()]
     }
@@ -133,11 +149,11 @@ impl NativeWorldCache {
     }
 
     pub(crate) fn insert_base(&mut self, snap: NativeWorldSnapshot) {
-        Self::insert_into(&mut self.bases, Self::MAX_BASE_SNAPSHOTS, snap);
+        Self::insert_into(&mut self.bases, self.max_bases, snap);
     }
 
     pub(crate) fn insert_full(&mut self, snap: NativeWorldSnapshot) {
-        Self::insert_into(&mut self.fulls, Self::MAX_FULL_SNAPSHOTS, snap);
+        Self::insert_into(&mut self.fulls, self.max_fulls, snap);
     }
 
     pub(crate) fn invalidate_scope(&mut self, cache_scope: &Option<PathBuf>) {
@@ -146,14 +162,17 @@ impl NativeWorldCache {
     }
 
     /// Evict older resident snapshots under memory pressure while keeping the
-    /// most recently used base/full snapshots hot.
-    pub(crate) fn trim_for_memory_pressure(&mut self) {
-        if self.fulls.len() > 2 {
-            let drain = self.fulls.len() - 2;
+    /// shared base prefixes (`SUPPORT`, `WRITE_ELF_IMPORTS`, `OWNED_IMPORTS`)
+    /// hot (or clearing fulls when `aggressive` is set).
+    pub(crate) fn trim_for_memory_pressure(&mut self, aggressive: bool) {
+        let keep_fulls = if aggressive { 0 } else { 2.min(self.max_fulls) };
+        let keep_bases = if aggressive { 1 } else { 3.min(self.max_bases) };
+        if self.fulls.len() > keep_fulls {
+            let drain = self.fulls.len() - keep_fulls;
             self.fulls.drain(0..drain);
         }
-        if self.bases.len() > 3 {
-            let drain = self.bases.len() - 3;
+        if self.bases.len() > keep_bases {
+            let drain = self.bases.len() - keep_bases;
             self.bases.drain(0..drain);
         }
     }
@@ -233,27 +252,40 @@ pub(crate) fn load_prefix_and_modules(
     let check_range = |elab: &mut Elaborator,
                        session: &mut SemanticSession,
                        range: std::ops::Range<usize>,
+                       warnings: &mut Vec<(usize, Vec<heather_elab::Warning>)>,
                        err: &mut dyn std::io::Write|
      -> Result<(), String> {
+        let mut checked = 0usize;
         for idx in range {
             let (module, profile, is_bundled) = &modules[idx];
-            if *is_bundled {
-                check_module_to(elab, session, module, *profile, err)?;
+            let warns = if *is_bundled {
+                check_module_to_warnings(elab, session, module, *profile, err)?
             } else {
-                check_file_to(elab, session, module, *profile, err)?;
+                check_file_to_warnings(elab, session, module, *profile, err)?
+            };
+            if !warns.is_empty() {
+                warnings.push((idx, warns));
+            }
+            checked += 1;
+            if checked % 8 == 0 {
+                session.trim_states(6, false);
             }
         }
+        session.trim_states(4, false);
         Ok(())
     };
 
     let Some(d) = daemon else {
         let (mut elab, mut session) = make_fresh(None)?;
-        check_range(&mut elab, &mut session, 0..modules.len(), err)?;
+        let mut warnings = Vec::new();
+        check_range(&mut elab, &mut session, 0..modules.len(), &mut warnings, err)?;
         return Ok((elab, session));
     };
 
     let mut best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
     let mut prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
+    let mut snap_warnings: Vec<(usize, Vec<heather_elab::Warning>)> =
+        best.as_ref().map_or_else(Vec::new, |(_, snap)| snap.warnings.clone());
     let deps_len = modules.len().saturating_sub(1);
 
     let (mut elab, mut session) = if prefix_len < base_len {
@@ -262,18 +294,20 @@ pub(crate) fn load_prefix_and_modules(
         let _guard = d.base_lock.lock().unwrap();
         best = d.worlds.lock().unwrap().find_longest_prefix(cache_scope, freshness, keys);
         prefix_len = best.as_ref().map_or(0, |(len, _)| *len);
+        snap_warnings = best.as_ref().map_or_else(Vec::new, |(_, snap)| snap.warnings.clone());
         if prefix_len < base_len {
             let (mut elab, mut session) = match &best {
                 Some((_, snap)) => restore(snap),
                 None => make_fresh(Some(d))?,
             };
-            check_range(&mut elab, &mut session, prefix_len..base_len, err)?;
+            check_range(&mut elab, &mut session, prefix_len..base_len, &mut snap_warnings, err)?;
             let base_snap = NativeWorldSnapshot {
                 cache_scope: cache_scope.clone(),
                 freshness,
                 modules: keys[..base_len].to_vec(),
                 image: Arc::new(elab.semantic_image()),
-                session: session.snapshot(),
+                session: session.snapshot_compact(3, false),
+                warnings: snap_warnings.clone(),
             };
             d.worlds.lock().unwrap().insert_base(base_snap);
             prefix_len = base_len;
@@ -295,26 +329,28 @@ pub(crate) fn load_prefix_and_modules(
     // e.g. `SUPPORT + runtime` across all `examples/x86-native/*.hthr` files)
     // in the base tier so sibling files skip re-loading ~17 runtime modules.
     if deps_len > base_len && prefix_len < deps_len {
-        check_range(&mut elab, &mut session, prefix_len..deps_len, err)?;
+        check_range(&mut elab, &mut session, prefix_len..deps_len, &mut snap_warnings, err)?;
         let deps_snap = NativeWorldSnapshot {
             cache_scope: cache_scope.clone(),
             freshness,
             modules: keys[..deps_len].to_vec(),
             image: Arc::new(elab.semantic_image()),
-            session: session.snapshot(),
+            session: session.snapshot_compact(3, false),
+            warnings: snap_warnings.clone(),
         };
         d.worlds.lock().unwrap().insert_base(deps_snap);
         prefix_len = deps_len;
     }
 
     if prefix_len < modules.len() {
-        check_range(&mut elab, &mut session, prefix_len..modules.len(), err)?;
+        check_range(&mut elab, &mut session, prefix_len..modules.len(), &mut snap_warnings, err)?;
         let full_snap = NativeWorldSnapshot {
             cache_scope: cache_scope.clone(),
             freshness,
             modules: keys.to_vec(),
             image: Arc::new(elab.semantic_image()),
-            session: session.snapshot(),
+            session: session.snapshot_compact(2, false),
+            warnings: snap_warnings,
         };
         d.worlds.lock().unwrap().insert_full(full_snap);
     }
@@ -846,22 +882,12 @@ fn compile_in(
 
     // Validate any source modules that shadow support library names up front,
     // and build the ordered `(module, lint_profile, is_support)` list + keys.
-    let stdlib_dir = support
-        .root
-        .join("std")
-        .canonicalize()
-        .ok()
-        .or_else(|| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
-    let mut to_load: Vec<(loader::Module, LintProfile, bool)> =
-        Vec::with_capacity(support.modules.len() + sources.len());
     let mut keys: Vec<(String, [u8; 32])> =
         Vec::with_capacity(support.modules.len() + sources.len());
     for (m, &h) in support.modules.iter().zip(support.hashes.iter()) {
-        let profile = support_profile(m);
         keys.push((m.name.clone(), h));
-        to_load.push((m.clone(), profile, true));
     }
-    let base_len = to_load.len();
+    let base_len = keys.len();
     for (module, &h) in sources.iter().zip(source_hashes.iter()) {
         if let Some(support_mod) = support.find(&module.name) {
             if module.src != support_mod.src {
@@ -872,9 +898,7 @@ fn compile_in(
                 ));
             }
         } else {
-            let profile = module.lint_profile_with(stdlib_dir.as_deref());
             keys.push((module.name.clone(), h));
-            to_load.push((module.clone(), profile, false));
         }
     }
 
@@ -885,7 +909,7 @@ fn compile_in(
         verified::Explain::Used => 1,
         verified::Explain::All => 2,
     };
-    let memo_path = (!program_only && freshness == ImageFreshness::Exact && timings.is_none())
+    let memo_path = (!program_only && timings.is_none())
         .then(|| {
             cache.as_deref().map(|dir| {
                 answers::CompileX86Memo::path(
@@ -905,24 +929,26 @@ fn compile_in(
     // Zero-Elaborator vouched replay fast path: when an untrusted
     // `CompileX86Memo` exists under `<cache>/native-answers/x86-*.bin`,
     // reconstruct its assembly text and verify a cryptographic voucher in the
-    // verdict store binding `(SemanticsIdentity, transitive source hashes,
-    // certificate_module, certificate_text, assembly_text, explain_out)`.
-    // Any tampering, source edit, or semantics change misses the voucher and
-    // falls through to full elaboration, lowering, and kernel checking.
+    // verdict store binding `(SemanticsIdentity, freshness policy, transitive
+    // source hashes, certificate_module, certificate_text, assembly_text,
+    // explain_out)`. Any tampering, source edit, or semantics change misses
+    // the voucher and falls through to full elaboration, lowering, and kernel
+    // checking. An `Exact` run never accepts an `AcceptStale` voucher.
     if let Some(path) = &memo_path
         && let Some(memo) = answers::CompileX86Memo::load(path)
         && memo.certificate_module == certificate_module
         && !memo.exported.is_empty()
     {
         let assembly_text = program_assembly(&memo.exported, &memo.bytes);
-        let memo_voucher = x86_memo_voucher_key(
+        let memo_vouchers = x86_memo_voucher_keys(
+            freshness,
             &keys,
             &certificate_module,
             &memo.certificate_text,
             &assembly_text,
             &memo.explain_out,
         );
-        if gate.admits_replay(&memo_voucher) {
+        if admits_voucher(gate.as_ref(), memo_vouchers) {
             if !memo.explain_out.is_empty() {
                 let _ = out.write_all(&memo.explain_out);
             }
@@ -948,6 +974,23 @@ fn compile_in(
     }
     if vouched_only {
         return Err(FAST_LANE_MISS.into());
+    }
+
+    let stdlib_dir = support
+        .root
+        .join("std")
+        .canonicalize()
+        .ok()
+        .or_else(|| cwd.join(loader::STDLIB_DIR).canonicalize().ok());
+    let mut to_load: Vec<(loader::Module, LintProfile, bool)> = Vec::with_capacity(keys.len());
+    for m in &support.modules {
+        to_load.push((m.clone(), support_profile(m), true));
+    }
+    for module in &sources {
+        if support.find(&module.name).is_none() {
+            let profile = module.lint_profile_with(stdlib_dir.as_deref());
+            to_load.push((module.clone(), profile, false));
+        }
     }
 
     // What the reads answered on an earlier compile over this store, kept
@@ -1131,16 +1174,16 @@ fn compile_in(
         exported.push((entry.symbol.clone(), signature, *at));
     }
     let assembly_text = program_assembly(&exported, &compiled.bytes);
-    let exact_vouch = freshness == ImageFreshness::Exact && timings.is_none();
-    let voucher = exact_vouch.then(|| cert_voucher_key(&keys, &certificate_module, &proof));
-    let memo_voucher = exact_vouch.then(|| {
-        x86_memo_voucher_key(&keys, &certificate_module, &proof, &assembly_text, &explain_buf)
+    let can_vouch = timings.is_none();
+    let vouchers = can_vouch.then(|| cert_voucher_keys(freshness, &keys, &certificate_module, &proof));
+    let memo_vouchers = can_vouch.then(|| {
+        x86_memo_voucher_keys(freshness, &keys, &certificate_module, &proof, &assembly_text, &explain_buf)
     });
-    if let Some(voucher) = voucher
-        && gate.admits_replay(&voucher)
+    if let Some(vouchers) = vouchers
+        && admits_voucher(gate.as_ref(), vouchers)
     {
         drop(run_scope);
-        if let Some(mv) = memo_voucher
+        if let Some((mv, _)) = memo_vouchers
             && !gate.admits_replay(&mv)
         {
             gate.replay_accepted(&mv);
@@ -1186,10 +1229,10 @@ fn compile_in(
         drop(run_scope);
         let verified = checked.and_then(|()| refuse_assumptions(&elab, &certificate_module, &unchecked));
         if verified.is_ok() {
-            if let Some(voucher) = voucher {
+            if let Some((voucher, _)) = vouchers {
                 gate.replay_accepted(&voucher);
             }
-            if let Some(mv) = memo_voucher {
+            if let Some((mv, _)) = memo_vouchers {
                 gate.replay_accepted(&mv);
             }
         }
@@ -1253,17 +1296,20 @@ fn compile_in(
 /// `cert_module` with exact source `cert_text` passed the kernel with zero
 /// errors and zero axiom dependencies (`refuse_assumptions`).
 ///
-/// Only valid under `ImageFreshness::Exact` (never `AcceptStale`, never when
-/// `--item-timings` is requested). Because every dependency's exact source
-/// hash is included (not merely its interface hash), changing an imported
-/// module's proof to introduce an axiom invalidates this voucher immediately.
-pub(crate) fn cert_voucher_key(
+/// Separate domain tags keep `ImageFreshness::Exact` strictly isolated from
+/// `ImageFreshness::AcceptStale`: an `Exact` run accepts and mints only the
+/// exact domain, while an `AcceptStale` run accepts either an `Exact` or an
+/// `AcceptStale` voucher and mints only the `AcceptStale` domain. Because every
+/// dependency's exact source hash is included (not merely its interface hash),
+/// changing any imported module's source invalidates both domains immediately.
+fn cert_voucher_key_domain(
+    domain: &[u8],
     keys: &[(String, [u8; 32])],
     cert_module: &str,
     cert_text: &str,
 ) -> [u8; 32] {
     let mut h = heather_cache::sha256::Sha256::new();
-    h.update(b"heather/cert-verified-axiom-free/1\0");
+    h.update(domain);
     h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
     h.update(&(keys.len() as u64).to_le_bytes());
     for (name, src_hash) in keys {
@@ -1278,16 +1324,41 @@ pub(crate) fn cert_voucher_key(
     h.finish()
 }
 
+pub(crate) fn cert_voucher_keys(
+    freshness: ImageFreshness,
+    keys: &[(String, [u8; 32])],
+    cert_module: &str,
+    cert_text: &str,
+) -> ([u8; 32], Option<[u8; 32]>) {
+    let exact = cert_voucher_key_domain(b"heather/cert-verified-axiom-free/1\0", keys, cert_module, cert_text);
+    match freshness {
+        ImageFreshness::Exact => (exact, None),
+        ImageFreshness::AcceptStale => {
+            let stale = cert_voucher_key_domain(
+                b"heather/cert-verified-axiom-free-stale/1\0",
+                keys,
+                cert_module,
+                cert_text,
+            );
+            (stale, Some(exact))
+        }
+    }
+}
+
+pub(crate) fn admits_voucher(
+    gate: &dyn heather_elab::gate::KernelGate,
+    (primary, exact_fallback): ([u8; 32], Option<[u8; 32]>),
+) -> bool {
+    exact_fallback.is_some_and(|k| gate.admits_replay(&k)) || gate.admits_replay(&primary)
+}
+
 /// Cryptographic voucher key binding a `compile-x86` memo's entire emitted
 /// output (`certificate_module`, `certificate_text`, `assembly_text`, and
 /// `explain_out`) to the exact compiler semantics (`SemanticsIdentity::current()`)
-/// and full ordered transitive source closure `keys`.
-///
-/// Only minted under `ImageFreshness::Exact` with `--timings` disabled, after
-/// the kernel + `refuse_assumptions` have accepted `cert_text`. Tampering with
-/// any byte of `<cache>/native-answers/x86-*.bin` (assembly bytes, signatures,
-/// offsets, explanation lines, or certificate text) invalidates this voucher.
-pub(crate) fn x86_memo_voucher_key(
+/// and full ordered transitive source closure `keys`, with separate `Exact` and
+/// `AcceptStale` domains so `Exact` never accepts a stale-image voucher.
+fn x86_memo_voucher_key_domain(
+    domain: &[u8],
     keys: &[(String, [u8; 32])],
     cert_module: &str,
     cert_text: &str,
@@ -1295,7 +1366,7 @@ pub(crate) fn x86_memo_voucher_key(
     explain_out: &[u8],
 ) -> [u8; 32] {
     let mut h = heather_cache::sha256::Sha256::new();
-    h.update(b"heather/compile-x86-output-verified/1\0");
+    h.update(domain);
     h.update(&heather_cache::module_image::SemanticsIdentity::current().bytes());
     h.update(&(keys.len() as u64).to_le_bytes());
     for (name, src_hash) in keys {
@@ -1312,6 +1383,38 @@ pub(crate) fn x86_memo_voucher_key(
     h.update(&(explain_out.len() as u64).to_le_bytes());
     h.update(explain_out);
     h.finish()
+}
+
+pub(crate) fn x86_memo_voucher_keys(
+    freshness: ImageFreshness,
+    keys: &[(String, [u8; 32])],
+    cert_module: &str,
+    cert_text: &str,
+    assembly_text: &str,
+    explain_out: &[u8],
+) -> ([u8; 32], Option<[u8; 32]>) {
+    let exact = x86_memo_voucher_key_domain(
+        b"heather/compile-x86-output-verified/1\0",
+        keys,
+        cert_module,
+        cert_text,
+        assembly_text,
+        explain_out,
+    );
+    match freshness {
+        ImageFreshness::Exact => (exact, None),
+        ImageFreshness::AcceptStale => {
+            let stale = x86_memo_voucher_key_domain(
+                b"heather/compile-x86-output-verified-stale/1\0",
+                keys,
+                cert_module,
+                cert_text,
+                assembly_text,
+                explain_out,
+            );
+            (stale, Some(exact))
+        }
+    }
 }
 
 /// A certificate proves what it says only as far as the axioms it reaches
@@ -1351,6 +1454,20 @@ fn check_module(elab: &mut Elaborator, session: &mut SemanticSession, module: &l
     check_module_to(elab, session, module, support_profile(module), &mut stderr)
 }
 
+fn check_module_to_warnings(
+    elab: &mut Elaborator,
+    session: &mut SemanticSession,
+    module: &loader::Module,
+    profile: LintProfile,
+    err: &mut dyn std::io::Write,
+) -> Result<Vec<heather_elab::Warning>, String> {
+    let outcome = session.check(elab, module, profile);
+    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
+    if outcome.errors.is_empty() { Ok(outcome.warnings) } else {
+        Err(outcome.errors.iter().map(|e| e.render(&module.src)).collect::<Vec<_>>().join("\n"))
+    }
+}
+
 fn check_module_to(
     elab: &mut Elaborator,
     session: &mut SemanticSession,
@@ -1358,11 +1475,7 @@ fn check_module_to(
     profile: LintProfile,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
-    let outcome = session.check(elab, module, profile);
-    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
-    if outcome.errors.is_empty() { Ok(()) } else {
-        Err(outcome.errors.iter().map(|e| e.render(&module.src)).collect::<Vec<_>>().join("\n"))
-    }
+    check_module_to_warnings(elab, session, module, profile, err).map(|_| ())
 }
 
 /// [`check_module`] for a module that is a file on disk: its diagnostics
@@ -1372,6 +1485,21 @@ pub(crate) fn check_file(elab: &mut Elaborator, session: &mut SemanticSession, m
     check_file_to(elab, session, module, module.lint_profile(), &mut stderr)
 }
 
+fn check_file_to_warnings(
+    elab: &mut Elaborator,
+    session: &mut SemanticSession,
+    module: &loader::Module,
+    profile: LintProfile,
+    err: &mut dyn std::io::Write,
+) -> Result<Vec<heather_elab::Warning>, String> {
+    let outcome = session.check(elab, module, profile);
+    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
+    if outcome.errors.is_empty() { Ok(outcome.warnings) } else {
+        let file = module.path.display().to_string();
+        Err(outcome.errors.iter().map(|e| e.render_snippet(&module.src, &file)).collect::<Vec<_>>().join("\n"))
+    }
+}
+
 pub(crate) fn check_file_to(
     elab: &mut Elaborator,
     session: &mut SemanticSession,
@@ -1379,12 +1507,7 @@ pub(crate) fn check_file_to(
     profile: LintProfile,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
-    let outcome = session.check(elab, module, profile);
-    for notice in outcome.notices { let _ = writeln!(err, "{notice}"); }
-    if outcome.errors.is_empty() { Ok(()) } else {
-        let file = module.path.display().to_string();
-        Err(outcome.errors.iter().map(|e| e.render_snippet(&module.src, &file)).collect::<Vec<_>>().join("\n"))
-    }
+    check_file_to_warnings(elab, session, module, profile, err).map(|_| ())
 }
 
 fn write_new(path: &Path, contents: &[u8]) -> Result<(), String> {
@@ -1488,6 +1611,41 @@ mod tests {
         let stated: Vec<u8> = lines.iter().filter_map(|line| line.trim_start().strip_prefix(".byte "))
             .flat_map(|line| line.split(", ").map(|byte| u8::from_str_radix(byte.trim_start_matches("0x"), 16).unwrap())).collect();
         assert_eq!(stated, bytes);
+    }
+
+    #[test]
+    fn cert_and_memo_vouchers_isolate_exact_from_accept_stale() {
+        use heather_elab::gate::KernelGate;
+        let keys = vec![("m".to_string(), [7u8; 32])];
+        let exact_cert = cert_voucher_keys(ImageFreshness::Exact, &keys, "c_mod", "theorem t(): True { trivial }");
+        let stale_cert = cert_voucher_keys(ImageFreshness::AcceptStale, &keys, "c_mod", "theorem t(): True { trivial }");
+        assert!(exact_cert.1.is_none());
+        assert_eq!(stale_cert.1, Some(exact_cert.0));
+        assert_ne!(exact_cert.0, stale_cert.0);
+
+        // An AcceptStale voucher satisfies AcceptStale, never Exact.
+        let gate_stale = heather_cache::Cache::in_process();
+        gate_stale.replay_accepted(&stale_cert.0);
+        assert!(admits_voucher(&gate_stale, stale_cert));
+        assert!(!admits_voucher(&gate_stale, exact_cert));
+
+        // An Exact voucher satisfies both Exact and AcceptStale.
+        let gate_exact = heather_cache::Cache::in_process();
+        gate_exact.replay_accepted(&exact_cert.0);
+        assert!(admits_voucher(&gate_exact, exact_cert));
+        assert!(admits_voucher(&gate_exact, stale_cert));
+
+        // Same isolation for compile-x86 output memos.
+        let exact_memo = x86_memo_voucher_keys(ImageFreshness::Exact, &keys, "c_mod", "cert", "asm", b"exp");
+        let stale_memo = x86_memo_voucher_keys(ImageFreshness::AcceptStale, &keys, "c_mod", "cert", "asm", b"exp");
+        assert_ne!(exact_memo.0, stale_memo.0);
+        assert_eq!(stale_memo.1, Some(exact_memo.0));
+        gate_stale.replay_accepted(&stale_memo.0);
+        assert!(admits_voucher(&gate_stale, stale_memo));
+        assert!(!admits_voucher(&gate_stale, exact_memo));
+        gate_exact.replay_accepted(&exact_memo.0);
+        assert!(admits_voucher(&gate_exact, exact_memo));
+        assert!(admits_voucher(&gate_exact, stale_memo));
     }
 
     #[test]

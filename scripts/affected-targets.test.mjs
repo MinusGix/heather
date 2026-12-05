@@ -17,10 +17,14 @@ const units = [
   unit("cli", "cli", "lib", false, ["crates/cli/src/lib.rs", "crates/cli/src/loader.rs"]),
   unit("cli", "heather", "bin", false, ["crates/cli/src/main.rs", "crates/cli/src/native.rs"]),
   unit("cli", "gate", "test", true, ["crates/cli/tests/gate.rs"]),
+  unit("cli", "ex_gate", "test", true, ["crates/cli/tests/ex_gate.rs"]),
   unit("elab", "nat", "test", true, ["crates/elab/tests/nat.rs", "lib/std/nat.hthr"]),
   unit("elab", "list", "test", true, ["crates/elab/tests/list.rs", "lib/std/nat.hthr", "lib/std/list.hthr"]),
 ];
-const sources = { "crates/cli/tests/gate.rs": "let s = std::fs::read_to_string(root.join(\"lib\"));" };
+const sources = {
+  "crates/cli/tests/gate.rs": "let s = std::fs::read_to_string(root.join(\"lib\")); // docs/showcase",
+  "crates/cli/tests/ex_gate.rs": "let s = std::fs::read_to_string(root.join(\"examples\"));",
+};
 const readSource = (f) => sources[f] ?? "";
 const pick = (changed) => {
   const r = selectTargets({ changed, units, packages, readSource });
@@ -40,30 +44,30 @@ test("dev dependencies reach only the test's own package", () => {
 });
 
 test("a library module selects the tests that embed it and the run-time readers", () => {
-  assert.equal(pick(["lib/std/list.hthr"]), "gate list");
-  assert.equal(pick(["lib/std/nat.hthr"]), "gate list nat");
+  assert.equal(pick(["lib/std/list.hthr"]), "ex_gate gate list");
+  assert.equal(pick(["lib/std/nat.hthr"]), "ex_gate gate list nat");
   // Compiled into the kernel library every test links.
-  assert.equal(pick(["lib/std/prelude.hthr"]), "gate list nat");
-  // A probe no binary embeds: only the reader.
-  assert.equal(pick(["lib/_tests/std/nat_tests.hthr"]), "gate");
-  assert.equal(pick(["examples/x.hthr"]), "gate");
+  assert.equal(pick(["lib/std/prelude.hthr"]), "ex_gate gate list nat");
+  // A probe no binary embeds: every runtime reader for lib/, scoped readers for examples/.
+  assert.equal(pick(["lib/_tests/std/nat_tests.hthr"]), "ex_gate gate");
+  assert.equal(pick(["examples/x.hthr"]), "ex_gate");
 });
 
 test("Rust sources select through the dependency graph", () => {
-  assert.equal(pick(["crates/kernel/src/lib.rs"]), "gate list nat");
-  assert.equal(pick(["crates/cli/src/loader.rs"]), "gate list nat");
+  assert.equal(pick(["crates/kernel/src/lib.rs"]), "ex_gate gate list nat");
+  assert.equal(pick(["crates/cli/src/loader.rs"]), "ex_gate gate list nat");
   // A binary's source is its own package's tests', not a dependent's.
-  assert.equal(pick(["crates/cli/src/native.rs"]), "gate");
+  assert.equal(pick(["crates/cli/src/native.rs"]), "ex_gate gate");
   assert.equal(pick(["crates/elab/tests/nat.rs"]), "nat");
 });
 
 test("files no .d names fall back by where they are", () => {
   // A fixture: its crate's tests and the run-time readers.
-  assert.equal(pick(["crates/elab/tests/fixtures/a.hthr"]), "gate list nat");
-  assert.equal(pick(["crates/cli/tests/fixtures/a.hthr"]), "gate");
+  assert.equal(pick(["crates/elab/tests/fixtures/a.hthr"]), "ex_gate gate list nat");
+  assert.equal(pick(["crates/cli/tests/fixtures/a.hthr"]), "ex_gate gate");
   // A manifest or a file not yet declared: the crate and its dependents.
-  assert.equal(pick(["crates/kernel/Cargo.toml"]), "gate list nat");
-  assert.equal(pick(["crates/cli/src/new.rs"]), "gate list nat");
+  assert.equal(pick(["crates/kernel/Cargo.toml"]), "ex_gate gate list nat");
+  assert.equal(pick(["crates/cli/src/new.rs"]), "ex_gate gate list nat");
   // Bench data: only a reader of that crate.
   assert.equal(pick(["crates/kernel/benches/baseline.tsv"]), "");
   // Nothing reads these.

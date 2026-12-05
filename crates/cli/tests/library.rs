@@ -290,8 +290,16 @@ fn every_library_module_checks() {
     let queue = std::sync::Mutex::new(std::collections::VecDeque::from(folders));
     let failures = std::sync::Mutex::new(Vec::new());
     let started = std::time::Instant::now();
+    // Folder checks are thin daemon clients when the suite daemon is active, so
+    // keep 4 concurrent folder checks even when cold `--build-jobs` is capped on
+    // smaller hosts.
+    let check_jobs = if std::env::var_os("HEATHER_DAEMON_SOCKET").is_some() {
+        build_jobs.max(4)
+    } else {
+        build_jobs
+    };
     std::thread::scope(|scope| {
-        for _ in 0..build_jobs {
+        for _ in 0..check_jobs {
             scope.spawn(|| loop {
                 let Some(folder) = queue.lock().expect("queue").pop_front() else { break };
                 let begun = started.elapsed().as_secs_f64();

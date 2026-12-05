@@ -535,6 +535,17 @@ impl ResidentState {
         let elab = Elaborator::with_prelude().map_err(|e| format!("the prelude failed to check: {e}"))?;
         let prelude_len = elab.psi().bindings.len();
         let prelude_image = Arc::new(elab.semantic_image());
+        let max_worlds = std::env::var("HEATHER_DAEMON_MAX_WORLDS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|n| n.clamp(1, 8))
+            .unwrap_or(4);
+        let shared_deltas = Arc::new(SharedDeltaCache::new());
+        let default_store = heather_cli::showcase::cli_check_images();
+        if default_store.join("modules-v1").is_dir() {
+            let key = default_store.canonicalize().unwrap_or(default_store);
+            shared_deltas.register_store(key);
+        }
         Ok(Self {
             prelude_image,
             prelude_len,
@@ -543,8 +554,8 @@ impl ResidentState {
             caches: Mutex::new(HashMap::new()),
             in_process_cache: Arc::new(Cache::in_process()),
             hot_by_scope: Mutex::new(HashMap::new()),
-            shared_deltas: Arc::new(SharedDeltaCache::new()),
-            native_worlds: Mutex::new(crate::native::NativeWorldCache::default()),
+            shared_deltas,
+            native_worlds: Mutex::new(crate::native::NativeWorldCache::with_limits(max_worlds, max_worlds)),
             native_base_lock: Mutex::new(()),
             last_trim: Mutex::new(None),
             started_at: Instant::now(),
@@ -561,7 +572,7 @@ impl ResidentState {
         err: &mut dyn Write,
     ) -> (PathBuf, Arc<Cache>) {
         let key = cache_dir.canonicalize().unwrap_or_else(|_| cache_dir.to_path_buf());
-        if cache_dir.join("semantic-images").is_dir() {
+        if cache_dir.join("modules-v1").is_dir() {
             self.shared_deltas.register_store(key.clone());
         }
         let entries_path = cache_dir.join("entries-v1.tsv");
@@ -672,9 +683,9 @@ impl ResidentState {
         if soft_rss_bytes == 0 {
             return;
         }
-        {
+        let aggressive = {
             let mut last = self.last_trim.lock().unwrap();
-            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
                 return;
             }
             let Some(rss) = current_rss_bytes() else {
@@ -684,9 +695,10 @@ impl ResidentState {
                 return;
             }
             *last = Some(Instant::now());
-        }
-        self.native_worlds.lock().unwrap().trim_for_memory_pressure();
-        self.shared_deltas.trim_to(32);
+            rss >= soft_rss_bytes.saturating_mul(3) / 2
+        };
+        self.native_worlds.lock().unwrap().trim_for_memory_pressure(aggressive);
+        self.shared_deltas.trim_to(if aggressive { 0 } else { 8 });
         {
             let mut caches = self.caches.lock().unwrap();
             caches.retain(|p, _| p.exists());
@@ -694,7 +706,7 @@ impl ResidentState {
         let mut scopes = self.hot_by_scope.lock().unwrap();
         scopes.retain(|k, _| k.as_ref().is_none_or(|p| p.exists()));
         for hot in scopes.values_mut() {
-            hot.drop_states();
+            hot.drop_states(aggressive);
         }
     }
 
@@ -1092,7 +1104,77 @@ impl ResidentState {
 
             let mut elab_opt: Option<Elaborator> = None;
             if total_done < n || opts.deny_axioms {
-                let mut elab = self.prelude_image.elaborator();
+                let deny_axioms_keys: Option<Vec<(String, [u8; 32])>> = (opts.deny_axioms
+                    && opts.only.is_none()
+                    && !opts.review
+                    && !opts.meaning_check
+                    && !opts.expectations
+                    && opts.timings.is_none()
+                    && n >= 2)
+                    .then(|| {
+                        modules
+                            .iter()
+                            .zip(src_hashes.iter())
+                            .map(|(m, h)| (m.name.clone(), *h))
+                            .collect()
+                    });
+                let mut restored_prefix = 0usize;
+                let mut prefix_warnings: Vec<(usize, Vec<heather_elab::Warning>)> = Vec::new();
+                let mut elab = if let Some(keys) = &deny_axioms_keys {
+                    // Reuse any resident prefix `0..prefix_len` of `0..n-1` from
+                    // `native_worlds` so `--deny-axioms` checks over large
+                    // stdlib/native closures (e.g. `native_lift_obj`, `native_dropin`)
+                    // skip replaying ~100 unchanged modules from prelude while
+                    // preserving every prefix warning and always checking root `n - 1`.
+                    let best = self
+                        .native_worlds
+                        .lock()
+                        .unwrap()
+                        .find_longest_prefix(&cache_scope, opts.images, &keys[..n - 1]);
+                    if let Some((prefix_len, snap)) = best
+                        && prefix_len > 0
+                    {
+                        let mut restored = SemanticSession::from_snapshot(
+                            &snap.session,
+                            opts.cache.then(|| cache_dir.clone()),
+                            opts.images,
+                        )
+                        .retain_hot();
+                        if opts.timings.is_none() {
+                            restored = restored.with_shared_deltas(Arc::clone(&self.shared_deltas));
+                        }
+                        semantic = restored;
+                        for (idx, warns) in &snap.warnings {
+                            if *idx < prefix_len && !warns.is_empty() {
+                                emit_outcome(
+                                    &modules[*idx],
+                                    heather_cli::semantic::ModuleOutcome {
+                                        errors: Vec::new(),
+                                        warnings: warns.clone(),
+                                        replayed: true,
+                                        replayed_items: 0,
+                                        forced_items: 0,
+                                        expected_refusals: 0,
+                                        notices: Vec::new(),
+                                    },
+                                    false,
+                                );
+                                prefix_warnings.push((*idx, warns.clone()));
+                            }
+                        }
+                        for flag in &mut done_flags[..prefix_len] {
+                            *flag = true;
+                        }
+                        total_done = prefix_len;
+                        next_emit = prefix_len;
+                        restored_prefix = prefix_len;
+                        snap.image.elaborator()
+                    } else {
+                        self.prelude_image.elaborator()
+                    }
+                } else {
+                    self.prelude_image.elaborator()
+                };
                 elab.set_review_lints(opts.review);
                 elab.set_meaning_check(opts.meaning_check);
                 elab.set_kernel_workers(
@@ -1282,6 +1364,8 @@ impl ResidentState {
                         }
                     });
                 } else {
+                    let mut prefix_had_errors = false;
+                    let mut serial_checked = 0usize;
                     for i in 0..n {
                         if done_flags[i] {
                             continue;
@@ -1296,12 +1380,41 @@ impl ResidentState {
                             Some(&mut hot),
                         );
                         let blocked = semantic.blocked_by_import(&m.name);
+                        if i + 1 < n {
+                            if !outcome.warnings.is_empty() {
+                                prefix_warnings.push((i, outcome.warnings.clone()));
+                            }
+                            if !outcome.errors.is_empty() || blocked {
+                                prefix_had_errors = true;
+                            }
+                        }
                         outcomes[i] = Some((outcome, blocked));
                         done_flags[i] = true;
                         while next_emit < n && outcomes[next_emit].is_some() {
                             let (o, blk) = outcomes[next_emit].take().unwrap();
                             emit_outcome(&modules[next_emit], o, blk);
                             next_emit += 1;
+                        }
+                        serial_checked += 1;
+                        if opts.deny_axioms && serial_checked % 8 == 0 {
+                            semantic.trim_states(6, false);
+                        }
+                        if i + 2 == n
+                            && n >= 8
+                            && restored_prefix < n - 1
+                            && !prefix_had_errors
+                            && let Some(keys) = &deny_axioms_keys
+                        {
+                            semantic.trim_states(4, false);
+                            let deps_snap = crate::native::NativeWorldSnapshot {
+                                cache_scope: cache_scope.clone(),
+                                freshness: opts.images,
+                                modules: keys[..n - 1].to_vec(),
+                                image: Arc::new(elab.semantic_image()),
+                                session: semantic.snapshot_compact(2, false),
+                                warnings: prefix_warnings.clone(),
+                            };
+                            self.native_worlds.lock().unwrap().insert_full(deps_snap);
                         }
                     }
                 }
@@ -1697,6 +1810,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
         args: Vec<String>,
         colors: [u8; 2],
         stream: UnixStream,
+        dedupe_key: Option<String>,
+        retry_fast_lane: bool,
     }
     struct FastPoolState {
         queue: std::collections::VecDeque<DaemonJob>,
@@ -1800,7 +1915,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 } else {
                     let (lock, cvar) = &*heavy_w;
                     let mut st = lock.lock().unwrap();
-                    st.queue.push_native(job);
+                    let key = job.dedupe_key.clone();
+                    st.queue.push_native(job, key);
                     cvar.notify_one();
                 }
                 let (lock, cvar) = &*fast_w;
@@ -1825,21 +1941,24 @@ fn serve_unix(args: &[String]) -> ExitCode {
             .name(format!("daemon-worker-{worker_id}"))
             .stack_size(16 * 1024 * 1024)
             .spawn(move || loop {
-                let job = {
+                let (job, active_key) = {
                     let (lock, cvar) = &*pool_w;
                     let mut st = lock.lock().unwrap();
-                    while st.queue.is_empty() && !st.closed {
+                    loop {
+                        if let Some((mut job, key, waited_for_dup)) = st.queue.pop_ready() {
+                            if waited_for_dup {
+                                job.retry_fast_lane = true;
+                            }
+                            st.active += 1;
+                            break (job, key);
+                        }
+                        if st.closed && st.queue.is_empty() {
+                            return;
+                        }
                         st = cvar.wait(st).unwrap();
                     }
-                    match st.queue.pop() {
-                        Some(job) => {
-                            st.active += 1;
-                            job
-                        }
-                        None => break,
-                    }
                 };
-                let DaemonJob { req, cwd, args, colors, mut stream } = job;
+                let DaemonJob { req, cwd, args, colors, mut stream, retry_fast_lane, .. } = job;
                 let (code, stdout, stderr) = match req {
                     REQ_CHECK => {
                         let (code, stdout, stderr, _) = state_w.run_check(
@@ -1850,7 +1969,19 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         );
                         (code, stdout, stderr)
                     }
-                    _ => state_w.run_native(req, Path::new(&cwd), &args),
+                    _ => {
+                        if retry_fast_lane
+                            && let Some(resp) = state_w.try_vouched_native(req, Path::new(&cwd), &args)
+                        {
+                            resp
+                        } else {
+                            // Shed cached `HotCache` / older world states before starting a
+                            // heavy native world load so transitions (e.g. library.rs ->
+                            // native_owned.rs) never stack both working sets in RAM.
+                            state_w.maybe_trim_memory(soft_rss_bytes);
+                            state_w.run_native(req, Path::new(&cwd), &args)
+                        }
+                    }
                 };
                 *last_w.lock().unwrap() = Instant::now();
                 let _ = write_response(&mut stream, code, &stdout, &stderr);
@@ -1864,6 +1995,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 state_w.maybe_trim_memory(soft_rss_bytes);
                 let (lock, cvar) = &*pool_w;
                 let mut st = lock.lock().unwrap();
+                st.queue.finish_native(active_key.as_deref());
                 st.active -= 1;
                 cvar.notify_all();
             })
@@ -1922,12 +2054,15 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     shutting_down.store(true, Ordering::Relaxed);
                     break;
                 }
+                let dedupe_key = native_dedupe_key(req, &cwd_str, &req_args);
                 let job = DaemonJob {
                     req,
                     cwd: cwd_str,
                     args: req_args,
                     colors,
                     stream,
+                    dedupe_key,
+                    retry_fast_lane: false,
                 };
                 match req {
                     REQ_COMPILE_X86 | REQ_WRITE_ELF | REQ_COMPILE_OWNED => {
@@ -1936,7 +2071,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
                         st.queue.push_back(job);
                         cvar.notify_one();
                     }
-                    REQ_CHECK | REQ_EVAL => {
+                    REQ_CHECK => {
                         let (lock, cvar) = &*heavy_pool;
                         let mut st = lock.lock().unwrap();
                         st.queue.push_check(job);
@@ -1945,7 +2080,8 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     _ => {
                         let (lock, cvar) = &*heavy_pool;
                         let mut st = lock.lock().unwrap();
-                        st.queue.push_native(job);
+                        let key = job.dedupe_key.clone();
+                        st.queue.push_native(job, key);
                         cvar.notify_one();
                     }
                 }
@@ -1976,12 +2112,93 @@ fn serve_unix(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Compute a conservative single-flight deduplication key for concurrent
+/// identical native certification requests (e.g. multiple `compile-owned` calls
+/// compiling the same `(file, function, budget)` with different `--arg`s).
+/// Returns `None` when the request cannot be safely deduplicated (e.g. missing
+/// cache, `--no-certify`, or `--timings`).
+fn native_dedupe_key(req: u8, cwd: &str, args: &[String]) -> Option<String> {
+    if !matches!(req, REQ_COMPILE_OWNED | REQ_WRITE_ELF | REQ_COMPILE_X86) {
+        return None;
+    }
+    let cwd_path = Path::new(cwd);
+    let mut positional: Vec<&str> = Vec::new();
+    let mut cache_dir: Option<String> = None;
+    let mut has_cache = false;
+    let mut accept_stale = false;
+    let mut stack = String::new();
+    let mut symbol = String::new();
+    let mut entries: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--no-certify" => return None,
+            "--timings" | "--item-timings" => return None,
+            _ if a.starts_with("--timings=") || a.starts_with("--item-timings=") => return None,
+            "--cache" => has_cache = true,
+            "--accept-stale-images" => accept_stale = true,
+            "--cache-dir" => {
+                has_cache = true;
+                let v = it.next()?;
+                cache_dir = Some(resolve_in(cwd_path, Path::new(v)).display().to_string());
+            }
+            "--stack" => {
+                stack = it.next()?.clone();
+            }
+            "--symbol" => {
+                symbol = it.next()?.clone();
+            }
+            "--entry" => {
+                entries.push(it.next()?.clone());
+            }
+            "-o" | "--elf" | "--asm" | "--arg" | "-L" | "--kernel-workers" | "--world" | "--support-dir" | "--socket" => {
+                let _ = it.next();
+            }
+            "--" => break,
+            _ if a.starts_with('-') => {}
+            _ => positional.push(a.as_str()),
+        }
+    }
+    if !has_cache || positional.is_empty() {
+        return None;
+    }
+    let src = resolve_in(cwd_path, Path::new(positional[0]));
+    let src_key = src.canonicalize().unwrap_or(src).display().to_string();
+    let cache_key = cache_dir.unwrap_or_else(|| resolve_in(cwd_path, &heather_cache::default_dir()).display().to_string());
+    let fresh = if accept_stale { "stale" } else { "exact" };
+    match req {
+        REQ_COMPILE_OWNED => {
+            let func = *positional.get(1)?;
+            Some(format!("owned|{fresh}|{cache_key}|{src_key}|{func}|{stack}"))
+        }
+        REQ_WRITE_ELF => {
+            let sym = positional.get(1).copied().unwrap_or("main::source");
+            Some(format!("elf|{fresh}|{cache_key}|{src_key}|{sym}|{stack}"))
+        }
+        REQ_COMPILE_X86 => {
+            let func = *positional.get(1)?;
+            Some(format!("x86|{fresh}|{cache_key}|{src_key}|{func}|{symbol}|{stack}|{}", entries.join(",")))
+        }
+        _ => None,
+    }
+}
+
+struct NativeQueueItem<T> {
+    item: T,
+    dedupe_key: Option<String>,
+    waited_for_dup: bool,
+}
+
 /// Priority queue for the heavy daemon worker pool: favors lightweight
 /// `REQ_CHECK` / `REQ_EVAL` jobs ahead of heavy native compilations while
-/// capping consecutive check pops at 3 so native jobs never starve.
+/// capping consecutive check pops at 3 so native jobs never starve, and
+/// single-flight deduplicates concurrent identical native certifications so
+/// sibling calls wait for the first to mint its voucher rather than checking
+/// the same certificate twice in parallel.
 struct HeavyQueue<T> {
     check: std::collections::VecDeque<T>,
-    native: std::collections::VecDeque<T>,
+    native: std::collections::VecDeque<NativeQueueItem<T>>,
+    in_flight: HashSet<String>,
     consecutive_checks: usize,
 }
 
@@ -1990,6 +2207,7 @@ impl<T> HeavyQueue<T> {
         Self {
             check: std::collections::VecDeque::new(),
             native: std::collections::VecDeque::new(),
+            in_flight: HashSet::new(),
             consecutive_checks: 0,
         }
     }
@@ -1998,25 +2216,58 @@ impl<T> HeavyQueue<T> {
         self.check.push_back(item);
     }
 
-    fn push_native(&mut self, item: T) {
-        self.native.push_back(item);
+    fn push_native(&mut self, item: T, dedupe_key: Option<String>) {
+        self.native.push_back(NativeQueueItem {
+            item,
+            dedupe_key,
+            waited_for_dup: false,
+        });
     }
 
     fn is_empty(&self) -> bool {
         self.check.is_empty() && self.native.is_empty()
     }
 
-    fn pop(&mut self) -> Option<T> {
+    fn finish_native(&mut self, dedupe_key: Option<&str>) {
+        if let Some(k) = dedupe_key {
+            self.in_flight.remove(k);
+        }
+    }
+
+    fn pop_ready_native(&mut self) -> Option<(T, Option<String>, bool)> {
+        let mut ready_pos = None;
+        for (i, entry) in self.native.iter_mut().enumerate() {
+            if let Some(k) = &entry.dedupe_key
+                && self.in_flight.contains(k)
+            {
+                entry.waited_for_dup = true;
+                continue;
+            }
+            ready_pos = Some(i);
+            break;
+        }
+        let pos = ready_pos?;
+        let entry = self.native.remove(pos)?;
+        if let Some(k) = &entry.dedupe_key {
+            self.in_flight.insert(k.clone());
+        }
+        Some((entry.item, entry.dedupe_key, entry.waited_for_dup))
+    }
+
+    fn pop_ready(&mut self) -> Option<(T, Option<String>, bool)> {
         if !self.check.is_empty() && (self.native.is_empty() || self.consecutive_checks < 3) {
             self.consecutive_checks += 1;
-            self.check.pop_front()
-        } else if let Some(item) = self.native.pop_front() {
-            self.consecutive_checks = 0;
-            Some(item)
-        } else {
-            self.consecutive_checks = 0;
-            self.check.pop_front()
+            return self.check.pop_front().map(|item| (item, None, false));
         }
+        if let Some(native) = self.pop_ready_native() {
+            self.consecutive_checks = 0;
+            return Some(native);
+        }
+        if let Some(item) = self.check.pop_front() {
+            self.consecutive_checks = 0;
+            return Some((item, None, false));
+        }
+        None
     }
 }
 
@@ -2404,17 +2655,70 @@ Max address space         34359738368          34359738368          bytes
     #[test]
     fn heavy_queue_prioritizes_checks_without_starving_native() {
         let mut q = super::HeavyQueue::new();
-        q.push_native("n1");
-        q.push_native("n2");
+        q.push_native("n1", Some("k1".into()));
+        q.push_native("n2", Some("k2".into()));
         q.push_check("c1");
         q.push_check("c2");
         q.push_check("c3");
         q.push_check("c4");
         q.push_check("c5");
         let mut order = Vec::new();
-        while let Some(item) = q.pop() {
+        while let Some((item, key, _)) = q.pop_ready() {
             order.push(item);
+            q.finish_native(key.as_deref());
         }
         assert_eq!(order, vec!["c1", "c2", "c3", "n1", "c4", "c5", "n2"]);
+    }
+
+    #[test]
+    fn heavy_queue_deduplicates_concurrent_identical_native_jobs() {
+        let mut q = super::HeavyQueue::new();
+        q.push_native("ident_1", Some("owned:ident".into()));
+        q.push_native("ident_2", Some("owned:ident".into()));
+        q.push_native("sum_1", Some("owned:sum".into()));
+
+        // Worker 1 takes ident_1 (marks owned:ident in-flight).
+        let (j1, k1, w1) = q.pop_ready().unwrap();
+        assert_eq!((j1, w1), ("ident_1", false));
+
+        // Worker 2 skips ident_2 (duplicate in-flight) and takes sum_1 instead.
+        let (j2, k2, w2) = q.pop_ready().unwrap();
+        assert_eq!((j2, w2), ("sum_1", false));
+
+        // While ident_1 is still in-flight, ident_2 stays held.
+        assert!(q.pop_ready().is_none());
+        assert!(!q.is_empty());
+
+        // Once ident_1 finishes, ident_2 becomes ready and marked for fast-lane retry.
+        q.finish_native(k1.as_deref());
+        q.finish_native(k2.as_deref());
+        let (j3, k3, w3) = q.pop_ready().unwrap();
+        assert_eq!((j3, w3), ("ident_2", true));
+        q.finish_native(k3.as_deref());
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn native_dedupe_key_matches_same_owned_function_with_different_args() {
+        let a: Vec<String> = [
+            "examples/owned-native/kernels.hthr", "ident_end",
+            "--elf", "/tmp/a", "--arg", "str:foo", "--cache-dir", "target/cli-check-images", "--accept-stale-images",
+        ].into_iter().map(String::from).collect();
+        let b: Vec<String> = [
+            "examples/owned-native/kernels.hthr", "ident_end",
+            "--asm", "/tmp/b.s", "--cache-dir", "target/cli-check-images", "--accept-stale-images",
+        ].into_iter().map(String::from).collect();
+        let c: Vec<String> = [
+            "examples/owned-native/kernels.hthr", "ident_end",
+            "--stack", "65536", "--cache-dir", "target/cli-check-images", "--accept-stale-images",
+        ].into_iter().map(String::from).collect();
+        assert_eq!(
+            super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &a),
+            super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &b),
+        );
+        assert_ne!(
+            super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &a),
+            super::native_dedupe_key(super::REQ_COMPILE_OWNED, "/repo", &c),
+        );
     }
 }
