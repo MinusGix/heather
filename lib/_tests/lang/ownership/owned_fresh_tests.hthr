@@ -1,0 +1,123 @@
+// A fresh buffer in an `owned fn` (issues/owned-io-fresh-buffers.md, Stage
+// 1): `List::replicate(v, n)` reflects as `Stmt::Fresh` (owned.hthr's
+// `reflect_call_or_fresh`), a new block its local owns, with no `Death`
+// after it (a bump arena never frees). It is checked, runs at level 2
+// (run.hthr: a new live block at the heap's end, the cell owning it), and
+// `place` refuses it: `Fresh` is outside placement's fragment
+// (`place_why` fault 8, `place_diag` reason 1 at a statement of kind 9).
+// Tests, not library: nothing outside lib/_tests imports this module
+// (docs/test-value-audit.md §4.5).
+import logic;
+import bool;
+import nat;
+import option;
+import list;
+import list_words;
+import bitvec;
+import shape;
+import sequences;
+import body;
+import level2;
+import run;
+import owned;
+import placement;
+import place_why;
+import place_diag;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The harness: the program's own type table, and level 2 at real values.
+
+fn io0() → Io { Io::of(World::piped([])) }
+
+fn why(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> { place_why(owned::schema_tys(), owned::schema_strs(ds), λ _ => False, fs) }
+
+fn diag(ds: List<owned::TypeDesc>, fs: List<body::Func>) → List<Nat> {
+    place_diag(owned::schema_tys(), owned::schema_strs(ds), λ _ => False, owned::program_fns(fs))
+}
+
+// The schema's one named type, `List<u8>` (index 0), at its values.
+fn tys() → Nat → Type { λ k => match k { Zero => List<BitVec(8)>, Succ(_) => True } }
+
+fn bytes_s() → Shape { SNamed(0) }
+
+fn u8_s() → Shape { SWord(WBits(8)) }
+
+fn u64_s() → Shape { SWord(WBits(64)) }
+
+fn strs() → Strs(tys()) {
+    λ k => match k {
+        Zero => Struct(Object, None, Sequence(Seq::list(tys(), u8_s(), BitVec::ofNat(0), None))),
+        Succ(_) => Struct(Plain, None, Opaque),
+    }
+}
+
+fn u64_v(n: Nat) → Value(tys()) { Plain(Dyn(u64_s(), BitVec::ofNat(n))) }
+
+// One function run at level 2, from words: its results as words (a
+// reference's block read as bytes is not a word: none), and every block
+// of the heap after, as bytes where live.
+record Out { words: List<Option<Nat>>, heap: List<Option<List<BitVec(8)>>> }
+
+fn word_of(h: level2::Heap(tys()), v: Value(tys())) → Option<Nat> {
+    match v { Plain(d) => match d.code.word_size() { Some(_) => Some(Dyn::index(tys(), d)), None => None }, Refer(_) => None }
+}
+
+fn block_bytes(b: Block(tys())) → Option<List<BitVec(8)>> {
+    match b { Dead => None, Live(o) => Dyn::get(tys(), bytes_s(), o.val) }
+}
+
+fn run2(f: Func, args: List<Nat>) → Option<Out> {
+    match Run::of(tys(), strs(), λ _ => f, λ _ _ => Nil, λ _ => False, 4, 0, args.map(u64_v), Nil, io0()) {
+        Done(a) => Some(Out(a.results.map(λ v => word_of(a.heap, v)), a.heap.map(block_bytes))),
+        Exited(_, _) => None,
+        Going(_) => None,
+        Stuck => None,
+    }
+}
+
+fn zeros(n: Nat) → List<BitVec(8)> { List::replicate(BitVec::ofNat(0), n) }
+
+// ---------------------------------------------------------------------------
+// A fresh buffer's length: one `Fresh`, its count the parameter.
+
+owned fn fresh_len(n: u64) → u64 { List::replicate(0u8, n.toNat()).len_u64() }
+
+theorem fresh_len_meaning(): fresh_len(BitVec::ofNat(5)) = BitVec::ofNat(5) { refl }
+
+theorem fresh_len_schema(): fresh_len::schema = [owned::DList(u8_s())] { refl }
+
+// The reflected body: the element, the fresh block of `n` of them, its
+// length; no `Death`.
+theorem fresh_len_ir(): fresh_len::ir = Func(Sig([Param(u64_s(), ByTake)], [Result(u64_s(), OFresh)]),
+    Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Fresh(bytes_s(), Arg(0), Loc(0)), Do(Stmt::Len(Place(Loc(0), Nil), WBits(64)), Ret([Loc(0)]))))) { refl }
+
+theorem fresh_len_checked(): owned::check_ok(fresh_len::schema, fresh_len::ir) = True { fresh_len::checked }
+
+// Level 2: the length, and the block made, five zero bytes, still live.
+theorem fresh_len_runs(): run2(fresh_len::ir, [5]) = Some(Out([Some(5)], [Some(zeros(5))])) { refl }
+theorem fresh_len_runs_empty(): run2(fresh_len::ir, [0]) = Some(Out([Some(0)], [Some(Nil)])) { refl }
+
+// `place` refuses it: `Fresh` is outside the fragment (fault 8 at
+// statement 1), and placement's own walk stops at the same statement
+// (node 1, reason 1, kind 9 `Fresh`, check 2: no slot for it).
+theorem fresh_len_not_placed(): owned::place_prog_ok(fresh_len::schema, [fresh_len::ir]) = False { refl }
+theorem fresh_len_why(): why(fresh_len::schema, [fresh_len::ir]) = [0, 4, 1, 8, 0] { refl }
+theorem fresh_len_diag(): diag(fresh_len::schema, [fresh_len::ir]) = [0, 1, 1, 9, 2, 0] { refl }
+
+// ---------------------------------------------------------------------------
+// A fresh buffer answered: the result is the new block, owned by the
+// caller (`OFresh`), a literal count bound as a `u64`.
+
+owned fn fresh_buf() → List<u8> { List::replicate(0u8, 3) }
+
+theorem fresh_buf_meaning(): fresh_buf() = zeros(3) { refl }
+
+theorem fresh_buf_ir(): fresh_buf::ir = Func(Sig(Nil, [Result(bytes_s(), OFresh)]),
+    Do(Stmt::Lit(WBits(8), 0), Do(Stmt::Lit(WBits(64), 3), Do(Stmt::Fresh(bytes_s(), Loc(0), Loc(1)), Ret([Loc(0)]))))) { refl }
+
+theorem fresh_buf_checked(): owned::check_ok(fresh_buf::schema, fresh_buf::ir) = True { fresh_buf::checked }
+
+theorem fresh_buf_runs(): run2(fresh_buf::ir, []) = Some(Out([None], [Some(zeros(3))])) { refl }
+
+theorem fresh_buf_not_placed(): owned::place_prog_ok(fresh_buf::schema, [fresh_buf::ir]) = False { refl }
