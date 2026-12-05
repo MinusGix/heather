@@ -14,10 +14,13 @@
 //! The decoder proposes only forms the model has, and checks its proposal
 //! against its own mirror of the model's encoder (`encode`), so bytes the
 //! model does not step are refused here with their offset rather than at
-//! the `refl`: an unmodelled opcode (`lea`, `cmov`, `push`, `endbr64`, a
-//! 32-bit operation), a modelled operation in an encoding the model does not
-//! write (`8b /r` for `mov r, r`, a byte store without REX), a relocation
-//! (bytes the linker fills), or a jump that leaves the symbol.
+//! the `refl`: an unmodelled opcode (`push`, a memory `movzx`, a 32-bit
+//! operation on R8D–R15D), a modelled operation in an encoding the model
+//! does not write (`8b /r` for `mov r, r`), a relocation (bytes the linker
+//! fills), or a jump that leaves the symbol. GCC -O2's leaf forms (`endbr64`,
+//! `lea`, `cmovcc`, `test`, the zero-extending 32-bit forms, `movzx`/`movsx`
+//! between registers) are modelled in the GNU assembler's encodings (stage
+//! D2).
 //!
 //! A program that is one block of register instructions and a `ret` also
 //! gets its contract, by `Site::returns_by` over `Site::moves_block`
@@ -325,6 +328,45 @@ enum Ins {
     MulR(u8),
     DivR(u8),
     ShiftCl(Shift, u8),
+    // The leaf-code forms (stage D2).
+    Endbr64,
+    Lea(u8, Addr),
+    /// A condition code (`CC`), destination, source.
+    Cmov(u8, u8, u8),
+    /// A 32-bit operation between EAX–EDI, no REX: destination, source.
+    Alu32(RrOp, u8, u8),
+    MovRI32Low(u8, u32),
+    TestRI32(u8, u32),
+    Test32RI(u8, u32),
+    /// A `LowByteGpr`, held as the full register's number.
+    TestRI8(u8, u8),
+    /// MOVZX/MOVSX under a REX (W when `wide`): kind, wide, destination, source.
+    ExtendRex(Extend, bool, u8, u8),
+    /// MOVZX/MOVSX between EAX–EDI, no REX.
+    ExtendLow(Extend, u8, u8),
+    Movsxd(u8, u8),
+}
+
+/// `LeaAddress`. An index of 4 (RSP) is no index.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Addr {
+    /// `[base + index*scale]`, base not RBP/R13; scale as its shift.
+    SibPlain { base: u8, index: u8, scale: u8 },
+    SibDisp8 { base: u8, index: u8, scale: u8, disp: u8 },
+    SibDisp32 { base: u8, index: u8, scale: u8, disp: u32 },
+    /// `[base + disp]`, base not RSP/R12.
+    BaseDisp8 { base: u8, disp: u8 },
+    BaseDisp32 { base: u8, disp: u32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Extend { ZeroByte, ZeroWord, SignByte, SignWord }
+
+impl Extend {
+    const ALL: [Extend; 4] = [Extend::ZeroByte, Extend::ZeroWord, Extend::SignByte, Extend::SignWord];
+    fn opcode(self) -> u8 { match self { Extend::ZeroByte => 0xb6, Extend::ZeroWord => 0xb7, Extend::SignByte => 0xbe, Extend::SignWord => 0xbf } }
+    fn of_opcode(o: u8) -> Option<Extend> { Extend::ALL.into_iter().find(|k| k.opcode() == o) }
+    fn name(self) -> &'static str { match self { Extend::ZeroByte => "ZeroByte", Extend::ZeroWord => "ZeroWord", Extend::SignByte => "SignByte", Extend::SignWord => "SignWord" } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -412,6 +454,40 @@ fn encode_ins(ins: Ins) -> Vec<u8> {
         Ins::MulR(s) => rr(0xf7, s, 4),
         Ins::DivR(s) => rr(0xf7, s, 6),
         Ins::ShiftCl(op, d) => rr(0xd3, d, op.digit()),
+        Ins::Endbr64 => vec![0xf3, 0x0f, 0x1e, 0xfa],
+        Ins::Lea(d, addr) => lea_bytes(d, addr),
+        Ins::Cmov(cc, d, s) => vec![rex_w(s, d), 0x0f, 0x40 + cc, modrm(3, d, s)],
+        Ins::Alu32(op, d, s) => vec![op.opcode(), modrm(3, s, d)],
+        Ins::MovRI32Low(d, imm) => [0xb8 + d].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::TestRI32(0, imm) => [0x48, 0xa9].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::TestRI32(l, imm) => [rex_w(l, 0), 0xf7, modrm(3, 0, l)].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::Test32RI(0, imm) => [0xa9].into_iter().chain(le_bytes(imm as u64, 4)).collect(),
+        Ins::Test32RI(l, imm) => {
+            let rex = if l >= 8 { vec![rex_plain(l, 0)] } else { vec![] };
+            rex.into_iter().chain([0xf7, modrm(3, 0, l)]).chain(le_bytes(imm as u64, 4)).collect()
+        }
+        Ins::TestRI8(0, imm) => vec![0xa8, imm],
+        Ins::TestRI8(l, imm) => {
+            let body = [0xf6, modrm(3, 0, l), imm];
+            match l { 1..=3 => body.to_vec(), 5..=7 => [0x40].into_iter().chain(body).collect(), _ => [0x41].into_iter().chain(body).collect() }
+        }
+        Ins::ExtendRex(kind, wide, d, s) => vec![0x40 | (wide as u8) << 3 | (d >> 3) << 2 | s >> 3, 0x0f, kind.opcode(), modrm(3, d, s)],
+        Ins::ExtendLow(kind, d, s) => vec![0x0f, kind.opcode(), modrm(3, d, s)],
+        Ins::Movsxd(d, s) => vec![rex_w(s, d), 0x63, modrm(3, d, s)],
+    }
+}
+
+/// `lea_bytes`: REX.W 8D, through a SIB byte or a base and displacement.
+fn lea_bytes(d: u8, addr: Addr) -> Vec<u8> {
+    let rex_bxr = |base: u8, index: u8| 0x48 | (d >> 3) << 2 | (index >> 3) << 1 | base >> 3;
+    let sib = |base: u8, index: u8, scale: u8| scale << 6 | (index & 7) << 3 | (base & 7);
+    match addr {
+        Addr::SibPlain { base, index, scale } => vec![rex_bxr(base, index), 0x8d, modrm(0, d, 4), sib(base, index, scale)],
+        Addr::SibDisp8 { base, index, scale, disp } => vec![rex_bxr(base, index), 0x8d, modrm(1, d, 4), sib(base, index, scale), disp],
+        Addr::SibDisp32 { base, index, scale, disp } =>
+            [rex_bxr(base, index), 0x8d, modrm(2, d, 4), sib(base, index, scale)].into_iter().chain(le_bytes(disp as u64, 4)).collect(),
+        Addr::BaseDisp8 { base, disp } => vec![rex_w(base, d), 0x8d, modrm(1, d, base), disp],
+        Addr::BaseDisp32 { base, disp } => [rex_w(base, d), 0x8d, modrm(2, d, base)].into_iter().chain(le_bytes(disp as u64, 4)).collect(),
     }
 }
 
@@ -457,11 +533,9 @@ fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
     let (rex, rest) = match b.first() { Some(&x) if x & 0xf0 == 0x40 => (Some(x), &b[1..]), _ => (None, b) };
     let w = rex.map_or(false, |r| r & 8 != 0);
     Some(match (rest.first()?, rest.get(1)) {
-        (0xf3, Some(0x0f)) if rest.get(2) == Some(&0x1e) => "ENDBR64: compile with -fcf-protection=none",
-        (0x8d, _) => "LEA",
-        (0x0f, Some(0x40..=0x4f)) => "CMOVcc",
-        (0x0f, Some(0xb6 | 0xb7)) => if w { "MOVZX of this width or operand" } else { "MOVZX into a 32-bit register" },
-        (0x0f, Some(0xbe | 0xbf)) | (0x63, _) => "MOVSX/MOVSXD",
+        (0x8d, _) => "LEA of an address the model lacks (RIP-relative, or no base)",
+        (0x0f, Some(0x40..=0x4f)) => "CMOVcc of a width or operand the model lacks",
+        (0x0f, Some(0xb6 | 0xb7 | 0xbe | 0xbf)) | (0x63, _) => "MOVZX/MOVSX/MOVSXD of a memory operand",
         (0x0f, Some(0x1f)) | (0x90, _) => "a NOP",
         (0x0f, Some(0x90..=0x9f)) => "SETcc of a condition the model lacks",
         (0x50..=0x57, _) => "PUSH",
@@ -471,8 +545,7 @@ fn guess_mnemonic(b: &[u8]) -> Option<&'static str> {
         (0xc9, _) => "LEAVE",
         (0xcc, _) => "INT3",
         (0xff, _) => "an indirect jump or call, or INC/DEC/PUSH r/m",
-        (0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 | 0x8b | 0x03 | 0x2b | 0x33 | 0x3b, _) if !w => "a 32-bit operation (no REX.W)",
-        (0xb8..=0xbf, _) if rex.is_none() => "MOV r32, imm32 without REX (the model writes it with one)",
+        (0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 | 0x8b | 0x03 | 0x2b | 0x33 | 0x3b, _) if !w => "a 32-bit operation on R8D–R15D or memory",
         (0x88, _) if rex.is_none() => "a byte store without REX (the model writes it with one)",
         (0x83 | 0x81 | 0xc1 | 0xd1 | 0xd3 | 0xf7, _) => "an immediate, shift or unary operation the model lacks at this operand or width",
         (0x89 | 0x8b | 0x88, _) => "a memory operand the model lacks (index, displacement or RIP-relative)",
@@ -534,9 +607,74 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             }
         }
     }
+    // The leaf forms with no REX (stage D2).
+    if rex.is_none() {
+        match op {
+            0xf3 if rest.get(1..4) == Some(&[0x0f, 0x1e, 0xfa][..]) => return Some(Item::Ins(Ins::Endbr64)),
+            o if RrOp::ALL.iter().any(|r| r.opcode() == o) && parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                return Some(Item::Ins(Ins::Alu32(*RrOp::ALL.iter().find(|r| r.opcode() == o)?, rm, reg)));
+            }
+            // `8b /r` and the like the other way round: proposed so the
+            // encoder check names the encoding the model writes.
+            0x8b | 0x03 | 0x2b | 0x23 | 0x0b | 0x33 | 0x3b if parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                let op = match op { 0x8b => RrOp::Mov, 0x03 => RrOp::Add, 0x2b => RrOp::Sub, 0x23 => RrOp::And, 0x0b => RrOp::Or, 0x33 => RrOp::Xor, _ => RrOp::Cmp };
+                return Some(Item::Ins(Ins::Alu32(op, reg, rm)));
+            }
+            0xb8..=0xbf => return Some(Item::Ins(Ins::MovRI32Low(op & 7, u32::from_le_bytes(rest.get(1..5)?.try_into().ok()?)))),
+            0xa9 => return Some(Item::Ins(Ins::Test32RI(0, u32::from_le_bytes(rest.get(1..5)?.try_into().ok()?)))),
+            0xa8 => return Some(Item::Ins(Ins::TestRI8(0, *rest.get(1)?))),
+            0xf7 if parts(m?).0 == 3 && parts(m?).1 == 0 => return Some(Item::Ins(Ins::Test32RI(parts(m?).2, u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?)))),
+            // Without REX, codes 4–7 name AH–BH, which are not modelled.
+            0xf6 if parts(m?).0 == 3 && parts(m?).1 == 0 && parts(m?).2 < 4 => return Some(Item::Ins(Ins::TestRI8(parts(m?).2, *rest.get(2)?))),
+            0x0f => if let (Some(kind), Some(&mm)) = (m.and_then(Extend::of_opcode), rest.get(2)) {
+                let (md, reg, rm) = parts(mm);
+                if md == 3 { return Some(Item::Ins(Ins::ExtendLow(kind, reg, rm))); }
+            },
+            _ => {}
+        }
+    }
+    // MOVZX/MOVSX between registers under a REX.
+    if let (Some(_), 0x0f, Some(kind), Some(&mm)) = (rex, op, m.and_then(Extend::of_opcode), rest.get(2)) {
+        let (md, reg, rm) = parts(mm);
+        if md == 3 { return Some(Item::Ins(Ins::ExtendRex(kind, w, reg, rm))); }
+    }
     rex?;
     if w {
         match op {
+            0x8d => {
+                let (md, reg, rm) = parts(m?);
+                let rex_x = rex.map_or(0, |r| (r >> 1 & 1) << 3);
+                let disp32 = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(rest.get(at..at + 4)?.try_into().ok()?)) };
+                let addr = if rm & 7 == 4 {
+                    let s = *rest.get(2)?;
+                    let (scale, index, base) = (s >> 6, (s >> 3 & 7) | rex_x, (s & 7) | rex_b);
+                    match md {
+                        0 if base & 7 != 5 => Addr::SibPlain { base, index, scale },
+                        1 => Addr::SibDisp8 { base, index, scale, disp: *rest.get(3)? },
+                        2 => Addr::SibDisp32 { base, index, scale, disp: disp32(3)? },
+                        _ => return None,
+                    }
+                } else {
+                    match md {
+                        1 => Addr::BaseDisp8 { base: rm, disp: *rest.get(2)? },
+                        2 => Addr::BaseDisp32 { base: rm, disp: disp32(2)? },
+                        _ => return None,
+                    }
+                };
+                return Some(Item::Ins(Ins::Lea(reg, addr)));
+            }
+            0x63 if parts(m?).0 == 3 => {
+                let (_, reg, rm) = parts(m?);
+                return Some(Item::Ins(Ins::Movsxd(reg, rm)));
+            }
+            0xa9 => return Some(Item::Ins(Ins::TestRI32(0, u32::from_le_bytes(rest.get(1..5)?.try_into().ok()?)))),
+            0x0f if matches!(m?, 0x40..=0x4f) => {
+                let (md, reg, rm) = parts(*rest.get(2)?);
+                if md != 3 { return None; }
+                return Some(Item::Ins(Ins::Cmov(m? - 0x40, reg, rm)));
+            }
             o if RrOp::ALL.iter().any(|r| r.opcode() == o) && parts(m?).0 == 3 => {
                 let (_, reg, rm) = parts(m?);
                 return Some(Item::Ins(Ins::Rr(*RrOp::ALL.iter().find(|r| r.opcode() == o)?, rm, reg)));
@@ -574,7 +712,12 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             0xf7 => {
                 let (md, reg, rm) = parts(m?);
                 if md != 3 { return None; }
-                return match reg { 4 => Some(Item::Ins(Ins::MulR(rm))), 6 => Some(Item::Ins(Ins::DivR(rm))), _ => None };
+                return match reg {
+                    0 if rex_r == 0 => Some(Item::Ins(Ins::TestRI32(rm, u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?)))),
+                    4 => Some(Item::Ins(Ins::MulR(rm))),
+                    6 => Some(Item::Ins(Ins::DivR(rm))),
+                    _ => None,
+                };
             }
             0x0f if m? == 0xaf => {
                 let (md, reg, rm) = parts(*rest.get(2)?);
@@ -627,6 +770,14 @@ fn propose(b: &[u8], here: usize) -> Option<Item> {
             0xc1 => {
                 let (md, reg, rm) = parts(m?);
                 if md == 3 && reg == 1 { Some(Item::Ins(Ins::RorRI32(rm, *rest.get(2)?))) } else { None }
+            }
+            0xf7 => {
+                let (md, reg, rm) = parts(m?);
+                if md == 3 && reg == 0 { Some(Item::Ins(Ins::Test32RI(rm, u32::from_le_bytes(rest.get(2..6)?.try_into().ok()?)))) } else { None }
+            }
+            0xf6 => {
+                let (md, reg, rm) = parts(m?);
+                if md == 3 && reg == 0 && LOW_BYTE.iter().any(|&(r, _)| r == rm) { Some(Item::Ins(Ins::TestRI8(rm, *rest.get(2)?))) } else { None }
             }
             _ => None,
         }
@@ -718,7 +869,9 @@ fn returns_shape(lifted: &Lifted) -> Option<Vec<Ins>> {
 fn writes(ins: Ins) -> Vec<u8> {
     match ins {
         Ins::Rr(op, a, _) => if op.writes() { vec![a] } else { vec![] },
-        Ins::CmpRI8(..) | Ins::CmpRI32(..) => vec![],
+        Ins::CmpRI8(..) | Ins::CmpRI32(..) | Ins::Endbr64 | Ins::TestRI32(..) | Ins::Test32RI(..) | Ins::TestRI8(..) => vec![],
+        Ins::Alu32(op, d, _) => if op.writes() { vec![d] } else { vec![] },
+        Ins::Lea(d, _) | Ins::Cmov(_, d, _) | Ins::MovRI32Low(d, _) | Ins::ExtendRex(_, _, d, _) | Ins::ExtendLow(_, d, _) | Ins::Movsxd(d, _) => vec![d],
         Ins::MulR(_) | Ins::DivR(_) => vec![0, 2],
         Ins::MovRI(d, _) | Ins::Set(_, d) | Ins::AddRI8(d, _) | Ins::AddRI32(d, _) | Ins::ShiftOne(_, d) | Ins::ShiftImm(_, d, _)
         | Ins::Bswap32(d) | Ins::MovRI32(d, _) | Ins::MovSelf32(d) | Ins::RorRI32(d, _) | Ins::ImulRR(d, _) | Ins::ShiftCl(_, d) => vec![d],
@@ -736,7 +889,7 @@ fn ins_text(ins: Ins) -> String {
         Ins::Rr(op, a, b) => format!("{}({}, {})", op.name(), gpr(a), gpr(b)),
         Ins::MovRI(d, v) => format!("MovRI({}, {})", gpr(d), imm(v)),
         Ins::Set(cc, d) => {
-            let name = LOW_BYTE.iter().find(|&&(r, _)| r == d).map_or("?", |&(_, n)| n);
+            let name = low_byte(d);
             format!("{}({name})", match cc { SetCc::Below => "SetBelow", SetCc::Less => "SetLess", SetCc::Equal => "SetEqual" })
         }
         Ins::AddRI8(d, v) => format!("AddRI8({}, {})", gpr(d), imm(v as u64)),
@@ -753,6 +906,37 @@ fn ins_text(ins: Ins) -> String {
         Ins::MulR(s) => format!("MulR({})", gpr(s)),
         Ins::DivR(s) => format!("DivR({})", gpr(s)),
         Ins::ShiftCl(op, d) => format!("ShiftCl({}, {})", op.name(), gpr(d)),
+        Ins::Endbr64 => "Endbr64".into(),
+        Ins::Lea(d, addr) => format!("Lea({}, {})", gpr(d), addr_text(addr)),
+        Ins::Cmov(cc, d, s) => format!("Cmov({}, {}, {})", CC[cc as usize], gpr(d), gpr(s)),
+        Ins::Alu32(op, d, s) => format!("Alu32Low({}, {}, {})", op32_name(op), GPR32[d as usize], GPR32[s as usize]),
+        Ins::MovRI32Low(d, v) => format!("MovRI32Low({}, {})", GPR32[d as usize], imm(v as u64)),
+        Ins::TestRI32(l, v) => format!("TestRI32({}, {})", gpr(l), imm(v as u64)),
+        Ins::Test32RI(l, v) => format!("Test32RI({}, {})", gpr(l), imm(v as u64)),
+        Ins::TestRI8(l, v) => format!("TestRI8({}, {})", low_byte(l), imm(v as u64)),
+        Ins::ExtendRex(k, wide, d, s) => format!("ExtendRex({}, {}, {}, {})", k.name(), if wide { "True" } else { "False" }, gpr(d), gpr(s)),
+        Ins::ExtendLow(k, d, s) => format!("ExtendLow({}, {}, {})", k.name(), GPR32[d as usize], GPR32[s as usize]),
+        Ins::Movsxd(d, s) => format!("Movsxd({}, {})", gpr(d), gpr(s)),
+    }
+}
+
+const GPR32: [&str; 8] = ["Eax", "Ecx", "Edx", "Ebx", "Esp", "Ebp", "Esi", "Edi"];
+const SCALE: [&str; 4] = ["Times1", "Times2", "Times4", "Times8"];
+
+fn op32_name(op: RrOp) -> &'static str {
+    match op { RrOp::Mov => "Mov32", RrOp::Add => "Add32", RrOp::Sub => "Sub32", RrOp::And => "And32", RrOp::Or => "Or32", RrOp::Xor => "Xor32", RrOp::Cmp => "Cmp32", RrOp::Test => "Test32" }
+}
+
+fn low_byte(r: u8) -> &'static str { LOW_BYTE.iter().find(|&&(x, _)| x == r).map_or("?", |&(_, n)| n) }
+
+/// `SibBase` (`BRax`…) and `RmBase` (`MRax`…) name a register by its `Gpr` name.
+fn addr_text(addr: Addr) -> String {
+    match addr {
+        Addr::SibPlain { base, index, scale } => format!("SibPlain(B{}, {}, {})", gpr(base), gpr(index), SCALE[scale as usize]),
+        Addr::SibDisp8 { base, index, scale, disp } => format!("SibDisp8({}, {}, {}, {})", gpr(base), gpr(index), SCALE[scale as usize], imm(disp as u64)),
+        Addr::SibDisp32 { base, index, scale, disp } => format!("SibDisp32({}, {}, {}, {})", gpr(base), gpr(index), SCALE[scale as usize], imm(disp as u64)),
+        Addr::BaseDisp8 { base, disp } => format!("BaseDisp8(M{}, {})", gpr(base), imm(disp as u64)),
+        Addr::BaseDisp32 { base, disp } => format!("BaseDisp32(M{}, {})", gpr(base), imm(disp as u64)),
     }
 }
 
@@ -919,12 +1103,40 @@ mod tests {
     }
 
     #[test]
-    fn lea_is_refused_with_its_offset() {
-        // gcc -O2's add2: lea rax, [rdi + rsi]; ret.
-        let bytes = [0x48, 0x8d, 0x04, 0x37, 0xc3];
-        let Err(r) = lift(&bytes) else { panic!("lifted lea") };
+    fn gcc_leaf_forms_lift() {
+        // gcc -O2's add2 with its default -fcf-protection: endbr64; lea rax, [rdi + rsi]; ret.
+        let add2 = [0xf3, 0x0f, 0x1e, 0xfa, 0x48, 0x8d, 0x04, 0x37, 0xc3];
+        assert_eq!(lifted_text(&add2), ["Endbr64", "Lea(Rax, SibPlain(BRdi, Rsi, Times1))", "Ret"]);
+        assert!(returns_shape(&lift(&add2).ok().unwrap()).is_some());
+        // max_u64: cmp rsi, rdi; mov rax, rdi; cmovae rax, rsi; ret.
+        let max = [0x48, 0x39, 0xfe, 0x48, 0x89, 0xf8, 0x48, 0x0f, 0x43, 0xc6, 0xc3];
+        assert_eq!(lifted_text(&max), ["CmpRR(Rsi, Rdi)", "MovRR(Rax, Rdi)", "Cmov(AE, Rax, Rsi)", "Ret"]);
+        // is_zero: xor eax, eax; test rdi, rdi; sete al; ret.
+        let is_zero = [0x31, 0xc0, 0x48, 0x85, 0xff, 0x0f, 0x94, 0xc0, 0xc3];
+        assert_eq!(lifted_text(&is_zero), ["Alu32Low(Xor32, Eax, Eax)", "TestRR(Rdi, Rdi)", "SetEqual(Al)", "Ret"]);
+        // movzx eax, dil; mov eax, edi; movsxd rax, edi; lea rax, [rdi + rdi*2 + 7]; test edi, 0x100; test dil, 1.
+        let mix = [0x40, 0x0f, 0xb6, 0xc7, 0x89, 0xf8, 0x48, 0x63, 0xc7, 0x48, 0x8d, 0x44, 0x7f, 0x07,
+            0xf7, 0xc7, 0x00, 0x01, 0x00, 0x00, 0x40, 0xf6, 0xc7, 0x01, 0xc3];
+        assert_eq!(lifted_text(&mix), ["ExtendRex(ZeroByte, False, Rax, Rdi)", "Alu32Low(Mov32, Eax, Edi)", "Movsxd(Rax, Rdi)",
+            "Lea(Rax, SibDisp8(Rdi, Rdi, Times2, BitVec::ofNat(0x7)))", "Test32RI(Rdi, BitVec::ofNat(0x100))", "TestRI8(Dil, BitVec::ofNat(0x1))", "Ret"]);
+    }
+
+    #[test]
+    fn memory_movzx_is_refused_with_its_offset() {
+        // gcc -O2's byte_of: endbr64; movzx eax, byte [rdi]; ret.
+        let bytes = [0xf3, 0x0f, 0x1e, 0xfa, 0x0f, 0xb6, 0x07, 0xc3];
+        let Err(r) = lift(&bytes) else { panic!("lifted a memory movzx") };
         let text = r.describe(&bytes);
-        assert!(text.contains("byte offset 0x0") && text.contains("48 8d 04 37 c3") && text.contains("LEA"), "{text}");
+        assert!(text.contains("byte offset 0x4") && text.contains("0f b6 07 c3") && text.contains("MOVZX"), "{text}");
+    }
+
+    #[test]
+    fn non_canonical_mov32_is_refused() {
+        // 8b /r: mov eax, edi the other way round; the model writes 89 /r.
+        let bytes = [0x8b, 0xc7, 0xc3];
+        let Err(r) = lift(&bytes) else { panic!("lifted 8b /r") };
+        let text = r.describe(&bytes);
+        assert!(text.contains("Alu32Low(Mov32, Eax, Edi)") && text.contains("89 f8"), "{text}");
     }
 
     #[test]
@@ -960,6 +1172,29 @@ mod tests {
         }
         for &(r, _) in &LOW_BYTE {
             for cc in [SetCc::Below, SetCc::Less, SetCc::Equal] { items.push(Item::Ins(Ins::Set(cc, r))); }
+            items.push(Item::Ins(Ins::TestRI8(r, 0x80)));
+        }
+        items.push(Item::Ins(Ins::Endbr64));
+        for a in 0..16u8 {
+            items.extend([Item::Ins(Ins::TestRI32(a, 0x100)), Item::Ins(Ins::Test32RI(a, 0x100))]);
+            for b in 0..16u8 {
+                items.push(Item::Ins(Ins::Movsxd(a, b)));
+                for cc in 0..16 { items.push(Item::Ins(Ins::Cmov(cc, a, b))); }
+                for k in Extend::ALL { items.extend([Item::Ins(Ins::ExtendRex(k, true, a, b)), Item::Ins(Ins::ExtendRex(k, false, a, b))]); }
+                for scale in 0..4 {
+                    if b & 7 != 5 { items.push(Item::Ins(Ins::Lea(a, Addr::SibPlain { base: b, index: a, scale }))); }
+                    items.push(Item::Ins(Ins::Lea(a, Addr::SibDisp8 { base: b, index: 15 - a, scale, disp: 0x80 })));
+                    items.push(Item::Ins(Ins::Lea(a, Addr::SibDisp32 { base: b, index: 4, scale, disp: 1000 })));
+                }
+                if b & 7 != 4 {
+                    items.extend([Item::Ins(Ins::Lea(a, Addr::BaseDisp8 { base: b, disp: 1 })), Item::Ins(Ins::Lea(a, Addr::BaseDisp32 { base: b, disp: 4096 }))]);
+                }
+                if a < 8 && b < 8 {
+                    for op in RrOp::ALL { items.push(Item::Ins(Ins::Alu32(op, a, b))); }
+                    for k in Extend::ALL { items.push(Item::Ins(Ins::ExtendLow(k, a, b))); }
+                }
+            }
+            if a < 8 { items.push(Item::Ins(Ins::MovRI32Low(a, 0xdead_beef))); }
         }
         for item in items {
             let mut bytes = encode(item, 0);

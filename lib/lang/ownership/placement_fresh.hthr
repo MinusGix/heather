@@ -1,0 +1,442 @@
+// The fresh stage (`Stmt::Fresh`, docs/language/ownership-design.md §25.8;
+// issues/owned-io-fresh-buffers.md Stage 4): `place` emits one `Alloc` of
+// the count's bytes, each the value's low byte, and binds the block's
+// reference with the count as its length. Level 2 appends a live object to
+// its heap; the bytes level appends a block at its block count. The
+// injection is extended to send the new object to the new block
+// (`fresh_inj`), which no live block's image is (`HeapInjects`: every image
+// below the block count), and which the run may write (`RoomPast`).
+import logic;
+import bool;
+import nat;
+import omega;
+import option;
+import list;
+import list_window;
+import pair;
+import bitvec;
+import bitvec_nat;
+import span_set;
+import store;
+import atom;
+import steps;
+import shape;
+import body;
+import level2;
+import run;
+import placement;
+import placement_seam;
+import placement_inject;
+import placement_stages;
+import placement_walk;
+import placement_leaves;
+import placement_call;
+import placement_body_defs;
+import bytes_memory;
+import bytes_level;
+import function_ir;
+import x86_64_memory_contract;
+import x86_64_call_contract;
+import linux_world;
+
+// ---------------------------------------------------------------------------
+// The injection extended
+
+fn fresh_inj(inj: Nat → Nat, b0, img, b: Nat) → Nat { match b.same(b0) { True => img, False => inj(b) } }
+
+theorem fresh_inj_new(inj: Nat → Nat, b0, img: Nat): fresh_inj(inj, b0, img, b0) = img {
+    cong_fn(λ (x: Bool) => match x as λ _ => Nat { True => img, False => inj(b0) }, b0.same_self())
+}
+
+theorem fresh_inj_old(inj: Nat → Nat, b0, img, b: Nat, ne: ¬(b = b0)): fresh_inj(inj, b0, img, b) = inj(b) {
+    cong_fn(λ (x: Bool) => match x as λ _ => Nat { True => img, False => inj(b) }, b.same_false_of(b0, ne))
+}
+
+theorem ne_of_lt(a, b: Nat, lt: a < b): ¬(a = b) { λ eq => b.lt_irrefl(j(eq, λ z _ => z < b, lt)) }
+
+// ---------------------------------------------------------------------------
+// Level 2's heap with an object appended
+
+fn obj_of(tys: Nat → Type, q: Option<Block(tys)>) → Option<Obj(tys)> {
+    match q { Some(bl) => match bl { Live(o) => Some(o), Dead => None }, None => None }
+}
+
+theorem obj_snoc_old(tys: Nat → Type, h: level2::Heap(tys), x: Block(tys), b: Nat, lt: b < h.len()):
+    level2::Heap::obj(tys, h ++ [x], b) = level2::Heap::obj(tys, h, b)
+{
+    cong_fn(λ (q: Option<Block(tys)>) => obj_of(tys, q), h.nth_append_lt([x], b, lt))
+}
+
+theorem obj_snoc_new(tys: Nat → Type, h: level2::Heap(tys), o: Obj(tys)): level2::Heap::obj(tys, h ++ [Live(o)], h.len()) = Some(o) {
+    cong_fn(λ (q: Option<Block(tys)>) => obj_of(tys, q), nth_snoc_at(h, Live(o)))
+}
+
+theorem obj_snoc_cases(tys: Nat → Type, h: level2::Heap(tys), o0: Obj(tys), b: Nat, o: Obj(tys), e: level2::Heap::obj(tys, h ++ [Live(o0)], b) = Some(o)):
+    ((b < h.len()) ∧ (level2::Heap::obj(tys, h, b) = Some(o))) ∨ ((b = h.len()) ∧ (o = o0))
+{
+    (match hn: (h ++ [Live(o0)]).nth(b) as λ q => obj_of(tys, q) = Some(o) → ((b < h.len()) ∧ (level2::Heap::obj(tys, h, b) = Some(o))) ∨ ((b = h.len()) ∧ (o = o0)) {
+        None => λ no => absurd(no),
+        Some(bl) => λ eb => match nth_snoc(h, Live(o0), b, bl, hn) {
+            Inl(p) => Inl(⟨p.left, trans(cong_fn(λ (q: Option<Block(tys)>) => obj_of(tys, q), p.right), eb)⟩),
+            Inr(p) => Inr(⟨p.left, sym(Option::some_inj(o0, o, trans(sym(cong_fn(λ (q: Block(tys)) => obj_of(tys, Some(q)), p.right)), eb)))⟩),
+        },
+    })(e)
+}
+
+// A block live after the append, by where it is: old, under the old image
+// (below the block count), or the new one, at the block count.
+theorem fresh_at(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
+    d: Dyn(tys), b: Nat, o: Obj(tys), e: level2::Heap::obj(tys, h ++ [Live(Obj(d, Nil))], b) = Some(o)):
+    ((b < h.len()) ∧ ((level2::Heap::obj(tys, h, b) = Some(o)) ∧ ((fresh_inj(inj, h.len(), hb.blocks.len(), b) = inj(b)) ∧ (inj(b) < hb.blocks.len())))) ∨
+    ((b = h.len()) ∧ ((fresh_inj(inj, h.len(), hb.blocks.len(), b) = hb.blocks.len()) ∧ (o = Obj(d, Nil))))
+{
+    match obj_snoc_cases(tys, h, Obj(d, Nil), b, o, e) {
+        Inl(p) => Inl(⟨p.left, ⟨p.right, ⟨fresh_inj_old(inj, h.len(), hb.blocks.len(), b, ne_of_lt(b, h.len(), p.left)),
+            (hi.left(b, o, p.right)).right.right.right.right.right⟩⟩⟩),
+        Inr(p) => Inr(⟨p.left, ⟨j(sym(p.left), λ z _ => fresh_inj(inj, h.len(), hb.blocks.len(), z) = hb.blocks.len(), fresh_inj_new(inj, h.len(), hb.blocks.len())), p.right⟩⟩),
+    }
+}
+
+// The injection after the append: the old blocks as they were (the bytes
+// level's new block is past every image), the new object's bytes the new
+// block's.
+theorem injects_alloc(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb),
+    d: Dyn(tys), bytes: List<BitVec(8)>, enc: Dyn::encode(tys, strs, d) = Some(bytes), small: bytes.len() < Nat::pow(2, 64)):
+    HeapInjects(tys, strs, λ (b: Nat) => fresh_inj(inj, h.len(), hb.blocks.len(), b), h ++ [Live(Obj(d, Nil))], hb.alloc(bytes))
+{
+    let cnt = hb.blocks.len();
+    let hb2 = hb.alloc(bytes);
+    have count: (hb2.blocks.len() = cnt + 1) = hb.alloc_count(bytes);
+    let at_img = λ (o: Obj(tys)) (z: Nat) => (o.holes = Nil) ∧ ((Dyn::encode(tys, strs, o.val) = Some(hb2.bytes(z))) ∧ (((k: Nat) → hb2.undefined(z, k) = False) ∧
+        (Heap::NoPointerIn(hb2, z) ∧ ((hb2.bytes(z).len() < Nat::pow(2, 64)) ∧ (z < hb2.blocks.len())))));
+    ⟨λ b o e => match fresh_at(tys, strs, inj, h, hb, hi, d, b, o, e) {
+        Inl(p) => {
+            let q = hi.left(b, o, p.right.left);
+            let lt = p.right.right.right;
+            let ne = ne_of_lt(inj(b), cnt, lt);
+            let same = hb.alloc_bytes_old(bytes, inj(b), ne);
+            j(sym(p.right.right.left), λ z _ => at_img(o, z),
+                ⟨q.left, ⟨trans(q.right.left, cong_fn(λ (x: List<BitVec(8)>) => Some(x), sym(same))), ⟨λ k => trans(hb.alloc_undefined_old(bytes, inj(b), k, ne), q.right.right.left(k)),
+                    ⟨λ ep mem => q.right.right.right.left(ep, (hb.alloc_shadow(bytes, ep, mem)).left),
+                        ⟨j(sym(same), λ x _ => x.len() < Nat::pow(2, 64), q.right.right.right.right.left), { omega(lt, count) }⟩⟩⟩⟩⟩)
+        },
+        Inr(p) => j(sym(p.right.right), λ ob _ => at_img(ob, fresh_inj(inj, h.len(), cnt, b)),
+            j(sym(p.right.left), λ z _ => at_img(Obj(d, Nil), z),
+                ⟨refl, ⟨trans(enc, cong_fn(λ (x: List<BitVec(8)>) => Some(x), sym(hb.alloc_bytes_new(bytes)))), ⟨λ k => hb.alloc_undefined_new(bytes, k),
+                    ⟨λ ep mem => (hb.alloc_shadow(bytes, ep, mem)).right,
+                        ⟨j(sym(hb.alloc_bytes_new(bytes)), λ x _ => x.len() < Nat::pow(2, 64), small), { omega(count) }⟩⟩⟩⟩⟩)),
+    },
+     λ b c o o2 eb ec same => match fresh_at(tys, strs, inj, h, hb, hi, d, b, o, eb) {
+        Inl(pb) => match fresh_at(tys, strs, inj, h, hb, hi, d, c, o2, ec) {
+            Inl(pc) => hi.right(b, c, o, o2, pb.right.left, pc.right.left, trans(sym(pb.right.right.left), trans(same, pc.right.right.left))),
+            Inr(pc) => false_elim(ne_of_lt(inj(b), cnt, pb.right.right.right, trans(sym(pb.right.right.left), trans(same, pc.right.left)))),
+        },
+        Inr(pb) => match fresh_at(tys, strs, inj, h, hb, hi, d, c, o2, ec) {
+            Inl(pc) => false_elim(ne_of_lt(inj(c), cnt, pc.right.right.right, trans(sym(pc.right.right.left), trans(sym(same), pb.right.left)))),
+            Inr(pc) => trans(pb.left, sym(pc.left)),
+        },
+    }⟩
+}
+
+// The run may write every block past the new one, and the new one.
+theorem room_alloc(blocks: Blocks, hb: x86_64_memory_contract::Heap, room: RoomPast(blocks, hb), bytes: List<BitVec(8)>): RoomPast(blocks, hb.alloc(bytes)) {
+    λ b le => room(b, { let count = hb.alloc_count(bytes); omega(le, count) })
+}
+
+theorem writes_alloc(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap,
+    hi: HeapInjects(tys, strs, inj, h, hb), room: RoomPast(blocks, hb), w: ActWrites(tys, inj, blocks, act, h), d: Dyn(tys)):
+    ActWrites(tys, λ (b: Nat) => fresh_inj(inj, h.len(), hb.blocks.len(), b), blocks, act, h ++ [Live(Obj(d, Nil))])
+{
+    λ b ss may o eo => match fresh_at(tys, strs, inj, h, hb, hi, d, b, o, eo) {
+        Inl(p) => j(sym(p.right.right.left), λ z _ => blocks.written(z) = True, w(b, ss, may, o, p.right.left)),
+        Inr(p) => j(sym(p.right.left), λ z _ => blocks.written(z) = True, room(hb.blocks.len(), Nat::le_refl(hb.blocks.len()))),
+    }
+}
+
+theorem stays_alloc(tys: Nat → Type, lo: Nat, h: level2::Heap(tys), x: Block(tys)): Stays(tys, lo, h, h ++ [x]) {
+    λ b _ l => j(sym(obj_snoc_old(tys, h, x, b, obj_below(tys, h, b, l))), λ q _ => q.is_some() = True, l)
+}
+
+theorem len_snoc<A>(xs: List<A>, x: A): xs.len() <= (xs ++ [x]).len() { let e = xs.len_append([x]); omega(e) }
+
+// A value's lowering at an old block is as it was.
+fn ref_lower_at(tys: Nat → Type, strs: Strs(tys), img: Nat, r: level2::Ref, ob: Option<Obj(tys)>) → Option<List<x86_64_call_contract::Value>> {
+    match ob {
+        None => None,
+        Some(o) => match Sel::locate(tys, strs, o.val, r.sels, 0) {
+            None => None,
+            Some(at) => match Shape::layout(tys, strs, at.snd.code) {
+                LSeq(_, _, _) => Some([x86_64_call_contract::Ref(Loc(img, at.fst)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, at.snd)))]),
+                LRecord(_) => Some([x86_64_call_contract::Ref(Loc(img, at.fst))]),
+                LNone => None,
+            },
+        },
+    }
+}
+
+theorem evolves_alloc(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), hb: x86_64_memory_contract::Heap, hi: HeapInjects(tys, strs, inj, h, hb), d: Dyn(tys)):
+    HeapEvolves(tys, strs, inj, h, λ (b: Nat) => fresh_inj(inj, h.len(), hb.blocks.len(), b), h ++ [Live(Obj(d, Nil))])
+{
+    let h2 = h ++ [Live(Obj(d, Nil))];
+    let inj2 = λ (b: Nat) => fresh_inj(inj, h.len(), hb.blocks.len(), b);
+    HeapEvolves(
+        live := λ b l2 => {
+            let ex = some_witness(level2::Heap::obj(tys, h2, b), l2);
+            match fresh_at(tys, strs, inj, h, hb, hi, d, b, ex.witness, ex.proof) {
+                Inl(p) => Inl(cong_fn(λ (z: Option<Obj(tys)>) => z.is_some(), p.right.left)),
+                Inr(p) => Inr(j(sym(p.left), λ z _ => h.len() <= z, Nat::le_refl(h.len()))),
+            }
+        },
+        grows := len_snoc(h, Live(Obj(d, Nil))),
+        kept := λ b o eo _ => fresh_inj_old(inj, h.len(), hb.blocks.len(), b, ne_of_lt(b, h.len(), obj_below(tys, h, b, cong_fn(λ (z: Option<Obj(tys)>) => z.is_some(), eo)))),
+        reads := λ v dd => match v as λ x => Value::get(tys, strs, h, x, Nil) = Some(dd) → value_live(tys, h2, x) = True →
+                Exists<Dyn(tys)>(λ d2 => (Value::get(tys, strs, h2, x, Nil) = Some(d2)) ∧ ((d2.code = dd.code) ∧ (value_lower(tys, strs, inj2, h2, x) = value_lower(tys, strs, inj, h, x)))) {
+            Plain(_) => λ g2 _ => Exists(dd, ⟨g2, ⟨refl, refl⟩⟩),
+            Refer(r) => λ g2 _ => {
+                let lv = get_live(tys, strs, h, Refer(r), Nil, dd, g2);
+                let ex = some_witness(level2::Heap::obj(tys, h, r.b), lv);
+                let lt = obj_below(tys, h, r.b, lv);
+                let ob2: (level2::Heap::obj(tys, h2, r.b) = level2::Heap::obj(tys, h, r.b)) = obj_snoc_old(tys, h, Live(Obj(d, Nil)), r.b, lt);
+                let nh = (hi.left(r.b, ex.witness, ex.proof)).left;
+                let v1 = heap_val(tys, strs, h, r.b, ex.witness, ex.proof, nh);
+                let v2 = heap_val(tys, strs, h2, r.b, ex.witness, trans(ob2, ex.proof), nh);
+                let got: (Value::get(tys, strs, h2, Refer(r), Nil) = Value::get(tys, strs, h, Refer(r), Nil)) =
+                    cong_fn(λ (dv: Option<Dyn(tys)>) => match dv as λ _ => Option<Dyn(tys)> { Some(d1) => run::Sel::get(tys, strs, r.sels ++ Nil, d1), None => None }, trans(v2, sym(v1)));
+                let ki: (inj2(r.b) = inj(r.b)) = fresh_inj_old(inj, h.len(), hb.blocks.len(), r.b, ne_of_lt(r.b, h.len(), lt));
+                Exists(dd, ⟨trans(got, g2), ⟨refl, trans(cong_fn(λ (ob: Option<Obj(tys)>) => ref_lower_at(tys, strs, inj2(r.b), r, ob), ob2),
+                    cong_fn(λ (z: Nat) => ref_lower_at(tys, strs, z, r, level2::Heap::obj(tys, h, r.b)), ki))⟩⟩)
+            },
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The new block's bytes: the value's bytes when every element is one value
+
+theorem elems_fill(tys: Nat → Type, strs: Strs(tys), d: Dyn(tys), size: Nat, pat: List<BitVec(8)>, top: Nat,
+    each: (i: Nat) → i < top → word_bytes_at(size, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), d))) = pat, k: Nat):
+    (i: Nat) → i + k <= top → Dyn::encode_elems(tys, strs, d, size, i, k) = fill_block(pat, k)
+{
+    match k {
+        Zero => λ i _ => refl,
+        Succ(k1) => λ i le => trans(cong_fn(λ (x: List<BitVec(8)>) => x ++ Dyn::encode_elems(tys, strs, d, size, i + 1, k1), each(i, { omega(le) })),
+            cong_fn(λ (y: List<BitVec(8)>) => pat ++ y, elems_fill(tys, strs, d, size, pat, top, each, k1, i + 1, { omega(le) }))),
+    }
+}
+
+// A 64-bit count: its word is its index, below 2^64.
+theorem count_word(tys: Nat → Type, nd: Dyn(tys), ce: nd.code = SWord(WBits(64))):
+    ((BitVec::ofNat(Dyn::index(tys, nd), n := 64)).toNat() = (Dyn::ix(tys, nd)).toNat()) ∧ ((Dyn::ix(tys, nd)).toNat() < Nat::pow(2, 64))
+{
+    let ex = dyn_word_at(tys, 64, nd.code, ce, nd.val);
+    j(sym(ex.proof), λ z _ => ((BitVec::ofNat(Dyn::index(tys, z), n := 64)).toNat() = (Dyn::ix(tys, z)).toNat()) ∧ ((Dyn::ix(tys, z)).toNat() < Nat::pow(2, 64)),
+        ⟨cong_fn(λ (w: BitVec(64)) => w.toNat(), BitVec::ofNat_toNat(64, ex.witness)), BitVec::toNat_lt_pow(64, ex.witness)⟩)
+}
+
+// The fresh value's bytes are the block `Alloc` makes: as many as the
+// count, each the fill's low byte (a one-byte element's own bytes).
+theorem fresh_bytes(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), cd, el: Shape, wc: Option<Shape>, lay: Shape::layout(tys, strs, cd) = LSeq(el, 1, wc),
+    nd, xd: Dyn(tys), ce: nd.code = SWord(WBits(64)), xe: xd.code = el, l: Locals, tn, tv: Nat,
+    wn: l.word(tn) = BitVec::ofNat(Dyn::index(tys, nd)), wv: l.word(tv) = BitVec::ofNat(Dyn::index(tys, xd))):
+    (Dyn::encode(tys, strs, Dyn::fresh(tys, strs, cd, nd, xd)) = Some(alloc_bytes(l, tn, tv))) ∧ ((alloc_bytes(l, tn, tv)).len() < Nat::pow(2, 64)) ∧
+        Exists<El(tys, cd)>(λ vv => (Dyn::fresh(tys, strs, cd, nd, xd) = Dyn(cd, vv)) ∧ (Dyn::len(tys, strs, Dyn(cd, vv)) = (Dyn::ix(tys, nd)).toNat()))
+{
+    let sq = ((laid.left)(cd, el, 1, wc, lay)).left;
+    let x = Shape::cast(tys, xe, xd.val);
+    let xd_eq: (Dyn(el, x) = xd) = Dyn::cast_back(tys, xd.code, xd.val, el, xe);
+    let mk = sq.made(nd, x);
+    let vv = mk.witness;
+    let dfe: (Dyn::fresh(tys, strs, cd, nd, xd) = Dyn(cd, vv)) = trans(cong_fn(λ (z: Dyn(tys)) => Dyn::fresh(tys, strs, cd, nd, z), sym(xd_eq)), mk.proof.left);
+    let top = Dyn::len(tys, strs, Dyn(cd, vv));
+    let cw = count_word(tys, nd, ce);
+    let pat = low_bytes(1, l.word(tv));
+    let each: ((i: Nat) → i < top → word_bytes_at(1, Dyn::index(tys, Dyn::at(tys, strs, OnSeq(SeqOne(IWord(64, BitVec::ofNat(i)))), Dyn(cd, vv)))) = pat) = λ i lt => {
+        let small_i: (i < Nat::pow(2, 64)) = { let a = mk.proof.right.left; let b = cw.right; omega(lt, a, b) };
+        let ix_i: ((IWord(64, BitVec::ofNat(i))).toNat() = i) = BitVec::toNat_ofNat(64, i, small_i);
+        let in_i: ((IWord(64, BitVec::ofNat(i))).toNat() < (Dyn::ix(tys, nd)).toNat()) = { let a = mk.proof.right.left; omega(ix_i, lt, a) };
+        let at_i: (Dyn::at(tys, strs, el_sel(IWord(64, BitVec::ofNat(i))), Dyn(cd, vv)) = Dyn(el, x)) = mk.proof.right.right(IWord(64, BitVec::ofNat(i)), in_i);
+        trans(cong_fn(λ (z: Dyn(tys)) => word_bytes_at(1, Dyn::index(tys, z)), trans(at_i, xd_eq)), cong_fn(λ (w: BitVec(64)) => low_bytes(1, w), sym(wv)))
+    };
+    let enc_v: (Dyn::encode(tys, strs, Dyn(cd, vv)) = Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), 1, 0, top))) =
+        cong_fn(λ (ly: Layout) => match ly as λ _ => Option<List<BitVec(8)>> {
+                LSeq(_, size, _) => Some(Dyn::encode_elems(tys, strs, Dyn(cd, vv), size, 0, top)),
+                LRecord(fs) => Dyn::encode_fields(tys, strs, Dyn(cd, vv), fs, 0),
+                LNone => None,
+            }, lay);
+    let filled: (Dyn::encode_elems(tys, strs, Dyn(cd, vv), 1, 0, top) = fill_block(pat, top)) = elems_fill(tys, strs, Dyn(cd, vv), 1, pat, top, each, top, 0, { omega });
+    let top_eq: (top = (l.word(tn)).toNat()) = trans(mk.proof.right.left, trans(sym(cw.left), cong_fn(λ (w: BitVec(64)) => w.toNat(), sym(wn))));
+    let enc: (Dyn::encode(tys, strs, Dyn(cd, vv)) = Some(alloc_bytes(l, tn, tv))) =
+        trans(enc_v, cong_fn(λ (z: List<BitVec(8)>) => Some(z), trans(filled, cong_fn(λ (k: Nat) => fill_block(pat, k), top_eq))));
+    let plen: (pat.len() = 1) = j(sym(wv), λ w _ => (low_bytes(1, w)).len() = 1, word_bytes_at_len(1, Dyn::index(tys, xd), { omega }));
+    let blen = fill_block_len(pat, (l.word(tn)).toNat());
+    let lt64 = BitVec::toNat_lt_pow(64, l.word(tn));
+    let blen1: ((alloc_bytes(l, tn, tv)).len() = (l.word(tn)).toNat() * 1) = trans(blen, cong_fn(λ (z: Nat) => (l.word(tn)).toNat() * z, plen));
+    let small: ((alloc_bytes(l, tn, tv)).len() < Nat::pow(2, 64)) = { omega(blen1, lt64) };
+    ⟨j(sym(dfe), λ z _ => Dyn::encode(tys, strs, z) = Some(alloc_bytes(l, tn, tv)), enc), ⟨small, Exists(vv, ⟨dfe, mk.proof.right.left⟩)⟩⟩
+}
+
+// The relation over both heaps grown, before the slot is bound.
+theorem rel_alloc(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks: Blocks, act: Act, e: PEnv, m: Mach(tys), c: Config, next: Nat,
+    rel: StageRel(tys, strs, inj, blocks, act, e, m, c, next), d: Dyn(tys), bytes: List<BitVec(8)>, enc: Dyn::encode(tys, strs, d) = Some(bytes),
+    small: bytes.len() < Nat::pow(2, 64)):
+    StageRel(tys, strs, λ (b: Nat) => fresh_inj(inj, m.heap.len(), c.memory.blocks.len(), b), blocks, act, e, Mach(m.heap ++ [Live(Obj(d, Nil))], m.env, m.io),
+        Config(c.locals, c.memory.alloc(bytes), c.io), next)
+{
+    let h2 = m.heap ++ [Live(Obj(d, Nil))];
+    let inj2 = λ (b: Nat) => fresh_inj(inj, m.heap.len(), c.memory.blocks.len(), b);
+    let cs = m.env.args ++ m.env.locs.rev();
+    let ev = evolves_alloc(tys, strs, inj, m.heap, c.memory, rel.injects, d);
+    let grown = len_snoc(m.heap, Live(Obj(d, Nil)));
+    let st = stays_alloc(tys, act.h0, m.heap, Live(Obj(d, Nil)));
+    StageRel(
+        injects := injects_alloc(tys, strs, inj, m.heap, c.memory, rel.injects, d, bytes, enc, small),
+        room := room_alloc(blocks, c.memory, rel.room, bytes),
+        na := rel.na,
+        holds := holds_moved(tys, strs, inj, m.heap, inj2, h2, ev, c.locals, c.locals, next, Locals::agree_refl(c.locals, next), e.vars, rel.below, cs, rel.good, rel.holds),
+        io := rel.io,
+        writes := writes_alloc(tys, strs, inj, blocks, act, m.heap, c.memory, rel.injects, rel.room, rel.writes, d),
+        below := rel.below,
+        good := good_grows(tys, m.heap, h2, grown, cs, rel.good),
+        base := { let q = rel.base; omega(q, grown) },
+        args := args_stay(tys, act.h0, m.heap, h2, st, m.env.args, rel.args),
+        owners := rel.owners,
+        fits := rel.fits,
+    )
+}
+
+// The new slot: the new block's reference and the count's word, the new
+// object's lowering.
+theorem fresh_slot(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, h: level2::Heap(tys), cnt: Nat, cd, el: Shape, wc: Option<Shape>, lay: Shape::layout(tys, strs, cd) = LSeq(el, 1, wc),
+    d: Dyn(tys), vv: El(tys, cd), dfe: d = Dyn(cd, vv), nd: Dyn(tys), dl: Dyn::len(tys, strs, Dyn(cd, vv)) = (Dyn::ix(tys, nd)).toNat(), ce: nd.code = SWord(WBits(64)),
+    l: Locals, next: Nat, tn: Typed, kd: tn.kind = WordKind, wn: l.word(tn.id) = BitVec::ofNat(Dyn::index(tys, nd))):
+    SlotHolds(tys, strs, λ (b: Nat) => fresh_inj(inj, h.len(), cnt, b), h ++ [Live(Obj(d, Nil))], PSlot(cd, [ref_id(next), tn]), Cell(Refer(level2::Ref(h.len(), Nil)), True),
+        l.set_ref(next, x86_64_memory_contract::Loc(cnt, 0)))
+{
+    let h2 = h ++ [Live(Obj(d, Nil))];
+    let inj2 = λ (b: Nat) => fresh_inj(inj, h.len(), cnt, b);
+    let loc = x86_64_memory_contract::Loc(cnt, 0);
+    let l2 = l.set_ref(next, loc);
+    let cw = count_word(tys, nd, ce);
+    let w_eq: (l.word(tn.id) = BitVec::ofNat(Dyn::len(tys, strs, d))) =
+        trans(wn, trans(sym(BitVec::ofNat_toNat(64, BitVec::ofNat(Dyn::index(tys, nd)))),
+            cong_fn(λ (k: Nat) => BitVec::ofNat(k, n := 64), trans(cw.left, trans(sym(dl), cong_fn(λ (z: Dyn(tys)) => Dyn::len(tys, strs, z), sym(dfe)))))));
+    let vals: List<x86_64_call_contract::Value> = [x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d)))];
+    let rd: (read_values([ref_id(next), tn], l2) = Some(vals)) =
+        trans(cong_fn(λ (bb: Bool) => (match bb as λ _ => Option<x86_64_memory_contract::Loc> { True => Some(loc), False => l.refs(next) }).map(λ (q: x86_64_memory_contract::Loc) =>
+                x86_64_call_contract::Ref(q)).and_then(λ (x: x86_64_call_contract::Value) => read_values([tn], l2).and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x, xs)))),
+                next.same_self()),
+            trans(cong_fn(λ (ov: Option<x86_64_call_contract::Value>) => ov.and_then(λ (y: x86_64_call_contract::Value) => Some(Cons(y, Nil<x86_64_call_contract::Value>)))
+                    .and_then(λ (xs: List<x86_64_call_contract::Value>) => Some(Cons(x86_64_call_contract::Ref(loc), xs))), read_word(l2, tn, kd)),
+                cong_fn(λ (w: BitVec(64)) => Some([x86_64_call_contract::Ref(loc), x86_64_call_contract::Word(w)]), w_eq)));
+    let ob: (level2::Heap::obj(tys, h2, h.len()) = Some(Obj(d, Nil))) = obj_snoc_new(tys, h, Obj(d, Nil));
+    let lay_d: (Shape::layout(tys, strs, d.code) = LSeq(el, 1, wc)) = trans(cong_fn(λ (z: Dyn(tys)) => Shape::layout(tys, strs, z.code), dfe), lay);
+    let img: (inj2(h.len()) = cnt) = fresh_inj_new(inj, h.len(), cnt);
+    let low: (value_lower(tys, strs, inj2, h2, Refer(level2::Ref(h.len(), Nil))) = Some(vals)) =
+        trans(cong_fn(λ (q: Option<Obj(tys)>) => Ref::lower(tys, strs, inj2, level2::Ref(h.len(), Nil), q), ob),
+            trans(cong_fn(λ (ly: Layout) => match ly as λ _ => Option<List<x86_64_call_contract::Value>> {
+                    LSeq(_, _, _) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj2(h.len()), 0)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d)))]),
+                    LRecord(_) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(inj2(h.len()), 0))]),
+                    LNone => None,
+                }, lay_d),
+                cong_fn(λ (z: Nat) => Some([x86_64_call_contract::Ref(x86_64_memory_contract::Loc(z, 0)), x86_64_call_contract::Word(BitVec::ofNat(Dyn::len(tys, strs, d)))]), img)));
+    let hv = heap_val(tys, strs, h2, h.len(), Obj(d, Nil), ob, refl);
+    λ _ => SlotIs(reads := trans(rd, sym(low)), lowers := j(sym(low), λ x _ => x.is_some() = True, refl),
+        coded := trans(cong_fn(λ (q: Option<Dyn(tys)>) => (match q as λ _ => Option<Dyn(tys)> { Some(d1) => Sel::get(tys, strs, Nil<Sel> ++ Nil<Sel>, d1), None => None })
+                .map(λ (z: Dyn(tys)) => z.code), hv),
+            cong_fn(λ (z: Dyn(tys)) => Some(z.code), dfe)))
+}
+
+// What the fresh stage concludes, by its placed statement's output.
+fn FreshGoal(tys: Nat → Type, strs: Strs(tys), fns: Nat → Func, call: Caller(tys), blocks: Blocks, cd: Shape, n, v: Var, e: PEnv, next: Nat, o: SOut) → Type {
+    (act: Act) → (inj: Nat → Nat) → (m: Mach(tys)) → (c: Config) → StageRel(tys, strs, inj, blocks, act, e, m, c, next) →
+        (match o.code as λ _ => Type {
+            Leaf(is) => Halts(tys, strs, fns, call, act, Stmt::Fresh(cd, n, v), m) ∨
+                Exists<Mach(tys)>(λ m2 => Stmt::Steps(tys, strs, fns, call, act, Stmt::Fresh(cd, n, v), m, m2) ∧
+                    Exists<Config>(λ c2 => Exists<Nat → Nat>(λ inj2 => (run_instrs(blocks, is, c) = Some(c2)) ∧
+                        StepTo(tys, strs, blocks, act, inj, m, c, next, o.env, o.next, inj2, m2, c2)))),
+            _ => False,
+        })
+}
+
+// Both operands read words (their slots are words), so level 2 always
+// steps: it appends the fresh object and binds an owner of it.
+theorem fresh_goal(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), fns: Nat → Func, call: Caller(tys), blocks: Blocks, cd: Shape, n, v: Var, e: PEnv, next: Nat,
+    sn, sv: PSlot, gn: e.get(n) = Some(sn), gv: e.get(v) = Some(sv), el: Shape, wc: Option<Shape>, lay: Shape::layout(tys, strs, cd) = LSeq(el, 1, wc),
+    count: sn.code = SWord(WBits(64)), elem: sv.code = el, tn, tv: Typed, wn: sn.word() = Some(tn), wv: sv.word() = Some(tv)):
+    FreshGoal(tys, strs, fns, call, blocks, cd, n, v, e, next, SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(cd, [ref_id(next), tn])), next + 1))
+{
+    λ act inj m c rel => {
+        let isn = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, n, sn, gn, tn, wn);
+        let wsn = placement_inject::word_slot(tys, strs, inj, m.heap, sn, REnv::get(tys, m.env, n), c.locals, isn, tn, wn);
+        let isv = var_word_is(tys, strs, inj, blocks, act, e, m, c, next, rel, v, sv, gv, tv, wv);
+        let wsv = placement_inject::word_slot(tys, strs, inj, m.heap, sv, REnv::get(tys, m.env, v), c.locals, isv, tv, wv);
+        let nd = wsn.d;
+        let xd = wsv.d;
+        let ce: (nd.code = SWord(WBits(64))) = trans(wsn.code, count);
+        let xe: (xd.code = el) = trans(wsv.code, elem);
+        let fb = fresh_bytes(tys, strs, laid, cd, el, wc, lay, nd, xd, ce, xe, c.locals, tn.id, tv.id, wsn.word, wsv.word);
+        let dd = Dyn::fresh(tys, strs, cd, nd, xd);
+        let bytes = alloc_bytes(c.locals, tn.id, tv.id);
+        let cnt = c.memory.blocks.len();
+        let inj2 = λ (b: Nat) => fresh_inj(inj, m.heap.len(), cnt, b);
+        let r1 = rel_alloc(tys, strs, inj, blocks, act, e, m, c, next, rel, dd, bytes, fb.left, fb.right.left);
+        let cell: Cell(tys) = Cell(Refer(level2::Ref(m.heap.len(), Nil)), True);
+        let slot = PSlot(cd, [ref_id(next), tn]);
+        let loc = x86_64_memory_contract::Loc(cnt, 0);
+        let l2 = c.locals.set_ref(next, loc);
+        let mm = Mach(m.heap ++ [Live(Obj(dd, Nil))], m.env, m.io);
+        let cc = Config(c.locals, c.memory.alloc(bytes), c.io);
+        let ex = fb.right.right;
+        let sh = fresh_slot(tys, strs, inj, m.heap, cnt, cd, el, wc, lay, dd, ex.witness, ex.proof.left, nd, ex.proof.right, ce, c.locals, next, tn,
+            (placement_inject::word_ids(sn, tn, wn)).right, wsn.word);
+        let tn_lt: (tn.id < next) = slot_below(e, next, rel.below, n, sn, gn, tn, word_mem(sn, tn, wn));
+        let sb: ((t: Typed) → Mem(t, slot.ids) → t.id < next + 1) = λ t mt => match mt {
+            Inl(eq) => j(sym(eq), λ x _ => x.id < next + 1, { omega }),
+            Inr(m2) => match m2 { Inl(eq) => j(sym(eq), λ x _ => x.id < next + 1, { omega(tn_lt) }), Inr(f) => false_elim(f) },
+        };
+        let ag = Locals::agree_set_ref(c.locals, next, loc, next, Nat::le_refl(next));
+        let live: (value_live(tys, mm.heap, cell.v) = True) = cong_fn(λ (q: Option<Obj(tys)>) => q.is_some(), obj_snoc_new(tys, m.heap, Obj(dd, Nil)));
+        let ow: (cell.own = True → value_new(tys, act.h0, cell.v) = True) = λ _ => (match hb: act.h0.leb(m.heap.len()) as λ bb => bb = True {
+            True => refl,
+            False => false_elim({ let q = rel.base; omega(hb, q) }),
+        });
+        let r2 = rel_push(tys, strs, inj2, blocks, act, e, mm, cc, next, r1, l2, ag, slot, cell, next + 1, { omega }, sb, sh, live, ow);
+        let valn: (Mach::val(tys, strs, m, n) = Some(nd)) = cong_fn(λ (vl: level2::Value(tys)) => Value::get(tys, strs, m.heap, vl, Nil), wsn.plain);
+        let valv: (Mach::val(tys, strs, m, v) = Some(xd)) = cong_fn(λ (vl: level2::Value(tys)) => Value::get(tys, strs, m.heap, vl, Nil), wsv.plain);
+        let steps: Stmt::Steps(tys, strs, fns, call, act, Stmt::Fresh(cd, n, v), m, Mach::push(tys, mm, cell)) = λ k =>
+            trans(cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                    Some(nd2) => match Mach::val(tys, strs, m, v) as λ _ => level2::Ran(tys) {
+                        Some(xd2) => k(Mach(m.heap ++ [Live(Obj(Dyn::fresh(tys, strs, cd, nd2, xd2), Nil))], REnv::push(tys, m.env, cell), m.io)),
+                        None => level2::Stuck,
+                    },
+                    None => level2::Stuck,
+                }, valn),
+                cong_fn(λ (q: Option<Dyn(tys)>) => match q as λ _ => level2::Ran(tys) {
+                    Some(xd2) => k(Mach(m.heap ++ [Live(Obj(Dyn::fresh(tys, strs, cd, nd, xd2), Nil))], REnv::push(tys, m.env, cell), m.io)),
+                    None => level2::Stuck,
+                }, valv));
+        Inr(Exists(Mach::push(tys, mm, cell), ⟨steps, Exists(Config(l2, cc.memory, cc.io), Exists(inj2, ⟨refl,
+            StepTo(rel := r2, agree := ag, evolves := evolves_alloc(tys, strs, inj, m.heap, c.memory, rel.injects, dd), grows := { omega },
+                stays := stays_alloc(tys, act.h0, m.heap, Live(Obj(dd, Nil))))⟩))⟩))
+    }
+}
+
+theorem stage_fresh(tys: Nat → Type, strs: Strs(tys), laid: Strs::Laid(tys, strs), fns: Nat → Func, prim: Nat → Bool, how: Nat → Callee, call: Caller(tys), blocks: Blocks):
+    StageFresh(tys, strs, fns, prim, how, call, blocks)
+{
+    λ cd n v e next o hp => (match gn: e.get(n) as λ q => (match q as λ _ => Option<SOut> {
+            None => None,
+            Some(sn) => match e.get(v) as λ _ => Option<SOut> { None => None, Some(sv) => e.fresh(tys, strs, cd, sn, sv, next) },
+        }) = Some(o) → FreshGoal(tys, strs, fns, call, blocks, cd, n, v, e, next, o) {
+        None => λ never => absurd(never),
+        Some(sn) => λ hp2 => (match gv: e.get(v) as λ q => (match q as λ _ => Option<SOut> { None => None, Some(sv) => e.fresh(tys, strs, cd, sn, sv, next) }) = Some(o) →
+                FreshGoal(tys, strs, fns, call, blocks, cd, n, v, e, next, o) {
+            None => λ never => absurd(never),
+            Some(sv) => λ hp3 => {
+                let fp = fresh_placed(tys, strs, e, cd, sn, sv, next, o, hp3);
+                j(sym(fp.out), λ o2 _ => FreshGoal(tys, strs, fns, call, blocks, cd, n, v, e, next, o2),
+                    fresh_goal(tys, strs, laid, fns, call, blocks, cd, n, v, e, next, sn, sv, gn, gv, fp.el, fp.wc, fp.lay, fp.count, fp.elem, fp.tn, fp.tv, fp.wn, fp.wv))
+            },
+        })(hp2),
+    })(hp)
+}

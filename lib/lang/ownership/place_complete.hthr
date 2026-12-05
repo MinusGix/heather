@@ -1995,6 +1995,132 @@ theorem pc_st_call(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
     }
 }
 
+// A fresh sequence: `PEnv::fresh` at the slots' codes the fragment checks.
+theorem pc_fresh_some(tys: Nat → Type, strs: Strs(tys), e: PEnv, c: Shape, sn, sv: PSlot, next: Nat, el: Shape, size: Nat, wc: Option<Shape>,
+    lay: Shape::layout(tys, strs, c) = LSeq(el, size, wc), hb: (size.same(1) && (sn.code.same(SWord(WBits(64))) && sv.code.same(el))) = True,
+    tn, tv: Typed, wn: sn.word() = Some(tn), wv: sv.word() = Some(tv)):
+    e.fresh(tys, strs, c, sn, sv, next) = Some(SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1))
+{
+    trans(cong_fn(λ (ly: Layout) => match ly as λ _ => Option<SOut> {
+            LSeq(el2, size2, _) => match size2.same(1) && (sn.code.same(SWord(WBits(64))) && sv.code.same(el2)) as λ _ => Option<SOut> {
+                False => None,
+                True => match sn.word() as λ _ => Option<SOut> {
+                    None => None,
+                    Some(tn2) => match sv.word() as λ _ => Option<SOut> { None => None, Some(tv2) => Some(SOut(leaf([Alloc(next, tn2.id, tv2.id)]), e.push(PSlot(c, [ref_id(next), tn2])), next + 1)) },
+                },
+            },
+            LRecord(_) => None,
+            LNone => None,
+        }, lay),
+        trans(cong_fn(λ (b: Bool) => match b as λ _ => Option<SOut> {
+                False => None,
+                True => match sn.word() as λ _ => Option<SOut> {
+                    None => None,
+                    Some(tn2) => match sv.word() as λ _ => Option<SOut> { None => None, Some(tv2) => Some(SOut(leaf([Alloc(next, tn2.id, tv2.id)]), e.push(PSlot(c, [ref_id(next), tn2])), next + 1)) },
+                },
+            }, hb),
+            trans(cong_fn(λ (q: Option<Typed>) => match q as λ _ => Option<SOut> {
+                    None => None,
+                    Some(tn2) => match sv.word() as λ _ => Option<SOut> { None => None, Some(tv2) => Some(SOut(leaf([Alloc(next, tn2.id, tv2.id)]), e.push(PSlot(c, [ref_id(next), tn2])), next + 1)) },
+                }, wn),
+                cong_fn(λ (q: Option<Typed>) => match q as λ _ => Option<SOut> { None => None, Some(tv2) => Some(SOut(leaf([Alloc(next, tn.id, tv2.id)]), e.push(PSlot(c, [ref_id(next), tn])), next + 1)) }, wv))))
+}
+
+// What the fragment's admission of a fresh sequence says.
+theorem pc_st_fresh_codes(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, ce: CEnv, cs: List<Shape>, c: Shape, n, v: Var,
+    hf: (Stmt::Fresh(c, n, v)).fragment(tys, strs, sigs, prim, ce) = Some(cs)):
+    (cs = [c]) ∧ Exists<Shape>(λ cn => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
+        (ce.get(n) = Some(cn)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
+            ((size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) = True))))))))
+{
+    (match hgn: ce.get(n) as λ q => q.and_then(λ cn => ce.get(v).and_then(λ cv => match Shape::layout(tys, strs, c) {
+                LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                LRecord(_) => None, LNone => None,
+            })) = Some(cs) →
+            (cs = [c]) ∧ Exists<Shape>(λ cn => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
+                (ce.get(n) = Some(cn)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
+                    ((size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el))) = True)))))))) {
+        None => λ never => absurd(never),
+        Some(cn) => λ h1 => (match hgv: ce.get(v) as λ q => q.and_then(λ cv => match Shape::layout(tys, strs, c) {
+                    LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                    LRecord(_) => None, LNone => None,
+                }) = Some(cs) →
+                (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
+                    (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
+                        ((size.same(1) && (cn2.same(SWord(WBits(64))) && cv.same(el))) = True)))))))) {
+            None => λ never => absurd(never),
+            Some(cv) => λ h2 => (match hl: Shape::layout(tys, strs, c) as λ ly => (match ly as λ _ => Option<List<Shape>> {
+                        LSeq(el, size, _) => match size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) { True => Some([c]), False => None },
+                        LRecord(_) => None, LNone => None,
+                    }) = Some(cs) →
+                    (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv2 => Exists<Shape>(λ el => Exists<Nat>(λ size => Exists<Option<Shape>>(λ wc =>
+                        (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv2)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el, size, wc)) ∧
+                            ((size.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el))) = True)))))))) {
+                LRecord(_) => λ never => absurd(never),
+                LNone => λ never => absurd(never),
+                LSeq(el, size, wc) => λ h3 => (match hb: size.same(1) && (cn.same(SWord(WBits(64))) && cv.same(el)) as λ bb =>
+                        (match bb as λ _ => Option<List<Shape>> { True => Some([c]), False => None }) = Some(cs) →
+                        (cs = [c]) ∧ Exists<Shape>(λ cn2 => Exists<Shape>(λ cv2 => Exists<Shape>(λ el2 => Exists<Nat>(λ size2 => Exists<Option<Shape>>(λ wc2 =>
+                            (ce.get(n) = Some(cn2)) ∧ ((ce.get(v) = Some(cv2)) ∧ ((Shape::layout(tys, strs, c) = LSeq(el2, size2, wc2)) ∧
+                                ((size2.same(1) && (cn2.same(SWord(WBits(64))) && cv2.same(el2))) = True)))))))) {
+                    False => λ never => absurd(never),
+                    True => λ h4 => ⟨sym(Option::some_inj([c], cs, h4)), Exists(cn, Exists(cv, Exists(el, Exists(size, Exists(wc, ⟨hgn, ⟨hgv, ⟨hl, hb⟩⟩⟩)))))⟩,
+                })(h3),
+            })(h2),
+        })(h1),
+    })(hf)
+}
+
+theorem pc_shape_same(a, b: Shape, e: a.same(b) = True): a = b {
+    (match Shape::dec(a, b) as λ z => (match z { Inl(_) => True, Inr(_) => False }) = True → a = b { Inl(q) => λ _ => q, Inr(_) => λ f => absurd(f) })(e)
+}
+
+theorem pc_st_fresh(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce),
+    cs: List<Shape>, next: Nat, c: Shape, n, v: Var, hf: (Stmt::Fresh(c, n, v)).fragment(tys, strs, sigs, prim, ce) = Some(cs)):
+    (cs = (Stmt::Fresh(c, n, v)).pushes_by(tys, strs, sigs, λ x => ce.code(x))) ∧
+    Exists<SOut>(λ o => ((Stmt::Fresh(c, n, v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) ∧ EnvRel(tys, strs, sig, o.env, ce.push_all(cs)))
+{
+    let fc = pc_st_fresh_codes(tys, strs, sigs, prim, ce, cs, c, n, v, hf);
+    let cn = fc.right.witness;
+    let cv = fc.right.proof.witness;
+    let el = fc.right.proof.proof.witness;
+    let size = fc.right.proof.proof.proof.witness;
+    let wc = fc.right.proof.proof.proof.proof.witness;
+    let q = fc.right.proof.proof.proof.proof.proof;
+    let san = pc_slot_at(tys, strs, sig, e, ce, rel, n, cn, q.left);
+    let sav = pc_slot_at(tys, strs, sig, e, ce, rel, v, cv, q.right.left);
+    let lay = q.right.right.left;
+    let hb = q.right.right.right;
+    let b1 = Bool::and_true_split(hb);
+    let b2 = Bool::and_true_split(b1.right);
+    let n64: (san.slot.code = SWord(WBits(64))) = trans(san.code, pc_shape_same(cn, SWord(WBits(64)), b2.left));
+    let vel: (sav.slot.code = el) = trans(sav.code, pc_shape_same(cv, el, b2.right));
+    let nz: (san.slot.code.word_size() = Some(8)) = cong_fn(λ (x: Shape) => x.word_size(), n64);
+    let vz: (sav.slot.code.word_size() = Some(size)) = trans(cong_fn(λ (x: Shape) => x.word_size(), vel), pc_layout_seq_el(tys, strs, c, el, size, wc, lay));
+    let own = pc_one_word(san.slot.ids, trans(san.ok.kinds, pc_kinds_word(tys, strs, san.slot.code, 8, nz)));
+    let ovw = pc_one_word(sav.slot.ids, trans(sav.ok.kinds, pc_kinds_word(tys, strs, sav.slot.code, size, vz)));
+    let tn = own.witness;
+    let tv = ovw.witness;
+    let wn = pc_word_slot(san.slot, tn, own.proof.left, own.proof.right);
+    let wv = pc_word_slot(sav.slot, tv, ovw.proof.left, ovw.proof.right);
+    let hb2: ((size.same(1) && (san.slot.code.same(SWord(WBits(64))) && sav.slot.code.same(el))) = True) =
+        j(sym(san.code), λ x _ => (size.same(1) && (x.same(SWord(WBits(64))) && sav.slot.code.same(el))) = True,
+            j(sym(sav.code), λ y _ => (size.same(1) && (cn.same(SWord(WBits(64))) && y.same(el))) = True, hb));
+    let sl = PSlot(c, [ref_id(next), tn]);
+    let o = SOut(leaf([Alloc(next, tn.id, tv.id)]), e.push(sl), next + 1);
+    let placed: ((Stmt::Fresh(c, n, v)).place(tys, PCx(strs, sigs, cp, how), e, next) = Some(o)) =
+        trans(cong_fn(λ (qn: Option<PSlot>) => match qn as λ _ => Option<SOut> {
+                None => None,
+                Some(s1) => match e.get(v) as λ _ => Option<SOut> { None => None, Some(s2) => e.fresh(tys, strs, c, s1, s2, next) },
+            }, san.got),
+            trans(cong_fn(λ (qv: Option<PSlot>) => match qv as λ _ => Option<SOut> { None => None, Some(s2) => e.fresh(tys, strs, c, san.slot, s2, next) }, sav.got),
+                pc_fresh_some(tys, strs, e, c, san.slot, sav.slot, next, el, size, wc, lay, hb2, tn, tv, wn, wv)));
+    let hs = pc_seq_of(tys, strs, c, el, size, wc, lay);
+    let ok: SlotOk(tys, strs, sl) = SlotOk(placed := pc_placeable_seq(tys, strs, c, hs),
+        kinds := trans(cong_fn(λ (k: ValueKind) => [RefKind, k], own.proof.right), sym(pc_kinds_seq(tys, strs, c, hs))));
+    ⟨fc.left, Exists(o, ⟨placed, j(sym(fc.left), λ l _ => EnvRel(tys, strs, sig, e.push(sl), ce.push_all(l)), pc_rel_one(tys, strs, sig, e, ce, rel, sl, ok, c, refl))⟩)⟩
+}
+
 // A statement in the fragment whose codes are the checker's is placed, with
 // the slots of the codes the checker binds.
 theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat → Bool, cp: Nat → Bool, how: Nat → Callee, hcp: (g0: Nat) → prim(g0) = False → ((cp(g0) = False) ∧ (how(g0) = Plain)), sig: Sig, e: PEnv, ce: CEnv, rel: EnvRel(tys, strs, sig, e, ce), cs: List<Shape>, next: Nat,
@@ -2013,7 +2139,7 @@ theorem pc_stmt(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: Nat
         Stmt::Len(p, w) => λ f _ => pc_st_len(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, w, f),
         View(p, md) => λ f _ => pc_st_view(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, md, f),
         Take(p) => λ f _ => pc_st_take(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, p.root, p.steps, f),
-        Stmt::Fresh(_, _, _) => λ never _ => absurd(never),
+        Stmt::Fresh(c, n, v) => λ f _ => pc_st_fresh(tys, strs, sigs, prim, cp, how, sig, e, ce, rel, cs, next, c, n, v, f),
         Stmt::Sys(_) => λ never _ => absurd(never),
         Stmt::Call(g, xs, n) => λ f c => pc_st_call(tys, strs, sigs, prim, cp, how, hcp, sig, e, ce, rel, cs, next, g, xs, n, f, c),
         Death(_) => λ f _ => {
@@ -2437,7 +2563,7 @@ theorem pc_push_eq(tys: Nat → Type, strs: Strs(tys), sigs: Nat → Sig, prim: 
         Stmt::Len(p, w) => λ f => pc_push_len(tys, strs, sigs, prim, ce, cs, p, w, f),
         View(p, md) => λ f => pc_push_view(tys, strs, sigs, prim, ce, cs, p.root, p.steps, md, f),
         Take(p) => λ f => pc_push_take(tys, strs, sigs, prim, ce, cs, p.root, p.steps, f),
-        Stmt::Fresh(_, _, _) => λ never => absurd(never),
+        Stmt::Fresh(c, n, v) => λ f => (pc_st_fresh_codes(tys, strs, sigs, prim, ce, cs, c, n, v, f)).left,
         Stmt::Call(g, _, _) => match prim(g) || !Sig::fragment(tys, strs, sigs(g)) {
             True => λ never => absurd(never),
             False => λ f => sym(Option::some_inj(body::Sig::ret_codes(sigs(g)), cs, f)),

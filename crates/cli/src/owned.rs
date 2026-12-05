@@ -1259,7 +1259,7 @@ fn place_why(why: &[u64], names: &Option<Vec<String>>) -> Option<String> {
             5 => format!("takes a length as a {} word: lengths are 64-bit", width(c)),
             6 => "takes a view of a word".into(),
             7 => "takes a part that is not a word".into(),
-            8 => "makes a fresh sequence (an allocation)".into(),
+            8 => "makes a fresh sequence other than of bytes at a `u64` count (the one allocation placed)".into(),
             9 => format!("calls {}, a primitive or a function outside the fragment", routine_name(c)),
             10 => "steps through a place that is not laid out (an index that is not a word variable, or a part its type does not have)".into(),
             11 => format!("makes a value with no layout at the bytes level{}", if c == 0 { " (a `Nat`)" } else { "" }),

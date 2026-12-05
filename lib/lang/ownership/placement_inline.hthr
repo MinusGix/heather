@@ -63,6 +63,7 @@ theorem Instr::past_ge(self instr: Instr, t: Nat): t <= instr.past(t) {
         StoreRef(_, _) => Nat::le_refl(t),
         Offset(output, _, _) => past_id_ge(t, output),
         Copy(_, _, _) => Nat::le_refl(t),
+        Alloc(output, _, _) => past_id_ge(t, output),
     }
 }
 

@@ -71,6 +71,31 @@ theorem Seq::over_el(tys: Nat → Type, strs: Strs(tys), k: Nat, q: Seq(tys, El(
     cong_fn(λ (o: Option<Part(tys, SNamed(k))>) => Dyn(SNamed(k), Dyn::over_in(tys, o, g, v)), Seq::part_at(tys, strs, k, q, ek, el_sel(i)))
 }
 
+// A fresh value at a name, by its kind (`Dyn::fresh` at `SNamed(k)`).
+fn Kind::fresh(tys: Nat → Type, k: Nat, kd: Kind(tys, El(tys, SNamed(k))), n, x: Dyn(tys)) → Dyn(tys) {
+    match kd {
+        Sequence(q) => match Dyn::get(tys, q.elem, x) { Some(y) => Dyn(SNamed(k), q.make(Dyn::ix(tys, n), y)), None => Dyn::none(tys) },
+        Opaque => Dyn::none(tys),
+        Record(_) => Dyn::none(tys),
+    }
+}
+
+// A value read at its own code.
+theorem Dyn::get_self(tys: Nat → Type, t: Shape, x: El(tys, t)): Dyn::get(tys, t, Dyn(t, x)) = Some(x) {
+    j(sym(Shape::dec_self(t)), λ o _ => (match o as λ _ => Option<El(tys, t)> { Inl(h) => Some(Shape::cast(tys, h, x)), Inr(_) => None }) = Some(x), refl)
+}
+
+theorem Seq::fresh_named(tys: Nat → Type, strs: Strs(tys), k: Nat, q: Seq(tys, El(tys, SNamed(k))), ek: strs(k).kind = Sequence(q), n: Dyn(tys), x: El(tys, q.elem)):
+    Dyn::fresh(tys, strs, SNamed(k), n, Dyn(q.elem, x)) = Dyn(SNamed(k), q.make(Dyn::ix(tys, n), x))
+{
+    let e1: (Dyn::fresh(tys, strs, SNamed(k), n, Dyn(q.elem, x)) = Kind::fresh(tys, k, strs(k).kind, n, Dyn(q.elem, x))) = refl;
+    let e2: (Kind::fresh(tys, k, strs(k).kind, n, Dyn(q.elem, x)) = Kind::fresh(tys, k, Sequence(q), n, Dyn(q.elem, x))) =
+        j(ek, λ kd _ => Kind::fresh(tys, k, strs(k).kind, n, Dyn(q.elem, x)) = Kind::fresh(tys, k, kd, n, Dyn(q.elem, x)), refl);
+    let e3: (Kind::fresh(tys, k, Sequence(q), n, Dyn(q.elem, x)) = Dyn(SNamed(k), q.make(Dyn::ix(tys, n), x))) =
+        cong_fn(λ (o: Option<El(tys, q.elem)>) => match o { Some(y) => Dyn(SNamed(k), q.make(Dyn::ix(tys, n), y)), None => Dyn::none(tys) }, Dyn::get_self(tys, q.elem, x));
+    trans(e1, trans(e2, e3))
+}
+
 // Two numbers that differ are apart as single elements; a number outside a
 // span is apart from it.
 theorem ix_apart_of(i, l: Ix, ne: ¬(i.toNat() = l.toNat())): Ix::Apart(i, INat(1), l, INat(1)) {
@@ -120,6 +145,12 @@ theorem Seq::laid(tys: Nat → Type, strs: Strs(tys), sl: StrsLaws(tys, strs), k
         },
         λ v s g => Dyn::in_len(tys, strs, s, Dyn::len_at(tys, strs, SNamed(k)), Dyn::part(tys, strs, s, SNamed(k)), Dyn::part_ok(tys, strs, sl, s, SNamed(k)), g, v),
         λ v u s e => Dyn::in_fits_len(tys, strs, s, Dyn::len_at(tys, strs, SNamed(k)), Dyn::part(tys, strs, s, SNamed(k)), Dyn::part_ok(tys, strs, sl, s, SNamed(k)), v, u, e),
+        λ n x => {
+            let v = q.make(Dyn::ix(tys, n), x);
+            Exists(v, ⟨Seq::fresh_named(tys, strs, k, q, ek, n, x),
+                ⟨trans(Seq::len_named(tys, strs, k, q, ek, v), num.make_len(Dyn::ix(tys, n), x)),
+                    λ i lt => trans(Seq::at_el(tys, strs, k, q, ek, v, i), cong_fn(λ (y: El(tys, q.elem)) => Dyn(q.elem, y), num.make_get(Dyn::ix(tys, n), x, i, lt)))⟩⟩)
+        },
     )
 }
 

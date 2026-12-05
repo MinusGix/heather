@@ -1028,7 +1028,7 @@ theorem lv_bit_set(tys: Nat → Type, strs: Strs(tys), inj: Nat → Nat, blocks:
     let cs = m.env.args ++ m.env.locs.rev();
     ⟨trans(cong_fn(λ (v: BitVec(1)) => v.head_bit(), trans(Valuation::set_here(c.locals.words, next, bit_value(bb), 1), bit_value_bit(bb))), BitVec::head_bit_ofBool(bb)),
         ⟨StageRel(
-            injects := rel.injects,
+            injects := rel.injects, room := rel.room,
             na := rel.na,
             holds := holds_agree(tys, strs, inj, m.heap, c.locals, l2, next, ag, e.vars, rel.below, cs, rel.holds),
             io := rel.io,
