@@ -116,6 +116,7 @@ struct LazyWorld<'a> {
     to_load: &'a [(loader::Module, LintProfile, bool)],
     keys: &'a [(String, [u8; 32])],
     base_len: usize,
+    vouched_only: bool,
 }
 
 impl<'a> LazyWorld<'a> {
@@ -124,6 +125,9 @@ impl<'a> LazyWorld<'a> {
         err: &mut dyn std::io::Write,
     ) -> Result<&mut (Elaborator, SemanticSession), String> {
         if self.loaded.is_none() {
+            if self.vouched_only {
+                return Err(super::FAST_LANE_MISS.into());
+            }
             let loaded = load_prefix_and_modules(
                 self.daemon,
                 self.cache,
@@ -213,6 +217,7 @@ pub(super) fn write_in(
     cwd: &Path,
     args: &[String],
     daemon: Option<&NativeDaemonCtx<'_>>,
+    vouched_only: bool,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> Result<(), String> {
@@ -327,6 +332,15 @@ pub(super) fn write_in(
         .map(|(m, &h)| (m.name.clone(), h))
         .collect();
 
+    let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
+    if vouched_only
+        && (timings.is_some()
+            || freshness != ImageFreshness::Exact
+            || cache.is_none()
+            || both_allocators)
+    {
+        return Err(super::FAST_LANE_MISS.into());
+    }
     let (eager_loaded, run_scope) = if let Some(path) = &timings {
         let mut elab = Elaborator::with_prelude().map_err(|e| format!("prelude: {e}"))?;
         elab.set_kernel_workers(
@@ -356,9 +370,9 @@ pub(super) fn write_in(
         to_load: &to_load,
         keys: &keys,
         base_len,
+        vouched_only,
     };
 
-    let both_allocators = std::env::var("HEATHER_ELF_ALLOCATOR").as_deref() == Ok("both");
     let stack_key = match stack { StackFrom::System => "system", StackFrom::Segment => "segment" };
     let mut elf_answers = if both_allocators {
         answers::ElfAnswers::disabled()
@@ -939,6 +953,9 @@ theorem {p}_short(): 288 + ({src}().code({p}_from(), {homes}, {frames}, {p}_code
         drop(run_scope);
         let _ = writeln!(err, "certificate `{cert_module}` vouched from store");
     } else {
+        if world.vouched_only {
+            return Err(super::FAST_LANE_MISS.into());
+        }
         let unchecked = certificate.with_extension("unchecked.hthr");
         if unchecked.symlink_metadata().is_ok() {
             std::fs::remove_file(&unchecked).map_err(|e| format!("{}: {e}", unchecked.display()))?;
