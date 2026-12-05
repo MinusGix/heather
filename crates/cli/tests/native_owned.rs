@@ -15,6 +15,7 @@ const KERNELS: &str = "examples/owned-native/kernels.hthr";
 const FILTERS: &str = "examples/owned-native/filters.hthr";
 const NESTED: &str = "examples/owned-native/nested.hthr";
 const ARITH: &str = "examples/owned-native/arith.hthr";
+const RECORDS: &str = "examples/owned-native/records.hthr";
 
 fn root() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../..") }
 
@@ -271,6 +272,26 @@ fn owned_nested_loops_compile_certify_and_run() {
     }
     let stdout = compiled_in(NESTED, "count_up", &["--report", "--run", "--arg", "6"]);
     assert!(stdout.contains("ran: answer [6]"), "{stdout}");
+}
+
+// Tokens as records and kinds as an enum (examples/owned-native/records.hthr,
+// issues/owned-packed-records-and-enums-in-buffers.md): `lex_toks` writes
+// one packed `List<Tok>` (each token its kind, start and end words end to
+// end) where `lex_tokens` wrote three arrays, `TokKind` a `u64` and a
+// `match` on it a chain of tests; each certified with no axiom and run.
+#[test]
+fn owned_records_and_enums_compile_certify_and_run() {
+    let stdout = compiled_in(RECORDS, "lex_toks", &["--report", "--run", "--arg", "str:ab 123+x", "--arg", "zeros:24"]);
+    for line in ["ran: answer [4]", "ran: toks = [0, 0, 2, 1, 3, 6, 2, 6, 7, 0, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"] {
+        assert!(stdout.contains(line), "missing `{line}` in:\n{stdout}");
+    }
+    // Two letters, three digits (ten each), one other byte, one letter.
+    let toks = "0,0,2,1,3,6,2,6,7,0,7,8";
+    let stdout = compiled_in(RECORDS, "score", &["--report", "--run", "--arg", toks, "--arg", "4"]);
+    assert!(stdout.contains("ran: answer [133]"), "{stdout}");
+    // Words emptied in place (each end moved to its start), the rest kept.
+    let stdout = compiled_in(RECORDS, "empty_words", &["--report", "--run", "--arg", toks, "--arg", "4"]);
+    assert!(stdout.contains("ran: toks = [0, 0, 0, 1, 3, 6, 2, 6, 7, 0, 7, 7]"), "{stdout}");
 }
 
 // Word division and remainder (examples/owned-native/arith.hthr,
