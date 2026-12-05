@@ -1,5 +1,10 @@
 # Compiler milestones, reconsidered: ordinary Heather compiles
 
+> **Historical proposal (largely landed / evolved):** Kept for section
+> citations across milestones and issues. For current native architecture and
+> live capability state, see [`docs/native/architecture.md`](architecture.md)
+> and [`docs/research-tree-map.md`](../research-tree-map.md).
+
 Status: **adopted, 2026-10-31 (Minus's decisions are recorded in §8).** Nothing here is built,
 and its milestones are in `docs/roadmap.md`, with one issue per round. Written
 on master `cb5331c`, after `hih-tools` reached nine of its fourteen tools.
