@@ -212,13 +212,52 @@ def suite_history_dirs():
     return dirs
 
 
+def suite_run_history_latest():
+    """Latest passing run summary per lane from `target/test-run-history.tsv`."""
+    path = next((d / "test-run-history.tsv" for d in suite_history_dirs()
+                 if (d / "test-run-history.tsv").is_file()), None)
+    if path is None:
+        return {}
+    lines = [l for l in path.read_text().splitlines() if l.strip()]
+    if len(lines) < 2:
+        return {}
+    cols = lines[0].split("\t")
+    out = {}
+    for line in lines[1:]:
+        cells = line.split("\t")
+        row = {cols[i]: (cells[i] if i < len(cells) else "") for i in range(len(cols))}
+        lane = row.get("lane")
+        if not lane or row.get("failed", "0") not in ("", "0"):
+            continue
+        def fnum(k):
+            v = row.get(k, "")
+            try:
+                return float(v) if v != "" else None
+            except ValueError:
+                return None
+        out[lane] = {
+            "run": row.get("run", ""),
+            "git_sha": row.get("git_sha", ""),
+            "wall_s": fnum("wall_s"),
+            "target_sum_s": fnum("target_sum_s"),
+            "cpu_s": fnum("cpu_s"),
+            "daemon_cpu_s": fnum("daemon_cpu_s"),
+            "peak_rss_mib": fnum("peak_rss_mib"),
+            "daemon_peak_rss_mib": fnum("daemon_peak_rss_mib"),
+            "min_avail_mib": fnum("min_avail_mib"),
+        }
+    return out
+
+
 def suite_timings():
     """Latest run per lane of the runner's append-only history. Rows are
-    `run\\tseconds\\tlabel\\tcpu` (cpu = user+sys seconds, empty when the
-    wrapper could not report it; absent before 2026-09-17); rows from before
-    the run column (`seconds\\tlabel`) count as one undated run."""
+    `run\\tseconds\\tlabel\\tcpu[\\tpeak_rss_mib]` (cpu = user+sys seconds, empty
+    when the wrapper could not report it; absent before 2026-09-17; peak RSS
+    added 2026-12-04); rows from before the run column (`seconds\\tlabel`) count
+    as one undated run."""
     out = {}
-    for lane in ("full", "fast"):
+    latest_summaries = suite_run_history_latest()
+    for lane in ("full", "fast", "pr"):
         path = next((d / f"test-target-timings-{lane}.tsv" for d in suite_history_dirs()
                      if (d / f"test-target-timings-{lane}.tsv").is_file()), None)
         if path is None:
@@ -227,7 +266,10 @@ def suite_timings():
         for line in path.read_text().splitlines():
             cells = line.split("\t")
             cpu = None
-            if len(cells) == 4:
+            rss = None
+            if len(cells) >= 5:
+                run, secs, label, cpu, rss = cells[:5]
+            elif len(cells) == 4:
                 run, secs, label, cpu = cells
             elif len(cells) == 3:
                 run, secs, label = cells
@@ -236,7 +278,12 @@ def suite_timings():
             else:
                 continue
             try:
-                runs.setdefault(run, []).append([label, float(secs), float(cpu) if cpu else None])
+                runs.setdefault(run, []).append([
+                    label,
+                    float(secs),
+                    float(cpu) if cpu else None,
+                    float(rss) if rss else None,
+                ])
             except ValueError:
                 continue
         if not runs:
@@ -245,10 +292,11 @@ def suite_timings():
         latest = max(dated) if dated else "undated"
         # Undated rows are several runs on top of each other: the last row
         # per target is the latest run's.
-        by_label = {label: (secs, cpu) for label, secs, cpu in runs[latest]}
-        targets = sorted(([l, s, c] for l, (s, c) in by_label.items()), key=lambda r: -r[1])
+        by_label = {label: (secs, cpu, rss) for label, secs, cpu, rss in runs[latest]}
+        targets = sorted(([l, s, c] for l, (s, c, _) in by_label.items()), key=lambda r: -r[1])
+        target_rss_mib = {l: round(r, 1) for l, (_, _, r) in by_label.items() if r is not None}
         cpus = [c for _, _, c in targets if c is not None]
-        out[lane] = {
+        entry = {
             "run": latest,
             "runs_on_file": len(runs),
             "targets": targets,
@@ -258,6 +306,11 @@ def suite_timings():
             "note": "seconds per test binary at kernel width one under the suite's parallel scheduler; "
                     "the third cell is the binary's CPU seconds (user+sys) against the runner's 300 s rail",
         }
+        if target_rss_mib:
+            entry["target_rss_mib"] = target_rss_mib
+        if lane in latest_summaries:
+            entry["summary"] = latest_summaries[lane]
+        out[lane] = entry
         tests = test_times(path.parent / f"test-times-{lane}.tsv", latest)
         if tests:
             out[lane].update(tests)
@@ -565,6 +618,33 @@ def find_heather(args):
     return p
 
 
+PERF_HISTORY_HEADER = (
+    "run\tgit_sha\tenv\tkind\tlabel\tscope\tfiles\tcold_s\twarm_s\tedit_s\tmax_rss_mib\tsuite_full_wall_s\tsuite_full_peak_rss_mib\n"
+)
+
+
+def append_perf_history(stamp, git_sha, env_name, kind, label, scope, files,
+                        cold_s=None, warm_s=None, edit_s=None, max_rss_mib=None,
+                        suite_full_wall_s=None, suite_full_peak_rss_mib=None):
+    """Append one compact summary row to `target/perf-run-history.tsv` (capped at 2000 rows)."""
+    path = target_dir() / "perf-run-history.tsv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(PERF_HISTORY_HEADER)
+    fmt = lambda v, d=2: "" if v is None else f"{v:.{d}f}"
+    clean = lambda s: (s or "").replace("\t", " ").replace("\n", " ")
+    row = "\t".join([
+        stamp, clean(git_sha), clean(env_name), clean(kind), clean(label), clean(scope),
+        str(files), fmt(cold_s), fmt(warm_s), fmt(edit_s), fmt(max_rss_mib, 1),
+        fmt(suite_full_wall_s), fmt(suite_full_peak_rss_mib, 1),
+    ])
+    with path.open("a") as f:
+        f.write(row + "\n")
+    lines = [l for l in path.read_text().splitlines() if l.strip()]
+    if len(lines) > 2000:
+        path.write_text(lines[0] + "\n" + "\n".join(lines[-1999:]) + "\n")
+
+
 def cmd_snapshot(args):
     heather = find_heather(args)
     env = environment(args)
@@ -602,6 +682,32 @@ def cmd_snapshot(args):
     out = SNAPSHOTS / f"{stamp.replace(':', '')}-{env['source']}.json"
     out.write_text(json.dumps(snap, indent=1) + "\n")
     print(f"wrote {out.relative_to(ROOT)}")
+    mode_sum = lambda m: (
+        sum(f[m]["wall_s"] for f in snap["files"] if isinstance(f.get(m), dict) and "wall_s" in f[m])
+        if snap["files"] else None
+    )
+    rss_vals = [
+        f[m]["max_rss_mb"]
+        for f in snap["files"]
+        for m in ("cold", "warm", "edit", "wait")
+        if isinstance(f.get(m), dict) and f[m].get("max_rss_mb") is not None
+    ]
+    full_summary = snap["tests"].get("full", {}).get("summary", {})
+    append_perf_history(
+        stamp=stamp,
+        git_sha=snap["commit"],
+        env_name=env["source"],
+        kind="snapshot",
+        label=snap["label"],
+        scope=args.corpus,
+        files=len(snap["files"]),
+        cold_s=mode_sum("cold"),
+        warm_s=mode_sum("warm"),
+        edit_s=mode_sum("edit"),
+        max_rss_mib=max(rss_vals) if rss_vals else None,
+        suite_full_wall_s=full_summary.get("wall_s"),
+        suite_full_peak_rss_mib=full_summary.get("peak_rss_mib"),
+    )
     args.snapshot = out.name
     args.against = "prev"
     args.top = 10
@@ -817,6 +923,53 @@ def item_line(i):
     return (f"{i['total_ns'] / 1e6:9.1f}ms  gate {gate:3.0f}%  {elab_name[:-3]:9} {elab / max(i['total_ns'], 1) * 100:3.0f}%  "
             f"misses {i.get('conv_misses', 0):7,d}  steps {steps:10,d}  {per_step:7.1f} µs/step  "
             f"rescope {i.get('shift_global_nodes', 0):11,d}")
+
+
+def cmd_history(args):
+    """Print recent rows from `target/test-run-history.tsv` and `target/perf-run-history.tsv`."""
+    limit = args.limit
+    test_path = next((d / "test-run-history.tsv" for d in suite_history_dirs()
+                      if (d / "test-run-history.tsv").is_file()), None)
+    print("== test run history ==")
+    if test_path is None:
+        print("  (no target/test-run-history.tsv yet; run scripts/test)")
+    else:
+        lines = [l for l in test_path.read_text().splitlines() if l.strip()]
+        if len(lines) >= 2:
+            cols = lines[0].split("\t")
+            rows = []
+            for line in lines[1:]:
+                cells = line.split("\t")
+                row = {cols[i]: (cells[i] if i < len(cells) else "") for i in range(len(cols))}
+                if args.lane and row.get("lane") != args.lane:
+                    continue
+                rows.append(row)
+            print(f"  {'run':20} {'sha':9} {'lane':5} {'wall':>7} {'cpu+d':>7} {'rss':>8} {'daemon':>8} {'avail':>8} {'jobs':>4} {'pass/fail':>10}")
+            for r in rows[-limit:]:
+                wall = f"{float(r['wall_s']):.1f}s" if r.get("wall_s") else "-"
+                cpu_tot = (float(r["cpu_s"]) if r.get("cpu_s") else 0.0) + (float(r["daemon_cpu_s"]) if r.get("daemon_cpu_s") else 0.0)
+                cpu_str = f"{cpu_tot:.0f}s" if r.get("cpu_s") else "-"
+                rss = f"{float(r['peak_rss_mib']) / 1024:.2f}G" if r.get("peak_rss_mib") else "-"
+                drss = f"{float(r['daemon_peak_rss_mib']) / 1024:.2f}G" if r.get("daemon_peak_rss_mib") else "-"
+                avail = f"{float(r['min_avail_mib']) / 1024:.1f}G" if r.get("min_avail_mib") else "-"
+                pf = f"{r.get('passed', '?')}/{r.get('failed', '?')}"
+                print(f"  {r.get('run', '')[:19]:20} {r.get('git_sha', ''):9} {r.get('lane', ''):5} {wall:>7} {cpu_str:>7} {rss:>8} {drss:>8} {avail:>8} {r.get('jobs', ''):>4} {pf:>10}")
+    perf_path = target_dir() / "perf-run-history.tsv"
+    print("\n== perf run history ==")
+    if not perf_path.is_file():
+        print("  (no target/perf-run-history.tsv yet; run scripts/perf snapshot or ab)")
+    else:
+        lines = [l for l in perf_path.read_text().splitlines() if l.strip()]
+        if len(lines) >= 2:
+            cols = lines[0].split("\t")
+            rows = [{cols[i]: (c[i] if i < len(c) else "") for i in range(len(cols))}
+                    for c in (l.split("\t") for l in lines[1:])]
+            print(f"  {'run':20} {'sha':9} {'kind':8} {'scope':12} {'cold':>7} {'warm':>7} {'rss':>8}  label")
+            for r in rows[-limit:]:
+                cold = f"{float(r['cold_s']):.1f}s" if r.get("cold_s") else "-"
+                warm = f"{float(r['warm_s']):.1f}s" if r.get("warm_s") else "-"
+                rss = f"{float(r['max_rss_mib']):.0f}M" if r.get("max_rss_mib") else "-"
+                print(f"  {r.get('run', '')[:19]:20} {r.get('git_sha', ''):9} {r.get('kind', ''):8} {r.get('scope', '')[:12]:12} {cold:>7} {warm:>7} {rss:>8}  {r.get('label', '')}")
 
 
 def cmd_list(args):
@@ -1354,6 +1507,30 @@ def cmd_ab(args):
 
     out = target_dir() / AB_DIR / "last.json"
     out.write_text(json.dumps(record, indent=1) + "\n")
+    after_walls = [
+        sorted(r["wall_s"] for r in runs["after"])[len(runs["after"]) // 2]
+        for _, runs in record["files"] if runs["after"]
+    ]
+    after_rss = [
+        r["max_rss_mb"]
+        for _, runs in record["files"]
+        for r in runs["after"]
+        if r.get("max_rss_mb") is not None
+    ]
+    med_sum = sum(after_walls) if after_walls else None
+    append_perf_history(
+        stamp=record["stamp"],
+        git_sha=sh("git", "rev-parse", "--short", "HEAD"),
+        env_name=e["source"],
+        kind="ab",
+        label=label,
+        scope=f"{args.mode}:{args.corpus}",
+        files=len(record["files"]),
+        cold_s=med_sum if args.mode == "cold" else None,
+        warm_s=med_sum if args.mode == "warm" else None,
+        edit_s=med_sum if args.mode == "edit" else None,
+        max_rss_mib=max(after_rss) if after_rss else None,
+    )
     print(f"\n   raw `--timings` tables in {raw_dir}; this report is replayable with "
           f"`scripts/perf ab --replay` ({out})")
 
@@ -1601,6 +1778,11 @@ def main():
 
     sp = sub.add_parser("list", help="snapshots on record")
     sp.set_defaults(fn=cmd_list)
+
+    sp = sub.add_parser("history", help="recent test and perf run history (wall time, CPU, peak RSS)")
+    sp.add_argument("--lane", choices=("full", "fast", "pr"), help="filter test history to one lane")
+    sp.add_argument("--limit", type=int, default=15, help="number of recent rows to print (default 15)")
+    sp.set_defaults(fn=cmd_history)
 
     sp = sub.add_parser("serve", help="the dashboard")
     sp.add_argument("--host", default="127.0.0.1")

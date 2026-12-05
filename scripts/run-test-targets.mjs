@@ -14,12 +14,13 @@ import { fileURLToPath } from "node:url";
 // 6 GiB since 2026-09-11, when the default of eight kernel workers took the
 // x86 certificate builds to ~3.2 GB peak RSS (4 GiB was the first guess).
 const LIMIT_KIB = 6 * 1024 * 1024;
-// Per-child working-set budget the job count is planned against. Smaller
-// than the cap on purpose: the cap is what one runaway child may reach, the
-// budget is what the heaviest well-behaved one does reach (3.2 GB peak). A
-// box where every job hit the cap at once would still oversubscribe, which
-// is the trade for not halving the job count on a 32 GB box.
-const BUDGET_KIB = 3 * 1024 * 1024;
+// Per-child working-set budget the job count is planned against. Measured
+// peak RSS across all 323 targets is <410 MiB for 99% of targets and <1 GiB
+// for the heaviest; 1.5 GiB (1 GiB when the suite daemon holds the shared
+// world under its own reserve) leaves ample headroom while live MemAvailable
+// backpressure pauses spawns if the host tightens.
+const BUDGET_KIB = 1536 * 1024;
+const DAEMON_CHILD_BUDGET_KIB = 1024 * 1024;
 const RESERVE_KIB = 2 * 1024 * 1024;
 const OUTPUT_LIMIT = 1024 * 1024;
 // The child's CPU rail, in seconds (`ulimit -t` in limitedCommand). Recorded
@@ -331,24 +332,25 @@ export function availableMemoryKib(meminfo, cgroupMax = "", cgroupCurrent = "") 
   return availableKib;
 }
 
-export function jobBounds(requested, meminfo, cores, cgroupMax = "", cgroupCurrent = "", extraReserveKib = 0) {
+export function jobBounds(
+  requested,
+  meminfo,
+  cores,
+  cgroupMax = "",
+  cgroupCurrent = "",
+  extraReserveKib = 0,
+  budgetKib = BUDGET_KIB,
+) {
   const availableKib = availableMemoryKib(meminfo, cgroupMax, cgroupCurrent);
   const reserveKib = RESERVE_KIB + extraReserveKib;
   const memoryJobs = availableKib !== null
-    ? Math.max(1, Math.floor((availableKib - reserveKib) / BUDGET_KIB))
+    ? Math.max(1, Math.floor((availableKib - reserveKib) / budgetKib))
     : 1;
-  // libtest itself gets two threads, so don't create more runnable test
-  // threads than the CPUs the process is actually allowed to use. One
-  // two-thread slot remains free for the editor and other foreground work
-  // on a box of eight or more CPUs; below that the slot would be half the
-  // box or more (a 4-CPU cloud container ran the whole suite one target at
-  // a time, issues/suite-iteration-chokepoints-2026-10.md). Below eight CPUs
-  // the bound is three children per four CPUs instead: a child's second test
-  // thread is mostly idle (kernel width one, and most targets wait on one
-  // shared base), so two children kept a 4-CPU box ~2.5 CPUs busy, and a
-  // third cut the warm full lane's test wall by about a quarter at the same
-  // CPU (issues/suite-full-lane-cost-2026-10.md); a fourth bought nothing.
-  const cpuJobs = Math.max(1, cores >= 8 ? Math.floor(cores / 2) - 1 : Math.floor(cores * 3 / 4));
+  // On SMT machines (>=8 logical CPUs), planning against physical-core count
+  // (`cores / 2`, e.g. 8 on an 8-core/16-thread CPU) avoids L3 cache and SMT
+  // thrashing from 2-thread libtest binaries + daemon workers; below 8 CPUs,
+  // three children per four CPUs keeps smaller boxes busy (2->1, 4->3, 6->4).
+  const cpuJobs = Math.max(1, cores >= 8 ? Math.floor(cores / 2) : Math.floor(cores * 3 / 4));
   const requestedJobs = requested === "auto" ? cpuJobs : Number(requested);
   if (!Number.isInteger(requestedJobs) || requestedJobs < 1) {
     throw new Error("--jobs must be `auto` or a positive integer");
@@ -640,15 +642,108 @@ function loadHistory(path) {
   return timings;
 }
 
+// Latest recorded peak RSS (MiB) per target label from column 5 of
+// `test-target-timings-<lane>.tsv`. Older 2..4-column rows simply leave the
+// map without an entry.
+export function loadTargetRssHistory(path) {
+  const rss = new Map();
+  try {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const fields = line.split("\t");
+      if (fields.length >= 5 && fields[2] && fields[4]) {
+        const mib = Number(fields[4]);
+        if (Number.isFinite(mib) && mib > 0) rss.set(fields[2], mib);
+      }
+    }
+  } catch {}
+  return rss;
+}
+
+// Slot weight for RSS-calibrated scheduling: normal targets (<512 MiB) take
+// 1 slot; memory-heavier targets (e.g. native_tools.rs at ~970 MiB) reserve
+// 2..3 slots so concurrent spawns don't stack multiple heavy binaries at once.
+export function targetSlotWeight(peakRssMib, jobs) {
+  if (!Number.isFinite(peakRssMib) || peakRssMib < 512) return 1;
+  return Math.min(Math.max(1, jobs), Math.min(3, Math.max(2, Math.ceil(peakRssMib / 512))));
+}
+
 // Cap the history so an append-only file cannot grow without bound; keeping
 // the tail keeps the latest run per target, which is all scheduling reads.
-function trimHistory(path, keepLines) {
+function trimHistory(path, keepLines, preserveHeader = false) {
   try {
     const lines = readFileSync(path, "utf8").split("\n").filter((line) => line.length);
     if (lines.length > keepLines) {
-      writeFileSync(path, lines.slice(lines.length - keepLines).join("\n") + "\n");
+      if (preserveHeader && lines.length > 1) {
+        const header = lines[0];
+        const tail = lines.slice(lines.length - (keepLines - 1));
+        writeFileSync(path, `${header}\n${tail.join("\n")}\n`);
+      } else {
+        writeFileSync(path, lines.slice(lines.length - keepLines).join("\n") + "\n");
+      }
     }
   } catch {}
+}
+
+export function loadLastRunSummary(historyPath, lane) {
+  try {
+    const lines = readFileSync(historyPath, "utf8").split("\n").filter(Boolean);
+    if (lines.length < 2) return null;
+    const cols = lines[0].split("\t");
+    const idx = (name) => cols.indexOf(name);
+    const num = (cells, name) => {
+      const i = idx(name);
+      if (i < 0 || !cells[i]) return null;
+      const v = Number(cells[i]);
+      return Number.isFinite(v) ? v : null;
+    };
+    for (let i = lines.length - 1; i >= 1; i--) {
+      const cells = lines[i].split("\t");
+      const rowLane = cells[idx("lane")] ?? "";
+      const failed = num(cells, "failed");
+      if (rowLane !== lane || (failed !== null && failed > 0)) continue;
+      return {
+        run: cells[idx("run")] ?? "",
+        gitSha: cells[idx("git_sha")] ?? "",
+        lane: rowLane,
+        wallSec: num(cells, "wall_s"),
+        targetSumSec: num(cells, "target_sum_s"),
+        cpuSec: num(cells, "cpu_s"),
+        daemonCpuSec: num(cells, "daemon_cpu_s"),
+        peakRssMib: num(cells, "peak_rss_mib"),
+        daemonPeakRssMib: num(cells, "daemon_peak_rss_mib"),
+        minAvailMib: num(cells, "min_avail_mib"),
+      };
+    }
+  } catch {}
+  return null;
+}
+
+export function formatRunDelta(current, previous) {
+  if (!previous) return null;
+  const fmtDelta = (cur, prev, unit, scale = 1, digits = 1) => {
+    if (cur === null || cur === undefined || prev === null || prev === undefined) return null;
+    const diff = (cur - prev) / scale;
+    const sign = diff > 0 ? "+" : "";
+    const pct = prev > 0 ? ` (${diff > 0 ? "+" : ""}${Math.round(((cur - prev) / prev) * 100)}%)` : "";
+    return `${sign}${diff.toFixed(digits)}${unit}${pct}`;
+  };
+  const parts = [];
+  const wall = fmtDelta(current.wallSec, previous.wallSec, "s");
+  if (wall) parts.push(`wall ${wall}`);
+  const curCpu = (current.cpuSec ?? 0) + (current.daemonCpuSec ?? 0);
+  const prevCpu = (previous.cpuSec ?? 0) + (previous.daemonCpuSec ?? 0);
+  if (current.cpuSec !== null && previous.cpuSec !== null) {
+    const cpu = fmtDelta(curCpu, prevCpu, "s");
+    if (cpu) parts.push(`cpu ${cpu}`);
+  }
+  const rss = fmtDelta(current.peakRssMib, previous.peakRssMib, " GiB", 1024, 2);
+  if (rss) {
+    const daemon = fmtDelta(current.daemonPeakRssMib, previous.daemonPeakRssMib, " GiB", 1024, 2);
+    parts.push(`peak RSS ${rss}${daemon ? ` (daemon ${daemon})` : ""}`);
+  }
+  if (!parts.length) return null;
+  const tag = previous.gitSha ? `${previous.lane} (${previous.gitSha})` : previous.lane;
+  return `vs prev ${tag}: ${parts.join(", ")}`;
 }
 
 function readOwnCgroupValue(name) {
@@ -676,6 +771,7 @@ export async function runTargets(
   probeSeconds = PROBE_SECONDS,
   sampler = new ProcessSampler(),
   canSpawnMore = null,
+  maxDaemonTargets = Infinity,
 ) {
   const pending = [...targets];
   const completed = [];
@@ -687,6 +783,8 @@ export async function runTargets(
   let backpressureTimer = null;
   let backpressureLogged = false;
   let active = 0;
+  let activeSlots = 0;
+  let activeDaemon = 0;
   let failed = false;
   return new Promise((resolve) => {
     // Ask again in `probeSeconds` while `name` runs and a reader still waits.
@@ -715,7 +813,7 @@ export async function runTargets(
         if (backpressureTimer) { clearTimeout(backpressureTimer); backpressureTimer = null; }
         return resolve(completed);
       }
-      while (active < jobs && pending.length && !(failed && !keepGoing)) {
+      while (activeSlots < jobs && pending.length && !(failed && !keepGoing)) {
         // Dynamic memory backpressure: when at least one target is already
         // running, pause launching more parallel targets while host RAM is low.
         if (active >= 1 && canSpawnMore) {
@@ -733,15 +831,24 @@ export async function runTargets(
           }
           backpressureLogged = false;
         }
-        // The first target whose prerequisites have finished or released it;
-        // with nothing running and nothing ready, the head, so a cycle
-        // cannot hang.
-        let index = pending.findIndex((t) => (t.after ?? []).every((name) => finished.has(name) || released.has(name)));
+        // The first ready target whose RSS slot weight fits in the remaining
+        // budget (and doesn't exceed concurrent daemon-client concurrency so
+        // local-CPU targets fill the remaining slots instead of piling up on
+        // the daemon); when idle (`active === 0`), allow the first ready
+        // target regardless of weight so nothing can starve.
+        const freeSlots = jobs - activeSlots;
+        let index = pending.findIndex((t) =>
+          (t.after ?? []).every((name) => finished.has(name) || released.has(name))
+          && (active === 0 || ((t.weight ?? 1) <= freeSlots && (!t.usesDaemon || activeDaemon < maxDaemonTargets)))
+        );
         if (index < 0 && active === 0) index = 0;
         if (index < 0) break;
         if (pending[index].exclusive && active > 0) break;
         const [target] = pending.splice(index, 1);
+        const weight = target.weight ?? 1;
         active++;
+        activeSlots += weight;
+        if (target.usesDaemon) activeDaemon++;
         if (PREREQUISITES.has(target.name)) watch(target.name);
         process.stdout.write(`[start ${completed.length + active}/${targets.length}] ${target.label}${target.exclusive ? " (exclusive)" : ""}\n`);
         const started = process.hrtime.bigint();
@@ -763,6 +870,8 @@ export async function runTargets(
           completed.push(run);
           finished.add(target.name);
           active--;
+          activeSlots -= weight;
+          if (target.usesDaemon) activeDaemon--;
           process.stdout.write(completionMessage(run, completed.length, targets.length));
           pump();
         });
@@ -820,9 +929,9 @@ export function suiteDaemonConfig({
     : Math.min(DAEMON_MAX_LIMIT_KIB, Math.max(DAEMON_MIN_LIMIT_KIB, availableKib - RESERVE_KIB));
   const extraReserveKib = DAEMON_BUDGET_KIB + DAEMON_HOST_EXTRA_RESERVE_KIB;
   // Scale daemon workers with available RAM and target concurrency: 4 workers
-  // on moderately loaded hosts, growing up to 7 when >=24 GiB is available so
-  // concurrent native targets don't queue behind a narrow daemon pool.
-  const maxWorkers = availableKib !== null && availableKib < 24 * 1024 * 1024 ? 4 : 7;
+  // on moderately loaded hosts, growing up to 6 when >=24 GiB is available so
+  // concurrent native targets stay fed while keeping peak daemon RSS tight.
+  const maxWorkers = availableKib !== null && availableKib < 24 * 1024 * 1024 ? 4 : 6;
   const workers = Math.min(Math.max(2, jobs), maxWorkers);
   return { limitKib, workers, extraReserveKib };
 }
@@ -898,6 +1007,7 @@ async function main() {
   const cgroupMax = readOwnCgroupValue("memory.max");
   const cgroupCurrent = readOwnCgroupValue("memory.current");
   const history = loadHistory(timingsPath);
+  const rssHistory = loadTargetRssHistory(timingsPath);
   const manifestText = readFileSync(manifest, "utf8");
   const artifacts = parseArtifacts(manifestText);
   const members = membersPath ? parseMembers(readFileSync(membersPath, "utf8")) : new Map();
@@ -913,11 +1023,16 @@ async function main() {
     cgroupMax,
     cgroupCurrent,
     probeDaemon ? probeDaemon.extraReserveKib : 0,
+    probeDaemon ? DAEMON_CHILD_BUDGET_KIB : BUDGET_KIB,
   );
   const jobs = bounds.jobs;
   const daemonConfig = probeDaemon
     ? suiteDaemonConfig({ heather, targets, jobs, meminfo, cgroupMax, cgroupCurrent })
     : null;
+  for (const t of targets) {
+    t.weight = targetSlotWeight(rssHistory.get(t.label), jobs);
+    t.usesDaemon = Boolean(daemonConfig && (t.label.startsWith("crates/cli/") || t.label.startsWith("heather-cli ")));
+  }
   console.log(`\n== test targets: ${targets.length} (${artifacts.length} binaries), ${jobs}-way bound (${jobs * LIMIT_KIB / 1024 / 1024} GiB maximum child address space) ==`);
   const reserveGib = (bounds.reserveKib / 1024 / 1024).toFixed(1);
   if (bounds.automatic) {
@@ -976,11 +1091,29 @@ async function main() {
   const suiteStarted = process.hrtime.bigint();
   let runs;
   let daemonStats = { processes: [], peakRssKib: 0 };
+  let daemonFinalStatus = "";
   try {
-    runs = await runTargets(targets, jobs, libtestArgs, keepGoing, extraEnv, ready, PROBE_SECONDS, sampler, canSpawnMore);
+    runs = await runTargets(
+      targets,
+      jobs,
+      libtestArgs,
+      keepGoing,
+      extraEnv,
+      ready,
+      PROBE_SECONDS,
+      sampler,
+      canSpawnMore,
+      daemon ? daemonConfig.workers : Infinity,
+    );
   } finally {
     if (daemon) {
       if (daemon.child?.pid) daemonStats = sampler.stopWithStats(daemon.child.pid);
+      try {
+        daemonFinalStatus = execFileSync(heather, ["daemon", "status", "--socket", daemon.socket], {
+          encoding: "utf8",
+          timeout: 1500,
+        }).trim();
+      } catch {}
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);
       daemon.stop();
@@ -1047,6 +1180,9 @@ async function main() {
       : `${(sampler.minAvailKib / 1024 / 1024).toFixed(2)} GiB`;
     console.log(`memory summary: peak concurrent RSS ${peakTotalGib} GiB` +
       `${daemon ? ` (suite daemon peak ${daemonGib} GiB)` : ""}, min host available ${minAvailStr}`);
+    if (daemonFinalStatus) {
+      console.log(`suite daemon final: ${daemonFinalStatus}`);
+    }
     const heaviest = runs
       .filter((r) => (r.peakRssKib || 0) >= 64 * 1024)
       .sort((a, b) => (b.peakRssKib || 0) - (a.peakRssKib || 0))
@@ -1087,14 +1223,29 @@ async function main() {
   trimHistory(timingsPath, 4000);
   // Persistent per-run summary diary (`target/test-run-history.tsv`) tracking
   // wall time, CPU, daemon stats, and peak RSS across runs over time.
+  let runDeltaLine = null;
   try {
     const historyPath = join(dirname(timingsPath), "test-run-history.tsv");
     const laneMatch = /test-target-timings-([^.]+)\.tsv$/.exec(timingsPath);
     const lane = laneMatch ? laneMatch[1] : "custom";
+    const previousRun = loadLastRunSummary(historyPath, lane);
     let gitSha = "";
     try {
       gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", timeout: 2000 }).trim();
     } catch {}
+    const currentSummary = {
+      run: runId,
+      gitSha,
+      lane,
+      wallSec: suiteWallSec,
+      targetSumSec,
+      cpuSec: targetCpuSec,
+      daemonCpuSec: daemon ? daemonCpu : null,
+      peakRssMib: sampler.enabled ? sampler.peakTotalRssKib / 1024 : null,
+      daemonPeakRssMib: daemon && sampler.enabled ? daemonStats.peakRssKib / 1024 : null,
+      minAvailMib: sampler.minAvailKib !== null ? sampler.minAvailKib / 1024 : null,
+    };
+    runDeltaLine = formatRunDelta(currentSummary, previousRun);
     const header = "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib\n";
     if (!existsSync(historyPath)) writeFileSync(historyPath, header);
     const row = [
@@ -1115,8 +1266,9 @@ async function main() {
       sampler.minAvailKib !== null ? (sampler.minAvailKib / 1024).toFixed(1) : "",
     ].join("\t");
     appendFileSync(historyPath, `${row}\n`);
-    trimHistory(historyPath, 2000);
+    trimHistory(historyPath, 2000, true);
   } catch {}
+  if (runDeltaLine) console.log(runDeltaLine);
   if (TEST_TIMES) {
     // The latest run only, overwritten: `scripts/perf snapshot` is what keeps
     // a dated copy. Beside the target history, one per lane.

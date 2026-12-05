@@ -48,8 +48,19 @@ pub(crate) struct NativeWorldCache {
 }
 
 impl NativeWorldCache {
-    const MAX_BASE_SNAPSHOTS: usize = 8;
-    const MAX_FULL_SNAPSHOTS: usize = 10;
+    const MAX_BASE_SNAPSHOTS: usize = 6;
+    const MAX_FULL_SNAPSHOTS: usize = 6;
+
+    pub(crate) fn stats(&self) -> (usize, usize, usize, usize) {
+        let mut states = 0usize;
+        let mut deltas = 0usize;
+        for s in self.bases.iter().chain(self.fulls.iter()) {
+            let (st, dl) = s.session.held();
+            states += st;
+            deltas += dl;
+        }
+        (self.bases.len(), self.fulls.len(), states, deltas)
+    }
 
     fn matches(
         s: &NativeWorldSnapshot,

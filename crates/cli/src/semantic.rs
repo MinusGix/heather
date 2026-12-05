@@ -289,6 +289,16 @@ pub struct SessionSnapshot {
     done: Vec<(String, Finished)>,
 }
 
+impl SessionSnapshot {
+    /// Count of `(states, deltas)` currently retained across finished modules in this snapshot.
+    pub fn held(&self) -> (usize, usize) {
+        (
+            self.done.iter().filter(|(_, f)| f.state.is_some()).count(),
+            self.done.iter().filter(|(_, f)| f.delta.is_some()).count(),
+        )
+    }
+}
+
 /// Cross-scope in-RAM cache of deltas produced or verified in this process
 /// (`SemanticsIdentity::current()`).
 ///
@@ -383,10 +393,14 @@ impl SharedDeltaCache {
                 in_flight: HashSet::new(),
                 fallback_stores: Vec::new(),
                 tick: 0,
-                max_entries: 48,
+                max_entries: 32,
             }),
             cvar: Condvar::new(),
         }
+    }
+
+    pub fn len(&self) -> usize {
+        self.state.lock().unwrap().entries.len()
     }
 
     /// Register a populated on-disk cache directory as a read-only exact-build
@@ -552,6 +566,7 @@ pub struct HotCache {
     tick: u64,
     max_modules: usize,
     max_states: usize,
+    max_deltas: usize,
     max_previous: usize,
 }
 
@@ -569,15 +584,30 @@ impl HotCache {
             tick: 0,
             max_modules: 1024,
             max_states: 4,
-            max_previous: 64,
+            max_deltas: 48,
+            max_previous: 24,
         }
     }
 
-    /// Drop heavy cumulative `SemanticImage` snapshots under memory pressure
-    /// while keeping lightweight per-module metadata/deltas resident.
+    /// Drop heavy cumulative `SemanticImage` snapshots and disk-backed decoded
+    /// `ModuleDelta`s under memory pressure while keeping lightweight
+    /// per-module metadata resident for 100% in-RAM whole-module hits.
     pub fn drop_states(&mut self) {
         for m in self.modules.values_mut() {
             m.state = None;
+            if m.hmi_stamp.is_some() {
+                m.delta = None;
+                m.world_record = None;
+            }
+        }
+        if self.previous.len() > 8 {
+            let mut order: Vec<(u64, (String, Vec<[u8; 32]>))> =
+                self.previous.iter().map(|(k, (_, t))| (*t, k.clone())).collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            let drop_n = self.previous.len() - 8;
+            for (_, k) in order.into_iter().take(drop_n) {
+                self.previous.remove(&k);
+            }
         }
     }
 
@@ -644,6 +674,10 @@ impl HotCache {
         self.modules.values().filter(|v| v.state.is_some()).count()
     }
 
+    pub fn deltas_len(&self) -> usize {
+        self.modules.values().filter(|v| v.delta.is_some()).count()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.modules.is_empty()
     }
@@ -687,6 +721,30 @@ impl HotCache {
             for (_, k) in order.into_iter().take(drop_n) {
                 if let Some(m) = self.modules.get_mut(&k) {
                     m.state = None;
+                }
+            }
+        }
+        // Bound decoded `ModuleDelta` retention for disk-backed modules:
+        // whole-module hot hits still succeed without `delta`, and an off-spine
+        // replay after a miss reloads `.hmi` from disk on demand.
+        let disk_deltas = self
+            .modules
+            .values()
+            .filter(|v| v.hmi_stamp.is_some() && v.delta.is_some())
+            .count();
+        if disk_deltas > self.max_deltas {
+            let mut order: Vec<(u64, HotKey)> = self
+                .modules
+                .iter()
+                .filter(|(_, v)| v.hmi_stamp.is_some() && v.delta.is_some())
+                .map(|(k, v)| (v.last_used, *k))
+                .collect();
+            order.sort_unstable_by_key(|(t, _)| *t);
+            let drop_n = disk_deltas - self.max_deltas;
+            for (_, k) in order.into_iter().take(drop_n) {
+                if let Some(m) = self.modules.get_mut(&k) {
+                    m.delta = None;
+                    m.world_record = None;
                 }
             }
         }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CPU_MARKER, ProcessSampler, binaryOf, collect, completionMessage, cpuRail, familyShards, jobBounds, limitedCommand, listingArgs, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, timedLibtestArgs } from "./run-test-targets.mjs";
+import { CPU_MARKER, ProcessSampler, binaryOf, collect, completionMessage, cpuRail, familyShards, formatRunDelta, jobBounds, limitedCommand, listingArgs, loadLastRunSummary, loadTargetRssHistory, orderTargets, parseArtifacts, parseCpu, parseProcStat, parseResults, parseTestTimes, PREREQUISITES, probeArgs, processesNearRail, runTargets, shardTestName, suiteDaemonConfig, targetIncomplete, targetOutcome, targetSlotWeight, timedLibtestArgs } from "./run-test-targets.mjs";
 
 test("artifact discovery keeps test-profile executables once", () => {
   const artifact = { reason: "compiler-artifact", executable: "/tmp/example", profile: { test: true },
@@ -54,20 +54,20 @@ test("libtest summaries aggregate exactly", () => {
 });
 
 test("automatic job bound reserves host memory and CPUs per child", () => {
-  // Memory plans against BUDGET_KIB (3 GiB per child), not the 6 GiB cap:
-  // 10 GiB free - 2 GiB reserve = 8 GiB -> 2 jobs; a 16 GiB cgroup with
-  // 2 GiB used -> 14 - 2 = 12 GiB -> 4 jobs.
+  // Memory plans against BUDGET_KIB (1.5 GiB per child without daemon, 1 GiB
+  // with daemon under its own reserve): 10 GiB free - 2 GiB reserve = 8 GiB ->
+  // 5 jobs; 16 GiB cgroup with 2 GiB used -> 14 - 2 = 12 GiB -> 8 jobs.
   const tenFree = "MemTotal: 33554432 kB\nMemAvailable: 10485760 kB\n";
   const thirtyFree = "MemTotal: 67108864 kB\nMemAvailable: 31457280 kB\n";
-  assert.equal(jobBounds("auto", tenFree, 16).jobs, 2);
-  assert.equal(jobBounds("auto", thirtyFree, 16).jobs, 7);
-  assert.equal(jobBounds("auto", thirtyFree, 8).jobs, 3);
+  assert.equal(jobBounds("auto", tenFree, 16).jobs, 5);
+  assert.equal(jobBounds("auto", thirtyFree, 16).jobs, 8);
+  assert.equal(jobBounds("auto", thirtyFree, 8).jobs, 4);
   // Below eight CPUs: three children per four CPUs.
   assert.equal(jobBounds("auto", thirtyFree, 4).jobs, 3);
   assert.equal(jobBounds("auto", thirtyFree, 6).jobs, 4);
   assert.equal(jobBounds("auto", thirtyFree, 2).jobs, 1);
   assert.equal(jobBounds("8", "", 16).jobs, 1);
-  assert.equal(jobBounds("auto", thirtyFree, 16, String(16 * 1024 ** 3), String(2 * 1024 ** 3)).jobs, 4);
+  assert.equal(jobBounds("auto", thirtyFree, 16, String(16 * 1024 ** 3), String(2 * 1024 ** 3)).jobs, 8);
 });
 
 test("ordinary failures are red but only missing summaries are incomplete", () => {
@@ -379,11 +379,11 @@ test("suite daemon config activates only for CLI runs with sufficient memory and
   const elabOnly = [{ label: "crates/elab/tests/surface.rs" }];
   const thirtyFree = "MemTotal: 67108864 kB\nMemAvailable: 31457280 kB\n";
   const eightFree = "MemTotal: 16777216 kB\nMemAvailable: 8388608 kB\n";
-  const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
-  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 7, extraReserveKib: 10 * 1024 * 1024 });
-  assert.equal(jobBounds("auto", thirtyFree, 16, "", "", cfg.extraReserveKib).jobs, 6);
+  const cfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 8, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false });
+  assert.deepEqual(cfg, { limitKib: 24 * 1024 * 1024, workers: 6, extraReserveKib: 10 * 1024 * 1024 });
+  assert.equal(jobBounds("auto", thirtyFree, 16, "", "", cfg.extraReserveKib, 1024 * 1024).jobs, 8);
   const twentyFree = "MemTotal: 67108864 kB\nMemAvailable: 20971520 kB\n";
-  assert.equal(jobBounds("auto", twentyFree, 16, "", "", cfg.extraReserveKib).jobs, 2);
+  assert.equal(jobBounds("auto", twentyFree, 16, "", "", cfg.extraReserveKib, 1024 * 1024).jobs, 8);
   const busyCfg = suiteDaemonConfig({ heather: "/t/heather", targets: cliTargets, jobs: 6, meminfo: twentyFree, env: {}, platform: "linux", suiteDecls: false });
   assert.equal(busyCfg.workers, 4);
   assert.equal(suiteDaemonConfig({ heather: null, targets: cliTargets, jobs: 7, meminfo: thirtyFree, env: {}, platform: "linux", suiteDecls: false }), null);
@@ -440,6 +440,76 @@ test("sampler tracks peak RSS per root and globally, and backpressure throttles 
     });
     assert.equal(runs.length, 2);
     assert.equal(maxSeenActive, 1);
+  } finally {
+    process.stdout.write = write;
+  }
+});
+
+test("run-history delta skips failed runs and formats wall/CPU/RSS changes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "heather-hist-"));
+  const file = join(dir, "test-run-history.tsv");
+  writeFileSync(file, [
+    "run\tgit_sha\tlane\twall_s\ttarget_sum_s\tcpu_s\tdaemon_cpu_s\tpassed\tfailed\tignored\tjobs\tdaemon_workers\tpeak_rss_mib\tdaemon_peak_rss_mib\tmin_avail_mib",
+    "2026-12-05T01:00:00Z\taaa1111\tfull\t60.00\t400.00\t250.0\t150.0\t4296\t0\t3\t7\t6\t8192.0\t7168.0\t30000.0",
+    "2026-12-05T01:05:00Z\tbbb2222\tfull\t99.00\t500.00\t300.0\t200.0\t4290\t6\t3\t7\t6\t9000.0\t8000.0\t25000.0",
+    "2026-12-05T01:10:00Z\tccc3333\tfast\t12.00\t40.00\t30.0\t0.0\t3000\t0\t3\t7\t0\t2048.0\t\t32000.0",
+  ].join("\n") + "\n");
+  try {
+    const prev = loadLastRunSummary(file, "full");
+    assert.equal(prev.gitSha, "aaa1111");
+    assert.equal(prev.wallSec, 60);
+    const line = formatRunDelta({
+      wallSec: 45,
+      cpuSec: 240,
+      daemonCpuSec: 120,
+      peakRssMib: 6144,
+      daemonPeakRssMib: 5120,
+    }, prev);
+    assert.match(line, /^vs prev full \(aaa1111\): wall -15\.0s \(-25%\), cpu -40\.0s \(-10%\), peak RSS -2\.00 GiB \(-25%\) \(daemon -2\.00 GiB \(-29%\)\)$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("RSS history weights heavy targets and runTargets respects slot budgets", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "heather-weight-"));
+  const tsv = join(dir, "timings.tsv");
+  writeFileSync(tsv, [
+    "2026-12-05T01:00:00Z\t1.000\tlight.rs\t0.500\t120.0",
+    "2026-12-05T01:00:00Z\t10.000\theavy.rs\t5.000\t970.0",
+    "2026-12-05T01:00:00Z\t2.000\tlegacy.rs\t1.000",
+  ].join("\n") + "\n");
+  try {
+    const rss = loadTargetRssHistory(tsv);
+    assert.equal(rss.get("light.rs"), 120);
+    assert.equal(rss.get("heavy.rs"), 970);
+    assert.equal(rss.has("legacy.rs"), false);
+    assert.equal(targetSlotWeight(rss.get("light.rs"), 12), 1);
+    assert.equal(targetSlotWeight(rss.get("heavy.rs"), 12), 2);
+    assert.equal(targetSlotWeight(1500, 12), 3);
+    assert.equal(targetSlotWeight(1500, 2), 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s";
+  const targets = [
+    { label: "heavy-a.rs", name: "heavy_a", weight: 2, executable: "bash", args: ["-c", `sleep 0.05; printf "%s\\n" "$1"`, "a", summary] },
+    { label: "heavy-b.rs", name: "heavy_b", weight: 2, executable: "bash", args: ["-c", `sleep 0.05; printf "%s\\n" "$1"`, "b", summary] },
+  ];
+  let maxConcurrent = 0;
+  let current = 0;
+  const write = process.stdout.write;
+  try {
+    process.stdout.write = function(chunk, ...args) {
+      const s = chunk.toString();
+      if (s.startsWith("[start ")) { current++; maxConcurrent = Math.max(maxConcurrent, current); return true; }
+      if (s.startsWith("[done ")) { current--; return true; }
+      return write.call(this, chunk, ...args);
+    };
+    const runs = await runTargets(targets, 3, [], true, {}, null, 10, new ProcessSampler({ intervalMs: 60_000 }));
+    assert.equal(runs.length, 2);
+    // With jobs=3 and two weight-2 targets, they cannot run simultaneously (2+2 > 3).
+    assert.equal(maxConcurrent, 1);
   } finally {
     process.stdout.write = write;
   }

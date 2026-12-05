@@ -606,7 +606,9 @@ impl Walk<'_> {
         self.out.push(Module { name, path: canon, src });
         self.imports.push(imports.into_iter().map(|(_, dep)| self.done[&dep.canonicalize().expect("visited")].clone()).collect());
         self.raw_imports.push(raw_imports);
-        self.src_hashes.push(src_hash);
+        if self.resident.is_some() {
+            self.src_hashes.push(src_hash);
+        }
         Ok(())
     }
 
@@ -865,4 +867,36 @@ fn module_name(path: &Path) -> Result<String, LoadError> {
         ));
     }
     Ok(stem.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_and_uncached_loaders_return_real_matching_sha256_hashes() {
+        let dir = std::env::temp_dir().join(format!("heather-loader-hashes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dep = dir.join("dep.hthr");
+        let root = dir.join("root.hthr");
+        std::fs::write(&dep, "fn helper() → Nat { 1 }\n").unwrap();
+        std::fs::write(&root, "import dep;\nfn main() → Nat { dep::helper() }\n").unwrap();
+
+        let (mods_none, hashes_none, extra_none) =
+            load_extra_then_cached(&root, &[dir.clone()], &["dep"], None).map_err(|e| e.msg).unwrap();
+        let mut cache = ResidentScanCache::default();
+        let (mods_some, hashes_some, extra_some) =
+            load_extra_then_cached(&root, &[dir.clone()], &["dep"], Some(&mut cache)).map_err(|e| e.msg).unwrap();
+
+        assert_eq!(extra_none, extra_some);
+        assert_eq!(mods_none.len(), mods_some.len());
+        assert_eq!(hashes_none, hashes_some);
+        for (m, h) in mods_none.iter().zip(hashes_none.iter()) {
+            assert_ne!(*h, [0u8; 32], "module `{}` got placeholder zero hash", m.name);
+            assert_eq!(*h, heather_cache::sha256::sha256(m.src.as_bytes()));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

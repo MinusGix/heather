@@ -112,17 +112,30 @@ pub fn default_socket_path() -> PathBuf {
 /// Identifies this exact compiler binary so the client auto-restarts a daemon
 /// left running from an older build.
 #[cfg(target_os = "linux")]
-fn current_rss_bytes() -> Option<u64> {
+fn current_vm_stats() -> Option<(u64, u64)> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let rss_kb: u64 = status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next()?.parse().ok())?;
-    Some(rss_kb.saturating_mul(1024))
+    let mut rss_kb = None;
+    let mut vsz_kb = None;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            rss_kb = rest.split_whitespace().next()?.parse::<u64>().ok();
+        } else if let Some(rest) = line.strip_prefix("VmSize:") {
+            vsz_kb = rest.split_whitespace().next()?.parse::<u64>().ok();
+        }
+        if rss_kb.is_some() && vsz_kb.is_some() {
+            break;
+        }
+    }
+    Some((rss_kb?.saturating_mul(1024), vsz_kb.unwrap_or(0).saturating_mul(1024)))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn current_rss_bytes() -> Option<u64> {
+fn current_vm_stats() -> Option<(u64, u64)> {
     None
+}
+
+fn current_rss_bytes() -> Option<u64> {
+    current_vm_stats().map(|(rss, _)| rss)
 }
 
 fn binary_stamp() -> String {
@@ -711,15 +724,27 @@ impl ResidentState {
 
     pub fn status_line(&self) -> String {
         let uptime = self.started_at.elapsed().as_secs();
-        let (hot_mods, hot_worlds, prev_deltas) = {
+        let (hot_scopes, hot_mods, hot_worlds, hot_deltas, prev_deltas) = {
             let scopes = self.hot_by_scope.lock().unwrap();
             let mods: usize = scopes.values().map(HotCache::len).sum();
             let worlds: usize = scopes.values().map(HotCache::states_len).sum();
+            let deltas: usize = scopes.values().map(HotCache::deltas_len).sum();
             let prev: usize = scopes.values().map(HotCache::previous_len).sum();
-            (mods, worlds, prev)
+            (scopes.len(), mods, worlds, deltas, prev)
+        };
+        let shared_deltas = self.shared_deltas.len();
+        let (nw_bases, nw_fulls, nw_states, nw_deltas) = self.native_worlds.lock().unwrap().stats();
+        let (stores, verdicts) = {
+            let caches = self.caches.lock().unwrap();
+            let total: usize = caches.values().map(|(c, _)| c.entries()).sum();
+            (caches.len(), total)
+        };
+        let mem = match current_vm_stats() {
+            Some((rss, vsz)) => format!(", rss {} MiB, vsz {} MiB", rss / (1024 * 1024), vsz / (1024 * 1024)),
+            None => String::new(),
         };
         format!(
-            "running (pid {}, uptime {}s, requests {}, hot modules {}, hot worlds {}, previous deltas {}, total hot hits {}, semantics {})",
+            "running (pid {}, uptime {}s, requests {}, hot modules {}, hot worlds {}, previous deltas {}, total hot hits {}, semantics {}{}, hot scopes {}, hot deltas {}, shared deltas {}, native worlds {}+{} [{} states, {} deltas], stores {} [{} verdicts])",
             std::process::id(),
             uptime,
             self.requests.load(Ordering::Relaxed),
@@ -728,6 +753,16 @@ impl ResidentState {
             prev_deltas,
             self.total_hot_hits.load(Ordering::Relaxed),
             SemanticsIdentity::current().short(),
+            mem,
+            hot_scopes,
+            hot_deltas,
+            shared_deltas,
+            nw_bases,
+            nw_fulls,
+            nw_states,
+            nw_deltas,
+            stores,
+            verdicts,
         )
     }
 
@@ -789,8 +824,19 @@ impl ResidentState {
         let own = (!opts.cache).then(|| Arc::new(self.in_process_cache.fork()));
         let mut hot = {
             let mut scopes = self.hot_by_scope.lock().unwrap();
-            if scopes.len() > 4 && !scopes.contains_key(&cache_scope) {
-                scopes.clear();
+            if scopes.len() >= 8 && !scopes.contains_key(&cache_scope) {
+                scopes.retain(|k, _| k.as_ref().is_none_or(|p| p.exists()));
+                if scopes.len() >= 8 {
+                    let tmp = std::env::temp_dir();
+                    let evict = scopes
+                        .keys()
+                        .find(|k| k.as_ref().is_some_and(|p| p.starts_with(&tmp)))
+                        .or_else(|| scopes.keys().find(|k| *k != &cache_scope))
+                        .cloned();
+                    if let Some(k) = evict {
+                        scopes.remove(&k);
+                    }
+                }
             }
             scopes.entry(cache_scope.clone()).or_default().clone()
         };
@@ -1611,7 +1657,26 @@ fn serve_unix(args: &[String]) -> ExitCode {
         .and_then(|v| v.parse::<u64>().ok())
         .map(|mb| mb.saturating_mul(1024 * 1024))
         .unwrap_or(4096 * 1024 * 1024);
-    let workers = Arc::new((Mutex::new(0usize), Condvar::new()));
+    struct DaemonJob {
+        req: u8,
+        cwd: String,
+        args: Vec<String>,
+        colors: [u8; 2],
+        stream: UnixStream,
+    }
+    struct PoolState {
+        queue: std::collections::VecDeque<DaemonJob>,
+        active: usize,
+        closed: bool,
+    }
+    let pool = Arc::new((
+        Mutex::new(PoolState {
+            queue: std::collections::VecDeque::new(),
+            active: 0,
+            closed: false,
+        }),
+        Condvar::new(),
+    ));
 
     // Zero-latency idle watchdog: main thread blocks directly in `accept()`;
     // watchdog sleeps 10s at a time and sends REQ_STOP if idle past timeout.
@@ -1620,7 +1685,7 @@ fn serve_unix(args: &[String]) -> ExitCode {
     if idle_secs > 0 {
         let last = Arc::clone(&last_activity);
         let stop_flag = Arc::clone(&shutting_down);
-        let workers_watch = Arc::clone(&workers);
+        let pool_watch = Arc::clone(&pool);
         let sock = socket_path.clone();
         let timeout = Duration::from_secs(idle_secs);
         std::thread::spawn(move || {
@@ -1629,9 +1694,12 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 if stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
-                let active = *workers_watch.0.lock().unwrap();
+                let busy = {
+                    let st = pool_watch.0.lock().unwrap();
+                    st.active > 0 || !st.queue.is_empty()
+                };
                 let elapsed = last.lock().unwrap().elapsed();
-                if active == 0 && elapsed >= timeout {
+                if !busy && elapsed >= timeout {
                     if let Ok(mut stream) = UnixStream::connect(&sock) {
                         let _ = stream.write_all(MAGIC);
                         let _ = stream.write_all(&[REQ_STOP]);
@@ -1641,6 +1709,64 @@ fn serve_unix(args: &[String]) -> ExitCode {
                 }
             }
         });
+    }
+
+    // Persistent fixed-size worker pool: reusing `max_workers` threads across
+    // all requests avoids hundreds of abandoned per-thread mimalloc segments
+    // and repeated `DecodeWorker` thread spawn/teardown churn.
+    let mut worker_handles = Vec::with_capacity(max_workers);
+    for worker_id in 0..max_workers {
+        let pool_w = Arc::clone(&pool);
+        let state_w = Arc::clone(&state);
+        let last_w = Arc::clone(&last_activity);
+        let handle = std::thread::Builder::new()
+            .name(format!("daemon-worker-{worker_id}"))
+            .stack_size(16 * 1024 * 1024)
+            .spawn(move || loop {
+                let job = {
+                    let (lock, cvar) = &*pool_w;
+                    let mut st = lock.lock().unwrap();
+                    while st.queue.is_empty() && !st.closed {
+                        st = cvar.wait(st).unwrap();
+                    }
+                    match st.queue.pop_front() {
+                        Some(job) => {
+                            st.active += 1;
+                            job
+                        }
+                        None => break,
+                    }
+                };
+                let DaemonJob { req, cwd, args, colors, mut stream } = job;
+                let (code, stdout, stderr) = match req {
+                    REQ_CHECK => {
+                        let (code, stdout, stderr, _) = state_w.run_check(
+                            Path::new(&cwd),
+                            &args,
+                            colors[0] != 0,
+                            colors[1] != 0,
+                        );
+                        (code, stdout, stderr)
+                    }
+                    _ => state_w.run_native(req, Path::new(&cwd), &args),
+                };
+                *last_w.lock().unwrap() = Instant::now();
+                let _ = write_response(&mut stream, code, &stdout, &stderr);
+                // Reset thread-local timing/COW collectors before this pooled
+                // worker handles another request so `--timings` on one request
+                // never leaks instrumentation or accumulated rows into later ones.
+                stats::disable();
+                let _ = stats::take_rows();
+                let _ = stats::take_cow_sites();
+                stats::reset_kernel_ns();
+                state_w.maybe_trim_memory(soft_rss_bytes);
+                let (lock, cvar) = &*pool_w;
+                let mut st = lock.lock().unwrap();
+                st.active -= 1;
+                cvar.notify_all();
+            })
+            .expect("spawn daemon worker");
+        worker_handles.push(handle);
     }
 
     for incoming in listener.incoming() {
@@ -1694,64 +1820,29 @@ fn serve_unix(args: &[String]) -> ExitCode {
                     shutting_down.store(true, Ordering::Relaxed);
                     break;
                 }
-                {
-                    let (lock, cvar) = &*workers;
-                    let mut active = lock.lock().unwrap();
-                    while *active >= max_workers {
-                        active = cvar.wait(active).unwrap();
-                    }
-                    *active += 1;
-                }
-                let state = Arc::clone(&state);
-                let last_activity = Arc::clone(&last_activity);
-                let workers_thread = Arc::clone(&workers);
-                let spawned = std::thread::Builder::new()
-                    .name("daemon-worker".into())
-                    .stack_size(16 * 1024 * 1024)
-                    .spawn(move || {
-                        struct ActiveGuard(Arc<(Mutex<usize>, Condvar)>);
-                        impl Drop for ActiveGuard {
-                            fn drop(&mut self) {
-                                let (lock, cvar) = &*self.0;
-                                let mut active = lock.lock().unwrap();
-                                *active -= 1;
-                                cvar.notify_all();
-                            }
-                        }
-                        let _active = ActiveGuard(workers_thread);
-                        let (code, stdout, stderr) = match req {
-                            REQ_CHECK => {
-                                let (code, stdout, stderr, _) = state.run_check(
-                                    Path::new(&cwd_str),
-                                    &req_args,
-                                    colors[0] != 0,
-                                    colors[1] != 0,
-                                );
-                                (code, stdout, stderr)
-                            }
-                            _ => state.run_native(req, Path::new(&cwd_str), &req_args),
-                        };
-                        *last_activity.lock().unwrap() = Instant::now();
-                        let _ = write_response(&mut stream, code, &stdout, &stderr);
-                        state.maybe_trim_memory(soft_rss_bytes);
-                    });
-                if spawned.is_err() {
-                    let (lock, cvar) = &*workers;
-                    let mut active = lock.lock().unwrap();
-                    *active -= 1;
-                    cvar.notify_all();
-                }
+                let (lock, cvar) = &*pool;
+                let mut st = lock.lock().unwrap();
+                st.queue.push_back(DaemonJob {
+                    req,
+                    cwd: cwd_str,
+                    args: req_args,
+                    colors,
+                    stream,
+                });
+                cvar.notify_one();
             }
             _ => {}
         }
     }
-    // Wait for any in-flight check responses to flush before exiting.
+    // Drain queued/in-flight responses before exiting.
     {
-        let (lock, cvar) = &*workers;
-        let mut active = lock.lock().unwrap();
-        while *active > 0 {
-            active = cvar.wait(active).unwrap();
-        }
+        let (lock, cvar) = &*pool;
+        let mut st = lock.lock().unwrap();
+        st.closed = true;
+        cvar.notify_all();
+    }
+    for handle in worker_handles {
+        let _ = handle.join();
     }
     ExitCode::SUCCESS
 }
