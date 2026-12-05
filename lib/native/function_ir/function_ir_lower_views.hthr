@@ -765,7 +765,7 @@ theorem views_lents_hold(views: List<View>, values: Valuation(), addresses: List
 
 // The buffers as spans of memory (`Lending::spans`, function_ir_lower_calls).
 fn buffer_spans(addresses: List<BitVec(64)>, buffers: Buffers(), written: Nat → Bool) → Spans {
-    Spans(λ (b: Nat) => address_of(addresses, b), λ (b: Nat) => buffer_bytes(buffers, b).len(), written)
+    Spans(λ (b: Nat) => address_of(addresses, b), λ (b: Nat) => buffer_bytes(buffers, b).len(), written, None)
 }
 
 // The views as parts of the scope's spans (`Views`, x86_64_views).

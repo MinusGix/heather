@@ -10,10 +10,9 @@
 // fits). Past the run's last block a span of no bytes holds where the bump
 // ends, and the bump word is span `word`.
 //
-// The clause (`ArenaAt`): the bump word reads the span of the heap's next
-// block, and every span from there to the word reads zero. A node keeps
-// it: a store touches only blocks the heap has, below the bump, and a
-// stack word touches no span. An `Alloc` of `len` bytes, where the bump
+// The clause (x86_64_memory_contract's `ArenaAt`, part of `Injected`):
+// the bump word reads the span of the heap's next block, and every span
+// from there to the word reads zero. An `Alloc` of `len` bytes, where the bump
 // and `len` fit before `end`, finds its block's span zero and as long as
 // it, and moves the bump to the next span (`Loan::arena_alloc`); where they
 // do not, the code stops spent instead.
@@ -37,23 +36,6 @@ import logic;
 import nat;
 import option;
 
-// The bump word lies at `head`, span `word`; blocks lie below `end`; the
-// heap a run starts from has `first` blocks.
-record Arena { head: BitVec(64), end: BitVec(64), word: Nat, first: Nat }
-
-// Where the arena's spans lie, fixed for the run: the bump word is a word
-// one may write at `head`, and every span from the first block the run
-// makes up to the word starts no later than `end`, below the canonical
-// boundary.
-record ArenaSpans(spans: Spans, a: Arena) {
-    word_at: spans.at(a.word) = a.head,
-    word_size: 8 <= spans.size(a.word),
-    word_written: spans.written(a.word) = True,
-    first_word: a.first < a.word,
-    end_low: a.end.toNat() < Nat::pow(2, 47),
-    below_end: (b: Nat) → a.first <= b → b < a.word → spans.at(b).toNat() <= a.end.toNat(),
-}
-
 // Block `n`, of `len` bytes, made where the bump stood at span `n`: if it
 // fits before the end, its span is written and as long, and the next span
 // starts where it ends.
@@ -73,22 +55,6 @@ theorem consistent_grows(spans: Spans, a: Arena, h, later: Heap, grows: h.Grows(
         con(b, low, Nat::le_trans(b + 1, h.blocks.len(), later.blocks.len(), short, grows.left)))
 }
 
-// The clause at a heap of `n` blocks.
-record ArenaAt<M>(data: ByteReadAccess<M>, spans: Spans, a: Arena, n: Nat, memory: M) {
-    from: a.first <= n,
-    below: n < a.word,
-    bump: (t: Nat) → t < 8 → data.read(memory, spans.byte(a.word, t)) = word_bytes(spans.at(n)).nth(t),
-    zero: (b: Nat) → n <= b → b < a.word → (k: Nat) → k < spans.size(b) → data.read(memory, spans.byte(b, k)) = Some(BitVec::zero()),
-}
-
-// Every pointer lies in a block the heap has, so none at the bump word.
-fn Bounded(h: Heap) → Type { Every(h.shadow, λ (e: Pointer) => e.block < h.blocks.len()) }
-
-// The arena's part of the heap clause: nothing without an arena.
-fn ArenaIn<M>(data: ByteReadAccess<M>, spans: Spans, ar: Option<Arena>) → Heap → M → Type {
-    match ar { None => λ (h: Heap) (memory: M) => True, Some(a) => λ (h: Heap) (memory: M) => ArenaAt<M>(data, spans, a, h.blocks.len(), memory) ∧ Bounded(h) }
-}
-
 // The prophecy, with no arena nothing.
 fn ArenaConsistent(spans: Spans, ar: Option<Arena>, h: Heap) → Type { match ar { None => True, Some(a) => Consistent(spans, a, h) } }
 
@@ -101,82 +67,7 @@ theorem arena_consistent_grows(spans: Spans, ar: Option<Arena>, h, later: Heap, 
 }
 
 // ---------------------------------------------------------------------------
-// Keeping the clause
-
-// A memory reading every span from `n` up as another does holds the clause
-// as that one does.
-theorem ArenaAt::kept<M>({data: ByteReadAccess<M>}, {spans: Spans}, {a: Arena}, {n: Nat}, {memory: M}, self at: ArenaAt<M>(data, spans, a, n, memory),
-    sp: ArenaSpans(spans, a), other: M,
-    same: (b, k: Nat) → n <= b → k < spans.size(b) → data.read(other, spans.byte(b, k)) = data.read(memory, spans.byte(b, k))):
-    ArenaAt<M>(data, spans, a, n, other) {
-    ArenaAt(
-        from := at.from,
-        below := at.below,
-        bump := λ t short => trans(same(a.word, t, omega(at.below), omega(short, sp.word_size)), at.bump(t, short)),
-        zero := λ b low high k short => trans(same(b, k, low, short), at.zero(b, low, high, k, short)),
-    )
-}
-
-// A word stored on the stack keeps it.
-theorem Loan::arena_stable<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
-    self loan: Loan<M>(fetch, data, stack, top, spans), a: Arena, sp: ArenaSpans(spans, a), i: Nat, low: i <= top, n: Nat):
-    stack.Stable(i, λ (m: M) => ArenaAt<M>(data, spans, a, n, m)) {
-    λ memory k below word held => held.kept(sp, stack.writes.store(memory, stack.at(k), word_bytes(word)),
-        λ b j _ short => loan.under(memory, k, omega(below, low), word, b, j, short))
-}
-
-// Bytes stored into a span of a block below `n` (or no bytes) keep it.
-theorem Loan::arena_store<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
-    self loan: Loan<M>(fetch, data, stack, top, spans), a: Arena, sp: ArenaSpans(spans, a), n: Nat, memory: M, at: ArenaAt<M>(data, spans, a, n, memory),
-    c, k: Nat, written: spans.written(c) = True, inside: k < spans.size(c), bytes: List<BitVec(8)>, fits: k + bytes.len() <= spans.size(c),
-    block: 0 < bytes.len() → c < n): ArenaAt<M>(data, spans, a, n, stack.writes.store(memory, spans.byte(c, k), bytes)) {
-    at.kept(sp, stack.writes.store(memory, spans.byte(c, k), bytes), λ b j low short =>
-        loan.apart(memory, c, k, written, inside, bytes, fits, b, j, short, match bytes.len().lt_or_ge(1) as λ _ => (c ≠ b) ∨ ((j < k) ∨ (k + bytes.len() <= j)) {
-            Inl(none) => Inr(match j.lt_or_ge(k) as λ _ => (j < k) ∨ (k + bytes.len() <= j) { Inl(lt) => Inl(lt), Inr(ge) => Inr({ omega(none, ge) }) }),
-            Inr(some) => Inl({ let lt: (c < n) = block({ omega(some) }); λ (same: c = b) => false_elim({ omega(lt, low, same) }) }),
-        }))
-}
-
-// A block the heap has bytes in is one it has.
-theorem Heap::has_block(self h: Heap, c, k, n: Nat, fits: k + n <= h.bytes(c).len(), some: 0 < n): c < h.blocks.len() {
-    match c.lt_or_ge(h.blocks.len()) {
-        Inl(lt) => lt,
-        Inr(ge) => {
-            let none: (h.blocks.nth(c) = None) = h.blocks.nth_past_end(c, ge);
-            let empty: (h.bytes(c).len() = 0) = cong_fn<Option<List<BitVec(8)>>, Nat>(λ o => match o { None => [], Some(xs) => xs }.len(), none);
-            false_elim({ omega(fits, some, empty) })
-        },
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Pointers stay in blocks the heap has
-
-theorem every_pointers_of(slots: List<Slot>, b, k: Nat, bound: Nat, lt: b < bound): Every(pointers_of(slots, b, k), λ (e: Pointer) => e.block < bound) {
-    match slots { Nil => trivial, Cons(s, rest) => ⟨lt, every_pointers_of(rest, b, k, bound, lt)⟩ }
-}
-
-theorem every_weaken(P, Q: Pointer → Type, f: (e: Pointer) → P(e) → Q(e), shadow: List<Pointer>, all: Every(shadow, P)): Every(shadow, Q) {
-    every_map(P, Q, f, shadow, all)
-}
-
-// A piece holding a reference is at least a word long.
-fn SlotsInside(piece: Piece) → Type { (piece.slots = Nil) ∨ (0 < piece.bytes.len()) }
-
-theorem Heap::placed_bounded(self h: Heap, loc: Loc, piece: Piece, fits: loc.offset + piece.bytes.len() <= h.bytes(loc.block).len(),
-    inside: SlotsInside(piece), bounded: Bounded(h)): Bounded(h.placed(loc, piece)) {
-    let count: (h.placed(loc, piece).blocks.len() = h.blocks.len()) =
-        h.blocks.len_update(loc.block, λ (xs: List<BitVec(8)>) => xs.put_window(loc.offset, piece.bytes));
-    j(sym(count), λ x _ => Every(pointers_of(piece.slots, loc.block, loc.offset) ++ cleared(h.shadow, loc.block, loc.offset, piece.bytes.len()),
-            λ (e: Pointer) => e.block < x),
-        every_append(λ (e: Pointer) => e.block < h.blocks.len(), pointers_of(piece.slots, loc.block, loc.offset),
-            cleared(h.shadow, loc.block, loc.offset, piece.bytes.len()),
-            match inside {
-                Inl(none) => j(sym(none), λ s _ => Every(pointers_of(s, loc.block, loc.offset), λ (e: Pointer) => e.block < h.blocks.len()), trivial),
-                Inr(some) => every_pointers_of(piece.slots, loc.block, loc.offset, h.blocks.len(), h.has_block(loc.block, loc.offset, piece.bytes.len(), fits, some)),
-            },
-            every_cleared(λ (e: Pointer) => e.block < h.blocks.len(), loc.block, loc.offset, piece.bytes.len(), h.shadow, bounded)))
-}
 
 theorem Heap::put_bounded(self h: Heap, written: Nat → Bool, loc: Loc, piece: Piece, after: Heap, put: h.put(written, loc, piece) = Some(after),
     inside: SlotsInside(piece), bounded: Bounded(h)): Bounded(after) {
@@ -274,17 +165,19 @@ theorem covered_filter_other(sh: List<Pointer>, n, b, j: Nat, ne: b ≠ n):
 }
 
 // Block `n`, `bytes` all zero, made where the bump and its length fit
-// before the end: the heap with it is injected, every pointer still in a
-// block the heap has, and the clause holds at `n + 1` once the bump word
-// holds the next span's start.
+// before the end: the heap with it is injected once the bump word holds
+// the next span's start (the arena's clause at `n + 1`).
 theorem Loan::arena_alloc<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>}, {stack: Stack<M>(fetch, data)}, {top: Nat}, {spans: Spans},
-    self loan: Loan<M>(fetch, data, stack, top, spans), a: Arena, sp: ArenaSpans(spans, a), h: Heap, memory: M,
-    inj: Injected<M>(data, spans, h, memory), at: ArenaAt<M>(data, spans, a, h.blocks.len(), memory), bounded: Bounded(h),
+    self loan: Loan<M>(fetch, data, stack, top, spans), a: Arena, on: spans.arena = Some(a), h: Heap, memory: M,
+    inj: Injected<M>(data, spans, h, memory),
     bytes: List<BitVec(8)>, zeros: (k: Nat) → k < bytes.len() → bytes.nth(k) = Some(BitVec::zero()),
     chain: Chain(spans, a, h.blocks.len(), bytes.len()), fit: spans.at(h.blocks.len()).toNat() + bytes.len() <= a.end.toNat()):
-    Injected<M>(data, spans, h.alloc(bytes), stack.writes.store(memory, spans.byte(a.word, 0), word_bytes(spans.at(h.blocks.len() + 1)))) ∧
-        (ArenaAt<M>(data, spans, a, h.alloc(bytes).blocks.len(), stack.writes.store(memory, spans.byte(a.word, 0), word_bytes(spans.at(h.blocks.len() + 1)))) ∧
-            Bounded(h.alloc(bytes))) {
+    Injected<M>(data, spans, h.alloc(bytes), stack.writes.store(memory, spans.byte(a.word, 0), word_bytes(spans.at(h.blocks.len() + 1)))) {
+    let held: (ArenaSpans(spans, a) ∧ ArenaAt<M>(data, spans, a, h.blocks.len(), memory)) ∧ Bounded(h) =
+        j(on, λ o _ => ArenaIn<M>(data, spans, o, h, memory), inj.arena);
+    let sp = held.left.left;
+    let at = held.left.right;
+    let bounded = held.right;
     let n = h.blocks.len();
     let c = chain(fit);
     let w = a.word;
@@ -299,7 +192,17 @@ theorem Loan::arena_alloc<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
     let made = h.alloc(bytes);
     let count: (made.blocks.len() = n + 1) = h.alloc_count(bytes);
     let below_w: (n < w) = at.below;
-    let inj2: Injected<M>(data, spans, made, after) = Injected(
+    let next: ArenaAt<M>(data, spans, a, n + 1, after) = ArenaAt(
+        from := { let f = at.from; omega },
+        below := c.left.left,
+        bump := λ t short => trans(cong_fn<BitVec(64), Option<BitVec(8)>>(λ y => data.read(after, y), { let e: (t = 0 + t) = omega(); rip_count(spans.at(w), e) }),
+            loan.stored(memory, w, 0, sp.word_written, inside_w, wb, fits_w, t, short)),
+        zero := λ b low high k short => trans(apart(b, k, short, λ q => { let f: False = omega(q, low, high); f }),
+            at.zero(b, { omega(low) }, high, k, short)),
+    );
+    let arena: (ArenaSpans(spans, a) ∧ ArenaAt<M>(data, spans, a, made.blocks.len(), after)) ∧ Bounded(made) =
+        ⟨⟨sp, j(sym(count), λ x _ => ArenaAt<M>(data, spans, a, x, after), next)⟩, h.alloc_bounded(bytes, bounded)⟩;
+    Injected(
         sizes := λ b => match b.eq_dec(n) {
             Inl(same) => j(sym(same), λ x _ => made.bytes(x).len() <= spans.size(x),
                 j(sym(h.alloc_bytes_new(bytes)), λ xs _ => xs.len() <= spans.size(n), c.right.left)),
@@ -343,14 +246,6 @@ theorem Loan::arena_alloc<M>({fetch: FetchAccess<M>}, {data: ByteReadAccess<M>},
                 j(sym(rip_compose(spans.at(e.block), e.at, t)), λ y _ => data.read(after, y) = data.read(memory, y),
                     apart(e.block, e.at + t, omega(short, held.left), λ q => { let f: False = omega(q, lt, below_w); f }))), held.right)⟩
         }),
-    );
-    let next: ArenaAt<M>(data, spans, a, n + 1, after) = ArenaAt(
-        from := { let f = at.from; omega },
-        below := c.left.left,
-        bump := λ t short => trans(cong_fn<BitVec(64), Option<BitVec(8)>>(λ y => data.read(after, y), { let e: (t = 0 + t) = omega(); rip_count(spans.at(w), e) }),
-            loan.stored(memory, w, 0, sp.word_written, inside_w, wb, fits_w, t, short)),
-        zero := λ b low high k short => trans(apart(b, k, short, λ q => { let f: False = omega(q, low, high); f }),
-            at.zero(b, { omega(low) }, high, k, short)),
-    );
-    ⟨inj2, ⟨j(sym(count), λ x _ => ArenaAt<M>(data, spans, a, x, after), next), h.alloc_bounded(bytes, bounded)⟩⟩
+        arena := j(sym(on), λ o _ => ArenaIn<M>(data, spans, o, made, after), arena),
+    )
 }
